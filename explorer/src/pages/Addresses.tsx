@@ -13,12 +13,12 @@ const PER = 25;
 const SORTS: { id: AddressSort; label: string }[] = [{ id: "balance", label: "Balance" }, { id: "txs", label: "Transactions" }];
 const KIND = { account: "Account", contract: "Contract", token: "Token" } as const;
 
-function Row({ a, coin }: { a: AddressListItem; coin: { symbol: string; decimals: number } | undefined }) {
+function Row({ a, coin }: { a: AddressListItem; coin: { symbol: string; decimals: number; logo?: string | null } | undefined }) {
   return (
     <tr>
       <td><HashLink value={a.address} to={`/${a.kind === "token" ? "token" : a.kind === "contract" ? "contract" : "address"}/${a.address}`} /></td>
       <td><span className="chip chip-kind">{KIND[a.kind]}</span></td>
-      <td className="r">{a.balance === null ? <span className="muted" title="The explorer has not read this balance yet">—</span> : coin ? <Amount raw={a.balance} decimals={coin.decimals} symbol={coin.symbol} /> : <span className="muted">…</span>}</td>
+      <td className="r">{a.balance === null ? <span className="muted" title="The explorer has not read this balance yet">—</span> : coin ? <Amount raw={a.balance} decimals={coin.decimals} symbol={coin.symbol} logo={coin.logo} /> : <span className="muted">…</span>}</td>
       <td>{a.balanceBlock === null ? <span className="muted">—</span> : <Link className="num" to={`/block/${a.balanceBlock}`}>block {a.balanceBlock}</Link>}</td>
       <td className="r"><span className="num">{count(a.txCount)}</span></td>
     </tr>

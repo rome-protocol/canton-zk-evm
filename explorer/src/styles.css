@@ -154,6 +154,16 @@ nav[aria-label="Breadcrumb"] { min-width: 0; overflow-wrap: anywhere; } /* a lon
 .tchip-nft { color: var(--canton); background: var(--canton-tint); border-color: var(--canton-line); }
 .tchip .ic { flex: none; }
 .tchip .tname { display: inline-block; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; unicode-bidi: isolate; vertical-align: bottom; }
+/* Token logos: a fixed-size image beside the name, so a row does not move while it loads. The Ostia tile is a rounded square of its own, so a logo is never clipped to a disc. */
+.tmark { flex: none; object-fit: contain; vertical-align: -4px; }
+.tok-av-img { border-radius: 0; background: transparent; object-fit: contain; }
+.hold-mark, .tmark-slot { margin-right: 6px; vertical-align: -5px; }
+.tmark-slot { display: inline-block; flex: none; }
+.matches .tmark-slot { margin-right: 0; vertical-align: middle; }
+.matches .tmark { vertical-align: middle; }
+.cmark { display: inline-flex; flex: none; vertical-align: -2px; }
+.cmark svg, .cmark img { display: block; width: 100%; height: 100%; }
+.csym { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 
 /* status words */
 .chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; border-radius: 999px; padding: 2px 10px 2px 8px; border: 1px solid; white-space: nowrap; }

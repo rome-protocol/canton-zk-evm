@@ -1,4 +1,5 @@
 import { Link } from "react-router-dom";
+import { CoinSymbol } from "./TokenMark.tsx";
 import { useQuery } from "@tanstack/react-query";
 import { getBlockLegs, getBlockTxs, getFaucetAddress, type TxListItem } from "../api.ts";
 import { count, units } from "../format.ts";
@@ -25,7 +26,7 @@ export function Sender({ address, faucet, chain }: { address: string; faucet: st
 }
 
 /** The transactions of a final block, in order, read a page at a time from the block's own route. The block's count is known, so any page can be opened. */
-export function PagedTransactions({ id, total, coin, chain }: { id: string; total: number; coin: { symbol: string; decimals: number }; chain: string }) {
+export function PagedTransactions({ id, total, coin, chain }: { id: string; total: number; coin: { symbol: string; decimals: number; logo?: string | null }; chain: string }) {
   const p = useNumbered(["blocks", "txs", id], total, PER_PAGE, (c) => getBlockTxs(id, c, PER_PAGE));
   const faucet = useQuery({ queryKey: ["faucet-address"], queryFn: getFaucetAddress, staleTime: 60_000, retry: false });
   const rows = p.data?.items;
@@ -49,8 +50,8 @@ export function PagedTransactions({ id, total, coin, chain }: { id: string; tota
                     <td><Sender address={t.from} faucet={faucet.data} chain={chain} /></td>
                     <td className="arrow muted" aria-hidden="true">→</td>
                     <td>{t.to ? <HashLink value={t.to} to={`/address/${t.to}`} plain /> : t.created ? <span className="muted">creates <Link className="mono" to={`/address/${t.created}`}>contract</Link></span> : <span className="muted">—</span>}</td>
-                    <td className="r">{units(t.value, coin.decimals)} {coin.symbol}</td>
-                    <td className="r num">{units(fee(t), coin.decimals)} {coin.symbol}</td>
+                    <td className="r">{units(t.value, coin.decimals)} <CoinSymbol coin={coin} /></td>
+                    <td className="r num">{units(fee(t), coin.decimals)} <CoinSymbol coin={coin} /></td>
                     <td><Result success={t.success} /></td>
                   </tr>
                 ))}

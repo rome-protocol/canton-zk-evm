@@ -138,6 +138,12 @@ describe.skipIf(!HAS_BASH)("explorer/run.sh start", () => {
     expect(start()).not.toContain("BRIDGE_URL");
   });
 
+  it("passes the token logos setting to the explorer when it is set, and leaves it out when it is not", () => {
+    const logos = JSON.stringify({ [`0x${"3a".repeat(20)}`]: "cc", native: "ostia" });
+    expect(start({ EXPLORER_TOKEN_LOGOS: logos })).toContain(` -e EXPLORER_TOKEN_LOGOS=${logos}`);
+    expect(start()).not.toContain("EXPLORER_TOKEN_LOGOS");
+  });
+
   it("gives the explorer container no setting of the Bridge site: the origin is built into the pages", () => {
     const site = "https://bridge.ostia.testnet.romeprotocol.xyz";
     const env = { VITE_BRIDGE_ORIGIN: site, BRIDGE_ORIGIN: site, ACCOUNTS_HEALTH_URL: "http://127.0.0.1:8081/healthz" };

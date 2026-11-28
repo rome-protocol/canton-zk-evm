@@ -14,7 +14,7 @@ import { labelName, useLabels, type Labels } from "../labels.ts";
 import { inUnits, listOf } from "./txValues.ts";
 import { MAX_SOURCES, useSources } from "./useSources.ts";
 
-type Coin = { symbol: string; decimals: number };
+type Coin = { symbol: string; decimals: number; logo?: string | null };
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 
 /** The addresses a decoded call names, to be given a name where they have one. */
@@ -60,7 +60,7 @@ type Why = "parent" | "kind" | null;
 
 /** The value of a call: the amount where it moved coin, a dash (with the reason in its tooltip) where it did not, though the trace gives it a value. */
 function ValueCell({ f, moved, voided, coin }: { f: TraceFrame; moved: boolean; voided: boolean; coin: Coin | undefined }) {
-  if (f.value === "0" || moved) return coin ? <Amount raw={f.value} decimals={coin.decimals} symbol={coin.symbol} /> : <span className="muted">…</span>;
+  if (f.value === "0" || moved) return coin ? <Amount raw={f.value} decimals={coin.decimals} symbol={coin.symbol} logo={coin.logo} /> : <span className="muted">…</span>;
   const why: Why = voided ? "parent" : f.type === "call" ? "kind" : null;
   const title = why === "parent" ? "No coin moved: this call, or a call above it, failed" : why === "kind" ? "No coin moved: a delegatecall, callcode or staticcall shows its caller's value in the trace, and moves none" : undefined;
   return <span className="muted" title={title}>—</span>;

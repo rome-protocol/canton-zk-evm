@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { TokenMark } from "../components/TokenMark.tsx";
 import { Link } from "react-router-dom";
 import { getAddressTxs, getFaucetAddress, getHoldings, type AddressDetail, type ApiStatus, type Holding, type Label } from "../api.ts";
 import { AddressCell } from "../components/AddressCell.tsx";
@@ -51,16 +52,17 @@ export function HoldingAmount({ h }: { h: Holding }) {
 
 const asLabel = (h: Holding): Label => ({ address: h.token, name: h.name, symbol: h.symbol, kind: "token", standard: h.standard, decimals: h.decimals, verified: false });
 
-function HoldingRow({ h, labels }: { h: Holding; labels: Labels }) {
+function HoldingRow({ h, labels, slot }: { h: Holding; labels: Labels; slot: boolean }) {
   const name = h.name ?? h.symbol;
   const known = labels.get(h.token);
   const share = h.standard === "ERC-20" ? shareOf(h.value, h.totalSupply) : null;
   return (
     <div className="hold">
       <div className="hold-main">
+        <TokenMark logo={h.logo} size={20} className="tmark hold-mark" reserve={slot} />
         {name ? <Link className="hold-name" to={`/token/${h.token}`} title={name}><bdi>{name}</bdi></Link> : <HashLink value={h.token} to={`/token/${h.token}`} />}
         {h.symbol && h.name && h.symbol !== h.name && <> <bdi className="muted small hold-sym" title={h.symbol}>{h.symbol}</bdi></>}
-        <div className="muted small hold-line">{h.standard}{h.standard === "ERC-1155" && <> · <bdi className="hold-id" title={`#${h.tokenId}`}>#{h.tokenId}</bdi></>} · <AddressCell address={h.token} label={known?.kind === "token" ? known : asLabel(h)} to={`/token/${h.token}`} /></div>
+        <div className="muted small hold-line">{h.standard}{h.standard === "ERC-1155" && <> · <bdi className="hold-id" title={`#${h.tokenId}`}>#{h.tokenId}</bdi></>} · <AddressCell address={h.token} label={{ ...(known?.kind === "token" ? known : asLabel(h)), logo: null }} to={`/token/${h.token}`} /></div>
       </div>
       <div className="r hold-amt" title={`Last moved in block ${h.updatedBlock}`}>
         <HoldingAmount h={h} />
@@ -85,7 +87,7 @@ export function Holdings({ addr }: { addr: string }) {
       <CardHead as="h2" title="Token holdings" sub={st?.deriveCursor != null ? `as of block ${st.deriveCursor}` : undefined} action={d && tokens > 0 ? <span className="chip chip-kind chip-count">{count(tokens)}{atLeast ? "+" : ""} {tokens === 1 && !atLeast ? "token" : "tokens"}</span> : undefined} />
       {p.error && !d ? <p className="muted">{p.error.message}</p> : !d ? <p className="muted">Reading the token holdings…</p> : (
         <>
-          {d.items.map((h) => <HoldingRow key={`${h.token}-${h.tokenId}`} h={h} labels={labels} />)}
+          {d.items.map((h) => <HoldingRow key={`${h.token}-${h.tokenId}`} h={h} labels={labels} slot={d.items.some((x) => x.logo)} />)}
           {d.items.length === 0 && d.derived !== false && <p className="muted">This address holds no tokens.</p>}
           {noNft && <p className="muted small hold-nft">NFTs: none held.</p>}
           {d.derived === false && <p className="small muted">The explorer is still reading blocks, so this list may be missing tokens.</p>}

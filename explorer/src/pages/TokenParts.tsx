@@ -4,6 +4,7 @@ import { useBothEnds } from "../components/Ends.tsx";
 import { AddressCell } from "../components/AddressCell.tsx";
 import { count, exact, short, units } from "../format.ts";
 import type { Labels } from "../labels.ts";
+import { TokenMark } from "../components/TokenMark.tsx";
 
 /** A number that may wrap only after a comma, so a long supply never breaks in the middle of a group. */
 export function Breaks({ text }: { text: string }) {
@@ -63,10 +64,14 @@ export function initials(t: Pick<TokenListItem, "name" | "symbol">): string {
   return (chars || "?").toUpperCase();
 }
 
-/** A round avatar of a token's initials; its colour is from the address, so a token keeps its own wherever it is shown. */
-export function Avatar({ t }: { t: Pick<TokenListItem, "address" | "name" | "symbol"> }) {
+/**
+ * A round avatar of a token, showing its logo where the explorer has one, else its initials. The disc's colour is from the address, so a token keeps its own wherever it is shown. A logo that does not load
+ * leaves the initials, as a token with no logo has them.
+ */
+export function Avatar({ t }: { t: Pick<TokenListItem, "address" | "name" | "symbol" | "logo"> }) {
   const hue = (parseInt(t.address.slice(2, 6), 16) || 0) % 360;
-  return <span className="tok-av" data-testid="avatar" aria-hidden="true" style={{ background: `hsl(${hue} 42% 36%)` }}>{initials(t)}</span>;
+  const disc = <span className="tok-av" data-testid="avatar" aria-hidden="true" style={{ background: `hsl(${hue} 42% 36%)` }}>{initials(t)}</span>;
+  return <TokenMark logo={t.logo} className="tok-av tok-av-img" fallback={disc} size={34} />;
 }
 
 type ListFilter = { sort: TokenSort; standard?: TokenStandard; gateway: boolean };

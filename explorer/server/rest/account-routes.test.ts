@@ -591,11 +591,11 @@ describe.skipIf(!TEST_URL)("the REST routes of accounts, contracts, tokens and l
     for (const l of body(a).items) same(l, F.label);
     // In the order asked, each address once.
     expect(body(a).items).toEqual([
-      { address: T1, name: "Test Token", symbol: "TT", kind: "token", standard: "ERC-20", decimals: 6, verified: false, warning: null },
-      { address: K, name: "Vault", symbol: null, kind: "contract", standard: null, decimals: null, verified: true, warning: null },
-      { address: T2, name: "Gadget", symbol: "GDG", kind: "token", standard: "ERC-1155", decimals: null, verified: false, warning: null },
-      { address: nobody, name: null, symbol: null, kind: null, standard: null, decimals: null, verified: false, warning: null },
-      { address: C, name: null, symbol: null, kind: "contract", standard: null, decimals: null, verified: false, warning: null },
+      { address: T1, name: "Test Token", symbol: "TT", kind: "token", standard: "ERC-20", decimals: 6, verified: false, warning: null, logo: null },
+      { address: K, name: "Vault", symbol: null, kind: "contract", standard: null, decimals: null, verified: true, warning: null, logo: null },
+      { address: T2, name: "Gadget", symbol: "GDG", kind: "token", standard: "ERC-1155", decimals: null, verified: false, warning: null, logo: null },
+      { address: nobody, name: null, symbol: null, kind: null, standard: null, decimals: null, verified: false, warning: null, logo: null },
+      { address: C, name: null, symbol: null, kind: "contract", standard: null, decimals: null, verified: false, warning: null, logo: null },
     ]);
   });
 

@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { CoinSymbol } from "../components/TokenMark.tsx";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { getBlockSummary, getTx, getTxDetail, getTxTransfers, type BlockSummary, type ApiStatus, type ApiTx, type ApiTxDetail, type ApiTxSeen, type ApiTxUnseen } from "../api.ts";
@@ -31,7 +32,7 @@ const CLIP = 74;
 const Good = ({ children }: { children: string }) => <span className="fact-ok"><Icon name="check" size={13} />{children}</span>;
 const Bad = ({ children }: { children: string }) => <span className="fact-bad"><Icon name="cross" size={13} />{children}</span>;
 
-type Coin = { symbol: string; decimals: number };
+type Coin = { symbol: string; decimals: number; logo?: string | null };
 
 /** A transaction that is not final yet says so, says where it is, and says that the page looks again. Only a transaction page reached by its hash can say Waiting. */
 function NotFinal({ t }: { t: ApiTxSeen }) {
@@ -55,11 +56,11 @@ function NotFinal({ t }: { t: ApiTxSeen }) {
 
 /** An amount in the chain's coin. Until the server has named the coin there is no amount to show. */
 const InCoin = ({ raw, coin }: { raw: string; coin: Coin | undefined }) =>
-  coin ? <Amount raw={raw} decimals={coin.decimals} symbol={coin.symbol} /> : <span className="muted">…</span>;
+  coin ? <Amount raw={raw} decimals={coin.decimals} symbol={coin.symbol} logo={coin.logo} /> : <span className="muted">…</span>;
 
 /** A fee in the chain's coin to ten decimals, cut and never rounded (the exact fee in the tooltip). */
 const FeeIn = ({ raw, coin }: { raw: string; coin: Coin | undefined }) =>
-  coin ? <span title={`${exact(raw, coin.decimals)} ${coin.symbol}`}><span className="num">{feeOf(raw, coin.decimals)}</span> <bdi>{coin.symbol}</bdi></span> : <span className="muted">…</span>;
+  coin ? <span title={`${exact(raw, coin.decimals)} ${coin.symbol}`}><span className="num">{feeOf(raw, coin.decimals)}</span> <CoinSymbol coin={coin} /></span> : <span className="muted">…</span>;
 
 /** What the transaction's ERC-20 transfer did. A reverted one moved nothing, and says so. */
 function TransferItem({ t, waiting }: { t: ApiTxSeen; waiting: boolean }) {

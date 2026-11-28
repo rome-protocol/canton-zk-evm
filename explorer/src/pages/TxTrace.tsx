@@ -4,7 +4,7 @@ import { Amount } from "../components/Amount.tsx";
 import { HashLink } from "../components/HashLink.tsx";
 import { count } from "../format.ts";
 
-type Coin = { symbol: string; decimals: number };
+type Coin = { symbol: string; decimals: number; logo?: string | null };
 
 function Frame({ f, coin }: { f: TraceFrame; coin: Coin | undefined }) {
   const depth = f.traceAddress.length;
@@ -17,7 +17,7 @@ function Frame({ f, coin }: { f: TraceFrame; coin: Coin | undefined }) {
       <span className="muted">to</span>
       {to ? <HashLink value={to} to={`/address/${to}`} /> : <span className="muted">none</span>}
       {f.inputSize >= 4 && f.input.length >= 10 && <span className="mono">{f.input.slice(0, 10)}</span>}
-      {f.value !== "0" && coin && <Amount raw={f.value} decimals={coin.decimals} symbol={coin.symbol} />}
+      {f.value !== "0" && coin && <Amount raw={f.value} decimals={coin.decimals} symbol={coin.symbol} logo={coin.logo} />}
       {f.gasUsed !== null && <span className="muted">{count(f.gasUsed)} gas</span>}
       {f.error && <span className="fact-bad">{f.error}</span>}
     </li>
