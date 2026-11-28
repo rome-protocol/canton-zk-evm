@@ -160,15 +160,15 @@ function Parties({ from, to, created, labels, faucet, chain }: { from: string; t
 }
 
 /** What a final transaction moved: the first token move as a chip (with how many more there are), and the coin when any was sent. */
-export function Moved({ t, coin, labels, compact = false }: { t: TxListItem; coin: { symbol: string; decimals: number }; labels: Labels; compact?: boolean }) {
+export function Moved({ t, coin, labels, compact = false }: { t: TxListItem; coin: { symbol: string; decimals: number; logo?: string | null }; labels: Labels; compact?: boolean }) {
   const first = t.tokenMoves?.first ?? null, more = t.tokenMoves ? t.tokenMoves.count - 1 : 0;
   const sent = BigInt(t.value) > 0n;
-  if (!first) return <Amount raw={t.value} decimals={coin.decimals} symbol={coin.symbol} compact={compact} />;
+  if (!first) return <Amount raw={t.value} decimals={coin.decimals} symbol={coin.symbol} logo={coin.logo} compact={compact} />;
   return (
     <span className="moved">
       <TokenChip move={first} label={labels.get(first.token)} compact={compact} />
       {more > 0 && <span className="muted small" title={`${more}${t.tokenMoves!.more ? " or more" : ""} more token moves in this transaction`}>+{more}{t.tokenMoves!.more ? "+" : ""}</span>}
-      {sent && <Amount raw={t.value} decimals={coin.decimals} symbol={coin.symbol} compact={compact} />}
+      {sent && <Amount raw={t.value} decimals={coin.decimals} symbol={coin.symbol} logo={coin.logo} compact={compact} />}
     </span>
   );
 }
@@ -200,12 +200,12 @@ export const provingToken = (d: Pick<ApiTx, "logs">): string | undefined => move
  * A transaction still waiting has no receipt: when `to` is a known token and the input is a transfer, the transaction route decodes it (`transfer`), and that is
  * the chip. The coin is beside the chip when any is sent. `d.value` is not null (the caller checks).
  */
-export function ProvingMoved({ d, coin, labels, compact = false }: { d: ApiTx & { value: string }; coin: { symbol: string; decimals: number }; labels: Labels; compact?: boolean }) {
+export function ProvingMoved({ d, coin, labels, compact = false }: { d: ApiTx & { value: string }; coin: { symbol: string; decimals: number; logo?: string | null }; labels: Labels; compact?: boolean }) {
   if (d.success === false) return <span className="muted" title="The transaction reverted, so it moved nothing">reverted</span>;
-  const coinAmount = BigInt(d.value) > 0n && <Amount raw={d.value} decimals={coin.decimals} symbol={coin.symbol} compact={compact} />;
+  const coinAmount = BigInt(d.value) > 0n && <Amount raw={d.value} decimals={coin.decimals} symbol={coin.symbol} logo={coin.logo} compact={compact} />;
   if (d.success === true) {
     const m = moveOfLogs(d.logs);
-    if (!m) return <Amount raw={d.value} decimals={coin.decimals} symbol={coin.symbol} compact={compact} />;
+    if (!m) return <Amount raw={d.value} decimals={coin.decimals} symbol={coin.symbol} logo={coin.logo} compact={compact} />;
     const known = labels.get(m.token);
     // The transaction route read the symbol and decimals of the token it was sent to from the contract; they stand in for a token the index does not know yet.
     const own = d.transfer && d.to && d.to.toLowerCase() === m.token.toLowerCase() ? d.transfer : null;
@@ -213,7 +213,7 @@ export function ProvingMoved({ d, coin, labels, compact = false }: { d: ApiTx & 
     return <span className="moved"><TokenChip move={{ ...m, decimals: own?.decimals ?? null }} label={label} compact={compact} />{coinAmount}</span>;
   }
   const t = d.transfer;
-  if (!t || !d.to) return <Amount raw={d.value} decimals={coin.decimals} symbol={coin.symbol} compact={compact} />;
+  if (!t || !d.to) return <Amount raw={d.value} decimals={coin.decimals} symbol={coin.symbol} logo={coin.logo} compact={compact} />;
   const move = { token: d.to, amount: t.value, tokenId: null, standard: null, decimals: t.decimals };
   // The index may not know a token yet that was just made; its own symbol, as the transaction route read it from the contract, then stands in.
   const known = labels.get(d.to);
@@ -232,7 +232,7 @@ const TxCell = ({ hash, ago }: { hash: string; ago: string }) => (
  * Names and token moves come from the labels route, read once for the whole list; without them a row shows the short address and the coin.
  */
 export function LatestTxs({ txs, coin, error, pending = [], pendingRead = "ok", details = {}, faucet = null, chain, perSecond = null }: {
-  txs: TxListItem[] | undefined; coin: { symbol: string; decimals: number }; error?: string; pending?: InFlightTx[]; pendingRead?: Read; details?: Record<string, Details>; faucet?: string | null; chain?: string; perSecond?: number | null;
+  txs: TxListItem[] | undefined; coin: { symbol: string; decimals: number; logo?: string | null }; error?: string; pending?: InFlightTx[]; pendingRead?: Read; details?: Record<string, Details>; faucet?: string | null; chain?: string; perSecond?: number | null;
 }) {
   const now = useNow();
   const waiting = pending.filter((p) => !txs?.some((t) => t.hash === p.hash));

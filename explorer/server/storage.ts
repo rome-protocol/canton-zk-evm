@@ -102,7 +102,7 @@ export async function openStorage(config: Config, opts: OpenOptions = {}): Promi
       faucet: { store: faucetStore, leader: faucetStore ? leaders(FAUCET_LOCK) : alwaysLeader, clientKeyHash },
       chain: createChainDb(pool, healthPool),
       chainRest: createChainRest(pool),
-      accountRest: createAccountRest(pool, config.ownAddresses),
+      accountRest: createAccountRest(pool, config.ownAddresses, undefined, config.logos.tokens),
       etherscanRest: createEtherscanRest(pool),
       statsRest: createStatsRest(pool),
       pool,

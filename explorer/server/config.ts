@@ -5,6 +5,7 @@ import { parseEther } from "viem";
 import type { PoolConfig } from "pg";
 import { connectionConfig } from "./db/connect.ts";
 import { MAX_HEAVY_PLACES } from "./rpc-heavy.ts";
+import { parseTokenLogos, type TokenLogos } from "./token-logos.ts";
 
 /** OWN_ADDRESSES: pairs "0x<40 hex>=name" separated by commas. A pair that is not one stops the server at start, with a message that names the setting. */
 export function ownAddresses(env: Record<string, string | undefined>): Record<string, string> {
@@ -66,6 +67,8 @@ export interface Config {
   bridgeUrl: string | null;
   /** Rome's own test and load addresses, by lowercase address, each with the name the explorer shows for it (OWN_ADDRESSES: "0x…=Rome test loop,0x…=Rome load test"); empty when not set. */
   ownAddresses: Readonly<Record<string, string>>;
+  /** The logos of tokens by address, and of the gas coin (EXPLORER_TOKEN_LOGOS, see server/token-logos.ts); empty when not set, and then no logo is shown. */
+  logos: TokenLogos;
   /** A file with a notice for the pages (OSTIA_NOTICE_FILE, see server/notice.ts); null when not set, and then there is never a notice. */
   noticeFile: string | null;
   /** The builder's status file (PRODUCER_STATUS_FILE, see server/minimums.ts), read for the least a deposit may be; null when not set, and then there is no minimum. */
@@ -393,6 +396,7 @@ export function loadConfig(env: Env = process.env, readFile: ReadFile = (p) => r
     chainName: env.CHAIN_NAME || "Ostia",
     networkName: env.NETWORK_NAME?.trim() || null,
     ownAddresses: ownAddresses(env),
+    logos: parseTokenLogos(env.EXPLORER_TOKEN_LOGOS),
     twinRegistryUrl: env.TWIN_REGISTRY_URL?.trim() ? url(env, "TWIN_REGISTRY_URL", "") : null,
     swapUrl: relatedAppUrl(env, "SWAP_URL"),
     bridgeUrl: relatedAppUrl(env, "BRIDGE_URL"),

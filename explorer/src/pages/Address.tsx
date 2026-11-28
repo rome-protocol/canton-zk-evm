@@ -1,4 +1,5 @@
 import { Link, useParams, useSearchParams } from "react-router-dom";
+import { CoinSymbol } from "../components/TokenMark.tsx";
 import { getAddressDetail, type AddressDetail, type ApiStatus } from "../api.ts";
 import { unready } from "../components/Cards.tsx";
 import { HashLink } from "../components/HashLink.tsx";
@@ -25,7 +26,7 @@ function Overview({ a, coin }: { a: AddressDetail; coin: ApiStatus["coin"] | und
     <section className="card" aria-label="Overview">
       <h2>Overview</h2>
       <div className="muted small">{coin ? `${coin.symbol} balance` : "Balance"}</div>
-      {a.balance === null ? <div className="addr-bal muted">Not known yet</div> : coin ? <div className="addr-bal" title={`${exact(a.balance, coin.decimals)} ${coin.symbol}`}>{units(a.balance, coin.decimals)} <small>{coin.symbol}</small></div> : <div className="addr-bal muted">…</div>}
+      {a.balance === null ? <div className="addr-bal muted">Not known yet</div> : coin ? <div className="addr-bal" title={`${exact(a.balance, coin.decimals)} ${coin.symbol}`}>{units(a.balance, coin.decimals)} <CoinSymbol coin={coin} small /></div> : <div className="addr-bal muted">…</div>}
       {a.balance === null
         ? <p className="small muted">There is no final block to read it at yet.</p>
         : <p className="small muted">as of final block {a.balanceBlock}<Info about="the balance">Read from reth{coin && <>; exact: <span className="num">{exact(a.balance, coin.decimals)} {coin.symbol}</span></>}.</Info></p>}

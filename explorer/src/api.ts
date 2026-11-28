@@ -10,7 +10,8 @@ export interface ApiStatus {
   chainName: string;
   /** The Canton network the chain runs on, as the header names it; null when the explorer has not been told. */
   networkName: string | null;
-  coin: { symbol: string; decimals: number };
+  /** `logo` is the path of the coin's mark on this site when the explorer names one for it; absent from a server older than this page, and null when none is set. */
+  coin: { symbol: string; decimals: number; logo?: string | null };
   /** `programVK`, `rootC` and `file` are the current key, the last range. `keys` lists every key and the block it starts at; a server from before key ranges does not send it. */
   pins: { programVK: string; rootC: string; file: string; keys?: { fromBlock: number; programVK: string; rootC: string; /** The ZisK release the key is under, as 1.3.1, 1.3.2 or 1.4.0; a server from before releases were named does not send it, and the key is 1.3.1's. */ zisk?: string }[] };
   /** True when reth and Canton can be read and every check the index runs passes. */
@@ -200,7 +201,7 @@ export async function getHealth(): Promise<ApiHealth> {
 }
 
 /** A token or verified contract whose name starts with what was typed. */
-export interface SearchMatch { kind: "token" | "contract"; name: string; symbol: string | null; address: string; warning?: string | null; path: string }
+export interface SearchMatch { kind: "token" | "contract"; name: string; symbol: string | null; address: string; warning?: string | null; logo?: string | null; path: string }
 /** What the search found: the page to open (the first match, for a name), and every match when a name matched more than one. */
 export type SearchResult = { found: true; path: string; matches: SearchMatch[] } | { found: false; message: string };
 
@@ -228,7 +229,9 @@ export interface TokenMoves { count: number; more: boolean; first: TokenMove | n
 /** What is known of an address for showing it by name (GET /api/labels): `kind` is null for an address the index holds nothing of; `amount`s of a token are in base units, shown with its `decimals`. */
 export interface Label { address: string; name: string | null; symbol: string | null; kind: "token" | "contract" | "account" | null; standard: string | null; decimals: number | null; verified: boolean;
   /** A warning to show beside the name (a token that carries the symbol of one of Rome's own and is not it); null for any other address. */
-  warning?: string | null }
+  warning?: string | null;
+  /** The path of the token's logo on this site; null or absent where it has none (a token with a warning never has one). */
+  logo?: string | null }
 /** The newest transactions: a page with how many the chain holds (null where the rollups cannot say, and for a filtered list) and when that was counted to. */
 export interface TxsPage extends Page<TxListItem> { total: number | null; totalAsOfBlock: number | null; totalAsOf: string | null }
 export interface TxListItem { hash: string; block: number; index: number; timestamp: number; from: string; to: string | null; value: string; nonce: number; type: number; gasUsed: number; gasPrice: string; success: boolean; created: string | null; methodId: string | null; tokenMoves: TokenMoves | null;
@@ -451,7 +454,7 @@ export interface AddressTransferItem extends TokenTransfer { txHash: string; blo
 /** The indexer's own spelling of a token standard. */
 export type TokenStandard = "ERC-20" | "ERC-721" | "ERC-1155";
 /** What an address holds of a token: `totalSupply` and `decimals` are the token's, null where it has none. */
-export interface Holding { token: string; standard: TokenStandard; name: string | null; symbol: string | null; decimals: number | null; totalSupply: string | null; tokenId: string; value: string; updatedBlock: number }
+export interface Holding { token: string; standard: TokenStandard; name: string | null; symbol: string | null; decimals: number | null; totalSupply: string | null; tokenId: string; value: string; updatedBlock: number; logo?: string | null }
 export interface CoinPoint { block: number; balance: string }
 const of = (a: string, sub = "") => `/api/addresses/${encodeURIComponent(a)}${sub}`;
 export const getAddressList = async (sort: AddressSort, before: string | null, limit = PAGE) => (await call(`/api/addresses?sort=${sort}&limit=${limit}${cursor("before", before)}`, [200])).body as DerivedPage<AddressListItem>;
@@ -465,6 +468,8 @@ export interface TokenListItem extends TokenInfo {
   creator: string | null; creationBlock: number | null; createdAt: string | null; verified: boolean;
   /** A warning to show beside the token (it carries the symbol of one of Rome's own and is not it); null for any other token. */
   warning?: string | null;
+  /** The path of the token's logo on this site; null or absent where it has none. */
+  logo?: string | null;
 }
 export type TokenSort = "holders" | "transfers" | "newest";
 /** One token: `balanceMode` says whether its balances are summed from the Transfer logs ("derived") or read with balanceOf. */

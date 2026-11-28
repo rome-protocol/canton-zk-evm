@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { TokenMark } from "../components/TokenMark.tsx";
 import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { search, type SearchMatch } from "../api.ts";
 import { ErrorCard, LoadingCard, NotFound } from "../components/Cards.tsx";
@@ -15,6 +16,7 @@ function Matches({ matches, q }: { matches: SearchMatch[]; q: string }) {
       <ul className="matches">
         {matches.map((m) => (
           <li key={m.path}>
+            <TokenMark logo={m.kind === "token" ? m.logo : null} size={20} className="tmark" reserve={matches.some((x) => x.logo)} />
             <Link to={m.path}>{m.name}{m.symbol ? ` (${m.symbol})` : ""}</Link>
             <span className="chip chip-kind">{m.kind === "token" ? "Token" : "Contract"}</span>
             {m.warning && <Warn text={m.warning} />}

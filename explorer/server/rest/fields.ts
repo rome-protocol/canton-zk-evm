@@ -10,7 +10,7 @@ export const FIELDS = {
   status: ["chainId", "chainName", "networkName", "coin", "pins", "ok", "starting", "problems", "evm", "canton", "final", "proving", "latest", "signers", "faucet", "publicRpc", "rpcMinTipWei", "ownTraffic", "swapUrl", "bridgeUrl", "notice", "notices", "indexHead", "indexLag", "deriveCursor", "chainInstance", "paidPath"],
   /** The paid path in /api/status, while the buy worker is on: the price and the least buy (Canton Coin, plain decimal text), the party to send to, and `open` or `sold out`. */
   paidPath: ["price", "minBuy", "party", "state"],
-  coin: ["symbol", "decimals"],
+  coin: ["symbol", "decimals", "logo"],
   /** A notice in /api/status while there is one: the text and the two times of the planned work, and the level ("major") and the link when it has them. */
   notice: ["text", "startsAt", "endsAt"],
   noticeLink: ["url", "label"],
@@ -90,7 +90,7 @@ export const REST_FIELDS = {
   /** `amount` is in the token's base units; `decimals` (null where the token's metadata is not held) says how to show it. */
   tokenMove: ["token", "amount", "tokenId", "standard", "decimals"],
   /** What is known of an address for showing it by name: nothing here is guessed, and an address nothing is known of has a null name and symbol. */
-  label: ["address", "name", "symbol", "kind", "standard", "decimals", "verified", "warning"],
+  label: ["address", "name", "symbol", "kind", "standard", "decimals", "verified", "warning", "logo"],
   labels: ["items"],
   /** One transaction: what the pages already have, with the stage 2 fields (null until the block is derived), its place in its block, and the fee caps the sender signed. */
   txDetail: [...FIELDS.tx.filter((f) => f !== "logs"), "derived", "callCount", "revertReason", "index", "maxFeePerGas", "maxPriorityFeePerGas"],
@@ -131,7 +131,7 @@ export const REST_FIELDS = {
   /** A token transfer of an address or of a token, with the transaction it is in. */
   tokenTransferItem: ["txHash", "block", "txIndex", "logIndex", "batchIndex", "methodId", "creation", "timestamp", "token", "standard", "from", "to", "amount", "tokenId"],
   /** What an address holds of one token (or of one id of an ERC-1155), as of the block it last moved. */
-  holding: ["token", "standard", "name", "symbol", "decimals", "totalSupply", "tokenId", "value", "updatedBlock"],
+  holding: ["token", "standard", "name", "symbol", "decimals", "totalSupply", "tokenId", "value", "updatedBlock", "logo"],
   coinPoint: ["block", "balance"],
   /** The contract list: the page, the list's own total and the count of each filter (all, verified, not verified), whatever is asked. */
   contractPage: ["derived", "items", "next", "total", "counts"],
@@ -148,9 +148,9 @@ export const REST_FIELDS = {
     "license", "settings", "files", "abi", "constructorArgs", "libraries", "verifiedAt", "matchNote", "method", "tool",
   ],
   sourceFile: ["path", "content"],
-  tokenItem: ["address", "standard", "name", "symbol", "decimals", "totalSupply", "holderCount", "transferCount", "firstTransferBlock", "gatewayWrapped", "metadataStatus", "creator", "creationBlock", "createdAt", "verified", "warning"],
+  tokenItem: ["address", "standard", "name", "symbol", "decimals", "totalSupply", "holderCount", "transferCount", "firstTransferBlock", "gatewayWrapped", "metadataStatus", "creator", "creationBlock", "createdAt", "verified", "warning", "logo"],
   tokenDetail: [
-    "address", "standard", "name", "symbol", "decimals", "totalSupply", "holderCount", "transferCount", "firstTransferBlock", "gatewayWrapped", "metadataStatus", "creator", "creationBlock", "createdAt", "verified", "warning",
+    "address", "standard", "name", "symbol", "decimals", "totalSupply", "holderCount", "transferCount", "firstTransferBlock", "gatewayWrapped", "metadataStatus", "creator", "creationBlock", "createdAt", "verified", "warning", "logo",
     "totalSupplyBlock", "balanceMode", "derived", "canton", "twin",
   ],
   /** What the gateway holds on Canton of a registered token's instrument and the token's supply, both read at one block (the custody at the ledger offset of its record): the instrument is public, no holding, owner or contract is. */
@@ -178,7 +178,7 @@ export const REST_FIELDS = {
   swapClaim: ["block", "txHash", "legIndex", "updateId", "recordTime"],
   /** What a search found: the page to open, and, for a name, the matches (at most ten). */
   search: ["path", "matches"],
-  searchMatch: ["kind", "name", "symbol", "address", "warning", "path"],
+  searchMatch: ["kind", "name", "symbol", "address", "warning", "logo", "path"],
   /** /api/stats/summary: the numbers of design section 8 over a window, and what is live now. Each nested object has the list below it. */
   statsSummary: [
     "window", "rows", "from", "to", "asOf", "dataSince", "tps", "blockTime", "timeToFinal", "proofTime", "commitTime", "served", "txsPerBlock", "blocks", "txs", "attempts", "fullness",
