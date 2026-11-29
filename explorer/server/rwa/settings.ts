@@ -4,8 +4,11 @@
  */
 export class RwaSettingError extends Error {}
 
-/** Another chain the issuer's token lives on: where to read it, its token and its remote gate, and the route ids on each side of the gate-to-gate messages. */
-export interface RwaChain { name: string; rpcUrl: string; token: string; gate: string; gateRoute: number; remoteRoute: number }
+/**
+ * Another chain the issuer's token lives on: where to read it, its token, and the channels that bring it in. A channel is the remote gate, with the route ids on each side of the gate-to-gate messages (the three are set together or
+ * not at all), and the issuer's CCIP pools. A chain has at least one.
+ */
+export interface RwaChain { name: string; rpcUrl: string; token: string; gate: string | null; gateRoute: number | null; remoteRoute: number | null; pools: string[] }
 /** The KYC provider's name and the link where a holder starts its check; the link is optional. */
 export interface RwaProvider { name: string; url: string | null }
 /** An asset: the issuer's ERC-3643 token on this chain, its issuer gate, the provider its holders are approved by, and the chains it was sent to. */
@@ -14,6 +17,7 @@ export interface RwaConfig { on: boolean; assets: RwaAsset[] }
 
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const NAME_MAX = 60;
+const POOLS_MAX = 10;
 const object = (v: unknown, at: string): Record<string, unknown> => {
   if (v === null || typeof v !== "object" || Array.isArray(v)) throw new RwaSettingError(`EXPLORER_RWA_ASSETS: ${at} must be an object`);
   return v as Record<string, unknown>;
@@ -49,12 +53,28 @@ function provider(v: unknown, at: string): RwaProvider {
   return { name: name(o.name, `${at}.name`), url: o.url === undefined || o.url === null ? null : link(o.url, `${at}.url`, ["https:"]) };
 }
 
+const unset = (v: unknown): boolean => v === undefined || v === null;
+
+function pools(v: unknown, at: string): string[] {
+  if (unset(v)) return [];
+  if (!Array.isArray(v) || v.length > POOLS_MAX) throw new RwaSettingError(`EXPLORER_RWA_ASSETS: ${at} must be a list of at most ${POOLS_MAX} addresses`);
+  const list = v.map((p, i) => address(p, `${at}[${i + 1}]`));
+  if (new Set(list).size !== list.length) throw new RwaSettingError(`EXPLORER_RWA_ASSETS: ${at} names a pool twice`);
+  return list;
+}
+
 function chain(v: unknown, at: string): RwaChain {
   const o = object(v, at);
-  only(o, ["name", "rpcUrl", "token", "gate", "gateRoute", "remoteRoute"], at);
+  only(o, ["name", "rpcUrl", "token", "gate", "gateRoute", "remoteRoute", "pools"], at);
+  const routed = [o.gate, o.gateRoute, o.remoteRoute].filter((x) => !unset(x)).length;
+  if (routed !== 0 && routed !== 3) throw new RwaSettingError(`EXPLORER_RWA_ASSETS: ${at} must have gate, gateRoute and remoteRoute together, or none of them`);
+  const list = pools(o.pools, `${at}.pools`);
+  if (routed === 0 && list.length === 0) throw new RwaSettingError(`EXPLORER_RWA_ASSETS: ${at} must have a gate with its routes, or pools`);
+  const gate = routed === 0 ? null : address(o.gate, `${at}.gate`);
+  if (gate !== null && list.includes(gate)) throw new RwaSettingError(`EXPLORER_RWA_ASSETS: ${at}.pools names the gate`);
   return {
-    name: name(o.name, `${at}.name`), rpcUrl: link(o.rpcUrl, `${at}.rpcUrl`, ["https:", "http:"]), token: address(o.token, `${at}.token`), gate: address(o.gate, `${at}.gate`),
-    gateRoute: route(o.gateRoute, `${at}.gateRoute`), remoteRoute: route(o.remoteRoute, `${at}.remoteRoute`),
+    name: name(o.name, `${at}.name`), rpcUrl: link(o.rpcUrl, `${at}.rpcUrl`, ["https:", "http:"]), token: address(o.token, `${at}.token`), gate,
+    gateRoute: routed === 0 ? null : route(o.gateRoute, `${at}.gateRoute`), remoteRoute: routed === 0 ? null : route(o.remoteRoute, `${at}.remoteRoute`), pools: list,
   };
 }
 

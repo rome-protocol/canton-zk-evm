@@ -3,7 +3,7 @@
  * registries' own state read from reth at the newest final block, with what their logs and calls say (agents, freezes, recoveries, registrations, forced transfers) from the indexer's tables. The
  * card sets the Canton lock the indexer keeps against the wrapped token, the issuer gate, the token on each chain and what is on the way (`server/rwa/backing.ts`). Nothing here writes.
  */
-import { backing as sums, type CapRead, type ChainRead, type Check } from "../rwa/backing.ts";
+import { backing as sums, netOf, type CapRead, type ChainRead, type Check } from "../rwa/backing.ts";
 import { readChain, reader, type Caller, type Read } from "../rwa/reads.ts";
 import { agentsOf, decodeForced, FORCED_SELECTORS, freezesOf, recoveriesOf, registryChanges, TOPIC, type EventRow, type Freeze, type Recovery, type RegistryChange } from "../rwa/replay.ts";
 import type { RwaAsset, RwaConfig, RwaProvider } from "../rwa/settings.ts";
@@ -36,7 +36,7 @@ export interface RwaBacking {
   token: string; through: number; status: "ok" | "red" | "unknown";
   canton: { custody: string; custodyDecimals: number; openReceipts: string; openPayouts: string; fundedClaims: string; net: string; supply: string | null; supplyBlock: number; readAt: string } | null;
   wrapped: { address: string; decimals: number; totalSupply: string; inGate: string } | null;
-  chains: RwaChainState[]; flights: { chain: string; out: string | null; back: string | null }[]; checks: Check[];
+  chains: RwaChainState[]; flights: { chain: string; out: string | null; back: string | null }[]; ccip: { inFlight: string | null } | null; checks: Check[];
 }
 
 export interface RwaRestDeps {
@@ -46,7 +46,7 @@ export interface RwaRestDeps {
   query: Query;
   /** Calls to Ostia's reth as of one block. */
   ostia: (block: number) => Caller;
-  /** Calls to another chain, by its address. */
+  /** Calls to another chain, by its address: one caller for one card, every call at one block of that chain. */
   remote: (url: string) => Caller;
 }
 
@@ -147,25 +147,26 @@ export function createRwaRest({ rwa, chainName, query, ostia, remote }: RwaRestD
     const [wrappedRead, chains, canton, funded] = await Promise.all([
       wrappedAddress === null ? null : Promise.all([read<number>(wrappedAddress, "decimals"), read<bigint>(wrappedAddress, "totalSupply"), read<bigint>(wrappedAddress, "balanceOf", [a.gate])]),
       Promise.all([
-        readChain(ostia(through), { name: chainName, ostia: true, token, gate: a.gate, routes: a.chains.map((c) => c.gateRoute) }),
-        ...a.chains.map((c) => readChain(remote(c.rpcUrl), { ...c, ostia: false, routes: [c.remoteRoute] })),
+        readChain(ostia(through), { name: chainName, ostia: true, token, gate: a.gate, pools: [], routes: a.chains.flatMap((c) => (c.gateRoute === null ? [] : [c.gateRoute])) }),
+        ...a.chains.map((c) => readChain(remote(c.rpcUrl), { ...c, ostia: false, routes: c.remoteRoute === null ? [] : [c.remoteRoute] })),
       ]),
       wrappedAddress === null ? [] : query("select custody::text as custody, open_receipts::text as open_receipts, open_payouts::text as open_payouts, supply::text as supply, supply_block, read_at from gateway_tokens where evm_token = $1", [bytes(wrappedAddress)]),
       wrappedAddress === null ? [] : query(
-        "select coalesce(sum(f.amount), 0)::text as n from canton_funded_claims f join canton_gateway_tokens g on g.contract_id = f.gateway_token where g.evm_token = $1", [bytes(wrappedAddress)],
+        `select coalesce(sum(f.amount), 0)::text as n from canton_funded_claims f join canton_gateway_tokens g on g.contract_id = f.gateway_token
+         where g.evm_token = $1 and not exists (select 1 from gateway_legs d where d.kind = 1 and (d.leg_id, d.account, d.amount, d.token) = (f.claim_id, f.recipient, f.amount, g.evm_token))`, [bytes(wrappedAddress)],
       ),
     ]);
     const wrapped = wrappedAddress !== null && wrappedRead && wrappedRead[0] !== null && wrappedRead[1] !== null && wrappedRead[2] !== null
       ? { address: wrappedAddress, decimals: wrappedRead[0], totalSupply: wrappedRead[1], inGate: wrappedRead[2] } : null;
     const c = canton[0];
     const lock = c ? { custody: BigInt(c.custody), openReceipts: BigInt(c.open_receipts), openPayouts: BigInt(c.open_payouts), fundedClaims: BigInt(funded[0]?.n ?? 0), supply: c.supply == null ? null : BigInt(c.supply) } : null;
-    const out = sums({ canton: lock, wrapped, chains, links: a.chains.map((x) => ({ chain: x.name, gateRoute: x.gateRoute, remoteRoute: x.remoteRoute })) });
+    const out = sums({ canton: lock, wrapped, chains, links: a.chains.flatMap((x) => (x.gateRoute === null || x.remoteRoute === null ? [] : [{ chain: x.name, gateRoute: x.gateRoute, remoteRoute: x.remoteRoute }])) });
     return {
       token, through, status: out.status,
       canton: c && lock && out.canton ? { custody: c.custody, custodyDecimals: CUSTODY_DECIMALS, openReceipts: c.open_receipts, openPayouts: c.open_payouts, fundedClaims: lock.fundedClaims.toString(), net: out.canton.net.toString(), supply: c.supply ?? null, supplyBlock: Number(c.supply_block), readAt: new Date(c.read_at).toISOString() } : null,
       wrapped: wrapped && { address: wrapped.address, decimals: wrapped.decimals, totalSupply: wrapped.totalSupply.toString(), inGate: wrapped.inGate.toString() },
-      chains: chains.map((x: ChainRead): RwaChainState => ({ name: x.name, ostia: x.ostia, decimals: x.decimals, supply: str(x.supply), net: str(x.net), cap: capOut(x.cap), error: x.error })),
-      flights: out.flights.map((f) => ({ chain: f.chain, out: str(f.out), back: str(f.back) })), checks: out.checks,
+      chains: chains.map((x: ChainRead): RwaChainState => ({ name: x.name, ostia: x.ostia, decimals: x.decimals, supply: str(x.supply), net: str(netOf(x)), cap: capOut(x.cap), error: x.error })),
+      flights: out.flights.map((f) => ({ chain: f.chain, out: str(f.out), back: str(f.back) })), ccip: out.ccip && { inFlight: str(out.ccip.inFlight) }, checks: out.checks,
     };
   }
 

@@ -41,7 +41,7 @@ export function rwaRoutes({ rwa }: RwaRouteDeps) {
       status: 200,
       body: pick({
         ...b, canton: b.canton && pick(b.canton, F.rwaCanton), wrapped: b.wrapped && pick(b.wrapped, F.rwaWrapped),
-        chains: b.chains.map((c) => pick({ ...c, cap: c.cap && pick(c.cap, F.rwaCap) }, F.rwaChain)), flights: b.flights.map((f) => pick(f, F.rwaFlight)), checks: b.checks.map((c) => pick(c, F.rwaCheck)),
+        chains: b.chains.map((c) => pick({ ...c, cap: c.cap && pick(c.cap, F.rwaCap) }, F.rwaChain)), flights: b.flights.map((f) => pick(f, F.rwaFlight)), ccip: b.ccip && pick(b.ccip, F.rwaCcip), checks: b.checks.map((c) => pick(c, F.rwaCheck)),
       }, F.rwaBacking),
     }, "composite");
   }

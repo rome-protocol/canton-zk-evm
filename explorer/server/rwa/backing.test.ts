@@ -1,13 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { backing, scale, type BackingInput, type CapRead, type ChainRead } from "./backing.ts";
+import { backing, netOf, scale, type BackingInput, type CapRead, type Channel, type ChainRead } from "./backing.ts";
 
 const GATE = "0x" + "02".repeat(20), RGATE = "0x" + "04".repeat(20), FEED = "0x" + "0f".repeat(20), MODULE = "0x" + "0e".repeat(20);
+const POOL_S = "0x" + "05".repeat(20), POOL_X = "0x" + "06".repeat(20);
+const gate = (address: string, net: bigint | null): Channel => ({ address, kind: "gate", net });
+const pool = (address: string, net: bigint | null): Channel => ({ address, kind: "pool", net });
 const cap = (over: Partial<CapRead> = {}): CapRead => ({ module: MODULE, feed: FEED, channels: [GATE], answer: 1000n, ...over });
 
 /** Canton holds 1,000 (token units 6, wrapped 10): 1,000 in issue, 700 on Ostia, 250 on Sepolia, 50 on the way. All in the token's units. */
 function input(over: Partial<BackingInput> = {}): BackingInput {
-  const ostia: ChainRead = { name: "Ostia", ostia: true, gate: GATE, decimals: 6, supply: 700n, net: 700n, cap: cap({ answer: 700n }), routes: { 1: { out: 300n, in: 0n } }, error: null };
-  const sepolia: ChainRead = { name: "Sepolia", ostia: false, gate: RGATE, decimals: 6, supply: 250n, net: 250n, cap: cap({ channels: [RGATE], answer: 250n }), routes: { 2: { out: 0n, in: 250n } }, error: null };
+  const ostia: ChainRead = { name: "Ostia", ostia: true, decimals: 6, supply: 700n, channels: [gate(GATE, 700n)], cap: cap({ answer: 700n }), routes: { 1: { out: 300n, in: 0n } }, error: null };
+  const sepolia: ChainRead = { name: "Sepolia", ostia: false, decimals: 6, supply: 250n, channels: [gate(RGATE, 250n)], cap: cap({ channels: [RGATE], answer: 250n }), routes: { 2: { out: 0n, in: 250n } }, error: null };
   return {
     canton: { custody: 10_000_000n, openReceipts: 0n, openPayouts: 0n, fundedClaims: 0n, supply: 10_000_000n },
     wrapped: { decimals: 10, totalSupply: 10_000_000n, inGate: 10_000_000n },
@@ -18,6 +21,14 @@ function input(over: Partial<BackingInput> = {}): BackingInput {
 }
 const withChain = (i: BackingInput, name: string, f: (c: ChainRead) => ChainRead): BackingInput => ({ ...i, chains: i.chains.map((c) => (c.name === name ? f(c) : c)) });
 const failed = (i: BackingInput) => backing(i).checks.filter((c) => c.ok === false).map((c) => c.id);
+
+describe("netOf", () => {
+  it("is the sum of a chain's channels, signed, and null when one could not be read", () => {
+    const c = (channels: Channel[]): ChainRead => ({ ...input().chains[1]!, channels });
+    expect(netOf(c([gate(RGATE, 250n), pool(POOL_S, -100n)]))).toBe(150n);
+    expect(netOf(c([gate(RGATE, 250n), pool(POOL_S, null)]))).toBeNull();
+  });
+});
 
 describe("scale", () => {
   it("moves an amount between decimals and refuses one that does not convert exactly", () => {
@@ -69,8 +80,8 @@ describe("the backing of an issuer's token", () => {
   });
 
   it("counts a message back on the way too", () => {
-    let i = withChain(input(), "Sepolia", (c) => ({ ...c, supply: 200n, net: 200n, routes: { 2: { out: 50n, in: 250n } }, cap: cap({ channels: [RGATE], answer: 200n }) }));
-    i = withChain(i, "Ostia", (c) => ({ ...c, net: 700n, routes: { 1: { out: 300n, in: 0n } } }));
+    let i = withChain(input(), "Sepolia", (c) => ({ ...c, supply: 200n, channels: [gate(RGATE, 200n)], routes: { 2: { out: 50n, in: 250n } }, cap: cap({ channels: [RGATE], answer: 200n }) }));
+    i = withChain(i, "Ostia", (c) => ({ ...c, routes: { 1: { out: 300n, in: 0n } } }));
     expect(failed(i)).toEqual([]);
     expect(backing(i).flights).toEqual([{ chain: "Sepolia", out: 50n, back: 50n }]);
   });
@@ -87,7 +98,7 @@ describe("the backing of an issuer's token", () => {
   });
 
   it("is red when the supply is above what the feed allows", () => {
-    expect(failed(withChain(input(), "Sepolia", (c) => ({ ...c, supply: 251n, net: 251n })))).toContain("cap:Sepolia");
+    expect(failed(withChain(input(), "Sepolia", (c) => ({ ...c, supply: 251n, channels: [gate(RGATE, 251n)] })))).toContain("cap:Sepolia");
   });
 
   it("is red when a chain's token has other decimals than Ostia's", () => {
@@ -95,7 +106,7 @@ describe("the backing of an issuer's token", () => {
   });
 
   it("is unknown, not red, when something could not be read and no sum is wrong", () => {
-    const i = withChain(input(), "Sepolia", (c) => ({ ...c, supply: null, net: null, cap: null, routes: null, error: "cannot reach the chain" }));
+    const i = withChain(input(), "Sepolia", (c) => ({ ...c, supply: null, channels: [gate(RGATE, null)], cap: null, routes: null, error: "cannot reach the chain" }));
     const out = backing(i);
     expect(out.status).toBe("unknown");
     expect(out.checks.filter((c) => c.ok === null).map((c) => c.id)).toEqual(expect.arrayContaining(["chain:Sepolia", "route:Sepolia", "total", "cap:Sepolia"]));
@@ -116,5 +127,69 @@ describe("the backing of an issuer's token", () => {
     const out = backing(input({ wrapped: null }));
     expect(out.status).toBe("unknown");
     expect(out.checks.find((c) => c.id === "canton")!.ok).toBeNull();
+  });
+});
+
+/**
+ * The same 1,000 with X Layer testnet added over CCIP: Sepolia has the gate R and the issuer's pool, X Layer testnet has a pool and no gate. 100 went from Sepolia to X Layer testnet, so Sepolia holds 150, X Layer
+ * testnet 100, and the pools' nets are -100 and +100.
+ */
+function ccip(over: { sent?: bigint; arrived?: bigint } = {}): BackingInput {
+  const sent = over.sent ?? 100n, arrived = over.arrived ?? 100n, i = input();
+  const sepolia: ChainRead = { ...i.chains[1]!, supply: 250n - sent, channels: [gate(RGATE, 250n), pool(POOL_S, -sent)], cap: cap({ channels: [RGATE, POOL_S], answer: 250n - sent }) };
+  const xlayer: ChainRead = { name: "X Layer testnet", ostia: false, decimals: 6, supply: arrived, channels: [pool(POOL_X, arrived)], cap: cap({ channels: [POOL_X], answer: arrived }), routes: null, error: null };
+  return { ...i, chains: [i.chains[0]!, sepolia, xlayer] };
+}
+
+describe("a chain that the token reaches over CCIP", () => {
+  it("is ok after a send: Sepolia's supply drops, its gate's net does not, and the pools' nets make up the difference", () => {
+    const out = backing(ccip());
+    expect(failed(ccip())).toEqual([]);
+    expect(out.status).toBe("ok");
+    expect(out.ccip).toEqual({ inFlight: 0n });
+    expect(out.flights).toEqual([{ chain: "Sepolia", out: 50n, back: 0n }]);
+  });
+
+  it("counts what is on the way over CCIP as minus the sum of the pools' nets, and is ok while it is", () => {
+    const out = backing(ccip({ arrived: 0n }));
+    expect(failed(ccip({ arrived: 0n }))).toEqual([]);
+    expect(out.status).toBe("ok");
+    expect(out.ccip).toEqual({ inFlight: 100n });
+  });
+
+  it("is red when the pools minted more than they burnt", () => {
+    expect(failed(ccip({ sent: 0n, arrived: 100n }))).toContain("ccip");
+  });
+
+  it("is red when the token on a chain is not what all its channels say", () => {
+    const i = ccip();
+    expect(failed(withChain(i, "Sepolia", (c) => ({ ...c, supply: 250n })))).toContain("chain:Sepolia");
+    expect(failed(withChain(i, "X Layer testnet", (c) => ({ ...c, supply: 101n })))).toContain("chain:X Layer testnet");
+  });
+
+  it("is red when the supply on the chains and what is on the way is not the backing in the gate", () => {
+    expect(failed({ ...ccip(), wrapped: { decimals: 10, totalSupply: 10_010_000n, inGate: 10_010_000n } })).toContain("total");
+  });
+
+  it("has the cap count every channel the chain has, and refuses one it does not", () => {
+    const i = ccip();
+    expect(failed(withChain(i, "Sepolia", (c) => ({ ...c, cap: cap({ channels: [POOL_S, RGATE], answer: 150n }) })))).toEqual([]);
+    expect(failed(withChain(i, "Sepolia", (c) => ({ ...c, cap: cap({ channels: [RGATE, POOL_S, "0x" + "99".repeat(20)], answer: 150n }) })))).toEqual(["cap:Sepolia"]);
+    expect(failed(withChain(i, "Sepolia", (c) => ({ ...c, cap: cap({ channels: [RGATE], answer: 250n }) })))).toEqual(["cap:Sepolia"]);
+    expect(failed(withChain(i, "X Layer testnet", (c) => ({ ...c, cap: cap({ channels: [GATE], answer: 100n }) })))).toEqual(["cap:X Layer testnet"]);
+  });
+
+  it("is unknown, not red, when a pool's net could not be read", () => {
+    const i = withChain(ccip(), "X Layer testnet", (c) => ({ ...c, channels: [pool(POOL_X, null)] }));
+    const out = backing(i);
+    expect(failed(i)).toEqual([]);
+    expect(out.status).toBe("unknown");
+    expect(out.ccip).toEqual({ inFlight: null });
+    expect(out.checks.filter((c) => c.ok === null).map((c) => c.id)).toEqual(expect.arrayContaining(["chain:X Layer testnet", "ccip", "total"]));
+  });
+
+  it("has no CCIP in flight to say when no chain has a pool", () => {
+    expect(backing(input()).ccip).toBeNull();
+    expect(backing(input()).checks.map((c) => c.id)).not.toContain("ccip");
   });
 });

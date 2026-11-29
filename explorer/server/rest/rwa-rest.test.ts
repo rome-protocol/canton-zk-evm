@@ -8,6 +8,7 @@ import { createRwaRest } from "./rwa-rest.ts";
 
 const token = A(1), GATE = A(2), COMPLIANCE = A(3), MODULE = A(4), FEED = A(5), REGISTRY = A(6), STORAGE = A(7), TOPICS = A(8), ISSUERS = A(9), WRAPPED = A(10);
 const remote_token = A(21), R_GATE = A(22), R_COMPLIANCE = A(23), R_MODULE = A(24), R_FEED = A(25);
+const POOL_S = A(41), POOL_X = A(42), x_token = A(43), X_COMPLIANCE = A(44), X_MODULE = A(45), X_FEED = A(46);
 const KYC = A(30), IDENTITY = A(31), OWNER = A(32), AGENT = A(33);
 const buf = (a: string) => Buffer.from(a.slice(2), "hex");
 const word = (a: string) => Buffer.from(a.slice(2).padStart(64, "0"), "hex");
@@ -15,7 +16,7 @@ const num = (n: bigint) => Buffer.from(n.toString(16).padStart(64, "0"), "hex");
 
 const asset: RwaAsset = {
   token: token, gate: GATE, kycProvider: { name: "Acme KYC", url: "https://kyc.example" },
-  chains: [{ name: "Sepolia", rpcUrl: "https://rpc.sepolia.example", token: remote_token, gate: R_GATE, gateRoute: 1, remoteRoute: 2 }],
+  chains: [{ name: "Sepolia", rpcUrl: "https://rpc.sepolia.example", token: remote_token, gate: R_GATE, gateRoute: 1, remoteRoute: 2, pools: [] }],
 };
 
 /** Ostia as the chain holds it at block 100: a token with a registry, a gate, a wrapped token and a cap. Wrapped has 10 decimals, the token 6. */
@@ -62,11 +63,11 @@ function query(db: Db) {
     return [];
   };
 }
-const make = (db: Db = {}, o: { ostia?: Record<string, Fns>; remote?: Record<string, Fns>; assets?: RwaAsset[]; blocks?: number[]; urls?: string[] } = {}) =>
+const make = (db: Db = {}, o: { ostia?: Record<string, Fns>; remote?: Record<string, Fns>; remotes?: Record<string, Record<string, Fns>>; assets?: RwaAsset[]; blocks?: number[]; urls?: string[] } = {}) =>
   createRwaRest({
     rwa: { on: true, assets: o.assets ?? [asset] }, chainName: "Ostia", query: query(db),
     ostia: (block) => { o.blocks?.push(block); return fakeChain(o.ostia ?? ostia()); },
-    remote: (url) => { o.urls?.push(url); return fakeChain(o.remote ?? sepolia()); },
+    remote: (url) => { o.urls?.push(url); return fakeChain(o.remotes?.[url] ?? o.remote ?? sepolia()); },
   });
 
 describe("the ERC-3643 view", () => {
@@ -193,5 +194,67 @@ describe("the backing card", () => {
     const canton = seen.filter((s) => /from gateway_tokens|from canton_funded_claims/.test(s.sql));
     expect(canton).toHaveLength(2);
     for (const c of canton) expect(c.values).toEqual([buf(WRAPPED)]);
+  });
+});
+
+describe("the backing card of a token that is also on X Layer testnet over CCIP", () => {
+  const SEPOLIA = "https://rpc.sepolia.example", XLAYER = "https://rpc.xlayer.example";
+  const both: RwaAsset = {
+    ...asset,
+    chains: [
+      { name: "Sepolia", rpcUrl: SEPOLIA, token: remote_token, gate: R_GATE, gateRoute: 1, remoteRoute: 2, pools: [POOL_S] },
+      { name: "X Layer testnet", rpcUrl: XLAYER, token: x_token, gate: null, gateRoute: null, remoteRoute: null, pools: [POOL_X] },
+    ],
+  };
+  /** 100 went from Sepolia to X Layer testnet: Sepolia holds 150 (its gate's net is still 250, its pool's -100) and X Layer testnet 100. */
+  const remotes = (sent: bigint, arrived: bigint): Record<string, Record<string, Fns>> => ({
+    [SEPOLIA]: sepolia({
+      [remote_token]: { decimals: () => 6, totalSupply: () => 250n - sent, compliance: () => R_COMPLIANCE },
+      [POOL_S]: { netInflow: () => -sent },
+      [R_FEED]: { channels: () => [R_GATE, POOL_S], latestRoundData: () => [1n, 250n - sent, 1n, 1n, 1n] },
+    }),
+    [XLAYER]: {
+      [x_token]: { decimals: () => 6, totalSupply: () => arrived, compliance: () => X_COMPLIANCE },
+      [POOL_X]: { netInflow: () => arrived },
+      [X_COMPLIANCE]: { getModules: () => [X_MODULE] },
+      [X_MODULE]: { feeds: (c: string) => (c.toLowerCase() === X_COMPLIANCE ? X_FEED : "0x" + "00".repeat(20)) },
+      [X_FEED]: { channels: () => [POOL_X], latestRoundData: () => [1n, arrived, 1n, 1n, 1n] },
+    },
+  });
+
+  it("is ok after a send, reads each chain at its own address, and does not ask a chain with no gate for gate counts", async () => {
+    const urls: string[] = [];
+    const b = (await make({}, { assets: [both], remotes: remotes(100n, 100n), urls }).backing(token))!;
+    expect(new Set(urls)).toEqual(new Set([SEPOLIA, XLAYER]));
+    expect(b.checks.filter((c) => c.ok !== true).map((c) => c.id)).toEqual([]);
+    expect(b.status).toBe("ok");
+    expect(b.chains.map((c) => [c.name, c.supply, c.net])).toEqual([["Ostia", "700", "700"], ["Sepolia", "150", "150"], ["X Layer testnet", "100", "100"]]);
+    expect(b.flights).toEqual([{ chain: "Sepolia", out: "50", back: "0" }]);
+    expect(b.ccip).toEqual({ inFlight: "0" });
+  });
+
+  it("counts what is on the way over CCIP, and is ok while it is", async () => {
+    const b = (await make({}, { assets: [both], remotes: remotes(100n, 0n) }).backing(token))!;
+    expect(b.status).toBe("ok");
+    expect(b.ccip).toEqual({ inFlight: "100" });
+  });
+
+  it("is red when the pools minted more than they burnt", async () => {
+    const b = (await make({}, { assets: [both], remotes: remotes(0n, 100n) }).backing(token))!;
+    expect(b.status).toBe("red");
+    expect(b.checks.find((c) => c.id === "ccip")!.ok).toBe(false);
+  });
+
+  it("has no CCIP to say where no chain lists a pool", async () => {
+    expect((await make().backing(token))!.ccip).toBeNull();
+  });
+});
+
+describe("the funded claims the card nets", () => {
+  it("are the ones not yet redeemed: a claim that a deposit of its id, recipient, amount and token redeemed is left out", async () => {
+    const seen: { sql: string; values: unknown[] }[] = [];
+    await make({ seen }).backing(token);
+    const sql = seen.find((s) => /from canton_funded_claims/.test(s.sql))!.sql.replace(/\s+/g, " ");
+    expect(sql).toMatch(/not exists \(select 1 from gateway_legs d where d\.kind = 1 and \(d\.leg_id, d\.account, d\.amount, d\.token\) = \(f\.claim_id, f\.recipient, f\.amount, g\.evm_token\)\)/);
   });
 });

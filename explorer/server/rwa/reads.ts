@@ -81,21 +81,22 @@ export async function readCap(read: Read, token: string): Promise<CapRead | null
   return { module: null, feed: null, channels: null, answer: null };
 }
 
-/** What a chain is read for: its token, its gate, and the ids of the gate's routes whose counts are wanted. */
-export interface ChainTarget { name: string; ostia: boolean; token: string; gate: string; routes: number[] }
+/** What a chain is read for: its token, its gate (null where it has none) and the ids of the gate's routes whose counts are wanted, and the issuer's CCIP pools. */
+export interface ChainTarget { name: string; ostia: boolean; token: string; gate: string | null; pools: string[]; routes: number[] }
 
 /** A chain's reads. A chain that cannot be reached is returned with its `error` and no number; a number the contract does not answer is null. */
 export async function readChain(call: Caller, t: ChainTarget): Promise<ChainRead> {
   const read = reader(call);
-  const empty: ChainRead = { name: t.name, ostia: t.ostia, gate: t.gate, decimals: null, supply: null, net: null, cap: null, routes: null, error: "cannot be read right now" };
+  const channels = [...(t.gate === null ? [] : [{ address: t.gate, kind: "gate" as const }]), ...t.pools.map((address) => ({ address, kind: "pool" as const }))];
+  const empty: ChainRead = { name: t.name, ostia: t.ostia, decimals: null, supply: null, channels: channels.map((k) => ({ ...k, net: null })), cap: null, routes: null, error: "cannot be read right now" };
   try {
-    const [decimals, supply, net, cap, routes] = await Promise.all([
-      read<number>(t.token, "decimals"), read<bigint>(t.token, "totalSupply"), read<bigint>(t.gate, "netInflow"), readCap(read, t.token),
-      Promise.all(t.routes.map(async (id) => [id, await read<bigint>(t.gate, "routeOut", [BigInt(id)]), await read<bigint>(t.gate, "routeIn", [BigInt(id)])] as const)),
+    const [decimals, supply, nets, cap, routes] = await Promise.all([
+      read<number>(t.token, "decimals"), read<bigint>(t.token, "totalSupply"), Promise.all(channels.map((k) => read<bigint>(k.address, "netInflow"))), readCap(read, t.token),
+      t.gate === null ? null : Promise.all(t.routes.map(async (id) => [id, await read<bigint>(t.gate!, "routeOut", [BigInt(id)]), await read<bigint>(t.gate!, "routeIn", [BigInt(id)])] as const)),
     ]);
-    const counted = routes.every(([, out, back]) => out !== null && back !== null);
+    const counted = routes !== null && routes.every(([, out, back]) => out !== null && back !== null);
     return {
-      name: t.name, ostia: t.ostia, gate: t.gate, decimals, supply, net, cap, error: null,
+      name: t.name, ostia: t.ostia, decimals, supply, channels: channels.map((k, i) => ({ ...k, net: nets[i]! })), cap, error: null,
       routes: counted ? Object.fromEntries(routes.map(([id, out, back]) => [id, { out: out!, in: back! }])) : null,
     };
   } catch (e) {
@@ -108,20 +109,30 @@ export async function readChain(call: Caller, t: ChainTarget): Promise<ChainRead
 const REMOTE_MAX_BYTES = 64 * 1024;
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 
-/** Reads another chain with `eth_call` at its latest block, and no other method. */
+/**
+ * Reads another chain with `eth_call`, every call at one block: the chain's `eth_blockNumber`, read once on the first call, so a mint or a burn between the calls, or a node behind a balancer that is a block behind, cannot
+ * make the numbers of one card come from different heights. A block that cannot be read is a chain that cannot be reached. Make one caller for each card; no other method is used.
+ */
 export function remoteCaller(url: string, timeoutMs: number, fetcher: Fetch = fetch): Caller {
   let id = 0;
-  return async (to, data) => {
-    let body: { result?: unknown; error?: { message?: string } };
+  async function rpc(method: string, params: unknown[]): Promise<{ result?: unknown; error?: { message?: string } }> {
     try {
-      const res = await fetcher(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method: "eth_call", params: [{ to, data }, "latest"] }), signal: AbortSignal.timeout(timeoutMs) });
+      const res = await fetcher(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }), signal: AbortSignal.timeout(timeoutMs) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const text = await res.text();
       if (text.length > REMOTE_MAX_BYTES) throw new Error("the answer is too long");
-      body = JSON.parse(text) as typeof body;
+      return JSON.parse(text) as { result?: unknown; error?: { message?: string } };
     } catch (e) {
-      throw new RethError(`eth_call: cannot reach the chain (${(e as Error).message})`);
+      throw new RethError(`${method}: cannot reach the chain (${(e as Error).message})`);
     }
+  }
+  let block: Promise<string> | undefined;
+  const pinned = (): Promise<string> => (block ??= rpc("eth_blockNumber", []).then((body) => {
+    if (typeof body.result !== "string" || !/^0x[0-9a-f]{1,16}$/i.test(body.result)) throw new RethError("eth_blockNumber: the chain did not give a block");
+    return body.result;
+  }));
+  return async (to, data) => {
+    const body = await rpc("eth_call", [{ to, data }, await pinned()]);
     if (body.error) throw new RethError("eth_call: the chain answered an error", true);
     if (typeof body.result !== "string" || !/^0x[0-9a-f]*$/i.test(body.result)) throw new RethError("eth_call: the chain sent a value that is not data");
     return body.result;

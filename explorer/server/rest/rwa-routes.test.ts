@@ -14,7 +14,7 @@ const view: RwaView = {
 const card: RwaBacking = {
   token: token, through: 5, status: "ok", canton: { custody: "1", custodyDecimals: 10, openReceipts: "0", openPayouts: "0", fundedClaims: "0", net: "1", supply: "1", supplyBlock: 4, readAt: "2026-11-29T10:00:00.000Z" },
   wrapped: { address: "0x" + "0e".repeat(20), decimals: 10, totalSupply: "1", inGate: "1" }, chains: [{ name: "Ostia", ostia: true, decimals: 6, supply: "1", net: "1", cap: { module: null, feed: null, channels: null, answer: null }, error: null }],
-  flights: [{ chain: "Sepolia", out: "0", back: "0" }], checks: [{ id: "canton", ok: true, text: "x" }],
+  flights: [{ chain: "Sepolia", out: "0", back: "0" }], ccip: { inFlight: "0" }, checks: [{ id: "canton", ok: true, text: "x" }],
 };
 const rest = { view: async (t: string) => (t === token ? view : undefined), backing: async (t: string) => (t === token ? card : undefined) } as unknown as RwaRest;
 const routes = rwaRoutes({ rwa: rest });
@@ -52,6 +52,7 @@ describe("the ERC-3643 routes", () => {
     expect(keys(b.chains[0])).toEqual([...F.rwaChain].sort());
     expect(keys(b.chains[0].cap)).toEqual([...F.rwaCap].sort());
     expect(keys(b.flights[0])).toEqual([...F.rwaFlight].sort());
+    expect(keys(b.ccip)).toEqual([...F.rwaCcip].sort());
     expect(keys(b.checks[0])).toEqual([...F.rwaCheck].sort());
   });
   it("answer 404 for a token the setting does not list, and 400 for text that is not an address", async () => {

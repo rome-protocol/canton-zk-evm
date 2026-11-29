@@ -152,6 +152,30 @@ describe("the backing card", () => {
     expect(s).toHaveTextContent("No cap is bound");
   });
 
+  it("says what is on the way over CCIP", async () => {
+    await open(rwaView(), rwaBacking({ ccip: { inFlight: "100000000" } }));
+    expect(await backing()).toHaveTextContent("Over CCIP: 100 ACME");
+  });
+
+  it("says that what is on the way over CCIP was not read when a pool could not be", async () => {
+    await open(rwaView(), rwaBacking({ ccip: { inFlight: null }, status: "unknown" }));
+    expect(await backing()).toHaveTextContent("Over CCIP: not read");
+  });
+
+  it("says nothing of CCIP where no chain has a pool", async () => {
+    await open();
+    expect(await backing()).not.toHaveTextContent("CCIP");
+  });
+
+  it("lists a chain that has pools and no gate with the others, and does not say there is no other chain", async () => {
+    const b = rwaBacking({ ccip: { inFlight: "0" }, flights: [] });
+    b.chains.push({ name: "X Layer testnet", ostia: false, decimals: 6, supply: "100000000", net: "100000000", cap: null, error: null });
+    await open(rwaView(), b);
+    const s = await backing();
+    expect(within(s).getByRole("table", { name: "Backing by chain" })).toHaveTextContent("X Layer testnet");
+    expect(s).not.toHaveTextContent("No other chain");
+  });
+
   it("says there is no Canton read yet when the indexer has none", async () => {
     await open(rwaView(), rwaBacking({ canton: null, status: "unknown" }));
     expect(await backing()).toHaveTextContent("The Canton lock has not been read yet.");

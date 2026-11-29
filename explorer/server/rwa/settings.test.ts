@@ -29,7 +29,13 @@ describe("EXPLORER_RWA_ASSETS", () => {
     const chain = { name: "Sepolia", rpcUrl: "https://rpc.sepolia.example/", token: A(3), gate: A(4), gateRoute: 1, remoteRoute: 2 };
     const out = parse({ EXPLORER_RWA: "1", EXPLORER_RWA_ASSETS: JSON.stringify([asset({ kycProvider: { name: "Acme KYC", url: "https://kyc.example/start" }, chains: [chain] })]) });
     expect(out.assets[0]!.kycProvider).toEqual({ name: "Acme KYC", url: "https://kyc.example/start" });
-    expect(out.assets[0]!.chains).toEqual([{ ...chain, rpcUrl: "https://rpc.sepolia.example" }]);
+    expect(out.assets[0]!.chains).toEqual([{ ...chain, rpcUrl: "https://rpc.sepolia.example", pools: [] }]);
+  });
+  it("reads a chain that has the issuer's CCIP pools and no gate routes, and a chain that has both", () => {
+    const pool = { name: "X Layer testnet", rpcUrl: "https://rpc.xlayer.example", token: A(6), pools: [A(7).toUpperCase().replace("0X", "0x")] };
+    const both = { name: "Sepolia", rpcUrl: "https://rpc.sepolia.example", token: A(3), gate: A(4), gateRoute: 1, remoteRoute: 2, pools: [A(8), A(9)] };
+    const out = parse({ EXPLORER_RWA: "1", EXPLORER_RWA_ASSETS: JSON.stringify([asset({ chains: [both, pool] })]) });
+    expect(out.assets[0]!.chains).toEqual([both, { ...pool, gate: null, gateRoute: null, remoteRoute: null, pools: [A(7)] }]);
   });
   it("takes a provider with a name and no link", () => {
     const out = parse({ EXPLORER_RWA: "1", EXPLORER_RWA_ASSETS: JSON.stringify([asset({ kycProvider: { name: "Rome test KYC" } })]) });
@@ -49,6 +55,14 @@ describe("EXPLORER_RWA_ASSETS", () => {
     ["a chain with no name", JSON.stringify([asset({ chains: [{ rpcUrl: "https://r.example", token: A(3), gate: A(4), gateRoute: 1, remoteRoute: 1 }] })])],
     ["a chain rpc that is not http or https", JSON.stringify([asset({ chains: [{ name: "S", rpcUrl: "ftp://r.example", token: A(3), gate: A(4), gateRoute: 1, remoteRoute: 1 }] })])],
     ["a route that is not a whole number above 0", JSON.stringify([asset({ chains: [{ name: "S", rpcUrl: "https://r.example", token: A(3), gate: A(4), gateRoute: 0, remoteRoute: 1 }] })])],
+    ["a chain with neither a gate nor a pool", JSON.stringify([asset({ chains: [{ name: "S", rpcUrl: "https://r.example", token: A(3) }] })])],
+    ["a chain with a gate and no routes", JSON.stringify([asset({ chains: [{ name: "S", rpcUrl: "https://r.example", token: A(3), gate: A(4) }] })])],
+    ["a chain with routes and no gate", JSON.stringify([asset({ chains: [{ name: "S", rpcUrl: "https://r.example", token: A(3), pools: [A(5)], gateRoute: 1, remoteRoute: 2 }] })])],
+    ["a pool that is not an address", JSON.stringify([asset({ chains: [{ name: "S", rpcUrl: "https://r.example", token: A(3), pools: ["pool"] }] })])],
+    ["pools that are not a list", JSON.stringify([asset({ chains: [{ name: "S", rpcUrl: "https://r.example", token: A(3), pools: A(5) }] })])],
+    ["the same pool twice", JSON.stringify([asset({ chains: [{ name: "S", rpcUrl: "https://r.example", token: A(3), pools: [A(5), A(5)] }] })])],
+    ["a pool that is the chain's gate", JSON.stringify([asset({ chains: [{ name: "S", rpcUrl: "https://r.example", token: A(3), gate: A(4), gateRoute: 1, remoteRoute: 2, pools: [A(4)] }] })])],
+    ["more pools than a chain has room for", JSON.stringify([asset({ chains: [{ name: "S", rpcUrl: "https://r.example", token: A(3), pools: Array.from({ length: 11 }, (_, i) => A(20 + i)) }] })])],
     ["a field it does not know", JSON.stringify([asset({ owner: A(5) })])],
   ])("refuses %s, naming the setting", (_, raw) => {
     expect(() => parse({ EXPLORER_RWA: "1", EXPLORER_RWA_ASSETS: raw })).toThrow(/EXPLORER_RWA_ASSETS/);

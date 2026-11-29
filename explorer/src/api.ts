@@ -630,6 +630,7 @@ export interface RwaBacking {
   wrapped: { address: string; decimals: number; totalSupply: string; inGate: string } | null;
   chains: { name: string; ostia: boolean; decimals: number | null; supply: string | null; net: string | null; cap: { module: string | null; feed: string | null; channels: string[] | null; answer: string | null } | null; error: string | null }[];
   flights: { chain: string; out: string | null; back: string | null }[];
+  ccip: { inFlight: string | null } | null;
   checks: { id: string; ok: boolean | null; text: string }[];
 }
 export const getRwa = async (a: string) => (await call(`/api/rwa/${encodeURIComponent(a)}`, [200])).body as RwaView;

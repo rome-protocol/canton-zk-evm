@@ -356,7 +356,7 @@ export const rwaBacking = (over: Partial<RwaBacking> = {}): RwaBacking => ({
     { name: "Ostia", ostia: true, decimals: 6, supply: "700000000", net: "700000000", cap: { module: addr(0x2a), feed: addr(0x2e), channels: [addr(0x2b)], answer: "700000000" }, error: null },
     { name: "Sepolia", ostia: false, decimals: 6, supply: "250000000", net: "250000000", cap: { module: addr(0x2f), feed: addr(0x30), channels: [addr(0x31)], answer: "250000000" }, error: null },
   ],
-  flights: [{ chain: "Sepolia", out: "50000000", back: "0" }],
+  flights: [{ chain: "Sepolia", out: "50000000", back: "0" }], ccip: null,
   checks: [
     { id: "canton", ok: true, text: "The Canton lock, net of the receipts, payouts and funded claims in transit, equals the wrapped token in issue." },
     { id: "gate-holds", ok: true, text: "The issuer gate holds all of the wrapped token in issue." },

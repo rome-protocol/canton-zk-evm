@@ -47,12 +47,13 @@ export function BackingBody({ b, symbol }: { b: RwaBacking; symbol: string | nul
           </>
         ) : <Item label="Wrapped token"><span className="muted">not read</span></Item>}
         <Item label="On the way">
-          {b.flights.length === 0 ? <span className="muted">No other chain.</span>
-            : b.flights.map((f) => (
-              <div key={f.chain}>
-                {f.chain}: {f.out === null || d === null ? "not read" : <><Amount raw={f.out} decimals={d} symbol={symbol} /> out</>} · {f.back === null || d === null ? "not read" : <><Amount raw={f.back} decimals={d} symbol={symbol} /> back</>}
-              </div>
-            ))}
+          {b.flights.length === 0 && b.ccip === null ? <span className="muted">No other chain.</span> : null}
+          {b.flights.map((f) => (
+            <div key={f.chain}>
+              {f.chain}: {f.out === null || d === null ? "not read" : <><Amount raw={f.out} decimals={d} symbol={symbol} /> out</>} · {f.back === null || d === null ? "not read" : <><Amount raw={f.back} decimals={d} symbol={symbol} /> back</>}
+            </div>
+          ))}
+          {b.ccip === null ? null : <div>Over CCIP: {b.ccip.inFlight === null || d === null ? "not read" : <Amount raw={b.ccip.inFlight} decimals={d} symbol={symbol} />}</div>}
         </Item>
       </Kv>
       <div className="scroll">
