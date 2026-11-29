@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { decodeFunctionData, encodeFunctionResult } from "viem";
 import { RethError } from "../reth.ts";
 import { A, fakeChain, type Fns as FakeFns } from "./fake-chain.ts";
+import { backing } from "./backing.ts";
 import { ABI, readCap, readChain, remoteCaller, reader } from "./reads.ts";
 
 const token = A(1), GATE = A(2), COMPLIANCE = A(3), MODULE = A(4), FEED = A(5), POOL = A(6);
@@ -117,6 +118,72 @@ describe("remoteCaller", () => {
     await expect(down(token, "0x")).rejects.toMatchObject({ answered: false });
     const bad = remoteCaller("https://rpc.example", 1000, server((b) => ({ result: head(b) ? "0x1" : 5 })));
     await expect(bad(token, "0x")).rejects.toMatchObject({ answered: false });
+  });
+});
+
+describe("remoteCaller: an error that is not a revert", () => {
+  const atBlock = (reply: (b: any) => Response | Promise<Response>) => async (_u: string, init?: RequestInit) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+    const b = JSON.parse(String(init?.body));
+    return b.method === "eth_blockNumber" ? new Response(JSON.stringify({ id: b.id, result: "0x1" })) : reply(b);
+  };
+  const error = (code: number, message: string) => (b: { id: number }) => new Response(JSON.stringify({ jsonrpc: "2.0", id: b.id, error: { code, message } }));
+  it("is a call that could not be made when a backend behind the balancer has not got the block (geth -32000 header not found)", async () => {
+    for (const [code, message] of [[-32000, "header not found"], [-32000, "missing trie node"], [-32603, "internal error"], [-32005, "rate limited"]] as const) {
+      await expect(remoteCaller("https://rpc.example", 1000, atBlock(error(code, message)))(token, "0x01")).rejects.toMatchObject({ answered: false });
+    }
+  });
+  it("is a call that could not be made when the call times out", async () => {
+    const slow = async (u: string, init?: RequestInit) => {
+      const b = JSON.parse(String(init?.body));
+      if (b.method === "eth_blockNumber") return atBlock(() => new Response())(u, init);
+      return new Promise<Response>((_res, rej) => init?.signal?.addEventListener("abort", () => rej(init.signal!.reason)));
+    };
+    await expect(remoteCaller("https://rpc.example", 20, slow)(token, "0x01")).rejects.toMatchObject({ answered: false });
+  });
+  it("is still an answer when the call reverted, with the code of a revert or the words of one", async () => {
+    for (const [code, message] of [[3, "execution reverted"], [3, "execution reverted: not a feed"], [-32000, "execution reverted"], [-32015, "VM execution error: revert"]] as const) {
+      await expect(remoteCaller("https://rpc.example", 1000, atBlock(error(code, message)))(token, "0x01")).rejects.toMatchObject({ answered: true });
+    }
+  });
+});
+
+describe("a card read through a balancer with a backend that is behind", () => {
+  const remote = (reply: (to: string, fn: string) => Response | Record<string, unknown>) => async (_u: string, init?: RequestInit) => {
+    const b = JSON.parse(String(init?.body));
+    if (b.method === "eth_blockNumber") return new Response(JSON.stringify({ id: b.id, result: "0x1f4" }));
+    const out = reply(b.params[0].to.toLowerCase(), decodeFunctionData({ abi: ABI, data: b.params[0].data }).functionName);
+    return out instanceof Response ? out : new Response(JSON.stringify({ id: b.id, ...out }));
+  };
+  const answers = (to: string, fn: string): Record<string, unknown> => {
+    const fns = fake_(chain())[to];
+    const f = fns && (fns as Record<string, (...a: unknown[]) => unknown>)[fn];
+    return f ? { result: encodeFunctionResult({ abi: ABI, functionName: fn, result: f() } as never) } : { error: { code: 3, message: "execution reverted" } };
+  };
+  const fake_ = (c: Record<string, Fns>) => c as Record<string, Fns>;
+  const target = { name: "Sepolia", ostia: false, token, gate: GATE, pools: [], routes: [] as number[] };
+  const cardOf = (c: Awaited<ReturnType<typeof readChain>>) => backing({ canton: null, wrapped: null, chains: [c], links: [] });
+
+  it("is unknown, not red, when the feeds call gets -32000 header not found: the module is not taken for one with no feed", async () => {
+    const out = await readChain(remoteCaller("https://rpc.example", 1000, remote((to, fn) => (fn === "feeds" ? { error: { code: -32000, message: "header not found" } } : answers(to, fn)))), target);
+    const card = cardOf(out);
+    expect(out.cap).toBeNull();
+    expect(card.checks.find((c) => c.id === "cap:Sepolia")?.ok).toBeNull();
+    expect(card.checks.filter((c) => c.ok === false)).toEqual([]);
+    expect(card.status).toBe("unknown");
+  });
+  it("is unknown, not red, when the call times out", async () => {
+    const out = await readChain(remoteCaller("https://rpc.example", 20, async (u, init) => {
+      const b = JSON.parse(String(init?.body));
+      if (b.method === "eth_blockNumber" || b.params[0].to.toLowerCase() !== MODULE) return remote((to, fn) => answers(to, fn))(u, init);
+      return new Promise<Response>((_res, rej) => init?.signal?.addEventListener("abort", () => rej(init.signal!.reason)));
+    }), target);
+    expect(cardOf(out).checks.filter((c) => c.ok === false)).toEqual([]);
+    expect(cardOf(out).checks.find((c) => c.id === "cap:Sepolia")?.ok).toBeNull();
+  });
+  it("is red when the compliance has no module with a feed, because the modules reverted the call", async () => {
+    const out = await readChain(remoteCaller("https://rpc.example", 1000, remote((to, fn) => (fn === "feeds" ? { error: { code: 3, message: "execution reverted" } } : answers(to, fn)))), target);
+    expect(out.cap).toEqual({ module: null, feed: null, channels: null, answer: null });
+    expect(cardOf(out).checks.find((c) => c.id === "cap:Sepolia")?.ok).toBe(false);
   });
 });
 

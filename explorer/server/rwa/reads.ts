@@ -109,19 +109,23 @@ export async function readChain(call: Caller, t: ChainTarget): Promise<ChainRead
 const REMOTE_MAX_BYTES = 64 * 1024;
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 
+interface RpcBody { result?: unknown; error?: { code?: number; message?: string } }
+/** Whether a JSON-RPC error is the contract's own refusal (code 3, or the words of a revert) and so an answer; any other error (geth's -32000 "header not found" from a backend that is behind, a rate limit, an internal error) is the node's, and the call is not answered. */
+const isRevert = (e: NonNullable<RpcBody["error"]>): boolean => e.code === 3 || /revert/i.test(e.message ?? "");
+
 /**
  * Reads another chain with `eth_call`, every call at one block: the chain's `eth_blockNumber`, read once on the first call, so a mint or a burn between the calls, or a node behind a balancer that is a block behind, cannot
- * make the numbers of one card come from different heights. A block that cannot be read is a chain that cannot be reached. Make one caller for each card; no other method is used.
+ * make the numbers of one card come from different heights. A block that cannot be read is a chain that cannot be reached, and so is a call a node answered with an error that is not a revert. Make one caller for each card; no other method is used.
  */
 export function remoteCaller(url: string, timeoutMs: number, fetcher: Fetch = fetch): Caller {
   let id = 0;
-  async function rpc(method: string, params: unknown[]): Promise<{ result?: unknown; error?: { message?: string } }> {
+  async function rpc(method: string, params: unknown[]): Promise<RpcBody> {
     try {
       const res = await fetcher(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }), signal: AbortSignal.timeout(timeoutMs) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const text = await res.text();
       if (text.length > REMOTE_MAX_BYTES) throw new Error("the answer is too long");
-      return JSON.parse(text) as { result?: unknown; error?: { message?: string } };
+      return JSON.parse(text) as RpcBody;
     } catch (e) {
       throw new RethError(`${method}: cannot reach the chain (${(e as Error).message})`);
     }
@@ -133,7 +137,7 @@ export function remoteCaller(url: string, timeoutMs: number, fetcher: Fetch = fe
   }));
   return async (to, data) => {
     const body = await rpc("eth_call", [{ to, data }, await pinned()]);
-    if (body.error) throw new RethError("eth_call: the chain answered an error", true);
+    if (body.error) throw new RethError(`eth_call: the chain answered an error (${body.error.code ?? "no code"})`, isRevert(body.error));
     if (typeof body.result !== "string" || !/^0x[0-9a-f]*$/i.test(body.result)) throw new RethError("eth_call: the chain sent a value that is not data");
     return body.result;
   };
