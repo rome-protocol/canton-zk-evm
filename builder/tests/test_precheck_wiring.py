@@ -339,7 +339,7 @@ class Held(Checked, Loop):
 
     def test_a_broken_input_tool_holds_nobody_and_the_block_is_made_when_the_tool_works(self):
         ts, plan = self.three()
-        s = self.checked(self.setup({t["from"]: [t] for t in ts}), plan)
+        s = self.checked(self.setup({t["from"]: [t] for t in ts}), plan, max_steps=1000)
         p = self.producer(s)
         self.broken_tool(s)
         for _ in range(3):   # the tool stays broken for several tries: the cool-down is never started
