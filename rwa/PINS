@@ -1,5 +1,5 @@
 # Pinned versions of everything rwa/ builds and tests with. Plain key=value, read by deps.sh and checked by CI.
-# Our sources import none of these: T-REX and ONCHAINID (GPL-3.0) are test dependencies only, and rwa/check-licence.sh fails if a source under src/ imports one.
+# Our sources import none of these: T-REX and ONCHAINID (GPL-3.0) and the bridge contracts (AGPL-3.0) are test dependencies only, and rwa/check-licence.sh fails if a source under src/ imports one.
 FORGE_VERSION=1.5.1
 FORGE_LINUX_AMD64_SHA256=73640b01bd9ed29fdb4965085099371f8cf0dbbec3e2086cf54564efc4dcfe88
 # name=url@commit, one per line below. deps.sh clones each into lib/<name> at exactly that commit.
@@ -12,3 +12,5 @@ DEP_openzeppelin-contracts-upgradeable-4=https://github.com/OpenZeppelin/openzep
 # OpenZeppelin 5.7.0: its interfaces/draft-IERC7786.sol is the ERC-7786 interface that T-REX 5.0.0 imports. A test checks that src/interfaces/IERC7786.sol has the same selectors.
 DEP_openzeppelin-contracts-5=https://github.com/OpenZeppelin/openzeppelin-contracts.git@cab19933c33c2ad1d4c7a84864a3601dddfd16f3
 DEP_forge-std=https://github.com/foundry-rs/forge-std.git@77041d2ce690e692d6e03cc812b57d1ddaa4d505
+# The bridge contracts v12.2.3 (AGPL-3.0), the version that Ostia runs. The tests read its published compiled artifacts (compiled-contracts/*.json) and import none of its source.
+DEP_agglayer-contracts=https://github.com/agglayer/agglayer-contracts.git@110bda5a03e70ee7331bc06407a8e79226d3e520
