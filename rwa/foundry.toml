@@ -12,7 +12,7 @@ cbor_metadata = false
 bytecode_hash = "none"
 # The tests deploy the gateway from ../gateway.
 allow_paths = ["../gateway"]
-fs_permissions = [{ access = "read", path = "out" }]
+fs_permissions = [{ access = "read", path = "out" }, { access = "read", path = "lib/agglayer-contracts/compiled-contracts" }]
 
 [fuzz]
 runs = 256
