@@ -1,0 +1,7 @@
+forge-std/=lib/forge-std/src/
+@onchain-id/solidity/=lib/onchainid/
+@openzeppelin/contracts/=lib/openzeppelin-contracts-4/contracts/
+@openzeppelin/contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable-4/contracts/
+trex/=lib/trex/contracts/
+oz7786/=lib/openzeppelin-contracts-5/contracts/
+gateway/=../gateway/
