@@ -6,6 +6,7 @@ module Zk.IntakeTest where
 
 import DA.Assert ((===))
 import qualified DA.Map as Map
+import qualified DA.TextMap as TM
 import qualified DA.Text as T
 import DA.Time (addRelTime, days)
 import Daml.Script
@@ -225,3 +226,43 @@ testAPayoutCountsAgainstTheWithdrawalQuota = do
   refused "over the withdrawal quota" f $ advance chain "01" [wLine wTkb 6.0 f.u] [payoutLeg f withdrawalId 6.0]
   (_, _) <- submit (asBuilder f) $ advance chain "01" [wLine wTkb 5.0 f.u] [payoutLeg f withdrawalId 5.0]
   pure ()
+
+-- From package 0.7.0: a label of the holder form (`h1:...`) must be the memo that the sender wrote on the transfer.
+holderLabel : Text
+holderLabel = "h1:0x" <> mconcat (replicate 20 "ab") <> ":1"
+
+-- The transfer of `sender` to the gateway, with `memo` (if any) under the key of the standard's reason.
+offerWithMemo : F -> Optional Text -> Script (ContractId TokenTransferOffer)
+offerWithMemo f memo = do
+  t <- transferOf f f.d f.gateway "TKB" 10.0
+  let values = case memo of
+        Some m -> TM.fromList [("splice.lfdecentralizedtrust.org/reason", m)]
+        None -> TM.empty
+  submit (actAs [f.d, f.registry]) $ createCmd TokenTransferOffer with transfer = t with meta = Metadata with values
+
+testAHolderLabelMustBeTheTransfersOwnMemo : Script ()
+testAHolderLabelMustBeTheTransfersOwnMemo = do
+  f <- fixture
+  intake <- makeIntake f
+  none <- offerWithMemo f None
+  gatewayRefused "not the transfer's own memo" f $ accept intake f.token (asInstruction none) holderLabel
+  other <- offerWithMemo f (Some ("h1:0x" <> mconcat (replicate 20 "cd") <> ":1"))
+  gatewayRefused "not the transfer's own memo" f $ accept intake f.token (asInstruction other) holderLabel
+  spaced <- offerWithMemo f (Some (holderLabel <> " "))
+  gatewayRefused "not the transfer's own memo" f $ accept intake f.token (asInstruction spaced) holderLabel
+  query @Receipt f.operator >>= \rs -> length rs === 0
+  good <- offerWithMemo f (Some holderLabel)
+  r <- submit (actAs f.gateway) $ accept intake f.token (asInstruction good) holderLabel
+  Some rc <- queryContractId f.operator r
+  (rc.label, rc.depositId) === (holderLabel, depositIdOf f.d holderLabel)
+
+-- Any other label is taken as before, with or without a memo.
+testAnyOtherLabelIsTakenAsBefore : Script ()
+testAnyOtherLabelIsTakenAsBefore = do
+  f <- fixture
+  intake <- makeIntake f
+  withMemo <- offerWithMemo f (Some "0x44")
+  _ <- submit (actAs f.gateway) $ accept intake f.token (asInstruction withMemo) "m1"
+  noMemo <- offerOf f f.d f.gateway "TKB" 10.0
+  _ <- submit (actAs f.gateway) $ accept intake f.token (asInstruction noMemo) "m2"
+  query @Receipt f.operator >>= \rs -> length rs === 2

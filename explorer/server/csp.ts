@@ -28,25 +28,3 @@ export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
   "referrer-policy": "strict-origin-when-cross-origin",
   "strict-transport-security": "max-age=31536000",
 };
-
-/**
- * One nginx `add_header` line. `always` puts it on every answer, an error too, as the server does. A value nginx would read as something else (a quote, a backslash,
- * a `$` that starts a variable, a line break) is refused, not escaped: none of the values below holds one.
- */
-export function nginxLine(name: string, value: string): string {
-  if (/["\\$\r\n]/.test(value)) throw new Error(`the header ${name} has a character that nginx would read as syntax`);
-  return `add_header ${name} "${value}" always;`;
-}
-
-/**
- * The page's headers as nginx lines (`explorer/run.sh headers`): the policy, the security headers the server puts on every answer, and `nosniff` for the files. They come from
- * the same function and table the server uses, so a static site in front of the pages says what the server says. The policy is the HTML pages' and the others are every answer's:
- * the one who installs the lines puts the policy where the pages are served.
- */
-export function nginxHeaderLines(captchaScriptUrl: string | null = null): string[] {
-  return [
-    nginxLine("content-security-policy", contentSecurityPolicy(captchaScriptUrl)),
-    ...Object.entries(SECURITY_HEADERS).map(([name, value]) => nginxLine(name, value)),
-    nginxLine("x-content-type-options", "nosniff"),
-  ];
-}

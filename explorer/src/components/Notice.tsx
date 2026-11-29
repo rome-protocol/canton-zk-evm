@@ -64,13 +64,3 @@ export function NoticeBanners({ notices, notice }: { notices?: StatusNotice[] | 
   const sorted = [...list.filter((n) => n.level === "major"), ...list.filter((n) => n.level !== "major")];
   return <>{sorted.map((n, i) => <NoticeBanner key={`${i}:${n.startsAt}:${n.text}`} notice={n} />)}</>;
 }
-
-/** The API's pause, as the banner at the top of every page: the sentence the server sent, drawn as text. */
-export function PausedBanner({ text }: { text: string }) {
-  return (
-    <div className="notice now" role="status">
-      <Icon name="warn" size={15} />
-      <p>{text}</p>
-    </div>
-  );
-}
