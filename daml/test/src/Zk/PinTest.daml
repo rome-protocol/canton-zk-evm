@@ -181,7 +181,7 @@ testAChainPinsAtMostMaxPins = do
   let digit k = T.explode "0123456789abcdef" !! k
   let entryOf n = tkbPin f with
         pinInstrument = instr f ("I" <> show n)
-        pinWrapper = T.implode (replicate 38 "0" <> [digit (n / 16), digit (n `mod` 16)])
+        pinWrapper = T.implode (replicate 38 "0" <> [digit (n / 16), digit (n % 16)])
   chain <- foldlA (\c n -> pinOn f c (entryOf n)) f.chain [0 .. maxPins - 1]
   p <- submit (actAs [f.operator, f.gateway]) $ exerciseCmd chain ProposePin with entry = ((tkbPin f) with pinWrapper = wOther)
   a <- submit f.registry $ exerciseCmd p AcceptPin
