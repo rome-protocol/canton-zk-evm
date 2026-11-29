@@ -21,8 +21,8 @@ contract RemoteGate is GateBase {
         return IERC7786Recipient.receiveMessage.selector;
     }
 
-    /// @notice What came in, net of what went back.
-    function netInflow() external view returns (uint256) {
-        return totalIn - totalOut;
+    /// @notice What came in, net of what went back; negative when more went back than came in.
+    function netInflow() external view returns (int256) {
+        return int256(totalIn) - int256(totalOut);
     }
 }

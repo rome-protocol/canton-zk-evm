@@ -19,9 +19,8 @@ contract BackingFeedTest is Test {
         b = new MockChannel();
     }
 
-    function _answer() internal view returns (uint256) {
-        (, int256 answer,,,) = feed.latestRoundData();
-        return uint256(answer);
+    function _answer() internal view returns (int256 answer) {
+        (, answer,,,) = feed.latestRoundData();
     }
 
     function test_aggregatorV3Shape() public {
@@ -98,21 +97,46 @@ contract BackingFeedTest is Test {
         assertEq(feed.owner(), address(1));
     }
 
-    function test_anAnswerAboveTheSignedRangeReverts() public {
-        vm.prank(owner);
+    function test_aSumAboveTheSignedRangeReverts() public {
+        vm.startPrank(owner);
         feed.addChannel(address(a));
-        a.set(uint256(type(int256).max) + 1);
-        vm.expectRevert("answer too large");
+        feed.addChannel(address(b));
+        vm.stopPrank();
+        a.set(type(int256).max);
+        b.set(1);
+        vm.expectRevert();
         feed.latestRoundData();
     }
 
-    function testFuzz_answerIsTheSum(uint128 x, uint128 y) public {
+    function test_aChannelThatIsNegativeTakesFromTheAnswer() public {
+        vm.startPrank(owner);
+        feed.addChannel(address(a));
+        feed.addChannel(address(b));
+        vm.stopPrank();
+        a.set(100);
+        b.set(-40); // the issuer's CCIP pool: 40 sent on to another chain
+        assertEq(_answer(), 60);
+        b.set(-100);
+        assertEq(_answer(), 0);
+    }
+
+    function test_theAnswerIsSignedWhenTheChannelsNetOutflow() public {
+        vm.startPrank(owner);
+        feed.addChannel(address(a));
+        feed.addChannel(address(b));
+        vm.stopPrank();
+        a.set(10);
+        b.set(-25);
+        assertEq(_answer(), -15);
+    }
+
+    function testFuzz_answerIsTheSum(int128 x, int128 y) public {
         vm.startPrank(owner);
         feed.addChannel(address(a));
         feed.addChannel(address(b));
         vm.stopPrank();
         a.set(x);
         b.set(y);
-        assertEq(uint256(_answer()), uint256(x) + uint256(y));
+        assertEq(_answer(), int256(x) + int256(y));
     }
 }

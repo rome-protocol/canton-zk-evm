@@ -6,7 +6,7 @@ import {Owned} from "./Owned.sol";
 import {IAggregatorV3} from "./interfaces/IAggregatorV3.sol";
 import {IBackingChannel} from "./interfaces/IBackingChannel.sol";
 
-/// @notice The backing of the issuer's token on one chain: the sum of the net inflow of the channels the issuer lists, as an AggregatorV3 feed.
+/// @notice The backing of the issuer's token on one chain: the signed sum of the net inflow of the channels the issuer lists, as an AggregatorV3 feed.
 contract BackingFeed is Owned, IAggregatorV3 {
     uint8 public override decimals;
     string public override description;
@@ -50,14 +50,13 @@ contract BackingFeed is Owned, IAggregatorV3 {
         return _channels;
     }
 
-    /// @notice The backing now, read live from the channels; a channel that cannot say reverts the read.
+    /// @notice The backing now, read live from the channels and signed; a channel that cannot say reverts the read.
     function latestRoundData() public view returns (uint80, int256, uint256, uint256, uint80) {
-        uint256 sum;
+        int256 sum;
         for (uint256 i; i < _channels.length; ++i) {
             sum += IBackingChannel(_channels[i]).netInflow();
         }
-        require(sum <= uint256(type(int256).max), "answer too large");
-        return (uint80(block.number), int256(sum), block.timestamp, block.timestamp, uint80(block.number));
+        return (uint80(block.number), sum, block.timestamp, block.timestamp, uint80(block.number));
     }
 
     /// @notice Only the current round exists.

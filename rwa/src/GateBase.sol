@@ -55,6 +55,7 @@ abstract contract GateBase is Owned, IERC7786Recipient, IBackingChannel {
 
     /// @notice Opens or changes route `id`: the gateway that carries its messages, the peer on the other side (an opaque address), the length of a recipient
     /// on that chain, and whether a recipient must be verified for the token here (only for a 20-byte wallet that has the same address on both chains).
+    /// The check is a proxy: it reads only this chain's identity registry, the destination chain's registry decides, and a message to a wallet not approved there waits until that wallet is approved.
     function setRoute(uint256 id, address gateway, bytes calldata peer, uint8 recipientLength, bool preCheck) external onlyOwner {
         require(id != 0 && gateway != address(0) && peer.length != 0 && recipientLength != 0 && (!preCheck || recipientLength == 20), "bad route");
         bytes32 peerHash = keccak256(peer);

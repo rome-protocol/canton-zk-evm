@@ -77,10 +77,10 @@ contract BlockModule is IComplianceModule {
 
 // A channel with a number a test sets.
 contract MockChannel is IBackingChannel {
-    uint256 public value;
+    int256 public value;
     bool public broken;
 
-    function set(uint256 v) external {
+    function set(int256 v) external {
         value = v;
     }
 
@@ -88,7 +88,7 @@ contract MockChannel is IBackingChannel {
         broken = b;
     }
 
-    function netInflow() external view returns (uint256) {
+    function netInflow() external view returns (int256) {
         require(!broken, "broken");
         return value;
     }

@@ -81,7 +81,7 @@ contract IssuerGateTest is TrexFixture {
         assertEq(_bal(alice), 100 * ONE18);
         assertEq(IERC3643Token(s.token).totalSupply(), 100 * ONE18);
         assertEq(IERC3643Token(wrapped).balanceOf(address(g)), 100 * ONE);
-        assertEq(g.netInflow(), 100 * ONE18);
+        assertEq(g.netInflow(), int256(100 * ONE18));
     }
 
     function test_claimIn_anyoneCanClaimButTheLabelFixesTheHolder() public {
@@ -175,7 +175,7 @@ contract IssuerGateTest is TrexFixture {
         _deployOtherDecimals(6);
         g2.claimIn(PARTY, _label(alice), 7 * ONE);
         assertEq(IERC3643Token(g2.issuerToken()).balanceOf(alice), 7e6);
-        assertEq(g2.netInflow(), 7e6);
+        assertEq(g2.netInflow(), int256(7e6));
     }
 
     // ----- redeem
@@ -190,7 +190,7 @@ contract IssuerGateTest is TrexFixture {
         assertEq(_bal(alice), 6 * ONE18);
         assertEq(IERC3643Token(s.token).totalSupply(), 6 * ONE18);
         assertEq(IERC3643Token(wrapped).balanceOf(address(g)), 6 * ONE);
-        assertEq(g.netInflow(), 6 * ONE18);
+        assertEq(g.netInflow(), int256(6 * ONE18));
     }
 
     function test_redeem_thePartyIsBoundToTheWallet() public {
@@ -309,7 +309,18 @@ contract IssuerGateTest is TrexFixture {
         g.forceRedeem(alice, 3 * ONE18, TREASURY);
         assertEq(_bal(alice), 7 * ONE18);
         assertEq(IERC3643Token(wrapped).balanceOf(address(g)), 7 * ONE);
-        assertEq(g.netInflow(), 7 * ONE18);
+        assertEq(g.netInflow(), int256(7 * ONE18));
+    }
+
+    function test_netInflow_isNegativeWhenMoreWentOutThanIsBacked() public {
+        _route(20, false);
+        vm.startPrank(issuer);
+        ITrexCompliance(s.compliance).removeModule(address(cap)); // supply that did not come in through a deposit needs the cap off
+        ITrexToken(s.token).mint(alice, 5 * ONE18);
+        vm.stopPrank();
+        vm.prank(alice);
+        g.sendOut(1, abi.encodePacked(alice), 5 * ONE18);
+        assertEq(g.netInflow(), -5 * int256(ONE18));
     }
 
     function test_forceRedeem_worksForAFrozenHolderAndWhenPaused() public {
@@ -335,7 +346,7 @@ contract IssuerGateTest is TrexFixture {
         assertEq(g.routeOut(1), 4 * ONE18);
         assertEq(g.totalOut(), 4 * ONE18);
         assertEq(IERC3643Token(wrapped).balanceOf(address(g)), 10 * ONE, "the backing never moves");
-        assertEq(g.netInflow(), 6 * ONE18, "what is out on another chain leaves this chain's backing");
+        assertEq(g.netInflow(), int256(6 * ONE18), "what is out on another chain leaves this chain's backing");
         assertEq(mg.count(), 1);
         (address from, bytes memory recipient, bytes memory payload) = mg.sent(0);
         assertEq(from, address(g));
@@ -442,7 +453,7 @@ contract IssuerGateTest is TrexFixture {
         assertEq(_bal(bob), 3 * ONE18);
         assertEq(g.routeIn(1), 3 * ONE18);
         assertEq(g.totalIn(), 3 * ONE18);
-        assertEq(g.netInflow(), 9 * ONE18);
+        assertEq(g.netInflow(), int256(9 * ONE18));
     }
 
     function test_receive_onlyTheRoutesGatewayMayDeliver() public {

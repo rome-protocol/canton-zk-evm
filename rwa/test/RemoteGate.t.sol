@@ -53,9 +53,39 @@ contract RemoteGateTest is TrexFixture {
         assertEq(_bal(alice), 5e18);
         assertEq(r.totalIn(), 5e18);
         assertEq(r.routeIn(1), 5e18);
-        assertEq(r.netInflow(), 5e18);
+        assertEq(r.netInflow(), int256(5e18));
         (, int256 answer,,,) = feed.latestRoundData();
         assertEq(answer, 5e18);
+    }
+
+    function test_netInflow_isNegativeWhenMoreWentBackThanCameIn() public {
+        // 10 reached alice by another route (the issuer's pool, listed in the feed); she sends 4 back over this gate.
+        MockChannel pool = new MockChannel();
+        pool.set(10e18);
+        vm.prank(issuer);
+        feed.addChannel(address(pool));
+        vm.prank(issuer);
+        ITrexToken(s.token).mint(alice, 10e18);
+        vm.prank(alice);
+        r.sendBack(1, abi.encodePacked(alice), 4e18);
+        assertEq(r.netInflow(), -4e18);
+        (, int256 answer,,,) = feed.latestRoundData();
+        assertEq(answer, 6e18);
+    }
+
+    function test_cap_aNegativePoolStopsTheAgentMintingWhatWentOutThroughIt() public {
+        // R took in 100; the issuer's pool sent 40 on to another chain, so the supply here is 60 and only 60 is backed.
+        mg.deliver(address(r), PEER, _payload(alice, 100e18, 1));
+        vm.startPrank(issuer);
+        ITrexToken(s.token).burn(alice, 40e18); // what the pool burns when it sends on
+        MockChannel pool = new MockChannel();
+        pool.set(-40e18);
+        feed.addChannel(address(pool));
+        (, int256 answer,,,) = feed.latestRoundData();
+        assertEq(answer, 60e18);
+        vm.expectRevert("Compliance not followed");
+        ITrexToken(s.token).mint(alice, 1);
+        vm.stopPrank();
     }
 
     function test_receive_onlyTheRoutesGatewayAndPeer() public {
@@ -101,7 +131,7 @@ contract RemoteGateTest is TrexFixture {
         r.sendBack(1, abi.encodePacked(alice), 2e18);
         assertEq(_bal(alice), 3e18);
         assertEq(r.totalOut(), 2e18);
-        assertEq(r.netInflow(), 3e18);
+        assertEq(r.netInflow(), int256(3e18));
         (address from, bytes memory recipient, bytes memory payload) = mg.sent(0);
         assertEq(from, address(r));
         assertEq(recipient, PEER);

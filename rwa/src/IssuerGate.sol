@@ -77,9 +77,9 @@ contract IssuerGate is GateBase {
         emit PartyAllowed(wallet, party, allowed);
     }
 
-    /// @notice The backing on this chain: the wrapped token held here, in the token's units, less what is out on other chains.
-    function netInflow() external view returns (uint256) {
-        return _scale(IWrappedToken(wrappedToken).balanceOf(address(this)), wrappedDecimals, tokenDecimals) + totalIn - totalOut;
+    /// @notice The backing on this chain: the wrapped token held here, in the token's units, less what is out on other chains; negative when more is out than is backed.
+    function netInflow() external view returns (int256) {
+        return int256(_scale(IWrappedToken(wrappedToken).balanceOf(address(this)), wrappedDecimals, tokenDecimals) + totalIn) - int256(totalOut);
     }
 
     function _burnAndWithdraw(address holder, uint256 amount, string calldata party) private {

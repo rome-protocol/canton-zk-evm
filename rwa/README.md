@@ -11,6 +11,8 @@ Contracts for an issuer's ERC-3643 asset that is locked on Canton and issued on 
 
 Messages go through an ERC-7786 gateway that each route names. Every route, party and feed is a setting of the issuer.
 
+The per-route verification pre-check is a proxy: it reads only this chain's identity registry, the destination chain's registry decides, and a message to a wallet not approved there waits until that wallet is approved.
+
 ## Tests
 
 The tests deploy a real T-REX 4.1.3 suite on ONCHAINID 2.2.1. Those are GPL-3.0 test dependencies, never imported by a file under `src/` (`check-licence.sh` fails if one is), and pinned by commit in `PINS`.
