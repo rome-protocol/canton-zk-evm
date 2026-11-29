@@ -23,9 +23,13 @@ otherGateAddr = mconcat (replicate 20 "9f")
 wOther = mconcat (replicate 20 "66")
 
 -- The pin of the fixture's TKB: its wrapper `wTkb`, the gate, and the registry (the instrument's admin).
+-- The instrument of the registry `f.registry` called `name`.
+instr : F -> Text -> H.InstrumentId
+instr f name = H.InstrumentId with admin = f.registry; id = name
+
 tkbPin : F -> PinnedInstrument
 tkbPin f = PinnedInstrument with
-  pinInstrument = H.InstrumentId with admin = f.registry; id = "TKB"; pinWrapper = wTkb; pinGate = gateAddr; pinAdmin = f.registry
+  pinInstrument = instr f "TKB"; pinWrapper = wTkb; pinGate = gateAddr; pinAdmin = f.registry
 
 -- Rome proposes, the admin party accepts, the confirmer records, on `chain`.
 pinOn : F -> ContractId ZkChain -> PinnedInstrument -> Script (ContractId ZkChain)
@@ -45,9 +49,9 @@ pinsOf f chain = do
   Some c <- queryContractId f.operator chain
   pure c.pins
 
--- The refusal of a command by someone, for a reason that contains `why`.
-mustRefuse : Text -> SubmitOptions -> Commands a -> Script ()
-mustRefuse why as cmds = do
+-- The refusal of a command by `as`, for a reason that contains `why`.
+refusedTo : Text -> SubmitOptions -> Commands a -> Script ()
+refusedTo why as cmds = do
   r <- trySubmit as cmds
   case r of
     Left e -> assertMsg ("refused, but not for \"" <> why <> "\": " <> show e) (why `T.isInfixOf` show e)
@@ -136,7 +140,7 @@ testAPinOfAnotherChainIsRefused = do
   other <- fixture
   p <- submit (actAs [f.operator, f.gateway]) $ exerciseCmd f.chain ProposePin with entry = tkbPin f
   a <- submit f.registry $ exerciseCmd p AcceptPin
-  mustRefuse "the proposal is for another chain" (actAs f.confirmer) $ exerciseCmd a RecordPin with chain = other.chain
+  refusedTo "the proposal is for another chain" (actAs f.confirmer) $ exerciseCmd a RecordPin with chain = other.chain
   pure ()
 
 testAPinMustBeWellFormed : Script ()
@@ -145,7 +149,7 @@ testAPinMustBeWellFormed = do
   let e = tkbPin f
   let both = actAs [f.operator, f.gateway]
   forA_ [e with pinWrapper = "33", e with pinWrapper = T.toUpper wTkb <> "0", e with pinGate = "9e", e with pinGate = T.replace "9" "G" gateAddr
-        , e with pinInstrument = H.InstrumentId with admin = f.registry; id = ""
+        , e with pinInstrument = instr f ""
         , e with pinAdmin = f.u] $ \bad ->
     submitMustFail both $ exerciseCmd f.chain ProposePin with entry = bad
   -- and the chain refuses the same entries when they are recorded directly with every authority
@@ -164,10 +168,10 @@ testAnInstrumentOrAWrapperIsPinnedOnce = do
         Left err -> assertMsg ("refused, but not for \"" <> why <> "\": " <> show err) (why `T.isInfixOf` show err)
         Right _ -> abort ("the chain pinned what it should have refused (" <> why <> ")")
   refusedPin "the instrument is pinned already" (tkbPin f)
-  refusedPin "the instrument is pinned already" (tkbPin f with pinWrapper = wOther)
-  refusedPin "the wrapper is pinned already" (tkbPin f with pinInstrument = H.InstrumentId with admin = f.registry; id = "TKC")
+  refusedPin "the instrument is pinned already" ((tkbPin f) with pinWrapper = wOther)
+  refusedPin "the wrapper is pinned already" ((tkbPin f) with pinInstrument = instr f "TKC")
   -- another instrument, another wrapper: a second pin
-  let tkc = tkbPin f with pinInstrument = H.InstrumentId with admin = f.registry; id = "TKC"; pinWrapper = wOther; pinGate = otherGateAddr
+  let tkc = (tkbPin f) with pinInstrument = instr f "TKC"; pinWrapper = wOther; pinGate = otherGateAddr
   c2 <- pinOn f c tkc
   pinsOf f c2 >>= \x -> x === Some [tkbPin f, tkc]
 
@@ -176,12 +180,12 @@ testAChainPinsAtMostMaxPins = do
   f <- fixture
   let digit k = T.explode "0123456789abcdef" !! k
   let entryOf n = tkbPin f with
-        pinInstrument = H.InstrumentId with admin = f.registry; id = "I" <> show n
+        pinInstrument = instr f ("I" <> show n)
         pinWrapper = T.implode (replicate 38 "0" <> [digit (n / 16), digit (n `mod` 16)])
   chain <- foldlA (\c n -> pinOn f c (entryOf n)) f.chain [0 .. maxPins - 1]
-  p <- submit (actAs [f.operator, f.gateway]) $ exerciseCmd chain ProposePin with entry = (tkbPin f with pinWrapper = wOther)
+  p <- submit (actAs [f.operator, f.gateway]) $ exerciseCmd chain ProposePin with entry = ((tkbPin f) with pinWrapper = wOther)
   a <- submit f.registry $ exerciseCmd p AcceptPin
-  mustRefuse "the chain pins at most" (actAs f.confirmer) $ exerciseCmd a RecordPin with chain
+  refusedTo "the chain pins at most" (actAs f.confirmer) $ exerciseCmd a RecordPin with chain
 
 -- ---- a registration through the chain ---------------------------------------------------------------------------------------------
 
@@ -189,9 +193,9 @@ testATokenProposedThroughTheChainIsRegisteredAsBefore : Script ()
 testATokenProposedThroughTheChainIsRegisteredAsBefore = do
   f <- fixture
   let go = submit (actAs [f.operator, f.gateway]) $ exerciseCmd f.chain ProposeToken with
-        evmToken = wOther; instrumentId = H.InstrumentId with admin = f.registry; id = "TKC"; factory = toInterfaceContractId f.reg.rulesCid
+        evmToken = wOther; instrumentId = instr f "TKC"; factory = toInterfaceContractId f.reg.rulesCid
   submitMustFail f.operator $ exerciseCmd f.chain ProposeToken with
-    evmToken = wOther; instrumentId = H.InstrumentId with admin = f.registry; id = "TKC"; factory = toInterfaceContractId f.reg.rulesCid
+    evmToken = wOther; instrumentId = instr f "TKC"; factory = toInterfaceContractId f.reg.rulesCid
   p <- go
   t <- submit f.confirmer $ exerciseCmd p AcceptToken
   Some g <- queryContractId f.operator t
@@ -199,7 +203,7 @@ testATokenProposedThroughTheChainIsRegisteredAsBefore = do
   -- a pin of another instrument does not stand in the way
   c <- pinOn f f.chain (tkbPin f)
   p2 <- submit (actAs [f.operator, f.gateway]) $ exerciseCmd c ProposeToken with
-    evmToken = wOther; instrumentId = H.InstrumentId with admin = f.registry; id = "TKC"; factory = toInterfaceContractId f.reg.rulesCid
+    evmToken = wOther; instrumentId = instr f "TKC"; factory = toInterfaceContractId f.reg.rulesCid
   _ <- submit f.confirmer $ exerciseCmd p2 AcceptToken
   pure ()
 
@@ -207,11 +211,11 @@ testAPinnedInstrumentOrWrapperIsNotProposedAsAToken : Script ()
 testAPinnedInstrumentOrWrapperIsNotProposedAsAToken = do
   f <- pinned =<< fixture
   let propose evm inst = exerciseCmd f.chain ProposeToken with
-        evmToken = evm; instrumentId = H.InstrumentId with admin = f.registry; id = inst; factory = toInterfaceContractId f.reg.rulesCid
+        evmToken = evm; instrumentId = instr f inst; factory = toInterfaceContractId f.reg.rulesCid
   let both = actAs [f.operator, f.gateway]
-  mustRefuse "the instrument is pinned already" both $ propose wOther "TKB"
-  mustRefuse "the instrument is pinned already" both $ propose wTkb "TKB"
-  mustRefuse "the wrapper is pinned already" both $ propose wTkb "TKC"
+  refusedTo "the instrument is pinned already" both $ propose wOther "TKB"
+  refusedTo "the instrument is pinned already" both $ propose wTkb "TKB"
+  refusedTo "the wrapper is pinned already" both $ propose wTkb "TKC"
 
 -- ---- the pin on every leg ---------------------------------------------------------------------------------------------------------
 
@@ -238,7 +242,7 @@ testAnUnpinnedInstrumentIsNotChecked : Script ()
 testAnUnpinnedInstrumentIsNotChecked = do
   f <- fixture
   -- another instrument is pinned; the fixture's TKB is not
-  c <- pinOn f f.chain (tkbPin f with pinInstrument = H.InstrumentId with admin = f.registry; id = "TKC"; pinWrapper = wOther; pinGate = otherGateAddr)
+  c <- pinOn f f.chain ((tkbPin f) with pinInstrument = instr f "TKC"; pinWrapper = wOther; pinGate = otherGateAddr)
   (_, _) <- submit (asBuilder f) $ advance c "01" [depositLine f.deposit1] [depositLeg f]
   holds f.gateway "TKB" >>= \xs -> xs === [10.0]
 
@@ -318,7 +322,7 @@ testAVenueTradeOfAPinnedInstrumentIsRefusedBeforeItSettles = do
 testAVenueTradeOfAnUnpinnedInstrumentSettles : Script ()
 testAVenueTradeOfAnUnpinnedInstrumentSettles = do
   f <- fixture
-  c <- pinOn f f.chain (tkbPin f with pinInstrument = H.InstrumentId with admin = f.registry; id = "TKC"; pinWrapper = wOther; pinGate = otherGateAddr)
+  c <- pinOn f f.chain ((tkbPin f) with pinInstrument = instr f "TKC"; pinWrapper = wOther; pinGate = otherGateAddr)
   venue <- makeVenue
   trade <- makeTrade f venue
   (_, _) <- submit (asBuilderV f venue) $ advance c "01" [tradeLine (venueTradeId venue tradeLabel)] [tradeLeg trade]
