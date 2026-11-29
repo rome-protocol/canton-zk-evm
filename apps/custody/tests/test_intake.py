@@ -450,6 +450,10 @@ class LeavesPending(IntakeCase):
         self.told_reset()
         self.left([instruction(2, meta={memo.REASON_KEY: "for alice"})], "the memo is not one EVM address (0x and 40 hex digits)")
 
+    def test_a_label_that_begins_h1_on_an_unpinned_instrument_is_never_submitted(self):
+        self.left([instruction(1, TKB, "10.0", {memo.REASON_KEY: ADDRESS, memo.LABEL_KEY: f"h1:0x{HOLDER}:1"})], memo.HOLDER_LABEL_REFUSED)
+        self.assertEqual(self.asked, [])
+
     def told_reset(self):
         self.worker.told.clear()
 

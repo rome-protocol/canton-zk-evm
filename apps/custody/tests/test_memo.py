@@ -46,6 +46,12 @@ class AddressMemo(unittest.TestCase):
                 read("0x" + DIGITS, **{memo.LABEL_KEY: label})
         self.assertEqual(read("0x" + DIGITS, **{memo.LABEL_KEY: "x" * memo.MAX_LABEL})[0], "x" * memo.MAX_LABEL)
 
+    def test_a_label_that_begins_with_the_holder_prefix_is_refused(self):
+        for label in (f"h1:0x{DIGITS}:1", "h1:", "h1:anything"):
+            with self.subTest(label=label), self.assertRaisesRegex(memo.Unreadable, "holder"):
+                read("0x" + DIGITS, **{memo.LABEL_KEY: label})
+        self.assertEqual(read("0x" + DIGITS, **{memo.LABEL_KEY: "H1:x"})[0], "H1:x")
+
 
 class RouteMemo(unittest.TestCase):
     def test_a_route_is_its_own_label_and_goes_to_the_router(self):
