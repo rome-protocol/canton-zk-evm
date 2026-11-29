@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Link, useLocation } from "react-router-dom";
-import type { ApiStatus } from "../api.ts";
+import { ApiError, type ApiStatus } from "../api.ts";
 import { bridgeOrigin } from "../bridge-site.ts";
 import { PaintedProvider, usePainted } from "../painted.tsx";
 import { useHealth, useNow, useStatus } from "../useStatus.ts";
@@ -10,7 +10,7 @@ import { useBlocks } from "../stats.ts";
 import { BridgeLink } from "./BridgeLink.tsx";
 import { Icon } from "./Icon.tsx";
 import { OstiaMark } from "./OstiaMark.tsx";
-import { NoticeBanners } from "./Notice.tsx";
+import { NoticeBanners, PausedBanner } from "./Notice.tsx";
 import { SearchBox } from "./SearchBox.tsx";
 
 export { FOOTER_LINE };
@@ -127,7 +127,10 @@ export function Shell({ children }: { children: ReactNode }) {
 }
 
 function ShellBody({ children }: { children: ReactNode }) {
-  const status = useStatus().data;
+  const read = useStatus();
+  const status = read.data;
+  // The API says it is paused (a 503 with `paused: true`): one banner, in the server's own words. It goes with the next answer.
+  const pause = read.error instanceof ApiError && read.error.paused ? read.error.message : null;
   const { pathname, hash } = useLocation();
   const home = pathname === "/";
   const parent = parentPath(pathname);
@@ -160,6 +163,7 @@ function ShellBody({ children }: { children: ReactNode }) {
   useEffect(() => { document.title = title; }, [title]);
   return (
     <div className="page">
+      {pause && <PausedBanner text={pause} />}
       <NoticeBanners notices={status?.notices} notice={status?.notice} />
       {status && <TopBar status={status} />}
       <header ref={header} className={`top${home ? " home" : ""}${folded ? " folded" : ""}`}>
