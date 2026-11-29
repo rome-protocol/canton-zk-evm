@@ -10,6 +10,9 @@ LABEL_KEY = "romeprotocol.com/ostia-label"
 ADDRESS = re.compile(r"0x[0-9a-fA-F]{40}")
 DECIMAL = r"(?:0|[1-9][0-9]*)"   # as the router writes a number: no leading zeros
 ROUTE = re.compile(rf"r1:({DECIMAL}):0x([0-9a-f]{{40}}):({DECIMAL}):({DECIMAL})")   # r1:<network>:<address>:<most fee>:<nonce>
+HOLDER = re.compile(rf"h1:0x([0-9a-f]{{40}}):({DECIMAL})")   # h1:<holder>:<nonce>: the memo of a deposit of a pinned instrument, which is also its label
+HOLDER_NONCE_BITS = 64
+HOLDER_LABEL_REFUSED = "the label begins h1:, which only the holder memo of a pinned instrument may"   # Daml's `Intake_Accept` takes such a label only when it is the memo itself
 ROUTE_BITS = (32, 256, 64)   # the bits of the network, the most fee and the nonce, as the router's Labels.parse takes them
 MAX_LABEL = 200   # characters of an outside party's label that are kept
 
@@ -43,7 +46,7 @@ def route_parts(label: str):
 
 def read(meta: dict, instruction: str, router: str = None) -> tuple:
     """(label, recipient) of a transfer's meta: the memo, which holds one EVM address, or, when `router` (an address) is given, one route text r1:... for it.
-    The label is the memo's own label if it has one, else the instruction's contract id; a route text is its own label. The recipient is 40 lowercase hex digits."""
+    The label is the memo's own label if it has one (never one that begins `h1:`), else the instruction's contract id; a route text is its own label. The recipient is 40 lowercase hex digits."""
     memo = meta.get(REASON_KEY)
     if not isinstance(memo, str) or not memo.strip():
         raise Unreadable("the transfer has no memo")
@@ -59,4 +62,16 @@ def read(meta: dict, instruction: str, router: str = None) -> tuple:
     label = meta.get(LABEL_KEY, instruction)
     if not isinstance(label, str) or not 0 < len(label) <= MAX_LABEL:
         raise Unreadable(f"the label is empty or longer than {MAX_LABEL} characters")
+    if label.startswith("h1:"):
+        raise Unreadable(HOLDER_LABEL_REFUSED)
     return label, recipient
+
+
+def read_holder(meta: dict) -> tuple:
+    """(label, holder) of a deposit of a pinned instrument: the memo must be exactly `h1:0x<holder, 40 lowercase hex digits>:<nonce>`, with no space around it (Daml's `Intake_Accept` compares the label
+    with the memo as written). The label is the memo itself; the holder is 40 lowercase hex digits."""
+    memo = meta.get(REASON_KEY)
+    found = HOLDER.fullmatch(memo) if isinstance(memo, str) else None
+    if not found or int(found.group(2)) >> HOLDER_NONCE_BITS:
+        raise Unreadable("the memo is not a holder memo: h1:0x<holder>:<nonce>")
+    return memo, found.group(1)

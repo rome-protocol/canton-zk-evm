@@ -24,12 +24,13 @@ import claimable
 import limits
 
 PKG = "#canton-zk-evm:Zk.Chain:"
-INTAKE, GATEWAY_TOKEN, RECEIPT, DEPOSIT_REQUEST = PKG + "Intake", PKG + "GatewayToken", PKG + "Receipt", PKG + "DepositRequest"
+INTAKE, GATEWAY_TOKEN, RECEIPT, DEPOSIT_REQUEST, CHAIN = PKG + "Intake", PKG + "GatewayToken", PKG + "Receipt", PKG + "DepositRequest", PKG + "ZkChain"
 TRANSFER_INSTRUCTION = "#splice-api-token-transfer-instruction-v1:Splice.Api.Token.TransferInstructionV1:TransferInstruction"
 WAITING = "TransferPendingReceiverAcceptance"   # the only status in which the receiver may accept
 PREAPPROVAL = "#splice-amulet:Splice.AmuletRules:TransferPreapproval"   # a Canton Coin receiver's standing consent: a transfer to it completes at once, with no offer to refuse
 REJECT_KEY = "romeprotocol.com/ostia-reject-reason"   # in the reject's meta: why
 EMPTY_CONTEXT = {"values": {}}
+IS_VERIFIED = b.keccak256(b"isVerified(address)")[:4]   # the ERC-3643 token's check of a holder
 
 
 class Contexts(b.ChoiceContexts):
@@ -61,10 +62,12 @@ class Contexts(b.ChoiceContexts):
 class Settings:
     """`minimums` is {(instrument admin, instrument id): the least amount, a Fraction}; `router` the address that a route memo's receipt is for, or None; `used` a function from a
     deposit id to whether the gateway has used it already, or None (then only the ids that a Receipt or DepositRequest holds are known to be taken); `ostia` the router's book and
-    router as `claimable.Ostia` reads them, or None (then a route memo is never accepted: its fee and minimum are unknown)."""
+    router as `claimable.Ostia` reads them, or None (then a route memo is never accepted: its fee and minimum are unknown). `pinned_gates` is {a pinned gate (40 hex digits): its ERC-3643 token (40 hex digits)}
+    and `verify` a function (to, data) -> the answer's bytes (an `eth_call` on Ostia), or None: with them a transfer of a pinned instrument is accepted for a holder that the token verifies."""
 
     def __init__(self, gateway: str, registries: dict = None, registry_tokens: dict = None, minimums: dict = None, router: str = None, used=None, ostia: "claimable.Ostia" = None):
         self.gateway, self.registries, self.registry_tokens, self.minimums, self.router, self.used, self.ostia = gateway, registries or {}, registry_tokens or {}, minimums or {}, router, used, ostia
+        self.pinned_gates, self.verify = {}, None   # see above; set after construction
 
 
 def say(line: dict) -> None:
@@ -121,6 +124,26 @@ class Intake:
                 tokens[(t["instrumentId"]["admin"], t["instrumentId"]["id"])] = t
         return intake, tokens
 
+    def pins(self, intake: dict) -> dict:
+        """The chain record's pins (`ZkChain.pins`, from Daml 0.7.0): {(admin, id): (wrapper, gate)}. A chain record of an earlier package, or none, has none."""
+        chains = [c for c in self.ledger.active(CHAIN) if all(c.get(k) == intake.get(k) for k in ("chainId", "operator", "confirmer", "gateway"))]
+        if len(chains) > 1:
+            raise RuntimeError(f"the gateway sees {len(chains)} chain records, not one")
+        return b.pinned_instruments(chains[0]) if chains else {}
+
+    def verified(self, gate: str, holder: str) -> None:
+        """Nothing when the gate's ERC-3643 token verifies the holder (`isVerified(address)`, read live on Ostia), else a memos.Unreadable (not verified) or a RuntimeError (cannot be read: tried again)."""
+        asset = self.settings.pinned_gates.get(gate)
+        if asset is None:
+            raise RuntimeError(f"no token is set for the gate 0x{gate} (--pinned-token)")
+        if self.settings.verify is None:
+            raise RuntimeError("Ostia is not set, so a holder cannot be checked for the gate's token (--ostia-rpc)")
+        answer = self.settings.verify("0x" + asset, IS_VERIFIED + bytes(12) + bytes.fromhex(holder))
+        if len(answer) != 32:
+            raise RuntimeError("the gate's token gave an answer that is not a verdict")
+        if not int.from_bytes(answer, "big"):
+            raise memos.Unreadable("the holder is not verified for the gate's token")
+
     def open_ids(self) -> set:
         """The deposit ids that a receipt or a deposit request holds open now."""
         return {r["depositId"] for template in (RECEIPT, DEPOSIT_REQUEST) for r in self.ledger.active(template) if "depositId" in r}
@@ -160,6 +183,7 @@ class Intake:
         if not candidates:
             return accepted
         intake, registered = self.registered()
+        pins = self.pins(intake)
         taken = None
         contexts = self.contexts(self.settings.registries, self.settings.registry_tokens)
         for cid, transfer in candidates:
@@ -171,7 +195,19 @@ class Intake:
                 least = self.settings.minimums.get((instrument["admin"], instrument["id"]))
                 if least is not None and b.decimal(transfer["amount"]) < least:
                     raise memos.Unreadable("the amount is below the token's minimum")
-                label, recipient = memos.read(((transfer.get("meta") or {}).get("values")) or {}, cid, self.settings.router)
+                meta = ((transfer.get("meta") or {}).get("values")) or {}
+                pin = pins.get((instrument["admin"], instrument["id"]))
+                if pin is not None or any(w == entry["evmToken"] for w, _ in pins.values()):
+                    # A pinned instrument is deposited for its gate alone, by a holder memo, and only for a holder that its token verifies (Daml 0.7.0 refuses every other leg).
+                    if pin is None:
+                        raise memos.Unreadable("the token's wrapper is pinned for another instrument")
+                    if pin[0] != entry["evmToken"]:
+                        raise memos.Unreadable("the instrument is pinned to another wrapper than the token's")
+                    label, holder = memos.read_holder(meta)
+                    recipient = pin[1]
+                    self.verified(recipient, holder)
+                else:
+                    label, recipient = memos.read(meta, cid, self.settings.router)
                 try:
                     self.claimable(entry, transfer, label)
                 except claimable.Refused as e:
@@ -218,6 +254,21 @@ def parse_minimums(items: list, flag: str = "--min-deposit") -> dict:
     return found
 
 
+def parse_pinned_tokens(items: list) -> dict:
+    """{gate: ERC-3643 address} of `0xGATE=0xTOKEN` items, both EVM addresses as 40 lowercase hex digits."""
+    found = {}
+    for item in items:
+        gate, eq, asset = item.partition("=")
+        try:
+            pair = (memos.address_of(gate), memos.address_of(asset)) if eq else None
+        except memos.Unreadable:
+            pair = None
+        if pair is None or pair[0] in found:
+            raise SystemExit(f"--pinned-token is 0xGATE=0xTOKEN (two EVM addresses, one entry for each gate), not {item[:80]!r}")
+        found[pair[0]] = pair[1]
+    return found
+
+
 def parser() -> argparse.ArgumentParser:
     env = os.environ
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -237,6 +288,8 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument("--book", default=env.get("CZE_BOOK_ADDRESS", ""), metavar="0xADDRESS", help="the router's book on Ostia (also CZE_BOOK_ADDRESS): its live fees, minimum and unit decide whether a route memo can be claimed; with --router")
     ap.add_argument("--ostia-rpc", default=env.get("CZE_OSTIA_RPC_URL", ""), metavar="URL", help="Ostia's JSON-RPC: with --gateway-address, a transfer whose deposit id the gateway has used already stays pending; with --router and --book, the book is read for each route memo (also CZE_OSTIA_RPC_URL). Never printed. Default: only the open ids are checked")
     ap.add_argument("--gateway-address", default=env.get("CZE_GATEWAY_ADDRESS", ""), metavar="0xADDRESS", help="the chain's gateway contract on Ostia (also CZE_GATEWAY_ADDRESS)")
+    ap.add_argument("--pinned-token", action="append", default=[x for x in env.get("CZE_PINNED_TOKENS", "").split(",") if x.strip()], metavar="0xGATE=0xTOKEN",
+                    help="the ERC-3643 token of a pinned instrument's gate (repeatable; also CZE_PINNED_TOKENS, comma separated): a transfer of a pinned instrument is accepted only for a holder that this token verifies on Ostia (isVerified). Needs --ostia-rpc")
     ap.add_argument("--payout-offers", action="store_true", default=env.get("CZE_PAYOUT_OFFERS") == "1",
                     help="pay each open Payout as one transfer offer from the gateway (also CZE_PAYOUT_OFFERS=1); needs --work-dir. Default: off")
     ap.add_argument("--offer-hours", type=float, default=float(env.get("CZE_OFFER_HOURS", 24)), metavar="HOURS", help="how long a payout's offer stays open before it is withdrawn and offered again; a rejected offer is offered again after the same time (default 24; also CZE_OFFER_HOURS)")
@@ -310,7 +363,13 @@ def settings_of(args) -> Settings:
         used = gateway_used(args.ostia_rpc, memos.address_of(args.gateway_address)) if args.gateway_address else None
     except memos.Unreadable:
         raise SystemExit("--gateway-address must be an EVM address (0x and 40 hex digits)") from None
-    return Settings(args.gateway_party, registries, b.read_registry_tokens(args.registry_token_file, registries), parse_minimums(args.min_deposit), router, used, ostia)
+    pinned = parse_pinned_tokens(args.pinned_token)
+    if pinned and not args.ostia_rpc:
+        raise SystemExit("--pinned-token needs --ostia-rpc, to read the token")
+    verify = claimable.eth_call(args.ostia_rpc) if args.ostia_rpc else None
+    settings = Settings(args.gateway_party, registries, b.read_registry_tokens(args.registry_token_file, registries), parse_minimums(args.min_deposit), router, used, ostia)
+    settings.pinned_gates, settings.verify = pinned, verify
+    return settings
 
 
 def preapproval_warning(ledger: "b.Ledger", gateway: str, who: str = "gateway") -> None:
