@@ -95,4 +95,41 @@ contract RulesWithGateTest is IssuerGateTest {
         vm.expectRevert("compliance refuses");
         g.redeem(ONE18, PARTY);
     }
+
+    function test_sendOutIsRefusedByTheLockupAndTheDenyListLikeARedemption() public {
+        _fund(alice, 10);
+        _exemptTheGate();
+        _route(20, false);
+        _call(address(lockup), abi.encodeCall(LockupModule.setLockupUntil, (block.timestamp + 1 days)));
+        vm.prank(alice);
+        vm.expectRevert("compliance refuses"); // before the date no holder moves the token, a send to another chain included
+        g.sendOut(1, abi.encodePacked(bob), ONE18);
+        assertEq(_bal(alice), 10 * ONE18, "nothing is burnt");
+        assertEq(g.totalOut(), 0);
+        vm.warp(block.timestamp + 1 days);
+        address[] memory list = new address[](1);
+        list[0] = alice;
+        _call(address(deny), abi.encodeCall(DenyListModule.addToDenyList, (list)));
+        vm.prank(alice);
+        vm.expectRevert("compliance refuses"); // a denied wallet sends nothing, its whole balance included
+        g.sendOut(1, abi.encodePacked(bob), 10 * ONE18);
+        _call(address(deny), abi.encodeCall(DenyListModule.removeFromDenyList, (list)));
+        vm.prank(alice);
+        g.sendOut(1, abi.encodePacked(bob), ONE18);
+        assertEq(g.totalOut(), ONE18);
+    }
+
+    function test_sendOutPassesWhenTheGateIsExemptEvenAtTheHolderMaximum() public {
+        _fund(alice, 10);
+        _fund(bob, 10);
+        _route(20, false);
+        vm.prank(alice);
+        vm.expectRevert("compliance refuses"); // two holders is the maximum, and the gate is not yet exempt as a receiver
+        g.sendOut(1, abi.encodePacked(alice), ONE18);
+        _exemptTheGate();
+        vm.prank(alice);
+        g.sendOut(1, abi.encodePacked(alice), ONE18);
+        assertEq(_bal(alice), 9 * ONE18);
+    }
 }
+

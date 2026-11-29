@@ -567,17 +567,64 @@ contract IssuerGateTest is TrexFixture {
         vm.stopPrank();
     }
 
-    function test_setRoute_aPeerBelongsToOneRoute() public {
+    function test_setRoute_aPeerBelongsToOneRouteForGood() public {
         vm.startPrank(issuer);
         g.setRoute(1, address(mg), hex"01", 20, false);
         vm.expectRevert("route peer in use");
         g.setRoute(2, address(mg), hex"01", 20, false);
-        g.setRoute(1, address(mg), hex"02", 20, false); // changing a route frees its old peer
+        g.setRoute(1, address(mg), hex"02", 20, false); // the peer changes; the old one stays route 1's, for a receipt still in flight from it
+        vm.expectRevert("route peer in use");
         g.setRoute(2, address(mg), hex"01", 32, false);
+        g.setRoute(1, address(mg), hex"01", 20, false); // route 1 can go back to it
         vm.stopPrank();
     }
 
-    function test_closeRoute_stopsSendingAndReceivingButKeepsTheCounters() public {
+    function _beef() internal pure returns (bytes memory) {
+        return abi.encodePacked(address(0xBEEF));
+    }
+
+    function test_setRoute_aReceiptInFlightFromTheFormerPeerStillLandsOnTheRoute() public {
+        _fund(alice, 10);
+        _sendOut(alice, 4 * ONE18); // route 1 to peer 0xBEEF; 4 is out
+        vm.prank(issuer);
+        g.setRoute(1, address(mg), abi.encodePacked(address(0xCAFE)), 20, false); // the peer is replaced while the message is on its way
+        mg.deliver(address(g), _beef(), _payload(bob, 3 * ONE18, 1));
+        assertEq(_bal(bob), 3 * ONE18);
+        assertEq(g.routeIn(1), 3 * ONE18, "counted on the route it was sent over");
+        // still bound by what was sent out on that route
+        vm.expectRevert("above amount sent");
+        mg.deliver(address(g), _beef(), _payload(bob, 2 * ONE18, 2));
+        // the new peer is received too
+        mg.deliver(address(g), abi.encodePacked(address(0xCAFE)), _payload(bob, ONE18, 1));
+        assertEq(g.routeIn(1), 4 * ONE18);
+    }
+
+    function test_setRoute_aReceiptInFlightViaTheFormerGatewayStillLands() public {
+        _fund(alice, 10);
+        _sendOut(alice, 4 * ONE18);
+        MockMessageGateway other = new MockMessageGateway();
+        vm.prank(issuer);
+        g.setRoute(1, address(other), _beef(), 20, false); // the same peer over another gateway
+        mg.deliver(address(g), _beef(), _payload(bob, ONE18, 1)); // the message the old gateway still holds
+        other.deliver(address(g), _beef(), _payload(bob, ONE18, 2));
+        assertEq(g.routeIn(1), 2 * ONE18);
+    }
+
+    function test_setRoute_reusingARouteIdDoesNotCollideWithARecordedNonce() public {
+        _fund(alice, 10);
+        _sendOut(alice, 4 * ONE18);
+        mg.deliver(address(g), _beef(), _payload(bob, ONE18, 1)); // nonce 1 of the first peer is recorded
+        vm.prank(issuer);
+        g.setRoute(1, address(mg), abi.encodePacked(address(0xCAFE)), 20, false); // the id is reused for a new peer, whose counter starts at 1
+        mg.deliver(address(g), abi.encodePacked(address(0xCAFE)), _payload(bob, ONE18, 1));
+        assertEq(g.routeIn(1), 2 * ONE18);
+        vm.expectRevert("nonce used"); // a replay from the same peer is still refused
+        mg.deliver(address(g), abi.encodePacked(address(0xCAFE)), _payload(bob, ONE18, 1));
+        vm.expectRevert("nonce used");
+        mg.deliver(address(g), _beef(), _payload(bob, ONE18, 1));
+    }
+
+    function test_closeRoute_stopsSendingButAReceiptInFlightStillLands() public {
         _fund(alice, 10);
         _sendOut(alice, 4 * ONE18);
         vm.prank(issuer);
@@ -585,9 +632,36 @@ contract IssuerGateTest is TrexFixture {
         vm.prank(alice);
         vm.expectRevert("no route");
         g.sendOut(1, abi.encodePacked(alice), ONE18);
-        vm.expectRevert("unknown sender");
-        mg.deliver(address(g), abi.encodePacked(address(0xBEEF)), _payload(bob, ONE18, 1));
         assertEq(g.routeOut(1), 4 * ONE18);
+        mg.deliver(address(g), _beef(), _payload(bob, 3 * ONE18, 1)); // burnt at the source: it lands and is counted
+        assertEq(_bal(bob), 3 * ONE18);
+        assertEq(g.routeIn(1), 3 * ONE18);
+        vm.expectRevert("unknown sender"); // a peer no route ever named is still refused
+        mg.deliver(address(g), abi.encodePacked(address(0xDEAD)), _payload(bob, ONE18, 1));
+    }
+
+    function test_endInbound_stopsAFormerPeerOnceTheOwnerSaysSo() public {
+        _fund(alice, 10);
+        _sendOut(alice, 4 * ONE18);
+        vm.expectRevert("only owner");
+        g.endInbound(_beef(), address(mg));
+        vm.startPrank(issuer);
+        vm.expectRevert("route is open");
+        g.endInbound(_beef(), address(mg)); // the route still sends to it
+        vm.expectRevert("not received");
+        g.endInbound(abi.encodePacked(address(0xDEAD)), address(mg));
+        g.closeRoute(1);
+        g.endInbound(_beef(), address(mg));
+        vm.expectRevert("not received");
+        g.endInbound(_beef(), address(mg));
+        vm.stopPrank();
+        vm.expectRevert("unknown sender");
+        mg.deliver(address(g), _beef(), _payload(bob, ONE18, 1));
+        // opening the route again receives from it again
+        vm.prank(issuer);
+        g.setRoute(1, address(mg), _beef(), 20, false);
+        mg.deliver(address(g), _beef(), _payload(bob, ONE18, 1));
+        assertEq(_bal(bob), ONE18);
     }
 
     function test_closeRoute_isTheOwnersAlone() public {

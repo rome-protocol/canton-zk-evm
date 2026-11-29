@@ -41,17 +41,19 @@ contract MaxHoldersModule is ReceiverRuleModule {
     }
 
     function moduleTransferAction(address from, address to, uint256 value) external override onlyComplianceCall {
-        if (from == to) return;
+        if (from == to || value == 0) return;
         bytes32 scope = _scope(msg.sender);
         if (_token(msg.sender).balanceOf(to) == value) _holders[scope]++;
         if (_token(msg.sender).balanceOf(from) == 0) _decrement(scope);
     }
 
     function moduleMintAction(address to, uint256 value) external override onlyComplianceCall {
+        if (value == 0) return;
         if (_token(msg.sender).balanceOf(to) == value) _holders[_scope(msg.sender)]++;
     }
 
-    function moduleBurnAction(address from, uint256) external override onlyComplianceCall {
+    function moduleBurnAction(address from, uint256 value) external override onlyComplianceCall {
+        if (value == 0) return;
         if (_token(msg.sender).balanceOf(from) == 0) _decrement(_scope(msg.sender));
     }
 

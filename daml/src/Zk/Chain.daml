@@ -374,7 +374,8 @@ template ZkChain
         create PinProposal with operator; confirmer; gateway; reader; chainId; entry; proposedAt = now
 
     -- A token is proposed through the chain, which refuses an instrument or a wrapper that is pinned already, so a registration never
-    -- opens a pinned instrument or takes a pinned wrapper. The token is accepted by the confirmer as before (`AcceptToken`).
+    -- opens a pinned instrument or takes a pinned wrapper. The token is accepted by the confirmer as before (`AcceptToken`), except the
+    -- registration of a pin's own pair, which `PinAcceptance.RecordPin` accepts with the pin: that pair is proposed before the pin and not accepted.
     nonconsuming choice ProposeToken : ContractId GatewayTokenProposal
       with
         evmToken : Text
@@ -884,12 +885,20 @@ template PinProposal
       controller confirmer
       do pure ()
 
+    -- The instrument's admin party may also turn it down, so a proposal it does not want never waits on Rome.
+    choice DeclinePin : ()
+      controller entry.pinAdmin
+      do pure ()
+
     choice AcceptPin : ContractId PinAcceptance
       controller entry.pinAdmin
       do create PinAcceptance with ..
 
 -- The instrument's admin party has accepted the pin; only the confirmer records it, and `ZkChain.AddPin` needs the admin party's authority, which
--- only this contract brings, so no pin is recorded without the admin party's acceptance.
+-- only this contract brings, so no pin is recorded without the admin party's acceptance. The admin party signs this contract, so it can take its
+-- acceptance back (`RevokePinAcceptance`) as long as the pin is not recorded: an acceptance never expires, and a pin has no removal.
+-- The pin is recorded together with the registration of its own pair: `RecordPin` takes the pair's `GatewayTokenProposal` and accepts it in the same
+-- transaction, so the instrument is never an ordinary open registration between its registration and its pin (`ProposeToken` refuses a pinned pair).
 template PinAcceptance
   with
     operator : Party
@@ -912,14 +921,29 @@ template PinAcceptance
       controller confirmer
       do pure ()
 
-    choice RecordPin : ContractId ZkChain
-      with chain : ContractId ZkChain
+    -- Each signatory can take the contract away, so it never gets stuck (the built-in Archive needs every signatory).
+    choice RevokePinAcceptance : ()
+      controller entry.pinAdmin
+      do pure ()
+
+    -- Records the pin and accepts `registration`, the proposal of the pin's own pair (the entry's instrument and wrapper, of this chain, with its builder),
+    -- after the pin and in the same transaction. Returns the chain and the registration.
+    choice RecordPin : (ContractId ZkChain, ContractId GatewayToken)
+      with
+        chain : ContractId ZkChain
+        registration : ContractId GatewayTokenProposal
       controller confirmer
       do
         c <- fetch chain
         assertMsg "the proposal is for another chain" (c.chainId == chainId && c.operator == operator && c.confirmer == confirmer && c.gateway == gateway)
         waitedOut "the pin" proposedAt c.changeDelay
-        exercise chain AddPin with entry
+        r <- fetch registration
+        assertMsg "the registration is not the pin's own pair on this chain"
+          (r.chainId == chainId && r.operator == operator && r.confirmer == confirmer && r.gateway == gateway && r.builder == c.builder
+            && r.instrumentId == entry.pinInstrument && r.evmToken == entry.pinWrapper)
+        recorded <- exercise chain AddPin with entry
+        token <- exercise registration AcceptToken
+        pure (recorded, token)
 
 -- The operator proposes a new change delay, and the gateway consents to it; the confirmer accepts it on the chain's current contract.
 -- The proposal waits out the delay that is in force when it is accepted, like any other change, so a delay cannot be cut short

@@ -10,7 +10,7 @@ Contracts for an issuer's ERC-3643 asset that is locked on Canton and issued on 
 | `ReserveCapModule` | A compliance module that refuses any mint above the feed. |
 | `OstiaMessageGateway` | An ERC-7786 gateway over the chain's bridge messages. It sends a message to the peer gateway on another chain and, when the message is claimed there, calls the recipient. It moves no tokens and takes no value. Its only setting is a table of chains (id, network id on the bridge, peer gateway, force-update flag) whose rows can be added and never changed or removed. |
 
-Messages go through an ERC-7786 gateway that each route names; a route's peer is the recipient's ERC-7930 address on the other chain (`InteropAddress`). Every route, party and feed is a setting of the issuer.
+A holder's send out on either gate asks the token's compliance first (as a redemption does), so a lockup or the deny list holds on every exit; the issuer exempts the gates as receivers on the receiver rules. A remote gate sends back over a route only what came in over it. A route replaced or closed still receives what is in flight from its former peer until the owner ends it (`endInbound`). Messages go through an ERC-7786 gateway that each route names; a route's peer is the recipient's ERC-7930 address on the other chain (`InteropAddress`). Every route, party and feed is a setting of the issuer.
 
 The per-route verification pre-check is a proxy: it reads only this chain's identity registry, the destination chain's registry decides, and a message to a wallet not approved there waits until that wallet is approved.
 
