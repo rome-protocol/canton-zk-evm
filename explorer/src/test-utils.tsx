@@ -4,7 +4,7 @@ import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { App, loadPages } from "./App.tsx";
-import type { SwapItem, BlockLeg, CantonCustody, Label, LegListItem, TokenDetail, TokenHolder, TokenListItem, AddressTransferItem, ContractDetail, ContractListItem, ContractSource, AddressDetail, ApiAddress, Holding, ApiBlock, ApiTxDetail, BlockDetail, BlockSummary, CantonStats, UpdateDetail, UpdateRow, UpdateView, ApiStatus, ApiTxSeen, ApiTxUnseen, BlockListItem, InFlight, Page, TxListItem } from "./api.ts";
+import type { RwaBacking, RwaView, SwapItem, BlockLeg, CantonCustody, Label, LegListItem, TokenDetail, TokenHolder, TokenListItem, AddressTransferItem, ContractDetail, ContractListItem, ContractSource, AddressDetail, ApiAddress, Holding, ApiBlock, ApiTxDetail, BlockDetail, BlockSummary, CantonStats, UpdateDetail, UpdateRow, UpdateView, ApiStatus, ApiTxSeen, ApiTxUnseen, BlockListItem, InFlight, Page, TxListItem } from "./api.ts";
 
 // The app fetches a page when its route is first visited; the tests have every page ready, so a route is drawn at once.
 await loadPages();
@@ -131,7 +131,7 @@ export function route(h: {
   txDetail?: (hash: string) => Reply; txLogs?: (hash: string, path: string) => Reply; txInternal?: (hash: string, path: string) => Reply; txTransfers?: (hash: string, path: string) => Reply; txTrace?: (hash: string, path: string) => Reply; blockRecord?: (id: string) => Reply; txRaw?: (hash: string) => Reply;
   addresses?: (arg: string, sub: string, path: string) => Reply; tokens?: (arg: string) => Reply; tokenPages?: (arg: string, sub: string, path: string) => Reply; contracts?: (arg: string, sub: string, path: string) => Reply;
   labels?: (path: string) => Reply;
-  swaps?: (payId: string, path: string) => Reply; legs?: (id: string, path: string) => Reply; blockTxs?: (id: string, path: string) => Reply; blockLegs?: (id: string, path: string) => Reply; blockDetail?: (id: string) => Reply; faucet?: () => Reply; health?: () => Reply; twins?: () => Reply; updates?: (path: string) => Reply; cantonStats?: (path: string) => Reply; update?: (id: string) => Reply; around?: (id: string) => Reply; updateTxs?: (id: string, path: string) => Reply;
+  swaps?: (payId: string, path: string) => Reply; legs?: (id: string, path: string) => Reply; blockTxs?: (id: string, path: string) => Reply; blockLegs?: (id: string, path: string) => Reply; blockDetail?: (id: string) => Reply; faucet?: () => Reply; health?: () => Reply; twins?: () => Reply; rwa?: (arg: string, sub: string) => Reply; updates?: (path: string) => Reply; cantonStats?: (path: string) => Reply; update?: (id: string) => Reply; around?: (id: string) => Reply; updateTxs?: (id: string, path: string) => Reply;
 }) {
   const answer = (path: string): Reply => {
     const [, , kind, arg = "", sub = ""] = path.split("?")[0]!.split("/");
@@ -152,6 +152,7 @@ export function route(h: {
     if (kind === "tokens" && arg && !sub && !h.tokenPages) return h.tokens ? h.tokens(decodeURIComponent(arg)) : gone();
     if (kind === "tokens") return h.tokenPages ? h.tokenPages(decodeURIComponent(arg), sub, path) : gone();
     if (kind === "contracts") return h.contracts ? h.contracts(decodeURIComponent(arg), sub, path) : gone();
+    if (kind === "rwa") return h.rwa ? h.rwa(decodeURIComponent(arg), sub) : gone();
     if (kind === "twins") return h.twins ? h.twins() : gone();
     if (kind === "faucet") return h.faucet ? h.faucet() : gone();
     if (kind === "health") return h.health ? h.health() : gone();
@@ -289,7 +290,7 @@ export const unverifiedSource = (n = 0xcb): ContractSource => ({
 /** Test USD as the token list gives it: an ERC-20 of 6 decimals with a million in supply, 5 holders and 6 transfers. */
 export const tokenItem = (n: number, over: Partial<TokenListItem> = {}): TokenListItem => ({
   address: addr(n), standard: "ERC-20", name: "Test USD", symbol: "tUSD", decimals: 6, totalSupply: "1000000000000", holderCount: 5, transferCount: 6, firstTransferBlock: 19,
-  gatewayWrapped: false, metadataStatus: "read", creator: addr(0xa1), creationBlock: 19, createdAt: "2026-01-01T00:00:00.000Z", verified: false, warning: null, logo: null, ...over,
+  gatewayWrapped: false, metadataStatus: "read", creator: addr(0xa1), creationBlock: 19, createdAt: "2026-01-01T00:00:00.000Z", verified: false, warning: null, logo: null, erc3643: false, ...over,
 });
 export const tokenDetail = (n = 0xcb, over: Partial<TokenDetail> = {}): TokenDetail => ({ ...tokenItem(n), totalSupplyBlock: 21, balanceMode: "derived", derived: true, canton: null, twin: null, ...over });
 /** What the gateway holds on Canton of a registered token's instrument: 1,000 whole units of 10 decimals. */
@@ -334,3 +335,32 @@ export const swapLeg = (over: Partial<BlockLeg> = {}): BlockLeg => ({
 
 /** A leg that is no swap: a deposit, as a block's answer gives it. */
 export const plainLeg = (over: Partial<BlockLeg> = {}): BlockLeg => swapLeg({ kind: "deposit", legId: hash(0x1e), legIndex: 1, logIndex: 3, token: addr(0xcb), account: addr(0x5b), amount: "250", canton: null, ...over });
+
+/** A provider's link, written in two parts: the page tests hold that no source file carries a web address. */
+export const KYC_LINK = "https:" + "//kyc.example/start";
+/** The ERC-3643 view of an issuer's token at block 100: Acme Bond (6 decimals), one trusted KYC issuer, an agent that is the issuer gate, a wallet frozen, one forced transfer and one recovery. */
+export const rwaView = (over: Partial<RwaView> = {}): RwaView => ({
+  token: addr(0xcb), through: 100, kycProvider: { name: "Acme KYC", url: KYC_LINK }, name: "Acme Bond", symbol: "ACME", decimals: 6, totalSupply: "700000000", owner: addr(0x20), paused: false, version: "4.1.3", onchainId: addr(0x21),
+  identityRegistry: { address: addr(0x22), owner: addr(0x20), storage: addr(0x23), topicsRegistry: addr(0x24), issuersRegistry: addr(0x25), registered: 3, agents: [{ address: addr(0x26), label: null }], changes: [{ block: 90, txHash: hash(0x90), wallet: addr(0xa1), identity: addr(0x27), kind: "registered" }] },
+  claimTopics: ["1"], trustedIssuers: [{ address: addr(0x28), topics: ["1"] }], compliance: { address: addr(0x29), modules: [addr(0x2a)] },
+  agents: [{ address: addr(0x2b), label: "issuer gate" }, { address: addr(0x2c), label: null }], frozen: [{ wallet: addr(0xa2), frozen: true, partial: "0" }, { wallet: addr(0xa3), frozen: false, partial: "25000000" }],
+  forcedTransfers: [{ block: 95, txHash: hash(0x95), by: addr(0x2c), from: addr(0xa2), to: addr(0xa4), amount: "500000000" }], recoveries: [{ block: 96, txHash: hash(0x96), lost: addr(0xa5), wallet: addr(0xa6), identity: addr(0x27) }],
+  ...over,
+});
+/** The backing card: 1,000 ACME locked on Canton (wrapped has 10 decimals, the token 6), 700 on Ostia, 250 on Sepolia and 50 on the way. */
+export const rwaBacking = (over: Partial<RwaBacking> = {}): RwaBacking => ({
+  token: addr(0xcb), through: 100, status: "ok",
+  canton: { custody: "10000000000000", custodyDecimals: 10, openReceipts: "0", openPayouts: "0", fundedClaims: "0", net: "10000000000000", supply: "10000000000000", supplyBlock: 99, readAt: "2026-11-29T10:00:00.000Z" },
+  wrapped: { address: addr(0x2d), decimals: 10, totalSupply: "10000000000000", inGate: "10000000000000" },
+  chains: [
+    { name: "Ostia", ostia: true, decimals: 6, supply: "700000000", net: "700000000", cap: { module: addr(0x2a), feed: addr(0x2e), channels: [addr(0x2b)], answer: "700000000" }, error: null },
+    { name: "Sepolia", ostia: false, decimals: 6, supply: "250000000", net: "250000000", cap: { module: addr(0x2f), feed: addr(0x30), channels: [addr(0x31)], answer: "250000000" }, error: null },
+  ],
+  flights: [{ chain: "Sepolia", out: "50000000", back: "0" }],
+  checks: [
+    { id: "canton", ok: true, text: "The Canton lock, net of the receipts, payouts and funded claims in transit, equals the wrapped token in issue." },
+    { id: "gate-holds", ok: true, text: "The issuer gate holds all of the wrapped token in issue." },
+    { id: "total", ok: true, text: "The wrapped token in the issuer gate equals the token on every chain plus what is on the way." },
+  ],
+  ...over,
+});

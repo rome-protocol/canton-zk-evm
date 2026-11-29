@@ -38,6 +38,7 @@ const SwapPage = page(() => import("./pages/SwapPage.tsx"), "SwapPage");
 const Search = page(() => import("./pages/Search.tsx"), "Search");
 const ApiDocs = page(() => import("./pages/ApiDocs.tsx"), "ApiDocs");
 const Stats = page(() => import("./pages/Stats.tsx"), "Stats");
+const Rwa = page(() => import("./pages/Rwa.tsx"), "Rwa");
 const Token = page(() => import("./pages/Token.tsx"), "Token");
 const Tokens = page(() => import("./pages/Tokens.tsx"), "Tokens");
 const Twins = page(() => import("./pages/Twins.tsx"), "Twins");
@@ -67,6 +68,7 @@ export function App() {
           <Route path="/address/:addr" element={<Address />} />
           <Route path="/tokens" element={<Tokens />} />
           <Route path="/token/:addr" element={<Token />} />
+          <Route path="/rwa/:addr" element={<Rwa />} />
           <Route path="/twins" element={<Twins />} />
           <Route path="/legs" element={<Legs />} />
           <Route path="/leg/:id" element={<Leg />} />

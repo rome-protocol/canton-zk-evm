@@ -52,7 +52,7 @@ function Row({ t, n, now }: { t: TokenListItem; n: number; now: number }) {
           </div>
         </div>
       </td>
-      <td><span className="chip chip-kind">{t.standard}</span></td>
+      <td><span className="chip chip-kind">{t.erc3643 ? "ERC-3643" : t.standard}</span></td>
       <td className="r"><Supply t={t} /></td>
       <td className="r"><span className="num">{count(t.holderCount)}</span></td>
       <td className="r"><span className="num">{count(t.transferCount)}</span></td>

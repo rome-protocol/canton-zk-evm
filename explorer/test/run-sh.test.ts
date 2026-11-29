@@ -144,6 +144,14 @@ describe.skipIf(!HAS_BASH)("explorer/run.sh start", () => {
     expect(start()).not.toContain("EXPLORER_TOKEN_LOGOS");
   });
 
+  it("passes the ERC-3643 view's two settings to the explorer when they are set, and leaves them out when they are not", () => {
+    const assets = JSON.stringify([{ token: `0x${"01".repeat(20)}`, gate: `0x${"02".repeat(20)}` }]);
+    const cmd = start({ EXPLORER_RWA: "1", EXPLORER_RWA_ASSETS: assets });
+    expect(cmd).toContain(" -e EXPLORER_RWA=1");
+    expect(cmd).toContain(` -e EXPLORER_RWA_ASSETS=${assets}`);
+    expect(start()).not.toContain("EXPLORER_RWA");
+  });
+
   it("gives the explorer container no setting of the Bridge site: the origin is built into the pages", () => {
     const site = "https://bridge.ostia.testnet.romeprotocol.xyz";
     const env = { VITE_BRIDGE_ORIGIN: site, BRIDGE_ORIGIN: site, ACCOUNTS_HEALTH_URL: "http://127.0.0.1:8081/healthz" };
