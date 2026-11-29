@@ -4,7 +4,8 @@
 module Zk.PinTest where
 
 import DA.Assert ((===))
-import DA.Foldable (forA_, foldlM)
+import DA.Action (foldlA)
+import DA.Foldable (forA_)
 import DA.List ((!!))
 import DA.Time (seconds)
 import qualified DA.Text as T
@@ -177,7 +178,7 @@ testAChainPinsAtMostMaxPins = do
   let entryOf n = tkbPin f with
         pinInstrument = H.InstrumentId with admin = f.registry; id = "I" <> show n
         pinWrapper = T.implode (replicate 38 "0" <> [digit (n / 16), digit (n `mod` 16)])
-  chain <- foldlM (\c n -> pinOn f c (entryOf n)) f.chain [0 .. maxPins - 1]
+  chain <- foldlA (\c n -> pinOn f c (entryOf n)) f.chain [0 .. maxPins - 1]
   p <- submit (actAs [f.operator, f.gateway]) $ exerciseCmd chain ProposePin with entry = (tkbPin f with pinWrapper = wOther)
   a <- submit f.registry $ exerciseCmd p AcceptPin
   mustRefuse "the chain pins at most" (actAs f.confirmer) $ exerciseCmd a RecordPin with chain
