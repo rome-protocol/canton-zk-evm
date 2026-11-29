@@ -2,9 +2,14 @@
 # Runs the explorer as a container, beside the chain it shows.
 #
 #   explorer/run.sh setup    make the faucet's key for this run and a genesis that funds it (before the network starts, see below)
-#   explorer/run.sh start    build the image if it needs building, make the database ready, and start the indexer and the explorer
-#   explorer/run.sh stop     stop both (and, on a network that is not persistent, remove the database `start` made: see below)
+#   explorer/run.sh start    build the image if it needs building, make the database ready, and start the indexer and the explorer: `workers`, then `api`
+#   explorer/run.sh workers  the migration, then the indexer and the verifier (when it is on), each replaced; the API is not touched
+#   explorer/run.sh api      the API container alone (EXPLORER_CONTAINER and EXPLORER_PORT name it and its port): the old one of that name stops, the new one starts; no migration, nothing else restarted
+#   explorer/run.sh stop     stop them all (and, on a network that is not persistent, remove the database `start` made: see below)
 #   explorer/run.sh build    only build the image
+#   explorer/run.sh pages <dir>   copy the built pages out of the image into <dir> (an empty folder, or one that does not exist yet)
+#   explorer/run.sh headers  print the pages' Content-Security-Policy and security headers as nginx lines (CAPTCHA_SCRIPT_URL as for the server)
+# `workers` and `api` run the image that is there (`build` or `start` made it, and `pages` reads it) and build none, so the calls of one release all use one image.
 #
 # The faucet's key and funded genesis come first, because reth starts from the genesis:
 #   explorer/run.sh setup
@@ -260,24 +265,61 @@ verifier_args() {
   done
 }
 
-# Everything that names a file is checked while the three containers' arguments are made, and nothing runs before that is done.
-start() {
-  explorer_args; local explorer=("${ARGS[@]}")
-  indexer_args; local indexer=("${ARGS[@]}")
-  local verifier=()
-  if [ "${EXPLORER_VERIFIER:-0}" = 1 ]; then verifier_args; verifier=("${ARGS[@]}"); fi
+# Everything that names a file is checked while the containers' arguments are made, and nothing runs before that is done.
+# `what` is "both" (start), "workers" (the migration, the indexer, the verifier) or "api" (the explorer's container alone). Each half needs only its own files.
+launch() {   # <both|workers|api>
+  local what=$1 explorer=() indexer=() verifier=()
+  if [ "$what" != workers ]; then explorer_args; explorer=("${ARGS[@]}"); fi
+  if [ "$what" != api ]; then
+    indexer_args; indexer=("${ARGS[@]}")
+    if [ "${EXPLORER_VERIFIER:-0}" = 1 ]; then verifier_args; verifier=("${ARGS[@]}"); fi
+  fi
+  [ "$what" = both ] || have_image
   database   # may start the database, which makes the password file the next lines mount
-  ARGS=("${explorer[@]}"); database_args; explorer=("${ARGS[@]}")
-  ARGS=("${indexer[@]}"); database_args; indexer=("${ARGS[@]}")
-  if [ "${EXPLORER_VERIFIER:-0}" = 1 ]; then ARGS=("${verifier[@]}"); database_args; verifier=("${ARGS[@]}"); fi
-  ARGS=(run --rm "${HARDEN[@]}" --network host); database_args; local migrate=("${ARGS[@]}")
-  quietly "${migrate[@]}" "$IMAGE" node server/db/cli.ts migrate
-  stop_indexer
-  quietly "${indexer[@]}" "$IMAGE" node server/indexer/cli.ts
-  stop_verifier
-  if [ "${EXPLORER_VERIFIER:-0}" = 1 ]; then quietly "${verifier[@]}" "$IMAGE" node server/verifier/cli.ts; fi
-  stop_container
-  quietly "${explorer[@]}" "$IMAGE"
+  if [ "$what" != workers ]; then ARGS=("${explorer[@]}"); database_args; explorer=("${ARGS[@]}"); fi
+  if [ "$what" != api ]; then
+    ARGS=("${indexer[@]}"); database_args; indexer=("${ARGS[@]}")
+    if [ "${EXPLORER_VERIFIER:-0}" = 1 ]; then ARGS=("${verifier[@]}"); database_args; verifier=("${ARGS[@]}"); fi
+    ARGS=(run --rm "${HARDEN[@]}" --network host); database_args; local migrate=("${ARGS[@]}")
+    quietly "${migrate[@]}" "$IMAGE" node server/db/cli.ts migrate
+    stop_indexer
+    quietly "${indexer[@]}" "$IMAGE" node server/indexer/cli.ts
+    stop_verifier
+    if [ "${EXPLORER_VERIFIER:-0}" = 1 ]; then quietly "${verifier[@]}" "$IMAGE" node server/verifier/cli.ts; fi
+  fi
+  if [ "$what" != workers ]; then
+    stop_container
+    quietly "${explorer[@]}" "$IMAGE"
+  fi
+}
+
+# `workers` and `api` start from the image that is there; without it Docker would look for one of that name on the registry.
+have_image() {
+  [ "${EXPLORER_DRY_RUN:-0}" = 1 ] || docker image inspect "$IMAGE" > /dev/null 2>&1 || fail "the image $IMAGE is not on this machine: run explorer/run.sh build (or start) first"
+}
+
+# The built pages, out of the image: a container is made from it and never started, its dist folder is copied into <dir>, and the container is removed.
+pages() {   # <dir>
+  local dir=${1:-}
+  [ -n "$dir" ] || { echo "usage: explorer/run.sh pages <dir>" >&2; exit 2; }
+  case $dir in /*) ;; *) dir=$PWD/$dir ;; esac
+  [ ! -e "$dir" ] || [ -d "$dir" ] || fail "$dir is not a folder"
+  [ ! -d "$dir" ] || [ -z "$(ls -A "$dir")" ] || fail "$dir is not empty: the pages of an earlier release would be mixed into these"
+  have_image
+  [ "${EXPLORER_DRY_RUN:-0}" = 1 ] || mkdir -p "$dir"
+  local holder=$NAME-pages-$$
+  quietly create --name "$holder" "$IMAGE"
+  # The container is removed whether or not the copy worked.
+  if ! quietly cp "$holder:/repo/explorer/dist/." "$dir"; then quietly rm "$holder" || true; fail "the pages could not be copied out of $IMAGE"; fi
+  quietly rm "$holder"
+}
+
+# The pages' headers as nginx lines, from the function the server uses (server/headers.ts), on no network and with nothing mounted.
+headers() {
+  local args=(run --rm "${HARDEN[@]}" --network none)
+  [ -z "${CAPTCHA_SCRIPT_URL:-}" ] || args+=(-e "CAPTCHA_SCRIPT_URL=$CAPTCHA_SCRIPT_URL")
+  have_image
+  docker_ "${args[@]}" "$IMAGE" node server/headers.ts
 }
 
 # Stops the container gracefully: SIGTERM, then up to 30 seconds for the explorer to write the tracker's list and let the faucet
@@ -315,7 +357,11 @@ forget_database() {
 case ${1:-} in
   build) build ;;
   setup) build; setup ;;
-  start) build; start ;;
+  start) build; launch both ;;
+  workers) launch workers ;;
+  api) launch api ;;
+  pages) pages "${2:-}" ;;
+  headers) headers ;;
   stop) stop_container; stop_indexer; stop_verifier; forget_database ;;
-  *) echo "usage: explorer/run.sh setup | start | stop | build" >&2; exit 2 ;;
+  *) echo "usage: explorer/run.sh setup | start | workers | api | stop | build | pages <dir> | headers" >&2; exit 2 ;;
 esac

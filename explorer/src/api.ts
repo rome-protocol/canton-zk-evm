@@ -158,10 +158,14 @@ export interface ApiAddress {
 /** A failed call: the server's plain message, or a plain one of ours when it could not be reached. */
 export class ApiError extends Error {
   readonly status: number;
-  constructor(message: string, status: number) { super(message); this.status = status; }
+  /** True when the answer is the 503 with `paused: true`: Ostia is paused for a few minutes and nothing is lost. */
+  readonly paused: boolean;
+  constructor(message: string, status: number, paused = false) { super(message); this.status = status; this.paused = paused; }
 }
 
 const UNREADABLE = "The explorer cannot read the chain right now.";
+/** What a pause says, when its answer carries no words of its own. It is the wording of the API's own pause. */
+export const PAUSED = "Ostia is paused for a few minutes. Nothing is lost. Try again shortly.";
 
 /** `signal` is optional and none is set by default: some requests (CSV exports, statistics) may take long. */
 async function call(path: string, accept: readonly number[], signal?: AbortSignal): Promise<{ status: number; body: unknown }> {
@@ -172,6 +176,10 @@ async function call(path: string, accept: readonly number[], signal?: AbortSigna
     throw new ApiError(UNREADABLE, 0);
   }
   const body: unknown = await res.json().catch(() => null);
+  // A 503 with `paused: true` is the pause of a handover or a release, whatever the route: it is read before the status that a 503 may be.
+  if (res.status === 503 && body && typeof body === "object" && "paused" in body && body.paused === true) {
+    throw new ApiError("error" in body && typeof body.error === "string" ? body.error : PAUSED, 503, true);
+  }
   if (!accept.includes(res.status)) {
     const message = body && typeof body === "object" && "error" in body && typeof body.error === "string" ? body.error : UNREADABLE;
     throw new ApiError(message, res.status);
