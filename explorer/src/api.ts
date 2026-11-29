@@ -478,6 +478,8 @@ export interface TokenListItem extends TokenInfo {
   warning?: string | null;
   /** The path of the token's logo on this site; null or absent where it has none. */
   logo?: string | null;
+  /** True for an ERC-3643 token when the server has `EXPLORER_RWA` on; false or absent otherwise. Its `standard` stays ERC-20. */
+  erc3643?: boolean;
 }
 export type TokenSort = "holders" | "transfers" | "newest";
 /** One token: `balanceMode` says whether its balances are summed from the Transfer logs ("derived") or read with balanceOf. */
@@ -609,3 +611,27 @@ export interface SwapItem {
 }
 export const getSwapPage = async (before: string | null, limit = PAGE) => (await call(`/api/swaps?limit=${limit}${cursor("before", before)}`, [200])).body as Page<SwapItem>;
 export const getSwap = async (payId: string) => (await call(`/api/swaps/${encodeURIComponent(payId)}`, [200])).body as SwapItem;
+
+/** The ERC-3643 view of an issuer's token (`/api/rwa/{token}`), as of the newest final block `through`. A field the contract does not answer is null. */
+export interface RwaAgent { address: string; label: string | null }
+export interface RwaView {
+  token: string; through: number; kycProvider: { name: string; url: string | null } | null;
+  name: string | null; symbol: string | null; decimals: number | null; totalSupply: string | null; owner: string | null; paused: boolean | null; version: string | null; onchainId: string | null;
+  identityRegistry: { address: string | null; owner: string | null; storage: string | null; topicsRegistry: string | null; issuersRegistry: string | null; registered: number; agents: RwaAgent[]; changes: { block: number; txHash: string | null; wallet: string; identity: string; kind: "registered" | "removed" }[] } | null;
+  claimTopics: string[]; trustedIssuers: { address: string; topics: string[] }[]; compliance: { address: string | null; modules: string[] };
+  agents: RwaAgent[]; frozen: { wallet: string; frozen: boolean; partial: string }[];
+  forcedTransfers: { block: number; txHash: string | null; by: string; from: string; to: string; amount: string }[];
+  recoveries: { block: number; txHash: string | null; lost: string; wallet: string; identity: string }[];
+}
+/** The backing card (`/api/rwa/{token}/backing`): each of `checks` is a sum that must hold (`ok` null where it could not be read); `status` is red when one does not hold. */
+export interface RwaBacking {
+  token: string; through: number; status: "ok" | "red" | "unknown";
+  canton: { custody: string; custodyDecimals: number; openReceipts: string; openPayouts: string; fundedClaims: string; net: string; supply: string | null; supplyBlock: number; readAt: string } | null;
+  wrapped: { address: string; decimals: number; totalSupply: string; inGate: string } | null;
+  chains: { name: string; ostia: boolean; decimals: number | null; supply: string | null; net: string | null; cap: { module: string | null; feed: string | null; channels: string[] | null; answer: string | null } | null; error: string | null }[];
+  flights: { chain: string; out: string | null; back: string | null }[];
+  ccip: { inFlight: string | null } | null;
+  checks: { id: string; ok: boolean | null; text: string }[];
+}
+export const getRwa = async (a: string) => (await call(`/api/rwa/${encodeURIComponent(a)}`, [200])).body as RwaView;
+export const getRwaBacking = async (a: string) => (await call(`/api/rwa/${encodeURIComponent(a)}/backing`, [200])).body as RwaBacking;

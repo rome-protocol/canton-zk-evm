@@ -1,0 +1,13 @@
+/* The ERC-3643 page: the backing card's verdict and checks, and the lists of the view. */
+.rwa-verdict { margin: 0 0 12px; font-weight: 500; }
+.rwa-verdict[data-status="ok"] { color: var(--ok); }
+.rwa-verdict[data-status="red"] { color: var(--bad); }
+.rwa-verdict[data-status="unknown"] { color: var(--muted); }
+.rwa-checks { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 6px; }
+.rwa-checks li { display: flex; gap: 8px; align-items: baseline; }
+.rwa-checks .mark { flex: none; width: 1.2em; text-align: center; font-weight: 700; }
+.rwa-checks li[data-ok="true"] .mark { color: var(--ok); }
+.rwa-checks li[data-ok="false"] .mark { color: var(--bad); }
+.rwa-checks li[data-ok="false"] { color: var(--bad); }
+.rwa-checks li[data-ok="null"] { color: var(--muted); }
+.rwa-topics { display: flex; flex-wrap: wrap; gap: 6px; }

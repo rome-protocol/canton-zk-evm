@@ -1,9 +1,18 @@
+import { existsSync, readdirSync } from "node:fs";
+
 /**
- * Which token wears which logo. The files are in `public/logos/` (see its SOURCE.md); which address wears which is the `EXPLORER_TOKEN_LOGOS` setting, never the symbol: the explorer lists tokens
- * that carry the symbol of one of Rome's own and are not it, and a symbol would give them its logo. The chain's gas coin has no address: the key `native` names its logo.
+ * Which token wears which logo. The files are in `public/logos/` (see its SOURCE.md, which pins each by sha256); which address wears which is the `EXPLORER_TOKEN_LOGOS` setting, never the symbol: the explorer lists tokens
+ * that carry the symbol of one of Rome's own and are not it, and a symbol would give them its logo. The chain's gas coin has no address: the key `native` names its logo. The ids the setting may name are the files present, so a
+ * new logo is a file and the setting, with no code change.
  */
-export const LOGO_IDS = ["cc", "eth", "sol", "ostia"] as const;
-export type LogoId = (typeof LOGO_IDS)[number];
+export type LogoId = string;
+
+const ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
+/** The logo ids a folder has: its png files, by name, whose name is a plain lowercase id; none for a folder that is not there. */
+export function listLogoIds(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).filter((f) => f.endsWith(".png") && ID.test(f.slice(0, -4))).map((f) => f.slice(0, -4)).sort();
+}
 
 /** Where a logo is served from: this site, so the page loads it with no other host. */
 export const logoPath = (id: LogoId): string => `/logos/${id}.png`;
@@ -12,13 +21,12 @@ export const logoPath = (id: LogoId): string => `/logos/${id}.png`;
 export interface TokenLogos { tokens: Readonly<Record<string, string>>; coin: string | null }
 
 const ADDRESS = /^0x[0-9a-f]{40}$/;
-const isLogo = (v: unknown): v is LogoId => typeof v === "string" && (LOGO_IDS as readonly string[]).includes(v);
 
 /**
  * Reads the setting: a JSON object of lowercase address (or `native`) to one of the logo ids. A setting that is not that is logged and ignored, an entry that is not an address (or `native`) with a known
  * logo id is logged and left out, and the server starts either way: a logo is never a reason for the explorer not to run. Unset or empty is no logos.
  */
-export function parseTokenLogos(raw: string | undefined, log: (message: string) => void = console.error): TokenLogos {
+export function parseTokenLogos(raw: string | undefined, log: (message: string) => void = console.error, ids: readonly string[] = []): TokenLogos {
   const none: TokenLogos = { tokens: {}, coin: null };
   const text = (raw ?? "").trim();
   if (text === "") return none;
@@ -29,7 +37,7 @@ export function parseTokenLogos(raw: string | undefined, log: (message: string) 
   let coin: string | null = null;
   for (const [key, id] of Object.entries(value)) {
     const k = key.trim().toLowerCase();
-    if (!isLogo(id)) { log(`EXPLORER_TOKEN_LOGOS: "${key.slice(0, 60)}" names no known logo (one of ${LOGO_IDS.join(", ")}): left out`); continue; }
+    if (typeof id !== "string" || !ids.includes(id)) { log(`EXPLORER_TOKEN_LOGOS: "${key.slice(0, 60)}" names no known logo (one of ${ids.join(", ")}): left out`); continue; }
     if (k === "native") coin = logoPath(id);
     else if (ADDRESS.test(k)) tokens[k] = logoPath(id);
     else log(`EXPLORER_TOKEN_LOGOS: "${key.slice(0, 60)}" is not a 0x address or native: left out`);

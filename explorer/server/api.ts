@@ -11,6 +11,8 @@ import { cached, type Rule } from "./rest/cache.ts";
 import { chainRoutes } from "./rest/chain-routes.ts";
 import type { ChainRest } from "./rest/chain-rest.ts";
 import { accountRoutes } from "./rest/account-routes.ts";
+import type { RwaRest } from "./rest/rwa-rest.ts";
+import { rwaRoutes } from "./rest/rwa-routes.ts";
 import { statsRoutes } from "./rest/stats-routes.ts";
 import type { StatsRest } from "./rest/stats-rest.ts";
 import type { AccountRest } from "./rest/account-rest.ts";
@@ -61,6 +63,8 @@ export interface ApiDeps { config: Config; reth: Reth; ledger: Ledger; chain: Ch
   health?: ApiHealth;
   /** The verification routes: a submission and where one is. Without it they are off. */
   verify?: VerifyApi;
+  /** The reads behind the ERC-3643 view and the backing card (`EXPLORER_RWA`); without them those routes are off. */
+  rwa?: RwaRest;
 }
 
 /** Where a transaction is, as the page says: the tracker's states, and "unindexed" for one in a block that is final on Canton and not in the database yet. */
@@ -76,7 +80,7 @@ const dec = (n: bigint | number) => n.toString();
 const TOKENS_KEPT = 1000;
 const TOKENS_KEPT_MS = 60_000;
 
-export function createApi({ config, reth, ledger, chain, tracker, rest, accounts, etherscanRest, rpc, stats, live, verify, health: apiHealth, faucet = createFaucet({ ...config.faucet, builder: null, captcha: null, key: null, chainId: config.chainId, reth }), now = Date.now }: ApiDeps): RoutedApi {
+export function createApi({ config, reth, ledger, chain, tracker, rest, accounts, etherscanRest, rpc, stats, live, verify, rwa, health: apiHealth, faucet = createFaucet({ ...config.faucet, builder: null, captcha: null, key: null, chainId: config.chainId, reth }), now = Date.now }: ApiDeps): RoutedApi {
   // What reth said about an address as a token, as the promise, so that the transfers of one block share one set of calls. An address without code is no token and is
   // not asked about it. An entry is dropped after TOKENS_KEPT_MS (a new chain on the same database can put something else at an address) and the oldest goes first when
   // the cache is full. A failed read is asked again next time.
@@ -332,6 +336,7 @@ export function createApi({ config, reth, ledger, chain, tracker, rest, accounts
   const restRoutes = rest && chainRoutes({ rest, reth, block: (id) => block(id, false, true), transaction });
   const accountRestRoutes = accounts && accountRoutes({ accounts, reth, search, twinRegistryUrl: config.twinRegistryUrl });
   const statsRestRoutes = stats && statsRoutes({ stats, now });
+  const rwaRestRoutes = rwa && rwaRoutes({ rwa });
   /** What the routes that came first may be cached for: what they hold can still change, so a few seconds (the list of attempts, one second). */
   const RULES: Record<string, Rule | undefined> = { block: "composite", tx: "composite", address: "composite", "in-flight": "list", "openapi.json": "composite" };
   const legacy = router([
@@ -349,7 +354,7 @@ export function createApi({ config, reth, ledger, chain, tracker, rest, accounts
     ["/api/openapi.json", async () => ok(openapi)],
   ]);
   // Every route this API answers. `/api/faucet` has two methods and its own code; `/api/stream` is answered by the server in front, when there is one.
-  const routes = [...new Set([...(restRoutes?.paths ?? []), ...(accountRestRoutes?.paths ?? []), ...(statsRestRoutes?.paths ?? []), ...legacy.paths, "/api/faucet", ...(verify ? ["/api/verify"] : []), "/healthz", ...(etherscanDoor ? ["/api", "/v2/api"] : []), ...(live ? ["/api/stream"] : []), ...(config.publicRpc.on ? ["/rpc"] : [])])];
+  const routes = [...new Set([...(restRoutes?.paths ?? []), ...(accountRestRoutes?.paths ?? []), ...(statsRestRoutes?.paths ?? []), ...(rwaRestRoutes?.paths ?? []), ...legacy.paths, "/api/faucet", ...(verify ? ["/api/verify"] : []), "/healthz", ...(etherscanDoor ? ["/api", "/v2/api"] : []), ...(live ? ["/api/stream"] : []), ...(config.publicRpc.on ? ["/rpc"] : [])])];
   const openapi = buildOpenApi(routes, { title: `${config.chainName} explorer API`, limits: config.publicRpc.on ? { rpcPerMinute: config.publicRpc.ratePerMinute } : undefined });
 
   const api: Api = async (method, target, body, ip, cookie, site, mode) => {
@@ -371,7 +376,7 @@ export function createApi({ config, reth, ledger, chain, tracker, rest, accounts
         return await etherscanDoor(url.searchParams, method === "POST" ? body : undefined, ip);
       }
       if (root !== "api") return fail(404, "No such route.");
-      const served = restRoutes?.(parts, url.searchParams) ?? accountRestRoutes?.(parts, url.searchParams) ?? statsRestRoutes?.(parts, url.searchParams);
+      const served = restRoutes?.(parts, url.searchParams) ?? accountRestRoutes?.(parts, url.searchParams) ?? statsRestRoutes?.(parts, url.searchParams) ?? rwaRestRoutes?.(parts, url.searchParams);
       if (served) return method === "GET" ? await served() : fail(405, "Use GET.");
       // The builder grant's two browser routes: GitHub's sign-in starts at one and returns to the other, and each answers with a redirect. They are not described in
       // the API's own description, as they are for a browser and not for a program. The return's address holds a one-time code, so it is never sent on as a referrer.

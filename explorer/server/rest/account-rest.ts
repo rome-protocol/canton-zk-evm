@@ -109,6 +109,8 @@ export interface TokenItem {
   warning: string | null;
   /** The path of the token's logo on this site; null for a token with none, and for one that has a warning. */
   logo: string | null;
+  /** True for an ERC-3643 token (a T-REX token the explorer indexed, or one the `EXPLORER_RWA_ASSETS` setting lists) when `EXPLORER_RWA` is on; always false when it is off. Its `standard` stays ERC-20: that is the shape of its transfers. */
+  erc3643: boolean;
 }
 /**
  * The gateway's custody of a registered token on Canton (`gateway_tokens`): base units of 10 decimals, and the token's own `supply` (its base units) read at the same
@@ -142,7 +144,7 @@ export const transferCountSql = (filter: string) =>
     ) u limit $3) k)`;
 
 /** `own` names Rome's own test and load addresses (lowercase address to name): the labels say so, so a reader can tell them from outside use. */
-export function createAccountRest(pool: Pool, own: Readonly<Record<string, string>> = {}, lookalikes: Readonly<Record<string, string>> = LOOKALIKES, logos: Readonly<Record<string, string>> = {}) {
+export function createAccountRest(pool: Pool, own: Readonly<Record<string, string>> = {}, lookalikes: Readonly<Record<string, string>> = LOOKALIKES, logos: Readonly<Record<string, string>> = {}, erc3643: { on: boolean; listed: ReadonlySet<string> } = { on: false, listed: new Set() }) {
   const warningOf = (address: string): string | null => lookalikes[address] ?? null;
   /** A token's logo, by its address: none for a token that carries a warning, even when the setting names it, so a lookalike never wears the logo of the token it imitates. */
   const logoOf = (address: string): string | null => (lookalikes[address] ? null : logos[address] ?? null);
@@ -471,7 +473,7 @@ export function createAccountRest(pool: Pool, own: Readonly<Record<string, strin
   }
 
   const tokenSelect = `tk.address, tk.standard, tk.name, tk.symbol, tk.decimals, tk.total_supply::text as total_supply, tk.total_supply_block, tk.holder_count, tk.transfer_count, tk.first_transfer_block, tk.metadata_status, tk.gateway_wrapped, tk.balance_mode,
-    c.creator, c.creation_block, c.verified_source is not null as verified, extract(epoch from cb.timestamp)::bigint as created_ts`;
+    c.creator, c.creation_block, c.verified_source is not null as verified, extract(epoch from cb.timestamp)::bigint as created_ts${erc3643.on ? ", exists (select 1 from proxies p where p.proxy = tk.address and p.kind = 'trex') as trex" : ""}`;
   // Every token is a contract (the foreign key), so the first join always has its row; a contract of the genesis state has no creation block, so no block row.
   const tokenFrom = "from tokens tk join contracts c on c.address = tk.address left join blocks cb on cb.number = c.creation_block";
   const tokenItem = (r: Row): TokenItem => ({
@@ -479,6 +481,8 @@ export function createAccountRest(pool: Pool, own: Readonly<Record<string, strin
     transferCount: Number(r.transfer_count), firstTransferBlock: Number(r.first_transfer_block), gatewayWrapped: r.gateway_wrapped, metadataStatus: r.metadata_status,
     creator: hexOrNull(r.creator), creationBlock: num(r.creation_block), createdAt: r.created_ts === null || r.created_ts === undefined ? null : new Date(Number(r.created_ts) * 1000).toISOString(), verified: r.verified === true,
     warning: warningOf(hex(r.address)), logo: logoOf(hex(r.address)),
+    // Only a T-REX token has a proxy of that kind among the tokens (the identity proxies and the registries emit no Transfer), so the proxy kind says it, and the setting names the ones that are not proxies.
+    erc3643: erc3643.on && (r.trex === true || erc3643.listed.has(hex(r.address))),
   });
 
   /**

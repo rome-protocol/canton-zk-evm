@@ -5,7 +5,8 @@ import { parseEther } from "viem";
 import type { PoolConfig } from "pg";
 import { connectionConfig } from "./db/connect.ts";
 import { MAX_HEAVY_PLACES } from "./rpc-heavy.ts";
-import { parseTokenLogos, type TokenLogos } from "./token-logos.ts";
+import { listLogoIds, parseTokenLogos, type TokenLogos } from "./token-logos.ts";
+import { parseRwa, RwaSettingError, type RwaConfig } from "./rwa/settings.ts";
 
 /** OWN_ADDRESSES: pairs "0x<40 hex>=name" separated by commas. A pair that is not one stops the server at start, with a message that names the setting. */
 export function ownAddresses(env: Record<string, string | undefined>): Record<string, string> {
@@ -69,6 +70,8 @@ export interface Config {
   ownAddresses: Readonly<Record<string, string>>;
   /** The logos of tokens by address, and of the gas coin (EXPLORER_TOKEN_LOGOS, see server/token-logos.ts); empty when not set, and then no logo is shown. */
   logos: TokenLogos;
+  /** The ERC-3643 view, its backing card and the ERC-3643 mark (EXPLORER_RWA, off by default) and the assets they cover (EXPLORER_RWA_ASSETS, see server/rwa/settings.ts). */
+  rwa: RwaConfig;
   /** A file with a notice for the pages (OSTIA_NOTICE_FILE, see server/notice.ts); null when not set, and then there is never a notice. */
   noticeFile: string | null;
   /** The builder's status file (PRODUCER_STATUS_FILE, see server/minimums.ts), read for the least a deposit may be; null when not set, and then there is no minimum. */
@@ -338,6 +341,23 @@ function databaseSettings(env: Env, readFile: ReadFile): PoolConfig | null {
   }
 }
 
+/** The logo ids the setting may name: the png files in the built pages' `logos/` folder (`EXPLORER_DIST`), or in the source's `public/logos/` when there is no build. */
+function logoIds(env: Env): string[] {
+  const here = fileURLToPath(new URL(".", import.meta.url));
+  const built = listLogoIds(resolve(env.EXPLORER_DIST || resolve(here, "../dist"), "logos"));
+  return built.length > 0 ? built : listLogoIds(resolve(here, "../public/logos"));
+}
+
+/** The ERC-3643 view's settings; a wrong one stops the server, naming it. */
+function rwaSettings(env: Env): RwaConfig {
+  try {
+    return parseRwa(env);
+  } catch (e) {
+    if (e instanceof RwaSettingError) throw new ConfigError(e.message);
+    throw e;
+  }
+}
+
 /** The builder grant's settings. Off when there is no client id; with one, the rest it needs must be there, or the server does not start. */
 function githubSettings(env: Env): Config["faucet"]["github"] {
   const clientId = env.FAUCET_GITHUB_CLIENT_ID?.trim();
@@ -396,7 +416,8 @@ export function loadConfig(env: Env = process.env, readFile: ReadFile = (p) => r
     chainName: env.CHAIN_NAME || "Ostia",
     networkName: env.NETWORK_NAME?.trim() || null,
     ownAddresses: ownAddresses(env),
-    logos: parseTokenLogos(env.EXPLORER_TOKEN_LOGOS),
+    logos: parseTokenLogos(env.EXPLORER_TOKEN_LOGOS, console.error, logoIds(env)),
+    rwa: rwaSettings(env),
     twinRegistryUrl: env.TWIN_REGISTRY_URL?.trim() ? url(env, "TWIN_REGISTRY_URL", "") : null,
     swapUrl: relatedAppUrl(env, "SWAP_URL"),
     bridgeUrl: relatedAppUrl(env, "BRIDGE_URL"),

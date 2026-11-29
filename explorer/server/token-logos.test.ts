@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, rmSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Pool } from "pg";
 import { contentSecurityPolicy } from "./csp.ts";
@@ -8,7 +10,9 @@ import { createAccountRest } from "./rest/account-rest.ts";
 import { accountRoutes } from "./rest/account-routes.ts";
 import type { Answer } from "./api.ts";
 import { REST_FIELDS as F, FIELDS } from "./rest/fields.ts";
-import { LOGO_IDS, logoPath, parseTokenLogos } from "./token-logos.ts";
+import { listLogoIds, logoPath, parseTokenLogos } from "./token-logos.ts";
+
+const IDS = ["cc", "eth", "ostia", "sol"];
 
 const CC = "0x3a684295a13f3da05659e490c8d73acc8b0be6d0", WETH = "0x62274f867c1342fa1b66d79e126c2885d18ebdc3", FAKE = "0xdbcdf63c98062eb5cd866d48c20b92ef25147bb5", PLAIN = "0x" + "11".repeat(20);
 const quiet = () => { const said: string[] = []; return { said, log: (m: string) => void said.push(m) }; };
@@ -33,35 +37,64 @@ describe("the logo files", () => {
       expect(createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex"), file).toBe(BLOBS[file]);
     }
   });
-  it("are exactly the ids the setting may name, and SOURCE.md lists each with its hash", () => {
-    expect(LOGO_IDS.map((i) => `${i}.png`).sort()).toEqual(Object.keys(SUMS).sort());
-    const note = readFileSync(new URL("../public/logos/SOURCE.md", import.meta.url), "utf8");
-    for (const [file, sum] of Object.entries(SUMS)) { expect(note).toContain(file); expect(note).toContain(sum); }
+  it("are the ids the setting may name, and SOURCE.md lists each file with its sha256", () => {
+    const dir = new URL("../public/logos/", import.meta.url);
+    const files = readdirSync(dir).filter((f) => f.endsWith(".png")).sort();
+    expect(listLogoIds(dir.pathname)).toEqual(files.map((f) => f.replace(/\.png$/, "")));
+    const note = readFileSync(new URL("SOURCE.md", dir), "utf8");
+    for (const file of files) {
+      expect(note, file).toContain(file);
+      expect(note, file).toContain(createHash("sha256").update(readFileSync(new URL(file, dir))).digest("hex"));
+    }
+    for (const file of Object.keys(SUMS)) expect(files).toContain(file);
   });
   it("load from this site: the page policy limits scripts only, so an image from /logos is not refused", () => {
     expect(contentSecurityPolicy()).not.toMatch(/img-src|default-src/);
   });
 });
 
+describe("the logo ids", () => {
+  const folder = (files: string[]) => {
+    const dir = mkdtempSync(join(tmpdir(), "logos-"));
+    for (const f of files) writeFileSync(join(dir, f), "x");
+    return dir;
+  };
+  it("are the png files in the folder, by name, sorted", () => {
+    const dir = folder(["sol.png", "acme-bond.png", "SOURCE.md", "notes.txt"]);
+    try { expect(listLogoIds(dir)).toEqual(["acme-bond", "sol"]); } finally { rmSync(dir, { recursive: true }); }
+  });
+  it("leave out a file whose name is not a plain lowercase id, and a folder that is not there is no ids", () => {
+    const dir = folder(["Upper.png", "a b.png", ".hidden.png", "ok1.png", "x".repeat(40) + ".png"]);
+    try { expect(listLogoIds(dir)).toEqual(["ok1"]); } finally { rmSync(dir, { recursive: true }); }
+    expect(listLogoIds(join(tmpdir(), "no-such-logos-folder"))).toEqual([]);
+  });
+  it("let the setting name a logo whose file was added, with no code change", () => {
+    const { log, said } = quiet();
+    const out = parseTokenLogos(JSON.stringify({ [CC]: "acme-bond", [WETH]: "cc" }), log, ["acme-bond", "cc"]);
+    expect(out.tokens).toEqual({ [CC]: "/logos/acme-bond.png", [WETH]: "/logos/cc.png" });
+    expect(said).toEqual([]);
+  });
+});
+
 describe("EXPLORER_TOKEN_LOGOS", () => {
   it("is empty when not set, blank or {}", () => {
-    for (const v of [undefined, "", "  ", "{}"]) expect(parseTokenLogos(v, quiet().log)).toEqual({ tokens: {}, coin: null });
+    for (const v of [undefined, "", "  ", "{}"]) expect(parseTokenLogos(v, quiet().log, IDS)).toEqual({ tokens: {}, coin: null });
   });
   it("maps lowercase addresses to the logo files, and the gas coin by the word native", () => {
     const { log, said } = quiet();
     const raw = JSON.stringify({ [CC.toUpperCase().replace("0X", "0x")]: "cc", [WETH]: "eth", native: "ostia" });
-    expect(parseTokenLogos(raw, log)).toEqual({ tokens: { [CC]: logoPath("cc"), [WETH]: logoPath("eth") }, coin: logoPath("ostia") });
+    expect(parseTokenLogos(raw, log, IDS)).toEqual({ tokens: { [CC]: logoPath("cc"), [WETH]: logoPath("eth") }, coin: logoPath("ostia") });
     expect(said).toEqual([]);
   });
   it("logs and ignores bad JSON, a value that is not an object, an unknown logo id and a key that is not an address, and never throws", () => {
     for (const bad of ["{not json", "[]", "null", "7", '"cc"']) {
       const { log, said } = quiet();
-      expect(parseTokenLogos(bad, log)).toEqual({ tokens: {}, coin: null });
+      expect(parseTokenLogos(bad, log, IDS)).toEqual({ tokens: {}, coin: null });
       expect(said.length).toBe(1);
       expect(said[0]).toMatch(/EXPLORER_TOKEN_LOGOS/);
     }
     const { log, said } = quiet();
-    const out = parseTokenLogos(JSON.stringify({ [CC]: "cc", [WETH]: "doge", "0x12": "eth", [PLAIN]: 5, native: "nope" }), log);
+    const out = parseTokenLogos(JSON.stringify({ [CC]: "cc", [WETH]: "doge", "0x12": "eth", [PLAIN]: 5, native: "nope" }), log, IDS);
     expect(out).toEqual({ tokens: { [CC]: logoPath("cc") }, coin: null });
     expect(said.length).toBe(4);
   });
