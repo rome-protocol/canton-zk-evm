@@ -38,6 +38,10 @@ class Checked:
                                      pc.Budgets(**{"max_steps": 250, "timeout": 5, "max_input_bytes": 10_000, "max_codes": 5, "max_code_bytes": 1000, **budgets}))
         return s
 
+    def broken_tool(self, s, code="127"):
+        os.environ["FAKE_INPUT_TOOL_EXIT"] = code
+        self.addCleanup(os.environ.pop, "FAKE_INPUT_TOOL_EXIT", None)
+
     def lines(self, s, name):
         out = []
         for f in sorted((Path(s.cfg.work_dir) / "journal").glob("*.jsonl")):
@@ -154,6 +158,39 @@ class Blocks(Checked, tb.Case):
         self.assertEqual(result["transactions"], [t["hash"] for t in ts[1:]])
         self.assertIn("cannot make an input", result["leftOut"][0]["reason"])
         self.assertEqual(result["leftOut"][0]["reason"], "over the proving budget: the input tool cannot make an input of this block")
+
+    def test_a_broken_input_tool_is_a_failure_of_the_block_and_leaves_out_no_transaction(self):
+        ts, plan = self.three()
+        s = self.checked(self.setup({t["from"]: [t] for t in ts}), plan)
+        self.broken_tool(s)
+        with self.assertRaises(b.InputToolError) as raised:
+            self.block(s)
+        self.assertEqual(b.failure_kind(raised.exception), "input_tool")
+        self.assertIn("command not found", str(raised.exception))
+        self.assertEqual(self.lines(s, "precheck_cut"), [])
+        self.assertEqual([x["verdict"] for x in self.lines(s, "precheck")], [])   # no verdict: the check did not run
+        (line,) = self.lines(s, "precheck_failed")
+        self.assertEqual(line["why"], "the input tool failed")
+        self.assertIn("command not found", line["detail"])
+        self.assertEqual(self.in_pool(s), {t["hash"] for t in ts})   # nothing was lost: the transactions are back in the pool
+
+    def test_a_missing_input_tool_is_the_same_failure(self):
+        ts, plan = self.three()
+        s = self.checked(self.setup({t["from"]: [t] for t in ts}), plan)
+        s.cfg.make_input_cmd = str(HERE / "no-such-make-input.sh")
+        with self.assertRaises(b.InputToolError) as raised:
+            self.block(s)
+        self.assertEqual(b.failure_kind(raised.exception), "input_tool")
+        self.assertEqual(self.lines(s, "precheck_cut"), [])
+        self.assertEqual(len(self.lines(s, "precheck_failed")), 1)
+
+    def test_an_input_tool_that_is_killed_is_the_same_failure(self):
+        ts, plan = self.three()
+        s = self.checked(self.setup({t["from"]: [t] for t in ts}), plan)
+        self.broken_tool(s, "137")
+        with self.assertRaises(b.InputToolError):
+            self.block(s)
+        self.assertEqual(self.lines(s, "precheck_cut"), [])
 
     def test_the_block_that_goes_on_is_the_block_that_was_checked(self):
         # the clock moves a second at every build: a block built again for the kept prefix must still be the one whose check passed
@@ -299,6 +336,38 @@ class Held(Checked, Loop):
         self.assertEqual([x["reason"] for x in self.status()["excluded"]], [why])
         self.assertEqual([x["reason"] for x in self.lines(s, "excluded")], [why])
 
+
+    def test_a_broken_input_tool_holds_nobody_and_the_block_is_made_when_the_tool_works(self):
+        ts, plan = self.three()
+        s = self.checked(self.setup({t["from"]: [t] for t in ts}), plan)
+        p = self.producer(s)
+        self.broken_tool(s)
+        for _ in range(3):   # the tool stays broken for several tries: the cool-down is never started
+            p.step()
+            self.assertEqual(p.excluded, {})
+            self.assertEqual(p.convictions, {})
+        err = self.status()["lastError"]
+        self.assertEqual(err["kind"], "input_tool")
+        self.assertEqual(self.status().get("excluded", []), [])
+        self.assertEqual(self.lines(s, "excluded"), [])
+        self.assertEqual(len(self.lines(s, "precheck_failed")), 3)
+        os.environ.pop("FAKE_INPUT_TOOL_EXIT")   # the host gets its toolchain: the very next block takes all three
+        p.step()
+        self.assertEqual(p.excluded, {})
+        self.assertEqual(self.status().get("excluded", []), [])
+        self.assertEqual(self.in_pool(s), set())
+        self.assertEqual(len(self.lines(s, "precheck")), 1)
+        self.assertEqual(self.lines(s, "precheck")[0]["verdict"], "ok")
+
+    def test_a_real_over_budget_input_is_still_held_next_to_a_broken_tool_case(self):
+        ts, plan = self.three()
+        s = self.checked(self.setup({t["from"]: [t] for t in ts}), plan)
+        os.environ["FAKE_INPUT_FAILS_FOR"] = ts[0]["hash"]   # the tool runs and refuses this block: exit 1, its own verdict
+        self.addCleanup(os.environ.pop, "FAKE_INPUT_FAILS_FOR", None)
+        p = self.producer(s)
+        p.step()
+        self.assertEqual(list(p.excluded), [ts[0]["hash"]])
+        self.assertEqual(self.lines(s, "precheck_failed"), [])
 
     def test_a_transaction_convicted_again_is_held_twice_as_long_up_to_a_day(self):
         ts, plan = self.three((300, 0, 0))
