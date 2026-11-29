@@ -148,7 +148,7 @@ testAPinMustBeWellFormed = do
   f <- fixture
   let e = tkbPin f
   let both = actAs [f.operator, f.gateway]
-  forA_ [e with pinWrapper = "33", e with pinWrapper = T.toUpper wTkb <> "0", e with pinGate = "9e", e with pinGate = T.replace "9" "G" gateAddr
+  forA_ [e with pinWrapper = "33", e with pinWrapper = wTkb <> "0", e with pinGate = "9e", e with pinGate = T.replace "9" "G" gateAddr
         , e with pinInstrument = instr f ""
         , e with pinAdmin = f.u] $ \bad ->
     submitMustFail both $ exerciseCmd f.chain ProposePin with entry = bad
