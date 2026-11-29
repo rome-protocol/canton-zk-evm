@@ -1323,6 +1323,48 @@ def pinned_twins(chain: dict) -> dict:
     return found
 
 
+def pinned_instruments(chain: dict) -> dict:
+    """The instruments the chain record pins (`ZkChain.pins`, from package 0.7.0): (admin, instrument id) -> (the one wrapper, the gate), both 40 lowercase hex digits.
+    A chain with no pins has none; an entry the builder cannot read is an error."""
+    found = {}
+    for entry in chain.get("pins") or []:
+        try:
+            instrument, wrapper, gate = entry["pinInstrument"], entry["pinWrapper"], entry["pinGate"]
+            key = (instrument["admin"], instrument["id"])
+            if not all(isinstance(x, str) and x for x in key) or not all(isinstance(x, str) and re.fullmatch(r"[0-9a-f]{40}", x) for x in (wrapper, gate)):
+                raise ValueError(key)
+        except (KeyError, TypeError, ValueError) as e:
+            raise BuilderError(f"the chain record pins an instrument the builder cannot read: {entry!r}") from e
+        found[key] = (wrapper, gate)
+    return found
+
+
+def pin_named(canton: "Canton", registration: dict) -> list:
+    """The pins that name the registration's instrument or its wrapper: (instrument, wrapper, gate) each. None for a registration that is not pinned."""
+    key = (registration["instrumentId"]["admin"], registration["instrumentId"]["id"])
+    return [(i, w, g) for i, (w, g) in canton.pins.items() if i == key or w == registration["evmToken"]]
+
+
+def pin_problem(canton: "Canton", registration: dict, account: str, kind: str) -> "str | None":
+    """Why a deposit-kind leg (`kind` "deposit": the recipient is `account`) or a withdrawal-kind leg ("withdrawal": the burner is `account`) of this registration breaks the pin,
+    or None. Daml's `pinFor` checks the same: a registration of a pinned instrument or wrapper is the pin's own pair, and the leg is for the pin's gate alone."""
+    named = pin_named(canton, registration)
+    if not named:
+        return None
+    key = (registration["instrumentId"]["admin"], registration["instrumentId"]["id"])
+    if len(named) != 1 or named[0][0] != key or named[0][1] != registration["evmToken"]:
+        return "the token is a registration of a pinned instrument or wrapper that is not the pin's own pair"
+    gate = named[0][2]
+    if account != gate:
+        return f"the instrument is pinned to the gate {gate}: a {kind} of it is " + ("for that gate alone" if kind == "deposit" else "burnt by that gate alone")
+    return None
+
+
+def pin_trade_problem(canton: "Canton", registration: dict) -> "str | None":
+    """A venue trade of a pinned instrument or wrapper is refused, whatever its registration."""
+    return "the instrument or the wrapper is pinned: a venue does not trade it" if pin_named(canton, registration) else None
+
+
 def read_legs(reth: Reth, chain: dict, block_hash: str) -> list:
     """The block's Leg events, in log order, which is the order of the gateway's running hash. This is reth's own view and nothing
     depends on it being honest: the hash in the proven state decides, and Daml compares the legs sent with it. The first gateway's events come
@@ -2450,6 +2492,9 @@ class Canton:
     @functools.cached_property
     def twins(self): return pinned_twins(self.chain)
 
+    @functools.cached_property
+    def pins(self): return pinned_instruments(self.chain)
+
     @property
     def allocations(self): return self.listed("allocations", self.ledger.active_allocations)
 
@@ -2589,6 +2634,9 @@ def request_leg(leg: LegEvent, canton: Canton, claimed: dict | None, requests: l
     token = canton.token(leg)
 
     def problem(r):
+        found = pin_problem(canton, token, r["recipient"], "deposit")
+        if found:
+            return found
         if canton.derived_ids:
             found = derived_problem(r)
         elif r.get("label") is not None:
@@ -2630,6 +2678,9 @@ def claim_leg(leg: LegEvent, canton: Canton, claimed: dict | None, claims: list)
         token = next((t for t in canton.tokens if t["contractId"] == c["gatewayToken"]), None)
         if token is None or token["evmToken"] != leg.token or not names_chain(token, canton.chain, "gateway"):
             return "the funded claim is for another token"
+        found = pin_problem(canton, token, c["recipient"], "deposit")
+        if found:
+            return found
         if base_units(c["amount"]) != leg.amount:
             return "the funded claim's amount is not the amount claimed"
         return "an earlier leg of this block redeems the same claim" if taken is not None and c["contractId"] in taken else None
@@ -2651,6 +2702,9 @@ def receipt_leg(leg: LegEvent, canton: Canton, claimed: dict | None, receipts: l
         token = next((t for t in canton.tokens if t["contractId"] == r["gatewayToken"]), None)
         if token is None or token["evmToken"] != leg.token or not names_chain(token, canton.chain, "gateway"):
             return "the receipt is for another token"
+        found = pin_problem(canton, token, r["recipient"], "deposit")
+        if found:
+            return found
         if base_units(r["amount"]) != leg.amount:
             return "the receipt's amount is not the amount claimed"
         return "an earlier leg of this block settles the same receipt" if taken is not None and r["contractId"] in taken else None
@@ -2683,6 +2737,9 @@ def payout_leg(leg: LegEvent, canton: Canton, claimed: dict | None = None) -> di
     custody publishes for the token (below it the worker never offers): a leg that fails either is left out, so that nothing is burnt that cannot be paid.
     For an expiring instrument (Canton Coin) custody less the open payouts less this amount must be zero or at least the floor, so that nothing is burnt that cannot be paid."""
     registered = canton.token(leg)
+    found = pin_problem(canton, registered, leg.account, "withdrawal")
+    if found:
+        raise NoCantonSide(found)
     if not canton_party_text(leg.party):
         raise NoCantonSide("the receiver is not a Canton party")
     instrument, rules = registered["instrumentId"], canton.expiry
@@ -2713,6 +2770,9 @@ def withdrawal_leg(leg: LegEvent, canton: Canton, claimed: dict | None) -> dict:
         return payout_leg(leg, canton, claimed)
     chain = canton.chain
     token = canton.token(leg)
+    found = pin_problem(canton, token, leg.account, "withdrawal")
+    if found:
+        raise NoCantonSide(found)
     instrument = (token["instrumentId"]["admin"], token["instrumentId"]["id"])
     if claimed is not None and instrument in claimed["instruments"]:
         raise NoCantonSide("another withdrawal of the same token is already in this block")
@@ -2803,6 +2863,9 @@ def trade_leg(leg: LegEvent, canton: Canton, claimed: dict | None, trades: list)
         token = next((g for g in canton.tokens if g["contractId"] == t["gatewayToken"] and names_chain(g, chain, "gateway")), None)
         if token is None:
             return "the venue trade's token is not a token of this chain"
+        found = pin_trade_problem(canton, token)
+        if found:
+            return found
         if canton.expiry is not None and canton.expiry.covers(token["instrumentId"]["admin"]):   # SettleTrade moves any amount: the bridge cannot check the floor on a trade
             return Said("Canton Coin is not taken through venue trades yet: the bridge cannot check its minimum on a trade.")
         if canton.used is not None:

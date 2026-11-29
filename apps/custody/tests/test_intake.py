@@ -207,6 +207,115 @@ class Accepts(IntakeCase):
         self.assertNotIn(self.bearer, json.dumps(lines))
 
 
+GATE, GATE_TOKEN, WRAPPER = "9e" * 20, "7e" * 20, "d1" * 20   # the pinned gate, its ERC-3643 token, and TKB's wrapper
+HOLDER = "ab" * 20
+HOLDER_MEMO = f"h1:0x{HOLDER}:17"
+PIN = {"pinInstrument": TKB, "pinWrapper": WRAPPER, "pinGate": GATE, "pinAdmin": ISSUER}
+
+
+class FakeToken:
+    """The issuer's ERC-3643 token on Ostia, as the worker reads it through `verify`: `isVerified(address)` for the holders it lists."""
+    def __init__(self, verified=(HOLDER,)):
+        self.verified, self.calls, self.down = set(verified), [], False
+
+    def call(self, to, data):
+        self.calls.append((to, data[:4], data[4:]))
+        if self.down:
+            raise RuntimeError("Ostia cannot be read")
+        assert data[:4] == memo.keccak256(b"isVerified(address)")[:4]
+        return (1 if data[16:36].hex() in self.verified else 0).to_bytes(32, "big")
+
+
+class Pinned(IntakeCase):
+    """A transfer of a pinned instrument (Daml 0.7.0, `ZkChain.pins`): accepted only with a holder memo, for the pin's gate, and a holder that is verified for the gate's token."""
+    def setUp(self):
+        super().setUp()
+        self.erc3643 = FakeToken()
+        self.templates[intake.CHAIN] = [template("00" + "c1" * 34, pins=[PIN], **FIELDS)]
+        self.settings.pinned_gates, self.settings.verify = {GATE: GATE_TOKEN}, self.erc3643.call
+
+    def pending(self, view, why):
+        self.views = [view]
+        accepted, lines = self.poll()
+        self.assertEqual((accepted, self.submitted), ([], []))
+        self.assertEqual([(line["pending"], line["why"]) for line in lines], [(view["contractId"], why)])
+
+    def test_a_holder_memo_for_a_verified_holder_is_accepted_for_the_gate(self):
+        self.views = [instruction(1, TKB, "10.0", {memo.REASON_KEY: HOLDER_MEMO})]
+        accepted, _ = self.poll()
+        self.assertEqual([a["accepted"] for a in accepted], [cid(1)])
+        arguments = self.command()["choiceArgument"]
+        self.assertEqual((arguments["gatewayToken"], arguments["label"], arguments["recipient"]), (TOKEN_TKB, HOLDER_MEMO, GATE))
+        self.assertEqual([(to, data) for to, _, data in self.erc3643.calls], [("0x" + GATE_TOKEN, bytes(12) + bytes.fromhex(HOLDER))])
+
+    def test_a_holder_that_is_not_verified_stays_pending(self):
+        self.erc3643.verified = set()
+        self.pending(instruction(1, TKB, "10.0", {memo.REASON_KEY: HOLDER_MEMO}), "the holder is not verified for the gate's token")
+
+    def test_only_a_holder_memo_is_taken_for_a_pinned_instrument(self):
+        self.settings.router = ROUTER
+        self.pending(instruction(1, TKB, "10.0", {memo.REASON_KEY: ADDRESS}), "the memo is not a holder memo: h1:0x<holder>:<nonce>")
+        self.pending(instruction(2, TKB, "10.0", {memo.REASON_KEY: ROUTE}), "the memo is not a holder memo: h1:0x<holder>:<nonce>")
+        self.assertEqual(self.erc3643.calls, [])
+
+    def test_a_holder_memo_for_an_unpinned_instrument_is_not_taken(self):
+        self.pending(instruction(1, CC, "10.0", {memo.REASON_KEY: HOLDER_MEMO}), "the memo is not one EVM address (0x and 40 hex digits)")
+
+    def test_a_token_that_is_not_the_pins_wrapper_stays_pending(self):
+        self.templates[intake.GATEWAY_TOKEN][1] = template(TOKEN_TKB, instrumentId=TKB, evmToken="d2" * 20, **FIELDS)
+        self.pending(instruction(1, TKB, "10.0", {memo.REASON_KEY: HOLDER_MEMO}), "the instrument is pinned to another wrapper than the token's")
+
+    def test_another_instrument_registered_to_the_pinned_wrapper_stays_pending(self):
+        self.templates[intake.GATEWAY_TOKEN][0] = template(TOKEN_CC, instrumentId=CC, evmToken=WRAPPER, **FIELDS)
+        self.pending(instruction(1, CC, "10.0", {memo.REASON_KEY: ADDRESS}), "the token's wrapper is pinned for another instrument")
+
+    def test_a_gate_with_no_token_or_no_read_leaves_the_transfer_pending(self):
+        view = instruction(1, TKB, "10.0", {memo.REASON_KEY: HOLDER_MEMO})
+        self.settings.pinned_gates = {}
+        self.pending(view, "no token is set for the gate 0x" + GATE + " (--pinned-token)")
+        self.settings.pinned_gates, self.settings.verify = {GATE: GATE_TOKEN}, None
+        self.pending(view, "Ostia is not set, so a holder cannot be checked for the gate's token (--ostia-rpc)")
+
+    def test_a_token_that_cannot_be_read_leaves_the_transfer_pending_and_it_is_tried_again(self):
+        view = instruction(1, TKB, "10.0", {memo.REASON_KEY: HOLDER_MEMO})
+        self.erc3643.down = True
+        self.pending(view, "Ostia cannot be read")
+        self.erc3643.down = False
+        accepted, _ = self.poll()
+        self.assertEqual([a["accepted"] for a in accepted], [cid(1)])
+
+    def test_the_minimum_and_an_open_deposit_still_hold_for_a_pinned_instrument(self):
+        self.settings.minimums = {(ISSUER, "TKB"): Fraction(5)}
+        self.pending(instruction(1, TKB, "4.0", {memo.REASON_KEY: HOLDER_MEMO}), "the amount is below the token's minimum")
+        self.templates[intake.RECEIPT] = [template(cid(50), depositId=b.deposit_id_of(ALICE, HOLDER_MEMO))]
+        self.pending(instruction(2, TKB, "10.0", {memo.REASON_KEY: HOLDER_MEMO}), "a deposit with this id is open already")
+
+    def test_a_chain_with_no_pins_or_no_record_takes_the_transfer_as_before(self):
+        for chain in ([template("00" + "c1" * 34, pins=None, **FIELDS)], [template("00" + "c1" * 34, **FIELDS)], []):
+            with self.subTest(chain):
+                self.templates[intake.CHAIN] = chain
+                self.submitted.clear()
+                self.views = [instruction(1, TKB, "10.0", {memo.REASON_KEY: ADDRESS})]
+                accepted, _ = self.poll()
+                self.assertEqual([a["accepted"] for a in accepted], [cid(1)])
+
+    def test_a_pin_of_another_instrument_does_not_stand_in_the_way(self):
+        self.templates[intake.CHAIN] = [template("00" + "c1" * 34, pins=[{**PIN, "pinInstrument": CC, "pinWrapper": "c1" * 20}], **FIELDS)]
+        self.views = [instruction(1, TKB, "10.0", {memo.REASON_KEY: ADDRESS})]
+        accepted, _ = self.poll()
+        self.assertEqual([a["accepted"] for a in accepted], [cid(1)])
+
+    def test_the_settings_are_read_from_the_command_line(self):
+        parse = lambda *more: intake.settings_of(intake.parser().parse_args(["--gateway-party", GATEWAY, "--ledger-user", "operator", *more]))
+        settings = parse("--ostia-rpc", "http://127.0.0.1:1", "--gateway-address", "0x" + "a7" * 20, "--pinned-token", f"0x{GATE}=0x{GATE_TOKEN}")
+        self.assertEqual(settings.pinned_gates, {GATE: GATE_TOKEN})
+        self.assertIsNotNone(settings.verify)
+        self.assertEqual(parse().pinned_gates, {})
+        for bad in (("--pinned-token", "nonsense"), ("--pinned-token", f"0x{GATE}=0x12"), ("--pinned-token", f"0x{GATE}=0x{GATE_TOKEN}")):   # the last: no --ostia-rpc
+            with self.subTest(bad), self.assertRaises(SystemExit):
+                parse(*bad)
+
+
 class Rejects(IntakeCase):
     """A transfer that cannot be claimed as it stands is rejected, from the live book, so the coin goes back to its sender at once."""
     def setUp(self):

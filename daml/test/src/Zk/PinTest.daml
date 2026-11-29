@@ -137,11 +137,12 @@ testAProposalOrAcceptanceIsTakenBackByTheOperatorOrTurnedDownByTheConfirmer = do
 testAPinOfAnotherChainIsRefused : Script ()
 testAPinOfAnotherChainIsRefused = do
   f <- fixture
-  other <- fixture
-  p <- submit (actAs [f.operator, f.gateway]) $ exerciseCmd f.chain ProposePin with entry = tkbPin f
+  other <- secondChain f
+  p <- submit (actAs [f.operator, f.gateway]) $ exerciseCmd other ProposePin with entry = tkbPin f
   a <- submit f.registry $ exerciseCmd p AcceptPin
-  refusedTo "the proposal is for another chain" (actAs f.confirmer) $ exerciseCmd a RecordPin with chain = other.chain
-  pure ()
+  refusedTo "the proposal is for another chain" (actAs f.confirmer) $ exerciseCmd a RecordPin with chain = f.chain
+  c <- submit f.confirmer $ exerciseCmd a RecordPin with chain = other
+  pinsOf f c >>= \x -> x === Some [tkbPin f]
 
 testAPinMustBeWellFormed : Script ()
 testAPinMustBeWellFormed = do
