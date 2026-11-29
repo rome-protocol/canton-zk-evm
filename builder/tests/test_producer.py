@@ -563,6 +563,38 @@ class NeverDies(Loop):
         self.assertEqual(b.failure_kind(b.ProvingError("x", [])), "proof")
         self.assertEqual(b.failure_kind(ValueError("x")), "other")
 
+    def tool_says(self, script):
+        with tempfile.TemporaryDirectory() as d:
+            tool = Path(d) / "make-input.sh"
+            tool.write_text("#!/bin/sh\n" + script)
+            tool.chmod(0o755)
+            with self.assertRaises(b.InputToolError) as raised:
+                b.run(str(tool), "a", "b")
+        return raised.exception
+
+    def test_only_the_tools_own_exit_one_is_a_verdict_on_the_block(self):
+        self.assertFalse(isinstance(self.tool_says("echo 'bad block' >&2\nexit 1\n"), b.InputToolUnavailable))
+        for script in ("echo 'cargo: command not found' >&2\nexit 127\n", "exit 126\n", "exit 101\n", "exit 70\n", "kill -9 $$\n"):
+            e = self.tool_says(script)
+            self.assertIsInstance(e, b.InputToolUnavailable, script)
+            self.assertEqual(b.failure_kind(e), "input_tool")
+
+    def test_a_tool_that_cannot_be_started_is_an_unavailable_tool(self):
+        with self.assertRaises(b.InputToolUnavailable) as raised:
+            b.run("/no/such/make-input.sh", "a")
+        self.assertEqual(b.failure_kind(raised.exception), "input_tool")
+
+    def test_a_broken_tool_in_the_prove_stage_blames_no_transaction(self):
+        os.environ["FAKE_INPUT_TOOL_EXIT"] = "127"
+        self.addCleanup(os.environ.pop, "FAKE_INPUT_TOOL_EXIT", None)
+        s = self.setup({ALICE: [tx(ALICE, 0)], BOB: [tx(BOB, 0)]})
+        s.cfg.make_input_cmd = str(Path(__file__).resolve().parent / "fake-make-input.sh")
+        p = self.producer(s)
+        for _ in range(6):
+            p.step()
+        self.assertEqual((p.excluded, p.convictions, p.hunt, p.proof_kept), ({}, {}, None, set()))
+        self.assertEqual(self.status()["lastError"]["kind"], "input_tool")
+
     def test_a_failure_without_a_failed_move_back_has_no_rewind_error_in_the_status(self):
         s = self.setup({ALICE: [tx(ALICE, 0)]}, prover_fails=True)
         p = self.producer(s)

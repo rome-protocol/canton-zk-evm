@@ -94,6 +94,12 @@ class InputToolError(BuilderError):
     the status file's `kind` says what failed, and that is all a public page may show."""
 
 
+class InputToolUnavailable(InputToolError):
+    """The input tool could not do its work: it is missing or cannot start, its toolchain is missing (`cargo: command not found`), it was killed, or it
+    stopped with any code but 1. That says nothing about the block, so no transaction is blamed for it: the block fails and is tried again.
+    Only the tool's own refusal of a block (exit code 1, `InputToolError`) is a verdict on the block."""
+
+
 class ProvingError(BuilderError):
     """The input tool or the prover failed, or gave back a proof that is not this block's. `kept` is the hashes of the block's
     transactions: the loop uses them to find a transaction that cannot be proven."""
@@ -1211,9 +1217,16 @@ class Ledger:
 
 def run(cmd: str, *args: str) -> None:
     # Its own session: a Ctrl-C or a service manager's signal to the builder's group must not cut a proof short.
-    done = subprocess.run([*cmd.split(), *args], capture_output=True, text=True, start_new_session=True)
+    name = Path(cmd.split()[0]).name if cmd.split() else "the input tool"
+    try:
+        done = subprocess.run([*cmd.split(), *args], capture_output=True, text=True, start_new_session=True)
+    except OSError as e:   # the tool is not there, or cannot be started
+        raise InputToolUnavailable(f"{name} could not be started: {e.strerror or type(e).__name__}") from e
     if done.returncode != 0:
-        raise InputToolError(f"{Path(cmd.split()[0]).name} failed: {(done.stderr or done.stdout).strip()[-400:]}")
+        # Exit code 1 is what the tool itself ends with when it refuses a block (an error of its input code). A shell's 126 and 127 (not executable, not found:
+        # for example `cargo`), a build failure, a signal (a negative code) or any other code is the tool's setup failing, not the block.
+        kind = InputToolError if done.returncode == 1 else InputToolUnavailable
+        raise kind(f"{name} failed: {(done.stderr or done.stdout).strip()[-400:]}")
 
 
 def run_prover(cmd: str, args: list, env: dict | None = None, timeout: float | None = None) -> None:
@@ -3483,8 +3496,9 @@ def precheck_cut(cfg: Config, reth: Reth, chain: dict, head: str, exclude: set, 
     input made and run, and then taken back. The rest wait for the next block, and a transaction over the budget alone, wherever it stands, is
     convicted, with the reason for the explorer, and left out for the cool-down (its sender's later ones wait). Returns (payload, pairs, convicted)
     of the block that is reth's tip now, which is exactly the prefix that was checked; the caller reads its legs again. `convicted` is
-    [{"transaction", "reason", "overBudget": True}]. A failure of the check itself (the emulator killed or unreadable, reth or the input tool
-    broken) is a BuilderError that blames nobody."""
+    [{"transaction", "reason", "overBudget": True}]. A failure of the check itself (the emulator killed or unreadable, reth broken, or the input
+    tool missing, killed or failing in its setup: `InputToolUnavailable`) is a BuilderError that blames nobody. Only the input tool's own refusal of
+    a block (its exit code 1) is a verdict on the block."""
     setup = cfg.precheck
     n = int(chain["headNumber"]) + 1
     for old in work.glob("precheck-*"):   # a crash leaves its folder behind (the input, up to the budget's size, and the witness)
@@ -3523,6 +3537,9 @@ def precheck_cut(cfg: Config, reth: Reth, chain: dict, head: str, exclude: set, 
             block.write_text(json.dumps(reth.call("eth_getBlockByNumber", [hex(n), True])))
             witness.write_text(json.dumps(reth.call("debug_executionWitness", [hex(n)])))
             run(cfg.make_input_cmd, str(block), str(witness), cfg.genesis, str(out))
+        except InputToolUnavailable as e:   # the tool is broken, not the block: no verdict, nobody is convicted; the block fails and is tried again
+            attempt.event("precheck_failed", why="the input tool failed", detail=str(e)[-200:])
+            raise
         except BuilderError as e:   # the input tool refuses the block (for example reth: the execution witness is too big): over budget
             raise pc.InputToolFailed(str(e)) from e
         return out, witness
@@ -4703,10 +4720,7 @@ class Producer:
             if attempt:
                 attempt.failed(failure_report(e)["error"])
             if isinstance(e, ProvingError):
-                if self.control:   # the prover failed without the candidates too: the service is not shown to work, so nobody is blamed
-                    self.control, self.hunt, self.proof_kept = None, None, set()
-                else:
-                    self.proving_failed(e, now)
+                self.proof_failed(e, now)
             if isinstance(e, ReaderMissing):   # a wrong --read-as: retrying cannot help, so the producer ends, with its status naming why
                 self.fatal = str(e)
                 self.stop.set()
@@ -4800,6 +4814,15 @@ class Producer:
         """The transactions the next block must not hold while the hunt is on: the parked ones and the half of the candidates not under test."""
         h = self.hunt
         return set(h["parked"]) | (set(h["live"]) - set(h["probe"])) if h else set()
+
+    def proof_failed(self, e: ProvingError, now: float) -> None:
+        """The prove stage of a block failed. A broken input tool (missing, killed, its setup failing) says nothing of any transaction: nobody is blamed."""
+        if isinstance(e.__cause__, InputToolUnavailable):
+            return
+        if self.control:   # the prover failed without the candidates too: the service is not shown to work, so nobody is blamed
+            self.control, self.hunt, self.proof_kept = None, None, set()
+        else:
+            self.proving_failed(e, now)
 
     def proving_failed(self, e: ProvingError, now: float) -> None:
         """The input tool or the prover failed on a block. Once is a failure of the service. Twice with a transaction in common, the
@@ -5377,10 +5400,7 @@ class Pipeline(Producer):
             if attempt:
                 attempt.failed(failure_report(e)["error"])
             if isinstance(e, ProvingError):
-                if self.control:   # the prover failed without the candidates too: the service is not shown to work, so nobody is blamed
-                    self.control, self.hunt, self.proof_kept = None, None, set()
-                else:
-                    self.proving_failed(e, now)
+                self.proof_failed(e, now)
             if isinstance(e, (ForeignHead, ReaderMissing)):   # nothing here knows what to build on, or the --read-as is wrong: the producer ends, with its status naming why
                 self.fatal = str(e)
                 self.stop.set()
