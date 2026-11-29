@@ -148,13 +148,12 @@ testAPinMustBeWellFormed = do
   f <- fixture
   let e = tkbPin f
   let both = actAs [f.operator, f.gateway]
-  forA_ [e with pinWrapper = "33", e with pinWrapper = wTkb <> "0", e with pinGate = "9e", e with pinGate = T.replace "9" "G" gateAddr
-        , e with pinInstrument = instr f ""
-        , e with pinAdmin = f.u] $ \bad ->
+  forA_ [ (e with pinWrapper = "33"), (e with pinWrapper = wTkb <> "0"), (e with pinGate = "9e"), (e with pinGate = T.replace "9" "G" gateAddr)
+        , (e with pinInstrument = instr f ""), (e with pinAdmin = f.u) ] $ \bad ->
     submitMustFail both $ exerciseCmd f.chain ProposePin with entry = bad
   -- and the chain refuses the same entries when they are recorded directly with every authority
-  submitMustFail (actAs [f.operator, f.confirmer, f.gateway, f.registry]) $ exerciseCmd f.chain AddPin with entry = e with pinWrapper = "33"
-  submitMustFail (actAs [f.operator, f.confirmer, f.gateway, f.u]) $ exerciseCmd f.chain AddPin with entry = e with pinAdmin = f.u
+  submitMustFail (actAs [f.operator, f.confirmer, f.gateway, f.registry]) $ exerciseCmd f.chain AddPin with entry = (e with pinWrapper = "33")
+  submitMustFail (actAs [f.operator, f.confirmer, f.gateway, f.u]) $ exerciseCmd f.chain AddPin with entry = (e with pinAdmin = f.u)
 
 testAnInstrumentOrAWrapperIsPinnedOnce : Script ()
 testAnInstrumentOrAWrapperIsPinnedOnce = do
@@ -179,7 +178,7 @@ testAChainPinsAtMostMaxPins : Script ()
 testAChainPinsAtMostMaxPins = do
   f <- fixture
   let digit k = T.explode "0123456789abcdef" !! k
-  let entryOf n = tkbPin f with
+  let entryOf n = (tkbPin f) with
         pinInstrument = instr f ("I" <> show n)
         pinWrapper = T.implode (replicate 38 "0" <> [digit (n / 16), digit (n % 16)])
   chain <- foldlA (\c n -> pinOn f c (entryOf n)) f.chain [0 .. maxPins - 1]
