@@ -3,7 +3,7 @@
 pragma solidity 0.8.28;
 
 import {GateBase} from "./GateBase.sol";
-import {IERC3643Token, IERC3643Compliance} from "./interfaces/IERC3643.sol";
+import {IERC3643Token} from "./interfaces/IERC3643.sol";
 import {IERC7786Recipient} from "./interfaces/IERC7786.sol";
 import {IOstiaGateway, IWrappedToken} from "./interfaces/IOstiaGateway.sol";
 
@@ -48,7 +48,6 @@ contract IssuerGate is GateBase {
         bytes32 partyHash = keccak256(bytes(party));
         require(allowedParty[msg.sender][partyHash] || allowedParty[address(0)][partyHash], "party not allowed");
         _checkHolder(msg.sender, amount);
-        require(IERC3643Compliance(IERC3643Token(issuerToken).compliance()).canTransfer(msg.sender, address(this), amount), "compliance refuses");
         _burnAndWithdraw(msg.sender, amount, party);
         emit Redeemed(msg.sender, amount, party);
     }

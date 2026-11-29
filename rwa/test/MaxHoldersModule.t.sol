@@ -113,6 +113,37 @@ contract MaxHoldersModuleTest is RuleFixture {
         _mint(carol, 1);
     }
 
+    // T-REX 4.1.3's ModularCompliance refuses a zero value before any module sees it. The module is plug-and-play for any compliance that binds it,
+    // so these tests bind one that passes a zero value on, and the hooks must leave the count alone.
+    function _lax() internal returns (LaxCompliance c) {
+        c = new LaxCompliance(s.token);
+        c.bind(address(m));
+        c.call(address(m), abi.encodeCall(MaxHoldersModule.setMaxHolders, (2)));
+    }
+
+    function test_aZeroValueTransferMintOrBurnLeavesTheCountAlone() public {
+        LaxCompliance c = _lax();
+        _max(2);
+        _mint(alice, 10e18);
+        c.call(address(m), abi.encodeCall(MaxHoldersModule.moduleMintAction, (alice, 10e18)));
+        assertEq(m.holders(address(c)), 1);
+        c.call(address(m), abi.encodeCall(MaxHoldersModule.moduleTransferAction, (alice, bob, 0))); // bob holds nothing: a zero transfer to him would have counted him
+        assertEq(m.holders(address(c)), 1);
+        c.call(address(m), abi.encodeCall(MaxHoldersModule.moduleMintAction, (carol, 0)));
+        assertEq(m.holders(address(c)), 1);
+        c.call(address(m), abi.encodeCall(MaxHoldersModule.moduleBurnAction, (carol, 0))); // a zero burn from a wallet with nothing would have taken a slot away
+        assertEq(m.holders(address(c)), 1);
+        c.call(address(m), abi.encodeCall(MaxHoldersModule.moduleBurnAction, (bob, 0)));
+        assertEq(m.holders(address(c)), 1);
+        // Repeated zero moves did not use the cap up.
+        for (uint256 i = 0; i < 5; i++) {
+            c.call(address(m), abi.encodeCall(MaxHoldersModule.moduleTransferAction, (alice, carol, 0)));
+            c.call(address(m), abi.encodeCall(MaxHoldersModule.moduleMintAction, (bob, 0)));
+        }
+        assertEq(m.holders(address(c)), 1);
+        assertTrue(m.moduleCheck(alice, bob, 1, address(c)));
+    }
+
     function test_theCountNeverGoesBelowZero() public {
         _max(5);
         _mint(alice, 10e18);
@@ -197,6 +228,28 @@ contract MaxHoldersModuleTest is RuleFixture {
                 if (_bal(w[j]) > 0) held++;
             }
             assertEq(_holders(), held);
+        }
+    }
+}
+
+// A compliance that hands every hook to the module as it is called, with no check of its own (a zero value included).
+contract LaxCompliance {
+    address public getTokenBound;
+
+    constructor(address bound) {
+        getTokenBound = bound;
+    }
+
+    function bind(address module) external {
+        MaxHoldersModule(module).bindCompliance(address(this));
+    }
+
+    function call(address module, bytes calldata data) external {
+        (bool ok, bytes memory out) = module.call(data);
+        if (!ok) {
+            assembly {
+                revert(add(out, 32), mload(out))
+            }
         }
     }
 }

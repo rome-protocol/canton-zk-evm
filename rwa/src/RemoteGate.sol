@@ -10,9 +10,14 @@ import {IERC7786Recipient} from "./interfaces/IERC7786.sol";
 contract RemoteGate is GateBase {
     constructor(address owner_, address token_) GateBase(owner_, token_) {}
 
-    /// @notice Burns the caller's tokens and sends them back over route `routeId` to `recipient`.
+    /// @notice Burns the caller's tokens and sends them back over route `routeId` to `recipient`, never more than came in over that route.
     function sendBack(uint256 routeId, bytes calldata recipient, uint256 amount) external {
         _sendOut(routeId, recipient, amount);
+    }
+
+    /// @dev Tokens that came another way (a pool) go back that way, so nothing is burnt into a receipt the issuer gate must refuse.
+    function _checkSend(uint256 routeId, uint256 amount) internal view override {
+        require(routeOut[routeId] + amount <= routeIn[routeId], "above amount received");
     }
 
     /// @notice ERC-7786 receipt: mints to the wallet in a message from the route's peer.

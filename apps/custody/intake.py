@@ -30,7 +30,9 @@ WAITING = "TransferPendingReceiverAcceptance"   # the only status in which the r
 PREAPPROVAL = "#splice-amulet:Splice.AmuletRules:TransferPreapproval"   # a Canton Coin receiver's standing consent: a transfer to it completes at once, with no offer to refuse
 REJECT_KEY = "romeprotocol.com/ostia-reject-reason"   # in the reject's meta: why
 EMPTY_CONTEXT = {"values": {}}
-IS_VERIFIED = b.keccak256(b"isVerified(address)")[:4]   # the ERC-3643 token's check of a holder
+ISSUER_TOKEN = b.keccak256(b"issuerToken()")[:4]   # the gate's ERC-3643 token (GateBase.issuerToken)
+IDENTITY_REGISTRY = b.keccak256(b"identityRegistry()")[:4]   # the token's identity registry (T-REX: it changes when the issuer calls setIdentityRegistry)
+IS_VERIFIED = b.keccak256(b"isVerified(address)")[:4]   # the identity registry's check of a holder; the ERC-3643 token itself has none
 
 
 class Contexts(b.ChoiceContexts):
@@ -62,12 +64,12 @@ class Contexts(b.ChoiceContexts):
 class Settings:
     """`minimums` is {(instrument admin, instrument id): the least amount, a Fraction}; `router` the address that a route memo's receipt is for, or None; `used` a function from a
     deposit id to whether the gateway has used it already, or None (then only the ids that a Receipt or DepositRequest holds are known to be taken); `ostia` the router's book and
-    router as `claimable.Ostia` reads them, or None (then a route memo is never accepted: its fee and minimum are unknown). `pinned_gates` is {a pinned gate (40 hex digits): its ERC-3643 token (40 hex digits)}
-    and `verify` a function (to, data) -> the answer's bytes (an `eth_call` on Ostia), or None: with them a transfer of a pinned instrument is accepted for a holder that the token verifies."""
+    router as `claimable.Ostia` reads them, or None (then a route memo is never accepted: its fee and minimum are unknown). `verify` is a function
+    (to, data) -> the answer's bytes (an `eth_call` on Ostia), or None: with it a transfer of a pinned instrument is accepted for a holder that the gate's token verifies, as its identity registry says."""
 
     def __init__(self, gateway: str, registries: dict = None, registry_tokens: dict = None, minimums: dict = None, router: str = None, used=None, ostia: "claimable.Ostia" = None):
         self.gateway, self.registries, self.registry_tokens, self.minimums, self.router, self.used, self.ostia = gateway, registries or {}, registry_tokens or {}, minimums or {}, router, used, ostia
-        self.pinned_gates, self.verify = {}, None   # see above; set after construction
+        self.verify = None   # see above; set after construction
 
 
 def say(line: dict) -> None:
@@ -132,17 +134,31 @@ class Intake:
         return b.pinned_instruments(chains[0]) if chains else {}
 
     def verified(self, gate: str, holder: str) -> None:
-        """Nothing when the gate's ERC-3643 token verifies the holder (`isVerified(address)`, read live on Ostia), else a memos.Unreadable (not verified) or a RuntimeError (cannot be read: tried again)."""
-        asset = self.settings.pinned_gates.get(gate)
-        if asset is None:
-            raise RuntimeError(f"no token is set for the gate 0x{gate} (--pinned-token)")
+        """Nothing when the gate's ERC-3643 token verifies the holder, else a memos.Unreadable (not verified) or a RuntimeError (cannot be read: tried again). Everything is read live on
+        Ostia, on each check: the token from the gate (`issuerToken()`), the identity registry from the token (`identityRegistry()`, which the issuer can replace), and
+        `isVerified(holder)` from the registry, where T-REX has it (the token has none). Nothing is set by hand, so nothing can go stale."""
         if self.settings.verify is None:
             raise RuntimeError("Ostia is not set, so a holder cannot be checked for the gate's token (--ostia-rpc)")
-        answer = self.settings.verify("0x" + asset, IS_VERIFIED + bytes(12) + bytes.fromhex(holder))
-        if len(answer) != 32:
-            raise RuntimeError("the gate's token gave an answer that is not a verdict")
+        erc3643 = self.address_read("0x" + gate, ISSUER_TOKEN, "the gate's token")
+        registry = self.address_read("0x" + erc3643, IDENTITY_REGISTRY, "the token's identity registry")
+        try:
+            answer = self.settings.verify("0x" + registry, IS_VERIFIED + bytes(12) + bytes.fromhex(holder))
+        except claimable.Reverted:
+            raise RuntimeError("the identity registry cannot be asked about the holder") from None
+        if len(answer) != 32 or int.from_bytes(answer, "big") > 1:
+            raise RuntimeError("the identity registry gave an answer that is not a verdict")
         if not int.from_bytes(answer, "big"):
             raise memos.Unreadable("the holder is not verified for the gate's token")
+
+    def address_read(self, to: str, selector: bytes, what: str) -> str:
+        """The address (40 lowercase hex digits) that the contract at `to` answers to `selector`, or a RuntimeError when the answer is not one (a contract that is not there answers nothing)."""
+        try:
+            answer = self.settings.verify(to, selector)
+        except claimable.Reverted:
+            raise RuntimeError(f"{what} cannot be read from {to}") from None
+        if len(answer) != 32 or any(answer[:12]) or not any(answer[12:]):
+            raise RuntimeError(f"{what} cannot be read from {to}")
+        return answer[12:].hex()
 
     def open_ids(self) -> set:
         """The deposit ids that a receipt or a deposit request holds open now."""
@@ -254,21 +270,6 @@ def parse_minimums(items: list, flag: str = "--min-deposit") -> dict:
     return found
 
 
-def parse_pinned_tokens(items: list) -> dict:
-    """{gate: ERC-3643 address} of `0xGATE=0xTOKEN` items, both EVM addresses as 40 lowercase hex digits."""
-    found = {}
-    for item in items:
-        gate, eq, asset = item.partition("=")
-        try:
-            pair = (memos.address_of(gate), memos.address_of(asset)) if eq else None
-        except memos.Unreadable:
-            pair = None
-        if pair is None or pair[0] in found:
-            raise SystemExit(f"--pinned-token is 0xGATE=0xTOKEN (two EVM addresses, one entry for each gate), not {item[:80]!r}")
-        found[pair[0]] = pair[1]
-    return found
-
-
 def parser() -> argparse.ArgumentParser:
     env = os.environ
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -288,8 +289,6 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument("--book", default=env.get("CZE_BOOK_ADDRESS", ""), metavar="0xADDRESS", help="the router's book on Ostia (also CZE_BOOK_ADDRESS): its live fees, minimum and unit decide whether a route memo can be claimed; with --router")
     ap.add_argument("--ostia-rpc", default=env.get("CZE_OSTIA_RPC_URL", ""), metavar="URL", help="Ostia's JSON-RPC: with --gateway-address, a transfer whose deposit id the gateway has used already stays pending; with --router and --book, the book is read for each route memo (also CZE_OSTIA_RPC_URL). Never printed. Default: only the open ids are checked")
     ap.add_argument("--gateway-address", default=env.get("CZE_GATEWAY_ADDRESS", ""), metavar="0xADDRESS", help="the chain's gateway contract on Ostia (also CZE_GATEWAY_ADDRESS)")
-    ap.add_argument("--pinned-token", action="append", default=[x for x in env.get("CZE_PINNED_TOKENS", "").split(",") if x.strip()], metavar="0xGATE=0xTOKEN",
-                    help="the ERC-3643 token of a pinned instrument's gate (repeatable; also CZE_PINNED_TOKENS, comma separated): a transfer of a pinned instrument is accepted only for a holder that this token verifies on Ostia (isVerified). Needs --ostia-rpc")
     ap.add_argument("--payout-offers", action="store_true", default=env.get("CZE_PAYOUT_OFFERS") == "1",
                     help="pay each open Payout as one transfer offer from the gateway (also CZE_PAYOUT_OFFERS=1); needs --work-dir. Default: off")
     ap.add_argument("--offer-hours", type=float, default=float(env.get("CZE_OFFER_HOURS", 24)), metavar="HOURS", help="how long a payout's offer stays open before it is withdrawn and offered again; a rejected offer is offered again after the same time (default 24; also CZE_OFFER_HOURS)")
@@ -363,12 +362,9 @@ def settings_of(args) -> Settings:
         used = gateway_used(args.ostia_rpc, memos.address_of(args.gateway_address)) if args.gateway_address else None
     except memos.Unreadable:
         raise SystemExit("--gateway-address must be an EVM address (0x and 40 hex digits)") from None
-    pinned = parse_pinned_tokens(args.pinned_token)
-    if pinned and not args.ostia_rpc:
-        raise SystemExit("--pinned-token needs --ostia-rpc, to read the token")
     verify = claimable.eth_call(args.ostia_rpc) if args.ostia_rpc else None
     settings = Settings(args.gateway_party, registries, b.read_registry_tokens(args.registry_token_file, registries), parse_minimums(args.min_deposit), router, used, ostia)
-    settings.pinned_gates, settings.verify = pinned, verify
+    settings.verify = verify
     return settings
 
 

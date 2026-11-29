@@ -7,6 +7,8 @@ import {MockMessageGateway, MockChannel} from "./helpers/Mocks.sol";
 import {RemoteGate} from "../src/RemoteGate.sol";
 import {BackingFeed} from "../src/BackingFeed.sol";
 import {ReserveCapModule} from "../src/ReserveCapModule.sol";
+import {LockupModule} from "../src/LockupModule.sol";
+import {DenyListModule} from "../src/DenyListModule.sol";
 import {IERC3643Token} from "../src/interfaces/IERC3643.sol";
 import {IERC7786Recipient} from "../src/interfaces/IERC7786.sol";
 
@@ -58,8 +60,8 @@ contract RemoteGateTest is TrexFixture {
         assertEq(answer, 5e18);
     }
 
-    function test_netInflow_isNegativeWhenMoreWentBackThanCameIn() public {
-        // 10 reached alice by another route (the issuer's pool, listed in the feed); she sends 4 back over this gate.
+    function test_sendBack_tokensThatArrivedByAPoolGoBackByThePool() public {
+        // 10 reached alice by another channel (the issuer's pool, listed in the feed); this gate refuses to burn them into a receipt the issuer gate could not take.
         MockChannel pool = new MockChannel();
         pool.set(10e18);
         vm.prank(issuer);
@@ -67,10 +69,91 @@ contract RemoteGateTest is TrexFixture {
         vm.prank(issuer);
         ITrexToken(s.token).mint(alice, 10e18);
         vm.prank(alice);
+        vm.expectRevert("above amount received");
         r.sendBack(1, abi.encodePacked(alice), 4e18);
-        assertEq(r.netInflow(), -4e18);
-        (, int256 answer,,,) = feed.latestRoundData();
-        assertEq(answer, 6e18);
+        assertEq(_bal(alice), 10e18, "nothing is burnt");
+        assertEq(r.totalOut(), 0);
+        assertEq(mg.count(), 0);
+        assertEq(r.netInflow(), 0);
+    }
+
+    function test_sendBack_isBoundedPerRouteByWhatCameInOverIt() public {
+        vm.prank(issuer);
+        r.setRoute(2, address(mg), hex"00020000", 20, false);
+        mg.deliver(address(r), PEER, _payload(alice, 5e18, 1)); // 5 in over route 1
+        vm.startPrank(alice);
+        vm.expectRevert("above amount received");
+        r.sendBack(2, abi.encodePacked(alice), 1); // nothing came in over route 2
+        vm.expectRevert("above amount received");
+        r.sendBack(1, abi.encodePacked(alice), 5e18 + 1);
+        r.sendBack(1, abi.encodePacked(alice), 3e18);
+        vm.expectRevert("above amount received");
+        r.sendBack(1, abi.encodePacked(alice), 2e18 + 1);
+        r.sendBack(1, abi.encodePacked(alice), 2e18); // exactly what is left
+        vm.stopPrank();
+        assertEq(r.routeOut(1), 5e18);
+        assertEq(r.netInflow(), 0);
+    }
+
+    function test_sendBack_theBoundIsTheRoutesNotTheHolders() public {
+        // Tokens are fungible: eve holds 5 that a pool minted, alice 5 that came over the route; the route's 5 may go back through either, never more.
+        _approve(s, eve);
+        mg.deliver(address(r), PEER, _payload(alice, 5e18, 1));
+        MockChannel pool = new MockChannel();
+        pool.set(5e18);
+        vm.startPrank(issuer);
+        feed.addChannel(address(pool));
+        ITrexToken(s.token).mint(eve, 5e18); // by the pool
+        vm.stopPrank();
+        vm.prank(eve);
+        vm.expectRevert("above amount received");
+        r.sendBack(1, abi.encodePacked(eve), 6e18);
+        vm.prank(eve);
+        r.sendBack(1, abi.encodePacked(eve), 5e18);
+        assertEq(r.routeOut(1), 5e18);
+    }
+
+    function _bindRules() internal returns (LockupModule lockup, DenyListModule deny) {
+        lockup = new LockupModule();
+        deny = new DenyListModule();
+        vm.startPrank(issuer);
+        ITrexCompliance(s.compliance).addModule(address(lockup));
+        ITrexCompliance(s.compliance).addModule(address(deny));
+        vm.stopPrank();
+    }
+
+    function _rule(address module, bytes memory data) internal {
+        vm.prank(issuer);
+        ITrexCompliance(s.compliance).callModuleFunction(data, module);
+    }
+
+    function test_sendBack_isRefusedBeforeTheLockupEnds() public {
+        (LockupModule lockup,) = _bindRules();
+        mg.deliver(address(r), PEER, _payload(alice, 5e18, 1)); // a mint is not locked
+        vm.warp(1_000_000);
+        _rule(address(lockup), abi.encodeCall(LockupModule.setLockupUntil, (block.timestamp + 1 days)));
+        vm.prank(alice);
+        vm.expectRevert("compliance refuses");
+        r.sendBack(1, abi.encodePacked(alice), 1e18);
+        assertEq(_bal(alice), 5e18);
+        vm.warp(block.timestamp + 1 days);
+        vm.prank(alice);
+        r.sendBack(1, abi.encodePacked(alice), 1e18);
+        assertEq(_bal(alice), 4e18);
+    }
+
+    function test_sendBack_isRefusedForAWalletOnTheDenyList() public {
+        (, DenyListModule deny) = _bindRules();
+        mg.deliver(address(r), PEER, _payload(alice, 5e18, 1));
+        address[] memory list = new address[](1);
+        list[0] = alice;
+        _rule(address(deny), abi.encodeCall(DenyListModule.addToDenyList, (list)));
+        vm.prank(alice);
+        vm.expectRevert("compliance refuses");
+        r.sendBack(1, abi.encodePacked(alice), 1e18);
+        _rule(address(deny), abi.encodeCall(DenyListModule.removeFromDenyList, (list)));
+        vm.prank(alice);
+        r.sendBack(1, abi.encodePacked(alice), 1e18);
     }
 
     function test_cap_aNegativePoolStopsTheAgentMintingWhatWentOutThroughIt() public {
