@@ -302,7 +302,7 @@ export function createApi({ config, reth, ledger, chain, tracker, rest, accounts
     return byUpdate !== undefined ? go(`/canton/${q}`) : fail(404, NOT_FOUND);
   }
 
-  /** Takes a request for coin: the address in the body, `{"address": "0x…"}`, and the human check's token as `captcha` when the faucet asks for one. The faucet answers every case itself. */
+  /** Takes a request for coin: the address in the body, `{"address": "0x…"}`, the human check's token as `captcha` when the faucet asks for one, and the page pass as `pagePass` when it asks for that too. The faucet answers every case itself. */
   async function giveCoin(body: string | undefined, ip: string | undefined): Promise<Answer> {
     if (!faucet.on) return faucet.request(undefined);
     let asked: unknown;
@@ -311,8 +311,8 @@ export function createApi({ config, reth, ledger, chain, tracker, rest, accounts
     } catch {
       return fail(400, 'Send a JSON body such as {"address": "0x…"}.');
     }
-    const given = typeof asked === "object" && asked !== null ? (asked as { address?: unknown; captcha?: unknown }) : {};
-    const result = await faucet.request(given.address, { ip, captcha: given.captcha });
+    const given = typeof asked === "object" && asked !== null ? (asked as { address?: unknown; captcha?: unknown; pagePass?: unknown }) : {};
+    const result = await faucet.request(given.address, { ip, captcha: given.captcha, pagePass: given.pagePass });
     return result.status === 202 ? { ...result, body: pick(result.body as { ticket: string; position: number; to: string; amount: string }, FIELDS.faucetQueued) } : result;
   }
 
@@ -397,7 +397,8 @@ export function createApi({ config, reth, ledger, chain, tracker, rest, accounts
         if (method === "POST") return await giveCoin(body, ip);
         if (method !== "GET") return fail(405, "Use GET or POST.");
         const info = await faucet.info();
-        return ok({ ...pick(info, FIELDS.faucetInfo), captcha: info.captcha && pick(info.captcha, FIELDS.faucetCaptcha) });
+        const pagePass = faucet.pagePass();
+        return ok({ ...pick(info, FIELDS.faucetInfo), captcha: info.captcha && pick(info.captcha, FIELDS.faucetCaptcha), ...(pagePass ? { pagePass } : {}) });
       }
       if (verify && name === "verify" && parts.length === 2) return method === "POST" ? await submitSource(body, ip) : fail(405, "Use POST.");
       const route = legacy(parts, url.searchParams);

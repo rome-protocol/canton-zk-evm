@@ -319,6 +319,59 @@ describe("the human check", () => {
   });
 });
 
+describe("the page pass", () => {
+  const captcha = { siteKey: "site-key-1", scriptUrl: "https://check.example/api.js", widgetClass: "human-check", action: "faucet" };
+  const widgetData = () => document.querySelector(".human-check")?.getAttribute("data-cdata") ?? null;
+  const token = (value: string) => { document.querySelector(".human-check")!.appendChild(Object.assign(document.createElement("input"), { name: "some-response", value })); };
+
+  it("is given to the widget as its cData, and sent with the claim", async () => {
+    const client = fake({ info: info({ captcha, pagePass: "visit-1" }) });
+    const user = await open(client);
+    await screen.findByLabelText("Your address");
+    expect(widgetData()).toBe("visit-1");
+    token("token-9");
+    await ask(user);
+    expect(client.request).toHaveBeenCalledExactlyOnceWith(ADDRESS, "token-9", "visit-1");
+  });
+
+  it("is not on the widget, and not sent, when the faucet gives none", async () => {
+    const client = fake({ info: info({ captcha }) });
+    const user = await open(client);
+    await screen.findByLabelText("Your address");
+    expect(widgetData()).toBeNull();
+    token("token-9");
+    await ask(user);
+    expect(client.request).toHaveBeenCalledExactlyOnceWith(ADDRESS, "token-9");
+  });
+
+  it("is read again after a claim, whatever the answer, and the widget is drawn again with the new one", async () => {
+    const client = fake({ info: info({ captcha, pagePass: "visit-1" }), request: { kind: "captcha", message: "Open the faucet page and try again." } });
+    client.info.mockResolvedValueOnce(info({ captcha, pagePass: "visit-1" })).mockResolvedValueOnce(info({ captcha, pagePass: "visit-2" }));
+    const user = await open(client);
+    await screen.findByLabelText("Your address");
+    expect(widgetData()).toBe("visit-1");
+    token("token-1");
+    await ask(user);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Open the faucet page and try again.");
+    await waitFor(() => expect(widgetData()).toBe("visit-2"));
+    token("token-2");
+    await user.click(screen.getByRole("button", { name: /Request/ }));
+    await waitFor(() => expect(client.request).toHaveBeenLastCalledWith(ADDRESS, "token-2", "visit-2"));
+  });
+
+  it("is not changed by the page's own reading of the faucet when a request ends, because the widget keeps the one it was drawn with", async () => {
+    const client = fake({ info: info({ captcha, pagePass: "visit-1" }), tickets: [view({ status: "final", position: null, hash: HASH, block: 7 })] });
+    client.info.mockResolvedValueOnce(info({ captcha, pagePass: "visit-1" })).mockResolvedValueOnce(info({ captcha, pagePass: "visit-2" })).mockResolvedValue(info({ captcha, pagePass: "visit-3" }));
+    const user = await open(client);
+    await screen.findByLabelText("Your address");
+    token("token-1");
+    await ask(user);
+    await waitFor(() => expect(client.info.mock.calls.length).toBeGreaterThanOrEqual(3));
+    // The second reading is the new pass after the claim; the third (the request ended) must not replace it.
+    await waitFor(() => expect(widgetData()).toBe("visit-2"));
+  });
+});
+
 describe("the faucet turns a request away", () => {
   it("says an address has had its coin, and for how long to wait", async () => {
     const message = "This address was given coins in the last 24 hours. Try again later.";

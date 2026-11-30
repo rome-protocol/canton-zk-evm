@@ -81,6 +81,8 @@ export function FaucetPage({ client = DEFAULT_CLIENT, coin, chain, pollMs = 2000
   const [sentTo, setSentTo] = useState<string | null>(null);
   /** Counts the times the human check's widget was drawn again, because its token was used. */
   const [widgetRun, setWidgetRun] = useState(0);
+  /** The page pass the widget was drawn with, and the claim carries. Read when the page opens and again after each claim, never at any other time: the widget keeps the one it was drawn with. */
+  const [pagePass, setPagePass] = useState<string | null>(null);
   /** The request being followed, as the explorer last described it. */
   const [watch, setWatch] = useState<{ id: string; ticket: Ticket | null; asked: { position: number; amount: string }; reachable: boolean; gone: boolean } | null>(null);
   const watched = watch?.id;
@@ -113,7 +115,7 @@ export function FaucetPage({ client = DEFAULT_CLIENT, coin, chain, pollMs = 2000
   useEffect(() => {
     alive.current = true;
     client.info().then(
-      (info) => alive.current && setLoaded({ state: "ready", info }),
+      (info) => { if (!alive.current) return; setPagePass(info.pagePass ?? null); setLoaded({ state: "ready", info }); },
       (e: unknown) => alive.current && setLoaded({ state: "failed", message: e instanceof Error ? e.message : "The faucet cannot be read right now." }),
     );
     return () => { alive.current = false; };
@@ -199,16 +201,22 @@ export function FaucetPage({ client = DEFAULT_CLIENT, coin, chain, pollMs = 2000
     const token = (event.currentTarget.querySelector('[name$="-response"]') as HTMLInputElement | null)?.value || undefined;
     setWatch(null);
     setTimes(null);
-    const answer = await client.request(typed, token);
+    const answer = pagePass ? await client.request(typed, token, pagePass) : await client.request(typed, token);
     if (!alive.current) return;
-    setSending(false);
     setResult(answer);
-    setWidgetRun((n) => n + 1);
     if (answer.kind === "queued") {
       setSentTo(typed);
       setAskedAt(Date.now());
       setWatch({ id: answer.ticket, ticket: null, asked: { position: answer.position, amount: answer.amount }, reachable: true, gone: false });
     }
+    // The claim used up the token, and the pass with it (or the faucet refused the pass): a new pass is read, and the widget is drawn again with it. Until then the form waits.
+    if (pagePass) {
+      const next = await client.info().then((i) => i.pagePass ?? null, () => null);
+      if (!alive.current) return;
+      setPagePass(next);
+    }
+    setSending(false);
+    setWidgetRun((n) => n + 1);
   }
 
   const info = loaded.state === "ready" ? loaded.info : null;
@@ -266,7 +274,7 @@ export function FaucetPage({ client = DEFAULT_CLIENT, coin, chain, pollMs = 2000
               aria-invalid={invalid} aria-describedby={result && result.kind !== "queued" ? notice : undefined}
               onChange={(e) => { setAddress(e.target.value); if (invalid) setResult(null); }}
             />
-            {info.captcha && <div key={widgetRun} className={info.captcha.widgetClass} data-sitekey={info.captcha.siteKey} {...(info.captcha.action ? { "data-action": info.captcha.action } : {})} />}
+            {info.captcha && <div key={widgetRun} className={info.captcha.widgetClass} data-sitekey={info.captcha.siteKey} {...(info.captcha.action ? { "data-action": info.captcha.action } : {})} {...(pagePass ? { "data-cdata": pagePass } : {})} />}
             <div className="ff-row">
               <button type="submit" className="btn primary" disabled={disabled}><Icon name="drop" size={14} /> {sending ? "Sending…" : `Request ${amount}`}</button>
               {again && <span className="small muted">{info.oncePerAddress ? "Taken. Each address gets its coins once." : <>Taken. You can ask again for this address after {formatMoment(askedAt! + info.perAddressSeconds * 1000)}.</>}</span>}

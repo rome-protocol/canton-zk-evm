@@ -25,6 +25,8 @@ export interface FaucetInfo {
   builder?: { on: boolean; amount: string | null; perAccountSeconds: number | null; minAccountAgeDays: number | null; maxPerDay: number | null };
   /** The human check, when the faucet asks for one: the script to load and the key to give it. */
   captcha?: { siteKey: string; scriptUrl: string; widgetClass: string; action?: string | null } | null;
+  /** The one-time pass this opening of the page is given, when the faucet asks for one: the widget's cData, and sent back with the claim. Absent when the faucet asks for none. */
+  pagePass?: string;
 }
 
 /** Where a ticket is: waiting for a batch, sent and not final, final on Canton, or failed. */
@@ -63,8 +65,8 @@ export interface TxTimes { nonce: number | null; acceptedAt: string | null; proo
 export interface FaucetClient {
   /** Throws an Error with a message fit to show when the faucet's information cannot be read. */
   info(): Promise<FaucetInfo>;
-  /** Never throws: every outcome is a result. `captcha` is the human check's token, when the faucet asks for one. */
-  request(address: string, captcha?: string): Promise<CoinResult>;
+  /** Never throws: every outcome is a result. `captcha` is the human check's token, when the faucet asks for one, and `pagePass` the page's pass, when the faucet gave one. */
+  request(address: string, captcha?: string, pagePass?: string): Promise<CoinResult>;
   /** Never throws. */
   ticket(id: string): Promise<TicketResult>;
   /** The newest final payouts from the faucet's address, newest first; null when they cannot be read just now. Never throws. */
@@ -111,8 +113,8 @@ export function createFaucetClient(fetchFn: typeof fetch = (...args) => fetch(..
       return answer.body as unknown as FaucetInfo;
     },
 
-    async request(address, captcha) {
-      const answer = await read(fetchFn, "/api/faucet", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(captcha ? { address, captcha } : { address }) });
+    async request(address, captcha, pagePass) {
+      const answer = await read(fetchFn, "/api/faucet", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ address, ...(captcha ? { captcha } : {}), ...(pagePass ? { pagePass } : {}) }) });
       if (!answer) return { kind: "problem", message: UNREACHABLE };
       const { status, body, wait } = answer;
       if (status === 202) {
@@ -133,7 +135,8 @@ export function createFaucetClient(fetchFn: typeof fetch = (...args) => fetch(..
         return { kind: "limit", which, waitSeconds: wait, message: message(body, "Try again later.") };
       }
       if (status === 503 && body.reason === "queue") return { kind: "full", waitSeconds: wait, message: message(body, "The line is full. Try again in a little while.") };
-      if (status === 403 && body.reason === "captcha") return { kind: "captcha", message: message(body, "Complete the human check first.") };
+      // A claim without a good page pass is worded and shown like a human check that was not passed.
+      if (status === 403 && (body.reason === "captcha" || body.reason === "page-pass")) return { kind: "captcha", message: message(body, "Complete the human check first.") };
       return { kind: "problem", message: message(body, UNREADABLE) };
     },
 

@@ -58,7 +58,7 @@ function handlers(chain: FakeChain, finalized: () => number) {
 /** Adds a `leaked` field to every object it holds, as a careless pass-through of the index's or the config's own objects would send it on. */
 const leaky = <T>(x: T): T => (Array.isArray(x) ? (x.map(leaky) as T) : x && typeof x === "object" ? ({ ...Object.fromEntries(Object.entries(x).map(([k, v]) => [k, leaky(v)])), leaked: "x" } as T) : x);
 
-interface Options { pinsText?: string; tracker?: ReturnType<typeof createTracker>; leak?: boolean; faucet?: boolean; store?: FaucetStore; indexed?: number; empty?: boolean; finalized?: number | "unreadable"; missFirstBlockRead?: boolean; checksWritten?: boolean; builder?: BuilderOptions; githubFetch?: typeof fetch }
+interface Options { pagePassFetch?: typeof fetch; pinsText?: string; tracker?: ReturnType<typeof createTracker>; leak?: boolean; faucet?: boolean; store?: FaucetStore; indexed?: number; empty?: boolean; finalized?: number | "unreadable"; missFirstBlockRead?: boolean; checksWritten?: boolean; builder?: BuilderOptions; githubFetch?: typeof fetch }
 
 /**
  * `indexed` is the newest block the database holds, for an indexer that is behind Canton; `empty` is a database the indexer has not written to at all.
@@ -70,7 +70,7 @@ const writeFreshChecks = (pool: import("pg").Pool, age = "0 seconds") =>
   pool.query(`insert into health_checks (check_id, status, changed_at, checked_at) select c, 'ok', now() - interval '${age}', now() - interval '${age}' from unnest($1::text[]) as c
     on conflict (check_id) do update set status = 'ok', checked_at = excluded.checked_at, changed_at = excluded.changed_at`, [REFRESHED]);
 
-async function boot(chain: FakeChain, { tracker, leak = false, faucet = false, store, indexed = Infinity, empty = false, finalized, missFirstBlockRead = false, checksWritten = true, pinsText = settings, builder, githubFetch }: Options = {}) {
+async function boot(chain: FakeChain, { tracker, leak = false, faucet = false, store, indexed = Infinity, empty = false, finalized, missFirstBlockRead = false, checksWritten = true, pinsText = settings, builder, githubFetch, pagePassFetch }: Options = {}) {
   let finalizedAt = 0;
   const base = handlers(chain, () => finalizedAt);
   reth = await startFakeReth(finalized === "unreadable" ? { ...base, eth_getBlockByNumber: (p: unknown[]) => { if (p[0] === "finalized") throw new Error("finalized is not served"); return base.eth_getBlockByNumber(p); } } : base);
@@ -98,7 +98,7 @@ async function boot(chain: FakeChain, { tracker, leak = false, faucet = false, s
   const chainDb: ChainDb = { ...chainDb0, block: async (k) => { if (!missed) { missed = true; return undefined; } return chainDb0.block(k); } };
   const key = faucet ? FAUCET_KEY : null;
   const faucetTracker = { track: (_raw: string, _hash: string, _from: string, _nonce: number, _via?: string) => {}, state: (_hash: string): Tracked | undefined => undefined };
-  const faucetOf = createFaucet({ key, chainId: real.chainId, ...real.faucet, captcha: null, reth: r, ...(builder ? { builder, fetch: githubFetch } : {}), ...(store ? { store } : {}), tracker: { track: (...a) => faucetTracker.track(...a), state: (h) => faucetTracker.state(h) } });
+  const faucetOf = createFaucet({ key, chainId: real.chainId, ...real.faucet, captcha: null, reth: r, ...(builder ? { builder, fetch: githubFetch } : {}), ...(pagePassFetch ? { pagePass: true, fetch: pagePassFetch, captcha: { secret: "s", verifyUrl: "https://check.example/verify", scriptUrl: "https://check.example/api.js", siteKey: "k", widgetClass: "c" } } : {}), ...(store ? { store } : {}), tracker: { track: (...a) => faucetTracker.track(...a), state: (h) => faucetTracker.state(h) } });
   const api = createApi({ config, reth: r, ledger: l, chain: chainDb, tracker, faucet: faucetOf });
   return { api, pool: db.pool, get: (target: string) => api("GET", target), faucet: faucetOf, tracker: faucetTracker };
 }
@@ -705,6 +705,32 @@ describe.skipIf(!TEST_URL)("the faucet routes", () => {
     await reth?.close(); await ledger?.close();
     const off = await (await boot(chain())).get("/api/faucet");
     expect(off.body).toEqual({ on: false, address: null, balance: null, balanceBlock: null, amount: (10n ** 18n).toString(), perAddressSeconds: 86400, oncePerAddress: false, networkLimits: false, swapUrl: null, perIpSeconds: 600, maxPerHour: 5000, queue: 0, batch: 100, sentToday: null, finalToday: null, beingProven: null, captcha: null, builder: { on: false, amount: null, perAccountSeconds: null, minAccountAgeDays: null, maxPerDay: null } });
+  });
+
+  describe("the page pass", () => {
+    const solved = (cdata: (token: string) => string): typeof fetch => (async (_url: unknown, init?: RequestInit) => new Response(JSON.stringify({ success: true, cdata: cdata(new URLSearchParams(String(init?.body)).get("response")!) }))) as typeof fetch;
+
+    it("is given on GET with the faucet's fields, and is a new one each time", async () => {
+      const { get } = await boot(chain(), { faucet: true, pagePassFetch: solved((t) => t) });
+      const a = (await get("/api/faucet")).body as Obj, b = (await get("/api/faucet")).body as Obj;
+      expect(a.pagePass).toMatch(/^[A-Za-z0-9_-]{1,255}$/);
+      expect(b.pagePass).not.toBe(a.pagePass);
+      expect(Object.keys(a).filter((k) => k !== "pagePass")).toEqual([...FIELDS.faucetInfo]);
+    });
+
+    it("is read from the body of a claim as `pagePass`, and refuses a claim without one in plain words", async () => {
+      const { api, get } = await boot(chain(), { faucet: true, pagePassFetch: solved((t) => t) });
+      const post = (body: object) => api("POST", "/api/faucet", JSON.stringify(body), "9.9.9.9");
+      expect(await post({ address: BOB, captcha: "x" })).toMatchObject({ status: 403, body: { error: "Open the faucet page and try again.", reason: "page-pass" } });
+      const given = ((await get("/api/faucet")).body as { pagePass: string }).pagePass;
+      expect(await post({ address: BOB, captcha: given, pagePass: given })).toMatchObject({ status: 202 });
+      expect(await post({ address: ALICE, captcha: given, pagePass: given })).toMatchObject({ status: 403, body: { reason: "page-pass" } });
+    });
+
+    it("is not in the answer when the setting is off", async () => {
+      const { get } = await boot(chain(), { faucet: true });
+      expect(Object.keys((await get("/api/faucet")).body as Obj)).not.toContain("pagePass");
+    });
   });
 
   it("says no block, and the newest block's balance, when reth cannot name the final block", async () => {
