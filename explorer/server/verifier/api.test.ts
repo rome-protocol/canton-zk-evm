@@ -79,6 +79,23 @@ suite("the verification routes", () => {
     expect((await db.pool.query("select 1 from verification_jobs")).rowCount).toBe(0);
   });
 
+  it("refuses a submission for an address that holds no contract (the zero address, an address nobody used) at once, with Etherscan's words, and stores no job", async () => {
+    await running();
+    const ZERO = "0x" + "00".repeat(20);
+    const NONE = "0x" + "b2".repeat(20);
+    for (const a of [ZERO, NONE, NONE.toUpperCase().replace("0X", "0x")]) {
+      expect(await api("POST", "/api/verify", body({ address: a }), "203.0.113.5")).toMatchObject({ status: 404, body: { error: `Unable to locate ContractCode at ${a}` } });
+    }
+    expect((await db.pool.query("select 1 from verification_jobs")).rowCount).toBe(0);
+  });
+
+  it("does not count a refused submission against the client's hour", async () => {
+    await running();
+    const tight = make({ perClientPerHour: 1 });
+    expect((await tight("POST", "/api/verify", body({ address: "0x" + "00".repeat(20) }), "203.0.113.5")).status).toBe(404);
+    expect((await tight("POST", "/api/verify", body(), "203.0.113.5")).status).toBe(202);
+  });
+
   it("records that a submission came through /api/verify, and the tool it names: none when it names none, 'unknown' for one that is not forge, hardhat or remix", async () => {
     await running();
     const seen = async () => (await db.pool.query("select method, tool from verification_jobs order by created_at")).rows;

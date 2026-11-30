@@ -244,7 +244,7 @@ export function buildOpenApi(paths: readonly string[], info: { title: string; li
     ];
     if (path === "/api/verify") {
       out[path] = { post: { tags: [d.tag], summary: d.summary, requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["address", "codeFormat", "sourceCode", "contractName", "compilerVersion"] } } } },
-        responses: { 202: { description: d.note ?? "Queued.", content: { "application/json": { schema: object(FIELDS.verifyQueued) } } }, 400: fail("The request is wrong; the message says how."), 413: fail("The source is too big."), 429: fail("The limits are reached."), 503: fail("Verification is not running, or the queue is full.") } } };
+        responses: { 202: { description: d.note ?? "Queued.", content: { "application/json": { schema: object(FIELDS.verifyQueued) } } }, 400: fail("The request is wrong; the message says how."), 404: fail("No contract with code is held at the address (the zero address, an account, or a contract not indexed yet)."), 413: fail("The source is too big."), 429: fail("The limits are reached."), 503: fail("Verification is not running, or the queue is full.") } } };
       continue;
     }
     if (d.method === "post") {

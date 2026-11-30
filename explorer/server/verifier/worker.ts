@@ -1,7 +1,7 @@
 /**
  * The verifier role's loop: take one job from the queue at a time, verify it, and write the result; keep the role's rows of `health_checks`
  * (`verifier/compilers`, the compiler cache, and `verifier/queue`) fresh. A job that cannot be run for want of the compiler or the sandbox goes back in the
- * queue, until it has waited `giveUpMs`, and then fails with the reason. A job that takes longer than `jobTimeoutMs` is told to stop (its signal aborts: the compile
+ * queue, until it has waited `giveUpMs`, and then fails with the reason; a job whose address holds no contract code fails at once. A job that takes longer than `jobTimeoutMs` is told to stop (its signal aborts: the compile
  * container is removed and nothing is written) and fails; the next job starts only when that one has stopped, or `stopGraceMs` after the signal, so that two
  * compiles never run at once. The role's health rows are kept fresh by a timer of their own, whatever the job in hand is doing.
  */
@@ -19,7 +19,7 @@ export interface WorkerOptions {
   /** How often the health rows are written. */
   healthMs?: number;
   pollMs?: number;
-  /** A job that could not be run, or whose contract is not in the index, is tried again, after a backoff, for this long counted from its submission, and for `maxAttempts` tries. */
+  /** A job that could not be run (the compiler or the sandbox could not be had) is tried again, after a backoff, for this long counted from its submission, and for `maxAttempts` tries. */
   giveUpMs?: number;
   /** A job that was put back this many times fails with the reason. */
   maxAttempts?: number;
@@ -76,13 +76,18 @@ export class VerifierWorker {
       clearTimeout(timer);
       clearTimeout(grace);
     }
-    if (outcome.status === "retry" || outcome.status === "unknown") {
+    // An address with no contract code ("unknown") is not waited for: a submission is refused for one at the door, so a job that finds none at the run will not find one later.
+    if (outcome.status === "unknown") {
+      await this.queue.finish(job.guid, "fail", outcome.result);
+      return "ended";
+    }
+    if (outcome.status === "retry") {
       if (age < this.o.giveUpMs && job.attempts + 1 < this.o.maxAttempts) {
         this.o.log(`verifier: job ${job.guid} is put back (try ${job.attempts + 1}): ${outcome.result}`);
         await this.queue.release(job.guid);
         return "again";
       }
-      await this.queue.finish(job.guid, "fail", outcome.status === "unknown" ? outcome.result : `Fail - Unable to verify. ${outcome.result}`);
+      await this.queue.finish(job.guid, "fail", `Fail - Unable to verify. ${outcome.result}`);
       return "ended";
     }
     await this.queue.finish(job.guid, outcome.status, outcome.result);

@@ -99,14 +99,30 @@ suite("the verifier role", () => {
     const B = "0x" + "b2".repeat(20);
     const stuck = await q.submit(req(B), key);
     const good = await q.submit(req(A), key);
-    const w = worker({ verify: async (r: VerifyRequest) => r.address === B ? { status: "unknown", result: "Fail - the contract is not in the index" } : { status: "pass", result: "Pass - Verified" } }, { maxAttempts: 2 });
+    const w = worker({ verify: async (r: VerifyRequest) => r.address === B ? { status: "retry", result: "The compiler could not be had: no mirror" } : { status: "pass", result: "Pass - Verified" } }, { maxAttempts: 2 });
     expect(await w.step()).toBe("again"); // the oldest is put back, with a wait
     expect(await w.step()).toBe("ended"); // the next one is taken, not the oldest again
     expect(await q.status(good)).toMatchObject({ status: "pass" });
     expect(await w.step()).toBe("idle");
     await db.pool.query("update verification_jobs set not_before = null");
     expect(await w.step()).toBe("ended"); // its second try: the attempts are used up
-    expect(await q.status(stuck)).toMatchObject({ status: "fail", result: "Fail - the contract is not in the index" });
+    expect(await q.status(stuck)).toMatchObject({ status: "fail", result: "Fail - Unable to verify. The compiler could not be had: no mirror" });
+  });
+
+  it("fails for good a job whose address holds no contract code at the run: it is not put back, and the next job is taken at once", async () => {
+    const q = queue();
+    const ZERO = "0x" + "00".repeat(20);
+    const lines: string[] = [];
+    const none = await q.submit(req(ZERO), key); // queued as an older caller could: the submission check lives in the route
+    const good = await q.submit(req(A), key);
+    const w = worker(new Verifier(db.pool, stub), { log: (l: string) => lines.push(l) });
+    expect(await w.step()).toBe("ended");
+    expect(await q.status(none)).toEqual({ guid: none, status: "fail", result: `Unable to locate ContractCode at ${ZERO}` });
+    expect((await db.pool.query("select attempts, not_before from verification_jobs where guid = $1", [none])).rows).toEqual([{ attempts: 0, not_before: null }]);
+    expect(lines.join("\n")).not.toMatch(/put back/);
+    expect(await w.step()).toBe("ended");
+    expect(await q.status(good)).toMatchObject({ status: "pass" });
+    expect(await w.step()).toBe("idle");
   });
 
   it("writes its health rows: ok, then degraded for an unusable cache and for a stuck queue", async () => {

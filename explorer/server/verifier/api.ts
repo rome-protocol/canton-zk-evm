@@ -66,11 +66,22 @@ function parse(body: string | undefined): { req: VerifyRequest; tool: Via["tool"
   } };
 }
 
+/** Whether the index holds a contract, with its runtime code, at the address (a well-formed one). */
+export async function holdsContract(pool: Pool, address: string): Promise<boolean> {
+  if (/^0x0{40}$/.test(address)) return false;
+  const r = await pool.query("select 1 from contracts c join bytecodes rb on rb.code_hash = c.runtime_code_hash where c.address = $1", [Buffer.from(address.slice(2), "hex")]);
+  return r.rowCount === 1;
+}
+
 export function createVerifyApi(o: { pool: Pool; queue: JobQueue; clientHash: (client: string) => string; probe: ProxyProbe }): VerifyApi {
   const self: VerifyApi = {
     async enqueue(req, ip, via) {
       const running = await o.pool.query("select 1 from health_checks where check_id = 'verifier/compilers' and checked_at > now() - make_interval(secs => $1)", [ROLE_FRESH_SECONDS]);
       if (running.rowCount === 0) return fail(503, "Verification is not running.");
+      // An address that holds no contract (the zero address, an account, a contract the index does not hold yet) is refused here, in Etherscan's words, before a job is stored:
+      // the tools that deploy and verify in one run send the request again once the contract is indexed. The same lookup is the verifier's (`Verifier.verify`).
+      if (!/^0x[0-9a-fA-F]{40}$/.test(req.address ?? "")) return fail(400, "The contract address is not an address.");
+      if (!(await holdsContract(o.pool, req.address))) return fail(404, `Unable to locate ContractCode at ${req.address}`);
       try {
         const guid = await o.queue.submit(req, Buffer.from(o.clientHash(clientKey(ip) ?? "unknown"), "hex"), via ?? null);
         return { status: 202, body: { guid } };

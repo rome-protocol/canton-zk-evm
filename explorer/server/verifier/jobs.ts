@@ -127,7 +127,7 @@ export class JobQueue {
     return r.rowCount === 1;
   }
 
-  /** Puts a job back in the queue, for a compiler or sandbox that could not be had, or a contract that is not in the index yet. It is taken again after its backoff: 5 s, doubled for each attempt, at most 2 minutes. */
+  /** Puts a job back in the queue, for a compiler or sandbox that could not be had. It is taken again after its backoff: 5 s, doubled for each attempt, at most 2 minutes. */
   async release(guid: string): Promise<void> {
     await this.pool.query(
       `update verification_jobs set status = 'pending', lease_until = null, attempts = attempts + 1,
