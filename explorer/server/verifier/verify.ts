@@ -15,7 +15,7 @@ import type { Compiled } from "./solc.ts";
 export interface Compile { compile(version: string, input: object | string, signal?: AbortSignal): Promise<Compiled> }
 
 export type Outcome =
-  /** The address is not a contract the index knows (its block may not be final yet): the tools try again later. */
+  /** The address is not a contract the index knows: the job fails at once (the submission door refuses such an address, so the tools send it again once the contract is indexed). */
   | { status: "unknown"; result: string }
   | { status: "already"; result: string }
   | { status: "pass"; result: string; match: "full" | "partial"; creationMatch: "full" | "partial" | null; sourceId: number; similar: number }
