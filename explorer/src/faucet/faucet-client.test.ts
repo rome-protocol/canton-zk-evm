@@ -63,6 +63,16 @@ describe("request", () => {
     expect(await client(() => json(429, { error: words, reason: "once" })).faucet.request(ADDRESS)).toEqual({ kind: "once", message: words, swapUrl: null });
     expect(await client(() => json(429, { error: words, reason: "once", swapUrl: "javascript:alert(1)" }, { "Retry-After": "5" })).faucet.request(ADDRESS)).toEqual({ kind: "once", message: words, swapUrl: null });
   });
+  it("reads a blocked network as its own kind, keeping the sign-in link only when it is the explorer's own start path, and a network's hour as a limit", async () => {
+    const words = "The faucet is not available from your network. Builders can get tROME with GitHub sign-in.";
+    const start = `/api/faucet/github/start?address=0x${"ab".repeat(20)}`;
+    expect(await client(() => json(403, { error: words, reason: "network-blocked", signIn: start })).faucet.request(ADDRESS)).toEqual({ kind: "blocked", message: words, signIn: start });
+    expect(await client(() => json(403, { error: "The faucet is not available from your network.", reason: "network-blocked" })).faucet.request(ADDRESS)).toEqual({ kind: "blocked", message: "The faucet is not available from your network.", signIn: null });
+    for (const signIn of ["https://evil.example/", "//evil.example/api/faucet/github/start?address=0x" + "ab".repeat(20), "javascript:alert(1)", "/api/faucet/github/start?address=0xzz"]) {
+      expect(await client(() => json(403, { error: words, reason: "network-blocked", signIn })).faucet.request(ADDRESS), signIn).toMatchObject({ kind: "blocked", signIn: null });
+    }
+    expect(await client(() => json(429, { error: "Your network has had its share of the faucet this hour. Try again later.", reason: "network-hour" }, { "Retry-After": "2400" })).faucet.request(ADDRESS)).toMatchObject({ kind: "limit", which: "hour", waitSeconds: 2400 });
+  });
   it("tells a full line from other 503s, and a failed human check from other 403s", async () => {
     expect(await client(() => json(503, { error: "full", reason: "queue" }, { "Retry-After": "30" })).faucet.request(ADDRESS)).toEqual({ kind: "full", waitSeconds: 30, message: "full" });
     expect(await client(() => json(403, { error: "check", reason: "captcha" })).faucet.request(ADDRESS)).toEqual({ kind: "captcha", message: "check" });

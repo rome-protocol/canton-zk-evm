@@ -69,7 +69,7 @@ describe("settings", () => {
       rethUrl: "http://127.0.0.1:8545", ledgerUrl: "http://127.0.0.1:7577", readerParty: "reader::1220ab", ledgerTokenFile: null, pollMs: 2000,
     });
     expect(c.database).toBeNull();
-    expect(c.faucet).toEqual({ keyFile: null, clientKeyFile: null, amountWei: 10n ** 18n, perAddressSeconds: 86400, oncePerAddress: false, swapUrl: null, perIpSeconds: 600, perNetMax: 10, maxPerHour: 5000, batch: 100, queueMax: 5000, stateFile: null, github: null });
+    expect(c.faucet).toEqual({ keyFile: null, clientKeyFile: null, amountWei: 10n ** 18n, perAddressSeconds: 86400, oncePerAddress: false, swapUrl: null, perIpSeconds: 600, perNetMax: 10, maxPerHour: 5000, blockedAsns: [], perAsnPerHour: 0, asnDataFile: null, batch: 100, queueMax: 5000, stateFile: null, github: null });
     expect(c.captcha).toBeNull();
   });
 
@@ -130,6 +130,26 @@ describe("settings", () => {
     const c = load({ EXPLORER_PORT: "9000", RETH_RPC_URL: "http://reth:8545/", FAUCET_KEY_FILE: "/run/faucet/key", FAUCET_AMOUNT: "0.5", READER_PARTY: "reader::1220ab", COIN_SYMBOL: "TEST" });
     expect(c).toMatchObject({ port: 9000, rethUrl: "http://reth:8545", readerParty: "reader::1220ab", coin: { symbol: "TEST" } });
     expect(c.faucet).toMatchObject({ keyFile: "/run/faucet/key", amountWei: 5n * 10n ** 17n });
+  });
+
+  it("has no limit by network unless one is set", () => {
+    expect(load().faucet).toMatchObject({ blockedAsns: [], perAsnPerHour: 0, asnDataFile: null });
+    // The data file alone changes nothing and is not required.
+    expect(load({ FAUCET_ASN_DATA: "/data/asn.csv.gz" }).faucet).toMatchObject({ blockedAsns: [], perAsnPerHour: 0, asnDataFile: "/data/asn.csv.gz" });
+    expect(load({ FAUCET_BLOCKED_ASNS: "", FAUCET_PER_ASN_PER_HOUR: "" }).faucet).toMatchObject({ blockedAsns: [], perAsnPerHour: 0 });
+  });
+
+  it("takes the limits by network from the environment, and needs the data file with either", () => {
+    const c = load({ FAUCET_BLOCKED_ASNS: "64500, 64501", FAUCET_PER_ASN_PER_HOUR: "30", FAUCET_ASN_DATA: "/data/asn.csv.gz" });
+    expect(c.faucet).toMatchObject({ blockedAsns: [64500, 64501], perAsnPerHour: 30, asnDataFile: "/data/asn.csv.gz" });
+    expect(load({ FAUCET_BLOCKED_ASNS: "4294967295", FAUCET_ASN_DATA: "/d" }).faucet.blockedAsns).toEqual([4294967295]);
+    expect(() => load({ FAUCET_BLOCKED_ASNS: "64500" })).toThrow(/FAUCET_ASN_DATA must be set/);
+    expect(() => load({ FAUCET_PER_ASN_PER_HOUR: "5" })).toThrow(/FAUCET_ASN_DATA must be set/);
+    expect(() => load({ FAUCET_PER_ASN_PER_HOUR: "5", FAUCET_ASN_DATA: "  " })).toThrow(/FAUCET_ASN_DATA must be set/);
+    for (const bad of ["0", "-1", "AS64500", "1.5", "64500,", ",64500", "64500,,64501", "4294967296", "abc", "64500 64501", "64500,64500", "01"]) {
+      expect(() => load({ FAUCET_BLOCKED_ASNS: bad, FAUCET_ASN_DATA: "/d" }), bad).toThrow(/FAUCET_BLOCKED_ASNS/);
+    }
+    for (const bad of ["-1", "1.5", "many", "1e3"]) expect(() => load({ FAUCET_PER_ASN_PER_HOUR: bad, FAUCET_ASN_DATA: "/d" }), bad).toThrow(/FAUCET_PER_ASN_PER_HOUR/);
   });
 
   it("takes the faucet's limits, batch, line and state file from the environment", () => {
