@@ -141,6 +141,12 @@ export interface Config {
     perNetMax: number;
     /** The most plain requests accepted in any hour, from everyone; builder grants are not counted. */
     maxPerHour: number;
+    /** AS numbers whose networks get no plain request at all (FAUCET_BLOCKED_ASNS). Empty by default. A builder grant is not network-limited. */
+    blockedAsns: number[];
+    /** The most plain requests per AS number in a rolling hour (FAUCET_PER_ASN_PER_HOUR); 0 is off. */
+    perAsnPerHour: number;
+    /** The offline IP-to-AS data file (FAUCET_ASN_DATA). Required when either of the two settings above is set; null otherwise. */
+    asnDataFile: string | null;
     /** The most transfers sent to reth in one batch. */
     batch: number;
     /** The most requests waiting for a batch. A request past it is turned away. */
@@ -358,6 +364,27 @@ function rwaSettings(env: Env): RwaConfig {
   }
 }
 
+/** FAUCET_BLOCKED_ASNS: AS numbers of whole digits, 1 to 4294967295, separated by commas, each once. */
+function blockedAsns(env: Env): number[] {
+  const raw = env.FAUCET_BLOCKED_ASNS;
+  if (raw === undefined || raw.trim() === "") return [];
+  const out: number[] = [];
+  for (const part of raw.split(",").map((x) => x.trim())) {
+    if (!/^[1-9]\d{0,9}$/.test(part) || Number(part) > 4294967295) throw new ConfigError(`FAUCET_BLOCKED_ASNS must be AS numbers (whole numbers from 1 to 4294967295) separated by commas, not "${part.slice(0, 40)}"`);
+    if (out.includes(Number(part))) throw new ConfigError(`FAUCET_BLOCKED_ASNS names AS ${part} twice`);
+    out.push(Number(part));
+  }
+  return out;
+}
+
+/** The network limits need their data: both settings stop the server at start without FAUCET_ASN_DATA. */
+function asnSettings(env: Env): Pick<Config["faucet"], "blockedAsns" | "perAsnPerHour" | "asnDataFile"> {
+  const blocked = blockedAsns(env), perAsnPerHour = whole(env, "FAUCET_PER_ASN_PER_HOUR", 0, 0);
+  const asnDataFile = env.FAUCET_ASN_DATA?.trim() || null;
+  if ((blocked.length > 0 || perAsnPerHour > 0) && asnDataFile === null) throw new ConfigError("FAUCET_ASN_DATA must be set when FAUCET_BLOCKED_ASNS or FAUCET_PER_ASN_PER_HOUR is set: the path of the IP-to-AS data file");
+  return { blockedAsns: blocked, perAsnPerHour, asnDataFile };
+}
+
 /** The builder grant's settings. Off when there is no client id; with one, the rest it needs must be there, or the server does not start. */
 function githubSettings(env: Env): Config["faucet"]["github"] {
   const clientId = env.FAUCET_GITHUB_CLIENT_ID?.trim();
@@ -462,6 +489,7 @@ export function loadConfig(env: Env = process.env, readFile: ReadFile = (p) => r
       perIpSeconds: whole(env, "FAUCET_PER_IP_SECONDS", 600, 1),
       perNetMax: whole(env, "FAUCET_PER_NET_MAX", 10, 1),
       maxPerHour: whole(env, "FAUCET_MAX_PER_HOUR", 5000, 1),
+      ...asnSettings(env),
       batch: whole(env, "FAUCET_BATCH", 100, 1),
       queueMax: whole(env, "FAUCET_QUEUE_MAX", 5000, 1),
       stateFile: env.FAUCET_STATE_FILE || null,

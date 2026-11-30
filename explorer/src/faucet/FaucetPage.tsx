@@ -6,7 +6,7 @@ import { BuilderGrant, builderOf, builderWords, formatDays, readBuilderResult, t
 import { createFaucetClient, type CoinResult, type FaucetClient, type FaucetInfo, type RecentSend, type Ticket, type TxTimes } from "./faucet-client.ts";
 import { formatCoin, formatCount, formatMoment, formatPeriod, formatTiny, formatWait, shortHash } from "./format.ts";
 import { HelpLine, OutLink, StillStuck } from "../components/Help.tsx";
-import { DEPLOY_URL } from "../copy.ts";
+import { DB_IP_URL, DEPLOY_URL } from "../copy.ts";
 import "./faucet.css";
 
 export interface FaucetPageProps {
@@ -279,6 +279,7 @@ export function FaucetPage({ client = DEFAULT_CLIENT, coin, chain, pollMs = 2000
         {builderResult && (() => { const w = builderWords(builderResult, info, coin); return <Alert tone={w.tone} icon={w.tone === "ok" ? "ok" : w.tone === "wait" ? "note" : "bad"} role={w.tone === "ok" ? "status" : "alert"}>{w.text}</Alert>; })()}
         {result && result.kind !== "queued" && outcome(result, notice)}
         <p className="small muted fnote">Blocks are made only while the chain's builder runs.</p>
+        {info.networkLimits && <p className="small muted fnote">Network limits use data from <OutLink href={DB_IP_URL}>IP Geolocation by DB-IP</OutLink>, CC BY 4.0.</p>}
       </>
     );
   }
@@ -472,6 +473,11 @@ export function FaucetPage({ client = DEFAULT_CLIENT, coin, chain, pollMs = 2000
         return <Alert tone="wait" icon="note" role="alert" id={id}><b>{r.message}</b> {retry(r.waitSeconds)}</Alert>;
       case "once":
         return <Alert tone="wait" icon="note" role="alert" id={id}><b>{r.message}</b>{r.swapUrl && <> <OutLink href={r.swapUrl}>Open the Swap</OutLink></>}</Alert>;
+      case "blocked": {
+        // The sentence about the GitHub sign-in is the link to it, when the answer carries one.
+        const offer = "Builders can get tROME with GitHub sign-in.", at = r.message.indexOf(offer);
+        return <Alert tone="wait" icon="note" role="alert" id={id}><b>{at > 0 ? r.message.slice(0, at).trim() : r.message}</b>{r.signIn && at > 0 && <> <a href={r.signIn}>{offer}</a></>}</Alert>;
+      }
       case "captcha":
       case "problem":
         return <><Alert tone="bad" icon="bad" role="alert" id={id}>{r.message}</Alert><StillStuck error={r.message} /></>;

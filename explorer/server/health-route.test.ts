@@ -318,6 +318,23 @@ describe.skipIf(!TEST_URL)("GET /api/health", () => {
       expect(await busy.get()).toMatchObject({ status: 200, body: { status: "degraded", problems: ["tracker: 6 transactions were given up on in the last hour"] } });
     });
 
+    it("show the network data's date and range count, and call data older than 75 days a problem while the faucet keeps serving", async () => {
+      const { get, pool } = await boot();
+      const day = 86_400_000, dated = Date.UTC(2026, 10, 1);
+      const withData = (nowMs: number) => createApiHealth({
+        pool, instance: "a", now: () => nowMs, reth: { block: async () => ({ number: 5 }) as never }, ledger: { ledgerEnd: async () => 9 },
+        networkData: { date: "2026-11-01", dateMs: dated, ranges: 485292 },
+      });
+      await withData(dated + 40 * day).refresh();
+      expect(check((await get()).body, "api/a/network_data")).toMatchObject({ status: "ok", value: { date: "2026-11-01", ranges: 485292, ageDays: 40 }, threshold: { maxAgeDays: 75 }, detail: null });
+      await withData(dated + 75 * day).refresh();
+      expect(check((await get()).body, "api/a/network_data")).toMatchObject({ status: "ok", value: { ageDays: 75 } });
+      await withData(dated + 76 * day).refresh();
+      const { status, body } = await get();
+      expect(check(body, "api/a/network_data")).toMatchObject({ status: "degraded", value: { date: "2026-11-01", ranges: 485292, ageDays: 76 }, detail: "the network data is 76 days old: load a newer file" });
+      expect(status).toBe(200); // a problem to fix, never a reason to refuse to serve
+    });
+
     it("show a verifier whose compiler cache is unusable or whose queue is stuck as degraded, from the rows the verifier writes", async () => {
       const { get, pool } = await boot();
       await put(pool, "verifier/compilers", "degraded", "the compiler cache cannot be written", "3 seconds", "30 seconds");

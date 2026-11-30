@@ -30,6 +30,12 @@ export interface FaucetOptions {
   perNetMax?: number;
   /** The most plain requests accepted in any hour, from everyone; builder grants are not counted. */
   maxPerHour: number;
+  /**
+   * The limits by network (the AS number the client's address belongs to), for a plain request only; a builder grant is never limited by network. `asnOf` finds the AS number of an address in
+   * offline data, or null when it has none, and an address with none is never refused by these. `blocked` are the AS numbers that get no plain request; `perHour` (0 is off) is the most plain
+   * requests per AS number in a rolling hour. Null or absent: no limit by network.
+   */
+  network?: { asnOf: (ip: string | undefined) => number | null; blocked: ReadonlySet<number>; perHour: number } | null;
   /** The most transfers sent in one batch. */
   batch: number;
   /** The most requests waiting for a batch. */
@@ -75,6 +81,8 @@ export interface FaucetInfo {
   amount: string; perAddressSeconds: number; perIpSeconds: number; maxPerHour: number;
   /** True when an address gets the faucet's coins once, ever; `perAddressSeconds` then says nothing. */
   oncePerAddress: boolean;
+  /** True when a limit by network is on, so the page names the data it comes from. */
+  networkLimits: boolean;
   /** Where the page sends an address that already got its coins; null when none is set. */
   swapUrl: string | null;
   /** How many requests are waiting for a batch. */
@@ -185,6 +193,8 @@ export interface Ticket {
   account?: string | null; amount?: string | null;
   /** The IPv6 /48 the request came from (hashed like `ip`), for the per-network count. A file keeps it with the ticket; the database does not, so after a restart on the database the count starts empty. */
   net?: string | null;
+  /** The AS number the plain request came from, kept with the ticket so the per-network count survives a restart (a file keeps it in the ticket, the database in a column). Null or absent when the address had none or no limit by network is on. */
+  asn?: number | null;
   /** True from the moment the request is in memory until the store has checked the limits against every instance's requests and written it. The worker leaves it alone. */
   claiming?: boolean;
 }
@@ -206,11 +216,14 @@ const NO_SENDER = "0x0000000000000000000000000000000000000000";
 const KNOWN = /already known|known transaction|already imported|already in the pool/i;
 
 /** A refusal also says which limit was hit, so a page can word it without reading the message. */
-type Reason = "address" | "once" | "ip" | "net" | "hour" | "queue" | "captcha" | "checks" | "empty" | "account" | "builder-address" | "day";
+type Reason = "address" | "once" | "ip" | "net" | "hour" | "queue" | "captcha" | "checks" | "empty" | "account" | "builder-address" | "day" | "network-blocked" | "network-hour";
 const answer = (status: number, error: string, headers?: Record<string, string>, reason?: Reason): FaucetAnswer => ({
   status, body: { error, ...(reason ? { reason } : {}) }, ...(headers ? { headers } : {}),
 });
 const ONCE_WORDS = "This address already got its tROME from the faucet. Get more on the Swap.";
+const BLOCKED_WORDS = "The faucet is not available from your network.";
+const BLOCKED_BUILDER_WORDS = "Builders can get tROME with GitHub sign-in.";
+const NETWORK_HOUR_WORDS = "Your network has had its share of the faucet this hour. Try again later.";
 const seconds = (ms: number) => String(Math.max(1, Math.ceil(ms / 1000)));
 const days = (s: number) => (s % 86400 === 0 ? `${s / 86400} day${s === 86400 ? "" : "s"}` : period(s));
 const period = (s: number) => (s % 3600 === 0 ? `${s / 3600} hour${s === 3600 ? "" : "s"}` : s % 60 === 0 ? `${s / 60} minutes` : `${s} seconds`);
@@ -264,6 +277,9 @@ export function createFaucet(o: FaucetOptions): Faucet {
   /** The times of the requests of each IPv6 /48 inside the window of the per-client limit, oldest first. In memory only (see `perNetMax`). */
   const nets = new Map<string, number[]>();
   const netMax = o.perNetMax ?? 10;
+  /** The times of the plain requests of each AS number inside the last hour, oldest first. */
+  const asnHours = new Map<number, number[]>();
+  const network = o.network ?? null;
   let hourly: number[] = [];
   // The builder grant's limits, in the order of time like the maps above: one grant per GitHub account and one per address in a period, and a count for the day.
   const builder = o.builder ?? null;
@@ -329,6 +345,8 @@ export function createFaucet(o: FaucetOptions): Faucet {
     }
     // The per-network count is what the tickets that kept their network say, inside the window.
     for (const t of [...s.tickets].filter((x) => x.net && x.status !== "failed" && x.at + ipMs > now()).sort((a, b) => a.at - b.at)) nets.set(t.net!, [...(nets.get(t.net!) ?? []), t.at]);
+    // The per-AS count is what the plain tickets that kept their AS number say, inside the hour.
+    for (const t of [...s.tickets].filter((x) => x.asn && !x.account && x.status !== "failed" && x.at + HOUR > now()).sort((a, b) => a.at - b.at)) asnHours.set(t.asn!, [...(asnHours.get(t.asn!) ?? []), t.at]);
     // The builder limits are what the grants say, inside their windows. A grant that came to nothing does not count.
     if (builder) {
       const t0 = now();
@@ -454,6 +472,12 @@ export function createFaucet(o: FaucetOptions): Faucet {
       if (n === times.length) nets.delete(k);
       else if (n) times.splice(0, n);
     }
+    for (const [k, times] of asnHours) {
+      let n = 0;
+      while (n < times.length && times[n]! + HOUR <= t) n++;
+      if (n === times.length) asnHours.delete(k);
+      else if (n) times.splice(0, n);
+    }
     let i = 0;
     while (i < hourly.length && hourly[i]! + HOUR <= t) i++;
     if (i) hourly = hourly.slice(i);
@@ -471,12 +495,13 @@ export function createFaucet(o: FaucetOptions): Faucet {
     if (limit === "once") return { status: 429, body: { error: ONCE_WORDS, reason: "once", ...(swapUrl ? { swapUrl } : {}) } };
     if (limit === "address") return answer(429, `This address was given coins in the last ${period(o.perAddressSeconds)}. Try again later.`, { "Retry-After": seconds(waitMs) }, "address");
     if (limit === "ip") return answer(429, `This connection asked for coins in the last ${period(o.perIpSeconds)}. Try again later.`, { "Retry-After": seconds(waitMs) }, "ip");
+    if (limit === "network-hour") return answer(429, NETWORK_HOUR_WORDS, header, "network-hour");
     if (limit === "net") return answer(429, `This network has used the faucet ${netMax} times in the last ${period(o.perIpSeconds)}. Try again later, or from another network.`, { "Retry-After": seconds(waitMs) }, "net");
     return answer(429, `The faucet has given out all it gives in an hour (${o.maxPerHour} requests). Try again later.`, { "Retry-After": seconds(waitMs) }, "hour");
   }
 
   /** The refusal for a caller, or null when the limits let it through. */
-  function limited(to: string, ip: string | undefined, t: number, account?: string, net?: string): FaucetAnswer | null {
+  function limited(to: string, ip: string | undefined, t: number, account?: string, net?: string, asn?: number | null): FaucetAnswer | null {
     forget(t);
     if (account !== undefined) {
       const c = builderAccounts.get(account);
@@ -491,6 +516,10 @@ export function createFaucet(o: FaucetOptions): Faucet {
     if (i !== undefined) return turnedAway("ip", i + ipMs - t);
     const n = net === undefined ? undefined : nets.get(net);
     if (n !== undefined && n.length >= netMax) return turnedAway("net", n[0]! + ipMs - t);
+    if (account === undefined && asn != null && network && network.perHour > 0) {
+      const h = asnHours.get(asn);
+      if (h !== undefined && h.length >= network.perHour) return turnedAway("network-hour", h[0]! + HOUR - t);
+    }
     if (account === undefined && hourly.length >= o.maxPerHour) return turnedAway("hour", hourly[0]! + HOUR - t);
     if (account !== undefined && builderDaily.length >= (builder?.maxPerDay ?? 0)) return turnedAway("day", builderDaily[0]! + DAY - t);
     if (queue.length >= o.queueMax) {
@@ -516,6 +545,10 @@ export function createFaucet(o: FaucetOptions): Faucet {
       if (d >= 0) builderDaily.splice(d, 1);
     } else if (addresses.get(t.to) === t.at) addresses.delete(t.to);
     if (t.ip !== null && ips.get(t.ip) === t.at) ips.delete(t.ip);
+    if (t.asn && !t.account) {
+      const h = asnHours.get(t.asn);
+      if (h) { const j = h.indexOf(t.at); if (j >= 0) h.splice(j, 1); if (!h.length) asnHours.delete(t.asn); }
+    }
     const times = t.net ? nets.get(t.net) : undefined;
     if (t.net && times) { const j = times.indexOf(t.at); if (j >= 0) times.splice(j, 1); if (!times.length) nets.delete(t.net); }
     if (!t.account) {
@@ -805,7 +838,7 @@ export function createFaucet(o: FaucetOptions): Faucet {
   function counted(a: FaucetAnswer): FaucetAnswer {
     const said = (a.body as { reason?: string }).reason;
     const reason = said === "net" ? "ip" : said;   // a network's limit is counted with the per-client one: the counts have no column of their own
-    if ((reason === "address" || reason === "once" || reason === "ip" || reason === "hour" || reason === "captcha") && store?.refused && store.flushRefusals) {
+    if ((reason === "address" || reason === "once" || reason === "ip" || reason === "hour" || reason === "captcha" || reason === "network-blocked" || reason === "network-hour") && store?.refused && store.flushRefusals) {
       store.refused(reason satisfies Refused, now());
       refusalTimer ??= setTimeout(() => { refusalTimer = undefined; void store.flushRefusals!(); }, o.refusalFlushMs ?? 5000).unref();
     }
@@ -845,11 +878,17 @@ export function createFaucet(o: FaucetOptions): Faucet {
     const to = typeof raw === "string" ? raw.toLowerCase() : "";
     if (!ADDRESS.test(to)) return answer(400, "That is not an address. An address is 0x and 40 hex digits.");
     const ip = hashed(clientKey(caller.ip)), net = hashed(clientNet(caller.ip));
+    // The network of a plain request, from the data on the host. A builder grant is not limited by network, so it is not looked up.
+    const asn = grantee === undefined && network ? network.asnOf(caller.ip) : null;
+    if (asn !== null && network!.blocked.has(asn)) {
+      const link = builder ? `/api/faucet/github/start?address=${to}` : undefined;
+      return counted({ status: 403, body: { error: builder ? `${BLOCKED_WORDS} ${BLOCKED_BUILDER_WORDS}` : BLOCKED_WORDS, reason: "network-blocked", ...(link ? { signIn: link } : {}) } });
+    }
     if (grantee === undefined) {
       const missing = hasToken(caller.captcha, caller.ip);
       if (missing) return counted(missing);
     }
-    const early = limited(to, ip, now(), grantee, net);
+    const early = limited(to, ip, now(), grantee, net, asn);
     if (early) return counted(early);
     if (grantee === undefined) {
       const refused = await human(caller.captcha as string, caller.ip);
@@ -858,16 +897,17 @@ export function createFaucet(o: FaucetOptions): Faucet {
     const seen = await chain();
     // Time has passed while the check and the balance were read: the limits are looked at again, and nothing awaits between that look and the ticket.
     const t = now();
-    const late = limited(to, ip, t, grantee, net);
+    const late = limited(to, ip, t, grantee, net, asn);
     if (late) return counted(late);
     const amount = grantee === undefined ? o.amountWei : builder!.amountWei;
     if (seen && seen.balance < owed(seen.gasPrice) + cost(seen.gasPrice, amount)) return answer(503, "The faucet is empty.", undefined, "empty");
-    const ticket: Ticket = { id: randomBytes(12).toString("hex"), to, ip: ip ?? null, at: t, status: "queued", hash: null, block: null, reason: null, tries: 0, ...(net !== undefined ? { net } : {}), ...(grantee !== undefined ? { account: grantee, amount: amount.toString() } : {}) };
+    const ticket: Ticket = { id: randomBytes(12).toString("hex"), to, ip: ip ?? null, at: t, status: "queued", hash: null, block: null, reason: null, tries: 0, ...(net !== undefined ? { net } : {}), ...(asn !== null ? { asn } : {}), ...(grantee !== undefined ? { account: grantee, amount: amount.toString() } : {}) };
     tickets.set(ticket.id, ticket);
     queue.push(ticket);
     if (grantee !== undefined) { builderAccounts.set(grantee, t); builderAddresses.set(to, t); builderDaily.push(t); } else addresses.set(to, t);
     if (ip !== undefined) ips.set(ip, t);
     if (net !== undefined) nets.set(net, [...(nets.get(net) ?? []), t]);
+    if (asn !== null) asnHours.set(asn, [...(asnHours.get(asn) ?? []), t]);
     if (grantee === undefined) hourly.push(t);
     if (store?.claim) {
       // With a database, other instances take requests too. The limits are checked against all of them as the request is written. Until then
@@ -875,7 +915,7 @@ export function createFaucet(o: FaucetOptions): Faucet {
       ticket.claiming = true;
       let turned: ClaimRefusal | null = null;
       try {
-        turned = await store.claim(ticket, { addressMs, ipMs, maxPerHour: o.maxPerHour, ...(grantee !== undefined ? { builder: { accountMs: builderMs, maxPerDay: builder!.maxPerDay } } : once ? { once: address } : {}) });
+        turned = await store.claim(ticket, { addressMs, ipMs, maxPerHour: o.maxPerHour, ...(grantee === undefined && asn !== null && network && network.perHour > 0 ? { perAsnPerHour: network.perHour } : {}), ...(grantee !== undefined ? { builder: { accountMs: builderMs, maxPerDay: builder!.maxPerDay } } : once ? { once: address } : {}) });
       } catch (e) {
         console.error(`faucet: cannot write the request: ${(e as Error).message}`);
         unqueue(ticket);
@@ -956,7 +996,7 @@ export function createFaucet(o: FaucetOptions): Faucet {
       const p = await payouts;
       return {
         on: account !== null, address, balance, balanceBlock, amount: o.amountWei.toString(), perAddressSeconds: o.perAddressSeconds, perIpSeconds: o.perIpSeconds,
-        maxPerHour: o.maxPerHour, oncePerAddress: once, swapUrl, queue: queue.length, batch: o.batch, sentToday: p?.sent ?? null, finalToday: p?.final ?? null, beingProven: p?.beingProven ?? null,
+        maxPerHour: o.maxPerHour, oncePerAddress: once, networkLimits: network !== null && (network.blocked.size > 0 || network.perHour > 0), swapUrl, queue: queue.length, batch: o.batch, sentToday: p?.sent ?? null, finalToday: p?.final ?? null, beingProven: p?.beingProven ?? null,
         captcha: o.captcha && { siteKey: o.captcha.siteKey, scriptUrl: o.captcha.scriptUrl, widgetClass: o.captcha.widgetClass, action: o.captcha.action || null },
         builder: builder
           ? { on: account !== null, amount: builder.amountWei.toString(), perAccountSeconds: builder.perAccountSeconds, minAccountAgeDays: builder.minAccountAgeDays, maxPerDay: builder.maxPerDay }

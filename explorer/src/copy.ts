@@ -22,3 +22,5 @@ export const SOURCE_URL = "https://github.com/rome-protocol/canton-zk-evm";
 export const DOCS_URL = "https://docs.rome.builders/canton-zk-evm/";
 export const DEPLOY_URL = "https://docs.rome.builders/canton-zk-evm/build-on-ostia";
 export const ISSUES_URL = `${SOURCE_URL}/issues`;
+/** The data the faucet's limits by network read is DB-IP's IP to ASN Lite (CC BY 4.0), which asks for a link to it where the data is used. A link a person may follow; nothing is loaded from it. */
+export const DB_IP_URL = "https://db-ip.com";

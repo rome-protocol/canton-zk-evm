@@ -349,6 +349,37 @@ describe("the faucet turns a request away", () => {
     expect(within(alert).queryByRole("link")).toBeNull();
   });
 
+  it("says a blocked network has no faucet, and links the GitHub sign-in sentence when the answer carries it", async () => {
+    const offer = "Builders can get tROME with GitHub sign-in.";
+    const message = `The faucet is not available from your network. ${offer}`;
+    const signIn = `/api/faucet/github/start?address=0x${"ab".repeat(20)}`;
+    const user = await open(fake({ request: { kind: "blocked", message, signIn } }));
+    await ask(user);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(message);
+    expect(alert).not.toHaveTextContent(/try again/i);
+    expect(within(alert).getByRole("link", { name: offer })).toHaveAttribute("href", signIn);
+    expect(screen.getByRole("button", { name: /Request/ })).toBeEnabled();
+  });
+
+  it("says a blocked network has no faucet, with no link when the builder grant is off", async () => {
+    const message = "The faucet is not available from your network.";
+    const user = await open(fake({ request: { kind: "blocked", message, signIn: null } }));
+    await ask(user);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(message);
+    expect(within(alert).queryByRole("link")).toBeNull();
+  });
+
+  it("names DB-IP, with a link, only when a limit by network is on", async () => {
+    await open(fake({ info: info({ networkLimits: true }) }));
+    expect(await screen.findByRole("link", { name: /IP Geolocation by DB-IP/ })).toHaveAttribute("href", "https://db-ip.com");
+    cleanup();
+    await open(fake({ info: info({ networkLimits: false }) }));
+    await screen.findByLabelText("Your address");
+    expect(screen.queryByText(/DB-IP/)).toBeNull();
+  });
+
   it("does not make up a wait the answer did not give", async () => {
     const user = await open(fake({ request: { kind: "limit", which: "ip", waitSeconds: null, message: "This connection asked for coins in the last 10 minutes." } }));
     await ask(user);

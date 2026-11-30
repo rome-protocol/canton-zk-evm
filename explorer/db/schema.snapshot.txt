@@ -412,7 +412,7 @@ table faucet_refusals
   column n integer not null
   constraint faucet_refusals_n_check CHECK ((n > 0))
   constraint faucet_refusals_pkey PRIMARY KEY (minute, reason)
-  constraint faucet_refusals_reason_check CHECK ((reason = ANY (ARRAY['address'::text, 'ip'::text, 'hour'::text, 'captcha'::text, 'once'::text])))
+  constraint faucet_refusals_reason_check CHECK ((reason = ANY (ARRAY['address'::text, 'ip'::text, 'hour'::text, 'captcha'::text, 'once'::text, 'network-blocked'::text, 'network-hour'::text])))
   CREATE UNIQUE INDEX faucet_refusals_pkey ON public.faucet_refusals USING btree (minute, reason)
 
 table faucet_refusals_since
@@ -441,9 +441,11 @@ table faucet_requests
   column watching boolean not null default false
   column updated_at timestamp with time zone not null default now()
   column builder_account bytea
+  column asn bigint
   constraint faucet_requests_batch_id_fkey FOREIGN KEY (batch_id) REFERENCES faucet_batches(batch_id)
   constraint faucet_requests_pkey PRIMARY KEY (ticket)
   CREATE INDEX faucet_requests_address_requested_at_idx ON public.faucet_requests USING btree (address, requested_at DESC)
+  CREATE INDEX faucet_requests_asn_requested_at_idx ON public.faucet_requests USING btree (asn, requested_at DESC) WHERE (asn IS NOT NULL)
   CREATE INDEX faucet_requests_builder_account_idx ON public.faucet_requests USING btree (builder_account, requested_at DESC) WHERE (builder_account IS NOT NULL)
   CREATE INDEX faucet_requests_builder_requested_at_idx ON public.faucet_requests USING btree (requested_at) WHERE (builder_account IS NOT NULL)
   CREATE INDEX faucet_requests_client_key_requested_at_idx ON public.faucet_requests USING btree (client_key, requested_at DESC)

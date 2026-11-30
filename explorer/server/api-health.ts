@@ -10,6 +10,8 @@ import type { Tracker } from "./tracker.ts";
 export const FAUCET_STUCK_MS = 120_000;
 /** More transactions than this given up on in the last hour is a tracker in trouble. */
 export const TRACKER_DROPPED_DEGRADED = 5;
+/** The network data is a problem when it is older than this: DB-IP publishes a file a month, so this is two missed months. The faucet keeps serving with it. */
+export const NETWORK_DATA_MAX_AGE_DAYS = 75;
 /** An instance's rows are removed this long after its last refresh: an instance that was replaced or scaled down must not leave rows behind for ever. Until then they show as stale. */
 export const GONE_AFTER_MINUTES = 10;
 
@@ -20,6 +22,8 @@ export interface ApiHealthDeps {
   pool: Pool; instance: string;
   reth: Pick<Reth, "block">; ledger: Pick<Ledger, "ledgerEnd">;
   faucet?: Pick<Faucet, "on" | "isLeading" | "info" | "oldestQueued">; tracker?: Pick<Tracker, "isLeading" | "stats">;
+  /** The network data the limits by network read, when one is set: its date (`YYYY-MM-DD` and in milliseconds) and how many ranges it holds. */
+  networkData?: { date: string; dateMs: number; ranges: number };
   now?: () => number; probeTimeoutMs?: number;
 }
 
@@ -29,7 +33,7 @@ export interface ApiHealthDeps {
  * every few seconds from a timer, in the background; `/api/health` only reads them, so it answers at once even when reth or Canton hang, and a timer that has
  * stopped shows as stale rows. The probes run side by side, each with its own short timeout.
  */
-export function createApiHealth({ pool, instance, reth, ledger, faucet, tracker, now = Date.now, probeTimeoutMs = PROBE_TIMEOUT_MS }: ApiHealthDeps) {
+export function createApiHealth({ pool, instance, reth, ledger, faucet, tracker, networkData, now = Date.now, probeTimeoutMs = PROBE_TIMEOUT_MS }: ApiHealthDeps) {
   let last = -Infinity;
   let running: Promise<void> | null = null;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -54,6 +58,15 @@ export function createApiHealth({ pool, instance, reth, ledger, faucet, tracker,
       block ? { id: apiRowId(instance, "reth"), status: "ok", value: { latest: block.b?.number ?? null } } : { id: apiRowId(instance, "reth"), status: "down", detail: "reth does not answer" },
       end ? { id: apiRowId(instance, "canton"), status: "ok", value: { ledgerEnd: end.e } } : { id: apiRowId(instance, "canton"), status: "down", detail: "Canton's ledger end cannot be read" },
     ];
+    if (networkData) {
+      // Old data is a problem to fix, never a reason to stop serving: the limits keep using what is loaded.
+      const ageDays = Math.floor((now() - networkData.dateMs) / 86_400_000);
+      const old = ageDays > NETWORK_DATA_MAX_AGE_DAYS;
+      out.push({
+        id: apiRowId(instance, "network_data"), status: old ? "degraded" : "ok", value: { date: networkData.date, ranges: networkData.ranges, ageDays }, threshold: { maxAgeDays: NETWORK_DATA_MAX_AGE_DAYS },
+        detail: old ? `the network data is ${ageDays} days old: load a newer file` : null,
+      });
+    }
     if (leading) {
       // Stuck is the age of the oldest request still waiting, not the length of the queue: a busy faucet whose queue is never empty is fine while batches go out.
       const oldest = faucet!.oldestQueued();

@@ -113,6 +113,12 @@ explorer/
     GitHub, Inc.; the mark is used only to name the "Sign in with GitHub" action as GitHub's logo guidelines
     allow, and no permission to use it comes with this repository.
 
+    The IP to ASN Lite data of DB-IP (https://db-ip.com), which the faucet's limits by network read from a
+    file on the host when FAUCET_ASN_DATA is set (explorer/server/asn.ts). The data is not part of this
+    repository. It is licensed by DB-IP under Creative Commons Attribution 4.0 International
+    (https://creativecommons.org/licenses/by/4.0/), and the Faucet page names it when a limit is on:
+    "IP Geolocation by DB-IP".
+
 Other Rust crates are pinned in the Cargo.lock files in this repository (prover/make-input starts from
 zisk-eth-client's own lockfile; see prover/make-input/Cargo.toml), and keep their own licences.
 
