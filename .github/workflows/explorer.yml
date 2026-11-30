@@ -33,6 +33,20 @@ jobs:
               && VITE_NETWORK_NAME=TestNet VITE_SITE_ORIGIN=https://ostia.testnet.romeprotocol.xyz npm run build -- --outDir dist-testnet \
               && grep -c TestNet dist-testnet/index.html && grep -c https://ostia.testnet.romeprotocol.xyz/ostia-card.png dist-testnet/index.html && ! grep -i devnet dist-testnet/index.html"
 
+  # The public RPC's estimate on a real reth, started only through network/reth/launch.sh (peer discovery off) and checked by network/reth/check.sh: a contract that does extra work only
+  # when the block's time has moved. The estimate reth gives for its newest block as it is runs out of gas in the next block; the public RPC's (the next block's context) does not.
+  estimate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: ./.github/actions/pinned-images
+        with:
+          images: EXPLORER_NODE_IMAGE RETH_IMAGE BUSYBOX_IMAGE
+      - run: shellcheck explorer/test/real-reth/estimate.sh
+      - name: Run the estimate test on a real reth
+        run: explorer/test/real-reth/estimate.sh
+
   # The explorer's pages in a real browser, at the width of a phone: the built pages (EXPLORER_E2E_DIST) served by the explorer's own HTTP server. It runs in the pinned browser image, with the playwright-core of
   # explorer/test/l4 (the same exact version the image's browsers belong to). The last step lists the size of each script, gzipped.
   browser:
