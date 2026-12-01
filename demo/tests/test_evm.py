@@ -27,6 +27,8 @@ class FakeReth(http.server.BaseHTTPRequestHandler):
     receipt = None
     error = None   # a JSON-RPC error that every eth_call is answered with
     pending = "0x2"   # the sender's transaction count with the pending tag; the latest tag is always 0x2
+    tip = hex(480 * 10**9)   # what eth_maxPriorityFeePerGas answers (reth's own figure once every sender pays the node's minimum)
+    base_fee = hex(7)   # the latest block's baseFeePerGas; None: a block without one
 
     def log_message(self, *args):
         pass
@@ -56,7 +58,8 @@ class FakeReth(http.server.BaseHTTPRequestHandler):
             body = json.dumps({"jsonrpc": "2.0", "id": 1, "error": FakeReth.error}).encode()
             self.send_response(200); self.send_header("content-length", str(len(body))); self.end_headers(); self.wfile.write(body)
             return
-        result = {"eth_chainId": hex(770101), "eth_getTransactionCount": FakeReth.pending if m == "eth_getTransactionCount" and req["params"][1] == "pending" else "0x2", "eth_sendRawTransaction": "0x" + "ab" * 32,
+        result = {"eth_chainId": hex(770101), "eth_getTransactionCount": FakeReth.pending if m == "eth_getTransactionCount" and req["params"][1] == "pending" else "0x2", "eth_sendRawTransaction": "0x" + "ab" * 32, "eth_maxPriorityFeePerGas": FakeReth.tip,
+                  "eth_getBlockByNumber": {"number": "0x5", **({"baseFeePerGas": FakeReth.base_fee} if FakeReth.base_fee else {})},
                   "eth_getTransactionReceipt": FakeReth.receipt,
                   "eth_call": self.call_result(req["params"][0]["to"], req["params"][0]["data"]) if m == "eth_call" else None}[m]
         body = json.dumps({"jsonrpc": "2.0", "id": 1, "result": result}).encode()
@@ -86,6 +89,7 @@ class EvmTests(unittest.TestCase):
         self.addCleanup(self.server.shutdown)
         os.environ["RETH_HTTP_PORT"] = str(self.server.server_address[1])
         FakeReth.calls, FakeReth.receipt, FakeReth.error, FakeReth.pending = [], None, None, "0x2"
+        FakeReth.tip, FakeReth.base_fee = hex(480 * 10**9), hex(7)
 
     def test_keys_are_private_and_stable(self):
         a = evm.main(["keys"])
@@ -211,13 +215,33 @@ class EvmTests(unittest.TestCase):
         for raw, tx in zip(raws, txs):
             self.assertEqual(Account.recover_transaction(raw), a["v"])
             self.assertEqual(("0x" + bytes(tx["to"]).hex(), tx["value"], bytes(tx["data"])), (a["v"].lower(), 0, b""))
-            self.assertEqual((tx["maxFeePerGas"], tx["maxPriorityFeePerGas"]), (2 * evm.MAX_FEE, 2 * evm.PRIORITY_FEE))
+            self.assertEqual((tx["maxFeePerGas"], tx["maxPriorityFeePerGas"]), (2 * (2 * 7 + 480 * 10**9), 2 * 480 * 10**9))
         FakeReth.calls.clear()
         FakeReth.pending = "0x2"   # nothing waits: nothing is sent
         self.assertEqual(evm.main(["replace", "v"]), {"txs": []})
         self.assertEqual([c for c in FakeReth.calls if c["method"] == "eth_sendRawTransaction"], [])
         with self.assertRaises(SystemExit):
             evm.main(["replace", "x"])
+
+    def test_a_transaction_is_priced_by_the_node_never_by_a_fixed_number(self):
+        self.assertFalse(hasattr(evm, "MAX_FEE") or hasattr(evm, "PRIORITY_FEE"))
+        a = evm.main(["keys"])
+        for tip, base in ((480 * 10**9, 7), (1 * 10**9, 3 * 10**9), (400 * 10**9, 1_000_000_007)):
+            FakeReth.calls.clear()
+            FakeReth.tip, FakeReth.base_fee = hex(tip), hex(base)
+            evm.main(["give", "u", TOKEN, a["v"], "1"])
+            tx = TypedTransaction.from_bytes(HexBytes(self.raw_sent())).as_dict()
+            self.assertEqual((tx["maxFeePerGas"], tx["maxPriorityFeePerGas"]), (2 * base + tip, tip))
+            asked = [c["method"] for c in FakeReth.calls]
+            self.assertIn("eth_maxPriorityFeePerGas", asked)
+            self.assertEqual([c["params"] for c in FakeReth.calls if c["method"] == "eth_getBlockByNumber"], [["latest", False]])
+
+    def test_a_node_without_a_base_fee_is_refused_and_nothing_is_sent(self):
+        evm.main(["keys"])
+        FakeReth.base_fee = None
+        with self.assertRaises(SystemExit):
+            evm.main(["give", "u", TOKEN, "0x" + "11" * 20, "1"])
+        self.assertEqual([c for c in FakeReth.calls if c["method"] == "eth_sendRawTransaction"], [])
 
     def test_give_is_sent_by_the_sender_to_any_address_through_the_tokens_transfer(self):
         a = evm.main(["keys"])

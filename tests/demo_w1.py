@@ -14,7 +14,7 @@
 
   demo_w1.py plain <count> [nonce] [fee cap]  <count> plain transfers of 1 wei from V, each to a new address (21,000 gas each, so 1,428 fit in a block under the cap); print the hashes
                                            (the nightly load test's flood, tests/demo_nightly_l3.py). The nonces start at [nonce], or at V's pending nonce when none is given; each
-                                           transfer's maxFeePerGas is [fee cap] (wei), or demo/evm.py's MAX_FEE, and its tip the lesser of that and PRIORITY_FEE
+                                           transfer's maxFeePerGas is [fee cap] (wei), or the node's price (demo/evm.py fees()), and its tip the lesser of that and the node's eth_maxPriorityFeePerGas
   demo_w1.py nonce                         print V's pending nonce
   demo_w1.py address                       print V's address
   demo_w1.py osaka                         check that the chain runs Osaka: the pool refuses a transaction of 16,777,217 gas (2^24 + 1), and the CLZ opcode answers 255 for 1
@@ -64,7 +64,8 @@ def pending_nonce(folder: Path) -> int:
 
 def plain(folder: Path, count: int, first_nonce: int | None = None, max_fee: int | None = None) -> list:
     """Signs `count` transfers in one process (the key is read once and used here only) and sends them to reth's pool, nonces in order."""
-    max_fee = evm.MAX_FEE if max_fee is None else max_fee
+    node_max_fee, node_tip = evm.fees()
+    max_fee = node_max_fee if max_fee is None else max_fee
     evm.make_keys(folder)
     account = Account.from_key(evm.load_key(folder, "v"))
     chain_id = int(evm.rpc("eth_chainId", []), 16)
@@ -72,7 +73,7 @@ def plain(folder: Path, count: int, first_nonce: int | None = None, max_fee: int
     hashes = []
     for i in range(count):
         tx = {"type": 2, "chainId": chain_id, "nonce": nonce + i, "value": 1, "gas": PLAIN_GAS, "maxFeePerGas": max_fee,
-              "maxPriorityFeePerGas": min(evm.PRIORITY_FEE, max_fee), "to": to_checksum_address(recipient(i)), "data": "0x"}
+              "maxPriorityFeePerGas": min(node_tip, max_fee), "to": to_checksum_address(recipient(i)), "data": "0x"}
         hashes.append(evm.rpc("eth_sendRawTransaction", ["0x" + account.sign_transaction(tx).raw_transaction.hex().removeprefix("0x")]))
     return hashes
 
