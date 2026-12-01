@@ -29,6 +29,7 @@ function mount() {
   return { ...hook, spy };
 }
 const keys = (spy: ReturnType<typeof mount>["spy"]) => spy.mock.calls.map((c) => (c[0] as { queryKey: string[] }).queryKey[0]);
+const fullKeys = (spy: ReturnType<typeof mount>["spy"]) => spy.mock.calls.map((c) => (c[0] as { queryKey: string[] }).queryKey.join("/"));
 const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(0); });
 
 describe("the live state", () => {
@@ -67,6 +68,33 @@ describe("the live state", () => {
       unmount();
       vi.useRealTimers();
     }
+  });
+
+  it("reads only the hour's stats again, never the 24 h summary, on a block or an in-flight event", async () => {
+    for (const event of ["block", "inflight"]) {
+      vi.useFakeTimers();
+      fakeStream(["open"], event);
+      const { spy, unmount } = mount();
+      await settle();
+      expect(fullKeys(spy)).toContain("stats-summary/1h");
+      expect(fullKeys(spy)).not.toContain("stats-summary");
+      expect(fullKeys(spy)).not.toContain("stats-summary/24h");
+      unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not read the 24 h summary again when the stream comes back", async () => {
+    vi.useFakeTimers();
+    const closers = fakeStream(["open", "open"]);
+    const { spy } = mount();
+    await settle();
+    spy.mockClear();
+    closers[0]!();
+    await settle();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(fullKeys(spy)).toContain("stats-summary/1h");
+    expect(fullKeys(spy)).not.toContain("stats-summary");
   });
 
   it("reads the hour's stats again when the stream comes back", async () => {

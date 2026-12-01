@@ -83,7 +83,6 @@ export function InFlightPanel({ attempts: listed, waiting, stream, read = "ok", 
   // A block that was cancelled (built on one that did not commit) is closed: its transactions are back in the pool, so it is not in flight.
   const attempts = listed.filter((a) => a.outcome !== "cancelled");
   const newest = Math.max(...attempts.map((a) => a.number));
-  const cut = new Set(attempts.map((a) => a.number));
   const idle = waiting !== null && waiting > 0 && !attempts.length;
   return (
     <section className="card flight" aria-labelledby="flight-h">
@@ -96,7 +95,7 @@ export function InFlightPanel({ attempts: listed, waiting, stream, read = "ok", 
         <>
           {attempts.length ? <ul className="fl-list">{attempts.map((a) => <Attempt key={`${a.number}`} a={a} now={now} usual={usual} later={a.number === newest ? later.filter((t) => t.stage === "waiting" && Date.parse(t.at) > Date.parse(a.cutAt)) : []} />)}</ul> : <p className="muted">{idle ? "No block is being made right now." : "Nothing is in flight: every block made so far is final."}</p>}
           {waiting === null ? <p className="fl-wait small muted">The pending count is not known right now.</p> : waiting > 0 && (
-            <p className="fl-wait small muted">{waiting} pending in the pool<Info about="the transactions pending in the pool">{waiting} transaction{waiting === 1 ? "" : "s"} {waiting === 1 ? "is" : "are"} pending in the pool, in no block yet{cut.size ? "; the next block takes them" : ""}.</Info></p>
+            <p className="fl-wait small muted">{waiting} pending in the pool<Info about="the transactions pending in the pool">{waiting} transaction{waiting === 1 ? "" : "s"} {waiting === 1 ? "is" : "are"} pending in the pool, in no block yet.</Info></p>
           )}
         </>
       )}

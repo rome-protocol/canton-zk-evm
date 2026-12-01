@@ -64,7 +64,7 @@ describe("the home page when it cannot tell what is in flight", () => {
     await screen.findByText(/16 pending in the pool/);
     expect(card()).toHaveTextContent("19");
     expect(card()).toHaveTextContent("16 pending");
-    expect(within(card() as HTMLElement).getByRole("tooltip")).toHaveTextContent("3 in blocks being made or proven, and the rest pending in the pool for the next block.");
+    expect(within(card() as HTMLElement).getByRole("tooltip")).toHaveTextContent("3 in blocks being made or proven, and the rest pending, in no block yet.");
     expect(screen.queryByText(/1 pending in the pool/)).toBeNull();
   });
 });

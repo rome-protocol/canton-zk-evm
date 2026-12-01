@@ -258,7 +258,7 @@ describe("the four cards, from the stats routes", () => {
     expect(within(tile("Transactions · 24\u00a0h")).getByRole("tooltip")).toHaveTextContent("1,021 final in all, as of block 21");
     expect(tile("Time to final · last hour")).toHaveTextContent(/p95/);
     await waitFor(() => expect(tile("Not final yet")).toHaveTextContent("1 pending · 0 stuck"));
-    expect(within(tile("Not final yet")).getByRole("tooltip")).toHaveTextContent("3 being proven, and the rest pending in the pool for the next block. Stuck means waiting over 120 s.");
+    expect(within(tile("Not final yet")).getByRole("tooltip")).toHaveTextContent("3 being proven, and the rest pending, in no block yet. Stuck means waiting over 120 s.");
     expect(tile("Lost · all time")).toHaveTextContent("0");
     expect(tile("Lost · all time")).toHaveClass("stat-ok");
     expect(tile("Lost · all time")).toHaveTextContent("none lost");
