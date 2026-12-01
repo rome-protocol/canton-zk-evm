@@ -104,6 +104,41 @@ expect_persistent_refusal "a resume without state" "no persistent reth state" CZ
 mkdir -p "$WORK/full/reth-data"; touch "$WORK/full/reth-data/db"
 expect_persistent_refusal "a new persistent chain on data that is there" "has data already" CZE_STATE_DIR="$WORK/full" CZE_PERSIST=1
 
+# 1c. The fee cap (CZE_RETH_TXFEECAP) is passed only when it is set: unset or empty, the command has no --rpc.txfeecap (reth's default stays); set to 0, 10 or 2.5, the
+#     command carries exactly that value and every flag above is still there (discovery off, no peers). A value that is not a plain number is refused before Docker is
+#     reached, and so is a command line from which the flag was taken out while the setting is on.
+fresh_copy
+for unset_value in "" "unset"; do
+  if [ "$unset_value" = unset ]; then
+    capless=$(env -u CZE_RETH_TXFEECAP PATH="$WORK/bin:$PATH" CZE_STATE_DIR="$WORK/state" LAUNCH_DRY_RUN=1 "$WORK/repo/network/reth/launch.sh")
+  else
+    capless=$(CZE_RETH_TXFEECAP="" PATH="$WORK/bin:$PATH" CZE_STATE_DIR="$WORK/state" LAUNCH_DRY_RUN=1 "$WORK/repo/network/reth/launch.sh")
+  fi
+  ! grep -q -- 'txfeecap' <<<"$capless" || { echo "FAIL: the dry run carries a fee cap flag with no setting" >&2; exit 1; }
+done
+for cap in 0 10 2.5; do
+  capped=$(CZE_RETH_TXFEECAP="$cap" PATH="$WORK/bin:$PATH" CZE_STATE_DIR="$WORK/state" LAUNCH_DRY_RUN=1 "$WORK/repo/network/reth/launch.sh")
+  grep -q -- " --rpc.txfeecap $cap " <<<"$capped " || { echo "FAIL: dry run with CZE_RETH_TXFEECAP=$cap lacks --rpc.txfeecap $cap" >&2; exit 1; }
+  [ "$(grep -o -- '--rpc.txfeecap' <<<"$capped" | wc -l | tr -d ' ')" = 1 ] || { echo "FAIL: the fee cap flag is not in the command once" >&2; exit 1; }
+  for f in --disable-discovery "--nat none" "--max-outbound-peers 0" "--max-inbound-peers 0" "--addr 127.0.0.1" --ipcdisable "--rpc.gascap $GAS_CAP" "--builder.gaslimit $GAS_CAP"; do
+    grep -q -- " $f " <<<"$capped " || { echo "FAIL: dry run with CZE_RETH_TXFEECAP=$cap lacks $f" >&2; exit 1; }
+  done
+  echo "ok: CZE_RETH_TXFEECAP=$cap reaches the command as --rpc.txfeecap $cap, discovery and peers unchanged"
+done
+for bad in abc -1 .5 1e3 "1 --http.api eth,net,web3,trace,debug" "0x10" "1,5"; do
+  if CZE_RETH_TXFEECAP="$bad" PATH="$WORK/bin:$PATH" CZE_STATE_DIR="$WORK/state" "$WORK/repo/network/reth/launch.sh" >"$WORK/out" 2>"$WORK/err"; then echo "FAIL: launch.sh started with CZE_RETH_TXFEECAP='$bad'" >&2; exit 1; fi
+  grep -qF -- "CZE_RETH_TXFEECAP must be a number" "$WORK/err" || { echo "FAIL: refusal does not name CZE_RETH_TXFEECAP ('$bad'): $(cat "$WORK/err")" >&2; exit 1; }
+  ! grep -q "docker was called" "$WORK/err" "$WORK/out" || { echo "FAIL: Docker was reached with CZE_RETH_TXFEECAP='$bad'" >&2; exit 1; }
+  echo "ok: refused CZE_RETH_TXFEECAP='$bad'"
+done
+fresh_copy
+sed -E -i.bak '/^  RETH_ARGS\+=\(--rpc\.txfeecap /d' "$WORK/repo/network/reth/launch.sh"
+! grep -q 'RETH_ARGS+=(--rpc.txfeecap' "$WORK/repo/network/reth/launch.sh" || { echo "FAIL: test could not remove the fee cap flag" >&2; exit 1; }
+if CZE_RETH_TXFEECAP=0 PATH="$WORK/bin:$PATH" CZE_STATE_DIR="$WORK/state" "$WORK/repo/network/reth/launch.sh" >"$WORK/out" 2>"$WORK/err"; then echo "FAIL: launch.sh started with the setting on and the flag taken out" >&2; exit 1; fi
+grep -qF -- "--rpc.txfeecap 0" "$WORK/err" || { echo "FAIL: refusal does not name --rpc.txfeecap 0: $(cat "$WORK/err")" >&2; exit 1; }
+! grep -q "docker was called" "$WORK/err" "$WORK/out" || { echo "FAIL: Docker was reached with the flag taken out" >&2; exit 1; }
+echo "ok: refused a command line without --rpc.txfeecap while CZE_RETH_TXFEECAP is set"
+
 # 2. Remove each required flag in turn; every variant must be refused.
 for flag in --disable-discovery --nat --max-outbound-peers --max-inbound-peers --addr --ipcdisable \
     --engine.always-process-payload-attributes-on-canonical-head --engine.allow-unwind-canonical-header --testing.skip-invalid-transactions --builder.gaslimit --rpc.eth-proof-window --rpc.gascap --http.api --log.file.max-files; do

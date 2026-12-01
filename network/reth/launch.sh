@@ -23,6 +23,9 @@
 #   RETH_ENGINE_PORT   host port for the Engine API  (default: 8551)
 #   CZE_RETH_MEMORY    the container's memory limit, swap included (default: 32g)
 #   CZE_RETH_PIDS      the container's limit on processes and threads (default: 4096)
+#   CZE_RETH_TXFEECAP  the most one transaction may pay in fee when it is sent through reth's RPC, in the gas token (a number such as 10 or 2.5; 0 = no cap).
+#                      Unset: the flag is not passed and reth's own default (1) applies. A chain whose fee floor times a transaction's gas is above 1 needs it:
+#                      at 480 gwei a transaction of 3,000,000 gas costs 1.44, and reth refuses it as over the cap before it reaches the pool.
 #   LAUNCH_DRY_RUN=1   print the Docker command and stop
 #   CZE_PERSIST=1      keep reth's data in $CZE_STATE_DIR/reth-data (not in a Docker volume that stop.sh removes), so the chain survives
 #                      a restart. Discovery stays off and every check below still runs.
@@ -85,6 +88,13 @@ refuse() {
   exit 1
 }
 
+# The fee cap of one transaction sent through the RPC: passed only when asked for. A value that is not a plain number is refused, never passed on.
+TXFEECAP=${CZE_RETH_TXFEECAP:-}
+if [ -n "$TXFEECAP" ]; then
+  [[ $TXFEECAP =~ ^[0-9]+(\.[0-9]+)?$ ]] || refuse "CZE_RETH_TXFEECAP must be a number (0 = no cap), not '$TXFEECAP'"
+  RETH_ARGS+=(--rpc.txfeecap "$TXFEECAP")
+fi
+
 require() {
   local i
   for ((i = 0; i < ${#RETH_ARGS[@]}; i++)); do
@@ -117,6 +127,8 @@ require --rpc.gascap "$GAS_CAP"
 require --http.api "eth,net,web3,trace"
 # The root filesystem is read-only, and by default reth writes log files under its user's home (there is none). Its log is on standard output: docker logs.
 require --log.file.max-files 0
+
+[ -z "$TXFEECAP" ] || require --rpc.txfeecap "$TXFEECAP"
 
 if [ "${CZE_PERSIST:-0}" = 1 ]; then
   require --engine.persistence-threshold 0
