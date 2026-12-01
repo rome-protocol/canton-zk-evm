@@ -139,6 +139,48 @@ grep -qF -- "--rpc.txfeecap 0" "$WORK/err" || { echo "FAIL: refusal does not nam
 ! grep -q "docker was called" "$WORK/err" "$WORK/out" || { echo "FAIL: Docker was reached with the flag taken out" >&2; exit 1; }
 echo "ok: refused a command line without --rpc.txfeecap while CZE_RETH_TXFEECAP is set"
 
+# 1d. The minimum tip (CZE_RETH_MIN_TIP_WEI) is passed only when it is set: unset or empty, the command has neither flag; set to a whole number of wei, the command carries it as
+#     BOTH --txpool.minimum-priority-fee (reth refuses a lower tip) and --gpo.maxprice (reth's suggested tip never asks for more), once each, and every flag above is still there
+#     (discovery off, no peers). A value that is not a whole number is refused before Docker is reached, and so is a command line from which either flag was taken out while the
+#     setting is on.
+fresh_copy
+for unset_value in "" "unset"; do
+  if [ "$unset_value" = unset ]; then
+    tipless=$(env -u CZE_RETH_MIN_TIP_WEI PATH="$WORK/bin:$PATH" CZE_STATE_DIR="$WORK/state" LAUNCH_DRY_RUN=1 "$WORK/repo/network/reth/launch.sh")
+  else
+    tipless=$(CZE_RETH_MIN_TIP_WEI="" PATH="$WORK/bin:$PATH" CZE_STATE_DIR="$WORK/state" LAUNCH_DRY_RUN=1 "$WORK/repo/network/reth/launch.sh")
+  fi
+  ! grep -qE -- 'minimum-priority-fee|gpo\.maxprice' <<<"$tipless" || { echo "FAIL: the dry run carries a tip flag with no setting" >&2; exit 1; }
+done
+for tip in 1 100000000000 400000000000; do
+  tipped=$(CZE_RETH_MIN_TIP_WEI="$tip" PATH="$WORK/bin:$PATH" CZE_STATE_DIR="$WORK/state" LAUNCH_DRY_RUN=1 "$WORK/repo/network/reth/launch.sh")
+  for f in "--txpool.minimum-priority-fee $tip" "--gpo.maxprice $tip"; do
+    grep -q -- " $f " <<<"$tipped " || { echo "FAIL: dry run with CZE_RETH_MIN_TIP_WEI=$tip lacks $f" >&2; exit 1; }
+  done
+  for f in --txpool.minimum-priority-fee --gpo.maxprice; do
+    [ "$(grep -o -- "$f " <<<"$tipped " | wc -l | tr -d ' ')" = 1 ] || { echo "FAIL: $f is not in the command once" >&2; exit 1; }
+  done
+  for f in --disable-discovery "--nat none" "--max-outbound-peers 0" "--max-inbound-peers 0" "--addr 127.0.0.1" --ipcdisable "--rpc.gascap $GAS_CAP" "--builder.gaslimit $GAS_CAP"; do
+    grep -q -- " $f " <<<"$tipped " || { echo "FAIL: dry run with CZE_RETH_MIN_TIP_WEI=$tip lacks $f" >&2; exit 1; }
+  done
+  echo "ok: CZE_RETH_MIN_TIP_WEI=$tip reaches the command as --txpool.minimum-priority-fee and --gpo.maxprice, discovery and peers unchanged"
+done
+for bad in abc -1 .5 1.5 1e3 "100 --http.api eth,net,web3,trace,debug" "0x10" "1,5" 100gwei; do
+  if CZE_RETH_MIN_TIP_WEI="$bad" PATH="$WORK/bin:$PATH" CZE_STATE_DIR="$WORK/state" "$WORK/repo/network/reth/launch.sh" >"$WORK/out" 2>"$WORK/err"; then echo "FAIL: launch.sh started with CZE_RETH_MIN_TIP_WEI='$bad'" >&2; exit 1; fi
+  grep -qF -- "CZE_RETH_MIN_TIP_WEI must be a whole number" "$WORK/err" || { echo "FAIL: refusal does not name CZE_RETH_MIN_TIP_WEI ('$bad'): $(cat "$WORK/err")" >&2; exit 1; }
+  ! grep -q "docker was called" "$WORK/err" "$WORK/out" || { echo "FAIL: Docker was reached with CZE_RETH_MIN_TIP_WEI='$bad'" >&2; exit 1; }
+  echo "ok: refused CZE_RETH_MIN_TIP_WEI='$bad'"
+done
+for flag in --txpool.minimum-priority-fee --gpo.maxprice; do
+  fresh_copy
+  sed -E -i.bak "/^  RETH_ARGS\+=\($flag /d" "$WORK/repo/network/reth/launch.sh"
+  ! grep -q -- "RETH_ARGS+=($flag " "$WORK/repo/network/reth/launch.sh" || { echo "FAIL: test could not remove $flag" >&2; exit 1; }
+  if CZE_RETH_MIN_TIP_WEI=100000000000 PATH="$WORK/bin:$PATH" CZE_STATE_DIR="$WORK/state" "$WORK/repo/network/reth/launch.sh" >"$WORK/out" 2>"$WORK/err"; then echo "FAIL: launch.sh started with the setting on and $flag taken out" >&2; exit 1; fi
+  grep -qF -- "$flag 100000000000" "$WORK/err" || { echo "FAIL: refusal does not name $flag 100000000000: $(cat "$WORK/err")" >&2; exit 1; }
+  ! grep -q "docker was called" "$WORK/err" "$WORK/out" || { echo "FAIL: Docker was reached with $flag taken out" >&2; exit 1; }
+  echo "ok: refused a command line without $flag while CZE_RETH_MIN_TIP_WEI is set"
+done
+
 # 2. Remove each required flag in turn; every variant must be refused.
 for flag in --disable-discovery --nat --max-outbound-peers --max-inbound-peers --addr --ipcdisable \
     --engine.always-process-payload-attributes-on-canonical-head --engine.allow-unwind-canonical-header --testing.skip-invalid-transactions --builder.gaslimit --rpc.eth-proof-window --rpc.gascap --http.api --log.file.max-files; do

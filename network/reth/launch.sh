@@ -26,6 +26,8 @@
 #   CZE_RETH_TXFEECAP  the most one transaction may pay in fee when it is sent through reth's RPC, in the gas token (a number such as 10 or 2.5; 0 = no cap).
 #                      Unset: the flag is not passed and reth's own default (1) applies. A chain whose fee floor times a transaction's gas is above 1 needs it:
 #                      at 480 gwei a transaction of 3,000,000 gas costs 1.44, and reth refuses it as over the cap before it reaches the pool.
+#   CZE_RETH_MIN_TIP_WEI  the lowest tip per gas the pool accepts, in wei (a whole number). Passed to reth as both --txpool.minimum-priority-fee (a lower tip is refused) and
+#                      --gpo.maxprice (the tip reth suggests, eth_maxPriorityFeePerGas and eth_gasPrice, never asks for more). Unset: neither flag is passed.
 #   LAUNCH_DRY_RUN=1   print the Docker command and stop
 #   CZE_PERSIST=1      keep reth's data in $CZE_STATE_DIR/reth-data (not in a Docker volume that stop.sh removes), so the chain survives
 #                      a restart. Discovery stays off and every check below still runs.
@@ -95,6 +97,14 @@ if [ -n "$TXFEECAP" ]; then
   RETH_ARGS+=(--rpc.txfeecap "$TXFEECAP")
 fi
 
+# The minimum tip: passed only when asked for, to the pool and to the price suggestion alike. A value that is not a whole number is refused, never passed on.
+MINTIP=${CZE_RETH_MIN_TIP_WEI:-}
+if [ -n "$MINTIP" ]; then
+  [[ $MINTIP =~ ^[0-9]+$ ]] || refuse "CZE_RETH_MIN_TIP_WEI must be a whole number of wei, not '$MINTIP'"
+  RETH_ARGS+=(--txpool.minimum-priority-fee "$MINTIP")
+  RETH_ARGS+=(--gpo.maxprice "$MINTIP")
+fi
+
 require() {
   local i
   for ((i = 0; i < ${#RETH_ARGS[@]}; i++)); do
@@ -129,6 +139,7 @@ require --http.api "eth,net,web3,trace"
 require --log.file.max-files 0
 
 [ -z "$TXFEECAP" ] || require --rpc.txfeecap "$TXFEECAP"
+[ -z "$MINTIP" ] || { require --txpool.minimum-priority-fee "$MINTIP"; require --gpo.maxprice "$MINTIP"; }
 
 if [ "${CZE_PERSIST:-0}" = 1 ]; then
   require --engine.persistence-threshold 0
