@@ -46,10 +46,10 @@ class FakeChain(http.server.BaseHTTPRequestHandler):
             result = answers.pop(0) if len(answers) > 1 else answers[0]
         elif m == "eth_getBlockByNumber":
             number = FakeChain.finalized if params[0] == "finalized" else FakeChain.finalized + 100 if params[0] == "latest" else int(params[0], 16)
-            result = FakeChain.blocks.get(number)
+            result = FakeChain.blocks.get(number) or ({"baseFeePerGas": "0x7"} if params[0] == "latest" else None)   # the fee reads take the latest block's base fee
         else:
             result = {"eth_chainId": "0x2f3b5", "eth_getTransactionCount": "0x4", "eth_sendRawTransaction": "0x" + "ab" * 32,
-                      "eth_getBalance": hex(3 * evm.ONE + 5), "eth_getCode": "0x" + CODE.hex()}[m]
+                      "eth_maxPriorityFeePerGas": hex(480 * 10**9), "eth_getBalance": hex(3 * evm.ONE + 5), "eth_getCode": "0x" + CODE.hex()}[m]
         body = json.dumps({"jsonrpc": "2.0", "id": 1, "result": result}).encode()
         self.send_response(200); self.send_header("content-length", str(len(body))); self.end_headers(); self.wfile.write(body)
 
