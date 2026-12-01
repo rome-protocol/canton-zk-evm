@@ -56,11 +56,11 @@ export function Stat({ icon, label, note, children, foot, sub, tone, info, value
   );
 }
 
-/** What is not final yet. Unknown is shown as unknown: a dash while the route is read or cannot be, and no waiting count with no sample of the pool. */
+/** What is not final yet. Unknown is shown as unknown: a dash while the route is read or cannot be. */
 function NotFinal({ n, read, stuck }: { n: Summary["notFinal"]; read: Read; stuck: number | null }) {
   if (!n) return <Stat icon="clock" label="Not final yet" foot={read === "loading" ? "Reading…" : "what is in flight cannot be read right now"}>—</Stat>;
   // "Stuck" is the stats' own count of transactions waiting past the time they are given; where the stats are unread, nothing is said of it.
-  return <Stat icon="clock" label="Not final yet" info={`${n.inBlocks} in blocks being made or proven, and the rest waiting in the pool for the next block.`} foot={`${n.waiting === null ? "pool count not known" : `${n.waiting} waiting`}${stuck === null ? "" : ` · ${count(stuck)} stuck`}`}>{n.waiting === null ? n.inBlocks : n.inBlocks + n.waiting}</Stat>;
+  return <Stat icon="clock" label="Not final yet" info={`${n.inBlocks} in blocks being made or proven, and the rest pending, in no block yet.`} foot={`${n.waiting} pending${stuck === null ? "" : ` · ${count(stuck)} stuck`}`}>{n.inBlocks + n.waiting}</Stat>;
 }
 
 export const DASH_WHY = (read: Read) => (read === "loading" ? "Reading…" : "the stats cannot be read right now");
@@ -235,7 +235,8 @@ export function LatestTxs({ txs, coin, error, pending = [], pendingRead = "ok", 
   txs: TxListItem[] | undefined; coin: { symbol: string; decimals: number; logo?: string | null }; error?: string; pending?: InFlightTx[]; pendingRead?: Read; details?: Record<string, Details>; faucet?: string | null; chain?: string; perSecond?: number | null;
 }) {
   const now = useNow();
-  const waiting = pending.filter((p) => !txs?.some((t) => t.hash === p.hash));
+  // A pending transaction is in no block: it is in the Not final yet tab of the transactions page, and not here. One in a block being proven stays, pinned above the final ones.
+  const waiting = pending.filter((p) => p.stage === "proving" && !txs?.some((t) => t.hash === p.hash));
   const final = txs ?? [];
   const labels = useLabels([
     ...final.flatMap((t) => [t.from, t.to, t.created, t.tokenMoves?.first?.token]),

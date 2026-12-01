@@ -49,7 +49,7 @@ function Reliability({ s }: { s: StatsSummary }) {
       <div className="cells">
         <Cell k="Accepted" v={count(s.txs.accepted)} sub="RPC and faucet only" info="Only those sent through Ostia's RPC or the faucet." />
         <Cell k="Final" v={count(s.txs.count)} sub="the whole chain" info="Every transaction in a final block, whether or not Ostia accepted it." />
-        <Cell k="Not final yet" v={count(s.waiting.open)} sub={`${count(a.beingProven)} being proven · ${count(a.waiting)} waiting · ${count(a.stuck)} stuck`} />
+        <Cell k="Not final yet" v={count(s.waiting.open)} sub={`${count(a.beingProven)} being proven · ${count(a.waiting)} pending · ${count(a.stuck)} stuck`} />
         <Cell k="Replaced or dropped" v={count(s.replaced.window + s.dropped.window)} sub={`${count(s.replaced.window)} replaced · ${count(s.dropped.window)} dropped`} info="Replaced by the sender, or dropped for any cause: no funds, a nonce gap, a fee too low, the explorer's own limit, a long wait, or the chain." />
         <Cell k="Lost" v={count(lost)} tone={lost ? "bad" : "ok"} sub="all time" info="Accepted and never made final." />
       </div>

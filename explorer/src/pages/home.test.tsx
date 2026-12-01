@@ -311,26 +311,36 @@ describe("the list of latest transactions, with those not final yet", () => {
     return within(screen.getByRole("region", { name: "Latest transactions" }));
   };
 
-  it("lists the transactions that are not final first, each with its stage, who sent it to whom and its value, and the final ones after them", async () => {
+  it("lists the transactions in a block being proven first, with who sent it to whom and its value, and the final ones after them; a pending one is not listed", async () => {
     const region = await open();
     const rows = region.getAllByRole("row").slice(1);
-    expect(rows).toHaveLength(4);
-    expect(within(rows[0]!).getByRole("link", { name: "0xb1b1b1…b1b1" })).toHaveAttribute("href", `/tx/${hash(0xb1)}`);
-    expect(within(rows[0]!).getByText("Waiting")).toHaveClass("chip-waiting");
+    expect(rows).toHaveLength(3);
+    expect(region.queryByRole("link", { name: "0xb1b1b1…b1b1" })).toBeNull();
+    expect(region.queryByText("Pending")).toBeNull();
+    expect(within(rows[0]!).getByRole("link", { name: "0xb2b2b2…b2b2" })).toHaveAttribute("href", `/tx/${hash(0xb2)}`);
+    expect(within(rows[0]!).getByText("Being proven")).toHaveClass("chip-proving");
     expect(rows[0]).toHaveTextContent("4 s ago");
-    expect(rows[0]).toHaveTextContent("0.25 tROME");
+    expect(rows[0]).toHaveTextContent("1 tROME");
     expect(within(rows[0]!).getByRole("link", { name: "0x717171…7171" })).toHaveAttribute("href", `/address/${addr(0x71)}`);
-    expect(within(rows[1]!).getByText("Being proven")).toHaveClass("chip-proving");
-    expect(rows[1]).toHaveTextContent("1 tROME");
+    expect(within(rows[1]!).getByText("Final")).toHaveClass("chip-final");
     expect(within(rows[2]!).getByText("Final")).toHaveClass("chip-final");
-    expect(within(rows[3]!).getByText("Final")).toHaveClass("chip-final");
     expect(region.getByRole("tooltip")).toHaveTextContent("Including those not final yet.");
+  });
+
+  it("does not read the details of a pending transaction, which the list does not show", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    const calls = fakeApi(route({ inFlight: () => reply(inFlight({ transactions: [{ hash: hash(0xb1), stage: "waiting", at }, { hash: hash(0xb2), stage: "proving", at }] })), tx: (h) => reply(tx({ hash: h, status: "proving", state: "proving", block: null })) }));
+    renderApp("/");
+    await screen.findByText("Latest transactions");
+    await vi.waitFor(() => expect(calls.some((c) => c === `/api/tx/${hash(0xb2)}`)).toBe(true));
+    expect(calls.some((c) => c === `/api/tx/${hash(0xb1)}`)).toBe(false);
   });
 
   it("keeps the stage of a transaction whose details cannot be read, and says so in place of who and how much", async () => {
     const region = await open({ tx: () => reply({ error: "no" }, 500) });
     const row = region.getAllByRole("row").slice(1)[0]!;
-    expect(within(row).getByText("Waiting")).toBeInTheDocument();
+    expect(within(row).getByText("Being proven")).toBeInTheDocument();
     expect(row).toHaveTextContent("cannot be read right now");
     expect(row).not.toHaveTextContent("tROME");
   });
@@ -338,7 +348,7 @@ describe("the list of latest transactions, with those not final yet", () => {
   it("does not ask again for a transaction the explorer answered not found, when the window gets focus again", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(NOW);
-    const calls = fakeApi(route({ inFlight: () => reply(inFlight({ transactions: [{ hash: hash(0xb1), stage: "waiting", at }] })), tx: () => reply({ error: "Not found." }, 404) }));
+    const calls = fakeApi(route({ inFlight: () => reply(inFlight({ transactions: [{ hash: hash(0xb1), stage: "proving", at }] })), tx: () => reply({ error: "Not found." }, 404) }));
     renderApp("/");
     await screen.findByText("Latest transactions");
     await vi.waitFor(() => expect(calls.filter((c) => c.startsWith("/api/tx/")).length).toBe(1));
@@ -355,15 +365,15 @@ describe("the list of latest transactions, with those not final yet", () => {
   it("lists those not final yet, and says there is no final one, when the final list is empty", async () => {
     const region = await open({ txs: () => reply(page([])) });
     const rows = region.getAllByRole("row").slice(1);
-    expect(rows).toHaveLength(2);
-    expect(within(rows[0]!).getByText("Waiting")).toBeInTheDocument();
-    expect(within(rows[1]!).getByText("Being proven")).toBeInTheDocument();
+    expect(rows).toHaveLength(1);
+    expect(within(rows[0]!).getByText("Being proven")).toBeInTheDocument();
+    expect(region.queryByText("Pending")).toBeNull();
     expect(region.getByText("No final transactions yet.")).toBeInTheDocument();
   });
 
   it("lists those not final yet, and says the final list cannot be read, when the final list fails", async () => {
     const region = await open({ txs: () => reply({ error: "no" }, 502) });
-    expect(region.getAllByRole("row").slice(1)).toHaveLength(2);
+    expect(region.getAllByRole("row").slice(1)).toHaveLength(1);
     expect(region.getByText("The explorer cannot read this list right now.")).toBeInTheDocument();
   });
 
@@ -475,13 +485,14 @@ describe("the numbers, from the stats routes", () => {
   });
 
   it("adds how many are stuck to what is not final yet, and says nothing of it while the stats are unread", async () => {
-    await withStats({ hour: { acceptedNotFinal: { ...summary().acceptedNotFinal, stuck: 2 } } })();
-    expect(shown(tile("Not final yet"))).toContain("pool count not known · 2 stuck");
+    await withStats({ hour: { acceptedNotFinal: { ...summary().acceptedNotFinal, stuck: 2 } } }, () => reply(inFlight()))();
+    expect(shown(tile("Not final yet"))).toContain("1 pending · 2 stuck");
   });
 
-  it("says nothing of stuck transactions when the stats cannot be read", async () => {
-    await withStats({ failing: true })();
-    expect(tile("Not final yet")).toHaveTextContent("pool count not known");
+  it("says nothing of stuck transactions when the stats cannot be read, and still says how many are pending, which the in-flight answer counts", async () => {
+    await withStats({ failing: true }, () => reply(inFlight({ pending: { count: 5, at: "2026-10-04T01:37:25.000Z" } })))();
+    expect(tile("Not final yet")).toHaveTextContent("5 pending");
+    expect(tile("Not final yet")).not.toHaveTextContent("not known");
     expect(tile("Not final yet")).not.toHaveTextContent("stuck");
   });
 

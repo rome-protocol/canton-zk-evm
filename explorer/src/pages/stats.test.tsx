@@ -107,7 +107,7 @@ describe("the stats page", () => {
     expect(w.getByText("Accepted").parentElement).toHaveTextContent("5,903");
     expect(w.getByText("Final").parentElement).toHaveTextContent("5,899");
     expect(w.getByText("Not final yet").parentElement).toHaveTextContent("4");
-    expect(w.getByText("Not final yet").parentElement).toHaveTextContent("3 being proven · 1 waiting · 0 stuck");
+    expect(w.getByText("Not final yet").parentElement).toHaveTextContent("3 being proven · 1 pending · 0 stuck");
     expect(w.getByText("Lost").parentElement).toHaveTextContent("0");
     expect(w.getByText("none lost")).toBeInTheDocument();
     expect(card).toHaveTextContent("Blocks refused by Canton: 6 of 910 attempts");

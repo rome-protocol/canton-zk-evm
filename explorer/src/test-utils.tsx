@@ -112,13 +112,14 @@ export function addressDetail(over: Partial<AddressDetail> = {}): AddressDetail 
 export const holding = (over: Partial<Holding> = {}): Holding => ({ token: addr(0xcb), standard: "ERC-20", name: "Test USD", symbol: "tUSD", decimals: 6, totalSupply: "1000000000000", tokenId: "0", value: "995000000000", updatedBlock: 20, logo: null, ...over });
 export const page = <T,>(items: T[], next: string | null = null): Page<T> => ({ items, next });
 
-/** What the in-flight route answers while block 4 is being proven (the producer cut it at T0 + 16, built it in 0.2 s and began its proof 0.4 s after that), with one more transaction in reth's pool. */
+/** What the in-flight route answers while block 4 is being proven (the producer cut it at T0 + 16, built it in 0.2 s and began its proof 0.4 s after that), with one more transaction in reth's pool and one pending in the journal. */
 export function inFlight(over: Partial<InFlight> = {}): InFlight {
   const at = (s: number) => new Date((T0 + 16 + s) * 1000).toISOString();
   return {
     final: false,
     attempts: [{ number: 4, strategy: "timer", cutReason: "interval", stage: "proving", txCount: 3, poolWaiting: 1, cutAt: at(0), builtAt: at(0.2), proofStartedAt: at(0.6), proofEndedAt: null, submittedAt: null, answeredAt: null, outcome: null }],
     poolWaiting: { waiting: 1, at: at(0.5) },
+    pending: { count: 1, at: at(0.5) },
     transactions: [],
     ...over,
   };
@@ -165,7 +166,7 @@ export function route(h: {
     if (kind === "txs") return h.txs ? h.txs(path) : reply(page([txItem(3), txItem(2)]));
     if (kind === "openapi.json") return h.openapi ? h.openapi() : gone();
     if (kind === "stats") return h.stats ? h.stats(path) : gone();
-    if (kind === "in-flight") return h.inFlight ? h.inFlight() : reply(inFlight({ attempts: [], poolWaiting: null }));
+    if (kind === "in-flight") return h.inFlight ? h.inFlight() : reply(inFlight({ attempts: [], poolWaiting: null, pending: { count: 0, at: new Date((T0 + 16) * 1000).toISOString() } }));
     const q = path.split("q=")[1];
     const pick = { block: h.block, tx: h.tx, address: h.address, search: h.search && (() => h.search!(decodeURIComponent(q ?? ""))) }[kind ?? ""];
     return pick ? (pick as (a: string) => Reply)(decodeURIComponent(arg)) : gone();

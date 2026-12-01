@@ -25,21 +25,23 @@ async function open(h: Parameters<typeof route>[0] = {}) {
   return calls;
 }
 const rows = () => within(screen.getByRole("table")).getAllByRole("row").slice(1);
+/** The journal's pending count as the in-flight answer carries it, counted at NOW unless said: the count the title, the card and the notes read, from the same answer and the same journal as the rows. */
+const pending = (count: number, at = "2026-10-04T01:38:00Z") => ({ count, at });
 const flight = (at = "2026-10-04T01:37:58Z") => inFlight({ attempts: [], poolWaiting: { waiting: 1, at }, transactions: [{ hash: hash(0xd1), stage: "waiting", at }, { hash: hash(0xd2), stage: "proving", at }] });
 const byHash = (h: string) => (x: string) => (x === hash(0xd1) ? reply(waitingTx({ hash: hash(0xd1) })) : x === hash(0xd2) ? reply(tx({ hash: hash(0xd2), status: "proving", state: "proving", block: { number: 4, hash: null, updateId: null }, success: null })) : reply(tx({ hash: h })));
 
 describe("the transactions page", () => {
-  it("lists the not-final transactions above the final ones, each with its stage", async () => {
+  it("lists the transactions in a block that is being proven above the final ones, and no pending one", async () => {
     await open({ inFlight: () => reply(flight()), tx: byHash("") });
+    await waitFor(() => expect(rows()[0]).toHaveTextContent("4"));
     const r = rows();
-    expect(r).toHaveLength(4);
-    expect(r[0]).toHaveTextContent("Waiting");
-    expect(r[0]).toHaveTextContent("pool");
-    await waitFor(() => expect(rows()[1]).toHaveTextContent("4"));
-    expect(rows()[1]).toHaveTextContent("Being proven");
-    expect(rows()[2]).toHaveTextContent("Final");
-    expect(within(rows()[2]!).getAllByRole("link")[0]).toHaveAttribute("href", `/tx/${hash(0xa3)}`);
-    expect(within(rows()[2]!).getByRole("link", { name: "3" })).toHaveAttribute("href", "/block/3");
+    expect(r).toHaveLength(3);
+    expect(r[0]).toHaveTextContent("Being proven");
+    expect(r[1]).toHaveTextContent("Final");
+    expect(within(r[1]!).getAllByRole("link")[0]).toHaveAttribute("href", `/tx/${hash(0xa3)}`);
+    expect(within(r[1]!).getByRole("link", { name: "3" })).toHaveAttribute("href", "/block/3");
+    expect(screen.getByRole("table")).not.toHaveTextContent("Pending");
+    expect(screen.queryByRole("link", { name: new RegExp(hash(0xd1).slice(0, 10)) })).toBeNull();
   });
 
   it("names the Canton update of each final transaction, linked to its page, and says 'not final yet' for the rest", async () => {
@@ -47,11 +49,11 @@ describe("the transactions page", () => {
     expect(within(screen.getByRole("table")).getAllByRole("columnheader").map((c) => c.textContent)).toContain("Canton update");
     expect(rows()[0]).toHaveTextContent("not final yet");
     expect(rows()[0]).toHaveTextContent(/Canton update\s*not final yet/);
-    // rows 2 and 3 are the transactions of blocks 3 and 2: each links to the update of its own block
-    expect(within(rows()[2]!).getByRole("link", { name: /^1220/ })).toHaveAttribute("href", `/canton/${update(3)}`);
-    expect(within(rows()[3]!).getByRole("link", { name: /^1220/ })).toHaveAttribute("href", `/canton/${update(2)}`);
+    // rows 1 and 2 are the transactions of blocks 3 and 2: each links to the update of its own block
+    expect(within(rows()[1]!).getByRole("link", { name: /^1220/ })).toHaveAttribute("href", `/canton/${update(3)}`);
+    expect(within(rows()[2]!).getByRole("link", { name: /^1220/ })).toHaveAttribute("href", `/canton/${update(2)}`);
     // a phone has no column heads, so the cell names its own id
-    expect(rows()[2]).toHaveTextContent(/Canton update\s*1220/);
+    expect(rows()[1]).toHaveTextContent(/Canton update\s*1220/);
   });
 
   it("marks a failed transaction and shows the fee with every digit", async () => {
@@ -69,11 +71,33 @@ describe("the transactions page", () => {
     expect(screen.getByRole("link", { name: "CSV" })).toHaveAttribute("href", "/api/txs?format=csv&filter=calls");
   });
 
-  it("Not final yet shows only the transactions that are not final, and says so when there are none", async () => {
+  it("Not final yet shows only the transactions that are not final: the pending one, with its pool block and its nonce, and the one being proven", async () => {
     await open({ inFlight: () => reply(flight()), tx: byHash("") });
     await userEvent.click(screen.getByRole("button", { name: "Not final yet" }));
     await waitFor(() => expect(rows()).toHaveLength(2));
     expect(screen.queryByText("Final")).toBeNull();
+    expect(rows()[0]).toHaveTextContent("Pending");
+    expect(rows()[0]).toHaveTextContent("pool");
+    expect(rows()[0]).not.toHaveTextContent("Waiting");
+  });
+
+  it("has a Nonce column in Not final yet only, after Method, with the nonce of each transaction", async () => {
+    await open({ inFlight: () => reply(flight()), tx: (x) => (x === hash(0xd1) ? reply(waitingTx({ hash: hash(0xd1), nonce: 15 })) : byHash("")(x)) });
+    const heads = () => within(screen.getByRole("table")).getAllByRole("columnheader").map((c) => c.textContent);
+    expect(heads()).not.toContain("Nonce");
+    await userEvent.click(screen.getByRole("button", { name: "Not final yet" }));
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(heads()).toEqual(["Transaction hash", "Method", "Nonce", "Block", "Age", "From", "To", "Value", "Fee (tROME)", "Canton update", "Stage"]);
+    await waitFor(() => expect(rows()[0]!.querySelectorAll("td")[2]).toHaveTextContent("15"));
+    await userEvent.click(screen.getByRole("button", { name: "All" }));
+    await waitFor(() => expect(heads()).not.toContain("Nonce"));
+  });
+
+  it("says a dash for the nonce of a pending transaction it has not read", async () => {
+    await open({ inFlight: () => reply(flight()) });
+    await userEvent.click(screen.getByRole("button", { name: "Not final yet" }));
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(rows()[0]!.querySelectorAll("td")[2]).toHaveTextContent("—");
   });
 
   it("shows nothing for a transaction it has not read, never a made-up value", async () => {
@@ -90,42 +114,63 @@ describe("the transactions page", () => {
 
 describe("the count of what is not final yet", () => {
   const at = "2026-10-04T01:37:58Z";
-  /** A burst: the in-flight route lists only the newest ten, the rest are counted by the attempts and the pool. */
+  /** A burst: the in-flight route lists only the newest ten, the rest are counted by the attempts and the journal's pending count (reth's own pool count is lower: it leaves out a transaction that waits for an earlier nonce). */
   const burst = () => inFlight({
-    attempts: [{ ...inFlight().attempts[0]!, txCount: 40 }], poolWaiting: { waiting: 1000, at },
+    attempts: [{ ...inFlight().attempts[0]!, txCount: 40 }], poolWaiting: { waiting: 1, at }, pending: pending(1000),
     transactions: Array.from({ length: 10 }, (_, i) => ({ hash: hash(0xe0 + i), stage: "waiting" as const, at })),
   });
   const total = "1,040";
 
-  it("says the total in the title and the newest ten in the list, never the ten as the count", async () => {
+  it("says the total in the title, from the journal's pending count and not the pool's, never the ten rows as the count", async () => {
     await open({ inFlight: () => reply(burst()) });
     const title = screen.getByRole("heading", { name: "Transactions" }).parentElement!;
-    expect(title).toHaveTextContent("40 being proven · 1,000 waiting");
-    expect(title).not.toHaveTextContent(/(^|\D)10 (being proven|waiting)/);
-    expect(screen.getByText(/1,030 more not final yet, older than the rows shown, are not listed/)).toBeInTheDocument();
+    await waitFor(() => expect(title).toHaveTextContent("40 being proven · 1,000 pending"));
+    expect(title).not.toHaveTextContent(/(^|\D)10 (being proven|pending)/);
+    expect(title).not.toHaveTextContent("1 pending");
+  });
+
+  it("in All, says how many in blocks being proven are not listed; the pending ones are in Not final yet", async () => {
+    await open({ inFlight: () => reply(burst()) });
+    expect(await screen.findByText("40 more being proven are not listed.")).toBeInTheDocument();
+    expect(screen.queryByText(/1,030/)).toBeNull();
   });
 
   it("in Not final yet, counts the total, labels the list as the newest ten, and says the rest are older and not listed", async () => {
     await open({ inFlight: () => reply(burst()) });
     await userEvent.click(screen.getByRole("button", { name: "Not final yet" }));
     const list = await screen.findByRole("region", { name: "Transactions not final yet" });
-    expect(list).toHaveTextContent(`The newest 10 of ${total} not final yet`);
+    await waitFor(() => expect(list).toHaveTextContent(`The newest 10 of ${total} not final yet`));
     expect(list).toHaveTextContent("1,030 more, older than these, are not listed");
     expect(list).not.toHaveTextContent("newer than");
   });
 
-  it("does not say nothing is waiting when the list is empty but the pool holds some", async () => {
-    await open({ inFlight: () => reply(inFlight({ attempts: [], poolWaiting: { waiting: 7, at }, transactions: [] })) });
+  it("does not say nothing is pending when the list is empty but the journal counts some", async () => {
+    await open({ inFlight: () => reply(inFlight({ attempts: [], poolWaiting: { waiting: 0, at }, pending: pending(7), transactions: [] })) });
     await userEvent.click(screen.getByRole("button", { name: "Not final yet" }));
     const list = await screen.findByRole("region", { name: "Transactions not final yet" });
-    expect(list).not.toHaveTextContent("Nothing is waiting or being proven.");
-    expect(list).toHaveTextContent("7 not final yet, none listed");
+    await waitFor(() => expect(list).toHaveTextContent("7 not final yet, none listed"));
+    expect(list).not.toHaveTextContent("Nothing is pending or being proven.");
   });
 
-  it("says nothing is waiting only when the total is zero", async () => {
-    await open({ inFlight: () => reply(inFlight({ attempts: [], poolWaiting: { waiting: 0, at }, transactions: [] })) });
+  it("says nothing is pending only when the total is zero", async () => {
+    await open({ inFlight: () => reply(inFlight({ attempts: [], poolWaiting: { waiting: 0, at }, pending: pending(0), transactions: [] })) });
     await userEvent.click(screen.getByRole("button", { name: "Not final yet" }));
-    expect(await screen.findByText("Nothing is waiting or being proven.")).toBeInTheDocument();
+    expect(await screen.findByText("Nothing is pending or being proven.")).toBeInTheDocument();
+  });
+
+  it("says it is reading, and not that nothing is pending or that the count is not known, while the in-flight answer has not come", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    fakeApi(route({}));
+    const answered = fetch as unknown as ReturnType<typeof vi.fn>;
+    const inner = answered.getMockImplementation()! as (input: string) => Promise<Response>;
+    answered.mockImplementation((input: string) => (input.startsWith("/api/in-flight") ? new Promise(() => {}) : inner(input)));
+    renderApp("/txs");
+    await screen.findByRole("heading", { name: "Transactions" });
+    await userEvent.click(screen.getByRole("button", { name: "Not final yet" }));
+    expect(await screen.findByText("Reading what is not final yet…")).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("Nothing is pending or being proven.");
+    expect(document.body).not.toHaveTextContent("not known");
   });
 
   it("heads the fee column with the chain's coin and offers no CSV for the not-final view", async () => {
@@ -141,17 +186,17 @@ describe("the all-time total", () => {
   const at = "2026-10-04T01:37:58Z";
   const counted = (total: number | null) => ({ ...page([txItem(3), txItem(2)], "2:0"), total, totalAsOfBlock: total === null ? null : 21, totalAsOf: total === null ? null : at });
   const title = () => screen.getByRole("heading", { name: "Transactions" }).parentElement!;
-  const some = () => inFlight({ attempts: [{ ...inFlight().attempts[0]!, number: 22, txCount: 3 }], poolWaiting: { waiting: 1, at }, transactions: [] });
+  const some = () => inFlight({ attempts: [{ ...inFlight().attempts[0]!, number: 22, txCount: 3 }], poolWaiting: { waiting: 1, at }, pending: pending(1), transactions: [] });
 
-  it("says the total, how many are final, being proven and waiting, and the newest rows of the total", async () => {
+  it("says the total, how many are final, being proven and pending; the rows of All are the final ones and those being proven, so their total leaves out the pending", async () => {
     await open({ txs: () => reply(counted(1017)), inFlight: () => reply(some()) });
-    await waitFor(() => expect(title()).toHaveTextContent("1,021 in all · 1,017 final · 3 being proven · 1 waiting"));
-    expect(screen.getByText("Showing 2 of 1,021")).toBeInTheDocument();
+    await waitFor(() => expect(title()).toHaveTextContent("1,021 in all · 1,017 final · 3 being proven · 1 pending"));
+    expect(screen.getByText("Showing 2 of 1,020")).toBeInTheDocument();
   });
 
   it("says not counted yet when the server cannot count, and never writes 0 or a guess", async () => {
     await open({ txs: () => reply(counted(null)), inFlight: () => reply(some()) });
-    await waitFor(() => expect(title()).toHaveTextContent("total not counted yet · 3 being proven · 1 waiting"));
+    await waitFor(() => expect(title()).toHaveTextContent("total not counted yet · 3 being proven · 1 pending"));
     expect(title()).not.toHaveTextContent(/(^|\D)0 in all/);
     expect(title()).not.toHaveTextContent("in all");
     expect(screen.getByText(/Showing the newest 2 on this page · total not counted yet/)).toBeInTheDocument();
@@ -169,26 +214,27 @@ describe("the all-time total", () => {
     expect(await screen.findByText("Showing 2 on page 2 · total not counted yet")).toBeInTheDocument();
   });
 
-  it("on page 1 with not-final rows, counts them in the rows shown and adds the not-final total to the figure", async () => {
-    await open({ txs: () => reply(counted(1017)), inFlight: () => reply(flight()), tx: byHash("") });
-    expect(await screen.findByText("Showing the newest 4 of 1,018")).toBeInTheDocument();
+  it("on page 1 with a row in a block being proven, counts it in the rows shown and adds the in-block total to the figure", async () => {
+    const held = inFlight({ attempts: [{ ...inFlight().attempts[0]!, number: 22, txCount: 1 }], transactions: flight().transactions });
+    await open({ txs: () => reply(counted(1017)), inFlight: () => reply(held), tx: byHash("") });
+    expect(await screen.findByText("Showing the newest 3 of 1,018")).toBeInTheDocument();
   });
 
   it("does not count twice the transactions of a block the final total already holds", async () => {
-    const seen = inFlight({ attempts: [{ ...inFlight().attempts[0]!, number: 21, txCount: 3 }, { ...inFlight().attempts[0]!, number: 22, txCount: 2 }], poolWaiting: { waiting: 1, at }, transactions: [] });
+    const seen = inFlight({ attempts: [{ ...inFlight().attempts[0]!, number: 21, txCount: 3 }, { ...inFlight().attempts[0]!, number: 22, txCount: 2 }], poolWaiting: { waiting: 1, at }, pending: pending(1), transactions: [] });
     await open({ txs: () => reply(counted(1017)), inFlight: () => reply(seen) });
-    await waitFor(() => expect(title()).toHaveTextContent("1,020 in all · 1,017 final · 2 being proven · 1 waiting"));
-    expect(screen.getByText("Showing 2 of about 1,020")).toBeInTheDocument();
+    await waitFor(() => expect(title()).toHaveTextContent("1,020 in all · 1,017 final · 2 being proven · 1 pending"));
+    expect(screen.getByText("Showing 2 of about 1,019")).toBeInTheDocument();
     // The Not final yet card counts the same attempts as the title: one total, not two.
     const card = within(screen.getByRole("region", { name: "Numbers" })).getByText("Not final yet").closest(".stat")!;
-    await waitFor(() => expect(within(card as HTMLElement).getByRole("tooltip")).toHaveTextContent("2 being proven, and the rest waiting"));
-    expect(card).toHaveTextContent("1 waiting");
+    await waitFor(() => expect(within(card as HTMLElement).getByRole("tooltip")).toHaveTextContent("2 being proven, and the rest pending"));
+    expect(card).toHaveTextContent("1 pending");
     expect(card).not.toHaveTextContent("5 being proven");
   });
 
-  it("says at least when the pool is not counted, while Last and the page count still rest on the exact final total", async () => {
-    await open({ txs: () => reply(counted(1017)), inFlight: () => reply(inFlight({ attempts: [], poolWaiting: null, transactions: [] })) });
-    await waitFor(() => expect(title()).toHaveTextContent("at least 1,017 in all · 1,017 final · 0 being proven · the pool is not counted"));
+  it("says 0 pending, from the in-flight answer, when the journal has none, while Last and the page count rest on the exact final total", async () => {
+    await open({ txs: () => reply(counted(1017)), inFlight: () => reply(inFlight({ attempts: [], poolWaiting: null, pending: pending(0), transactions: [] })) });
+    await waitFor(() => expect(title()).toHaveTextContent("1,017 in all · 1,017 final · 0 being proven · 0 pending"));
     expect(await screen.findByRole("button", { name: "Last" })).toBeEnabled();
     expect(screen.getByRole("navigation", { name: "Pages of transactions" })).toHaveTextContent("Page 1 of 41");
   });
@@ -213,13 +259,13 @@ describe("the four cards, from the stats routes", () => {
   });
 
   it("shows, as screen 04 does, the day's transactions with the all-time total, the last hour's time to final, what is not final with how many are stuck, and the lost ones", async () => {
-    await open({ stats: stats({}, dayOf()), inFlight: () => reply(inFlight({ attempts: [{ ...inFlight().attempts[0]!, number: 22, txCount: 3 }], poolWaiting: { waiting: 1, at: "2026-10-04T01:37:58Z" }, transactions: [] })) });
+    await open({ stats: stats({}, dayOf()), inFlight: () => reply(inFlight({ attempts: [{ ...inFlight().attempts[0]!, number: 22, txCount: 3 }], poolWaiting: { waiting: 9, at: "2026-10-04T01:37:58Z" }, pending: pending(1), transactions: [] })) });
     await waitFor(() => expect(tile("Transactions · 24\u00a0h")).toHaveTextContent("1,017"));
     expect(tile("Transactions · 24\u00a0h")).toHaveTextContent("1,021 since launch, test and load runs included · 21 blocks");
     expect(within(tile("Transactions · 24\u00a0h")).getByRole("tooltip")).toHaveTextContent("1,021 final in all, as of block 21");
     expect(tile("Time to final · last hour")).toHaveTextContent(/p95/);
-    await waitFor(() => expect(tile("Not final yet")).toHaveTextContent("1 waiting · 0 stuck"));
-    expect(within(tile("Not final yet")).getByRole("tooltip")).toHaveTextContent("3 being proven, and the rest waiting in the pool for the next block. Stuck means waiting over 120 s.");
+    await waitFor(() => expect(tile("Not final yet")).toHaveTextContent("1 pending · 0 stuck"));
+    expect(within(tile("Not final yet")).getByRole("tooltip")).toHaveTextContent("3 being proven, and the rest pending, in no block yet. Stuck means waiting over 120 s.");
     expect(tile("Lost · all time")).toHaveTextContent("0");
     expect(tile("Lost · all time")).toHaveClass("stat-ok");
     expect(tile("Lost · all time")).toHaveTextContent("none lost");
@@ -336,43 +382,43 @@ describe("the rows, with names, token chips and the screen's cuts", () => {
 });
 
 describe("the subtitle and the list header add up", () => {
-  const at = "2026-10-04T01:37:58Z";
-  const counted = { ...page([txItem(3), txItem(2)], "2:0"), total: 1017, totalAsOfBlock: 21, totalAsOf: at };
+  // The pending count is counted with the in-flight rows, which the tests count at NOW (01:38:00); the final total is as of the time each test gives.
+  const counted = (asOf: string) => ({ ...page([txItem(3), txItem(2)], "2:0"), total: 1017, totalAsOfBlock: 21, totalAsOf: asOf });
   const title = () => screen.getByRole("heading", { name: "Transactions" }).parentElement!;
-  const pool = (poolAt: string) => inFlight({ attempts: [{ ...inFlight().attempts[0]!, number: 22, txCount: 3 }], poolWaiting: { waiting: 1, at: poolAt }, transactions: [] });
+  const proving = (txCount = 3, number = 22, count = 1) => inFlight({ attempts: [{ ...inFlight().attempts[0]!, number, txCount }], pending: pending(count), transactions: [] });
 
-  it("calls the in-all figure about when the pool was read before the final total, since a waiting transaction may be final by then", async () => {
-    await open({ txs: () => reply(counted), inFlight: () => reply(pool("2026-10-04T01:37:50Z")) });
-    await waitFor(() => expect(title()).toHaveTextContent("about 1,021 in all · 1,017 final · 3 being proven · 1 waiting"));
+  it("calls the in-all figure about when the pending count was read before the final total, since a pending transaction may be final by then", async () => {
+    await open({ txs: () => reply(counted("2026-10-04T01:38:30Z")), inFlight: () => reply(proving()) });
+    await waitFor(() => expect(title()).toHaveTextContent("about 1,021 in all · 1,017 final · 3 being proven · 1 pending"));
   });
 
-  it("says the figure exactly when nothing waits, whenever the pool was read: with none waiting nothing can be counted twice", async () => {
-    const empty = inFlight({ attempts: [{ ...inFlight().attempts[0]!, number: 22, txCount: 3 }], poolWaiting: { waiting: 0, at: "2026-10-04T01:37:50Z" }, transactions: [] });
-    await open({ txs: () => reply(counted), inFlight: () => reply(empty) });
-    await waitFor(() => expect(title()).toHaveTextContent("1,020 in all · 1,017 final · 3 being proven · 0 waiting"));
+  it("says the figure exactly when nothing is pending, whenever the count was read: with none pending nothing can be counted twice", async () => {
+    await open({ txs: () => reply(counted("2026-10-04T01:38:30Z")), inFlight: () => reply(proving(3, 22, 0)) });
+    await waitFor(() => expect(title()).toHaveTextContent("1,020 in all · 1,017 final · 3 being proven · 0 pending"));
     expect(title()).not.toHaveTextContent("about");
     expect(await screen.findByText("Showing 2 of 1,020")).toBeInTheDocument();
   });
 
-  it("says about when an attempt's block is already in the final total, even with none waiting", async () => {
-    const lapped = inFlight({ attempts: [{ ...inFlight().attempts[0]!, number: 21, txCount: 3 }], poolWaiting: { waiting: 0, at: "2026-10-04T01:37:50Z" }, transactions: [] });
-    await open({ txs: () => reply(counted), inFlight: () => reply(lapped) });
-    await waitFor(() => expect(title()).toHaveTextContent("about 1,017 in all · 1,017 final · 0 being proven · 0 waiting"));
+  it("says about when an attempt's block is already in the final total, even with none pending", async () => {
+    await open({ txs: () => reply(counted("2026-10-04T01:37:58Z")), inFlight: () => reply(proving(3, 21, 0)) });
+    await waitFor(() => expect(title()).toHaveTextContent("about 1,017 in all · 1,017 final · 0 being proven · 0 pending"));
   });
 
-  it("says the figure exactly when the pool was read at or after the final total", async () => {
-    await open({ txs: () => reply(counted), inFlight: () => reply(pool(at)) });
+  it("says the figure exactly when the pending count was read at or after the final total", async () => {
+    await open({ txs: () => reply(counted("2026-10-04T01:37:58Z")), inFlight: () => reply(proving()) });
     await waitFor(() => expect(title()).toHaveTextContent("1,021 in all · 1,017 final"));
     expect(title()).not.toHaveTextContent("about");
   });
 
-  it("does not call the rows the newest of the total when not-final rows are cut off", async () => {
+  it("does not call the rows the newest of the total when rows in blocks being proven are cut off", async () => {
+    const at = "2026-10-04T01:37:58Z";
     const burst = inFlight({
-      attempts: [{ ...inFlight().attempts[0]!, number: 22, txCount: 40 }], poolWaiting: { waiting: 1000, at },
-      transactions: Array.from({ length: 10 }, (_, i) => ({ hash: hash(0xe0 + i), stage: "waiting" as const, at })),
+      attempts: [{ ...inFlight().attempts[0]!, number: 22, txCount: 40 }],
+      pending: pending(1000),
+      transactions: Array.from({ length: 10 }, (_, i) => ({ hash: hash(0xe0 + i), stage: "proving" as const, at })),
     });
-    await open({ txs: () => reply(counted), inFlight: () => reply(burst) });
-    expect(await screen.findByText("Showing 12 of 2,057")).toBeInTheDocument();
+    await open({ txs: () => reply(counted(at)), inFlight: () => reply(burst) });
+    expect(await screen.findByText("Showing 12 of 1,057")).toBeInTheDocument();
     expect(screen.queryByText(/newest 12/)).toBeNull();
   });
 });

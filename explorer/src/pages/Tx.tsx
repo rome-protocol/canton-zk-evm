@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { CoinSymbol } from "../components/TokenMark.tsx";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { getBlockSummary, getTx, getTxDetail, getTxTransfers, type BlockSummary, type ApiStatus, type ApiTx, type ApiTxDetail, type ApiTxSeen, type ApiTxUnseen } from "../api.ts";
+import { getAddress, getBlockSummary, getTx, getTxDetail, getTxTransfers, type BlockSummary, type ApiStatus, type ApiTx, type ApiTxDetail, type ApiTxSeen, type ApiTxUnseen } from "../api.ts";
 import { AddressCell, addressPath } from "../components/AddressCell.tsx";
 import { Amount } from "../components/Amount.tsx";
 import { usePaged } from "../components/Pager.tsx";
@@ -34,8 +34,12 @@ const Bad = ({ children }: { children: string }) => <span className="fact-bad"><
 
 type Coin = { symbol: string; decimals: number; logo?: string | null };
 
-/** A transaction that is not final yet says so, says where it is, and says that the page looks again. Only a transaction page reached by its hash can say Waiting. */
+/** A transaction that is not final yet says so, says where it is, and says that the page looks again. Only a transaction page reached by its hash can say Pending.
+ * A pending transaction whose nonce is above the sender's current one says that it can only go into a block after the sender's transaction with that nonce. */
 function NotFinal({ t }: { t: ApiTxSeen }) {
+  const pending = t.status === "waiting";
+  const sender = useQuery({ queryKey: ["address", t.from], queryFn: () => getAddress(t.from), enabled: pending, retry: false, refetchInterval: 4000 });
+  const earlier = pending && sender.data && t.nonce > sender.data.nonce ? sender.data.nonce : null;
   // Final on Canton, only not written down by the explorer yet: it must not say "not final".
   if (t.status === "unindexed") {
     return (
@@ -49,7 +53,7 @@ function NotFinal({ t }: { t: ApiTxSeen }) {
   return (
     <div className="alert wait-alert" role="status">
       <Icon name="info" size={15} />
-      <div><b>Not final yet.</b> It becomes final when its block is proven and committed on Canton. {where} This page looks again every 2 s.</div>
+      <div><b>Not final yet.</b> It becomes final when its block is proven and committed on Canton. {where} This page looks again every 2 s.{earlier !== null && <span className="wait-gap">It can only go into a block after the sender's transaction with nonce {earlier}.</span>}</div>
     </div>
   );
 }
@@ -178,7 +182,7 @@ function Facts({ t, coin, detail, block, read, head }: { t: ApiTxSeen; coin: Coi
     <section className="card" aria-label="Transaction">
       <Kv wide>
         <Item label="Status">
-          {waiting ? <span className="muted">Not run yet</span> : t.success === null ? <span className="muted">Not known</span> : t.success ? <Good>Success</Good> : <Bad>Failed (reverted)</Bad>}
+          {waiting ? <span className="muted">Pending</span> : t.success === null ? <span className="muted">Not known</span> : t.success ? <Good>Success</Good> : <Bad>Failed (reverted)</Bad>}
         </Item>
         <Item label="Stage">
           {t.status === "final" ? <><Chip status="final" label="Final on Canton" />{finalAt && <span className="muted"> · final {ago(finalAt)} · nothing to confirm beyond final</span>}</> : <Chip status={t.status} />}
@@ -227,7 +231,7 @@ const InputCard = ({ t }: { t: ApiTxSeen }) => <InputData to={t.to} input={t.inp
 /** The stage in plain words. It is the first thing the page says. */
 export function stageText(t: ApiTx): string {
   switch (t.state) {
-    case "pending": return "Waiting to go into a block";
+    case "pending": return "Pending: waiting to be included in a block";
     case "proving": return "In a block that is being proven";
     case "unindexed": return t.block ? `Final on Canton in block ${t.block.number}, which the explorer has not indexed yet` : "Final on Canton, not indexed yet";
     case "final": return "Final on Canton";

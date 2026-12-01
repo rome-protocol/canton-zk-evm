@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { ApiTx, TokenTransfer } from "../api.ts";
-import { addr, block, page, blockSummary, fakeApi, goneTx, hash, labelsOf, NOT_FOUND, renderApp, reply, route, status, tick, tokenLabel, tx, txDetail, update, updateDetail, waitingTx } from "../test-utils.tsx";
+import { account, addr, block, page, blockSummary, fakeApi, goneTx, hash, labelsOf, NOT_FOUND, renderApp, reply, route, status, tick, tokenLabel, tx, txDetail, update, updateDetail, waitingTx } from "../test-utils.tsx";
 import type { TxLifecycle } from "../api.ts";
 
 const verifierRun = vi.hoisted(() => ({ line: "" }));
@@ -144,16 +144,18 @@ describe("the transaction page, for a final transaction", () => {
 });
 
 describe("a transaction that reth holds in its pool, reached by its hash", () => {
-  it("says Waiting, and that it is not final yet, in plain words", async () => {
+  it("says Pending, and that it is not final yet, in plain words", async () => {
     await open(waitingTx());
-    expect(chip()).toHaveTextContent("Waiting");
+    expect(chip()).toHaveTextContent("Pending");
+    expect(chip()).not.toHaveTextContent("Waiting");
     expect(chip()).toHaveClass("chip-waiting");
     expect(screen.getByRole("status")).toHaveTextContent("Not final yet. It becomes final when its block is proven and committed on Canton. It is in reth's pool, and no block holds it yet. This page looks again every 2 s.");
   });
 
   it("shows what reth knows, and says what it does not know yet", async () => {
     await open(waitingTx());
-    expect(row("Status")).toHaveTextContent("Not run yet");
+    expect(row("Status")).toHaveTextContent("Pending");
+    expect(row("Status")).not.toHaveTextContent("Not run yet");
     expect(row("Block")).toHaveTextContent("None yet");
     expect(row("Token to move")).toHaveTextContent("10 TKA to 0x5a5a…5a5a");
     expect(row("Value")).toHaveTextContent("0 tROME");
@@ -207,7 +209,7 @@ describe("a transaction that reth holds in its pool, reached by its hash", () =>
     const calls = fakeApi(route({ tx: () => reply(answer) }));
     renderApp(`/tx/${H}`);
     await screen.findByRole("heading", { name: "Transaction" });
-    expect(chip()).toHaveTextContent("Waiting");
+    expect(chip()).toHaveTextContent("Pending");
     const asked = () => calls.filter((c) => c.startsWith("/api/tx/")).length;
     expect(asked()).toBe(1);
     await tick();
@@ -236,7 +238,7 @@ describe("a transaction that reth holds in its pool, reached by its hash", () =>
     let gone = false;
     fakeApi(route({ tx: () => (gone ? reply({ error: NOT_FOUND }, 404) : reply(waitingTx())) }));
     renderApp(`/tx/${H}`);
-    await waitFor(() => expect(chip()).toHaveTextContent("Waiting"));
+    await waitFor(() => expect(chip()).toHaveTextContent("Pending"));
     gone = true;
     await tick();
     expect(screen.getByRole("heading", { name: "Not found" })).toBeInTheDocument();
@@ -296,12 +298,55 @@ describe("a transaction that cannot be shown", () => {
   });
 });
 
+describe("a pending transaction whose nonce is above the sender's", () => {
+  const gap = /It can only go into a block after the sender's transaction with nonce 7\./;
+  async function openWith(t: ApiTx, address: (a: string) => ReturnType<typeof reply>) {
+    const calls = fakeApi(route({ tx: () => reply(t), address }));
+    renderApp(`/tx/${t.hash}`);
+    await screen.findByRole("heading", { name: "Transaction" });
+    return calls;
+  }
+
+  it("says, in one line, that it can only go into a block after the sender's transaction with the sender's current nonce", async () => {
+    const calls = await openWith(waitingTx({ nonce: 15 }), () => reply(account({ nonce: 7 })));
+    expect(await screen.findByText(gap)).toBeInTheDocument();
+    expect(calls.some((c) => c === `/api/address/${addr(0x5b)}`)).toBe(true);
+    // No new stage: the page is still Pending, and says so as before.
+    expect(chip()).toHaveTextContent("Pending");
+    expect(document.querySelector(".stage")).toHaveTextContent("Pending: waiting to be included in a block");
+    expect(document.querySelector(".stage")).toHaveAttribute("data-state", "pending");
+  });
+
+  it("says nothing of an earlier nonce when its nonce is the sender's current one or lower", async () => {
+    for (const nonce of [7, 3]) {
+      const calls = await openWith(waitingTx({ nonce }), () => reply(account({ nonce: 7 })));
+      await waitFor(() => expect(calls.some((c) => c.startsWith("/api/address/"))).toBe(true));
+      await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+      expect(screen.queryByText(/It can only go into a block/)).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("says nothing of it when the sender's nonce cannot be read", async () => {
+    const calls = await openWith(waitingTx({ nonce: 15 }), () => reply({ error: "down" }, 500));
+    await waitFor(() => expect(calls.some((c) => c.startsWith("/api/address/"))).toBe(true));
+    expect(screen.queryByText(/It can only go into a block/)).toBeNull();
+    expect(chip()).toHaveTextContent("Pending");
+  });
+
+  it("does not ask for the sender's nonce of a transaction that is in a block", async () => {
+    const calls = await openWith(tx({ nonce: 15 }), () => reply(account({ nonce: 7 })));
+    expect(calls.some((c) => c.startsWith("/api/address/"))).toBe(false);
+    expect(screen.queryByText(/It can only go into a block/)).toBeNull();
+  });
+});
+
 describe("the stage, in plain words", () => {
   const stage = () => document.querySelector(".stage") as HTMLElement;
 
   it("says each state in its own words, and marks the page with the state", async () => {
     const cases: Array<[ApiTx, string, string]> = [
-      [waitingTx({ state: "pending" }), "pending", "Waiting to go into a block"],
+      [waitingTx({ state: "pending" }), "pending", "Pending: waiting to be included in a block"],
       [tx({ status: "proving", state: "proving", block: { number: 4, hash: hash(4), updateId: null } }), "proving", "In a block that is being proven"],
       [tx({ status: "unindexed", block: { number: 4, hash: hash(4), updateId: null } }), "unindexed", "Final on Canton in block 4, which the explorer has not indexed yet"],
             [goneTx({ status: "replaced", state: "replaced", reason: "Another transaction from the same sender took nonce 7." }), "replaced", "Replaced by another transaction with the same nonce"],
@@ -326,7 +371,7 @@ describe("the stage, in plain words", () => {
   it("keeps one polite live region in the page whatever the state, so a change to final is announced, with words only for the ear once it is final", async () => {
     await open(waitingTx({ state: "pending" }));
     expect(document.querySelectorAll("[aria-live=polite]")).toHaveLength(1);
-    expect(document.querySelector("[aria-live=polite] .stage")).toHaveTextContent("Waiting to go into a block");
+    expect(document.querySelector("[aria-live=polite] .stage")).toHaveTextContent("Pending: waiting to be included in a block");
     cleanup();
     await open(tx({ state: "final" }));
     const live = document.querySelectorAll("[aria-live=polite]");
@@ -347,7 +392,7 @@ describe("the stage, in plain words", () => {
 describe("a transaction the explorer accepted that reth no longer holds", () => {
   it("shows who sent it and its nonce, and no fact it cannot know", async () => {
     await open(goneTx({ status: "waiting", state: "pending", reason: "It had gone missing, so it was sent to the chain again (send 2)." }));
-    expect(chip()).toHaveTextContent("Waiting");
+    expect(chip()).toHaveTextContent("Pending");
     expect(within(row("From")).getByRole("link", { name: addr(0x5b) })).toHaveAttribute("href", `/address/${addr(0x5b)}`);
     expect(row("Nonce")).toHaveTextContent("7");
     expect(row("Note")).toHaveTextContent("sent to the chain again (send 2)");

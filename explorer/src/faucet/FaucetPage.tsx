@@ -397,7 +397,7 @@ export function FaucetPage({ client = DEFAULT_CLIENT, coin, chain, pollMs = 2000
   function chip(t: Ticket | null) {
     const [tone, word] =
       t?.status === "final" ? ["final", "Final"] : t?.status === "failed" ? ["failed", "Failed"]
-      : t?.status === "sent" ? (t.state === "dropped" ? ["waiting", "Not followed"] : t.state === "proving" ? ["proving", "Being proven"] : ["waiting", "Waiting"])
+      : t?.status === "sent" ? (t.state === "dropped" ? ["waiting", "Not followed"] : t.state === "proving" ? ["proving", "Being proven"] : ["waiting", "Pending"])
       : ["waiting", "Queued"];
     return <span className={`chip chip-${tone}`}><i className="dot" />{word}</span>;
   }

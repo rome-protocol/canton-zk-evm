@@ -56,7 +56,9 @@ export interface InFlightAttempt {
 }
 /** A transaction the explorer knows and that is not final: waiting in reth's pool, or in a block that is being proven. `at` is when it was accepted. */
 export interface InFlightTx { hash: string; stage: "waiting" | "proving"; at: string }
-export interface InFlight { attempts: InFlightAttempt[]; poolWaiting: { waiting: number; at: string } | null; transactions: InFlightTx[] }
+/** The journal's pending count, `at` being the database's clock when it was counted (UTC, ISO). */
+export interface PendingCount { count: number; at: string }
+export interface InFlight { attempts: InFlightAttempt[]; poolWaiting: { waiting: number; at: string } | null; pending: PendingCount; transactions: InFlightTx[] }
 
 export interface Signers { operator: string; confirmer: string }
 
@@ -238,7 +240,9 @@ export function createChainDb(pool: Pool, healthPool: Pool = pool) {
       [TXS_IN_FLIGHT],
     );
     const transactions = txs.map((r): InFlightTx => ({ hash: hex(r.tx_hash), stage: r.state === "proving" ? "proving" : "waiting", at: r.at }));
-    return { attempts, poolWaiting: p ? { waiting: p.waiting, at: p.at } : null, transactions };
+    // The pending count is one count of the same journal the rows come from, so the pages read the count and the rows in one answer. The list is capped; the count is not.
+    const [n] = await query(`select count(*)::int as count, ${MS("now()")} as at from tx_lifecycle where state = 'pending'`);
+    return { attempts, poolWaiting: p ? { waiting: p.waiting, at: p.at } : null, pending: { count: Number(n!.count), at: n!.at }, transactions };
   }
 
   /** Every row of health_checks, with its ages by the database's clock. */

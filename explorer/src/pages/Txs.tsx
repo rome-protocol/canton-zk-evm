@@ -14,7 +14,7 @@ import { Pager, usePaged } from "../components/Pager.tsx";
 import { count, duration, exact, feeOf, plural } from "../format.ts";
 import { useLabels, type Labels } from "../labels.ts";
 import { methodOf } from "../method.ts";
-import { listPoll, notFinalCounts, readOf, useInFlight } from "../stats.ts";
+import { listPoll, notFinalCounts, pendingOf, readOf, useInFlight } from "../stats.ts";
 import { useLive } from "../useLive.ts";
 import { POLL_MS, useNow, useStatus } from "../useStatus.ts";
 import { DASH_WHY, Moved, ProvingMoved, provingToken, SinceLaunch, SinceLaunchNote, Stat, Time } from "./HomeParts.tsx";
@@ -71,12 +71,13 @@ const useDetails = (fs: InFlightTx[]): (ApiTx | undefined)[] =>
   useQueries({ queries: fs.map((f) => ({ queryKey: ["tx", f.hash], queryFn: () => getTx(f.hash), refetchInterval: POLL_MS, retry: false })) }).map((q) => q.data);
 
 /** A transaction that is not final: the in-flight route names it and its stage; the rest of its row is read from its own page, and stays a dash until that answers. */
-function NotFinalRow({ f, t, c }: { f: InFlightTx; t: ApiTx | undefined; c: Ctx }) {
+function NotFinalRow({ f, t, c, nonce = false }: { f: InFlightTx; t: ApiTx | undefined; c: Ctx; nonce?: boolean }) {
   const seen = t && t.value !== null ? t : undefined;
   return (
     <tr className="row-proving">
       <td className="c-hash"><HashLink value={f.hash} to={`/tx/${f.hash}`} plain />{t?.success === false && <span className="fact-bad" role="img" aria-label="Failed (reverted)" title="Failed (reverted)"><Icon name="cross" size={13} /></span>}</td>
       <td>{seen ? <span className="tag method">{methodOf({ methodId: seen.input.length >= 10 ? seen.input.slice(0, 10) : null, to: seen.to, created: seen.created, value: seen.value })}</span> : <Dash />}</td>
+      {nonce && <td className="c-nonce"><span className="k-label">Nonce </span>{t ? <span className="num">{t.nonce}</span> : <Dash />}</td>}
       <td>{t?.block ? <Link className="num" to={`/block/${t.block.number}`}>{t.block.number}</Link> : <span className="muted">pool</span>}</td>
       <td title={f.at}>{duration(c.now - Date.parse(f.at))} ago</td>
       <td>{t ? <From address={t.from} faucet={c.faucet} chain={c.chain} labels={c.labels} /> : <Dash />}</td>
@@ -90,32 +91,33 @@ function NotFinalRow({ f, t, c }: { f: InFlightTx; t: ApiTx | undefined; c: Ctx 
   );
 }
 
-const head = (coin: Coin) => <thead><tr><th>Transaction hash</th><th>Method</th><th>Block</th><th>Age</th><th>From</th><th aria-hidden="true" /><th>To</th><th className="r">Value</th><th className="r">{`Fee (${coin.symbol})`}</th><th>Canton update</th><th>Stage</th></tr></thead>;
+const head = (coin: Coin, nonce = false) => <thead><tr><th>Transaction hash</th><th>Method</th>{nonce && <th>Nonce</th>}<th>Block</th><th>Age</th><th>From</th><th aria-hidden="true" /><th>To</th><th className="r">Value</th><th className="r">{`Fee (${coin.symbol})`}</th><th>Canton update</th><th>Stage</th></tr></thead>;
 
 /**
- * How many are not final yet in all, from the attempts and the pool; the in-flight list is capped by the server and is not the count. `atLeast` when the pool is
- * not counted. `inBlocks` is the part in blocks being proven that the final total does not hold already. The pool is a count with no hashes, so a transaction
- * waiting when it was read may be final by the time of the final total, and an attempt whose block the final total already holds is left out of the blocks being proven: `about`
- * says so when the pool was read before that total, and when an attempt's block is at or below the block the total reaches.
+ * How many are not final yet in all, from the attempts and the pending count, both from the in-flight answer; its list is capped by the server and is not the count.
+ * `inBlocks` is the part in blocks being proven that the final total does not hold already. The pending count has no hashes, so a transaction
+ * pending when it was counted may be final by the time of the final total, and an attempt whose block the final total already holds is left out of the blocks being proven: `about`
+ * says so when the count was made before that total, and when an attempt's block is at or below the block the total reaches (`blocksAbout`, the second alone).
  */
-type Total = { total: number; atLeast: boolean; inBlocks: number; about: boolean };
+type Total = { total: number; inBlocks: number; about: boolean; blocksAbout: boolean };
 const totalOf = (f: InFlight | undefined, asOfBlock?: number | null, asOf?: string | null): Total | null => {
   if (!f) return null;
   const c = notFinalCounts(f);
+  const pending = pendingOf(f)!;
   // The final total counts every block up to asOfBlock, so an attempt at or below it (its block was indexed after the in-flight read) is already in that total.
   const inBlocks = typeof asOfBlock === "number" ? f.attempts.reduce((n, a) => n + (a.number > asOfBlock ? (a.txCount ?? 0) : 0), 0) : c.inBlocks;
-  // The two reads are from different moments, and that matters only when something can have changed between them: a transaction waiting in the pool (it may be final
+  // The two reads are from different moments, and that matters only when something can have changed between them: a pending transaction (it may be final
   // in the total by now) or an attempt whose block the total already holds. With neither, the figure is exact and says no "about".
   // Known and left as it is: when the in-flight read is the NEWER one, a block that became final between the two reads is in neither the total (as of asOfBlock) nor the
   // attempts (it is final now), so "in all" is short by that block's transactions until the next poll (a few seconds); the two reads share no snapshot to tell it by.
   const overlap = typeof asOfBlock === "number" && f.attempts.some((a) => a.number <= asOfBlock && (a.txCount ?? 0) > 0);
-  const poolOlder = !!asOf && !!f.poolWaiting && c.waiting !== null && c.waiting > 0 && Date.parse(f.poolWaiting.at) < Date.parse(asOf);
-  const about = poolOlder || overlap;
-  return { total: inBlocks + (c.waiting ?? 0), atLeast: c.waiting === null, inBlocks, about };
+  const pendingOlder = !!asOf && pending.count > 0 && pending.readAt < Date.parse(asOf);
+  const about = pendingOlder || overlap;
+  return { total: inBlocks + c.waiting, inBlocks, about, blocksAbout: overlap };
 };
-const more = (t: Total) => `${t.atLeast ? "at least " : t.about ? "about " : ""}${count(t.total)}`;
+const more = (t: Total) => `${t.about ? "about " : ""}${count(t.total)}`;
 
-/** The title's counts: the final transactions the server counted, those in blocks being proven and those waiting. The total is final only, so "in all" adds the two that are not final yet, and the parts add up; null from the server is said as not counted, never as 0. */
+/** The title's counts: the final transactions the server counted, those in blocks being proven and the pending ones. The total is final only, so "in all" adds the two that are not final yet, and the parts add up; null from the server is said as not counted, never as 0. */
 function headline(finalTotal: number | null | undefined, inAll: Total | null, flight: InFlight | undefined): string | null {
   const nf = flight ? notFinalCounts(flight) : null;
   const parts: string[] = [];
@@ -126,7 +128,7 @@ function headline(finalTotal: number | null | undefined, inAll: Total | null, fl
       parts.push(`${count(finalTotal)} final`);
     }
   }
-  if (nf) parts.push(`${count(inAll && finalTotal !== null && finalTotal !== undefined ? inAll.inBlocks : nf.inBlocks)} being proven`, nf.waiting === null ? "the pool is not counted" : `${count(nf.waiting)} waiting`);
+  if (nf) parts.push(`${count(inAll && finalTotal !== null && finalTotal !== undefined ? inAll.inBlocks : nf.inBlocks)} being proven`, `${count(nf.waiting)} pending`);
   return parts.length ? parts.join(" · ") : null;
 }
 
@@ -147,7 +149,7 @@ function Cards({ live, inBlocks }: { live: boolean; inBlocks?: number }) {
       ) : <Stat icon="doc" label="Transactions" note="24 h" foot={noDay}>—</Stat>}
       <Time icon="clock" label="Time to final" note="last hour" s={h ? h.timeToFinal : undefined} read={readOf(hour)} info={`From a transaction being accepted to its block being final on Canton, over ${plural(h?.timeToFinal?.samples ?? 0, "transaction")}.`} foot="accepted → final" none="no transaction in the last hour" />
       {n ? (
-        <Stat icon="clock" label="Not final yet" info={`${count(n.inBlocks)} being proven, and the rest waiting in the pool for the next block.${stuckOf ? ` Stuck means waiting over ${count(stuckOf.stuckAfterSeconds)} s.` : ""}`} foot={`${n.waiting === null ? "pool count not known" : `${count(n.waiting)} waiting`}${stuckOf ? ` · ${count(stuckOf.stuck)} stuck` : ""}`}>{count(n.inBlocks + (n.waiting ?? 0))}</Stat>
+        <Stat icon="clock" label="Not final yet" info={`${count(n.inBlocks)} being proven, and the rest pending, in no block yet.${stuckOf ? ` Stuck means waiting over ${count(stuckOf.stuckAfterSeconds)} s.` : ""}`} foot={`${count(n.waiting)} pending${stuckOf ? ` · ${count(stuckOf.stuck)} stuck` : ""}`}>{count(n.inBlocks + n.waiting)}</Stat>
       ) : <Stat icon="clock" label="Not final yet" foot={flight.isError ? "what is in flight cannot be read right now" : "Reading…"}>—</Stat>}
       {d ? (
         <Stat icon="shield" label="Lost" note="all time" tone={d.lost.total ? undefined : "ok"} valueClass={d.lost.total ? "bad" : "ok"} info={d.lost.total ? "Accepted by Ostia and never made final. Stats lists each with its reason." : "Accepted by Ostia and never made final. Stats would list any such transaction with its reason."} foot={d.lost.total ? <Link to="/stats">each with its reason</Link> : "none lost"}>
@@ -179,8 +181,9 @@ const FinalRows = (props: RowsProps) => (props.view === "all" && typeof props.fi
 function FinalList({ view, st, now, faucet, notFinal, all, inAll, finalTotal, rows, pager }: RowsProps & { rows: Rows; pager: React.ReactNode }) {
   const p = rows;
   const items = p.items;
+  // The first page of All has the rows in a block being proven pinned above the final ones. A pending row is in no block: it is in the Not final yet tab.
   const showNotFinal = view === "all" && p.page === 1;
-  const shown = showNotFinal ? notFinal.slice(0, NOT_FINAL_SHOWN) : [];
+  const shown = showNotFinal ? notFinal.filter((f) => f.stage === "proving").slice(0, NOT_FINAL_SHOWN) : [];
   const details = useDetails(shown);
   const labels = useLabels([
     ...(items ?? []).flatMap((t) => [t.from, t.to, t.created, t.tokenMoves?.first?.token]),
@@ -193,10 +196,11 @@ function FinalList({ view, st, now, faucet, notFinal, all, inAll, finalTotal, ro
   // Only the list of all is totalled; the rows of page 1 include the ones not final yet, so they are told against the total with those added.
   const of = view !== "all" || finalTotal === undefined ? "" : finalTotal === null ? " · total not counted yet"
     : p.page === 1 ? "" : ` · ${count(finalTotal)} final in all`;
-  // When not-final rows are cut off, the rows shown are not the newest of the total, and the label does not say so.
-  const cut = !!inAll && inAll.total > shown.length;
+  // What the rows of All can hold: the final ones and those in blocks being proven, not the pending ones. When some of those are cut off, the rows shown are not the newest of the total, and the label does not say so.
+  const inList: Total | null = inAll && { ...inAll, total: inAll.inBlocks, about: inAll.blocksAbout };
+  const cut = !!inList && inList.total > shown.length;
   const label = !n ? "No transactions yet."
-    : view === "all" && finalTotal !== undefined && finalTotal !== null && p.page === 1 && inAll ? `Showing ${cut ? "" : "the newest "}${count(n)} of ${more({ ...inAll, total: finalTotal + inAll.total })}`
+    : view === "all" && finalTotal !== undefined && finalTotal !== null && p.page === 1 && inList ? `Showing ${cut ? "" : "the newest "}${count(n)} of ${more({ ...inList, total: finalTotal + inList.total })}`
     : view === "all" && finalTotal !== undefined && finalTotal !== null && p.page === 1 ? `Showing the newest ${count(n)} of ${count(finalTotal)}`
     : p.page === 1 ? `Showing the newest ${count(n)} on this page${of}` : `Showing ${count(n)} on page ${p.page}${of}`;
   return (
@@ -211,8 +215,8 @@ function FinalList({ view, st, now, faucet, notFinal, all, inAll, finalTotal, ro
           </tbody>
         </table>
       </div>
-      {showNotFinal && all && all.total > shown.length && <p className="muted small">{all.atLeast ? "At least " : ""}{count(all.total - shown.length)} more not final yet, older than the rows shown, are not listed.</p>}
-      <p className="muted small">Waiting, being proven, final<Info about="the stages"><b>Waiting</b>: accepted, in the pool. <b>Being proven</b>: in a block that is not final yet; if Canton refused that block, the transaction would go back to the pool. <b>Final</b>: its block is final on Canton.</Info></p>
+      {showNotFinal && all && all.inBlocks > shown.length && <p className="muted small">{count(all.inBlocks - shown.length)} more being proven are not listed.</p>}
+      <p className="muted small">Pending, being proven, final<Info about="the stages"><b>Pending</b>: accepted, in the pool. <b>Being proven</b>: in a block that is not final yet; if Canton refused that block, the transaction would go back to the pool. <b>Final</b>: its block is final on Canton.</Info></p>
     </section>
   );
 }
@@ -224,14 +228,14 @@ function NotFinalOnly({ st, now, faucet, notFinal, all }: { st: ApiStatus | unde
   if (!all || !st) return <LoadingCard>Reading what is not final yet…</LoadingCard>;
   const c: Ctx = { now, coin: st.coin, faucet, chain: st.chainName, labels };
   const unlisted = all.total - shown.length;
-  const label = all.total === 0 && shown.length === 0 ? "Nothing is waiting or being proven."
+  const label = all.total === 0 && shown.length === 0 ? "Nothing is pending or being proven."
     : shown.length === 0 ? `${more(all)} not final yet, none listed.`
     : unlisted > 0 ? `The newest ${count(shown.length)} of ${more(all)} not final yet` : `${count(shown.length)} not final yet`;
   return (
     <section className="card panel" aria-label="Transactions not final yet">
       <div className="list-h"><span className="muted">{label}</span></div>
-      {shown.length > 0 && <div className="scroll"><table className="tbl txs">{head(st.coin)}<tbody>{shown.map((f, i) => <NotFinalRow key={f.hash} f={f} t={details[i]} c={c} />)}</tbody></table></div>}
-      {shown.length > 0 && unlisted > 0 && <p className="muted small">{all.atLeast ? "At least " : ""}{count(unlisted)} more, older than these, are not listed.</p>}
+      {shown.length > 0 && <div className="scroll"><table className="tbl txs">{head(st.coin, true)}<tbody>{shown.map((f, i) => <NotFinalRow key={f.hash} f={f} t={details[i]} c={c} nonce />)}</tbody></table></div>}
+      {shown.length > 0 && unlisted > 0 && <p className="muted small">{count(unlisted)} more, older than these, are not listed.</p>}
     </section>
   );
 }
