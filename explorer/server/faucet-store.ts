@@ -30,7 +30,7 @@ export interface ClaimRules {
 }
 export type ClaimRefusal = "address" | "once" | "ip" | "hour" | "account" | "builder-address" | "day" | "network-hour";
 /** Why a request was turned away and counted: a limit, a human check that failed, a network that is blocked, or a claim that did not come from a visit to the page (no valid page pass). */
-export type Refused = ClaimRefusal | "captcha" | "network-blocked" | "visit";
+export type Refused = ClaimRefusal | "captcha" | "network-blocked" | "page-pass";
 
 /**
  * Where the faucet keeps its state across a restart: a file when no database is set, the database when one is. The faucet works in

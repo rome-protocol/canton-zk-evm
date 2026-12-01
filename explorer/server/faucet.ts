@@ -896,9 +896,9 @@ export function createFaucet(o: FaucetOptions): Faucet {
   let refusalTimer: ReturnType<typeof setTimeout> | undefined;
   function counted(a: FaucetAnswer): FaucetAnswer {
     const said = (a.body as { reason?: string }).reason;
-    // A network's limit is counted with the per-client one (the counts have no column of their own), and a claim without a good page pass as a visit that was not made.
-    const reason = said === "net" ? "ip" : said === "page-pass" ? "visit" : said;
-    if ((reason === "address" || reason === "once" || reason === "ip" || reason === "hour" || reason === "captcha" || reason === "network-blocked" || reason === "network-hour" || reason === "visit") && store?.refused && store.flushRefusals) {
+    // A network's limit is counted with the per-client one (the counts have no column of their own), and a claim without a good page pass is counted as it was said (`page-pass`).
+    const reason = said === "net" ? "ip" : said;
+    if ((reason === "address" || reason === "once" || reason === "ip" || reason === "hour" || reason === "captcha" || reason === "network-blocked" || reason === "network-hour" || reason === "page-pass") && store?.refused && store.flushRefusals) {
       store.refused(reason satisfies Refused, now());
       refusalTimer ??= setTimeout(() => { refusalTimer = undefined; void store.flushRefusals!(); }, o.refusalFlushMs ?? 5000).unref();
     }

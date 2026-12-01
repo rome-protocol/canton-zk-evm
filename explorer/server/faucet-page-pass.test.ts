@@ -298,13 +298,13 @@ describe.skipIf(!TEST_URL)("the pass the database keeps", () => {
     expect(await stored()).toEqual([]);
   });
 
-  it("counts a refusal for the pass as its own reason (visit), and the limits' counts are as they were", async () => {
+  it("counts a refusal for the pass as its own reason (page-pass), and the limits' counts are as they were", async () => {
     const f = await faucet({ pagePass: true }, "database");
     await f.request(addr(1), { ip: "1.1.1.1", captcha: "tok-x" });
     await f.request(addr(2), { ip: "1.1.1.2", captcha: "tok-x", pagePass: "forged" });
     await f.flush();
     const { rows } = await db!.pool.query<{ reason: string; n: number }>("select reason, sum(n)::int as n from faucet_refusals group by reason order by reason");
-    expect(rows).toEqual([{ reason: "visit", n: 2 }]);
+    expect(rows).toEqual([{ reason: "page-pass", n: 2 }]);
   });
 
   it("answers that the faucet cannot save, and does not use the pass up, when the database fails at that moment", async () => {
