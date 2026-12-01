@@ -157,6 +157,8 @@ describe("a request that is taken", () => {
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("No one is ahead of you."));
     now = view({ status: "sent", position: null, hash: HASH, state: "pending" });
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("is in the pool, waiting for the next block."));
+    expect(screen.getByText("Pending")).toHaveClass("chip-waiting");
+    expect(screen.queryByText("Waiting")).not.toBeInTheDocument();
     expect(within(screen.getByRole("status")).getByRole("link", { name: "0x59c5…48f7" })).toHaveAttribute("href", `/tx/${HASH}`);
     expect(screen.queryByText(/tROME is final on Canton/)).not.toBeInTheDocument();
     now = view({ status: "sent", position: null, hash: HASH, state: "proving" });

@@ -3,19 +3,19 @@ import { finalSpread, summarize, usualProof } from "./stats.ts";
 import { blockItem, inFlight, status } from "./test-utils.tsx";
 
 describe("the home page's numbers from the status and the in-flight route", () => {
-  it("takes the height and the block being proven from the status, and what is not final from the in-flight route", () => {
-    const s = summarize(status(), inFlight());
-    expect(s).toEqual({ height: 3, proving: 4, notFinal: { inBlocks: 3, waiting: 1 } });
+  it("takes the height and the block being proven from the status, the blocks' transactions from the in-flight route, and the pending count from the stats' journal, not reth's pool count", () => {
+    const s = summarize(status(), inFlight({ poolWaiting: { waiting: 1, at: "2026-10-04T01:37:25.000Z" } }), 16);
+    expect(s).toEqual({ height: 3, proving: 4, notFinal: { inBlocks: 3, waiting: 16 } });
   });
 
   it("has no height with no final block", () => {
-    const s = summarize(status({ final: null, proving: null }), inFlight({ attempts: [], poolWaiting: null }));
+    const s = summarize(status({ final: null, proving: null }), inFlight({ attempts: [], poolWaiting: null }), null);
     expect(s).toEqual({ height: null, proving: null, notFinal: { inBlocks: 0, waiting: null } });
   });
 
-  it("does not know what is not final when the in-flight route has not answered, and does not know the pool when it has no sample", () => {
-    expect(summarize(status(), null).notFinal).toBeNull();
-    expect(summarize(status(), inFlight({ poolWaiting: null })).notFinal).toEqual({ inBlocks: 3, waiting: null });
+  it("does not know what is not final when the in-flight route has not answered, and does not know the pending count when the stats have none", () => {
+    expect(summarize(status(), null, 4).notFinal).toBeNull();
+    expect(summarize(status(), inFlight(), null).notFinal).toEqual({ inBlocks: 3, waiting: null });
   });
 });
 

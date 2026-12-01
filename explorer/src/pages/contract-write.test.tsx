@@ -36,7 +36,7 @@ describe("the contract page: Write", () => {
     expect(within(card).getByRole("heading", { level: 2, name: "Write contract" }).closest(".card-head")).not.toBeNull();
     const bar = within(card).getByRole("group", { name: "Wallet" });
     expect(bar).toHaveClass("wallet-bar");
-    expect(bar).toHaveTextContent("Waiting, Being proven and Final");
+    expect(bar).toHaveTextContent("Pending, Being proven and Final");
     expect(within(bar).getByRole("button", { name: /Connect wallet/ })).toHaveClass("btn");
     const fn = screen.getByRole("region", { name: "transfer" });
     expect(fn.querySelector(".fn-args")).toHaveTextContent("(to, value)");

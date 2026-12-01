@@ -94,7 +94,7 @@ function Connect({ wallet, status }: { wallet: Wallet; status: ApiStatus | undef
       <Glyph name="wallet" />
       <div>
         {wallet.account === null
-          ? <><strong>Connect a wallet to write.</strong><div className="small muted">The explorer holds no key. Your wallet signs and sends to {chain}; the transaction then shows as Waiting, Being proven and Final on its own page.</div></>
+          ? <><strong>Connect a wallet to write.</strong><div className="small muted">The explorer holds no key. Your wallet signs and sends to {chain}; the transaction then shows as Pending, Being proven and Final on its own page.</div></>
           : <><strong>Connected: <span className="mono">{wallet.account.slice(0, 6)}…{wallet.account.slice(-4)}</span></strong>
             {wallet.wrongChain && <div className="small fact-bad">Your wallet is on chain {wallet.chainId}, not {chain}.</div>}</>}
         {wallet.error && <div className="small fact-bad" role="alert">{wallet.error}</div>}

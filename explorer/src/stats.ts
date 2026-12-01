@@ -6,7 +6,7 @@ export interface Summary {
   /** The newest final block, and the block being proven. */
   height: number | null;
   proving: number | null;
-  /** Transactions that are not final: in a block being made or proven, and waiting in reth's pool. Null when the in-flight route has not answered; `waiting` is null when the pool has not been counted. */
+  /** Transactions that are not final: in a block being made or proven, and pending (accepted, in no block yet). Null when the in-flight route has not answered; `waiting` is the pending count, null when the stats have not given it. */
   notFinal: { inBlocks: number; waiting: number | null } | null;
 }
 
@@ -21,14 +21,28 @@ export const finalSpread = (blocks: BlockListItem[]): Spread | null => {
 
 const percentile = (sorted: number[], p: number) => sorted[Math.min(sorted.length - 1, Math.ceil(p * sorted.length) - 1)]!;
 
-/** The transactions that are not final yet, counted: those in blocks being proven (the attempts' counts) and those waiting in the pool (null when the pool is not counted). The in-flight route's list is capped, so its length is not a count. */
-export const notFinalCounts = (flight: InFlight) => ({ inBlocks: flight.attempts.reduce((n, a) => n + (a.txCount ?? 0), 0), waiting: flight.poolWaiting?.waiting ?? null });
+/**
+ * The transactions that are not final yet, counted: those in blocks being proven (the attempts' counts) and the pending ones, which the stats count from the same
+ * journal as the rows (`acceptedNotFinal.waiting`), so the count and the rows agree; reth's pool count leaves out a transaction that waits for an earlier nonce.
+ * `pending` is null when the stats have not given it. The in-flight route's list is capped, so its length is not a count.
+ */
+export const notFinalCounts = (flight: InFlight, pending: number | null) => ({ inBlocks: flight.attempts.reduce((n, a) => n + (a.txCount ?? 0), 0), waiting: pending });
 
-export const summarize = (status: ApiStatus, flight: InFlight | null): Summary => ({
+export const summarize = (status: ApiStatus, flight: InFlight | null, pending: number | null): Summary => ({
   height: status.final?.number ?? null,
   proving: status.proving?.number ?? null,
-  notFinal: flight ? notFinalCounts(flight) : null,
+  notFinal: flight ? notFinalCounts(flight, pending) : null,
 });
+
+/** The pending count of a stats summary: the transactions accepted and in no block yet, from the journal. Null when the summary has none. */
+export const pendingOf = (s: StatsSummary | null | undefined): number | null => s?.acceptedNotFinal?.waiting ?? null;
+
+/** The pending count and when it was read (the stats are read every 30 s); null until the stats answer. Shares the hour's read with the cards. */
+export const usePending = (): { count: number; readAt: number } | null => {
+  const q = useQuery({ queryKey: ["stats-summary", "1h"], queryFn: () => getStatsSummary("1h"), refetchInterval: 30_000 });
+  const count = pendingOf(q.data);
+  return count === null ? null : { count, readAt: q.dataUpdatedAt };
+};
 
 /** The proof time a block usually takes: the 10th to the 90th percentile of the served proof times, so one slow proof does not stretch it. Null under three blocks with a time. */
 export const usualProof = (blocks: BlockListItem[]): { lowMs: number; highMs: number } | null => {

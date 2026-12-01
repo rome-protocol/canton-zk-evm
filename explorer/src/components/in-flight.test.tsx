@@ -81,11 +81,11 @@ describe("the in-flight panel", () => {
     expect(steps(4)[3]).toHaveClass("now");
   });
 
-  it("counts the transactions waiting in the pool, and has an empty state", () => {
+  it("counts the transactions pending in the pool, and has an empty state", () => {
     show(inFlight().attempts, 2);
-    const line = screen.getByText(/2 waiting in the pool/);
-    expect(line).toHaveTextContent(/^2 waiting in the pool/);
-    expect(within(line).getByRole("tooltip")).toHaveTextContent("2 transactions are waiting in the pool, in no block yet; the next block takes them.");
+    const line = screen.getByText(/2 pending in the pool/);
+    expect(line).toHaveTextContent(/^2 pending in the pool/);
+    expect(within(line).getByRole("tooltip")).toHaveTextContent("2 transactions are pending in the pool, in no block yet; the next block takes them.");
   });
 
   it("says nothing is in flight, and whether the stream is live", () => {

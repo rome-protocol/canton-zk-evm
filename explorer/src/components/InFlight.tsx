@@ -95,8 +95,8 @@ export function InFlightPanel({ attempts: listed, waiting, stream, read = "ok", 
       {read === "loading" ? <p className="muted">Reading…</p> : read === "error" ? <p className="muted">The explorer cannot read what is in flight right now.</p> : (
         <>
           {attempts.length ? <ul className="fl-list">{attempts.map((a) => <Attempt key={`${a.number}`} a={a} now={now} usual={usual} later={a.number === newest ? later.filter((t) => t.stage === "waiting" && Date.parse(t.at) > Date.parse(a.cutAt)) : []} />)}</ul> : <p className="muted">{idle ? "No block is being made right now." : "Nothing is in flight: every block made so far is final."}</p>}
-          {waiting === null ? <p className="fl-wait small muted">The pool count is not known right now.</p> : waiting > 0 && (
-            <p className="fl-wait small muted">{waiting} waiting in the pool<Info about="the transactions waiting in the pool">{waiting} transaction{waiting === 1 ? "" : "s"} {waiting === 1 ? "is" : "are"} waiting in the pool, in no block yet{cut.size ? "; the next block takes them" : ""}.</Info></p>
+          {waiting === null ? <p className="fl-wait small muted">The pending count is not known right now.</p> : waiting > 0 && (
+            <p className="fl-wait small muted">{waiting} pending in the pool<Info about="the transactions pending in the pool">{waiting} transaction{waiting === 1 ? "" : "s"} {waiting === 1 ? "is" : "are"} pending in the pool, in no block yet{cut.size ? "; the next block takes them" : ""}.</Info></p>
           )}
         </>
       )}
