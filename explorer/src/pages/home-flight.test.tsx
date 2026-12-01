@@ -2,10 +2,9 @@
 import { act, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { fakeApi, inFlight, renderApp, reply, route } from "../test-utils.tsx";
-import { summary } from "./stats-fixtures.ts";
 
-/** The stats routes with `n` accepted transactions pending in the journal. */
-const pendingStats = (n: number) => (path: string) => (path.includes("/summary") ? reply(summary({ acceptedNotFinal: { ...summary().acceptedNotFinal, waiting: n } })) : reply({ error: "no" }, 404));
+/** The in-flight answer's pending count: the journal's, counted with its rows. */
+const pending = (count: number) => ({ count, at: "2026-10-04T01:37:25.000Z" });
 
 const NOT_READ = "The explorer cannot read what is in flight right now.";
 const FINAL_LINE = "Nothing is in flight: every block made so far is final.";
@@ -39,18 +38,31 @@ describe("the home page when it cannot tell what is in flight", () => {
     expect(card()).toHaveTextContent("Reading…");
   });
 
-  it("says the pending count is not known when the stats cannot give it, and shows no pending count; reth's pool count is not used in its place", async () => {
-    fakeApi(route({ inFlight: () => reply(inFlight({ poolWaiting: { waiting: 5, at: "2026-10-04T01:37:25.000Z" } })) }));
+  it("says Reading, and not that the pending count is not known, while the in-flight route has not answered, and gives no pending count of its own", async () => {
+    fakeApi(route({}));
+    const answered = fetch as unknown as ReturnType<typeof vi.fn>;
+    const inner = answered.getMockImplementation()! as (input: string) => Promise<Response>;
+    answered.mockImplementation((input: string) => (input.startsWith("/api/in-flight") ? new Promise(() => {}) : inner(input)));
     renderApp("/");
-    await screen.findByText("The pending count is not known right now.");
-    expect(card()).toHaveTextContent("3");
-    expect(card()).toHaveTextContent("pending count not known");
-    expect(card()).not.toHaveTextContent("0 pending");
+    await screen.findByText("Latest final blocks");
+    await settle();
+    expect(card()).toHaveTextContent("Reading…");
+    expect(card()).not.toHaveTextContent("not known");
+    expect(card()).not.toHaveTextContent("pending");
+    expect(document.body).not.toHaveTextContent("The pending count is not known");
+  });
+
+  it("reads the pending count from the in-flight answer, and not from the stats, which may fail or lag", async () => {
+    fakeApi(route({ inFlight: () => reply(inFlight({ poolWaiting: { waiting: 5, at: "2026-10-04T01:37:25.000Z" }, pending: pending(2) })), stats: () => reply({ error: "down" }, 500) }));
+    renderApp("/");
+    await screen.findByText(/2 pending in the pool/);
+    expect(card()).toHaveTextContent("5");
+    expect(card()).toHaveTextContent("2 pending");
     expect(card()).not.toHaveTextContent("5 pending");
   });
 
   it("says every block is final only when the route answered with no attempts", async () => {
-    fakeApi(route({ inFlight: () => reply(inFlight({ attempts: [], poolWaiting: { waiting: 0, at: "2026-10-04T01:37:25.000Z" } })), stats: pendingStats(0) }));
+    fakeApi(route({ inFlight: () => reply(inFlight({ attempts: [], poolWaiting: { waiting: 0, at: "2026-10-04T01:37:25.000Z" }, pending: pending(0) })) }));
     renderApp("/");
     expect(await screen.findByText(FINAL_LINE)).toBeInTheDocument();
     await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
@@ -59,7 +71,7 @@ describe("the home page when it cannot tell what is in flight", () => {
   });
 
   it("gives the card and the panel the same pending count, the journal's, not reth's pool count", async () => {
-    fakeApi(route({ inFlight: () => reply(inFlight({ poolWaiting: { waiting: 1, at: "2026-10-04T01:37:25.000Z" } })), stats: pendingStats(16) }));
+    fakeApi(route({ inFlight: () => reply(inFlight({ poolWaiting: { waiting: 1, at: "2026-10-04T01:37:25.000Z" }, pending: pending(16) })) }));
     renderApp("/");
     await screen.findByText(/16 pending in the pool/);
     expect(card()).toHaveTextContent("19");

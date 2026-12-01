@@ -2,12 +2,11 @@ import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { openStream, type Topic } from "./stream.ts";
 
-/** What each live event makes a page read again, as full query keys. The stats summary is read again only for the hour: the 24 h one is the heavy read and has its own 30 s poll. */
-const HOUR = ["stats-summary", "1h"] as const;
+/** What each live event makes a page read again, as full query keys. The stats summaries are not among them: they are the heavy reads and have their own 30 s poll. */
 const REFRESH: Record<string, ReadonlyArray<readonly string[]>> = {
-  block: [["blocks"], ["txs"], ["canton"], ["status"], ["in-flight"], HOUR],
+  block: [["blocks"], ["txs"], ["canton"], ["status"], ["in-flight"]],
   txs: [["txs"]],
-  inflight: [["in-flight"], ["status"], HOUR],
+  inflight: [["in-flight"], ["status"]],
   stats: [["status"], ["stats"]],
   derived: [["stats"]],
 };
@@ -30,7 +29,7 @@ export function useLiveState(topics: readonly Topic[]): StreamState {
       topics: key.split(",") as Topic[],
       onState: (up) => {
         setState(up ? "live" : "down");
-        if (up && wasLive) for (const k of [["in-flight"], ["status"], HOUR]) void client.invalidateQueries({ queryKey: k });
+        if (up && wasLive) for (const k of [["in-flight"], ["status"]]) void client.invalidateQueries({ queryKey: k });
         if (up) wasLive = true;
       },
       onOff: () => setState("off"),

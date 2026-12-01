@@ -58,8 +58,9 @@ export const FIELDS = {
   log: ["address", "topics", "data"],
   /** Where a transaction has been, from the producer's journal and the API: null when no row is kept for it. */
   lifecycle: ["state", "reason", "acceptedAt", "acceptedVia", "includedAt", "attempts", "leftOutReason", "proofStartedAt", "proofEndedAt", "submittedAt", "committedAt", "finalAt", "finalBlock", "timeToFinalMs"],
-  /** The attempts that are not final, and reth's pool count from the producer's latest sample. */
-  inFlight: ["final", "attempts", "poolWaiting", "transactions"],
+  /** The attempts that are not final, reth's pool count from the producer's latest sample, the journal's pending count and the newest transactions that are not final. */
+  inFlight: ["final", "attempts", "poolWaiting", "pending", "transactions"],
+  pendingCount: ["count", "at"],
   inFlightTx: ["hash", "stage", "at"],
   inFlightAttempt: ["number", "strategy", "cutReason", "stage", "txCount", "poolWaiting", "cutAt", "builtAt", "proofStartedAt", "proofEndedAt", "submittedAt", "answeredAt", "outcome"],
   poolSample: ["waiting", "at"],

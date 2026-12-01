@@ -56,11 +56,11 @@ export function Stat({ icon, label, note, children, foot, sub, tone, info, value
   );
 }
 
-/** What is not final yet. Unknown is shown as unknown: a dash while the route is read or cannot be, and no pending count while the stats have none. */
+/** What is not final yet. Unknown is shown as unknown: a dash while the route is read or cannot be. */
 function NotFinal({ n, read, stuck }: { n: Summary["notFinal"]; read: Read; stuck: number | null }) {
   if (!n) return <Stat icon="clock" label="Not final yet" foot={read === "loading" ? "Reading…" : "what is in flight cannot be read right now"}>—</Stat>;
   // "Stuck" is the stats' own count of transactions waiting past the time they are given; where the stats are unread, nothing is said of it.
-  return <Stat icon="clock" label="Not final yet" info={`${n.inBlocks} in blocks being made or proven, and the rest pending, in no block yet.`} foot={`${n.waiting === null ? "pending count not known" : `${n.waiting} pending`}${stuck === null ? "" : ` · ${count(stuck)} stuck`}`}>{n.waiting === null ? n.inBlocks : n.inBlocks + n.waiting}</Stat>;
+  return <Stat icon="clock" label="Not final yet" info={`${n.inBlocks} in blocks being made or proven, and the rest pending, in no block yet.`} foot={`${n.waiting} pending${stuck === null ? "" : ` · ${count(stuck)} stuck`}`}>{n.inBlocks + n.waiting}</Stat>;
 }
 
 export const DASH_WHY = (read: Read) => (read === "loading" ? "Reading…" : "the stats cannot be read right now");

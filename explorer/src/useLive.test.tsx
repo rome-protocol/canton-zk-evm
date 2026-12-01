@@ -58,25 +58,26 @@ describe("the live state", () => {
     expect(keys(spy)).toEqual(expect.arrayContaining(["in-flight", "status"]));
   });
 
-  it("reads the hour's stats again with the in-flight rows on a block or an in-flight event, so the pending count is as fresh as the rows", async () => {
+  it("does not read the stats summary of the hour again on a block or an in-flight event: the pending count comes with the in-flight rows, and the hour has its own 30 s poll", async () => {
     for (const event of ["block", "inflight"]) {
       vi.useFakeTimers();
       fakeStream(["open"], event);
       const { spy, unmount } = mount();
       await settle();
-      expect(keys(spy)).toEqual(expect.arrayContaining(["in-flight", "stats-summary"]));
+      expect(keys(spy)).toContain("in-flight");
+      expect(keys(spy)).not.toContain("stats-summary");
+      expect(fullKeys(spy)).not.toContain("stats-summary/1h");
       unmount();
       vi.useRealTimers();
     }
   });
 
-  it("reads only the hour's stats again, never the 24 h summary, on a block or an in-flight event", async () => {
+  it("does not read the 24 h summary again on a block or an in-flight event", async () => {
     for (const event of ["block", "inflight"]) {
       vi.useFakeTimers();
       fakeStream(["open"], event);
       const { spy, unmount } = mount();
       await settle();
-      expect(fullKeys(spy)).toContain("stats-summary/1h");
       expect(fullKeys(spy)).not.toContain("stats-summary");
       expect(fullKeys(spy)).not.toContain("stats-summary/24h");
       unmount();
@@ -84,7 +85,7 @@ describe("the live state", () => {
     }
   });
 
-  it("does not read the 24 h summary again when the stream comes back", async () => {
+  it("reads neither stats summary again when the stream comes back", async () => {
     vi.useFakeTimers();
     const closers = fakeStream(["open", "open"]);
     const { spy } = mount();
@@ -93,20 +94,8 @@ describe("the live state", () => {
     closers[0]!();
     await settle();
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
-    expect(fullKeys(spy)).toContain("stats-summary/1h");
-    expect(fullKeys(spy)).not.toContain("stats-summary");
-  });
-
-  it("reads the hour's stats again when the stream comes back", async () => {
-    vi.useFakeTimers();
-    const closers = fakeStream(["open", "open"]);
-    const { spy } = mount();
-    await settle();
-    spy.mockClear();
-    closers[0]!();
-    await settle();
-    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
-    expect(keys(spy)).toContain("stats-summary");
+    expect(keys(spy)).toEqual(expect.arrayContaining(["in-flight", "status"]));
+    expect(keys(spy)).not.toContain("stats-summary");
   });
 
   it("is off, and stays off, when the server has no stream", async () => {

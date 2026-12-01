@@ -12,7 +12,7 @@ function live() {
   const api = route({
     blocks: () => reply(page(state.blocks)),
     txs: () => reply(page(state.blocks.map((b) => txItem(b.number)))),
-    inFlight: () => reply(inFlight({ attempts: state.attempts, poolWaiting: { waiting: state.waiting, at: "2026-10-04T01:37:25.000Z" } })),
+    inFlight: () => reply(inFlight({ attempts: state.attempts, poolWaiting: { waiting: state.waiting, at: "2026-10-04T01:37:25.000Z" }, pending: { count: state.waiting, at: "2026-10-04T01:37:25.000Z" } })),
   });
   vi.stubGlobal("fetch", vi.fn(async (input: string) => {
     urls.push(input);

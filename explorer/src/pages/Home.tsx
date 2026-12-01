@@ -5,7 +5,7 @@ import { ErrorCard, LoadingCard } from "../components/Cards.tsx";
 import { InFlightPanel } from "../components/InFlight.tsx";
 import { Icon } from "../components/Icon.tsx";
 import { duration, short, utcMs } from "../format.ts";
-import { listPoll, pendingOf, readOf, summarize, useBlocks, useFaucetAddress, useHomeStats, useInFlight, usualProof } from "../stats.ts";
+import { listPoll, readOf, summarize, useBlocks, useFaucetAddress, useHomeStats, useInFlight, usualProof } from "../stats.ts";
 import { usePainted } from "../painted.tsx";
 import { useLiveState } from "../useLive.ts";
 import { checksWord, stripItems } from "../strip.ts";
@@ -48,7 +48,7 @@ export function Home() {
   const blocks = useBlocks(10, live, painted);
   const txs = useQuery({ queryKey: ["txs", 10], queryFn: () => getTxs(10), refetchInterval: listPoll(live), enabled: painted });
   const flight = useInFlight(live, painted);
-  const homeStats = useHomeStats(painted, live);
+  const homeStats = useHomeStats(painted);
   const flightRead = readOf(flight);
   // The details of a transaction that is not final (who, to whom, how much) do not change while it waits, so each is read once. One that the explorer answers with not found is not asked for again on a window focus or a return to the page (the journal can list a transaction that neither reth nor the tracker holds).
   const faucet = useFaucetAddress(painted);
@@ -73,8 +73,8 @@ export function Home() {
     <>
       <Hero tries={tries} />
       <Strip status={data} health={health.data} />
-      <Stats summary={summarize(data, flightRead === "ok" ? flight.data! : null, pendingOf(homeStats.hour.data))} flight={flightRead} {...homeStats} />
-      <InFlightPanel attempts={flight.data?.attempts ?? []} waiting={pendingOf(homeStats.hour.data)} stream={stream} read={flightRead} usual={usualProof(blocks.data?.items ?? [])} later={pending} />
+      <Stats summary={summarize(data, flightRead === "ok" ? flight.data! : null)} flight={flightRead} {...homeStats} />
+      <InFlightPanel attempts={flight.data?.attempts ?? []} waiting={flight.data?.pending.count ?? null} stream={stream} read={flightRead} usual={usualProof(blocks.data?.items ?? [])} later={pending} />
       <div className="cols home-cols">
         <LatestBlocks blocks={blocks.data?.items} error={blocks.isError ? NO_LIST : undefined} />
         <LatestTxs txs={txs.data?.items} coin={data.coin} error={txs.isError ? NO_LIST : undefined} pending={pending} pendingRead={flightRead} details={details} faucet={faucet} chain={data.chainName} perSecond={homeStats.day.data?.tps.now ?? null} />

@@ -485,13 +485,14 @@ describe("the numbers, from the stats routes", () => {
   });
 
   it("adds how many are stuck to what is not final yet, and says nothing of it while the stats are unread", async () => {
-    await withStats({ hour: { acceptedNotFinal: { ...summary().acceptedNotFinal, stuck: 2 } } })();
+    await withStats({ hour: { acceptedNotFinal: { ...summary().acceptedNotFinal, stuck: 2 } } }, () => reply(inFlight()))();
     expect(shown(tile("Not final yet"))).toContain("1 pending · 2 stuck");
   });
 
-  it("says nothing of stuck transactions when the stats cannot be read", async () => {
-    await withStats({ failing: true })();
-    expect(tile("Not final yet")).toHaveTextContent("pending count not known");
+  it("says nothing of stuck transactions when the stats cannot be read, and still says how many are pending, which the in-flight answer counts", async () => {
+    await withStats({ failing: true }, () => reply(inFlight({ pending: { count: 5, at: "2026-10-04T01:37:25.000Z" } })))();
+    expect(tile("Not final yet")).toHaveTextContent("5 pending");
+    expect(tile("Not final yet")).not.toHaveTextContent("not known");
     expect(tile("Not final yet")).not.toHaveTextContent("stuck");
   });
 

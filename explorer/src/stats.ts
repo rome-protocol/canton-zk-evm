@@ -6,8 +6,8 @@ export interface Summary {
   /** The newest final block, and the block being proven. */
   height: number | null;
   proving: number | null;
-  /** Transactions that are not final: in a block being made or proven, and pending (accepted, in no block yet). Null when the in-flight route has not answered; `waiting` is the pending count, null when the stats have not given it. */
-  notFinal: { inBlocks: number; waiting: number | null } | null;
+  /** Transactions that are not final: in a block being made or proven, and pending (accepted, in no block yet), `waiting`, the journal's count from the in-flight answer. Null when the in-flight route has not answered. */
+  notFinal: { inBlocks: number; waiting: number } | null;
 }
 
 /** The middle and the 95th percentile of some times, and how many blocks they come from. */
@@ -22,36 +22,20 @@ export const finalSpread = (blocks: BlockListItem[]): Spread | null => {
 const percentile = (sorted: number[], p: number) => sorted[Math.min(sorted.length - 1, Math.ceil(p * sorted.length) - 1)]!;
 
 /**
- * The transactions that are not final yet, counted: those in blocks being proven (the attempts' counts) and the pending ones, which the stats count from the same
- * journal as the rows (`acceptedNotFinal.waiting`), so the count and the rows agree; reth's pool count leaves out a transaction that waits for an earlier nonce.
- * `pending` is null when the stats have not given it. The in-flight route's list is capped, so its length is not a count.
+ * The transactions that are not final yet, counted: those in blocks being proven (the attempts' counts) and the pending ones, which the in-flight answer counts from the
+ * same journal as its rows (`pending.count`), so the count and the rows agree; reth's pool count leaves out a transaction that waits for an earlier nonce. The answer's
+ * list is capped, so its length is not a count.
  */
-export const notFinalCounts = (flight: InFlight, pending: number | null) => ({ inBlocks: flight.attempts.reduce((n, a) => n + (a.txCount ?? 0), 0), waiting: pending });
+export const notFinalCounts = (flight: InFlight) => ({ inBlocks: flight.attempts.reduce((n, a) => n + (a.txCount ?? 0), 0), waiting: flight.pending.count });
 
-export const summarize = (status: ApiStatus, flight: InFlight | null, pending: number | null): Summary => ({
+export const summarize = (status: ApiStatus, flight: InFlight | null): Summary => ({
   height: status.final?.number ?? null,
   proving: status.proving?.number ?? null,
-  notFinal: flight ? notFinalCounts(flight, pending) : null,
+  notFinal: flight ? notFinalCounts(flight) : null,
 });
 
-/** The pending count of a stats summary: the transactions accepted and in no block yet, from the journal. Null when the summary has none. */
-export const pendingOf = (s: StatsSummary | null | undefined): number | null => s?.acceptedNotFinal?.waiting ?? null;
-
-/**
- * How the hour's stats (which hold the pending count) are asked for: every few seconds like the rows when the stream is not up, so the count and the rows agree.
- * With the stream up, a block or an in-flight event reads them again together with the rows, and 30 s is only a backstop.
- */
-export const pendingPoll = (live: boolean) => (live ? 30_000 : 5000);
-
-/** The last hour of the stats, whose pending count is read on the same schedule as the rows it is shown with. */
-export const useHour = (live: boolean) => useQuery({ queryKey: ["stats-summary", "1h"], queryFn: () => getStatsSummary("1h"), refetchInterval: pendingPoll(live) });
-
-/** The pending count and when it was read; null until the stats answer. Shares the hour's read with the cards. */
-export const usePending = (live: boolean): { count: number; readAt: number } | null => {
-  const q = useHour(live);
-  const count = pendingOf(q.data);
-  return count === null ? null : { count, readAt: q.dataUpdatedAt };
-};
+/** The pending count of an in-flight answer and when the journal was counted (the database's clock); null until the route answers. */
+export const pendingOf = (flight: InFlight | null | undefined): { count: number; readAt: number } | null => (flight ? { count: flight.pending.count, readAt: Date.parse(flight.pending.at) } : null);
 
 /** The proof time a block usually takes: the 10th to the 90th percentile of the served proof times, so one slow proof does not stretch it. Null under three blocks with a time. */
 export const usualProof = (blocks: BlockListItem[]): { lowMs: number; highMs: number } | null => {
@@ -73,8 +57,8 @@ export const useInFlight = (live: boolean, enabled = true) => useQuery({ queryKe
 export const useFaucetAddress = (enabled = true) => useQuery({ queryKey: ["faucet-address"], queryFn: getFaucetAddress, staleTime: 60_000, retry: false, enabled }).data ?? null;
 
 /** The hour and the day of the stats the home page's cards show, and the median time to final by the hour of the last 72 of them (the series route's 7-day window, cut). */
-export const useHomeStats = (painted = true, live = false) => {
-  const hour = useHour(live);
+export const useHomeStats = (painted = true) => {
+  const hour = useQuery({ queryKey: ["stats-summary", "1h"], queryFn: () => getStatsSummary("1h"), refetchInterval: 30_000 });
   const day = useQuery({ queryKey: ["stats-summary", "24h"], queryFn: () => getStatsSummary("24h"), refetchInterval: 30_000, enabled: painted });
   const spark = useQuery({ queryKey: ["stats-series", "time_to_final_p50", "7d", "1h"], queryFn: () => getStatsSeries("time_to_final_p50", "7d", "1h"), refetchInterval: 60_000, enabled: painted });
   return { hour: fetched<StatsSummary>(hour), day: fetched<StatsSummary>(day), spark: fetched<StatsSeries>(spark) };

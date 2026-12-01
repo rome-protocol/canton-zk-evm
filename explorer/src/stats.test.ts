@@ -1,21 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { finalSpread, pendingPoll, summarize, usualProof } from "./stats.ts";
+import { finalSpread, pendingOf, summarize, usualProof } from "./stats.ts";
 import { blockItem, inFlight, status } from "./test-utils.tsx";
 
 describe("the home page's numbers from the status and the in-flight route", () => {
-  it("takes the height and the block being proven from the status, the blocks' transactions from the in-flight route, and the pending count from the stats' journal, not reth's pool count", () => {
-    const s = summarize(status(), inFlight({ poolWaiting: { waiting: 1, at: "2026-10-04T01:37:25.000Z" } }), 16);
+  it("takes the height and the block being proven from the status, the blocks' transactions from the in-flight route, and the pending count from the same answer's journal count, not reth's pool count", () => {
+    const s = summarize(status(), inFlight({ poolWaiting: { waiting: 1, at: "2026-10-04T01:37:25.000Z" }, pending: { count: 16, at: "2026-10-04T01:37:25.000Z" } }));
     expect(s).toEqual({ height: 3, proving: 4, notFinal: { inBlocks: 3, waiting: 16 } });
   });
 
   it("has no height with no final block", () => {
-    const s = summarize(status({ final: null, proving: null }), inFlight({ attempts: [], poolWaiting: null }), null);
-    expect(s).toEqual({ height: null, proving: null, notFinal: { inBlocks: 0, waiting: null } });
+    const s = summarize(status({ final: null, proving: null }), inFlight({ attempts: [], poolWaiting: null, pending: { count: 0, at: "2026-10-04T01:37:25.000Z" } }));
+    expect(s).toEqual({ height: null, proving: null, notFinal: { inBlocks: 0, waiting: 0 } });
   });
 
-  it("does not know what is not final when the in-flight route has not answered, and does not know the pending count when the stats have none", () => {
-    expect(summarize(status(), null, 4).notFinal).toBeNull();
-    expect(summarize(status(), inFlight(), null).notFinal).toEqual({ inBlocks: 3, waiting: null });
+  it("does not know what is not final, and so not the pending count, when the in-flight route has not answered", () => {
+    expect(summarize(status(), null).notFinal).toBeNull();
+    expect(pendingOf(undefined)).toBeNull();
+    expect(pendingOf(null)).toBeNull();
   });
 });
 
@@ -43,9 +44,8 @@ describe("the time to final of the newest blocks", () => {
   });
 });
 
-describe("how the pending count is read", () => {
-  it("is read every few seconds like the rows when the live stream is not up, and kept to 30 s as a backstop when it is (the stream refreshes it with the rows)", () => {
-    expect(pendingPoll(false)).toBe(5000);
-    expect(pendingPoll(true)).toBe(30_000);
+describe("the pending count", () => {
+  it("is the in-flight answer's own, with the time the journal was counted, so the count and the rows are one read", () => {
+    expect(pendingOf(inFlight({ pending: { count: 16, at: "2026-10-04T01:37:25.500Z" } }))).toEqual({ count: 16, readAt: Date.parse("2026-10-04T01:37:25.500Z") });
   });
 });

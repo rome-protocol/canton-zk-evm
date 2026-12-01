@@ -253,7 +253,8 @@ export interface InFlightAttempt {
 }
 /** A transaction that is not final: waiting in reth's pool, or in a block being proven. `at` is when the explorer accepted it (UTC, ISO). */
 export interface InFlightTx { hash: string; stage: "waiting" | "proving"; at: string }
-export interface InFlight { final: false; attempts: InFlightAttempt[]; poolWaiting: { waiting: number; at: string } | null; transactions: InFlightTx[] }
+/** `pending` is how many transactions the journal holds as pending (accepted, in no block yet) and when it was counted (UTC, ISO), the same journal as `transactions`, which lists only the newest. */
+export interface InFlight { final: false; attempts: InFlightAttempt[]; poolWaiting: { waiting: number; at: string } | null; pending: { count: number; at: string }; transactions: InFlightTx[] }
 
 export const getBlocks = async (limit: number) => (await call(`/api/blocks?limit=${limit}`, [200])).body as Page<BlockListItem>;
 export const getTxs = async (limit: number) => (await call(`/api/txs?limit=${limit}`, [200])).body as Page<TxListItem>;
