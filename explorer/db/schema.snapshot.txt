@@ -406,13 +406,20 @@ table faucet_daily_counts
   constraint faucet_daily_counts_pkey PRIMARY KEY (day)
   CREATE UNIQUE INDEX faucet_daily_counts_pkey ON public.faucet_daily_counts USING btree (day)
 
+table faucet_page_passes
+  column pass text not null
+  column expires_at timestamp with time zone not null
+  constraint faucet_page_passes_pkey PRIMARY KEY (pass)
+  CREATE INDEX faucet_page_passes_expires_at_idx ON public.faucet_page_passes USING btree (expires_at)
+  CREATE UNIQUE INDEX faucet_page_passes_pkey ON public.faucet_page_passes USING btree (pass)
+
 table faucet_refusals
   column minute timestamp with time zone not null
   column reason text not null
   column n integer not null
   constraint faucet_refusals_n_check CHECK ((n > 0))
   constraint faucet_refusals_pkey PRIMARY KEY (minute, reason)
-  constraint faucet_refusals_reason_check CHECK ((reason = ANY (ARRAY['address'::text, 'ip'::text, 'hour'::text, 'captcha'::text, 'once'::text, 'network-blocked'::text, 'network-hour'::text])))
+  constraint faucet_refusals_reason_check CHECK ((reason ~ '^(address|ip|hour|captcha|once|network-blocked|network-hour|page-pass)$'::text))
   CREATE UNIQUE INDEX faucet_refusals_pkey ON public.faucet_refusals USING btree (minute, reason)
 
 table faucet_refusals_since

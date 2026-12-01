@@ -13,6 +13,8 @@ export interface FaucetState {
   ips: [string, number][];
   hourly: number[];
   tickets: Ticket[];
+  /** The page passes used and not yet past their time: the random part of the pass, and when it stops being accepted (milliseconds). Only a file keeps them here; the database has a table. */
+  pagePasses?: [string, number][];
 }
 
 /** How much of the past the faucet needs in memory: the windows of its limits. */
@@ -27,8 +29,8 @@ export interface ClaimRules {
   once?: string;
 }
 export type ClaimRefusal = "address" | "once" | "ip" | "hour" | "account" | "builder-address" | "day" | "network-hour";
-/** Why a request was turned away and counted: a limit, a human check that failed, or a network that is blocked. */
-export type Refused = ClaimRefusal | "captcha" | "network-blocked";
+/** Why a request was turned away and counted: a limit, a human check that failed, a network that is blocked, or a claim that did not come from a visit to the page (no valid page pass). */
+export type Refused = ClaimRefusal | "captcha" | "network-blocked" | "page-pass";
 
 /**
  * Where the faucet keeps its state across a restart: a file when no database is set, the database when one is. The faucet works in
@@ -37,9 +39,11 @@ export type Refused = ClaimRefusal | "captcha" | "network-blocked";
 export interface FaucetStore {
   load(w: LoadWindow): FaucetState | Promise<FaucetState>;
   /** Writes what changed. Resolves false when the write did not happen (a failure is logged, and the next write tries again); it never throws. The batch that is about to be sent waits for true. */
-  save(tickets: Ticket[], limits: () => Pick<FaucetState, "addresses" | "ips" | "hourly">): Promise<boolean>;
+  save(tickets: Ticket[], limits: () => Pick<FaucetState, "addresses" | "ips" | "hourly" | "pagePasses">): Promise<boolean>;
   /** Checks the limits against every instance's requests and writes the request, in one step. Null when it was taken. */
   claim?(t: Ticket, rules: ClaimRules): Promise<ClaimRefusal | null>;
+  /** Records a page pass as used, for good until `expiresAt` (milliseconds), across every instance. False when it was already recorded. Without it the faucet keeps used passes in memory and in what `save` is given (a file). */
+  usePass?(pass: string, expiresAt: number): Promise<boolean>;
   /** Counts one request turned away at `at` (milliseconds), by reason: a count and nothing else, never the address or the client. It only adds to a count held in memory, so it never waits and never throws; flushRefusals() writes the counts. */
   refused?(reason: Refused, at: number): void;
   /** Writes the counts held in memory, one upsert that adds each (minute, reason) count to its row. It never throws: a count that cannot be written is logged and kept for the next flush. */
@@ -85,6 +89,7 @@ export function fileFaucetStore(file: string): FaucetStore {
           ips: (s.ips ?? []).filter(([a, t]) => typeof a === "string" && Number.isFinite(t)),
           hourly: (s.hourly ?? []).filter(Number.isFinite),
           tickets: (s.tickets ?? []).filter((t) => typeof t.id === "string" && typeof t.to === "string"),
+          pagePasses: (s.pagePasses ?? []).filter(([p, t]) => typeof p === "string" && Number.isFinite(t)),
         };
       } catch {
         console.error(`faucet: ${file} is not a file the faucet wrote, so it starts with no limits`);
@@ -252,6 +257,10 @@ export function databaseFaucetStore(pool: Pool, amountWei: bigint, now: () => nu
         return false;
       }
     },
+    async usePass(pass, expiresAt) {
+      const done = await pool.query("insert into faucet_page_passes (pass, expires_at) values ($1, $2) on conflict (pass) do nothing", [pass, new Date(expiresAt)]);
+      return (done.rowCount ?? 0) > 0;
+    },
     async claim(t, r) {
       const copy = { ...t };
       let wrote: [string, string, boolean] | null = null;
@@ -400,6 +409,7 @@ export function databaseFaucetStore(pool: Pool, amountWei: bigint, now: () => nu
       await pool.query("update faucet_requests set client_key = ''::bytea where client_key <> ''::bytea and requested_at < $1", [new Date(t - CLIENT_HASH_KEPT_MS)]);
       await pool.query("update faucet_requests set builder_account = null where builder_account is not null and requested_at < $1", [new Date(t - CLIENT_HASH_KEPT_MS)]);
       await pool.query("delete from faucet_refusals where minute < $1", [new Date(t - CLIENT_HASH_KEPT_MS)]);
+      await pool.query("delete from faucet_page_passes where expires_at < $1", [new Date(t)]);
       // Settled requests older than 90 days leave only their day's count, in one step so a request is never deleted without being counted.
       await pool.query(
         `with old as (delete from faucet_requests where requested_at < $1 and state in ('final', 'failed') returning requested_at, state)

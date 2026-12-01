@@ -33,6 +33,13 @@ describe("info", () => {
   });
 });
 
+describe("info and the page pass", () => {
+  it("keeps the pass the faucet gives the page", async () => {
+    const { faucet } = client(() => json(200, { on: true, address: null, balance: null, amount: "1", perAddressSeconds: 86400, pagePass: "abc_DEF-123" }));
+    expect(await faucet.info()).toMatchObject({ pagePass: "abc_DEF-123" });
+  });
+});
+
 describe("request", () => {
   it("posts the address as JSON and reads the ticket and the place in line", async () => {
     const { faucet, calls } = client(() => json(202, { ticket: "ab12", position: 7, to: ADDRESS, amount: "1000000000000000000" }));
@@ -45,6 +52,16 @@ describe("request", () => {
     const { faucet, calls } = client(() => json(202, { ticket: "ab12", position: 1, to: ADDRESS, amount: "1" }));
     await faucet.request(ADDRESS, "tok");
     expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ address: ADDRESS, captcha: "tok" });
+  });
+  it("sends the page pass with the token, and not at all when there is none", async () => {
+    const { faucet, calls } = client(() => json(202, { ticket: "ab12", position: 1, to: ADDRESS, amount: "1" }));
+    await faucet.request(ADDRESS, "tok", "visit-1");
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ address: ADDRESS, captcha: "tok", pagePass: "visit-1" });
+    await faucet.request(ADDRESS, "tok");
+    expect(JSON.parse(String(calls[1]?.init?.body))).toEqual({ address: ADDRESS, captcha: "tok" });
+  });
+  it("reads a refusal for the page pass as a refused human check, with the server's words", async () => {
+    expect(await client(() => json(403, { error: "Open the faucet page and try again.", reason: "page-pass" })).faucet.request(ADDRESS, "tok", "p")).toEqual({ kind: "captcha", message: "Open the faucet page and try again." });
   });
   it("tells each limit apart, keeps the server's words, and reads the wait from Retry-After", async () => {
     for (const which of ["address", "ip", "hour", "checks"] as const) {

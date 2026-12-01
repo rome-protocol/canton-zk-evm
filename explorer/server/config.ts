@@ -149,6 +149,10 @@ export interface Config {
     asnDataFile: string | null;
     /** The most transfers sent to reth in one batch. */
     batch: number;
+    /** A claim must carry the one-time pass the Faucet page is given when it opens (FAUCET_PAGE_PASS=1). Needs the human check. Off by default. */
+    pagePass: boolean;
+    /** How long a page pass is good for (FAUCET_PAGE_PASS_SECONDS). */
+    pagePassSeconds: number;
     /** The most requests waiting for a batch. A request past it is turned away. */
     queueMax: number;
     /** Where the limits and the waiting requests are kept across restarts. Null keeps them in memory only. */
@@ -377,6 +381,14 @@ function blockedAsns(env: Env): number[] {
   return out;
 }
 
+/** The page pass rides on the human check: the pass is the widget's cData, and the check's answer is what it is compared with. */
+function pagePassSettings(env: Env): Pick<Config["faucet"], "pagePass" | "pagePassSeconds"> {
+  const pagePass = flag(env, "FAUCET_PAGE_PASS");
+  const pagePassSeconds = whole(env, "FAUCET_PAGE_PASS_SECONDS", 900, 1);
+  if (pagePass && !env.CAPTCHA_SECRET) throw new ConfigError("FAUCET_PAGE_PASS needs the human check: set CAPTCHA_SECRET and the settings that go with it");
+  return { pagePass, pagePassSeconds };
+}
+
 /** The network limits need their data: both settings stop the server at start without FAUCET_ASN_DATA. */
 function asnSettings(env: Env): Pick<Config["faucet"], "blockedAsns" | "perAsnPerHour" | "asnDataFile"> {
   const blocked = blockedAsns(env), perAsnPerHour = whole(env, "FAUCET_PER_ASN_PER_HOUR", 0, 0);
@@ -490,6 +502,7 @@ export function loadConfig(env: Env = process.env, readFile: ReadFile = (p) => r
       perNetMax: whole(env, "FAUCET_PER_NET_MAX", 10, 1),
       maxPerHour: whole(env, "FAUCET_MAX_PER_HOUR", 5000, 1),
       ...asnSettings(env),
+      ...pagePassSettings(env),
       batch: whole(env, "FAUCET_BATCH", 100, 1),
       queueMax: whole(env, "FAUCET_QUEUE_MAX", 5000, 1),
       stateFile: env.FAUCET_STATE_FILE || null,

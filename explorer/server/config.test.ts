@@ -69,7 +69,7 @@ describe("settings", () => {
       rethUrl: "http://127.0.0.1:8545", ledgerUrl: "http://127.0.0.1:7577", readerParty: "reader::1220ab", ledgerTokenFile: null, pollMs: 2000,
     });
     expect(c.database).toBeNull();
-    expect(c.faucet).toEqual({ keyFile: null, clientKeyFile: null, amountWei: 10n ** 18n, perAddressSeconds: 86400, oncePerAddress: false, swapUrl: null, perIpSeconds: 600, perNetMax: 10, maxPerHour: 5000, blockedAsns: [], perAsnPerHour: 0, asnDataFile: null, batch: 100, queueMax: 5000, stateFile: null, github: null });
+    expect(c.faucet).toEqual({ keyFile: null, clientKeyFile: null, amountWei: 10n ** 18n, perAddressSeconds: 86400, oncePerAddress: false, swapUrl: null, perIpSeconds: 600, perNetMax: 10, maxPerHour: 5000, blockedAsns: [], perAsnPerHour: 0, asnDataFile: null, pagePass: false, pagePassSeconds: 900, batch: 100, queueMax: 5000, stateFile: null, github: null });
     expect(c.captcha).toBeNull();
   });
 
@@ -169,6 +169,23 @@ describe("settings", () => {
     expect(() => load({ ...all, CAPTCHA_VERIFY_URL: "check.example" })).toThrow(/CAPTCHA_VERIFY_URL/);
     expect(() => load({ ...all, CAPTCHA_WIDGET_CLASS: "two classes" })).toThrow(/CAPTCHA_WIDGET_CLASS/);
     expect(load({ ...all, CAPTCHA_SECRET: "" }).captcha).toBeNull();
+  });
+
+  describe("the page pass", () => {
+    const check = { CAPTCHA_SECRET: "s", CAPTCHA_VERIFY_URL: "https://check.example/verify", CAPTCHA_SCRIPT_URL: "https://check.example/api.js", CAPTCHA_SITE_KEY: "key", CAPTCHA_WIDGET_CLASS: "human-check" };
+
+    it("is off unless FAUCET_PAGE_PASS is 1, and lasts 900 seconds unless FAUCET_PAGE_PASS_SECONDS says", () => {
+      expect(load().faucet).toMatchObject({ pagePass: false, pagePassSeconds: 900 });
+      expect(load({ FAUCET_PAGE_PASS: "0", FAUCET_PAGE_PASS_SECONDS: "" }).faucet).toMatchObject({ pagePass: false, pagePassSeconds: 900 });
+      expect(load({ ...check, FAUCET_PAGE_PASS: "1" }).faucet).toMatchObject({ pagePass: true, pagePassSeconds: 900 });
+      expect(load({ ...check, FAUCET_PAGE_PASS: "1", FAUCET_PAGE_PASS_SECONDS: "120" }).faucet).toMatchObject({ pagePass: true, pagePassSeconds: 120 });
+    });
+
+    it("refuses a wrong value, and the setting without the human check it rides on", () => {
+      for (const bad of ["yes", "2", "true"]) expect(() => load({ ...check, FAUCET_PAGE_PASS: bad }), bad).toThrow(/FAUCET_PAGE_PASS must be 1 or 0/);
+      for (const bad of ["0", "-1", "1.5", "long", "1e3"]) expect(() => load({ ...check, FAUCET_PAGE_PASS: "1", FAUCET_PAGE_PASS_SECONDS: bad }), bad).toThrow(/FAUCET_PAGE_PASS_SECONDS/);
+      expect(() => load({ FAUCET_PAGE_PASS: "1" })).toThrow(/FAUCET_PAGE_PASS needs the human check/);
+    });
   });
 
   it("takes the host and the action the human check must name, and defaults the action to faucet", () => {
