@@ -45,6 +45,10 @@ for f in --disable-discovery "--nat none" "--max-outbound-peers 0" "--max-inboun
          --testing.skip-invalid-transactions "--builder.gaslimit $GAS_CAP" "--rpc.eth-proof-window 1" "--rpc.gascap $GAS_CAP" "--http.api eth,net,web3,trace" "--log.file.max-files 0"; do
   [[ $cmd == *" $f "* ]] || fail "the command line lacks: $f"
 done
+# 5b. The fee cap, when this run asks for one (CZE_RETH_TXFEECAP is set): the running process carries it.
+if [ -n "${CZE_RETH_TXFEECAP:-}" ]; then
+  [[ $cmd == *" --rpc.txfeecap $CZE_RETH_TXFEECAP "* ]] || fail "the command line lacks: --rpc.txfeecap $CZE_RETH_TXFEECAP"
+fi
 # 6. The container is hardened: not root (the container's setting and the running process), no capabilities, no new privileges, a read-only root filesystem,
 #    and limits on processes and memory.
 insp() { docker inspect -f "$1" "$NAME"; }
