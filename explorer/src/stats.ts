@@ -37,9 +37,18 @@ export const summarize = (status: ApiStatus, flight: InFlight | null, pending: n
 /** The pending count of a stats summary: the transactions accepted and in no block yet, from the journal. Null when the summary has none. */
 export const pendingOf = (s: StatsSummary | null | undefined): number | null => s?.acceptedNotFinal?.waiting ?? null;
 
-/** The pending count and when it was read (the stats are read every 30 s); null until the stats answer. Shares the hour's read with the cards. */
-export const usePending = (): { count: number; readAt: number } | null => {
-  const q = useQuery({ queryKey: ["stats-summary", "1h"], queryFn: () => getStatsSummary("1h"), refetchInterval: 30_000 });
+/**
+ * How the hour's stats (which hold the pending count) are asked for: every few seconds like the rows when the stream is not up, so the count and the rows agree.
+ * With the stream up, a block or an in-flight event reads them again together with the rows, and 30 s is only a backstop.
+ */
+export const pendingPoll = (live: boolean) => (live ? 30_000 : 5000);
+
+/** The last hour of the stats, whose pending count is read on the same schedule as the rows it is shown with. */
+export const useHour = (live: boolean) => useQuery({ queryKey: ["stats-summary", "1h"], queryFn: () => getStatsSummary("1h"), refetchInterval: pendingPoll(live) });
+
+/** The pending count and when it was read; null until the stats answer. Shares the hour's read with the cards. */
+export const usePending = (live: boolean): { count: number; readAt: number } | null => {
+  const q = useHour(live);
   const count = pendingOf(q.data);
   return count === null ? null : { count, readAt: q.dataUpdatedAt };
 };
@@ -64,8 +73,8 @@ export const useInFlight = (live: boolean, enabled = true) => useQuery({ queryKe
 export const useFaucetAddress = (enabled = true) => useQuery({ queryKey: ["faucet-address"], queryFn: getFaucetAddress, staleTime: 60_000, retry: false, enabled }).data ?? null;
 
 /** The hour and the day of the stats the home page's cards show, and the median time to final by the hour of the last 72 of them (the series route's 7-day window, cut). */
-export const useHomeStats = (painted = true) => {
-  const hour = useQuery({ queryKey: ["stats-summary", "1h"], queryFn: () => getStatsSummary("1h"), refetchInterval: 30_000 });
+export const useHomeStats = (painted = true, live = false) => {
+  const hour = useHour(live);
   const day = useQuery({ queryKey: ["stats-summary", "24h"], queryFn: () => getStatsSummary("24h"), refetchInterval: 30_000, enabled: painted });
   const spark = useQuery({ queryKey: ["stats-series", "time_to_final_p50", "7d", "1h"], queryFn: () => getStatsSeries("time_to_final_p50", "7d", "1h"), refetchInterval: 60_000, enabled: painted });
   return { hour: fetched<StatsSummary>(hour), day: fetched<StatsSummary>(day), spark: fetched<StatsSeries>(spark) };

@@ -7,16 +7,16 @@ import { useLiveState } from "./useLive.ts";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
-const frame = (id: number) => `id: ${id}\nevent: txs\ndata: {"number":${id}}\n\n`;
+const frame = (id: number, event = "txs") => `id: ${id}\nevent: ${event}\ndata: {"number":${id}}\n\n`;
 
 /** One fetch answer per call: a body held open and closed by the test, or a status. */
-function fakeStream(steps: Array<{ status: number } | "open">) {
+function fakeStream(steps: Array<{ status: number } | "open">, event = "txs") {
   const closers: Array<() => void> = [];
   let n = 0;
   vi.stubGlobal("fetch", vi.fn(async (_u: string, init: { signal: AbortSignal }) => {
     const step = steps[n++] ?? { status: 503 };
     if (step !== "open") return new Response("{}", { status: step.status });
-    return new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(frame(n))); closers.push(() => c.close()); init.signal.addEventListener("abort", () => { try { c.close(); } catch { /* closed */ } }); } }), { status: 200 });
+    return new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(frame(n, event))); closers.push(() => c.close()); init.signal.addEventListener("abort", () => { try { c.close(); } catch { /* closed */ } }); } }), { status: 200 });
   }));
   return closers;
 }
@@ -55,6 +55,30 @@ describe("the live state", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
     expect(result.current).toBe("live");
     expect(keys(spy)).toEqual(expect.arrayContaining(["in-flight", "status"]));
+  });
+
+  it("reads the hour's stats again with the in-flight rows on a block or an in-flight event, so the pending count is as fresh as the rows", async () => {
+    for (const event of ["block", "inflight"]) {
+      vi.useFakeTimers();
+      fakeStream(["open"], event);
+      const { spy, unmount } = mount();
+      await settle();
+      expect(keys(spy)).toEqual(expect.arrayContaining(["in-flight", "stats-summary"]));
+      unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it("reads the hour's stats again when the stream comes back", async () => {
+    vi.useFakeTimers();
+    const closers = fakeStream(["open", "open"]);
+    const { spy } = mount();
+    await settle();
+    spy.mockClear();
+    closers[0]!();
+    await settle();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(keys(spy)).toContain("stats-summary");
   });
 
   it("is off, and stays off, when the server has no stream", async () => {

@@ -4,9 +4,9 @@ import { openStream, type Topic } from "./stream.ts";
 
 /** What each live event makes a page read again. The lists and the status are read through these keys. */
 const REFRESH: Record<string, readonly string[]> = {
-  block: ["blocks", "txs", "canton", "status", "in-flight"],
+  block: ["blocks", "txs", "canton", "status", "in-flight", "stats-summary"],
   txs: ["txs"],
-  inflight: ["in-flight", "status"],
+  inflight: ["in-flight", "status", "stats-summary"],
   stats: ["status", "stats"],
   derived: ["stats"],
 };
@@ -29,7 +29,7 @@ export function useLiveState(topics: readonly Topic[]): StreamState {
       topics: key.split(",") as Topic[],
       onState: (up) => {
         setState(up ? "live" : "down");
-        if (up && wasLive) for (const k of ["in-flight", "status"]) void client.invalidateQueries({ queryKey: [k] });
+        if (up && wasLive) for (const k of ["in-flight", "status", "stats-summary"]) void client.invalidateQueries({ queryKey: [k] });
         if (up) wasLive = true;
       },
       onOff: () => setState("off"),

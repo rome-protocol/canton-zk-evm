@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { finalSpread, summarize, usualProof } from "./stats.ts";
+import { finalSpread, pendingPoll, summarize, usualProof } from "./stats.ts";
 import { blockItem, inFlight, status } from "./test-utils.tsx";
 
 describe("the home page's numbers from the status and the in-flight route", () => {
@@ -40,5 +40,12 @@ describe("the time to final of the newest blocks", () => {
   it("is nothing when no block has a time", () => {
     expect(finalSpread([blockItem(4, { finalSeconds: null })])).toBeNull();
     expect(finalSpread([])).toBeNull();
+  });
+});
+
+describe("how the pending count is read", () => {
+  it("is read every few seconds like the rows when the live stream is not up, and kept to 30 s as a backstop when it is (the stream refreshes it with the rows)", () => {
+    expect(pendingPoll(false)).toBe(5000);
+    expect(pendingPoll(true)).toBe(30_000);
   });
 });

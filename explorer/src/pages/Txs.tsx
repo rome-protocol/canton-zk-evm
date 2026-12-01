@@ -14,7 +14,7 @@ import { Pager, usePaged } from "../components/Pager.tsx";
 import { count, duration, exact, feeOf, plural } from "../format.ts";
 import { useLabels, type Labels } from "../labels.ts";
 import { methodOf } from "../method.ts";
-import { listPoll, notFinalCounts, readOf, useInFlight, usePending } from "../stats.ts";
+import { listPoll, notFinalCounts, readOf, useHour, useInFlight, usePending } from "../stats.ts";
 import { useLive } from "../useLive.ts";
 import { POLL_MS, useNow, useStatus } from "../useStatus.ts";
 import { DASH_WHY, Moved, ProvingMoved, provingToken, SinceLaunch, SinceLaunchNote, Stat, Time } from "./HomeParts.tsx";
@@ -134,7 +134,7 @@ function headline(finalTotal: number | null | undefined, inAll: Total | null, fl
 
 /** The four cards of screen 04, from the stats routes: the day's transactions, the last hour's time to final, what is not final yet with how many are stuck, and the lost ones. A number the stats cannot give is a dash and says why. */
 function Cards({ live, inBlocks, pending }: { live: boolean; inBlocks?: number; pending: number | null }) {
-  const hour = useQuery({ queryKey: ["stats-summary", "1h"], queryFn: () => getStatsSummary("1h"), refetchInterval: 30_000 });
+  const hour = useHour(live);
   const day = useQuery({ queryKey: ["stats-summary", "24h"], queryFn: () => getStatsSummary("24h"), refetchInterval: 30_000 });
   const flight = useInFlight(live);
   const h = hour.data, d = day.data;
@@ -249,7 +249,7 @@ export function Txs() {
   const flight = useInFlight(live);
   const faucet = useQuery({ queryKey: ["faucet-address"], queryFn: getFaucetAddress, staleTime: 60_000, retry: false }).data;
   const notFinal = flight.data?.transactions ?? [];
-  const pending = usePending();
+  const pending = usePending(live);
   const all = totalOf(flight.data, pending);
   // The total comes with the first page of all; the list below shares this read when it shows that page.
   const first = useQuery({ queryKey: FIRST_KEY, queryFn: () => getTxPage(null, PER, "all"), refetchInterval: listPoll(live) }).data;

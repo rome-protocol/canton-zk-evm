@@ -48,7 +48,7 @@ export function Home() {
   const blocks = useBlocks(10, live, painted);
   const txs = useQuery({ queryKey: ["txs", 10], queryFn: () => getTxs(10), refetchInterval: listPoll(live), enabled: painted });
   const flight = useInFlight(live, painted);
-  const homeStats = useHomeStats(painted);
+  const homeStats = useHomeStats(painted, live);
   const flightRead = readOf(flight);
   // The details of a transaction that is not final (who, to whom, how much) do not change while it waits, so each is read once. One that the explorer answers with not found is not asked for again on a window focus or a return to the page (the journal can list a transaction that neither reth nor the tracker holds).
   const faucet = useFaucetAddress(painted);
