@@ -35,7 +35,7 @@ const Bad = ({ children }: { children: string }) => <span className="fact-bad"><
 type Coin = { symbol: string; decimals: number; logo?: string | null };
 
 /** A transaction that is not final yet says so, says where it is, and says that the page looks again. Only a transaction page reached by its hash can say Pending.
- * A pending transaction whose nonce is above the sender's current one says, as Etherscan does, that it can only go into a block after the sender's transaction with that nonce. */
+ * A pending transaction whose nonce is above the sender's current one says that it can only go into a block after the sender's transaction with that nonce. */
 function NotFinal({ t }: { t: ApiTxSeen }) {
   const pending = t.status === "waiting";
   const sender = useQuery({ queryKey: ["address", t.from], queryFn: () => getAddress(t.from), enabled: pending, retry: false, refetchInterval: 4000 });
