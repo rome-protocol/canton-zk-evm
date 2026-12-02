@@ -1973,10 +1973,10 @@ class PartyBlame:
         return len(self.refused[key]) >= 2 and self.hold_instrument(key)
 
     @_locked
-    def held_instruments(self) -> list:
-        """The instruments held back now, for the status: [{"admin", "id", "until"}]."""
+    def held_instruments(self) -> dict:
+        """The instruments held back now, for the status: "<admin>/<id>" -> {"until"}, the form of the held parties."""
         self.expire(self.clock())
-        return [{"admin": a, "id": i, "until": iso(t)} for (a, i), t in sorted(self.instruments.items())]
+        return {f"{a}/{i}": {"until": iso(t)} for (a, i), t in sorted(self.instruments.items())}
 
     @_locked
     def held(self) -> dict:
