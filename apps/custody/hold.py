@@ -90,7 +90,8 @@ def encode_call(signature: str, args: list) -> bytes:
 
 
 def builder_status(work_dir: str):
-    """A function that reads what the builder holds back from its status file (`status.json` in the work folder): {"heldParties", "heldInstruments"}. A file that cannot be read is a RuntimeError."""
+    """A function that reads what the builder holds back from its status file (`status.json` in the work folder): {"heldParties": {party: {"until", "strikes"}}, "heldInstruments": {"<admin>/<id>": {"until"}}}, each
+    an object ({} when none). A file that cannot be read, or a field that is not an object, is a RuntimeError."""
     path = Path(work_dir) / "status.json"
 
     def read() -> dict:
@@ -100,11 +101,14 @@ def builder_status(work_dir: str):
             raise RuntimeError("the builder's status cannot be read") from None
         if not isinstance(doc, dict):
             raise RuntimeError("the builder's status cannot be read")
-        parties, instruments = doc.get("heldParties") or {}, doc.get("heldInstruments") or {}
-        if isinstance(instruments, list):
-            instruments = {x: {} for x in instruments if isinstance(x, str)}
-        if not isinstance(parties, dict) or not isinstance(instruments, dict):
-            raise RuntimeError("the builder's status cannot be read")
+        rows = []
+        for field in ("heldParties", "heldInstruments"):   # each an object (none held: {} or left out); the instruments keyed "<admin>/<id>", as the parties are keyed by party
+            found = doc.get(field)
+            found = {} if found is None else found
+            if not isinstance(found, dict):
+                raise RuntimeError("the builder's status cannot be read")
+            rows.append(found)
+        parties, instruments = rows
         return {"heldParties": parties, "heldInstruments": instruments}
     return read
 
@@ -220,12 +224,11 @@ class Hold(it.Intake):
                 return TRIAL
             if until > now:
                 return f"this account is held back until {stamp(until)}"
-        for key in (instrument["admin"], f"{instrument['admin']}/{instrument['id']}"):
-            entry = status["heldInstruments"].get(key)
-            if entry is not None:
-                until = parse_time(entry.get("until")) if isinstance(entry, dict) else None
-                if until is None or until > now:
-                    return REGISTRY_HELD
+        entry = status["heldInstruments"].get(f"{instrument['admin']}/{instrument['id']}")
+        if entry is not None:
+            until = parse_time(entry.get("until")) if isinstance(entry, dict) else None
+            if until is None or until > now:
+                return REGISTRY_HELD
         return None
 
     def vet(self, transfer: dict, entry: dict, label: str, deposit_id: str) -> None:
@@ -296,6 +299,15 @@ class Hold(it.Intake):
             self.told.add((cid, why))
             it.say({"pending": cid, "why": why})
 
+    def took_back(self, held: dict) -> Optional[str]:
+        """The choice that archived the held deposit's transfer, read as the gateway sees it (None while the transfer is still on the ledger). A withdraw by its sender holds the sender for the cool-down."""
+        cid = held["instruction"]
+        choice = self.archiving_choice(cid)
+        if choice == WITHDRAW:
+            until = self.holds.add(held["sender"])
+            it.say({"heldBack": held["sender"], "instruction": cid, "until": stamp(datetime.fromtimestamp(until, timezone.utc))})
+        return choice
+
     def recheck(self, held: dict, views: dict, entries: dict, pins: dict, contexts) -> None:
         cid, deposit_id = held["instruction"], held["depositId"]
         try:
@@ -303,13 +315,8 @@ class Hold(it.Intake):
                 return
             present = views.get(cid)
             if present is None or present[1] != it.WAITING or present[0].get("receiver") != self.settings.gateway:
-                if present is None:   # the transfer is gone: the choice that archived it says whether its sender took it back
-                    choice = self.archiving_choice(cid)
-                    if choice is None:
-                        raise RuntimeError("the choice that ended the transfer cannot be read yet")
-                    if choice == WITHDRAW:
-                        until = self.holds.add(held["sender"])
-                        it.say({"heldBack": held["sender"], "instruction": cid, "until": stamp(datetime.fromtimestamp(until, timezone.utc))})
+                if present is None and self.took_back(held) is None:   # the transfer is gone: the choice that archived it says whether its sender took it back
+                    raise RuntimeError("the choice that ended the transfer cannot be read yet")
                 return self.drop(held, "the transfer is no longer waiting for the gateway")
             transfer = present[0]
         except Exception as e:
@@ -329,8 +336,10 @@ class Hold(it.Intake):
         except (claimable.Refused, memos.Unreadable) as e:
             why = b.bounded_text(str(e))
             try:
+                gone = self.took_back(held)   # the views were read before this: the sender may have taken the transfer back since, and a refusal now must still hold the sender
                 self.drop(held, why)
-                self.reject(cid, transfer, why, contexts)
+                if gone is None:
+                    self.reject(cid, transfer, why, contexts)
             except Exception as failure:
                 self.pending(cid, failure)
         except Exception as e:

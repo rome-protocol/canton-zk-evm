@@ -376,7 +376,7 @@ class Holds(HoldCase):
         self.assertEqual([x["reason"] for x in lines if "rejected" in x], ["this account is held back: the blocks try the accounts of a refused block a few at a time"])
 
     def test_an_instrument_the_builder_holds_back_is_turned_down_with_the_reason(self):
-        self.status["heldInstruments"] = {DSO: {"until": iso(NOW + timedelta(minutes=10))}}
+        self.status["heldInstruments"] = {f"{DSO}/Amulet": {"until": iso(NOW + timedelta(minutes=10))}}
         self.views = [waiting(1, CC, "12.5"), waiting(2, TKB)]
         _, lines = self.poll()
         self.assertEqual(self.choices(), ["TransferInstruction_Reject", "Intake_Hold"])
@@ -407,6 +407,43 @@ class Holds(HoldCase):
             Path(d, "status.json").write_text("{")
             with self.assertRaises(RuntimeError):
                 read()
+
+    def test_the_held_instruments_are_read_as_an_object_keyed_by_admin_and_id(self):
+        held = {f"{DSO}/Amulet": {"until": "2026-12-02T12:10:00Z"}}
+        with tempfile.TemporaryDirectory() as d:
+            read = hold.builder_status(d)
+            Path(d, "status.json").write_text(json.dumps({"heldParties": {}, "heldInstruments": held}))
+            self.assertEqual(read(), {"heldParties": {}, "heldInstruments": held})
+            Path(d, "status.json").write_text(json.dumps({"heldParties": {}, "heldInstruments": {}}))
+            self.assertEqual(read()["heldInstruments"], {})
+            Path(d, "status.json").write_text(json.dumps({"heldParties": {}, "heldInstruments": None}))
+            self.assertEqual(read()["heldInstruments"], {})
+
+    def test_a_held_instruments_that_is_not_an_object_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            read = hold.builder_status(d)
+            for bad in ([f"{DSO}/Amulet"], [], [{"admin": DSO, "id": "Amulet", "until": "2026-12-02T12:10:00Z"}], "x", 1, True):
+                with self.subTest(bad=bad):
+                    Path(d, "status.json").write_text(json.dumps({"heldParties": {}, "heldInstruments": bad}))
+                    with self.assertRaises(RuntimeError):
+                        read()
+            for bad in ([ALICE], [], "x"):
+                with self.subTest(parties=bad):
+                    Path(d, "status.json").write_text(json.dumps({"heldParties": bad, "heldInstruments": {}}))
+                    with self.assertRaises(RuntimeError):
+                        read()
+
+    def test_an_instrument_held_under_the_admin_alone_is_not_a_hold(self):
+        self.status["heldInstruments"] = {DSO: {"until": iso(NOW + timedelta(minutes=10))}}
+        self.views = [waiting(1, CC, "12.5")]
+        self.poll()
+        self.assertEqual(self.choices(), ["Intake_Hold"])
+
+    def test_an_instrument_held_with_no_readable_end_is_held_back(self):
+        self.status["heldInstruments"] = {f"{DSO}/Amulet": {}}
+        self.views = [waiting(1, CC, "12.5")]
+        _, lines = self.poll()
+        self.assertEqual([x["reason"] for x in lines if "rejected" in x], ["this coin's registry is not answering now"])
 
 
 class Recheck(HoldCase):
@@ -572,6 +609,62 @@ class TakeBack(HoldCase):
     def test_a_transfer_whose_ending_choice_cannot_be_read_yet_keeps_its_held_deposit(self):
         self.archived_by = {}
         _, lines = self.poll()
+        self.assertEqual(self.submitted, [])
+        self.assertTrue([x for x in lines if "pending" in x])
+
+    def stale_views(self):
+        """The poll read the transfer, then the sender withdrew it: the views still show it waiting, the ledger says it was archived by the withdraw."""
+        self.views = [self.view]
+
+    def test_a_take_back_after_the_views_were_read_holds_the_sender_whatever_refuses_the_deposit(self):
+        for why in ("leg", "ends", "sender"):
+            with self.subTest(why=why):
+                self.setUp()
+                self.stale_views()
+                if why == "leg":
+                    self.leg_answer = {"ok": False, "reason": "its deposit leg has no Canton side: x", "legs": []}
+                elif why == "ends":
+                    self.config.margin = 10 * 86400.0
+                else:
+                    self.status["heldParties"] = {ALICE: {"until": iso(NOW + timedelta(minutes=5)), "strikes": 1}}
+                _, lines = self.poll()
+                self.assertEqual(self.choices(), ["HeldDeposit_Drop"])   # the transfer is gone: nothing to reject
+                self.assertTrue([x for x in lines if x.get("heldBack") == ALICE])
+                self.leg_answer, self.config.margin, self.status["heldParties"] = {"ok": True}, 300.0, {}
+                self.views = [waiting(2), waiting(3, sender=BOB)]
+                self.submitted.clear()
+                self.now = NOW + timedelta(seconds=599)
+                self.poll()
+                self.assertEqual(self.choices(), ["TransferInstruction_Reject", "Intake_Hold"])
+                self.assertIn("held back until", self.command(0)["choiceArgument"]["extraArgs"]["meta"]["values"][intake.REJECT_KEY])
+
+    def test_a_refused_deposit_whose_transfer_ended_by_another_choice_is_dropped_and_holds_nobody(self):
+        self.stale_views()
+        self.leg_answer = {"ok": False, "reason": "its deposit leg has no Canton side: x", "legs": []}
+        self.archiving[11] = ("TransferInstruction_Reject", cid(1))
+        _, lines = self.poll()
+        self.assertEqual(self.choices(), ["HeldDeposit_Drop"])
+        self.assertFalse([x for x in lines if "heldBack" in x])
+        self.views = [waiting(2)]
+        self.submitted.clear()
+        self.leg_answer = {"ok": True}
+        self.poll()
+        self.assertEqual(self.choices(), ["Intake_Hold"])
+
+    def test_a_refused_deposit_whose_transfer_is_still_there_is_dropped_and_rejected_as_before(self):
+        self.stale_views()
+        self.archived_by = {}
+        self.leg_answer = {"ok": False, "reason": "its deposit leg has no Canton side: x", "legs": []}
+        _, lines = self.poll()
+        self.assertEqual(self.choices(), ["HeldDeposit_Drop", "TransferInstruction_Reject"])
+        self.assertFalse([x for x in lines if "heldBack" in x])
+
+    def test_a_refused_deposit_whose_ending_cannot_be_read_keeps_its_held_deposit(self):
+        self.stale_views()
+        self.leg_answer = {"ok": False, "reason": "its deposit leg has no Canton side: x", "legs": []}
+        self.archiving = {}   # the read of the archiving update fails
+        with mock.patch.object(self.worker, "archiving_choice", side_effect=RuntimeError("the ledger did not answer")):
+            _, lines = self.poll()
         self.assertEqual(self.submitted, [])
         self.assertTrue([x for x in lines if "pending" in x])
 
