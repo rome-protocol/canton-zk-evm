@@ -348,7 +348,7 @@ describe.skipIf(!TEST_URL)("the gateway's custody, as the indexer keeps it", () 
 
     it("lists a held deposit with the receipts, keeps it out of the custody check, and forgets it when it is settled or dropped", async () => {
       await inDb(async (pool) => {
-        const { chain } = await indexed(pool, 1, { [TKB]: 8_000_000n });
+        const { chain, indexer } = await indexed(pool, 2, { [TKB]: 8_000_000n, [TKC]: 0n }, 3);
         const rest = createReceiptsRest(async (sql, values) => (await pool.query(sql, values as unknown[])).rows);
         const walk: [number, HoldingChange[]][] = [[10, [
           hold("h1", "TKB", 10n),
@@ -361,6 +361,8 @@ describe.skipIf(!TEST_URL)("the gateway's custody, as the indexer keeps it", () 
         expect(await rest.deposits("0x" + RECIPIENT)).toMatchObject([{ depositId: "0x" + DEPOSIT, instrumentId: "TKB", amount: "20000000000", held: true }]);
         // settled in a block (or dropped): archived
         walk.push([30, [{ kind: "archived", contractId: "d1", at: AT }]]);
+        chain.reads.rethHead = 3; chain.ledger.ledgerHead = 3;
+        await indexer.runOnce();
         await custodyOnce(pool, ledgerOf(walk), chain.reads, 500);
         expect(await rest.deposits("0x" + RECIPIENT)).toEqual([]);
         expect(Number((await pool.query("select count(*) from gateway_held")).rows[0].count)).toBe(0);
