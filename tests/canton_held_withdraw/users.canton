@@ -1,0 +1,11 @@
+// The sender and the token's admin share one participant, so that one submission can create the sender's holding (signed by both). It has the token packages only.
+val work = sys.env("WORK")
+val dars = sys.env("DARS")
+nodes.local.start()
+users.synchronizers.connect("da", "http://127.0.0.1:5001")
+val sender = users.parties.enable("sender")
+val admin = users.parties.enable("admin")
+users.ledger_api.users.create("usr", actAs = Set(sender, admin), primaryParty = Some(sender))
+users.dars.upload(s"$dars/splice-test-token-v1-1.0.1.dar", vetAllPackages = true, synchronizeVetting = true)
+java.nio.file.Files.writeString(java.nio.file.Path.of(work, "users.ids"), s"${sender.toProtoPrimitive} ${admin.toProtoPrimitive}\n")
+println("USERS NODE DONE")

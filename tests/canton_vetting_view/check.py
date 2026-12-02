@@ -1,13 +1,16 @@
 """Does Canton check package vetting per view? Needs the nodes of tests/canton_vetting_view.sh running; argv: the work folder.
 Rome takes a pending token-standard transfer from a user, with a choice of a package the user's participant has not vetted. The choice's own view is Rome's alone;
 the token's accept is a view of its own that the user's participant takes part in. Once in one transaction (`Intake.Accept`), once as two (the accept, then `Record`).
-A user whose participant has vetted the probe package is the control. Prints "ok: ..." for each check, and exits 1 at the first check that fails, including the question itself: vetting is checked per view."""
+A user whose participant has vetted the probe package is the control. Then the same accept inside a block-like choice (the atomic entry design): the builder alone runs `Chain.Advance`, which settles a
+held note of Rome's, and the token's accept happens under that choice, with the authority of the chain's signatory. Prints "ok: ..." for each check, and exits 1 at the first check that fails, including the question
+itself: vetting is checked per view."""
 import json, os, sys, time, urllib.error, urllib.request, uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 WORK = Path(sys.argv[1])
 ROME = (WORK / "rome.id").read_text().strip()
+BUILDER = (WORK / "builder.id").read_text().strip()
 USERS = {name: (user, admin) for name, user, admin in (line.split() for line in (WORK / "users.ids").read_text().splitlines())}
 API = {"rome": 7576, "lacking": 7575, "vetted": 7577}
 TOKENS = "#splice-test-token-v1:Splice.Testing.Tokens.TestTokenV1"
@@ -87,6 +90,18 @@ def accept_in_one(node, intake, offer):
                                                "choiceArgument": {"instruction": offer, "extraArgs": NO_EXTRA, "user": USERS[node][0]}}}, [ROME])
 
 
+def advance_in_block(node, chain, held, offer):
+    """The builder alone, as a user of Rome's participant that reads as Rome, runs the block-like choice: it settles the held note, which accepts the transfer."""
+    return post(API["rome"], "/v2/commands/submit-and-wait-for-transaction",
+                {"commands": {"commands": [{"ExerciseCommand": {"templateId": f"{PROBE}:Chain", "contractId": chain, "choice": "Advance",
+                                                                "choiceArgument": {"held": held, "instruction": offer, "extraArgs": NO_EXTRA}}}],
+                              "commandId": str(uuid.uuid4()), "userId": "bld", "actAs": [BUILDER], "readAs": [ROME]}})
+
+
+def archived(text, cid):
+    return any((e.get("ArchivedEvent") or {}).get("contractId") == cid for e in json.loads(text)["transaction"]["events"])
+
+
 intake = created(must("rome", {"CreateCommand": {"templateId": f"{PROBE}:Intake", "createArguments": {"rome": ROME}}}, [ROME], "the intake"), "Vetting:Intake")
 rules = {node: token_rules(node) for node in ("lacking", "vetted")}
 
@@ -109,6 +124,20 @@ if status != 200:
     fail(f"one transaction was refused where the user's participant lacks the probe package, so vetting is not checked per view: {status} {text[:500]}")
 print("ok: one transaction, user's participant without the probe package: committed")
 print("RESULT: package vetting is checked per view: the user participant needs only the packages of its own views")
+
+# 4. The same accept inside a block-like choice. The user's participant takes part in the accept's view only: the choice that runs under the builder's authority and the held note are Rome's alone.
+chain = created(must("rome", {"CreateCommand": {"templateId": f"{PROBE}:Chain", "createArguments": {"rome": ROME, "builder": BUILDER}}}, [ROME], "the chain"), "Vetting:Chain")
+for node, what in (("vetted", "the control, where the user's participant has vetted the probe package"), ("lacking", "the user's participant without the probe package")):
+    offer = make_offer(node, rules[node])
+    held = created(must("rome", {"CreateCommand": {"templateId": f"{PROBE}:Held", "createArguments": {"rome": ROME, "builder": BUILDER, "user": USERS[node][0]}}}, [ROME], "the held note"), "Vetting:Held")
+    status, text = advance_in_block(node, chain, held, offer)
+    if status != 200:
+        fail(f"the accept inside a block-like choice was refused ({what}): {status} {text[:500]}")
+    if not archived(text, offer) or not archived(text, held):
+        fail(f"the transaction of the block-like choice does not archive both the transfer and the held note ({what}): {text[:500]}")
+    created(text, "Vetting:Receipt")
+    print(f"ok: the accept inside a block-like choice commits in one transaction ({what})")
+print("RESULT: the accept inside a block-like choice needs no package of Rome's on the user's participant")
 summary = os.environ.get("GITHUB_STEP_SUMMARY")
 if summary:
-    Path(summary).open("a").write("Package vetting per view: **yes**\n")
+    Path(summary).open("a").write("Package vetting per view: **yes**; accept inside a block-like choice: **yes**\n")

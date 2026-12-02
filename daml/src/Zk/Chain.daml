@@ -113,6 +113,11 @@ data Leg
       from : Text
       amount : Decimal
       party : Party
+  -- From package 0.8.0, at the end again. A transfer to the gateway that the gateway has noted (`Intake_Hold`) and not accepted: the leg that the block's
+  -- claim of that deposit needs accepts the transfer inside `Advance`, with the same `deposit` line as a `DepositLeg`.
+  | HeldLeg with
+      held : ContractId HeldDeposit
+      choiceContext : Optional ChoiceContext
   deriving (Eq, Show)
 
 noExtraArgs : ExtraArgs
@@ -1101,6 +1106,16 @@ legLine chain (ReceiptLeg receiptCid) = do
   checkToken chain t
   checkPinRecipient chain t r.recipient
   pure (legField "deposit" r.depositId t.evmToken r.recipient (show r.amount) "")
+legLine chain (HeldLeg heldCid _) = do
+  h <- fetch heldCid
+  t <- fetch h.gatewayToken
+  checkChain "the held deposit" chain h.chainId h.operator h.confirmer
+  checkGateway "the held deposit" chain h.gateway
+  checkToken chain t
+  v <- fmap view (fetch h.instruction)
+  checkHeld h t v
+  checkPinRecipient chain t h.recipient
+  pure (legField "deposit" h.depositId t.evmToken h.recipient (show h.amount) "")
 legLine chain (PayoutLeg id tokenCid from amount party) = do
   t <- fetch tokenCid
   checkToken chain t
@@ -1217,6 +1232,7 @@ settle (LockLeg rulesCid receiver ref _ amountHex) = do
   pure ()
 settle (ReleaseLeg requestCid rulesCid _) = exercise requestCid BurnForRelease with rules = rulesCid
 settle (ReceiptLeg receiptCid) = exercise receiptCid Receipt_Claim
+settle (HeldLeg heldCid ctx) = exercise heldCid HeldDeposit_Settle with choiceContext = ctx
 settle (PayoutLeg id tokenCid _ amount party) = do
   t <- fetch tokenCid
   _ <- create Payout with
@@ -1401,14 +1417,8 @@ template Intake
       controller gateway
       do
         t <- fetch gatewayToken
-        checkIntakeToken this t
         v <- fmap view (fetch instruction)
-        assertMsg "the transfer is of another instrument than the token's" (v.transfer.instrumentId == t.instrumentId)
-        assertMsg "the transfer is not to the gateway" (v.transfer.receiver == gateway)
-        assertMsg "a label of the holder form is not the transfer's own memo" (not (holderLabelPrefix `T.isPrefixOf` label) || TM.lookup memoKey v.transfer.meta.values == Some label)
-        case v.status of
-          TransferPendingReceiverAcceptance -> pure ()
-          _ -> abort "the transfer is not waiting for its receiver"
+        checkIntakeTransfer this t label v
         accepted <- exercise instruction TransferInstruction_Accept with extraArgs = extraArgsOf choiceContext
         case accepted.output of
           TransferInstructionResult_Completed _ -> pure ()
@@ -1417,12 +1427,41 @@ template Intake
           operator; confirmer; gateway; builder; chainId; gatewayToken
           sender = v.transfer.sender; depositId = depositIdOf v.transfer.sender label; label; recipient; amount = v.transfer.amount
 
+    -- From package 0.8.0. The same checks as `Intake_Accept`, and no accept: the gateway notes the transfer, and the leg of the block that records the claim
+    -- accepts it inside `Advance` (`HeldDeposit_Settle`). Until then the transfer stays pending and its sender may take it back.
+    nonconsuming choice Intake_Hold : ContractId HeldDeposit
+      with
+        gatewayToken : ContractId GatewayToken
+        instruction : ContractId TransferInstruction
+        label : Text
+        recipient : Text
+      controller gateway
+      do
+        t <- fetch gatewayToken
+        v <- fmap view (fetch instruction)
+        checkIntakeTransfer this t label v
+        create HeldDeposit with
+          operator; confirmer; gateway; builder; chainId; gatewayToken; instruction
+          sender = v.transfer.sender; depositId = depositIdOf v.transfer.sender label; label; recipient; amount = v.transfer.amount
+
 -- From package 0.7.0: a label that begins `h1:` names the holder of a permissioned instrument (`h1:0x<holder, 40 lowercase hex digits>:<nonce>`), and it
 -- must be the memo the sender wrote on the transfer (the key that wallets and the Bridge's route memo use), so the depositor names the holder and
 -- the gateway's worker does not. Any other label is taken as before.
 holderLabelPrefix, memoKey : Text
 holderLabelPrefix = "h1:"
 memoKey = "splice.lfdecentralizedtrust.org/reason"
+
+-- What the intake asks of a transfer, to accept it or to hold it: the token is this intake's, the transfer is of the token's instrument, to the gateway, waits
+-- for its receiver, and a label of the holder form is the transfer's own memo.
+checkIntakeTransfer : Intake -> GatewayToken -> Text -> TransferInstructionView -> Update ()
+checkIntakeTransfer i t label v = do
+  checkIntakeToken i t
+  assertMsg "the transfer is of another instrument than the token's" (v.transfer.instrumentId == t.instrumentId)
+  assertMsg "the transfer is not to the gateway" (v.transfer.receiver == i.gateway)
+  assertMsg "a label of the holder form is not the transfer's own memo" (not (holderLabelPrefix `T.isPrefixOf` label) || TM.lookup memoKey v.transfer.meta.values == Some label)
+  case v.status of
+    TransferPendingReceiverAcceptance -> pure ()
+    _ -> abort "the transfer is not waiting for its receiver"
 
 checkIntakeToken : Intake -> GatewayToken -> Update ()
 checkIntakeToken i t = assertMsg "the token is for another chain, operator, confirmer or gateway than this intake's"
@@ -1457,6 +1496,61 @@ template Receipt
       do create Payout with
            operator; confirmer; gateway; builder; chainId; gatewayToken
            payoutId = depositId; party = sender; amount
+
+-- From package 0.8.0: "this transfer to the gateway is noted, to be accepted in the block that records the claim of `depositId`." Rome's own record, made by
+-- `Intake_Hold` and settled by the held leg. It moves nothing and is no value: the gateway alone cannot make a deposit that no transfer backs, because the
+-- leg settles only by accepting the real pending transfer. It names the transfer instruction and the `GatewayToken` by their contract ids.
+template HeldDeposit
+  with
+    operator : Party
+    confirmer : Party
+    gateway : Party
+    builder : Party
+    chainId : Int
+    gatewayToken : ContractId GatewayToken
+    instruction : ContractId TransferInstruction
+    sender : Party
+    depositId : Text
+    label : Text
+    recipient : Text
+    amount : Decimal
+  where
+    signatory operator, confirmer, gateway
+    observer builder
+    ensure chainId > 0 && amount > 0.0 && hexOfLength 40 recipient && isDerived sender depositId (Some label)
+
+    -- Accepts the transfer and uses the held deposit up. The operator, the confirmer and the gateway together are the signatories of `ZkChain`, so their
+    -- authority is present inside `Advance`; the receiver (the gateway) alone controls the transfer's accept. Anything but a completed transfer aborts the block.
+    choice HeldDeposit_Settle : ()
+      with
+        choiceContext : Optional ChoiceContext
+      controller operator, confirmer, gateway
+      do
+        t <- fetch gatewayToken
+        v <- fmap view (fetch instruction)
+        checkHeld this t v
+        accepted <- exercise instruction TransferInstruction_Accept with extraArgs = extraArgsOf choiceContext
+        case accepted.output of
+          TransferInstructionResult_Completed _ -> pure ()
+          _ -> abort ("the accept of the transfer " <> show instruction <> " did not complete the transfer")
+
+    -- The gateway drops a held deposit that can no longer be claimed. A held deposit is a note, so dropping one needs no check of the transfer.
+    choice HeldDeposit_Drop : ()
+      controller gateway
+      do pure ()
+
+-- The transfer is the one the held deposit notes, and still waits for the gateway.
+checkHeld : HeldDeposit -> GatewayToken -> TransferInstructionView -> Update ()
+checkHeld h t v = do
+  assertMsg "the held deposit's token is for another chain, operator, confirmer or gateway than the held deposit's"
+    (t.chainId == h.chainId && t.operator == h.operator && t.confirmer == h.confirmer && t.gateway == h.gateway)
+  assertMsg "the transfer is of another instrument than the token's" (v.transfer.instrumentId == t.instrumentId)
+  assertMsg "the transfer is not to the gateway" (v.transfer.receiver == h.gateway)
+  assertMsg "the transfer is of another sender than the held deposit notes" (v.transfer.sender == h.sender)
+  assertMsg "the transfer is of another amount than the held deposit notes" (v.transfer.amount == h.amount)
+  case v.status of
+    TransferPendingReceiverAcceptance -> pure ()
+    _ -> abort "the transfer is not waiting for its receiver"
 
 -- "Pay this to `party`": what a withdrawal leaves for Rome to send after the block, as a standard transfer from the gateway's custody, or what a
 -- returned receipt leaves (its `payoutId` is the deposit's id). The gateway marks it paid once the party has the token.

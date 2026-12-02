@@ -3,6 +3,8 @@
 # the probe package (tests/canton_vetting_view/, a package of Rome's own with a choice that takes a token-standard transfer and records it). The same choice runs as
 # one transaction and, as two, the accept and then the record. The test checks the controls and asserts the answer: the user's participant takes part in the accept
 # only, so with vetting checked per view the one transaction commits, and it fails if the one transaction is refused.
+# Then the same accept inside a block-like choice (a probe `Chain.Advance` run by a builder party alone, which settles a held note of Rome's that accepts the transfer under the chain's signatory's authority),
+# on both users' participants, as the atomic entry design needs: the held deposit is settled inside a block, and the user's participant must not need Rome's package for it.
 # Needs Java 21, network access to the registries in PINS, and PYTHON (default python3) to be a Python 3.12. No GPU, no reth, no ZisK.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
