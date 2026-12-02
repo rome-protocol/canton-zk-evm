@@ -357,7 +357,7 @@ describe.skipIf(!TEST_URL)("the gateway's custody, as the indexer keeps it", () 
         ]]];
         await custodyOnce(pool, ledgerOf(walk), chain.reads, 500);
         // the coin of a held deposit is not in custody: nothing is open in the backing check
-        expect(await standing(pool)).toMatchObject([{ open_receipts: "0", open_payouts: "0" }]);
+        expect(await standing(pool)).toMatchObject([{ open_receipts: "0", open_payouts: "0" }, { open_receipts: "0", open_payouts: "0" }]);
         expect(await rest.deposits("0x" + RECIPIENT)).toMatchObject([{ depositId: "0x" + DEPOSIT, instrumentId: "TKB", amount: "20000000000", held: true }]);
         // settled in a block (or dropped): archived
         walk.push([30, [{ kind: "archived", contractId: "d1", at: AT }]]);
