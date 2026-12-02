@@ -475,6 +475,13 @@ class Recheck(HoldCase):
         self.poll()
         self.assertEqual(self.choices(), ["HeldDeposit_Drop", "TransferInstruction_Reject"])
 
+    def test_a_deposit_whose_id_is_used_at_the_finalized_block_and_so_at_the_latest_is_dropped_and_rejected(self):
+        deposit_id = b.deposit_id_of(ALICE, OSTIA_ROUTE)
+        self.used_latest = self.used_final = {deposit_id}   # another settlement of the same id is final: this claim is not the one in a block
+        _, lines = self.poll()
+        self.assertEqual(self.choices(), ["HeldDeposit_Drop", "TransferInstruction_Reject"])
+        self.assertEqual([x["reason"] for x in lines if "rejected" in x], ["a deposit with this id was claimed already"])
+
     def test_the_end_time_is_bounded_by_the_builders_margin_and_never_a_wider_one(self):
         self.view["interfaceViews"][0]["viewValue"]["transfer"]["executeBefore"] = iso(NOW + timedelta(seconds=301))
         self.poll()
