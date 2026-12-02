@@ -1,0 +1,459 @@
+-- Daml Script tests of the held deposit (package 0.8.0): `Intake_Hold` notes a transfer to the gateway without accepting it, and the leg of the block that
+-- records the claim accepts the transfer inside `Advance`, in the block's one Canton transaction. The registry is the Splice test token, driven through its
+-- own transfer offer, and a small registry of the tests' own for the transfers that the test token never makes (an accept that stays pending or fails, one
+-- that refuses a transfer past its end). As in ChainTest, the stub sidecar takes the block's recorded lines as the proof.
+module Zk.HeldTest where
+
+import DA.Assert ((===))
+import DA.Foldable (forA_)
+import DA.Optional (isSome)
+import qualified DA.Map as Map
+import qualified DA.Text as T
+import DA.Time (addRelTime, days, hours)
+import Daml.Script
+
+import Splice.Api.Token.MetadataV1
+import qualified Splice.Api.Token.TransferInstructionV1 as TI
+import Splice.Testing.Tokens.TestTokenV1 (TokenTransferOffer(..))
+import Zk.Chain
+import Zk.ChainTest
+import Zk.IntakeTest
+import Zk.PinTest
+import Zk.Sidecar
+
+-- A transfer of the tests' own registry: what its accept does, and the status it reports.
+data HeldMode = Completes | StaysPending | Fails | KeepsEnd
+  deriving (Eq, Show)
+
+template HeldOffer with
+    admin : Party
+    transfer : TI.Transfer
+    status : TI.TransferInstructionStatus
+    mode : HeldMode
+    watcher : Party
+  where
+    signatory admin
+    observer transfer.sender, transfer.receiver, watcher
+    interface instance TI.TransferInstruction for HeldOffer where
+      view = TI.TransferInstructionView with originalInstructionCid = None; transfer; status; meta = emptyMetadata
+      transferInstruction_acceptImpl _self _arg = case mode of
+        Completes -> pure (heldResult (TI.TransferInstructionResult_Completed with receiverHoldingCids = []))
+        StaysPending -> do
+          again <- create HeldOffer with admin; transfer; status; mode; watcher
+          pure (heldResult (TI.TransferInstructionResult_Pending with transferInstructionCid = toInterfaceContractId again))
+        Fails -> pure (heldResult TI.TransferInstructionResult_Failed)
+        -- A registry that keeps the standard's "SHOULD NOT execute" after the transfer's end.
+        KeepsEnd -> do
+          now <- getTime
+          assertMsg "the registry does not execute a transfer past its end" (now <= transfer.executeBefore)
+          pure (heldResult (TI.TransferInstructionResult_Completed with receiverHoldingCids = []))
+      transferInstruction_rejectImpl _self _arg = abort "not used by the tests"
+      transferInstruction_withdrawImpl _self _arg = abort "not used by the tests"
+      transferInstruction_updateImpl _self _arg = abort "not used by the tests"
+
+heldResult : TI.TransferInstructionResult_Output -> TI.TransferInstructionResult
+heldResult output = TI.TransferInstructionResult with output; senderChangeCids = []; meta = emptyMetadata
+
+-- The transfer of D to the gateway of 10 TKB, ending at `ends`.
+heldTransfer : F -> Time -> Script TI.Transfer
+heldTransfer f ends = do
+  t <- transferOf f f.d f.gateway "TKB" 10.0
+  pure t with executeBefore = ends
+
+heldOffer : F -> TI.Transfer -> TI.TransferInstructionStatus -> HeldMode -> Script (ContractId HeldOffer)
+heldOffer f transfer status mode = submit f.registry $ createCmd HeldOffer with admin = f.registry; transfer; status; mode; watcher = f.gateway
+
+-- The hold, the leg and the line of a held deposit.
+hold : ContractId Intake -> ContractId GatewayToken -> ContractId TI.TransferInstruction -> Text -> Commands (ContractId HeldDeposit)
+hold intake gatewayToken instruction label = exerciseCmd intake Intake_Hold with
+  gatewayToken; instruction; label; recipient = recipientAddr
+
+heldLeg : ContractId HeldDeposit -> Leg
+heldLeg held = HeldLeg with held; choiceContext = None
+
+heldLine : F -> Text -> Text
+heldLine f label = depositLine (depositIdOf f.d label)
+
+-- D's offer of 10 TKB to the gateway, which the gateway holds under `label`.
+heldOf : F -> ContractId Intake -> Text -> Script (ContractId TokenTransferOffer, ContractId HeldDeposit)
+heldOf f intake label = do
+  offer <- offerOf f f.d f.gateway "TKB" 10.0
+  h <- submit (actAs f.gateway) $ hold intake f.token (asInstruction offer) label
+  pure (offer, h)
+
+-- What a held deposit of D's offer, made with all three signatories at once (as the choice cannot), notes.
+noted : F -> ContractId a -> HeldDeposit
+noted f instruction = HeldDeposit with
+  operator = f.operator; confirmer = f.confirmer; gateway = f.gateway; builder = f.builder; chainId = 770101
+  gatewayToken = f.token; instruction = asInstruction instruction; sender = f.d; depositId = depositIdOf f.d "m1"; label = "m1"
+  recipient = recipientAddr; amount = 10.0
+
+createNoted : F -> HeldDeposit -> Script (ContractId HeldDeposit)
+createNoted f h = submit (actAs [h.operator, h.confirmer, h.gateway]) $ createCmd h
+
+-- The one block of the fixture's chain, with `h` as its only leg.
+settleOne : F -> ContractId HeldDeposit -> Text -> Script ()
+settleOne f h label = do
+  (_, _) <- submit (asBuilder f) $ advance f.chain "01" [heldLine f label] [heldLeg h]
+  pure ()
+
+-- The transfer waits as it did, nothing was accepted and the chain stands at its genesis.
+stillWaiting : F -> ContractId a -> Script ()
+stillWaiting f offer = do
+  Some _ <- queryInterfaceContractId @TI.TransferInstruction f.gateway (asInstruction offer)
+  holds f.gateway "TKB" >>= \xs -> xs === []
+  [(_, c)] <- query @ZkChain f.operator
+  c.headNumber === 0
+
+-- An `Advance` the chain must refuse for a reason that contains `why`, with the transfer still waiting.
+refusedWaiting : Text -> F -> ContractId a -> Commands b -> Script ()
+refusedWaiting why f offer cmds = do
+  refused why f cmds
+  stillWaiting f offer
+
+-- The exercised choices of a transaction tree, each with its descendants, and the contracts it created.
+exercisedBelow : TreeEvent -> [Exercised]
+exercisedBelow (ExercisedEvent e) = e :: concatMap exercisedBelow e.childEvents
+exercisedBelow (CreatedEvent _) = []
+
+createdBelow : TreeEvent -> [Created]
+createdBelow (CreatedEvent c) = [c]
+createdBelow (ExercisedEvent e) = concatMap createdBelow e.childEvents
+
+-- ---- the hold ---------------------------------------------------------------------------------------------------------------------
+
+-- Noting a transfer accepts nothing: it records the transfer's own fields, and the transfer and the gateway's holdings stay as they were.
+testTheHoldNotesTheTransferAndAcceptsNothing : Script ()
+testTheHoldNotesTheTransferAndAcceptsNothing = do
+  f <- fixture
+  intake <- makeIntake f
+  (offer, h) <- heldOf f intake "m1"
+  Some held <- queryContractId f.operator h
+  held.sender === f.d
+  held.depositId === depositIdOf f.d "m1"
+  (held.label, held.recipient, held.amount, held.gatewayToken) === ("m1", recipientAddr, 10.0, f.token)
+  held.instruction === asInstruction offer
+  stillWaiting f offer
+  -- the sender is a plain field: it sees nothing of the held deposit
+  None <- queryContractId f.d h
+  -- the intake is nonconsuming: the same intake notes the next one
+  _ <- heldOf f intake "m2"
+  query @HeldDeposit f.operator >>= \hs -> length hs === 2
+
+-- Only the gateway holds a transfer, and no one makes a held deposit alone.
+testOnlyTheGatewayHoldsAndNoOneMakesAHeldDepositAlone : Script ()
+testOnlyTheGatewayHoldsAndNoOneMakesAHeldDepositAlone = do
+  f <- fixture
+  intake <- makeIntake f
+  offer <- offerOf f f.d f.gateway "TKB" 10.0
+  forA_ [f.operator, f.confirmer, f.builder] $ \p -> submitMustFail (actAs p) $ hold intake f.token (asInstruction offer) "m1"
+  let h = noted f offer
+  submitMustFail (actAs f.gateway) $ createCmd h
+  submitMustFail (actAs [f.operator, f.gateway]) $ createCmd h
+  submitMustFail (actAs [f.operator, f.confirmer]) $ createCmd h
+  query @HeldDeposit f.operator >>= \hs -> length hs === 0
+
+testHoldRefused : Text -> F -> ContractId Intake -> Commands (ContractId HeldDeposit) -> Script ()
+testHoldRefused why f _ cmds = do
+  r <- trySubmit (actAs f.gateway) cmds
+  case r of
+    Left e -> assertMsg ("refused, but not for \"" <> why <> "\": " <> show e) (why `T.isInfixOf` show e)
+    Right _ -> abort ("the intake held what it should have refused (" <> why <> ")")
+  query @HeldDeposit f.operator >>= \hs -> length hs === 0
+
+-- held_hold_refused
+testHeldHoldRefused : Script ()
+testHeldHoldRefused = do
+  f <- fixture
+  intake <- makeIntake f
+  other <- offerOf f f.d f.gateway "OTHER" 10.0
+  testHoldRefused "another instrument than the token's" f intake $ hold intake f.token (asInstruction other) "m1"
+  toU <- transferOf f f.d f.u "TKB" 10.0 >>= \t -> heldOffer f t TI.TransferPendingReceiverAcceptance Completes
+  testHoldRefused "not to the gateway" f intake $ hold intake f.token (asInstruction toU) "m1"
+  toGateway <- transferOf f f.d f.gateway "TKB" 10.0
+  inWorkflow <- heldOffer f toGateway (TI.TransferPendingInternalWorkflow with pendingActions = Map.empty) Completes
+  testHoldRefused "not waiting for its receiver" f intake $ hold intake f.token (asInstruction inWorkflow) "m1"
+  -- a holder label that is not the transfer's own memo: no memo, another memo
+  none <- offerWithMemo f None
+  testHoldRefused "not the transfer's own memo" f intake $ hold intake f.token (asInstruction none) holderLabel
+  other' <- offerWithMemo f (Some ("h1:0x" <> mconcat (replicate 20 "cd") <> ":1"))
+  testHoldRefused "not the transfer's own memo" f intake $ hold intake f.token (asInstruction other') holderLabel
+  -- an EVM address that is not 40 lowercase hex digits
+  plain <- offerOf f f.d f.gateway "TKB" 10.0
+  testHoldRefused "precondition" f intake $ exerciseCmd intake Intake_Hold with
+    gatewayToken = f.token; instruction = asInstruction plain; label = "m1"; recipient = "0xABC"
+  -- a token of another chain
+  otherChain <- makeTokenOf "TKB" f.operator f.confirmer f.gateway f.builder 770102 f.reg tokenAddr
+  testHoldRefused "another chain" f intake $ hold intake otherChain (asInstruction plain) "m1"
+  -- every transfer is still waiting for the gateway, and the one with the memo of its own is held
+  forA_ [asInstruction other, asInstruction toU, asInstruction plain] $ \i -> do
+    Some _ <- queryInterfaceContractId @TI.TransferInstruction f.gateway i
+    pure ()
+  good <- offerWithMemo f (Some holderLabel)
+  _ <- submit (actAs f.gateway) $ hold intake f.token (asInstruction good) holderLabel
+  query @HeldDeposit f.operator >>= \hs -> length hs === 1
+
+-- ---- the leg ----------------------------------------------------------------------------------------------------------------------
+
+-- held_happy: the accept of the transfer, the held deposit's archive and the block's record are in one transaction, under `Advance`.
+testHeldHappyIsOneTransactionUnderAdvance : Script ()
+testHeldHappyIsOneTransactionUnderAdvance = do
+  f <- fixture
+  intake <- makeIntake f
+  (offer, h) <- heldOf f intake "m1"
+  tree <- submitTree (asBuilder f) $ advance f.chain "01" [heldLine f "m1"] [heldLeg h]
+  [ExercisedEvent adv] <- pure tree.rootEvents
+  adv.choice === "Advance"
+  let below = concatMap exercisedBelow adv.childEvents
+  [settle] <- pure [e | e <- below, e.choice == "HeldDeposit_Settle"]
+  assertMsg "the settle choice is not on the held deposit" (show h `T.isInfixOf` show settle.contractId)
+  [acceptance] <- pure [e | e <- concatMap exercisedBelow settle.childEvents, e.choice == "TransferInstruction_Accept"]
+  assertMsg "the accept is not of the held transfer" (show offer `T.isInfixOf` show acceptance.contractId)
+  [record] <- pure [c | c <- concatMap createdBelow adv.childEvents, isSome (fromAnyTemplate @BlockRecord c.argument)]
+  Some (r : BlockRecord) <- pure (fromAnyTemplate record.argument)
+  r.number === 1
+  -- the coin is the gateway's, the transfer and the held deposit are used up, and the head moved
+  holds f.gateway "TKB" >>= \xs -> xs === [10.0]
+  None <- queryContractId f.gateway offer
+  None <- queryContractId f.operator h
+  [(_, c)] <- query @ZkChain f.operator
+  (c.headNumber, c.headHash) === (1, stubHash1)
+
+-- held_settle_outside_block: the settle choice needs the operator, the confirmer and the gateway together.
+testHeldSettleOutsideBlock : Script ()
+testHeldSettleOutsideBlock = do
+  f <- fixture
+  intake <- makeIntake f
+  (offer, h) <- heldOf f intake "m1"
+  forA_ [[f.gateway], [f.operator], [f.confirmer], [f.operator, f.gateway], [f.operator, f.confirmer], [f.confirmer, f.gateway], [f.builder]] $ \ps -> do
+    r <- trySubmit (actAs ps) $ exerciseCmd h HeldDeposit_Settle with choiceContext = None
+    case r of
+      Left e -> assertMsg ("refused, but not for the authority: " <> show e) ("requires authorizers" `T.isInfixOf` show e)
+      Right _ -> abort ("the settle choice committed for " <> show ps)
+    stillWaiting f offer
+    Some _ <- queryContractId f.operator h
+    pure ()
+  -- Control: the ledger alone does not keep the three together from acting. That the accept happens inside a block rests on who holds which
+  -- party's rights, which is Rome's setup.
+  submit (actAs [f.operator, f.confirmer, f.gateway]) $ exerciseCmd h HeldDeposit_Settle with choiceContext = None
+  holds f.gateway "TKB" >>= \xs -> xs === [10.0]
+
+-- The transfer is gone (withdrawn by its sender, rejected by the gateway, or accepted already): `Advance` is refused as a whole.
+testHeldAdvanceRefusedWhenTheTransferIsGone : Script ()
+testHeldAdvanceRefusedWhenTheTransferIsGone = do
+  f <- fixture
+  intake <- makeIntake f
+  (offer1, h1) <- heldOf f intake "m1"
+  _ <- submit (actAs f.d) $ exerciseCmd (asInstruction offer1) TI.TransferInstruction_Withdraw with extraArgs = noExtraArgs
+  refused "Could not find contract" f $ advance f.chain "01" [heldLine f "m1"] [heldLeg h1]
+  holds f.d "TKB" >>= \xs -> xs === [10.0]
+  (offer2, h2) <- heldOf f intake "m2"
+  _ <- submit (actAs f.gateway) $ exerciseCmd (asInstruction offer2) TI.TransferInstruction_Reject with extraArgs = noExtraArgs
+  refused "Could not find contract" f $ advance f.chain "01" [heldLine f "m2"] [heldLeg h2]
+  (offer3, h3) <- heldOf f intake "m3"
+  _ <- submit (actAs f.gateway) $ exerciseCmd (asInstruction offer3) TI.TransferInstruction_Accept with extraArgs = noExtraArgs
+  refused "Could not find contract" f $ advance f.chain "01" [heldLine f "m3"] [heldLeg h3]
+  -- the three held deposits are still there for the gateway to drop
+  query @HeldDeposit f.operator >>= \hs -> length hs === 3
+
+-- A held deposit that notes another amount, sender or instrument than its transfer's, or a transfer that is not to the gateway.
+testHeldAdvanceRefusedWhenTheTransferIsNotWhatTheHeldDepositNotes : Script ()
+testHeldAdvanceRefusedWhenTheTransferIsNotWhatTheHeldDepositNotes = do
+  f <- fixture
+  offer <- offerOf f f.d f.gateway "TKB" 10.0
+  amount <- createNoted f ((noted f offer) with amount = 9.0)
+  refusedWaiting "another amount" f offer $ advance f.chain "01" [line "deposit" (depositIdOf f.d "m1") wTkb recipientAddr "9.0" ""] [heldLeg amount]
+  sender <- createNoted f ((noted f offer) with sender = f.u; depositId = depositIdOf f.u "m1")
+  refusedWaiting "another sender" f offer $ advance f.chain "01" [depositLine (depositIdOf f.u "m1")] [heldLeg sender]
+  otherInst <- offerOf f f.d f.gateway "OTHER" 10.0
+  instrument <- createNoted f (noted f otherInst)
+  refusedWaiting "another instrument than the token's" f otherInst $ advance f.chain "01" [heldLine f "m1"] [heldLeg instrument]
+  toU <- transferOf f f.d f.u "TKB" 10.0 >>= \t -> heldOffer f t TI.TransferPendingReceiverAcceptance Completes
+  receiver <- createNoted f (noted f toU)
+  refusedWaiting "not to the gateway" f toU $ advance f.chain "01" [heldLine f "m1"] [heldLeg receiver]
+
+-- A transfer that does not wait for its receiver.
+testHeldAdvanceRefusedWhenTheTransferDoesNotWaitForItsReceiver : Script ()
+testHeldAdvanceRefusedWhenTheTransferDoesNotWaitForItsReceiver = do
+  f <- fixture
+  t <- transferOf f f.d f.gateway "TKB" 10.0
+  inWorkflow <- heldOffer f t (TI.TransferPendingInternalWorkflow with pendingActions = Map.empty) Completes
+  h <- createNoted f (noted f inWorkflow)
+  refusedWaiting "not waiting for its receiver" f inWorkflow $ advance f.chain "01" [heldLine f "m1"] [heldLeg h]
+
+-- The registry's accept stays pending or fails: nothing is accepted, and the block is refused as a whole.
+testHeldAdvanceRefusedWhenTheAcceptStaysPendingOrFails : Script ()
+testHeldAdvanceRefusedWhenTheAcceptStaysPendingOrFails = do
+  f <- fixture
+  intake <- makeIntake f
+  t <- transferOf f f.d f.gateway "TKB" 10.0
+  pending <- heldOffer f t TI.TransferPendingReceiverAcceptance StaysPending
+  hp <- submit (actAs f.gateway) $ hold intake f.token (asInstruction pending) "m1"
+  refusedWaiting "did not complete the transfer" f pending $ advance f.chain "01" [heldLine f "m1"] [heldLeg hp]
+  failing <- heldOffer f t TI.TransferPendingReceiverAcceptance Fails
+  hf <- submit (actAs f.gateway) $ hold intake f.token (asInstruction failing) "m2"
+  refusedWaiting "did not complete the transfer" f failing $ advance f.chain "01" [heldLine f "m2"] [heldLeg hf]
+  query @HeldOffer f.registry >>= \os -> length os === 2
+
+-- held_late: a registry that keeps the standard's "SHOULD NOT execute" refuses the accept after the transfer's end, and `Advance` with it.
+testHeldLate : Script ()
+testHeldLate = do
+  f <- fixture
+  intake <- makeIntake f
+  now <- getTime
+  t <- heldTransfer f (addRelTime now (hours 1))
+  offer <- heldOffer f t TI.TransferPendingReceiverAcceptance KeepsEnd
+  h <- submit (actAs f.gateway) $ hold intake f.token (asInstruction offer) "m1"
+  passTime (hours 2)
+  refusedWaiting "does not execute a transfer past its end" f offer $ advance f.chain "01" [heldLine f "m1"] [heldLeg h]
+  -- the same registry, a transfer that has not ended: the block commits
+  now' <- getTime
+  t' <- heldTransfer f (addRelTime now' (days 1))
+  offer' <- heldOffer f t' TI.TransferPendingReceiverAcceptance KeepsEnd
+  h' <- submit (actAs f.gateway) $ hold intake f.token (asInstruction offer') "m2"
+  (_, _) <- submit (asBuilder f) $ advance f.chain "01" [heldLine f "m2"] [heldLeg h']
+  None <- queryContractId f.gateway offer'
+  pure ()
+
+-- held_lines: a held leg with no line in the gateway's record, and a line with no leg, are both refused.
+testHeldLines : Script ()
+testHeldLines = do
+  f <- fixture
+  intake <- makeIntake f
+  (offer, h) <- heldOf f intake "m1"
+  refusedWaiting notRecorded f offer $ advance f.chain "01" [] [heldLeg h]
+  refusedWaiting notRecorded f offer $ advance f.chain "01" [heldLine f "m1"] []
+  -- a line of another recipient, amount or token than the held deposit's
+  refusedWaiting notRecorded f offer $ advance f.chain "01" [line "deposit" (depositIdOf f.d "m1") wTkb uAddr "10.0" ""] [heldLeg h]
+  refusedWaiting notRecorded f offer $ advance f.chain "01" [line "deposit" (depositIdOf f.d "m1") wTkb recipientAddr "9.0" ""] [heldLeg h]
+  refusedWaiting notRecorded f offer $ advance f.chain "01" [line "deposit" (depositIdOf f.d "m1") tokenAddr recipientAddr "10.0" ""] [heldLeg h]
+  settleOne f h "m1"
+
+-- held_twice: two held deposits on one transfer settle once.
+testHeldTwice : Script ()
+testHeldTwice = do
+  f <- fixture
+  intake <- makeIntake f
+  (offer, h1) <- heldOf f intake "m1"
+  h2 <- submit (actAs f.gateway) $ hold intake f.token (asInstruction offer) "m2"
+  -- both in one block
+  refusedWaiting "Could not find contract" f offer $ advance f.chain "01" [heldLine f "m1", heldLine f "m2"] [heldLeg h1, heldLeg h2]
+  -- the same held deposit twice in one block
+  refusedWaiting "Could not find contract" f offer $ advance f.chain "01" [heldLine f "m1", heldLine f "m1"] [heldLeg h1, heldLeg h1]
+  -- one per block: the second finds no waiting transfer
+  (c1, _) <- submit (asBuilder f) $ advance f.chain "01" [heldLine f "m1"] [heldLeg h1]
+  holds f.gateway "TKB" >>= \xs -> xs === [10.0]
+  r <- trySubmit (asBuilder f) $ advance c1 "11" [heldLine f "m2"] [heldLeg h2]
+  case r of
+    Left e -> assertMsg ("refused, but not for the missing transfer: " <> show e) ("Could not find contract" `T.isInfixOf` show e)
+    Right _ -> abort "the second held deposit of one transfer settled"
+  holds f.gateway "TKB" >>= \xs -> xs === [10.0]
+  [(_, c)] <- query @ZkChain f.operator
+  c.headNumber === 1
+
+-- held_same_id: the id of a held deposit that an open receipt or deposit request has too is minted once: the block records one line.
+testHeldSameId : Script ()
+testHeldSameId = do
+  f <- fixture
+  intake <- makeIntake f
+  -- the fixture's request has the id of D's label "d1"; a receipt takes the same id
+  receiptOffer <- offerOf f f.d f.gateway "TKB" 10.0
+  receipt <- submit (actAs f.gateway) $ accept intake f.token (asInstruction receiptOffer) depositLabel1
+  (offer, h) <- heldOf f intake depositLabel1
+  let id1 = depositIdOf f.d depositLabel1
+  Some held <- queryContractId f.operator h
+  (held.depositId, f.deposit1) === (id1, id1)
+  -- the block records the id once, and each of the three legs would need the line
+  refused notRecorded f $ advance f.chain "01" [depositLine id1] [heldLeg h, receiptLeg receipt]
+  refused notRecorded f $ advance f.chain "01" [depositLine id1] [heldLeg h, depositLeg f]
+  -- with the held deposit as the one leg, the coin of the transfer moves once and the other two stay open
+  holds f.gateway "TKB" >>= \xs -> xs === [10.0]   -- the receipt's transfer, accepted at the intake
+  (_, _) <- submit (asBuilder f) $ advance f.chain "01" [depositLine id1] [heldLeg h]
+  holds f.gateway "TKB" >>= \xs -> xs === [10.0, 10.0]
+  Some _ <- queryContractId f.operator receipt
+  Some _ <- queryContractId f.d f.deposit
+  None <- queryContractId f.gateway offer
+  pure ()
+
+-- held_pin: a pinned instrument goes only to its gate, and a holder label is the transfer's own memo.
+testHeldPin : Script ()
+testHeldPin = do
+  f <- pinned =<< fixture
+  intake <- makeIntake f
+  let heldFor recipient label = do
+        offer <- offerOf f f.d f.gateway "TKB" 10.0
+        submit (actAs f.gateway) $ exerciseCmd intake Intake_Hold with
+          gatewayToken = f.token; instruction = asInstruction offer; label; recipient
+  toOther <- heldFor recipientAddr "m1"
+  refused "is for that gate alone" f $ advance f.chain "01" [depositLineTo (depositIdOf f.d "m1") recipientAddr] [heldLeg toOther]
+  toGate <- heldFor gateAddr "m2"
+  (_, _) <- submit (asBuilder f) $ advance f.chain "01" [depositLineTo (depositIdOf f.d "m2") gateAddr] [heldLeg toGate]
+  None <- queryContractId f.operator toGate
+  -- the held deposit that breaks the pin is still there, and the gateway drops it
+  Some _ <- queryContractId f.operator toOther
+  submit f.gateway $ exerciseCmd toOther HeldDeposit_Drop
+  None <- queryContractId f.operator toOther
+  -- the holder's label is the memo the sender wrote
+  none <- offerWithMemo f None
+  testHoldRefused "not the transfer's own memo" f intake $ exerciseCmd intake Intake_Hold with
+    gatewayToken = f.token; instruction = asInstruction none; label = holderLabel; recipient = gateAddr
+  good <- offerWithMemo f (Some holderLabel)
+  hg <- submit (actAs f.gateway) $ exerciseCmd intake Intake_Hold with
+    gatewayToken = f.token; instruction = asInstruction good; label = holderLabel; recipient = gateAddr
+  Some held <- queryContractId f.operator hg
+  held.depositId === depositIdOf f.d holderLabel
+
+-- held_other: a held deposit of another chain, operator, confirmer, gateway or token is refused, and so is a token of another instrument.
+testHeldOther : Script ()
+testHeldOther = do
+  f <- fixture
+  offer <- offerOf f f.d f.gateway "TKB" 10.0
+  let base = noted f offer
+  ofChain <- createNoted f (base with chainId = 770102)
+  refusedWaiting "the held deposit is for another chain" f offer $ advance f.chain "01" [heldLine f "m1"] [heldLeg ofChain]
+  ofOperator <- createNoted f (base with operator = f.builder)
+  refusedWaiting "the held deposit names another operator than the chain's" f offer $ advance f.chain "01" [heldLine f "m1"] [heldLeg ofOperator]
+  ofConfirmer <- createNoted f (base with confirmer = f.builder)
+  refusedWaiting "the held deposit names another confirmer than the chain's" f offer $ advance f.chain "01" [heldLine f "m1"] [heldLeg ofConfirmer]
+  ofGateway <- createNoted f (base with gateway = f.v)
+  refusedWaiting "the held deposit names another gateway than the chain's" f offer $ advance f.chain "01" [heldLine f "m1"] [heldLeg ofGateway]
+  otherChain <- makeTokenOf "TKB" f.operator f.confirmer f.gateway f.builder 770102 f.reg tokenAddr
+  ofToken <- createNoted f (base with gatewayToken = otherChain)
+  refusedWaiting "the token is for another chain" f offer $ advance f.chain "01" [heldLine f "m1"] [heldLeg ofToken]
+  tkc <- makeTokenOf "TKC" f.operator f.confirmer f.gateway f.builder 770101 f.reg tokenAddr
+  ofInstrument <- createNoted f (base with gatewayToken = tkc)
+  refusedWaiting "another instrument than the token's" f offer $ advance f.chain "01" [line "deposit" (depositIdOf f.d "m1") tokenAddr recipientAddr "10.0" ""] [heldLeg ofInstrument]
+
+-- ---- the drop ---------------------------------------------------------------------------------------------------------------------
+
+-- The gateway alone drops a held deposit, whether or not its transfer is gone; no one else does, and a drop moves nothing.
+testTheGatewayDropsAHeldDeposit : Script ()
+testTheGatewayDropsAHeldDeposit = do
+  f <- fixture
+  intake <- makeIntake f
+  (offer, h) <- heldOf f intake "m1"
+  forA_ [f.operator, f.confirmer, f.builder, f.d] $ \p -> submitMustFail (actAs p) $ exerciseCmd h HeldDeposit_Drop
+  stillWaiting f offer
+  submit f.gateway $ exerciseCmd h HeldDeposit_Drop
+  None <- queryContractId f.operator h
+  stillWaiting f offer
+  -- a dropped held deposit has no leg
+  refusedWaiting "Could not find contract" f offer $ advance f.chain "01" [heldLine f "m1"] [heldLeg h]
+  -- the transfer, still waiting, is noted again
+  _ <- submit (actAs f.gateway) $ hold intake f.token (asInstruction offer) "m1"
+  pure ()
+
+-- ---- the upgrade ------------------------------------------------------------------------------------------------------------------
+
+-- held_upgrade: 0.7.0 contracts (the chain, the intake, open receipts and requests) used under 0.8.0. The test needs two package versions on one
+-- ledger, which the Daml Script test ledger has no way to load: tests/canton_held_withdraw.sh runs it on the pinned Canton, and the CI job
+-- `upgrade` checks the package upgrade with `dpm upgrade-check`. What this module can show is that a block of the old legs alone is unchanged.
+testABlockOfTheOldLegsIsUnchanged : Script ()
+testABlockOfTheOldLegsIsUnchanged = do
+  f <- fixture
+  intake <- makeIntake f
+  offer <- offerOf f f.d f.gateway "TKB" 10.0
+  receipt <- submit (actAs f.gateway) $ accept intake f.token (asInstruction offer) "r1"
+  (_, _) <- submit (asBuilder f) $ advance f.chain "01"
+    [depositLine f.deposit1, depositLine (depositIdOf f.d "r1")] [depositLeg f, receiptLeg receipt]
+  holds f.gateway "TKB" >>= \xs -> xs === [10.0, 10.0]

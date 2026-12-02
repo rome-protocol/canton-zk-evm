@@ -1,0 +1,18 @@
+// $WORK is the test's folder, $DARS the token-standard DARs, $ROME_DAR the chain package of the version the chain starts on.
+val work = sys.env("WORK")
+val dars = sys.env("DARS")
+nodes.local.start()
+bootstrap.synchronizer_local()
+val protocolVersion = sequencer1.synchronizer_parameters.static.get().protocolVersion.toProtoPrimitive
+if (protocolVersion != sys.env("CANTON_PROTOCOL_VERSION").toInt) sys.error(s"the synchronizer runs protocol version $protocolVersion")
+rome.synchronizers.connect_local(sequencer1, alias = "da")
+// The chain's parties, the builder, and a depositor with a token registry of its own (a Rome-hosted demo party, which signs Rome's deposit request).
+val names = Seq("operator", "confirmer", "gateway", "builder", "depositor", "registry2")
+val parties = names.map(n => rome.parties.enable(n))
+val Seq(operator, confirmer, gateway, builder, depositor, registry2) = parties
+rome.ledger_api.users.create("rom", actAs = Set(operator, confirmer, gateway, depositor, registry2), primaryParty = Some(operator))
+rome.ledger_api.users.create("bld", actAs = Set(builder), readAs = Set(operator, confirmer, gateway, depositor, registry2), primaryParty = Some(builder))
+rome.dars.upload(s"$dars/splice-test-token-v1-1.0.1.dar", vetAllPackages = true, synchronizeVetting = true)
+rome.dars.upload(sys.env("ROME_DAR"), vetAllPackages = true, synchronizeVetting = true)
+java.nio.file.Files.writeString(java.nio.file.Path.of(work, "rome.ids"), names.zip(parties).map { case (n, p) => s"$n ${p.toProtoPrimitive}" }.mkString("\n") + "\n")
+println("ROME NODE DONE")
