@@ -425,7 +425,15 @@ class FakeLedger:
         self.redeems: list = []       # ... of the RedeemRequest contracts (a twin's release)
         self.receipts: list = []      # ... of the Receipt contracts (a transfer the gateway accepted; 0.6.0)
         self.payouts: list = []       # ... of the Payout contracts (a withdrawal Rome pays after the block; 0.6.0)
+        self.held: list = []          # ... of the HeldDeposit contracts (a transfer to the gateway that it noted and did not accept; 0.8.0)
+        self.transfers: list = []     # (contract id, the TransferInstruction interface's view) of the pending transfers it shows
+        self.ended: dict = {}         # transfer contract id -> the choice that archived it: its events-by-contract-id answer has the archived event, and the transaction at its offset shows that choice (None: the transaction shows none)
+        self.ended_reads: list = []   # the contract id of each read of an archived transfer's events and each read of its transaction
+        self.ended_failure = None     # an HTTP status that the read of a transfer's transaction answers
+        self.refuse_code = "INTERPRETATION_ERROR"   # the `code` of that body
+        self.refuse_context = {}      # the `context` of the body that a plain `refuse` answers with (a rejection a confirming participant wrote carries the keys of `reported_in`)
         self.no_040 = False           # a participant that has not uploaded 0.4.0: a query for the VenueTrade, FundedClaim, Receipt or Payout template is refused (HTTP 404)
+        self.no_080 = False           # a participant that has not uploaded 0.8.0: a query for the HeldDeposit template is refused (HTTP 404)
         self.holdings: list = []      # (contract id, the Holding interface's view) of the holdings it shows
         self.holdings_at: dict = {}   # offset -> the holdings it shows as of that offset (a read that names the offset); any other offset: `holdings`
         self.refuse_offsets: set = set()   # a read of the holdings as of one of these offsets is refused (HTTP 400, as for a pruned offset)
@@ -595,13 +603,18 @@ class FakeLedger:
         def entry(cid, name, args):
             return {"contractEntry": {"JsActiveContract": {"createdEvent": {
                 "contractId": cid, "templateId": f"pkg:Zk.Chain:{name}", "createArgument": args}}}}
+        if template.endswith(":TransferInstruction"):   # the token standard's TransferInstruction interface
+            return [{"contractEntry": {"JsActiveContract": {"createdEvent": {
+                        "contractId": cid, "templateId": "pkg:Some.Token:TransferInstruction",
+                        "interfaceViews": [{"interfaceId": "pkg:Splice.Api.Token.TransferInstructionV1:TransferInstruction", "viewStatus": {"code": 0}, "viewValue": view}]}}}}
+                    for cid, view in self.transfers]
         if template.endswith(":TwinRules"):
             return [{"contractEntry": {"JsActiveContract": {"createdEvent": {"contractId": cid, "templateId": "pkg:Twin.Twin:TwinRules", "createArgument": args}}}}
                     for cid, args in self.twin_rules]
         if template.endswith(":ZkChain"):
             own = [entry(cid, "ZkChain", self.chain_args()) for cid in self.cids]
             return own + [entry(f"other-chain-cid-{i}", "ZkChain", {**self.chain_args(), **o}) for i, o in enumerate(self.other_chains)]
-        for name, found in (("DepositRequest", self.requests), ("GatewayToken", self.tokens), ("WithdrawalAcceptance", self.acceptances), ("DvpTerms", self.terms), ("VenueTrade", self.trades), ("FundedClaim", self.claims), ("RedeemRequest", self.redeems), ("Receipt", self.receipts), ("Payout", self.payouts), ("Amulet", self.amulets)):
+        for name, found in (("DepositRequest", self.requests), ("GatewayToken", self.tokens), ("WithdrawalAcceptance", self.acceptances), ("DvpTerms", self.terms), ("VenueTrade", self.trades), ("FundedClaim", self.claims), ("RedeemRequest", self.redeems), ("HeldDeposit", self.held), ("Receipt", self.receipts), ("Payout", self.payouts), ("Amulet", self.amulets)):
             if template.endswith(":" + name):
                 return [entry(c, name, a) for c, a in found]
         return []
@@ -674,6 +687,8 @@ class FakeLedger:
                         return self._reply(413, {"code": "JSON_API_MAX_LIST_ELEMENTS_NUMBER_REACHED"})
                     if ledger.no_040 and tmpl.endswith((":VenueTrade", ":FundedClaim", ":RedeemRequest", ":TwinRules", ":Receipt", ":Payout")):
                         return self._reply(404, {"code": "NOT_FOUND", "cause": "NO_TEMPLATES_FOR_PACKAGE_NAME_AND_QUALIFIED_NAME(11,0): no template " + tmpl})
+                    if ledger.no_080 and tmpl.endswith(":HeldDeposit"):
+                        return self._reply(404, {"code": "NOT_FOUND", "cause": "NO_TEMPLATES_FOR_PACKAGE_NAME_AND_QUALIFIED_NAME(11,0): no template " + tmpl})
                     failure = next((f for name, f in ledger.list_failure.items() if tmpl.endswith(":" + name)), None)
                     token = str(body.get("pageToken") or "")
                     if paged and failure and int(token.split("|")[0] or 0) // (body.get("maxPageSize") or 1) < ledger.list_failure_from_page:
@@ -721,6 +736,28 @@ class FakeLedger:
                     if any(p in ledger.unknown_parties for r in body["packageVettingRequirements"] for p in r["parties"]):
                         return self._reply(404, {"code": "UNKNOWN_INFORMEES", "cause": "UNKNOWN_INFORMEES(11,0): the party is not known"})
                     return self._reply(200, {"packageReferences": [], "synchronizerId": "sync::1"})
+                if self.path == "/v2/events/events-by-contract-id" and body["contractId"] not in ledger.ended and body["contractId"] in [c for c, _ in ledger.transfers] + [c for c, _ in ledger.held]:
+                    ledger.ended_reads.append(body["contractId"])   # a contract that is still active: its created event, and no archived one
+                    return self._reply(200, {"created": {"createdEvent": {"contractId": body["contractId"], "templateId": "pkg:Some.Token:TransferInstruction", "createArgument": {}}, "synchronizerId": "sync::1"}})
+                if self.path == "/v2/events/events-by-contract-id" and body["contractId"] in ledger.ended:   # a transfer that was archived: its created and archived events, as the gateway sees them
+                    ledger.ended_reads.append(body["contractId"])
+                    if list(body["eventFormat"]["filtersByParty"]) != ["gw"]:
+                        return self._reply(403, {"code": "PERMISSION_DENIED"})
+                    return self._reply(200, {"created": {"createdEvent": {"contractId": body["contractId"], "templateId": "pkg:Some.Token:TransferInstruction", "createArgument": {}}, "synchronizerId": "sync::1"},
+                                             "archived": {"archivedEvent": {"offset": 77, "nodeId": 3, "contractId": body["contractId"], "templateId": "pkg:Some.Token:TransferInstruction"}, "synchronizerId": "sync::1"}})
+                if self.path == "/v2/updates/update-by-offset":   # the transaction at an archived transfer's offset, with its ledger effects
+                    ledger.ended_reads.append("tx")
+                    if ledger.ended_failure:
+                        return self._reply(ledger.ended_failure, {"code": "FAILURE"})
+                    asked = body["updateFormat"]["includeTransactions"]
+                    if body["offset"] != 77 or asked["transactionShape"] != "TRANSACTION_SHAPE_LEDGER_EFFECTS" or list(asked["eventFormat"]["filtersByParty"]) != ["gw"]:
+                        return self._reply(400, {"code": "INVALID_ARGUMENT"})
+                    events = [{"ExercisedEvent": {"offset": 77, "nodeId": 1, "contractId": "some-other", "choice": "Other", "consuming": False}}]
+                    for cid, choice in ledger.ended.items():
+                        if choice is not None:
+                            events.append({"ExercisedEvent": {"offset": 77, "nodeId": 3, "contractId": cid, "choice": choice, "consuming": True, "interfaceId": "pkg:Splice.Api.Token.TransferInstructionV1:TransferInstruction"}})
+                    events.append({"ArchivedEvent": {"offset": 77, "nodeId": 3, "contractId": "x"}})
+                    return self._reply(200, {"update": {"Transaction": {"value": {"updateId": "u-end", "offset": 77, "events": events}}}})
                 if self.path == "/v2/events/events-by-contract-id":
                     ledger.event_queries.append(body)
                     if ledger.acceptance_failure == "timeout":
@@ -778,7 +815,7 @@ class FakeLedger:
                                                  "resources": [], "errorCategory": 2, "grpcCodeValue": 10, "retryInfo": "1 second", "definiteAnswer": None})
                     if ledger.refuse and not ledger.fail_but_commit:
                         ledger.outcomes[command_id] = failed
-                        return self._reply(409, {"code": "INTERPRETATION_ERROR", "cause": ledger.refuse})
+                        return self._reply(409, {"code": ledger.refuse_code, "cause": ledger.refuse, **({"context": ledger.refuse_context} if ledger.refuse_context else {})})
                     if ledger.reply_status:
                         if ledger.reply_status_completion:   # the command failed all the same, with this message, and its completion shows it
                             ledger.outcomes[command_id] = {"commandId": command_id, "offset": 43, "status": {"code": 9, "message": ledger.reply_status_completion}}
