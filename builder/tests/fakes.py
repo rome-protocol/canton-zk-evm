@@ -430,6 +430,8 @@ class FakeLedger:
         self.ended: dict = {}         # transfer contract id -> the choice that archived it: its events-by-contract-id answer has the archived event, and the transaction at its offset shows that choice (None: the transaction shows none)
         self.ended_reads: list = []   # the contract id of each read of an archived transfer's events and each read of its transaction
         self.ended_failure = None     # an HTTP status that the read of a transfer's transaction answers
+        self.refuse_code = "INTERPRETATION_ERROR"   # the `code` of that body
+        self.refuse_context = {}      # the `context` of the body that a plain `refuse` answers with (a rejection a confirming participant wrote carries the keys of `reported_in`)
         self.no_040 = False           # a participant that has not uploaded 0.4.0: a query for the VenueTrade, FundedClaim, Receipt or Payout template is refused (HTTP 404)
         self.no_080 = False           # a participant that has not uploaded 0.8.0: a query for the HeldDeposit template is refused (HTTP 404)
         self.holdings: list = []      # (contract id, the Holding interface's view) of the holdings it shows
@@ -734,6 +736,9 @@ class FakeLedger:
                     if any(p in ledger.unknown_parties for r in body["packageVettingRequirements"] for p in r["parties"]):
                         return self._reply(404, {"code": "UNKNOWN_INFORMEES", "cause": "UNKNOWN_INFORMEES(11,0): the party is not known"})
                     return self._reply(200, {"packageReferences": [], "synchronizerId": "sync::1"})
+                if self.path == "/v2/events/events-by-contract-id" and body["contractId"] not in ledger.ended and body["contractId"] in [c for c, _ in ledger.transfers] + [c for c, _ in ledger.held]:
+                    ledger.ended_reads.append(body["contractId"])   # a contract that is still active: its created event, and no archived one
+                    return self._reply(200, {"created": {"createdEvent": {"contractId": body["contractId"], "templateId": "pkg:Some.Token:TransferInstruction", "createArgument": {}}, "synchronizerId": "sync::1"}})
                 if self.path == "/v2/events/events-by-contract-id" and body["contractId"] in ledger.ended:   # a transfer that was archived: its created and archived events, as the gateway sees them
                     ledger.ended_reads.append(body["contractId"])
                     if list(body["eventFormat"]["filtersByParty"]) != ["gw"]:
@@ -810,7 +815,7 @@ class FakeLedger:
                                                  "resources": [], "errorCategory": 2, "grpcCodeValue": 10, "retryInfo": "1 second", "definiteAnswer": None})
                     if ledger.refuse and not ledger.fail_but_commit:
                         ledger.outcomes[command_id] = failed
-                        return self._reply(409, {"code": "INTERPRETATION_ERROR", "cause": ledger.refuse})
+                        return self._reply(409, {"code": ledger.refuse_code, "cause": ledger.refuse, **({"context": ledger.refuse_context} if ledger.refuse_context else {})})
                     if ledger.reply_status:
                         if ledger.reply_status_completion:   # the command failed all the same, with this message, and its completion shows it
                             ledger.outcomes[command_id] = {"commandId": command_id, "offset": 43, "status": {"code": 9, "message": ledger.reply_status_completion}}

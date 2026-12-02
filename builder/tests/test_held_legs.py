@@ -31,7 +31,11 @@ CLAIM = Leg(DEPOSIT, RID, WTKB, PAYEE, 10 * UNIT)
 WITHDRAW, REJECT, UPDATE = "TransferInstruction_Withdraw", "TransferInstruction_Reject", "TransferInstruction_Update"
 ADMIN = tb.TKB["admin"]
 GONE = "CONTRACT_NOT_FOUND(11,0): Contract could not be found with id {}"
-NOT_DONE = "the accept of the transfer {} did not complete the transfer"
+# The settle choice's sentence as Canton writes it: Daml's `show` of a ContractId is "<contract-id>" on a ledger, so the text never carries the transfer's id.
+NOT_DONE = ("DAML_INTERPRETATION_ERROR(9,abcd1234): Interpretation error: Error: Unhandled Daml exception: DA.Exception.GeneralError:GeneralError@deadbeef"
+            '{ message = "the accept of the transfer <contract-id> did not complete the transfer" }')
+INACTIVE = "LOCAL_VERDICT_INACTIVE_CONTRACTS(2,abcd1234): Rejected transaction is referring to inactive contracts [{}]"
+DROP = "HeldDeposit_Drop"
 
 
 def at(seconds: float) -> str:
@@ -556,12 +560,13 @@ class Refusals(tp.Loop):
 
     def test_a_held_deposit_that_is_gone_is_the_gateways_own_and_holds_nobody(self):
         s, t, p = self.held_block(GONE.format("held-1"))
+        s.ledger.ended["held-1"] = DROP
         p.step(); p.step()
         self.assertEqual(self.kinds(), [("dropped", SENDER)])
         self.assertEqual((p.blame.until, p.excluded), ({}, {}))
 
     def test_a_refused_accept_holds_the_sender_first_and_not_the_instrument(self):
-        s, t, p = self.held_block(NOT_DONE.format(INSTR))
+        s, t, p = self.held_block(NOT_DONE)
         p.step()
         self.assertEqual(self.kinds(), [("accept", SENDER)])
         self.assertIn(SENDER, p.blame.until)
@@ -571,15 +576,14 @@ class Refusals(tp.Loop):
 
     def test_the_refused_accepts_of_two_different_senders_hold_the_instrument(self):
         held2, instr2, view2, leg2 = second()
-        s, t, p = self.held_block(NOT_DONE.format(INSTR))
+        s, t, p = self.held_block(NOT_DONE)
+        p.step()   # the first sender's leg is alone in the block
+        self.assertEqual(p.blame.held_instruments(), [])
         s.ledger.held.append(held2)
         s.ledger.transfers.append((instr2, view2))
         t2 = tb.tx(tb.BOB, 0)
         s.reth.tx_legs[t2["hash"]] = [leg2]
         s.reth.pool[tb.BOB] = [t2]
-        p.step()
-        self.assertEqual(p.blame.held_instruments(), [])
-        s.ledger.refuse = NOT_DONE.format(instr2)
         self.now[0] += 5
         p.step()
         self.assertEqual(sorted(p.blame.until), [SENDER, "s::2"])
@@ -589,7 +593,7 @@ class Refusals(tp.Loop):
         self.assertEqual(p.excluded, {})
 
     def test_a_transfer_that_ended_at_the_accept_holds_the_sender_and_counts_for_no_instrument(self):
-        s, t, p = self.held_block(NOT_DONE.format(INSTR))
+        s, t, p = self.held_block(NOT_DONE)
         offset = [0.0]
         real, advance = b.utcnow, b.Ledger.advance
 
@@ -607,6 +611,114 @@ class Refusals(tp.Loop):
         p.step(); p.step()
         self.assertNotIn("heldRefusals", self.reports[0])
         self.assertEqual(list(p.excluded), [t["hash"]])
+
+    def two_held_block(self, text, **k):
+        """The block carries two held legs of two senders: (s, first tx, second tx, producer, second transfer)."""
+        held2, instr2, view2, leg2 = second()
+        s, t, p = self.held_block(text, **k)
+        s.ledger.held.append(held2)
+        s.ledger.transfers.append((instr2, view2))
+        t2 = tb.tx(tb.BOB, 0)
+        s.reth.tx_legs[t2["hash"]] = [leg2]
+        s.reth.pool[tb.BOB] = [t2]
+        return s, t, t2, p, instr2
+
+    def during_advance(self, change):
+        """Canton's state changes while the Advance is on its way."""
+        advance = b.Ledger.advance
+
+        def late(*a, **k):
+            change()
+            return advance(*a, **k)
+        return mock.patch.object(b.Ledger, "advance", late)
+
+    def nothing_held(self, p):
+        self.assertNotIn("heldRefusals", self.reports[-1])
+        self.assertEqual((p.blame.until, p.blame.held_instruments()), ({}, []))
+
+    def test_the_settle_sentence_names_no_transfer_so_two_held_legs_in_the_block_blame_neither(self):
+        s, t, t2, p, instr2 = self.two_held_block(NOT_DONE)
+        p.step()
+        self.assertEqual(len(self.reports[0]["heldLegs"]), 2)
+        self.nothing_held(p)
+        p.step()
+        self.nothing_held(p)   # the transactions are tried one block each, as for any refusal that blames nobody
+        self.assertIsNotNone(p.probe)
+        p.step()
+        self.assertEqual((len(p.blame.until), p.blame.held_instruments()), (1, []))   # the lone leg of the block that tried one of them is the one
+
+    def test_the_settle_sentence_blames_the_one_leg_whose_transfer_is_still_active(self):
+        s, t, t2, p, instr2 = self.two_held_block(NOT_DONE)
+        s.ledger.ended[INSTR] = WITHDRAW
+        p.step()
+        self.assertEqual([(r["kind"], r["sender"]) for r in self.reports[0]["heldRefusals"]], [("accept", "s::2")])
+        self.assertEqual(sorted(p.blame.until), ["s::2"])
+
+    def test_a_leg_whose_transfer_cannot_be_told_active_blames_no_leg_by_the_settle_sentence(self):
+        s, t, t2, p, instr2 = self.two_held_block(NOT_DONE)
+        with self.during_advance(lambda: s.ledger.transfers.pop(0)):   # the participant shows no events for the first
+            p.step()
+        self.nothing_held(p)
+
+    def test_a_settle_sentence_that_a_participant_wrote_or_a_local_verdict_carries_blames_no_leg(self):
+        keys = {"reported_by_participant_id": "PAR::bad::1220aa", "confirming_parties": "s::1"}
+        for name, text, context in (("keys", NOT_DONE, keys), ("code", INACTIVE.format("x") + " " + NOT_DONE, {}), ("undecodable", NOT_DONE, {})):
+            with self.subTest(name):
+                s, t, p = self.held_block(text)
+                s.ledger.refuse_context = context
+                if name == "undecodable":   # the JSON API could not decode a participant's status: its code is the whole description
+                    s.ledger.refuse_code = NOT_DONE
+                p.step()
+                self.nothing_held(p)
+
+    def test_two_withdraws_that_race_the_advance_hold_their_senders_and_never_the_instrument(self):
+        s, t, t2, p, instr2 = self.two_held_block(INACTIVE.format(INSTR))
+        s.ledger.ended[INSTR] = WITHDRAW
+        p.step()
+        self.assertEqual([(r["kind"], r["sender"]) for r in self.reports[0]["heldRefusals"]], [("withdrawn", SENDER)])
+        s.ledger.ended[instr2] = WITHDRAW
+        s.ledger.refuse = INACTIVE.format(instr2)
+        self.now[0] += 5
+        p.step()
+        self.assertEqual([(r["kind"], r["sender"]) for r in self.reports[-1]["heldRefusals"]], [("withdrawn", "s::2")])
+        self.assertEqual((sorted(p.blame.until), p.blame.held_instruments()), ([SENDER, "s::2"], []))
+
+    def test_a_rejection_that_names_a_transfer_closed_by_another_choice_holds_nobody(self):
+        for choice in (REJECT, UPDATE):
+            with self.subTest(choice):
+                s, t, p = self.held_block(INACTIVE.format(INSTR))
+                s.ledger.ended[INSTR] = choice
+                p.step()
+                self.assertEqual([r["kind"] for r in self.reports[0]["heldRefusals"]], ["closed"])
+                self.assertEqual((p.blame.until, p.blame.held_instruments(), p.excluded), ({}, [], {}))
+
+    def test_words_that_name_the_transfers_of_two_honest_senders_hold_nobody_while_both_transfers_are_active(self):
+        s, t, t2, p, instr2 = self.two_held_block(INACTIVE.format(f"{INSTR}, ti-2"))
+        p.step()
+        self.nothing_held(p)
+        s.ledger.refuse = "a participant's own rejection of {} and {}".format(INSTR, instr2)
+        self.now[0] += 5
+        p.step()
+        self.nothing_held(p)
+
+    def test_a_not_found_naming_a_transfer_that_is_still_active_is_not_proven_again_and_again(self):
+        s, t, p = self.held_block(GONE.format(INSTR))   # a participant's words: the transfer was never archived
+        p.step()
+        self.nothing_held(p)
+        p.step()
+        self.assertEqual(list(p.excluded), [t["hash"]])   # as before this leg: the transaction is a suspect, and held when it is alone in two refused blocks
+
+    def test_a_not_found_naming_a_held_deposit_that_is_still_active_is_not_the_gateways_drop(self):
+        s, t, p = self.held_block(GONE.format("held-1"))
+        p.step(); p.step()
+        self.nothing_held(p)
+        self.assertEqual(list(p.excluded), [t["hash"]])
+
+    def test_a_not_found_naming_a_transfer_whose_state_cannot_be_read_holds_nobody(self):
+        s, t, p = self.held_block(GONE.format(INSTR))
+        with self.during_advance(lambda: s.ledger.transfers.clear()):   # the participant shows no events for it
+            p.step()
+        self.nothing_held(p)
 
 
 class Timeouts(tp.Loop):
