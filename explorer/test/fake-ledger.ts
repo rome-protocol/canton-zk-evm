@@ -103,6 +103,9 @@ export const fundedClaimEvent = (offset: number, contractId: string, f: { claimI
 /** A Receipt the gateway made (Daml 0.6.0): it names the token's contract and the claimant's EVM address; the sender is a plain field the explorer must not keep. */
 export const receiptEvent = (offset: number, contractId: string, f: { gatewayToken: string; depositId: string; recipient: string; amount: string }, over: Json = {}, signatories = [FAKE_OPERATOR, FAKE_CONFIRMER, FAKE_GATEWAY]): Json =>
   gatewayEvent(offset, "Receipt", contractId, { ...base, ...f, sender: FAKE_SELLER, label: "memo-1", ...over }, signatories);
+/** A HeldDeposit the gateway noted (Daml 0.8.0): a transfer it has not accepted yet. It names the token's contract and the recipient's EVM address; the sender and the instruction are plain fields the explorer must not keep. */
+export const heldEvent = (offset: number, contractId: string, f: { gatewayToken: string; depositId: string; recipient: string; amount: string }, over: Json = {}, signatories = [FAKE_OPERATOR, FAKE_CONFIRMER, FAKE_GATEWAY]): Json =>
+  gatewayEvent(offset, "HeldDeposit", contractId, { ...base, ...f, sender: FAKE_SELLER, label: "memo-1", instruction: "00" + "99".repeat(34), ...over }, signatories);
 /** A Payout: a withdrawal the gateway owes (`party` is who is paid, never kept). */
 export const payoutEvent = (offset: number, contractId: string, f: { gatewayToken: string; payoutId: string; amount: string }, over: Json = {}, signatories = [FAKE_OPERATOR, FAKE_CONFIRMER, FAKE_GATEWAY]): Json =>
   gatewayEvent(offset, "Payout", contractId, { ...base, ...f, party: FAKE_SELLER, ...over }, signatories);

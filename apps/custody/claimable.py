@@ -13,6 +13,11 @@ import builder as b
 
 CHECK_OUT = keccak256(b"checkOut(address,uint32)")[:4]   # book: (Asset, unit, claimPart), reverts when the direction, the route or the destination is not open
 LOCK_ROOM = keccak256(b"lockRoom(address)")[:4]          # router: what the lock cap still has room for
+OUT_OPEN = keccak256(b"outOpen()")[:4]                   # book: whether the direction out of Canton is open
+ASSETS = keccak256(b"assets(address)")[:4]               # book: the asset of a token (7 static words)
+CLAIM_FEE = keccak256(b"claimFee(address,uint32)")[:4]   # book: the claim fee of a token on a network
+LOCAL_NETWORK = keccak256(b"localNetwork()")[:4]         # book: Ostia's own network number
+OPEN_STATE = 1                                           # RouteState.Open
 ASSET_WORDS = 7                                          # state, instrument, feeOut, feeIn, feeRefund, minAmount, lockCap: all static, so the answer is 9 words
 FEE_OUT, MIN_AMOUNT = 2, 5
 
@@ -32,11 +37,11 @@ def shown(units: int) -> str:
     return f"{whole}.{digits}" if digits else str(whole)
 
 
-def eth_call(url: str):
-    """A function (to, data) -> the answer's bytes: `eth_call` at the latest block on Ostia. A revert is Reverted; anything else that goes wrong is a RuntimeError that does not name the URL."""
+def eth_call(url: str, block: str = "latest"):
+    """A function (to, data) -> the answer's bytes: `eth_call` at `block` ("latest", or "finalized" for the hold mode) on Ostia. A revert is Reverted; anything else that goes wrong is a RuntimeError that does not name the URL."""
     def call(to: str, data: bytes) -> bytes:
         try:
-            answer = b.post_json(url, {"jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{"to": to, "data": "0x" + data.hex()}, "latest"]}, {"user-agent": "Rome Protocol rome@romeprotocol.com"}, timeout=30)
+            answer = b.post_json(url, {"jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{"to": to, "data": "0x" + data.hex()}, block]}, {"user-agent": "Rome Protocol rome@romeprotocol.com"}, timeout=30)
             error = answer.get("error") if isinstance(answer, dict) else None
             if error is not None:
                 if isinstance(error, dict) and (error.get("code") == 3 or "revert" in str(error.get("message")).lower()):
@@ -50,6 +55,12 @@ def eth_call(url: str):
                 e.close()
             raise RuntimeError("the router's book cannot be read on Ostia") from None
     return call
+
+
+class Delivery:
+    """What the book says now of a claim that stays on Ostia: the asset's minimum and the claim fee for Ostia's own network, in base units."""
+    def __init__(self, minimum: int, fee: int):
+        self.minimum, self.fee = minimum, fee
 
 
 class Route:
@@ -85,6 +96,31 @@ class Ostia:
             raise RuntimeError("the router's book gave a destination with no unit")
         return Route(got[FEE_OUT], got[MIN_AMOUNT], unit, got[ASSET_WORDS + 1], room)
 
+    def local_network(self) -> int:
+        """Ostia's own network number, from the book (`localNetwork()`)."""
+        try:
+            n = self.words(self.call(self.book, LOCAL_NETWORK), 1)[0]
+        except Reverted:
+            raise RuntimeError("the router's book cannot give Ostia's own network") from None
+        if n >> 32:
+            raise RuntimeError("the router's book gave a network number that is not a uint32")
+        return n
+
+    def delivery(self, token: str) -> Delivery:
+        """The live terms of a claim that stays on Ostia, as the router's `claimAndDeliver` reads them: `outOpen()`, `assets(token)` (the route open, `minAmount`) and `claimFee(token, localNetwork)`.
+        A Refused when the direction or the route is closed; a RuntimeError when it cannot be read. No unit and no lock room: nothing leaves Ostia."""
+        arg = bytes.fromhex(token).rjust(32, b"\0")
+        try:
+            if not self.words(self.call(self.book, OUT_OPEN), 1)[0]:
+                raise Refused("the route is not open now")
+            asset = self.words(self.call(self.book, ASSETS + arg), ASSET_WORDS)
+            fee = self.words(self.call(self.book, CLAIM_FEE + arg + self.local_network().to_bytes(32, "big")), 1)[0]
+        except Reverted:
+            raise RuntimeError("the router's book cannot be read on Ostia") from None
+        if asset[0] != OPEN_STATE:
+            raise Refused("the route is not open now")
+        return Delivery(asset[MIN_AMOUNT], fee)
+
 
 def check_route(ostia: Ostia, token: str, network: int, amount: int, max_fee: int) -> None:
     """Nothing when `claimAndBridge` would take this amount now; a Refused that says why not. The router's checks, in its order, on the live numbers."""
@@ -106,3 +142,14 @@ def check_plain(amount: int) -> None:
     """A plain memo deposit has no fee or minimum of the gateway's: it must leave something to claim (`Gateway.claim` refuses zero)."""
     if amount <= 0:
         raise Refused("there is nothing to claim")
+
+
+def check_deliver(ostia: Ostia, token: str, amount: int, max_fee: int) -> None:
+    """Nothing when `claimAndDeliver` would take this amount now; a Refused that says why not. The router's checks, in its order: the fee at most the memo's most fee, the amount at least the minimum and above the fee."""
+    d = ostia.delivery(token)
+    if d.fee > max_fee:
+        raise Refused(f"the route's fee is now {shown(d.fee)} and the memo allows {shown(max_fee)}")
+    if amount < d.minimum:
+        raise Refused(f"the least amount for this route is now {shown(d.minimum)}")
+    if amount <= d.fee:
+        raise Refused(f"the least amount for this route is now {shown(max(d.minimum, d.fee + 1))}")

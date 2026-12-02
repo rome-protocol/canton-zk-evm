@@ -346,6 +346,27 @@ describe.skipIf(!TEST_URL)("the gateway's custody, as the indexer keeps it", () 
       });
     });
 
+    it("lists a held deposit with the receipts, keeps it out of the custody check, and forgets it when it is settled or dropped", async () => {
+      await inDb(async (pool) => {
+        const { chain } = await indexed(pool, 1, { [TKB]: 8_000_000n });
+        const rest = createReceiptsRest(async (sql, values) => (await pool.query(sql, values as unknown[])).rows);
+        const walk: [number, HoldingChange[]][] = [[10, [
+          hold("h1", "TKB", 10n),
+          { kind: "held", contractId: "d1", gatewayToken: "tokB", depositId: DEPOSIT, recipient: RECIPIENT, amount: 2n * UNITS, createdAt: AT },
+          { kind: "held", contractId: "d2", gatewayToken: "nope", depositId: PAYOUT, recipient: RECIPIENT, amount: UNITS, createdAt: AT },
+        ]]];
+        await custodyOnce(pool, ledgerOf(walk), chain.reads, 500);
+        // the coin of a held deposit is not in custody: nothing is open in the backing check
+        expect(await standing(pool)).toMatchObject([{ open_receipts: "0", open_payouts: "0" }]);
+        expect(await rest.deposits("0x" + RECIPIENT)).toMatchObject([{ depositId: "0x" + DEPOSIT, instrumentId: "TKB", amount: "20000000000", held: true }]);
+        // settled in a block (or dropped): archived
+        walk.push([30, [{ kind: "archived", contractId: "d1", at: AT }]]);
+        await custodyOnce(pool, ledgerOf(walk), chain.reads, 500);
+        expect(await rest.deposits("0x" + RECIPIENT)).toEqual([]);
+        expect(Number((await pool.query("select count(*) from gateway_held")).rows[0].count)).toBe(0);
+      });
+    });
+
     it("skips a receipt and a payout of a token that is not registered, and reads on", async () => {
       await inDb(async (pool) => {
         const { chain } = await indexed(pool, 1, { [TKB]: 1n });

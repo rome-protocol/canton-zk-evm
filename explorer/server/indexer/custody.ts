@@ -160,12 +160,15 @@ export async function syncHoldings(pool: Pick<Pool, "connect" | "query">, ledger
  */
 export async function syncStatus(pool: Pick<Pool, "connect" | "query">, ledger: Pick<Ledger, "holdingPages">, participantId: string, offset: number, tokens: Pick<RegisteredToken, "contractId" | "evmToken">[] = []): Promise<void> {
   const evm = new Map(tokens.map((t) => [t.contractId, bytea(t.evmToken)]));
-  await walk(pool, ledger, participantId, offset, { participant: "status_participant", offset: "status_offset", tables: ["gateway_receipts", "gateway_payouts", "gateway_offers"] }, async (c, ch, at) => {
+  await walk(pool, ledger, participantId, offset, { participant: "status_participant", offset: "status_offset", tables: ["gateway_receipts", "gateway_payouts", "gateway_offers", "gateway_held"] }, async (c, ch, at) => {
     if (ch.kind === "archived") {
       // One statement for every table a contract may be in: a payout stays, with the time and offset it was paid.
       await c.query(
-        `with r as (update gateway_receipts set archived_offset = $3 where contract_hash = $1 and archived_offset is null), o as (delete from gateway_offers where contract_hash = $1)
+        `with r as (update gateway_receipts set archived_offset = $3 where contract_hash = $1 and archived_offset is null), o as (delete from gateway_offers where contract_hash = $1), h as (delete from gateway_held where contract_hash = $1)
          update gateway_payouts set paid_at = $2, paid_offset = $3 where contract_hash = $1 and paid_at is null`, [contractHash(ch.contractId), ch.at, at]);
+    } else if (ch.kind === "held") {
+      const erc20 = evm.get(ch.gatewayToken);
+      if (erc20) await c.query("insert into gateway_held (contract_hash, erc20, deposit_id, recipient, amount, created_at) values ($1, $2, $3, $4, $5, $6) on conflict do nothing", [contractHash(ch.contractId), erc20, bytea(ch.depositId), bytea(ch.recipient), ch.amount.toString(), ch.createdAt]);
     } else if (ch.kind === "receipt" || ch.kind === "payout") {
       const erc20 = evm.get(ch.gatewayToken);
       if (!erc20) return; // a token no longer registered has no custody row, so no total depends on it
