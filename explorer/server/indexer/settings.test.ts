@@ -25,12 +25,21 @@ describe("the indexer's settings", () => {
   });
   it("takes the custody read's party and token file together, and its interval", () => {
     const party = "gateway::1220" + "cd".repeat(32);
-    expect(loadIndexerSettings({ GATEWAY_ADDRESS: GW, GATEWAY_PARTY: party, GATEWAY_LEDGER_TOKEN_FILE: "/state/gateway.token" }).custody).toEqual({ party, tokenFile: "/state/gateway.token", ms: 30_000, limit: 200 });
+    const env = { GATEWAY_ADDRESS: GW, GATEWAY_PARTY: party, GATEWAY_LEDGER_TOKEN_FILE: "/state/gateway.token" };
+    const read = loadIndexerSettings(env).custody;
+    expect(read).toMatchObject({ party, ms: 30_000, limit: 200, held: false });
+    expect(read?.tokenFile).toBe(env.GATEWAY_LEDGER_TOKEN_FILE);
     expect(loadIndexerSettings({ GATEWAY_ADDRESS: GW, GATEWAY_PARTY: party, GATEWAY_LEDGER_TOKEN_FILE: "/state/gateway.token", CUSTODY_MS: "5000", CUSTODY_LIMIT: "50" }).custody).toMatchObject({ ms: 5000, limit: 50 });
     // The read is the one place the explorer reads as the gateway, so it needs both, or it is off: never the reader's own token for the gateway's party.
     for (const env of [{ GATEWAY_PARTY: party }, { GATEWAY_LEDGER_TOKEN_FILE: "/state/gateway.token" }, { GATEWAY_PARTY: party, GATEWAY_LEDGER_TOKEN_FILE: "/t", CUSTODY_MS: "10" }, { GATEWAY_PARTY: party, GATEWAY_LEDGER_TOKEN_FILE: "/t", CUSTODY_LIMIT: "0" }]) {
       expect(() => loadIndexerSettings({ GATEWAY_ADDRESS: GW, ...env })).toThrow(IndexerSettingsError);
     }
+  });
+  it("reads the held deposits (Daml 0.8.0) only when CUSTODY_HELD is 1, and refuses any other value", () => {
+    const base = { GATEWAY_ADDRESS: GW, GATEWAY_PARTY: "gateway::1220" + "cd".repeat(32), GATEWAY_LEDGER_TOKEN_FILE: "/state/gateway.token" };
+    for (const v of [undefined, "", "0"]) expect(loadIndexerSettings({ ...base, CUSTODY_HELD: v }).custody).toMatchObject({ held: false });
+    expect(loadIndexerSettings({ ...base, CUSTODY_HELD: "1" }).custody).toMatchObject({ held: true });
+    for (const v of ["true", "yes", "2", " 1"]) expect(() => loadIndexerSettings({ ...base, CUSTODY_HELD: v })).toThrow(/CUSTODY_HELD/);
   });
   it("refuses a missing or wrong gateway, a wrong shape and a bad number", () => {
     for (const env of [{}, { GATEWAY_ADDRESS: "0x12" }, { GATEWAY_ADDRESS: GW, INDEX_DERIVE: "later" }, { GATEWAY_ADDRESS: GW, INDEX_POLL_MS: "5" }, { GATEWAY_ADDRESS: GW, INDEX_POLL_MS: "x" }]) {

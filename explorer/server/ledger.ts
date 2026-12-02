@@ -379,7 +379,7 @@ export function venueIn(item: unknown, chainId: number): { offset: number; updat
   return { offset: offset as number, update: update.tokens.length + update.trades.length + update.claims.length > 0 ? update : null };
 }
 
-export function createLedger(url: string, timeoutMs: number, readerParty: string | null, pageSize = 100, tokenFile: string | null = null, endpoints: ReadonlySet<string> = READER_ENDPOINTS) {
+export function createLedger(url: string, timeoutMs: number, readerParty: string | null, pageSize = 100, tokenFile?: string | null, endpoints: ReadonlySet<string> = READER_ENDPOINTS, heldDeposits = false) {
   async function call(method: "GET" | "POST", path: string, body?: unknown): Promise<unknown> {
     const route = `${method} ${path.split("?")[0]}`;
     if (!endpoints.has(route)) throw new LedgerError(`${route} is not on the list of calls the explorer may make`);
@@ -483,7 +483,7 @@ export function createLedger(url: string, timeoutMs: number, readerParty: string
 
   /**
    * The changes to what the gateway keeps that Canton committed after offset `after`, up to and including `upTo`, oldest first, one page of the walk at a time (like `recordPages`): the Holding and TransferInstruction interfaces'
-   * views, and the Receipt, Payout and HeldDeposit templates, as the gateway, in the ACS delta. The holdings are read by walking the updates and not as one list of the active contracts, so that no number of holdings (the gateway sees the twin holdings of every
+   * views, and the Receipt and Payout templates (and HeldDeposit, only with `heldDeposits`: a participant that has not vetted Daml 0.8.0 refuses a request that names it), as the gateway, in the ACS delta. The holdings are read by walking the updates and not as one list of the active contracts, so that no number of holdings (the gateway sees the twin holdings of every
    * user too) can cut or fail the read. `offset` of a page is how far the walk has got.
    */
   async function* holdingPages(after: number, upTo: number): AsyncGenerator<{ changes: HoldingChange[]; offset: number }> {
@@ -494,7 +494,7 @@ export function createLedger(url: string, timeoutMs: number, readerParty: string
         updateFormat: { includeTransactions: {
           eventFormat: { filtersByParty: { [readerParty]: { cumulative: [
             ...[HOLDING_INTERFACE, INSTRUCTION_INTERFACE].map((interfaceId) => ({ identifierFilter: { InterfaceFilter: { value: { interfaceId, includeInterfaceView: true, includeCreatedEventBlob: false } } } })),
-            ...[RECEIPT_TEMPLATE, PAYOUT_TEMPLATE, HELD_TEMPLATE].map((templateId) => ({ identifierFilter: { TemplateFilter: { value: { templateId, includeCreatedEventBlob: false } } } })),
+            ...[RECEIPT_TEMPLATE, PAYOUT_TEMPLATE, ...(heldDeposits ? [HELD_TEMPLATE] : [])].map((templateId) => ({ identifierFilter: { TemplateFilter: { value: { templateId, includeCreatedEventBlob: false } } } })),
           ] } }, verbose: false },
           transactionShape: "TRANSACTION_SHAPE_ACS_DELTA",
         } },

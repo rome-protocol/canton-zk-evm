@@ -46,7 +46,7 @@ describe("the gateway's custody, read as the gateway", () => {
     expect(fake.requests).toEqual([]);
   });
 
-  it("asks for the gateway party's GatewayToken contracts in one call, and for the Holding views, the transfer instructions, the receipts, the payouts and the held deposits in the ACS delta of the updates, at the offsets it is given", async () => {
+  it("asks for the gateway party's GatewayToken contracts in one call, and for the Holding views, the transfer instructions, the receipts and the payouts in the ACS delta of the updates, at the offsets it is given, and no HeldDeposit while the setting is off", async () => {
     const l = await ledger([gatewayToken(TKB), holding(1, FAKE_GATEWAY, "1")]);
     await read(l, 500, 12);
     expect(fake!.requests.map((r) => `${r.method} ${r.path}`)).toEqual(["POST /v2/state/active-contracts", "POST /v2/updates", "POST /v2/updates"]);
@@ -66,10 +66,40 @@ describe("the gateway's custody, read as the gateway", () => {
         { identifierFilter: { InterfaceFilter: { value: { interfaceId: INSTRUCTION_INTERFACE, includeInterfaceView: true, includeCreatedEventBlob: false } } } },
         { identifierFilter: { TemplateFilter: { value: { templateId: RECEIPT_TEMPLATE, includeCreatedEventBlob: false } } } },
         { identifierFilter: { TemplateFilter: { value: { templateId: PAYOUT_TEMPLATE, includeCreatedEventBlob: false } } } },
-        { identifierFilter: { TemplateFilter: { value: { templateId: HELD_TEMPLATE, includeCreatedEventBlob: false } } } },
       ] } }, verbose: false }, transactionShape: "TRANSACTION_SHAPE_ACS_DELTA" } },
     });
     expect(JSON.stringify([tokens!.body, walk!.body])).not.toContain(FAKE_READER);
+    expect(JSON.stringify(walk!.body)).not.toContain("HeldDeposit");
+  });
+
+  describe("the held deposits (Daml 0.8.0), read only when the setting is on", () => {
+    const TOKEN_CID = "00" + TKB.slice(-8), ID = "ab".repeat(32), RECIPIENT = "e1".repeat(20);
+    const pages = async (l: Ledger) => {
+      const out: HoldingChange[] = [];
+      for await (const p of l.holdingPages(0, 99)) out.push(...p.changes);
+      return out;
+    };
+    const receipt = () => transaction(3, "u3", [receiptEvent(3, "r1", { gatewayToken: TOKEN_CID, depositId: ID, recipient: RECIPIENT, amount: "1" })]);
+
+    it("puts the HeldDeposit filter in the one updates request when it is on, and nowhere when it is off", async () => {
+      fake = await startFakeLedger([], { ledgerEnd: 99, active: [] });
+      const filters = async (held?: boolean) => {
+        fake!.requests.length = 0;
+        await pages(createLedger(fake!.url, 2000, FAKE_GATEWAY, 100, null, CUSTODY_ENDPOINTS, held));
+        expect(fake!.requests.map((r) => r.path)).toEqual(["/v2/updates"]);
+        return JSON.stringify(fake!.requests[0]!.body);
+      };
+      expect(await filters()).not.toContain(HELD_TEMPLATE);
+      expect(await filters(false)).not.toContain(HELD_TEMPLATE);
+      expect(await filters(true)).toContain(`"templateId":"${HELD_TEMPLATE}"`);
+    });
+
+    it("reads a participant that has no Daml 0.8.0 as before, and fails closed only when the setting is on", async () => {
+      fake = await startFakeLedger([receipt()], { ledgerEnd: 99, active: [], lacks: ["HeldDeposit"] });
+      const off = await pages(createLedger(fake.url, 2000, FAKE_GATEWAY, 100, null, CUSTODY_ENDPOINTS));
+      expect(off.map((c) => c.kind)).toEqual(["receipt"]);
+      await expect(pages(createLedger(fake.url, 2000, FAKE_GATEWAY, 100, null, CUSTODY_ENDPOINTS, true))).rejects.toThrow(/cannot read Canton \(HTTP 404\)/);
+    });
   });
 
   it("is empty when the gateway registered no token", async () => {
@@ -171,7 +201,7 @@ describe("the gateway's custody, read as the gateway", () => {
     const TOKEN_CID = "00" + TKB.slice(-8), ID = "ab".repeat(32), ID2 = "cd".repeat(32), RECIPIENT = "e1".repeat(20);
     const walk = async (items: Json[]) => {
       fake = await startFakeLedger(items, { ledgerEnd: 99, active: [] });
-      const l = createLedger(fake.url, 2000, FAKE_GATEWAY, 100, null, CUSTODY_ENDPOINTS);
+      const l = createLedger(fake.url, 2000, FAKE_GATEWAY, 100, null, CUSTODY_ENDPOINTS, true);
       const out: HoldingChange[] = [];
       for await (const p of l.holdingPages(0, 99)) out.push(...p.changes);
       return out;
