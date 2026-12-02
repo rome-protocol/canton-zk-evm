@@ -1170,32 +1170,46 @@ class Ledger:
         if the participant shows no view of it."""
         return dict(self.interface_views(TRANSFER_INSTRUCTION))
 
-    def archiving_choice(self, gateway: str, cid: str) -> str | None:
-        """The choice that archived this contract, as the gateway's view of the transaction shows it: the archived event's offset (`events-by-contract-id`), then
-        the ledger-effects shape of the transaction at that offset, whose consuming exercise of the contract names the choice. None when it cannot be told
-        (the contract is not archived, not visible, the transaction shows no such exercise, a read that fails or an answer that cannot be used): that says
-        nothing, so nobody is held for it."""
+    def archived_by(self, gateway: str, cid: str) -> tuple:
+        """(archived, choice) of a contract, as the gateway's view of it shows: the archived event's offset (`events-by-contract-id`), then the ledger-effects shape of the
+        transaction at that offset, whose consuming exercise of the contract names the choice. `archived` is False when the contract's events show no archive (it is
+        active), True when they show one, and None when that cannot be told (not visible, a read that fails, an answer that cannot be used). `choice` is the choice
+        that archived it, None when it is not archived or when the transaction shows no such exercise or cannot be read."""
         flt = {gateway: {"cumulative": [{"identifierFilter": {"WildcardFilter": {"value": {"includeCreatedEventBlob": False}}}}]}}
         try:
             found = post_json(self.cfg.ledger_url + "/v2/events/events-by-contract-id", {"contractId": cid, "eventFormat": {"filtersByParty": flt, "verbose": False}}, self.auth,
                               timeout=ACCEPTANCE_TIMEOUT)
-            archived = found["archived"]["archivedEvent"] if isinstance(found, dict) and found.get("archived") else None
+            if not isinstance(found, dict):
+                return None, None
+            if not found.get("archived"):
+                return (False, None) if isinstance(found.get("created"), dict) else (None, None)
+            archived = found["archived"]["archivedEvent"]
             if not isinstance(archived, dict) or type(archived.get("offset")) is not int:
-                return None
-            body = {"offset": archived["offset"], "updateFormat": {"includeTransactions": {
-                "eventFormat": {"filtersByParty": flt, "verbose": False}, "transactionShape": "TRANSACTION_SHAPE_LEDGER_EFFECTS"}}}
+                return None, None
+        except urllib.error.HTTPError as e:
+            e.close()
+            return None, None
+        except (OSError, ValueError, RecursionError, KeyError, TypeError, AttributeError, http.client.HTTPException):
+            return None, None
+        body = {"offset": archived["offset"], "updateFormat": {"includeTransactions": {
+            "eventFormat": {"filtersByParty": flt, "verbose": False}, "transactionShape": "TRANSACTION_SHAPE_LEDGER_EFFECTS"}}}
+        try:   # archived: what cannot be read now only leaves the choice unknown
             update = post_json(self.cfg.ledger_url + "/v2/updates/update-by-offset", body, self.auth, timeout=ACCEPTANCE_TIMEOUT)
-            events = update["update"]["Transaction"]["value"]["events"]
-            for event in events:
+            for event in update["update"]["Transaction"]["value"]["events"]:
                 exercised = event.get("ExercisedEvent") if isinstance(event, dict) else None
                 exercised = exercised.get("value", exercised) if isinstance(exercised, dict) else None
                 if isinstance(exercised, dict) and exercised.get("contractId") == cid and exercised.get("consuming") and isinstance(exercised.get("choice"), str):
-                    return exercised["choice"]
+                    return True, exercised["choice"]
         except urllib.error.HTTPError as e:
             e.close()
         except (OSError, ValueError, RecursionError, KeyError, TypeError, AttributeError, http.client.HTTPException):
             pass
-        return None
+        return True, None
+
+    def archiving_choice(self, gateway: str, cid: str) -> str | None:
+        """The choice that archived this contract (`archived_by`). None when it cannot be told (the contract is not archived, not visible, the transaction shows no
+        such exercise, a read that fails or an answer that cannot be used): that says nothing, so nobody is held for it."""
+        return self.archived_by(gateway, cid)[1]
 
     def active_holdings(self, offset: int | None = None) -> list:
         """The token standard's holdings that the builder can see (as of `offset`, the ledger end by default): each one's contract id and view (owner,
@@ -4077,6 +4091,7 @@ class Reply:
     timed_out: bool = False            # the participant's own words say that the confirmations did not come in time
     unresponsive: list | None = None   # of a rejection that says so: the parties the mediator names as not having confirmed
     reported: bool = False             # of a rejection that says so: a participant wrote it (`reported_in`)
+    written: bool = False              # of any rejection: its words may be a participant's (`written_in_body`)
     found: dict | None = None          # the command's own completion, read when the Advance got no usable answer
     advance_seconds: float = 0.0
     answered_at: float = 0.0
@@ -4107,25 +4122,58 @@ def named_word(contract: str, reason: str) -> bool:
     return re.search(r"(?<![0-9A-Za-z_-])" + re.escape(contract) + r"(?![0-9A-Za-z_-])", reason) is not None
 
 
-def held_refusals(cfg: Config, built: Built, reason: str) -> list:
-    """What became of each held-deposit leg that Canton's refusal names (the transfer's contract id, or the held deposit's when a contract is not found), for the producer:
-    {"instruction", "sender", "admin", "instrument", "kind"}. A contract that is not found: the held deposit's own is the gateway's drop and holds nobody ("dropped"); the
-    transfer's is "withdrawn" when the sender took it back (the choice that archived it, read from the transaction's events) and "closed" for any other choice or one that
-    cannot be read (Rome's own reject, an admin's update, an accept outside the block). Any other refusal that names the transfer is its accept refused: "end" when the
-    transfer's end has come (the registry would not run it), else "accept"."""
-    gone, found = "CONTRACT_NOT_FOUND" in reason, []
+# The settle choice's own sentence (`HeldDeposit_Settle`): Daml's `show` of a ContractId is "<contract-id>" on a ledger, so the words never carry the transfer's id.
+SETTLE_SENTENCE = re.compile(r"the accept of the transfer \S+ did not complete the transfer")
+
+
+def written_in_body(text) -> bool:
+    """Whether a refusal's body (the JSON API's) may be a participant's words and not the submitting participant's own: its `context` has the keys of `reported_in`, its
+    `code` is not the bare id of an error (the JSON API could not decode the status, so `code` is the whole description), or it is not a JSON object at all."""
+    try:
+        body = json.loads(text)
+    except (TypeError, ValueError):
+        return True
+    return not isinstance(body, dict) or reported_in(body.get("context")) or not (isinstance(body.get("code"), str) and re.fullmatch(r"[A-Z][A-Z_]*", body["code"]))
+
+
+def held_refusals(cfg: Config, built: Built, reason: str, written: bool = False) -> list:
+    """What became of each held-deposit leg that Canton's refusal names, for the producer: {"instruction", "sender", "admin", "instrument", "kind"}. The words are never
+    taken for the state: a contract that the refusal names is read from the ledger first (`Ledger.archived_by`), and a leg whose contract is not found archived is not
+    blamed. A held deposit that is archived is the gateway's drop and holds nobody ("dropped"); a transfer that is archived is "withdrawn" when the sender took it
+    back (`TransferInstruction_Withdraw`, which holds the sender) and "closed" for any other choice (Rome's own reject, an admin's update, an accept outside the block;
+    nobody is held). Neither counts for the instrument, whoever wrote the words. An accept refused ("accept") is told only by the settle choice's own sentence, in the
+    submitting participant's own words (`written`: a participant wrote them, or they carry a LOCAL_VERDICT_ code: not): it names no transfer, so it is the one held
+    leg whose transfer is still active; a transfer whose end has come is "end" (the sender is held, the instrument is not). With several legs it could be, or one whose
+    state cannot be read, no leg is blamed and the refusal is handled as any other."""
+    ledger, gateway, state, found = Ledger(cfg), built.chain["gateway"], {}, []
+
+    def archived(cid: str) -> tuple:
+        if cid not in state:
+            state[cid] = ledger.archived_by(gateway, cid)
+        return state[cid]
+
+    def entry(h: HeldInfo, kind: str) -> dict:
+        return {"instruction": h.instruction, "sender": h.sender, "admin": h.admin, "instrument": h.instrument, "kind": kind}
+    gone = "CONTRACT_NOT_FOUND" in reason
     for h in built.held_legs:
-        kind = None
         if gone and named_word(h.held, reason):
-            kind = "dropped"
+            if archived(h.held)[0]:
+                found.append(entry(h, "dropped"))
         elif named_word(h.instruction, reason):
-            if not gone:
-                kind = "end" if utcnow() + LEDGER_MARGIN >= h.end else "accept"
-            else:
-                kind = "withdrawn" if Ledger(cfg).archiving_choice(built.chain["gateway"], h.instruction) == WITHDRAW_CHOICE else "closed"
-        if kind:
-            found.append({"instruction": h.instruction, "sender": h.sender, "admin": h.admin, "instrument": h.instrument, "kind": kind})
-    return found
+            is_archived, choice = archived(h.instruction)
+            if is_archived:
+                found.append(entry(h, "withdrawn" if choice == WITHDRAW_CHOICE else "closed"))
+    if found or written or not SETTLE_SENTENCE.search(reason) or confirmation_refusal(reason):
+        return found
+    active = []
+    for h in built.held_legs:
+        is_archived = archived(h.instruction)[0]
+        if is_archived is None:
+            return []
+        if not is_archived:
+            active.append(h)
+    ended = [h for h in active if utcnow() + LEDGER_MARGIN >= h.end]
+    return [entry(h, "end") for h in ended] if ended else [entry(active[0], "accept")] if len(active) == 1 else []
 
 
 def named_leg_parties(built: Built, reason: str) -> list:
@@ -4243,6 +4291,7 @@ def send_advance(cfg: Config, sub: Submission) -> Reply:
         reply.timed_out = reply.rejected and confirmation_timeout(text)   # a proxy's or the API's own timeout page says nothing of the confirmations: the completion does
         reply.unresponsive = unresponsive_of_body(text) if reply.timed_out else None
         reply.reported = reply.timed_out and reported_in_body(text)
+        reply.written = written_in_body(text)
     except (OSError, ValueError, http.client.HTTPException) as e:   # a dropped connection, a timeout, a reply that is not HTTP or not JSON: the reply is lost
         reply.reason = f"no usable reply from Canton: {e}"
         reply.not_taken = isinstance(e, ConnectionRefusedError) or isinstance(getattr(e, "reason", None), ConnectionRefusedError)
@@ -4269,7 +4318,7 @@ def settle_reply(cfg: Config, reth: Reth, sub: Submission, reply: Reply, unknown
     replaces its record; the paid traffic of such a block follows on a `paid_traffic` line of its attempt."""
     attempt, n, block_hash, head, chosen, legs = sub.attempt, sub.n, sub.built.block_hash, sub.built.head, sub.built.chosen, sub.built.legs + [x for g in sub.built.extra_gateways for x in g["legs"]]
     report, command_id, answer, reason, rejected, not_taken = sub.report, sub.command_id, reply.answer, reply.reason, reply.rejected, reply.not_taken
-    timed_out, unresponsive, reported = reply.timed_out, reply.unresponsive, reply.reported
+    timed_out, unresponsive, reported, written = reply.timed_out, reply.unresponsive, reply.reported, reply.written
     report["advanceSeconds"] = reply.advance_seconds
     traffic_before, traffic_after = sub.traffic_before, reply.traffic_after
     traffic = traffic_used(traffic_before, traffic_after)
@@ -4293,6 +4342,7 @@ def settle_reply(cfg: Config, reth: Reth, sub: Submission, reply: Reply, unknown
             timed_out = timed_out or confirmation_timeout(found["reason"])
             unresponsive = unresponsive or found.get("unresponsive")
             reported = reported or bool(found.get("reportedByParticipant"))
+            written = written or bool(found.get("reportedByParticipant"))
     if reason is not None:   # Canton refused the command (its own answer, or its failed completion), or it never reached the service: not committed
         clear_unresolved(cfg)    # a definite answer: the command cannot commit any more
         custody_check_path(cfg).unlink(missing_ok=True)   # and nothing was taken out of custody: no check
@@ -4322,7 +4372,7 @@ def settle_reply(cfg: Config, reth: Reth, sub: Submission, reply: Reply, unknown
                 **(gateway_evidence(cfg, sub) if GATEWAY_REFUSAL.search(reason) else {}),   # the entries the block carried and the registry as Canton holds it now, to tell a race from a forged sentence
                 **({"chainContract": sub.built.chain["contractId"]} if "CONTRACT_NOT_FOUND" in reason else {}),   # which contract is gone: the Advance's own chain contract, or another
                 **({"contractParties": parties} if "CONTRACT_NOT_FOUND" in reason and (parties := named_leg_parties(sub.built, reason)) else {}),   # another: the parties of the legs whose contract it is
-                **({"heldRefusals": refused} if sub.built.held_legs and (refused := held_refusals(cfg, sub.built, reason)) else {})}   # what became of the held-deposit legs the refusal names
+                **({"heldRefusals": refused} if sub.built.held_legs and (refused := held_refusals(cfg, sub.built, reason, written)) else {})}   # what became of the held-deposit legs the refusal names
     # Committed. After a lost reply the update id and offset are not known: null.
     report.update(updateId=answer.get("updateId"), completionOffset=answer.get("completionOffset"))
     # No traffic state is configured to measure from (a participant on the Canton Network has none): what the completion says it paid. With a state
