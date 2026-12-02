@@ -94,6 +94,11 @@ describe("the gateway's custody, read as the gateway", () => {
       expect(await filters(true)).toContain(`"templateId":"${HELD_TEMPLATE}"`);
     });
 
+    it("says whether it reads the held deposits, for the custody read to key its walk by", () => {
+      const made = (held?: boolean) => createLedger("http://127.0.0.1:1", 2000, FAKE_GATEWAY, 100, null, CUSTODY_ENDPOINTS, held).heldDeposits;
+      expect([made(), made(false), made(true)]).toEqual([false, false, true]);
+    });
+
     it("reads a participant that has no Daml 0.8.0 as before, and fails closed only when the setting is on", async () => {
       fake = await startFakeLedger([receipt()], { ledgerEnd: 99, active: [], lacks: ["HeldDeposit"] });
       const off = await pages(createLedger(fake.url, 2000, FAKE_GATEWAY, 100, null, CUSTODY_ENDPOINTS));

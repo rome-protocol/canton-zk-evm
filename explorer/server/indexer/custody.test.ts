@@ -16,7 +16,7 @@ const SUPPLY = "0x18160ddd";
 const word = (n: bigint) => "0x" + n.toString(16).padStart(64, "0");
 const SOMEONE = "alice::1220" + "ab".repeat(32);
 /** The custody read as the indexer makes it, by default as the participant the synthetic chain reports. */
-const custodyOnce = (pool: Pool, ledger: Pick<Ledger, "gatewayTokens" | "holdingPages" | "chainRegistry">, reads: SyntheticChain["reads"], limit: number, participant: string = PARTICIPANT, ledgerEnd: (() => Promise<number>) | null = null) => custodyAt(pool, ledger, reads, limit, participant, null, ledgerEnd);
+const custodyOnce = (pool: Pool, ledger: Pick<Ledger, "gatewayTokens" | "holdingPages" | "chainRegistry"> & { heldDeposits?: boolean }, reads: SyntheticChain["reads"], limit: number, participant: string = PARTICIPANT, ledgerEnd: (() => Promise<number>) | null = null) => custodyAt(pool, ledger, reads, limit, participant, null, ledgerEnd);
 const fakes: FakeLedger[] = [];
 const opened: Indexer[] = [];
 afterEach(async () => {
@@ -366,6 +366,32 @@ describe.skipIf(!TEST_URL)("the gateway's custody, as the indexer keeps it", () 
         await custodyOnce(pool, ledgerOf(walk), chain.reads, 500);
         expect(await rest.deposits("0x" + RECIPIENT)).toEqual([]);
         expect(Number((await pool.query("select count(*) from gateway_held")).rows[0].count)).toBe(0);
+      });
+    });
+
+    it("reads the walk again from the start when the held deposits are turned on, so that the ones made while they were off are found, and forgets them when they are turned off", async () => {
+      await inDb(async (pool) => {
+        const { chain } = await indexed(pool, 2, { [TKB]: 8_000_000n, [TKC]: 0n }, 3);
+        const walk: [number, HoldingChange[]][] = [[10, [
+          hold("h1", "TKB", 10n),
+          { kind: "receipt", contractId: "r1", gatewayToken: "tokB", depositId: DEPOSIT, recipient: RECIPIENT, amount: 2n * UNITS, createdAt: AT },
+          { kind: "held", contractId: "d1", gatewayToken: "tokB", depositId: PAYOUT, recipient: RECIPIENT, amount: UNITS, createdAt: AT },
+        ]]];
+        const counts = async () => (await Promise.all(["gateway_receipts", "gateway_held"].map(async (t) => Number((await pool.query(`select count(*) from ${t}`)).rows[0].count))));
+        const off = ledgerOf(walk.map(([o, cs]) => [o, cs.filter((c) => c.kind !== "held")] as [number, HoldingChange[]]));
+        await custodyOnce(pool, off, chain.reads, 500);
+        expect(await counts()).toEqual([1, 0]);
+        // turned on: the walk starts again at the first offset, where the held deposit is
+        await custodyOnce(pool, { ...ledgerOf(walk), heldDeposits: true }, chain.reads, 500);
+        expect(await counts()).toEqual([1, 1]);
+        // the same setting again: the cursor stands, and nothing is read twice
+        const seen: number[] = [];
+        const counting = { ...ledgerOf(walk), heldDeposits: true, holdingPages: async function* (after: number, upTo: number) { seen.push(after); yield* ledgerOf(walk).holdingPages(after, upTo); } };
+        await custodyOnce(pool, counting, chain.reads, 500);
+        expect(seen.every((a) => a > 0)).toBe(true);
+        // turned off: it starts again, and what it reads has no held deposit
+        await custodyOnce(pool, off, chain.reads, 500);
+        expect(await counts()).toEqual([1, 0]);
       });
     });
 

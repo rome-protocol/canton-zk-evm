@@ -12,8 +12,5 @@ create table gateway_held (
 create index gateway_held_recipient_idx on gateway_held (recipient, created_at desc);
 comment on table gateway_held is 'the gateway''s held deposits: transfers it noted and has not accepted, amounts in base units of 10 decimals';
 
--- The walk of the updates reads the new template too: it starts again from the first offset, so that held deposits made before this migration are read.
-delete from gateway_offers;
-delete from gateway_payouts;
-delete from gateway_receipts;
-delete from meta where key in ('status_participant', 'status_offset');
+-- Nothing of the receipts, payouts and offers already kept is deleted here: the walk of the updates names HeldDeposit only when CUSTODY_HELD is on, so with it off (the default) it reads what it read before. The status
+-- walk is keyed by that setting, so that it starts again from the first offset (and forgets what the other walk kept) when the setting is turned on or off, and finds the held deposits made before then.

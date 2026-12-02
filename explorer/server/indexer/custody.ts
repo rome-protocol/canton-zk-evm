@@ -21,7 +21,7 @@ const uint = (output: string | null): bigint | null => (output !== null && /^0x[
  * (`ledgerEnd`, when given and readable: otherwise to B), each with the offset of its update, so that a payout paid after B shows as paid within one pass, and the open receipts and payouts counted into the row are those open as of B's offset. The registry (the chain record) is read and kept apart from this: a registry that cannot be read does not stop
  * the custody, and the custody that cannot be read does not stop the registry; the registry's failure is returned as `registryError` for the caller to say.
  */
-export async function custodyOnce(pool: Pick<Pool, "connect" | "query">, ledger: Pick<Ledger, "gatewayTokens" | "holdingPages" | "chainRegistry">, reads: Pick<FinalReads, "call">, limit: number, participantId: string, chainId: number | null = null, ledgerEnd: (() => Promise<number>) | null = null): Promise<{ tokens: number; holdings: number; offset: number; block: number | null; registryError: string | null }> {
+export async function custodyOnce(pool: Pick<Pool, "connect" | "query">, ledger: Pick<Ledger, "gatewayTokens" | "holdingPages" | "chainRegistry"> & Partial<Pick<Ledger, "heldDeposits">>, reads: Pick<FinalReads, "call">, limit: number, participantId: string, chainId: number | null = null, ledgerEnd: (() => Promise<number>) | null = null): Promise<{ tokens: number; holdings: number; offset: number; block: number | null; registryError: string | null }> {
   const [at] = (await pool.query(
     "select b.number, u.reader_offset, (p.participant_id = $1 and p.moved_out_at is null) as current from blocks b join canton_updates u on u.update_id = b.update_id join canton_participants p on p.id = u.participant order by b.number desc limit 1",
     [participantId],
@@ -56,7 +56,7 @@ export async function custodyOnce(pool: Pick<Pool, "connect" | "query">, ledger:
   // that (an earlier pass read the ledger end), the walk is skipped, as a walk to a point below the cursor would start the statuses again from offset 0 and show a paid payout as waiting.
   const end = ledgerEnd ? Math.max(offset, await ledgerEnd().catch(() => offset)) : offset;
   const cursor = (await pool.query("select key, value from meta where key = any($1::text[])", [["status_participant", "status_offset"]])).rows.reduce((m, r) => m.set(r.key, r.value as string), new Map<string, string>());
-  const done = cursor.get("status_participant") === participantId ? Number(cursor.get("status_offset") ?? 0) : 0;
+  const done = cursor.get("status_participant") === statusWalkKey(ledger, participantId) ? Number(cursor.get("status_offset") ?? 0) : 0;
   if (done <= end) await syncStatus(pool, ledger, participantId, end, end > offset ? await ledger.gatewayTokens(limit, end) : tokens);
   const held = new Map<string, { custody: bigint; holdings: number }>();
   for (const r of (await pool.query("select instrument_admin, instrument_id, sum(amount)::text as custody, count(*)::int as holdings from gateway_holdings group by 1, 2")).rows) {
@@ -154,13 +154,16 @@ export async function syncHoldings(pool: Pick<Pool, "connect" | "query">, ledger
   });
 }
 
+/** What the status walk's cursor is kept for: the participant, and whether the walk names the held deposits. Turning that setting on or off changes it, so the walk starts again from the first offset: the held deposits made while it was off are found. */
+export const statusWalkKey = (ledger: Partial<Pick<Ledger, "heldDeposits">>, participantId: string): string => (ledger.heldDeposits ? `${participantId}+held` : participantId);
+
 /**
  * Brings the receipts, payouts and offers the gateway keeps up to ledger offset `offset` (the participant's ledger end, not the block's), each with the offset of its update: a receipt is archived and a payout is paid at an
  * offset that may be after the newest block's, and the custody read counts what is open as of the block's offset. A payout stays, with the time and offset it was paid; an offer is deleted when archived.
  */
-export async function syncStatus(pool: Pick<Pool, "connect" | "query">, ledger: Pick<Ledger, "holdingPages">, participantId: string, offset: number, tokens: Pick<RegisteredToken, "contractId" | "evmToken">[] = []): Promise<void> {
+export async function syncStatus(pool: Pick<Pool, "connect" | "query">, ledger: Pick<Ledger, "holdingPages"> & Partial<Pick<Ledger, "heldDeposits">>, participantId: string, offset: number, tokens: Pick<RegisteredToken, "contractId" | "evmToken">[] = []): Promise<void> {
   const evm = new Map(tokens.map((t) => [t.contractId, bytea(t.evmToken)]));
-  await walk(pool, ledger, participantId, offset, { participant: "status_participant", offset: "status_offset", tables: ["gateway_receipts", "gateway_payouts", "gateway_offers", "gateway_held"] }, async (c, ch, at) => {
+  await walk(pool, ledger, statusWalkKey(ledger, participantId), offset, { participant: "status_participant", offset: "status_offset", tables: ["gateway_receipts", "gateway_payouts", "gateway_offers", "gateway_held"] }, async (c, ch, at) => {
     if (ch.kind === "archived") {
       // One statement for every table a contract may be in: a payout stays, with the time and offset it was paid.
       await c.query(

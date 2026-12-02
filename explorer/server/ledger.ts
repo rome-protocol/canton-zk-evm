@@ -547,7 +547,7 @@ export function createLedger(url: string, timeoutMs: number, readerParty: string
     }
   }
 
-  return { call, ledgerEnd, records, recordPages, participantId, gatewayTokens, holdingPages, chainRegistry, venuePages };
+  return { call, ledgerEnd, records, recordPages, participantId, gatewayTokens, holdingPages, chainRegistry, venuePages, heldDeposits };
 }
 
 export type Ledger = ReturnType<typeof createLedger>;
