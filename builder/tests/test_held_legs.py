@@ -330,7 +330,7 @@ class Instruments(Held):
             self.assertTrue(blame.hold_instrument((ADMIN, "TKB")))
             self.assertEqual(blame.instruments[(ADMIN, "TKB")], now[0] + 600)
             now[0] += 601
-            self.assertEqual(blame.held_instruments(), [])
+            self.assertEqual(blame.held_instruments(), {})
 
     def test_an_instrument_that_is_held_is_not_held_again_by_a_second_call(self):
         blame, now = self.blame()
@@ -339,17 +339,17 @@ class Instruments(Held):
         self.assertFalse(blame.hold_instrument((ADMIN, "TKB")))
         self.assertEqual(blame.instruments[(ADMIN, "TKB")], 1_000.0 + 600)
 
-    def test_the_list_gives_the_admin_the_instrument_and_the_end(self):
+    def test_the_object_is_keyed_by_admin_and_instrument_and_gives_the_end(self):
         blame, now = self.blame()
         blame.hold_instrument((ADMIN, "TKB"))
-        self.assertEqual(blame.held_instruments(), [{"admin": ADMIN, "id": "TKB", "until": b.iso(1_600.0)}])
+        self.assertEqual(blame.held_instruments(), {f"{ADMIN}/TKB": {"until": b.iso(1_600.0)}})
 
     def test_the_accepts_of_two_different_senders_hold_the_instrument_and_one_sender_twice_does_not(self):
         blame, now = self.blame()
         key = (ADMIN, "TKB")
         self.assertFalse(blame.accept_refused(key, "s::1"))
         self.assertFalse(blame.accept_refused(key, "s::1"))
-        self.assertEqual(blame.held_instruments(), [])
+        self.assertEqual(blame.held_instruments(), {})
         self.assertTrue(blame.accept_refused(key, "s::2"))
         self.assertEqual(blame.instruments[key], now[0] + 600)
 
@@ -359,7 +359,7 @@ class Instruments(Held):
         blame.accept_refused(key, "s::1")
         now[0] += 601
         self.assertFalse(blame.accept_refused(key, "s::2"))
-        self.assertEqual(blame.held_instruments(), [])
+        self.assertEqual(blame.held_instruments(), {})
 
     def test_the_hold_is_per_instrument(self):
         blame, now = self.blame()
@@ -570,15 +570,15 @@ class Refusals(tp.Loop):
         p.step()
         self.assertEqual(self.kinds(), [("accept", SENDER)])
         self.assertIn(SENDER, p.blame.until)
-        self.assertEqual(p.blame.held_instruments(), [])
+        self.assertEqual(p.blame.held_instruments(), {})
         self.assertEqual(p.excluded, {})
-        self.assertEqual(self.status()["heldInstruments"], [])
+        self.assertEqual(self.status()["heldInstruments"], {})
 
     def test_the_refused_accepts_of_two_different_senders_hold_the_instrument(self):
         held2, instr2, view2, leg2 = second()
         s, t, p = self.held_block(NOT_DONE)
         p.step()   # the first sender's leg is alone in the block
-        self.assertEqual(p.blame.held_instruments(), [])
+        self.assertEqual(p.blame.held_instruments(), {})
         s.ledger.held.append(held2)
         s.ledger.transfers.append((instr2, view2))
         t2 = tb.tx(tb.BOB, 0)
@@ -588,8 +588,8 @@ class Refusals(tp.Loop):
         p.step()
         self.assertEqual(sorted(p.blame.until), [SENDER, "s::2"])
         held = p.blame.held_instruments()
-        self.assertEqual([(h["admin"], h["id"]) for h in held], [(ADMIN, "TKB")])
-        self.assertEqual(self.status()["heldInstruments"], [{"admin": ADMIN, "id": "TKB", "until": b.iso(self.now[0] + 600)}])
+        self.assertEqual(list(held), [f"{ADMIN}/TKB"])
+        self.assertEqual(self.status()["heldInstruments"], {f"{ADMIN}/TKB": {"until": b.iso(self.now[0] + 600)}})
         self.assertEqual(p.excluded, {})
 
     def test_a_transfer_that_ended_at_the_accept_holds_the_sender_and_counts_for_no_instrument(self):
@@ -634,7 +634,7 @@ class Refusals(tp.Loop):
 
     def nothing_held(self, p):
         self.assertNotIn("heldRefusals", self.reports[-1])
-        self.assertEqual((p.blame.until, p.blame.held_instruments()), ({}, []))
+        self.assertEqual((p.blame.until, p.blame.held_instruments()), ({}, {}))
 
     def test_the_settle_sentence_names_no_transfer_so_two_held_legs_in_the_block_blame_neither(self):
         s, t, t2, p, instr2 = self.two_held_block(NOT_DONE)
@@ -645,7 +645,7 @@ class Refusals(tp.Loop):
         self.nothing_held(p)   # the transactions are tried one block each, as for any refusal that blames nobody
         self.assertIsNotNone(p.probe)
         p.step()
-        self.assertEqual((len(p.blame.until), p.blame.held_instruments()), (1, []))   # the lone leg of the block that tried one of them is the one
+        self.assertEqual((len(p.blame.until), p.blame.held_instruments()), (1, {}))   # the lone leg of the block that tried one of them is the one
 
     def test_the_settle_sentence_blames_the_one_leg_whose_transfer_is_still_active(self):
         s, t, t2, p, instr2 = self.two_held_block(NOT_DONE)
@@ -681,7 +681,7 @@ class Refusals(tp.Loop):
         self.now[0] += 5
         p.step()
         self.assertEqual([(r["kind"], r["sender"]) for r in self.reports[-1]["heldRefusals"]], [("withdrawn", "s::2")])
-        self.assertEqual((sorted(p.blame.until), p.blame.held_instruments()), ([SENDER, "s::2"], []))
+        self.assertEqual((sorted(p.blame.until), p.blame.held_instruments()), ([SENDER, "s::2"], {}))
 
     def test_a_rejection_that_names_a_transfer_closed_by_another_choice_holds_nobody(self):
         for choice in (REJECT, UPDATE):
@@ -690,7 +690,7 @@ class Refusals(tp.Loop):
                 s.ledger.ended[INSTR] = choice
                 p.step()
                 self.assertEqual([r["kind"] for r in self.reports[0]["heldRefusals"]], ["closed"])
-                self.assertEqual((p.blame.until, p.blame.held_instruments(), p.excluded), ({}, [], {}))
+                self.assertEqual((p.blame.until, p.blame.held_instruments(), p.excluded), ({}, {}, {}))
 
     def test_words_that_name_the_transfers_of_two_honest_senders_hold_nobody_while_both_transfers_are_active(self):
         s, t, t2, p, instr2 = self.two_held_block(INACTIVE.format(f"{INSTR}, ti-2"))
@@ -741,8 +741,8 @@ class Timeouts(tp.Loop):
         p.step()
         self.assertEqual(p.blame.until, {})
         self.assertEqual((p.blame.suspects, p.blame.live), (set(), set()))
-        self.assertEqual(p.blame.held_instruments(), [{"admin": ADMIN, "id": "TKB", "until": b.iso(self.now[0] + 600)}])
-        self.assertEqual(self.status()["heldInstruments"], [{"admin": ADMIN, "id": "TKB", "until": b.iso(self.now[0] + 600)}])
+        self.assertEqual(p.blame.held_instruments(), {f"{ADMIN}/TKB": {"until": b.iso(self.now[0] + 600)}})
+        self.assertEqual(self.status()["heldInstruments"], {f"{ADMIN}/TKB": {"until": b.iso(self.now[0] + 600)}})
         self.assertEqual(self.status()["heldParties"], {})
         self.assertEqual((p.excluded, p.blame.silent), ({}, 0))
         (line,) = self.journal_lines(s, "instrument_held")
@@ -771,18 +771,18 @@ class Timeouts(tp.Loop):
         s, t, p = self.held_block([ADMIN, SENDER])
         p.step()
         self.assertEqual(set(p.blame.until), {SENDER})
-        self.assertEqual([h["admin"] for h in p.blame.held_instruments()], [ADMIN])
+        self.assertEqual(list(p.blame.held_instruments()), [f"{ADMIN}/TKB"])
 
     def test_a_timeout_that_names_a_party_that_is_not_the_instruments_admin_is_as_before(self):
         s, t, p = self.held_block(["dso::1220" + "ab" * 32])
         p.step()
-        self.assertEqual(p.blame.held_instruments(), [])
+        self.assertEqual(p.blame.held_instruments(), {})
         self.assertEqual(len(self.journal_lines(s, "timeout_no_blame")), 1)
 
     def test_a_timeout_that_names_nobody_puts_the_parties_on_trial_as_before(self):
         s, t, p = self.held_block(None)
         p.step()
-        self.assertEqual(p.blame.held_instruments(), [])
+        self.assertEqual(p.blame.held_instruments(), {})
         self.assertEqual(set(p.blame.until), {SENDER})   # the lone party of the block is the one that is tried
 
 
