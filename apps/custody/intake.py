@@ -9,6 +9,8 @@ is at least that token's minimum and that can be claimed now (for a route memo, 
 transaction. A transfer that cannot be claimed is rejected, so the coin goes back to its sender at once. Everything else stays pending, for its sender to take back. It does nothing unless --intake is given.
 One JSON line on stdout for each accept, each reject and each transfer left pending.
 
+With --hold it is the hold mode (hold.py), exclusive with --intake: it notes each transfer with Intake_Hold and never accepts it; the block that records the claim does.
+
 With --buy it is another worker, on its own (buy.py): it accepts the Canton Coin transfers to Rome's validator party that pass its checks and sends the chain's coin for them.
 """
 import argparse, json, os, sys, time, urllib.error, urllib.parse, uuid
@@ -70,6 +72,7 @@ class Settings:
     def __init__(self, gateway: str, registries: dict = None, registry_tokens: dict = None, minimums: dict = None, router: str = None, used=None, ostia: "claimable.Ostia" = None):
         self.gateway, self.registries, self.registry_tokens, self.minimums, self.router, self.used, self.ostia = gateway, registries or {}, registry_tokens or {}, minimums or {}, router, used, ostia
         self.verify = None   # see above; set after construction
+        self.deliver_here = False   # the hold mode: a route to Ostia's own network is checked with the book's delivery terms (`claimable.check_deliver`); the accept mode leaves it to `checkOut`, which refuses it
 
 
 def say(line: dict) -> None:
@@ -178,7 +181,34 @@ class Intake:
             erc20 = memos.address_of("0x" + entry["evmToken"])
         except memos.Unreadable:
             raise RuntimeError("the token's address on Ostia is not an address") from None
+        if self.settings.deliver_here and route[0] == self.settings.ostia.local_network():
+            return claimable.check_deliver(self.settings.ostia, erc20, amount, route[1])
         claimable.check_route(self.settings.ostia, erc20, route[0], amount, route[1])
+
+    def resolve(self, cid: str, transfer: dict, registered: dict, pins: dict) -> tuple:
+        """(the GatewayToken, label, recipient) of a transfer to the gateway, by the checks that both modes make before the live ones: the instrument is a registered token, the amount is
+        at least its minimum, and the memo reads (a holder memo for a pinned instrument, whose holder the gate's token verifies). Raises memos.Unreadable or a RuntimeError: the transfer stays pending."""
+        instrument = transfer["instrumentId"]
+        entry = registered.get((instrument["admin"], instrument["id"]))
+        if entry is None:
+            raise memos.Unreadable("the instrument is not a registered token")
+        least = self.settings.minimums.get((instrument["admin"], instrument["id"]))
+        if least is not None and b.decimal(transfer["amount"]) < least:
+            raise memos.Unreadable("the amount is below the token's minimum")
+        meta = ((transfer.get("meta") or {}).get("values")) or {}
+        pin = pins.get((instrument["admin"], instrument["id"]))
+        if pin is not None or any(w == entry["evmToken"] for w, _ in pins.values()):
+            # A pinned instrument is deposited for its gate alone, by a holder memo, and only for a holder that its token verifies (Daml 0.7.0 refuses every other leg).
+            if pin is None:
+                raise memos.Unreadable("the token's wrapper is pinned for another instrument")
+            if pin[0] != entry["evmToken"]:
+                raise memos.Unreadable("the instrument is pinned to another wrapper than the token's")
+            label, holder = memos.read_holder(meta)
+            recipient = pin[1]
+            self.verified(recipient, holder)
+        else:
+            label, recipient = memos.read(meta, cid, self.settings.router)
+        return entry, label, recipient
 
     def reject(self, cid: str, transfer: dict, why: str, contexts) -> dict:
         """The gateway rejects the offer (the standard's `TransferInstruction_Reject`, with the registry's reject context), so the coin goes back to its sender at once. The line `say` printed."""
@@ -205,25 +235,7 @@ class Intake:
         for cid, transfer in candidates:
             try:
                 instrument = transfer["instrumentId"]
-                entry = registered.get((instrument["admin"], instrument["id"]))
-                if entry is None:
-                    raise memos.Unreadable("the instrument is not a registered token")
-                least = self.settings.minimums.get((instrument["admin"], instrument["id"]))
-                if least is not None and b.decimal(transfer["amount"]) < least:
-                    raise memos.Unreadable("the amount is below the token's minimum")
-                meta = ((transfer.get("meta") or {}).get("values")) or {}
-                pin = pins.get((instrument["admin"], instrument["id"]))
-                if pin is not None or any(w == entry["evmToken"] for w, _ in pins.values()):
-                    # A pinned instrument is deposited for its gate alone, by a holder memo, and only for a holder that its token verifies (Daml 0.7.0 refuses every other leg).
-                    if pin is None:
-                        raise memos.Unreadable("the token's wrapper is pinned for another instrument")
-                    if pin[0] != entry["evmToken"]:
-                        raise memos.Unreadable("the instrument is pinned to another wrapper than the token's")
-                    label, holder = memos.read_holder(meta)
-                    recipient = pin[1]
-                    self.verified(recipient, holder)
-                else:
-                    label, recipient = memos.read(meta, cid, self.settings.router)
+                entry, label, recipient = self.resolve(cid, transfer, registered, pins)
                 try:
                     self.claimable(entry, transfer, label)
                 except claimable.Refused as e:
@@ -274,6 +286,7 @@ def parser() -> argparse.ArgumentParser:
     env = os.environ
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--intake", action="store_true", default=env.get("CZE_INTAKE") == "1", help="switch the intake on (also CZE_INTAKE=1); without it the worker does nothing")
+    ap.add_argument("--hold", action="store_true", default=env.get("CZE_HOLD") == "1", help="the hold mode (also CZE_HOLD=1): note each transfer that passes the intake's checks with Intake_Hold, never accept it; the block that records the claim accepts it. Exclusive with --intake. Needs --leg-check-url, --work-dir, --ostia-rpc, --gateway-address and --reth-rpc. Default: off")
     ap.add_argument("--once", action="store_true", help="one poll, then exit")
     ap.add_argument("--poll-seconds", type=float, default=float(env.get("CZE_POLL_SECONDS", 10)), metavar="SECONDS", help="the time between two polls (default 10; also CZE_POLL_SECONDS)")
     ap.add_argument("--gateway-party", default=env.get("CZE_GATEWAY_PARTY", ""), metavar="PARTY", help="the chain's gateway party (also CZE_GATEWAY_PARTY): the ledger user must act as it")
@@ -307,7 +320,11 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument("--min-buy", default=env.get("CZE_BUY_MIN", ""), metavar="CC", help="the buy mode's least buy: a smaller transfer stays pending, plain decimal text (also CZE_BUY_MIN)")
     ap.add_argument("--buy-key-file", default=env.get("CZE_BUY_KEY_FILE", ""), metavar="FILE", help="a file with the private key the tROME is sent from, 64 hex digits, mode 0600 (also CZE_BUY_KEY_FILE). Never printed")
     ap.add_argument("--max-meta-bytes", type=int, default=int(env.get("CZE_MAX_META_BYTES", 0)), metavar="N", help="the buy mode's cap on the bytes of a transfer's meta (the UTF-8 bytes of its keys and values); a larger transfer stays pending (also CZE_MAX_META_BYTES). Default 0: no cap")
-    ap.add_argument("--reth-rpc", default=env.get("CZE_RETH_RPC_URL", ""), metavar="URL", help="reth's JSON-RPC, where the buy mode sends from (also CZE_RETH_RPC_URL). Never printed")
+    ap.add_argument("--reth-rpc", default=env.get("CZE_RETH_RPC_URL", ""), metavar="URL", help="reth's JSON-RPC (also CZE_RETH_RPC_URL): where the buy mode sends from, and where the hold mode reads the used ids at the newest block. Never printed")
+    ap.add_argument("--leg-check-url", default=env.get("CZE_LEG_CHECK_URL", ""), metavar="URL", help="the hold mode: the builder's leg check (`run --leg-check-port`, on this machine, also CZE_LEG_CHECK_URL)")
+    ap.add_argument("--settle-margin-seconds", type=float, default=float(env.get("CZE_SETTLE_MARGIN_SECONDS", 300)), metavar="SECONDS", help="the hold mode: a transfer that ends within this long is rejected; the builder's setting, the same value (default 300; also CZE_SETTLE_MARGIN_SECONDS)")
+    ap.add_argument("--exclude-cooldown-seconds", type=float, default=float(env.get("CZE_EXCLUDE_COOLDOWN_SECONDS", 600)), metavar="SECONDS", help="the hold mode: how long a sender who took a held transfer back is turned down, doubling with each take-back up to a day; the builder's setting (default 600; also CZE_EXCLUDE_COOLDOWN_SECONDS)")
+    ap.add_argument("--claim-from", default=env.get("CZE_CLAIM_FROM", ""), metavar="0xADDRESS", help="the hold mode: the address the leg check traces the claim from (also CZE_CLAIM_FROM); the relayer's, if you like; any address does")
     ap.add_argument("--send-gas-cap", default=env.get("CZE_SEND_GAS_CAP", "100000"), metavar="GAS", help="the buy mode's most gas for one send: a send whose gas limit (reth's estimate times --send-gas-headroom; 21000 for a plain transfer) is over it stays pending (also CZE_SEND_GAS_CAP). Default 100000")
     ap.add_argument("--send-gas-headroom", default=env.get("CZE_SEND_GAS_HEADROOM", "1.2"), metavar="TIMES", help="the buy mode's gas limit is reth's estimate times this, plain decimal text, 1 or more; a plain transfer is sent with exactly 21000 (also CZE_SEND_GAS_HEADROOM). Default 1.2")
     ap.add_argument("--send-stuck-seconds", default=env.get("CZE_SEND_STUCK_SECONDS", "60"), metavar="SECONDS", help="the buy mode: a send not mined after this long is replaced by one of the same nonce with higher fees (also CZE_SEND_STUCK_SECONDS). Default 60")
@@ -316,12 +333,12 @@ def parser() -> argparse.ArgumentParser:
     return ap
 
 
-def gateway_used(url: str, address: str):
-    """A function from a deposit id (64 hex digits) to whether the gateway's `used` mapping (slot 1) has it set, read on Ostia at the latest block. An unreadable answer is a RuntimeError that does not name the URL."""
+def gateway_used(url: str, address: str, block: str = "latest"):
+    """A function from a deposit id (64 hex digits) to whether the gateway's `used` mapping (slot 1) has it set, read on Ostia at `block` (the latest, or the finalized one for the hold mode). An unreadable answer is a RuntimeError that does not name the URL."""
     def used(deposit_id: str) -> bool:
         slot = "0x" + b.keccak256(bytes.fromhex(deposit_id) + (1).to_bytes(32, "big")).hex()
         try:
-            answer = b.post_json(url, {"jsonrpc": "2.0", "id": 1, "method": "eth_getStorageAt", "params": ["0x" + address, slot, "latest"]}, {"user-agent": "Rome Protocol rome@romeprotocol.com"}, timeout=30)
+            answer = b.post_json(url, {"jsonrpc": "2.0", "id": 1, "method": "eth_getStorageAt", "params": ["0x" + address, slot, block]}, {"user-agent": "Rome Protocol rome@romeprotocol.com"}, timeout=30)
             return int(answer["result"], 16) != 0
         except (OSError, ValueError, KeyError, TypeError) as e:
             if isinstance(e, urllib.error.HTTPError):
@@ -338,7 +355,8 @@ def ledger_of(args, party: str = None) -> "b.Ledger":
     return b.Ledger(b.Config(**fields))
 
 
-def settings_of(args) -> Settings:
+def settings_of(args, block: str = "latest") -> Settings:
+    """The intake's settings. Every read of Ostia (the book, the gate's token and the used ids) is at `block`: the latest, or the finalized one for the hold mode."""
     if not b.canton_party_text(args.gateway_party) or not args.ledger_user:
         raise SystemExit("set --gateway-party (a party id) and --ledger-user")
     registries = b.parse_registries(args.registry)
@@ -351,7 +369,7 @@ def settings_of(args) -> Settings:
     if args.router and not args.ostia_rpc:
         raise SystemExit("--router needs --ostia-rpc, to read the book")
     try:
-        ostia = claimable.Ostia(claimable.eth_call(args.ostia_rpc), memos.address_of(args.book), memos.address_of(args.router)) if args.router else None
+        ostia = claimable.Ostia(claimable.eth_call(args.ostia_rpc, block), memos.address_of(args.book), memos.address_of(args.router)) if args.router else None
     except memos.Unreadable:
         raise SystemExit("--book must be an EVM address (0x and 40 hex digits)") from None
     if args.gateway_address and not args.ostia_rpc:
@@ -359,10 +377,10 @@ def settings_of(args) -> Settings:
     if args.ostia_rpc and not args.gateway_address and not args.router:
         raise SystemExit("--ostia-rpc and --gateway-address go together")
     try:
-        used = gateway_used(args.ostia_rpc, memos.address_of(args.gateway_address)) if args.gateway_address else None
+        used = gateway_used(args.ostia_rpc, memos.address_of(args.gateway_address), block) if args.gateway_address else None
     except memos.Unreadable:
         raise SystemExit("--gateway-address must be an EVM address (0x and 40 hex digits)") from None
-    verify = claimable.eth_call(args.ostia_rpc) if args.ostia_rpc else None
+    verify = claimable.eth_call(args.ostia_rpc, block) if args.ostia_rpc else None
     settings = Settings(args.gateway_party, registries, b.read_registry_tokens(args.registry_token_file, registries), parse_minimums(args.min_deposit), router, used, ostia)
     settings.verify = verify
     return settings
@@ -387,7 +405,7 @@ def publish_limits(args, settings: Settings, payouts, state: dict) -> None:
     """Writes the limits that this worker enforces (limits.py) for readers: once at the start of each poll round, so the file's `updatedAt` says how fresh they are. With no work folder nothing is written. A write that fails is said once and never stops the worker."""
     if not args.work_dir:
         return
-    doc = limits.document(datetime.now(timezone.utc), args.poll_seconds, settings.minimums if args.intake else None,
+    doc = limits.document(datetime.now(timezone.utc), args.poll_seconds, settings.minimums if args.intake or args.hold else None,
                           payouts.min_payout if payouts is not None else None)
     try:
         limits.publish(args.work_dir, doc)
@@ -431,13 +449,21 @@ def main(argv: list) -> int:
         say({"ignored": "--max-offers / CZE_MAX_OFFERS: there is no cap on the offers of a payout any more, the setting is ignored"})
     if args.buy:
         return run_buy(args)
-    if not (args.intake or args.payout_offers):
-        print("the custody worker is off: pass --intake and/or --payout-offers (or CZE_INTAKE=1, CZE_PAYOUT_OFFERS=1) to switch it on", file=sys.stderr)
+    if args.hold and args.intake:
+        raise SystemExit("--hold and --intake cannot run beside each other: the hold mode never accepts, and the accept mode would take a transfer outside a block")
+    if not (args.intake or args.hold or args.payout_offers):
+        print("the custody worker is off: pass --intake, --hold and/or --payout-offers (or CZE_INTAKE=1, CZE_HOLD=1, CZE_PAYOUT_OFFERS=1) to switch it on", file=sys.stderr)
         return 0
     try:
-        ledger, settings = ledger_of(args), settings_of(args)
-        workers = [Intake(ledger, settings)] if args.intake else []
-        if args.intake:
+        if args.hold:
+            import hold
+            hold.check_args(args)
+            ledger, settings = ledger_of(args), hold.settings_of(args)
+            workers = [hold.Hold(ledger, settings, hold.config_of(args))]
+        else:
+            ledger, settings = ledger_of(args), settings_of(args)
+            workers = [Intake(ledger, settings)] if args.intake else []
+        if args.intake or args.hold:
             preapproval_warning(ledger, settings.gateway)
         if args.payout_offers:
             import payout

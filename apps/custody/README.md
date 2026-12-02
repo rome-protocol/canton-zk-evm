@@ -3,12 +3,13 @@
 One process, two parts, each off by default and each for any registered token (Canton Coin is one entry):
 
 - the intake (`--intake`) turns a plain token-standard transfer to the gateway into a `Receipt`, and rejects one that could not be claimed;
+- the hold mode (`--hold`) notes such a transfer with `Intake_Hold` and never accepts it: the block that records the claim accepts it (see [The hold mode](#the-hold-mode)); it is exclusive with the intake;
 - the payouts (`--payout-offers`) pay each open `Payout` as a token-standard transfer offer from the gateway.
 
 A third mode, the buy mode (`--buy`), runs on its own and sells the chain's coin for Canton Coin (see [The paid path](#the-paid-path-buy-mode)).
 
 ```
-apps/custody/intake.py [--intake] [--payout-offers] [--once] --gateway-party PARTY --ledger-user USER [--poll-seconds 10]
+apps/custody/intake.py [--intake | --hold] [--payout-offers] [--once] --gateway-party PARTY --ledger-user USER [--poll-seconds 10]
     [--min-deposit ADMIN/ID=AMOUNT]... [--router 0xADDRESS --book 0xADDRESS] [--ostia-rpc URL] [--gateway-address 0xADDRESS]
     [--registry ADMIN=URL]... [--registry-token-file ADMIN=FILE]...
     [--work-dir DIR] [--offer-hours 24] [--min-payout ADMIN/ID=AMOUNT]... [--expiring-instrument ADMIN]... [--custody-floor-days 30] [--max-transfer-inputs 50] [--disclosed FILE]
@@ -34,6 +35,26 @@ Every poll the worker reads the gateway's active `TransferInstruction` views (as
 A transfer that fails any other step stays pending, as the issuer made it: the sender takes it back in their wallet. A transfer in the issuer's own workflow is not looked at. One line of JSON on stdout for each accept, for each reject (`rejected`, with the `reason`) and, once, for each transfer left pending with the reason.
 
 **The gateway must hold no Canton Coin transfer preapproval.** The refusal above works because Canton Coin reaches the gateway as an offer, which the receiver may accept or reject. With a `TransferPreapproval` for the gateway the coin would land at once, with nothing to refuse. At the start the worker looks for one and prints a `warning` line if the gateway holds it (or if that cannot be checked); the operator archives it. An accept that the participant refuses or that does not complete is tried again at the next poll. Without the Ostia read, an id that a claim used already cannot be seen from Canton; `Gateway.claim` refuses it, and the operator's `Receipt_Return` gives the token back.
+
+## The hold mode
+
+`--hold` (also `CZE_HOLD=1`; off by default) is the entry of the atomic entry design: a transfer is noted with `Intake_Hold` (Daml 0.8.0), which makes a `HeldDeposit` and leaves the transfer pending; the block that records its claim accepts it, so the coin moves only when the Ostia effect is in a block that commits. The hold mode never accepts: it submits only `Intake_Hold`, `HeldDeposit_Drop` and `TransferInstruction_Reject`. **It is exclusive with the intake:** it refuses to start with `--intake` (or `CZE_INTAKE=1`), so no accept can be made by this worker.
+
+```
+apps/custody/intake.py --hold --gateway-party PARTY --ledger-user USER --leg-check-url URL --work-dir DIR --ostia-rpc URL --gateway-address 0xADDRESS --reth-rpc URL
+    [--router 0xADDRESS --book 0xADDRESS] [--settle-margin-seconds 300] [--exclude-cooldown-seconds 600] [--claim-from 0xADDRESS] [--min-deposit ADMIN/ID=AMOUNT]...
+```
+
+It makes the checks of the intake (1 to 3 above, the memo, the minimum, and for a pinned instrument a verified holder), then:
+
+1. **Reads Ostia at the finalized block.** The book, the gate's token and registry, and the gateway's used ids are read with the `finalized` block tag, never the latest (a used id read at the latest block would reject every delivery while its block is proven). `--reth-rpc` is read at the latest block for one thing only: whether a claim is in a block above the finalized one.
+2. **Route memos to Ostia's own network** (the book's `localNetwork()`) are checked with `outOpen()`, `assets(token)` (the route open, `minAmount`) and `claimFee(token, localNetwork)` instead of `checkOut`, which refuses Ostia's own network: the fee is at most the memo's most fee, the amount is at least the minimum and above the fee. No unit and no lock room. A plain address memo, with `--router`, is held for the router with the router's Ostia route text as its label (the live claim fee as its most fee, a nonce from the transfer's id), so it is delivered too; without `--router` it is held for its address, as the intake takes it.
+3. **Holds, then asks.** Right after the hold, and at each poll for every held deposit, it asks the builder's leg check (`--leg-check-url`, on this machine; no token) with the claim the relayer would send (`claimAndDeliver`, `claimAndBridge`, the gate's `claimIn`, or `Gateway.claim` with no router), and reads the sender and the instrument the builder holds back (`heldParties`, keyed by party, and `heldInstruments`, keyed `<admin>/<id>`, each an object of `{"until": ...}` entries or `{}`, in the builder's `status.json` in `--work-dir`; a field that is not an object is an error, and nothing is turned down on it) and the deposit id not yet used. A transfer that would not settle is dropped (`HeldDeposit_Drop`) and rejected with the reason, so the coin goes back at once: the builder's own sentence for a leg with no Canton side or a wallet validator it does not rely on, "this account is held back until <time>", "this coin's registry is not answering now", "a deposit with this id was claimed already", or the book's reason. A leg check or status that cannot be read leaves the deposit as it is and is tried again.
+4. **Never drops a block being proven.** A held deposit whose claim is in a block above the finalized one (its id used at reth's latest block and not at the finalized one) is left alone, whatever else changed: a reject then would make the builder drop the proof with nobody to hold.
+5. **The end time** is bounded by the builder's settle margin (`--settle-margin-seconds`, the same value as the builder's): only a transfer that ends within it is rejected ("the transfer ends before a block can carry it"), never one the builder would still take.
+6. **A take-back holds the sender.** When a held deposit's transfer is archived by `TransferInstruction_Withdraw` (read from the archiving choice, also when the transfer was taken back after the poll read it and the deposit is refused for another reason), the worker turns that sender's sends down for the cool-down (`--exclude-cooldown-seconds`, 600 s, doubling with each take-back up to a day), with the reason. A reject or an admin's update holds nobody. The hold is in memory only: a restart forgets it.
+
+Settings from the environment: `CZE_HOLD=1`, `CZE_LEG_CHECK_URL`, `CZE_SETTLE_MARGIN_SECONDS`, `CZE_EXCLUDE_COOLDOWN_SECONDS`, `CZE_CLAIM_FROM`, `CZE_RETH_RPC_URL`, besides those of the intake. One JSON line on stdout for each hold (`held`), drop (`dropped`), reject, take-back hold (`heldBack`) and, once, for each transfer left pending with the reason.
 
 ## The payouts
 
@@ -107,4 +128,4 @@ Settings can also come from the environment: `CZE_INTAKE=1`, `CZE_PAYOUT_OFFERS=
 
 The worker uses the builder's ledger client and registry reader (`builder/builder.py`), so it needs the builder's one dependency (`pip install --require-hashes -r builder/requirements.txt`).
 
-Tests: `python3 -m unittest discover -s apps/custody/tests`, against a fake Ledger API, a fake registry and a fake reth (the buy mode), for Canton Coin and a token with no registry; `tests/canton_network.sh` runs the worker on the real Canton network (the intake of a Splice test token transfer, and the payout of it: the offer, U's accept, the payment).
+Tests: `python3 -m unittest discover -s apps/custody/tests`, against a fake Ledger API, a fake registry and a fake reth (the buy mode), for Canton Coin and a token with no registry; `test_hold.py` is the hold mode (it submits no accept; the hold, the leg check, the finalized reads, the end-time bound, the take-back hold; and the Ostia branch of `claimable.py`). `tests/canton_network.sh` runs the worker on the real Canton network (the intake of a Splice test token transfer, and the payout of it: the offer, U's accept, the payment).

@@ -71,12 +71,15 @@ describe.skipIf(!HAS_BASH)("explorer/run.sh start", () => {
   it("gives the indexer, and only the indexer, the gateway party and its token file for the custody read, the file mounted read-only and its value never on the command", () => {
     const file = join(state, "gateway.token");
     writeFileSync(file, "tok.secret-value-for-the-test\n", { mode: 0o600 });
-    const env = { GATEWAY_PARTY: "gateway::1220cd", GATEWAY_LEDGER_TOKEN_FILE: file, CUSTODY_MS: "5000", CUSTODY_LIMIT: "150" };
+    const env = { GATEWAY_PARTY: "gateway::1220cd", GATEWAY_LEDGER_TOKEN_FILE: file, CUSTODY_MS: "5000", CUSTODY_LIMIT: "150", CUSTODY_HELD: "1" };
     const cmd = indexerCommand(env).cmd;
     expect(cmd).toContain(" -e GATEWAY_PARTY=gateway::1220cd");
     expect(cmd).toContain(` -v ${file}:/run/explorer/gateway-ledger-token:ro -e GATEWAY_LEDGER_TOKEN_FILE=/run/explorer/gateway-ledger-token`);
     expect(cmd).toContain(" -e CUSTODY_MS=5000");
     expect(cmd).toContain(" -e CUSTODY_LIMIT=150");
+    expect(cmd).toContain(" -e CUSTODY_HELD=1");
+    expect(indexerCommand({ GATEWAY_PARTY: "gateway::1220cd", GATEWAY_LEDGER_TOKEN_FILE: file }).cmd).not.toContain("CUSTODY_HELD");
+    expect(start(env)).not.toContain("CUSTODY_HELD");
     expect(cmd).not.toContain("secret-value");
     // Neither is set for the explorer's own container, which never reads as the gateway.
     expect(start(env)).not.toContain("GATEWAY_PARTY");

@@ -7,6 +7,7 @@ sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 import claimable
 from test_intake import FakeOstia, Server
+from test_hold import FakeBook
 
 BOOK, ROUTER, ASSET = "9a" * 20, "7a" * 20, "d1" * 20
 
@@ -79,6 +80,56 @@ class Route(unittest.TestCase):
         self.assertEqual([claimable.shown(n) for n in (0, 1, 5 * 10**8, 10**10, 12 * 10**9 + 5)], ["0", "0.0000000001", "0.05", "1", "1.2000000005"])
 
 
+class Delivery(unittest.TestCase):
+    """The Ostia branch: a route to Ostia's own network is checked with outOpen(), assets(token) and claimFee(token, localNetwork), not checkOut."""
+    def setUp(self):
+        self.book = FakeBook()
+        self.ostia = claimable.Ostia(self.book.call, BOOK, ROUTER)
+
+    def refused(self, amount, why, max_fee=2 * 10**9):
+        with self.assertRaises(claimable.Refused) as caught:
+            claimable.check_deliver(self.ostia, ASSET, amount, max_fee)
+        self.assertEqual(str(caught.exception), why)
+
+    def test_the_terms_are_the_books_and_checkout_is_never_called(self):
+        claimable.check_deliver(self.ostia, ASSET, 3 * 10**9, 2 * 10**9)
+        self.assertEqual(sorted(set(self.book.selectors())), sorted({claimable.OUT_OPEN, claimable.ASSETS, claimable.CLAIM_FEE, claimable.LOCAL_NETWORK}))
+
+    def test_the_fee_is_at_most_the_memos_most_fee(self):
+        self.book.claim = 21 * 10**8
+        self.refused(5 * 10**9, "the route's fee is now 0.21 and the memo allows 0.2")
+        claimable.check_deliver(self.ostia, ASSET, 5 * 10**9, 21 * 10**8)
+
+    def test_the_amount_is_at_least_the_minimum_and_above_the_fee(self):
+        self.refused(10**9 - 1, "the least amount for this route is now 0.1")
+        self.book.minimum = 0
+        self.book.claim = 10**9
+        self.refused(10**9, "the least amount for this route is now 0.1000000001")
+        claimable.check_deliver(self.ostia, ASSET, 10**9 + 1, 10**9)
+
+    def test_no_unit_and_no_lock_room_are_read(self):
+        self.book.room, self.book.unit = 0, 10**12
+        claimable.check_deliver(self.ostia, ASSET, 3 * 10**9, 2 * 10**9)
+
+    def test_a_closed_direction_or_route_is_refused_and_an_unreadable_book_is_an_error(self):
+        self.book.out_open = False
+        self.refused(5 * 10**9, "the route is not open now")
+        self.book.out_open, self.book.state = True, 0
+        self.refused(5 * 10**9, "the route is not open now")
+        self.book.state, self.book.down = 1, True
+        with self.assertRaises(RuntimeError):
+            claimable.check_deliver(self.ostia, ASSET, 5 * 10**9, 2 * 10**9)
+
+    def test_the_own_network_is_a_uint32(self):
+        self.book.local = 2**32
+        with self.assertRaises(RuntimeError):
+            self.ostia.local_network()
+
+    def test_the_selectors_are_the_books(self):
+        self.assertEqual((claimable.OUT_OPEN.hex(), claimable.LOCAL_NETWORK.hex(), claimable.CLAIM_FEE.hex(), claimable.ASSETS.hex()),
+                         tuple(claimable.keccak256(s)[:4].hex() for s in (b"outOpen()", b"localNetwork()", b"claimFee(address,uint32)", b"assets(address)")))
+
+
 class Reader(unittest.TestCase):
     def reader(self, handle):
         server = Server(handle)
@@ -94,6 +145,18 @@ class Reader(unittest.TestCase):
             return 200, {"jsonrpc": "2.0", "id": 1, "result": "0x" + "00" * 31 + "07"}
         got = self.reader(handle)("0x" + BOOK, bytes.fromhex("aabbccdd"))
         self.assertEqual((got, seen), (b"\0" * 31 + b"\7", [("eth_call", [{"to": "0x" + BOOK, "data": "0xaabbccdd"}, "latest"], "Rome Protocol rome@romeprotocol.com")]))
+
+    def test_the_block_is_the_one_asked_for(self):
+        seen = []
+
+        def handle(method, path, body, headers):
+            seen.append(body["params"][1])
+            return 200, {"jsonrpc": "2.0", "id": 1, "result": "0x00"}
+        server = Server(handle)
+        self.addCleanup(server.stop)
+        claimable.eth_call(server.url, "finalized")("0x" + BOOK, b"")
+        claimable.eth_call(server.url)("0x" + BOOK, b"")
+        self.assertEqual(seen, ["finalized", "latest"])
 
     def test_a_revert_is_told_from_an_answer_that_cannot_be_read(self):
         for answer in ((200, {"error": {"code": 3, "message": "execution reverted", "data": "0x"}}), (200, {"error": {"code": -32000, "message": "execution reverted: RouteNotOpen"}})):

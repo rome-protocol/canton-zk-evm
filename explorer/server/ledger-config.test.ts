@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConfigError } from "./config.ts";
 import { gatewayLedgerFromConfig, ledgerFromConfig } from "./ledger-config.ts";
+import { loadIndexerSettings } from "./indexer/settings.ts";
 import { FAKE_GATEWAY, FAKE_READER, startFakeLedger, type FakeLedger } from "../test/fake-ledger.ts";
 
 const SECRET = "tok." + randomBytes(24).toString("hex");   // made for each run
@@ -58,6 +59,20 @@ describe("the Ledger API client the server and the indexer build from the settin
     try { gatewayLedgerFromConfig({ ledgerUrl: fake.url, rpcTimeoutMs: 2000 }, { party: FAKE_GATEWAY, tokenFile: file }); } catch (e) { message = (e as Error).message; }
     expect(message).toContain("GATEWAY_LEDGER_TOKEN_FILE");
     expect(message).not.toContain(SECRET);
+  });
+
+  it("asks for the HeldDeposit template in the custody read's updates only when CUSTODY_HELD says so", async () => {
+    put(SECRET);
+    fake = await startFakeLedger([], { ledgerEnd: 9, active: [] });
+    const walkBody = async (held: string | undefined) => {
+      const custody = loadIndexerSettings({ GATEWAY_ADDRESS: "0x" + "9a".repeat(20), GATEWAY_PARTY: FAKE_GATEWAY, GATEWAY_LEDGER_TOKEN_FILE: file, CUSTODY_HELD: held }).custody!;
+      fake!.requests.length = 0;
+      for await (const _ of gatewayLedgerFromConfig({ ledgerUrl: fake!.url, rpcTimeoutMs: 2000 }, custody).holdingPages(0, 9)) void _;
+      return JSON.stringify(fake!.requests.find((r) => r.path === "/v2/updates")!.body);
+    };
+    expect(await walkBody(undefined)).not.toContain("HeldDeposit");
+    expect(await walkBody("0")).not.toContain("HeldDeposit");
+    expect(await walkBody("1")).toContain("Zk.Chain:HeldDeposit");
   });
 
   it("is the only way the server's and the indexer's entry points build their ledger", () => {

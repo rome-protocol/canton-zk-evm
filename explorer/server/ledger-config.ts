@@ -21,13 +21,13 @@ export function ledgerFromConfig(config: LedgerConfig, pageSize?: number) {
 
 /**
  * The Ledger API client of the custody read, which reads Canton as the gateway party with a token of its own (GATEWAY_LEDGER_TOKEN_FILE), never the reader's.
- * Its file is checked at start like LEDGER_TOKEN_FILE's, and the message names GATEWAY_LEDGER_TOKEN_FILE.
+ * Its file is checked at start like LEDGER_TOKEN_FILE's, and the message names GATEWAY_LEDGER_TOKEN_FILE. `held` (CUSTODY_HELD) adds the held deposits to the updates request: only for a participant that has Daml 0.8.0.
  */
-export function gatewayLedgerFromConfig(config: Pick<LedgerConfig, "ledgerUrl" | "rpcTimeoutMs">, custody: { party: string; tokenFile: string }) {
+export function gatewayLedgerFromConfig(config: Pick<LedgerConfig, "ledgerUrl" | "rpcTimeoutMs">, custody: Record<"party" | "tokenFile", string> & { held?: boolean }) {
   try {
     readLedgerToken(custody.tokenFile, "GATEWAY_LEDGER_TOKEN_FILE");
   } catch (e) {
     throw new ConfigError((e as Error).message);
   }
-  return createLedger(config.ledgerUrl, config.rpcTimeoutMs, custody.party, undefined, custody.tokenFile, CUSTODY_ENDPOINTS);
+  return createLedger(config.ledgerUrl, config.rpcTimeoutMs, custody.party, undefined, custody.tokenFile, CUSTODY_ENDPOINTS, custody.held === true);
 }

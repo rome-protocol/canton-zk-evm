@@ -462,6 +462,17 @@ table faucet_requests
   CREATE INDEX faucet_requests_updated_at_idx ON public.faucet_requests USING btree (updated_at)
   CREATE UNIQUE INDEX faucet_requests_pkey ON public.faucet_requests USING btree (ticket)
 
+table gateway_held
+  column contract_hash bytea not null
+  column erc20 bytea not null
+  column deposit_id bytea not null
+  column recipient bytea not null
+  column amount numeric not null
+  column created_at timestamp with time zone not null
+  constraint gateway_held_pkey PRIMARY KEY (contract_hash)
+  CREATE INDEX gateway_held_recipient_idx ON public.gateway_held USING btree (recipient, created_at DESC)
+  CREATE UNIQUE INDEX gateway_held_pkey ON public.gateway_held USING btree (contract_hash)
+
 table gateway_holdings
   column contract_hash bytea not null
   column instrument_admin text not null

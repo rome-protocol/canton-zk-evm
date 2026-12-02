@@ -32,9 +32,12 @@ export const HOLDING_INTERFACE = "#splice-api-token-holding-v1:Splice.Api.Token.
 const HOLDING_SUFFIX = ":Splice.Api.Token.HoldingV1:Holding";
 /** The gateway's own records of a deposit it accepted and of a payout it owes (Daml 0.6.0), and the token standard's transfer instruction, which shows a payout that was offered. */
 export const RECEIPT_TEMPLATE = "#canton-zk-evm:Zk.Chain:Receipt";
+/** A transfer the gateway noted and has not accepted (Daml 0.8.0): the block that records its claim accepts it. */
+export const HELD_TEMPLATE = "#canton-zk-evm:Zk.Chain:HeldDeposit";
 export const PAYOUT_TEMPLATE = "#canton-zk-evm:Zk.Chain:Payout";
 export const INSTRUCTION_INTERFACE = "#splice-api-token-transfer-instruction-v1:Splice.Api.Token.TransferInstructionV1:TransferInstruction";
 const RECEIPT_SUFFIX = ":Zk.Chain:Receipt";
+const HELD_SUFFIX = ":Zk.Chain:HeldDeposit";
 const PAYOUT_SUFFIX = ":Zk.Chain:Payout";
 const INSTRUCTION_SUFFIX = ":Splice.Api.Token.TransferInstructionV1:TransferInstruction";
 /** The key of a payout's offer that names the payout it pays. */
@@ -215,6 +218,7 @@ export function registeredFrom(items: unknown[]): RegisteredToken[] {
 export type HoldingChange = { offset?: number } & (
   | { kind: "created"; contractId: string; instrumentAdmin: string; instrumentId: string; amount: bigint }
   | { kind: "receipt"; contractId: string; gatewayToken: string; depositId: string; recipient: string; amount: bigint; createdAt: string }
+  | { kind: "held"; contractId: string; gatewayToken: string; depositId: string; recipient: string; amount: bigint; createdAt: string }
   | { kind: "payout"; contractId: string; gatewayToken: string; payoutId: string; amount: bigint; createdAt: string }
   | { kind: "offer"; contractId: string; payoutId: string; executeBefore: string }
   | { kind: "archived"; contractId: string; at: string });
@@ -243,9 +247,10 @@ export function holdingsIn(item: unknown, party: string): { offset: number; chan
     if (o.CreatedEvent === undefined) continue;
     const e = obj(o.CreatedEvent, "an event");
     const template = typeof e.templateId === "string" ? e.templateId : "";
-    if ((template.endsWith(RECEIPT_SUFFIX) || template.endsWith(PAYOUT_SUFFIX)) && (Array.isArray(e.signatories) ? e.signatories : []).includes(party)) {
-      const a = obj(e.createArgument, "a receipt or a payout"), common = { contractId: need(e.contractId, "an event's contract id"), gatewayToken: need(a.gatewayToken, "a receipt's token"), amount: baseUnits(a.amount), createdAt: need(e.createdAt, "an event's time") };
+    if ((template.endsWith(RECEIPT_SUFFIX) || template.endsWith(HELD_SUFFIX) || template.endsWith(PAYOUT_SUFFIX)) && (Array.isArray(e.signatories) ? e.signatories : []).includes(party)) {
+      const a = obj(e.createArgument, "a receipt, a held deposit or a payout"), common = { contractId: need(e.contractId, "an event's contract id"), gatewayToken: need(a.gatewayToken, "a receipt's token"), amount: baseUnits(a.amount), createdAt: need(e.createdAt, "an event's time") };
       if (template.endsWith(RECEIPT_SUFFIX)) changes.push({ kind: "receipt", ...common, depositId: hexOf(a.depositId, 64, "a receipt's deposit id"), recipient: hexOf(a.recipient, 40, "a receipt's recipient") });
+      else if (template.endsWith(HELD_SUFFIX)) changes.push({ kind: "held", ...common, depositId: hexOf(a.depositId, 64, "a held deposit's deposit id"), recipient: hexOf(a.recipient, 40, "a held deposit's recipient") });
       else changes.push({ kind: "payout", ...common, payoutId: hexOf(a.payoutId, 64, "a payout's id") });
       continue;
     }
@@ -374,7 +379,7 @@ export function venueIn(item: unknown, chainId: number): { offset: number; updat
   return { offset: offset as number, update: update.tokens.length + update.trades.length + update.claims.length > 0 ? update : null };
 }
 
-export function createLedger(url: string, timeoutMs: number, readerParty: string | null, pageSize = 100, tokenFile: string | null = null, endpoints: ReadonlySet<string> = READER_ENDPOINTS) {
+export function createLedger(url: string, timeoutMs: number, readerParty: string | null, pageSize = 100, tokenFile?: string | null, endpoints: ReadonlySet<string> = READER_ENDPOINTS, heldDeposits = false) {
   async function call(method: "GET" | "POST", path: string, body?: unknown): Promise<unknown> {
     const route = `${method} ${path.split("?")[0]}`;
     if (!endpoints.has(route)) throw new LedgerError(`${route} is not on the list of calls the explorer may make`);
@@ -478,7 +483,7 @@ export function createLedger(url: string, timeoutMs: number, readerParty: string
 
   /**
    * The changes to what the gateway keeps that Canton committed after offset `after`, up to and including `upTo`, oldest first, one page of the walk at a time (like `recordPages`): the Holding and TransferInstruction interfaces'
-   * views, and the Receipt and Payout templates, as the gateway, in the ACS delta. The holdings are read by walking the updates and not as one list of the active contracts, so that no number of holdings (the gateway sees the twin holdings of every
+   * views, and the Receipt and Payout templates (and HeldDeposit, only with `heldDeposits`: a participant that has not vetted Daml 0.8.0 refuses a request that names it), as the gateway, in the ACS delta. The holdings are read by walking the updates and not as one list of the active contracts, so that no number of holdings (the gateway sees the twin holdings of every
    * user too) can cut or fail the read. `offset` of a page is how far the walk has got.
    */
   async function* holdingPages(after: number, upTo: number): AsyncGenerator<{ changes: HoldingChange[]; offset: number }> {
@@ -489,7 +494,7 @@ export function createLedger(url: string, timeoutMs: number, readerParty: string
         updateFormat: { includeTransactions: {
           eventFormat: { filtersByParty: { [readerParty]: { cumulative: [
             ...[HOLDING_INTERFACE, INSTRUCTION_INTERFACE].map((interfaceId) => ({ identifierFilter: { InterfaceFilter: { value: { interfaceId, includeInterfaceView: true, includeCreatedEventBlob: false } } } })),
-            ...[RECEIPT_TEMPLATE, PAYOUT_TEMPLATE].map((templateId) => ({ identifierFilter: { TemplateFilter: { value: { templateId, includeCreatedEventBlob: false } } } })),
+            ...[RECEIPT_TEMPLATE, PAYOUT_TEMPLATE, ...(heldDeposits ? [HELD_TEMPLATE] : [])].map((templateId) => ({ identifierFilter: { TemplateFilter: { value: { templateId, includeCreatedEventBlob: false } } } })),
           ] } }, verbose: false },
           transactionShape: "TRANSACTION_SHAPE_ACS_DELTA",
         } },
@@ -542,7 +547,7 @@ export function createLedger(url: string, timeoutMs: number, readerParty: string
     }
   }
 
-  return { call, ledgerEnd, records, recordPages, participantId, gatewayTokens, holdingPages, chainRegistry, venuePages };
+  return { call, ledgerEnd, records, recordPages, participantId, gatewayTokens, holdingPages, chainRegistry, venuePages, heldDeposits };
 }
 
 export type Ledger = ReturnType<typeof createLedger>;

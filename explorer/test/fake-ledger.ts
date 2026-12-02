@@ -103,6 +103,9 @@ export const fundedClaimEvent = (offset: number, contractId: string, f: { claimI
 /** A Receipt the gateway made (Daml 0.6.0): it names the token's contract and the claimant's EVM address; the sender is a plain field the explorer must not keep. */
 export const receiptEvent = (offset: number, contractId: string, f: { gatewayToken: string; depositId: string; recipient: string; amount: string }, over: Json = {}, signatories = [FAKE_OPERATOR, FAKE_CONFIRMER, FAKE_GATEWAY]): Json =>
   gatewayEvent(offset, "Receipt", contractId, { ...base, ...f, sender: FAKE_SELLER, label: "memo-1", ...over }, signatories);
+/** A HeldDeposit the gateway noted (Daml 0.8.0): a transfer it has not accepted yet. It names the token's contract and the recipient's EVM address; the sender and the instruction are plain fields the explorer must not keep. */
+export const heldEvent = (offset: number, contractId: string, f: { gatewayToken: string; depositId: string; recipient: string; amount: string }, over: Json = {}, signatories = [FAKE_OPERATOR, FAKE_CONFIRMER, FAKE_GATEWAY]): Json =>
+  gatewayEvent(offset, "HeldDeposit", contractId, { ...base, ...f, sender: FAKE_SELLER, label: "memo-1", instruction: "00" + "99".repeat(34), ...over }, signatories);
 /** A Payout: a withdrawal the gateway owes (`party` is who is paid, never kept). */
 export const payoutEvent = (offset: number, contractId: string, f: { gatewayToken: string; payoutId: string; amount: string }, over: Json = {}, signatories = [FAKE_OPERATOR, FAKE_CONFIRMER, FAKE_GATEWAY]): Json =>
   gatewayEvent(offset, "Payout", contractId, { ...base, ...f, party: FAKE_SELLER, ...over }, signatories);
@@ -139,7 +142,7 @@ const offsetOf = (item: Json): number => {
  * A small stand-in for the JSON Ledger API: the ledger end and the updates after an offset. Like the real endpoint it needs an
  * upper bound (`endInclusive`) to finish, and it honours `limit` (and a lower `cap`, as Canton's own list maximum). The fake answers any other path with 404, as a missing endpoint.
  */
-export async function startFakeLedger(items: Json[], opts: { httpStatus?: number; ledgerEnd?: number; cap?: number; active?: ActiveContract[] } = {}): Promise<FakeLedger> {
+export async function startFakeLedger(items: Json[], opts: { httpStatus?: number; ledgerEnd?: number; cap?: number; active?: ActiveContract[]; lacks?: string[] } = {}): Promise<FakeLedger> {
   const requests: FakeRequest[] = [];
   const server: Server = createServer((req, res) => {
     let raw = "";
@@ -157,6 +160,9 @@ export async function startFakeLedger(items: Json[], opts: { httpStatus?: number
       if (req.method === "POST" && u.pathname === "/v2/updates") {
         const begin = body?.beginExclusive, end = body?.endInclusive;
         if (typeof begin !== "number" || typeof end !== "number" || !body?.updateFormat) return send(400, { code: "INVALID_ARGUMENT" });
+        // Like a participant that has not vetted the package of a template (`lacks`, by entity name): a filter that names it is refused, 404.
+        const named = JSON.stringify(body.updateFormat);
+        if ((opts.lacks ?? []).some((entity) => named.includes(`:${entity}"`))) return send(404, { code: "TEMPLATES_OR_INTERFACES_NOT_FOUND" });
         const limit = Math.min(Number(u.searchParams.get("limit") ?? Infinity), opts.cap ?? Infinity);
         // A walk of the Holding interface's views starts with the holdings the fake has as active: one transaction at offset 1 that created them (a test that needs a history passes transactions as items).
         const wanted = JSON.stringify(body?.updateFormat).includes("Holding");

@@ -12,7 +12,7 @@ const SNAPSHOT = new URL("../../db/schema.snapshot.txt", import.meta.url);
 const TABLES = [
   "abi_fragments", "addresses", "attempt_transactions", "block_attempts", "block_records", "blocks", "bytecodes", "canton_funded_claims", "canton_gateway_tokens", "canton_participants",
   "canton_parties", "canton_registry", "canton_synchronizers", "canton_templates", "canton_twins", "canton_updates", "canton_venue_cursor", "canton_venue_trades", "canton_view_dirty", "canton_view_hist", "canton_view_hour", "coin_balance_history", "contracts", "cursors",
-  "faucet_batches", "faucet_daily_counts", "faucet_page_passes", "faucet_refusals", "faucet_refusals_since", "faucet_requests", "gateway_holdings", "gateway_legs", "gateway_offers", "gateway_payouts", "gateway_receipts", "gateway_tokens", "health_checks", "internal_calls", "logs", "meta", "nft_owners", "pool_samples",
+  "faucet_batches", "faucet_daily_counts", "faucet_page_passes", "faucet_refusals", "faucet_refusals_since", "faucet_requests", "gateway_held", "gateway_holdings", "gateway_legs", "gateway_offers", "gateway_payouts", "gateway_receipts", "gateway_tokens", "health_checks", "internal_calls", "logs", "meta", "nft_owners", "pool_samples",
   "producer_runs", "proofs", "proxies", "schema_migrations", "stats_day", "stats_dirty", "stats_hour", "stats_minute", "token_balances",
   "token_transfers", "tokens", "tracked_transactions", "transactions", "twin_legs", "twin_totals", "tx_hashes", "tx_lifecycle", "tx_traces", "verification_jobs",
   "verified_sources",
@@ -108,6 +108,24 @@ describe.skipIf(!TEST_URL)("the migration runner, on the pinned PostgreSQL", () 
       const [a, b] = await Promise.all([migrate(pool), migrate(pool)]);
       const total = loadMigrations().length;
       expect([a.applied.length, b.applied.length].sort((x, y) => x - y)).toEqual([0, total]);
+    });
+  });
+});
+
+describe.skipIf(!TEST_URL)("the migration that adds the held deposits", () => {
+  checkRequired();
+  const ADD = loadMigrations().find((m) => m.name.includes("held_deposits"))!;
+
+  it("keeps the receipts, payouts and offers a database already has, and the cursor of the walk that read them", async () => {
+    await withDatabase(async (pool) => {
+      await migrate(pool, loadMigrations().filter((m) => m.version < ADD.version));
+      await pool.query("insert into gateway_receipts (contract_hash, erc20, deposit_id, recipient, amount, created_at, created_offset) values ($1, $2, $2, $2, 5, now(), 10)", [Buffer.alloc(32, 1), Buffer.alloc(20, 2)]);
+      await pool.query("insert into gateway_payouts (contract_hash, erc20, payout_id, amount, created_at, created_offset) values ($1, $2, $1, 7, now(), 20)", [Buffer.alloc(32, 3), Buffer.alloc(20, 2)]);
+      await pool.query("insert into gateway_offers (contract_hash, payout_id, execute_before) values ($1, $1, now())", [Buffer.alloc(32, 4)]);
+      await pool.query("insert into meta (key, value) values ('status_participant', 'p'), ('status_offset', '30')");
+      expect(await migrate(pool)).toMatchObject({ applied: [ADD.version] });
+      for (const t of ["gateway_receipts", "gateway_payouts", "gateway_offers"]) expect(Number((await pool.query(`select count(*) from ${t}`)).rows[0].count)).toBe(1);
+      expect((await pool.query("select key, value from meta where key like 'status_%' order by key")).rows).toEqual([{ key: "status_offset", value: "30" }, { key: "status_participant", value: "p" }]);
     });
   });
 });
