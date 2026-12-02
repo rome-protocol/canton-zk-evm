@@ -4,7 +4,7 @@
   builder.py once [--exclude <tx hash>]... [--read-as <party>]... [--venue <party>]... [--disclosed <file>] [--package-id <id>]
   builder.py run [--read-as <party>]... [--venue <party>]... [--disclosed <file>] [--package-id <id>] [--idle-ms 500] [--strategy on_demand] [--gather-ms 0]
                  [--heartbeat-seconds 0] [--test] [--status-file <path>] [--exclude-cooldown-seconds 600] [--timeout-no-blame-limit 3]
-                 [--receipts] [--payout-offers] [--expiring-instrument <admin>]... [--custody-floor-days 30] [--custody-due-days 7] [--custody-alert-days 3] [--max-transfer-inputs 50]
+                 [--receipts] [--held-deposits] [--payout-offers] [--expiring-instrument <admin>]... [--custody-floor-days 30] [--custody-due-days 7] [--custody-alert-days 3] [--max-transfer-inputs 50]
   builder.py custody-clear dry-run|run
 
 It builds a block, reads the Canton legs the block's transactions asked the gateway contract for, finds each leg's Canton
@@ -46,6 +46,9 @@ TRADE = "#canton-zk-evm:Zk.Chain:VenueTrade"
 CLAIM = "#canton-zk-evm:Zk.Chain:FundedClaim"
 RECEIPT = "#canton-zk-evm:Zk.Chain:Receipt"
 PAYOUT = "#canton-zk-evm:Zk.Chain:Payout"
+HELD_DEPOSIT = "#canton-zk-evm:Zk.Chain:HeldDeposit"
+TRANSFER_INSTRUCTION = "#splice-api-token-transfer-instruction-v1:Splice.Api.Token.TransferInstructionV1:TransferInstruction"
+WITHDRAW_CHOICE = "TransferInstruction_Withdraw"   # the choice by which a sender takes a pending transfer back
 REDEEM = "#canton-zk-evm:Zk.Chain:RedeemRequest"
 TWIN_RULES = "#ostia-twin:Twin.Twin:TwinRules"
 ACCEPTANCE_TIMEOUT = 10   # seconds the one read of a lock's TwinAcceptance may take
@@ -149,6 +152,7 @@ class Config:
     custody_due_days: float = 7       # --custody-due-days: a holding with less life left shows "due" in the status
     custody_alert_days: float = 3     # --custody-alert-days: ... and "alert" with less than this
     max_transfer_inputs: int = 50     # --max-transfer-inputs: the most inputs one transfer takes (the open round's maxNumInputs is the other limit)
+    held_deposits: bool = False       # --held-deposits: a deposit may be settled by a HeldLeg, which accepts the transfer to the gateway that the gateway noted (`HeldDeposit`: package 0.8.0) inside the Advance. Off: the builder never reads a HeldDeposit or a transfer
     receipts: bool = False            # --receipts: a deposit may be settled by a Receipt (a transfer to the gateway that it accepted: package 0.6.0), and the status file counts the open receipts and payouts. Off: the builder never reads a Receipt
     recheck_legs: bool = True         # CZE_RECHECK_LEGS=0 turns it off: the block's legs are matched against Canton again just before the Advance is sent (`recheck_legs`). The demo's run 4 turns it off to show Canton's own refusal
     payout_offers: bool = False       # --payout-offers: a withdrawal is a PayoutLeg (Rome pays it after the block, as a transfer offer): it needs no acceptance, no holdings and no choice context. Off: the WithdrawalLeg of 0.5.0
@@ -613,6 +617,12 @@ class ChoiceContexts:
     def allocation(self, admin: str, allocation: str):
         """(context, disclosed contracts) for `Allocation_ExecuteTransfer` of this allocation."""
         reply = self.ask(admin, f"/registry/allocations/v1/{urllib.parse.quote(allocation, safe='')}/choice-contexts/execute-transfer", {"meta": {}, "excludeDebugFields": True})
+        return self.read(reply)
+
+    @registry_guard("token registry")
+    def accept(self, admin: str, instruction: str):
+        """(context, disclosed contracts) for `TransferInstruction_Accept` of this pending transfer."""
+        reply = self.ask(admin, f"/registry/transfer-instruction/v1/{urllib.parse.quote(instruction, safe='')}/choice-contexts/accept", {"meta": {}, "excludeDebugFields": True})
         return self.read(reply)
 
     @registry_guard("token registry")
@@ -1155,6 +1165,38 @@ class Ledger:
         specification (executor, deadlines, the transfer leg), or None if the participant shows no view of it."""
         return {cid: view["allocation"] if view else None for cid, view in self.interface_views(ALLOCATION)}
 
+    def active_transfers(self) -> dict:
+        """The token standard's transfer instructions that are active and that the builder can see: id -> the instruction's view (transfer, status), or None
+        if the participant shows no view of it."""
+        return dict(self.interface_views(TRANSFER_INSTRUCTION))
+
+    def archiving_choice(self, gateway: str, cid: str) -> str | None:
+        """The choice that archived this contract, as the gateway's view of the transaction shows it: the archived event's offset (`events-by-contract-id`), then
+        the ledger-effects shape of the transaction at that offset, whose consuming exercise of the contract names the choice. None when it cannot be told
+        (the contract is not archived, not visible, the transaction shows no such exercise, a read that fails or an answer that cannot be used): that says
+        nothing, so nobody is held for it."""
+        flt = {gateway: {"cumulative": [{"identifierFilter": {"WildcardFilter": {"value": {"includeCreatedEventBlob": False}}}}]}}
+        try:
+            found = post_json(self.cfg.ledger_url + "/v2/events/events-by-contract-id", {"contractId": cid, "eventFormat": {"filtersByParty": flt, "verbose": False}}, self.auth,
+                              timeout=ACCEPTANCE_TIMEOUT)
+            archived = found["archived"]["archivedEvent"] if isinstance(found, dict) and found.get("archived") else None
+            if not isinstance(archived, dict) or type(archived.get("offset")) is not int:
+                return None
+            body = {"offset": archived["offset"], "updateFormat": {"includeTransactions": {
+                "eventFormat": {"filtersByParty": flt, "verbose": False}, "transactionShape": "TRANSACTION_SHAPE_LEDGER_EFFECTS"}}}
+            update = post_json(self.cfg.ledger_url + "/v2/updates/update-by-offset", body, self.auth, timeout=ACCEPTANCE_TIMEOUT)
+            events = update["update"]["Transaction"]["value"]["events"]
+            for event in events:
+                exercised = event.get("ExercisedEvent") if isinstance(event, dict) else None
+                exercised = exercised.get("value", exercised) if isinstance(exercised, dict) else None
+                if isinstance(exercised, dict) and exercised.get("contractId") == cid and exercised.get("consuming") and isinstance(exercised.get("choice"), str):
+                    return exercised["choice"]
+        except urllib.error.HTTPError as e:
+            e.close()
+        except (OSError, ValueError, RecursionError, KeyError, TypeError, AttributeError, http.client.HTTPException):
+            pass
+        return None
+
     def active_holdings(self, offset: int | None = None) -> list:
         """The token standard's holdings that the builder can see (as of `offset`, the ledger end by default): each one's contract id and view (owner,
         instrument, amount, lock, meta)."""
@@ -1480,6 +1522,30 @@ class Unread(Said):
     """A reason that says the builder could not find out (a Canton read that failed or timed out, a service that is down or backing off, a hosting lookup
     that got no answer), not that the leg has no Canton side. A block leaves the leg out for it, as for any reason; the leg check, which refuses a send
     only on a fact, never refuses on this one."""
+
+
+class HeldReason(Said):
+    """Why a held deposit's leg is left out for its transfer: `kind` is "gone" (the transfer is not active, or not visible to the builder) or "ending" (it ends inside the
+    margin). The instruction and its sender ride along, so that the second look before the Advance can hold the sender for a take-back or an end."""
+    kind = instruction = sender = None
+
+
+def held_reason(text: str, kind: str, held: dict) -> HeldReason:
+    reason = HeldReason(text)
+    reason.kind, reason.instruction, reason.sender = kind, held["instruction"], held["sender"]
+    return reason
+
+
+@dataclass(frozen=True)
+class HeldInfo:
+    """A held-deposit leg of a block: the transfer it accepts, its sender, the instrument (admin and id) and the transfer's end; `tx` the transaction that recorded it."""
+    instruction: str
+    held: str
+    sender: str
+    admin: str
+    instrument: str
+    end: datetime
+    tx: str = ""
 
 
 def stamp(t: datetime) -> str:
@@ -1837,10 +1903,18 @@ class PartyBlame:
         self.live: set = set()     # of them, the ones the blocks may carry meanwhile: the others wait
         self.trial_ends = 0.0      # a trial that finds nothing (the parties have no legs waiting) ends by itself
         self.silent = 0            # the timeouts in a row that held nobody back and put nobody on trial (`no_blame`)
+        self.instruments: dict = {}   # (admin, instrument id) -> when its hold ends: the held-deposit legs of an instrument whose admin's participant timed out, or whose accepts were refused
+        self.refused: dict = {}       # (admin, instrument id) -> {sender: when the sender's accept was refused}
 
     def expire(self, now: float) -> None:
         for party in [p for p, t in self.until.items() if t <= now]:
             del self.until[party]
+        for key in [k for k, t in self.instruments.items() if t <= now]:
+            del self.instruments[key]
+        for key in list(self.refused):
+            self.refused[key] = {s: t for s, t in self.refused[key].items() if t + self.cooldown > now}
+            if not self.refused[key]:
+                del self.refused[key]
         if self.suspects and now >= self.trial_ends:
             self.suspects, self.live = set(), set()
 
@@ -1854,6 +1928,41 @@ class PartyBlame:
         if party in self.suspects and party not in self.live:
             return Waiting(f"the party {party} waits: a block that carried its leg and others' did not get Canton's confirmations in time, and the parties are tried a few at a time")
         return None
+
+    @_locked
+    def instrument_reason(self, admin: str, instrument: str) -> "Waiting | None":
+        now = self.clock()
+        self.expire(now)
+        if (admin, instrument) in self.instruments:
+            return Waiting(f"the instrument {instrument} of {admin} is held back until {stamp(datetime.fromtimestamp(self.instruments[(admin, instrument)], timezone.utc))}: "
+                           f"a block that carried a deposit of it did not get its admin's confirmations in time, or its accepts were refused")
+        return None
+
+    @_locked
+    def hold_instrument(self, key: tuple) -> bool:
+        """Holds an instrument for the cool-down, the same each time (it does not double: every send of the coin is turned down meanwhile, and repeated timeouts of an
+        admin are for a person to look at). Returns whether it was newly held; one that is held is left as it is."""
+        now = self.clock()
+        self.expire(now)
+        if key in self.instruments:
+            return False
+        self.instruments[key] = now + self.cooldown
+        return True
+
+    @_locked
+    def accept_refused(self, key: tuple, sender: str) -> bool:
+        """The registry refused the accept of this sender's transfer of the instrument. Two different senders' refusals within one cool-down hold the
+        instrument (returns True when it is newly held); one sender's, however often, does not."""
+        now = self.clock()
+        self.expire(now)
+        self.refused.setdefault(key, {})[sender] = now
+        return len(self.refused[key]) >= 2 and self.hold_instrument(key)
+
+    @_locked
+    def held_instruments(self) -> list:
+        """The instruments held back now, for the status: [{"admin", "id", "until"}]."""
+        self.expire(self.clock())
+        return [{"admin": a, "id": i, "until": iso(t)} for (a, i), t in sorted(self.instruments.items())]
 
     @_locked
     def held(self) -> dict:
@@ -2126,13 +2235,13 @@ def write_json_file(path: Path, value: dict) -> None:
 
 def custody_plan(canton: "Canton", events: list, legs: list) -> list:
     """What the custody check needs of a block: for each expiring instrument it withdraws, [{"instrument", "withdrawn", "deposits"}] in base units, the
-    deposits being the block's DepositLegs of it. A ClaimLeg, a ReceiptLeg and a PayoutLeg move no holding, and the other legs cannot move these holdings
+    deposits being the block's DepositLegs and HeldLegs of it (a held leg's accept makes the gateway's holding as a deposit's allocation does). A ClaimLeg, a ReceiptLeg and a PayoutLeg move no holding, and the other legs cannot move these holdings
     (README.md, "Expiring instruments")."""
     rules = canton.expiry
     withdrawn: dict = {}
     deposits: dict = {}
     for event, leg in zip(events, legs) if rules is not None else ():
-        if leg.get("tag") not in ("WithdrawalLeg", "DepositLeg"):
+        if leg.get("tag") not in ("WithdrawalLeg", "DepositLeg", "HeldLeg"):
             continue
         instrument = canton.token(event)["instrumentId"]
         if rules.covers(instrument["admin"]):
@@ -2387,8 +2496,19 @@ class Canton:
         self.quota_limits = True   # whether a release is held to the withdrawal quota (match_legs sets it from its `limits`)
         self.lists: dict = {} if lists is None else lists   # name -> a list read from Canton for this block (the caller's dict, so that every pass of the block shares it), or the ListUnreadable that its read ended in (see `listed`)
         self.acceptances_read: set = set()   # (contract id, receiver) of the TwinAcceptance contracts that were read and count, for this block
+        self.held_legs: dict = {}   # id of a leg (the dict) -> the HeldInfo of a HeldLeg: the block's final legs give its held deposits' transfers, senders and ends
         self.deadlines: dict = {}   # deposit request contract id -> the settle-before time (UTC) of the allocation a DepositLeg used; the block's final legs give the earliest
         self.disclosed: dict = {}   # trade contract id -> the disclosed allocation of each venue trade a leg may use; the block's final legs pick which go with the Advance
+
+    def admin_problem(self, admin: str) -> "Said | None":
+        """The hosting rule for an instrument's admin, as for a sender; Canton Coin's admin is excepted, whose confirmations come from the Super Validators (it is the
+        admin that --expiring-instrument names)."""
+        if self.expiry is not None and self.expiry.covers(admin):
+            return None
+        return self.party_problem(admin)
+
+    def instrument_problem(self, admin: str, instrument: str) -> "Waiting | None":
+        return self.blame.instrument_reason(admin, instrument) if self.blame is not None else None
 
     def party_problem(self, *parties) -> "Said | None":
         """Why a leg that uses a contract of these parties is not taken, or None. The chain's own parties are the operator's and are not asked about. A party
@@ -2470,6 +2590,12 @@ class Canton:
 
     @property
     def receipts(self): return self.listed("receipts", lambda: self.active_if_uploaded(RECEIPT)) if self.ledger.cfg.receipts else []
+
+    @property
+    def held(self): return self.listed("held deposits", lambda: self.active_if_uploaded(HELD_DEPOSIT)) if self.ledger.cfg.held_deposits else []
+
+    @property
+    def transfers(self): return self.listed("transfer instructions", self.ledger.active_transfers)
 
     @property
     def rules(self) -> dict:
@@ -2595,6 +2721,14 @@ def deposit_leg(leg: LegEvent, canton: Canton, claimed: dict | None) -> dict:
             raise
         except NoCantonSide as e:
             problem = e
+    helds = [h for h in canton.held if h["depositId"] == leg.id and h["recipient"] == leg.account and names_chain(h, chain, "gateway")]
+    if helds:
+        try:
+            return held_leg(leg, canton, claimed, helds)
+        except ListUnreadable:
+            raise
+        except NoCantonSide as e:
+            problem = e
     claims = [c for c in canton.claims if c["claimId"] == leg.id and names_chain(c, chain, "gateway")]
     reserved = bool(claims) or any(t["claimId"] == leg.id and names_chain(t, chain, "gateway") for t in canton.trades)
     requests = [r for r in canton.requests if r["depositId"] == leg.id and r["recipient"] == leg.account and names_chain(r, chain, "gateway")]
@@ -2714,6 +2848,66 @@ def receipt_leg(leg: LegEvent, canton: Canton, claimed: dict | None, receipts: l
         claimed["receipts"].add(receipt["contractId"])
     leg_out = {"tag": "ReceiptLeg", "value": {"receipt": receipt["contractId"]}}
     canton.note_parties(leg_out)
+    return leg_out
+
+
+def held_leg(leg: LegEvent, canton: Canton, claimed: dict | None, helds: list) -> dict:
+    """A held deposit (a transfer to the gateway that the gateway noted and did not accept) settles a deposit when its token is the registered one of the EVM token, its
+    amount is the amount claimed, and its transfer is still active and visible, waits for the gateway, is of the held deposit's sender, amount and instrument, and does not
+    end within the settle margin. The leg accepts the transfer inside Advance, so it is settled once: one leg of a block can use a transfer. The sender's participant and the
+    instrument's admin confirm the block (the hosting rule, and the holds, apply to both); the admin's registry gives the accept's choice context."""
+    taken = None if claimed is None else claimed["instructions"]
+
+    def problem(h):
+        token = next((t for t in canton.tokens if t["contractId"] == h["gatewayToken"]), None)
+        if token is None or token["evmToken"] != leg.token or not names_chain(token, canton.chain, "gateway"):
+            return "the held deposit is for another token"
+        found = pin_problem(canton, token, h["recipient"], "deposit")
+        if found:
+            return found
+        if base_units(h["amount"]) != leg.amount:
+            return "the held deposit's amount is not the amount claimed"
+        gone = canton.transfers
+        if h["instruction"] not in gone:
+            return held_reason(f"the held deposit's transfer {h['instruction']} is not active, or not visible to the builder", "gone", h)
+        view = gone[h["instruction"]]
+        sent = view.get("transfer") if isinstance(view, dict) else None
+        if not isinstance(sent, dict):
+            return f"the participant shows no view of the transfer {h['instruction']}"
+        admin, instrument = token["instrumentId"]["admin"], token["instrumentId"]["id"]
+        if sent.get("instrumentId") != token["instrumentId"]:
+            return "the transfer is of another instrument than the token's"
+        if sent.get("receiver") != canton.chain["gateway"]:
+            return "the transfer is not to the gateway"
+        if sent.get("sender") != h["sender"]:
+            return "the transfer is of another sender than the held deposit notes"
+        if base_units(sent.get("amount")) != base_units(h["amount"]):
+            return "the transfer is of another amount than the held deposit notes"
+        status = view.get("status")
+        if not isinstance(status, dict) or status.get("tag") != "TransferPendingReceiverAcceptance":
+            return "the transfer is not waiting for its receiver"
+        try:
+            end = datetime.fromisoformat(sent["executeBefore"])
+        except (KeyError, TypeError, ValueError):
+            return "the transfer's end time cannot be read"
+        if end.tzinfo is None:
+            return "the transfer's end time cannot be read"
+        if canton.now + canton.settle_margin >= end:
+            return held_reason(f"the transfer {h['instruction']} ends at {end.isoformat()}, inside the settle margin of {canton.settle_margin.total_seconds():g} s", "ending", h)
+        return (deposit_floor_problem(canton, admin, leg.amount) or canton.instrument_problem(admin, instrument) or canton.party_problem(h["sender"])
+                or canton.admin_problem(admin)
+                or ("an earlier leg of this block accepts the same transfer" if taken is not None and h["instruction"] in taken else None))
+
+    held = first_fit(helds, problem, "")
+    token = next(t for t in canton.tokens if t["contractId"] == held["gatewayToken"])
+    admin, instrument = token["instrumentId"]["admin"], token["instrumentId"]["id"]
+    end = datetime.fromisoformat(canton.transfers[held["instruction"]]["transfer"]["executeBefore"])
+    leg_out = {"tag": "HeldLeg", "value": {"held": held["contractId"]}}
+    canton.note_parties(leg_out, held["sender"])   # the held deposit is Rome's own: the generic rule that holds a leg's parties for a contract that is gone does not apply to it
+    with_context(canton, leg_out, admin, lambda c, a: c.accept(a, held["instruction"]))
+    canton.held_legs[id(leg_out)] = HeldInfo(held["instruction"], held["contractId"], held["sender"], admin, instrument, end)
+    if claimed is not None:
+        claimed["instructions"].add(held["instruction"])
     return leg_out
 
 
@@ -3145,12 +3339,13 @@ def match_legs(canton: Canton, events: list, limits: bool = True) -> tuple:
     finders = {DEPOSIT: deposit_leg, WITHDRAWAL: withdrawal_leg, PAYMENT: payment_leg}
     canton.quota_limits = limits
     state = canton.quota if limits and any(e.kind == WITHDRAWAL for e in events) else None
-    for claimed in (None, {"allocations": set(), "instruments": set(), "claims": set(), "receipts": set(), "redeems": set(), "holdings": set(), "quota": {}, "payouts": {}}):
+    for claimed in (None, {"allocations": set(), "instruments": set(), "claims": set(), "receipts": set(), "instructions": set(), "redeems": set(), "holdings": set(), "quota": {}, "payouts": {}}):
         legs, missing = [], []
         canton.leg_context_bytes.clear()   # each pass counts the legs it keeps, and only those
         canton.leg_disclosed.clear()
         canton.leg_parties.clear()   # keyed by the id of a leg's dict, which a later leg can reuse once the first is freed
         canton.leg_owned.clear()
+        canton.held_legs.clear()
         for event in events:
             before = set(canton.leg_context_bytes)
             try:
@@ -3536,6 +3731,7 @@ class Built:
     extra_gateways: list = field(default_factory=list)   # Advance's extraGateways: an entry (address, accountNodes, storageNodes, legs) for each registered gateway
     deposit_deadline: datetime | None = None   # the earliest settle-before time among the allocations the block's deposit legs use; None when it has none
     leg_parties: dict = field(default_factory=dict)   # transaction hash -> the parties, other than the chain's own, whose participants must confirm the legs it recorded
+    held_legs: list = field(default_factory=list)   # a HeldInfo for each held-deposit leg of the block: the transfer it accepts, its sender, instrument and end, and the transaction that recorded it
     custody: list = field(default_factory=list)   # the custody check the block needs: [{"instrument", "withdrawn", "deposits"}] for each expiring instrument it withdraws
     matched_at: float = 0.0   # time.monotonic() when the block's legs were matched: the second look (`recheck_legs`) is made only when that was RECHECK_AFTER seconds ago or more
     events: list = field(default_factory=list)   # the Leg events of the block, in the order of its legs: matched again just before the Advance is sent (`recheck_legs`); empty: nothing to match
@@ -3767,12 +3963,13 @@ def build(cfg: Config, reth: Reth, chain: dict, head: str, exclude: set, prove_e
         parties = canton.leg_parties.get(id(leg), ())
         for cid in canton.leg_owned.get(id(leg), ()) if parties else ():
             leg_contracts.setdefault(cid, set()).update(parties)
+    held_legs = [dataclasses.replace(canton.held_legs[id(leg)], tx=event.tx) for event, leg in zip(events, legs) if id(leg) in canton.held_legs]
     return Built(n=n, chain=chain, head=head, payload=payload, block_hash=block_hash, header=header, txs=txs, legs=by_gateway.get("", []), leg_txs=leg_txs,
                  events=events, matched_at=matched_at, seen=[leg_seen(canton, leg) for leg in legs], leg_contracts={c: sorted(ps) for c, ps in leg_contracts.items()},
                  left_out=left_out, chosen=chosen, pairs=pairs, lost=lost, work=work, attempt_dir=attempt_dir,
                  account_nodes=account_nodes, storage_nodes=storage_nodes, checked_input=checked_input,
                  disclosed=venue_disclosed(legs, canton), extra_gateways=extra, leg_parties={tx: sorted(ps) for tx, ps in leg_parties.items()},
-                 custody=custody_plan(canton, events, legs),
+                 custody=custody_plan(canton, events, legs), held_legs=held_legs,
                  deposit_deadline=min((canton.deadlines[x["value"]["request"]] for x in legs if x.get("tag") == "DepositLeg"), default=None))
 
 
@@ -3902,6 +4099,35 @@ def leg_seen(canton: Canton, leg: dict) -> LegSeen:
                    tuple(value.get("inputs") or ()), canton.leg_parties.get(id(leg), ()))
 
 
+def held_legs_json(built: Built) -> list:
+    return [{"tx": h.tx, "sender": h.sender, "admin": h.admin, "instrument": h.instrument} for h in built.held_legs]
+
+
+def named_word(contract: str, reason: str) -> bool:
+    return re.search(r"(?<![0-9A-Za-z_-])" + re.escape(contract) + r"(?![0-9A-Za-z_-])", reason) is not None
+
+
+def held_refusals(cfg: Config, built: Built, reason: str) -> list:
+    """What became of each held-deposit leg that Canton's refusal names (the transfer's contract id, or the held deposit's when a contract is not found), for the producer:
+    {"instruction", "sender", "admin", "instrument", "kind"}. A contract that is not found: the held deposit's own is the gateway's drop and holds nobody ("dropped"); the
+    transfer's is "withdrawn" when the sender took it back (the choice that archived it, read from the transaction's events) and "closed" for any other choice or one that
+    cannot be read (Rome's own reject, an admin's update, an accept outside the block). Any other refusal that names the transfer is its accept refused: "end" when the
+    transfer's end has come (the registry would not run it), else "accept"."""
+    gone, found = "CONTRACT_NOT_FOUND" in reason, []
+    for h in built.held_legs:
+        kind = None
+        if gone and named_word(h.held, reason):
+            kind = "dropped"
+        elif named_word(h.instruction, reason):
+            if not gone:
+                kind = "end" if utcnow() + LEDGER_MARGIN >= h.end else "accept"
+            else:
+                kind = "withdrawn" if Ledger(cfg).archiving_choice(built.chain["gateway"], h.instruction) == WITHDRAW_CHOICE else "closed"
+        if kind:
+            found.append({"instruction": h.instruction, "sender": h.sender, "admin": h.admin, "instrument": h.instrument, "kind": kind})
+    return found
+
+
 def named_leg_parties(built: Built, reason: str) -> list:
     """The parties of the legs that Canton's refusal names a contract of (as a whole word of its text), sorted."""
     named = set()
@@ -3912,6 +4138,12 @@ def named_leg_parties(built: Built, reason: str) -> list:
 
 
 RECHECK_AFTER = 5.0   # seconds: a block matched less long ago than this is sent as it is (a second look is a second read of the lists, and the Advance goes out about that soon after it anyway)
+
+
+def held_sender_blamed(ledger: "Ledger", chain: dict, reason: HeldReason) -> bool:
+    """Whether the sender of a held deposit whose transfer is gone, or ends, is held: for an end always, and for a transfer that is gone only when the sender took it back
+    (`TransferInstruction_Withdraw`, the sender's alone). Rome's own reject, an admin's update, any other choice and a choice that cannot be read hold nobody."""
+    return reason.kind == "ending" or ledger.archiving_choice(chain["gateway"], reason.instruction) == WITHDRAW_CHOICE
 
 
 def recheck_legs(cfg: Config, reth: Reth, built: Built) -> None:
@@ -3942,10 +4174,12 @@ def recheck_legs(cfg: Config, reth: Reth, built: Built) -> None:
     parties = sorted({p for was, now in changed if was.owned != now.owned for p in (*was.parties, *now.parties)})
     if parties and cfg.blame is not None:
         cfg.blame.hold(parties)
+    gone = [(event, reason) for event, reason in missing if not isinstance(reason, Unread)]
+    if cfg.blame is not None:   # a held deposit's sender is held for a take-back (by the choice that archived the transfer: Rome's own reject and an admin's update hold nobody) and for a transfer that ends
+        cfg.blame.hold(sorted({r.sender for _, r in gone if isinstance(r, HeldReason) and held_sender_blamed(Ledger(cfg), chain, r)}))
     if changed:
         was, now = changed[0]
         raise StaleLegs(f"a leg of block {built.n} is not the one that was proven: it used {', '.join(was.owned) or was.tag} and would now use {', '.join(now.owned) or now.tag}: the proof is dropped and the block is built again")
-    gone = [(event, reason) for event, reason in missing if not isinstance(reason, Unread)]
     if gone:
         event, reason = gone[0]
         raise StaleLegs(f"a leg of block {built.n} has no Canton side now: {reason}: the proof is dropped and the block is built again")
@@ -3957,6 +4191,11 @@ def prepare_submit(cfg: Config, reth: Reth, built: Built, proven: Proven, attemp
     is refused first (StaleProof): a proof that came late must never carry an expired deposit to Canton."""
     if built.deposit_deadline is not None and utcnow() + PROOF_MARGIN >= built.deposit_deadline:
         raise StaleProof(f"a deposit of block {built.n} can be settled until {built.deposit_deadline.isoformat()}, less than {PROOF_MARGIN.total_seconds():g} s from now: the proof is dropped and the block is built again")
+    late = sorted({h.sender for h in built.held_legs if utcnow() + PROOF_MARGIN >= h.end})
+    if late:   # the sender picks the transfer's end and may send the claim itself: a proof lost to it holds the sender
+        if cfg.blame is not None:
+            cfg.blame.hold(late)
+        raise StaleProof(f"a held deposit's transfer of block {built.n} ends less than {PROOF_MARGIN.total_seconds():g} s from now: the proof is dropped and the block is built again")
     recheck_legs(cfg, reth, built)
     n, chain, block_hash, header, txs, legs = built.n, built.chain, built.block_hash, built.header, built.txs, built.legs
     argument = {"headerHex": header.hex(), "txsHex": "" if txs == EMPTY_LIST else txs.hex(), "proofHex": proven.proof,
@@ -3972,6 +4211,8 @@ def prepare_submit(cfg: Config, reth: Reth, built: Built, proven: Proven, attemp
         report["lostTransactions"] = built.lost
     if built.leg_parties:
         report["legParties"] = built.leg_parties
+    if built.held_legs:   # for a timeout that names the admin of an instrument, which holds the instrument and not the senders
+        report["heldLegs"] = held_legs_json(built)
     # The ledger end before the submit: the command's own completion, whenever it comes, is after it.
     begin = Ledger(cfg).end()
     if built.custody:   # on disk before the command is: whoever finds the commit afterwards (a restart too) runs the custody check, and until then Canton Coin withdrawals wait
@@ -3979,7 +4220,7 @@ def prepare_submit(cfg: Config, reth: Reth, built: Built, proven: Proven, attemp
     # The command is on disk before it is sent: a process killed during the submit, an interrupt or a failing disk then leave the record
     # that makes the next start wait for the command instead of rewinding a block that may commit. Only a definite answer clears it.
     resolve = {"number": n, "hash": block_hash, "commandId": command_id, "begin": begin, "submittedAt": time.time(), "genesis": genesis_hash(reth),
-               **({"legParties": built.leg_parties} if built.leg_parties else {})}
+               **({"legParties": built.leg_parties} if built.leg_parties else {}), **({"heldLegs": held_legs_json(built)} if built.held_legs else {})}
     ref = {"run": attempt.journal.run_id, "attempt": attempt.seq} if attempt.journal is not None else {}   # as save_kept: an empty block has no kept file to say whose it is
     save_unresolved(cfg, {**resolve, **ref})
     attempt.event("submitted", command_id=command_id, argument_bytes=len(argument_text.encode()), **pinned(cfg))
@@ -4080,7 +4321,8 @@ def settle_reply(cfg: Config, reth: Reth, sub: Submission, reply: Reply, unknown
                 **({"timedOut": True, "timeoutCode": timeout_code(reason), **({"unresponsive": unresponsive} if unresponsive else {}), **({"reportedByParticipant": True} if reported else {})} if timed_out else {}),
                 **(gateway_evidence(cfg, sub) if GATEWAY_REFUSAL.search(reason) else {}),   # the entries the block carried and the registry as Canton holds it now, to tell a race from a forged sentence
                 **({"chainContract": sub.built.chain["contractId"]} if "CONTRACT_NOT_FOUND" in reason else {}),   # which contract is gone: the Advance's own chain contract, or another
-                **({"contractParties": parties} if "CONTRACT_NOT_FOUND" in reason and (parties := named_leg_parties(sub.built, reason)) else {})}   # another: the parties of the legs whose contract it is
+                **({"contractParties": parties} if "CONTRACT_NOT_FOUND" in reason and (parties := named_leg_parties(sub.built, reason)) else {}),   # another: the parties of the legs whose contract it is
+                **({"heldRefusals": refused} if sub.built.held_legs and (refused := held_refusals(cfg, sub.built, reason)) else {})}   # what became of the held-deposit legs the refusal names
     # Committed. After a lost reply the update id and offset are not known: null.
     report.update(updateId=answer.get("updateId"), completionOffset=answer.get("completionOffset"))
     # No traffic state is configured to measure from (a participant on the Canton Network has none): what the completion says it paid. With a state
@@ -4532,6 +4774,7 @@ class Producer:
                          "idle_ms": round(idle * 1000), "exclude_cooldown_seconds": cooldown, "timeout_no_blame_limit": no_blame_limit, "test": test, "traffic_read": bool(cfg.traffic_url),
                          **({"target_gas_limit": cfg.target_gas_limit} if cfg.target_gas_limit else {}),
                          **({"receipts": True} if cfg.receipts else {}),
+                         **({"held_deposits": True} if cfg.held_deposits else {}),
                          **({"payout_offers": True} if cfg.payout_offers else {}),
                          **({"expiring_instruments": list(cfg.expiring), "custody_floor_days": cfg.custody_floor_days, "custody_due_days": cfg.custody_due_days,
                              "custody_alert_days": cfg.custody_alert_days, "max_transfer_inputs": cfg.max_transfer_inputs} if cfg.expiring else {}),
@@ -4985,7 +5228,7 @@ class Producer:
         if not committed and info.get("timedOut"):   # the command did not get its confirmations: the parties of its legs are blamed as after an answered timeout
             carried = {p for ps in (u.get("legParties") or {}).values() if isinstance(ps, list) for p in ps if isinstance(p, str)}
             if carried:
-                self.timeout(info, carried)
+                self.timeout({**info, "heldLegs": u.get("heldLegs")}, carried)
         known = {"update_id": info.get("updateId"), "completion_offset": info.get("completionOffset")} if committed else {}
         self.journal.event("resolved", attempt=u.get("attempt"), outcome=report["resolved"], via=how, **known, **extra)
         if committed:
@@ -5066,6 +5309,22 @@ class Producer:
         code = result.get("timeoutCode")
         trusted = not result.get("reportedByParticipant")   # a participant that rejects chooses its words: they name nobody to blame
         named = result.get("unresponsive") if trusted else None
+        by_admin = {}   # the held-deposit legs of the block, by the instrument of each
+        for h in result.get("heldLegs") or []:
+            by_admin.setdefault((h["admin"], h["instrument"]), []).append(h)
+        admins = {key for key in by_admin if named and key[0] in named}
+        if admins:
+            # The admin's participant did not confirm: the instrument is held (flat, never doubling) and no user is tried for it, since a sender cannot make the admin's participant
+            # late. The senders of those legs are left out of what follows unless the mediator names them too.
+            for key in sorted(admins):
+                if self.blame.hold_instrument(key):
+                    self.journal.event("instrument_held", admin=key[0], instrument=key[1], until=iso(self.blame.instruments[key]),
+                                       reason="Canton's mediator names the instrument's admin among the parties that did not confirm in time")
+            quiet = {h["sender"] for key in admins for h in by_admin[key]} - set(named)
+            carried = carried - quiet
+            named = [p for p in named if all(p != key[0] for key in admins)]
+            if not named:
+                return
         held = self.blame.named(carried, named) if named else []   # the mediator says which parties did not confirm: only those of the block's legs are held back
         because = "Canton's mediator names it among the parties that did not confirm in time"
         if not held:
@@ -5108,6 +5367,22 @@ class Producer:
             self.previous_kept = set()
             self.limit_kept, self.limit_legs = (kept, legs) if why == "limit" else (set(), set())
             return
+        held = result.get("heldRefusals") if why is None else None
+        if held:
+            # Canton names the transfer of a held deposit (or the deposit): what it says of the transfer decides who is held, and no transaction is a suspect.
+            # A take-back, a refused accept and a transfer that ended hold the sender; a reject, an update and the gateway's own drop hold nobody. The accepts of two
+            # different senders that the registry refused within one cool-down hold their instrument.
+            self.previous_kept, self.limit_kept, self.limit_legs = set(), set(), set()
+            for r in held:
+                reasons = {"withdrawn": "the sender took the transfer back while its block was proven", "accept": "the registry refused the accept of its transfer",
+                           "end": "its transfer ended before the accept"}
+                if r["kind"] in reasons:
+                    for party in self.blame.hold([r["sender"]]):
+                        self.journal.event("party_held", party=party, until=iso(self.blame.until[party]), strikes=self.blame.strikes[party], reason=reasons[r["kind"]])
+                if r["kind"] == "accept" and self.blame.accept_refused((r["admin"], r["instrument"]), r["sender"]):
+                    self.journal.event("instrument_held", admin=r["admin"], instrument=r["instrument"], until=iso(self.blame.instruments[(r["admin"], r["instrument"])]),
+                                       reason="the registry refused the accepts of two different senders")
+            return
         blamed = result.get("contractParties") if why is None else None
         if blamed:
             # Canton names a contract of a leg of the block as gone: the legs' signers can archive it at will, so those parties are held back and the transactions are not suspects.
@@ -5142,6 +5417,7 @@ class Producer:
                              for h, u in sorted(self.excluded.items())],
                 "searchingForUnprovable": self.hunt and {"candidates": self.hunt["live"]},
                 "heldParties": self.blame.held(),
+                "heldInstruments": self.blame.held_instruments(),
                 "waitingToBeResolved": self.unresolved and {"number": self.unresolved["number"], "hash": self.unresolved["hash"],
                                                             "commandId": self.unresolved.get("commandId"), "why": self.unresolved.get("why")},
                 "lostTransactions": self.lost,
@@ -5890,6 +6166,10 @@ def parser() -> argparse.ArgumentParser:
                          "--custody-floor-days of holding life, a withdrawal leaves zero or at least that in the bridge and takes its inputs nearest expiry first, and every withdrawal's effect on custody is checked. Default: none")
     ap.add_argument("--receipts", action="store_true", default=os.environ.get("CZE_RECEIPTS", "") == "1",
                     help="a deposit may be settled by a Receipt, a transfer to the gateway that it accepted (also CZE_RECEIPTS=1), and the status file counts the open receipts and payouts. Needs package 0.6.0, pinned with --package-id. Default: off")
+    ap.add_argument("--held-deposits", action="store_true", default=os.environ.get("CZE_HELD_DEPOSITS", "") == "1",
+                    help="a deposit may be settled by a HeldLeg, which accepts the transfer to the gateway that the gateway noted (a HeldDeposit) inside the Advance (also CZE_HELD_DEPOSITS=1). "
+                         "The builder reads the held deposits and the pending transfers as the gateway (--read-as), asks the coin's registry for the accept's choice context, holds a sender that takes its "
+                         "transfer back or lets it end while the block is proven, and holds an instrument whose admin does not confirm. Needs package 0.8.0, pinned with --package-id. Default: off")
     ap.add_argument("--payout-offers", action="store_true", default=os.environ.get("CZE_PAYOUT_OFFERS", "") == "1",
                     help="a withdrawal is a payout leg (also CZE_PAYOUT_OFFERS=1): the gateway records a Payout that Rome pays after the block as a token standard transfer offer, so the receiver needs no standing acceptance "
                          "and no holdings or choice context are named. Needs package 0.6.0, pinned with --package-id. Default: off, a withdrawal is the 0.5.0 leg")
@@ -6083,7 +6363,7 @@ def main() -> int:
         if args.package_id is not None:
             cfg.package_id = check_package_id(args.package_id)
         cfg.unlabelled_deposits = args.unlabelled_deposits
-        cfg.receipts, cfg.payout_offers = args.receipts, args.payout_offers
+        cfg.receipts, cfg.payout_offers, cfg.held_deposits = args.receipts, args.payout_offers, args.held_deposits
         if not PROOF_MARGIN.total_seconds() <= args.settle_margin_seconds < 86400:
             raise BuilderError(f"--settle-margin-seconds is from {PROOF_MARGIN.total_seconds():g} (the check before an Advance is sent drops a proof that close to a deposit's time) to less than a day")
         cfg.settle_margin_seconds = args.settle_margin_seconds
