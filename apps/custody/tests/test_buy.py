@@ -1198,7 +1198,7 @@ class OffByDefault(unittest.TestCase):
     def test_with_nothing_on_the_worker_is_off_and_says_what_it_said_before(self):
         with contextlib.redirect_stderr(io.StringIO()) as err:
             code = intake.main([])
-        self.assertEqual((code, err.getvalue()), (0, "the custody worker is off: pass --intake and/or --payout-offers (or CZE_INTAKE=1, CZE_PAYOUT_OFFERS=1) to switch it on\n"))
+        self.assertEqual((code, err.getvalue()), (0, "the custody worker is off: pass --intake, --hold and/or --payout-offers (or CZE_INTAKE=1, CZE_HOLD=1, CZE_PAYOUT_OFFERS=1) to switch it on\n"))
 
     def test_the_settings_come_from_the_environment_too(self):
         env = {"CZE_BUY": "1", "CZE_VALIDATOR_PARTY": VALIDATOR, "CZE_BUY_PRICE": "20", "CZE_BUY_MIN": "20", "CZE_BUY_KEY_FILE": "/k", "CZE_MAX_META_BYTES": "512", "CZE_RETH_RPC_URL": "http://127.0.0.1:1"}
