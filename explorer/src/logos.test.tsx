@@ -121,7 +121,7 @@ describe("the gas coin's mark", () => {
 describe("the pages", () => {
   it("the token list shows each token's logo in its row, and the letters for one with none", async () => {
     const items = [tokenItem(0xb1, { logo: CC }), tokenItem(0xb2, { name: "Ostia Pass", symbol: "OPASS" })];
-    fakeApi(Object.assign(route({ tokenPages: () => reply({ ...page(items), derived: true, total: 2, counts: { "ERC-20": 2, "ERC-721": 0, "ERC-1155": 0 }, gatewayCount: 0 }) }), { routed: true }));
+    fakeApi(Object.assign(route({ tokenPages: () => reply({ ...page(items), derived: true, total: 2, counts: { "ERC-20": 2, "ERC-721": 0, "ERC-1155": 0 }, gatewayCount: 0, erc3643Count: 0 }) }), { routed: true }));
     renderApp("/tokens");
     const rows = within(await screen.findByRole("table", { name: "Tokens" })).getAllByRole("row").slice(1);
     expect(imgs(rows[0]!)[0]).toHaveAttribute("src", CC);

@@ -23,12 +23,13 @@ const PER = 25;
 const FEED = 10;
 const ZERO = "0x" + "00".repeat(20);
 const SORTS: { id: TokenSort; label: string }[] = [{ id: "holders", label: "Holders" }, { id: "transfers", label: "Transfers" }, { id: "newest", label: "Newest" }];
-type Tab = "all" | TokenStandard | "canton";
-const TABS: { id: Tab; label: string }[] = [{ id: "all", label: "All" }, { id: "ERC-20", label: "ERC-20" }, { id: "ERC-721", label: "ERC-721" }, { id: "ERC-1155", label: "ERC-1155" }, { id: "canton", label: "From Canton" }];
+type Tab = "all" | TokenStandard | "canton" | "erc3643";
+const TABS: { id: Tab; label: string }[] = [{ id: "all", label: "All" }, { id: "ERC-20", label: "ERC-20" }, { id: "ERC-721", label: "ERC-721" }, { id: "ERC-1155", label: "ERC-1155" }, { id: "erc3643", label: "ERC-3643" }, { id: "canton", label: "From Canton" }];
 
 function tabCount(id: Tab, d: TokenListPage | undefined): number | null {
   if (!d?.counts) return null;
   if (id === "canton") return d.gatewayCount;
+  if (id === "erc3643") return d.erc3643Count;
   return id === "all" ? d.counts["ERC-20"] + d.counts["ERC-721"] + d.counts["ERC-1155"] : d.counts[id];
 }
 
@@ -131,7 +132,7 @@ export function Tokens() {
   const [sort, setSort] = useState<TokenSort>("holders");
   const now = useNow();
   const st = useStatus().data;
-  const p = useTokenList({ sort, standard: tab === "all" || tab === "canton" ? undefined : tab, gateway: tab === "canton" }, PER, listPoll(false));
+  const p = useTokenList({ sort, standard: tab === "all" || tab === "canton" || tab === "erc3643" ? undefined : tab, gateway: tab === "canton", erc3643: tab === "erc3643" }, PER, listPoll(false));
   const d = p.data;
   const all = tabCount("all", d);
   const chain = st?.chainName;

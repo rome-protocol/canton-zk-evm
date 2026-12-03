@@ -74,9 +74,9 @@ export function Avatar({ t }: { t: Pick<TokenListItem, "address" | "name" | "sym
   return <TokenMark logo={t.logo} className="tok-av tok-av-img" fallback={disc} size={34} />;
 }
 
-type ListFilter = { sort: TokenSort; standard?: TokenStandard; gateway: boolean };
+type ListFilter = { sort: TokenSort; standard?: TokenStandard; gateway: boolean; erc3643?: boolean };
 
 /** The token list, a page at a time, with a known last page: the shared two-ended reader, over the token list's two ends. */
 export function useTokenList(f: ListFilter, per: number, refetchInterval: number | false) {
-  return useBothEnds<TokenListPage>(["tokens", f], per, (at, n) => getTokenList(f.sort, at, n, f.standard, f.gateway), (at, n) => getTokenListOldest(f.sort, at, n, f.standard, f.gateway), refetchInterval);
+  return useBothEnds<TokenListPage>(["tokens", f], per, (at, n) => getTokenList(f.sort, at, n, f.standard, f.gateway, f.erc3643), (at, n) => getTokenListOldest(f.sort, at, n, f.standard, f.gateway, f.erc3643), refetchInterval);
 }
