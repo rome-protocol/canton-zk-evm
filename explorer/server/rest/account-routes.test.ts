@@ -43,11 +43,11 @@ describe.skipIf(!TEST_URL)("the REST routes of accounts, contracts, tokens and l
   const txHash = (block: number, i: number) => chain.blocks[block - 1]!.block.transactions[i]!.hash;
   const sql = (text: string, values: unknown[] = []) => pool.query(text, values);
   /** Every page of a list, walked with a small limit: the rows in order, and that no row came twice. */
-  async function walk(path: string, param: "before" | "after", limit: number): Promise<Record<string, any>[]> { // eslint-disable-line @typescript-eslint/no-explicit-any
+  async function walk(path: string, param: "before" | "after", limit: number, accounts?: ReturnType<typeof createAccountRest>): Promise<Record<string, any>[]> { // eslint-disable-line @typescript-eslint/no-explicit-any
     const out: Record<string, any>[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
     let next: string | null = null;
     for (let turns = 0; turns < 200; turns++) {
-      const a = await get(`${path}${path.includes("?") ? "&" : "?"}limit=${limit}${next ? `&${param}=${next}` : ""}`);
+      const a = await get(`${path}${path.includes("?") ? "&" : "?"}limit=${limit}${next ? `&${param}=${next}` : ""}`, accounts);
       expect(a.status).toBe(200);
       const p = body(a);
       out.push(...p.items);
@@ -955,7 +955,7 @@ describe.skipIf(!TEST_URL)("the REST routes of accounts, contracts, tokens and l
         // With a standard: the ERC-3643 tokens of that standard, and their own total.
         expect(mine(body(await get("/api/tokens?erc3643=true&standard=ERC-20", on)).items)).toEqual(["T1"]);
         expect(body(await get("/api/tokens?erc3643=true&standard=ERC-721", on)).total).toBe(0);
-        for (const sort of ["holders", "transfers", "newest"]) expect(mine(await walk(`/api/tokens?erc3643=true&sort=${sort}`, "before", 1)).sort(), sort).toEqual(["T1", "T2"]);
+        for (const sort of ["holders", "transfers", "newest"]) expect(mine(await walk(`/api/tokens?erc3643=true&sort=${sort}`, "before", 1, on)).sort(), sort).toEqual(["T1", "T2"]);
         // The unfiltered list counts them too, and a switch that is off sees none.
         expect(body(await get("/api/tokens", on)).erc3643Count).toBe(2);
         expect(body(await get("/api/tokens")).erc3643Count).toBe(0);
