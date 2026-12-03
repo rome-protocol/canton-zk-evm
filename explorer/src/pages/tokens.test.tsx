@@ -9,7 +9,7 @@ import { addr, fakeApi, page, renderApp, reply, route, tokenItem, tokenTransfer,
 const LIST = [tokenItem(0xb1, { verified: true }), tokenItem(0xb2, { standard: "ERC-721", name: "Ostia Pass", symbol: "OPASS", decimals: null, totalSupply: "2", holderCount: 2, transferCount: 2 })];
 const COUNTS = { "ERC-20": 1, "ERC-721": 1, "ERC-1155": 0 };
 /** A page of the token list as /api/tokens answers it: the list's own total, each standard's count and the gateway's. */
-const list = (items: unknown[], over: Record<string, unknown> = {}) => reply({ ...page(items as never[], (over.next as string | null | undefined) ?? null), derived: true, total: 2, counts: COUNTS, gatewayCount: 0, ...over });
+const list = (items: unknown[], over: Record<string, unknown> = {}) => reply({ ...page(items as never[], (over.next as string | null | undefined) ?? null), derived: true, total: 2, counts: COUNTS, gatewayCount: 0, erc3643Count: 0, ...over });
 const FEED = [
   tokenTransfer(1, { methodId: "0xa9059cbb", token: addr(0xb1), amount: "100000000", block: 22 }),
   tokenTransfer(2, { methodId: "0xa1448194", token: addr(0xb2), standard: "ERC-721", amount: "1", tokenId: "3", from: "0x" + "00".repeat(20), block: 22 }),
@@ -59,6 +59,22 @@ describe("the tokens page to the screen", () => {
     await userEvent.click(tabs.getByRole("button", { name: "From Canton 4" }));
     await vi.waitFor(() => expect(calls).toContain("/api/tokens?sort=holders&limit=25&gateway=true"));
     expect(tabs.getByRole("button", { name: "From Canton 4" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("has an ERC-3643 tab with its count, which asks the list for the ERC-3643 tokens and shows them with the ERC-3643 mark", async () => {
+    const rta = tokenItem(0xb3, { name: "Rome Test Asset", symbol: "RTA", erc3643: true });
+    const calls = await open((p) => (p.includes("erc3643=true") ? list([rta], { total: 1, erc3643Count: 1 }) : list(LIST, { erc3643Count: 1 })));
+    const tabs = within(screen.getByRole("group", { name: "Show tokens" }));
+    expect(tabs.getByRole("button", { name: "ERC-3643 1" })).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(tabs.getByRole("button", { name: "ERC-3643 1" }));
+    await vi.waitFor(() => expect(calls).toContain("/api/tokens?sort=holders&limit=25&erc3643=true"));
+    await vi.waitFor(() => expect(rows()).toHaveLength(1));
+    expect(tabs.getByRole("button", { name: "ERC-3643 1" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(rows()[0]!).getByRole("link", { name: "Rome Test Asset" })).toBeInTheDocument();
+    expect(within(rows()[0]!).getByText("ERC-3643")).toBeInTheDocument();
+    // Its standard filter is not asked with it: an ERC-3643 token is an ERC-20 by the shape of its transfers.
+    expect(calls.filter((c) => c.includes("erc3643=true")).every((c) => !c.includes("standard="))).toBe(true);
+    expect(tabs.getByRole("button", { name: "All 2" })).toBeInTheDocument();
   });
 
   it("keeps the tab counts of every standard while one standard is shown", async () => {
@@ -329,7 +345,7 @@ describe("the tokens list that was there before", () => {
   });
 
   it("says nothing is listed yet, and that the list may be short while the explorer reads blocks", async () => {
-    fakeApi(route({ tokenPages: () => reply({ ...page([]), derived: false, total: 0, counts: { "ERC-20": 0, "ERC-721": 0, "ERC-1155": 0 }, gatewayCount: 0 }) }));
+    fakeApi(route({ tokenPages: () => reply({ ...page([]), derived: false, total: 0, counts: { "ERC-20": 0, "ERC-721": 0, "ERC-1155": 0 }, gatewayCount: 0, erc3643Count: 0 }) }));
     renderApp("/tokens");
     expect(await screen.findByText("The explorer has not read this far yet.")).toBeInTheDocument();
   });

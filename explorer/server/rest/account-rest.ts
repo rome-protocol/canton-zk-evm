@@ -487,14 +487,14 @@ export function createAccountRest(pool: Pool, own: Readonly<Record<string, strin
 
   /**
    * The token list: most holders, most transfers, or newest (by the block of its first transfer), then by address, after the key; of one standard and/or only the tokens the gateway wrapped
-   * when asked. `order` "asc" reads the same list from its other end (the key is then the one the page before it left), for the last page: each index is read backward.
+   * when asked, or only the ERC-3643 ones (`rwa`: the tokens whose `erc3643` is true; none while the ERC-3643 switch is off). `order` "asc" reads the same list from its other end (the key is then the one the page before it left), for the last page: each index is read backward.
    */
-  async function tokens(sort: TokenSort, before: Key | null, limit: number, standard: TokenStandard | null = null, gateway = false, order: "desc" | "asc" = "desc"): Promise<TokenItem[]> {
+  async function tokens(sort: TokenSort, before: Key | null, limit: number, standard: TokenStandard | null = null, gateway = false, order: "desc" | "asc" = "desc", rwa = false): Promise<TokenItem[]> {
     const column = { holders: "tk.holder_count", transfers: "tk.transfer_count", newest: "tk.first_transfer_block" }[sort];
     const [x, y] = before ?? [null, null];
     const [past, dir] = order === "desc" ? ["<", "desc"] : [">", "asc"];
     const values: unknown[] = [x, y === null ? null : bytes(y as string), limit + 1];
-    const more = [standard === null ? "" : (values.push(standard), `and tk.standard = $${values.length}`), gateway ? "and tk.gateway_wrapped" : ""].filter(Boolean).join(" ");
+    const more = [standard === null ? "" : (values.push(standard), `and tk.standard = $${values.length}`), gateway ? "and tk.gateway_wrapped" : "", rwa ? `and ${trexTest(values)}` : ""].filter(Boolean).join(" ");
     const rows = await query(
       `select ${tokenSelect} ${tokenFrom} where ($1::bigint is null or (${column}, tk.address) ${past} ($1::bigint, $2::bytea)) ${more} order by ${column} ${dir}, tk.address ${dir} limit $3`,
       values,
@@ -502,13 +502,25 @@ export function createAccountRest(pool: Pool, own: Readonly<Record<string, strin
     return rows.map(tokenItem);
   }
 
-  /** How many tokens each standard has, and how many of those the gateway wrapped (a standard with none is 0), from one grouped count of the tokens table, which is small: the list's tabs and totals. */
-  async function tokenCounts(): Promise<{ counts: Record<TokenStandard, number>; gateway: Record<TokenStandard, number> }> {
-    const counts = { "ERC-20": 0, "ERC-721": 0, "ERC-1155": 0 }, gateway = { "ERC-20": 0, "ERC-721": 0, "ERC-1155": 0 };
-    for (const r of await query("select standard, count(*) as n, count(*) filter (where gateway_wrapped) as g from tokens group by standard")) {
-      if (r.standard in counts) { counts[r.standard as TokenStandard] = Number(r.n); gateway[r.standard as TokenStandard] = Number(r.g); }
+  /**
+   * The SQL test for "this token is an ERC-3643", the same as `erc3643` in an item: it has a T-REX proxy among the indexer's proxies, or the setting lists it. The listed addresses are added to `values`,
+   * the query's parameters. With the switch off no token is one, and the proxies table is not asked.
+   */
+  function trexTest(values: unknown[], alias = "tk"): string {
+    if (!erc3643.on) return "false";
+    values.push([...erc3643.listed].map(bytes));
+    return `(exists (select 1 from proxies p where p.proxy = ${alias}.address and p.kind = 'trex') or ${alias}.address = any($${values.length}::bytea[]))`;
+  }
+
+  /** How many tokens each standard has, how many of those the gateway wrapped and how many are ERC-3643 (a standard with none is 0), from one grouped count of the tokens table, which is small: the list's tabs and totals. */
+  async function tokenCounts(): Promise<{ counts: Record<TokenStandard, number>; gateway: Record<TokenStandard, number>; erc3643: Record<TokenStandard, number> }> {
+    const zero = () => ({ "ERC-20": 0, "ERC-721": 0, "ERC-1155": 0 });
+    const counts = zero(), gateway = zero(), rwa = zero(), values: unknown[] = [];
+    const isRwa = trexTest(values, "tokens");
+    for (const r of await query(`select standard, count(*) as n, count(*) filter (where gateway_wrapped) as g, count(*) filter (where ${isRwa}) as r from tokens group by standard`, values)) {
+      if (r.standard in counts) { counts[r.standard as TokenStandard] = Number(r.n); gateway[r.standard as TokenStandard] = Number(r.g); rwa[r.standard as TokenStandard] = Number(r.r); }
     }
-    return { counts, gateway };
+    return { counts, gateway, erc3643: rwa };
   }
 
   async function token(a: string): Promise<TokenDetail | undefined> {

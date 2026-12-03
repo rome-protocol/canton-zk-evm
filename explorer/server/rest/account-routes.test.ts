@@ -30,24 +30,24 @@ describe.skipIf(!TEST_URL)("the REST routes of accounts, contracts, tokens and l
   let db: TestDatabase, pool: Pool, chain: ReturnType<typeof makeChain>;
   const balances = new Map<string, bigint>();
   const asked: [string, number][] = [];
-  const get = async (target: string): Promise<Answer> => {
+  const get = async (target: string, accounts?: ReturnType<typeof createAccountRest>): Promise<Answer> => {
     const config = loadConfig({ READER_PARTY: "reader::1220" + "11".repeat(32), PINS_FILE: "pins.txt" }, () => settings);
     const reth = {
       code: async () => "0x6080", token: async () => null, block: async () => undefined, transaction: async () => null,
       balanceAt: async (a: string, n: number) => (asked.push([a, n]), balances.get(a) ?? 0n),
     } as unknown as Reth;
-    return createApi({ config, reth, ledger: { ledgerEnd: async () => 1 } as never, chain: createChainDb(pool), accounts: createAccountRest(pool) })("GET", target);
+    return createApi({ config, reth, ledger: { ledgerEnd: async () => 1 } as never, chain: createChainDb(pool), accounts: accounts ?? createAccountRest(pool) })("GET", target);
   };
   const body = (a: Answer) => a.body as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
   const setCursor = (n: number) => pool.query("update cursors set position = $1 where stream = 'derive'", [n]);
   const txHash = (block: number, i: number) => chain.blocks[block - 1]!.block.transactions[i]!.hash;
   const sql = (text: string, values: unknown[] = []) => pool.query(text, values);
   /** Every page of a list, walked with a small limit: the rows in order, and that no row came twice. */
-  async function walk(path: string, param: "before" | "after", limit: number): Promise<Record<string, any>[]> { // eslint-disable-line @typescript-eslint/no-explicit-any
+  async function walk(path: string, param: "before" | "after", limit: number, accounts?: ReturnType<typeof createAccountRest>): Promise<Record<string, any>[]> { // eslint-disable-line @typescript-eslint/no-explicit-any
     const out: Record<string, any>[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
     let next: string | null = null;
     for (let turns = 0; turns < 200; turns++) {
-      const a = await get(`${path}${path.includes("?") ? "&" : "?"}limit=${limit}${next ? `&${param}=${next}` : ""}`);
+      const a = await get(`${path}${path.includes("?") ? "&" : "?"}limit=${limit}${next ? `&${param}=${next}` : ""}`, accounts);
       expect(a.status).toBe(200);
       const p = body(a);
       out.push(...p.items);
@@ -885,16 +885,16 @@ describe.skipIf(!TEST_URL)("the REST routes of accounts, contracts, tokens and l
     });
   });
   describe("tokens: the standard filter, the counts, who made each, and the supply of a holding; token transfers as CSV", () => {
-    const tokenKeys = [...F.derivedPage, "total", "counts", "gatewayCount"];
+    const pageFields = [...F.tokenPage];
     const ts = async (block: number) => Number((await sql("select extract(epoch from timestamp)::bigint as ts from blocks where number = $1", [block])).rows[0].ts);
 
     it("tells the list's total and each standard's count, which a filter does not change, and keeps to the standard asked", async () => {
       const all = body(await get("/api/tokens"));
-      same(all, tokenKeys);
+      same(all, pageFields);
       expect(all.counts).toEqual({ "ERC-20": 1, "ERC-721": 0, "ERC-1155": 1 });
       expect(all.total).toBe(2);
       const only = body(await get("/api/tokens?standard=ERC-1155"));
-      same(only, tokenKeys);
+      same(only, pageFields);
       expect(only.items.map((t: { address: string }) => NAMES[t.address])).toEqual(["T2"]);
       expect(only.total).toBe(1);
       expect(only.counts).toEqual(all.counts);
@@ -918,7 +918,7 @@ describe.skipIf(!TEST_URL)("the REST routes of accounts, contracts, tokens and l
         expect(all.counts).toEqual(before.counts);
         expect(all.total).toBe(2);
         const g = body(await get("/api/tokens?gateway=true"));
-        same(g, tokenKeys);
+        same(g, pageFields);
         expect(mine(g.items)).toEqual(["T2"]);
         expect(g.total).toBe(1);
         expect(g.gatewayCount).toBe(1);
@@ -931,6 +931,37 @@ describe.skipIf(!TEST_URL)("the REST routes of accounts, contracts, tokens and l
         for (const sort of ["holders", "transfers", "newest"]) expect(mine(await walk(`/api/tokens?gateway=true&sort=${sort}`, "before", 1)), sort).toEqual(["T2"]);
       } finally { await sql("update tokens set gateway_wrapped = false where address = $1", [who(0xb2)]); }
       for (const v of ["false", "1", "TRUE", ""]) expect((await get(`/api/tokens?gateway=${v}`)).status, v).toBe(400);
+    });
+
+    it("counts the ERC-3643 tokens, keeps the list to them with erc3643=true (a T-REX proxy or the setting's list), and leaves the other counts alone", async () => {
+      const off = body(await get("/api/tokens"));
+      expect(off.erc3643Count).toBe(0);
+      expect(body(await get("/api/tokens?erc3643=true")).items).toEqual([]);
+      const on = createAccountRest(pool, {}, undefined, {}, { on: true, listed: new Set([T2]) });
+      // With the switch on and no T-REX proxy, only the token the setting lists is one.
+      const listed = body(await get("/api/tokens?erc3643=true", on));
+      same(listed, pageFields);
+      expect(mine(listed.items)).toEqual(["T2"]);
+      expect(listed.total).toBe(1);
+      expect(listed.erc3643Count).toBe(1);
+      expect(listed.counts).toEqual(off.counts);
+      await sql("insert into proxies (proxy, kind, implementation, beacon, checked_block) values ($1, 'trex', $2, $2, 3)", [who(0xb1), who(0xa3)]);
+      try {
+        const both = body(await get("/api/tokens?erc3643=true", on));
+        expect(mine(both.items).sort()).toEqual(["T1", "T2"]);
+        expect(both.total).toBe(2);
+        expect(both.erc3643Count).toBe(2);
+        expect(both.items.every((t: { erc3643: boolean; standard: string }) => t.erc3643 && (t.standard === "ERC-20" || t.standard === "ERC-1155"))).toBe(true);
+        // With a standard: the ERC-3643 tokens of that standard, and their own total.
+        expect(mine(body(await get("/api/tokens?erc3643=true&standard=ERC-20", on)).items)).toEqual(["T1"]);
+        expect(body(await get("/api/tokens?erc3643=true&standard=ERC-721", on)).total).toBe(0);
+        for (const sort of ["holders", "transfers", "newest"]) expect(mine(await walk(`/api/tokens?erc3643=true&sort=${sort}`, "before", 1, on)).sort(), sort).toEqual(["T1", "T2"]);
+        // The unfiltered list counts them too, and a switch that is off sees none.
+        expect(body(await get("/api/tokens", on)).erc3643Count).toBe(2);
+        expect(body(await get("/api/tokens")).erc3643Count).toBe(0);
+      } finally { await sql("delete from proxies where proxy = $1", [who(0xb1)]); }
+      for (const v of ["false", "1", "TRUE", ""]) expect((await get(`/api/tokens?erc3643=${v}`)).status, v).toBe(400);
+      expect((await get("/api/tokens?erc3643=true&gateway=true")).status).toBe(400);
     });
 
     it("pages the list oldest first with order=asc and after, for its last page, in each order and with each filter", async () => {
