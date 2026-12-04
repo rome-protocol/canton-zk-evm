@@ -7,9 +7,16 @@
 # The version, its commit, the checksum of its installer and the Rust toolchain release with its checksum come from PINS,
 # and so do the SHA-256 of the release binaries and of the proving key. ZISK_ARTIFACTS_DIR may name a folder that already
 # holds those four files and our PLONK key (see below).
+#
+# CZE_INSTALL_PLONK_KEY=1 (the default) installs our PLONK key, as before. CZE_INSTALL_PLONK_KEY=0 leaves it out: nothing is copied, downloaded or
+# built for it (no 19 GB ptau, no 60 GB build), and a PLONK key that is already installed is left as it is. Such a machine makes STARK proofs only
+# (prove-one.sh with CZE_PROOF_KIND=stark, a worker started with CZE_PROVER_SNARK=0). Any other value is refused.
 set -euo pipefail
 # shellcheck disable=SC1091
 . "$(dirname "$0")/common.sh"
+
+INSTALL_PLONK_KEY=${CZE_INSTALL_PLONK_KEY:-1}
+case "$INSTALL_PLONK_KEY" in 0 | 1) ;; *) fail "CZE_INSTALL_PLONK_KEY must be 0 or 1, not '$INSTALL_PLONK_KEY'" ;; esac
 
 if [ "${ZISK_CPU_ONLY:-0}" = 1 ]; then ZISKUP_BUILD=--cpu; else
   command -v nvidia-smi >/dev/null || fail "no NVIDIA driver: nvidia-smi is missing"
@@ -95,7 +102,9 @@ sudo ln -sf "$ZISK_DIR/node-deps/node_modules/.bin/snarkjs" "$SNARKJS_LINK"
 # matter and the others of the list (22 files, prover/zisk-<version>-plonk-key.sha256; check_plonk_key_list) must match before the key is put in place: a
 # copy or a download is checked where it is, and a key that is built here is checked by build-plonk-key.sh against the same list.
 PLONK_LIST=$ROOT/prover/zisk-$ZISK_VERSION-plonk-key.sha256
-if check_plonk_key_list "$ZISK_DIR/provingKeySnark" "$PLONK_LIST" 2>/dev/null; then
+if [ "$INSTALL_PLONK_KEY" = 0 ]; then
+  echo "PLONK key: not installed (CZE_INSTALL_PLONK_KEY=0)"
+elif check_plonk_key_list "$ZISK_DIR/provingKeySnark" "$PLONK_LIST" 2>/dev/null; then
   echo "PLONK key: already installed, files match $(basename "$PLONK_LIST")"
 else
   KEPT=${ZISK_PLONK_KEY_DIR:-$ART/provingKeySnark}
