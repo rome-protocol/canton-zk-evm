@@ -14,7 +14,7 @@ Ostia is early code. Please read the Status section of the [README](README.md) f
 
 - the code, and ZisK 1.4.0-alpha that it builds on, have not been audited;
 - it runs on Canton Network TestNet, with a public RPC, explorer, API and faucet at `ostia.testnet.romeprotocol.xyz`, and tROME is a test coin with no value;
-- the gateway party, which holds the Canton tokens locked for their wrapped forms, is hosted on the operator's participant, so whoever runs that participant can move the locked tokens; on DevNet that one participant hosts every Ostia party, and its one sidecar is the only confirmer (threshold 1). A second participant is up with its own sidecar but hosts no party, and a 2-of-2 confirmation is not switched on, so the confirmer is still a single point of trust;
+- the gateway party, which holds the Canton tokens locked for their wrapped forms, is hosted on the operator's participant, so whoever runs that participant can move the locked tokens; on TestNet the operator and the confirmer are on one participant (the same namespace), and the confirmer is the only one (threshold 1), so it is a single point of trust;
 - there is no bug bounty, and nothing here should be used for anything of value.
 
 Because of this, some weaknesses are known and written down in the READMEs and in `docs/DESIGN.md`. A report that repeats one of them is still welcome, but it is not a new finding.
@@ -46,5 +46,5 @@ Problems in the code of this repository, and in the public services Rome runs fr
 - Weaknesses in third-party code we use (ZisK, reth, Canton, the Daml SDK, npm packages and Rust crates). Please report those to their own projects. If our use of them is the problem, report it to us.
 - The copy of zisk-eth-client in `guest/`, apart from the two changes marked `canton-zk-evm change` in the code (see `guest/README.md`).
 - Attacks that need the operator's machine, keys or participant, which the Status section already says are trusted in this release.
-- Denial of service against a local test network or the public DevNet services, and findings that need a change to the pinned versions or a modified `PINS` file.
+- Denial of service against a local test network or the public TestNet services, and findings that need a change to the pinned versions or a modified `PINS` file.
 - Reports with no way to reproduce them, or from automated scanners without a demonstrated effect.
