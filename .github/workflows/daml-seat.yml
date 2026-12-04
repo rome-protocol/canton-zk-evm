@@ -1,0 +1,66 @@
+name: daml-seat
+
+on:
+  pull_request:
+    paths: ["daml-seat/**", "tests/seat_network.sh", "tests/seat_network/**", "network/canton/fetch.sh", "network/canton/fetch-jar.sh", "network/canton/dar-id.sh", "network/canton/check-damlc.sh", "network/canton/check-sdk-damlc.sh", "PINS", ".github/workflows/daml-seat.yml"]
+  push:
+    branches: [main]
+    paths: ["daml-seat/**", "tests/seat_network.sh", "tests/seat_network/**", "network/canton/fetch.sh", "network/canton/fetch-jar.sh", "network/canton/dar-id.sh", "network/canton/check-damlc.sh", "network/canton/check-sdk-damlc.sh", "PINS", ".github/workflows/daml-seat.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  # The package on the Daml SDK of its daml.yaml, in the stub form (Daml Script cannot make an external call).
+  seat-script:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: The package uses no type of canton-zk-evm and no token-standard package
+        run: |
+          if grep -v '^ *#' daml-seat/daml.yaml daml-seat/test/daml.yaml daml-seat/caller/daml.yaml | grep -qE 'canton-zk-evm|splice-api|splice-test'; then echo 'ostia-seat must not depend on canton-zk-evm or a token-standard package' >&2; exit 1; fi
+          if grep -rE '^import +(qualified +)?(Zk|Splice)\.' daml-seat/src daml-seat/sidecar daml-seat/caller/src daml-seat/test/src; then echo 'ostia-seat must not import a module of canton-zk-evm or of a token-standard package' >&2; exit 1; fi
+      - name: Shellcheck the package's scripts
+        run: shellcheck daml-seat/*.sh
+      - name: Install dpm and the pinned Daml SDK
+        env:
+          # SDK 3.5.12 (the sdk-version in daml-seat/daml.yaml): the publisher's SHA256 for dpm-3.5.12-linux-amd64.tar.gz, as its package registry lists it.
+          SDK_SHA256: af3cb2f3e3a2f99e8733f618383f7f7c2bf58fa63417911c7f73c34fe69b7b63
+        run: |
+          version=$(sed -n 's/^sdk-version: *//p' daml-seat/daml.yaml)
+          bundle="dpm-${version}-linux-amd64.tar.gz"
+          curl -SLf --retry 3 -o "$RUNNER_TEMP/$bundle" "https://artifactregistry.googleapis.com/download/v1/projects/da-images/locations/europe/repositories/public-generic/files/dpm-sdk:${version}:${bundle}:download?alt=media"
+          echo "$SDK_SHA256  $RUNNER_TEMP/$bundle" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/sdk"
+          tar xzf "$RUNNER_TEMP/$bundle" -C "$RUNNER_TEMP/sdk" --strip-components 1
+          "$RUNNER_TEMP/sdk/bin/dpm" bootstrap "$RUNNER_TEMP/sdk"
+          echo "$HOME/.dpm/bin" >> "$GITHUB_PATH"
+      - name: Build the stub-form DAR and run the Daml Script tests
+        run: daml-seat/test.sh
+
+  # The real form on the pinned Canton and Daml toolchain (PINS): the same Daml Script tests on LF 2.4, then the three-participant test,
+  # where the seat's own participant makes the external calls and holds the seat package alone.
+  seat-network:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CZE_TOOLS_DIR: ${{ github.workspace }}/../tools
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install the pinned Daml toolchain (every download is checked against PINS)
+        run: network/canton/fetch.sh
+      - name: Run the Daml Script tests on the pinned toolchain (the one the network runs)
+        run: |
+          . ./PINS
+          export DPM_HOME=$CZE_TOOLS_DIR/dpm DPM_REGISTRY PATH="$CZE_TOOLS_DIR/bin:$PATH"
+          SDK_VERSION=$DAML_SDK_VERSION TARGET=$DAML_TARGET daml-seat/test.sh
+      - name: Three participants, the seat package alone on the seats' participants
+        run: tests/seat_network.sh

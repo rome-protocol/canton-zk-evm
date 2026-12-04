@@ -1,0 +1,46 @@
+-- TEST ONLY. A stand-in for canton-zk-evm's Advance and Checkpoint, which are written in that package against this one: a contract
+-- of the operator whose choices exercise Check and CheckFold on each Seat they are given, as Advance and Checkpoint do, and return
+-- the parties that answered. It is never uploaded to a TestNet, a DevNet or a MainNet participant.
+module Ostia.SeatCaller where
+
+import Ostia.Seat
+import Ostia.SeatSidecar
+
+template SeatCaller
+  with
+    operator : Party
+  where
+    signatory operator
+
+    nonconsuming choice CallCheck : [Party]
+      with
+        seats : [ContractId Seat]
+        blockNumber : Int
+        verb : Text
+        verifyLine : Text
+        legsInputs : [Text]
+      controller operator
+      do forA seats $ \s -> exercise s Check with blockNumber, verb, verifyLine, legsInputs
+
+    -- As Advance does: the operator's own call of the verb first, in its own view, which the seat never sees; then the same Check on each seat.
+    nonconsuming choice CallCheckAfterOwnCall : [Party]
+      with
+        seats : [ContractId Seat]
+        blockNumber : Int
+        verb : Text
+        verifyLine : Text
+        legsInputs : [Text]
+      controller operator
+      do
+        own <- lineCall verb verifyLine
+        assertMsg ("the operator's own call was refused: " <> own) (isOk own)
+        forA seats $ \s -> exercise s Check with blockNumber, verb, verifyLine, legsInputs
+
+    nonconsuming choice CallCheckFold : [Party]
+      with
+        seats : [ContractId Seat]
+        firstNumber : Int
+        count : Int
+        verifyFoldLine : Text
+      controller operator
+      do forA seats $ \s -> exercise s CheckFold with firstNumber, count, verifyFoldLine

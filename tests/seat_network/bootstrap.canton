@@ -1,0 +1,36 @@
+// Brings the seat test's network up: starts the nodes, bootstraps the synchronizer, connects the three participants, creates the
+// parties and the Ledger API users, and uploads the DARs. Rome's participant gets the seat package and the stand-in caller (a test
+// package); each seat's participant gets the seat package ALONE, which is what the test is about.
+// $SEAT_DAR is the external form of ostia-seat, $CALLER_DAR the stand-in caller built against it, $WORK the test's folder.
+
+val work = sys.env("WORK")
+val seatDar = sys.env("SEAT_DAR")
+val callerDar = sys.env("CALLER_DAR")
+
+nodes.local.start()
+bootstrap.synchronizer_local()
+
+val expectedProtocolVersion = sys.env.getOrElse("CANTON_PROTOCOL_VERSION", sys.error("set CANTON_PROTOCOL_VERSION (PINS has it)")).toInt
+val protocolVersion = sequencer1.synchronizer_parameters.static.get().protocolVersion.toProtoPrimitive
+if (protocolVersion != expectedProtocolVersion) sys.error(s"the synchronizer runs protocol version $protocolVersion, not $expectedProtocolVersion")
+println(s"SYNCHRONIZER PROTOCOL VERSION $protocolVersion")
+
+Seq(operator, seata, seatb).foreach { p =>
+  p.synchronizers.connect_local(sequencer1, alias = "da")
+}
+
+val operatorParty = operator.parties.enable("operator")
+val seataParty = seata.parties.enable("seata")
+val seatbParty = seatb.parties.enable("seatb")
+operator.ledger_api.users.create("operator", actAs = Set(operatorParty), primaryParty = Some(operatorParty))
+seata.ledger_api.users.create("seata", actAs = Set(seataParty), primaryParty = Some(seataParty))
+seatb.ledger_api.users.create("seatb", actAs = Set(seatbParty), primaryParty = Some(seatbParty))
+
+operator.dars.upload(seatDar, vetAllPackages = true, synchronizeVetting = true)
+operator.dars.upload(callerDar, vetAllPackages = true, synchronizeVetting = true)
+seata.dars.upload(seatDar, vetAllPackages = true, synchronizeVetting = true)
+seatb.dars.upload(seatDar, vetAllPackages = true, synchronizeVetting = true)
+
+val lines = Seq(s"operator ${operatorParty.toProtoPrimitive}", s"seata ${seataParty.toProtoPrimitive}", s"seatb ${seatbParty.toProtoPrimitive}")
+java.nio.file.Files.writeString(java.nio.file.Path.of(work, "parties.txt"), lines.mkString("", "\n", "\n"))
+println("SEAT NETWORK DONE")
