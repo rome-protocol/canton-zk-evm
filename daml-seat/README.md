@@ -23,7 +23,7 @@ nonconsuming choice CheckFold (controller operator)
   returns Party          -- the seat's party
 ```
 
-`Check` makes the call `verb` (today `verify3`, the STARK check of a block) with `verifyLine` as the sidecar's line, then one `legs` call for each entry of `legsInputs` (hexed with the same builtin, `DA.Crypto.Text.toHex`, that `canton-zk-evm` uses). `CheckFold` makes the `verifyFold` call with `verifyFoldLine`. The extension id is `canton-zk-evm`, so it is the same configuration line as Rome's own node has. The verb is taken from the caller, so a new proof kind needs no new version of this package: the seat's own sidecar decides which verbs and kinds it answers.
+`Check` makes the call `verb` (today `verify3`, the STARK check of a block) with `verifyLine` as the sidecar's line, then one `legs` call for each entry of `legsInputs` (a block carries at least one entry: an empty list is refused, and so is a `verify3` answer without a state root) (hexed with the same builtin, `DA.Crypto.Text.toHex`, that `canton-zk-evm` uses). `CheckFold` makes the `verifyFold` call with `verifyFoldLine`. The extension id is `canton-zk-evm`, so it is the same configuration line as Rome's own node has. The verb is taken from the caller, so a new proof kind needs no new version of this package: the seat's own sidecar decides which verbs and kinds it answers.
 
 Each call must answer `ok`, or the choice aborts. Beyond that the choices compare the answer's own fields with their arguments, so the seat's ledger cannot record a check for a block the sidecar did not check (numbers are compared as whole numbers, so a zero-padded number is the same number):
 
@@ -56,7 +56,7 @@ The only difference is the module `Ostia.SeatSidecar` (`sidecar/<form>.daml`).
 
 ## How it is tested
 
-- `test.sh` runs `test/src/SeatTest.daml` on the stub form: the proposal, who may accept, decline and withdraw; that a seat needs both signatures; each refusal of `Check` and `CheckFold` (a `no`, a malformed or bare answer, an unknown verb, another block number, a refused leg, legs of another state root than the proof's); that the operator alone may exercise the choices; several seats in one list; and what a stale `Seat` id does (below). CI runs it on the SDK of `daml.yaml` and on the pinned toolchain (LF 2.4).
+- `test.sh` runs `test/src/SeatTest.daml` on the stub form: the proposal, who may accept, decline and withdraw; that a seat needs both signatures; each refusal of `Check` and `CheckFold` (a `no`, a malformed or bare answer, an unknown verb, another block number, a refused leg, legs of another state root than the proof's, no legs at all, an answer without a state root); that the operator alone may exercise the choices; several seats in one list; and what a stale `Seat` id does (below). CI runs it on the SDK of `daml.yaml` and on the pinned toolchain (LF 2.4).
 - `tests/seat_network.sh` runs three participants on one synchronizer on the pinned Canton: Rome's, with a test-only stand-in for `Advance` and `Checkpoint` (`caller/`, never shipped), and two seat participants that each hold this package alone and run a sidecar of their own (a stand-in that answers from files). It checks that:
   - the seat is proposed by the operator and accepted by the seat party on its own participant;
   - a block whose sidecars all say `ok` commits, and each seat's sidecar was asked `verify3` and `legs` in validation mode, with the line the operator gave, and was not asked at submission;

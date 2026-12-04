@@ -19,6 +19,7 @@ stubFoldRoot = mconcat (replicate 64 "c")
 -- The verbs the stub knows are the sidecar's: "verify3" and "verifyFold". The line of a call:
 --   "block <n>"        a good block <n>: ok, programVK, rootC, blockHash, parent, number, stateRoot, timestamp, gasLimit, gasUsed, txCount
 --   "block <n> root <c>"  the same, with a state root of 64 times the hex digit <c> instead of the stub's
+--   "block <n> noroot"  the same, with the answer cut after the number: no state root
 --   "refuse"           no, the proof does not verify
 --   "short"            the word ok and nothing else
 --   "fold <first> <count>"  a good checkpoint: ok, programVK, rootC, foldRoot, first, count
@@ -30,6 +31,7 @@ lineAnswer : Text -> Text -> Text
 lineAnswer verb line = case (verb, T.splitOn " " line) of
   ("verify3", ["block", n]) | Some k <- T.parseInt n -> verifyOk k stubStateRoot
   ("verify3", ["block", n, "root", c]) | Some k <- T.parseInt n -> verifyOk k (mconcat (replicate 64 c))
+  ("verify3", ["block", n, "noroot"]) | Some k <- T.parseInt n -> T.intercalate " " ["ok", stubVK, stubRoot, stubHash, stubHash, show k]
   ("verify3", ["refuse"]) -> "no the proof does not verify"
   ("verify3", ["short"]) -> "ok"
   ("verifyFold", ["fold", first, count]) | Some f <- T.parseInt first, Some c <- T.parseInt count -> T.intercalate " " ["ok", stubVK, stubRoot, stubFoldRoot, show f, show c]

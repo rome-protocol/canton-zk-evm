@@ -89,8 +89,8 @@ test_seat_needs_both = do
 test_check_good_block : Script ()
 test_check_good_block = do
   f <- setup
-  -- The seat's party comes back, with and without legs, and the same Seat id serves the next block: Check does not consume it.
-  ps <- submit f.operator $ check f [f.seatId] 7 "block 7" []
+  -- The seat's party comes back, with one leg and with two, and the same Seat id serves the next block: Check does not consume it.
+  ps <- submit f.operator $ check f [f.seatId] 7 "block 7" ["legs 7"]
   ps === [f.seat]
   ps2 <- submit f.operator $ check f [f.seatId] 8 "block 8" ["legs 8", "legs 8"]
   ps2 === [f.seat]
@@ -105,20 +105,20 @@ test_check_after_own_call = do
   -- The operator's own call first, then the seat's Check: a good block commits, a refused one does not.
   ps <- submit f.operator $ exerciseCmd f.caller CallCheckAfterOwnCall with seats = [f.seatId], blockNumber = 7, verb = "verify3", verifyLine = "block 7", legsInputs = ["legs 7"]
   ps === [f.seat]
-  submitMustFail f.operator $ exerciseCmd f.caller CallCheckAfterOwnCall with seats = [f.seatId], blockNumber = 7, verb = "verify3", verifyLine = "refuse", legsInputs = []
+  submitMustFail f.operator $ exerciseCmd f.caller CallCheckAfterOwnCall with seats = [f.seatId], blockNumber = 7, verb = "verify3", verifyLine = "refuse", legsInputs = ["legs 7"]
 
 test_check_refused : Script ()
 test_check_refused = do
   f <- setup
   -- The sidecar says no to the block.
-  submitMustFail f.operator $ check f [f.seatId] 7 "refuse" []
+  submitMustFail f.operator $ check f [f.seatId] 7 "refuse" ["legs 7"]
   -- A malformed line, and an answer with no fields.
-  submitMustFail f.operator $ check f [f.seatId] 7 "garbage" []
-  submitMustFail f.operator $ check f [f.seatId] 7 "short" []
+  submitMustFail f.operator $ check f [f.seatId] 7 "garbage" ["legs 7"]
+  submitMustFail f.operator $ check f [f.seatId] 7 "short" ["legs 7"]
   -- The sidecar answers well but for another block than the one asked.
-  submitMustFail f.operator $ check f [f.seatId] 7 "block 6" []
+  submitMustFail f.operator $ check f [f.seatId] 7 "block 6" ["legs 7"]
   -- An unknown verb.
-  submitMustFail f.operator $ exerciseCmd f.caller CallCheck with seats = [f.seatId], blockNumber = 7, verb = "verify2", verifyLine = "block 7", legsInputs = []
+  submitMustFail f.operator $ exerciseCmd f.caller CallCheck with seats = [f.seatId], blockNumber = 7, verb = "verify2", verifyLine = "block 7", legsInputs = ["legs 7"]
   -- The legs: a refusal, a malformed input, and the legs of another block.
   submitMustFail f.operator $ check f [f.seatId] 7 "block 7" ["legs-no"]
   submitMustFail f.operator $ check f [f.seatId] 7 "block 7" ["legs 7", "garbage"]
@@ -127,6 +127,11 @@ test_check_refused = do
   submitMustFail f.operator $ check f [f.seatId] 7 "block 7" ["legs 7 root 6"]
   submitMustFail f.operator $ check f [f.seatId] 7 "block 7 root 6" ["legs 7"]
   submitMustFail f.operator $ check f [f.seatId] 7 "block 7 root 6" ["legs 7 root 6", "legs 7"]
+  -- No legs at all: a block with a proof's answer alone does not pass (the legs are what the state root is tied to).
+  submitMustFail f.operator $ check f [f.seatId] 7 "block 7" []
+  submitMustFail f.operator $ exerciseCmd f.caller CallCheckAfterOwnCall with seats = [f.seatId], blockNumber = 7, verb = "verify3", verifyLine = "block 7", legsInputs = []
+  -- A proof's answer with the right block number and no state root does not pass.
+  submitMustFail f.operator $ check f [f.seatId] 7 "block 7 noroot" ["legs 7"]
   -- The same root, though not the stub's, passes.
   ps0 <- submit f.operator $ check f [f.seatId] 7 "block 7 root 6" ["legs 7 root 6", "legs 7 root 6"]
   ps0 === [f.seat]
@@ -145,18 +150,18 @@ test_check_fold = do
   submitMustFail f.operator $ checkFold f [f.seatId] 100 24 "fold 100 25"
   -- A block's line is not a checkpoint's, and the other way round.
   submitMustFail f.operator $ checkFold f [f.seatId] 100 24 "block 100"
-  submitMustFail f.operator $ check f [f.seatId] 100 "fold 100 24" []
+  submitMustFail f.operator $ check f [f.seatId] 100 "fold 100 24" ["legs 7"]
 
 -- Who may exercise them: the operator alone.
 test_check_authority : Script ()
 test_check_authority = do
   f <- setup
-  submitMustFail f.seat $ exerciseCmd f.seatId Check with blockNumber = 7, verb = "verify3", verifyLine = "block 7", legsInputs = []
-  submitMustFail f.other $ exerciseCmd f.seatId Check with blockNumber = 7, verb = "verify3", verifyLine = "block 7", legsInputs = []
+  submitMustFail f.seat $ exerciseCmd f.seatId Check with blockNumber = 7, verb = "verify3", verifyLine = "block 7", legsInputs = ["legs 7"]
+  submitMustFail f.other $ exerciseCmd f.seatId Check with blockNumber = 7, verb = "verify3", verifyLine = "block 7", legsInputs = ["legs 7"]
   submitMustFail f.seat $ exerciseCmd f.seatId CheckFold with firstNumber = 1, count = 2, verifyFoldLine = "fold 1 2"
   -- A third party that sees nothing cannot reach the Seat at all.
   None <- queryContractId f.stranger f.seatId
-  submit f.operator $ exerciseCmd f.seatId Check with blockNumber = 7, verb = "verify3", verifyLine = "block 7", legsInputs = []
+  submit f.operator $ exerciseCmd f.seatId Check with blockNumber = 7, verb = "verify3", verifyLine = "block 7", legsInputs = ["legs 7"]
   pure ()
 
 -- A seat list: every seat must say yes; one no refuses the block; the parties come back in the list's order.
@@ -166,7 +171,7 @@ test_two_seats = do
   second <- addSeat f f.other
   ps <- submit f.operator $ check f [f.seatId, second] 7 "block 7" ["legs 7"]
   ps === [f.seat, f.other]
-  ps2 <- submit f.operator $ check f [second, f.seatId] 7 "block 7" []
+  ps2 <- submit f.operator $ check f [second, f.seatId] 7 "block 7" ["legs 7"]
   ps2 === [f.other, f.seat]
   -- The list is empty: nothing is asked and nobody answers.
   ps3 <- submit f.operator $ check f [] 7 "refuse" []
@@ -181,9 +186,9 @@ test_stale_id = do
   submitMustFail f.operator $ archiveCmd f.seatId
   submitMulti [f.operator, f.seat] [] $ archiveCmd f.seatId
   None <- queryContractId f.operator f.seatId
-  submitMustFail f.operator $ check f [f.seatId] 7 "block 7" []
+  submitMustFail f.operator $ check f [f.seatId] 7 "block 7" ["legs 7"]
   fresh <- addSeat f f.seat
-  ps <- submit f.operator $ check f [fresh] 7 "block 7" []
+  ps <- submit f.operator $ check f [fresh] 7 "block 7" ["legs 7"]
   ps === [f.seat]
   -- The old id still fails beside the fresh one.
-  submitMustFail f.operator $ check f [fresh, f.seatId] 7 "block 7" []
+  submitMustFail f.operator $ check f [fresh, f.seatId] 7 "block 7" ["legs 7"]

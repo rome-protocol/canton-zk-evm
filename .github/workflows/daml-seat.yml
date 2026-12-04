@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   # The package on the Daml SDK of its daml.yaml, in the stub form (Daml Script cannot make an external call).
-  test:
+  seat-script:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -24,6 +24,8 @@ jobs:
         run: |
           if grep -v '^ *#' daml-seat/daml.yaml daml-seat/test/daml.yaml daml-seat/caller/daml.yaml | grep -qE 'canton-zk-evm|splice-api|splice-test'; then echo 'ostia-seat must not depend on canton-zk-evm or a token-standard package' >&2; exit 1; fi
           if grep -rE '^import +(qualified +)?(Zk|Splice)\.' daml-seat/src daml-seat/sidecar daml-seat/caller/src daml-seat/test/src; then echo 'ostia-seat must not import a module of canton-zk-evm or of a token-standard package' >&2; exit 1; fi
+      - name: Shellcheck the package's scripts
+        run: shellcheck daml-seat/*.sh
       - name: Install dpm and the pinned Daml SDK
         env:
           # SDK 3.5.12 (the sdk-version in daml-seat/daml.yaml): the publisher's SHA256 for dpm-3.5.12-linux-amd64.tar.gz, as its package registry lists it.
@@ -42,7 +44,7 @@ jobs:
 
   # The real form on the pinned Canton and Daml toolchain (PINS): the same Daml Script tests on LF 2.4, then the three-participant test,
   # where the seat's own participant makes the external calls and holds the seat package alone.
-  canton:
+  seat-network:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
