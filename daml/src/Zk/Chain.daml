@@ -288,14 +288,15 @@ template ZkChain
     -- A seat is added, or taken out, by the operator and the confirmer together, through a proposal that waited out the change delay (`SeatChangeProposal`).
     -- Each sets the list on this contract and on the checkpoint log in one transaction: before block N there is no log (`hashChain` is `None`, `log` is `None`), and from
     -- block N there is one, which the caller names. The seat's own consent is the `SeatProposal` of `ostia-seat`, accepted before; Rome alone takes a seat out.
+    -- A seat is added from block N on only: before N every block is a PLONK block, which a seat does not check, so a seat listed then would refuse each block. The `Seat`
+    -- is not fetched here, as the confirmer, which accepts, is not a stakeholder of it: `ProposeSeatChange`, made by the operator, checks it.
     choice AddSeat : (ContractId ZkChain, Optional (ContractId CheckpointLog))
       with
         seat : ContractId S.Seat
         log : Optional (ContractId CheckpointLog)
       controller operator, confirmer
       do
-        s <- fetch seat
-        assertMsg "the seat is of another operator" (s.operator == operator)
+        assertMsg "a seat is added from block N on: this chain has no hash chain yet" (isSome hashChain)
         let known = fromOptional [] seats
         assertMsg "the seat is in the list already" (seat `notElem` known)
         assertMsg ("the chain has at most " <> show maxSeats <> " seats") (length known < maxSeats)
@@ -322,6 +323,12 @@ template ZkChain
       with change : SeatChange
       controller operator
       do
+        -- The operator is a stakeholder of the `Seat`, the confirmer is not: the seat is checked here, by the operator, and `AddSeat` does not fetch it.
+        case change of
+          SeatAdd seat -> do
+            s <- fetch seat
+            assertMsg "the seat is of another operator" (s.operator == operator)
+          SeatRemove _ -> pure ()
         now <- getTime
         create SeatChangeProposal with operator; confirmer; reader; chainId; change; proposedAt = now
 
@@ -492,9 +499,12 @@ template ZkChain
         let allLegs = legs ++ concatMap (.legs) extras
         assertMsg ("the legs are paused until " <> optional "" show pausedUntil <> ": a block that carries a leg is refused") (null allLegs || not (pausedAt this now))
         -- `verify3` (the proof found by its hash) for a block with a proof hash, `verify2` as before for the others; both answer in the same line.
-        let (verb, verifyLine) = case proofSha256 of
-              Some h -> ("verify3", verify3Line h headerHex txsHex)
-              None -> ("verify2", verify2Line proofHex headerHex txsHex)
+        -- The line is built for the seats only: with none, no second line and no second hash is made.
+        let verb = optional "verify2" (const "verify3") proofSha256
+        let verifyLine = case (seats, proofSha256) of
+              (Some (_ :: _), Some h) -> verify3Line h headerHex txsHex
+              (Some (_ :: _), None) -> verify2Line proofHex headerHex txsHex
+              _ -> ""
         answer <- case proofSha256 of
           Some h -> verifyBlock3Call h headerHex txsHex
           None -> verifyBlockCall proofHex headerHex txsHex
