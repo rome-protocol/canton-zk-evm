@@ -219,10 +219,16 @@ print(f"COUNT own call first, then the same line on two seats: Rome's sidecar wa
 # each call's answer separately the block commits and the seats' ledgers show a Check for a block that Advance's own view says is on the head.
 set_answers(**good(12, parent=OTHER_PARENT), **{f"{ROME}.verify3.submission": verify3_answer(12, HASH) + "\n" + verify3_answer(12, OTHER_PARENT)})
 status, answer = call_check_after_own_call(12)
-print(f"COUNT different answers per call: status {status}; Rome's sidecar was asked verify3 {count(ROME, 'verify3', 'submission')} time(s) at submission: {str(answer)[:300]}", flush=True)
+print(f"COUNT different answers per call: status {status}; Rome's sidecar was asked verify3 {count(ROME, 'verify3', 'submission')} time(s) at submission: {str(answer)[:1500]}", flush=True)
 DIFFERENT_PARENTS_COMMITTED = status == 200
 if DIFFERENT_PARENTS_COMMITTED:
     ok("Rome's sidecar answered Advance's own call with the head as the parent and the seats' calls with another parent: the block committed")
+
+# 1d. The same without Advance's own call: Rome's sidecar answers the first seat's Check call with the head as the parent and the second seat's with another.
+set_answers(**good(13, parent=OTHER_PARENT), **{f"{ROME}.verify3.submission": verify3_answer(13, HASH) + "\n" + verify3_answer(13, OTHER_PARENT)})
+status, answer = call_check(13)
+print(f"COUNT different answers for the two seats: status {status}; Rome's sidecar was asked verify3 {count(ROME, 'verify3', 'submission')} time(s) at submission: {str(answer)[:1500]}", flush=True)
+DIFFERENT_SEATS_COMMITTED = status == 200
 
 # 2. A seat's sidecar says no, the others ok: refused, whichever seat says it.
 for node in ("seata", "seatb"):
@@ -294,6 +300,8 @@ for node in ("seata", "seatb"):
     want = [7, 9, 11] if node == "seatb" else [7, 11]
     if DIFFERENT_PARENTS_COMMITTED:
         want = want + [12]
+    if DIFFERENT_SEATS_COMMITTED:
+        want = want + [13]
     numbers == want or fail(f"{node}'s ledger shows Check for blocks {numbers}, expected {want}")
     folds = [(e["choiceArgument"]["firstNumber"], e["choiceArgument"]["count"]) for e in exercised if e["choice"] == "CheckFold"]
     folds == [("100", "24")] or fail(f"{node}'s ledger shows CheckFold for {folds}, expected one for 100, 24")
