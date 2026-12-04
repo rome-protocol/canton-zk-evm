@@ -3835,9 +3835,8 @@ PROOF_CHECK_TIMEOUT = 120.0   # seconds the proof check command may take
 
 def proof_kind(cfg: Config, chain: dict, n: int) -> str:
     """The kind of proof block `n` gets: "stark" when the chain record has `hashChain` (Daml refuses a block with no proof hash from then on, and a
-    proof in the record never comes back), when the block built before it in flight was a STARK (`proofKind` of the chain dict `Pipeline.cut` makes),
-    or when `n` is at or above `--stark-from`; "plonk" otherwise. A chain record of a package before 0.9.0 has no `hashChain`."""
-    if chain.get("hashChain") or chain.get("proofKind") == "stark":
+    proof in the record never comes back), or when `n` is at or above `--stark-from`; "plonk" otherwise. A chain record of a package before 0.9.0 has no `hashChain`."""
+    if chain.get("hashChain"):
         return "stark"
     return "stark" if cfg.stark_from is not None and n >= cfg.stark_from else "plonk"
 
@@ -4186,7 +4185,9 @@ def finish_proof(cfg: Config, built: Built, running: Proving, attempt: "Attempt 
     attempt.event("proof_ended", prover=proved.prover if pool.managed else prover, outcome="ok", seconds=prove_seconds,
                   **({"tried_first": proved.tried} if pool.managed and proved.tried else {}))
     if running.kind == "stark":   # the proof is in the archive (its put exited 0) and pushed: only its hash goes to Canton
-        facts = proved.published or {}
+        facts = proved.published
+        if not facts:   # no Advance before the put: a STARK proof that did not go through `publish` is never sent, whatever skipped it
+            raise ProvingError("a STARK proof has no archive facts: it was not put in the archive, so it is not sent", running.kept)
         attempt.event("archive_put", sha256=facts.get("sha256"), bytes=facts.get("bytes"), seconds=facts.get("seconds"), tries=facts.get("tries"))
         if "push" in facts:
             attempt.event("proof_pushed", sha256=facts.get("sha256"), **facts["push"])
@@ -6028,8 +6029,7 @@ class Pipeline(Producer):
             reth = Reth(self.cfg, ws)
             if self.flight:
                 tip = self.flight[-1]
-                chain = {**tip.built.chain, "headNumber": tip.number, "headHash": tip.hash[2:],   # the contract it names is the one Canton had before the tip
-                         "proofKind": proof_kind(self.cfg, tip.built.chain, tip.number)}   # a block built on a STARK block is a STARK block, though the record read before the tip has no hashChain yet
+                chain = {**tip.built.chain, "headNumber": tip.number, "headHash": tip.hash[2:]}   # the contract it names is the one Canton had before the tip
                 base = tip.hash
             else:
                 self.leg_wait = False   # on Canton's head the leg that waited goes in, with today's checks
@@ -6589,6 +6589,10 @@ def main() -> int:
         check_words = args.proof_check_cmd.split()
         if args.stark_from is not None and "proof-facts" in check_words and "--key" not in check_words:   # the sidecar's own check, which refuses to run with no key: every STARK block would fail
             raise BuilderError("bad arguments: --proof-check-cmd runs `proof-facts` with no `--key <programVK>:<rootC>:1.4.0-stark`: give it the keys of the program")
+        for flag, command, wanted in (("--archive-put-cmd", args.archive_put_cmd, bool(args.archive_put_cmd.strip())),
+                                      ("--proof-check-cmd", args.proof_check_cmd, args.stark_from is not None or bool(args.archive_put_cmd.strip()))):
+            if wanted and shutil.which(command.split()[0]) is None:   # a command that is not there would fail every STARK block, one whole proof each
+                raise BuilderError(f"bad arguments: {flag} names `{command.split()[0]}`, which is not an executable file or on the PATH")
         push_urls = parse_push_urls(args.proof_push_url)
         if args.proof_push_url and not args.proof_push_token_file:
             raise BuilderError("bad arguments: --proof-push-url needs --proof-push-token-file")

@@ -65,10 +65,6 @@ class TheKindRule(unittest.TestCase):
         self.assertEqual(b.proof_kind(self.cfg(), {"hashChain": "ab" * 32}, 6), "stark")
         self.assertEqual(b.proof_kind(self.cfg(500), {"hashChain": "ab" * 32}, 6), "stark")
 
-    def test_a_block_built_on_a_stark_block_in_flight_is_stark(self):
-        self.assertEqual(b.proof_kind(self.cfg(), {"proofKind": "stark"}, 6), "stark")
-        self.assertEqual(b.proof_kind(self.cfg(), {"proofKind": "plonk"}, 6), "plonk")
-
 
 class AtTheBoundary(Stark):
     def test_block_n_minus_1_is_plonk_and_block_n_is_stark(self):
@@ -204,6 +200,11 @@ class TheProofCheck(Stark):
         os.environ["FAKE_PROOF_FACTS"] = "broken"
         self.refused(s, "the proof check failed (exit 3)")
 
+    def test_an_ok_answer_with_a_non_zero_exit_is_a_failure_not_a_pass(self):
+        s = self.started()
+        os.environ["FAKE_PROOF_FACTS"] = "okbadexit"
+        self.refused(s, "the proof check failed (exit 4)")
+
     def test_a_check_command_that_is_missing_is_a_failure(self):
         s = self.started()
         s.cfg.proof_check_cmd = "/nonexistent/proof-facts"
@@ -309,6 +310,20 @@ class ThePush(Stark):
         self.assertIsInstance(put["seconds"], float)
         self.assertNotIn("127.0.0.1", json.dumps(found))   # no address of a sidecar is written to the journal
 
+    def test_a_plonk_block_is_not_pushed_when_push_urls_are_set(self):
+        s = self.started(from_block=N + 5)
+        sv, url = listener(201)
+        self.addCleanup(sv.shutdown)
+        s.cfg.proof_push_urls, s.cfg.proof_push_token_file = (url,), self.token_file(s)
+        s.cfg.archive = ar.Archive(PUT, s.cfg.proof_push_urls, s.cfg.proof_push_token_file, retry_start=0.01)
+        self.build(s)
+        self.assertEqual(sv.puts, [])
+        self.assertIn("proofHex", s.advance_argument())
+        self.assertNotIn("proofSha256", s.advance_argument())
+        folder = Path(s.cfg.work_dir) / "journal"
+        found = [json.loads(x) for f in sorted(folder.glob("*.jsonl")) for x in f.read_text().splitlines()]
+        self.assertEqual([x for x in found if x["event"] in ("archive_put", "proof_pushed")], [])
+
     def test_no_push_line_with_no_url(self):
         s = self.started()
         p = self.producer(s)
@@ -377,6 +392,11 @@ class TheSettings(unittest.TestCase):
         self.assertNotIn("give it the keys", self.error("--stark-from", "5", "--archive-put-cmd", "x", "--proof-check-cmd", "zk-sidecar proof-facts --key a:b:1.4.0-stark",
                                                           "--proof-push-url", "http://u:p@h"))   # passes that check, and stops at the next one
 
+    def test_a_put_or_check_command_that_does_not_exist_is_refused_at_start(self):
+        ok = ["--stark-from", "5", "--proof-check-cmd", FACTS + " --key a:b:1.4.0-stark"]
+        self.assertIn("--archive-put-cmd names `/nonexistent/put`", self.error(*ok, "--archive-put-cmd", "/nonexistent/put"))
+        self.assertIn("--proof-check-cmd names `/nonexistent/facts`", self.error("--stark-from", "5", "--archive-put-cmd", PUT, "--proof-check-cmd", "/nonexistent/facts --key a:b:1.4.0-stark"))
+
     def test_bad_numbers_and_commands_are_refused(self):
         self.assertIn("--stark-from cannot be negative", self.error("--stark-from", "-1", "--archive-put-cmd", "x"))
         self.assertIn("--pause-at must be at least 1", self.error("--pause-at", "0"))
@@ -384,8 +404,57 @@ class TheSettings(unittest.TestCase):
         self.assertIn("--proof-check-cmd is empty", self.error("--proof-check-cmd", " "))
 
 
-class ThePause(Depth):
-    """--pause-at N: no block numbered N or above is cut or sent until the release file is there."""
+class AcrossTheSwitch(Depth, Stark):
+    """The first STARK block cut on a PLONK block that is still in flight, with two blocks in flight."""
+
+    def test_block_n_is_cut_on_the_plonk_block_n_minus_1_in_flight_and_both_commit(self):
+        s = self.started(pool={}, from_block=N + 1)
+        p = self.pipeline(s, 2, 2)
+        self.script(A, "sleep 1")                   # block N - 1 stays on the first prover while block N is cut
+        s.reth.pool[ALICE] = [tx(ALICE, 0)]
+        self.drive(p, lambda: len(self.lines(s, "cut")) == 1)
+        s.reth.pool[BOB] = [tx(BOB, 0)]
+        self.drive(p, lambda: self.committed() == [N, N + 1])
+        self.assertEqual([x["in_flight_at_cut"] for x in self.lines(s, "cut")], [0, 1])
+        self.assertEqual(self.numbers(s), [N, N + 1])
+        first, second = [sub["commands"][0]["ExerciseCommand"]["choiceArgument"] for sub in s.ledger.submitted]
+        self.assertNotIn("proofSha256", first)
+        self.assertEqual(len(first["proofHex"]), 2688)
+        self.assertEqual((second["proofHex"], len(second["proofSha256"])), ("", 64))
+        self.assertEqual(sorted(self.kinds_asked()), ["plonk", "stark"])
+        sha = second["proofSha256"]
+        self.assertEqual([o.split("/")[0] for o in self.objects()], ["blocks", "leaf"])   # one proof and its manifest: only the STARK block is archived
+        self.assertTrue(self.objects()[0].startswith(f"blocks/770101/{N + 1}-"))
+        self.assertEqual(self.objects()[1], f"leaf/{sha[:2]}/{sha}")
+
+
+class WhatIsNotPut(Stark):
+    def test_a_stark_proof_with_no_archive_facts_is_never_sent(self):
+        s = self.started()
+        with mock.patch.object(b, "archive_publish", return_value=lambda ticket, proof: None):
+            with self.assertRaises(b.ProvingError) as e:
+                b.build_block(s.cfg)
+        self.assertIn("has no archive facts", str(e.exception))
+        self.assertEqual(s.ledger.submitted, [])
+
+    def test_a_put_command_that_cannot_be_started_is_a_failed_put_and_is_tried_again(self):
+        calls = []
+        def run(cmd, args, env=None, timeout=None):
+            calls.append(cmd)
+            if len(calls) < 3:
+                raise FileNotFoundError(cmd)
+        a = ar.Archive("put-it", run=run, retry_start=0.01, retry_max=0.01)
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(a.put(Path("f"), "leaf", "ab" * 32, lambda: None), {"tries": 3})
+
+
+class PauseAtDepth1:
+    """--pause-at N with one block in flight (the default of `run`): no block numbered N or above is cut or sent until the release file is there.
+    Run on the one-block producer (`run --max-in-flight 1`) and on the pipeline, so each code path's hold is tested."""
+
+    def release_at(self, s, n):
+        Path(s.cfg.work_dir).mkdir(parents=True, exist_ok=True)
+        (Path(s.cfg.work_dir) / f"pause-at-{n}.release").write_text("")
 
     def test_depth_1_nothing_is_cut_at_or_above_n_until_released(self):
         s = self.setup({ALICE: [tx(ALICE, 0, gas=20_000_000, used=20_000_000)], BOB: [tx(BOB, 0, gas=20_000_000, used=20_000_000, price=5)]})   # one to a block
@@ -409,6 +478,38 @@ class ThePause(Depth):
         p.write_status()
         self.assertNotIn("paused", self.status())
 
+    def test_a_stale_release_file_for_another_number_does_not_release(self):
+        s = self.setup({ALICE: [tx(ALICE, 0)]})
+        s.cfg.pause_at = N
+        self.release_at(s, N + 7)
+        p = self.producer(s)
+        p.step()
+        self.assertEqual(self.committed(), [])
+        self.assertEqual(s.ledger.submitted, [])
+
+    def test_no_pause_when_it_is_not_set(self):
+        s = self.setup({ALICE: [tx(ALICE, 0)]})
+        p = self.producer(s)
+        p.step()
+        self.assertEqual(self.committed(), [N])
+        self.assertNotIn("paused", self.status())
+
+
+class ThePause(PauseAtDepth1, Depth):
+    engine = b.Producer      # what `run --max-in-flight 1` builds
+
+
+class ThePauseOnThePipeline(PauseAtDepth1, Depth):
+    engine = b.Pipeline
+
+
+class ThePauseAtDepth2(Depth):
+    """--pause-at N on the pipeline with two blocks in flight."""
+
+    def release_at(self, s, n):
+        Path(s.cfg.work_dir).mkdir(parents=True, exist_ok=True)
+        (Path(s.cfg.work_dir) / f"pause-at-{n}.release").write_text("")
+
     def test_depth_2_with_block_n_minus_1_in_flight_no_block_n_is_cut_when_it_commits(self):
         s = self.setup({})
         s.cfg.pause_at = N + 1
@@ -427,25 +528,6 @@ class ThePause(Depth):
         self.drive(p, lambda: self.committed() == [N, N + 1])
         self.assertEqual(self.numbers(s), [N, N + 1])
 
-    def release_at(self, s, n):
-        Path(s.cfg.work_dir).mkdir(parents=True, exist_ok=True)
-        (Path(s.cfg.work_dir) / f"pause-at-{n}.release").write_text("")
-
-    def test_a_stale_release_file_for_another_number_does_not_release(self):
-        s = self.setup({ALICE: [tx(ALICE, 0)]})
-        s.cfg.pause_at = N
-        self.release_at(s, N + 7)
-        p = self.producer(s)
-        p.step()
-        self.assertEqual(self.committed(), [])
-        self.assertEqual(s.ledger.submitted, [])
-
-    def test_no_pause_when_it_is_not_set(self):
-        s = self.setup({ALICE: [tx(ALICE, 0)]})
-        p = self.producer(s)
-        p.step()
-        self.assertEqual(self.committed(), [N])
-        self.assertNotIn("paused", self.status())
 
 if __name__ == "__main__":
     unittest.main()

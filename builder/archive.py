@@ -19,7 +19,7 @@ PUSH_ANSWERS = (200, 201)  # 201 stored, 200 already held
 
 
 def manifest_bytes(stark: Stark) -> bytes:
-    """The leaf's manifest object, `blocks/<chainId>/<number>-<blockHash>.json` (I2 of the build plan): what the proof states and its size."""
+    """The leaf's manifest object, `blocks/<chainId>/<number>-<blockHash>.json`: what the proof states and its size."""
     facts = stark.facts or {}
     return json.dumps({"proofSha256": stark.sha256, "kind": "leaf", "programVK": facts.get("programVK"), "rootC": facts.get("rootC"), "bytes": stark.size},
                       sort_keys=True, separators=(",", ":")).encode()
@@ -57,7 +57,7 @@ class Archive:
             try:
                 self.run(self.put_cmd, [str(file), cls, sha], env=env, timeout=self.put_timeout)
                 return {"tries": tries}
-            except JobError as e:
+            except (JobError, OSError) as e:   # a put command that cannot be started is a failed put too: no Advance until it works
                 print(f"archive put: {cls} {sha[:12]} failed (try {tries}), again in {delay:g} s: {str(e)[:200]}", file=sys.stderr, flush=True)
             self.wait(delay, cancelled)
             delay = min(delay * 2, self.retry_max)
