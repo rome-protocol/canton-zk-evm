@@ -123,7 +123,7 @@ describe.skipIf(!TEST_URL)("the migration that adds the held deposits", () => {
       await pool.query("insert into gateway_payouts (contract_hash, erc20, payout_id, amount, created_at, created_offset) values ($1, $2, $1, 7, now(), 20)", [Buffer.alloc(32, 3), Buffer.alloc(20, 2)]);
       await pool.query("insert into gateway_offers (contract_hash, payout_id, execute_before) values ($1, $1, now())", [Buffer.alloc(32, 4)]);
       await pool.query("insert into meta (key, value) values ('status_participant', 'p'), ('status_offset', '30')");
-      expect(await migrate(pool)).toMatchObject({ applied: [ADD.version] });
+      expect(await migrate(pool, loadMigrations().filter((m) => m.version <= ADD.version))).toMatchObject({ applied: [ADD.version] });
       for (const t of ["gateway_receipts", "gateway_payouts", "gateway_offers"]) expect(Number((await pool.query(`select count(*) from ${t}`)).rows[0].count)).toBe(1);
       expect((await pool.query("select key, value from meta where key like 'status_%' order by key")).rows).toEqual([{ key: "status_offset", value: "30" }, { key: "status_participant", value: "p" }]);
     });
