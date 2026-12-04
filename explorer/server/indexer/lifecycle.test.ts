@@ -344,11 +344,11 @@ describe.skipIf(!TEST_URL)("the soft-confirmation row", () => {
     await createLifecycleChecks({ pool, statusFile: null, now: () => now, soft: limits }).run(true, true);
     return health(pool, "soft_confirmation");
   };
-  const attempt = (pool: Pool, seq: number, o: { number: number; txs: number; cutAgoMs: number; outcome?: string | null; resolved?: string | null; hash?: boolean; finalSeen?: boolean }) =>
+  const attempt = (pool: Pool, seq: number, o: { number: number; txs: number; cutAgoMs: number; outcome?: string | null; resolved?: string | null; hash?: boolean; finalSeen?: boolean; takenBack?: boolean; dependsOn?: number }) =>
     pool.query(
-      `insert into block_attempts (run_id, attempt_seq, number, block_hash, strategy, cut_reason, cut_at, tx_count, outcome, resolved_outcome, final_seen_at)
-       values ($1, $2, $3, $4, 'on_demand', 'pool', $5, $6, $7, $8, $9)`,
-      [RUN1, seq, o.number, o.hash === false ? null : Buffer.alloc(32, seq), new Date(NOW - o.cutAgoMs), o.txs, o.outcome ?? null, o.resolved ?? null, o.finalSeen ? new Date(NOW - o.cutAgoMs + 11_000) : null],
+      `insert into block_attempts (run_id, attempt_seq, number, block_hash, strategy, cut_reason, cut_at, tx_count, outcome, resolved_outcome, final_seen_at, held_taken_back, depends_on_seq)
+       values ($1, $2, $3, $4, 'on_demand', 'pool', $5, $6, $7, $8, $9, $10, $11)`,
+      [RUN1, seq, o.number, o.hash === false ? null : Buffer.alloc(32, seq), new Date(NOW - o.cutAgoMs), o.txs, o.outcome ?? null, o.resolved ?? null, o.finalSeen ? new Date(NOW - o.cutAgoMs + 11_000) : null, o.takenBack ?? false, o.dependsOn ?? null],
     );
 
   it("is ok for a chain whose blocks were all confirmed as built, and says how long the confirmation took", async () => {
@@ -395,6 +395,36 @@ describe.skipIf(!TEST_URL)("the soft-confirmation row", () => {
       expect(refused.status).toBe("degraded");
       expect(refused.value).toMatchObject({ undoneBlocksLastDay: 3, undoneAtPlannedStopLastDay: 2 });
       expect(refused.detail).toBe("1 block with transactions was undone in the last day, not at a planned stop (the first is block 52)");
+    });
+  });
+
+  it("shows the blocks dropped for a held deposit that was taken back in their own count, with the blocks cancelled behind them, and does not degrade the row for them", async () => {
+    await inDb(async (pool) => {
+      await soft(pool);
+      await attempt(pool, 100, { number: 50, txs: 4, cutAgoMs: 3_600_000, outcome: "failed", takenBack: true });   // dropped before the Advance: a held deposit in it was taken back
+      await attempt(pool, 101, { number: 51, txs: 3, cutAgoMs: 3_599_000, outcome: "cancelled", dependsOn: 100 });  // built on it, cancelled with it
+      const row = await run(pool);
+      expect(row.status).toBe("ok");
+      expect(row.detail).toBeNull();
+      expect(row.value).toMatchObject({ undoneBlocksLastDay: 2, undoneAtPlannedStopLastDay: 0, undoneTakenBackLastDay: 2, firstUndoneBlock: 50 });
+      // every other undo counts as before: a refusal, a failure that is no take-back, and a cancel that depends on one of those
+      await attempt(pool, 102, { number: 52, txs: 1, cutAgoMs: 3_000_000, outcome: "refused" });
+      await attempt(pool, 103, { number: 53, txs: 1, cutAgoMs: 3_000_000, outcome: "failed" });
+      await attempt(pool, 104, { number: 54, txs: 1, cutAgoMs: 2_900_000, outcome: "cancelled", dependsOn: 103 });
+      await attempt(pool, 105, { number: 55, txs: 1, cutAgoMs: 2_900_000, outcome: "cancelled" });
+      const mixed = await run(pool);
+      expect(mixed.status).toBe("degraded");
+      expect(mixed.value).toMatchObject({ undoneBlocksLastDay: 6, undoneTakenBackLastDay: 2, firstUndoneBlock: 50 });
+      expect(mixed.detail).toBe("4 blocks with transactions were undone in the last day, not at a planned stop (the first is block 52)");
+    });
+  });
+
+  it("counts a block dropped for a take-back at a planned stop once, as a stop", async () => {
+    await inDb(async (pool) => {
+      await soft(pool);
+      await pool.query("update producer_runs set stop_state = 'stopped' where run_id = $1", [RUN1]);
+      await attempt(pool, 100, { number: 50, txs: 2, cutAgoMs: 3_600_000, takenBack: true });   // no answer in a run that stopped cleanly, and a take-back said
+      expect((await run(pool)).value).toMatchObject({ undoneBlocksLastDay: 1, undoneAtPlannedStopLastDay: 1, undoneTakenBackLastDay: 0 });
     });
   });
 

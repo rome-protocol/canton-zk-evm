@@ -4,7 +4,7 @@ for a take-back (by the choice that archived the transfer, read from the transac
 and an admin's update hold nobody. An instrument is held when its admin's participant times out and when two different senders' accepts are refused, for the flat
 cool-down each time. The admin is under the hosting rule (Canton Coin's excepted), held instruments are in the status file, and the leg check answers for held deposits.
 Against the same fakes as test_builder.py. Run: python3 -m unittest discover -s builder/tests"""
-import sys, unittest
+import json, os, sys, unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -448,6 +448,18 @@ class Recheck(Held):
         self.assertEqual(s.cfg.blame.until[SENDER], 1_600.0)
         self.assertIn(t["hash"], self.in_pool(s))
 
+    def test_the_stop_names_the_transaction_of_a_held_deposit_that_was_taken_back_and_no_other(self):
+        for choice, said in ((WITHDRAW, True), (REJECT, False), (UPDATE, False), (None, False)):
+            with self.subTest(choice):
+                s, t = self.held_block()
+                with self.archive_after_proof(s, self.end_transfer(choice)), self.assertRaises(b.StaleLegs) as e:
+                    b.build_block(s.cfg)
+                self.assertEqual(e.exception.taken_back, [t["hash"]] if said else [])
+        s, t = self.held_block()   # gone from the participant's view and not archived: nothing says it was taken back
+        with self.archive_after_proof(s, lambda s: setattr(s.ledger, "transfers", [])), self.assertRaises(b.StaleLegs) as e:
+            b.build_block(s.cfg)
+        self.assertEqual(e.exception.taken_back, [])
+
     def test_the_block_built_again_leaves_the_held_deposit_out_for_the_held_sender(self):
         s, t = self.held_block()
         with self.archive_after_proof(s, self.end_transfer(WITHDRAW)), self.assertRaises(b.StaleLegs):
@@ -719,6 +731,67 @@ class Refusals(tp.Loop):
         with self.during_advance(lambda: s.ledger.transfers.clear()):   # the participant shows no events for it
             p.step()
         self.nothing_held(p)
+
+
+class TakenBackInJournal(tp.Loop):
+    """The last line of a block that was dropped, or refused, because a held deposit in it was taken back says so (`held_taken_back`); no other last line does."""
+    held_block = Refusals.held_block
+
+    def lines(self, s, event):
+        folder = os.path.join(s.cfg.work_dir, "journal")
+        every = [json.loads(l) for f in sorted(os.listdir(folder)) if f.endswith(".jsonl") for l in open(os.path.join(folder, f)).read().splitlines()]
+        return [x for x in every if x.get("event") == event]
+
+    def until_answered(self, s, p):
+        """Steps until the first block has its last line."""
+        for _ in range(12):
+            p.step()
+            if self.lines(s, "answered"):
+                return
+        self.fail("the block was never answered")
+
+    def dropped_after_proof(self, s, choice):
+        real = b.prove
+
+        def prove(*a, **k):
+            proven = real(*a, **k)
+            s.ledger.transfers = []
+            s.ledger.ended[INSTR] = choice
+            return proven
+        return mock.patch.multiple(b, prove=prove, RECHECK_AFTER=0)
+
+    def test_a_block_dropped_before_the_advance_for_a_take_back_says_which_transaction(self):
+        s, t, p = self.held_block()
+        with self.dropped_after_proof(s, WITHDRAW):
+            self.until_answered(s, p)
+        (line,) = self.lines(s, "answered")
+        self.assertEqual((line["outcome"], line["stage"], line["held_taken_back"]), ("failed", "proof_ended", [t["hash"]]))
+
+    def test_a_block_dropped_for_another_reason_says_nothing_of_a_take_back(self):
+        for choice in (REJECT, UPDATE, None):
+            with self.subTest(choice):
+                s, t, p = self.held_block()
+                with self.dropped_after_proof(s, choice):
+                    self.until_answered(s, p)
+                (line,) = self.lines(s, "answered")
+                self.assertEqual(line["outcome"], "failed")
+                self.assertNotIn("held_taken_back", line)
+
+    def test_a_block_canton_refuses_for_a_take_back_says_which_transaction(self):
+        s, t, p = self.held_block(GONE.format(INSTR))
+        s.ledger.ended[INSTR] = WITHDRAW
+        self.until_answered(s, p)
+        (line,) = self.lines(s, "answered")
+        self.assertEqual((line["outcome"], line["held_taken_back"]), ("refused", [t["hash"]]))
+
+    def test_a_refusal_for_a_reject_or_an_ended_transfer_says_nothing_of_a_take_back(self):
+        for text, choice in ((GONE.format(INSTR), REJECT), (GONE.format("some-other-contract"), None), (NOT_DONE, None)):
+            with self.subTest(text[:30], choice=choice):
+                s, t, p = self.held_block(text)
+                s.ledger.ended[INSTR] = choice
+                self.until_answered(s, p)
+                for line in self.lines(s, "answered"):
+                    self.assertNotIn("held_taken_back", line)
 
 
 class Timeouts(tp.Loop):

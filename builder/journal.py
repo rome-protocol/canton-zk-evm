@@ -91,8 +91,9 @@ class Attempt:
             self.cut_written = True
             self.event("cut", number=number, **self.fields)
 
-    def failed(self, reason: str) -> None:
-        """The attempt ended before Canton was asked, or the answer could not be used: reth, the ledger or the prover failed it."""
+    def failed(self, reason: str, error: BaseException | None = None) -> None:
+        """The attempt ended before Canton was asked, or the answer could not be used: reth, the ledger or the prover failed it. `error` is the exception, when it
+        says that held deposits of the block were taken back (`taken_back`, the hashes of their transactions): the last line then carries them as `held_taken_back`."""
         if self.closed:
             return
         stage = self.stage
@@ -101,7 +102,8 @@ class Attempt:
             if self.journal is not None:
                 self.journal.event("attempt_failed", attempt=self.seq, stage=stage, reason=reason[:600], **self.fields)
             return
-        self.event("answered", outcome="failed", reason=reason[:600], stage=stage)
+        taken = list(getattr(error, "taken_back", None) or [])
+        self.event("answered", outcome="failed", reason=reason[:600], stage=stage, **({"held_taken_back": taken} if taken else {}))
 
 
 TRAFFIC_TIMEOUT = 1.0   # seconds a traffic read waits for the participant to answer
