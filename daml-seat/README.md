@@ -1,0 +1,67 @@
+# ostia-seat 1.0.0: the seat of an outside confirmer
+
+A small Daml package for a validator that is not Rome's and checks Ostia's blocks on its own node. Rome's operator proposes a seat to the validator's party; the party accepts; from then on Rome's chain contract (`canton-zk-evm`, from 0.9.0) exercises `Check` on the seat for each block and `CheckFold` for each checkpoint. The seat party's participant confirms each exercise and makes the external call on its own sidecar, so a block commits only if that sidecar agrees with Rome's.
+
+The package uses **no type, module or package of `canton-zk-evm`** and no token-standard package. Its choices take plain values. So the seat's node vets this package alone, and `canton-zk-evm` depends on this package, never the reverse. CI checks that it imports nothing of either.
+
+## Templates
+
+| Template | What it is |
+|---|---|
+| `SeatProposal` | Signed by the operator, seen by the seat party. `SeatProposal_Accept` (the seat party) makes the `Seat`; `SeatProposal_Decline` (the seat party) and `SeatProposal_Withdraw` (the operator) end it. The operator and the seat party must be different parties. |
+| `Seat` | Signed by the operator and the seat party. Both choices are nonconsuming, are controlled by the operator alone, and create nothing: the seat party signs nothing per block. |
+
+## The choices (the interface `canton-zk-evm` is built against)
+
+```
+nonconsuming choice Check (controller operator)
+  with blockNumber : Int, verb : Text, verifyLine : Text, legsInputs : [Text]
+  returns Party          -- the seat's party
+
+nonconsuming choice CheckFold (controller operator)
+  with firstNumber : Int, count : Int, verifyFoldLine : Text
+  returns Party          -- the seat's party
+```
+
+`Check` makes the call `verb` (today `verify3`, the STARK check of a block) with `verifyLine` as the sidecar's line, then one `legs` call for each entry of `legsInputs` (hexed, as `canton-zk-evm` hexes it). `CheckFold` makes the `verifyFold` call with `verifyFoldLine`. The extension id is `canton-zk-evm`, so it is the same configuration line as Rome's own node has. The verb is taken from the caller, so a new proof kind needs no new version of this package: the seat's own sidecar decides which verbs and kinds it answers.
+
+Each call must answer `ok`, or the choice aborts. Beyond that the choices compare the answer's own fields with their arguments, so the seat's ledger cannot record a check for a block the sidecar did not check:
+
+| Call | Answer | Compared |
+|---|---|---|
+| `verify3` | `ok <programVK> <rootC> <blockHash> <parent> <number> ...` | `<number>` is `blockNumber` |
+| `legs` | `ok <stateRoot> <number> <gateway> <count>` | `<number>` is `blockNumber` |
+| `verifyFold` | `ok <programVK> <rootC> <foldRoot> <first> <count>` | `<first>` is `firstNumber`, `<count>` is `count` |
+
+The other fields (the program key, the root, the block hash, the state root) are checked by `Advance` and `Checkpoint` in `canton-zk-evm` against the chain's pins, as they are for Rome's own call. Whether `Advance` calls the seat at all is checked by Rome's participant alone: the seat's participant sees only its own views.
+
+## Two forms, as `canton-zk-evm` has
+
+The only difference is the module `Ostia.SeatSidecar` (`sidecar/<form>.daml`).
+
+- `build.sh stub` builds `ostia-seat-stub`, the form the Daml Script tests run against: Daml Script cannot make an external call, so the answer comes from a small table keyed by the line of the call.
+- `build.sh external` builds `ostia-seat`, the form a node runs: the module calls `DA.ExternalCall`. It needs a Daml toolchain that has it: set `SDK_VERSION` and `TARGET` to `DAML_SDK_VERSION` and `DAML_TARGET` of `PINS`. `dist/ostia-seat-external.dar` is the DAR to vet.
+
+## How it is tested
+
+- `test.sh` runs `test/src/SeatTest.daml` on the stub form: the proposal, who may accept, decline and withdraw; that a seat needs both signatures; each refusal of `Check` and `CheckFold` (a `no`, a malformed or bare answer, an unknown verb, another block number, a refused leg); that the operator alone may exercise the choices; several seats in one list; and what a stale `Seat` id does (below). CI runs it on the SDK of `daml.yaml` and on the pinned toolchain (LF 2.4).
+- `tests/seat_network.sh` runs three participants on one synchronizer on the pinned Canton: Rome's, with a test-only stand-in for `Advance` and `Checkpoint` (`caller/`, never shipped), and two seat participants that each hold this package alone and run a sidecar of their own (a stand-in that answers from files). It checks that:
+  - the seat is proposed by the operator and accepted by the seat party on its own participant;
+  - a block whose sidecars all say `ok` commits, and each seat's sidecar was asked `verify3` and `legs` in validation mode, with the line the operator gave, and was not asked at submission;
+  - a `no` from one seat's sidecar alone refuses the transaction (whichever seat), for the proof, for the legs, for another block number, for a bare `ok`, and for a checkpoint; so do Rome's own sidecar's `no` and a seat's sidecar being down (refused after about 7 s);
+  - the seat participants hold this package and not the caller's package, and the transaction commits;
+  - each seat's own ledger shows every check that committed, with its block number and line, and none that was refused, and never the caller's own exercise.
+
+### What Canton does with a seat's `no`
+
+When the seat's sidecar answers differently from Rome's, Canton refuses the transaction itself, with `LOCAL_VERDICT_EXTERNAL_CALL_RESULT_DISAGREEMENT` at the seat's participant, before the choice's own checks run. The choice's checks matter when every sidecar agrees on an answer that is wrong for the block (the test has that case), and when Rome's own sidecar says `no`. If a seat's sidecar is down, the seat's participant refuses with `CANNOT_PERFORM_ALL_VALIDATIONS`.
+
+### A stale `Seat` id
+
+`Archive` of a `Seat` needs both signatories, so neither the seat party alone nor Rome alone can archive it. If both do, an id left in a seat list makes the exercise fail (the contract is not there) and so refuses the block; the test shows it. The code that keeps the list (`canton-zk-evm`) drops an id when a seat is removed.
+
+## Not shown here
+
+- The real `Advance` and `Checkpoint` calling these choices: they are in `canton-zk-evm`, and the tests there cover it. The stand-in calls the choices at the same depth (one exercise of the choice from a choice of the operator), which is what makes the seat's view the same.
+- A seat whose participant is down: the transaction then waits for Canton's confirmation timeout; this test stops a sidecar, not a participant.
+- A real sidecar: the test's sidecars are stand-ins, so the line formats of `verify3` and `verifyFold` are not exercised here.
