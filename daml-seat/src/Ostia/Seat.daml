@@ -1,0 +1,94 @@
+-- The seat of an outside confirmer. Rome's operator proposes a seat to a party on another participant; the party accepts; Rome's
+-- `Advance` and `Checkpoint` then exercise Check and CheckFold on the Seat, so the seat party's participant confirms each
+-- exercise and runs the external calls on its own sidecar. A `no` from that sidecar aborts the transaction.
+-- This package uses no type of canton-zk-evm: the choices take plain values, so the seat's participant needs this package alone.
+module Ostia.Seat where
+
+import DA.Foldable (forA_)
+import qualified DA.Text as T
+import Ostia.SeatSidecar
+
+-- The operator proposes; the seat party accepts or declines, or the operator withdraws.
+template SeatProposal
+  with
+    operator : Party
+    seat : Party
+  where
+    signatory operator
+    observer seat
+    ensure operator /= seat
+
+    choice SeatProposal_Accept : ContractId Seat
+      controller seat
+      do create Seat with operator, seat
+
+    choice SeatProposal_Decline : ()
+      controller seat
+      do pure ()
+
+    choice SeatProposal_Withdraw : ()
+      controller operator
+      do pure ()
+
+-- Both parties sign it, so the seat party signs nothing per block: the operator controls both choices, and the seat party takes part in
+-- each exercise as a signatory. The choices make external calls and create nothing.
+template Seat
+  with
+    operator : Party
+    seat : Party
+  where
+    signatory operator, seat
+    ensure operator /= seat
+
+    -- A block: the verb of its proof kind and the line Advance sends that verb, then the input of each legs call (at least one). Each legs
+    -- answer must be for the block number asked and for the state root that the verb's answer gave, which must be there. Returns the seat's party.
+    nonconsuming choice Check : Party
+      with
+        blockNumber : Int
+        verb : Text
+        verifyLine : Text
+        legsInputs : [Text]
+      controller operator
+      do
+        assertMsg "a block carries at least one legs input" (not (null legsInputs))
+        verified <- lineCall verb verifyLine
+        assertMsg ("the seat's sidecar refused the block: " <> verified) (isOk verified)
+        assertMsg "the seat's sidecar answered for another block number than the one asked" (answerInt 5 verified == Some blockNumber)
+        let stateRoot = answerWord 6 verified
+        assertMsg "the seat's sidecar answered no state root for the block" (stateRoot /= None)
+        forA_ legsInputs $ \input -> do
+          legs <- legsCall input
+          assertMsg ("the seat's sidecar refused the legs: " <> legs) (isOk legs)
+          assertMsg "the seat's sidecar answered the legs of another block number than the one asked" (answerInt 2 legs == Some blockNumber)
+          assertMsg "the seat's sidecar answered the legs of another state root than the one it verified" (answerWord 1 legs == stateRoot)
+        pure seat
+
+    -- A checkpoint: the verifyFold line.
+    nonconsuming choice CheckFold : Party
+      with
+        firstNumber : Int
+        count : Int
+        verifyFoldLine : Text
+      controller operator
+      do
+        folded <- lineCall "verifyFold" verifyFoldLine
+        assertMsg ("the seat's sidecar refused the checkpoint: " <> folded) (isOk folded)
+        assertMsg "the seat's sidecar answered for another first block than the one asked" (answerInt 4 folded == Some firstNumber)
+        assertMsg "the seat's sidecar answered for another block count than the one asked" (answerInt 5 folded == Some count)
+        pure seat
+
+-- The sidecar's answer is one line: the word ok and its fields, or the word no and a reason.
+isOk : Text -> Bool
+isOk answer = case T.splitOn " " answer of
+  "ok" :: _ -> True
+  _ -> False
+
+-- The n-th word of an answer, counting the word ok as 0.
+answerWord : Int -> Text -> Optional Text
+answerWord n answer = case drop n (T.splitOn " " answer) of
+  w :: _ -> Some w
+  [] -> None
+
+-- The n-th word of an answer as a whole number, so that a zero-padded number is the same number.
+answerInt : Int -> Text -> Optional Int
+answerInt n answer = answerWord n answer >>= T.parseInt

@@ -9,7 +9,7 @@
 
 use serde_json::Value;
 use sha3::{Digest, Keccak256};
-use zk_sidecar::{rlp, Config, Release};
+use zk_sidecar::{rlp, Config, Release, StarkFacts};
 
 pub fn keccak(b: &[u8]) -> [u8; 32] {
     Keccak256::digest(b).into()
@@ -364,4 +364,37 @@ pub fn abi_for(hash: &[u8; 32]) -> Vec<u8> {
         pv.extend_from_slice(&[0; 4]);
     }
     [vec![0u8; 768], vec![0xaa; 32], vec![0xbb; 32], pv].concat()
+}
+
+/// The STARK stand-in: made-up "proof" bytes that are the program key, the root and the block hash
+/// one after the other, with no STARK in them. It is used only together with `stand_in_stark_check`,
+/// which reads them back, to test the rest of `verify3` (the hash, the pins, the ranges, the block,
+/// the answer's form) on a real block. The tests of the STARK check itself never use it.
+pub fn stand_in_proof(program_vk: &[u8; 32], root_c: &[u8; 32], hash: &[u8; 32]) -> Vec<u8> {
+    [program_vk.as_slice(), root_c, hash].concat()
+}
+
+/// The check that reads `stand_in_proof` back: the same public-values layout as a real proof's.
+pub fn stand_in_stark_check(bytes: &[u8]) -> Result<StarkFacts, &'static str> {
+    if bytes.len() != 96 {
+        return Err("the proof does not verify");
+    }
+    let abi = abi_for(bytes[64..96].try_into().unwrap());
+    Ok(StarkFacts {
+        program_vk: bytes[..32].try_into().unwrap(),
+        root_c: bytes[32..64].try_into().unwrap(),
+        public_values: abi[832..].try_into().unwrap(),
+    })
+}
+
+/// A `verify3` line: `H` + `<proofSha256> lp(headerHex) txsHex`.
+pub fn verify3_line(sha: &[u8; 32], header: &[u8], txs: &[u8]) -> String {
+    let body = format!(
+        "{}{:010}{}{}",
+        hex(sha),
+        hex(header).len(),
+        hex(header),
+        hex(txs)
+    );
+    format!("{}{body}", hex(&sha2::Sha256::digest(body.as_bytes())))
 }

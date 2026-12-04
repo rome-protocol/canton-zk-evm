@@ -109,10 +109,13 @@ fn a_list_of_one_is_the_single_key_config() {
 fn the_list_is_refused_when_empty_too_long_or_has_a_program_key_twice() {
     let key = |n: u8| Key::new([n; 32], [0xcc; 32], Release::V1_3_1);
     assert!(Config::with_keys(vec![]).is_err());
-    let four: Vec<Key> = (1..=MAX_KEYS as u8).map(key).collect();
-    assert!(Config::with_keys(four).is_ok());
-    let five: Vec<Key> = (1..=MAX_KEYS as u8 + 1).map(key).collect();
-    assert!(Config::with_keys(five).err().unwrap().contains("at most 4"));
+    let most: Vec<Key> = (1..=MAX_KEYS as u8).map(key).collect();
+    assert!(Config::with_keys(most).is_ok());
+    let too_many: Vec<Key> = (1..=MAX_KEYS as u8 + 1).map(key).collect();
+    assert!(Config::with_keys(too_many)
+        .err()
+        .unwrap()
+        .contains(&format!("at most {MAX_KEYS}")));
     // Same program key, a different root or release: still a duplicate.
     let dup = Key::new([1; 32], [0xdd; 32], Release::V1_3_2);
     assert!(Config::with_keys(vec![key(1), dup])
