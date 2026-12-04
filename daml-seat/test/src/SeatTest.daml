@@ -99,6 +99,14 @@ test_check_good_block = do
   seats <- query @Seat f.seat
   length seats === 1
 
+test_check_after_own_call : Script ()
+test_check_after_own_call = do
+  f <- setup
+  -- The operator's own call first, then the seat's Check: a good block commits, a refused one does not.
+  ps <- submit f.operator $ exerciseCmd f.caller CallCheckAfterOwnCall with seats = [f.seatId], blockNumber = 7, verb = "verify3", verifyLine = "block 7", legsInputs = ["legs 7"]
+  ps === [f.seat]
+  submitMustFail f.operator $ exerciseCmd f.caller CallCheckAfterOwnCall with seats = [f.seatId], blockNumber = 7, verb = "verify3", verifyLine = "refuse", legsInputs = []
+
 test_check_refused : Script ()
 test_check_refused = do
   f <- setup

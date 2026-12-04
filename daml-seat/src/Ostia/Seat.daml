@@ -52,12 +52,12 @@ template Seat
       do
         verified <- lineCall verb verifyLine
         assertMsg ("the seat's sidecar refused the block: " <> verified) (isOk verified)
-        assertMsg "the seat's sidecar answered for another block number than the one asked" (answerWord 5 verified == Some (show blockNumber))
+        assertMsg "the seat's sidecar answered for another block number than the one asked" (answerInt 5 verified == Some blockNumber)
         let stateRoot = answerWord 6 verified
         forA_ legsInputs $ \input -> do
           legs <- legsCall input
           assertMsg ("the seat's sidecar refused the legs: " <> legs) (isOk legs)
-          assertMsg "the seat's sidecar answered the legs of another block number than the one asked" (answerWord 2 legs == Some (show blockNumber))
+          assertMsg "the seat's sidecar answered the legs of another block number than the one asked" (answerInt 2 legs == Some blockNumber)
           assertMsg "the seat's sidecar answered the legs of another state root than the one it verified" (stateRoot /= None && answerWord 1 legs == stateRoot)
         pure seat
 
@@ -71,8 +71,8 @@ template Seat
       do
         folded <- lineCall "verifyFold" verifyFoldLine
         assertMsg ("the seat's sidecar refused the checkpoint: " <> folded) (isOk folded)
-        assertMsg "the seat's sidecar answered for another first block than the one asked" (answerWord 4 folded == Some (show firstNumber))
-        assertMsg "the seat's sidecar answered for another block count than the one asked" (answerWord 5 folded == Some (show count))
+        assertMsg "the seat's sidecar answered for another first block than the one asked" (answerInt 4 folded == Some firstNumber)
+        assertMsg "the seat's sidecar answered for another block count than the one asked" (answerInt 5 folded == Some count)
         pure seat
 
 -- The sidecar's answer is one line: the word ok and its fields, or the word no and a reason.
@@ -86,3 +86,7 @@ answerWord : Int -> Text -> Optional Text
 answerWord n answer = case drop n (T.splitOn " " answer) of
   w :: _ -> Some w
   [] -> None
+
+-- The n-th word of an answer as a whole number, so that a zero-padded number is the same number.
+answerInt : Int -> Text -> Optional Int
+answerInt n answer = answerWord n answer >>= T.parseInt

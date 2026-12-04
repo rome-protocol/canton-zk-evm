@@ -121,6 +121,11 @@ def called(port, function, mode):
     return any(c[0] == str(port) and c[1] == function and c[2] == mode for c in calls())
 
 
+def count(port, function, mode):
+    """How many times this sidecar was asked this function in this mode since the answers were last set."""
+    return sum(1 for c in calls() if c[0] == str(port) and c[1] == function and c[2] == mode)
+
+
 LINE = "0123abcd" * 8
 # Rome adds the two seats: proposed by the operator, accepted by the seat party on its own participant.
 seats = {}
@@ -135,7 +140,7 @@ for node in ("seata", "seatb"):
     status == 200 or fail(f"{node} could not accept: {status} {answer}")
     [seat] = [e for e in events(answer, "CreatedEvent") if short(e["templateId"]) == "Seat"]
     seats[node] = seat["contractId"]
-    [on_operator] = wait_active("operator", PARTIES["operator"], SEAT + "Seat", count=len(seats))[-1:]
+    wait_active("operator", PARTIES["operator"], SEAT + "Seat", count=len(seats))
 ok("each seat is proposed by the operator and accepted by the seat party on its own participant")
 status, answer = submit("operator", {"CreateCommand": {"templateId": CALLER + "SeatCaller", "createArguments": {"operator": PARTIES["operator"]}}})
 status == 200 or fail(f"the caller was not made: {status} {answer}")
@@ -148,6 +153,12 @@ def call_check(n, line=LINE, legs=("legs-input-1", "legs-input-2"), ids=None, ve
             "choiceArgument": {"seats": SEAT_IDS if ids is None else ids, "blockNumber": str(n), "verb": verb, "verifyLine": line, "legsInputs": list(legs)}}})
 
 
+def call_check_after_own_call(n, line=LINE, legs=("legs-input-1", "legs-input-2")):
+    """The stand-in for Advance: the operator's own call of the verb first, in its own view, then Check on each seat."""
+    return submit("operator", {"ExerciseCommand": {"templateId": CALLER + "SeatCaller", "contractId": caller, "choice": "CallCheckAfterOwnCall",
+            "choiceArgument": {"seats": SEAT_IDS, "blockNumber": str(n), "verb": "verify3", "verifyLine": line, "legsInputs": list(legs)}}})
+
+
 def call_fold(first, count, line=LINE):
     return submit("operator", {"ExerciseCommand": {"templateId": CALLER + "SeatCaller", "contractId": caller, "choice": "CallCheckFold",
             "choiceArgument": {"seats": SEAT_IDS, "firstNumber": str(first), "count": str(count), "verifyFoldLine": line}}})
@@ -158,9 +169,14 @@ def result_of(answer, choice):
     return e["exerciseResult"]
 
 
-def refused(what, status_answer):
+DISAGREE, DAML_FAILURE, NO_VALIDATION = "LOCAL_VERDICT_EXTERNAL_CALL_RESULT_DISAGREEMENT", "DAML_FAILURE", "CANNOT_PERFORM_ALL_VALIDATIONS"
+
+
+def refused(what, status_answer, code):
+    """The transaction must be refused, and with this error code (Canton's own refusal of differing answers, the choice's own check, or a sidecar that cannot be reached)."""
     status, answer = status_answer
     status != 200 or fail(f"{what}: the transaction committed, it must be refused")
+    f'"code":"{code}"' in str(answer) or fail(f"{what}: refused, but not with {code}: {str(answer)[:300]}")
     print(f"   {what}: refused ({status}) {str(answer)[:160]}", flush=True)
 
 
@@ -180,28 +196,43 @@ for port in (SIDECAR["seata"], SIDECAR["seatb"]):
     sent and all(body == LINE for body in sent) or fail(f"a seat's sidecar was not asked with the operator's line: {sent}")
 ok("a block every sidecar says ok to commits; each seat's own sidecar was asked verify3 and legs, in validation mode, with the operator's line, and the parties came back")
 
+# 1b. Does Canton ask Rome's sidecar once or once for each call? The two seats' Check calls carry the same line, and Advance makes a call of its own with
+# that line too. If the identical calls in one transaction are answered once, the seat's answer is Advance's own answer; if they are answered one by one,
+# Rome's sidecar could give Advance's call one answer and the seat's Check another (README.md, "What the seat's check does not tie").
+ROME = SIDECAR["operator"]
+with_two_seats = count(ROME, "verify3", "submission")
+print(f"COUNT two seats, identical line, no call of Advance's own: Rome's sidecar was asked verify3 {with_two_seats} time(s) at submission, "
+      f"{count(ROME, 'verify3', 'validation')} in validation mode; seat a {count(SIDECAR['seata'], 'verify3', 'validation')}, seat b {count(SIDECAR['seatb'], 'verify3', 'validation')} in validation mode", flush=True)
+set_answers(**good(11))
+status, answer = call_check_after_own_call(11)
+status == 200 or fail(f"a good block with the operator's own call first was refused: {status} {str(answer)[:400]}")
+result_of(answer, "CallCheckAfterOwnCall") == [PARTIES["seata"], PARTIES["seatb"]] or fail("the parties returned after the operator's own call are not the seats'")
+after_own_call = count(ROME, "verify3", "submission")
+print(f"COUNT own call first, then the same line on two seats: Rome's sidecar was asked verify3 {after_own_call} time(s) at submission, "
+      f"{count(ROME, 'verify3', 'validation')} in validation mode; seat a {count(SIDECAR['seata'], 'verify3', 'validation')}, seat b {count(SIDECAR['seatb'], 'verify3', 'validation')} in validation mode", flush=True)
+
 # 2. A seat's sidecar says no, the others ok: refused, whichever seat says it.
 for node in ("seata", "seatb"):
     set_answers(**good(8), **{f"{SIDECAR[node]}.verify3": "no the proof does not verify"})
-    refused(f"{node}'s sidecar says no to the proof", call_check(8))
+    refused(f"{node}'s sidecar says no to the proof", call_check(8), DISAGREE)
     called(SIDECAR[node], "verify3", "validation") or fail(f"{node}'s sidecar was not asked, so the case did not test the seat")
 ok("a `no` from a seat's sidecar alone refuses the block, whichever seat says it")
 set_answers(**good(8), **{f"{SIDECAR['seata']}.legs": "no the legs are not the ones the block recorded"})
-refused("a seat's sidecar says no to the legs", call_check(8))
+refused("a seat's sidecar says no to the legs", call_check(8), DISAGREE)
 set_answers(**good(8), **{f"{SIDECAR['seatb']}.verify3": good(9)["verify3"]})
-refused("a seat's sidecar answers for another block number", call_check(8))
+refused("a seat's sidecar answers for another block number", call_check(8), DISAGREE)
 set_answers(**good(8), **{f"{SIDECAR['seatb']}.legs": good(9)["legs"]})
-refused("a seat's sidecar answers the legs of another block number", call_check(8))
+refused("a seat's sidecar answers the legs of another block number", call_check(8), DISAGREE)
 set_answers(**good(8), **{f"{SIDECAR['seata']}.verify3": "ok"})
-refused("a seat's sidecar answers ok and nothing else", call_check(8))
+refused("a seat's sidecar answers ok and nothing else", call_check(8), DISAGREE)
 set_answers(**good(8), **{f"{SIDECAR['operator']}.verify3": "no the proof does not verify"})
-refused("Rome's own sidecar says no", call_check(8))
+refused("Rome's own sidecar says no", call_check(8), DAML_FAILURE)
 # Every sidecar agrees and every one answers for another block: Canton's check of the answers has nothing to refuse, so it is the choice's own check.
 set_answers(**good(9))
-refused("every sidecar answers for another block number than the one asked", call_check(8))
+refused("every sidecar answers for another block number than the one asked", call_check(8), DAML_FAILURE)
 # Every sidecar agrees and every one gives legs of another state root than its own proof's: again only the choice's own check can refuse it.
 set_answers(**good(8, legs_root="66" * 32))
-refused("every sidecar answers the legs of another state root than the proof's", call_check(8))
+refused("every sidecar answers the legs of another state root than the proof's", call_check(8), DAML_FAILURE)
 ok("a no to the legs, an answer for another block number, a bare ok and Rome's own no each refuse the block, and so does an answer all of them agree on but for another block or for legs of another state root than the proof's")
 
 # 3. The checkpoint.
@@ -212,11 +243,11 @@ result_of(answer, "CallCheckFold") == [PARTIES["seata"], PARTIES["seatb"]] or fa
 for node in ("seata", "seatb"):
     called(SIDECAR[node], "verifyFold", "validation") or fail(f"{node}'s sidecar was not asked verifyFold")
 set_answers(**good(100, 24), **{f"{SIDECAR['seatb']}.verifyFold": "no a block proof is not accepted as a folded proof"})
-refused("a seat's sidecar says no to the checkpoint", call_fold(100, 24))
+refused("a seat's sidecar says no to the checkpoint", call_fold(100, 24), DISAGREE)
 set_answers(**good(100, 24), **{f"{SIDECAR['seata']}.verifyFold": good(101, 24)["verifyFold"]})
-refused("a seat's sidecar answers for another first block", call_fold(100, 24))
+refused("a seat's sidecar answers for another first block", call_fold(100, 24), DISAGREE)
 set_answers(**good(100, 24), **{f"{SIDECAR['seata']}.verifyFold": good(100, 25)["verifyFold"]})
-refused("a seat's sidecar answers for another count", call_fold(100, 24))
+refused("a seat's sidecar answers for another count", call_fold(100, 24), DISAGREE)
 ok("a checkpoint every sidecar says ok to commits (verifyFold on each seat's own sidecar); a no, another first block and another count each refuse it")
 
 # 4. A block with one seat only, and with none.
@@ -247,7 +278,7 @@ for node in ("seata", "seatb"):
     choices = [short(e["templateId"]) + "." + e["choice"] for e in exercised if short(e["templateId"]) != "SeatProposal"]
     "SeatCaller.CallCheck" not in choices and "SeatCaller.CallCheckFold" not in choices or fail(f"{node}'s ledger shows the caller's own exercise: {choices}")
     numbers = sorted(int(e["choiceArgument"]["blockNumber"]) for e in exercised if e["choice"] == "Check")
-    want = [7, 9] if node == "seatb" else [7]
+    want = [7, 9, 11] if node == "seatb" else [7, 11]
     numbers == want or fail(f"{node}'s ledger shows Check for blocks {numbers}, expected {want}")
     folds = [(e["choiceArgument"]["firstNumber"], e["choiceArgument"]["count"]) for e in exercised if e["choice"] == "CheckFold"]
     folds == [("100", "24")] or fail(f"{node}'s ledger shows CheckFold for {folds}, expected one for 100, 24")
@@ -260,6 +291,6 @@ os.kill(pid, signal.SIGTERM)
 time.sleep(1)
 set_answers(**good(10))
 started = time.time()
-refused("a seat's sidecar is down", call_check(10))
+refused("a seat's sidecar is down", call_check(10), NO_VALIDATION)
 ok(f"a seat whose sidecar is down refuses the block (after {time.time() - started:.0f} s)")
 print("seat network test passed")

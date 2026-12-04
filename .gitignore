@@ -10,6 +10,8 @@ prover/make-input/Cargo.lock
 __pycache__/
 daml/build/
 daml/dist/
+daml-seat/build/
+daml-seat/dist/
 node_modules/
 explorer/dist/
 explorer/public/verify/
