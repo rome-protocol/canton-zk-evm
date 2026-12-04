@@ -821,10 +821,11 @@ describe.skipIf(!TEST_URL)("the stats routes: lost transactions since LOST_SINCE
       await life(e.pool, 2, "lost", Date.UTC(2026, 9, 27, 23, 59, 59));
       await life(e.pool, 3, "lost", SINCE, { state_reason: "at the start" }); // accepted exactly at it: counted
       await life(e.pool, 4, "lost", Date.UTC(2026, 10, 3));
-      await life(e.pool, 5, "lost", null); // no acceptance time: nothing says it is older, so it counts
+      await life(e.pool, 5, "lost", null, { updated_at: at(Date.UTC(2026, 10, 5)) }); // no acceptance time, lost after the start: it goes by when it was lost, so it counts
+      await life(e.pool, 7, "lost", null, { updated_at: at(Date.UTC(2026, 9, 20)) }); // no acceptance time, lost before the start: left out
       await life(e.pool, 6, "dropped", Date.UTC(2026, 9, 1)); // dropped ones are not lost ones: not filtered
       const all = await summary(e.pool, null);
-      expect(all.lost).toMatchObject({ total: 5, since: null });
+      expect(all.lost).toMatchObject({ total: 6, since: null });
       expect(all.dropped.total).toBe(1);
       const s = await summary(e.pool, SINCE);
       same(s.lost, F.statsLost);

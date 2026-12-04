@@ -137,10 +137,10 @@ export function createStatsRest(pool: Pool, opts: StatsRestOptions = {}): StatsR
     return out.map((r) => ({ txHash: hex(r.tx_hash), state: r.state, ageSeconds: Math.floor((now - Number(r.at)) / 1000), acceptedAt: iso(Number(r.at)) }));
   }
 
-  /** The ones of a state; for the lost state, with LOST_SINCE set, only those accepted at or after it (or with no acceptance time, which nothing says is older). */
+  /** The ones of a state; for the lost state, with LOST_SINCE set, only those accepted at or after it (a row with no acceptance time goes by when it was lost). */
   async function lostOf(state: string) {
     const since = state === "lost" && lostSince !== null;
-    const where = since ? "state = $1 and (accepted_at is null or accepted_at >= $2)" : "state = $1";
+    const where = since ? "state = $1 and coalesce(accepted_at, lost_at) >= $2" : "state = $1";
     const [t] = await query(`select count(*)::int as n from tx_lifecycle where ${where}`, since ? [state, new Date(lostSince)] : [state]);
     const out = await query(
       `select tx_hash, state, state_reason, extract(epoch from lost_at)::float8 * 1000 as at from tx_lifecycle

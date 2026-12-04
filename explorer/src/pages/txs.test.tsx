@@ -288,7 +288,7 @@ describe("the four cards, from the stats routes", () => {
   it("says a dash and why for each card the stats cannot give, never a made-up number", async () => {
     await open({ stats: () => reply({ error: "down" }, 500) });
     await waitFor(() => expect(tile("Transactions · 24\u00a0h")).toHaveTextContent("the stats cannot be read right now"));
-    expect(tile("Lost · all time").querySelector(".stat-v")!.textContent).toBe("—");
+    expect(tile("Lost").querySelector(".stat-v")!.textContent).toBe("—");
     expect(tile("Time to final · last hour").querySelector(".stat-v")!.textContent).toBe("—");
   });
 });

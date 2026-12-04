@@ -155,7 +155,7 @@ function Cards({ live, inBlocks }: { live: boolean; inBlocks?: number }) {
         <Stat icon="shield" label="Lost" note={lostScope(d.lost.since)} tone={d.lost.total ? undefined : "ok"} valueClass={d.lost.total ? "bad" : "ok"} info={d.lost.total ? "Accepted by Ostia and never made final. Stats lists each with its reason." : "Accepted by Ostia and never made final. Stats would list any such transaction with its reason."} foot={d.lost.total ? <Link to="/stats">each with its reason</Link> : "none lost"}>
           {count(d.lost.total)}
         </Stat>
-      ) : <Stat icon="shield" label="Lost" note="all time" foot={noDay}>—</Stat>}
+      ) : <Stat icon="shield" label="Lost" foot={noDay}>—</Stat>}
     </section>
   );
 }
