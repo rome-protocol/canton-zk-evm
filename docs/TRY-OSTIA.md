@@ -158,7 +158,7 @@ Redeeming, and every Canton Coin step, needs a signature of a Canton party as we
 - The RPC allows about 300 calls a minute from one client. A batch counts every call in it, and a batch is at most 20 calls.
 - The RPC is HTTP only: there is no WebSocket, and no `eth_newFilter` or `eth_subscribe`. To follow events, poll `eth_getLogs` (in ethers v6, create the provider with `{ polling: true }`).
 - The nonce of a transaction must follow the account's last one with no gap, or the RPC refuses it.
-- `maxFeePerGas` must be at least the block's base fee (a few wei at the moment). Wallets and tools do this on their own.
+- `maxFeePerGas` must cover the block's base fee (a few wei at the moment) plus the tip, and a tip below about 100 gwei is refused. Wallets and tools that read the gas price do this on their own.
 - The explorer's REST API allows 20 requests a second with bursts of 60, and the Etherscan-compatible API 10 a second and 600 a minute.
 
 ## Something bigger to try
