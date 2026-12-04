@@ -243,8 +243,7 @@ class Hold(it.Intake):
         if why:
             raise claimable.Refused(why)
         self.claimable(entry, transfer, label)
-        ends = parse_time(transfer.get("executeBefore"))
-        if ends is not None and (ends - self.config.clock()).total_seconds() < self.config.margin:
+        if self.ends_soon(transfer):
             raise claimable.Refused(ENDS_SOON)
         if self.settings.used is not None and self.settings.used(deposit_id):
             raise claimable.Refused("a deposit with this id was claimed already")
@@ -343,6 +342,8 @@ class Hold(it.Intake):
         except (claimable.Refused, memos.Unreadable) as e:
             why = b.bounded_text(str(e))
             try:
+                if self.in_block(deposit_id):   # the claim may have been sealed into a block since the first read, while the checks ran: that is no refusal, the proof is left alone
+                    return
                 gone = self.took_back(held)   # the views were read before this: the sender may have taken the transfer back since, and a refusal now must still hold the sender
                 self.drop(held, why)
                 if gone is None:
@@ -402,7 +403,9 @@ class Hold(it.Intake):
         gateway, self.status_now = self.settings.gateway, None
         views = self.instructions()
         helds = self.held_deposits()
-        self.told = {k for k in self.told if k[0] in views or k[0] in {h["instruction"] for h in helds}}
+        live = set(views) | {h["instruction"] for h in helds}
+        self.told = {k for k in self.told if k[0] in live}
+        self.struck &= live
         intake, registered = self.registered()
         pins = self.pins(intake)
         contexts = self.contexts(self.settings.registries, self.settings.registry_tokens)

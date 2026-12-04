@@ -85,7 +85,7 @@ class HoldCase(IntakeCase):
         self.legs.append(call)
         if isinstance(self.leg_answer, Exception):
             raise self.leg_answer
-        return self.leg_answer
+        return self.leg_answer(call) if callable(self.leg_answer) else self.leg_answer
 
     def builder_status(self):
         if self.status_error:
@@ -567,6 +567,43 @@ class Recheck(HoldCase):
         self.poll()
         self.assertEqual(self.submitted, [])
 
+    def test_a_claim_that_lands_in_a_block_while_the_deposit_is_checked_is_left_alone(self):
+        """The relayer's claim is sealed between the first in_block read and the builder's answer ("id used" from the gateway, a refusal of the leg): the proof is not dropped."""
+        from test_intake import GATE, HOLDER_MEMO, PIN, FakeChain
+        self.templates[intake.CHAIN] = [template("00" + "c1" * 34, pins=[PIN], **FIELDS)]
+        self.settings.verify = FakeChain().call   # the holder is verified
+        view = waiting(2, TKB, "10.0", {memo.REASON_KEY: HOLDER_MEMO})
+        self.views = [view]
+        held = self.held_of(view)["createArgument"]
+        held["label"], held["recipient"], held["depositId"] = HOLDER_MEMO, GATE, b.deposit_id_of(ALICE, HOLDER_MEMO)
+        refusal = {"ok": False, "reason": "the gate refuses this claim now: execution reverted (id used)", "legs": []}
+
+        def sealed(call):
+            self.used_latest = {held["depositId"]}   # the builder sealed the block with the claim just now
+            return refusal
+        self.leg_answer = sealed
+        self.poll()
+        self.assertEqual(self.choices(), [])
+        self.assertEqual(len(self.legs), 1)
+        self.leg_answer = refusal   # the block is refused, the claim is gone from reth's newest block: now the refusal stands
+        self.used_latest = set()
+        self.poll()
+        self.assertEqual(self.choices(), ["HeldDeposit_Drop", "TransferInstruction_Reject"])
+
+    def test_a_refusal_whose_block_state_cannot_be_read_stays_pending(self):
+        deposit_id = b.deposit_id_of(ALICE, OSTIA_ROUTE)
+        reads = iter([False, RuntimeError("reth is down")])
+
+        def latest(_):
+            read = next(reads, RuntimeError("reth is down"))
+            if isinstance(read, Exception):
+                raise read
+            return read
+        self.config.used_latest = latest
+        self.book.claim = 25 * 10**8
+        self.poll()   # the first read says: not in a block; the refusal's second read fails
+        self.assertEqual(self.choices(), [])
+
     def test_once_the_claim_is_final_the_deposit_is_checked_again(self):
         deposit_id = b.deposit_id_of(ALICE, OSTIA_ROUTE)
         self.used_latest = {deposit_id}
@@ -625,6 +662,14 @@ class TakeBack(HoldCase):
         self.poll()
         self.assertEqual(self.choices(), ["TransferInstruction_Reject", "Intake_Hold"])
         self.assertIn("held back until", self.command(0)["choiceArgument"]["extraArgs"]["meta"]["values"][intake.REJECT_KEY])
+
+    def test_the_strike_record_is_forgotten_once_the_held_deposit_is_off_the_ledger(self):
+        with mock.patch.object(self.worker, "drop", side_effect=RuntimeError("the ledger did not answer")):
+            self.poll()
+        self.assertEqual(self.worker.struck, {cid(1)})
+        self.templates[hold.HELD_DEPOSIT] = []   # the drop went through (or the deposit ended some other way)
+        self.poll()
+        self.assertEqual(self.worker.struck, set())
 
     def test_a_take_back_is_one_strike_however_often_a_drop_that_fails_is_tried(self):
         with mock.patch.object(self.worker, "drop", side_effect=RuntimeError("the ledger did not answer")):

@@ -3465,6 +3465,23 @@ def gate_claim_reverted(ledger: "Ledger", call: dict, trace: dict) -> bool:
     return str(call.get("to", ""))[2:].lower() in gates
 
 
+def claim_in_id(call: dict) -> str | None:
+    """The deposit id (64 hex digits) that a `claimIn(party, label, units)` call would claim, from its ABI-encoded arguments; None when they do not decode."""
+    args = bytes.fromhex(str(call.get("input", "0x"))[2:])[4:]
+
+    def text(at: int) -> str:
+        start = int.from_bytes(args[at:at + 32], "big")
+        size = int.from_bytes(args[start:start + 32], "big")
+        raw = args[start + 32:start + 32 + size]
+        if len(raw) != size:
+            raise ValueError("a string runs past the data")
+        return raw.decode("utf-8")
+    try:
+        return deposit_id_of(text(0), text(32))
+    except ValueError:
+        return None
+
+
 def leg_check(cfg: Config, call: dict) -> dict:
     """What the Canton legs of this call would be now. {"ok": true}, or {"ok": true, "unknown": why} when it cannot tell, or
     {"ok": false, "reason": a sentence, "legs": [{"kind", "reason"}]} when a leg it would record has no Canton side."""
@@ -3479,6 +3496,13 @@ def leg_check(cfg: Config, call: dict) -> dict:
                 return {"ok": True, "unknown": f"the call does not run now: {bounded_text(e)}"}
             if isinstance(trace, dict) and trace.get("error"):   # a call that reverts at the top level is an answer, not an error: it records no leg
                 if gate_claim_reverted(Ledger(cfg), call, trace):   # but a gate's claim that reverts is a refusal of the deposit: the transfer cannot settle, so it goes back
+                    claimed = claim_in_id(call)   # unless its id is used at the latest block: the claim is in a block already (it reverts in the gateway, "id used"), which is not a refusal
+                    if claimed is not None:
+                        try:
+                            if claim_used(reth, Ledger(cfg).head(), "latest", claimed):
+                                return {"ok": True, "unknown": "the deposit's id is used already: its claim is in a block"}
+                        except (BuilderError, TimeoutError, ValueError, KeyError, TypeError) as e:
+                            return {"ok": True, "unknown": f"the deposit's id cannot be read: {bounded_text(e)}"}
                     said = f"the gate refuses this claim now: {bounded_text(trace['error'])}" + (f" ({bounded_text(trace['revertReason'])})" if isinstance(trace.get("revertReason"), str) else "")
                     return {"ok": False, "reason": said, "legs": [{"kind": KINDS[DEPOSIT], "reason": said}]}
                 return {"ok": True, "unknown": f"the call does not run now: {bounded_text(trace['error'])}"}
