@@ -17,11 +17,11 @@ Today Rome runs the prover and the only confirming participant; Rome's participa
 | Explorer | `https://ostia.testnet.romeprotocol.xyz` |
 | Explorer API (Etherscan-compatible) | `https://ostia.testnet.romeprotocol.xyz/api` |
 
-In MetaMask or another wallet, add a custom network with these values. The gas price is about 1 gwei, and a block holds up to 60,000,000 gas (30,000,000 until 27 October 2026).
+In MetaMask or another wallet, add a custom network with these values. The gas price is about 100 gwei (a tip below that is refused), and a block holds up to 60,000,000 gas (30,000,000 until 27 October 2026).
 
 ## Get tROME
 
-Open `https://ostia.testnet.romeprotocol.xyz/faucet`, paste your address and ask. The faucet gives 1 tROME to an address once a day; its limits are in [the faucet section of the explorer README](../explorer/README.md#the-faucet). You can also ask from a terminal:
+Open `https://ostia.testnet.romeprotocol.xyz/faucet`, paste your address and ask. The faucet gives 1 tROME to an address once; the faucet page shows its limits. You can also ask from a terminal:
 
 ```sh
 curl -X POST https://ostia.testnet.romeprotocol.xyz/api/faucet \
@@ -29,7 +29,7 @@ curl -X POST https://ostia.testnet.romeprotocol.xyz/api/faucet \
   -d '{"address":"0xYourAddress"}'
 ```
 
-The payout is sent in the next block, so it arrives when that block is final (see below). One tROME pays for thousands of ordinary transactions at today's gas price.
+The payout is sent in the next block, so it arrives when that block is final (see below). One tROME pays for hundreds of ordinary transactions at today's gas price.
 
 ## Deploy with Foundry
 
@@ -102,7 +102,7 @@ The worker accepts the transfer for a registered token whose amount is at least 
 
 ## Canton tokens on DevNet
 
-The gateway's legs are live on DevNet. wTKB, at `0x294d3049874526910a69f6b61da14d10a8b1b3af`, is the wrapped form of TKB, a Canton test token, and it is an ordinary ERC-20 with 10 decimals: read `balanceOf` and `totalSupply` like any other. The first deposits, payments and withdrawals (25 October 2026, blocks 780, 783 and 784, and again 1465, 1471 and 1473) were made by Rome with test parties it runs. Canton Coin and the Ostia tokens now move on the [Bridge page](#move-tokens-with-the-bridge). Open `https://ostia.testnet.romeprotocol.xyz/legs` to see every leg, or `GET /api/legs`. Rome cycles a deposit, a payment and a withdrawal every 10 minutes with its own test parties, so the block numbers above are only the first runs, and almost every leg on the page is that test loop, not outside use. On 27 October 2026 (15:55 UTC) an OTC app (`apps/otc`) swapped TKB for an ERC-20, TKA at `0xf4b69022b3e6501101600743f17fbe0659dd1af8`. The buyer's payment and the seller's TKB settled together in block 16816, in one Canton update, and the buyer claimed the wrapped TKB in block 16823.
+The gateway's legs are live on DevNet. wTKB, at `0x294d3049874526910a69f6b61da14d10a8b1b3af`, is the wrapped form of TKB, a Canton test token, and it is an ordinary ERC-20 with 10 decimals: read `balanceOf` and `totalSupply` like any other. The first deposits, payments and withdrawals (25 October 2026, blocks 780, 783 and 784, and again 1465, 1471 and 1473) were made by Rome with test parties it runs. Canton Coin and the Ostia tokens now move on the [Bridge page](#move-tokens-with-the-bridge). Open `https://ostia.testnet.romeprotocol.xyz/legs` to see every leg, or `GET /api/legs`. On DevNet, Rome cycled a deposit, a payment and a withdrawal every 10 minutes with its own test parties, so the block numbers above are only the first runs. On 27 October 2026 (15:55 UTC) an OTC app (`apps/otc`) swapped TKB for an ERC-20, TKA at `0xf4b69022b3e6501101600743f17fbe0659dd1af8`. The buyer's payment and the seller's TKB settled together in block 16816, in one Canton update, and the buyer claimed the wrapped TKB in block 16823.
 
 ## Canton twins and Canton Coin on DevNet
 
