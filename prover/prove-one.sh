@@ -3,12 +3,24 @@
 #
 # Usage: prove-one.sh <input.bin> [out-folder]      (default folder: ./state/prover/out)
 #
-# Sends the input to the coordinator with a PLONK wrap, verifies the proof with cargo-zisk under our PLONK key's verification key
-# (cargo-zisk 1.4.0 requires the trusted key, -k, and never uses the one the proof carries; the file is checked against PINS first), and
-# writes to the folder:
-#   proof.bin         the proof as cargo-zisk saves it
-#   calldata.json     its four fields: proofBytes, programVK, rootCVadcopFinal, publicValues
-#   wrapped-proof.hex the same four, one after the other as hex: 768 + 32 + 32 + 512 = 1,344 bytes
+# CZE_PROOF_KIND chooses the proof, and the default is plonk, so that every caller that does not set it, a rollback and a hand run included,
+# gets what it always got:
+#
+#   plonk (the default)  sends the input to the coordinator with a PLONK wrap, verifies the proof with cargo-zisk under our PLONK key's
+#                        verification key (cargo-zisk 1.4.0 requires the trusted key, -k, and never uses the one the proof carries; the file
+#                        is checked against PINS first), and writes to the folder:
+#                          proof.bin         the proof as cargo-zisk saves it
+#                          calldata.json     its four fields: proofBytes, programVK, rootCVadcopFinal, publicValues
+#                          wrapped-proof.hex the same four, one after the other as hex: 768 + 32 + 32 + 512 = 1,344 bytes
+#                        The worker must have been started with CZE_PROVER_SNARK=1 (prover/start.sh).
+#   stark                sends the input with no wrap, so the proof is the final STARK of the guest (vadcop_final, the Poseidon1 family), and
+#                        writes to the folder:
+#                          proof.stark       the file as cargo-zisk saves it, unchanged
+#                          proof.sha256      its SHA-256: 64 lowercase hex characters and a newline, nothing else
+#                        It needs no PLONK key and writes none of the plonk files. Whoever holds the bytes of proof.stark holds the proof, and
+#                        proofSha256 is the hash in proof.sha256. It is meant to work with a worker started with either value of CZE_PROVER_SNARK;
+#                        that a worker with --snark --preload-snark (CZE_PROVER_SNARK=1) returns a plain STARK when asked for no wrap is Unverified.
+#
 # and prints the proof time. It fails if the prover refuses the input or the proof does not verify.
 #
 # The guest ELF is the one prover/build-guest.sh made (override with CZE_GUEST_ELF). The
@@ -20,24 +32,53 @@ set -euo pipefail
 
 INPUT=${1:?usage: prove-one.sh <input.bin> [out-folder]}
 OUT=${2:-$STATE/out}
+KIND=${CZE_PROOF_KIND:-plonk}
+case "$KIND" in
+  plonk | stark) ;;
+  *) fail "CZE_PROOF_KIND must be plonk or stark, not '$KIND'" ;;
+esac
 [ -s "$INPUT" ] || fail "no input file: $INPUT"
 [ -s "$GUEST_ELF" ] || fail "no guest ELF: $GUEST_ELF (run prover/build-guest.sh)"
 mkdir -p "$OUT"
-PLONK_VKEY=${CZE_PLONK_VKEY:-$ZISK_DIR/provingKeySnark/final/final.verkey.json}
-[ -s "$PLONK_VKEY" ] || fail "no PLONK verification key: $PLONK_VKEY (prover/install.sh)"
-echo "$ZISK_PLONK_FINAL_VK_SHA256  $PLONK_VKEY" | sha256sum -c --status - || fail "$PLONK_VKEY is not the pinned PLONK verification key (ZISK_PLONK_FINAL_VK_SHA256 in PINS)"
+if [ "$KIND" = plonk ]; then
+  PLONK_VKEY=${CZE_PLONK_VKEY:-$ZISK_DIR/provingKeySnark/final/final.verkey.json}
+  [ -s "$PLONK_VKEY" ] || fail "no PLONK verification key: $PLONK_VKEY (prover/install.sh)"
+  echo "$ZISK_PLONK_FINAL_VK_SHA256  $PLONK_VKEY" | sha256sum -c --status - || fail "$PLONK_VKEY is not the pinned PLONK verification key (ZISK_PLONK_FINAL_VK_SHA256 in PINS)"
+else
+  # A folder that an earlier block used must not hand a caller that block's proof if this run stops early.
+  rm -f "$OUT/proof.stark" "$OUT/proof.sha256"
+fi
 
 echo "input sha256: $(sha256sum "$INPUT" | cut -d' ' -f1)"
 
 # Registers the program and builds its setup on the prover; quick once it has been done.
 cargo-zisk remote setup -e "$GUEST_ELF"
 
+if [ "$KIND" = plonk ]; then
+  PROOF=$OUT/proof.bin
+  WRAP=(--plonk)
+else
+  PROOF=$OUT/proof.stark
+  WRAP=()
+fi
 start=$(date +%s.%N)
-cargo-zisk remote prove -e "$GUEST_ELF" -i "$INPUT" --plonk --timeout "${CZE_PROVE_TIMEOUT:-1800}" -o "$OUT/proof.bin"
+cargo-zisk remote prove -e "$GUEST_ELF" -i "$INPUT" ${WRAP[@]+"${WRAP[@]}"} --timeout "${CZE_PROVE_TIMEOUT:-1800}" -o "$PROOF"
 end=$(date +%s.%N)
 echo "prove wall time: $(awk -v s="$start" -v e="$end" 'BEGIN { printf "%.2f", e - s }') s"
 
-cargo-zisk verify -p "$OUT/proof.bin" -k "$PLONK_VKEY"
+if [ "$KIND" = stark ]; then
+  [ -s "$PROOF" ] || fail "the prover left no proof in $PROOF"
+  # A STARK is checked against the release's own key for its family: cargo-zisk takes no -k for it (-k is for a PLONK proof).
+  cargo-zisk verify -p "$PROOF"
+  echo "verified with cargo-zisk"
+  sha=$(sha256sum "$PROOF" | cut -d' ' -f1)
+  [[ $sha =~ ^[0-9a-f]{64}$ ]] || fail "not a SHA-256: $sha"
+  printf '%s\n' "$sha" > "$OUT/proof.sha256"
+  echo "stark proof: $(wc -c < "$PROOF" | tr -d ' ') bytes, sha256 $sha, in $PROOF"
+  exit 0
+fi
+
+cargo-zisk verify -p "$PROOF" -k "$PLONK_VKEY"
 echo "verified with cargo-zisk"
 
 cargo-zisk-dev export-solidity-calldata -p "$OUT/proof.bin" -o "$OUT/calldata.json"
