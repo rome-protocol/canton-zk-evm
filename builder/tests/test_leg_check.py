@@ -96,6 +96,85 @@ class Check(tb.LegCase):
         s.reth.trace_top_error = None
         self.assertIs(b.leg_check(s.cfg, CALL)["ok"], False)   # the same call that runs is refused
 
+    def gate_call(self, s, selector="claimIn(string,string,uint256)", to=None, pinned=True):
+        gate = "9e" * 20
+        s.ledger.chain_extra = {"pins": [{"pinInstrument": tb.TKB, "pinWrapper": tb.WTKB, "pinGate": gate, "pinAdmin": "adm"}]} if pinned else {}
+        call = {key: value for key, value in CALL.items() if key != "data"}   # the service hands `leg_check` the call as `call_of` makes it: the data is `input`
+        return {**call, "to": to or "0x" + gate, "input": "0x" + b.keccak256(selector.encode())[:4].hex() + "00" * 64}
+
+    def test_a_claim_that_a_gate_refuses_is_refused_with_the_reason(self):
+        """A paused gate, a holder the token does not verify, an amount that does not convert and a mint that the token refuses all revert `claimIn`: the transfer cannot settle, so it goes back."""
+        s = self.setup_check()
+        call = self.gate_call(s)
+        s.reth.trace_top_error = "execution reverted"
+        result = b.leg_check(s.cfg, call)
+        self.assertIs(result["ok"], False)
+        self.assertIn("gate", result["reason"])
+        self.assertIn("execution reverted", result["reason"])
+        self.assertEqual([x["kind"] for x in result["legs"]], ["deposit"])
+        s.reth.trace_top_error = None
+        self.assertEqual(b.leg_check(s.cfg, call), {"ok": True})   # the same call that runs
+
+    def test_a_revert_stays_unknown_unless_it_is_a_gates_claim_that_reverted(self):
+        for what, over, error in (("another selector", {"selector": "redeem(uint256,string)"}, "execution reverted"),
+                                  ("not a gate", {"to": TO}, "execution reverted"),
+                                  ("no pin on the chain", {"pinned": False}, "execution reverted"),
+                                  ("out of gas", {}, "out of gas")):
+            with self.subTest(what):
+                s = self.setup_check()
+                call = self.gate_call(s, **over)
+                s.reth.trace_top_error = error
+                result = b.leg_check(s.cfg, call)
+                self.assertIs(result["ok"], True)
+                self.assertIn("does not run now", result["unknown"])
+
+    def test_a_gate_claim_whose_trace_or_chain_record_cannot_be_read_stays_unknown(self):
+        s = self.setup_check()
+        call = self.gate_call(s)
+        s.reth.trace_error = "execution reverted"   # the trace itself fails: nothing is known
+        self.assertIn("does not run now", b.leg_check(s.cfg, call)["unknown"])
+        s.reth.trace_error = None
+        s.reth.trace_top_error = "execution reverted"
+        s.ledger.chain_extra = {"pins": ["bad"]}
+        result = b.leg_check(s.cfg, call)
+        self.assertEqual((result["ok"], "unknown" in result), (True, True))
+
+    def claim_in(self, s, party="alice::1220", label="h1:0x" + "ab" * 20 + ":7", used=True):
+        """A `claimIn(party, label, units)` call at a pinned gate, with the real ABI encoding; the id it would claim is `used` at reth's newest block or not."""
+        def word(n): return n.to_bytes(32, "big")
+        def text(x): raw = x.encode(); return word(len(raw)) + raw.ljust(-(-len(raw) // 32) * 32, b"\0")
+        first, second = text(party), text(label)
+        data = b.keccak256(b"claimIn(string,string,uint256)")[:4] + word(96) + word(96 + len(first)) + word(5) + first + second
+        call = self.gate_call(s)
+        slot = "0x" + b.keccak256(bytes.fromhex(b.deposit_id_of(party, label)) + word(1)).hex()
+        s.reth.used_slots = {slot} if used else set()
+        return {**call, "input": "0x" + data.hex()}
+
+    def test_a_gate_claim_whose_id_is_used_already_stays_unknown(self):
+        """The relayer's claim may have landed in the block being proven since the transfer was held: the call reverts in the gateway ("id used"), which is no refusal of the gate."""
+        s = self.setup_check()
+        call = self.claim_in(s)
+        s.reth.trace_top_error = "execution reverted"
+        result = b.leg_check(s.cfg, call)
+        self.assertEqual(result["ok"], True)
+        self.assertIn("used", result["unknown"])
+        self.assertTrue(s.reth.storage_reads)
+        self.assertEqual(s.reth.storage_reads[0][2], "latest")
+
+    def test_a_gate_claim_whose_id_is_not_used_is_still_refused(self):
+        s = self.setup_check()
+        call = self.claim_in(s, used=False)
+        s.reth.trace_top_error = "execution reverted"
+        self.assertIs(b.leg_check(s.cfg, call)["ok"], False)
+
+    def test_a_gate_claim_whose_used_id_cannot_be_read_stays_unknown(self):
+        s = self.setup_check()
+        call = self.claim_in(s, used=False)
+        s.reth.trace_top_error = "execution reverted"
+        s.reth.fail_storage_reads = 1
+        result = b.leg_check(s.cfg, call)
+        self.assertEqual((result["ok"], "unknown" in result), (True, True))
+
     def test_a_gateway_call_that_reverted_inside_the_call_records_no_leg(self):
         """A call that catches the revert of an inner call: reth may keep that frame's logs, but the transaction records none of them."""
         s = self.setup_check(tb.DEP)

@@ -53,6 +53,15 @@ class AddressMemo(unittest.TestCase):
         self.assertEqual(read("0x" + DIGITS, **{memo.LABEL_KEY: "H1:x"})[0], "H1:x")
 
 
+    def test_a_label_that_begins_with_the_route_prefix_is_refused(self):
+        """A plain address memo is no route: a route-shaped label would pass for a route text and the router's fields in it would never be checked."""
+        for label in (ROUTE, "r1:", "r1:anything", "r1:2:0x" + "00" * 20 + f":5:{2**64}"):
+            with self.subTest(label=label), self.assertRaisesRegex(memo.Unreadable, "route"):
+                read("0x" + DIGITS, **{memo.LABEL_KEY: label})
+        self.assertEqual(read("0x" + DIGITS, **{memo.LABEL_KEY: "R1:x"})[0], "R1:x")
+        self.assertEqual(read(ROUTE, ROUTER, **{memo.LABEL_KEY: "page-1"})[0], ROUTE)   # a route memo is its own label, whatever the label key says
+
+
 class RouteMemo(unittest.TestCase):
     def test_a_route_is_its_own_label_and_goes_to_the_router(self):
         self.assertEqual(read(ROUTE, ROUTER), (ROUTE, "7a" * 20))

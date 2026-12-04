@@ -13,6 +13,7 @@ ROUTE = re.compile(rf"r1:({DECIMAL}):0x([0-9a-f]{{40}}):({DECIMAL}):({DECIMAL})"
 HOLDER = re.compile(rf"h1:0x([0-9a-f]{{40}}):({DECIMAL})")   # h1:<holder>:<nonce>: the memo of a deposit of a pinned instrument, which is also its label
 HOLDER_NONCE_BITS = 64
 HOLDER_LABEL_REFUSED = "the label begins h1:, which only the holder memo of a pinned instrument may"   # Daml's `Intake_Accept` takes such a label only when it is the memo itself
+ROUTE_LABEL_REFUSED = "the label begins r1:, which only a route memo may: a plain address memo is no route"   # a route-shaped label on an address memo would pass for a route text, and its fields would never be checked
 ROUTE_BITS = (32, 256, 64)   # the bits of the network, the most fee and the nonce, as the router's Labels.parse takes them
 MAX_LABEL = 200   # characters of an outside party's label that are kept
 
@@ -46,7 +47,7 @@ def route_parts(label: str):
 
 def read(meta: dict, instruction: str, router: str = None) -> tuple:
     """(label, recipient) of a transfer's meta: the memo, which holds one EVM address, or, when `router` (an address) is given, one route text r1:... for it.
-    The label is the memo's own label if it has one (never one that begins `h1:`), else the instruction's contract id; a route text is its own label. The recipient is 40 lowercase hex digits."""
+    The label is the memo's own label if it has one (never one that begins `h1:` or `r1:`), else the instruction's contract id; a route text is its own label. The recipient is 40 lowercase hex digits."""
     memo = meta.get(REASON_KEY)
     if not isinstance(memo, str) or not memo.strip():
         raise Unreadable("the transfer has no memo")
@@ -64,6 +65,8 @@ def read(meta: dict, instruction: str, router: str = None) -> tuple:
         raise Unreadable(f"the label is empty or longer than {MAX_LABEL} characters")
     if label.startswith("h1:"):
         raise Unreadable(HOLDER_LABEL_REFUSED)
+    if label.startswith("r1:"):
+        raise Unreadable(ROUTE_LABEL_REFUSED)
     return label, recipient
 
 

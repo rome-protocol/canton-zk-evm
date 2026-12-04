@@ -47,7 +47,7 @@ class Holds:
 
     def add(self, party: str) -> float:
         self.strikes[party] = self.strikes.get(party, 0) + 1
-        self.until[party] = self.clock() + min(self.cooldown * 2 ** (self.strikes[party] - 1), max(self.cooldown, COOLDOWN_CAP))
+        self.until[party] = self.clock() + min(self.cooldown * 2 ** min(self.strikes[party] - 1, 64), max(self.cooldown, COOLDOWN_CAP))   # the exponent is clamped: a float cannot hold 2**1024
         return self.until[party]
 
     def held_until(self, party: str) -> Optional[float]:
@@ -170,6 +170,7 @@ class Hold(it.Intake):
         super().__init__(ledger, settings, send, contexts)
         self.config = config
         self.holds = Holds(config.cooldown, lambda: config.clock().timestamp())
+        self.struck: set = set()   # the transfers whose take-back has struck the sender already: one take-back is one strike, however often a drop that fails is tried again
         self.status_now = None
 
     # ---- reading the ledger
@@ -231,14 +232,18 @@ class Hold(it.Intake):
                 return REGISTRY_HELD
         return None
 
+    def ends_soon(self, transfer: dict) -> bool:
+        """Whether the transfer ends within the settle margin (or has ended): no block can carry it any more."""
+        ends = parse_time(transfer.get("executeBefore"))
+        return ends is not None and (ends - self.config.clock()).total_seconds() < self.config.margin
+
     def vet(self, transfer: dict, entry: dict, label: str, deposit_id: str) -> None:
         """Nothing when the transfer can settle as it stands, else a `claimable.Refused` that says why (it is rejected, so the coin goes back at once); a RuntimeError when a read fails."""
         why = self.held_back(transfer["sender"], transfer["instrumentId"])
         if why:
             raise claimable.Refused(why)
         self.claimable(entry, transfer, label)
-        ends = parse_time(transfer.get("executeBefore"))
-        if ends is not None and (ends - self.config.clock()).total_seconds() < self.config.margin:
+        if self.ends_soon(transfer):
             raise claimable.Refused(ENDS_SOON)
         if self.settings.used is not None and self.settings.used(deposit_id):
             raise claimable.Refused("a deposit with this id was claimed already")
@@ -303,7 +308,8 @@ class Hold(it.Intake):
         """The choice that archived the held deposit's transfer, read as the gateway sees it (None while the transfer is still on the ledger). A withdraw by its sender holds the sender for the cool-down."""
         cid = held["instruction"]
         choice = self.archiving_choice(cid)
-        if choice == WITHDRAW:
+        if choice == WITHDRAW and cid not in self.struck:
+            self.struck.add(cid)
             until = self.holds.add(held["sender"])
             it.say({"heldBack": held["sender"], "instruction": cid, "until": stamp(datetime.fromtimestamp(until, timezone.utc))})
         return choice
@@ -336,6 +342,8 @@ class Hold(it.Intake):
         except (claimable.Refused, memos.Unreadable) as e:
             why = b.bounded_text(str(e))
             try:
+                if self.in_block(deposit_id):   # the claim may have been sealed into a block since the first read, while the checks ran: that is no refusal, the proof is left alone
+                    return
                 gone = self.took_back(held)   # the views were read before this: the sender may have taken the transfer back since, and a refusal now must still hold the sender
                 self.drop(held, why)
                 if gone is None:
@@ -358,6 +366,11 @@ class Hold(it.Intake):
             except claimable.Refused as e:
                 self.reject(cid, transfer, b.bounded_text(str(e)), contexts)
                 return None
+            except memos.Unreadable as e:   # it may still become readable (a registered instrument, a verified holder), so it waits; but never until it ends
+                if not self.ends_soon(transfer):
+                    raise
+                self.reject(cid, transfer, b.bounded_text(str(e)), contexts)
+                return None
             if deposit_id in taken:
                 raise memos.Unreadable("a deposit with this id is open already")
             answer = self.send({"ExerciseCommand": {"templateId": it.INTAKE, "contractId": intake["contractId"], "choice": "Intake_Hold",
@@ -375,6 +388,8 @@ class Hold(it.Intake):
             try:
                 self.leg(entry, transfer, label, recipient, pin)
             except claimable.Refused as e:
+                if self.in_block(deposit_id):   # as the recheck: the block that carries its claim is being proven, and a drop or a reject now would make the builder drop the proof
+                    return line
                 why = b.bounded_text(str(e))
                 self.drop(held, why)
                 self.reject(cid, transfer, why, contexts)
@@ -388,7 +403,9 @@ class Hold(it.Intake):
         gateway, self.status_now = self.settings.gateway, None
         views = self.instructions()
         helds = self.held_deposits()
-        self.told = {k for k in self.told if k[0] in views or k[0] in {h["instruction"] for h in helds}}
+        live = set(views) | {h["instruction"] for h in helds}
+        self.told = {k for k in self.told if k[0] in live}
+        self.struck &= live
         intake, registered = self.registered()
         pins = self.pins(intake)
         contexts = self.contexts(self.settings.registries, self.settings.registry_tokens)
