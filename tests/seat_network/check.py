@@ -144,7 +144,7 @@ SEAT_IDS = [seats["seata"], seats["seatb"]]
 
 def call_check(n, line=LINE, legs=("legs-input-1", "legs-input-2"), ids=None, verb="verify3"):
     return submit("operator", {"ExerciseCommand": {"templateId": CALLER + "SeatCaller", "contractId": caller, "choice": "CallCheck",
-            "choiceArgument": {"seats": ids or SEAT_IDS, "blockNumber": str(n), "verb": verb, "verifyLine": line, "legsInputs": list(legs)}}})
+            "choiceArgument": {"seats": SEAT_IDS if ids is None else ids, "blockNumber": str(n), "verb": verb, "verifyLine": line, "legsInputs": list(legs)}}})
 
 
 def call_fold(first, count, line=LINE):
@@ -195,7 +195,10 @@ set_answers(**good(8), **{f"{SIDECAR['seata']}.verify3": "ok"})
 refused("a seat's sidecar answers ok and nothing else", call_check(8))
 set_answers(**good(8), **{f"{SIDECAR['operator']}.verify3": "no the proof does not verify"})
 refused("Rome's own sidecar says no", call_check(8))
-ok("a no to the legs, an answer for another block number, a bare ok and Rome's own no each refuse the block")
+# Every sidecar agrees and every one answers for another block: Canton's check of the answers has nothing to refuse, so it is the choice's own check.
+set_answers(**good(9))
+refused("every sidecar answers for another block number than the one asked", call_check(8))
+ok("a no to the legs, an answer for another block number, a bare ok and Rome's own no each refuse the block, and so does an answer all of them agree on but for another block")
 
 # 3. The checkpoint.
 set_answers(**good(100, 24))
