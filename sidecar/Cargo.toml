@@ -13,6 +13,8 @@ test-proof-check = []
 
 [dependencies]
 zk-verifier = { path = "../verifier" }
+# ZisK's own STARK verifier, unmodified, at the commit PINS names as ZISK_COMMIT.
+zisk-verifier = { git = "https://github.com/0xPolygonHermez/zisk", rev = "64a1f1664184e76053686745d50c6b9aaa51b034" }
 zk-mpt = { path = "../mpt" }
 sha2 = "0.10"
 sha3 = "0.10"

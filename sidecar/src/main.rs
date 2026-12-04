@@ -4,15 +4,21 @@
 //! or `zk-sidecar --key <programVK>:<rootC>:<release>[@<from>..<until>] [--key ...] [--listen 127.0.0.1:8085]`
 //!
 //! The release is the ZisK release the chain's proofs are made with, and it is required: there is
-//! no default. `--key` may be given up to four times and may not be mixed with the three single-key
+//! no default. `--key` may be given up to eight times and may not be mixed with the three single-key
 //! flags. A `--key` may name the blocks it is valid for (`@<from>..<until>`, either side may be
 //! empty), which is how a program switch at block N is configured: the old key `..N` and the new
-//! one `N..`.
+//! one `N..`. The release of a key is `1.4.0` (PLONK), `1.4.0-stark` or `1.4.0-fold+<foldRoot>`.
+//!
+//! `zk-sidecar proof-facts <file> --key <programVK>:<rootC>:<release>[@<from>..<until>] [--key ...]`
+//! prints `ok <programVK> <rootC> <blockHash>` or `no <reason>` for a proof file, with the same
+//! code the service checks with, and exits 0 for `ok`, 1 for `no` and 2 for a wrong command line.
 
-use zk_sidecar::{http, unhex, Config, Key, Release, KNOWN_RELEASES};
+use zk_sidecar::{http, unhex, Config, Key, Kind, Release, KNOWN_RELEASES};
 
 const USAGE: &str = "usage: zk-sidecar --program-vk <64 lowercase hex digits> --root-c <64 lowercase hex digits> --zisk-release <1.3.1, 1.3.2 or 1.4.0> [--listen <address:port, default 127.0.0.1:8085>]
-   or: zk-sidecar --key <programVK>:<rootC>:<release>[@<from>..<until>] [--key ... up to 4 in all] [--listen <address:port>]";
+   or: zk-sidecar --key <programVK>:<rootC>:<release>[@<from>..<until>] [--key ... up to 8 in all] [--listen <address:port>]
+   (a release is 1.4.0, 1.4.0-stark or 1.4.0-fold+<foldRoot>; 1.3.1 and 1.3.2 are PLONK only)
+   or: zk-sidecar proof-facts <proof file> --key <programVK>:<rootC>:<release>[@<from>..<until>] [--key ...]";
 
 fn key(value: Option<String>) -> Result<[u8; 32], String> {
     value
@@ -22,11 +28,33 @@ fn key(value: Option<String>) -> Result<[u8; 32], String> {
         .ok_or_else(|| USAGE.to_string())
 }
 
+/// `proof-facts <file> --key ...`: what the proof file states, under the listed keys.
+fn proof_facts(mut args: impl Iterator<Item = String>) -> Result<i32, String> {
+    let (mut file, mut keys) = (None, Vec::new());
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--key" => keys.push(Key::parse(&args.next().ok_or(USAGE)?)?),
+            flag if flag.starts_with("--") => return Err(USAGE.to_string()),
+            _ if file.is_none() => file = Some(arg),
+            _ => return Err(USAGE.to_string()),
+        }
+    }
+    let file = file.ok_or(USAGE)?;
+    let bytes = std::fs::read(&file).map_err(|e| format!("cannot read {file}: {e}"))?;
+    let answer = zk_sidecar::proof_facts(&Config::with_keys(keys)?, &bytes);
+    println!("{answer}");
+    Ok(i32::from(!answer.starts_with("ok ")))
+}
+
 fn run() -> Result<(), String> {
     let (mut program_vk, mut root_c, mut listen) = (None, None, "127.0.0.1:8085".to_string());
     let mut release: Option<Release> = None;
     let mut keys = Vec::new();
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args().skip(1).peekable();
+    if args.peek().map(String::as_str) == Some("proof-facts") {
+        args.next();
+        std::process::exit(proof_facts(args)?);
+    }
     while let Some(flag) = args.next() {
         match flag.as_str() {
             "--program-vk" => program_vk = args.next(),
@@ -71,8 +99,13 @@ fn run() -> Result<(), String> {
                             u.map(|u| u.to_string()).unwrap_or_default()
                         ),
                     };
+                    let kind = match k.kind {
+                        Kind::Plonk => "",
+                        Kind::Stark => " STARK",
+                        Kind::Fold { .. } => " fold",
+                    };
                     format!(
-                        "{} (ZisK {}{blocks})",
+                        "{} (ZisK {}{kind}{blocks})",
                         zk_sidecar::hex(&k.program_vk),
                         k.release.name()
                     )
