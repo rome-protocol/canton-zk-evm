@@ -273,16 +273,22 @@ describe("the four cards, from the stats routes", () => {
   });
 
   it("leaves the Lost card red and leads to the stats page when some were lost", async () => {
-    await open({ stats: stats({}, dayOf({ lost: { window: 2, total: 2, listed: [] } })) });
+    await open({ stats: stats({}, dayOf({ lost: { window: 2, total: 2, listed: [], since: null } })) });
     await waitFor(() => expect(tile("Lost · all time")).toHaveTextContent("2"));
     expect(tile("Lost · all time")).not.toHaveClass("stat-ok");
     expect(within(tile("Lost · all time")).getByRole("link", { name: "each with its reason" })).toHaveAttribute("href", "/stats");
   });
 
+  it("says since when the Lost card counts when the server sets a start, in place of all time", async () => {
+    await open({ stats: stats({}, dayOf({ lost: { window: 0, total: 1, listed: [], since: "2026-11-17T00:00:00.000Z" } })) });
+    await waitFor(() => expect(tile("Lost · since 2026-11-17")).toHaveTextContent("1"));
+    expect(screen.queryByText(/all time/, { selector: ".faint" })).toBeNull();
+  });
+
   it("says a dash and why for each card the stats cannot give, never a made-up number", async () => {
     await open({ stats: () => reply({ error: "down" }, 500) });
     await waitFor(() => expect(tile("Transactions · 24\u00a0h")).toHaveTextContent("the stats cannot be read right now"));
-    expect(tile("Lost · all time").querySelector(".stat-v")!.textContent).toBe("—");
+    expect(tile("Lost").querySelector(".stat-v")!.textContent).toBe("—");
     expect(tile("Time to final · last hour").querySelector(".stat-v")!.textContent).toBe("—");
   });
 });

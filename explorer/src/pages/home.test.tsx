@@ -506,13 +506,18 @@ describe("the numbers, from the stats routes", () => {
   });
 
   it("names lost transactions in red and leads to the stats page, which lists them with the reason", async () => {
-    await withStats({ day: { lost: { window: 2, total: 2, listed: [] } } })();
+    await withStats({ day: { lost: { window: 2, total: 2, listed: [], since: null } } })();
     const t = tile("Lost transactions");
     expect(t.querySelector(".stat-v")!.textContent).toBe("2");
     expect(t.querySelector(".stat-v")).toHaveClass("bad");
     expect(t).not.toHaveClass("stat-ok");
     expect(within(t).getByRole("link", { name: "each with its reason" })).toHaveAttribute("href", "/stats");
     expect(noteOf(t)).toBe("Accepted by Ostia and never made final. Stats lists each with its reason.");
+  });
+
+  it("says since when the lost count starts when the server sets a start, and says nothing of it otherwise", async () => {
+    await withStats({ day: { lost: { window: 0, total: 1, listed: [], since: "2026-11-17T00:00:00.000Z" } } })();
+    expect(tile("Lost transactions · since 2026-11-17").querySelector(".stat-v")!.textContent).toBe("1");
   });
 
   it("draws the median time to final of the last 72 hours, one bar an hour, with a gap for an hour with no block", async () => {

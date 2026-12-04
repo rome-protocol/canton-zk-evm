@@ -45,7 +45,7 @@ export interface StatsRest {
   /** The stuck ones, oldest first, at most LIST_MAX. */
   stuck(now: number): Promise<StuckItem[]>;
   /** The lost transactions and the dropped ones, each: all of them ever, and the newest LIST_MAX; and how many were replaced by their sender, ever. */
-  lost(): Promise<{ lost: { total: number; items: LostItem[] }; dropped: { total: number; items: LostItem[] }; replaced: number }>;
+  lost(): Promise<{ lost: { total: number; items: LostItem[] }; dropped: { total: number; items: LostItem[] }; replaced: number; lostSince: string | null }>;
   /** The newest run of the producer that is not a test run: its strategy and when it started. Null when no run is known. */
   cutting(): Promise<{ strategy: string; since: number } | null>;
   /** The time each prover spent proving in [from, to) (ms): the span of each proof clipped to the window, whatever its outcome, test runs left out, by the prover's name. Busiest first. */
@@ -60,7 +60,13 @@ export interface StatsRest {
   }>;
 }
 
-export function createStatsRest(pool: Pool): StatsRest {
+export interface StatsRestOptions {
+  /** LOST_SINCE in milliseconds: a lost transaction accepted before it is left out of `lost()`. Null or not given: all time. */
+  lostSince?: number | null;
+}
+
+export function createStatsRest(pool: Pool, opts: StatsRestOptions = {}): StatsRest {
+  const lostSince = opts.lostSince ?? null;
   type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
   async function query(sql: string, values: unknown[] = []): Promise<Row[]> {
     try {
@@ -131,16 +137,19 @@ export function createStatsRest(pool: Pool): StatsRest {
     return out.map((r) => ({ txHash: hex(r.tx_hash), state: r.state, ageSeconds: Math.floor((now - Number(r.at)) / 1000), acceptedAt: iso(Number(r.at)) }));
   }
 
+  /** The ones of a state; for the lost state, with LOST_SINCE set, only those accepted at or after it (a row with no acceptance time goes by when it was lost). */
   async function lostOf(state: string) {
-    const [t] = await query("select count(*)::int as n from tx_lifecycle where state = $1", [state]);
+    const since = state === "lost" && lostSince !== null;
+    const where = since ? "state = $1 and coalesce(accepted_at, lost_at) >= $2" : "state = $1";
+    const [t] = await query(`select count(*)::int as n from tx_lifecycle where ${where}`, since ? [state, new Date(lostSince)] : [state]);
     const out = await query(
       `select tx_hash, state, state_reason, extract(epoch from lost_at)::float8 * 1000 as at from tx_lifecycle
-        where state = $1 order by lost_at desc, tx_hash limit $2`, [state, LIST_MAX]);
+        where ${where} order by lost_at desc, tx_hash limit $${since ? 3 : 2}`, since ? [state, new Date(lostSince), LIST_MAX] : [state, LIST_MAX]);
     return { total: Number(t?.n ?? 0), items: out.map((r): LostItem => ({ txHash: hex(r.tx_hash), state: r.state, reason: lifecycleReason(r.state_reason), at: iso(Number(r.at)) })) };
   }
   async function lost() {
     const [lost, dropped, [r]] = await Promise.all([lostOf("lost"), lostOf("dropped"), query("select count(*)::int as n from tx_lifecycle where state = 'replaced'")]);
-    return { lost, dropped, replaced: Number(r?.n ?? 0) };
+    return { lost, dropped, replaced: Number(r?.n ?? 0), lostSince: lostSince === null ? null : iso(lostSince) };
   }
 
   async function cutting() {

@@ -97,6 +97,8 @@ export const utcMs = (iso: string) => `${new Date(Date.parse(iso)).toISOString()
 export const utcDate = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 /** Where a window that starts at a whole UTC hour begins ("since 2026-10-03 02:00 UTC"): say where it starts, not a length it does not quite have. */
 export const sinceWord = (from: string) => `since ${utcDate(Date.parse(from))} ${new Date(Date.parse(from)).toISOString().slice(11, 16)} UTC`;
+/** What the lost count covers: "all time", or since the start the server sets (LOST_SINCE): the date, with the time when it is not midnight UTC. */
+export const lostScope = (since: string | null) => (since === null ? "all time" : since.slice(11, 16) === "00:00" ? `since ${since.slice(0, 10)}` : `since ${since.slice(0, 10)} ${since.slice(11, 16)} UTC`);
 /** The date and the minute, as '2026-10-23 12:01 UTC'. */
 export const utcMinute = (ms: number) => `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 

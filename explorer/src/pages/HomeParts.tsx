@@ -9,7 +9,7 @@ import { Spark } from "../components/Spark.tsx";
 import { Info } from "../components/Info.tsx";
 import { HashLink } from "../components/HashLink.tsx";
 import { SearchBox } from "../components/SearchBox.tsx";
-import { compactCount, count, duration, nb, pct, peakCount, plural, rateShort, sec, span, trim } from "../format.ts";
+import { compactCount, count, duration, lostScope, nb, pct, peakCount, plural, rateShort, sec, span, trim } from "../format.ts";
 import { useLabels, type Labels } from "../labels.ts";
 import type { Fetched, Read, Summary } from "../stats.ts";
 import { useNow, useStatus } from "../useStatus.ts";
@@ -98,7 +98,7 @@ export function Stats({ summary: s, flight = "ok", hour, day, spark }: { summary
       ) : <Stat icon="doc" label="Transactions" note="24 h" foot={noDay}>—</Stat>}
       <NotFinal n={s.notFinal} read={flight} stuck={(hour.data ?? day.data)?.acceptedNotFinal.stuck ?? null} />
       {d ? (
-        <Stat icon="shield" label="Lost transactions" tone={d.lost.total ? undefined : "ok"} valueClass={d.lost.total ? "bad" : "ok"} info={d.lost.total ? "Accepted by Ostia and never made final. Stats lists each with its reason." : "Accepted by Ostia and never made final. Any such transaction would be listed here with its reason."} foot={d.lost.total ? <Link to="/stats">each with its reason</Link> : "none lost"}>
+        <Stat icon="shield" label="Lost transactions" note={d.lost.since ? lostScope(d.lost.since) : undefined} tone={d.lost.total ? undefined : "ok"} valueClass={d.lost.total ? "bad" : "ok"} info={d.lost.total ? "Accepted by Ostia and never made final. Stats lists each with its reason." : "Accepted by Ostia and never made final. Any such transaction would be listed here with its reason."} foot={d.lost.total ? <Link to="/stats">each with its reason</Link> : "none lost"}>
           {count(d.lost.total)}
         </Stat>
       ) : <Stat icon="shield" label="Lost transactions" foot={noDay}>—</Stat>}

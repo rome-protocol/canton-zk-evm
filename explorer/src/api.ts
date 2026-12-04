@@ -290,7 +290,8 @@ export interface StatsSummary {
     normal: number | null; slow: number | null; stuck: number; beingProven: number; waiting: number; noAcceptanceTime: number;
     slowAfterSeconds: number | null; stuckAfterSeconds: number; listed: { txHash: string; state: string; ageSeconds: number; acceptedAt: string }[];
   };
-  lost: { window: number; total: number; listed: StatsLostItem[] };
+  /** `since`: the start of the lost count (LOST_SINCE, an ISO time), or null for all time; a lost transaction accepted before it is not counted or listed. */
+  lost: { window: number; total: number; listed: StatsLostItem[]; since: string | null };
   dropped: { window: number; total: number; listed: StatsLostItem[] };
   replaced: { window: number; total: number };
   cutting: { strategy: string; since: string } | null;

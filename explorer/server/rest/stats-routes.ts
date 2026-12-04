@@ -246,8 +246,8 @@ export function statsRoutes({ stats, now = Date.now }: StatsRouteDeps) {
         normal: open.normal, slow: open.slow, stuck: open.stuck, beingProven: open.beingProven, waiting: open.waiting, noAcceptanceTime: open.noAcceptanceTime,
         slowAfterSeconds: timeToFinal ? 2 * timeToFinal.p95 : null, stuckAfterSeconds: STUCK_SECONDS, listed: stuck.map((s) => pick(s, F.statsStuckItem)),
       }, F.statsOpen),
-      lost: pick({ window: sum(rows, "lost"), total: lost.lost.total, listed: lost.lost.items.map((i) => pick(i, F.statsLostItem)) }, F.statsLost),
-      dropped: pick({ window: sum(rows, "dropped"), total: lost.dropped.total, listed: lost.dropped.items.map((i) => pick(i, F.statsLostItem)) }, F.statsLost),
+      lost: pick({ window: sum(rows, "lost"), total: lost.lost.total, listed: lost.lost.items.map((i) => pick(i, F.statsLostItem)), since: lost.lostSince }, F.statsLost),
+      dropped: pick({ window: sum(rows, "dropped"), total: lost.dropped.total, listed: lost.dropped.items.map((i) => pick(i, F.statsLostItem)) }, F.statsDropped),
       replaced: pick({ window: sum(rows, "replaced"), total: lost.replaced }, F.statsReplaced),
       cutting: cutting && pick({ strategy: cutting.strategy, since: iso(cutting.since) }, F.statsCutting),
       // The refusals are counted from `turnedAwaySince` on. A window that starts before that has no count (a part of it would read as all of it).
