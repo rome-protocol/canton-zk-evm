@@ -34,6 +34,19 @@ describe("OWN_ADDRESSES", () => {
   });
 });
 
+describe("LOST_SINCE", () => {
+  it("is empty (all time) when not set, and otherwise a UTC time, as milliseconds", () => {
+    expect(load().lostSince).toBeNull();
+    expect(load({ LOST_SINCE: "" }).lostSince).toBeNull();
+    expect(load({ LOST_SINCE: "2026-11-17T00:00:00Z" }).lostSince).toBe(Date.UTC(2026, 10, 17));
+    expect(load({ LOST_SINCE: " 2026-11-17T06:30Z " }).lostSince).toBe(Date.UTC(2026, 10, 17, 6, 30));
+    expect(load({ LOST_SINCE: "2026-11-17" }).lostSince).toBe(Date.UTC(2026, 10, 17));
+  });
+  it("stops the server, naming the setting, for a value that is not a UTC time", () => {
+    for (const bad of ["yesterday", "2026-11-17T00:00:00+02:00", "2026-11-17T00:00:00", "2026-13-40T00:00:00Z", "1763337600"]) expect(() => load({ LOST_SINCE: bad })).toThrow(/LOST_SINCE/);
+  });
+});
+
 /** An https address with a user name in it, made at run time. */
 function withLogin(): string {
   const u = new URL("https://swap.example/");

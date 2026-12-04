@@ -11,7 +11,7 @@ import { Icon } from "../components/Icon.tsx";
 import { useBothEnds } from "../components/Ends.tsx";
 import { NumberedPager } from "../components/Numbered.tsx";
 import { Pager, usePaged } from "../components/Pager.tsx";
-import { count, duration, exact, feeOf, plural } from "../format.ts";
+import { count, duration, exact, feeOf, lostScope, plural } from "../format.ts";
 import { useLabels, type Labels } from "../labels.ts";
 import { methodOf } from "../method.ts";
 import { listPoll, notFinalCounts, pendingOf, readOf, useInFlight } from "../stats.ts";
@@ -152,7 +152,7 @@ function Cards({ live, inBlocks }: { live: boolean; inBlocks?: number }) {
         <Stat icon="clock" label="Not final yet" info={`${count(n.inBlocks)} being proven, and the rest pending, in no block yet.${stuckOf ? ` Stuck means waiting over ${count(stuckOf.stuckAfterSeconds)} s.` : ""}`} foot={`${count(n.waiting)} pending${stuckOf ? ` · ${count(stuckOf.stuck)} stuck` : ""}`}>{count(n.inBlocks + n.waiting)}</Stat>
       ) : <Stat icon="clock" label="Not final yet" foot={flight.isError ? "what is in flight cannot be read right now" : "Reading…"}>—</Stat>}
       {d ? (
-        <Stat icon="shield" label="Lost" note="all time" tone={d.lost.total ? undefined : "ok"} valueClass={d.lost.total ? "bad" : "ok"} info={d.lost.total ? "Accepted by Ostia and never made final. Stats lists each with its reason." : "Accepted by Ostia and never made final. Stats would list any such transaction with its reason."} foot={d.lost.total ? <Link to="/stats">each with its reason</Link> : "none lost"}>
+        <Stat icon="shield" label="Lost" note={lostScope(d.lost.since)} tone={d.lost.total ? undefined : "ok"} valueClass={d.lost.total ? "bad" : "ok"} info={d.lost.total ? "Accepted by Ostia and never made final. Stats lists each with its reason." : "Accepted by Ostia and never made final. Stats would list any such transaction with its reason."} foot={d.lost.total ? <Link to="/stats">each with its reason</Link> : "none lost"}>
           {count(d.lost.total)}
         </Stat>
       ) : <Stat icon="shield" label="Lost" note="all time" foot={noDay}>—</Stat>}

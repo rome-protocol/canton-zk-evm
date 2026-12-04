@@ -50,6 +50,28 @@ class StaleUnderPipeline(tp.Depth):
         self.check(2, [(ALICE, tx(ALICE, 0)), (BOB, tx(BOB, 0))])
 
 
+class StaleLegsUnderPipeline(tp.Depth):
+    """A StaleLegs with a taken-back hash, raised once under two blocks in flight: the failed block's last line says it, and the block behind it points at it."""
+
+    def test_the_culprits_last_line_names_the_taken_back_transaction_and_the_block_behind_it_depends_on_it(self):
+        s = self.setup({})
+        self.script(tp.A, "sleep 1")   # the first block is slow: the second is cut and in flight when it is sent
+        p = self.pipeline(s, 2)
+        real, state = b.prepare_submit, {"armed": True}
+
+        def prepare(*a, **kw):
+            if state["armed"]:
+                state["armed"] = False
+                raise b.StaleLegs("a leg of the block has no Canton side now", [tx(ALICE, 0)["hash"]])
+            return real(*a, **kw)
+        with mock.patch.object(b, "prepare_submit", prepare):
+            self.fill(s, p, 2)
+            self.drive(p, lambda: self.lines(s, "cancelled"))
+        (answered,), (cancelled,) = self.lines(s, "answered"), self.lines(s, "cancelled")
+        self.assertEqual((answered["outcome"], answered["held_taken_back"]), ("failed", [tx(ALICE, 0)["hash"]]))
+        self.assertEqual(cancelled["depends_on"], answered["attempt"])
+
+
 class StaleAfterCommit(tst.Held):
     def test_the_next_block_stale_when_started_from_the_commit(self):
         s = self.setup({})

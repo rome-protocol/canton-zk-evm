@@ -119,7 +119,7 @@ describe.skipIf(!TEST_URL)("the stats routes: a database with nothing in it", ()
     expect(s.prover).toEqual({ maxBusyRatio10m: 0, windowsOver: 0, windowsCounted: 5, windowSeconds: 600, loadedAbove: 0.6, meanBusyRatio: 0, busyMs: 0, byProver: [] });
     expect(s.waiting).toEqual({ open: 0, pool: null });
     expect(s.acceptedNotFinal).toMatchObject({ normal: null, slow: null, stuck: 0, noAcceptanceTime: 0, slowAfterSeconds: null, stuckAfterSeconds: 120, listed: [] });
-    expect(s.lost).toEqual({ window: 0, total: 0, listed: [] });
+    expect(s.lost).toEqual({ window: 0, total: 0, listed: [], since: null });
     expect(s.dropped).toEqual({ window: 0, total: 0, listed: [] });
     expect(s.replaced).toEqual({ window: 0, total: 0 });
     expect(s.blocks.bySize).toEqual([["0"], ["1-10"], ["11-100"], ["101-1000"], ["over 1000"]].map(([size]) => ({ size, count: 0 })));
@@ -286,7 +286,7 @@ describe.skipIf(!TEST_URL)("the stats routes", () => {
     expect(s.lost.listed.map((x: { state: string; reason: string }) => [x.state, x.reason])).toEqual([["lost", "reth would not take it back"]]);
     same(s.lost.listed[0], F.statsLostItem);
     // dropped apart from lost: 1 in the window's rows, 1 in the table; replaced: 2 + 1 in the rows, 1 in the table (no list: a replaced transaction was not lost)
-    same(s.dropped, F.statsLost); same(s.replaced, F.statsReplaced);
+    same(s.dropped, F.statsDropped); same(s.replaced, F.statsReplaced);
     expect(s.dropped).toMatchObject({ window: 1, total: 1 });
     expect(s.dropped.listed.map((x: { state: string; reason: string }) => [x.state, x.reason])).toEqual([["dropped", "nonce too low"]]);
     expect(s.replaced).toEqual({ window: 3, total: 1 });
@@ -801,6 +801,39 @@ describe.skipIf(!TEST_URL)("the stats routes: days before the first record", () 
       expect(s.rule.windowsOverByDay).toEqual([{ day: "2026-10-20", windowsOver: 0, windowsCounted: 75 }]); // 00:00 to 12:20; the 30 days before it are not 'idle'
       expect(s.prover.windowsCounted).toBe(75);
       expect(s.rule.hoursCounted).toBe(12); // the ended hours from 00:00 to 12:00 on the 20th; none of the 29 days before it
+    } finally { await e.drop(); }
+  });
+});
+
+describe.skipIf(!TEST_URL)("the stats routes: lost transactions since LOST_SINCE", () => {
+  const SINCE = Date.UTC(2026, 9, 28);
+  const life = (pool: Pool, n: number, state: string, acceptedAt: number | null, o: Record<string, unknown> = {}) =>
+    ins(pool, "tx_lifecycle", { tx_hash: hex(100 + n), state, accepted_at: acceptedAt === null ? null : at(acceptedAt), updated_at: at(NOW - 1000 * n), ...o });
+  const summary = async (pool: Pool, lostSince: number | null) => {
+    const api = createApi({ config, reth: {} as never, ledger: {} as never, chain: createChainDb(pool), stats: createStatsRest(pool, { lostSince }), now: () => NOW });
+    return body(await api("GET", "/api/stats/summary?window=1h"));
+  };
+  it("does not count or list a lost transaction accepted before it, and says since when; its own state is not touched", async () => {
+    const e = await makeDatabase();
+    try {
+      await base(e.pool);
+      await life(e.pool, 1, "lost", Date.UTC(2026, 9, 27, 10), { state_reason: "closed by hand" });
+      await life(e.pool, 2, "lost", Date.UTC(2026, 9, 27, 23, 59, 59));
+      await life(e.pool, 3, "lost", SINCE, { state_reason: "at the start" }); // accepted exactly at it: counted
+      await life(e.pool, 4, "lost", Date.UTC(2026, 10, 3));
+      await life(e.pool, 5, "lost", null); // no acceptance time: nothing says it is older, so it counts
+      await life(e.pool, 6, "dropped", Date.UTC(2026, 9, 1)); // dropped ones are not lost ones: not filtered
+      const all = await summary(e.pool, null);
+      expect(all.lost).toMatchObject({ total: 5, since: null });
+      expect(all.dropped.total).toBe(1);
+      const s = await summary(e.pool, SINCE);
+      same(s.lost, F.statsLost);
+      expect(s.lost.total).toBe(3);
+      expect(s.lost.since).toBe(new Date(SINCE).toISOString());
+      expect(s.lost.listed.map((x: { txHash: string }) => x.txHash).sort()).toEqual([hex(103), hex(104), hex(105)].map((h) => h.replace("\\x", "0x")).sort());
+      expect(s.dropped.total).toBe(1);
+      const row = (await e.pool.query("select state from tx_lifecycle where tx_hash = $1", [hex(101)])).rows[0];
+      expect(row.state).toBe("lost");
     } finally { await e.drop(); }
   });
 });

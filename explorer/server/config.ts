@@ -66,6 +66,8 @@ export interface Config {
   swapUrl: string | null;
   /** The address of the Ostia Bridge site (BRIDGE_URL), when this deployment has one: the header links to it. Null when not set or not an https address. */
   bridgeUrl: string | null;
+  /** The start of the lost count (LOST_SINCE), in milliseconds: a lost transaction accepted before it is not counted or listed on the Home, Txs and Stats pages or in /api/stats/summary. Null (not set) counts all time. A transaction's own page is not affected. */
+  lostSince: number | null;
   /** Rome's own test and load addresses, by lowercase address, each with the name the explorer shows for it (OWN_ADDRESSES: "0x…=Rome test loop,0x…=Rome load test"); empty when not set. */
   ownAddresses: Readonly<Record<string, string>>;
   /** The logos of tokens by address, and of the gas coin (EXPLORER_TOKEN_LOGOS, see server/token-logos.ts); empty when not set, and then no logo is shown. */
@@ -208,6 +210,15 @@ function wei(env: Env, name: string): bigint {
   if (raw === undefined || raw === "") return 0n;
   if (!/^\d+$/.test(raw)) throw new ConfigError(`${name} must be a whole number of wei, not "${raw}"`);
   return BigInt(raw);
+}
+
+/** LOST_SINCE: a UTC time (`2026-11-17T00:00:00Z`, or a date alone) as milliseconds; empty or unset is null (all time). Anything else stops the server at start. */
+function lostSince(env: Env): number | null {
+  const raw = env.LOST_SINCE?.trim();
+  if (!raw) return null;
+  const ms = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?Z)?$/.test(raw) ? Date.parse(raw) : NaN;
+  if (Number.isNaN(ms)) throw new ConfigError(`LOST_SINCE must be a UTC time such as 2026-11-17T00:00:00Z (or empty for all time), not "${raw}"`);
+  return ms;
 }
 
 /** 1 turns a switch on; empty, unset or 0 leaves it off. */
@@ -455,6 +466,7 @@ export function loadConfig(env: Env = process.env, readFile: ReadFile = (p) => r
     chainName: env.CHAIN_NAME || "Ostia",
     networkName: env.NETWORK_NAME?.trim() || null,
     ownAddresses: ownAddresses(env),
+    lostSince: lostSince(env),
     logos: parseTokenLogos(env.EXPLORER_TOKEN_LOGOS, console.error, logoIds(env)),
     rwa: rwaSettings(env),
     twinRegistryUrl: env.TWIN_REGISTRY_URL?.trim() ? url(env, "TWIN_REGISTRY_URL", "") : null,

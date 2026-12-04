@@ -55,6 +55,11 @@ describe.skipIf(!HAS_BASH)("explorer/run.sh start", () => {
     }
   });
 
+  it("passes LOST_SINCE on to the explorer when it is set, and not otherwise", () => {
+    expect(start()).not.toContain("LOST_SINCE");
+    expect(start({ LOST_SINCE: "2026-11-17T00:00:00Z" })).toContain(" -e LOST_SINCE=2026-11-17T00:00:00Z");
+  });
+
   it("gives the explorer the producer's work folder read-only with its status file named (for the deposit minimum), and no journal, when the folder is there", () => {
     expect(start()).not.toContain("/run/explorer/producer");
     expect(start()).not.toContain("CUSTODY_LIMITS_FILE");

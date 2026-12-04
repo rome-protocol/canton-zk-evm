@@ -104,7 +104,7 @@ export async function openStorage(config: Config, opts: OpenOptions = {}): Promi
       chainRest: createChainRest(pool),
       accountRest: createAccountRest(pool, config.ownAddresses, undefined, config.logos.tokens, { on: config.rwa.on, listed: new Set(config.rwa.assets.map((a) => a.token)) }),
       etherscanRest: createEtherscanRest(pool),
-      statsRest: createStatsRest(pool),
+      statsRest: createStatsRest(pool, { lostSince: config.lostSince }),
       pool,
       healthPool,
       imported,
