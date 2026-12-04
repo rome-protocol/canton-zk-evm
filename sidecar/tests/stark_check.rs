@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
 //! The STARK check (`stark::check_leaf`, over ZisK's own verifier) on inputs that need no real
-//! proof of our program: what it refuses before and instead of running the STARK, and, when a
-//! folder of ZisK's own published test proofs is given, one real proof of ZisK's test program.
+//! proof of our program: what it refuses before and instead of running the STARK, and one real
+//! proof of ZisK's test program, from the folder of ZisK's own published test proofs.
 //!
 //! The real proofs of this chain's program are in `stark_real.rs`, which waits for the fixtures.
 
@@ -60,19 +60,48 @@ fn bytes_that_are_not_a_proof_are_refused() {
     assert_eq!(check_leaf(&odd), Err(NOT_VERIFIED));
 }
 
+/// The folder `verifier/tests/fixtures` of the ZisK checkout this crate is built against: Cargo
+/// checks ZisK out in full at the pinned commit, so the folder is on every machine that builds
+/// the sidecar. `cargo metadata --locked` names that checkout (the manifest of `zisk-verifier`).
+/// `ZISK_VERIFIER_FIXTURES` names another folder instead, when set.
+fn fixtures_dir() -> std::path::PathBuf {
+    if let Ok(dir) = std::env::var("ZISK_VERIFIER_FIXTURES") {
+        return dir.into();
+    }
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let out = std::process::Command::new(cargo)
+        .args(["metadata", "--locked", "--format-version", "1"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("cargo metadata runs");
+    assert!(out.status.success(), "cargo metadata --locked failed");
+    let meta: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let manifest = meta["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "zisk-verifier")
+        .expect("zisk-verifier is a dependency")["manifest_path"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let dir = std::path::Path::new(&manifest)
+        .parent()
+        .unwrap()
+        .join("tests/fixtures");
+    assert!(dir.is_dir(), "{} is not a folder", dir.display());
+    dir
+}
+
 fn upstream(name: &str) -> Vec<u8> {
-    let dir = std::env::var("ZISK_VERIFIER_FIXTURES").expect(
-        "ZISK_VERIFIER_FIXTURES names the folder of tests/fixtures of ZisK's verifier crate",
-    );
-    std::fs::read(format!("{dir}/{name}")).unwrap()
+    std::fs::read(fixtures_dir().join(name)).unwrap()
 }
 
 /// ZisK's own test proof of its `fib_mod` program (Poseidon1, leaf), from `verifier/tests/fixtures`
 /// of the ZisK commit this crate pins. It is not a block, so only the check is exercised: that
-/// the STARK verifies, and what is reported as the program key and the root. The folder is not kept
-/// here (about 1 MB of third-party data): `ZISK_VERIFIER_FIXTURES=<folder> cargo test -- --ignored`.
+/// the STARK verifies, and what is reported as the program key and the root. The folder is found
+/// in the Cargo checkout of ZisK, so this runs, and must pass, in every test run.
 #[test]
-#[ignore = "needs ZisK's own test proofs: set ZISK_VERIFIER_FIXTURES"]
 fn zisks_own_leaf_proof_verifies_and_is_reported_in_the_plonk_input_form() {
     let bytes = upstream("poseidon1_leaf.bin");
     let facts = check_leaf(&bytes).expect("a real leaf proof verifies");
