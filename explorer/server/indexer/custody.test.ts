@@ -371,7 +371,7 @@ describe.skipIf(!TEST_URL)("the gateway's custody, as the indexer keeps it", () 
 
     it("keeps where a held deposit is going and lists it for that address, whoever its recipient is (a plain address memo is held for the router): the router's own address and a stranger's list it no differently, and a label that does not parse names nobody", async () => {
       await inDb(async (pool) => {
-        const { chain } = await indexed(pool, 2, { [TKB]: 8_000_000n, [TKC]: 0n }, 3);
+        const { chain, indexer } = await indexed(pool, 2, { [TKB]: 8_000_000n, [TKC]: 0n }, 3);
         const rest = createReceiptsRest(async (sql, values) => (await pool.query(sql, values as unknown[])).rows);
         const ROUTER = "ee".repeat(20), USER = "a1".repeat(20), HOLDER = "a2".repeat(20), OTHER = "a3".repeat(20), D2 = "ad".repeat(32), D3 = "ae".repeat(32), D4 = "af".repeat(32);
         const walk: [number, HoldingChange[]][] = [[10, [
@@ -397,6 +397,7 @@ describe.skipIf(!TEST_URL)("the gateway's custody, as the indexer keeps it", () 
         // settled or dropped: gone for the user too
         walk.push([30, [{ kind: "archived", contractId: "d1", at: AT }]]);
         chain.reads.rethHead = 3; chain.ledger.ledgerHead = 3;
+        await indexer.runOnce();
         await custodyOnce(pool, ledgerOf(walk), chain.reads, 500);
         expect(await ids(USER)).toEqual([]);
       });
