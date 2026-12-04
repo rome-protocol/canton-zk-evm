@@ -19,13 +19,16 @@ const iso = (v: string | Date | null): string | null => (v === null ? null : new
 const named = "left join gateway_tokens g on r.erc20 = g.evm_token left join tokens tk on tk.address = r.erc20";
 
 export function createReceiptsRest(query: Query) {
-  /** The open receipts and the held deposits for one EVM address (lowercase, 0x and 40 hex digits), newest first. */
+  /**
+   * The open receipts and the held deposits for one EVM address (lowercase, 0x and 40 hex digits), newest first. A held deposit is the address's when it is the deposit's recipient or where the deposit is going
+   * (`destination`, read from its label): a plain address memo is held for the router, with the user's address only in the label.
+   */
   async function deposits(recipient: string): Promise<DepositItem[]> {
     const rows = await query(
       `select deposit_id, erc20, amount, created_at, instrument_id, symbol, held from (
          select r.deposit_id, r.erc20, r.amount::text as amount, r.created_at, g.instrument_id, tk.symbol, false as held from gateway_receipts r ${named} where r.recipient = $1 and r.archived_offset is null
          union all
-         select r.deposit_id, r.erc20, r.amount::text as amount, r.created_at, g.instrument_id, tk.symbol, true as held from gateway_held r ${named} where r.recipient = $1
+         select r.deposit_id, r.erc20, r.amount::text as amount, r.created_at, g.instrument_id, tk.symbol, true as held from gateway_held r ${named} where r.recipient = $1 or r.destination = $1
        ) d order by created_at desc, deposit_id limit $2`,
       [Buffer.from(recipient.slice(2), "hex"), DEPOSITS_MAX],
     );

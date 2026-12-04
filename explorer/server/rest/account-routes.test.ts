@@ -469,12 +469,16 @@ describe.skipIf(!TEST_URL)("the REST routes of accounts, contracts, tokens and l
     await sql("insert into gateway_receipts (contract_hash, erc20, deposit_id, recipient, amount, created_at, created_offset) values ($1, $2, $3, $4, 125000000000, $5, 10)", [hash(1), who(0xb2), hash(2), who(0xe1), at]);
     await sql("insert into gateway_payouts (contract_hash, erc20, payout_id, amount, created_at, created_offset) values ($1, $2, $3, 30000000000, $4, 10)", [hash(3), who(0xb2), hash(4), at]);
     await sql("insert into gateway_offers (contract_hash, payout_id, execute_before) values ($1, $2, '2026-11-24T10:00:00Z')", [hash(5), hash(4)]);
+    // a deposit held for the router, whose user is only in its label (its destination), and one held for the user's own address
+    await sql("insert into gateway_held (contract_hash, erc20, deposit_id, recipient, destination, amount, created_at) values ($1, $2, $3, $4, $5, 7, $6), ($7, $2, $8, $5, null, 9, $6)", [hash(6), who(0xb2), hash(7), who(0xe3), who(0xe4), at, hash(8), hash(9)]);
     try {
+      expect(body(await get(`/api/canton/deposits?recipient=${h(0xe4)}`)).items.map((x: { depositId: string; amount: string; held: boolean }) => [x.depositId, x.amount, x.held])).toEqual([["0x" + "07".repeat(32), "7", true], ["0x" + "09".repeat(32), "9", true]]);
+      expect(body(await get(`/api/canton/deposits?recipient=${h(0xe3)}`)).items.map((x: { depositId: string }) => x.depositId)).toEqual(["0x" + "07".repeat(32)]);
       const d = body(await get(`/api/canton/deposits?recipient=${h(0xe1)}`));
       same(d, F.deposits);
       expect(d.items).toHaveLength(1);
       same(d.items[0], F.deposit);
-      expect(d.items[0]).toEqual({ depositId: "0x" + "02".repeat(32), token: h(0xb2), symbol: "GDG", instrumentId: "TKB", amount: "125000000000", amountDecimals: 10, createdAt: "2026-11-23T10:00:00.000Z" });
+      expect(d.items[0]).toEqual({ depositId: "0x" + "02".repeat(32), token: h(0xb2), symbol: "GDG", instrumentId: "TKB", amount: "125000000000", amountDecimals: 10, createdAt: "2026-11-23T10:00:00.000Z", held: false });
       expect((await get(`/api/canton/deposits?recipient=${h(0xe1)}`)).headers?.["cache-control"]).toBe(CACHE_CONTROL.list);
       expect(body(await get(`/api/canton/deposits?recipient=${h(0xe2)}`)).items).toEqual([]);
       for (const bad of ["", "?recipient=0x12", `?recipient=${h(0xe1).toUpperCase().replace("0X", "0x")}`]) expect((await get(`/api/canton/deposits${bad}`)).status, bad).toBe(400);
@@ -486,7 +490,7 @@ describe.skipIf(!TEST_URL)("the REST routes of accounts, contracts, tokens and l
       expect((await get(`/api/canton/payouts/0x${"09".repeat(32)}`)).status).toBe(404);
       expect((await get("/api/canton/payouts/0x12")).status).toBe(400);
     } finally {
-      for (const t of ["gateway_receipts", "gateway_payouts", "gateway_offers"]) await sql(`delete from ${t}`);
+      for (const t of ["gateway_receipts", "gateway_payouts", "gateway_offers", "gateway_held"]) await sql(`delete from ${t}`);
       await sql("delete from gateway_tokens where evm_token = $1", [who(0xb2)]);
     }
   });

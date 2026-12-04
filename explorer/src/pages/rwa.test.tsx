@@ -11,7 +11,7 @@ const missing = () => reply({ error: "No ERC-3643 asset is listed at that addres
 async function open(v: RwaView | null = rwaView(), b: RwaBacking | null = rwaBacking(), path = `/rwa/${A}`) {
   const calls = fakeApi(route({
     rwa: (_a, sub) => (sub === "backing" ? (b === null ? missing() : reply(b)) : v === null ? missing() : reply(v)),
-    tokens: () => reply(tokenDetail(0xcb, { erc3643: true })),
+    tokens: () => reply(tokenDetail(0xcb, { erc3643: true, rwaView: true })),
     contracts: () => reply(contractDetail(0xcb)),
   }));
   renderApp(path);
@@ -182,9 +182,25 @@ describe("the backing card", () => {
   });
 });
 
+describe("the tables of the page, on a phone", () => {
+  it("each sits in a .scroll of its card, as the explorer's other wide tables do, so the table scrolls and the page stays in the width", async () => {
+    await open(rwaView(), rwaBacking({ chains: [...rwaBacking().chains, { name: "Sepolia (2)", ostia: false, decimals: null, supply: null, net: null, cap: null, error: "the chain did not answer" }] }));
+    await backing();
+    await screen.findByRole("region", { name: "Recoveries" });
+    const tables = screen.getAllByRole("table");
+    expect(tables.length).toBeGreaterThanOrEqual(7);
+    expect(tables.map((t) => t.getAttribute("aria-label"))).toContain("Backing by chain");
+    for (const t of tables) {
+      const wrap = t.parentElement!;
+      expect(wrap, t.getAttribute("aria-label") ?? "").toHaveClass("scroll");
+      expect(wrap.parentElement!, t.getAttribute("aria-label") ?? "").toHaveClass("card");
+    }
+  });
+});
+
 describe("the token page", () => {
   it("marks an ERC-3643 token as ERC-3643, not ERC-20, and links its ERC-3643 page when the setting lists it", async () => {
-    fakeApi(route({ tokenPages: (_a, sub) => (sub === "" ? reply(tokenDetail(0xcb, { erc3643: true })) : reply({ items: [], next: null, derived: true })), contracts: () => reply(contractDetail(0xcb)), rwa: () => reply(rwaView()) }));
+    fakeApi(route({ tokenPages: (_a, sub) => (sub === "" ? reply(tokenDetail(0xcb, { erc3643: true, rwaView: true })) : reply({ items: [], next: null, derived: true })), contracts: () => reply(contractDetail(0xcb)), rwa: () => reply(rwaView()) }));
     renderApp(`/token/${A}`);
     await screen.findByRole("heading", { level: 1 });
     expect(await screen.findByRole("link", { name: "ERC-3643 view" })).toHaveAttribute("href", `/rwa/${A}`);
@@ -202,11 +218,21 @@ describe("the token page", () => {
     expect(calls.some((c) => c.startsWith("/api/rwa"))).toBe(false);
   });
 
-  it("marks an ERC-3643 token the setting does not list, with no link to a page that has nothing", async () => {
-    fakeApi(route({ tokenPages: (_a, sub) => (sub === "" ? reply(tokenDetail(0xcb, { erc3643: true })) : reply({ items: [], next: null, derived: true })), contracts: () => reply(contractDetail(0xcb)), rwa: missing }));
+  it("marks an ERC-3643 token the setting does not list, with no link and no request for a page that does not exist (that request is a 404 each time)", async () => {
+    const calls = fakeApi(route({ tokenPages: (_a, sub) => (sub === "" ? reply(tokenDetail(0xcb, { erc3643: true, rwaView: false })) : reply({ items: [], next: null, derived: true })), contracts: () => reply(contractDetail(0xcb)), rwa: missing }));
     renderApp(`/token/${A}`);
     await screen.findByRole("heading", { level: 1 });
     expect(screen.getAllByText("ERC-3643").length).toBeGreaterThan(0);
     expect(screen.queryByRole("link", { name: "ERC-3643 view" })).toBeNull();
+    await new Promise((r) => setTimeout(r, 50)); // the view's query, were it enabled, would have gone by now
+    expect(calls.some((c) => c.startsWith("/api/rwa"))).toBe(false);
+  });
+
+  it("still shows the ERC-3643 mark on a token whose answer has no rwaView at all (an older server)", async () => {
+    const calls = fakeApi(route({ tokenPages: (_a, sub) => (sub === "" ? reply((({ rwaView: _r, ...d }) => d)(tokenDetail(0xcb, { erc3643: true }))) : reply({ items: [], next: null, derived: true })), contracts: () => reply(contractDetail(0xcb)), rwa: missing }));
+    renderApp(`/token/${A}`);
+    await screen.findByRole("heading", { level: 1 });
+    expect(screen.getAllByText("ERC-3643").length).toBeGreaterThan(0);
+    expect(calls.some((c) => c.startsWith("/api/rwa"))).toBe(false);
   });
 });

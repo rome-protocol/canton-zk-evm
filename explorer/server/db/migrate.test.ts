@@ -130,6 +130,22 @@ describe.skipIf(!TEST_URL)("the migration that adds the held deposits", () => {
   });
 });
 
+describe.skipIf(!TEST_URL)("the migration that adds where a held deposit is going", () => {
+  checkRequired();
+  const ADD = loadMigrations().find((m) => m.name.includes("held_destination"))!;
+
+  it("keeps the held deposits a database already has, with no destination until the walk reads them again, and takes a destination after", async () => {
+    await withDatabase(async (pool) => {
+      await migrate(pool, loadMigrations().filter((m) => m.version < ADD.version));
+      await pool.query("insert into gateway_held (contract_hash, erc20, deposit_id, recipient, amount, created_at) values ($1, $2, $1, $2, 5, now())", [Buffer.alloc(32, 1), Buffer.alloc(20, 2)]);
+      expect(await migrate(pool, loadMigrations().filter((m) => m.version <= ADD.version))).toMatchObject({ applied: [ADD.version] });
+      expect((await pool.query("select count(*)::int as n, count(destination)::int as d from gateway_held")).rows[0]).toEqual({ n: 1, d: 0 });
+      await pool.query("insert into gateway_held (contract_hash, erc20, deposit_id, recipient, destination, amount, created_at) values ($1, $2, $1, $2, $3, 6, now())", [Buffer.alloc(32, 9), Buffer.alloc(20, 2), Buffer.alloc(20, 7)]);
+      expect((await pool.query("select count(*)::int as n, count(destination)::int as d from gateway_held")).rows[0]).toEqual({ n: 2, d: 1 });
+    });
+  });
+});
+
 describe.skipIf(!TEST_URL)("the migration that gives back the dictionary ids", () => {
   checkRequired();
   const TABLES = ["canton_synchronizers", "canton_templates", "canton_parties", "canton_participants"];
@@ -190,7 +206,7 @@ describe.skipIf(!TEST_URL)("the migration that marks the blocks dropped for a he
       await tx(4, 0xcc, null, 0); await tx(7, 0xcc, "its deposit leg has no Canton side: no deposit request", 0);
       await tx(5, 0xdd, null, 0); await tx(8, 0xdd, HELD, 0);
       await tx(6, 0xee, null, 0); await tx(9, 0xee, HELD, 0);
-      expect(await migrate(pool)).toMatchObject({ applied: [ADD.version] });
+      expect(await migrate(pool, loadMigrations().filter((m) => m.version <= ADD.version))).toMatchObject({ applied: [ADD.version] });
       const rows = (await pool.query("select attempt_seq, held_taken_back, depends_on_seq from block_attempts order by attempt_seq")).rows;
       expect(rows.map((x) => [x.attempt_seq, x.held_taken_back, x.depends_on_seq])).toEqual([
         [1, true, null], [2, false, 1], [3, false, null], [4, false, null], [5, false, null], [6, false, null], [7, false, null], [8, false, null], [9, false, null],

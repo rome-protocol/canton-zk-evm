@@ -149,9 +149,9 @@ export const REST_FIELDS = {
     "license", "settings", "files", "abi", "constructorArgs", "libraries", "verifiedAt", "matchNote", "method", "tool",
   ],
   sourceFile: ["path", "content"],
-  tokenItem: ["address", "standard", "name", "symbol", "decimals", "totalSupply", "holderCount", "transferCount", "firstTransferBlock", "gatewayWrapped", "metadataStatus", "creator", "creationBlock", "createdAt", "verified", "warning", "logo", "erc3643"],
+  tokenItem: ["address", "standard", "name", "symbol", "decimals", "totalSupply", "holderCount", "transferCount", "firstTransferBlock", "gatewayWrapped", "metadataStatus", "creator", "creationBlock", "createdAt", "verified", "warning", "logo", "erc3643", "rwaView"],
   tokenDetail: [
-    "address", "standard", "name", "symbol", "decimals", "totalSupply", "holderCount", "transferCount", "firstTransferBlock", "gatewayWrapped", "metadataStatus", "creator", "creationBlock", "createdAt", "verified", "warning", "logo", "erc3643",
+    "address", "standard", "name", "symbol", "decimals", "totalSupply", "holderCount", "transferCount", "firstTransferBlock", "gatewayWrapped", "metadataStatus", "creator", "creationBlock", "createdAt", "verified", "warning", "logo", "erc3643", "rwaView",
     "totalSupplyBlock", "balanceMode", "derived", "canton", "twin",
   ],
   /** What the gateway holds on Canton of a registered token's instrument and the token's supply, both read at one block (the custody at the ledger offset of its record): the instrument is public, no holding, owner or contract is. */
@@ -186,7 +186,7 @@ export const REST_FIELDS = {
   rwaCcip: ["inFlight"],
   rwaCheck: ["id", "ok", "text"],
   deposits: ["items"],
-  deposit: ["depositId", "token", "symbol", "instrumentId", "amount", "amountDecimals", "createdAt"],
+  deposit: ["depositId", "token", "symbol", "instrumentId", "amount", "amountDecimals", "createdAt", "held"],
   payout: ["id", "status", "token", "symbol", "instrumentId", "amount", "amountDecimals", "createdAt", "until", "paidAt"],
   twinLeg: ["block", "txHash", "legId", "twin", "token", "symbol", "amount", "updateId"],
   holder: ["holder", "tokenId", "value", "updatedBlock"],

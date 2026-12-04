@@ -16,10 +16,12 @@ const amountOf = (raw: string, v: Pick<RwaView, "decimals" | "symbol">) => (v.de
 
 function Agents({ agents }: { agents: RwaAgent[] }) {
   return agents.length === 0 ? <p className="muted">The token has no agent.</p> : (
-    <table className="tbl" aria-label="Token agents">
-      <thead><tr><th>Agent</th><th>Role</th></tr></thead>
-      <tbody>{agents.map((a) => <tr key={a.address}><td><Addr a={a.address} /></td><td>{a.label ?? <span className="muted">—</span>}</td></tr>)}</tbody>
-    </table>
+    <div className="scroll">
+      <table className="tbl" aria-label="Token agents">
+        <thead><tr><th>Agent</th><th>Role</th></tr></thead>
+        <tbody>{agents.map((a) => <tr key={a.address}><td><Addr a={a.address} /></td><td>{a.label ?? <span className="muted">—</span>}</td></tr>)}</tbody>
+      </table>
+    </div>
   );
 }
 
@@ -56,10 +58,12 @@ function Details({ v }: { v: RwaView }) {
           <Item label="Claim topics">{v.claimTopics.length === 0 ? <span className="muted">none</span> : <span className="rwa-topics">{v.claimTopics.map((t) => <span key={t} className="chip chip-kind">{t}</span>)}</span>}</Item>
         </Kv>
         {v.trustedIssuers.length === 0 ? <p className="muted">No claim issuer is trusted, so no wallet can be verified.</p> : (
-          <table className="tbl" aria-label="Trusted claim issuers">
-            <thead><tr><th>Trusted claim issuer</th><th>Topics</th></tr></thead>
-            <tbody>{v.trustedIssuers.map((i) => <tr key={i.address}><td><Addr a={i.address} /></td><td>{i.topics.join(", ")}</td></tr>)}</tbody>
-          </table>
+          <div className="scroll">
+            <table className="tbl" aria-label="Trusted claim issuers">
+              <thead><tr><th>Trusted claim issuer</th><th>Topics</th></tr></thead>
+              <tbody>{v.trustedIssuers.map((i) => <tr key={i.address}><td><Addr a={i.address} /></td><td>{i.topics.join(", ")}</td></tr>)}</tbody>
+            </table>
+          </div>
         )}
       </section>
 
@@ -77,10 +81,12 @@ function Details({ v }: { v: RwaView }) {
               <Item label="Agents">{r.agents.length === 0 ? <span className="muted">none</span> : r.agents.map((a) => <div key={a.address}><Addr a={a.address} /></div>)}</Item>
             </Kv>
             {r.changes.length === 0 ? <p className="muted">No wallet has been registered or removed.</p> : (
-              <table className="tbl" aria-label="Registry changes">
-                <thead><tr><th>Block</th><th>Wallet</th><th>Change</th><th>Identity</th><th>Transaction</th></tr></thead>
-                <tbody>{r.changes.map((c) => <tr key={`${c.block}-${c.wallet}-${c.kind}`}><td><Block n={c.block} /></td><td><Addr a={c.wallet} /></td><td>{c.kind}</td><td><Addr a={c.identity} /></td><td><Tx h={c.txHash} /></td></tr>)}</tbody>
-              </table>
+              <div className="scroll">
+                <table className="tbl" aria-label="Registry changes">
+                  <thead><tr><th>Block</th><th>Wallet</th><th>Change</th><th>Identity</th><th>Transaction</th></tr></thead>
+                  <tbody>{r.changes.map((c) => <tr key={`${c.block}-${c.wallet}-${c.kind}`}><td><Block n={c.block} /></td><td><Addr a={c.wallet} /></td><td>{c.kind}</td><td><Addr a={c.identity} /></td><td><Tx h={c.txHash} /></td></tr>)}</tbody>
+                </table>
+              </div>
             )}
           </>
         )}
@@ -94,30 +100,36 @@ function Details({ v }: { v: RwaView }) {
       <section className="card" aria-label="Freezes">
         <CardHead as="h2" title="Freezes" sub="wallets frozen, and amounts frozen on a wallet" />
         {v.frozen.length === 0 ? <p className="muted">No wallet is frozen.</p> : (
-          <table className="tbl" aria-label="Frozen wallets">
-            <thead><tr><th>Wallet</th><th>State</th><th className="r">Amount frozen</th></tr></thead>
-            <tbody>{v.frozen.map((f) => <tr key={f.wallet}><td><Addr a={f.wallet} /></td><td>{f.frozen ? "Frozen" : "Part frozen"}</td><td className="r">{f.partial === "0" ? <span className="muted">—</span> : <span className="num">{amountOf(f.partial, v)}</span>}</td></tr>)}</tbody>
-          </table>
+          <div className="scroll">
+            <table className="tbl" aria-label="Frozen wallets">
+              <thead><tr><th>Wallet</th><th>State</th><th className="r">Amount frozen</th></tr></thead>
+              <tbody>{v.frozen.map((f) => <tr key={f.wallet}><td><Addr a={f.wallet} /></td><td>{f.frozen ? "Frozen" : "Part frozen"}</td><td className="r">{f.partial === "0" ? <span className="muted">—</span> : <span className="num">{amountOf(f.partial, v)}</span>}</td></tr>)}</tbody>
+            </table>
+          </div>
         )}
       </section>
 
       <section className="card" aria-label="Forced transfers">
         <CardHead as="h2" title="Forced transfers" sub="moved by an agent with no signature from the holder" />
         {v.forcedTransfers.length === 0 ? <p className="muted">No forced transfer has been sent to the token.</p> : (
-          <table className="tbl" aria-label="Forced transfers list">
-            <thead><tr><th>Block</th><th>Transaction</th><th>By</th><th>From</th><th>To</th><th className="r">Amount</th></tr></thead>
-            <tbody>{v.forcedTransfers.map((f, i) => <tr key={`${f.txHash}-${i}`}><td><Block n={f.block} /></td><td><Tx h={f.txHash} /></td><td><Addr a={f.by} /></td><td><Addr a={f.from} /></td><td><Addr a={f.to} /></td><td className="r"><span className="num">{amountOf(f.amount, v)}</span></td></tr>)}</tbody>
-          </table>
+          <div className="scroll">
+            <table className="tbl" aria-label="Forced transfers list">
+              <thead><tr><th>Block</th><th>Transaction</th><th>By</th><th>From</th><th>To</th><th className="r">Amount</th></tr></thead>
+              <tbody>{v.forcedTransfers.map((f, i) => <tr key={`${f.txHash}-${i}`}><td><Block n={f.block} /></td><td><Tx h={f.txHash} /></td><td><Addr a={f.by} /></td><td><Addr a={f.from} /></td><td><Addr a={f.to} /></td><td className="r"><span className="num">{amountOf(f.amount, v)}</span></td></tr>)}</tbody>
+            </table>
+          </div>
         )}
       </section>
 
       <section className="card" aria-label="Recoveries">
         <CardHead as="h2" title="Recoveries" sub="tokens moved from a lost wallet to a new one of the same identity" />
         {v.recoveries.length === 0 ? <p className="muted">No wallet has been recovered.</p> : (
-          <table className="tbl" aria-label="Recoveries list">
-            <thead><tr><th>Block</th><th>Transaction</th><th>Lost wallet</th><th>New wallet</th><th>Identity</th></tr></thead>
-            <tbody>{v.recoveries.map((x) => <tr key={`${x.txHash}-${x.lost}`}><td><Block n={x.block} /></td><td><Tx h={x.txHash} /></td><td><Addr a={x.lost} /></td><td><Addr a={x.wallet} /></td><td><Addr a={x.identity} /></td></tr>)}</tbody>
-          </table>
+          <div className="scroll">
+            <table className="tbl" aria-label="Recoveries list">
+              <thead><tr><th>Block</th><th>Transaction</th><th>Lost wallet</th><th>New wallet</th><th>Identity</th></tr></thead>
+              <tbody>{v.recoveries.map((x) => <tr key={`${x.txHash}-${x.lost}`}><td><Block n={x.block} /></td><td><Tx h={x.txHash} /></td><td><Addr a={x.lost} /></td><td><Addr a={x.wallet} /></td><td><Addr a={x.identity} /></td></tr>)}</tbody>
+            </table>
+          </div>
         )}
       </section>
     </>

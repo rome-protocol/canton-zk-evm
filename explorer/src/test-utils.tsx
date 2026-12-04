@@ -291,7 +291,7 @@ export const unverifiedSource = (n = 0xcb): ContractSource => ({
 /** Test USD as the token list gives it: an ERC-20 of 6 decimals with a million in supply, 5 holders and 6 transfers. */
 export const tokenItem = (n: number, over: Partial<TokenListItem> = {}): TokenListItem => ({
   address: addr(n), standard: "ERC-20", name: "Test USD", symbol: "tUSD", decimals: 6, totalSupply: "1000000000000", holderCount: 5, transferCount: 6, firstTransferBlock: 19,
-  gatewayWrapped: false, metadataStatus: "read", creator: addr(0xa1), creationBlock: 19, createdAt: "2026-01-01T00:00:00.000Z", verified: false, warning: null, logo: null, erc3643: false, ...over,
+  gatewayWrapped: false, metadataStatus: "read", creator: addr(0xa1), creationBlock: 19, createdAt: "2026-01-01T00:00:00.000Z", verified: false, warning: null, logo: null, erc3643: false, rwaView: false, ...over,
 });
 export const tokenDetail = (n = 0xcb, over: Partial<TokenDetail> = {}): TokenDetail => ({ ...tokenItem(n), totalSupplyBlock: 21, balanceMode: "derived", derived: true, canton: null, twin: null, ...over });
 /** What the gateway holds on Canton of a registered token's instrument: 1,000 whole units of 10 decimals. */
