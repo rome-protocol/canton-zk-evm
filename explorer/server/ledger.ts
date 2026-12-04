@@ -218,10 +218,25 @@ export function registeredFrom(items: unknown[]): RegisteredToken[] {
 export type HoldingChange = { offset?: number } & (
   | { kind: "created"; contractId: string; instrumentAdmin: string; instrumentId: string; amount: bigint }
   | { kind: "receipt"; contractId: string; gatewayToken: string; depositId: string; recipient: string; amount: bigint; createdAt: string }
-  | { kind: "held"; contractId: string; gatewayToken: string; depositId: string; recipient: string; amount: bigint; createdAt: string }
+  | { kind: "held"; contractId: string; gatewayToken: string; depositId: string; recipient: string; destination: string | null; amount: bigint; createdAt: string }
   | { kind: "payout"; contractId: string; gatewayToken: string; payoutId: string; amount: bigint; createdAt: string }
   | { kind: "offer"; contractId: string; payoutId: string; executeBefore: string }
   | { kind: "archived"; contractId: string; at: string });
+
+const DECIMAL = "(?:0|[1-9][0-9]*)";
+const ROUTE_LABEL = new RegExp(`^r1:(${DECIMAL}):0x([0-9a-f]{40}):(${DECIMAL}):(${DECIMAL})$`), HOLDER_LABEL = new RegExp(`^h1:0x([0-9a-f]{40}):(${DECIMAL})$`);
+/**
+ * Where a held deposit is going, from its label (the label is not kept, only this address): a route label `r1:<network>:0x<address>:<most fee>:<nonce>` (a plain address memo is held for the router with its user's address only here)
+ * names that address, and a holder label `h1:0x<holder>:<nonce>` the holder, each as 40 lowercase hex digits. The router reads the numbers as 32, 256 and 64 bits and a label with one that does not fit is not a route. Anything else, however near,
+ * is null: the destination is never guessed.
+ */
+export function destinationOf(label: unknown): string | null {
+  if (typeof label !== "string") return null;
+  const route = ROUTE_LABEL.exec(label);
+  if (route) return BigInt(route[1]!) < 2n ** 32n && BigInt(route[3]!) < 2n ** 256n && BigInt(route[4]!) < 2n ** 64n ? route[2]! : null;
+  const holder = HOLDER_LABEL.exec(label);
+  return holder && BigInt(holder[2]!) < 2n ** 64n ? holder[1]! : null;
+}
 
 const need = (v: unknown, what: string): string => (typeof v === "string" && v !== "" ? v : custodyFail(`${what} is missing`));
 const hexOf = (v: unknown, digits: number, what: string): string => (typeof v === "string" && new RegExp(`^[0-9a-f]{${digits}}$`).test(v) ? v : custodyFail(`${what} is not ${digits} hex digits`));
@@ -250,7 +265,7 @@ export function holdingsIn(item: unknown, party: string): { offset: number; chan
     if ((template.endsWith(RECEIPT_SUFFIX) || template.endsWith(HELD_SUFFIX) || template.endsWith(PAYOUT_SUFFIX)) && (Array.isArray(e.signatories) ? e.signatories : []).includes(party)) {
       const a = obj(e.createArgument, "a receipt, a held deposit or a payout"), common = { contractId: need(e.contractId, "an event's contract id"), gatewayToken: need(a.gatewayToken, "a receipt's token"), amount: baseUnits(a.amount), createdAt: need(e.createdAt, "an event's time") };
       if (template.endsWith(RECEIPT_SUFFIX)) changes.push({ kind: "receipt", ...common, depositId: hexOf(a.depositId, 64, "a receipt's deposit id"), recipient: hexOf(a.recipient, 40, "a receipt's recipient") });
-      else if (template.endsWith(HELD_SUFFIX)) changes.push({ kind: "held", ...common, depositId: hexOf(a.depositId, 64, "a held deposit's deposit id"), recipient: hexOf(a.recipient, 40, "a held deposit's recipient") });
+      else if (template.endsWith(HELD_SUFFIX)) changes.push({ kind: "held", ...common, depositId: hexOf(a.depositId, 64, "a held deposit's deposit id"), recipient: hexOf(a.recipient, 40, "a held deposit's recipient"), destination: destinationOf(a.label) });
       else changes.push({ kind: "payout", ...common, payoutId: hexOf(a.payoutId, 64, "a payout's id") });
       continue;
     }

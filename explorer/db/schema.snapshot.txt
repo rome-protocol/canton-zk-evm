@@ -471,7 +471,9 @@ table gateway_held
   column recipient bytea not null
   column amount numeric not null
   column created_at timestamp with time zone not null
+  column destination bytea
   constraint gateway_held_pkey PRIMARY KEY (contract_hash)
+  CREATE INDEX gateway_held_destination_idx ON public.gateway_held USING btree (destination, created_at DESC)
   CREATE INDEX gateway_held_recipient_idx ON public.gateway_held USING btree (recipient, created_at DESC)
   CREATE UNIQUE INDEX gateway_held_pkey ON public.gateway_held USING btree (contract_hash)
 

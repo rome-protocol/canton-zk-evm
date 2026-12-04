@@ -171,7 +171,7 @@ export async function syncStatus(pool: Pick<Pool, "connect" | "query">, ledger: 
          update gateway_payouts set paid_at = $2, paid_offset = $3 where contract_hash = $1 and paid_at is null`, [contractHash(ch.contractId), ch.at, at]);
     } else if (ch.kind === "held") {
       const erc20 = evm.get(ch.gatewayToken);
-      if (erc20) await c.query("insert into gateway_held (contract_hash, erc20, deposit_id, recipient, amount, created_at) values ($1, $2, $3, $4, $5, $6) on conflict do nothing", [contractHash(ch.contractId), erc20, bytea(ch.depositId), bytea(ch.recipient), ch.amount.toString(), ch.createdAt]);
+      if (erc20) await c.query("insert into gateway_held (contract_hash, erc20, deposit_id, recipient, destination, amount, created_at) values ($1, $2, $3, $4, $5, $6, $7) on conflict do nothing", [contractHash(ch.contractId), erc20, bytea(ch.depositId), bytea(ch.recipient), ch.destination === null ? null : bytea(ch.destination), ch.amount.toString(), ch.createdAt]);
     } else if (ch.kind === "receipt" || ch.kind === "payout") {
       const erc20 = evm.get(ch.gatewayToken);
       if (!erc20) return; // a token no longer registered has no custody row, so no total depends on it

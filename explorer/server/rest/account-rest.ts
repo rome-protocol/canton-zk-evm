@@ -111,6 +111,8 @@ export interface TokenItem {
   logo: string | null;
   /** True for an ERC-3643 token (a T-REX token the explorer indexed, or one the `EXPLORER_RWA_ASSETS` setting lists) when `EXPLORER_RWA` is on; always false when it is off. Its `standard` stays ERC-20: that is the shape of its transfers. */
   erc3643: boolean;
+  /** True when `EXPLORER_RWA` is on and the setting lists the token, so `/api/rwa/{token}` answers for it; false otherwise (a T-REX token the setting does not list is `erc3643` with no view). */
+  rwaView: boolean;
 }
 /**
  * The gateway's custody of a registered token on Canton (`gateway_tokens`): base units of 10 decimals, and the token's own `supply` (its base units) read at the same
@@ -483,6 +485,7 @@ export function createAccountRest(pool: Pool, own: Readonly<Record<string, strin
     warning: warningOf(hex(r.address)), logo: logoOf(hex(r.address)),
     // Only a T-REX token has a proxy of that kind among the tokens (the identity proxies and the registries emit no Transfer), so the proxy kind says it, and the setting names the ones that are not proxies.
     erc3643: erc3643.on && (r.trex === true || erc3643.listed.has(hex(r.address))),
+    rwaView: erc3643.on && erc3643.listed.has(hex(r.address)),
   });
 
   /**

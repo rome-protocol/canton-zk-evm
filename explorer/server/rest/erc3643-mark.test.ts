@@ -40,17 +40,21 @@ describe("the ERC-3643 mark on a token", () => {
     const list = await get(rest, "/api/tokens");
     const byAddress = Object.fromEntries(list.items.map((t: any) => [t.address, t])); // eslint-disable-line @typescript-eslint/no-explicit-any
     expect([PLAIN, TREX, LISTED].map((a) => byAddress[a].erc3643)).toEqual([false, true, true]);
+    // The view (`/api/rwa/{token}`) is there only for a token the setting lists; a T-REX token it does not list has the mark and no view.
+    expect([PLAIN, TREX, LISTED].map((a) => byAddress[a].rwaView)).toEqual([false, false, true]);
     for (const t of list.items) expect(t.standard).toBe("ERC-20");
   });
   it("is in the answer for one token too", async () => {
     const rest = createAccountRest(pool({ [TREX]: true }), {}, undefined, {}, on());
     expect((await get(rest, `/api/tokens/${TREX}`)).erc3643).toBe(true);
+    expect((await get(rest, `/api/tokens/${TREX}`)).rwaView).toBe(false);
   });
   it("is off with the switch off: false for every token, and the proxies table is not asked", async () => {
     const sqls: string[] = [];
     const rest = createAccountRest(pool({ [TREX]: true, [LISTED]: true }, sqls), {}, undefined, {}, { on: false, listed: new Set([LISTED]) });
     const list = await get(rest, "/api/tokens");
     expect(list.items.map((t: any) => t.erc3643)).toEqual([false, false]); // eslint-disable-line @typescript-eslint/no-explicit-any
+    expect(list.items.map((t: any) => t.rwaView)).toEqual([false, false]); // eslint-disable-line @typescript-eslint/no-explicit-any
     expect(sqls.join("\n")).not.toMatch(/proxies/);
   });
   it("is off by default", async () => {

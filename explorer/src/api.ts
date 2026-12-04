@@ -482,6 +482,8 @@ export interface TokenListItem extends TokenInfo {
   logo?: string | null;
   /** True for an ERC-3643 token when the server has `EXPLORER_RWA` on; false or absent otherwise. Its `standard` stays ERC-20. */
   erc3643?: boolean;
+  /** True where the server has an ERC-3643 view of this token (`/api/rwa/{token}`: the token is in `EXPLORER_RWA_ASSETS`) and `EXPLORER_RWA` is on; false or absent otherwise, and then that view is not asked for. */
+  rwaView?: boolean;
 }
 export type TokenSort = "holders" | "transfers" | "newest";
 /** One token: `balanceMode` says whether its balances are summed from the Transfer logs ("derived") or read with balanceOf. */

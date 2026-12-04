@@ -352,8 +352,8 @@ describe.skipIf(!TEST_URL)("the gateway's custody, as the indexer keeps it", () 
         const rest = createReceiptsRest(async (sql, values) => (await pool.query(sql, values as unknown[])).rows);
         const walk: [number, HoldingChange[]][] = [[10, [
           hold("h1", "TKB", 10n),
-          { kind: "held", contractId: "d1", gatewayToken: "tokB", depositId: DEPOSIT, recipient: RECIPIENT, amount: 2n * UNITS, createdAt: AT },
-          { kind: "held", contractId: "d2", gatewayToken: "nope", depositId: PAYOUT, recipient: RECIPIENT, amount: UNITS, createdAt: AT },
+          { kind: "held", contractId: "d1", gatewayToken: "tokB", depositId: DEPOSIT, recipient: RECIPIENT, destination: null, amount: 2n * UNITS, createdAt: AT },
+          { kind: "held", contractId: "d2", gatewayToken: "nope", depositId: PAYOUT, recipient: RECIPIENT, destination: null, amount: UNITS, createdAt: AT },
         ]]];
         await custodyOnce(pool, ledgerOf(walk), chain.reads, 500);
         // the coin of a held deposit is not in custody: nothing is open in the backing check
@@ -369,13 +369,46 @@ describe.skipIf(!TEST_URL)("the gateway's custody, as the indexer keeps it", () 
       });
     });
 
+    it("keeps where a held deposit is going and lists it for that address, whoever its recipient is (a plain address memo is held for the router): the router's own address and a stranger's list it no differently, and a label that does not parse names nobody", async () => {
+      await inDb(async (pool) => {
+        const { chain } = await indexed(pool, 2, { [TKB]: 8_000_000n, [TKC]: 0n }, 3);
+        const rest = createReceiptsRest(async (sql, values) => (await pool.query(sql, values as unknown[])).rows);
+        const ROUTER = "ee".repeat(20), USER = "a1".repeat(20), HOLDER = "a2".repeat(20), OTHER = "a3".repeat(20), D2 = "ad".repeat(32), D3 = "ae".repeat(32), D4 = "af".repeat(32);
+        const walk: [number, HoldingChange[]][] = [[10, [
+          hold("h1", "TKB", 10n),
+          { kind: "held", contractId: "d1", gatewayToken: "tokB", depositId: DEPOSIT, recipient: ROUTER, destination: USER, amount: 2n * UNITS, createdAt: AT },
+          { kind: "held", contractId: "d2", gatewayToken: "tokB", depositId: D2, recipient: HOLDER, destination: HOLDER, amount: UNITS, createdAt: AT },
+          { kind: "held", contractId: "d3", gatewayToken: "tokB", depositId: D3, recipient: ROUTER, destination: null, amount: UNITS, createdAt: AT },
+          { kind: "held", contractId: "d4", gatewayToken: "tokB", depositId: D4, recipient: OTHER, destination: null, amount: UNITS, createdAt: AT },
+        ]]];
+        await custodyOnce(pool, ledgerOf(walk), chain.reads, 500);
+        const ids = async (who: string) => (await rest.deposits("0x" + who)).map((d) => d.depositId).sort();
+        // the user's address is only in the label of d1; the router is d1's and d3's recipient
+        expect(await ids(USER)).toEqual(["0x" + DEPOSIT]);
+        expect(await ids(HOLDER)).toEqual(["0x" + D2]);
+        expect(await ids(ROUTER)).toEqual(["0x" + DEPOSIT, "0x" + D3].sort());
+        expect(await ids(OTHER)).toEqual(["0x" + D4]);
+        expect(await ids("a4".repeat(20))).toEqual([]);
+        expect((await rest.deposits("0x" + USER))[0]).toMatchObject({ held: true, amount: "20000000000", instrumentId: "TKB" });
+        // the row holds the address and no label
+        const row = (await pool.query("select encode(destination, 'hex') as d, encode(recipient, 'hex') as r from gateway_held where deposit_id = $1", [Buffer.from(DEPOSIT, "hex")])).rows[0];
+        expect(row).toEqual({ d: USER, r: ROUTER });
+        expect((await pool.query("select destination from gateway_held where deposit_id = $1", [Buffer.from(D3, "hex")])).rows[0].destination).toBeNull();
+        // settled or dropped: gone for the user too
+        walk.push([30, [{ kind: "archived", contractId: "d1", at: AT }]]);
+        chain.reads.rethHead = 3; chain.ledger.ledgerHead = 3;
+        await custodyOnce(pool, ledgerOf(walk), chain.reads, 500);
+        expect(await ids(USER)).toEqual([]);
+      });
+    });
+
     it("reads the walk again from the start when the held deposits are turned on, so that the ones made while they were off are found, and forgets them when they are turned off", async () => {
       await inDb(async (pool) => {
         const { chain } = await indexed(pool, 2, { [TKB]: 8_000_000n, [TKC]: 0n }, 3);
         const walk: [number, HoldingChange[]][] = [[10, [
           hold("h1", "TKB", 10n),
           { kind: "receipt", contractId: "r1", gatewayToken: "tokB", depositId: DEPOSIT, recipient: RECIPIENT, amount: 2n * UNITS, createdAt: AT },
-          { kind: "held", contractId: "d1", gatewayToken: "tokB", depositId: PAYOUT, recipient: RECIPIENT, amount: UNITS, createdAt: AT },
+          { kind: "held", contractId: "d1", gatewayToken: "tokB", depositId: PAYOUT, recipient: RECIPIENT, destination: null, amount: UNITS, createdAt: AT },
         ]]];
         const counts = async () => (await Promise.all(["gateway_receipts", "gateway_held"].map(async (t) => Number((await pool.query(`select count(*) from ${t}`)).rows[0].count))));
         const off = ledgerOf(walk.map(([o, cs]) => [o, cs.filter((c) => c.kind !== "held")] as [number, HoldingChange[]]));

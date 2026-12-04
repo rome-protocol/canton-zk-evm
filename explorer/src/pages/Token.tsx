@@ -243,8 +243,8 @@ export function Token() {
     refetchInterval: (r) => (r.state.error instanceof ApiError && (r.state.error.status === 404 || r.state.error.status === 400) ? false : listPoll(false)),
   });
   const contract = useQuery({ queryKey: ["token-contract", addr], queryFn: () => getContract(addr), retry: false, staleTime: 30_000 }).data;
-  // An ERC-3643 token has a page of its own where the server lists it (EXPLORER_RWA_ASSETS); the link is there only when that page has something.
-  const rwa = useQuery({ queryKey: ["rwa", addr], queryFn: () => getRwa(addr), retry: false, staleTime: 30_000, enabled: q.data?.erc3643 === true }).data;
+  // An ERC-3643 token has a page of its own where the server lists it (EXPLORER_RWA_ASSETS): the token answer's `rwaView` says so, so the view is asked for only then and a token without one is never asked (a 404 each load). The link is there only when that page has something.
+  const rwa = useQuery({ queryKey: ["rwa", addr], queryFn: () => getRwa(addr), retry: false, staleTime: 30_000, enabled: q.data?.rwaView === true }).data;
   const wait = unready(q, "Reading the token…");
   if (wait) return wait;
   const t = q.data!;
