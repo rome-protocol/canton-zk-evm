@@ -14,7 +14,7 @@ Ostia is early code. Please read the Status section of the [README](README.md) f
 
 - the code, and ZisK 1.4.0-alpha that it builds on, have not been audited;
 - it runs on Canton Network TestNet, with a public RPC, explorer, API and faucet at `ostia.testnet.romeprotocol.xyz`, and tROME is a test coin with no value;
-- the gateway party, which holds the Canton tokens locked for their wrapped forms, is hosted on the operator's participant, so whoever runs that participant can move the locked tokens; on TestNet the operator and the confirmer are on one participant (the same namespace), and the confirmer is the only one (threshold 1), so it is a single point of trust;
+- the gateway party, which holds the Canton tokens locked for their wrapped forms, is hosted on the operator's participant, so whoever runs that participant can move the locked tokens; on TestNet every Ostia party, the gateway included, is on Rome's one participant, and the confirmer is the only one (threshold 1), so it is a single point of trust;
 - there is no bug bounty, and nothing here should be used for anything of value.
 
 Because of this, some weaknesses are known and written down in the READMEs and in `docs/DESIGN.md`. A report that repeats one of them is still welcome, but it is not a new finding.
