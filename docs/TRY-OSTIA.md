@@ -1,44 +1,38 @@
 # Try Ostia
 
-Ostia is an EVM chain on Canton DevNet. Ordinary Ethereum tools work on it: wallets, Foundry, Hardhat, ethers, viem. What is different is what happens after a block is made: a zero-knowledge proof of the block is made, and the block's record, with the proof, is written to Canton. This guide connects an existing Foundry or Hardhat project to Ostia. Before you start, have Foundry or Hardhat installed, a contract (and, for Hardhat, a deploy script), and a key to sign with. The guide shows how to fund that key from the faucet, deploy, verify, and see where your transaction becomes final on Canton.
+Ostia is an EVM chain on Canton TestNet. Ordinary Ethereum tools work on it: wallets, Foundry, Hardhat, ethers, viem. What is different is what happens after a block is made: a zero-knowledge proof of the block is made, and the block's record, with the proof, is written to Canton. This guide connects an existing Foundry or Hardhat project to Ostia. Before you start, have Foundry or Hardhat installed, a contract (and, for Hardhat, a deploy script), and a key to sign with. The guide shows how to fund that key from the faucet, deploy, verify, and see where your transaction becomes final on Canton.
 
-Ostia is a DevNet. Its coin, tROME, has no value, and the chain can be reset.
+Ostia is a TestNet. Its coin, tROME, has no value, and the chain can be reset. It ran on Canton DevNet from 22 October to 21 November 2026; the sections below that name DevNet describe that period.
 
-Today Rome runs the prover and the only confirming participant; Rome's participant holds the Canton Coin custody and the twin admin; the code and the ZisK prover (alpha) are unaudited; DevNet only. What the proof covers, and what it does not: [the trust model](https://docs.rome.builders/canton-zk-evm/trust-model).
+Today Rome runs the prover and the only confirming participant; Rome's participant holds the Canton Coin custody and the twin admin; the code and the ZisK prover (alpha) are unaudited; test networks only. What the proof covers, and what it does not: [the trust model](https://docs.rome.builders/canton-zk-evm/trust-model).
 
 ## The network
 
 | Setting | Value |
 |---|---|
-| Network name | Ostia DevNet |
+| Network name | Ostia TestNet |
 | Chain ID | `770101` |
 | Currency | tROME (18 decimals) |
-| RPC URL | `https://ostia.devnet.romeprotocol.xyz/rpc` |
-| Explorer | `https://ostia.devnet.romeprotocol.xyz` |
-| Explorer API (Etherscan-compatible) | `https://ostia.devnet.romeprotocol.xyz/api` |
+| RPC URL | `https://ostia.testnet.romeprotocol.xyz/rpc` |
+| Explorer | `https://ostia.testnet.romeprotocol.xyz` |
+| Explorer API (Etherscan-compatible) | `https://ostia.testnet.romeprotocol.xyz/api` |
 
-In MetaMask or another wallet, add a custom network with these values. The gas price is about 1 gwei, and a block holds up to 60,000,000 gas (30,000,000 until 27 October 2026).
+In MetaMask or another wallet, add a custom network with these values. The gas price is about 100 gwei (a tip below that is refused), and a block holds up to 60,000,000 gas (30,000,000 until 27 October 2026).
 
 ## Get tROME
 
-Open `https://ostia.devnet.romeprotocol.xyz/faucet`, paste your address and ask. The faucet gives 1 tROME to an address once a day and answers one request every 10 minutes from the same internet address. You can also ask from a terminal:
+Open `https://ostia.testnet.romeprotocol.xyz/faucet`, paste your address and ask. The faucet gives 1 tROME to an address once; the faucet page shows its limits. Requests go through the faucet page, which asks for a human check; a plain request to the API from a terminal is refused.
 
-```sh
-curl -X POST https://ostia.devnet.romeprotocol.xyz/api/faucet \
-  -H 'content-type: application/json' \
-  -d '{"address":"0xYourAddress"}'
-```
-
-The payout is sent in the next block, so it arrives when that block is final (see below). One tROME pays for thousands of ordinary transactions at today's gas price.
+The payout is sent in the next block, so it arrives when that block is final (see below). One tROME pays for hundreds of ordinary transactions at today's gas price.
 
 ## Deploy with Foundry
 
 ```sh
-export RPC=https://ostia.devnet.romeprotocol.xyz/rpc
+export RPC=https://ostia.testnet.romeprotocol.xyz/rpc
 forge create src/Counter.sol:Counter --rpc-url $RPC --private-key $PRIVATE_KEY --evm-version london --broadcast
 ```
 
-What has run on Ostia so far: the kit in `load/mixed/` (solc 0.8.17, built for `london`), Uniswap V2 (solc 0.5.16 and 0.6.6, `istanbul`) and TACEO's Merces contracts (solc 0.8.37, `osaka`; their deposit and transfer transactions go through and the on-chain verifier accepts the proofs, but no MPC network runs, so nothing settles privately). DevNet has run Osaka since 12:00 UTC on 28 October 2026 (its genesis sets `osakaTime` to 1793188800). Rome checked it at 12:01 and 12:03 UTC: a transaction of more than 2^24 gas was refused, and a contract that uses `CLZ` and `P256VERIFY` was deployed in block 23389 and was final on Canton. Any target up to `osaka` is accepted, and `london` is still a safe choice. A new local chain started from `network/genesis.json` runs Osaka from its first block.
+What has run on Ostia so far: the kit in `load/mixed/` (solc 0.8.17, built for `london`), Uniswap V2 (solc 0.5.16 and 0.6.6, `istanbul`) and TACEO's Merces contracts (solc 0.8.37, `osaka`; their deposit and transfer transactions go through and the on-chain verifier accepts the proofs, but no MPC network runs, so nothing settles privately). DevNet ran Osaka from 12:00 UTC on 28 October 2026 (its genesis sets `osakaTime` to 1793188800). Rome checked it at 12:01 and 12:03 UTC: a transaction of more than 2^24 gas was refused, and a contract that uses `CLZ` and `P256VERIFY` was deployed in block 23389 and was final on Canton. Any target up to `osaka` is accepted, and `london` is still a safe choice. A new local chain started from `network/genesis.json` runs Osaka from its first block.
 
 Verify the source on the explorer. It speaks the Etherscan API, so `forge verify-contract` works with the Etherscan verifier and any API key text:
 
@@ -47,7 +41,7 @@ forge verify-contract <address> src/Counter.sol:Counter \
   --chain-id 770101 \
   --evm-version london \
   --verifier etherscan \
-  --verifier-url https://ostia.devnet.romeprotocol.xyz/api \
+  --verifier-url https://ostia.testnet.romeprotocol.xyz/api \
   --etherscan-api-key any \
   --watch
 ```
@@ -64,7 +58,7 @@ module.exports = {
   solidity: { version: "0.8.17", settings: { evmVersion: "london" } },
   networks: {
     ostia: {
-      url: "https://ostia.devnet.romeprotocol.xyz/rpc",
+      url: "https://ostia.testnet.romeprotocol.xyz/rpc",
       chainId: 770101,
       accounts: [process.env.PRIVATE_KEY],
       timeout: 120000,
@@ -82,9 +76,9 @@ A receipt only comes back once the block is final (next section), so a deploy wa
 ## Where a transaction becomes final
 
 1. You send a transaction to the RPC. If the RPC accepts it, it enters the transaction pool. The builder chooses transactions for the blocks it makes next, so acceptance does not guarantee a place in the very next block.
-2. The block is made. On 24 and 25 October a block was made about every 17 seconds at the median while there were transactions (23 seconds at the 95th percentile, over the 24 hours to 2026-10-25 11:54 UTC; full blocks took 20 to 23 seconds), with one block in flight. From 26 to 28 October DevNet ran three blocks in flight on two GPU provers: under a burst at the 60,000,000 gas cap (27 October) a full block was cut about every 14 seconds, its proof took 18 to 22 seconds, and a burst of 9,000 plain transfers reached its last final block 79 seconds after the first send. Since 19:27 UTC on 28 October DevNet runs two blocks in flight on one GPU prover; on 29 October at 11:00 UTC, with a light load, proving and committing one block took 12.3 seconds at the median and 14.8 seconds at the 95th percentile (the last 1,286 blocks). A block takes as many transactions as fit under the gas cap of 60,000,000, counting the gas they use, and under a cap on their raw bytes (393,216 on DevNet; 30,000,000 gas and 196,608 bytes until 27 October). DevNet also runs the builder's pre-check, which cuts a block short when its predicted proof time is over the budget, so a block can hold fewer transactions than these two caps allow. When no transaction waits, the builder makes an empty block once a minute, so the newest final block on a healthy chain is not much older than a couple of minutes. If a transaction the RPC accepted stays pending, check the status strip on the explorer's home page (or `/api/health`).
+2. The block is made. On 24 and 25 October a block was made about every 17 seconds at the median while there were transactions (23 seconds at the 95th percentile, over the 24 hours to 2026-10-25 11:54 UTC; full blocks took 20 to 23 seconds), with one block in flight. From 26 to 28 October DevNet ran three blocks in flight on two GPU provers: under a burst at the 60,000,000 gas cap (27 October) a full block was cut about every 14 seconds, its proof took 18 to 22 seconds, and a burst of 9,000 plain transfers reached its last final block 79 seconds after the first send. From 19:27 UTC on 28 October DevNet ran two blocks in flight on one GPU prover; on 29 October at 11:00 UTC, with a light load, proving and committing one block took 12.3 seconds at the median and 14.8 seconds at the 95th percentile (the last 1,286 blocks). A block takes as many transactions as fit under the gas cap of 60,000,000, counting the gas they use, and under a cap on their raw bytes (393,216 on DevNet; 30,000,000 gas and 196,608 bytes until 27 October). DevNet also ran the builder's pre-check, which cut a block short when its predicted proof time is over the budget, so a block could hold fewer transactions than these two caps allow. When no transaction waits, the builder makes an empty block once every five minutes (its heartbeat is 300 seconds), so the newest final block on a healthy chain can be a few minutes old. If a transaction the RPC accepted stays pending, check the status strip on the explorer's home page (or `/api/health`).
 3. A zero-knowledge proof of the block is made. In the one-hour mixed load of 2026-10-24, the median proof time was 9.03 seconds across 223 blocks of 11 to 100 transactions.
-4. The block's record, with its proof, is written to Canton DevNet. That write is what makes the block final. In the same run, a block was final about 9 to 12 seconds after it was made (about 9 seconds for a small block, about 11 seconds, at most 13, with 70 transactions in a block).
+4. The block's record, with its proof, is written to Canton TestNet. That write is what makes the block final. In the same run, a block was final about 9 to 12 seconds after it was made (about 9 seconds for a small block, about 11 seconds, at most 13, with 70 transactions in a block).
 
 The public RPC only shows final blocks. A transaction you have just sent does not show up in `eth_getTransactionReceipt` until its block is final, so a receipt takes roughly 10 to 30 seconds to appear. Tools that wait for a receipt just wait a little longer than on other chains.
 
@@ -102,15 +96,15 @@ The worker accepts the transfer for a registered token whose amount is at least 
 
 ## Canton tokens on DevNet
 
-The gateway's legs are live on DevNet. wTKB, at `0x294d3049874526910a69f6b61da14d10a8b1b3af`, is the wrapped form of TKB, a Canton test token, and it is an ordinary ERC-20 with 10 decimals: read `balanceOf` and `totalSupply` like any other. The first deposits, payments and withdrawals (25 October 2026, blocks 780, 783 and 784, and again 1465, 1471 and 1473) were made by Rome with test parties it runs. Canton Coin and the Ostia tokens now move on the [Bridge page](#move-tokens-with-the-bridge). Open `https://ostia.devnet.romeprotocol.xyz/legs` to see every leg, or `GET /api/legs`. Rome cycles a deposit, a payment and a withdrawal every 10 minutes with its own test parties, so the block numbers above are only the first runs, and almost every leg on the page is that test loop, not outside use. On 27 October 2026 (15:55 UTC) an OTC app (`apps/otc`) swapped TKB for an ERC-20, TKA at `0xf4b69022b3e6501101600743f17fbe0659dd1af8`. The buyer's payment and the seller's TKB settled together in block 16816, in one Canton update, and the buyer claimed the wrapped TKB in block 16823.
+The gateway's legs went live on DevNet. wTKB, at `0x294d3049874526910a69f6b61da14d10a8b1b3af`, was the wrapped form of TKB, a Canton test token, and it is an ordinary ERC-20 with 10 decimals; on TestNet the explorer marks it as left over from DevNet and not backed. The first deposits, payments and withdrawals (25 October 2026, blocks 780, 783 and 784, and again 1465, 1471 and 1473) were made by Rome with test parties it runs. On DevNet, Canton Coin and the Ostia tokens moved on the Bridge page; on TestNet the [Bridge](#move-tokens-with-the-bridge) moves Canton Coin. Open `https://ostia.testnet.romeprotocol.xyz/legs` to see every leg, or `GET /api/legs`. On DevNet, Rome cycled a deposit, a payment and a withdrawal every 10 minutes with its own test parties, so the block numbers above are only the first runs. On 27 October 2026 (15:55 UTC) an OTC app (`apps/otc`) swapped TKB for an ERC-20, TKA at `0xf4b69022b3e6501101600743f17fbe0659dd1af8`. The buyer's payment and the seller's TKB settled together in block 16816, in one Canton update, and the buyer claimed the wrapped TKB in block 16823.
 
 ## Canton twins and Canton Coin on DevNet
 
-Since 29 October 2026 an ERC-20 on Ostia can stand on Canton as a twin, and Canton Coin can move onto Ostia and back. The twins went live in commit 4b4f63c, deployed at 10:33 UTC that day, under Daml package 0.5.0. DevNet runs commit 734b316 since 16 November 2026 (c350f87 from 8 November), with the same twin flows, the twin acceptance below and the Bridge page.
+Since 29 October 2026 an ERC-20 on Ostia can stand on Canton as a twin, and Canton Coin can move onto Ostia and back. The twins went live in commit 4b4f63c, deployed at 10:33 UTC that day, under Daml package 0.5.0. DevNet ran commit 734b316 from 16 November 2026 (c350f87 from 8 November), with the same twin flows, the twin acceptance below and the Bridge page.
 
-How these flows work on DevNet (the Bridge above makes the Canton steps for you; `demo/twin.py` and `demo/cc.py` show them one by one):
+How these flows work (`demo/twin.py` and `demo/cc.py` show the Canton steps one by one):
 
-- **Lock an ERC-20 for a Canton party.** You pay the ERC-20 into the vault, and the Canton party you named (today one on Rome's participants, see below) holds the same amount of its twin, a CIP-0056 token with the instrument id `erc20:<token address>`. The twin follows the CIP-0056 standard, but a party can hold it only where its participant has vetted the twin package: today that is Rome's two DevNet participants, so a Canton wallet on another validator cannot hold it yet. After each lock and redeem the twin's supply equals what the vault holds, and the explorer's token page compares the two.
+- **Lock an ERC-20 for a Canton party.** You pay the ERC-20 into the vault, and the Canton party you named (on TestNet every Ostia party is on Rome's one participant, see below) holds the same amount of its twin, a CIP-0056 token with the instrument id `erc20:<token address>`. The twin follows the CIP-0056 standard, but a party can hold it only where its participant has vetted the twin package: today that is Rome's participant, so a Canton wallet on another validator cannot hold it yet. After each lock and redeem the twin's supply equals what the vault holds, and the explorer's token page compares the two.
 - **Redeem it.** The holder of the twin signs a redeem request on Canton, `Vault.release` pays the ERC-20 to the EVM address in the request, and the twin is burnt.
 - **Bring Canton Coin into Ostia and back.** A party deposits Canton Coin through the gateway and the recipient claims wCC (its symbol on Ostia is CC), the wrapped Canton Coin. Burning wCC through the gateway pays the Canton Coin back to the party.
 
@@ -121,12 +115,12 @@ The addresses:
 | Vault | `0x69f13a94f986021f1a7650eb611bf9b717aa495a` (block 28208) |
 | TKA, the ERC-20 that has a twin | `0xf4b69022b3e6501101600743f17fbe0659dd1af8` (18 decimals) |
 | WtROME, wrapped tROME, the second twin | `0xc221fc4af51caa9d198e70e3cb3b8f3d9d2adc64` (18 decimals) |
-| CC (wCC), wrapped Canton Coin | `0x4db3dea7c13116961fd3e438542ccfcca61a7547` (10 decimals) |
+| CC, wrapped Canton Coin on TestNet | `0x3a684295a13f3da05659e490c8d73acc8b0be6d0` (10 decimals) |
 
-The twin registry service answers at `https://ostia.devnet.romeprotocol.xyz/twin-registry/`. It holds no key and writes nothing to Canton. These paths are public:
+The twin registry service answers at `https://ostia.testnet.romeprotocol.xyz/twin-registry/`. It holds no key and writes nothing to Canton. These paths are public:
 
 ```sh
-R=https://ostia.devnet.romeprotocol.xyz/twin-registry
+R=https://ostia.testnet.romeprotocol.xyz/twin-registry
 curl $R/healthz                                  # ok, the twins, the vaults
 curl $R/registry/metadata/v1/instruments         # the twins, each with its total supply
 curl $R/registry/metadata/v1/instruments/erc20:f4b69022b3e6501101600743f17fbe0659dd1af8
@@ -149,13 +143,13 @@ What ran on 29 October 2026 (the blocks and Canton updates are in [DESIGN.md](DE
 
 - A lock of 5 TKA for a Canton party went into block 28389, and the party held 5 twin. 2 twin were sent to a second party on Canton. A redeem of those 2 went into block 28392. The twin's supply and the vault's balance were both 3 afterwards.
 - A lock of a token with no twin was refused before anything was sent, and a payment into the vault with no announced parts was left out of block 28395.
-- 5 Canton Coin went in through block 28473, so that the party held 15, the gateway held 5 and the wCC supply was 5. The withdrawal in block 28474 put all three back: 20, 0 and 0. DevNet charged no fee on these transfers.
+- 5 Canton Coin went in through block 28473, so that the party held 15, the gateway held 5 and the wCC supply was 5 (DevNet's wCC, `0x4db3dea7c13116961fd3e438542ccfcca61a7547`). The withdrawal in block 28474 put all three back: 20, 0 and 0. DevNet charged no fee on these transfers.
 
-A lock is for a party on one of Rome's two DevNet participants, which have vetted the twin package. Canton Coin goes to any Canton party.
+A lock is for a Canton party on Rome's participant, which has vetted the twin package; on TestNet every Ostia party is on that one participant. Canton Coin goes to any Canton party.
 
-The acceptance keeps a lock from stranding a payer. It has been on DevNet since 8 November 2026. A party signs a `TwinAcceptance` once (a contract of the twin package 0.2.0, `apps/twin`), and the service refuses to announce a lock for a party without one (409). The builder reads the receiver's acceptance itself, and a lock for a party without one, even if it is paid, is left out of the block before it is proven, so the ERC-20 stays with the payer. A participant that hosts twin receivers vets twin 0.1.0 and 0.2.0, because the chain mints twin 0.1.0 and the acceptance is in 0.2.0. An account opened on the Bridge page signs its acceptance as part of opening.
+The acceptance keeps a lock from stranding a payer. It has been in the twin package since 0.2.0 (on DevNet from 8 November 2026). A party signs a `TwinAcceptance` once (a contract of the twin package 0.2.0, `apps/twin`), and the service refuses to announce a lock for a party without one (409). The builder reads the receiver's acceptance itself, and a lock for a party without one, even if it is paid, is left out of the block before it is proven, so the ERC-20 stays with the payer. A participant that hosts twin receivers vets twin 0.1.0 and 0.2.0, because the chain mints twin 0.1.0 and the acceptance is in 0.2.0. On TestNet the twin registry service's `/healthz` shows `acceptances` 0 (checked on 4 December 2026), and there is no accounts service, so the Bridge page does not open accounts that sign acceptances. On DevNet an account opened on the Bridge page signed its acceptance as part of opening.
 
-Redeeming, and every Canton Coin step, needs a signature of a Canton party as well; the Bridge signs it with the account's own key. [DESIGN.md](DESIGN.md#ostia-on-devnet) lists the other known limits of the twins.
+Redeeming, and every Canton Coin step, needs a signature of a Canton party as well. On DevNet the Bridge signed it with the account's own key. [DESIGN.md](DESIGN.md#ostia-on-devnet) lists the other known limits of the twins.
 
 `demo/twin.py` shows each step of the twins (`deploy-vault`, `rules`, `lock`, `send`, `redeem`, `balances`), and `demo/cc.py` shows each step of Canton Coin (`register`, `fund`, `deposit`, `withdraw`, `balances`). Both print one JSON object per command and are described in [demo/README.md](../demo/README.md).
 
@@ -164,7 +158,7 @@ Redeeming, and every Canton Coin step, needs a signature of a Canton party as we
 - The RPC allows about 300 calls a minute from one client. A batch counts every call in it, and a batch is at most 20 calls.
 - The RPC is HTTP only: there is no WebSocket, and no `eth_newFilter` or `eth_subscribe`. To follow events, poll `eth_getLogs` (in ethers v6, create the provider with `{ polling: true }`).
 - The nonce of a transaction must follow the account's last one with no gap, or the RPC refuses it.
-- `maxFeePerGas` must be at least the block's base fee (a few wei at the moment). Wallets and tools do this on their own.
+- `maxFeePerGas` must cover the block's base fee (a few wei at the moment) plus the tip, and a tip below about 100 gwei is refused. Wallets and tools that read the gas price do this on their own.
 - The explorer's REST API allows 20 requests a second with bursts of 60, and the Etherscan-compatible API 10 a second and 600 a minute.
 
 ## Something bigger to try
