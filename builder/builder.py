@@ -2757,7 +2757,8 @@ def deposit_leg(leg: LegEvent, canton: Canton, claimed: dict | None) -> dict:
         except ListUnreadable:
             raise
         except NoCantonSide as e:
-            problem = e
+            if not (problem is not None and problem.args and isinstance(problem.args[0], HeldReason)):   # a held deposit's reason stays: the second look holds a sender by it
+                problem = e
     own = [c for c in claims if c["recipient"] == leg.account]
     if own:
         return claim_leg(leg, canton, claimed, own)
@@ -3453,6 +3454,17 @@ def call_of(body) -> dict:
     return call
 
 
+CLAIM_IN = keccak256(b"claimIn(string,string,uint256)")[:4]   # the issuer gate's claim of a held deposit; it reverts for a pause, an unverified holder, an inexact amount and a refused mint
+
+
+def gate_claim_reverted(ledger: "Ledger", call: dict, trace: dict) -> bool:
+    """Whether the call is `claimIn` at a pinned instrument's gate and reverted at the top level ("execution reverted": any other error, such as running out of gas, says nothing)."""
+    if trace.get("error") != "execution reverted" or bytes.fromhex(str(call.get("input", "0x"))[2:])[:4] != CLAIM_IN:
+        return False
+    gates = {gate for _, gate in pinned_instruments(ledger.head()).values()}
+    return str(call.get("to", ""))[2:].lower() in gates
+
+
 def leg_check(cfg: Config, call: dict) -> dict:
     """What the Canton legs of this call would be now. {"ok": true}, or {"ok": true, "unknown": why} when it cannot tell, or
     {"ok": false, "reason": a sentence, "legs": [{"kind", "reason"}]} when a leg it would record has no Canton side."""
@@ -3466,6 +3478,9 @@ def leg_check(cfg: Config, call: dict) -> dict:
             except (BuilderError, TimeoutError, ValueError) as e:
                 return {"ok": True, "unknown": f"the call does not run now: {bounded_text(e)}"}
             if isinstance(trace, dict) and trace.get("error"):   # a call that reverts at the top level is an answer, not an error: it records no leg
+                if gate_claim_reverted(Ledger(cfg), call, trace):   # but a gate's claim that reverts is a refusal of the deposit: the transfer cannot settle, so it goes back
+                    said = f"the gate refuses this claim now: {bounded_text(trace['error'])}" + (f" ({bounded_text(trace['revertReason'])})" if isinstance(trace.get("revertReason"), str) else "")
+                    return {"ok": False, "reason": said, "legs": [{"kind": KINDS[DEPOSIT], "reason": said}]}
                 return {"ok": True, "unknown": f"the call does not run now: {bounded_text(trace['error'])}"}
             logs = trace_logs(trace)
             if not any(isinstance(x.get("topics"), list) and x["topics"] and str(x["topics"][0]).lower() == LEG_TOPIC for x in logs):

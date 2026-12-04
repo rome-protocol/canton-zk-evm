@@ -460,6 +460,15 @@ class Recheck(Held):
             b.build_block(s.cfg)
         self.assertEqual(e.exception.taken_back, [])
 
+    def test_a_request_of_the_same_id_that_does_not_fit_does_not_hide_a_take_back(self):
+        s, t = self.held_block()
+        s.ledger.requests = [("req-9", {**tb.REQUEST[1], "depositId": RID, "label": LABEL, "depositor": SENDER, "allocation": "alloc-missing"})]
+        s.ledger.allocations = []   # no allocation is active: the request does not fit
+        with self.archive_after_proof(s, self.end_transfer(WITHDRAW)), self.assertRaises(b.StaleLegs) as e:
+            b.build_block(s.cfg)
+        self.assertEqual(e.exception.taken_back, [t["hash"]])
+        self.assertIn(SENDER, s.cfg.blame.until)
+
     def test_the_block_built_again_leaves_the_held_deposit_out_for_the_held_sender(self):
         s, t = self.held_block()
         with self.archive_after_proof(s, self.end_transfer(WITHDRAW)), self.assertRaises(b.StaleLegs):
