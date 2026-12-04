@@ -227,13 +227,13 @@ const DECIMAL = "(?:0|[1-9][0-9]*)";
 const ROUTE_LABEL = new RegExp(`^r1:(${DECIMAL}):0x([0-9a-f]{40}):(${DECIMAL}):(${DECIMAL})$`), HOLDER_LABEL = new RegExp(`^h1:0x([0-9a-f]{40}):(${DECIMAL})$`);
 /**
  * Where a held deposit is going, from its label (the label is not kept, only this address): a route label `r1:<network>:0x<address>:<most fee>:<nonce>` (a plain address memo is held for the router with its user's address only here)
- * names that address, and a holder label `h1:0x<holder>:<nonce>` the holder, each as 40 lowercase hex digits. The router reads the numbers as 32, 256 and 64 bits and a label with one that does not fit is not a route. Anything else, however near,
+ * names that address, and a holder label `h1:0x<holder>:<nonce>` the holder, each as 40 lowercase hex digits. The router reads the numbers as 32, 256 and 64 bits and a label with one that does not fit is not a route, and an all-zero route address is no destination. Anything else, however near,
  * is null: the destination is never guessed.
  */
 export function destinationOf(label: unknown): string | null {
   if (typeof label !== "string") return null;
   const route = ROUTE_LABEL.exec(label);
-  if (route) return BigInt(route[1]!) < 2n ** 32n && BigInt(route[3]!) < 2n ** 256n && BigInt(route[4]!) < 2n ** 64n ? route[2]! : null;
+  if (route) return BigInt(route[1]!) < 2n ** 32n && BigInt(route[3]!) < 2n ** 256n && BigInt(route[4]!) < 2n ** 64n && !/^0+$/.test(route[2]!) ? route[2]! : null;
   const holder = HOLDER_LABEL.exec(label);
   return holder && BigInt(holder[2]!) < 2n ** 64n ? holder[1]! : null;
 }

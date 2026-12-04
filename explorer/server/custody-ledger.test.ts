@@ -89,6 +89,10 @@ describe("the gateway's custody, read as the gateway", () => {
       for (const label of bad) expect(destinationOf(label), JSON.stringify(label)).toBeNull();
       for (const label of [undefined, null, 7, {}, []]) expect(destinationOf(label)).toBeNull();
     });
+    it("is null for an all-zero r1 address, as a memo is not read for it", () => {
+      expect(destinationOf(`r1:770101:0x${"0".repeat(40)}:1000:1`)).toBeNull();
+      expect(destinationOf(`r1:770101:0x${"0".repeat(39)}1:1000:1`)).toBe("0".repeat(39) + "1");
+    });
     it("takes the largest numbers that fit", () => {
       expect(destinationOf(`r1:${2n ** 32n - 1n}:0x${A}:${2n ** 256n - 1n}:${2n ** 64n - 1n}`)).toBe(A);
       expect(destinationOf(`h1:0x${A}:${2n ** 64n - 1n}`)).toBe(A);
