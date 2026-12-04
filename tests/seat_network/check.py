@@ -22,7 +22,7 @@ SIDECAR = {"operator": 18185, "seata": 18186, "seatb": 18187}
 SEAT = "#ostia-seat:Ostia.Seat:"
 CALLER = "#ostia-seat-test-caller:Ostia.SeatCaller:"
 ANSWER, LOG = os.environ["FAKE_ANSWER"], Path(os.environ["FAKE_LOG"])
-VK, RC, HASH, SR, GW, FOLD = "ab" * 32, "cd" * 32, "11" * 32, "55" * 32, "33" * 20, "ee" * 32
+VK, RC, HASH, SR, GW, FOLD, OTHER_PARENT = "ab" * 32, "cd" * 32, "11" * 32, "55" * 32, "33" * 20, "ee" * 32, "22" * 32
 
 
 def fail(text):
@@ -108,8 +108,12 @@ def set_answers(**by_name):
     LOG.write_text("")
 
 
-def good(n, count=1, legs_root=SR):
-    return {"verify3": f"ok {VK} {RC} {HASH} {HASH} {n} {SR} 1700000000 30000000 21000 1", "legs": f"ok {legs_root} {n} {GW} 1",
+def verify3_answer(n, parent=HASH):
+    return f"ok {VK} {RC} {HASH} {parent} {n} {SR} 1700000000 30000000 21000 1"
+
+
+def good(n, count=1, legs_root=SR, parent=HASH):
+    return {"verify3": verify3_answer(n, parent), "legs": f"ok {legs_root} {n} {GW} 1",
             "verifyFold": f"ok {VK} {RC} {FOLD} {n} {count}"}
 
 
@@ -210,6 +214,15 @@ result_of(answer, "CallCheckAfterOwnCall") == [PARTIES["seata"], PARTIES["seatb"
 after_own_call = count(ROME, "verify3", "submission")
 print(f"COUNT own call first, then the same line on two seats: Rome's sidecar was asked verify3 {after_own_call} time(s) at submission, "
       f"{count(ROME, 'verify3', 'validation')} in validation mode; seat a {count(SIDECAR['seata'], 'verify3', 'validation')}, seat b {count(SIDECAR['seatb'], 'verify3', 'validation')} in validation mode", flush=True)
+# 1c. Rome's sidecar answers the call of Advance's own with a parent equal to the chain's head (here HASH) and the two seats' Check calls with another
+# parent, and the seats' own sidecars answer that other parent. Nothing in Check compares the parent (word 4) with anything, so if Canton records
+# each call's answer separately the block commits and the seats' ledgers show a Check for a block that Advance's own view says is on the head.
+set_answers(**good(12, parent=OTHER_PARENT), **{f"{ROME}.verify3.submission": verify3_answer(12, HASH) + "\n" + verify3_answer(12, OTHER_PARENT)})
+status, answer = call_check_after_own_call(12)
+print(f"COUNT different answers per call: status {status}; Rome's sidecar was asked verify3 {count(ROME, 'verify3', 'submission')} time(s) at submission: {str(answer)[:300]}", flush=True)
+DIFFERENT_PARENTS_COMMITTED = status == 200
+if DIFFERENT_PARENTS_COMMITTED:
+    ok("Rome's sidecar answered Advance's own call with the head as the parent and the seats' calls with another parent: the block committed")
 
 # 2. A seat's sidecar says no, the others ok: refused, whichever seat says it.
 for node in ("seata", "seatb"):
@@ -279,6 +292,8 @@ for node in ("seata", "seatb"):
     "SeatCaller.CallCheck" not in choices and "SeatCaller.CallCheckFold" not in choices or fail(f"{node}'s ledger shows the caller's own exercise: {choices}")
     numbers = sorted(int(e["choiceArgument"]["blockNumber"]) for e in exercised if e["choice"] == "Check")
     want = [7, 9, 11] if node == "seatb" else [7, 11]
+    if DIFFERENT_PARENTS_COMMITTED:
+        want = want + [12]
     numbers == want or fail(f"{node}'s ledger shows Check for blocks {numbers}, expected {want}")
     folds = [(e["choiceArgument"]["firstNumber"], e["choiceArgument"]["count"]) for e in exercised if e["choice"] == "CheckFold"]
     folds == [("100", "24")] or fail(f"{node}'s ledger shows CheckFold for {folds}, expected one for 100, 24")
