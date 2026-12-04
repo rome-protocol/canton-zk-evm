@@ -9,8 +9,10 @@
 # holds those four files and our PLONK key (see below).
 #
 # CZE_INSTALL_PLONK_KEY=1 (the default) installs our PLONK key, as before. CZE_INSTALL_PLONK_KEY=0 leaves it out: nothing is copied, downloaded or
-# built for it (no 19 GB ptau, no 60 GB build), and a PLONK key that is already installed is left as it is. Such a machine makes STARK proofs only
-# (prove-one.sh with CZE_PROOF_KIND=stark, a worker started with CZE_PROVER_SNARK=0). Any other value is refused.
+# built for it (no 19 GB ptau, no 60 GB build), and a PLONK key that is already installed is left as it is. The intended use of such a machine is STARK proofs
+# (prove-one.sh with CZE_PROOF_KIND=stark, a worker started with CZE_PROVER_SNARK=0). Verified in source (ZisK 64a1f166 worker.rs:313-324,
+# 432-436): a worker with no --snark resolves and loads no SNARK key, so it reads no PLONK key. Unverified (no real run): that it serves a
+# job asked for no wrap, and whether it refuses a job asked for a wrap. Any other value is refused.
 set -euo pipefail
 # shellcheck disable=SC1091
 . "$(dirname "$0")/common.sh"

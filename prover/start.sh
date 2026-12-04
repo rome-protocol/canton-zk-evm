@@ -7,7 +7,9 @@
 #   1 (the default)  the worker starts with --snark --preload-snark, as before: it makes PLONK-wrapped proofs (prove-one.sh with
 #                    CZE_PROOF_KIND=plonk). Whether it also returns a plain STARK when asked for no wrap is Unverified (no real run;
 #                    the ZisK source suggests it does).
-#   0                the worker starts without them: it makes STARK proofs only, and does not read the PLONK key.
+#   0                the worker starts without them. Verified in source (ZisK 64a1f166 worker.rs:313-324, 432-436): with no --snark the
+#                    worker resolves and loads no SNARK key, so it reads no PLONK key. Unverified (no real run): that it serves a job
+#                    asked for no wrap, and whether it refuses a job asked for a wrap.
 # Any other value is refused. A worker that a watch restarts finds the value in that watch's environment file, not on a command line.
 #
 # Logs and pid files go to the prover state folder (see common.sh).
