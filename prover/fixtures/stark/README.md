@@ -7,6 +7,7 @@ Three consecutive blocks of a throwaway chain, each with its proof as a plain ST
 | `block<N>.json` | the block, in the format of `../block1.json`: its hash, its header and its transaction list in the block's own encoding (the header hashes to `hash`, each transaction to its hash) |
 | `block<N>.stark` | the plain STARK of the block, as `cargo-zisk remote prove -e <guest ELF> -i <input>` saves it (no `--plonk`, no `--minimal`; the Poseidon1 key): 369,776 bytes. It verifies with `cargo-zisk verify -p block<N>.stark` and with the `zisk-verifier` crate under the release's compiled-in key and the program key below |
 | `block<N>.wrapped-proof.hex` | the wrapped PLONK proof of the same block as `prover/prove-one.sh` writes it: 1,344 bytes as hex, the four fields one after the other (`proofBytes`, `programVK`, `rootCVadcopFinal`, `publicValues`) |
+| `manifest.json` | the list the sidecar's real-proof tests read (`sidecar/tests/stark_real.rs`): `programVK` and `rootC` (the pins above, 64 hex each) and `cases`, one per block with `name`, `proof` (the `.stark` file), `number`, `blockHash`, `header` and `txs` (hex, copied from `block<N>.json`) |
 | `SHA256SUMS` | the SHA-256 of each file |
 
 ## Facts
@@ -29,6 +30,8 @@ Three consecutive blocks of a throwaway chain, each with its proof as a plain ST
 The full hashes are in the `.json` files.
 
 ## Notes
+
+- To run the sidecar's real-proof tests on these files, name this folder in `SIDECAR_STARK_FIXTURES` (the tests look in `sidecar/tests/fixtures/stark/` otherwise) and run `cargo test --test stark_real -- --ignored`. The tests are not wired to this folder by this change.
 
 - **A STARK is not a function of the block.** Each proving job draws its own random seed, so two proofs of the same block are different valid proofs; these files are one proof each, and the hashes in `SHA256SUMS` are of these bytes.
 - The three blocks are consecutive, so a test can place a switch between two of them (a block of one kind, then the next of the other) and use a proof of one kind for a block of the other.
