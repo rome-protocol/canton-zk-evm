@@ -9,6 +9,8 @@ Checks:
   - a block whose every sidecar says ok commits, and each seat's own sidecar was asked, in validation mode, with the line the operator gave;
   - a `no` from one seat's sidecar alone refuses the transaction (the other sidecars say ok), for the block, for its legs, for a wrong block
     number, for legs of another state root than the proof's, and for the checkpoint; so do Rome's own sidecar's `no` and a seat's sidecar being down;
+  - Rome's sidecar is asked verify3 once for each call at submission, and answering identical calls of one transaction differently (the operator's own
+    call against the seats', or the seats' against each other) is refused by the submitting participant;
   - the seat's participant never has the stand-in caller's package, and the seat's own ledger shows each check that committed, with its
     block number, and none that was refused, and never the caller's own exercise.
 Prints "ok: ..." for each check and exits 1 at the first that fails."""
@@ -176,11 +178,12 @@ def result_of(answer, choice):
 DISAGREE, DAML_FAILURE, NO_VALIDATION = "LOCAL_VERDICT_EXTERNAL_CALL_RESULT_DISAGREEMENT", "DAML_FAILURE", "CANNOT_PERFORM_ALL_VALIDATIONS"
 
 
-def refused(what, status_answer, code):
+def refused(what, status_answer, code, text=""):
     """The transaction must be refused, and with this error code (Canton's own refusal of differing answers, the choice's own check, or a sidecar that cannot be reached)."""
     status, answer = status_answer
     status != 200 or fail(f"{what}: the transaction committed, it must be refused")
     f'"code":"{code}"' in str(answer) or fail(f"{what}: refused, but not with {code}: {str(answer)[:300]}")
+    text in str(answer) or fail(f"{what}: refused with {code}, but the reason does not say {text!r}: {str(answer)[:600]}")
     print(f"   {what}: refused ({status}) {str(answer)[:160]}", flush=True)
 
 
@@ -201,34 +204,32 @@ for port in (SIDECAR["seata"], SIDECAR["seatb"]):
 ok("a block every sidecar says ok to commits; each seat's own sidecar was asked verify3 and legs, in validation mode, with the operator's line, and the parties came back")
 
 # 1b. Does Canton ask Rome's sidecar once or once for each call? The two seats' Check calls carry the same line, and Advance makes a call of its own with
-# that line too. If the identical calls in one transaction are answered once, the seat's answer is Advance's own answer; if they are answered one by one,
-# Rome's sidecar could give Advance's call one answer and the seat's Check another (README.md, "What the seat's check does not tie").
+# that line too. The count of Rome's sidecar's calls at submission says whether identical calls in one transaction are made one by one.
 ROME = SIDECAR["operator"]
-with_two_seats = count(ROME, "verify3", "submission")
-print(f"COUNT two seats, identical line, no call of Advance's own: Rome's sidecar was asked verify3 {with_two_seats} time(s) at submission, "
-      f"{count(ROME, 'verify3', 'validation')} in validation mode; seat a {count(SIDECAR['seata'], 'verify3', 'validation')}, seat b {count(SIDECAR['seatb'], 'verify3', 'validation')} in validation mode", flush=True)
+two_seats = count(ROME, "verify3", "submission")
+two_seats == 2 or fail(f"two seats' identical Check calls: Rome's sidecar was asked verify3 {two_seats} time(s) at submission, expected 2")
+for node in ("seata", "seatb"):
+    count(SIDECAR[node], "verify3", "validation") == 1 or fail(f"{node}'s sidecar was not asked verify3 exactly once in validation mode")
 set_answers(**good(11))
 status, answer = call_check_after_own_call(11)
 status == 200 or fail(f"a good block with the operator's own call first was refused: {status} {str(answer)[:400]}")
 result_of(answer, "CallCheckAfterOwnCall") == [PARTIES["seata"], PARTIES["seatb"]] or fail("the parties returned after the operator's own call are not the seats'")
-after_own_call = count(ROME, "verify3", "submission")
-print(f"COUNT own call first, then the same line on two seats: Rome's sidecar was asked verify3 {after_own_call} time(s) at submission, "
-      f"{count(ROME, 'verify3', 'validation')} in validation mode; seat a {count(SIDECAR['seata'], 'verify3', 'validation')}, seat b {count(SIDECAR['seatb'], 'verify3', 'validation')} in validation mode", flush=True)
-# 1c. Rome's sidecar answers the call of Advance's own with a parent equal to the chain's head (here HASH) and the two seats' Check calls with another
-# parent, and the seats' own sidecars answer that other parent. Nothing in Check compares the parent (word 4) with anything, so if Canton records
-# each call's answer separately the block commits and the seats' ledgers show a Check for a block that Advance's own view says is on the head.
-set_answers(**good(12, parent=OTHER_PARENT), **{f"{ROME}.verify3.submission": verify3_answer(12, HASH) + "\n" + verify3_answer(12, OTHER_PARENT)})
-status, answer = call_check_after_own_call(12)
-print(f"COUNT different answers per call: status {status}; Rome's sidecar was asked verify3 {count(ROME, 'verify3', 'submission')} time(s) at submission: {str(answer)[:1500]}", flush=True)
-DIFFERENT_PARENTS_COMMITTED = status == 200
-if DIFFERENT_PARENTS_COMMITTED:
-    ok("Rome's sidecar answered Advance's own call with the head as the parent and the seats' calls with another parent: the block committed")
+own_and_two_seats = count(ROME, "verify3", "submission")
+own_and_two_seats == 3 or fail(f"the operator's own call and two seats' Check calls: Rome's sidecar was asked verify3 {own_and_two_seats} time(s) at submission, expected 3")
+ok("Rome's sidecar is asked verify3 once for each call at submission (2 for two seats' identical Check calls, 3 with Advance's own call too), the calls are not merged")
 
-# 1d. The same without Advance's own call: Rome's sidecar answers the first seat's Check call with the head as the parent and the second seat's with another.
+# 1c. The calls are separate, so Rome's sidecar can answer them differently. Here it answers the call of Advance's own with a parent equal to the chain's
+# head (HASH) and the two seats' Check calls with another parent, and the seats' own sidecars answer that other parent. Check compares no parent, so
+# only Canton can refuse this: it does, when the submitting participant builds the request (the same call with two outputs in one transaction).
+CONFLICT = "records conflicting outputs for the same external call"
+set_answers(**good(12, parent=OTHER_PARENT), **{f"{ROME}.verify3.submission": verify3_answer(12, HASH) + "\n" + verify3_answer(12, OTHER_PARENT)})
+refused("Rome's sidecar answers Advance's own call and the seats' identical calls differently", call_check_after_own_call(12), "MALFORMED_REQUEST", CONFLICT)
+count(ROME, "verify3", "submission") == 3 or fail("the case did not make the three calls at submission")
+# The same without Advance's own call: the first seat's Check call gets one answer and the second seat's another.
 set_answers(**good(13, parent=OTHER_PARENT), **{f"{ROME}.verify3.submission": verify3_answer(13, HASH) + "\n" + verify3_answer(13, OTHER_PARENT)})
-status, answer = call_check(13)
-print(f"COUNT different answers for the two seats: status {status}; Rome's sidecar was asked verify3 {count(ROME, 'verify3', 'submission')} time(s) at submission: {str(answer)[:1500]}", flush=True)
-DIFFERENT_SEATS_COMMITTED = status == 200
+refused("Rome's sidecar answers the two seats' identical calls differently", call_check(13), "MALFORMED_REQUEST", CONFLICT)
+count(ROME, "verify3", "submission") == 2 or fail("the case did not make the two calls at submission")
+ok("Rome's sidecar answering identical calls of one transaction differently (Advance's own call against the seats', or the two seats' against each other): refused by the submitting participant")
 
 # 2. A seat's sidecar says no, the others ok: refused, whichever seat says it.
 for node in ("seata", "seatb"):
@@ -298,10 +299,6 @@ for node in ("seata", "seatb"):
     "SeatCaller.CallCheck" not in choices and "SeatCaller.CallCheckFold" not in choices or fail(f"{node}'s ledger shows the caller's own exercise: {choices}")
     numbers = sorted(int(e["choiceArgument"]["blockNumber"]) for e in exercised if e["choice"] == "Check")
     want = [7, 9, 11] if node == "seatb" else [7, 11]
-    if DIFFERENT_PARENTS_COMMITTED:
-        want = want + [12]
-    if DIFFERENT_SEATS_COMMITTED:
-        want = want + [13]
     numbers == want or fail(f"{node}'s ledger shows Check for blocks {numbers}, expected {want}")
     folds = [(e["choiceArgument"]["firstNumber"], e["choiceArgument"]["count"]) for e in exercised if e["choice"] == "CheckFold"]
     folds == [("100", "24")] or fail(f"{node}'s ledger shows CheckFold for {folds}, expected one for 100, 24")
