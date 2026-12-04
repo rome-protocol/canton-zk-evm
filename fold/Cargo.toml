@@ -1,0 +1,29 @@
+[package]
+name = "zk-fold"
+description = "The fold of a window of block proofs, layout acc-v1: its accumulator, its public values, its checks and the order of its folds, over a hash family that is a parameter."
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "zk-fold"
+path = "src/main.rs"
+
+# The library has no dependency: the sidecar and the explorer's WebAssembly module link it, and the
+# hash family it runs over is a parameter (SPEC.md section 5).
+
+[dev-dependencies]
+# The two candidate families of ZisK's own fields crate, unmodified, at the version that ZisK's
+# Cargo.lock at the commit PINS names as ZISK_COMMIT holds: the tests run every check over each
+# of them. Neither is the fold's family; that choice is held (SPEC.md section 5).
+proofman-fields = "=1.4.0-alpha"
+# ZisK's own verifier, unmodified, at the commit PINS names as ZISK_COMMIT: the release's roots
+# that the word order is checked against, its leaf fixtures, and the reading of a real fold for
+# the tests that wait for one.
+zisk-verifier = { git = "https://github.com/0xPolygonHermez/zisk", rev = "64a1f1664184e76053686745d50c6b9aaa51b034" }
+serde_json = "1"
+sha2 = "0.10"
