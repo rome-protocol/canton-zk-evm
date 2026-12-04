@@ -35,11 +35,12 @@ export SEAT_PACKAGE_ID CALLER_PACKAGE_ID
 echo "ostia-seat package id: $SEAT_PACKAGE_ID"
 
 : > "$FAKE_LOG"
-for port in 8085 8086 8087; do
+for port in 18185 18186 18187; do
   python3 "$ROOT/tests/seat_network/fake_sidecar.py" $port & pids+=($!)
   echo $! > "$WORK/sidecar-$port.pid"
 done
 sleep 1
+for port in 18185 18186 18187; do kill -0 "$(cat "$WORK/sidecar-$port.pid")" 2>/dev/null || fail "the stand-in sidecar on $port did not start (is the port in use?)"; done
 
 java -Xmx3g -jar "$CANTON_JAR" daemon -c "$ROOT/tests/seat_network/canton.conf" --bootstrap "$ROOT/tests/seat_network/bootstrap.canton" --no-tty > "$WORK/canton.log" 2>&1 &
 pids+=($!)

@@ -16,8 +16,8 @@ from pathlib import Path
 
 WORK = Path(sys.argv[1])
 PARTIES = {name: pid for name, pid in (line.split() for line in (WORK / "parties.txt").read_text().splitlines())}
-PORT = {"operator": 7575, "seata": 7576, "seatb": 7577}
-SIDECAR = {"operator": 8085, "seata": 8086, "seatb": 8087}
+PORT = {"operator": 17575, "seata": 17576, "seatb": 17577}
+SIDECAR = {"operator": 18185, "seata": 18186, "seatb": 18187}
 SEAT = "#ostia-seat:Ostia.Seat:"
 CALLER = "#ostia-seat-test-caller:Ostia.SeatCaller:"
 ANSWER, LOG = os.environ["FAKE_ANSWER"], Path(os.environ["FAKE_LOG"])
@@ -98,7 +98,7 @@ def wait_active(node, party, template, count=1, seconds=60):
 
 
 def set_answers(**by_name):
-    """Writes the sidecars' answers: 'verify3' for every sidecar, 'verify3.8086' for one. A None removes the file."""
+    """Writes the sidecars' answers: 'verify3' for every sidecar, 'verify3.18186' for one."""
     for name in os.listdir(os.path.dirname(ANSWER)):
         if name.startswith(os.path.basename(ANSWER) + "."):
             os.unlink(os.path.join(os.path.dirname(ANSWER), name))
