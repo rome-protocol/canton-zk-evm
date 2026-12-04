@@ -58,10 +58,10 @@ When the seat's sidecar answers differently from Rome's, Canton refuses the tran
 
 ### A stale `Seat` id
 
-`Archive` of a `Seat` needs both signatories, so neither the seat party alone nor Rome alone can archive it. If both do, an id left in a seat list makes the exercise fail (the contract is not there) and so refuses the block; the test shows it. The code that keeps the list (`canton-zk-evm`) drops an id when a seat is removed.
+`Archive` of a `Seat` needs both signatories, so neither the seat party alone nor Rome alone can archive it. If both do, an id left in a seat list makes the exercise fail (the contract is not there) and so refuses the block; the test shows it. `canton-zk-evm`'s seat removal is written to drop the id from the list.
 
 ## Not shown here
 
-- The real `Advance` and `Checkpoint` calling these choices: they are in `canton-zk-evm`, and the tests there cover it. The stand-in calls the choices at the same depth (one exercise of the choice from a choice of the operator), which is what makes the seat's view the same.
+- The real `Advance` and `Checkpoint` calling these choices: they are written in `canton-zk-evm` against this package, with their own tests. The stand-in exercises the choices from a choice of the operator, as they will; that the seat's view is the same when the call sits inside `Advance`, whose signatories include other parties, is not shown here.
 - A seat whose participant is down: the transaction then waits for Canton's confirmation timeout; this test stops a sidecar, not a participant.
 - A real sidecar: the test's sidecars are stand-ins, so the line formats of `verify3` and `verifyFold` are not exercised here.
