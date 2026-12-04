@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { baseFee, bytesOf, compactUnits, count, dateTime, feeOf, gwei, nb, party, peakCount, rate, seconds, shortUpdate, units, utcDate, utcMs } from "./format.ts";
+import { baseFee, bytesOf, compactUnits, count, dateTime, feeOf, gwei, lostScope, nb, party, peakCount, rate, seconds, shortUpdate, units, utcDate, utcMs } from "./format.ts";
 
 describe("a rate of transactions per second", () => {
   it("keeps one place from 1 up and two significant figures under 1, so a busiest minute of 1 or 2 transactions is not 0", () => {
@@ -153,5 +153,13 @@ describe("a label's number and unit", () => {
   it("stay together on a narrow screen", () => {
     expect(nb("24 h, RPC and faucet")).toBe("24\u00a0h, RPC and faucet");
     expect(nb("Time to final")).toBe("Time to final");
+  });
+});
+
+describe("the scope of the lost count", () => {
+  it("says all time without a start, and since the date when one is set", () => {
+    expect(lostScope(null)).toBe("all time");
+    expect(lostScope("2026-11-17T00:00:00.000Z")).toBe("since 2026-11-17");
+    expect(lostScope("2026-11-17T06:30:00.000Z")).toBe("since 2026-11-17 06:30 UTC");
   });
 });

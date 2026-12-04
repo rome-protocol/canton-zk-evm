@@ -9,7 +9,7 @@ import { Spark } from "../components/Spark.tsx";
 import { Info } from "../components/Info.tsx";
 import { HashLink } from "../components/HashLink.tsx";
 import { SearchBox } from "../components/SearchBox.tsx";
-import { compactCount, count, duration, nb, pct, peakCount, plural, rateShort, sec, span, trim } from "../format.ts";
+import { compactCount, count, duration, lostScope, nb, pct, peakCount, plural, rateShort, sec, span, trim } from "../format.ts";
 import { useLabels, type Labels } from "../labels.ts";
 import type { Fetched, Read, Summary } from "../stats.ts";
 import { useNow, useStatus } from "../useStatus.ts";
@@ -56,11 +56,11 @@ export function Stat({ icon, label, note, children, foot, sub, tone, info, value
   );
 }
 
-/** What is not final yet. Unknown is shown as unknown: a dash while the route is read or cannot be, and no waiting count with no sample of the pool. */
+/** What is not final yet. Unknown is shown as unknown: a dash while the route is read or cannot be. */
 function NotFinal({ n, read, stuck }: { n: Summary["notFinal"]; read: Read; stuck: number | null }) {
   if (!n) return <Stat icon="clock" label="Not final yet" foot={read === "loading" ? "Reading…" : "what is in flight cannot be read right now"}>—</Stat>;
   // "Stuck" is the stats' own count of transactions waiting past the time they are given; where the stats are unread, nothing is said of it.
-  return <Stat icon="clock" label="Not final yet" info={`${n.inBlocks} in blocks being made or proven, and the rest waiting in the pool for the next block.`} foot={`${n.waiting === null ? "pool count not known" : `${n.waiting} waiting`}${stuck === null ? "" : ` · ${count(stuck)} stuck`}`}>{n.waiting === null ? n.inBlocks : n.inBlocks + n.waiting}</Stat>;
+  return <Stat icon="clock" label="Not final yet" info={`${n.inBlocks} in blocks being made or proven, and the rest pending, in no block yet.`} foot={`${n.waiting} pending${stuck === null ? "" : ` · ${count(stuck)} stuck`}`}>{n.inBlocks + n.waiting}</Stat>;
 }
 
 export const DASH_WHY = (read: Read) => (read === "loading" ? "Reading…" : "the stats cannot be read right now");
@@ -98,7 +98,7 @@ export function Stats({ summary: s, flight = "ok", hour, day, spark }: { summary
       ) : <Stat icon="doc" label="Transactions" note="24 h" foot={noDay}>—</Stat>}
       <NotFinal n={s.notFinal} read={flight} stuck={(hour.data ?? day.data)?.acceptedNotFinal.stuck ?? null} />
       {d ? (
-        <Stat icon="shield" label="Lost transactions" tone={d.lost.total ? undefined : "ok"} valueClass={d.lost.total ? "bad" : "ok"} info={d.lost.total ? "Accepted by Ostia and never made final. Stats lists each with its reason." : "Accepted by Ostia and never made final. Any such transaction would be listed here with its reason."} foot={d.lost.total ? <Link to="/stats">each with its reason</Link> : "none lost"}>
+        <Stat icon="shield" label="Lost transactions" note={d.lost.since ? lostScope(d.lost.since) : undefined} tone={d.lost.total ? undefined : "ok"} valueClass={d.lost.total ? "bad" : "ok"} info={d.lost.total ? "Accepted by Ostia and never made final. Stats lists each with its reason." : "Accepted by Ostia and never made final. Any such transaction would be listed here with its reason."} foot={d.lost.total ? <Link to="/stats">each with its reason</Link> : "none lost"}>
           {count(d.lost.total)}
         </Stat>
       ) : <Stat icon="shield" label="Lost transactions" foot={noDay}>—</Stat>}
@@ -160,15 +160,15 @@ function Parties({ from, to, created, labels, faucet, chain }: { from: string; t
 }
 
 /** What a final transaction moved: the first token move as a chip (with how many more there are), and the coin when any was sent. */
-export function Moved({ t, coin, labels, compact = false }: { t: TxListItem; coin: { symbol: string; decimals: number }; labels: Labels; compact?: boolean }) {
+export function Moved({ t, coin, labels, compact = false }: { t: TxListItem; coin: { symbol: string; decimals: number; logo?: string | null }; labels: Labels; compact?: boolean }) {
   const first = t.tokenMoves?.first ?? null, more = t.tokenMoves ? t.tokenMoves.count - 1 : 0;
   const sent = BigInt(t.value) > 0n;
-  if (!first) return <Amount raw={t.value} decimals={coin.decimals} symbol={coin.symbol} compact={compact} />;
+  if (!first) return <Amount raw={t.value} decimals={coin.decimals} symbol={coin.symbol} logo={coin.logo} compact={compact} />;
   return (
     <span className="moved">
       <TokenChip move={first} label={labels.get(first.token)} compact={compact} />
       {more > 0 && <span className="muted small" title={`${more}${t.tokenMoves!.more ? " or more" : ""} more token moves in this transaction`}>+{more}{t.tokenMoves!.more ? "+" : ""}</span>}
-      {sent && <Amount raw={t.value} decimals={coin.decimals} symbol={coin.symbol} compact={compact} />}
+      {sent && <Amount raw={t.value} decimals={coin.decimals} symbol={coin.symbol} logo={coin.logo} compact={compact} />}
     </span>
   );
 }
@@ -200,12 +200,12 @@ export const provingToken = (d: Pick<ApiTx, "logs">): string | undefined => move
  * A transaction still waiting has no receipt: when `to` is a known token and the input is a transfer, the transaction route decodes it (`transfer`), and that is
  * the chip. The coin is beside the chip when any is sent. `d.value` is not null (the caller checks).
  */
-export function ProvingMoved({ d, coin, labels, compact = false }: { d: ApiTx & { value: string }; coin: { symbol: string; decimals: number }; labels: Labels; compact?: boolean }) {
+export function ProvingMoved({ d, coin, labels, compact = false }: { d: ApiTx & { value: string }; coin: { symbol: string; decimals: number; logo?: string | null }; labels: Labels; compact?: boolean }) {
   if (d.success === false) return <span className="muted" title="The transaction reverted, so it moved nothing">reverted</span>;
-  const coinAmount = BigInt(d.value) > 0n && <Amount raw={d.value} decimals={coin.decimals} symbol={coin.symbol} compact={compact} />;
+  const coinAmount = BigInt(d.value) > 0n && <Amount raw={d.value} decimals={coin.decimals} symbol={coin.symbol} logo={coin.logo} compact={compact} />;
   if (d.success === true) {
     const m = moveOfLogs(d.logs);
-    if (!m) return <Amount raw={d.value} decimals={coin.decimals} symbol={coin.symbol} compact={compact} />;
+    if (!m) return <Amount raw={d.value} decimals={coin.decimals} symbol={coin.symbol} logo={coin.logo} compact={compact} />;
     const known = labels.get(m.token);
     // The transaction route read the symbol and decimals of the token it was sent to from the contract; they stand in for a token the index does not know yet.
     const own = d.transfer && d.to && d.to.toLowerCase() === m.token.toLowerCase() ? d.transfer : null;
@@ -213,7 +213,7 @@ export function ProvingMoved({ d, coin, labels, compact = false }: { d: ApiTx & 
     return <span className="moved"><TokenChip move={{ ...m, decimals: own?.decimals ?? null }} label={label} compact={compact} />{coinAmount}</span>;
   }
   const t = d.transfer;
-  if (!t || !d.to) return <Amount raw={d.value} decimals={coin.decimals} symbol={coin.symbol} compact={compact} />;
+  if (!t || !d.to) return <Amount raw={d.value} decimals={coin.decimals} symbol={coin.symbol} logo={coin.logo} compact={compact} />;
   const move = { token: d.to, amount: t.value, tokenId: null, standard: null, decimals: t.decimals };
   // The index may not know a token yet that was just made; its own symbol, as the transaction route read it from the contract, then stands in.
   const known = labels.get(d.to);
@@ -232,10 +232,11 @@ const TxCell = ({ hash, ago }: { hash: string; ago: string }) => (
  * Names and token moves come from the labels route, read once for the whole list; without them a row shows the short address and the coin.
  */
 export function LatestTxs({ txs, coin, error, pending = [], pendingRead = "ok", details = {}, faucet = null, chain, perSecond = null }: {
-  txs: TxListItem[] | undefined; coin: { symbol: string; decimals: number }; error?: string; pending?: InFlightTx[]; pendingRead?: Read; details?: Record<string, Details>; faucet?: string | null; chain?: string; perSecond?: number | null;
+  txs: TxListItem[] | undefined; coin: { symbol: string; decimals: number; logo?: string | null }; error?: string; pending?: InFlightTx[]; pendingRead?: Read; details?: Record<string, Details>; faucet?: string | null; chain?: string; perSecond?: number | null;
 }) {
   const now = useNow();
-  const waiting = pending.filter((p) => !txs?.some((t) => t.hash === p.hash));
+  // A pending transaction is in no block: it is in the Not final yet tab of the transactions page, and not here. One in a block being proven stays, pinned above the final ones.
+  const waiting = pending.filter((p) => p.stage === "proving" && !txs?.some((t) => t.hash === p.hash));
   const final = txs ?? [];
   const labels = useLabels([
     ...final.flatMap((t) => [t.from, t.to, t.created, t.tokenMoves?.first?.token]),

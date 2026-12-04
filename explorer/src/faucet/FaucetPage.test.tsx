@@ -57,6 +57,16 @@ describe("the form", () => {
     expect(limits).toHaveTextContent("The coins count only when the block holding them is final on Canton");
   });
 
+  it("says once, with no day, when the faucet gives each address its coins once", async () => {
+    await open(fake({ info: info({ oncePerAddress: true, swapUrl: "https://swap.example/" }) }));
+    await screen.findByRole("heading", { level: 1, name: "Faucet" });
+    expect(document.querySelector(".lead")).toHaveTextContent("The faucet sends 1 tROME to an address, once.");
+    expect(document.querySelector(".lead")).not.toHaveTextContent("once a day");
+    const limits = screen.getByRole("heading", { name: "The limits, in plain words" }).closest("section")!;
+    expect(limits).toHaveTextContent("One request per address, ever.");
+    expect(limits).not.toHaveTextContent("every 24 hours");
+  });
+
   it("names the chain under the title when it is given", async () => {
     render(<MemoryRouter><FaucetPage client={fake()} coin={{ symbol: "tROME", decimals: 18 }} chain={{ name: "Ostia DevNet", id: 770101 }} pollMs={FAST} /></MemoryRouter>);
     expect(await screen.findByText("Ostia DevNet · chain 770101")).toBeInTheDocument();
@@ -147,6 +157,8 @@ describe("a request that is taken", () => {
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("No one is ahead of you."));
     now = view({ status: "sent", position: null, hash: HASH, state: "pending" });
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("is in the pool, waiting for the next block."));
+    expect(screen.getByText("Pending")).toHaveClass("chip-waiting");
+    expect(screen.queryByText("Waiting")).not.toBeInTheDocument();
     expect(within(screen.getByRole("status")).getByRole("link", { name: "0x59c5…48f7" })).toHaveAttribute("href", `/tx/${HASH}`);
     expect(screen.queryByText(/tROME is final on Canton/)).not.toBeInTheDocument();
     now = view({ status: "sent", position: null, hash: HASH, state: "proving" });
@@ -256,7 +268,7 @@ describe("a request on its way", () => {
 });
 
 describe("the human check", () => {
-  const captcha = { siteKey: "site-key-1", scriptUrl: "https://check.example/api.js", widgetClass: "human-check" };
+  const captcha = { siteKey: "site-key-1", scriptUrl: "https://check.example/api.js", widgetClass: "human-check", action: "faucet" };
 
   it("is not on the page when the faucet does not ask for it", async () => {
     await open(fake());
@@ -272,6 +284,7 @@ describe("the human check", () => {
     await waitFor(() => expect(document.querySelectorAll(`script[src="${captcha.scriptUrl}"]`)).toHaveLength(1));
     const widget = document.querySelector(".human-check")!;
     expect(widget).toHaveAttribute("data-sitekey", "site-key-1");
+    expect(widget).toHaveAttribute("data-action", "faucet");
     const field = Object.assign(document.createElement("input"), { name: "some-response", value: "token-9" });
     widget.appendChild(field);
     await ask(user);
@@ -308,6 +321,59 @@ describe("the human check", () => {
   });
 });
 
+describe("the page pass", () => {
+  const captcha = { siteKey: "site-key-1", scriptUrl: "https://check.example/api.js", widgetClass: "human-check", action: "faucet" };
+  const widgetData = () => document.querySelector(".human-check")?.getAttribute("data-cdata") ?? null;
+  const token = (value: string) => { document.querySelector(".human-check")!.appendChild(Object.assign(document.createElement("input"), { name: "some-response", value })); };
+
+  it("is given to the widget as its cData, and sent with the claim", async () => {
+    const client = fake({ info: info({ captcha, pagePass: "visit-1" }) });
+    const user = await open(client);
+    await screen.findByLabelText("Your address");
+    expect(widgetData()).toBe("visit-1");
+    token("token-9");
+    await ask(user);
+    expect(client.request).toHaveBeenCalledExactlyOnceWith(ADDRESS, "token-9", "visit-1");
+  });
+
+  it("is not on the widget, and not sent, when the faucet gives none", async () => {
+    const client = fake({ info: info({ captcha }) });
+    const user = await open(client);
+    await screen.findByLabelText("Your address");
+    expect(widgetData()).toBeNull();
+    token("token-9");
+    await ask(user);
+    expect(client.request).toHaveBeenCalledExactlyOnceWith(ADDRESS, "token-9");
+  });
+
+  it("is read again after a claim, whatever the answer, and the widget is drawn again with the new one", async () => {
+    const client = fake({ info: info({ captcha, pagePass: "visit-1" }), request: { kind: "captcha", message: "Open the faucet page and try again." } });
+    client.info.mockResolvedValueOnce(info({ captcha, pagePass: "visit-1" })).mockResolvedValueOnce(info({ captcha, pagePass: "visit-2" }));
+    const user = await open(client);
+    await screen.findByLabelText("Your address");
+    expect(widgetData()).toBe("visit-1");
+    token("token-1");
+    await ask(user);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Open the faucet page and try again.");
+    await waitFor(() => expect(widgetData()).toBe("visit-2"));
+    token("token-2");
+    await user.click(screen.getByRole("button", { name: /Request/ }));
+    await waitFor(() => expect(client.request).toHaveBeenLastCalledWith(ADDRESS, "token-2", "visit-2"));
+  });
+
+  it("is not changed by the page's own reading of the faucet when a request ends, because the widget keeps the one it was drawn with", async () => {
+    const client = fake({ info: info({ captcha, pagePass: "visit-1" }), tickets: [view({ status: "final", position: null, hash: HASH, block: 7 })] });
+    client.info.mockResolvedValueOnce(info({ captcha, pagePass: "visit-1" })).mockResolvedValueOnce(info({ captcha, pagePass: "visit-2" })).mockResolvedValue(info({ captcha, pagePass: "visit-3" }));
+    const user = await open(client);
+    await screen.findByLabelText("Your address");
+    token("token-1");
+    await ask(user);
+    await waitFor(() => expect(client.info.mock.calls.length).toBeGreaterThanOrEqual(3));
+    // The second reading is the new pass after the claim; the third (the request ended) must not replace it.
+    await waitFor(() => expect(widgetData()).toBe("visit-2"));
+  });
+});
+
 describe("the faucet turns a request away", () => {
   it("says an address has had its coin, and for how long to wait", async () => {
     const message = "This address was given coins in the last 24 hours. Try again later.";
@@ -316,6 +382,57 @@ describe("the faucet turns a request away", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(`${message} Try again in 23 h 41 min.`);
     expect(screen.getByRole("button", { name: /Request/ })).toBeEnabled();
+  });
+
+  it("shows a once refusal with the Swap link and no try-again time, and lets the button back at once", async () => {
+    const message = "This address already got its tROME from the faucet. Get more on the Swap.";
+    const user = await open(fake({ request: { kind: "once", message, swapUrl: "https://swap.example/" } }));
+    await ask(user);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(message);
+    expect(alert).not.toHaveTextContent(/try again/i);
+    expect(within(alert).getByRole("link", { name: /Swap/ })).toHaveAttribute("href", "https://swap.example/");
+    expect(screen.getByRole("button", { name: /Request/ })).toBeEnabled();
+  });
+
+  it("shows a once refusal without a link when no Swap address is given", async () => {
+    const message = "This address already got its tROME from the faucet. Get more on the Swap.";
+    const user = await open(fake({ request: { kind: "once", message, swapUrl: null } }));
+    await ask(user);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(message);
+    expect(within(alert).queryByRole("link")).toBeNull();
+  });
+
+  it("says a blocked network has no faucet, and links the GitHub sign-in sentence when the answer carries it", async () => {
+    const offer = "Builders can get tROME with GitHub sign-in.";
+    const message = `The faucet is not available from your network. ${offer}`;
+    const signIn = `/api/faucet/github/start?address=0x${"ab".repeat(20)}`;
+    const user = await open(fake({ request: { kind: "blocked", message, signIn } }));
+    await ask(user);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(message);
+    expect(alert).not.toHaveTextContent(/try again/i);
+    expect(within(alert).getByRole("link", { name: offer })).toHaveAttribute("href", signIn);
+    expect(screen.getByRole("button", { name: /Request/ })).toBeEnabled();
+  });
+
+  it("says a blocked network has no faucet, with no link when the builder grant is off", async () => {
+    const message = "The faucet is not available from your network.";
+    const user = await open(fake({ request: { kind: "blocked", message, signIn: null } }));
+    await ask(user);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(message);
+    expect(within(alert).queryByRole("link")).toBeNull();
+  });
+
+  it("names DB-IP, with a link, only when a limit by network is on", async () => {
+    await open(fake({ info: info({ networkLimits: true }) }));
+    expect(await screen.findByRole("link", { name: /IP Geolocation by DB-IP/ })).toHaveAttribute("href", "https://db-ip.com");
+    cleanup();
+    await open(fake({ info: info({ networkLimits: false }) }));
+    await screen.findByLabelText("Your address");
+    expect(screen.queryByText(/DB-IP/)).toBeNull();
   });
 
   it("does not make up a wait the answer did not give", async () => {

@@ -3,8 +3,8 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ALLOWED_ENDPOINTS, createLedger, CUSTODY_ENDPOINTS, READER_ENDPOINTS, GATEWAY_TOKEN_TEMPLATE, HOLDING_INTERFACE, INSTRUCTION_INTERFACE, PAYOUT_TEMPLATE, RECEIPT_TEMPLATE, WITHDRAWAL_KEY, LedgerError, type HoldingChange, type Ledger } from "./ledger.ts";
-import { FAKE_GATEWAY, FAKE_READER, FAKE_REGISTRY, FAKE_SELLER, archivedEvent, gatewayToken, holding, holdingEvent, offerEvent, payoutEvent, receiptEvent, startFakeLedger, transaction, type ActiveContract, type FakeLedger, type Json } from "../test/fake-ledger.ts";
+import { ALLOWED_ENDPOINTS, createLedger, destinationOf, CUSTODY_ENDPOINTS, READER_ENDPOINTS, GATEWAY_TOKEN_TEMPLATE, HELD_TEMPLATE, HOLDING_INTERFACE, INSTRUCTION_INTERFACE, PAYOUT_TEMPLATE, RECEIPT_TEMPLATE, WITHDRAWAL_KEY, LedgerError, type HoldingChange, type Ledger } from "./ledger.ts";
+import { FAKE_GATEWAY, FAKE_READER, FAKE_REGISTRY, FAKE_SELLER, archivedEvent, gatewayToken, heldEvent, holding, holdingEvent, offerEvent, payoutEvent, receiptEvent, startFakeLedger, transaction, type ActiveContract, type FakeLedger, type Json } from "../test/fake-ledger.ts";
 
 const TKB = "0x" + "d1".repeat(20), OTHER = "0x" + "d2".repeat(20);
 const SOMEONE = "alice::1220" + "ab".repeat(32);
@@ -46,7 +46,7 @@ describe("the gateway's custody, read as the gateway", () => {
     expect(fake.requests).toEqual([]);
   });
 
-  it("asks for the gateway party's GatewayToken contracts in one call, and for the Holding views, the transfer instructions, the receipts and the payouts in the ACS delta of the updates, at the offsets it is given", async () => {
+  it("asks for the gateway party's GatewayToken contracts in one call, and for the Holding views, the transfer instructions, the receipts and the payouts in the ACS delta of the updates, at the offsets it is given, and no HeldDeposit while the setting is off", async () => {
     const l = await ledger([gatewayToken(TKB), holding(1, FAKE_GATEWAY, "1")]);
     await read(l, 500, 12);
     expect(fake!.requests.map((r) => `${r.method} ${r.path}`)).toEqual(["POST /v2/state/active-contracts", "POST /v2/updates", "POST /v2/updates"]);
@@ -69,6 +69,69 @@ describe("the gateway's custody, read as the gateway", () => {
       ] } }, verbose: false }, transactionShape: "TRANSACTION_SHAPE_ACS_DELTA" } },
     });
     expect(JSON.stringify([tokens!.body, walk!.body])).not.toContain(FAKE_READER);
+    expect(JSON.stringify(walk!.body)).not.toContain("HeldDeposit");
+  });
+
+  describe("where a held deposit is going, from its label", () => {
+    const A = "ab".repeat(20);
+    it("is the address of an r1 route label and the holder of an h1 label, 40 lowercase hex digits", () => {
+      expect(destinationOf(`r1:770101:0x${A}:1000:12345`)).toBe(A);
+      expect(destinationOf(`r1:0:0x${A}:0:0`)).toBe(A);
+      expect(destinationOf(`h1:0x${A}:7`)).toBe(A);
+    });
+    it("is null for anything else, however near: another prefix, a case, a length, a missing or extra part, a number with a leading zero or that does not fit its bits, a space", () => {
+      const bad = [
+        "", "memo-1", A, `0x${A}`, `r1:770101:${A}:1000:1`, `r1:770101:0x${A.toUpperCase()}:1000:1`, `r1:770101:0x${A.slice(2)}:1000:1`, `r1:770101:0x${A}00:1000:1`, `r1:770101:0x${A}:1000`, `r1:770101:0x${A}:1000:1:2`,
+        `R1:770101:0x${A}:1000:1`, `r2:770101:0x${A}:1000:1`, `r1:0770101:0x${A}:1000:1`, `r1:770101:0x${A}:01000:1`, `r1:770101:0x${A}:1000:01`, `r1:-1:0x${A}:1000:1`, `r1:770101:0x${A}:1000:1 `, ` r1:770101:0x${A}:1000:1`, `r1:770101:0x${A}:1000:1\n`,
+        `r1:${2n ** 32n}:0x${A}:1000:1`, `r1:770101:0x${A}:${2n ** 256n}:1`, `r1:770101:0x${A}:1000:${2n ** 64n}`,
+        `h1:${A}:7`, `h1:0x${A.toUpperCase()}:7`, `h1:0x${A}`, `h1:0x${A}:07`, `h1:0x${A}:7:8`, `h1:0x${A}:${2n ** 64n}`, `x r1:770101:0x${A}:1000:1`,
+      ];
+      for (const label of bad) expect(destinationOf(label), JSON.stringify(label)).toBeNull();
+      for (const label of [undefined, null, 7, {}, []]) expect(destinationOf(label)).toBeNull();
+    });
+    it("is null for an all-zero r1 address, as a memo is not read for it", () => {
+      expect(destinationOf(`r1:770101:0x${"0".repeat(40)}:1000:1`)).toBeNull();
+      expect(destinationOf(`r1:770101:0x${"0".repeat(39)}1:1000:1`)).toBe("0".repeat(39) + "1");
+    });
+    it("takes the largest numbers that fit", () => {
+      expect(destinationOf(`r1:${2n ** 32n - 1n}:0x${A}:${2n ** 256n - 1n}:${2n ** 64n - 1n}`)).toBe(A);
+      expect(destinationOf(`h1:0x${A}:${2n ** 64n - 1n}`)).toBe(A);
+    });
+  });
+
+  describe("the held deposits (Daml 0.8.0), read only when the setting is on", () => {
+    const TOKEN_CID = "00" + TKB.slice(-8), ID = "ab".repeat(32), RECIPIENT = "e1".repeat(20);
+    const pages = async (l: Ledger) => {
+      const out: HoldingChange[] = [];
+      for await (const p of l.holdingPages(0, 99)) out.push(...p.changes);
+      return out;
+    };
+    const receipt = () => transaction(3, "u3", [receiptEvent(3, "r1", { gatewayToken: TOKEN_CID, depositId: ID, recipient: RECIPIENT, amount: "1" })]);
+
+    it("puts the HeldDeposit filter in the one updates request when it is on, and nowhere when it is off", async () => {
+      fake = await startFakeLedger([], { ledgerEnd: 99, active: [] });
+      const filters = async (held?: boolean) => {
+        fake!.requests.length = 0;
+        await pages(createLedger(fake!.url, 2000, FAKE_GATEWAY, 100, null, CUSTODY_ENDPOINTS, held));
+        expect(fake!.requests.map((r) => r.path)).toEqual(["/v2/updates"]);
+        return JSON.stringify(fake!.requests[0]!.body);
+      };
+      expect(await filters()).not.toContain(HELD_TEMPLATE);
+      expect(await filters(false)).not.toContain(HELD_TEMPLATE);
+      expect(await filters(true)).toContain(`"templateId":"${HELD_TEMPLATE}"`);
+    });
+
+    it("says whether it reads the held deposits, for the custody read to key its walk by", () => {
+      const made = (held?: boolean) => createLedger("http://127.0.0.1:1", 2000, FAKE_GATEWAY, 100, null, CUSTODY_ENDPOINTS, held).heldDeposits;
+      expect([made(), made(false), made(true)]).toEqual([false, false, true]);
+    });
+
+    it("reads a participant that has no Daml 0.8.0 as before, and fails closed only when the setting is on", async () => {
+      fake = await startFakeLedger([receipt()], { ledgerEnd: 99, active: [], lacks: ["HeldDeposit"] });
+      const off = await pages(createLedger(fake.url, 2000, FAKE_GATEWAY, 100, null, CUSTODY_ENDPOINTS));
+      expect(off.map((c) => c.kind)).toEqual(["receipt"]);
+      await expect(pages(createLedger(fake.url, 2000, FAKE_GATEWAY, 100, null, CUSTODY_ENDPOINTS, true))).rejects.toThrow(/cannot read Canton \(HTTP 404\)/);
+    });
   });
 
   it("is empty when the gateway registered no token", async () => {
@@ -170,13 +233,13 @@ describe("the gateway's custody, read as the gateway", () => {
     const TOKEN_CID = "00" + TKB.slice(-8), ID = "ab".repeat(32), ID2 = "cd".repeat(32), RECIPIENT = "e1".repeat(20);
     const walk = async (items: Json[]) => {
       fake = await startFakeLedger(items, { ledgerEnd: 99, active: [] });
-      const l = createLedger(fake.url, 2000, FAKE_GATEWAY, 100, null, CUSTODY_ENDPOINTS);
+      const l = createLedger(fake.url, 2000, FAKE_GATEWAY, 100, null, CUSTODY_ENDPOINTS, true);
       const out: HoldingChange[] = [];
       for await (const p of l.holdingPages(0, 99)) out.push(...p.changes);
       return out;
     };
 
-    it("reads a receipt, a payout and an offer of the payout, with the time of each, and keeps no sender and no paid party", async () => {
+    it("reads a receipt, a payout and an offer of the payout, with the time and the update offset of each, and keeps no sender and no paid party", async () => {
       const got = await walk([
         transaction(3, "u3", [receiptEvent(3, "r1", { gatewayToken: TOKEN_CID, depositId: ID, recipient: RECIPIENT, amount: "12.5" })]),
         transaction(4, "u4", [payoutEvent(4, "p1", { gatewayToken: TOKEN_CID, payoutId: ID2, amount: "3" })]),
@@ -184,14 +247,57 @@ describe("the gateway's custody, read as the gateway", () => {
         transaction(6, "u6", [archivedEvent("o1"), archivedEvent("p1")], "2026-11-24T09:00:00Z"),
       ]);
       expect(got).toEqual([
-        { kind: "receipt", contractId: "r1", gatewayToken: TOKEN_CID, depositId: ID, recipient: RECIPIENT, amount: 125000000000n, createdAt: "2026-10-04T01:37:15.412Z" },
-        { kind: "payout", contractId: "p1", gatewayToken: TOKEN_CID, payoutId: ID2, amount: 30000000000n, createdAt: "2026-10-04T01:37:15.412Z" },
-        { kind: "offer", contractId: "o1", payoutId: ID2, executeBefore: "2026-11-24T10:00:00Z" },
-        { kind: "archived", contractId: "o1", at: "2026-11-24T09:00:00Z" },
-        { kind: "archived", contractId: "p1", at: "2026-11-24T09:00:00Z" },
+        { kind: "receipt", contractId: "r1", gatewayToken: TOKEN_CID, depositId: ID, recipient: RECIPIENT, amount: 125000000000n, createdAt: "2026-10-04T01:37:15.412Z", offset: 3 },
+        { kind: "payout", contractId: "p1", gatewayToken: TOKEN_CID, payoutId: ID2, amount: 30000000000n, createdAt: "2026-10-04T01:37:15.412Z", offset: 4 },
+        { kind: "offer", contractId: "o1", payoutId: ID2, executeBefore: "2026-11-24T10:00:00Z", offset: 5 },
+        { kind: "archived", contractId: "o1", at: "2026-11-24T09:00:00Z", offset: 6 },
+        { kind: "archived", contractId: "p1", at: "2026-11-24T09:00:00Z", offset: 6 },
       ]);
       const text = JSON.stringify(got, (_, v) => (typeof v === "bigint" ? v.toString() : v));
       for (const secret of [FAKE_SELLER, "memo-1"]) expect(text).not.toContain(secret);
+    });
+
+    it("reads a held deposit, a transfer the gateway noted and has not accepted, with its recipient, and keeps no sender, label or instruction", async () => {
+      const got = await walk([
+        transaction(3, "u3", [heldEvent(3, "h1", { gatewayToken: TOKEN_CID, depositId: ID, recipient: RECIPIENT, amount: "12.5" })]),
+        transaction(4, "u4", [archivedEvent("h1")], "2026-11-24T09:00:00Z"),
+      ]);
+      expect(got).toEqual([
+        { kind: "held", contractId: "h1", gatewayToken: TOKEN_CID, depositId: ID, recipient: RECIPIENT, destination: null, amount: 125000000000n, createdAt: "2026-10-04T01:37:15.412Z", offset: 3 },
+        { kind: "archived", contractId: "h1", at: "2026-11-24T09:00:00Z", offset: 4 },
+      ]);
+      const text = JSON.stringify(got, (_, v) => (typeof v === "bigint" ? v.toString() : v));
+      for (const secret of [FAKE_SELLER, "memo-1", "99".repeat(34)]) expect(text).not.toContain(secret);
+    });
+
+    it("reads where a held deposit is going from its label: a route label's address (a plain address memo is held for the router) and a holder label's holder, and keeps the address only", async () => {
+      const USER = "ab".repeat(20), HOLDER = "cd".repeat(20), ROUTER = "ee".repeat(20);
+      const route = `r1:770101:0x${USER}:1000:12345`, holder = `h1:0x${HOLDER}:7`;
+      const got = await walk([transaction(3, "u3", [
+        heldEvent(3, "h1", { gatewayToken: TOKEN_CID, depositId: ID, recipient: ROUTER, amount: "1" }, { label: route }),
+        heldEvent(3, "h2", { gatewayToken: TOKEN_CID, depositId: ID, recipient: HOLDER, amount: "1" }, { label: holder }),
+        heldEvent(3, "h3", { gatewayToken: TOKEN_CID, depositId: ID, recipient: RECIPIENT, amount: "1" }, { label: "a memo that is no route" }),
+      ])]);
+      expect(got.map((c) => c.kind === "held" && [c.contractId, c.recipient, c.destination])).toEqual([["h1", ROUTER, USER], ["h2", HOLDER, HOLDER], ["h3", RECIPIENT, null]]);
+      const text = JSON.stringify(got, (_, v) => (typeof v === "bigint" ? v.toString() : v));
+      for (const kept of [route, holder, "a memo that is no route", ":12345", ":1000:"]) expect(text).not.toContain(kept);
+    });
+
+    it("leaves a held deposit's destination null for a label that does not parse, a label that is missing, and never guesses", async () => {
+      const got = await walk([transaction(3, "u3", [
+        heldEvent(3, "h1", { gatewayToken: TOKEN_CID, depositId: ID, recipient: RECIPIENT, amount: "1" }, { label: undefined }),
+        heldEvent(3, "h2", { gatewayToken: TOKEN_CID, depositId: ID, recipient: RECIPIENT, amount: "1" }, { label: 7 }),
+      ])]);
+      expect(got.map((c) => c.kind === "held" && c.destination)).toEqual([null, null]);
+    });
+
+    it("leaves out a held deposit the gateway did not sign, and refuses one that is not what its contract says", async () => {
+      expect(await walk([transaction(3, "u3", [heldEvent(3, "h1", { gatewayToken: TOKEN_CID, depositId: ID, recipient: RECIPIENT, amount: "1" }, {}, [SOMEONE])])])).toEqual([]);
+      for (const bad of [
+        heldEvent(3, "h1", { gatewayToken: TOKEN_CID, depositId: "xyz", recipient: RECIPIENT, amount: "1" }),
+        heldEvent(3, "h1", { gatewayToken: TOKEN_CID, depositId: ID, recipient: "0x" + RECIPIENT, amount: "1" }),
+        heldEvent(3, "h1", { gatewayToken: TOKEN_CID, depositId: ID, recipient: RECIPIENT, amount: "1e3" }),
+      ]) await expect(walk([transaction(3, "u3", [bad])])).rejects.toThrow(LedgerError);
     });
 
     it("leaves out a receipt or a payout the gateway did not sign, an offer of another party's, and an offer that names no payout", async () => {

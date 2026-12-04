@@ -10,7 +10,8 @@ export interface ApiStatus {
   chainName: string;
   /** The Canton network the chain runs on, as the header names it; null when the explorer has not been told. */
   networkName: string | null;
-  coin: { symbol: string; decimals: number };
+  /** `logo` is the path of the coin's mark on this site when the explorer names one for it; absent from a server older than this page, and null when none is set. */
+  coin: { symbol: string; decimals: number; logo?: string | null };
   /** `programVK`, `rootC` and `file` are the current key, the last range. `keys` lists every key and the block it starts at; a server from before key ranges does not send it. */
   pins: { programVK: string; rootC: string; file: string; keys?: { fromBlock: number; programVK: string; rootC: string; /** The ZisK release the key is under, as 1.3.1, 1.3.2 or 1.4.0; a server from before releases were named does not send it, and the key is 1.3.1's. */ zisk?: string }[] };
   /** True when reth and Canton can be read and every check the index runs passes. */
@@ -157,10 +158,14 @@ export interface ApiAddress {
 /** A failed call: the server's plain message, or a plain one of ours when it could not be reached. */
 export class ApiError extends Error {
   readonly status: number;
-  constructor(message: string, status: number) { super(message); this.status = status; }
+  /** True when the answer is the 503 with `paused: true`: Ostia is paused for a few minutes and nothing is lost. */
+  readonly paused: boolean;
+  constructor(message: string, status: number, paused = false) { super(message); this.status = status; this.paused = paused; }
 }
 
 const UNREADABLE = "The explorer cannot read the chain right now.";
+/** What a pause says, when its answer carries no words of its own. It is the wording of the API's own pause. */
+export const PAUSED = "Ostia is paused for a few minutes. Nothing is lost. Try again shortly.";
 
 /** `signal` is optional and none is set by default: some requests (CSV exports, statistics) may take long. */
 async function call(path: string, accept: readonly number[], signal?: AbortSignal): Promise<{ status: number; body: unknown }> {
@@ -171,6 +176,10 @@ async function call(path: string, accept: readonly number[], signal?: AbortSigna
     throw new ApiError(UNREADABLE, 0);
   }
   const body: unknown = await res.json().catch(() => null);
+  // A 503 with `paused: true` is the pause of a handover or a release, whatever the route: it is read before the status that a 503 may be.
+  if (res.status === 503 && body && typeof body === "object" && "paused" in body && body.paused === true) {
+    throw new ApiError("error" in body && typeof body.error === "string" ? body.error : PAUSED, 503, true);
+  }
   if (!accept.includes(res.status)) {
     const message = body && typeof body === "object" && "error" in body && typeof body.error === "string" ? body.error : UNREADABLE;
     throw new ApiError(message, res.status);
@@ -200,7 +209,7 @@ export async function getHealth(): Promise<ApiHealth> {
 }
 
 /** A token or verified contract whose name starts with what was typed. */
-export interface SearchMatch { kind: "token" | "contract"; name: string; symbol: string | null; address: string; warning?: string | null; path: string }
+export interface SearchMatch { kind: "token" | "contract"; name: string; symbol: string | null; address: string; warning?: string | null; logo?: string | null; path: string }
 /** What the search found: the page to open (the first match, for a name), and every match when a name matched more than one. */
 export type SearchResult = { found: true; path: string; matches: SearchMatch[] } | { found: false; message: string };
 
@@ -228,7 +237,9 @@ export interface TokenMoves { count: number; more: boolean; first: TokenMove | n
 /** What is known of an address for showing it by name (GET /api/labels): `kind` is null for an address the index holds nothing of; `amount`s of a token are in base units, shown with its `decimals`. */
 export interface Label { address: string; name: string | null; symbol: string | null; kind: "token" | "contract" | "account" | null; standard: string | null; decimals: number | null; verified: boolean;
   /** A warning to show beside the name (a token that carries the symbol of one of Rome's own and is not it); null for any other address. */
-  warning?: string | null }
+  warning?: string | null;
+  /** The path of the token's logo on this site; null or absent where it has none (a token with a warning never has one). */
+  logo?: string | null }
 /** The newest transactions: a page with how many the chain holds (null where the rollups cannot say, and for a filtered list) and when that was counted to. */
 export interface TxsPage extends Page<TxListItem> { total: number | null; totalAsOfBlock: number | null; totalAsOf: string | null }
 export interface TxListItem { hash: string; block: number; index: number; timestamp: number; from: string; to: string | null; value: string; nonce: number; type: number; gasUsed: number; gasPrice: string; success: boolean; created: string | null; methodId: string | null; tokenMoves: TokenMoves | null;
@@ -242,7 +253,8 @@ export interface InFlightAttempt {
 }
 /** A transaction that is not final: waiting in reth's pool, or in a block being proven. `at` is when the explorer accepted it (UTC, ISO). */
 export interface InFlightTx { hash: string; stage: "waiting" | "proving"; at: string }
-export interface InFlight { final: false; attempts: InFlightAttempt[]; poolWaiting: { waiting: number; at: string } | null; transactions: InFlightTx[] }
+/** `pending` is how many transactions the journal holds as pending (accepted, in no block yet) and when it was counted (UTC, ISO), the same journal as `transactions`, which lists only the newest. */
+export interface InFlight { final: false; attempts: InFlightAttempt[]; poolWaiting: { waiting: number; at: string } | null; pending: { count: number; at: string }; transactions: InFlightTx[] }
 
 export const getBlocks = async (limit: number) => (await call(`/api/blocks?limit=${limit}`, [200])).body as Page<BlockListItem>;
 export const getTxs = async (limit: number) => (await call(`/api/txs?limit=${limit}`, [200])).body as Page<TxListItem>;
@@ -278,7 +290,8 @@ export interface StatsSummary {
     normal: number | null; slow: number | null; stuck: number; beingProven: number; waiting: number; noAcceptanceTime: number;
     slowAfterSeconds: number | null; stuckAfterSeconds: number; listed: { txHash: string; state: string; ageSeconds: number; acceptedAt: string }[];
   };
-  lost: { window: number; total: number; listed: StatsLostItem[] };
+  /** `since`: the start of the lost count (LOST_SINCE, an ISO time), or null for all time; a lost transaction accepted before it is not counted or listed. */
+  lost: { window: number; total: number; listed: StatsLostItem[]; since: string | null };
   dropped: { window: number; total: number; listed: StatsLostItem[] };
   replaced: { window: number; total: number };
   cutting: { strategy: string; since: string } | null;
@@ -451,7 +464,7 @@ export interface AddressTransferItem extends TokenTransfer { txHash: string; blo
 /** The indexer's own spelling of a token standard. */
 export type TokenStandard = "ERC-20" | "ERC-721" | "ERC-1155";
 /** What an address holds of a token: `totalSupply` and `decimals` are the token's, null where it has none. */
-export interface Holding { token: string; standard: TokenStandard; name: string | null; symbol: string | null; decimals: number | null; totalSupply: string | null; tokenId: string; value: string; updatedBlock: number }
+export interface Holding { token: string; standard: TokenStandard; name: string | null; symbol: string | null; decimals: number | null; totalSupply: string | null; tokenId: string; value: string; updatedBlock: number; logo?: string | null }
 export interface CoinPoint { block: number; balance: string }
 const of = (a: string, sub = "") => `/api/addresses/${encodeURIComponent(a)}${sub}`;
 export const getAddressList = async (sort: AddressSort, before: string | null, limit = PAGE) => (await call(`/api/addresses?sort=${sort}&limit=${limit}${cursor("before", before)}`, [200])).body as DerivedPage<AddressListItem>;
@@ -465,6 +478,12 @@ export interface TokenListItem extends TokenInfo {
   creator: string | null; creationBlock: number | null; createdAt: string | null; verified: boolean;
   /** A warning to show beside the token (it carries the symbol of one of Rome's own and is not it); null for any other token. */
   warning?: string | null;
+  /** The path of the token's logo on this site; null or absent where it has none. */
+  logo?: string | null;
+  /** True for an ERC-3643 token when the server has `EXPLORER_RWA` on; false or absent otherwise. Its `standard` stays ERC-20. */
+  erc3643?: boolean;
+  /** True where the server has an ERC-3643 view of this token (`/api/rwa/{token}`: the token is in `EXPLORER_RWA_ASSETS`) and `EXPLORER_RWA` is on; false or absent otherwise, and then that view is not asked for. */
+  rwaView?: boolean;
 }
 export type TokenSort = "holders" | "transfers" | "newest";
 /** One token: `balanceMode` says whether its balances are summed from the Transfer logs ("derived") or read with balanceOf. */
@@ -490,15 +509,15 @@ const tk = (a: string, sub = "") => `/api/tokens/${encodeURIComponent(a)}${sub}`
  * The token list's page: `total` is the list's own count (of the standard and/or the gateway filter asked, or of all), `counts` is each standard's and `gatewayCount` is the gateway-wrapped
  * tokens' (the From Canton tab), both whatever is asked.
  */
-export interface TokenListPage extends DerivedPage<TokenListItem> { total: number; counts: Record<TokenStandard, number>; gatewayCount: number }
+export interface TokenListPage extends DerivedPage<TokenListItem> { total: number; counts: Record<TokenStandard, number>; gatewayCount: number; erc3643Count: number }
 /** The tokens in the order of `sort`, a page at a time; of one standard and/or only those the gateway wrapped when asked. */
-export const getTokenList = async (sort: TokenSort, before: string | null, limit = PAGE, standard?: TokenStandard, gateway = false) => (await call(`/api/tokens?sort=${sort}&limit=${limit}${cursor("before", before)}${standard ? `&standard=${standard}` : ""}${gateway ? "&gateway=true" : ""}`, [200])).body as TokenListPage;
+export const getTokenList = async (sort: TokenSort, before: string | null, limit = PAGE, standard?: TokenStandard, gateway = false, erc3643 = false) => (await call(`/api/tokens?sort=${sort}&limit=${limit}${cursor("before", before)}${standard ? `&standard=${standard}` : ""}${gateway ? "&gateway=true" : ""}${erc3643 ? "&erc3643=true" : ""}`, [200])).body as TokenListPage;
 /**
  * The same list from its other end, after a key (`next` of the page before) or from the first: the way to open the list's last page. Open it with `limit` = `total` % size || size
  * (the full size when that is 0), so that the last page does not repeat rows of the page before; then page on with `after` and the normal size. The page is in the order the
  * server gives it, the reverse of the list's.
  */
-export const getTokenListOldest = async (sort: TokenSort, after: string | null, limit = PAGE, standard?: TokenStandard, gateway = false) => (await call(`/api/tokens?sort=${sort}&order=asc&limit=${limit}${cursor("after", after)}${standard ? `&standard=${standard}` : ""}${gateway ? "&gateway=true" : ""}`, [200])).body as TokenListPage;
+export const getTokenListOldest = async (sort: TokenSort, after: string | null, limit = PAGE, standard?: TokenStandard, gateway = false, erc3643 = false) => (await call(`/api/tokens?sort=${sort}&order=asc&limit=${limit}${cursor("after", after)}${standard ? `&standard=${standard}` : ""}${gateway ? "&gateway=true" : ""}${erc3643 ? "&erc3643=true" : ""}`, [200])).body as TokenListPage;
 export const getToken = async (a: string) => (await call(tk(a), [200])).body as TokenDetail;
 export const getTokenHolders = async (a: string, before: string | null, limit = PAGE) => (await call(`${tk(a, "/holders")}?limit=${limit}${cursor("before", before)}`, [200])).body as DerivedPage<TokenHolder>;
 export const getTokenTransfers = async (a: string, before: string | null, limit = PAGE) => (await call(`${tk(a, "/transfers")}?limit=${limit}${cursor("before", before)}`, [200])).body as DerivedPage<AddressTransferItem>;
@@ -596,3 +615,27 @@ export interface SwapItem {
 }
 export const getSwapPage = async (before: string | null, limit = PAGE) => (await call(`/api/swaps?limit=${limit}${cursor("before", before)}`, [200])).body as Page<SwapItem>;
 export const getSwap = async (payId: string) => (await call(`/api/swaps/${encodeURIComponent(payId)}`, [200])).body as SwapItem;
+
+/** The ERC-3643 view of an issuer's token (`/api/rwa/{token}`), as of the newest final block `through`. A field the contract does not answer is null. */
+export interface RwaAgent { address: string; label: string | null }
+export interface RwaView {
+  token: string; through: number; kycProvider: { name: string; url: string | null } | null;
+  name: string | null; symbol: string | null; decimals: number | null; totalSupply: string | null; owner: string | null; paused: boolean | null; version: string | null; onchainId: string | null;
+  identityRegistry: { address: string | null; owner: string | null; storage: string | null; topicsRegistry: string | null; issuersRegistry: string | null; registered: number; agents: RwaAgent[]; changes: { block: number; txHash: string | null; wallet: string; identity: string; kind: "registered" | "removed" }[] } | null;
+  claimTopics: string[]; trustedIssuers: { address: string; topics: string[] }[]; compliance: { address: string | null; modules: string[] };
+  agents: RwaAgent[]; frozen: { wallet: string; frozen: boolean; partial: string }[];
+  forcedTransfers: { block: number; txHash: string | null; by: string; from: string; to: string; amount: string }[];
+  recoveries: { block: number; txHash: string | null; lost: string; wallet: string; identity: string }[];
+}
+/** The backing card (`/api/rwa/{token}/backing`): each of `checks` is a sum that must hold (`ok` null where it could not be read); `status` is red when one does not hold. */
+export interface RwaBacking {
+  token: string; through: number; status: "ok" | "red" | "unknown";
+  canton: { custody: string; custodyDecimals: number; openReceipts: string; openPayouts: string; fundedClaims: string; net: string; supply: string | null; supplyBlock: number; readAt: string } | null;
+  wrapped: { address: string; decimals: number; totalSupply: string; inGate: string } | null;
+  chains: { name: string; ostia: boolean; decimals: number | null; supply: string | null; net: string | null; cap: { module: string | null; feed: string | null; channels: string[] | null; answer: string | null } | null; error: string | null }[];
+  flights: { chain: string; out: string | null; back: string | null }[];
+  ccip: { inFlight: string | null } | null;
+  checks: { id: string; ok: boolean | null; text: string }[];
+}
+export const getRwa = async (a: string) => (await call(`/api/rwa/${encodeURIComponent(a)}`, [200])).body as RwaView;
+export const getRwaBacking = async (a: string) => (await call(`/api/rwa/${encodeURIComponent(a)}/backing`, [200])).body as RwaBacking;

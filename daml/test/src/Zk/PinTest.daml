@@ -1,0 +1,436 @@
+-- Daml Script tests of the instrument pin (package 0.7.0): `ZkChain.pins`, `ProposePin` / `AcceptPin` / `RecordPin` (accepted by the instrument's admin
+-- party, recorded by the confirmer after the change delay), `ProposeToken`, and the pin's check on every deposit-kind and withdrawal-kind leg and on
+-- a venue trade. As in ChainTest, the stub sidecar takes the block's recorded lines as the proof.
+module Zk.PinTest where
+
+import DA.Assert ((===))
+import DA.Action (foldlA)
+import DA.Foldable (forA_)
+import DA.List ((!!))
+import DA.Time (seconds)
+import qualified DA.Text as T
+import Daml.Script
+
+import qualified Splice.Api.Token.HoldingV1 as H
+import Zk.Chain
+import Zk.ChainTest
+import Zk.IntakeTest
+
+-- The gate the fixture's instrument TKB is pinned to, another address, and another wrapper.
+gateAddr, otherGateAddr, wOther : Text
+gateAddr = mconcat (replicate 20 "9e")
+otherGateAddr = mconcat (replicate 20 "9f")
+wOther = mconcat (replicate 20 "66")
+
+-- The pin of the fixture's TKB: its wrapper `wTkb`, the gate, and the registry (the instrument's admin).
+-- The instrument of the registry `f.registry` called `name`.
+instr : F -> Text -> H.InstrumentId
+instr f name = H.InstrumentId with admin = f.registry; id = name
+
+tkbPin : F -> PinnedInstrument
+tkbPin f = PinnedInstrument with
+  pinInstrument = instr f "TKB"; pinWrapper = wTkb; pinGate = gateAddr; pinAdmin = f.registry
+
+-- The gateway's proposal to register the pin's own pair on `chain` (made directly, so it can be made for a pair that is pinned already).
+registrationFor : F -> ContractId ZkChain -> PinnedInstrument -> Script (ContractId GatewayTokenProposal)
+registrationFor f chain e = do
+  Some c <- queryContractId f.operator chain
+  submit (actAs [f.operator, f.gateway]) $ createCmd GatewayTokenProposal with
+    operator = f.operator; confirmer = f.confirmer; gateway = f.gateway; builder = f.builder; chainId = c.chainId
+    evmToken = e.pinWrapper; instrumentId = e.pinInstrument; factory = toInterfaceContractId f.reg.rulesCid
+
+-- The confirmer records an accepted pin on `chain` with the registration of its pair.
+recordOn : F -> ContractId ZkChain -> ContractId PinAcceptance -> PinnedInstrument -> Script (ContractId ZkChain, ContractId GatewayToken)
+recordOn f chain a e = do
+  registration <- registrationFor f chain e
+  submit f.confirmer $ exerciseCmd a RecordPin with chain; registration
+
+-- Rome proposes, the admin party accepts, the confirmer records, on `chain`.
+pinOn : F -> ContractId ZkChain -> PinnedInstrument -> Script (ContractId ZkChain)
+pinOn f chain e = do
+  p <- submit (actAs [f.operator, f.gateway]) $ exerciseCmd chain ProposePin with entry = e
+  a <- submit e.pinAdmin $ exerciseCmd p AcceptPin
+  fst <$> recordOn f chain a e
+
+-- The fixture with TKB pinned.
+pinned : F -> Script F
+pinned f = do
+  c <- pinOn f f.chain (tkbPin f)
+  pure f with chain = c
+
+pinsOf : F -> ContractId ZkChain -> Script (Optional [PinnedInstrument])
+pinsOf f chain = do
+  Some c <- queryContractId f.operator chain
+  pure c.pins
+
+-- The refusal of a command by `as`, for a reason that contains `why`.
+refusedTo : Text -> SubmitOptions -> Commands a -> Script ()
+refusedTo why as cmds = do
+  r <- trySubmit as cmds
+  case r of
+    Left e -> assertMsg ("refused, but not for \"" <> why <> "\": " <> show e) (why `T.isInfixOf` show e)
+    Right _ -> abort ("the command committed, and should have been refused (" <> why <> ")")
+
+depositLineTo : Text -> Text -> Text
+depositLineTo id recipient = line "deposit" id wTkb recipient "10.0" ""
+
+-- The deposit request of `d` for `recipient`, in the fixture's chain.
+requestTo : F -> Text -> Text -> Script (ContractId DepositRequest)
+requestTo f label recipient = makeDeposit f.operator f.confirmer f.gateway f.builder 770101 f.reg f.d f.gateway f.operator "TKB" label recipient
+
+depositLegOf : F -> ContractId DepositRequest -> Leg
+depositLegOf f r = depositLegWith r f.token
+
+-- A deposit leg of `request` under the registration `registration`.
+depositLegWith : ContractId DepositRequest -> ContractId GatewayToken -> Leg
+depositLegWith request registration = DepositLeg request registration None
+
+-- ---- the pin table ----------------------------------------------------------------------------------------------------------------
+
+testAChainStartsWithNoPin : Script ()
+testAChainStartsWithNoPin = do
+  f <- fixture
+  pinsOf f f.chain >>= \p -> p === None
+
+testAPinIsProposedByRomeAcceptedByTheAdminAndRecordedByTheConfirmer : Script ()
+testAPinIsProposedByRomeAcceptedByTheAdminAndRecordedByTheConfirmer = do
+  f <- fixture
+  let e = tkbPin f
+  -- only the operator and the gateway together propose
+  submitMustFail f.operator $ exerciseCmd f.chain ProposePin with entry = e
+  submitMustFail f.gateway $ exerciseCmd f.chain ProposePin with entry = e
+  submitMustFail f.registry $ exerciseCmd f.chain ProposePin with entry = e
+  p <- submit (actAs [f.operator, f.gateway]) $ exerciseCmd f.chain ProposePin with entry = e
+  -- the proposal cannot be recorded without the admin party's acceptance: there is no way from it to the chain but `AcceptPin`
+  submitMustFail f.confirmer $ exerciseCmd f.chain AddPin with entry = e
+  submitMustFail (actAs [f.operator, f.confirmer, f.gateway]) $ exerciseCmd f.chain AddPin with entry = e
+  -- only the admin party accepts
+  forA_ [f.operator, f.confirmer, f.gateway, f.u] $ \party -> submitMustFail party $ exerciseCmd p AcceptPin
+  a <- submit f.registry $ exerciseCmd p AcceptPin
+  -- only the confirmer records, on the chain's own contract
+  registration <- registrationFor f f.chain e
+  submitMustFail (actAs [f.operator, f.gateway, f.registry]) $ exerciseCmd a RecordPin with chain = f.chain; registration
+  (c, _) <- recordOn f f.chain a e
+  pinsOf f c >>= \x -> x === Some [e]
+  -- the proposal and the acceptance are used up
+  None <- queryContractId f.confirmer a
+  pure ()
+
+testAPinWaitsOutTheChangeDelay : Script ()
+testAPinWaitsOutTheChangeDelay = do
+  f <- fixture
+  chain <- setDelay f f.chain (Some (seconds 100))
+  p <- submit (actAs [f.operator, f.gateway]) $ exerciseCmd chain ProposePin with entry = tkbPin f
+  a <- submit f.registry $ exerciseCmd p AcceptPin
+  registration <- registrationFor f chain (tkbPin f)
+  mustWait f.confirmer $ exerciseCmd a RecordPin with chain; registration
+  passTime (seconds 99)
+  mustWait f.confirmer $ exerciseCmd a RecordPin with chain; registration
+  passTime (seconds 1)
+  (c, _) <- recordOn f chain a (tkbPin f)
+  pinsOf f c >>= \x -> x === Some [tkbPin f]
+
+testAProposalOrAcceptanceIsTakenBackByTheOperatorOrTurnedDownByTheConfirmer : Script ()
+testAProposalOrAcceptanceIsTakenBackByTheOperatorOrTurnedDownByTheConfirmer = do
+  f <- fixture
+  let propose = submit (actAs [f.operator, f.gateway]) $ exerciseCmd f.chain ProposePin with entry = tkbPin f
+  p1 <- propose
+  submitMustFail f.confirmer $ exerciseCmd p1 WithdrawPin
+  submit f.operator $ exerciseCmd p1 WithdrawPin
+  p2 <- propose
+  submitMustFail f.operator $ exerciseCmd p2 RejectPin
+  submit f.confirmer $ exerciseCmd p2 RejectPin
+  p3 <- propose
+  a1 <- submit f.registry $ exerciseCmd p3 AcceptPin
+  submitMustFail f.confirmer $ exerciseCmd a1 WithdrawPinAcceptance
+  submit f.operator $ exerciseCmd a1 WithdrawPinAcceptance
+  p4 <- propose
+  a2 <- submit f.registry $ exerciseCmd p4 AcceptPin
+  submitMustFail f.operator $ exerciseCmd a2 RejectPinAcceptance
+  submit f.confirmer $ exerciseCmd a2 RejectPinAcceptance
+  pinsOf f f.chain >>= \x -> x === None
+
+testAPinOfAnotherChainIsRefused : Script ()
+testAPinOfAnotherChainIsRefused = do
+  f <- fixture
+  other <- secondChain f
+  p <- submit (actAs [f.operator, f.gateway]) $ exerciseCmd other ProposePin with entry = tkbPin f
+  a <- submit f.registry $ exerciseCmd p AcceptPin
+  onThis <- registrationFor f f.chain (tkbPin f)
+  refusedTo "the proposal is for another chain" (actAs f.confirmer) $ exerciseCmd a RecordPin with chain = f.chain; registration = onThis
+  (c, _) <- recordOn f other a (tkbPin f)
+  pinsOf f c >>= \x -> x === Some [tkbPin f]
+
+testAPinMustBeWellFormed : Script ()
+testAPinMustBeWellFormed = do
+  f <- fixture
+  let e = tkbPin f
+  let both = actAs [f.operator, f.gateway]
+  forA_ [ (e with pinWrapper = "33"), (e with pinWrapper = wTkb <> "0"), (e with pinGate = "9e"), (e with pinGate = T.replace "9" "G" gateAddr)
+        , (e with pinInstrument = instr f ""), (e with pinAdmin = f.u) ] $ \bad ->
+    submitMustFail both $ exerciseCmd f.chain ProposePin with entry = bad
+  -- and the chain refuses the same entries when they are recorded directly with every authority
+  submitMustFail (actAs [f.operator, f.confirmer, f.gateway, f.registry]) $ exerciseCmd f.chain AddPin with entry = (e with pinWrapper = "33")
+  submitMustFail (actAs [f.operator, f.confirmer, f.gateway, f.u]) $ exerciseCmd f.chain AddPin with entry = (e with pinAdmin = f.u)
+
+testAnInstrumentOrAWrapperIsPinnedOnce : Script ()
+testAnInstrumentOrAWrapperIsPinnedOnce = do
+  f <- fixture
+  c <- pinOn f f.chain (tkbPin f)
+  let again e = do
+        p <- submit (actAs [f.operator, f.gateway]) $ exerciseCmd c ProposePin with entry = e
+        a <- submit e.pinAdmin $ exerciseCmd p AcceptPin
+        registration <- registrationFor f c e
+        trySubmit f.confirmer $ exerciseCmd a RecordPin with chain = c; registration
+  let refusedPin why e = again e >>= \r -> case r of
+        Left err -> assertMsg ("refused, but not for \"" <> why <> "\": " <> show err) (why `T.isInfixOf` show err)
+        Right _ -> abort ("the chain pinned what it should have refused (" <> why <> ")")
+  refusedPin "the instrument is pinned already" (tkbPin f)
+  refusedPin "the instrument is pinned already" ((tkbPin f) with pinWrapper = wOther)
+  refusedPin "the wrapper is pinned already" ((tkbPin f) with pinInstrument = instr f "TKC")
+  -- another instrument, another wrapper: a second pin
+  let tkc = (tkbPin f) with pinInstrument = instr f "TKC"; pinWrapper = wOther; pinGate = otherGateAddr
+  c2 <- pinOn f c tkc
+  pinsOf f c2 >>= \x -> x === Some [tkbPin f, tkc]
+
+testAChainPinsAtMostMaxPins : Script ()
+testAChainPinsAtMostMaxPins = do
+  f <- fixture
+  let digit k = T.explode "0123456789abcdef" !! k
+  let entryOf n = (tkbPin f) with
+        pinInstrument = instr f ("I" <> show n)
+        pinWrapper = T.implode (replicate 38 "0" <> [digit (n / 16), digit (n % 16)])
+  chain <- foldlA (\c n -> pinOn f c (entryOf n)) f.chain [0 .. maxPins - 1]
+  p <- submit (actAs [f.operator, f.gateway]) $ exerciseCmd chain ProposePin with entry = ((tkbPin f) with pinWrapper = wOther)
+  a <- submit f.registry $ exerciseCmd p AcceptPin
+  registration <- registrationFor f chain ((tkbPin f) with pinWrapper = wOther)
+  refusedTo "the chain pins at most" (actAs f.confirmer) $ exerciseCmd a RecordPin with chain; registration
+
+-- ---- a registration through the chain ---------------------------------------------------------------------------------------------
+
+testATokenProposedThroughTheChainIsRegisteredAsBefore : Script ()
+testATokenProposedThroughTheChainIsRegisteredAsBefore = do
+  f <- fixture
+  let go = submit (actAs [f.operator, f.gateway]) $ exerciseCmd f.chain ProposeToken with
+        evmToken = wOther; instrumentId = instr f "TKC"; factory = toInterfaceContractId f.reg.rulesCid
+  submitMustFail f.operator $ exerciseCmd f.chain ProposeToken with
+    evmToken = wOther; instrumentId = instr f "TKC"; factory = toInterfaceContractId f.reg.rulesCid
+  p <- go
+  t <- submit f.confirmer $ exerciseCmd p AcceptToken
+  Some g <- queryContractId f.operator t
+  (g.evmToken, g.instrumentId.id, g.chainId, g.confirmer, g.builder) === (wOther, "TKC", 770101, f.confirmer, f.builder)
+  -- a pin of another instrument does not stand in the way
+  c <- pinOn f f.chain (tkbPin f)
+  p2 <- submit (actAs [f.operator, f.gateway]) $ exerciseCmd c ProposeToken with
+    evmToken = wOther; instrumentId = instr f "TKC"; factory = toInterfaceContractId f.reg.rulesCid
+  _ <- submit f.confirmer $ exerciseCmd p2 AcceptToken
+  pure ()
+
+testAPinnedInstrumentOrWrapperIsNotProposedAsAToken : Script ()
+testAPinnedInstrumentOrWrapperIsNotProposedAsAToken = do
+  f <- pinned =<< fixture
+  let propose evm inst = exerciseCmd f.chain ProposeToken with
+        evmToken = evm; instrumentId = instr f inst; factory = toInterfaceContractId f.reg.rulesCid
+  let both = actAs [f.operator, f.gateway]
+  refusedTo "the instrument is pinned already" both $ propose wOther "TKB"
+  refusedTo "the instrument is pinned already" both $ propose wTkb "TKB"
+  refusedTo "the wrapper is pinned already" both $ propose wTkb "TKC"
+
+-- ---- the pin and its pair are recorded together ----------------------------------------------------------------------------------
+
+-- The registration of a pinned pair comes into being with the pin: it is proposed through the chain and not accepted, and `RecordPin` accepts it in the
+-- transaction that records the pin. Until then no registration of the pair exists, so no deposit of it can settle for any address.
+testAPinnedPairIsRegisteredWithThePinAndNotBefore : Script ()
+testAPinnedPairIsRegisteredWithThePinAndNotBefore = do
+  f <- fixture
+  let e = (tkbPin f) with pinInstrument = instr f "TKC"; pinWrapper = wOther; pinGate = otherGateAddr
+  registration <- submit (actAs [f.operator, f.gateway]) $ exerciseCmd f.chain ProposeToken with
+    evmToken = wOther; instrumentId = instr f "TKC"; factory = toInterfaceContractId f.reg.rulesCid
+  p <- submit (actAs [f.operator, f.gateway]) $ exerciseCmd f.chain ProposePin with entry = e
+  a <- submit f.registry $ exerciseCmd p AcceptPin
+  before <- query @GatewayToken f.operator
+  [x | (_, x) <- before, x.evmToken == wOther] === []
+  (c, token) <- submit f.confirmer $ exerciseCmd a RecordPin with chain = f.chain; registration
+  pinsOf f c >>= \x -> x === Some [e]
+  None <- queryContractId f.operator registration
+  Some g <- queryContractId f.operator token
+  (g.evmToken, g.instrumentId.id, g.chainId) === (wOther, "TKC", 770101)
+  -- the registration is the pin's own pair from its first block: a deposit for another address is refused, for the gate it settles
+  let h = f with chain = c
+  toOther <- makeDeposit h.operator h.confirmer h.gateway h.builder 770101 h.reg h.d h.gateway h.operator "TKC" "t1" recipientAddr
+  refused "is for that gate alone" h $ advance c "01" [line "deposit" (depositIdOf h.d "t1") wOther recipientAddr "10.0" ""] [depositLegWith toOther token]
+  toGate <- makeDeposit h.operator h.confirmer h.gateway h.builder 770101 h.reg h.d h.gateway h.operator "TKC" "t2" otherGateAddr
+  (c2, _) <- submit (asBuilder h) $ advance c "01" [line "deposit" (depositIdOf h.d "t2") wOther otherGateAddr "10.0" ""] [depositLegWith toGate token]
+  holds f.gateway "TKC" >>= \xs -> xs === [10.0]
+  -- and the chain no longer proposes the pair again
+  refusedTo "the instrument is pinned already" (actAs [f.operator, f.gateway]) $ exerciseCmd c2 ProposeToken with
+    evmToken = wOther; instrumentId = instr f "TKC"; factory = toInterfaceContractId f.reg.rulesCid
+
+testRecordPinRefusesARegistrationThatIsNotThePinsOwnPair : Script ()
+testRecordPinRefusesARegistrationThatIsNotThePinsOwnPair = do
+  f <- fixture
+  let e = tkbPin f
+  p <- submit (actAs [f.operator, f.gateway]) $ exerciseCmd f.chain ProposePin with entry = e
+  a <- submit f.registry $ exerciseCmd p AcceptPin
+  let proposal instrument wrapper builder chainId = submit (actAs [f.operator, f.gateway]) $ createCmd GatewayTokenProposal with
+        operator = f.operator; confirmer = f.confirmer; gateway = f.gateway; builder; chainId; evmToken = wrapper; instrumentId = instrument
+        factory = toInterfaceContractId f.reg.rulesCid
+  forA_ [ proposal (instr f "TKC") wTkb f.builder 770101   -- another instrument
+        , proposal (instr f "TKB") wOther f.builder 770101   -- another wrapper
+        , proposal (instr f "TKB") wTkb f.reader 770101      -- another builder
+        , proposal (instr f "TKB") wTkb f.builder 770102 ]   -- another chain
+    $ \make -> do
+      registration <- make
+      refusedTo "not the pin's own pair" (actAs f.confirmer) $ exerciseCmd a RecordPin with chain = f.chain; registration
+  pinsOf f f.chain >>= \x -> x === None
+
+-- ---- the admin party can take back what it signed -----------------------------------------------------------------------------------
+
+testTheAdminTakesItsAcceptanceBackAndNoOtherPartyCan : Script ()
+testTheAdminTakesItsAcceptanceBackAndNoOtherPartyCan = do
+  f <- fixture
+  let e = tkbPin f
+  p <- submit (actAs [f.operator, f.gateway]) $ exerciseCmd f.chain ProposePin with entry = e
+  a <- submit f.registry $ exerciseCmd p AcceptPin
+  forA_ [f.operator, f.confirmer, f.gateway, f.u] $ \party -> submitMustFail party $ exerciseCmd a RevokePinAcceptance
+  submit f.registry $ exerciseCmd a RevokePinAcceptance
+  None <- queryContractId f.confirmer a
+  -- an acceptance that was taken back can never be recorded, at any later time
+  registration <- registrationFor f f.chain e
+  passTime (seconds 100000)
+  submitMustFail f.confirmer $ exerciseCmd a RecordPin with chain = f.chain; registration
+  pinsOf f f.chain >>= \x -> x === None
+
+-- The issuer found its gate wrong, redeployed it and accepted a second proposal: the older acceptance is revoked and the newer one is recorded.
+testARevokedAcceptanceLeavesTheNewerOneToRecord : Script ()
+testARevokedAcceptanceLeavesTheNewerOneToRecord = do
+  f <- fixture
+  let old = (tkbPin f) with pinGate = otherGateAddr
+      new = tkbPin f
+  p1 <- submit (actAs [f.operator, f.gateway]) $ exerciseCmd f.chain ProposePin with entry = old
+  a1 <- submit f.registry $ exerciseCmd p1 AcceptPin
+  p2 <- submit (actAs [f.operator, f.gateway]) $ exerciseCmd f.chain ProposePin with entry = new
+  a2 <- submit f.registry $ exerciseCmd p2 AcceptPin
+  submit f.registry $ exerciseCmd a1 RevokePinAcceptance
+  (c, _) <- recordOn f f.chain a2 new
+  pinsOf f c >>= \x -> x === Some [new]
+
+testTheAdminDeclinesAProposalAndNoOtherPartyCan : Script ()
+testTheAdminDeclinesAProposalAndNoOtherPartyCan = do
+  f <- fixture
+  p <- submit (actAs [f.operator, f.gateway]) $ exerciseCmd f.chain ProposePin with entry = tkbPin f
+  forA_ [f.operator, f.confirmer, f.gateway, f.u] $ \party -> submitMustFail party $ exerciseCmd p DeclinePin
+  submit f.registry $ exerciseCmd p DeclinePin
+  None <- queryContractId f.confirmer p
+  pinsOf f f.chain >>= \x -> x === None
+
+-- ---- the pin on every leg ---------------------------------------------------------------------------------------------------------
+
+testADepositOfAPinnedInstrumentIsForTheGateAlone : Script ()
+testADepositOfAPinnedInstrumentIsForTheGateAlone = do
+  f <- pinned =<< fixture
+  toGate <- requestTo f "g1" gateAddr
+  toOther <- requestTo f "o1" recipientAddr
+  refused "is for that gate alone" f $ advance f.chain "01" [depositLineTo (depositIdOf f.d "o1") recipientAddr] [depositLegOf f toOther]
+  -- the refusal leaves everything, so the deposit to the gate settles in the same chain
+  (_, _) <- submit (asBuilder f) $ advance f.chain "01" [depositLineTo (depositIdOf f.d "g1") gateAddr] [depositLegOf f toGate]
+  holds f.gateway "TKB" >>= \xs -> xs === [10.0]
+
+testABlockThatCarriesABadPinnedLegSettlesNothing : Script ()
+testABlockThatCarriesABadPinnedLegSettlesNothing = do
+  f <- pinned =<< fixture
+  toGate <- requestTo f "g1" gateAddr
+  toOther <- requestTo f "o1" recipientAddr
+  refused "is for that gate alone" f $ advance f.chain "01"
+    [depositLineTo (depositIdOf f.d "g1") gateAddr, depositLineTo (depositIdOf f.d "o1") recipientAddr] [depositLegOf f toGate, depositLegOf f toOther]
+  holds f.gateway "TKB" >>= \xs -> xs === []
+
+testAnUnpinnedInstrumentIsNotChecked : Script ()
+testAnUnpinnedInstrumentIsNotChecked = do
+  f <- fixture
+  -- another instrument is pinned; the fixture's TKB is not
+  c <- pinOn f f.chain ((tkbPin f) with pinInstrument = instr f "TKC"; pinWrapper = wOther; pinGate = otherGateAddr)
+  (_, _) <- submit (asBuilder f) $ advance c "01" [depositLine f.deposit1] [depositLeg f]
+  holds f.gateway "TKB" >>= \xs -> xs === [10.0]
+
+testASecondRegistrationOfAPinnedInstrumentNeverSettles : Script ()
+testASecondRegistrationOfAPinnedInstrumentNeverSettles = do
+  f <- fixture
+  -- the second registration of TKB, to another wrapper, made before the pin and accepted: that is all a registration can do without the chain
+  second <- makeToken f.operator f.confirmer f.gateway f.builder 770101 f.reg wOther
+  c <- pinOn f f.chain (tkbPin f)
+  let g = f with chain = c
+  r <- makeDeposit g.operator g.confirmer g.gateway g.builder 770101 g.reg g.d g.gateway g.operator "TKB" "s1" gateAddr
+  let leg = depositLegWith r second
+  refused "not the pin's own pair" g $ advance c "01" [line "deposit" (depositIdOf g.d "s1") wOther gateAddr "10.0" ""] [leg]
+  -- another instrument registered to the pinned wrapper is refused the same way
+  otherInst <- makeTokenOf "TKC" f.operator f.confirmer f.gateway f.builder 770101 f.reg wTkb
+  rc <- makeDeposit g.operator g.confirmer g.gateway g.builder 770101 g.reg g.d g.gateway g.operator "TKC" "s2" gateAddr
+  refused "not the pin's own pair" g $ advance c "01" [line "deposit" (depositIdOf g.d "s2") wTkb gateAddr "10.0" ""] [depositLegWith rc otherInst]
+  -- the pinned registration itself still settles
+  good <- requestTo g "g1" gateAddr
+  (_, _) <- submit (asBuilder g) $ advance c "01" [depositLineTo (depositIdOf g.d "g1") gateAddr] [depositLegOf g good]
+  pure ()
+
+testAReceiptOfAPinnedInstrumentIsForTheGateAlone : Script ()
+testAReceiptOfAPinnedInstrumentIsForTheGateAlone = do
+  f <- pinned =<< fixture
+  intake <- makeIntake f
+  let receiveFor recipient label = do
+        offer <- offerOf f f.d f.gateway "TKB" 10.0
+        submit (actAs f.gateway) $ exerciseCmd intake Intake_Accept with
+          gatewayToken = f.token; instruction = asInstruction offer; label; recipient; choiceContext = None
+  toOther <- receiveFor recipientAddr "m1"
+  refused "is for that gate alone" f $ advance f.chain "01" [depositLineTo (depositIdOf f.d "m1") recipientAddr] [receiptLeg toOther]
+  toGate <- receiveFor gateAddr "m2"
+  (_, _) <- submit (asBuilder f) $ advance f.chain "01" [depositLineTo (depositIdOf f.d "m2") gateAddr] [receiptLeg toGate]
+  None <- queryContractId f.operator toGate
+  -- the receipt that breaks the pin is still there, and the operator returns it to its sender
+  Some _ <- queryContractId f.operator toOther
+  _ <- submit f.operator $ exerciseCmd toOther Receipt_Return
+  pure ()
+
+testAClaimOfAPinnedInstrumentIsForTheGateAlone : Script ()
+testAClaimOfAPinnedInstrumentIsForTheGateAlone = do
+  f <- pinned =<< fixture
+  toOther <- makeClaim f (\c -> c with claimId = idOf "e1")
+  refused "is for that gate alone" f $ advance f.chain "01" [line "deposit" (idOf "e1") wTkb recipientAddr "10.0" ""] [claimLegOf f toOther]
+  toGate <- makeClaim f (\c -> c with claimId = idOf "e2"; recipient = gateAddr)
+  (_, _) <- submit (asBuilder f) $ advance f.chain "01" [line "deposit" (idOf "e2") wTkb gateAddr "10.0" ""] [claimLegOf f toGate]
+  None <- queryContractId f.gateway toGate
+  pure ()
+
+testAWithdrawalOfAPinnedInstrumentIsBurntByTheGateAlone : Script ()
+testAWithdrawalOfAPinnedInstrumentIsBurntByTheGateAlone = do
+  f <- pinned =<< fixture
+  holding <- custody f
+  refused "is burnt by that gate alone" f $ advance f.chain "01" [withdrawalLine withdrawalId burnerAddr "4.0" f.u] [withdrawalLeg f holding]
+  let byGate = (withdrawalLeg f holding) with from = gateAddr
+  (_, _) <- submit (asBuilder f) $ advance f.chain "01" [withdrawalLine withdrawalId gateAddr "4.0" f.u] [byGate]
+  holds f.u "TKB" >>= \xs -> xs === [4.0]
+
+testAPayoutOfAPinnedInstrumentIsBurntByTheGateAlone : Script ()
+testAPayoutOfAPinnedInstrumentIsBurntByTheGateAlone = do
+  f <- pinned =<< fixture
+  refused "is burnt by that gate alone" f $ advance f.chain "01" [withdrawalLine withdrawalId burnerAddr "4.0" f.u] [payoutLeg f withdrawalId 4.0]
+  (_, _) <- submit (asBuilder f) $ advance f.chain "01" [withdrawalLine withdrawalId gateAddr "4.0" f.u] [(payoutLeg f withdrawalId 4.0) with from = gateAddr]
+  [(_, p)] <- query @Payout f.gateway
+  (p.party, p.amount) === (f.u, 4.0)
+
+-- A venue's trade of a pinned instrument is refused before the allocation is executed: neither the buyer's payment nor the holding moves.
+testAVenueTradeOfAPinnedInstrumentIsRefusedBeforeItSettles : Script ()
+testAVenueTradeOfAPinnedInstrumentIsRefusedBeforeItSettles = do
+  f <- pinned =<< fixture
+  venue <- makeVenue
+  trade <- makeTrade f venue
+  refusedTrade "a venue does not trade it" f venue trade
+
+-- A trade of an instrument that is not pinned goes on as before, whatever else is pinned.
+testAVenueTradeOfAnUnpinnedInstrumentSettles : Script ()
+testAVenueTradeOfAnUnpinnedInstrumentSettles = do
+  f <- fixture
+  c <- pinOn f f.chain ((tkbPin f) with pinInstrument = instr f "TKC"; pinWrapper = wOther; pinGate = otherGateAddr)
+  venue <- makeVenue
+  trade <- makeTrade f venue
+  (_, _) <- submit (asBuilderV f venue) $ advance c "01" [tradeLine (venueTradeId venue tradeLabel)] [tradeLeg trade]
+  holds f.gateway "TKB" >>= \xs -> xs === [10.0]

@@ -119,7 +119,7 @@ describe.skipIf(!TEST_URL)("the stats routes: a database with nothing in it", ()
     expect(s.prover).toEqual({ maxBusyRatio10m: 0, windowsOver: 0, windowsCounted: 5, windowSeconds: 600, loadedAbove: 0.6, meanBusyRatio: 0, busyMs: 0, byProver: [] });
     expect(s.waiting).toEqual({ open: 0, pool: null });
     expect(s.acceptedNotFinal).toMatchObject({ normal: null, slow: null, stuck: 0, noAcceptanceTime: 0, slowAfterSeconds: null, stuckAfterSeconds: 120, listed: [] });
-    expect(s.lost).toEqual({ window: 0, total: 0, listed: [] });
+    expect(s.lost).toEqual({ window: 0, total: 0, listed: [], since: null });
     expect(s.dropped).toEqual({ window: 0, total: 0, listed: [] });
     expect(s.replaced).toEqual({ window: 0, total: 0 });
     expect(s.blocks.bySize).toEqual([["0"], ["1-10"], ["11-100"], ["101-1000"], ["over 1000"]].map(([size]) => ({ size, count: 0 })));
@@ -212,8 +212,10 @@ describe.skipIf(!TEST_URL)("the stats routes", () => {
     // Refusals (counted by minute and reason). The faucet began to count at 08:00. 11:30 is outside the 1 h window, which starts at 11:31.
     await pool.query("update faucet_refusals_since set since = $1", [at(t(8, 0))]);
     const refused = (minute: number, reason: string, n: number) => ins(pool, "faucet_refusals", { minute: at(minute), reason, n });
-    await refused(t(11, 30), "hour", 100); await refused(t(11, 31), "hour", 1); await refused(t(12, 10), "address", 3); await refused(t(12, 10), "ip", 2);
-    await refused(t(12, 25), "captcha", 4); await refused(t(9, 0), "address", 10); await refused(t(7, 59), "ip", 1000);
+    await refused(t(11, 30), "hour", 100); await refused(t(11, 31), "hour", 1); await refused(t(12, 10), "address", 3); await refused(t(12, 10), "once", 5); await refused(t(12, 10), "ip", 2);
+    await refused(t(12, 12), "network-blocked", 6); await refused(t(12, 13), "network-hour", 7); // counted with the per-client refusals
+    await refused(t(12, 25), "captcha", 4); await refused(t(12, 26), "page-pass", 3); // a claim without a page pass is counted with the human check
+    await refused(t(9, 0), "address", 10); await refused(t(7, 59), "ip", 1000);
   });
   afterAll(async () => { await db?.drop(); });
 
@@ -284,7 +286,7 @@ describe.skipIf(!TEST_URL)("the stats routes", () => {
     expect(s.lost.listed.map((x: { state: string; reason: string }) => [x.state, x.reason])).toEqual([["lost", "reth would not take it back"]]);
     same(s.lost.listed[0], F.statsLostItem);
     // dropped apart from lost: 1 in the window's rows, 1 in the table; replaced: 2 + 1 in the rows, 1 in the table (no list: a replaced transaction was not lost)
-    same(s.dropped, F.statsLost); same(s.replaced, F.statsReplaced);
+    same(s.dropped, F.statsDropped); same(s.replaced, F.statsReplaced);
     expect(s.dropped).toMatchObject({ window: 1, total: 1 });
     expect(s.dropped.listed.map((x: { state: string; reason: string }) => [x.state, x.reason])).toEqual([["dropped", "nonce too low"]]);
     expect(s.replaced).toEqual({ window: 3, total: 1 });
@@ -327,8 +329,8 @@ describe.skipIf(!TEST_URL)("the stats routes", () => {
     const s = body(await get("/api/stats/summary?window=1h"));
     same(s.faucet.turnedAway, F.statsTurnedAway);
     same(s.faucet.turnedAway.byReason, F.statsTurnedAwayReasons);
-    // 11:31 to 12:30: the minute 11:30 is out, so hour is 1; 12:10 address 3 and ip 2; 12:25 captcha 4.
-    expect(s.faucet.turnedAway).toEqual({ total: 10, byReason: { address: 3, ip: 2, hour: 1, captcha: 4 } });
+    // 11:31 to 12:30: the minute 11:30 is out, so hour is 1; 12:10 address 3, once 5 (counted with address) and ip 2; 12:25 captcha 4 and 12:26 page-pass 3 (counted with captcha).
+    expect(s.faucet.turnedAway).toEqual({ total: 31, byReason: { address: 8, ip: 15, hour: 1, captcha: 7 } });
     expect(s.faucet.turnedAwaySince).toBe(new Date(t(8, 0)).toISOString());
     // 6 h: 06:31 to 12:30 starts before 08:00, so the window is not fully recorded: no count at all, not a partial one
     const six = body(await get("/api/stats/summary?window=6h"));
@@ -342,7 +344,7 @@ describe.skipIf(!TEST_URL)("the stats routes", () => {
     await pool.query("update faucet_refusals_since set since = $1", [at(t(6, 31))]);
     try {
       const six = body(await get("/api/stats/summary?window=6h"));
-      expect(six.faucet.turnedAway).toEqual({ total: 1120, byReason: { address: 13, ip: 1002, hour: 101, captcha: 4 } });
+      expect(six.faucet.turnedAway).toEqual({ total: 1141, byReason: { address: 18, ip: 1015, hour: 101, captcha: 7 } });
     } finally { await pool.query("update faucet_refusals_since set since = $1", [at(t(8, 0))]); }
   });
 
@@ -799,6 +801,40 @@ describe.skipIf(!TEST_URL)("the stats routes: days before the first record", () 
       expect(s.rule.windowsOverByDay).toEqual([{ day: "2026-10-20", windowsOver: 0, windowsCounted: 75 }]); // 00:00 to 12:20; the 30 days before it are not 'idle'
       expect(s.prover.windowsCounted).toBe(75);
       expect(s.rule.hoursCounted).toBe(12); // the ended hours from 00:00 to 12:00 on the 20th; none of the 29 days before it
+    } finally { await e.drop(); }
+  });
+});
+
+describe.skipIf(!TEST_URL)("the stats routes: lost transactions since LOST_SINCE", () => {
+  const SINCE = Date.UTC(2026, 9, 28);
+  const life = (pool: Pool, n: number, state: string, acceptedAt: number | null, o: Record<string, unknown> = {}) =>
+    ins(pool, "tx_lifecycle", { tx_hash: hex(100 + n), state, accepted_at: acceptedAt === null ? null : at(acceptedAt), updated_at: at(NOW - 1000 * n), ...o });
+  const summary = async (pool: Pool, lostSince: number | null) => {
+    const api = createApi({ config, reth: {} as never, ledger: {} as never, chain: createChainDb(pool), stats: createStatsRest(pool, { lostSince }), now: () => NOW });
+    return body(await api("GET", "/api/stats/summary?window=1h"));
+  };
+  it("does not count or list a lost transaction accepted before it, and says since when; its own state is not touched", async () => {
+    const e = await makeDatabase();
+    try {
+      await base(e.pool);
+      await life(e.pool, 1, "lost", Date.UTC(2026, 9, 27, 10), { state_reason: "closed by hand" });
+      await life(e.pool, 2, "lost", Date.UTC(2026, 9, 27, 23, 59, 59));
+      await life(e.pool, 3, "lost", SINCE, { state_reason: "at the start" }); // accepted exactly at it: counted
+      await life(e.pool, 4, "lost", Date.UTC(2026, 10, 3));
+      await life(e.pool, 5, "lost", null, { updated_at: at(Date.UTC(2026, 10, 5)) }); // no acceptance time, lost after the start: it goes by when it was lost, so it counts
+      await life(e.pool, 7, "lost", null, { updated_at: at(Date.UTC(2026, 9, 20)) }); // no acceptance time, lost before the start: left out
+      await life(e.pool, 6, "dropped", Date.UTC(2026, 9, 1)); // dropped ones are not lost ones: not filtered
+      const all = await summary(e.pool, null);
+      expect(all.lost).toMatchObject({ total: 6, since: null });
+      expect(all.dropped.total).toBe(1);
+      const s = await summary(e.pool, SINCE);
+      same(s.lost, F.statsLost);
+      expect(s.lost.total).toBe(3);
+      expect(s.lost.since).toBe(new Date(SINCE).toISOString());
+      expect(s.lost.listed.map((x: { txHash: string }) => x.txHash).sort()).toEqual([hex(103), hex(104), hex(105)].map((h) => h.replace("\\x", "0x")).sort());
+      expect(s.dropped.total).toBe(1);
+      const row = (await e.pool.query("select state from tx_lifecycle where tx_hash = $1", [hex(101)])).rows[0];
+      expect(row.state).toBe("lost");
     } finally { await e.drop(); }
   });
 });

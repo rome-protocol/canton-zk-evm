@@ -1,0 +1,21 @@
+[profile.default]
+src = "src"
+test = "test"
+out = "out"
+libs = ["lib"]
+# Our sources pin solc 0.8.28 like gateway/Gateway.sol; the T-REX and ONCHAINID test dependencies pin 0.8.17, so each file is compiled with the version it names.
+auto_detect_solc = true
+evm_version = "cancun"
+optimizer = true
+optimizer_runs = 200
+cbor_metadata = false
+bytecode_hash = "none"
+# The tests deploy the gateway from ../gateway.
+allow_paths = ["../gateway"]
+fs_permissions = [{ access = "read", path = "out" }, { access = "read", path = "lib/agglayer-contracts/compiled-contracts" }]
+
+[fuzz]
+runs = 256
+
+[lint]
+lint_on_build = false

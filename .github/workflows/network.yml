@@ -96,8 +96,22 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      - name: One transaction and two, with a participant that lacks the package
+      - name: One transaction and two, and the accept inside a block-like choice, with a participant that lacks the package
         run: tests/canton_vetting_view.sh
+
+  # The held deposit on the pinned Canton (tests/canton_held_withdraw.sh): 0.7.0 contracts used under 0.8.0 with the sender's participant lacking Rome's package, and a withdraw before the block
+  # refused with the head unchanged and the coin back with the sender. The chain package is the stub form, built from this source and from the commit of 0.7.0.
+  canton-held-withdraw:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: A transfer held and accepted inside the block, and a withdraw before it
+        run: tests/canton_held_withdraw.sh
 
   # The persistent network for real: Canton in PostgreSQL (the pinned image), one Advance, then Canton killed and the database stopped
   # as a reboot would, and both started again the way network/restart.sh does. The chain must be the same contract at the same head.

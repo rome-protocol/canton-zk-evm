@@ -5,6 +5,12 @@ import { usualProof } from "../stats.ts";
 export interface FaucetInfo {
   on: boolean; address: string | null; balance: string | null; amount: string; perAddressSeconds: number;
   perIpSeconds?: number; maxPerHour?: number;
+  /** True when the faucet gives each address its coins once, ever; `perAddressSeconds` then says nothing. Absent from a server that does not say it. */
+  oncePerAddress?: boolean;
+  /** True when a limit by network is on, so the page names the data it comes from. Absent from a server that does not say it. */
+  networkLimits?: boolean;
+  /** Where an address that already got its coins is sent (the Swap), or null. Absent from a server that does not say it. */
+  swapUrl?: string | null;
   /** How many requests are waiting for a batch. */
   queue?: number;
   /** The final head the balance was read at; null when none could be named (the balance is then the newest block's, which may not be final). Absent from a server that does not say it. */
@@ -18,7 +24,9 @@ export interface FaucetInfo {
   /** The builder grant (sign in with GitHub for a larger amount): on or off, and its amount (smallest unit), period, minimum account age and daily cap. Absent from a server that does not say it. */
   builder?: { on: boolean; amount: string | null; perAccountSeconds: number | null; minAccountAgeDays: number | null; maxPerDay: number | null };
   /** The human check, when the faucet asks for one: the script to load and the key to give it. */
-  captcha?: { siteKey: string; scriptUrl: string; widgetClass: string } | null;
+  captcha?: { siteKey: string; scriptUrl: string; widgetClass: string; action?: string | null } | null;
+  /** The one-time pass this opening of the page is given, when the faucet asks for one: the widget's cData, and sent back with the claim. Absent when the faucet asks for none. */
+  pagePass?: string;
 }
 
 /** Where a ticket is: waiting for a batch, sent and not final, final on Canton, or failed. */
@@ -39,6 +47,8 @@ export interface Ticket {
 export type CoinResult =
   | { kind: "queued"; ticket: string; position: number; to: string; amount: string }
   | { kind: "limit"; which: "address" | "ip" | "hour" | "checks"; waitSeconds: number | null; message: string }
+  | { kind: "once"; message: string; swapUrl: string | null }
+  | { kind: "blocked"; message: string; signIn: string | null }
   | { kind: "full"; waitSeconds: number | null; message: string }
   | { kind: "captcha"; message: string }
   | { kind: "problem"; message: string };
@@ -55,8 +65,8 @@ export interface TxTimes { nonce: number | null; acceptedAt: string | null; proo
 export interface FaucetClient {
   /** Throws an Error with a message fit to show when the faucet's information cannot be read. */
   info(): Promise<FaucetInfo>;
-  /** Never throws: every outcome is a result. `captcha` is the human check's token, when the faucet asks for one. */
-  request(address: string, captcha?: string): Promise<CoinResult>;
+  /** Never throws: every outcome is a result. `captcha` is the human check's token, when the faucet asks for one, and `pagePass` the page's pass, when the faucet gave one. */
+  request(address: string, captcha?: string, pagePass?: string): Promise<CoinResult>;
   /** Never throws. */
   ticket(id: string): Promise<TicketResult>;
   /** The newest final payouts from the faucet's address, newest first; null when they cannot be read just now. Never throws. */
@@ -103,8 +113,8 @@ export function createFaucetClient(fetchFn: typeof fetch = (...args) => fetch(..
       return answer.body as unknown as FaucetInfo;
     },
 
-    async request(address, captcha) {
-      const answer = await read(fetchFn, "/api/faucet", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(captcha ? { address, captcha } : { address }) });
+    async request(address, captcha, pagePass) {
+      const answer = await read(fetchFn, "/api/faucet", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ address, ...(captcha ? { captcha } : {}), ...(pagePass ? { pagePass } : {}) }) });
       if (!answer) return { kind: "problem", message: UNREACHABLE };
       const { status, body, wait } = answer;
       if (status === 202) {
@@ -112,12 +122,21 @@ export function createFaucetClient(fetchFn: typeof fetch = (...args) => fetch(..
           ? { kind: "queued", ticket: body.ticket, position: body.position, to: body.to, amount: body.amount }
           : { kind: "problem", message: UNREADABLE };
       }
+      if (status === 429 && body.reason === "once") {
+        // The answer to an address that already got its coins has no wait. A link is kept only if it is an https address.
+        return { kind: "once", message: message(body, "This address already got its coins from the faucet."), swapUrl: typeof body.swapUrl === "string" && /^https:\/\//.test(body.swapUrl) ? body.swapUrl : null };
+      }
+      if (status === 403 && body.reason === "network-blocked") {
+        // The way to the GitHub sign-in is kept only as the explorer's own start path.
+        return { kind: "blocked", message: message(body, "The faucet is not available from your network."), signIn: typeof body.signIn === "string" && /^\/api\/faucet\/github\/start\?address=0x[0-9a-f]{40}$/.test(body.signIn) ? body.signIn : null };
+      }
       if (status === 429) {
         const which = body.reason === "net" ? "ip" : body.reason === "address" || body.reason === "ip" || body.reason === "checks" ? body.reason : "hour";   // a network's limit is a per-client one, as the page words it
         return { kind: "limit", which, waitSeconds: wait, message: message(body, "Try again later.") };
       }
       if (status === 503 && body.reason === "queue") return { kind: "full", waitSeconds: wait, message: message(body, "The line is full. Try again in a little while.") };
-      if (status === 403 && body.reason === "captcha") return { kind: "captcha", message: message(body, "Complete the human check first.") };
+      // A claim without a good page pass is worded and shown like a human check that was not passed.
+      if (status === 403 && (body.reason === "captcha" || body.reason === "page-pass")) return { kind: "captcha", message: message(body, "Complete the human check first.") };
       return { kind: "problem", message: message(body, UNREADABLE) };
     },
 

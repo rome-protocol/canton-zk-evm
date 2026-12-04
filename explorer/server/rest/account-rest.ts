@@ -68,7 +68,7 @@ export interface TransferFilter { token?: string | null; standard?: TokenStandar
 /** The two NFT standards as one filter of an address's transfers: a transfer with a token id, whichever of them it is. */
 export type NftGroup = "nft";
 /** What an address holds of a token (of one id for an NFT), as of `updatedBlock`, the block it last moved. */
-export interface Holding { token: string; standard: string; name: string | null; symbol: string | null; decimals: number | null; totalSupply: string | null; tokenId: string; value: string; updatedBlock: number }
+export interface Holding { token: string; standard: string; name: string | null; symbol: string | null; decimals: number | null; totalSupply: string | null; tokenId: string; value: string; updatedBlock: number; logo: string | null }
 export interface CoinPoint { block: number; balance: string }
 /** Shown with a partial match: the library lets the metadata (the CBOR at the end of the code, and of any contract embedded in it) differ from the compile. */
 export const PARTIAL_MATCH_NOTE = "Partial match: the metadata differs from this compile. Code that reads its own or another contract's code (type(X).creationCode/runtimeCode, codecopy, extcodecopy, address(this).code) may act differently from this source's compile; only a full match is byte-for-byte.";
@@ -107,6 +107,12 @@ export interface TokenItem {
   creator: string | null; creationBlock: number | null; createdAt: string | null; verified: boolean;
   /** A warning the explorer shows beside the token (it carries a symbol that is Rome's own, and is not it); null for any other token. */
   warning: string | null;
+  /** The path of the token's logo on this site; null for a token with none, and for one that has a warning. */
+  logo: string | null;
+  /** True for an ERC-3643 token (a T-REX token the explorer indexed, or one the `EXPLORER_RWA_ASSETS` setting lists) when `EXPLORER_RWA` is on; always false when it is off. Its `standard` stays ERC-20: that is the shape of its transfers. */
+  erc3643: boolean;
+  /** True when `EXPLORER_RWA` is on and the setting lists the token, so `/api/rwa/{token}` answers for it; false otherwise (a T-REX token the setting does not list is `erc3643` with no view). */
+  rwaView: boolean;
 }
 /**
  * The gateway's custody of a registered token on Canton (`gateway_tokens`): base units of 10 decimals, and the token's own `supply` (its base units) read at the same
@@ -123,8 +129,8 @@ export interface TokenDetail extends TokenItem { totalSupplyBlock: number | null
 export interface HolderItem { holder: string; tokenId: string; value: string; updatedBlock: number }
 export interface LegListItem { block: number; txHash: string | null; legIndex: number; txIndex: number; logIndex: number; kind: string; gateway: string | null; twin: "lock" | "release" | null; legId: string; token: string; account: string; amount: string; party: string | null }
 /** What is known of an address for showing it by name; a null name is a name nothing holds, and `kind` is "account" for an address no contract or token row names. */
-export interface LabelItem { address: string; name: string | null; symbol: string | null; kind: "token" | "contract" | "account" | null; standard: string | null; decimals: number | null; verified: boolean; warning: string | null }
-export interface NameMatch { kind: "token" | "contract"; name: string | null; symbol: string | null; address: string; warning: string | null }
+export interface LabelItem { address: string; name: string | null; symbol: string | null; kind: "token" | "contract" | "account" | null; standard: string | null; decimals: number | null; verified: boolean; warning: string | null; logo: string | null }
+export interface NameMatch { kind: "token" | "contract"; name: string | null; symbol: string | null; address: string; warning: string | null; logo: string | null }
 
 export type AccountRest = ReturnType<typeof createAccountRest>;
 
@@ -140,8 +146,10 @@ export const transferCountSql = (filter: string) =>
     ) u limit $3) k)`;
 
 /** `own` names Rome's own test and load addresses (lowercase address to name): the labels say so, so a reader can tell them from outside use. */
-export function createAccountRest(pool: Pool, own: Readonly<Record<string, string>> = {}, lookalikes: Readonly<Record<string, string>> = LOOKALIKES) {
+export function createAccountRest(pool: Pool, own: Readonly<Record<string, string>> = {}, lookalikes: Readonly<Record<string, string>> = LOOKALIKES, logos: Readonly<Record<string, string>> = {}, erc3643: { on: boolean; listed: ReadonlySet<string> } = { on: false, listed: new Set() }) {
   const warningOf = (address: string): string | null => lookalikes[address] ?? null;
+  /** A token's logo, by its address: none for a token that carries a warning, even when the setting names it, so a lookalike never wears the logo of the token it imitates. */
+  const logoOf = (address: string): string | null => (lookalikes[address] ? null : logos[address] ?? null);
   async function query(sql: string, values: unknown[] = []): Promise<Row[]> {
     try {
       return (await pool.query(sql, values)).rows;
@@ -195,7 +203,7 @@ export function createAccountRest(pool: Pool, own: Readonly<Record<string, strin
     const items = rows.map((r): LabelItem => ({
       address: hex(r.address), name: r.token_name ?? r.contract_name, symbol: r.symbol,
       kind: r.is_token ? "token" : r.is_contract || r.seen_contract || r.is_created ? "contract" : r.is_seen ? "account" : null,
-      standard: r.standard, decimals: num(r.decimals), verified: r.verified === true, warning: warningOf(hex(r.address)),
+      standard: r.standard, decimals: num(r.decimals), verified: r.verified === true, warning: warningOf(hex(r.address)), logo: r.is_token ? logoOf(hex(r.address)) : null,
     }));
     // An address Rome names as its own test or load account is an account with that name, unless the index says it is a token or a contract (the index's name stays then).
     return items.map((l) => { const mine = l.kind === null || l.kind === "account" ? own[l.address] : undefined; return mine ? { ...l, name: mine, kind: "account" } : l; });
@@ -343,7 +351,7 @@ export function createAccountRest(pool: Pool, own: Readonly<Record<string, strin
        where b.holder = $1 and b.value > 0 and ($2::bytea is null or (b.token, b.token_id) > ($2::bytea, $3::numeric)) order by b.token, b.token_id limit $4`,
       [bytes(a), token === null ? null : bytes(token as string), id, limit + 1],
     );
-    return rows.map((r) => ({ token: hex(r.token), standard: r.standard, name: r.name, symbol: r.symbol, decimals: num(r.decimals), totalSupply: r.total_supply, tokenId: r.token_id, value: r.value, updatedBlock: Number(r.updated_block) }));
+    return rows.map((r) => ({ token: hex(r.token), standard: r.standard, name: r.name, symbol: r.symbol, decimals: num(r.decimals), totalSupply: r.total_supply, tokenId: r.token_id, value: r.value, updatedBlock: Number(r.updated_block), logo: logoOf(hex(r.token)) }));
   }
 
   /** The balance after each block that moved it, newest first, after the key (block). */
@@ -467,26 +475,29 @@ export function createAccountRest(pool: Pool, own: Readonly<Record<string, strin
   }
 
   const tokenSelect = `tk.address, tk.standard, tk.name, tk.symbol, tk.decimals, tk.total_supply::text as total_supply, tk.total_supply_block, tk.holder_count, tk.transfer_count, tk.first_transfer_block, tk.metadata_status, tk.gateway_wrapped, tk.balance_mode,
-    c.creator, c.creation_block, c.verified_source is not null as verified, extract(epoch from cb.timestamp)::bigint as created_ts`;
+    c.creator, c.creation_block, c.verified_source is not null as verified, extract(epoch from cb.timestamp)::bigint as created_ts${erc3643.on ? ", exists (select 1 from proxies p where p.proxy = tk.address and p.kind = 'trex') as trex" : ""}`;
   // Every token is a contract (the foreign key), so the first join always has its row; a contract of the genesis state has no creation block, so no block row.
   const tokenFrom = "from tokens tk join contracts c on c.address = tk.address left join blocks cb on cb.number = c.creation_block";
   const tokenItem = (r: Row): TokenItem => ({
     address: hex(r.address), standard: r.standard, name: r.name, symbol: r.symbol, decimals: num(r.decimals), totalSupply: r.total_supply, holderCount: Number(r.holder_count),
     transferCount: Number(r.transfer_count), firstTransferBlock: Number(r.first_transfer_block), gatewayWrapped: r.gateway_wrapped, metadataStatus: r.metadata_status,
     creator: hexOrNull(r.creator), creationBlock: num(r.creation_block), createdAt: r.created_ts === null || r.created_ts === undefined ? null : new Date(Number(r.created_ts) * 1000).toISOString(), verified: r.verified === true,
-    warning: warningOf(hex(r.address)),
+    warning: warningOf(hex(r.address)), logo: logoOf(hex(r.address)),
+    // Only a T-REX token has a proxy of that kind among the tokens (the identity proxies and the registries emit no Transfer), so the proxy kind says it, and the setting names the ones that are not proxies.
+    erc3643: erc3643.on && (r.trex === true || erc3643.listed.has(hex(r.address))),
+    rwaView: erc3643.on && erc3643.listed.has(hex(r.address)),
   });
 
   /**
    * The token list: most holders, most transfers, or newest (by the block of its first transfer), then by address, after the key; of one standard and/or only the tokens the gateway wrapped
-   * when asked. `order` "asc" reads the same list from its other end (the key is then the one the page before it left), for the last page: each index is read backward.
+   * when asked, or only the ERC-3643 ones (`rwa`: the tokens whose `erc3643` is true; none while the ERC-3643 switch is off). `order` "asc" reads the same list from its other end (the key is then the one the page before it left), for the last page: each index is read backward.
    */
-  async function tokens(sort: TokenSort, before: Key | null, limit: number, standard: TokenStandard | null = null, gateway = false, order: "desc" | "asc" = "desc"): Promise<TokenItem[]> {
+  async function tokens(sort: TokenSort, before: Key | null, limit: number, standard: TokenStandard | null = null, gateway = false, order: "desc" | "asc" = "desc", rwa = false): Promise<TokenItem[]> {
     const column = { holders: "tk.holder_count", transfers: "tk.transfer_count", newest: "tk.first_transfer_block" }[sort];
     const [x, y] = before ?? [null, null];
     const [past, dir] = order === "desc" ? ["<", "desc"] : [">", "asc"];
     const values: unknown[] = [x, y === null ? null : bytes(y as string), limit + 1];
-    const more = [standard === null ? "" : (values.push(standard), `and tk.standard = $${values.length}`), gateway ? "and tk.gateway_wrapped" : ""].filter(Boolean).join(" ");
+    const more = [standard === null ? "" : (values.push(standard), `and tk.standard = $${values.length}`), gateway ? "and tk.gateway_wrapped" : "", rwa ? `and ${trexTest(values)}` : ""].filter(Boolean).join(" ");
     const rows = await query(
       `select ${tokenSelect} ${tokenFrom} where ($1::bigint is null or (${column}, tk.address) ${past} ($1::bigint, $2::bytea)) ${more} order by ${column} ${dir}, tk.address ${dir} limit $3`,
       values,
@@ -494,13 +505,25 @@ export function createAccountRest(pool: Pool, own: Readonly<Record<string, strin
     return rows.map(tokenItem);
   }
 
-  /** How many tokens each standard has, and how many of those the gateway wrapped (a standard with none is 0), from one grouped count of the tokens table, which is small: the list's tabs and totals. */
-  async function tokenCounts(): Promise<{ counts: Record<TokenStandard, number>; gateway: Record<TokenStandard, number> }> {
-    const counts = { "ERC-20": 0, "ERC-721": 0, "ERC-1155": 0 }, gateway = { "ERC-20": 0, "ERC-721": 0, "ERC-1155": 0 };
-    for (const r of await query("select standard, count(*) as n, count(*) filter (where gateway_wrapped) as g from tokens group by standard")) {
-      if (r.standard in counts) { counts[r.standard as TokenStandard] = Number(r.n); gateway[r.standard as TokenStandard] = Number(r.g); }
+  /**
+   * The SQL test for "this token is an ERC-3643", the same as `erc3643` in an item: it has a T-REX proxy among the indexer's proxies, or the setting lists it. The listed addresses are added to `values`,
+   * the query's parameters. With the switch off no token is one, and the proxies table is not asked.
+   */
+  function trexTest(values: unknown[], alias = "tk"): string {
+    if (!erc3643.on) return "false";
+    values.push([...erc3643.listed].map(bytes));
+    return `(exists (select 1 from proxies p where p.proxy = ${alias}.address and p.kind = 'trex') or ${alias}.address = any($${values.length}::bytea[]))`;
+  }
+
+  /** How many tokens each standard has, how many of those the gateway wrapped and how many are ERC-3643 (a standard with none is 0), from one grouped count of the tokens table, which is small: the list's tabs and totals. */
+  async function tokenCounts(): Promise<{ counts: Record<TokenStandard, number>; gateway: Record<TokenStandard, number>; erc3643: Record<TokenStandard, number> }> {
+    const zero = () => ({ "ERC-20": 0, "ERC-721": 0, "ERC-1155": 0 });
+    const counts = zero(), gateway = zero(), rwa = zero(), values: unknown[] = [];
+    const isRwa = trexTest(values, "tokens");
+    for (const r of await query(`select standard, count(*) as n, count(*) filter (where gateway_wrapped) as g, count(*) filter (where ${isRwa}) as r from tokens group by standard`, values)) {
+      if (r.standard in counts) { counts[r.standard as TokenStandard] = Number(r.n); gateway[r.standard as TokenStandard] = Number(r.g); rwa[r.standard as TokenStandard] = Number(r.r); }
     }
-    return { counts, gateway };
+    return { counts, gateway, erc3643: rwa };
   }
 
   async function token(a: string): Promise<TokenDetail | undefined> {
@@ -627,13 +650,13 @@ export function createAccountRest(pool: Pool, own: Readonly<Record<string, strin
        order by exists (select 1 from canton_twins tw where tk.address = tw.token) desc, (tk.address = any($3::bytea[]) or (not tk.gateway_wrapped and tk.symbol is not null and exists (select 1 from tokens o where o.gateway_wrapped and lower(o.symbol) = lower(tk.symbol)))) asc, tk.holder_count desc, tk.address limit $2`,
       [like, limit, flagged],
     );
-    const matches: NameMatch[] = found.map((r) => ({ kind: "token", name: r.name, symbol: r.symbol, address: hex(r.address), warning: warningOf(hex(r.address)) }));
+    const matches: NameMatch[] = found.map((r) => ({ kind: "token", name: r.name, symbol: r.symbol, address: hex(r.address), warning: warningOf(hex(r.address)), logo: logoOf(hex(r.address)) }));
     if (matches.length < limit) {
       const contracts = await query(
         "select c.address, c.name from contracts c where c.name ilike $1 and c.verified_source is not null and not exists (select 1 from tokens t where t.address = c.address) order by c.interaction_count desc, c.address limit $2",
         [like, limit - matches.length],
       );
-      matches.push(...contracts.map((r): NameMatch => ({ kind: "contract", name: r.name, symbol: null, address: hex(r.address), warning: null })));
+      matches.push(...contracts.map((r): NameMatch => ({ kind: "contract", name: r.name, symbol: null, address: hex(r.address), warning: null, logo: null })));
     }
     return matches;
   }

@@ -10,7 +10,7 @@ export const FIELDS = {
   status: ["chainId", "chainName", "networkName", "coin", "pins", "ok", "starting", "problems", "evm", "canton", "final", "proving", "latest", "signers", "faucet", "publicRpc", "rpcMinTipWei", "ownTraffic", "swapUrl", "bridgeUrl", "notice", "notices", "indexHead", "indexLag", "deriveCursor", "chainInstance", "paidPath"],
   /** The paid path in /api/status, while the buy worker is on: the price and the least buy (Canton Coin, plain decimal text), the party to send to, and `open` or `sold out`. */
   paidPath: ["price", "minBuy", "party", "state"],
-  coin: ["symbol", "decimals"],
+  coin: ["symbol", "decimals", "logo"],
   /** A notice in /api/status while there is one: the text and the two times of the planned work, and the level ("major") and the link when it has them. */
   notice: ["text", "startsAt", "endsAt"],
   noticeLink: ["url", "label"],
@@ -34,8 +34,8 @@ export const FIELDS = {
   signers: ["operator", "confirmer"],
   faucet: ["on"],
   /** What the faucet shows about itself, and what it answers a request with. */
-  faucetInfo: ["on", "address", "balance", "balanceBlock", "amount", "perAddressSeconds", "perIpSeconds", "maxPerHour", "queue", "batch", "sentToday", "finalToday", "beingProven", "captcha", "builder"],
-  faucetCaptcha: ["siteKey", "scriptUrl", "widgetClass"],
+  faucetInfo: ["on", "address", "balance", "balanceBlock", "amount", "perAddressSeconds", "oncePerAddress", "networkLimits", "swapUrl", "perIpSeconds", "maxPerHour", "queue", "batch", "sentToday", "finalToday", "beingProven", "captcha", "builder"],
+  faucetCaptcha: ["siteKey", "scriptUrl", "widgetClass", "action"],
   /** What a request is answered with: a ticket, and its place in line. */
   faucetQueued: ["ticket", "position", "to", "amount"],
   /** Where a ticket is. */
@@ -58,8 +58,9 @@ export const FIELDS = {
   log: ["address", "topics", "data"],
   /** Where a transaction has been, from the producer's journal and the API: null when no row is kept for it. */
   lifecycle: ["state", "reason", "acceptedAt", "acceptedVia", "includedAt", "attempts", "leftOutReason", "proofStartedAt", "proofEndedAt", "submittedAt", "committedAt", "finalAt", "finalBlock", "timeToFinalMs"],
-  /** The attempts that are not final, and reth's pool count from the producer's latest sample. */
-  inFlight: ["final", "attempts", "poolWaiting", "transactions"],
+  /** The attempts that are not final, reth's pool count from the producer's latest sample, the journal's pending count and the newest transactions that are not final. */
+  inFlight: ["final", "attempts", "poolWaiting", "pending", "transactions"],
+  pendingCount: ["count", "at"],
   inFlightTx: ["hash", "stage", "at"],
   inFlightAttempt: ["number", "strategy", "cutReason", "stage", "txCount", "poolWaiting", "cutAt", "builtAt", "proofStartedAt", "proofEndedAt", "submittedAt", "answeredAt", "outcome"],
   poolSample: ["waiting", "at"],
@@ -75,7 +76,7 @@ export const REST_FIELDS = {
   /** A page of a list that stage 2 fills: `derived` is false while the derive cursor has not reached the block, and the list is then empty, not final. */
   derivedPage: ["derived", "items", "next"],
   /** The token list: the page, the list's own total and each standard's count. */
-  tokenPage: ["derived", "items", "next", "total", "counts", "gatewayCount"],
+  tokenPage: ["derived", "items", "next", "total", "counts", "gatewayCount", "erc3643Count"],
   /** The newest transactions: a page, with how many the chain holds (from the rollups; null when they cannot say, and for a filtered list) and when that was counted to. */
   txPage: ["items", "next", "total", "totalAsOfBlock", "totalAsOf"],
   blockItem: ["number", "hash", "timestamp", "txCount", "gasUsed", "gasLimit", "miner", "legsCount", "baseFee", "updateId", "recordTime", "proofSeconds", "finalSeconds", "commitSeconds"],
@@ -90,7 +91,7 @@ export const REST_FIELDS = {
   /** `amount` is in the token's base units; `decimals` (null where the token's metadata is not held) says how to show it. */
   tokenMove: ["token", "amount", "tokenId", "standard", "decimals"],
   /** What is known of an address for showing it by name: nothing here is guessed, and an address nothing is known of has a null name and symbol. */
-  label: ["address", "name", "symbol", "kind", "standard", "decimals", "verified", "warning"],
+  label: ["address", "name", "symbol", "kind", "standard", "decimals", "verified", "warning", "logo"],
   labels: ["items"],
   /** One transaction: what the pages already have, with the stage 2 fields (null until the block is derived), its place in its block, and the fee caps the sender signed. */
   txDetail: [...FIELDS.tx.filter((f) => f !== "logs"), "derived", "callCount", "revertReason", "index", "maxFeePerGas", "maxPriorityFeePerGas"],
@@ -131,7 +132,7 @@ export const REST_FIELDS = {
   /** A token transfer of an address or of a token, with the transaction it is in. */
   tokenTransferItem: ["txHash", "block", "txIndex", "logIndex", "batchIndex", "methodId", "creation", "timestamp", "token", "standard", "from", "to", "amount", "tokenId"],
   /** What an address holds of one token (or of one id of an ERC-1155), as of the block it last moved. */
-  holding: ["token", "standard", "name", "symbol", "decimals", "totalSupply", "tokenId", "value", "updatedBlock"],
+  holding: ["token", "standard", "name", "symbol", "decimals", "totalSupply", "tokenId", "value", "updatedBlock", "logo"],
   coinPoint: ["block", "balance"],
   /** The contract list: the page, the list's own total and the count of each filter (all, verified, not verified), whatever is asked. */
   contractPage: ["derived", "items", "next", "total", "counts"],
@@ -148,9 +149,9 @@ export const REST_FIELDS = {
     "license", "settings", "files", "abi", "constructorArgs", "libraries", "verifiedAt", "matchNote", "method", "tool",
   ],
   sourceFile: ["path", "content"],
-  tokenItem: ["address", "standard", "name", "symbol", "decimals", "totalSupply", "holderCount", "transferCount", "firstTransferBlock", "gatewayWrapped", "metadataStatus", "creator", "creationBlock", "createdAt", "verified", "warning"],
+  tokenItem: ["address", "standard", "name", "symbol", "decimals", "totalSupply", "holderCount", "transferCount", "firstTransferBlock", "gatewayWrapped", "metadataStatus", "creator", "creationBlock", "createdAt", "verified", "warning", "logo", "erc3643", "rwaView"],
   tokenDetail: [
-    "address", "standard", "name", "symbol", "decimals", "totalSupply", "holderCount", "transferCount", "firstTransferBlock", "gatewayWrapped", "metadataStatus", "creator", "creationBlock", "createdAt", "verified", "warning",
+    "address", "standard", "name", "symbol", "decimals", "totalSupply", "holderCount", "transferCount", "firstTransferBlock", "gatewayWrapped", "metadataStatus", "creator", "creationBlock", "createdAt", "verified", "warning", "logo", "erc3643", "rwaView",
     "totalSupplyBlock", "balanceMode", "derived", "canton", "twin",
   ],
   /** What the gateway holds on Canton of a registered token's instrument and the token's supply, both read at one block (the custody at the ledger offset of its record): the instrument is public, no holding, owner or contract is. */
@@ -162,8 +163,30 @@ export const REST_FIELDS = {
   twinVault: ["address", "codeHash"],
   twinLine: ["token", "symbol", "name", "decimals", "supply", "vaultBalance", "matched", "locks", "releases", "through"],
   twinCanton: ["token", "symbol", "name", "decimals", "instrumentAdmin", "instrumentId", "custody", "custodyDecimals", "holdings", "openReceipts", "openPayouts", "supply", "supplyBlock", "matched", "ledgerOffset", "readAt"],
+  /** The ERC-3643 view of an issuer's token (`EXPLORER_RWA`): its own state and its registries', and what their logs and calls say. Nothing here is personal data: wallets, identities and agents are public on the chain. */
+  rwaView: [
+    "token", "through", "kycProvider", "name", "symbol", "decimals", "totalSupply", "owner", "paused", "version", "onchainId", "identityRegistry", "claimTopics", "trustedIssuers", "compliance", "agents", "frozen", "forcedTransfers", "recoveries",
+  ],
+  rwaProvider: ["name", "url"],
+  rwaRegistry: ["address", "owner", "storage", "topicsRegistry", "issuersRegistry", "registered", "agents", "changes"],
+  rwaAgent: ["address", "label"],
+  rwaIssuer: ["address", "topics"],
+  rwaCompliance: ["address", "modules"],
+  rwaChange: ["block", "txHash", "wallet", "identity", "kind"],
+  rwaFreeze: ["wallet", "frozen", "partial"],
+  rwaForced: ["block", "txHash", "by", "from", "to", "amount"],
+  rwaRecovery: ["block", "txHash", "lost", "wallet", "identity"],
+  /** The backing card: the Canton lock net of what is in transit, the wrapped token, the token on each chain with its cap, what is on the way, and each sum with whether it holds. */
+  rwaBacking: ["token", "through", "status", "canton", "wrapped", "chains", "flights", "ccip", "checks"],
+  rwaCanton: ["custody", "custodyDecimals", "openReceipts", "openPayouts", "fundedClaims", "net", "supply", "supplyBlock", "readAt"],
+  rwaWrapped: ["address", "decimals", "totalSupply", "inGate"],
+  rwaChain: ["name", "ostia", "decimals", "supply", "net", "cap", "error"],
+  rwaCap: ["module", "feed", "channels", "answer"],
+  rwaFlight: ["chain", "out", "back"],
+  rwaCcip: ["inFlight"],
+  rwaCheck: ["id", "ok", "text"],
   deposits: ["items"],
-  deposit: ["depositId", "token", "symbol", "instrumentId", "amount", "amountDecimals", "createdAt"],
+  deposit: ["depositId", "token", "symbol", "instrumentId", "amount", "amountDecimals", "createdAt", "held"],
   payout: ["id", "status", "token", "symbol", "instrumentId", "amount", "amountDecimals", "createdAt", "until", "paidAt"],
   twinLeg: ["block", "txHash", "legId", "twin", "token", "symbol", "amount", "updateId"],
   holder: ["holder", "tokenId", "value", "updatedBlock"],
@@ -178,7 +201,7 @@ export const REST_FIELDS = {
   swapClaim: ["block", "txHash", "legIndex", "updateId", "recordTime"],
   /** What a search found: the page to open, and, for a name, the matches (at most ten). */
   search: ["path", "matches"],
-  searchMatch: ["kind", "name", "symbol", "address", "warning", "path"],
+  searchMatch: ["kind", "name", "symbol", "address", "warning", "logo", "path"],
   /** /api/stats/summary: the numbers of design section 8 over a window, and what is live now. Each nested object has the list below it. */
   statsSummary: [
     "window", "rows", "from", "to", "asOf", "dataSince", "tps", "blockTime", "timeToFinal", "proofTime", "commitTime", "served", "txsPerBlock", "blocks", "txs", "attempts", "fullness",
@@ -211,7 +234,8 @@ export const REST_FIELDS = {
   statsPool: ["waiting", "at", "ageSeconds"],
   statsOpen: ["normal", "slow", "stuck", "beingProven", "waiting", "noAcceptanceTime", "slowAfterSeconds", "stuckAfterSeconds", "listed"],
   statsStuckItem: ["txHash", "state", "ageSeconds", "acceptedAt"],
-  statsLost: ["window", "total", "listed"],
+  statsLost: ["window", "total", "listed", "since"],
+  statsDropped: ["window", "total", "listed"],
   statsLostItem: ["txHash", "state", "reason", "at"],
   statsReplaced: ["window", "total"],
   statsCutting: ["strategy", "since"],

@@ -13,15 +13,24 @@ export interface FaucetState {
   ips: [string, number][];
   hourly: number[];
   tickets: Ticket[];
+  /** The page passes used and not yet past their time: the random part of the pass, and when it stops being accepted (milliseconds). Only a file keeps them here; the database has a table. */
+  pagePasses?: [string, number][];
 }
 
 /** How much of the past the faucet needs in memory: the windows of its limits. */
 export interface LoadWindow { now: number; addressMs: number; ipMs: number; max: number }
 /** `builder` is present for a builder grant: the ticket's `account` is then limited once per `accountMs` (so is its address, among builder grants), and `maxPerDay` grants are given in a day. */
-export interface ClaimRules { addressMs: number; ipMs: number; maxPerHour: number; builder?: { accountMs: number; maxPerDay: number } }
-export type ClaimRefusal = "address" | "ip" | "hour" | "account" | "builder-address" | "day";
-/** Why a request was turned away and counted: a limit, or a human check that failed. */
-export type Refused = ClaimRefusal | "captcha";
+export interface ClaimRules {
+  addressMs: number; ipMs: number; maxPerHour: number;
+  /** At most this many plain requests with the ticket's AS number (`asn`) in the last hour, all instances together. Absent: no limit by network. */
+  perAsnPerHour?: number;
+  builder?: { accountMs: number; maxPerDay: number };
+  /** One drip per address, ever, for a plain request: the faucet's address. Then `addressMs` does not apply, and an address is used when any counted request holds it (a builder grant too), or the indexed transactions show a successful transfer of coin to it from this address. */
+  once?: string;
+}
+export type ClaimRefusal = "address" | "once" | "ip" | "hour" | "account" | "builder-address" | "day" | "network-hour";
+/** Why a request was turned away and counted: a limit, a human check that failed, a network that is blocked, or a claim that did not come from a visit to the page (no valid page pass). */
+export type Refused = ClaimRefusal | "captcha" | "network-blocked" | "page-pass";
 
 /**
  * Where the faucet keeps its state across a restart: a file when no database is set, the database when one is. The faucet works in
@@ -30,9 +39,11 @@ export type Refused = ClaimRefusal | "captcha";
 export interface FaucetStore {
   load(w: LoadWindow): FaucetState | Promise<FaucetState>;
   /** Writes what changed. Resolves false when the write did not happen (a failure is logged, and the next write tries again); it never throws. The batch that is about to be sent waits for true. */
-  save(tickets: Ticket[], limits: () => Pick<FaucetState, "addresses" | "ips" | "hourly">): Promise<boolean>;
+  save(tickets: Ticket[], limits: () => Pick<FaucetState, "addresses" | "ips" | "hourly" | "pagePasses">): Promise<boolean>;
   /** Checks the limits against every instance's requests and writes the request, in one step. Null when it was taken. */
   claim?(t: Ticket, rules: ClaimRules): Promise<ClaimRefusal | null>;
+  /** Records a page pass as used, for good until `expiresAt` (milliseconds), across every instance. False when it was already recorded. Without it the faucet keeps used passes in memory and in what `save` is given (a file). */
+  usePass?(pass: string, expiresAt: number): Promise<boolean>;
   /** Counts one request turned away at `at` (milliseconds), by reason: a count and nothing else, never the address or the client. It only adds to a count held in memory, so it never waits and never throws; flushRefusals() writes the counts. */
   refused?(reason: Refused, at: number): void;
   /** Writes the counts held in memory, one upsert that adds each (minute, reason) count to its row. It never throws: a count that cannot be written is logged and kept for the next flush. */
@@ -78,6 +89,7 @@ export function fileFaucetStore(file: string): FaucetStore {
           ips: (s.ips ?? []).filter(([a, t]) => typeof a === "string" && Number.isFinite(t)),
           hourly: (s.hourly ?? []).filter(Number.isFinite),
           tickets: (s.tickets ?? []).filter((t) => typeof t.id === "string" && typeof t.to === "string"),
+          pagePasses: (s.pagePasses ?? []).filter(([p, t]) => typeof p === "string" && Number.isFinite(t)),
         };
       } catch {
         console.error(`faucet: ${file} is not a file the faucet wrote, so it starts with no limits`);
@@ -136,9 +148,9 @@ const hexOf = (b: Buffer | null, prefix: boolean): string | null => (b === null 
 interface Row {
   ticket: string; address: Buffer; client_key: Buffer; state: string; reason: string | null; batch_id: string | null; nonce: string | null; tx_hash: Buffer | null;
   signed_raw: Buffer | null; requested_at: Date; final_block: string | null; tries: number; sent_nonce: string | null; watching: boolean; updated_at: Date;
-  amount: string; builder_account: Buffer | null;
+  amount: string; builder_account: Buffer | null; asn: string | null;
 }
-const COLUMNS = "ticket, address, client_key, state, reason, batch_id, nonce, tx_hash, signed_raw, requested_at, final_block, tries, sent_nonce, watching, updated_at, amount, builder_account";
+const COLUMNS = "ticket, address, client_key, state, reason, batch_id, nonce, tx_hash, signed_raw, requested_at, final_block, tries, sent_nonce, watching, updated_at, amount, builder_account, asn";
 
 /** A builder grant carries its account hash and its amount; a plain request carries neither, and has the faucet's amount. */
 function ticketOf(r: Row): Ticket {
@@ -149,6 +161,7 @@ function ticketOf(r: Row): Ticket {
     // The column keeps the payout's nonce for good; the ticket carries it only while the batch is signed and not yet sent.
     nonce: r.nonce === null || (r.state !== "queued" && r.signed_raw === null) ? null : Number(r.nonce), raw: hexOf(r.signed_raw, true), sentNonce: r.sent_nonce === null ? null : Number(r.sent_nonce), watch: r.watching,
     batch: r.batch_id === null ? null : Number(r.batch_id),
+    ...(r.asn !== null ? { asn: Number(r.asn) } : {}),
   };
 }
 
@@ -156,8 +169,8 @@ function ticketOf(r: Row): Ticket {
 const signature = (t: Ticket): string => JSON.stringify([t.status, t.hash ?? null, t.block ?? null, t.reason ?? null, t.tries, t.nonce ?? null, t.raw ?? null, t.sentNonce ?? null, t.watch === true, t.batch ?? null]);
 
 const INSERT = `
-  insert into faucet_requests (ticket, address, client_key, amount, state, reason, batch_id, nonce, tx_hash, signed_raw, counts, requested_at, sent_at, final_at, final_block, tries, sent_nonce, watching, builder_account, updated_at)
-  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, case when $5 in ('sent', 'final') then $13::timestamptz end, case when $5 = 'final' then $13::timestamptz end, $14, $15, $16, $17, $18, now())
+  insert into faucet_requests (ticket, address, client_key, amount, state, reason, batch_id, nonce, tx_hash, signed_raw, counts, requested_at, sent_at, final_at, final_block, tries, sent_nonce, watching, builder_account, asn, updated_at)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, case when $5 in ('sent', 'final') then $13::timestamptz end, case when $5 = 'final' then $13::timestamptz end, $14, $15, $16, $17, $18, $19, now())
   on conflict (ticket) do`;
 /**
  * A row only moves forward: queued, then sent, then final or failed. An instance that lost the lead may still be writing what it knew when it lost it, and
@@ -184,7 +197,7 @@ export function databaseFaucetStore(pool: Pool, amountWei: bigint, now: () => nu
   async function put(c: PoolClient, t: Ticket, keepExisting = false): Promise<[string, string, boolean]> {
     const done = await c.query(INSERT + (keepExisting ? " nothing" : UPDATE), [
       uuidOf(t.id), bytes(t.to), bytes(t.ip) ?? Buffer.alloc(0), (t.amount ?? amountWei.toString()), t.status, t.reason, t.batch ?? null, t.nonce ?? t.sentNonce ?? null, bytes(t.hash), bytes(t.raw),
-      t.status !== "failed", new Date(t.at), new Date(now()), t.status === "final" ? t.block : null, t.tries, t.sentNonce ?? null, t.watch === true, bytes(t.account),
+      t.status !== "failed", new Date(t.at), new Date(now()), t.status === "final" ? t.block : null, t.tries, t.sentNonce ?? null, t.watch === true, bytes(t.account), t.asn ?? null,
     ]);
     return [t.id, signature(t), (done.rowCount ?? 0) > 0];
   }
@@ -244,23 +257,38 @@ export function databaseFaucetStore(pool: Pool, amountWei: bigint, now: () => nu
         return false;
       }
     },
+    async usePass(pass, expiresAt) {
+      const done = await pool.query("insert into faucet_page_passes (pass, expires_at) values ($1, $2) on conflict (pass) do nothing", [pass, new Date(expiresAt)]);
+      return (done.rowCount ?? 0) > 0;
+    },
     async claim(t, r) {
       const copy = { ...t };
       let wrote: [string, string, boolean] | null = null;
+      // A transfer from the faucet's wallet is a fact of the chain that no other request can change, so it is read before the lock that serialises the claims.
+      if (r.once !== undefined && !r.builder) {
+        const { rows } = await pool.query<{ paid: boolean }>(
+          "select exists (select 1 from transactions where to_address = $1 and from_address = $2 and value > 0 and status = 1) as paid",
+          [bytes(t.to), bytes(r.once)],
+        );
+        if (rows[0]!.paid) return "once";
+      }
+      const once = r.once !== undefined && !r.builder;
       const refused = await inTransaction(async (c) => {
         await c.query("select pg_advisory_xact_lock($1, $2)", [LOCK_CLASS, CLAIM_LOCK]);
-        const { rows } = await c.query<{ address: boolean; account: boolean; ip: boolean; hour: string; day: string }>(
-          `select exists (select 1 from faucet_requests where address = $1 and counts and (builder_account is not null) = $6::boolean and requested_at > $2) as address,
+        const { rows } = await c.query<{ address: boolean; account: boolean; ip: boolean; hour: string; asn_hour: string; day: string }>(
+          `select exists (select 1 from faucet_requests where address = $1 and counts and ($9::boolean or ((builder_account is not null) = $6::boolean and requested_at > $2))) as address,
                   ($7::bytea is not null and exists (select 1 from faucet_requests where builder_account = $7 and counts and requested_at > $2)) as account,
                   ($3::bytea <> ''::bytea and exists (select 1 from faucet_requests where client_key = $3 and counts and requested_at > $4)) as ip,
                   (select count(*) from faucet_requests where counts and builder_account is null and requested_at > $5) as hour,
+                  (select count(*) from faucet_requests where $10::bigint is not null and asn = $10::bigint and counts and builder_account is null and requested_at > $5) as asn_hour,
                   (select count(*) from faucet_requests where $6::boolean and counts and builder_account is not null and requested_at > $8) as day`,
-          [bytes(t.to), new Date(t.at - (r.builder?.accountMs ?? r.addressMs)), bytes(t.ip) ?? Buffer.alloc(0), new Date(t.at - r.ipMs), new Date(t.at - 3600_000), r.builder !== undefined, r.builder ? bytes(t.account) : null, new Date(t.at - 86400_000)],
+          [bytes(t.to), new Date(t.at - (r.builder?.accountMs ?? r.addressMs)), bytes(t.ip) ?? Buffer.alloc(0), new Date(t.at - r.ipMs), new Date(t.at - 3600_000), r.builder !== undefined, r.builder ? bytes(t.account) : null, new Date(t.at - 86400_000), once, r.perAsnPerHour !== undefined && !r.builder && t.asn != null ? t.asn : null],
         );
         const s = rows[0]!;
         if (s.account) return "account";
-        if (s.address) return r.builder ? "builder-address" : "address";
+        if (s.address) return r.builder ? "builder-address" : once ? "once" : "address";
         if (s.ip) return "ip";
+        if (r.perAsnPerHour !== undefined && Number(s.asn_hour) >= r.perAsnPerHour) return "network-hour";
         if (!r.builder && Number(s.hour) >= r.maxPerHour) return "hour";
         if (r.builder && Number(s.day) >= r.builder.maxPerDay) return "day";
         wrote = await put(c, copy);
@@ -381,6 +409,7 @@ export function databaseFaucetStore(pool: Pool, amountWei: bigint, now: () => nu
       await pool.query("update faucet_requests set client_key = ''::bytea where client_key <> ''::bytea and requested_at < $1", [new Date(t - CLIENT_HASH_KEPT_MS)]);
       await pool.query("update faucet_requests set builder_account = null where builder_account is not null and requested_at < $1", [new Date(t - CLIENT_HASH_KEPT_MS)]);
       await pool.query("delete from faucet_refusals where minute < $1", [new Date(t - CLIENT_HASH_KEPT_MS)]);
+      await pool.query("delete from faucet_page_passes where expires_at < $1", [new Date(t)]);
       // Settled requests older than 90 days leave only their day's count, in one step so a request is never deleted without being counted.
       await pool.query(
         `with old as (delete from faucet_requests where requested_at < $1 and state in ('final', 'failed') returning requested_at, state)

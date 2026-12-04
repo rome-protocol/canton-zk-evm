@@ -5,6 +5,8 @@ import { parseEther } from "viem";
 import type { PoolConfig } from "pg";
 import { connectionConfig } from "./db/connect.ts";
 import { MAX_HEAVY_PLACES } from "./rpc-heavy.ts";
+import { listLogoIds, parseTokenLogos, type TokenLogos } from "./token-logos.ts";
+import { parseRwa, RwaSettingError, type RwaConfig } from "./rwa/settings.ts";
 
 /** OWN_ADDRESSES: pairs "0x<40 hex>=name" separated by commas. A pair that is not one stops the server at start, with a message that names the setting. */
 export function ownAddresses(env: Record<string, string | undefined>): Record<string, string> {
@@ -64,8 +66,14 @@ export interface Config {
   swapUrl: string | null;
   /** The address of the Ostia Bridge site (BRIDGE_URL), when this deployment has one: the header links to it. Null when not set or not an https address. */
   bridgeUrl: string | null;
+  /** The start of the lost count (LOST_SINCE), in milliseconds: a lost transaction accepted before it is not counted or listed on the Home, Txs and Stats pages or in /api/stats/summary. Null (not set) counts all time. A transaction's own page is not affected. */
+  lostSince: number | null;
   /** Rome's own test and load addresses, by lowercase address, each with the name the explorer shows for it (OWN_ADDRESSES: "0x…=Rome test loop,0x…=Rome load test"); empty when not set. */
   ownAddresses: Readonly<Record<string, string>>;
+  /** The logos of tokens by address, and of the gas coin (EXPLORER_TOKEN_LOGOS, see server/token-logos.ts); empty when not set, and then no logo is shown. */
+  logos: TokenLogos;
+  /** The ERC-3643 view, its backing card and the ERC-3643 mark (EXPLORER_RWA, off by default) and the assets they cover (EXPLORER_RWA_ASSETS, see server/rwa/settings.ts). */
+  rwa: RwaConfig;
   /** A file with a notice for the pages (OSTIA_NOTICE_FILE, see server/notice.ts); null when not set, and then there is never a notice. */
   noticeFile: string | null;
   /** The builder's status file (PRODUCER_STATUS_FILE, see server/minimums.ts), read for the least a deposit may be; null when not set, and then there is no minimum. */
@@ -125,14 +133,28 @@ export interface Config {
     clientKeyFile: string | null;
     amountWei: bigint;
     perAddressSeconds: number;
+    /** One drip per address, ever (FAUCET_ONCE_PER_ADDRESS=1). The window above then does not apply to plain requests. Off by default. */
+    oncePerAddress: boolean;
+    /** Where a request refused as "once" is sent to get more: FAUCET_SWAP_URL, or SWAP_URL when that is not set. Null when neither is an https address. */
+    swapUrl: string | null;
     /** One request per client address in this many seconds. */
     perIpSeconds: number;
     /** At most this many requests from one IPv6 /48 in `perIpSeconds`, on top of one per /64. */
     perNetMax: number;
     /** The most plain requests accepted in any hour, from everyone; builder grants are not counted. */
     maxPerHour: number;
+    /** AS numbers whose networks get no plain request at all (FAUCET_BLOCKED_ASNS). Empty by default. A builder grant is not network-limited. */
+    blockedAsns: number[];
+    /** The most plain requests per AS number in a rolling hour (FAUCET_PER_ASN_PER_HOUR); 0 is off. */
+    perAsnPerHour: number;
+    /** The offline IP-to-AS data file (FAUCET_ASN_DATA). Required when either of the two settings above is set; null otherwise. */
+    asnDataFile: string | null;
     /** The most transfers sent to reth in one batch. */
     batch: number;
+    /** A claim must carry the one-time pass the Faucet page is given when it opens (FAUCET_PAGE_PASS=1). Needs the human check. Off by default. */
+    pagePass: boolean;
+    /** How long a page pass is good for (FAUCET_PAGE_PASS_SECONDS). */
+    pagePassSeconds: number;
     /** The most requests waiting for a batch. A request past it is turned away. */
     queueMax: number;
     /** Where the limits and the waiting requests are kept across restarts. Null keeps them in memory only. */
@@ -161,6 +183,10 @@ export interface Config {
     siteKey: string;
     /** The class name the check's script looks for, to put its widget in. */
     widgetClass: string;
+    /** The host names the check may say the token was solved on (CAPTCHA_HOSTNAMES), lower case. Empty checks none. */
+    hostnames: string[];
+    /** The action the widget carries and the check must say (CAPTCHA_ACTION, "faucet" when not set). Empty checks none. */
+    action: string;
   } | null;
 }
 
@@ -184,6 +210,15 @@ function wei(env: Env, name: string): bigint {
   if (raw === undefined || raw === "") return 0n;
   if (!/^\d+$/.test(raw)) throw new ConfigError(`${name} must be a whole number of wei, not "${raw}"`);
   return BigInt(raw);
+}
+
+/** LOST_SINCE: a UTC time (`2026-11-17T00:00:00Z`, or a date alone) as milliseconds; empty or unset is null (all time). Anything else stops the server at start. */
+function lostSince(env: Env): number | null {
+  const raw = env.LOST_SINCE?.trim();
+  if (!raw) return null;
+  const ms = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?Z)?$/.test(raw) ? Date.parse(raw) : NaN;
+  if (Number.isNaN(ms)) throw new ConfigError(`LOST_SINCE must be a UTC time such as 2026-11-17T00:00:00Z (or empty for all time), not "${raw}"`);
+  return ms;
 }
 
 /** 1 turns a switch on; empty, unset or 0 leaves it off. */
@@ -224,6 +259,20 @@ export function relatedAppUrl(env: Env, name: string): string | null {
   }
 }
 
+/** CAPTCHA_HOSTNAMES: host names separated by commas, as lower case. */
+function hostnames(env: Env): string[] {
+  const names = (env.CAPTCHA_HOSTNAMES ?? "").split(",").map((n) => n.trim().toLowerCase()).filter(Boolean);
+  for (const n of names) if (!/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(n)) throw new ConfigError(`CAPTCHA_HOSTNAMES must be host names such as ostia.example, separated by commas, not "${n}"`);
+  return names;
+}
+
+/** CAPTCHA_ACTION: one word of letters, digits, _ and -, up to 32 (the widget's data-action). Not set is "faucet"; set to nothing it is none. */
+function action(env: Env): string {
+  const raw = env.CAPTCHA_ACTION?.trim() ?? "faucet";
+  if (!/^[A-Za-z0-9_-]{0,32}$/.test(raw)) throw new ConfigError(`CAPTCHA_ACTION must be one word of letters, digits, _ and -, not "${raw}"`);
+  return raw;
+}
+
 /** The human check is on when CAPTCHA_SECRET is set, and then its other four settings must be too. */
 function captcha(env: Env): Config["captcha"] {
   if (!env.CAPTCHA_SECRET) return null;
@@ -233,7 +282,7 @@ function captcha(env: Env): Config["captcha"] {
   if (!/^[A-Za-z0-9_-]+$/.test(env.CAPTCHA_WIDGET_CLASS!)) throw new ConfigError(`CAPTCHA_WIDGET_CLASS must be one class name, not "${env.CAPTCHA_WIDGET_CLASS}"`);
   return {
     secret: env.CAPTCHA_SECRET, verifyUrl: url(env, "CAPTCHA_VERIFY_URL", ""), scriptUrl: url(env, "CAPTCHA_SCRIPT_URL", ""),
-    siteKey: env.CAPTCHA_SITE_KEY!, widgetClass: env.CAPTCHA_WIDGET_CLASS!,
+    siteKey: env.CAPTCHA_SITE_KEY!, widgetClass: env.CAPTCHA_WIDGET_CLASS!, hostnames: hostnames(env), action: action(env),
   };
 }
 
@@ -313,6 +362,52 @@ function databaseSettings(env: Env, readFile: ReadFile): PoolConfig | null {
   }
 }
 
+/** The logo ids the setting may name: the png files in the built pages' `logos/` folder (`EXPLORER_DIST`), or in the source's `public/logos/` when there is no build. */
+function logoIds(env: Env): string[] {
+  const here = fileURLToPath(new URL(".", import.meta.url));
+  const built = listLogoIds(resolve(env.EXPLORER_DIST || resolve(here, "../dist"), "logos"));
+  return built.length > 0 ? built : listLogoIds(resolve(here, "../public/logos"));
+}
+
+/** The ERC-3643 view's settings; a wrong one stops the server, naming it. */
+function rwaSettings(env: Env): RwaConfig {
+  try {
+    return parseRwa(env);
+  } catch (e) {
+    if (e instanceof RwaSettingError) throw new ConfigError(e.message);
+    throw e;
+  }
+}
+
+/** FAUCET_BLOCKED_ASNS: AS numbers of whole digits, 1 to 4294967295, separated by commas, each once. */
+function blockedAsns(env: Env): number[] {
+  const raw = env.FAUCET_BLOCKED_ASNS;
+  if (raw === undefined || raw.trim() === "") return [];
+  const out: number[] = [];
+  for (const part of raw.split(",").map((x) => x.trim())) {
+    if (!/^[1-9]\d{0,9}$/.test(part) || Number(part) > 4294967295) throw new ConfigError(`FAUCET_BLOCKED_ASNS must be AS numbers (whole numbers from 1 to 4294967295) separated by commas, not "${part.slice(0, 40)}"`);
+    if (out.includes(Number(part))) throw new ConfigError(`FAUCET_BLOCKED_ASNS names AS ${part} twice`);
+    out.push(Number(part));
+  }
+  return out;
+}
+
+/** The page pass rides on the human check: the pass is the widget's cData, and the check's answer is what it is compared with. */
+function pagePassSettings(env: Env): Pick<Config["faucet"], "pagePass" | "pagePassSeconds"> {
+  const pagePass = flag(env, "FAUCET_PAGE_PASS");
+  const pagePassSeconds = whole(env, "FAUCET_PAGE_PASS_SECONDS", 900, 1);
+  if (pagePass && !env.CAPTCHA_SECRET) throw new ConfigError("FAUCET_PAGE_PASS needs the human check: set CAPTCHA_SECRET and the settings that go with it");
+  return { pagePass, pagePassSeconds };
+}
+
+/** The network limits need their data: both settings stop the server at start without FAUCET_ASN_DATA. */
+function asnSettings(env: Env): Pick<Config["faucet"], "blockedAsns" | "perAsnPerHour" | "asnDataFile"> {
+  const blocked = blockedAsns(env), perAsnPerHour = whole(env, "FAUCET_PER_ASN_PER_HOUR", 0, 0);
+  const asnDataFile = env.FAUCET_ASN_DATA?.trim() || null;
+  if ((blocked.length > 0 || perAsnPerHour > 0) && asnDataFile === null) throw new ConfigError("FAUCET_ASN_DATA must be set when FAUCET_BLOCKED_ASNS or FAUCET_PER_ASN_PER_HOUR is set: the path of the IP-to-AS data file");
+  return { blockedAsns: blocked, perAsnPerHour, asnDataFile };
+}
+
 /** The builder grant's settings. Off when there is no client id; with one, the rest it needs must be there, or the server does not start. */
 function githubSettings(env: Env): Config["faucet"]["github"] {
   const clientId = env.FAUCET_GITHUB_CLIENT_ID?.trim();
@@ -371,6 +466,9 @@ export function loadConfig(env: Env = process.env, readFile: ReadFile = (p) => r
     chainName: env.CHAIN_NAME || "Ostia",
     networkName: env.NETWORK_NAME?.trim() || null,
     ownAddresses: ownAddresses(env),
+    lostSince: lostSince(env),
+    logos: parseTokenLogos(env.EXPLORER_TOKEN_LOGOS, console.error, logoIds(env)),
+    rwa: rwaSettings(env),
     twinRegistryUrl: env.TWIN_REGISTRY_URL?.trim() ? url(env, "TWIN_REGISTRY_URL", "") : null,
     swapUrl: relatedAppUrl(env, "SWAP_URL"),
     bridgeUrl: relatedAppUrl(env, "BRIDGE_URL"),
@@ -410,9 +508,13 @@ export function loadConfig(env: Env = process.env, readFile: ReadFile = (p) => r
       clientKeyFile: env.FAUCET_CLIENT_KEY_FILE || null,
       amountWei,
       perAddressSeconds: whole(env, "FAUCET_PER_ADDRESS_SECONDS", 86400, 1),
+      oncePerAddress: flag(env, "FAUCET_ONCE_PER_ADDRESS"),
+      swapUrl: relatedAppUrl(env, "FAUCET_SWAP_URL") ?? relatedAppUrl(env, "SWAP_URL"),
       perIpSeconds: whole(env, "FAUCET_PER_IP_SECONDS", 600, 1),
       perNetMax: whole(env, "FAUCET_PER_NET_MAX", 10, 1),
       maxPerHour: whole(env, "FAUCET_MAX_PER_HOUR", 5000, 1),
+      ...asnSettings(env),
+      ...pagePassSettings(env),
       batch: whole(env, "FAUCET_BATCH", 100, 1),
       queueMax: whole(env, "FAUCET_QUEUE_MAX", 5000, 1),
       stateFile: env.FAUCET_STATE_FILE || null,

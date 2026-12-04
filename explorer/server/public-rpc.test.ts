@@ -13,7 +13,11 @@ const CHAIN = 770101, FINAL = 5, HEAD = 6;
 const ACCOUNT = privateKeyToAccount(generatePrivateKey());
 const hx = (n: number) => "0x" + n.toString(16);
 const hashOf = (n: number) => "0x" + n.toString(16).padStart(2, "0").repeat(32);
-const block = (n: number) => ({ number: hx(n), hash: hashOf(n), transactions: [] });
+/** A block's own time, in seconds: far from the fake clock's (1,000 s), so the next block's time is the clock's unless a test moves it. */
+const timeOf = (n: number) => 100 + n;
+const block = (n: number) => ({ number: hx(n), hash: hashOf(n), timestamp: hx(timeOf(n)), transactions: [] });
+/** The block overrides of the next block when the fake clock is at 1,000 s: the newest block's number plus one, and the clock's time. */
+const NEXT = { number: hx(HEAD + 1), time: hx(1000) };
 const txIn = (h: string, n: number | null) => ({ hash: h, blockNumber: n === null ? null : hx(n), blockHash: n === null ? null : hashOf(n), nonce: "0x1" });
 const receiptIn = (h: string, n: number) => ({ transactionHash: h, blockNumber: hx(n), blockHash: hashOf(n), status: "0x1" });
 const TX_FINAL = "0x" + "f1".repeat(32), TX_PROVING = "0x" + "f2".repeat(32), TX_POOL = "0x" + "f3".repeat(32);
@@ -113,7 +117,145 @@ describe("the final-only view", () => {
     expect(seen.eth_getCode![0]![1]).toBe(hx(FINAL));
     expect(seen.eth_getStorageAt![0]![2]).toBe(hx(FINAL));
     expect(seen.eth_call![0]![1]).toBe(hx(FINAL));
-    expect(seen.eth_estimateGas![0]![1]).toBe(hx(FINAL));
+    expect(seen.eth_estimateGas![0]![1]).toBe(hashOf(HEAD));
+  });
+
+  it("runs eth_call at reth's newest block, in the next block's context, for pending only, and keeps latest, safe and finalized at the finalized block", async () => {
+    const { call, seen } = await boot();
+    const tx = { to: "0x" + "11".repeat(20) };
+    for (const tag of ["pending", "latest", "safe", "finalized"]) await call("eth_call", tx, tag);
+    await call("eth_call", tx);
+    expect(seen.eth_call!.map((p) => p[1])).toEqual([hashOf(HEAD), hx(FINAL), hx(FINAL), hx(FINAL), hx(FINAL)]);
+    expect(seen.eth_call![0]).toEqual([tx, hashOf(HEAD), null, NEXT]);
+    expect(seen.eth_call![1]).toEqual([tx, hx(FINAL)]);
+  });
+
+  it("gives eth_call at pending the state overrides and block overrides of the client, which win over the next block's", async () => {
+    const { call, seen } = await boot();
+    const tx = { to: "0x" + "11".repeat(20) }, state = { ["0x" + "22".repeat(20)]: { balance: "0x1" } };
+    await call("eth_call", tx, "pending", state, { time: "0x5" });
+    expect(seen.eth_call![0]).toEqual([tx, hashOf(HEAD), state, { ...NEXT, time: "0x5" }]);
+  });
+
+  it("falls back to reth's newest block as it was for eth_call at pending when the head cannot be read", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { call, seen } = await boot({ eth_getBlockByNumber: (p: unknown[]) => { if (p[0] === "latest") throw new Error("down"); return block(FINAL); } });
+    const tx = { to: "0x" + "11".repeat(20) }, state = { ["0x" + "22".repeat(20)]: { balance: "0x1" } };
+    expect((await call("eth_call", tx, "pending", state)).result).toBe("0x");
+    expect(seen.eth_call![0]).toEqual([tx, "latest", state]);
+  });
+
+  it("keeps pending the finalized block for every other state read, and the pool for the count", async () => {
+    const { call, seen } = await boot();
+    const who = "0x" + "11".repeat(20);
+    await call("eth_getBalance", who, "pending");
+    await call("eth_getCode", who, "pending");
+    await call("eth_getStorageAt", who, "0x0", "pending");
+    await call("eth_getTransactionCount", who, "pending");
+    expect(seen.eth_getBalance![0]![1]).toBe(hx(FINAL));
+    expect(seen.eth_getCode![0]![1]).toBe(hx(FINAL));
+    expect(seen.eth_getStorageAt![0]![2]).toBe(hx(FINAL));
+    expect(seen.eth_getTransactionCount![0]![1]).toBe("pending");
+  });
+
+  it("prices eth_estimateGas at reth's newest block, in the next block's context, when no block, latest or pending is asked, and keeps the other blocks as they were", async () => {
+    const { call, seen } = await boot();
+    const tx = { to: "0x" + "11".repeat(20) };
+    await call("eth_estimateGas", tx);
+    await call("eth_estimateGas", tx, "latest");
+    await call("eth_estimateGas", tx, "pending");
+    await call("eth_estimateGas", tx, null);
+    await call("eth_estimateGas", tx, "safe");
+    await call("eth_estimateGas", tx, "finalized");
+    await call("eth_estimateGas", tx, "0x3");
+    await call("eth_estimateGas", tx, hashOf(4));
+    expect(seen.eth_estimateGas!.map((p) => p[1])).toEqual([hashOf(HEAD), hashOf(HEAD), hashOf(HEAD), hashOf(HEAD), hx(FINAL), hx(FINAL), "0x3", hashOf(4)]);
+    // The state and the context come from one header: reth's newest, by its hash, with that block's number plus one and a time.
+    for (const i of [0, 1, 2, 3]) expect(seen.eth_estimateGas![i]).toEqual([tx, hashOf(HEAD), null, NEXT]);
+    // A pinned block carries no override: it is a block that has been, and runs as it was.
+    for (const i of [4, 5, 6, 7]) expect(seen.eth_estimateGas![i]).toHaveLength(2);
+    expect((await call("eth_estimateGas", tx, hx(HEAD))).error?.message).toMatch(/not final/);
+    expect((await call("eth_estimateGas", tx, hashOf(HEAD))).error?.message).toMatch(/not final/);
+  });
+
+  it("stamps the next block with the clock when the clock is ahead of the newest block, and with the newest block's time plus one when it is not", async () => {
+    let time = 100;
+    const { call, seen, clock } = await boot({ eth_getBlockByNumber: (p: unknown[]) => (p[0] === "finalized" ? block(FINAL) : { ...block(HEAD), timestamp: hx(time) }) });
+    const tx = { to: "0x" + "11".repeat(20) };
+    clock.now = 1_000_999; // 1,000 s and a fraction: whole seconds, as the builder stamps
+    for (const t of [100, 1000, 1001, 5000]) { time = t; await call("eth_estimateGas", tx); } // the clock ahead; the same second as the newest block; one second ahead; the clock behind it
+    expect(seen.eth_estimateGas!.map((p) => (p[3] as { time: string }).time)).toEqual([hx(1000), hx(1001), hx(1002), hx(5001)]);
+  });
+
+  it("reads reth's newest block for every estimate, never from a cache, so the state and the context come from one header", async () => {
+    let head = HEAD;
+    const { call, seen } = await boot({ eth_getBlockByNumber: (p: unknown[]) => (p[0] === "finalized" ? block(FINAL) : block(head)) }, { ttl: 60_000 });
+    const tx = { to: "0x" + "11".repeat(20) };
+    await call("eth_estimateGas", tx);
+    head = HEAD + 1;
+    await call("eth_estimateGas", tx);
+    expect(seen.eth_estimateGas!.map((p) => [p[1], (p[3] as { number: string }).number])).toEqual([[hashOf(HEAD), hx(HEAD + 1)], [hashOf(HEAD + 1), hx(HEAD + 2)]]);
+  });
+
+  it("passes the state overrides of an estimate on, and the transaction as it was sent", async () => {
+    const { call, seen } = await boot();
+    const tx = { to: "0x" + "11".repeat(20), data: "0x1234" }, over = { ["0x" + "22".repeat(20)]: { balance: "0x1" } };
+    await call("eth_estimateGas", tx, "pending", over);
+    expect(seen.eth_estimateGas![0]).toEqual([tx, hashOf(HEAD), over, NEXT]);
+  });
+
+  it("lets the client's own block overrides win, field by field, over the next block's", async () => {
+    const { call, seen } = await boot();
+    const tx = { to: "0x" + "11".repeat(20) };
+    await call("eth_estimateGas", tx, "latest", null, { time: "0x5", gasLimit: "0x1c9c380" });
+    await call("eth_estimateGas", tx, "latest", {}, { number: "0x63" });
+    await call("eth_estimateGas", tx, "latest", {}, {});
+    expect(seen.eth_estimateGas![0]).toEqual([tx, hashOf(HEAD), null, { ...NEXT, time: "0x5", gasLimit: "0x1c9c380" }]);
+    expect(seen.eth_estimateGas![1]).toEqual([tx, hashOf(HEAD), {}, { ...NEXT, number: "0x63" }]);
+    expect(seen.eth_estimateGas![2]).toEqual([tx, hashOf(HEAD), {}, NEXT]);
+  });
+
+  it("leaves a block override that is not an object to reth, which says what is wrong with it", async () => {
+    const { call, seen } = await boot();
+    const tx = { to: "0x" + "11".repeat(20) };
+    await call("eth_estimateGas", tx, "latest", null, "0x5");
+    expect(seen.eth_estimateGas![0]).toEqual([tx, "latest", null, "0x5"]);
+  });
+
+  it("estimates as it did when reth's newest block cannot be read: never an error because of it", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const tx = { to: "0x" + "11".repeat(20) }, over = { ["0x" + "22".repeat(20)]: { balance: "0x1" } };
+    const heads: Record<string, (p: unknown[]) => unknown> = {
+      "reth fails the read": (p) => { if (p[0] === "latest") throw new Error("down"); return block(FINAL); },
+      "no block yet": (p) => (p[0] === "latest" ? null : block(FINAL)),
+      "not a block": (p) => (p[0] === "latest" ? "0x1" : block(FINAL)),
+      "no time": (p) => (p[0] === "latest" ? { number: hx(HEAD), hash: hashOf(HEAD) } : block(FINAL)),
+      "no hash": (p) => (p[0] === "latest" ? { number: hx(HEAD), timestamp: hx(100) } : block(FINAL)),
+      "no number": (p) => (p[0] === "latest" ? { hash: hashOf(HEAD), timestamp: hx(100) } : block(FINAL)),
+    };
+    for (const [why, handler] of Object.entries(heads)) {
+      const { call, seen } = await boot({ eth_getBlockByNumber: handler });
+      const answer = await call("eth_estimateGas", tx, "pending", over);
+      expect(answer.result, why).toBe("0x5208");
+      expect(seen.eth_estimateGas![0], why).toEqual([tx, "latest", over]);
+      await reth!.close();
+      reth = undefined;
+    }
+  });
+
+  it("estimates as it did when reth's newest block cannot be read in time", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { call, seen } = await boot({ eth_getBlockByNumber: async (p: unknown[]) => { if (p[0] === "latest") await new Promise((ok) => setTimeout(ok, 300)); return block(p[0] === "latest" ? HEAD : FINAL); } }, { timeoutMs: 100 });
+    // The head read times out; the call that follows it is reth's own answer, which does not need the head.
+    expect((await call("eth_estimateGas", { to: "0x" + "11".repeat(20) })).result).toBe("0x5208");
+    expect(seen.eth_estimateGas![0]).toEqual([{ to: "0x" + "11".repeat(20) }, "latest"]);
+  });
+
+  it("answers an estimate that reth refuses at the newest block with reth's error", async () => {
+    const { rpc } = await boot({ eth_estimateGas: () => { throw Object.assign(new Error("execution reverted"), { code: 3 }); } });
+    const answer = await rpc(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_estimateGas", params: [{ to: "0x" + "11".repeat(20) }] }), "1.2.3.4");
+    expect(answer.status).toBe(200);
+    expect((answer.body as { error?: unknown }).error).toBeDefined();
   });
 
   it("keeps a number at or below the finalized one, and the earliest block", async () => {

@@ -34,6 +34,19 @@ describe("OWN_ADDRESSES", () => {
   });
 });
 
+describe("LOST_SINCE", () => {
+  it("is empty (all time) when not set, and otherwise a UTC time, as milliseconds", () => {
+    expect(load().lostSince).toBeNull();
+    expect(load({ LOST_SINCE: "" }).lostSince).toBeNull();
+    expect(load({ LOST_SINCE: "2026-11-17T00:00:00Z" }).lostSince).toBe(Date.UTC(2026, 10, 17));
+    expect(load({ LOST_SINCE: " 2026-11-17T06:30Z " }).lostSince).toBe(Date.UTC(2026, 10, 17, 6, 30));
+    expect(load({ LOST_SINCE: "2026-11-17" }).lostSince).toBe(Date.UTC(2026, 10, 17));
+  });
+  it("stops the server, naming the setting, for a value that is not a UTC time", () => {
+    for (const bad of ["yesterday", "2026-11-17T00:00:00+02:00", "2026-11-17T00:00:00", "2026-13-40T00:00:00Z", "1763337600"]) expect(() => load({ LOST_SINCE: bad })).toThrow(/LOST_SINCE/);
+  });
+});
+
 /** An https address with a user name in it, made at run time. */
 function withLogin(): string {
   const u = new URL("https://swap.example/");
@@ -69,7 +82,7 @@ describe("settings", () => {
       rethUrl: "http://127.0.0.1:8545", ledgerUrl: "http://127.0.0.1:7577", readerParty: "reader::1220ab", ledgerTokenFile: null, pollMs: 2000,
     });
     expect(c.database).toBeNull();
-    expect(c.faucet).toEqual({ keyFile: null, clientKeyFile: null, amountWei: 10n ** 18n, perAddressSeconds: 86400, perIpSeconds: 600, perNetMax: 10, maxPerHour: 5000, batch: 100, queueMax: 5000, stateFile: null, github: null });
+    expect(c.faucet).toEqual({ keyFile: null, clientKeyFile: null, amountWei: 10n ** 18n, perAddressSeconds: 86400, oncePerAddress: false, swapUrl: null, perIpSeconds: 600, perNetMax: 10, maxPerHour: 5000, blockedAsns: [], perAsnPerHour: 0, asnDataFile: null, pagePass: false, pagePassSeconds: 900, batch: 100, queueMax: 5000, stateFile: null, github: null });
     expect(c.captcha).toBeNull();
   });
 
@@ -132,6 +145,26 @@ describe("settings", () => {
     expect(c.faucet).toMatchObject({ keyFile: "/run/faucet/key", amountWei: 5n * 10n ** 17n });
   });
 
+  it("has no limit by network unless one is set", () => {
+    expect(load().faucet).toMatchObject({ blockedAsns: [], perAsnPerHour: 0, asnDataFile: null });
+    // The data file alone changes nothing and is not required.
+    expect(load({ FAUCET_ASN_DATA: "/data/asn.csv.gz" }).faucet).toMatchObject({ blockedAsns: [], perAsnPerHour: 0, asnDataFile: "/data/asn.csv.gz" });
+    expect(load({ FAUCET_BLOCKED_ASNS: "", FAUCET_PER_ASN_PER_HOUR: "" }).faucet).toMatchObject({ blockedAsns: [], perAsnPerHour: 0 });
+  });
+
+  it("takes the limits by network from the environment, and needs the data file with either", () => {
+    const c = load({ FAUCET_BLOCKED_ASNS: "64500, 64501", FAUCET_PER_ASN_PER_HOUR: "30", FAUCET_ASN_DATA: "/data/asn.csv.gz" });
+    expect(c.faucet).toMatchObject({ blockedAsns: [64500, 64501], perAsnPerHour: 30, asnDataFile: "/data/asn.csv.gz" });
+    expect(load({ FAUCET_BLOCKED_ASNS: "4294967295", FAUCET_ASN_DATA: "/d" }).faucet.blockedAsns).toEqual([4294967295]);
+    expect(() => load({ FAUCET_BLOCKED_ASNS: "64500" })).toThrow(/FAUCET_ASN_DATA must be set/);
+    expect(() => load({ FAUCET_PER_ASN_PER_HOUR: "5" })).toThrow(/FAUCET_ASN_DATA must be set/);
+    expect(() => load({ FAUCET_PER_ASN_PER_HOUR: "5", FAUCET_ASN_DATA: "  " })).toThrow(/FAUCET_ASN_DATA must be set/);
+    for (const bad of ["0", "-1", "AS64500", "1.5", "64500,", ",64500", "64500,,64501", "4294967296", "abc", "64500 64501", "64500,64500", "01"]) {
+      expect(() => load({ FAUCET_BLOCKED_ASNS: bad, FAUCET_ASN_DATA: "/d" }), bad).toThrow(/FAUCET_BLOCKED_ASNS/);
+    }
+    for (const bad of ["-1", "1.5", "many", "1e3"]) expect(() => load({ FAUCET_PER_ASN_PER_HOUR: bad, FAUCET_ASN_DATA: "/d" }), bad).toThrow(/FAUCET_PER_ASN_PER_HOUR/);
+  });
+
   it("takes the faucet's limits, batch, line and state file from the environment", () => {
     expect(load().faucet.perNetMax).toBe(10);
     const c = load({ FAUCET_PER_IP_SECONDS: "60", FAUCET_PER_NET_MAX: "4", FAUCET_MAX_PER_HOUR: "100", FAUCET_BATCH: "10", FAUCET_QUEUE_MAX: "20", FAUCET_STATE_FILE: "/data/faucet.json" });
@@ -144,11 +177,46 @@ describe("settings", () => {
 
   it("turns the human check on only with all five settings, and names the one that is missing", () => {
     const all = { CAPTCHA_SECRET: "s", CAPTCHA_VERIFY_URL: "https://check.example/verify", CAPTCHA_SCRIPT_URL: "https://check.example/api.js", CAPTCHA_SITE_KEY: "key", CAPTCHA_WIDGET_CLASS: "human-check" };
-    expect(load(all).captcha).toEqual({ secret: "s", verifyUrl: "https://check.example/verify", scriptUrl: "https://check.example/api.js", siteKey: "key", widgetClass: "human-check" });
+    expect(load(all).captcha).toEqual({ secret: "s", verifyUrl: "https://check.example/verify", scriptUrl: "https://check.example/api.js", siteKey: "key", widgetClass: "human-check", hostnames: [], action: "faucet" });
     for (const name of Object.keys(all).filter((n) => n !== "CAPTCHA_SECRET")) expect(() => load({ ...all, [name]: "" })).toThrow(name);
     expect(() => load({ ...all, CAPTCHA_VERIFY_URL: "check.example" })).toThrow(/CAPTCHA_VERIFY_URL/);
     expect(() => load({ ...all, CAPTCHA_WIDGET_CLASS: "two classes" })).toThrow(/CAPTCHA_WIDGET_CLASS/);
     expect(load({ ...all, CAPTCHA_SECRET: "" }).captcha).toBeNull();
+  });
+
+  describe("the page pass", () => {
+    const check = { CAPTCHA_SECRET: "s", CAPTCHA_VERIFY_URL: "https://check.example/verify", CAPTCHA_SCRIPT_URL: "https://check.example/api.js", CAPTCHA_SITE_KEY: "key", CAPTCHA_WIDGET_CLASS: "human-check" };
+
+    it("is off unless FAUCET_PAGE_PASS is 1, and lasts 900 seconds unless FAUCET_PAGE_PASS_SECONDS says", () => {
+      expect(load().faucet).toMatchObject({ pagePass: false, pagePassSeconds: 900 });
+      expect(load({ FAUCET_PAGE_PASS: "0", FAUCET_PAGE_PASS_SECONDS: "" }).faucet).toMatchObject({ pagePass: false, pagePassSeconds: 900 });
+      expect(load({ ...check, FAUCET_PAGE_PASS: "1" }).faucet).toMatchObject({ pagePass: true, pagePassSeconds: 900 });
+      expect(load({ ...check, FAUCET_PAGE_PASS: "1", FAUCET_PAGE_PASS_SECONDS: "120" }).faucet).toMatchObject({ pagePass: true, pagePassSeconds: 120 });
+    });
+
+    it("refuses a wrong value, and the setting without the human check it rides on", () => {
+      for (const bad of ["yes", "2", "true"]) expect(() => load({ ...check, FAUCET_PAGE_PASS: bad }), bad).toThrow(/FAUCET_PAGE_PASS must be 1 or 0/);
+      for (const bad of ["0", "-1", "1.5", "long", "1e3"]) expect(() => load({ ...check, FAUCET_PAGE_PASS: "1", FAUCET_PAGE_PASS_SECONDS: bad }), bad).toThrow(/FAUCET_PAGE_PASS_SECONDS/);
+      expect(() => load({ FAUCET_PAGE_PASS: "1" })).toThrow(/FAUCET_PAGE_PASS needs the human check/);
+    });
+  });
+
+  it("takes the host and the action the human check must name, and defaults the action to faucet", () => {
+    const all = { CAPTCHA_SECRET: "s", CAPTCHA_VERIFY_URL: "https://check.example/verify", CAPTCHA_SCRIPT_URL: "https://check.example/api.js", CAPTCHA_SITE_KEY: "key", CAPTCHA_WIDGET_CLASS: "human-check" };
+    expect(load({ ...all, CAPTCHA_HOSTNAMES: " Ostia.Example , app.ostia.example ,", CAPTCHA_ACTION: "drip" }).captcha).toMatchObject({ hostnames: ["ostia.example", "app.ostia.example"], action: "drip" });
+    expect(load({ ...all, CAPTCHA_ACTION: "" }).captcha).toMatchObject({ action: "" });
+    expect(() => load({ ...all, CAPTCHA_ACTION: "two words" })).toThrow(/CAPTCHA_ACTION/);
+    expect(() => load({ ...all, CAPTCHA_HOSTNAMES: "https://ostia.example/" })).toThrow(/CAPTCHA_HOSTNAMES/);
+  });
+
+  it("takes once-per-address and the Swap address for the faucet, off and none by default", () => {
+    expect(load().faucet).toMatchObject({ oncePerAddress: false, swapUrl: null });
+    expect(load({ FAUCET_ONCE_PER_ADDRESS: "1", FAUCET_SWAP_URL: "https://swap.example/" }).faucet).toMatchObject({ oncePerAddress: true, swapUrl: "https://swap.example/" });
+    for (const off of ["", "0"]) expect(load({ FAUCET_ONCE_PER_ADDRESS: off }).faucet.oncePerAddress).toBe(false);
+    expect(() => load({ FAUCET_ONCE_PER_ADDRESS: "yes" })).toThrow(/FAUCET_ONCE_PER_ADDRESS/);
+    // the Swap address of the header is the fallback, and an address that is not https is ignored, as for SWAP_URL
+    expect(load({ SWAP_URL: "https://swap.example/" }).faucet.swapUrl).toBe("https://swap.example/");
+    expect(load({ FAUCET_SWAP_URL: "http://swap.example/", SWAP_URL: "https://other.example/" }).faucet.swapUrl).toBe("https://other.example/");
   });
 
   it("takes the Ledger API token file from LEDGER_TOKEN_FILE, and none when it is not set", () => {

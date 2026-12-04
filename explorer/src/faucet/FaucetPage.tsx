@@ -6,7 +6,7 @@ import { BuilderGrant, builderOf, builderWords, formatDays, readBuilderResult, t
 import { createFaucetClient, type CoinResult, type FaucetClient, type FaucetInfo, type RecentSend, type Ticket, type TxTimes } from "./faucet-client.ts";
 import { formatCoin, formatCount, formatMoment, formatPeriod, formatTiny, formatWait, shortHash } from "./format.ts";
 import { HelpLine, OutLink, StillStuck } from "../components/Help.tsx";
-import { DEPLOY_URL } from "../copy.ts";
+import { DB_IP_URL, DEPLOY_URL } from "../copy.ts";
 import "./faucet.css";
 
 export interface FaucetPageProps {
@@ -81,6 +81,8 @@ export function FaucetPage({ client = DEFAULT_CLIENT, coin, chain, pollMs = 2000
   const [sentTo, setSentTo] = useState<string | null>(null);
   /** Counts the times the human check's widget was drawn again, because its token was used. */
   const [widgetRun, setWidgetRun] = useState(0);
+  /** The page pass the widget was drawn with, and the claim carries. Read when the page opens and again after each claim, never at any other time: the widget keeps the one it was drawn with. */
+  const [pagePass, setPagePass] = useState<string | null>(null);
   /** The request being followed, as the explorer last described it. */
   const [watch, setWatch] = useState<{ id: string; ticket: Ticket | null; asked: { position: number; amount: string }; reachable: boolean; gone: boolean } | null>(null);
   const watched = watch?.id;
@@ -113,7 +115,7 @@ export function FaucetPage({ client = DEFAULT_CLIENT, coin, chain, pollMs = 2000
   useEffect(() => {
     alive.current = true;
     client.info().then(
-      (info) => alive.current && setLoaded({ state: "ready", info }),
+      (info) => { if (!alive.current) return; setPagePass(info.pagePass ?? null); setLoaded({ state: "ready", info }); },
       (e: unknown) => alive.current && setLoaded({ state: "failed", message: e instanceof Error ? e.message : "The faucet cannot be read right now." }),
     );
     return () => { alive.current = false; };
@@ -199,16 +201,22 @@ export function FaucetPage({ client = DEFAULT_CLIENT, coin, chain, pollMs = 2000
     const token = (event.currentTarget.querySelector('[name$="-response"]') as HTMLInputElement | null)?.value || undefined;
     setWatch(null);
     setTimes(null);
-    const answer = await client.request(typed, token);
+    const answer = pagePass ? await client.request(typed, token, pagePass) : await client.request(typed, token);
     if (!alive.current) return;
-    setSending(false);
     setResult(answer);
-    setWidgetRun((n) => n + 1);
     if (answer.kind === "queued") {
       setSentTo(typed);
       setAskedAt(Date.now());
       setWatch({ id: answer.ticket, ticket: null, asked: { position: answer.position, amount: answer.amount }, reachable: true, gone: false });
     }
+    // The claim used up the token, and the pass with it (or the faucet refused the pass): a new pass is read, and the widget is drawn again with it. Until then the form waits.
+    if (pagePass) {
+      const next = await client.info().then((i) => i.pagePass ?? null, () => null);
+      if (!alive.current) return;
+      setPagePass(next);
+    }
+    setSending(false);
+    setWidgetRun((n) => n + 1);
   }
 
   const info = loaded.state === "ready" ? loaded.info : null;
@@ -254,7 +262,7 @@ export function FaucetPage({ client = DEFAULT_CLIENT, coin, chain, pollMs = 2000
     return (
       <>
         <p className="lead">
-          The faucet sends <b>{amount}</b> to an address, {info.perAddressSeconds === 86400 ? "once a day" : `once every ${window}`}.
+          The faucet sends <b>{amount}</b> to an address, {info.oncePerAddress ? "once" : info.perAddressSeconds === 86400 ? "once a day" : `once every ${window}`}.
           {fee !== null && <> At today's fees a plain transfer costs about {formatTiny((BigInt(fee) * 21000n).toString(), coin.decimals)} {coin.symbol}.</>}
         </p>
         {info.on ? (
@@ -266,10 +274,10 @@ export function FaucetPage({ client = DEFAULT_CLIENT, coin, chain, pollMs = 2000
               aria-invalid={invalid} aria-describedby={result && result.kind !== "queued" ? notice : undefined}
               onChange={(e) => { setAddress(e.target.value); if (invalid) setResult(null); }}
             />
-            {info.captcha && <div key={widgetRun} className={info.captcha.widgetClass} data-sitekey={info.captcha.siteKey} />}
+            {info.captcha && <div key={widgetRun} className={info.captcha.widgetClass} data-sitekey={info.captcha.siteKey} {...(info.captcha.action ? { "data-action": info.captcha.action } : {})} {...(pagePass ? { "data-cdata": pagePass } : {})} />}
             <div className="ff-row">
               <button type="submit" className="btn primary" disabled={disabled}><Icon name="drop" size={14} /> {sending ? "Sending…" : `Request ${amount}`}</button>
-              {again && <span className="small muted">Taken. You can ask again for this address after {formatMoment(askedAt! + info.perAddressSeconds * 1000)}.</span>}
+              {again && <span className="small muted">{info.oncePerAddress ? "Taken. Each address gets its coins once." : <>Taken. You can ask again for this address after {formatMoment(askedAt! + info.perAddressSeconds * 1000)}.</>}</span>}
             </div>
           </form>
         ) : (
@@ -279,6 +287,7 @@ export function FaucetPage({ client = DEFAULT_CLIENT, coin, chain, pollMs = 2000
         {builderResult && (() => { const w = builderWords(builderResult, info, coin); return <Alert tone={w.tone} icon={w.tone === "ok" ? "ok" : w.tone === "wait" ? "note" : "bad"} role={w.tone === "ok" ? "status" : "alert"}>{w.text}</Alert>; })()}
         {result && result.kind !== "queued" && outcome(result, notice)}
         <p className="small muted fnote">Blocks are made only while the chain's builder runs.</p>
+        {info.networkLimits && <p className="small muted fnote">Network limits use data from <OutLink href={DB_IP_URL}>IP Geolocation by DB-IP</OutLink>, CC BY 4.0.</p>}
       </>
     );
   }
@@ -290,7 +299,7 @@ export function FaucetPage({ client = DEFAULT_CLIENT, coin, chain, pollMs = 2000
         <header className="chead"><h2>The limits, in plain words</h2></header>
         <ul className="cbody lim">
           <li><Icon name="drop" /><span>Each request sends <b>{amount}</b>.</span></li>
-          <li><Icon name="clock" /><span>One request per <b>address</b> every {formatPeriod(info.perAddressSeconds)}.</span></li>
+          <li><Icon name="clock" /><span>One request per <b>address</b>{info.oncePerAddress ? ", ever" : <> every {formatPeriod(info.perAddressSeconds)}</>}.</span></li>
           {info.perIpSeconds ? <li><Icon name="globe" /><span>One request per <b>network address</b> every {formatPeriod(info.perIpSeconds)}.</span></li> : null}
           {info.maxPerHour ? <li><Icon name="people" /><span>At most <b>{formatCount(info.maxPerHour)} requests an hour</b> for everyone together. When that is reached, the page says when to try again.</span></li> : null}
           <li><Icon name="cube" /><span>Requests are sent in order{info.batch ? <>, up to {formatCount(info.batch)} in one block</> : ""}. A burst waits for the blocks after. The coins count only when the block holding them is final on Canton, and this page says when.</span></li>
@@ -388,7 +397,7 @@ export function FaucetPage({ client = DEFAULT_CLIENT, coin, chain, pollMs = 2000
   function chip(t: Ticket | null) {
     const [tone, word] =
       t?.status === "final" ? ["final", "Final"] : t?.status === "failed" ? ["failed", "Failed"]
-      : t?.status === "sent" ? (t.state === "dropped" ? ["waiting", "Not followed"] : t.state === "proving" ? ["proving", "Being proven"] : ["waiting", "Waiting"])
+      : t?.status === "sent" ? (t.state === "dropped" ? ["waiting", "Not followed"] : t.state === "proving" ? ["proving", "Being proven"] : ["waiting", "Pending"])
       : ["waiting", "Queued"];
     return <span className={`chip chip-${tone}`}><i className="dot" />{word}</span>;
   }
@@ -470,6 +479,13 @@ export function FaucetPage({ client = DEFAULT_CLIENT, coin, chain, pollMs = 2000
       case "limit":
       case "full":
         return <Alert tone="wait" icon="note" role="alert" id={id}><b>{r.message}</b> {retry(r.waitSeconds)}</Alert>;
+      case "once":
+        return <Alert tone="wait" icon="note" role="alert" id={id}><b>{r.message}</b>{r.swapUrl && <> <OutLink href={r.swapUrl}>Open the Swap</OutLink></>}</Alert>;
+      case "blocked": {
+        // The sentence about the GitHub sign-in is the link to it, when the answer carries one.
+        const offer = "Builders can get tROME with GitHub sign-in.", at = r.message.indexOf(offer);
+        return <Alert tone="wait" icon="note" role="alert" id={id}><b>{at > 0 ? r.message.slice(0, at).trim() : r.message}</b>{r.signIn && at > 0 && <> <a href={r.signIn}>{offer}</a></>}</Alert>;
+      }
       case "captcha":
       case "problem":
         return <><Alert tone="bad" icon="bad" role="alert" id={id}>{r.message}</Alert><StillStuck error={r.message} /></>;

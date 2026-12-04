@@ -66,8 +66,6 @@ ONE = 10**18
 SUPPLY = 1000 * ONE
 DEPLOY_GAS = 1_200_000
 TRANSFER_GAS = 100_000
-MAX_FEE = 10 * 10**9
-PRIORITY_FEE = 10**9
 FUNDED = 10 * ONE   # each of V and U in the genesis
 WRAPPED_DECIMALS = 10
 REGISTER_GAS = 2_000_000
@@ -140,15 +138,27 @@ def rpc(method: str, params: list):
     return reply["result"]
 
 
+def fees(factor: int = 1) -> tuple:
+    """(max fee, tip) for a type-2 transaction, from the node's own answers: the tip is eth_maxPriorityFeePerGas and the max fee is twice the latest block's
+    base fee plus the tip, so the transaction stays valid while the base fee doubles. Both are multiplied by `factor` (2 for a replacement). Nothing is fixed here:
+    the node's minimum tip and its price move, and a fixed number was either refused or overpaid."""
+    tip = int(rpc("eth_maxPriorityFeePerGas", []), 16)
+    base = (rpc("eth_getBlockByNumber", ["latest", False]) or {}).get("baseFeePerGas")
+    if base is None:
+        raise SystemExit("the latest block has no base fee: the node does not run EIP-1559")
+    return factor * (2 * int(base, 16) + tip), factor * tip
+
+
 def send(folder: Path, who: str, to: str | None, data: str, gas: int, value: int = 0, nonce: int | None = None, fee_factor: int = 1) -> str:
-    """U or V signs a type-2 transaction and sends it to reth's pool. The key is read from its file and used here only. The nonce is the next one the
+    """U or V signs a type-2 transaction, priced by the node (fees()), and sends it to reth's pool. The key is read from its file and used here only. The nonce is the next one the
     pool would take if none is given; a nonce that is pending already, with a fee_factor of 2 or more, replaces that transaction."""
     make_keys(folder)
     account = Account.from_key(load_key(folder, who))
     if nonce is None:
         nonce = int(rpc("eth_getTransactionCount", [account.address, "pending"]), 16)
+    max_fee, tip = fees(fee_factor)
     tx = {"type": 2, "chainId": int(rpc("eth_chainId", []), 16), "nonce": nonce, "value": value, "gas": gas,
-          "maxFeePerGas": MAX_FEE * fee_factor, "maxPriorityFeePerGas": PRIORITY_FEE * fee_factor, "data": "0x" + data}
+          "maxFeePerGas": max_fee, "maxPriorityFeePerGas": tip, "data": "0x" + data}
     if to:
         tx["to"] = to_checksum_address(to)
     raw = account.sign_transaction(tx).raw_transaction.hex().removeprefix("0x")

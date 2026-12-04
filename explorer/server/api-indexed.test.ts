@@ -239,7 +239,28 @@ describe.skipIf(!TEST_URL)("the routes over what the indexer wrote", () => {
     it("is empty and has no pool sample when there is no journal", async () => {
       await withDatabase(async (pool) => {
         const { get } = await served(pool, [{ txs: 1 }]);
-        expect((await get("/api/in-flight")).body).toEqual({ final: false, attempts: [], poolWaiting: null, transactions: [] });
+        const body = (await get("/api/in-flight")).body as { pending: { count: number; at: string } };
+        expect(body).toEqual({ final: false, attempts: [], poolWaiting: null, pending: { count: 0, at: body.pending.at }, transactions: [] });
+        expect(Math.abs(Date.now() - Date.parse(body.pending.at))).toBeLessThan(60_000);
+      });
+    });
+
+    it("carries the journal's pending count and the time it was counted in /api/in-flight, one count of the rows in state pending, so it is not capped like the list", async () => {
+      await withDatabase(async (pool) => {
+        const { get } = await served(pool, [{ txs: 1 }]);
+        const h = (n: number) => "0x" + n.toString(16).padStart(2, "0").repeat(32);
+        const row = (n: number, state: string, at: number) => pool.query(
+          "insert into tx_lifecycle (tx_hash, state, accepted_at, updated_at) values (decode($1, 'hex'), $2, $3, $3)", [h(n).slice(2), state, new Date(at)]);
+        const t = Date.now() - 60_000;
+        for (let i = 0; i < 14; i++) await row(0x10 + i, "pending", t + i); // more than the ten the list holds
+        await row(0xa2, "proving", t); await row(0xa4, "final", t); await row(0xa5, "dropped", t); await row(0xa6, "replaced", t); await row(0xa7, "lost", t);
+        const before = Date.now();
+        const body = (await get("/api/in-flight")).body as { pending: { count: number; at: string }; transactions: unknown[] };
+        expect(body.pending.count).toBe(14);
+        expect(body.transactions).toHaveLength(10); // the list is capped; the count is not
+        expect(Object.keys(body.pending).sort()).toEqual(["at", "count"]);
+        expect(Date.parse(body.pending.at)).toBeGreaterThanOrEqual(before - 5000);
+        expect(Date.parse(body.pending.at)).toBeLessThanOrEqual(Date.now() + 1000);
       });
     });
 

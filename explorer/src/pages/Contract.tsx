@@ -1,4 +1,5 @@
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { CoinSymbol } from "../components/TokenMark.tsx";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { ApiError, getAddressDetail, getContract, getToken, type AddressDetail, type ContractDetail } from "../api.ts";
 import { ago } from "../block-times.ts";
@@ -38,7 +39,7 @@ function Overview({ c, read }: { c: ContractDetail; read: UseQueryResult<Address
         <Item label={coin ? `${coin.symbol} balance` : "Balance"}>
           {read.isPending ? <span className="muted" aria-busy="true">Reading…</span>
             : !a || a.balance === null || !coin ? <span className="muted" title="Read from reth at the final block">Not known yet</span>
-            : <span title={`${exact(a.balance, coin.decimals)} ${coin.symbol}, as of final block ${a.balanceBlock}, read from reth`}>{units(a.balance, coin.decimals)} {coin.symbol} <span className="muted small">as of final block {a.balanceBlock}</span></span>}
+            : <span title={`${exact(a.balance, coin.decimals)} ${coin.symbol}, as of final block ${a.balanceBlock}, read from reth`}>{units(a.balance, coin.decimals)} <CoinSymbol coin={coin} /> <span className="muted small">as of final block {a.balanceBlock}</span></span>}
         </Item>
         {a?.token && <Item label="Token tracker"><AddressCell address={c.address} to={`/token/${c.address}`} label={{ address: c.address, name: a.token.name ?? a.token.symbol ?? "Token", symbol: a.token.name ? a.token.symbol : null, kind: "token", standard: null, decimals: a.token.decimals, verified: c.verified, warning: null }} />{holders !== undefined && <span className="muted small"> · {plural(holders, "holder")}</span>}{tk?.warning && <> <Warn text={tk.warning} /></>}</Item>}
         {a && <Item label="Transactions"><span className="num">{count(a.sentCount + a.receivedCount)}</span></Item>}

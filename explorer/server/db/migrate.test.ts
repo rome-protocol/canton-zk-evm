@@ -12,7 +12,7 @@ const SNAPSHOT = new URL("../../db/schema.snapshot.txt", import.meta.url);
 const TABLES = [
   "abi_fragments", "addresses", "attempt_transactions", "block_attempts", "block_records", "blocks", "bytecodes", "canton_funded_claims", "canton_gateway_tokens", "canton_participants",
   "canton_parties", "canton_registry", "canton_synchronizers", "canton_templates", "canton_twins", "canton_updates", "canton_venue_cursor", "canton_venue_trades", "canton_view_dirty", "canton_view_hist", "canton_view_hour", "coin_balance_history", "contracts", "cursors",
-  "faucet_batches", "faucet_daily_counts", "faucet_refusals", "faucet_refusals_since", "faucet_requests", "gateway_holdings", "gateway_legs", "gateway_offers", "gateway_payouts", "gateway_receipts", "gateway_tokens", "health_checks", "internal_calls", "logs", "meta", "nft_owners", "pool_samples",
+  "faucet_batches", "faucet_daily_counts", "faucet_page_passes", "faucet_refusals", "faucet_refusals_since", "faucet_requests", "gateway_held", "gateway_holdings", "gateway_legs", "gateway_offers", "gateway_payouts", "gateway_receipts", "gateway_tokens", "health_checks", "internal_calls", "logs", "meta", "nft_owners", "pool_samples",
   "producer_runs", "proofs", "proxies", "schema_migrations", "stats_day", "stats_dirty", "stats_hour", "stats_minute", "token_balances",
   "token_transfers", "tokens", "tracked_transactions", "transactions", "twin_legs", "twin_totals", "tx_hashes", "tx_lifecycle", "tx_traces", "verification_jobs",
   "verified_sources",
@@ -112,6 +112,40 @@ describe.skipIf(!TEST_URL)("the migration runner, on the pinned PostgreSQL", () 
   });
 });
 
+describe.skipIf(!TEST_URL)("the migration that adds the held deposits", () => {
+  checkRequired();
+  const ADD = loadMigrations().find((m) => m.name.includes("held_deposits"))!;
+
+  it("keeps the receipts, payouts and offers a database already has, and the cursor of the walk that read them", async () => {
+    await withDatabase(async (pool) => {
+      await migrate(pool, loadMigrations().filter((m) => m.version < ADD.version));
+      await pool.query("insert into gateway_receipts (contract_hash, erc20, deposit_id, recipient, amount, created_at, created_offset) values ($1, $2, $2, $2, 5, now(), 10)", [Buffer.alloc(32, 1), Buffer.alloc(20, 2)]);
+      await pool.query("insert into gateway_payouts (contract_hash, erc20, payout_id, amount, created_at, created_offset) values ($1, $2, $1, 7, now(), 20)", [Buffer.alloc(32, 3), Buffer.alloc(20, 2)]);
+      await pool.query("insert into gateway_offers (contract_hash, payout_id, execute_before) values ($1, $1, now())", [Buffer.alloc(32, 4)]);
+      await pool.query("insert into meta (key, value) values ('status_participant', 'p'), ('status_offset', '30')");
+      expect(await migrate(pool, loadMigrations().filter((m) => m.version <= ADD.version))).toMatchObject({ applied: [ADD.version] });
+      for (const t of ["gateway_receipts", "gateway_payouts", "gateway_offers"]) expect(Number((await pool.query(`select count(*) from ${t}`)).rows[0].count)).toBe(1);
+      expect((await pool.query("select key, value from meta where key like 'status_%' order by key")).rows).toEqual([{ key: "status_offset", value: "30" }, { key: "status_participant", value: "p" }]);
+    });
+  });
+});
+
+describe.skipIf(!TEST_URL)("the migration that adds where a held deposit is going", () => {
+  checkRequired();
+  const ADD = loadMigrations().find((m) => m.name.includes("held_destination"))!;
+
+  it("keeps the held deposits a database already has, with no destination until the walk reads them again, and takes a destination after", async () => {
+    await withDatabase(async (pool) => {
+      await migrate(pool, loadMigrations().filter((m) => m.version < ADD.version));
+      await pool.query("insert into gateway_held (contract_hash, erc20, deposit_id, recipient, amount, created_at) values ($1, $2, $1, $2, 5, now())", [Buffer.alloc(32, 1), Buffer.alloc(20, 2)]);
+      expect(await migrate(pool, loadMigrations().filter((m) => m.version <= ADD.version))).toMatchObject({ applied: [ADD.version] });
+      expect((await pool.query("select count(*)::int as n, count(destination)::int as d from gateway_held")).rows[0]).toEqual({ n: 1, d: 0 });
+      await pool.query("insert into gateway_held (contract_hash, erc20, deposit_id, recipient, destination, amount, created_at) values ($1, $2, $1, $2, $3, 6, now())", [Buffer.alloc(32, 9), Buffer.alloc(20, 2), Buffer.alloc(20, 7)]);
+      expect((await pool.query("select count(*)::int as n, count(destination)::int as d from gateway_held")).rows[0]).toEqual({ n: 2, d: 1 });
+    });
+  });
+});
+
 describe.skipIf(!TEST_URL)("the migration that gives back the dictionary ids", () => {
   checkRequired();
   const TABLES = ["canton_synchronizers", "canton_templates", "canton_parties", "canton_participants"];
@@ -134,6 +168,49 @@ describe.skipIf(!TEST_URL)("the migration that gives back the dictionary ids", (
       expect(await next(pool, "canton_templates")).toBe(1);
       expect(await next(pool, "canton_participants")).toBe(1);
       for (const t of TABLES) expect(Number((await pool.query(`select count(*) as n from ${t}`)).rows[0].n)).toBeLessThanOrEqual(2);
+    });
+  });
+});
+
+describe.skipIf(!TEST_URL)("the migration that marks the blocks dropped for a held deposit that was taken back", () => {
+  checkRequired();
+  const ADD = loadMigrations().find((m) => m.name.includes("attempt_taken_back"))!;
+  const RUN = "00000000-0000-4000-8000-000000000001";
+  const HELD = "the held deposit's transfer 00305b97 is not active, or not visible to the builder";
+  const hash = (n: number) => Buffer.alloc(32, n);
+
+  it("marks the failed block whose rebuild left a held deposit out, and the block cancelled by it, and no other", async () => {
+    await withDatabase(async (pool) => {
+      await migrate(pool, loadMigrations().filter((m) => m.version < ADD.version));
+      await pool.query("insert into producer_runs (run_id, started_at, strategy, settings, source_commit) values ($1, now(), 'on_demand', '{}', '')", [RUN]);
+      const at = (s: number) => new Date(Date.UTC(2026, 11, 4, 0, 26, s));
+      const attempt = (seq: number, number: number, o: { outcome: string; proof?: string | null; submitted?: boolean; cut: number; answered?: number | null }) =>
+        pool.query(
+          `insert into block_attempts (run_id, attempt_seq, number, block_hash, strategy, cut_reason, cut_at, tx_count, proof_outcome, submitted_at, outcome, answered_at)
+           values ($1, $2, $3, $4, 'on_demand', 'pool', $5, 2, $6, $7, $8, $9)`,
+          [RUN, seq, number, hash(seq), at(o.cut), o.proof === undefined ? "ok" : o.proof, o.submitted ? at(o.cut + 8) : null, o.outcome, o.answered === undefined || o.answered === null ? null : at(o.answered)]);
+      const tx = (seq: number, h: number, leftOut: string | null, position: number) =>
+        pool.query("insert into attempt_transactions (attempt_id, position, tx_hash, left_out_reason) select attempt_id, $2, $3, $4 from block_attempts where attempt_seq = $1", [seq, position, hash(h), leftOut]);
+      // 1: dropped before the Advance; its rebuild, 3, leaves transaction 0xaa out for a held deposit. 2: cancelled by it.
+      await attempt(1, 100, { outcome: "failed", cut: 0, answered: 10 });
+      await attempt(2, 101, { outcome: "cancelled", cut: 5 });
+      await attempt(3, 100, { outcome: "committed", cut: 12, submitted: true, answered: 20 });
+      await tx(1, 0xaa, null, 0); await tx(1, 0xbb, null, 1); await tx(3, 0xaa, HELD, 0); await tx(3, 0xbb, null, 1);
+      // 4: a failed block whose rebuild leaves its transaction out for another reason; 5: failed after the proof failed; 6: refused by Canton, with a held rebuild
+      await attempt(4, 200, { outcome: "failed", cut: 30, answered: 40 });
+      await attempt(5, 201, { outcome: "failed", proof: "failed", cut: 31, answered: 41 });
+      await attempt(6, 202, { outcome: "refused", cut: 32, submitted: true, answered: 42 });
+      await attempt(7, 200, { outcome: "committed", cut: 45, submitted: true, answered: 50 });
+      await attempt(8, 201, { outcome: "committed", cut: 45, submitted: true, answered: 50 });
+      await attempt(9, 202, { outcome: "committed", cut: 45, submitted: true, answered: 50 });
+      await tx(4, 0xcc, null, 0); await tx(7, 0xcc, "its deposit leg has no Canton side: no deposit request", 0);
+      await tx(5, 0xdd, null, 0); await tx(8, 0xdd, HELD, 0);
+      await tx(6, 0xee, null, 0); await tx(9, 0xee, HELD, 0);
+      expect(await migrate(pool, loadMigrations().filter((m) => m.version <= ADD.version))).toMatchObject({ applied: [ADD.version] });
+      const rows = (await pool.query("select attempt_seq, held_taken_back, depends_on_seq from block_attempts order by attempt_seq")).rows;
+      expect(rows.map((x) => [x.attempt_seq, x.held_taken_back, x.depends_on_seq])).toEqual([
+        [1, true, null], [2, false, 1], [3, false, null], [4, false, null], [5, false, null], [6, false, null], [7, false, null], [8, false, null], [9, false, null],
+      ]);
     });
   });
 });

@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { keccak256, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -20,12 +20,22 @@ export interface FaucetOptions {
   chainId: number;
   amountWei: bigint;
   perAddressSeconds: number;
+  /** One drip per address, ever, for a plain request: `perAddressSeconds` then does not apply to it. With a database, an address also counts as used when the transactions the indexer wrote show a successful transfer of coin to it from the faucet's wallet. Default off. */
+  oncePerAddress?: boolean;
+  /** The Swap's address, sent with the refusal of an address that already got its coins. Null or absent for none. */
+  swapUrl?: string | null;
   /** One request per client address in this many seconds. */
   perIpSeconds: number;
   /** At most this many requests from one IPv6 /48 in the same `perIpSeconds`, on top of the one per /64 (a /48 holds 65,536 /64s). Counted in memory by each instance, so a restart empties it. Default 10. */
   perNetMax?: number;
   /** The most plain requests accepted in any hour, from everyone; builder grants are not counted. */
   maxPerHour: number;
+  /**
+   * The limits by network (the AS number the client's address belongs to), for a plain request only; a builder grant is never limited by network. `asnOf` finds the AS number of an address in
+   * offline data, or null when it has none, and an address with none is never refused by these. `blocked` are the AS numbers that get no plain request; `perHour` (0 is off) is the most plain
+   * requests per AS number in a rolling hour. Null or absent: no limit by network.
+   */
+  network?: { asnOf: (ip: string | undefined) => number | null; blocked: ReadonlySet<number>; perHour: number } | null;
   /** The most transfers sent in one batch. */
   batch: number;
   /** The most requests waiting for a batch. */
@@ -40,8 +50,22 @@ export interface FaucetOptions {
   clientKeyHash?: (clientKey: string) => string;
   /** The builder grant (a GitHub account gets a larger amount), or null/absent for none. */
   builder?: BuilderOptions | null;
+  /**
+   * The page pass (FAUCET_PAGE_PASS=1): the Faucet page is given a one-time pass when it opens (`pagePass()`), hands it to the human check's widget as its cData and sends it with the claim. A plain request
+   * is accepted only with a pass that is signed by this faucet, younger than `pagePassSeconds`, never used, and equal to the cData the check says its token carried. It needs the human check and the faucet's key,
+   * and without either it does nothing. The builder grant is not asked for one. Default off.
+   */
+  pagePass?: boolean;
+  /** How long a page pass is good for, in seconds. Default 900. */
+  pagePassSeconds?: number;
   /** The human check, or null for none. */
-  captcha: { secret: string; verifyUrl: string; scriptUrl: string; siteKey: string; widgetClass: string } | null;
+  captcha: {
+    secret: string; verifyUrl: string; scriptUrl: string; siteKey: string; widgetClass: string;
+    /** The host names the check may say the token was solved on. Empty or absent: not checked. */
+    hostnames?: string[];
+    /** The action the widget carries, which the check must say. Empty or absent: not checked. */
+    action?: string;
+  } | null;
   reth: Pick<Reth, "balance" | "nonce" | "gasPrice" | "priorityFee" | "sendRaw" | "transaction"> & Partial<Pick<Reth, "block" | "rpc" | "balanceAt">>;
   /** Takes each sent transfer, and says where it is. Without one, a ticket never gets past "sent". */
   tracker?: Pick<Tracker, "track" | "state"> & Partial<Pick<Tracker, "admit">>;
@@ -63,6 +87,12 @@ export interface FaucetInfo {
   /** The final head the balance was read at; null when reth cannot name one, and then the balance is the newest block's, which may not be final. */
   balanceBlock: number | null;
   amount: string; perAddressSeconds: number; perIpSeconds: number; maxPerHour: number;
+  /** True when an address gets the faucet's coins once, ever; `perAddressSeconds` then says nothing. */
+  oncePerAddress: boolean;
+  /** True when a limit by network is on, so the page names the data it comes from. */
+  networkLimits: boolean;
+  /** Where the page sends an address that already got its coins; null when none is set. */
+  swapUrl: string | null;
   /** How many requests are waiting for a batch. */
   queue: number;
   /** The most payouts that go in one block (the faucet's batch size). */
@@ -73,13 +103,13 @@ export interface FaucetInfo {
   finalToday: number | null;
   /** Payouts sent and now in a block being proven, whatever day they went out: not the ones still waiting in reth's pool, and not tickets the faucet gave up on (null as for `sentToday`). */
   beingProven: number | null;
-  captcha: { siteKey: string; scriptUrl: string; widgetClass: string } | null;
+  captcha: { siteKey: string; scriptUrl: string; widgetClass: string; action: string | null } | null;
   /** The builder grant: on or off, and its amount (wei), period and limits. No secret is in it. */
   builder: BuilderInfo;
 }
 
 /** Who is asking, and the proof that it is a person, when the faucet wants one. */
-export interface FaucetCaller { ip?: string; captcha?: unknown }
+export interface FaucetCaller { ip?: string; captcha?: unknown; pagePass?: unknown }
 
 /** queued: waiting for a batch. sent: reth has the transfer, and it is not final. final: final on Canton. failed: it did not happen, and the address may ask again. */
 export type TicketStatus = "queued" | "sent" | "final" | "failed";
@@ -102,6 +132,8 @@ export interface Faucet {
   readonly on: boolean;
   readonly address: string | null;
   info(): Promise<FaucetInfo>;
+  /** A new one-time page pass for the page that is opening, or null when the page pass is off. Not tied to a client address. */
+  pagePass(): string | null;
   /** Takes a request for coin, if the limits allow, and answers with a ticket. Never throws: every outcome is an answer. */
   request(address: unknown, caller?: FaucetCaller): Promise<FaucetAnswer>;
   /** Where a person who wants a builder grant for this address is sent first: GitHub's sign-in, or the Faucet page with a plain result. Null when the builder grant is off. */
@@ -171,6 +203,8 @@ export interface Ticket {
   account?: string | null; amount?: string | null;
   /** The IPv6 /48 the request came from (hashed like `ip`), for the per-network count. A file keeps it with the ticket; the database does not, so after a restart on the database the count starts empty. */
   net?: string | null;
+  /** The AS number the plain request came from, kept with the ticket so the per-network count survives a restart (a file keeps it in the ticket, the database in a column). Null or absent when the address had none or no limit by network is on. */
+  asn?: number | null;
   /** True from the moment the request is in memory until the store has checked the limits against every instance's requests and written it. The worker leaves it alone. */
   claiming?: boolean;
 }
@@ -192,10 +226,19 @@ const NO_SENDER = "0x0000000000000000000000000000000000000000";
 const KNOWN = /already known|known transaction|already imported|already in the pool/i;
 
 /** A refusal also says which limit was hit, so a page can word it without reading the message. */
-type Reason = "address" | "ip" | "net" | "hour" | "queue" | "captcha" | "checks" | "empty" | "account" | "builder-address" | "day";
+type Reason = "address" | "once" | "ip" | "net" | "hour" | "queue" | "captcha" | "checks" | "empty" | "account" | "builder-address" | "day" | "network-blocked" | "network-hour" | "page-pass";
 const answer = (status: number, error: string, headers?: Record<string, string>, reason?: Reason): FaucetAnswer => ({
   status, body: { error, ...(reason ? { reason } : {}) }, ...(headers ? { headers } : {}),
 });
+const ONCE_WORDS = "This address already got its tROME from the faucet. Get more on the Swap.";
+const BLOCKED_WORDS = "The faucet is not available from your network.";
+const BLOCKED_BUILDER_WORDS = "Builders can get tROME with GitHub sign-in.";
+const PAGE_PASS_WORDS = "Open the faucet page and try again.";
+/** A page pass is 22 characters of random, the time it was issued in seconds (10 digits), and 43 characters of signature; all of [A-Za-z0-9_-], so it fits the widget's cData (255). */
+const PASS = /^[A-Za-z0-9_-]{22}\d{10}[A-Za-z0-9_-]{43}$/;
+/** A pass dated this far ahead of the clock (another instance's) is still taken. */
+const PASS_SKEW_MS = 60_000;
+const NETWORK_HOUR_WORDS = "Your network has had its share of the faucet this hour. Try again later.";
 const seconds = (ms: number) => String(Math.max(1, Math.ceil(ms / 1000)));
 const days = (s: number) => (s % 86400 === 0 ? `${s / 86400} day${s === 86400 ? "" : "s"}` : period(s));
 const period = (s: number) => (s % 3600 === 0 ? `${s / 3600} hour${s === 3600 ? "" : "s"}` : s % 60 === 0 ? `${s / 60} minutes` : `${s} seconds`);
@@ -241,11 +284,24 @@ export function createFaucet(o: FaucetOptions): Faucet {
   const address = account ? account.address.toLowerCase() : null;
   const doFetch = o.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
   const addressMs = o.perAddressSeconds * 1000, ipMs = o.perIpSeconds * 1000;
+  const once = o.oncePerAddress === true, swapUrl = o.swapUrl ?? null;
+  /** How long a plain request holds its address in memory: for good with once-per-address, else the window. */
+  const addressKeepMs = once ? Infinity : addressMs;
   // Each map is in the order of time: a key is set only when it is not there, so the oldest is always the first.
   const addresses = new Map<string, number>(), ips = new Map<string, number>();
   /** The times of the requests of each IPv6 /48 inside the window of the per-client limit, oldest first. In memory only (see `perNetMax`). */
   const nets = new Map<string, number[]>();
   const netMax = o.perNetMax ?? 10;
+  /** The times of the plain requests of each AS number inside the last hour, oldest first. */
+  const asnHours = new Map<number, number[]>();
+  const network = o.network ?? null;
+  // The page pass is signed with a key derived from the faucet's own, so every instance of one faucet signs and checks alike.
+  const pagePassOn = o.pagePass === true && o.key != null && o.captcha != null;
+  const pagePassMs = (o.pagePassSeconds ?? 900) * 1000;
+  const pagePassKey = pagePassOn ? createHmac("sha256", Buffer.from(o.key!.slice(2), "hex")).update("faucet page pass").digest() : null;
+  /** The page passes used (the random part), and when each stops being accepted. A pass past its time is refused by its age, so it is forgotten here and in the file. */
+  const usedPasses = new Map<string, number>();
+  let pagePassesPruned = 0;
   let hourly: number[] = [];
   // The builder grant's limits, in the order of time like the maps above: one grant per GitHub account and one per address in a period, and a count for the day.
   const builder = o.builder ?? null;
@@ -304,6 +360,7 @@ export function createFaucet(o: FaucetOptions): Faucet {
     for (const [a, t] of s.addresses) addresses.set(a, t);
     for (const [a, t] of s.ips) ips.set(a, t);
     hourly = s.hourly;
+    for (const [id, at] of s.pagePasses ?? []) if (at > now()) usedPasses.set(id, at);
     for (const t of s.tickets) {
       tickets.set(t.id, t);
       if (t.status === "queued") queue.push(t);
@@ -311,6 +368,8 @@ export function createFaucet(o: FaucetOptions): Faucet {
     }
     // The per-network count is what the tickets that kept their network say, inside the window.
     for (const t of [...s.tickets].filter((x) => x.net && x.status !== "failed" && x.at + ipMs > now()).sort((a, b) => a.at - b.at)) nets.set(t.net!, [...(nets.get(t.net!) ?? []), t.at]);
+    // The per-AS count is what the plain tickets that kept their AS number say, inside the hour.
+    for (const t of [...s.tickets].filter((x) => x.asn && !x.account && x.status !== "failed" && x.at + HOUR > now()).sort((a, b) => a.at - b.at)) asnHours.set(t.asn!, [...(asnHours.get(t.asn!) ?? []), t.at]);
     // The builder limits are what the grants say, inside their windows. A grant that came to nothing does not count.
     if (builder) {
       const t0 = now();
@@ -347,7 +406,7 @@ export function createFaucet(o: FaucetOptions): Faucet {
       try {
         while (dirty) {
           dirty = false;
-          ok = await store.save([...tickets.values()], () => ({ addresses: [...addresses], ips: [...ips], hourly }));
+          ok = await store.save([...tickets.values()], () => ({ addresses: [...addresses], ips: [...ips], hourly, pagePasses: [...usedPasses] }));
         }
       } catch (e) {
         console.error(`faucet: cannot write its state: ${(e as Error).message}`);
@@ -429,11 +488,18 @@ export function createFaucet(o: FaucetOptions): Faucet {
 
   // --- the limits
   function forget(t: number): void {
-    for (const [m, ms] of [[addresses, addressMs], [ips, ipMs], [builderAccounts, builderMs], [builderAddresses, builderMs]] as const) for (const [k, at] of m) { if (at + ms > t) break; m.delete(k); }
+    if (usedPasses.size && t - pagePassesPruned >= 60_000) { pagePassesPruned = t; for (const [id, at] of usedPasses) if (at <= t) usedPasses.delete(id); }
+    for (const [m, ms] of [[addresses, addressKeepMs], [ips, ipMs], [builderAccounts, builderMs], [builderAddresses, builderMs]] as const) for (const [k, at] of m) { if (at + ms > t) break; m.delete(k); }
     for (const [k, times] of nets) {
       let n = 0;
       while (n < times.length && times[n]! + ipMs <= t) n++;
       if (n === times.length) nets.delete(k);
+      else if (n) times.splice(0, n);
+    }
+    for (const [k, times] of asnHours) {
+      let n = 0;
+      while (n < times.length && times[n]! + HOUR <= t) n++;
+      if (n === times.length) asnHours.delete(k);
       else if (n) times.splice(0, n);
     }
     let i = 0;
@@ -450,14 +516,16 @@ export function createFaucet(o: FaucetOptions): Faucet {
     if (limit === "account") return answer(429, `This GitHub account was given a builder grant in the last ${days(o.builder?.perAccountSeconds ?? 0)}. Try again later.`, header, "account");
     if (limit === "builder-address") return answer(429, `This address was given a builder grant in the last ${days(o.builder?.perAccountSeconds ?? 0)}. Try again later.`, header, "builder-address");
     if (limit === "day") return answer(429, `The builder grants for today are all given out (${o.builder?.maxPerDay ?? 0}). Try again tomorrow.`, header, "day");
+    if (limit === "once") return { status: 429, body: { error: ONCE_WORDS, reason: "once", ...(swapUrl ? { swapUrl } : {}) } };
     if (limit === "address") return answer(429, `This address was given coins in the last ${period(o.perAddressSeconds)}. Try again later.`, { "Retry-After": seconds(waitMs) }, "address");
     if (limit === "ip") return answer(429, `This connection asked for coins in the last ${period(o.perIpSeconds)}. Try again later.`, { "Retry-After": seconds(waitMs) }, "ip");
+    if (limit === "network-hour") return answer(429, NETWORK_HOUR_WORDS, header, "network-hour");
     if (limit === "net") return answer(429, `This network has used the faucet ${netMax} times in the last ${period(o.perIpSeconds)}. Try again later, or from another network.`, { "Retry-After": seconds(waitMs) }, "net");
     return answer(429, `The faucet has given out all it gives in an hour (${o.maxPerHour} requests). Try again later.`, { "Retry-After": seconds(waitMs) }, "hour");
   }
 
   /** The refusal for a caller, or null when the limits let it through. */
-  function limited(to: string, ip: string | undefined, t: number, account?: string, net?: string): FaucetAnswer | null {
+  function limited(to: string, ip: string | undefined, t: number, account?: string, net?: string, asn?: number | null): FaucetAnswer | null {
     forget(t);
     if (account !== undefined) {
       const c = builderAccounts.get(account);
@@ -466,12 +534,16 @@ export function createFaucet(o: FaucetOptions): Faucet {
       if (b !== undefined) return turnedAway("builder-address", b + builderMs - t);
     } else {
       const a = addresses.get(to);
-      if (a !== undefined) return turnedAway("address", a + addressMs - t);
+      if (a !== undefined) return once ? turnedAway("once", 0) : turnedAway("address", a + addressMs - t);
     }
     const i = ip === undefined ? undefined : ips.get(ip);
     if (i !== undefined) return turnedAway("ip", i + ipMs - t);
     const n = net === undefined ? undefined : nets.get(net);
     if (n !== undefined && n.length >= netMax) return turnedAway("net", n[0]! + ipMs - t);
+    if (account === undefined && asn != null && network && network.perHour > 0) {
+      const h = asnHours.get(asn);
+      if (h !== undefined && h.length >= network.perHour) return turnedAway("network-hour", h[0]! + HOUR - t);
+    }
     if (account === undefined && hourly.length >= o.maxPerHour) return turnedAway("hour", hourly[0]! + HOUR - t);
     if (account !== undefined && builderDaily.length >= (builder?.maxPerDay ?? 0)) return turnedAway("day", builderDaily[0]! + DAY - t);
     if (queue.length >= o.queueMax) {
@@ -497,6 +569,10 @@ export function createFaucet(o: FaucetOptions): Faucet {
       if (d >= 0) builderDaily.splice(d, 1);
     } else if (addresses.get(t.to) === t.at) addresses.delete(t.to);
     if (t.ip !== null && ips.get(t.ip) === t.at) ips.delete(t.ip);
+    if (t.asn && !t.account) {
+      const h = asnHours.get(t.asn);
+      if (h) { const j = h.indexOf(t.at); if (j >= 0) h.splice(j, 1); if (!h.length) asnHours.delete(t.asn); }
+    }
     const times = t.net ? nets.get(t.net) : undefined;
     if (t.net && times) { const j = times.indexOf(t.at); if (j >= 0) times.splice(j, 1); if (!times.length) nets.delete(t.net); }
     if (!t.account) {
@@ -744,13 +820,38 @@ export function createFaucet(o: FaucetOptions): Faucet {
     else { checksFailed.delete(key); checksFailed.set(key, { n: 1, since: t }); }
   }
 
-  async function human(token: unknown, ip: string | undefined): Promise<FaucetAnswer | null> {
-    const c = o.captcha;
-    if (!c) return null;
+  const signPass = (nonce: string, issued: string): string => createHmac("sha256", pagePassKey!).update(nonce + issued).digest("base64url");
+  /** The pass's random part and the time it stops being accepted, or null when it is not one this faucet signed, is too old, or is dated ahead. Used or not is for the caller. */
+  function readPass(given: unknown): { id: string; expiresAt: number } | null {
+    if (!pagePassOn || typeof given !== "string" || !PASS.test(given)) return null;
+    const id = given.slice(0, 22), issued = given.slice(22, 32), sig = Buffer.from(given.slice(32)), want = Buffer.from(signPass(id, issued));
+    if (sig.length !== want.length || !timingSafeEqual(sig, want)) return null;
+    const at = Number(issued) * 1000, t = now();
+    if (at > t + PASS_SKEW_MS || t >= at + pagePassMs) return null;
+    return { id, expiresAt: at + pagePassMs };
+  }
+  const pagePassRefused = (): FaucetAnswer => answer(403, PAGE_PASS_WORDS, undefined, "page-pass");
+
+  /** The cheap part of the human check, made before the limits so that a request with no token is counted as a failed check and not as a limit: the hour count then shows real people. */
+  function hasToken(given: unknown, ip: string | undefined, pagePass: unknown): FaucetAnswer | null {
+    if (!o.captcha) return null;
     const key = clientKey(ip);
     const cooling = tooManyFailures(key, now());
     if (cooling) return cooling;
-    if (typeof token !== "string" || !token || token.length > 4096) { checkFailed(key, now()); return answer(403, "Complete the human check first.", undefined, "captcha"); }
+    if (typeof given !== "string" || !given || given.length > 4096) { checkFailed(key, now()); return answer(403, "Complete the human check first.", undefined, "captcha"); }
+    if (pagePassOn) {
+      // A claim that never opened the page has no page pass: it is turned away here, before any limit and before the verifier is asked.
+      const p = readPass(pagePass);
+      if (!p || usedPasses.has(p.id)) { checkFailed(key, now()); return pagePassRefused(); }
+    }
+    return null;
+  }
+
+  /** The check itself, a call to the verifier. It is made after the limits, so a request they turn away uses up no token. */
+  async function human(token: string, ip: string | undefined, pagePass: unknown): Promise<FaucetAnswer | null> {
+    const c = o.captcha;
+    if (!c) return null;
+    const key = clientKey(ip);
     if (key !== undefined && checking.has(key)) return answer(429, "Your last human check is still being looked at. Wait a moment.", { "Retry-After": "2" }, "checks");
     if (verifying >= 50) return answer(503, "Too many people are being checked at this moment. Try again in a moment.", { "Retry-After": "2" });
     verifying++;
@@ -758,8 +859,28 @@ export function createFaucet(o: FaucetOptions): Faucet {
     try {
       const form = new URLSearchParams({ secret: c.secret, response: token, ...(ip ? { remoteip: ip } : {}) });
       const res = await doFetch(c.verifyUrl, { method: "POST", body: form, headers: { "content-type": "application/x-www-form-urlencoded" }, signal: AbortSignal.timeout(5000) });
-      const said = (await res.json()) as { success?: unknown } | null;
-      if (said?.success === true) return null;
+      const said = (await res.json()) as { success?: unknown; hostname?: unknown; action?: unknown; cdata?: unknown } | null;
+      const host = c.hostnames?.length ? typeof said?.hostname === "string" && c.hostnames.includes(said.hostname.toLowerCase()) : true;
+      const named = c.action ? said?.action === c.action : true;
+      if (said?.success === true && host && named) {
+        if (!pagePassOn) return null;
+        // The token must carry the pass the claim carries, and the pass is used up here, in one step with its check, so two claims with one pass cannot both go on.
+        const p = readPass(pagePass);
+        if (!p || said.cdata !== pagePass || usedPasses.has(p.id)) { checkFailed(key, now()); return pagePassRefused(); }
+        usedPasses.set(p.id, p.expiresAt);
+        if (store?.usePass) {
+          let first: boolean;
+          try {
+            first = await store.usePass(p.id, p.expiresAt);
+          } catch (e) {
+            usedPasses.delete(p.id);
+            console.error(`faucet: cannot write the page pass: ${(e as Error).message}`);
+            return answer(503, "The faucet cannot save requests right now, so this one was turned away, not lost: nothing was taken from you. Try again in a moment.", { "Retry-After": "5" });
+          }
+          if (!first) { checkFailed(key, now()); return pagePassRefused(); }
+        } else void save();
+        return null;
+      }
       checkFailed(key, now());
       return answer(403, "The human check did not pass. Reload the page and try again.", undefined, "captcha");
     } catch {
@@ -775,8 +896,9 @@ export function createFaucet(o: FaucetOptions): Faucet {
   let refusalTimer: ReturnType<typeof setTimeout> | undefined;
   function counted(a: FaucetAnswer): FaucetAnswer {
     const said = (a.body as { reason?: string }).reason;
-    const reason = said === "net" ? "ip" : said;   // a network's limit is counted with the per-client one: the counts have no column of their own
-    if ((reason === "address" || reason === "ip" || reason === "hour" || reason === "captcha") && store?.refused && store.flushRefusals) {
+    // A network's limit is counted with the per-client one (the counts have no column of their own), and a claim without a good page pass is counted as it was said (`page-pass`).
+    const reason = said === "net" ? "ip" : said;
+    if ((reason === "address" || reason === "once" || reason === "ip" || reason === "hour" || reason === "captcha" || reason === "network-blocked" || reason === "network-hour" || reason === "page-pass") && store?.refused && store.flushRefusals) {
       store.refused(reason satisfies Refused, now());
       refusalTimer ??= setTimeout(() => { refusalTimer = undefined; void store.flushRefusals!(); }, o.refusalFlushMs ?? 5000).unref();
     }
@@ -816,25 +938,36 @@ export function createFaucet(o: FaucetOptions): Faucet {
     const to = typeof raw === "string" ? raw.toLowerCase() : "";
     if (!ADDRESS.test(to)) return answer(400, "That is not an address. An address is 0x and 40 hex digits.");
     const ip = hashed(clientKey(caller.ip)), net = hashed(clientNet(caller.ip));
-    const early = limited(to, ip, now(), grantee, net);
+    // The network of a plain request, from the data on the host. A builder grant is not limited by network, so it is not looked up.
+    const asn = grantee === undefined && network ? network.asnOf(caller.ip) : null;
+    if (asn !== null && network!.blocked.has(asn)) {
+      const link = builder ? `/api/faucet/github/start?address=${to}` : undefined;
+      return counted({ status: 403, body: { error: builder ? `${BLOCKED_WORDS} ${BLOCKED_BUILDER_WORDS}` : BLOCKED_WORDS, reason: "network-blocked", ...(link ? { signIn: link } : {}) } });
+    }
+    if (grantee === undefined) {
+      const missing = hasToken(caller.captcha, caller.ip, caller.pagePass);
+      if (missing) return counted(missing);
+    }
+    const early = limited(to, ip, now(), grantee, net, asn);
     if (early) return counted(early);
     if (grantee === undefined) {
-      const refused = await human(caller.captcha, caller.ip);
+      const refused = await human(caller.captcha as string, caller.ip, caller.pagePass);
       if (refused) return counted(refused);
     }
     const seen = await chain();
     // Time has passed while the check and the balance were read: the limits are looked at again, and nothing awaits between that look and the ticket.
     const t = now();
-    const late = limited(to, ip, t, grantee, net);
+    const late = limited(to, ip, t, grantee, net, asn);
     if (late) return counted(late);
     const amount = grantee === undefined ? o.amountWei : builder!.amountWei;
     if (seen && seen.balance < owed(seen.gasPrice) + cost(seen.gasPrice, amount)) return answer(503, "The faucet is empty.", undefined, "empty");
-    const ticket: Ticket = { id: randomBytes(12).toString("hex"), to, ip: ip ?? null, at: t, status: "queued", hash: null, block: null, reason: null, tries: 0, ...(net !== undefined ? { net } : {}), ...(grantee !== undefined ? { account: grantee, amount: amount.toString() } : {}) };
+    const ticket: Ticket = { id: randomBytes(12).toString("hex"), to, ip: ip ?? null, at: t, status: "queued", hash: null, block: null, reason: null, tries: 0, ...(net !== undefined ? { net } : {}), ...(asn !== null ? { asn } : {}), ...(grantee !== undefined ? { account: grantee, amount: amount.toString() } : {}) };
     tickets.set(ticket.id, ticket);
     queue.push(ticket);
     if (grantee !== undefined) { builderAccounts.set(grantee, t); builderAddresses.set(to, t); builderDaily.push(t); } else addresses.set(to, t);
     if (ip !== undefined) ips.set(ip, t);
     if (net !== undefined) nets.set(net, [...(nets.get(net) ?? []), t]);
+    if (asn !== null) asnHours.set(asn, [...(asnHours.get(asn) ?? []), t]);
     if (grantee === undefined) hourly.push(t);
     if (store?.claim) {
       // With a database, other instances take requests too. The limits are checked against all of them as the request is written. Until then
@@ -842,7 +975,7 @@ export function createFaucet(o: FaucetOptions): Faucet {
       ticket.claiming = true;
       let turned: ClaimRefusal | null = null;
       try {
-        turned = await store.claim(ticket, { addressMs, ipMs, maxPerHour: o.maxPerHour, ...(grantee !== undefined ? { builder: { accountMs: builderMs, maxPerDay: builder!.maxPerDay } } : {}) });
+        turned = await store.claim(ticket, { addressMs, ipMs, maxPerHour: o.maxPerHour, ...(grantee === undefined && asn !== null && network && network.perHour > 0 ? { perAsnPerHour: network.perHour } : {}), ...(grantee !== undefined ? { builder: { accountMs: builderMs, maxPerDay: builder!.maxPerDay } } : once ? { once: address } : {}) });
       } catch (e) {
         console.error(`faucet: cannot write the request: ${(e as Error).message}`);
         unqueue(ticket);
@@ -851,7 +984,7 @@ export function createFaucet(o: FaucetOptions): Faucet {
       ticket.claiming = false;
       if (turned) {
         unqueue(ticket);
-        const wait = turned === "address" ? addressMs : turned === "ip" ? ipMs : turned === "account" || turned === "builder-address" ? builderMs : turned === "day" ? DAY : HOUR;
+        const wait = turned === "address" || turned === "once" ? addressMs : turned === "ip" ? ipMs : turned === "account" || turned === "builder-address" ? builderMs : turned === "day" ? DAY : HOUR;
         return counted(turnedAway(turned, wait));
       }
     }
@@ -909,6 +1042,8 @@ export function createFaucet(o: FaucetOptions): Faucet {
       await writeRefusals();
     },
 
+    pagePass: () => (pagePassOn ? (() => { const nonce = randomBytes(16).toString("base64url"), issued = String(Math.floor(now() / 1000)).padStart(10, "0"); return nonce + issued + signPass(nonce, issued); })() : null),
+
     async info() {
       const t = now();
       // The count and the chain are read together, so the answer waits for the slowest and not for the sum.
@@ -923,8 +1058,8 @@ export function createFaucet(o: FaucetOptions): Faucet {
       const p = await payouts;
       return {
         on: account !== null, address, balance, balanceBlock, amount: o.amountWei.toString(), perAddressSeconds: o.perAddressSeconds, perIpSeconds: o.perIpSeconds,
-        maxPerHour: o.maxPerHour, queue: queue.length, batch: o.batch, sentToday: p?.sent ?? null, finalToday: p?.final ?? null, beingProven: p?.beingProven ?? null,
-        captcha: o.captcha && { siteKey: o.captcha.siteKey, scriptUrl: o.captcha.scriptUrl, widgetClass: o.captcha.widgetClass },
+        maxPerHour: o.maxPerHour, oncePerAddress: once, networkLimits: network !== null && (network.blocked.size > 0 || network.perHour > 0), swapUrl, queue: queue.length, batch: o.batch, sentToday: p?.sent ?? null, finalToday: p?.final ?? null, beingProven: p?.beingProven ?? null,
+        captcha: o.captcha && { siteKey: o.captcha.siteKey, scriptUrl: o.captcha.scriptUrl, widgetClass: o.captcha.widgetClass, action: o.captcha.action || null },
         builder: builder
           ? { on: account !== null, amount: builder.amountWei.toString(), perAccountSeconds: builder.perAccountSeconds, minAccountAgeDays: builder.minAccountAgeDays, maxPerDay: builder.maxPerDay }
           : { on: false, amount: null, perAccountSeconds: null, minAccountAgeDays: null, maxPerDay: null },

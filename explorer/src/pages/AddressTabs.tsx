@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { CoinSymbol } from "../components/TokenMark.tsx";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { addressTransfersCsvPath, addressTxsCsvPath, getAddressContracts, getAddressInternal, getAddressTransfers, getAddressTxs, getCoinHistory, getFaucetAddress, getTokenInfo, type AddressInternalItem, type AddressTransferItem, type ApiStatus, type ContractListItem, type DerivedPage, type Label, type TxDirection, type TxListItem } from "../api.ts";
@@ -29,7 +30,7 @@ export function Way({ me, from, to }: { me: string; from: string; to: string | n
   return out ? <span className="dir-tag dir-out">OUT</span> : into ? <span className="dir-tag dir-in">IN</span> : null;
 }
 
-const CoinValue = ({ raw, coin }: { raw: string; coin: Coin }) => <span title={`${exact(raw, coin.decimals)} ${coin.symbol}`}>{units(raw, coin.decimals)} {coin.symbol}</span>;
+const CoinValue = ({ raw, coin }: { raw: string; coin: Coin }) => <span title={`${exact(raw, coin.decimals)} ${coin.symbol}`}>{units(raw, coin.decimals)} <CoinSymbol coin={coin} /></span>;
 const To = ({ t }: { t: { to: string | null; created: string | null } }) =>
   t.to ? <HashLink value={t.to} to={`/address/${t.to}`} /> : t.created ? <span className="muted">Create: <Link className="mono" to={`/address/${t.created}`}>contract</Link></span> : <span className="muted">creates a contract</span>;
 

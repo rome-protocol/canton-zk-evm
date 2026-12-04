@@ -24,6 +24,40 @@ template Intake
       controller rome
       do create Receipt with rome, user
 
+-- A block-like choice: the builder alone runs `Advance`, and the token's accept happens in a choice of a contract that Rome signs, under the authority that
+-- `Chain`'s signatory brings, as a held deposit is settled inside a block. `Held` notes a transfer, accepts nothing, and `Settle` accepts it.
+template Chain
+  with
+    rome : Party
+    builder : Party
+  where
+    signatory rome
+    observer builder
+    nonconsuming choice Advance : ContractId Receipt
+      with
+        held : ContractId Held
+        instruction : ContractId TransferInstruction
+        extraArgs : ExtraArgs
+      controller builder
+      do exercise held Settle with instruction; extraArgs
+
+template Held
+  with
+    rome : Party
+    builder : Party
+    user : Party
+  where
+    signatory rome
+    observer builder
+    choice Settle : ContractId Receipt
+      with
+        instruction : ContractId TransferInstruction
+        extraArgs : ExtraArgs
+      controller rome
+      do
+        _ <- exercise instruction TransferInstruction_Accept with extraArgs
+        create Receipt with rome, user
+
 -- The user is a plain field: not a stakeholder.
 template Receipt
   with

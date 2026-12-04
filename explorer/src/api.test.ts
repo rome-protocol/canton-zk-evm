@@ -153,15 +153,18 @@ describe("the API client", () => {
     await getAddressContracts(A, null, 10);
     await getAddressContracts(A, K, 10);
     expect(urls()).toEqual([`/api/addresses/${A}/contracts?limit=10`, `/api/addresses/${A}/contracts?limit=10&before=1%3A2%3A3`]);
-    answer(200, { items: [], next: null, total: 0, counts: {}, gatewayCount: 0 });
+    answer(200, { items: [], next: null, total: 0, counts: {}, gatewayCount: 0, erc3643Count: 0 });
     await getTokenList("holders", null, 10);
     await getTokenList("newest", "7:0xab", 10, "ERC-1155");
     await getTokenList("transfers", null, 10, undefined, true);
     await getTokenListOldest("holders", null, 10);
     await getTokenListOldest("newest", "7:0xab", 10, "ERC-20", true);
+    await getTokenList("holders", null, 10, undefined, false, true);
+    await getTokenListOldest("holders", null, 10, undefined, false, true);
     expect(urls()).toEqual([
       "/api/tokens?sort=holders&limit=10", "/api/tokens?sort=newest&limit=10&before=7%3A0xab&standard=ERC-1155", "/api/tokens?sort=transfers&limit=10&gateway=true",
       "/api/tokens?sort=holders&order=asc&limit=10", "/api/tokens?sort=newest&order=asc&limit=10&after=7%3A0xab&standard=ERC-20&gateway=true",
+      "/api/tokens?sort=holders&limit=10&erc3643=true", "/api/tokens?sort=holders&order=asc&limit=10&erc3643=true",
     ]);
     answer(200, { items: [], next: null, total: 0, counts: { all: 0, verified: 0, notVerified: 0 } });
     await getContractList("newest", true, "5:1", 10);

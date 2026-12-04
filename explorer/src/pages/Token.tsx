@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
-import { ApiError, getContract, getToken, getTokenHolders, getTokenTransfers, tokenTransfersCsvPath, type AddressTransferItem, type TokenDetail, type TokenHolder } from "../api.ts";
+import { ApiError, getContract, getRwa, getToken, getTokenHolders, getTokenTransfers, tokenTransfersCsvPath, type AddressTransferItem, type TokenDetail, type TokenHolder } from "../api.ts";
 import { CardHead, DownloadLink, ErrorCard, LoadingCard, unready } from "../components/Cards.tsx";
 import { Chip } from "../components/Chip.tsx";
 import { Warn } from "../components/Warn.tsx";
@@ -216,7 +216,7 @@ function Information({ t }: { t: TokenDetail }) {
           <Item label="Decimals">{t.standard === "ERC-20" ? (t.decimals ?? <Dash />) : <span className="muted">{t.standard} has none</span>}</Item>
         </Kv>
         <Kv>
-          <Item label="Standard">{t.standard}</Item>
+          <Item label="Standard">{t.erc3643 ? "ERC-3643" : t.standard}</Item>
           <Item label="Balances">{t.balanceMode === "derived" ? "summed from the Transfer logs" : "read with balanceOf"}</Item>
           <Item label="Creator">{creator ? <HashLink value={creator} to={`/address/${creator}`} plain /> : <span className="muted">{genesis ? "no transaction made it" : "—"}</span>}</Item>
         </Kv>
@@ -243,6 +243,8 @@ export function Token() {
     refetchInterval: (r) => (r.state.error instanceof ApiError && (r.state.error.status === 404 || r.state.error.status === 400) ? false : listPoll(false)),
   });
   const contract = useQuery({ queryKey: ["token-contract", addr], queryFn: () => getContract(addr), retry: false, staleTime: 30_000 }).data;
+  // An ERC-3643 token has a page of its own where the server lists it (EXPLORER_RWA_ASSETS): the token answer's `rwaView` says so, so the view is asked for only then and a token without one is never asked (a 404 each load). The link is there only when that page has something.
+  const rwa = useQuery({ queryKey: ["rwa", addr], queryFn: () => getRwa(addr), retry: false, staleTime: 30_000, enabled: q.data?.rwaView === true }).data;
   const wait = unready(q, "Reading the token…");
   if (wait) return wait;
   const t = q.data!;
@@ -252,7 +254,8 @@ export function Token() {
       <div className="ptitle">
         <Avatar t={t} />
         <h1>{t.name ?? <span className="muted">{noName(t)}</span>}{t.symbol && <> <small className="muted">{t.symbol}</small></>}</h1>
-        <span className="chip chip-kind">{t.standard}</span>
+        <span className="chip chip-kind">{t.erc3643 ? "ERC-3643" : t.standard}</span>
+        {rwa && <Link to={`/rwa/${t.address}`}>ERC-3643 view</Link>}
         {contract && <span className={`chip ${contract.verified ? "chip-final" : "chip-kind"}`}>{contract.verified && <Icon name="check" size={12} />}{contract.verified ? "Source code verified" : "Source code not verified"}</span>}
         {t.warning && <Warn text={t.warning} />}
         {t.gatewayWrapped && <span className="chip chip-kind" title="The gateway made this wrapped token for a Canton token">From Canton</span>}

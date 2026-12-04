@@ -8,7 +8,10 @@ import type { LegCheck } from "./leg-check.ts";
  * The public RPC: what a wallet or a script sees of the chain. It forwards to reth, but it shows only what is final on Canton.
  * reth makes a new block its head while the block is still being proven, and goes back if Canton refuses it. So the public
  * "latest" is reth's finalized block, which is Canton's head, and nothing above it is ever answered. A receipt from here means
- * the block is proven and final on Canton.
+ * the block is proven and final on Canton. Two calls that change nothing may see the newest block: an `eth_call` at "pending", and an `eth_estimateGas`
+ * with no block, "latest" or "pending". They run on that block's state in the context of the block that will follow it (its number plus one, and the time the
+ * builder stamps it with), because that is the block a transaction sent now is built in: an estimate in the context of the newest block itself is too low
+ * for a contract that does more in the first transaction of a block, or once time has moved.
  */
 
 /** The methods the public RPC answers. Any other gets -32601. */
@@ -245,6 +248,30 @@ export function createPublicRpc(o: PublicRpcOptions): PublicRpc {
     }
     return { bad: true };
   }
+
+  /**
+   * reth's newest block, read now and never reused: the number, the hash and the time. The state an estimate runs on and the context it is given then come from one
+   * header (a cached one could be a block behind the state reth resolves at call time). Null when reth cannot be reached, says nothing, or answers something that is
+   * no block: the caller then asks as it did before, so no estimate fails for this read.
+   */
+  async function newestBlock(): Promise<{ number: number; hash: string; time: number } | null> {
+    let r: Up;
+    try {
+      r = await up("eth_getBlockByNumber", ["latest", false]);
+    } catch (e) {
+      if (!(e instanceof Unreachable)) throw e;
+      return null;
+    }
+    if (!("result" in r) || !isObject(r.result)) return null;
+    const number = quantity(r.result.number), time = quantity(r.result.timestamp), hash = r.result.hash;
+    return Number.isNaN(number) || Number.isNaN(time) || typeof hash !== "string" || !HASH.test(hash) ? null : { number, hash, time };
+  }
+
+  /**
+   * The context of the block that follows `head`, by the builder's own rule: the next number, and the time it stamps a block with, the clock in whole seconds
+   * or one second after its parent when the clock is not past it (builder/builder.py).
+   */
+  const nextBlock = (head: { number: number; time: number }) => ({ number: hex(head.number + 1), time: hex(Math.max(Math.floor(now() / 1000), head.time + 1)) });
 
   const STATE_AT: Record<string, number> = { eth_getBalance: 1, eth_getCode: 1, eth_getTransactionCount: 1, eth_call: 1, eth_estimateGas: 1, eth_getStorageAt: 2 };
 
@@ -565,6 +592,17 @@ export function createPublicRpc(o: PublicRpcOptions): PublicRpc {
     if (at === undefined) return up(method, params);
     // The pool's count is what a wallet needs to pick its next nonce.
     if (method === "eth_getTransactionCount" && params[1] === "pending") return up(method, params);
+    // The newest block (reth's "latest", which may not be final yet) is shown to two calls that change nothing: an eth_call that asks for "pending", and an
+    // estimate with no block, "latest" or "pending". A wallet prices a step that rests on the sender's own step in a block, and a page reads the allowance and the pool's prices.
+    // Every other read, "pending" of a balance, code or storage included, stays at the finalized block.
+    const newest = method === "eth_call" ? params[1] === "pending" : method === "eth_estimateGas" && [undefined, null, "latest", "pending"].includes(params[1] as never);
+    if (newest && params.length >= 1) {
+      // On that block's state, in the context of the block after it: a transaction sent now is built there. The client's own state overrides and block overrides come
+      // after, and its block override fields win one by one. Without a readable newest block, or with a block override that is not an object (reth says what is wrong with it), the call is the one it was.
+      const head = params[3] === undefined || params[3] === null || isObject(params[3]) ? await newestBlock() : null;
+      if (!head) return up(method, [params[0], "latest", ...params.slice(2)]);
+      return up(method, [params[0], head.hash, params[2] ?? null, { ...nextBlock(head), ...(isObject(params[3]) ? params[3] : {}) }]);
+    }
     if (params.length < at) return up(method, params); // reth names the missing argument
     const p = await pin(params[at], await fin());
     if ("bad" in p) return bad;

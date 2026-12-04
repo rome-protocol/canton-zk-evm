@@ -107,7 +107,7 @@ describe("the stats page", () => {
     expect(w.getByText("Accepted").parentElement).toHaveTextContent("5,903");
     expect(w.getByText("Final").parentElement).toHaveTextContent("5,899");
     expect(w.getByText("Not final yet").parentElement).toHaveTextContent("4");
-    expect(w.getByText("Not final yet").parentElement).toHaveTextContent("3 being proven · 1 waiting · 0 stuck");
+    expect(w.getByText("Not final yet").parentElement).toHaveTextContent("3 being proven · 1 pending · 0 stuck");
     expect(w.getByText("Lost").parentElement).toHaveTextContent("0");
     expect(w.getByText("none lost")).toBeInTheDocument();
     expect(card).toHaveTextContent("Blocks refused by Canton: 6 of 910 attempts");
@@ -125,15 +125,22 @@ describe("the stats page", () => {
 
   it("gives the lost transactions' hashes the hash font, not the figure font", async () => {
     const hash = "0x" + "ab".repeat(32);
-    await open("/stats?window=7d", { summary: () => reply(summary({ lost: { window: 1, total: 1, listed: [{ txHash: hash, state: "lost", reason: "never made final", at: "2026-10-20T10:00:00.000Z" }] } })) });
+    await open("/stats?window=7d", { summary: () => reply(summary({ lost: { window: 1, total: 1, listed: [{ txHash: hash, state: "lost", reason: "never made final", at: "2026-10-20T10:00:00.000Z" }], since: null } })) });
     const card = (await screen.findByText("1 lost")).closest("section")!;
     expect(within(card).getAllByRole("link")[0]).toHaveClass("mono");
     expect(within(card).getAllByRole("link")[0]).not.toHaveClass("num");
   });
 
+  it("says since when the Lost cell counts when the server sets a start, in place of all time", async () => {
+    await open("/stats?window=7d", { summary: () => reply(summary({ lost: { window: 0, total: 1, listed: [], since: "2026-11-17T00:00:00.000Z" } })) });
+    const card = (await screen.findByRole("heading", { name: "Reliability" })).closest("section")!;
+    expect(within(card).getByText("Lost").closest(".cell")).toHaveTextContent("since 2026-11-17");
+    expect(within(card).getByText("Lost").closest(".cell")).not.toHaveTextContent("all time");
+  });
+
   it("names the lost transactions when there are some, by their hashes and reasons", async () => {
     const hash = "0x" + "ab".repeat(32);
-    await open("/stats?window=7d", { summary: () => reply(summary({ lost: { window: 1, total: 1, listed: [{ txHash: hash, state: "lost", reason: "never made final", at: "2026-10-20T10:00:00.000Z" }] } })) });
+    await open("/stats?window=7d", { summary: () => reply(summary({ lost: { window: 1, total: 1, listed: [{ txHash: hash, state: "lost", reason: "never made final", at: "2026-10-20T10:00:00.000Z" }], since: null } })) });
     const card = (await screen.findByRole("heading", { name: "Reliability" })).closest("section")!;
     expect(within(card).getByText("1 lost")).toBeInTheDocument();
     expect(within(card).getByRole("link", { name: /0xabab/ })).toHaveAttribute("href", `/tx/${hash}`);

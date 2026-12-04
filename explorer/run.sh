@@ -2,9 +2,14 @@
 # Runs the explorer as a container, beside the chain it shows.
 #
 #   explorer/run.sh setup    make the faucet's key for this run and a genesis that funds it (before the network starts, see below)
-#   explorer/run.sh start    build the image if it needs building, make the database ready, and start the indexer and the explorer
-#   explorer/run.sh stop     stop both (and, on a network that is not persistent, remove the database `start` made: see below)
+#   explorer/run.sh start    build the image if it needs building, make the database ready, and start the indexer and the explorer: `workers`, then `api`
+#   explorer/run.sh workers  the migration, then the indexer and the verifier (when it is on), each replaced; the API is not touched
+#   explorer/run.sh api      the API container alone (EXPLORER_CONTAINER and EXPLORER_PORT name it and its port): the old one of that name stops, the new one starts; no migration, nothing else restarted
+#   explorer/run.sh stop     stop them all (and, on a network that is not persistent, remove the database `start` made: see below)
 #   explorer/run.sh build    only build the image
+#   explorer/run.sh pages <dir>   copy the built pages out of the image into <dir> (an empty folder, or one that does not exist yet)
+#   explorer/run.sh headers  print the pages' Content-Security-Policy and security headers as nginx lines (CAPTCHA_SCRIPT_URL as for the server)
+# `workers` and `api` run the image that is there (`build` or `start` made it, and `pages` reads it) and build none, so the calls of one release all use one image.
 #
 # The faucet's key and funded genesis come first, because reth starts from the genesis:
 #   explorer/run.sh setup
@@ -19,8 +24,8 @@
 #   READER_PARTY      the reader party's id, from <state>/canton/parties.env
 #   PINS_FILE         the pins to expect, from <state>/net/guest.txt (else the recorded session's, which the image carries)
 #   FAUCET_KEY_FILE   the faucet's key, from <state>/faucet/key (else the faucet is off)
-# And these are passed on when they are set: EXPLORER_HOST, EXPLORER_PORT, RETH_RPC_URL, LEDGER_URL, CHAIN_NAME, NETWORK_NAME, TWIN_REGISTRY_URL, SWAP_URL, BRIDGE_URL, OWN_ADDRESSES, COIN_SYMBOL, RPC_TIMEOUT_MS,
-# POLL_MS, FAUCET_AMOUNT, FAUCET_PER_ADDRESS_SECONDS, FAUCET_PER_IP_SECONDS, FAUCET_PER_NET_MAX, FAUCET_MAX_PER_HOUR, FAUCET_BATCH, FAUCET_QUEUE_MAX, the builder grant's FAUCET_GITHUB_CLIENT_ID, FAUCET_GITHUB_REDIRECT_URL and FAUCET_BUILDER_* (its client secret is a file, FAUCET_GITHUB_CLIENT_SECRET_FILE, mounted read-only like the keys), the human check's CAPTCHA_VERIFY_URL, CAPTCHA_SCRIPT_URL, CAPTCHA_SITE_KEY and CAPTCHA_WIDGET_CLASS (and CAPTCHA_SECRET, which is taken from the environment and never put on the command), and the public RPC's settings: PUBLIC_RPC (1 turns on POST /rpc),
+# And these are passed on when they are set: EXPLORER_HOST, EXPLORER_PORT, RETH_RPC_URL, LEDGER_URL, CHAIN_NAME, NETWORK_NAME, TWIN_REGISTRY_URL, SWAP_URL, BRIDGE_URL, OWN_ADDRESSES, LOST_SINCE, EXPLORER_TOKEN_LOGOS, EXPLORER_RWA, EXPLORER_RWA_ASSETS, COIN_SYMBOL, RPC_TIMEOUT_MS,
+# POLL_MS, FAUCET_AMOUNT, FAUCET_PER_ADDRESS_SECONDS, FAUCET_PER_IP_SECONDS, FAUCET_ONCE_PER_ADDRESS, FAUCET_SWAP_URL, FAUCET_PER_NET_MAX, FAUCET_MAX_PER_HOUR, the limits by network FAUCET_BLOCKED_ASNS and FAUCET_PER_ASN_PER_HOUR (and their data file, FAUCET_ASN_DATA, mounted read-only like the keys), the page pass FAUCET_PAGE_PASS and FAUCET_PAGE_PASS_SECONDS, FAUCET_BATCH, FAUCET_QUEUE_MAX, the builder grant's FAUCET_GITHUB_CLIENT_ID, FAUCET_GITHUB_REDIRECT_URL and FAUCET_BUILDER_* (its client secret is a file, FAUCET_GITHUB_CLIENT_SECRET_FILE, mounted read-only like the keys), the human check's CAPTCHA_VERIFY_URL, CAPTCHA_SCRIPT_URL, CAPTCHA_SITE_KEY, CAPTCHA_WIDGET_CLASS, CAPTCHA_HOSTNAMES and CAPTCHA_ACTION (and CAPTCHA_SECRET, which is taken from the environment and never put on the command), and the public RPC's settings: PUBLIC_RPC (1 turns on POST /rpc),
 # RPC_RATE_PER_MINUTE, RPC_MIN_TIP_WEI, RPC_SEND_PER_HOUR, RPC_SEND_BURST, RPC_HEAVY_CONCURRENCY, RPC_HEAVY_QUEUE, LEG_CHECK_URL, TRUSTED_IP_HEADER, TRACKER_MAX, TRACKER_MAX_BYTES, TRACKER_PER_SENDER, TRACKER_MAX_PENDING_MINUTES. For setup: FAUCET_FUND and CZE_GENESIS_FILE.
 # The filesystem is read-only, so the transaction tracker keeps its list in <state>/explorer, which is mounted at /var/lib/explorer, and
 # TRACKER_FILE is /var/lib/explorer/tracker.json unless the caller names another path under that folder. The list survives a restart of the container.
@@ -33,7 +38,7 @@
 # FAUCET_CLIENT_KEY_FILE (the faucet's hash key) is made as <state>/faucet/client-key (mode 0600) when there is a faucet key and none is named.
 # `start` applies the migrations (node server/db/cli.ts migrate), then runs the indexer (node server/indexer/cli.ts) as its own container, EXPLORER_INDEXER_CONTAINER
 # (default cze-explorer-indexer), beside the explorer. It reads the same chain, and also takes GATEWAY_ADDRESS (from PINS), GENESIS_FILE (default <state>/genesis.json, the genesis reth runs), INDEX_DERIVE, INDEX_POLL_MS,
-# INDEX_RETH_BEHIND_MS and INDEX_TRACE_TIMEOUT_MS. It reads the producer's journal and status.json from the builder's work folder (CZE_WORK_DIR, default <state>/builder), mounted read-only when it exists. It reads reth and Canton at INDEXER_RETH_RPC_URL and INDEXER_LEDGER_URL when they are set, else at the
+# INDEX_RETH_BEHIND_MS and INDEX_TRACE_TIMEOUT_MS, and the limits of the soft_confirmation row (SOFT_UNDONE_BLOCKS_PER_DAY, SOFT_CONFIRM_P99_MS, SOFT_RERUN_FAILED_PER_DAY). It reads the producer's journal and status.json from the builder's work folder (CZE_WORK_DIR, default <state>/builder), mounted read-only when it exists. It reads reth and Canton at INDEXER_RETH_RPC_URL and INDEXER_LEDGER_URL when they are set, else at the
 # explorer's (the indexer asks reth for trace_ methods too, so a log of the explorer's own calls is not put in front of it). It never restarts by itself:
 # a check that stops it leaves it stopped, and the explorer says so (503) until a person has looked.
 # The default database lives and dies with its network. For a persistent network (<state>/persist.env, CZE_PERSIST=1) it is kept across `stop`, and
@@ -54,7 +59,7 @@
 # the same path (the Docker daemon must see it there). The sandbox image is PINS' SOLC_SANDBOX_IMAGE (Debian slim: the official compilers need glibc's shared libraries), which must be on the machine already (docker pull it once). SOLC_LIST_URL (the compiler
 # release list; no default) is required, OUTSIDE_USER_AGENT (default "Rome Protocol rome@romeprotocol.com") is what the compiler download says it is, and SOLC_TIMEOUT_MS, SOLC_MEMORY_MB,
 # SOLC_MAX_OUTPUT_MB, SOLC_MAX_INPUT_KB and SOLC_CACHE_MAX_MB are passed on when set.
-# The custody check (the indexer only): GATEWAY_PARTY and GATEWAY_LEDGER_TOKEN_FILE (a 0600 file with a token for a user that can only read as the gateway party), set together; CUSTODY_MS is how often it is read, CUSTODY_LIMIT how many contracts it asks for (default 200: at or below the participant's list maximum).
+# The custody check (the indexer only): GATEWAY_PARTY and GATEWAY_LEDGER_TOKEN_FILE (a 0600 file with a token for a user that can only read as the gateway party), set together; CUSTODY_MS is how often it is read, CUSTODY_LIMIT how many contracts it asks for (default 200: at or below the participant's list maximum); CUSTODY_HELD=1 also reads the held deposits (off by default: only for a participant that has Daml 0.8.0).
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck disable=SC1091
@@ -178,9 +183,11 @@ explorer_args() {
   [ -z "$ckey" ] || mount_file FAUCET_CLIENT_KEY_FILE "$ckey"
   # The builder grant's client secret: a file mounted read-only, like the keys. The explorer refuses it unless only its owner can read it.
   [ -z "${FAUCET_GITHUB_CLIENT_SECRET_FILE:-}" ] || mount_file FAUCET_GITHUB_CLIENT_SECRET_FILE "$FAUCET_GITHUB_CLIENT_SECRET_FILE"
-  for v in EXPLORER_HOST EXPLORER_PORT RETH_RPC_URL LEDGER_URL CHAIN_NAME NETWORK_NAME TWIN_REGISTRY_URL SWAP_URL BRIDGE_URL OWN_ADDRESSES COIN_SYMBOL RPC_TIMEOUT_MS POLL_MS FAUCET_AMOUNT FAUCET_PER_ADDRESS_SECONDS FAUCET_PER_IP_SECONDS FAUCET_PER_NET_MAX FAUCET_MAX_PER_HOUR FAUCET_BATCH FAUCET_QUEUE_MAX \
+  # The IP-to-AS data file the limits by network read (FAUCET_BLOCKED_ASNS, FAUCET_PER_ASN_PER_HOUR): mounted read-only. The explorer refuses to start without it when either limit is set.
+  [ -z "${FAUCET_ASN_DATA:-}" ] || mount_file FAUCET_ASN_DATA "$FAUCET_ASN_DATA"
+  for v in EXPLORER_HOST EXPLORER_PORT RETH_RPC_URL LEDGER_URL CHAIN_NAME NETWORK_NAME TWIN_REGISTRY_URL SWAP_URL BRIDGE_URL OWN_ADDRESSES LOST_SINCE EXPLORER_TOKEN_LOGOS EXPLORER_RWA EXPLORER_RWA_ASSETS COIN_SYMBOL RPC_TIMEOUT_MS POLL_MS FAUCET_AMOUNT FAUCET_PER_ADDRESS_SECONDS FAUCET_PER_IP_SECONDS FAUCET_ONCE_PER_ADDRESS FAUCET_SWAP_URL FAUCET_PER_NET_MAX FAUCET_MAX_PER_HOUR FAUCET_BLOCKED_ASNS FAUCET_PER_ASN_PER_HOUR FAUCET_PAGE_PASS FAUCET_PAGE_PASS_SECONDS FAUCET_BATCH FAUCET_QUEUE_MAX \
     FAUCET_GITHUB_CLIENT_ID FAUCET_GITHUB_REDIRECT_URL FAUCET_BUILDER_AMOUNT FAUCET_BUILDER_PER_ACCOUNT_SECONDS FAUCET_BUILDER_MIN_ACCOUNT_AGE_DAYS FAUCET_BUILDER_MAX_PER_DAY \
-    CAPTCHA_VERIFY_URL CAPTCHA_SCRIPT_URL CAPTCHA_SITE_KEY CAPTCHA_WIDGET_CLASS \
+    CAPTCHA_VERIFY_URL CAPTCHA_SCRIPT_URL CAPTCHA_SITE_KEY CAPTCHA_WIDGET_CLASS CAPTCHA_HOSTNAMES CAPTCHA_ACTION \
     PUBLIC_RPC RPC_RATE_PER_MINUTE RPC_MIN_TIP_WEI RPC_SEND_PER_HOUR RPC_SEND_BURST RPC_HEAVY_CONCURRENCY RPC_HEAVY_QUEUE LEG_CHECK_URL TRUSTED_IP_HEADER TRACKER_MAX TRACKER_MAX_BYTES TRACKER_PER_SENDER TRACKER_MAX_PENDING_MINUTES; do
     [ -z "${!v:-}" ] || ARGS+=(-e "$v=${!v}")
   done
@@ -211,7 +218,7 @@ indexer_args() {
   local reth=${INDEXER_RETH_RPC_URL:-${RETH_RPC_URL:-}} ledger=${INDEXER_LEDGER_URL:-${LEDGER_URL:-}}
   [ -z "$reth" ] || ARGS+=(-e "RETH_RPC_URL=$reth")
   [ -z "$ledger" ] || ARGS+=(-e "LEDGER_URL=$ledger")
-  for v in RPC_TIMEOUT_MS INDEX_DERIVE INDEX_POLL_MS INDEX_RETH_BEHIND_MS INDEX_TRACE_TIMEOUT_MS CUSTODY_MS CUSTODY_LIMIT; do
+  for v in RPC_TIMEOUT_MS INDEX_DERIVE INDEX_POLL_MS INDEX_RETH_BEHIND_MS INDEX_TRACE_TIMEOUT_MS CUSTODY_MS CUSTODY_LIMIT CUSTODY_HELD SOFT_UNDONE_BLOCKS_PER_DAY SOFT_CONFIRM_P99_MS SOFT_RERUN_FAILED_PER_DAY; do
     [ -z "${!v:-}" ] || ARGS+=(-e "$v=${!v}")
   done
   # The custody read (the registered tokens and what the gateway holds of each) is made as the gateway party, with a token of its own: the indexer's, never the explorer's.
@@ -260,24 +267,61 @@ verifier_args() {
   done
 }
 
-# Everything that names a file is checked while the three containers' arguments are made, and nothing runs before that is done.
-start() {
-  explorer_args; local explorer=("${ARGS[@]}")
-  indexer_args; local indexer=("${ARGS[@]}")
-  local verifier=()
-  if [ "${EXPLORER_VERIFIER:-0}" = 1 ]; then verifier_args; verifier=("${ARGS[@]}"); fi
+# Everything that names a file is checked while the containers' arguments are made, and nothing runs before that is done.
+# `what` is "both" (start), "workers" (the migration, the indexer, the verifier) or "api" (the explorer's container alone). Each half needs only its own files.
+launch() {   # <both|workers|api>
+  local what=$1 explorer=() indexer=() verifier=()
+  if [ "$what" != workers ]; then explorer_args; explorer=("${ARGS[@]}"); fi
+  if [ "$what" != api ]; then
+    indexer_args; indexer=("${ARGS[@]}")
+    if [ "${EXPLORER_VERIFIER:-0}" = 1 ]; then verifier_args; verifier=("${ARGS[@]}"); fi
+  fi
+  [ "$what" = both ] || have_image
   database   # may start the database, which makes the password file the next lines mount
-  ARGS=("${explorer[@]}"); database_args; explorer=("${ARGS[@]}")
-  ARGS=("${indexer[@]}"); database_args; indexer=("${ARGS[@]}")
-  if [ "${EXPLORER_VERIFIER:-0}" = 1 ]; then ARGS=("${verifier[@]}"); database_args; verifier=("${ARGS[@]}"); fi
-  ARGS=(run --rm "${HARDEN[@]}" --network host); database_args; local migrate=("${ARGS[@]}")
-  quietly "${migrate[@]}" "$IMAGE" node server/db/cli.ts migrate
-  stop_indexer
-  quietly "${indexer[@]}" "$IMAGE" node server/indexer/cli.ts
-  stop_verifier
-  if [ "${EXPLORER_VERIFIER:-0}" = 1 ]; then quietly "${verifier[@]}" "$IMAGE" node server/verifier/cli.ts; fi
-  stop_container
-  quietly "${explorer[@]}" "$IMAGE"
+  if [ "$what" != workers ]; then ARGS=("${explorer[@]}"); database_args; explorer=("${ARGS[@]}"); fi
+  if [ "$what" != api ]; then
+    ARGS=("${indexer[@]}"); database_args; indexer=("${ARGS[@]}")
+    if [ "${EXPLORER_VERIFIER:-0}" = 1 ]; then ARGS=("${verifier[@]}"); database_args; verifier=("${ARGS[@]}"); fi
+    ARGS=(run --rm "${HARDEN[@]}" --network host); database_args; local migrate=("${ARGS[@]}")
+    quietly "${migrate[@]}" "$IMAGE" node server/db/cli.ts migrate
+    stop_indexer
+    quietly "${indexer[@]}" "$IMAGE" node server/indexer/cli.ts
+    stop_verifier
+    if [ "${EXPLORER_VERIFIER:-0}" = 1 ]; then quietly "${verifier[@]}" "$IMAGE" node server/verifier/cli.ts; fi
+  fi
+  if [ "$what" != workers ]; then
+    stop_container
+    quietly "${explorer[@]}" "$IMAGE"
+  fi
+}
+
+# `workers` and `api` start from the image that is there; without it Docker would look for one of that name on the registry.
+have_image() {
+  [ "${EXPLORER_DRY_RUN:-0}" = 1 ] || docker image inspect "$IMAGE" > /dev/null 2>&1 || fail "the image $IMAGE is not on this machine: run explorer/run.sh build (or start) first"
+}
+
+# The built pages, out of the image: a container is made from it and never started, its dist folder is copied into <dir>, and the container is removed.
+pages() {   # <dir>
+  local dir=${1:-}
+  [ -n "$dir" ] || { echo "usage: explorer/run.sh pages <dir>" >&2; exit 2; }
+  case $dir in /*) ;; *) dir=$PWD/$dir ;; esac
+  [ ! -e "$dir" ] || [ -d "$dir" ] || fail "$dir is not a folder"
+  [ ! -d "$dir" ] || [ -z "$(ls -A "$dir")" ] || fail "$dir is not empty: the pages of an earlier release would be mixed into these"
+  have_image
+  [ "${EXPLORER_DRY_RUN:-0}" = 1 ] || mkdir -p "$dir"
+  local holder=$NAME-pages-$$
+  quietly create --name "$holder" "$IMAGE"
+  # The container is removed whether or not the copy worked.
+  if ! quietly cp "$holder:/repo/explorer/dist/." "$dir"; then quietly rm "$holder" || true; fail "the pages could not be copied out of $IMAGE"; fi
+  quietly rm "$holder"
+}
+
+# The pages' headers as nginx lines, from the function the server uses (server/headers.ts), on no network and with nothing mounted.
+headers() {
+  local args=(run --rm "${HARDEN[@]}" --network none)
+  [ -z "${CAPTCHA_SCRIPT_URL:-}" ] || args+=(-e "CAPTCHA_SCRIPT_URL=$CAPTCHA_SCRIPT_URL")
+  have_image
+  docker_ "${args[@]}" "$IMAGE" node server/headers.ts
 }
 
 # Stops the container gracefully: SIGTERM, then up to 30 seconds for the explorer to write the tracker's list and let the faucet
@@ -315,7 +359,11 @@ forget_database() {
 case ${1:-} in
   build) build ;;
   setup) build; setup ;;
-  start) build; start ;;
+  start) build; launch both ;;
+  workers) launch workers ;;
+  api) launch api ;;
+  pages) pages "${2:-}" ;;
+  headers) headers ;;
   stop) stop_container; stop_indexer; stop_verifier; forget_database ;;
-  *) echo "usage: explorer/run.sh setup | start | stop | build" >&2; exit 2 ;;
+  *) echo "usage: explorer/run.sh setup | start | workers | api | stop | build | pages <dir> | headers" >&2; exit 2 ;;
 esac

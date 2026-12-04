@@ -207,6 +207,173 @@ class Accepts(IntakeCase):
         self.assertNotIn(self.bearer, json.dumps(lines))
 
 
+GATE, GATE_TOKEN, REGISTRY, WRAPPER = "9e" * 20, "7e" * 20, "5e" * 20, "d1" * 20   # the pinned gate, its ERC-3643 token, the token's identity registry, and TKB's wrapper
+HOLDER = "ab" * 20
+HOLDER_MEMO = f"h1:0x{HOLDER}:17"
+PIN = {"pinInstrument": TKB, "pinWrapper": WRAPPER, "pinGate": GATE, "pinAdmin": ISSUER}
+
+
+def word(address: str) -> bytes:
+    return bytes(12) + bytes.fromhex(address)
+
+
+class FakeChain:
+    """The issuer's contracts on Ostia, as the worker reads them through `verify`, with the shape that T-REX 4.1.3 and the issuer gate have: the gate answers `issuerToken()`, the ERC-3643
+    token answers `identityRegistry()` and has NO `isVerified` (a call to it reverts), and the identity registry answers `isVerified(address)` for the holders it lists. Any other address is no contract."""
+    def __init__(self, verified=(HOLDER,)):
+        self.verified, self.calls, self.down = set(verified), [], False
+        self.token, self.registry = GATE_TOKEN, REGISTRY
+        self.stale = set()   # registries the issuer replaced: they still answer, and say yes
+
+    def call(self, to, data):
+        self.calls.append((to, data[:4], data[4:]))
+        if self.down:
+            raise RuntimeError("Ostia cannot be read")
+        address, selector = to[2:], data[:4]
+        if address == GATE and selector == intake.ISSUER_TOKEN:
+            return word(self.token)
+        if address == self.token:
+            if selector == intake.IDENTITY_REGISTRY:
+                return word(self.registry)
+            raise claimable.Reverted()   # T-REX's token has no isVerified, and no other function the worker calls
+        if address in self.stale and selector == intake.IS_VERIFIED:
+            return (1).to_bytes(32, "big")
+        if address == self.registry and selector == intake.IS_VERIFIED:
+            return (1 if data[16:36].hex() in self.verified else 0).to_bytes(32, "big")
+        if address in (GATE, self.registry):
+            raise claimable.Reverted()
+        return b""   # no code at the address: an eth_call answers nothing
+
+    def asked(self):
+        return [(to, selector) for to, selector, _ in self.calls]
+
+
+class Pinned(IntakeCase):
+    """A transfer of a pinned instrument (Daml 0.7.0, `ZkChain.pins`): accepted only with a holder memo, for the pin's gate, and a holder that is verified for the gate's token."""
+    def setUp(self):
+        super().setUp()
+        self.erc3643 = FakeChain()
+        self.templates[intake.CHAIN] = [template("00" + "c1" * 34, pins=[PIN], **FIELDS)]
+        self.settings.verify = self.erc3643.call
+
+    def pending(self, view, why):
+        self.views = [view]
+        accepted, lines = self.poll()
+        self.assertEqual((accepted, self.submitted), ([], []))
+        self.assertEqual([(line["pending"], line["why"]) for line in lines], [(view["contractId"], why)])
+
+    def test_a_holder_memo_for_a_verified_holder_is_accepted_for_the_gate(self):
+        self.views = [instruction(1, TKB, "10.0", {memo.REASON_KEY: HOLDER_MEMO})]
+        accepted, _ = self.poll()
+        self.assertEqual([a["accepted"] for a in accepted], [cid(1)])
+        arguments = self.command()["choiceArgument"]
+        self.assertEqual((arguments["gatewayToken"], arguments["label"], arguments["recipient"]), (TOKEN_TKB, HOLDER_MEMO, GATE))
+        # the token is read from the gate, the registry from the token, and the holder is asked of the registry, never of the token
+        self.assertEqual(self.erc3643.asked(), [("0x" + GATE, intake.ISSUER_TOKEN), ("0x" + GATE_TOKEN, intake.IDENTITY_REGISTRY), ("0x" + REGISTRY, intake.IS_VERIFIED)])
+        self.assertEqual(self.erc3643.calls[-1][2], word(HOLDER))
+
+    def test_the_selectors_are_those_of_the_issuers_contracts(self):
+        # Fixed here and in rwa/test/CustodyReads.t.sol, which makes the same three calls on a real T-REX 4.1.3 suite and the real gate.
+        self.assertEqual((intake.ISSUER_TOKEN.hex(), intake.IDENTITY_REGISTRY.hex(), intake.IS_VERIFIED.hex()), ("0d49e8aa", "134e18f4", "b9209e33"))
+
+    def test_the_registry_the_issuer_sets_later_is_the_one_asked(self):
+        view = instruction(1, TKB, "10.0", {memo.REASON_KEY: HOLDER_MEMO})
+        # the issuer called setIdentityRegistry: the old registry still says yes, the new one has not approved the holder
+        self.erc3643.stale, self.erc3643.registry, self.erc3643.verified = {REGISTRY}, "6e" * 20, set()
+        self.pending(view, "the holder is not verified for the gate's token")
+        self.assertEqual(self.erc3643.asked()[-1][0], "0x" + "6e" * 20)
+        self.erc3643.verified = {HOLDER}
+        accepted, _ = self.poll()
+        self.assertEqual([a["accepted"] for a in accepted], [cid(1)])
+
+    def test_a_holder_that_is_not_verified_stays_pending(self):
+        self.erc3643.verified = set()
+        self.pending(instruction(1, TKB, "10.0", {memo.REASON_KEY: HOLDER_MEMO}), "the holder is not verified for the gate's token")
+
+    def test_only_a_holder_memo_is_taken_for_a_pinned_instrument(self):
+        self.settings.router = ROUTER
+        self.pending(instruction(1, TKB, "10.0", {memo.REASON_KEY: ADDRESS}), "the memo is not a holder memo: h1:0x<holder>:<nonce>")
+        self.pending(instruction(2, TKB, "10.0", {memo.REASON_KEY: ROUTE}), "the memo is not a holder memo: h1:0x<holder>:<nonce>")
+        self.assertEqual(self.erc3643.calls, [])
+
+    def test_a_holder_memo_for_an_unpinned_instrument_is_not_taken(self):
+        self.pending(instruction(1, CC, "10.0", {memo.REASON_KEY: HOLDER_MEMO}), "the memo is not one EVM address (0x and 40 hex digits)")
+
+    def test_a_token_that_is_not_the_pins_wrapper_stays_pending(self):
+        self.templates[intake.GATEWAY_TOKEN][1] = template(TOKEN_TKB, instrumentId=TKB, evmToken="d2" * 20, **FIELDS)
+        self.pending(instruction(1, TKB, "10.0", {memo.REASON_KEY: HOLDER_MEMO}), "the instrument is pinned to another wrapper than the token's")
+
+    def test_another_instrument_registered_to_the_pinned_wrapper_stays_pending(self):
+        self.templates[intake.GATEWAY_TOKEN][0] = template(TOKEN_CC, instrumentId=CC, evmToken=WRAPPER, **FIELDS)
+        self.pending(instruction(1, CC, "10.0", {memo.REASON_KEY: ADDRESS}), "the token's wrapper is pinned for another instrument")
+
+    def test_a_gate_token_or_registry_that_cannot_be_read_leaves_the_transfer_pending(self):
+        view = instruction(1, TKB, "10.0", {memo.REASON_KEY: HOLDER_MEMO})
+        self.settings.verify = None
+        self.pending(view, "Ostia is not set, so a holder cannot be checked for the gate's token (--ostia-rpc)")
+        registry_answers = {intake.ISSUER_TOKEN: word(GATE_TOKEN), intake.IDENTITY_REGISTRY: word(REGISTRY)}
+
+        def reads(answer_of):
+            def call(to, data):
+                answer = answer_of(to[2:], data[:4])
+                if answer is None:
+                    raise claimable.Reverted()
+                return answer
+            return call
+        cases = [
+            (lambda to, sel: b"", "the gate's token cannot be read from 0x" + GATE),   # the gate is no contract
+            (lambda to, sel: bytes(32), "the gate's token cannot be read from 0x" + GATE),   # no token set
+            (lambda to, sel: b"\x01" * 32, "the gate's token cannot be read from 0x" + GATE),   # not an address
+            (lambda to, sel: word(GATE_TOKEN) if sel == intake.ISSUER_TOKEN else None, "the token's identity registry cannot be read from 0x" + GATE_TOKEN),
+            (lambda to, sel: registry_answers.get(sel) if sel != intake.IS_VERIFIED else None, "the identity registry cannot be asked about the holder"),
+            (lambda to, sel: registry_answers.get(sel) if sel != intake.IS_VERIFIED else (2).to_bytes(32, "big"), "the identity registry gave an answer that is not a verdict"),
+            (lambda to, sel: registry_answers.get(sel) if sel != intake.IS_VERIFIED else b"\x01", "the identity registry gave an answer that is not a verdict"),
+        ]
+        for answer_of, why in cases:
+            with self.subTest(why):
+                self.settings.verify = reads(answer_of)
+                self.worker.told.clear()
+                self.pending(view, why)
+
+    def test_a_token_that_cannot_be_read_leaves_the_transfer_pending_and_it_is_tried_again(self):
+        view = instruction(1, TKB, "10.0", {memo.REASON_KEY: HOLDER_MEMO})
+        self.erc3643.down = True
+        self.pending(view, "Ostia cannot be read")
+        self.erc3643.down = False
+        accepted, _ = self.poll()
+        self.assertEqual([a["accepted"] for a in accepted], [cid(1)])
+
+    def test_the_minimum_and_an_open_deposit_still_hold_for_a_pinned_instrument(self):
+        self.settings.minimums = {(ISSUER, "TKB"): Fraction(5)}
+        self.pending(instruction(1, TKB, "4.0", {memo.REASON_KEY: HOLDER_MEMO}), "the amount is below the token's minimum")
+        self.templates[intake.RECEIPT] = [template(cid(50), depositId=b.deposit_id_of(ALICE, HOLDER_MEMO))]
+        self.pending(instruction(2, TKB, "10.0", {memo.REASON_KEY: HOLDER_MEMO}), "a deposit with this id is open already")
+
+    def test_a_chain_with_no_pins_or_no_record_takes_the_transfer_as_before(self):
+        for chain in ([template("00" + "c1" * 34, pins=None, **FIELDS)], [template("00" + "c1" * 34, **FIELDS)], []):
+            with self.subTest(chain):
+                self.templates[intake.CHAIN] = chain
+                self.submitted.clear()
+                self.views = [instruction(1, TKB, "10.0", {memo.REASON_KEY: ADDRESS})]
+                accepted, _ = self.poll()
+                self.assertEqual([a["accepted"] for a in accepted], [cid(1)])
+
+    def test_a_pin_of_another_instrument_does_not_stand_in_the_way(self):
+        self.templates[intake.CHAIN] = [template("00" + "c1" * 34, pins=[{**PIN, "pinInstrument": CC, "pinWrapper": "c1" * 20}], **FIELDS)]
+        self.views = [instruction(1, TKB, "10.0", {memo.REASON_KEY: ADDRESS})]
+        accepted, _ = self.poll()
+        self.assertEqual([a["accepted"] for a in accepted], [cid(1)])
+
+    def test_the_settings_are_read_from_the_command_line(self):
+        parse = lambda *more: intake.settings_of(intake.parser().parse_args(["--gateway-party", GATEWAY, "--ledger-user", "operator", *more]))
+        settings = parse("--ostia-rpc", "http://127.0.0.1:1", "--gateway-address", "0x" + "a7" * 20)
+        self.assertIsNotNone(settings.verify)
+        self.assertIsNone(parse().verify)
+        # no token is set by hand any more: the gate names it, and a stale setting cannot exist
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            parse("--ostia-rpc", "http://127.0.0.1:1", "--gateway-address", "0x" + "a7" * 20, "--pinned-token", f"0x{GATE}=0x{GATE_TOKEN}")
+
+
 class Rejects(IntakeCase):
     """A transfer that cannot be claimed as it stands is rejected, from the live book, so the coin goes back to its sender at once."""
     def setUp(self):
@@ -340,6 +507,10 @@ class LeavesPending(IntakeCase):
         self.left([instruction(1, meta={})], "the transfer has no memo")
         self.told_reset()
         self.left([instruction(2, meta={memo.REASON_KEY: "for alice"})], "the memo is not one EVM address (0x and 40 hex digits)")
+
+    def test_a_label_that_begins_h1_on_an_unpinned_instrument_is_never_submitted(self):
+        self.left([instruction(1, TKB, "10.0", {memo.REASON_KEY: ADDRESS, memo.LABEL_KEY: f"h1:0x{HOLDER}:1"})], memo.HOLDER_LABEL_REFUSED)
+        self.assertEqual(self.asked, [])
 
     def told_reset(self):
         self.worker.told.clear()

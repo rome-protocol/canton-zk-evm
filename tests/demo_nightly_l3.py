@@ -48,7 +48,7 @@ from pathlib import Path
 # machine (the explorer's DevNet host), where L3 is still to be measured. test_demo_nightly_l3.py checks that the two files agree.
 B1_S = 2.75
 # The fee cap of the flood's transfers, in wei. The base fee of a chain flooded with full blocks rises to the cap and stays there (see batch_size), so the flood
-# pays about the cap for half the gas of every block: at demo/evm.py's MAX_FEE (10 gwei) about 0.15 ETH a block, and V's 10 ETH of the genesis ran out about
+# pays about the cap for half the gas of every block: at a 10 gwei cap about 0.15 ETH a block, and V's 10 ETH of the genesis ran out about
 # 10 minutes in. At 1 gwei (the genesis base fee) the 30 minutes cost V 4.4 to 4.7 ETH; the base fee reaches the cap about 20 full blocks in, from the 0.1 gwei
 # or so it has when the flood starts.
 FLOOD_MAX_FEE = 10**9

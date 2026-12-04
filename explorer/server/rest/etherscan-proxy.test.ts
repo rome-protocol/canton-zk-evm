@@ -12,7 +12,7 @@ const ADDR = "0x" + "ab".repeat(20), FROM = "0x" + "cd".repeat(20);
 const TX_FINAL = "0x" + "f1".repeat(32), TX_PROVING = "0x" + "f2".repeat(32);
 const tx = (h: string, n: number, i: number) => ({ hash: h, blockNumber: hx(n), blockHash: hashOf(n), transactionIndex: hx(i), nonce: "0x1" });
 const TXS = [tx(TX_FINAL, 4, 0), tx("0x" + "f3".repeat(32), 4, 1)];
-const block = (n: number, full: boolean) => ({ number: hx(n), hash: hashOf(n), transactions: n === 4 ? (full ? TXS : TXS.map((t) => t.hash)) : [] });
+const block = (n: number, full: boolean) => ({ number: hx(n), hash: hashOf(n), timestamp: hx(100 + n), transactions: n === 4 ? (full ? TXS : TXS.map((t) => t.hash)) : [] });
 const ACCOUNT = privateKeyToAccount(generatePrivateKey());
 
 let reth: FakeReth | undefined;
@@ -33,7 +33,7 @@ async function boot(withRpc = true): Promise<Boot> {
   };
   reth = await startFakeReth(Object.fromEntries(Object.entries(handlers).map(([m, f]) => [m, rec(m, f)])));
   const tracked: unknown[][] = [];
-  const rpc = createPublicRpc({ rethUrl: reth.url, timeoutMs: 1000, chainId: CHAIN, ratePerMinute: 100000, finalizedTtlMs: 0, tracker: { admit: () => null, track: (...a) => { tracked.push(a); } } });
+  const rpc = createPublicRpc({ rethUrl: reth.url, timeoutMs: 1000, chainId: CHAIN, ratePerMinute: 100000, finalizedTtlMs: 0, now: () => 1_000_000, tracker: { admit: () => null, track: (...a) => { tracked.push(a); } } });
   const door = etherscan({ rest: {} as never, reth: {} as never, chainId: CHAIN, ...(withRpc ? { rpc } : {}) });
   const q = (o: Record<string, string>) => new URLSearchParams({ module: "proxy", ...o });
   return { asked, tracked, get: async (o) => (await door(q(o), undefined, "1.2.3.4")).body, post: async (o, form) => (await door(q(o), form, "1.2.3.4")).body };
@@ -126,7 +126,7 @@ describe("the proxy module, as Etherscan's: a JSON-RPC answer, in hex, as the pu
     const b = await boot();
     expect(await b.get({ action: "eth_gasPrice" })).toEqual(rpcOk("0x3b9aca00"));
     expect(await b.get({ action: "eth_estimateGas", to: ADDR, data: "0x", value: "0x1", gasPrice: "0x1", gas: "0x5208" })).toEqual(rpcOk("0x5208"));
-    expect(b.asked.eth_estimateGas?.[0]).toEqual([{ to: ADDR, data: "0x", value: "0x1", gasPrice: "0x1", gas: "0x5208" }, "0x5"]); // the public RPC reads it at the final block
+    expect(b.asked.eth_estimateGas?.[0]).toEqual([{ to: ADDR, data: "0x", value: "0x1", gasPrice: "0x1", gas: "0x5208" }, hashOf(HEAD), null, { number: hx(HEAD + 1), time: hx(1000) }]); // an estimate with no block is priced at the newest block, in the next block's context
   });
 
   it("eth_sendRawTransaction goes through the public RPC's send path: reth takes it and the tracker follows it", async () => {

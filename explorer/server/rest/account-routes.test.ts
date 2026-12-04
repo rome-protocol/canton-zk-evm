@@ -30,24 +30,24 @@ describe.skipIf(!TEST_URL)("the REST routes of accounts, contracts, tokens and l
   let db: TestDatabase, pool: Pool, chain: ReturnType<typeof makeChain>;
   const balances = new Map<string, bigint>();
   const asked: [string, number][] = [];
-  const get = async (target: string): Promise<Answer> => {
+  const get = async (target: string, accounts?: ReturnType<typeof createAccountRest>): Promise<Answer> => {
     const config = loadConfig({ READER_PARTY: "reader::1220" + "11".repeat(32), PINS_FILE: "pins.txt" }, () => settings);
     const reth = {
       code: async () => "0x6080", token: async () => null, block: async () => undefined, transaction: async () => null,
       balanceAt: async (a: string, n: number) => (asked.push([a, n]), balances.get(a) ?? 0n),
     } as unknown as Reth;
-    return createApi({ config, reth, ledger: { ledgerEnd: async () => 1 } as never, chain: createChainDb(pool), accounts: createAccountRest(pool) })("GET", target);
+    return createApi({ config, reth, ledger: { ledgerEnd: async () => 1 } as never, chain: createChainDb(pool), accounts: accounts ?? createAccountRest(pool) })("GET", target);
   };
   const body = (a: Answer) => a.body as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
   const setCursor = (n: number) => pool.query("update cursors set position = $1 where stream = 'derive'", [n]);
   const txHash = (block: number, i: number) => chain.blocks[block - 1]!.block.transactions[i]!.hash;
   const sql = (text: string, values: unknown[] = []) => pool.query(text, values);
   /** Every page of a list, walked with a small limit: the rows in order, and that no row came twice. */
-  async function walk(path: string, param: "before" | "after", limit: number): Promise<Record<string, any>[]> { // eslint-disable-line @typescript-eslint/no-explicit-any
+  async function walk(path: string, param: "before" | "after", limit: number, accounts?: ReturnType<typeof createAccountRest>): Promise<Record<string, any>[]> { // eslint-disable-line @typescript-eslint/no-explicit-any
     const out: Record<string, any>[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
     let next: string | null = null;
     for (let turns = 0; turns < 200; turns++) {
-      const a = await get(`${path}${path.includes("?") ? "&" : "?"}limit=${limit}${next ? `&${param}=${next}` : ""}`);
+      const a = await get(`${path}${path.includes("?") ? "&" : "?"}limit=${limit}${next ? `&${param}=${next}` : ""}`, accounts);
       expect(a.status).toBe(200);
       const p = body(a);
       out.push(...p.items);
@@ -466,15 +466,19 @@ describe.skipIf(!TEST_URL)("the REST routes of accounts, contracts, tokens and l
   it("serves the open deposits of an address and a payout by its id from the kept rows, each naming its token and with no party", async () => {
     const hash = (n: number) => Buffer.alloc(32, n), at = "2026-11-23T10:00:00Z";
     await sql("insert into gateway_tokens (evm_token, instrument_admin, instrument_id, custody, holdings, supply, supply_block, ledger_offset, read_at) values ($1, 'registry::1220ff', 'TKB', 0, 0, 0, 7, 77, $2)", [who(0xb2), at]);
-    await sql("insert into gateway_receipts (contract_hash, erc20, deposit_id, recipient, amount, created_at) values ($1, $2, $3, $4, 125000000000, $5)", [hash(1), who(0xb2), hash(2), who(0xe1), at]);
-    await sql("insert into gateway_payouts (contract_hash, erc20, payout_id, amount, created_at) values ($1, $2, $3, 30000000000, $4)", [hash(3), who(0xb2), hash(4), at]);
+    await sql("insert into gateway_receipts (contract_hash, erc20, deposit_id, recipient, amount, created_at, created_offset) values ($1, $2, $3, $4, 125000000000, $5, 10)", [hash(1), who(0xb2), hash(2), who(0xe1), at]);
+    await sql("insert into gateway_payouts (contract_hash, erc20, payout_id, amount, created_at, created_offset) values ($1, $2, $3, 30000000000, $4, 10)", [hash(3), who(0xb2), hash(4), at]);
     await sql("insert into gateway_offers (contract_hash, payout_id, execute_before) values ($1, $2, '2026-11-24T10:00:00Z')", [hash(5), hash(4)]);
+    // a deposit held for the router, whose user is only in its label (its destination), and one held for the user's own address
+    await sql("insert into gateway_held (contract_hash, erc20, deposit_id, recipient, destination, amount, created_at) values ($1, $2, $3, $4, $5, 7, $6), ($7, $2, $8, $5, null, 9, $6)", [hash(6), who(0xb2), hash(7), who(0xe3), who(0xe4), at, hash(8), hash(9)]);
     try {
+      expect(body(await get(`/api/canton/deposits?recipient=${h(0xe4)}`)).items.map((x: { depositId: string; amount: string; held: boolean }) => [x.depositId, x.amount, x.held])).toEqual([["0x" + "07".repeat(32), "7", true], ["0x" + "09".repeat(32), "9", true]]);
+      expect(body(await get(`/api/canton/deposits?recipient=${h(0xe3)}`)).items.map((x: { depositId: string }) => x.depositId)).toEqual(["0x" + "07".repeat(32)]);
       const d = body(await get(`/api/canton/deposits?recipient=${h(0xe1)}`));
       same(d, F.deposits);
       expect(d.items).toHaveLength(1);
       same(d.items[0], F.deposit);
-      expect(d.items[0]).toEqual({ depositId: "0x" + "02".repeat(32), token: h(0xb2), symbol: "GDG", instrumentId: "TKB", amount: "125000000000", amountDecimals: 10, createdAt: "2026-11-23T10:00:00.000Z" });
+      expect(d.items[0]).toEqual({ depositId: "0x" + "02".repeat(32), token: h(0xb2), symbol: "GDG", instrumentId: "TKB", amount: "125000000000", amountDecimals: 10, createdAt: "2026-11-23T10:00:00.000Z", held: false });
       expect((await get(`/api/canton/deposits?recipient=${h(0xe1)}`)).headers?.["cache-control"]).toBe(CACHE_CONTROL.list);
       expect(body(await get(`/api/canton/deposits?recipient=${h(0xe2)}`)).items).toEqual([]);
       for (const bad of ["", "?recipient=0x12", `?recipient=${h(0xe1).toUpperCase().replace("0X", "0x")}`]) expect((await get(`/api/canton/deposits${bad}`)).status, bad).toBe(400);
@@ -486,7 +490,7 @@ describe.skipIf(!TEST_URL)("the REST routes of accounts, contracts, tokens and l
       expect((await get(`/api/canton/payouts/0x${"09".repeat(32)}`)).status).toBe(404);
       expect((await get("/api/canton/payouts/0x12")).status).toBe(400);
     } finally {
-      for (const t of ["gateway_receipts", "gateway_payouts", "gateway_offers"]) await sql(`delete from ${t}`);
+      for (const t of ["gateway_receipts", "gateway_payouts", "gateway_offers", "gateway_held"]) await sql(`delete from ${t}`);
       await sql("delete from gateway_tokens where evm_token = $1", [who(0xb2)]);
     }
   });
@@ -591,11 +595,11 @@ describe.skipIf(!TEST_URL)("the REST routes of accounts, contracts, tokens and l
     for (const l of body(a).items) same(l, F.label);
     // In the order asked, each address once.
     expect(body(a).items).toEqual([
-      { address: T1, name: "Test Token", symbol: "TT", kind: "token", standard: "ERC-20", decimals: 6, verified: false, warning: null },
-      { address: K, name: "Vault", symbol: null, kind: "contract", standard: null, decimals: null, verified: true, warning: null },
-      { address: T2, name: "Gadget", symbol: "GDG", kind: "token", standard: "ERC-1155", decimals: null, verified: false, warning: null },
-      { address: nobody, name: null, symbol: null, kind: null, standard: null, decimals: null, verified: false, warning: null },
-      { address: C, name: null, symbol: null, kind: "contract", standard: null, decimals: null, verified: false, warning: null },
+      { address: T1, name: "Test Token", symbol: "TT", kind: "token", standard: "ERC-20", decimals: 6, verified: false, warning: null, logo: null },
+      { address: K, name: "Vault", symbol: null, kind: "contract", standard: null, decimals: null, verified: true, warning: null, logo: null },
+      { address: T2, name: "Gadget", symbol: "GDG", kind: "token", standard: "ERC-1155", decimals: null, verified: false, warning: null, logo: null },
+      { address: nobody, name: null, symbol: null, kind: null, standard: null, decimals: null, verified: false, warning: null, logo: null },
+      { address: C, name: null, symbol: null, kind: "contract", standard: null, decimals: null, verified: false, warning: null, logo: null },
     ]);
   });
 
@@ -885,16 +889,16 @@ describe.skipIf(!TEST_URL)("the REST routes of accounts, contracts, tokens and l
     });
   });
   describe("tokens: the standard filter, the counts, who made each, and the supply of a holding; token transfers as CSV", () => {
-    const tokenKeys = [...F.derivedPage, "total", "counts", "gatewayCount"];
+    const pageFields = [...F.tokenPage];
     const ts = async (block: number) => Number((await sql("select extract(epoch from timestamp)::bigint as ts from blocks where number = $1", [block])).rows[0].ts);
 
     it("tells the list's total and each standard's count, which a filter does not change, and keeps to the standard asked", async () => {
       const all = body(await get("/api/tokens"));
-      same(all, tokenKeys);
+      same(all, pageFields);
       expect(all.counts).toEqual({ "ERC-20": 1, "ERC-721": 0, "ERC-1155": 1 });
       expect(all.total).toBe(2);
       const only = body(await get("/api/tokens?standard=ERC-1155"));
-      same(only, tokenKeys);
+      same(only, pageFields);
       expect(only.items.map((t: { address: string }) => NAMES[t.address])).toEqual(["T2"]);
       expect(only.total).toBe(1);
       expect(only.counts).toEqual(all.counts);
@@ -918,7 +922,7 @@ describe.skipIf(!TEST_URL)("the REST routes of accounts, contracts, tokens and l
         expect(all.counts).toEqual(before.counts);
         expect(all.total).toBe(2);
         const g = body(await get("/api/tokens?gateway=true"));
-        same(g, tokenKeys);
+        same(g, pageFields);
         expect(mine(g.items)).toEqual(["T2"]);
         expect(g.total).toBe(1);
         expect(g.gatewayCount).toBe(1);
@@ -931,6 +935,37 @@ describe.skipIf(!TEST_URL)("the REST routes of accounts, contracts, tokens and l
         for (const sort of ["holders", "transfers", "newest"]) expect(mine(await walk(`/api/tokens?gateway=true&sort=${sort}`, "before", 1)), sort).toEqual(["T2"]);
       } finally { await sql("update tokens set gateway_wrapped = false where address = $1", [who(0xb2)]); }
       for (const v of ["false", "1", "TRUE", ""]) expect((await get(`/api/tokens?gateway=${v}`)).status, v).toBe(400);
+    });
+
+    it("counts the ERC-3643 tokens, keeps the list to them with erc3643=true (a T-REX proxy or the setting's list), and leaves the other counts alone", async () => {
+      const off = body(await get("/api/tokens"));
+      expect(off.erc3643Count).toBe(0);
+      expect(body(await get("/api/tokens?erc3643=true")).items).toEqual([]);
+      const on = createAccountRest(pool, {}, undefined, {}, { on: true, listed: new Set([T2]) });
+      // With the switch on and no T-REX proxy, only the token the setting lists is one.
+      const listed = body(await get("/api/tokens?erc3643=true", on));
+      same(listed, pageFields);
+      expect(mine(listed.items)).toEqual(["T2"]);
+      expect(listed.total).toBe(1);
+      expect(listed.erc3643Count).toBe(1);
+      expect(listed.counts).toEqual(off.counts);
+      await sql("insert into proxies (proxy, kind, implementation, beacon, checked_block) values ($1, 'trex', $2, $2, 3)", [who(0xb1), who(0xa3)]);
+      try {
+        const both = body(await get("/api/tokens?erc3643=true", on));
+        expect(mine(both.items).sort()).toEqual(["T1", "T2"]);
+        expect(both.total).toBe(2);
+        expect(both.erc3643Count).toBe(2);
+        expect(both.items.every((t: { erc3643: boolean; standard: string }) => t.erc3643 && (t.standard === "ERC-20" || t.standard === "ERC-1155"))).toBe(true);
+        // With a standard: the ERC-3643 tokens of that standard, and their own total.
+        expect(mine(body(await get("/api/tokens?erc3643=true&standard=ERC-20", on)).items)).toEqual(["T1"]);
+        expect(body(await get("/api/tokens?erc3643=true&standard=ERC-721", on)).total).toBe(0);
+        for (const sort of ["holders", "transfers", "newest"]) expect(mine(await walk(`/api/tokens?erc3643=true&sort=${sort}`, "before", 1, on)).sort(), sort).toEqual(["T1", "T2"]);
+        // The unfiltered list counts them too, and a switch that is off sees none.
+        expect(body(await get("/api/tokens", on)).erc3643Count).toBe(2);
+        expect(body(await get("/api/tokens")).erc3643Count).toBe(0);
+      } finally { await sql("delete from proxies where proxy = $1", [who(0xb1)]); }
+      for (const v of ["false", "1", "TRUE", ""]) expect((await get(`/api/tokens?erc3643=${v}`)).status, v).toBe(400);
+      expect((await get("/api/tokens?erc3643=true&gateway=true")).status).toBe(400);
     });
 
     it("pages the list oldest first with order=asc and after, for its last page, in each order and with each filter", async () => {

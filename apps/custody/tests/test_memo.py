@@ -46,6 +46,12 @@ class AddressMemo(unittest.TestCase):
                 read("0x" + DIGITS, **{memo.LABEL_KEY: label})
         self.assertEqual(read("0x" + DIGITS, **{memo.LABEL_KEY: "x" * memo.MAX_LABEL})[0], "x" * memo.MAX_LABEL)
 
+    def test_a_label_that_begins_with_the_holder_prefix_is_refused(self):
+        for label in (f"h1:0x{DIGITS}:1", "h1:", "h1:anything"):
+            with self.subTest(label=label), self.assertRaisesRegex(memo.Unreadable, "holder"):
+                read("0x" + DIGITS, **{memo.LABEL_KEY: label})
+        self.assertEqual(read("0x" + DIGITS, **{memo.LABEL_KEY: "H1:x"})[0], "H1:x")
+
 
 class RouteMemo(unittest.TestCase):
     def test_a_route_is_its_own_label_and_goes_to_the_router(self):
@@ -79,3 +85,25 @@ class RouteMemo(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+HOLDER = "ab" * 20
+LABEL = f"h1:0x{HOLDER}:17"
+
+
+class HolderMemo(unittest.TestCase):
+    """The memo of a deposit of a pinned instrument: `h1:0x<holder, 40 lowercase hex digits>:<nonce>`, which is also its label."""
+
+    def test_a_holder_memo_is_its_own_label_and_names_the_holder(self):
+        self.assertEqual(memo.read_holder({KEY: LABEL}), (LABEL, HOLDER))
+        self.assertEqual(memo.read_holder({KEY: f"h1:0x{HOLDER}:0"}), (f"h1:0x{HOLDER}:0", HOLDER))
+        self.assertEqual(memo.read_holder({KEY: f"h1:0x{HOLDER}:{2**64 - 1}"})[1], HOLDER)
+
+    def test_anything_else_is_refused(self):
+        for text in (None, "", 7, "0x" + HOLDER, ROUTE, LABEL + " ", " " + LABEL, LABEL + "\n", f"h1:0x{HOLDER.upper()}:17", f"h1:0x{HOLDER[:-1]}:17", f"h1:{HOLDER}:17",
+                     f"h1:0x{HOLDER}:", f"h1:0x{HOLDER}:017", f"h1:0x{HOLDER}:-1", f"h1:0x{HOLDER}:{2**64}", f"H1:0x{HOLDER}:17", f"h1:0x{HOLDER}:17:1"):
+            with self.subTest(text=text), self.assertRaises(memo.Unreadable):
+                memo.read_holder({KEY: text} if text is not None else {})
+
+    def test_a_label_key_does_not_change_the_label(self):
+        self.assertEqual(memo.read_holder({KEY: LABEL, memo.LABEL_KEY: "page-1"}), (LABEL, HOLDER))

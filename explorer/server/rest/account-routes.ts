@@ -266,13 +266,17 @@ export function accountRoutes({ accounts, reth, search, twinRegistryUrl = null }
     const wrapped = q.get("gateway");
     if (wrapped !== null && wrapped !== "true") throw new BadRequest("gateway is true, for the tokens the gateway wrapped, or left out.");
     const gateway = wrapped === "true", order = orderOf(q);
+    const rwaAsked = q.get("erc3643");
+    if (rwaAsked !== null && rwaAsked !== "true") throw new BadRequest("erc3643 is true, for the ERC-3643 tokens, or left out.");
+    const rwa = rwaAsked === "true";
+    if (rwa && gateway) throw new BadRequest("erc3643 and gateway cannot be asked together.");
     const before = cursorOf(q.get(order === "asc" ? "after" : "before"), ["int", "addr"]);
-    const [rows, { counts, gateway: wrappedCounts }] = await Promise.all([accounts.tokens(by, before, limit, standard, gateway, order), accounts.tokenCounts()]);
+    const [rows, { counts, gateway: wrappedCounts, erc3643: rwaCounts }] = await Promise.all([accounts.tokens(by, before, limit, standard, gateway, order, rwa), accounts.tokenCounts()]);
     const key = (t: (typeof rows)[number]) => keyOf(by === "holders" ? t.holderCount : by === "transfers" ? t.transferCount : t.firstTransferBlock, t.address);
-    // `counts` and `gatewayCount` are every standard's, whatever is asked (they label the tabs); `total` is the list's own.
-    const own = gateway ? wrappedCounts : counts, sum = (c: Record<TokenStandard, number>) => c["ERC-20"] + c["ERC-721"] + c["ERC-1155"];
-    const total = standard === null ? sum(own) : own[standard], gatewayCount = sum(wrappedCounts);
-    return cached(ok(pick({ ...page(rows, limit, key, F.tokenItem, await isDerived()), total, counts, gatewayCount }, F.tokenPage)), "list");
+    // `counts`, `gatewayCount` and `erc3643Count` are every standard's, whatever is asked (they label the tabs); `total` is the list's own.
+    const own = gateway ? wrappedCounts : rwa ? rwaCounts : counts, sum = (c: Record<TokenStandard, number>) => c["ERC-20"] + c["ERC-721"] + c["ERC-1155"];
+    const total = standard === null ? sum(own) : own[standard], gatewayCount = sum(wrappedCounts), erc3643Count = sum(rwaCounts);
+    return cached(ok(pick({ ...page(rows, limit, key, F.tokenItem, await isDerived()), total, counts, gatewayCount, erc3643Count }, F.tokenPage)), "list");
   }
 
   async function oneToken(a: string): Promise<Answer> {

@@ -55,6 +55,11 @@ describe.skipIf(!HAS_BASH)("explorer/run.sh start", () => {
     }
   });
 
+  it("passes LOST_SINCE on to the explorer when it is set, and not otherwise", () => {
+    expect(start()).not.toContain("LOST_SINCE");
+    expect(start({ LOST_SINCE: "2026-11-17T00:00:00Z" })).toContain(" -e LOST_SINCE=2026-11-17T00:00:00Z");
+  });
+
   it("gives the explorer the producer's work folder read-only with its status file named (for the deposit minimum), and no journal, when the folder is there", () => {
     expect(start()).not.toContain("/run/explorer/producer");
     expect(start()).not.toContain("CUSTODY_LIMITS_FILE");
@@ -71,18 +76,30 @@ describe.skipIf(!HAS_BASH)("explorer/run.sh start", () => {
   it("gives the indexer, and only the indexer, the gateway party and its token file for the custody read, the file mounted read-only and its value never on the command", () => {
     const file = join(state, "gateway.token");
     writeFileSync(file, "tok.secret-value-for-the-test\n", { mode: 0o600 });
-    const env = { GATEWAY_PARTY: "gateway::1220cd", GATEWAY_LEDGER_TOKEN_FILE: file, CUSTODY_MS: "5000", CUSTODY_LIMIT: "150" };
+    const env = { GATEWAY_PARTY: "gateway::1220cd", GATEWAY_LEDGER_TOKEN_FILE: file, CUSTODY_MS: "5000", CUSTODY_LIMIT: "150", CUSTODY_HELD: "1" };
     const cmd = indexerCommand(env).cmd;
     expect(cmd).toContain(" -e GATEWAY_PARTY=gateway::1220cd");
     expect(cmd).toContain(` -v ${file}:/run/explorer/gateway-ledger-token:ro -e GATEWAY_LEDGER_TOKEN_FILE=/run/explorer/gateway-ledger-token`);
     expect(cmd).toContain(" -e CUSTODY_MS=5000");
     expect(cmd).toContain(" -e CUSTODY_LIMIT=150");
+    expect(cmd).toContain(" -e CUSTODY_HELD=1");
+    expect(indexerCommand({ GATEWAY_PARTY: "gateway::1220cd", GATEWAY_LEDGER_TOKEN_FILE: file }).cmd).not.toContain("CUSTODY_HELD");
+    expect(start(env)).not.toContain("CUSTODY_HELD");
     expect(cmd).not.toContain("secret-value");
     // Neither is set for the explorer's own container, which never reads as the gateway.
     expect(start(env)).not.toContain("GATEWAY_PARTY");
     expect(start(env)).not.toContain("gateway.token");
     expect(start(env)).not.toContain("gateway-ledger-token");
     expect(indexerCommand().cmd).not.toContain("GATEWAY_PARTY");
+  });
+
+  it("passes the limits of the soft-confirmation row to the indexer, and only when they are set", () => {
+    const cmd = indexerCommand({ SOFT_UNDONE_BLOCKS_PER_DAY: "3", SOFT_CONFIRM_P99_MS: "45000", SOFT_RERUN_FAILED_PER_DAY: "1" }).cmd;
+    expect(cmd).toContain(" -e SOFT_UNDONE_BLOCKS_PER_DAY=3");
+    expect(cmd).toContain(" -e SOFT_CONFIRM_P99_MS=45000");
+    expect(cmd).toContain(" -e SOFT_RERUN_FAILED_PER_DAY=1");
+    expect(indexerCommand().cmd).not.toContain("SOFT_");
+    expect(start({ SOFT_CONFIRM_P99_MS: "45000" })).not.toContain("SOFT_");
   });
 
   it("mounts the gateway's token under a name of its own, so a reader's token file of the same name cannot take its place", () => {
@@ -127,6 +144,20 @@ describe.skipIf(!HAS_BASH)("explorer/run.sh start", () => {
     expect(cmd).toContain(` -e BRIDGE_URL=${bridge}`);
     expect(start()).not.toContain("SWAP_URL");
     expect(start()).not.toContain("BRIDGE_URL");
+  });
+
+  it("passes the token logos setting to the explorer when it is set, and leaves it out when it is not", () => {
+    const logos = JSON.stringify({ [`0x${"3a".repeat(20)}`]: "cc", native: "ostia" });
+    expect(start({ EXPLORER_TOKEN_LOGOS: logos })).toContain(` -e EXPLORER_TOKEN_LOGOS=${logos}`);
+    expect(start()).not.toContain("EXPLORER_TOKEN_LOGOS");
+  });
+
+  it("passes the ERC-3643 view's two settings to the explorer when they are set, and leaves them out when they are not", () => {
+    const assets = JSON.stringify([{ token: `0x${"01".repeat(20)}`, gate: `0x${"02".repeat(20)}` }]);
+    const cmd = start({ EXPLORER_RWA: "1", EXPLORER_RWA_ASSETS: assets });
+    expect(cmd).toContain(" -e EXPLORER_RWA=1");
+    expect(cmd).toContain(` -e EXPLORER_RWA_ASSETS=${assets}`);
+    expect(start()).not.toContain("EXPLORER_RWA");
   });
 
   it("gives the explorer container no setting of the Bridge site: the origin is built into the pages", () => {
@@ -257,5 +288,175 @@ describe.skipIf(!HAS_BASH)("explorer/run.sh build", () => {
     expect(dockerfile).toContain("ARG VITE_BRIDGE_ORIGIN=");
     expect(dockerfile).toMatch(/COPY explorer\/index\.html explorer\/tsconfig\.json /);
     expect(dockerfile).not.toContain("bridge.html");
+  });
+});
+
+/** The Docker commands (and the lines run.sh prints for the database) of one call of run.sh, nothing run: EXPLORER_DRY_RUN=1 prints them. */
+function dry(args: string[], env: Record<string, string> = {}) {
+  const r = spawnSync("bash", [RUN, ...args], {
+    encoding: "utf8",
+    env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", EXPLORER_DRY_RUN: "1", CZE_STATE_DIR: state, ...env },
+  });
+  return { status: r.status, stderr: r.stderr, lines: r.stdout.split("\n").filter((l) => l.startsWith("docker ") || l.startsWith("network/")) };
+}
+/** A command that stops, removes or starts the container named cze-explorer (the image has that name too, so a bare match would find it). */
+const MAIN_EXPLORER = /^docker (stop -t \d+|rm) cze-explorer$|^docker run -d .*--name cze-explorer /m;
+const kind = (l: string): string =>
+  /^docker run --rm .* node server\/db\/cli\.ts migrate$/.test(l) ? "migrate"
+  : /^docker run -d .*--name (\S+) /.exec(l)?.[1] ?? l.replace(/^docker (stop|rm)( -t \d+)? /, "$1 ");
+
+describe.skipIf(!HAS_BASH)("explorer/run.sh workers and api", () => {
+  it("start does what it did: the image built, the migration, the old indexer out and the new one in, the old verifier out, the old explorer out and the new one in, in that order", () => {
+    const r = dry(["start"]);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.lines[0]).toMatch(/^docker build /);
+    expect(r.lines.slice(1).map(kind)).toEqual([
+      "migrate", "stop cze-explorer-indexer", "rm cze-explorer-indexer", "cze-explorer-indexer", "stop cze-explorer-verifier", "rm cze-explorer-verifier",
+      "stop cze-explorer", "rm cze-explorer", "cze-explorer",
+    ]);
+  });
+
+  it("workers is the first half of start, to the letter, and touches no explorer container", () => {
+    const all = dry(["start"]).lines.slice(1), w = dry(["workers"]);
+    expect(w.status, w.stderr).toBe(0);
+    expect(w.lines).toEqual(all.slice(0, 6));
+    expect(w.lines.join("\n")).not.toMatch(MAIN_EXPLORER);
+    expect(w.lines.map(kind)[0]).toBe("migrate");
+  });
+
+  it("api is the second half of start, to the letter: the explorer container alone, with no migration and no indexer or verifier touched", () => {
+    const all = dry(["start"]).lines.slice(1), a = dry(["api"]);
+    expect(a.status, a.stderr).toBe(0);
+    expect(a.lines).toEqual(all.slice(6));
+    expect(a.lines.map(kind)).toEqual(["stop cze-explorer", "rm cze-explorer", "cze-explorer"]);
+    expect(a.lines.join("\n")).not.toContain("migrate");
+    expect(a.lines.join("\n")).not.toContain("indexer");
+    expect(a.lines.join("\n")).not.toContain("verifier");
+  });
+
+  it("api builds nothing: it runs the image that is there, so the spare and the main API of one release are the same image", () => {
+    for (const cmd of ["api", "workers"]) expect(dry([cmd]).lines.some((l) => l.startsWith("docker build")), cmd).toBe(false);
+    expect(dry(["start"]).lines.some((l) => l.startsWith("docker build"))).toBe(true);
+  });
+
+  it("api takes EXPLORER_CONTAINER and EXPLORER_PORT: the spare is stopped and started by its own name and port, and the main explorer is never named", () => {
+    const a = dry(["api"], { EXPLORER_CONTAINER: "cze-explorer-spare", EXPLORER_PORT: "8087" });
+    expect(a.status, a.stderr).toBe(0);
+    expect(a.lines.map(kind)).toEqual(["stop cze-explorer-spare", "rm cze-explorer-spare", "cze-explorer-spare"]);
+    const run = a.lines.find((l) => l.startsWith("docker run -d"))!;
+    expect(run).toContain(" -e EXPLORER_PORT=8087");
+    expect(run).toContain("--name cze-explorer-spare ");
+    expect(a.lines.join("\n")).not.toMatch(MAIN_EXPLORER);
+    // the spare gets the same files and settings as the main one: the state folder, the reader party and the database
+    const main = dry(["api"]).lines.find((l) => l.startsWith("docker run -d"))!;
+    expect(run.replace("--name cze-explorer-spare ", "--name cze-explorer ").replace(" -e EXPLORER_PORT=8087", "")).toBe(main);
+  });
+
+  it("api stops the old container gracefully (30 s), never with rm -f", () => {
+    const l = dry(["api"]).lines;
+    expect(l[0]).toBe("docker stop -t 30 cze-explorer");
+    expect(l.some((x) => /^docker rm .*-f/.test(x))).toBe(false);
+  });
+
+  it("workers and api check the files they are given before anything runs, as start does, and each needs only its own", () => {
+    const missingKey = { FAUCET_KEY_FILE: join(state, "no-such-key") };
+    const a = dry(["api"], missingKey);
+    expect(a.status).toBe(1);
+    expect(a.lines).toEqual([]);
+    expect(dry(["workers"], missingKey).status).toBe(0); // only the explorer holds the faucet's key
+    rmSync(join(state, "genesis.json"));
+    const w = dry(["workers"]);
+    expect(w.status).toBe(1);
+    expect(w.lines).toEqual([]);
+    expect(dry(["api"]).status).toBe(0); // the API does not read the genesis
+  });
+
+  it("stop is as it was, and the usage line names every command", () => {
+    const r = spawnSync("bash", [RUN, "nonsense"], { encoding: "utf8", env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", CZE_STATE_DIR: state } });
+    expect(r.status).toBe(2);
+    for (const c of ["setup", "start", "workers", "api", "stop", "build", "pages", "headers"]) expect(r.stderr).toContain(c);
+  });
+});
+
+describe.skipIf(!HAS_BASH)("explorer/run.sh pages", () => {
+  let out: string;
+  beforeEach(() => { out = mkdtempSync(join(tmpdir(), "run-sh-pages-")); });
+  afterEach(() => rmSync(out, { recursive: true, force: true }));
+
+  it("copies the built pages out of the image into the folder: a container made and never started, its dist copied, the container removed", () => {
+    const r = dry(["pages", out]);
+    expect(r.status, r.stderr).toBe(0);
+    const [create, cp, rm] = r.lines;
+    const name = /^docker create --name (cze-explorer-pages-\d+) cze-explorer$/.exec(create ?? "")?.[1];
+    expect(name, create).toBeDefined();
+    expect(cp).toBe(`docker cp ${name}:/repo/explorer/dist/. ${out}`);
+    expect(rm).toBe(`docker rm ${name}`);
+    expect(r.lines).toHaveLength(3);
+    expect(r.lines.some((l) => l.startsWith("docker run") || l.startsWith("docker start"))).toBe(false);
+  });
+
+  it("takes the image EXPLORER_IMAGE names", () => {
+    expect(dry(["pages", out], { EXPLORER_IMAGE: "cze-explorer:abc" }).lines[0]).toMatch(/ cze-explorer:abc$/);
+  });
+
+  it("names a folder, or stops with the usage line before any Docker command", () => {
+    const r = dry(["pages"]);
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain("pages <dir>");
+    expect(r.lines).toEqual([]);
+  });
+
+  it("refuses a folder that already holds files, so an old release's pages never mix into a new one", () => {
+    writeFileSync(join(out, "index.html"), "old");
+    const r = dry(["pages", out]);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain(out);
+    expect(r.lines).toEqual([]);
+  });
+
+  it("refuses a path that is a file, and makes no folder in a dry run", () => {
+    writeFileSync(join(out, "f"), "x");
+    expect(dry(["pages", join(out, "f")]).status).toBe(1);
+    const fresh = join(out, "new");
+    expect(dry(["pages", fresh]).status).toBe(0);
+    expect(existsSync(fresh)).toBe(false);
+  });
+
+  it("makes an absolute path of a relative one, for docker cp", () => {
+    const r = spawnSync("bash", [RUN, "pages", "rel-out"], { encoding: "utf8", cwd: out, env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", EXPLORER_DRY_RUN: "1", CZE_STATE_DIR: state } });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toMatch(/^docker cp \S+:\/repo\/explorer\/dist\/\. \/.*\/rel-out$/m);
+  });
+});
+
+describe.skipIf(!HAS_BASH)("explorer/run.sh headers", () => {
+  it("prints the headers from inside the image with the server's own function, on no network, with no state mounted and nothing written", () => {
+    const r = dry(["headers"]);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.lines).toHaveLength(1);
+    const cmd = r.lines[0]!;
+    expect(cmd).toMatch(/^docker run --rm /);
+    expect(cmd).toContain("--read-only");
+    expect(cmd).toContain("--cap-drop ALL");
+    expect(cmd).toContain("--network none");
+    expect(cmd).not.toContain(" -v ");
+    expect(cmd).not.toContain(" -d ");
+    expect(cmd.endsWith(" cze-explorer node server/headers.ts")).toBe(true);
+  });
+
+  it("passes the human check's script when it is set, and only that: no secret", () => {
+    expect(dry(["headers"], { CAPTCHA_SCRIPT_URL: "https://check.example/api.js", CAPTCHA_SECRET: "s3cret-value", FAUCET_KEY_FILE: "x" }).lines[0]).toContain(" -e CAPTCHA_SCRIPT_URL=https://check.example/api.js");
+    const cmd = dry(["headers"], { CAPTCHA_SCRIPT_URL: "https://check.example/api.js", CAPTCHA_SECRET: "s3cret-value" }).lines[0]!;
+    expect(cmd).not.toContain("s3cret-value");
+    expect(cmd).not.toContain("CAPTCHA_SECRET");
+    expect(dry(["headers"]).lines[0]).not.toContain("CAPTCHA");
+  });
+
+  it("needs no state folder: no reader party, no database", () => {
+    rmSync(join(state, "canton"), { recursive: true });
+    rmSync(join(state, "explorer-db.env"));
+    const r = dry(["headers"]);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.lines.some((l) => l.startsWith("network/"))).toBe(false);
   });
 });
