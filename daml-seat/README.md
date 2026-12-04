@@ -23,17 +23,17 @@ nonconsuming choice CheckFold (controller operator)
   returns Party          -- the seat's party
 ```
 
-`Check` makes the call `verb` (today `verify3`, the STARK check of a block) with `verifyLine` as the sidecar's line, then one `legs` call for each entry of `legsInputs` (hexed, as `canton-zk-evm` hexes it). `CheckFold` makes the `verifyFold` call with `verifyFoldLine`. The extension id is `canton-zk-evm`, so it is the same configuration line as Rome's own node has. The verb is taken from the caller, so a new proof kind needs no new version of this package: the seat's own sidecar decides which verbs and kinds it answers.
+`Check` makes the call `verb` (today `verify3`, the STARK check of a block) with `verifyLine` as the sidecar's line, then one `legs` call for each entry of `legsInputs` (hexed with the same builtin, `DA.Crypto.Text.toHex`, that `canton-zk-evm` uses). `CheckFold` makes the `verifyFold` call with `verifyFoldLine`. The extension id is `canton-zk-evm`, so it is the same configuration line as Rome's own node has. The verb is taken from the caller, so a new proof kind needs no new version of this package: the seat's own sidecar decides which verbs and kinds it answers.
 
 Each call must answer `ok`, or the choice aborts. Beyond that the choices compare the answer's own fields with their arguments, so the seat's ledger cannot record a check for a block the sidecar did not check:
 
 | Call | Answer | Compared |
 |---|---|---|
 | `verify3` | `ok <programVK> <rootC> <blockHash> <parent> <number> ...` | `<number>` is `blockNumber` |
-| `legs` | `ok <stateRoot> <number> <gateway> <count>` | `<number>` is `blockNumber` |
+| `legs` | `ok <stateRoot> <number> <gateway> <count>` | `<number>` is `blockNumber`; `<stateRoot>` is the state root of the same `Check`'s own `verify3` answer |
 | `verifyFold` | `ok <programVK> <rootC> <foldRoot> <first> <count>` | `<first>` is `firstNumber`, `<count>` is `count` |
 
-The other fields (the program key, the root, the block hash, the state root) are checked by `Advance` and `Checkpoint` in `canton-zk-evm` against the chain's pins, as they are for Rome's own call. Whether `Advance` calls the seat at all is checked by Rome's participant alone: the seat's participant sees only its own views.
+The state root of each `legs` answer is tied to the one of the `verify3` answer inside the same `Check`, so the seat's ledger cannot record legs checked against another root than the one its own sidecar verified. The other fields (the program key, the root, the block hash, the state root) are checked by `Advance` and `Checkpoint` in `canton-zk-evm` against the chain's pins, as they are for Rome's own call. Whether `Advance` calls the seat at all is checked by Rome's participant alone: the seat's participant sees only its own views.
 
 ## Two forms, as `canton-zk-evm` has
 
@@ -44,11 +44,11 @@ The only difference is the module `Ostia.SeatSidecar` (`sidecar/<form>.daml`).
 
 ## How it is tested
 
-- `test.sh` runs `test/src/SeatTest.daml` on the stub form: the proposal, who may accept, decline and withdraw; that a seat needs both signatures; each refusal of `Check` and `CheckFold` (a `no`, a malformed or bare answer, an unknown verb, another block number, a refused leg); that the operator alone may exercise the choices; several seats in one list; and what a stale `Seat` id does (below). CI runs it on the SDK of `daml.yaml` and on the pinned toolchain (LF 2.4).
+- `test.sh` runs `test/src/SeatTest.daml` on the stub form: the proposal, who may accept, decline and withdraw; that a seat needs both signatures; each refusal of `Check` and `CheckFold` (a `no`, a malformed or bare answer, an unknown verb, another block number, a refused leg, legs of another state root than the proof's); that the operator alone may exercise the choices; several seats in one list; and what a stale `Seat` id does (below). CI runs it on the SDK of `daml.yaml` and on the pinned toolchain (LF 2.4).
 - `tests/seat_network.sh` runs three participants on one synchronizer on the pinned Canton: Rome's, with a test-only stand-in for `Advance` and `Checkpoint` (`caller/`, never shipped), and two seat participants that each hold this package alone and run a sidecar of their own (a stand-in that answers from files). It checks that:
   - the seat is proposed by the operator and accepted by the seat party on its own participant;
   - a block whose sidecars all say `ok` commits, and each seat's sidecar was asked `verify3` and `legs` in validation mode, with the line the operator gave, and was not asked at submission;
-  - a `no` from one seat's sidecar alone refuses the transaction (whichever seat), for the proof, for the legs, for another block number, for a bare `ok`, and for a checkpoint; so do Rome's own sidecar's `no` and a seat's sidecar being down (refused after about 7 s);
+  - a `no` from one seat's sidecar alone refuses the transaction (whichever seat), for the proof, for the legs, for another block number, for a bare `ok`, for legs of another state root than the proof's, and for a checkpoint; so do Rome's own sidecar's `no` and a seat's sidecar being down (refused after about 7 s);
   - the seat participants hold this package and not the caller's package, and the transaction commits;
   - each seat's own ledger shows every check that committed, with its block number and line, and none that was refused, and never the caller's own exercise.
 

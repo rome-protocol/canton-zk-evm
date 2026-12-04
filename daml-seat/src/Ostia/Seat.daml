@@ -40,7 +40,8 @@ template Seat
     signatory operator, seat
     ensure operator /= seat
 
-    -- A block: the verb of its proof kind and the line Advance sends that verb, then the input of each legs call. Returns the seat's party.
+    -- A block: the verb of its proof kind and the line Advance sends that verb, then the input of each legs call. Each legs answer must be for
+    -- the block number asked and for the state root that the verb's answer gave. Returns the seat's party.
     nonconsuming choice Check : Party
       with
         blockNumber : Int
@@ -52,10 +53,12 @@ template Seat
         verified <- lineCall verb verifyLine
         assertMsg ("the seat's sidecar refused the block: " <> verified) (isOk verified)
         assertMsg "the seat's sidecar answered for another block number than the one asked" (answerWord 5 verified == Some (show blockNumber))
+        let stateRoot = answerWord 6 verified
         forA_ legsInputs $ \input -> do
           legs <- legsCall input
           assertMsg ("the seat's sidecar refused the legs: " <> legs) (isOk legs)
           assertMsg "the seat's sidecar answered the legs of another block number than the one asked" (answerWord 2 legs == Some (show blockNumber))
+          assertMsg "the seat's sidecar answered the legs of another state root than the one it verified" (stateRoot /= None && answerWord 1 legs == stateRoot)
         pure seat
 
     -- A checkpoint: the verifyFold line.

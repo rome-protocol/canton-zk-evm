@@ -115,6 +115,13 @@ test_check_refused = do
   submitMustFail f.operator $ check f [f.seatId] 7 "block 7" ["legs-no"]
   submitMustFail f.operator $ check f [f.seatId] 7 "block 7" ["legs 7", "garbage"]
   submitMustFail f.operator $ check f [f.seatId] 7 "block 7" ["legs 7", "legs 6"]
+  -- The legs are for the block, but for another state root than the one the proof's answer gave (either way round, and in any leg).
+  submitMustFail f.operator $ check f [f.seatId] 7 "block 7" ["legs 7 root 6"]
+  submitMustFail f.operator $ check f [f.seatId] 7 "block 7 root 6" ["legs 7"]
+  submitMustFail f.operator $ check f [f.seatId] 7 "block 7 root 6" ["legs 7 root 6", "legs 7"]
+  -- The same root, though not the stub's, passes.
+  ps0 <- submit f.operator $ check f [f.seatId] 7 "block 7 root 6" ["legs 7 root 6", "legs 7 root 6"]
+  ps0 === [f.seat]
   -- The good one still runs: a refusal changed nothing.
   ps <- submit f.operator $ check f [f.seatId] 7 "block 7" ["legs 7"]
   ps === [f.seat]

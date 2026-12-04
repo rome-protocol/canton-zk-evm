@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The three-participant test of the ostia-seat package (U4 and U5 of the outside-validators design), on the pinned Canton and Daml
-# toolchain: the real (external-call) form of the package, Rome's participant with a stand-in for Advance and Checkpoint, and two
+# The three-participant test of the ostia-seat package, on the pinned Canton and Daml toolchain. It shows that an outside seat's sidecar
+# can refuse a block that Rome's sidecar accepts, and that the seat's participant needs this package alone. It runs the real (external-call) form of the package, Rome's participant with a stand-in for Advance and Checkpoint, and two
 # outside participants that each hold the seat package ALONE and run a sidecar of their own (a stand-in answering from files). See
 # tests/seat_network/check.py for what it asserts. Needs Java 21, network access to the registries in PINS, and python3.
 # No GPU, no reth, no ZisK.

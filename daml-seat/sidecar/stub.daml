@@ -18,6 +18,7 @@ stubFoldRoot = mconcat (replicate 64 "c")
 
 -- The verbs the stub knows are the sidecar's: "verify3" and "verifyFold". The line of a call:
 --   "block <n>"        a good block <n>: ok, programVK, rootC, blockHash, parent, number, stateRoot, timestamp, gasLimit, gasUsed, txCount
+--   "block <n> root <c>"  the same, with a state root of 64 times the hex digit <c> instead of the stub's
 --   "refuse"           no, the proof does not verify
 --   "short"            the word ok and nothing else
 --   "fold <first> <count>"  a good checkpoint: ok, programVK, rootC, foldRoot, first, count
@@ -27,7 +28,8 @@ lineCall verb line = pure (fromHex (toHex (lineAnswer verb line)))
 
 lineAnswer : Text -> Text -> Text
 lineAnswer verb line = case (verb, T.splitOn " " line) of
-  ("verify3", ["block", n]) | Some k <- T.parseInt n -> T.intercalate " " ["ok", stubVK, stubRoot, stubHash, stubHash, show k, stubStateRoot, "1700000000", "30000000", "21000", "1"]
+  ("verify3", ["block", n]) | Some k <- T.parseInt n -> verifyOk k stubStateRoot
+  ("verify3", ["block", n, "root", c]) | Some k <- T.parseInt n -> verifyOk k (mconcat (replicate 64 c))
   ("verify3", ["refuse"]) -> "no the proof does not verify"
   ("verify3", ["short"]) -> "ok"
   ("verifyFold", ["fold", first, count]) | Some f <- T.parseInt first, Some c <- T.parseInt count -> T.intercalate " " ["ok", stubVK, stubRoot, stubFoldRoot, show f, show c]
@@ -36,13 +38,17 @@ lineAnswer verb line = case (verb, T.splitOn " " line) of
   ("verifyFold", _) -> "no malformed input"
   _ -> "no unknown verb"
 
+verifyOk : Int -> Text -> Text
+verifyOk k root = T.intercalate " " ["ok", stubVK, stubRoot, stubHash, stubHash, show k, root, "1700000000", "30000000", "21000", "1"]
+
 -- The "legs" call: "legs <n>" is the legs of block <n> as the block recorded them (one leg): ok, the state root, the number, the
--- gateway's address, the count. "legs-no" is a refusal.
+-- gateway's address, the count. "legs <n> root <c>" has a state root of 64 times the hex digit <c>. "legs-no" is a refusal.
 legsCall : Text -> Update Text
 legsCall input = pure (fromHex (toHex (legsAnswer input)))
 
 legsAnswer : Text -> Text
 legsAnswer input = case T.splitOn " " input of
   ["legs", n] | Some k <- T.parseInt n -> T.intercalate " " ["ok", stubStateRoot, show k, stubGateway, "1"]
+  ["legs", n, "root", c] | Some k <- T.parseInt n -> T.intercalate " " ["ok", mconcat (replicate 64 c), show k, stubGateway, "1"]
   ["legs-no"] -> "no the legs are not the ones the block recorded"
   _ -> "no malformed input"

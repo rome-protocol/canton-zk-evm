@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""The three-participant test of the ostia-seat package (U4 and U5 of the outside-validators design), on the real Canton in PINS.
+"""The three-participant test of the ostia-seat package on the real Canton in PINS.
+It shows that a seat's own sidecar can refuse a block that Rome's sidecar accepts, and that the seat's participant needs this package alone.
 Needs the network of tests/seat_network.sh running; argv: the test's work folder. Rome's participant hosts the operator and runs the
 stand-in caller (a test-only contract that exercises Check and CheckFold on each Seat it is given, as Advance and Checkpoint do); two
 other participants each host a seat party, have the seat package ALONE, and run a sidecar of their own (here a stand-in that answers from files).
@@ -7,7 +8,7 @@ Checks:
   - each seat is proposed by the operator and accepted by the seat party, on the seat's own participant;
   - a block whose every sidecar says ok commits, and each seat's own sidecar was asked, in validation mode, with the line the operator gave;
   - a `no` from one seat's sidecar alone refuses the transaction (the other sidecars say ok), for the block, for its legs, for a wrong block
-    number, and for the checkpoint; so do Rome's own sidecar's `no` and a seat's sidecar being down;
+    number, for legs of another state root than the proof's, and for the checkpoint; so do Rome's own sidecar's `no` and a seat's sidecar being down;
   - the seat's participant never has the stand-in caller's package, and the seat's own ledger shows each check that committed, with its
     block number, and none that was refused, and never the caller's own exercise.
 Prints "ok: ..." for each check and exits 1 at the first that fails."""
@@ -107,8 +108,8 @@ def set_answers(**by_name):
     LOG.write_text("")
 
 
-def good(n, count=1):
-    return {"verify3": f"ok {VK} {RC} {HASH} {HASH} {n} {SR} 1700000000 30000000 21000 1", "legs": f"ok {SR} {n} {GW} 1",
+def good(n, count=1, legs_root=SR):
+    return {"verify3": f"ok {VK} {RC} {HASH} {HASH} {n} {SR} 1700000000 30000000 21000 1", "legs": f"ok {legs_root} {n} {GW} 1",
             "verifyFold": f"ok {VK} {RC} {FOLD} {n} {count}"}
 
 
@@ -179,7 +180,7 @@ for port in (SIDECAR["seata"], SIDECAR["seatb"]):
     sent and all(body == LINE for body in sent) or fail(f"a seat's sidecar was not asked with the operator's line: {sent}")
 ok("a block every sidecar says ok to commits; each seat's own sidecar was asked verify3 and legs, in validation mode, with the operator's line, and the parties came back")
 
-# 2. A seat's sidecar says no, the others ok: refused. (U4)
+# 2. A seat's sidecar says no, the others ok: refused, whichever seat says it.
 for node in ("seata", "seatb"):
     set_answers(**good(8), **{f"{SIDECAR[node]}.verify3": "no the proof does not verify"})
     refused(f"{node}'s sidecar says no to the proof", call_check(8))
@@ -198,7 +199,10 @@ refused("Rome's own sidecar says no", call_check(8))
 # Every sidecar agrees and every one answers for another block: Canton's check of the answers has nothing to refuse, so it is the choice's own check.
 set_answers(**good(9))
 refused("every sidecar answers for another block number than the one asked", call_check(8))
-ok("a no to the legs, an answer for another block number, a bare ok and Rome's own no each refuse the block, and so does an answer all of them agree on but for another block")
+# Every sidecar agrees and every one gives legs of another state root than its own proof's: again only the choice's own check can refuse it.
+set_answers(**good(8, legs_root="66" * 32))
+refused("every sidecar answers the legs of another state root than the proof's", call_check(8))
+ok("a no to the legs, an answer for another block number, a bare ok and Rome's own no each refuse the block, and so does an answer all of them agree on but for another block or for legs of another state root than the proof's")
 
 # 3. The checkpoint.
 set_answers(**good(100, 24))
@@ -223,7 +227,7 @@ status, answer = call_check(9, ids=[])
 status == 200 and result_of(answer, "CallCheck") == [] or fail("a block with no seat did not commit")
 ok("a list of one seat asks that seat alone; an empty list asks none and commits")
 
-# 5. The seat's participant has the seat package alone, and its ledger shows each check. (U5, U4)
+# 5. The seat's participant has the seat package alone, and its ledger shows each check.
 caller_package = os.environ["CALLER_PACKAGE_ID"]
 seat_package = os.environ["SEAT_PACKAGE_ID"]
 for node in ("seata", "seatb"):
