@@ -2,20 +2,32 @@
 // Copyright 2026 Rome Protocol
 //! Canton's HTTP contract for an external-call service: `GET /api/v1/version` answers JSON, and
 //! `POST /api/v1/external-call` takes the function in the `X-Daml-External-Function-Id` header and
-//! the hex of the input line as its body, and answers the hex of the answer line. `verify2` is the
-//! one exception on the way in: its body is the input line itself (already hex text), not the hex
-//! of it.
+//! the hex of the input line as its body, and answers the hex of the answer line. `verify2` and
+//! `verify3` are the exceptions on the way in: their body is the input line itself (already hex
+//! text), not the hex of it.
 
-use crate::{hex, legs, unhex, verify, verify2, Config};
+use crate::{hex, legs, unhex, verify, verify2, verify3, Config, NoSource, ProofSource};
 use std::io::Read;
 use std::sync::Arc;
 
 /// The most a request body may hold (as hex). A block with a few thousand transactions fits.
 const MAX_BODY: u64 = 64 << 20;
 
-/// What to answer: the status and the body.
+/// What to answer: the status and the body. `verify3` finds nothing: see `route_with`.
 pub fn route(
     cfg: &Config,
+    method: &str,
+    path: &str,
+    function: Option<&str>,
+    body: &[u8],
+) -> (u16, String) {
+    route_with(cfg, &NoSource, method, path, function, body)
+}
+
+/// What to answer: the status and the body, with `source` where `verify3` finds its proofs.
+pub fn route_with(
+    cfg: &Config,
+    source: &dyn ProofSource,
     method: &str,
     path: &str,
     function: Option<&str>,
@@ -29,8 +41,11 @@ pub fn route(
                 env!("CARGO_PKG_VERSION")
             ),
         ),
-        ("POST", "/api/v1/external-call") if function == Some("verify2") => {
+        ("POST", "/api/v1/external-call") if matches!(function, Some("verify2" | "verify3")) => {
             match std::str::from_utf8(body) {
+                Ok(line) if function == Some("verify3") => {
+                    (200, hex(verify3(cfg, source, line).as_bytes()))
+                }
                 Ok(line) => (200, hex(verify2(cfg, line).as_bytes())),
                 Err(_) => (400, "the body is not text".into()),
             }
@@ -47,7 +62,10 @@ pub fn route(
                 ),
                 (Some("verify"), Some(line)) => (200, hex(verify(cfg, &line).as_bytes())),
                 (Some("legs"), Some(line)) => (200, hex(legs(&line).as_bytes())),
-                _ => (400, "the function is not verify, verify2 or legs".into()),
+                _ => (
+                    400,
+                    "the function is not verify, verify2, verify3 or legs".into(),
+                ),
             }
         }
         (_, "/api/v1/version" | "/api/v1/external-call") => (405, "method not allowed".into()),
@@ -55,11 +73,23 @@ pub fn route(
     }
 }
 
-/// Answers requests, each on its own thread, for as long as the server runs.
+/// Answers requests, each on its own thread, for as long as the server runs. `verify3` finds no
+/// proof: see `serve_with`.
 pub fn serve(server: tiny_http::Server, cfg: Config) {
+    serve_with(server, cfg, Arc::new(NoSource));
+}
+
+/// Answers requests, each on its own thread, for as long as the server runs, with `source` where
+/// `verify3` finds its proofs.
+pub fn serve_with(
+    server: tiny_http::Server,
+    cfg: Config,
+    source: Arc<dyn ProofSource + Send + Sync>,
+) {
     let cfg = Arc::new(cfg);
     for mut request in server.incoming_requests() {
         let cfg = Arc::clone(&cfg);
+        let source = Arc::clone(&source);
         std::thread::spawn(move || {
             let function = request
                 .headers()
@@ -72,8 +102,9 @@ pub fn serve(server: tiny_http::Server, cfg: Config) {
                 .take(MAX_BODY + 1)
                 .read_to_end(&mut body);
             let (status, text) = match read {
-                Ok(_) if body.len() as u64 <= MAX_BODY => route(
+                Ok(_) if body.len() as u64 <= MAX_BODY => route_with(
                     &cfg,
+                    source.as_ref(),
                     request.method().as_str(),
                     request.url(),
                     function.as_deref(),

@@ -126,8 +126,8 @@ fn keys_whose_block_ranges_overlap_stop_it_before_it_listens() {
 }
 
 #[test]
-fn up_to_four_keys_get_as_far_as_the_address() {
-    for n in 1..=4 {
+fn up_to_eight_keys_get_as_far_as_the_address() {
+    for n in 1..=8 {
         let keys: Vec<String> = (1..=n)
             .map(|i| {
                 key(
@@ -145,15 +145,15 @@ fn up_to_four_keys_get_as_far_as_the_address() {
 
 #[test]
 fn a_list_that_is_wrong_stops_it_before_it_listens() {
-    let five: Vec<String> = (1..=5)
+    let nine: Vec<String> = (1..=9)
         .map(|i| key(&i.to_string(), Some("1.3.2")))
         .collect();
     let twice = [key("1", Some("1.3.1")), key("1", Some("1.3.2"))];
     let one = key("1", Some("1.3.2"));
     let mut cases: Vec<(Vec<&str>, &str)> = vec![
         (
-            five.iter().flat_map(|k| ["--key", k.as_str()]).collect(),
-            "at most 4",
+            nine.iter().flat_map(|k| ["--key", k.as_str()]).collect(),
+            "at most 8",
         ),
         (
             twice.iter().flat_map(|k| ["--key", k.as_str()]).collect(),
@@ -197,4 +197,91 @@ fn a_key_option_with_no_value_is_the_usage_message() {
         .unwrap();
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("usage"));
+}
+
+// ---- proof-facts ----
+
+const PROOF_FILE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../prover/fixtures/wrapped-proof.hex"
+);
+
+fn session_pins() -> (String, String) {
+    let facts = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../prover/fixtures/session.txt"
+    ))
+    .unwrap();
+    let fact = |k: &str| {
+        let line = facts
+            .lines()
+            .find(|l| l.starts_with(&format!("{k}=")))
+            .unwrap();
+        line[k.len() + 1..].trim_start_matches("0x").to_string()
+    };
+    (fact("programVK"), fact("rootC"))
+}
+
+fn proof_facts(args: &[&str]) -> (Option<i32>, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_zk-sidecar"))
+        .arg("proof-facts")
+        .args(args)
+        .output()
+        .unwrap();
+    (
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout).trim().to_string(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn proof_facts_prints_what_the_recorded_proof_states() {
+    let (vk, root) = session_pins();
+    let key = format!("{vk}:{root}:1.4.0");
+    let (code, out, _) = proof_facts(&[PROOF_FILE, "--key", &key]);
+    assert_eq!(code, Some(0));
+    assert_eq!(
+        out,
+        format!("ok {vk} {root} 92695619a597914f6f5a6d8fd7dcef4f781810bc8f35da04c04bb4ae8fae42c4")
+    );
+    // The file may come after the key.
+    assert_eq!(proof_facts(&["--key", &key, PROOF_FILE]).1, out);
+}
+
+#[test]
+fn proof_facts_says_no_for_other_pins_and_for_the_wrong_kind() {
+    let (vk, root) = session_pins();
+    let other = format!("{}:{root}:1.4.0", "00".repeat(32));
+    let (code, out, _) = proof_facts(&[PROOF_FILE, "--key", &other]);
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        out,
+        "no the proof was made by another program or ZisK release"
+    );
+    // A STARK key does not check a PLONK file.
+    let stark = format!("{vk}:{root}:1.4.0-stark");
+    let (code, out, _) = proof_facts(&[PROOF_FILE, "--key", &stark]);
+    assert_eq!(code, Some(1));
+    assert_eq!(out, "no the proof does not verify");
+}
+
+#[test]
+fn proof_facts_with_a_wrong_command_line_stops_with_2() {
+    let (vk, root) = session_pins();
+    let key = format!("{vk}:{root}:1.4.0");
+    for args in [
+        vec![],
+        vec![PROOF_FILE],
+        vec!["--key", &key],
+        vec![PROOF_FILE, "--key"],
+        vec![PROOF_FILE, "--listen", "127.0.0.1:1", "--key", &key],
+        vec![PROOF_FILE, PROOF_FILE, "--key", &key],
+        vec!["/no/such/file", "--key", &key],
+    ] {
+        let (code, out, err) = proof_facts(&args);
+        assert_eq!(code, Some(2), "{args:?}");
+        assert!(out.is_empty(), "{args:?}: {out}");
+        assert!(!err.is_empty(), "{args:?}");
+    }
 }

@@ -1,8 +1,8 @@
 # sidecar
 
-Canton calls this Rust service through its external-call extension. One instance runs beside each confirming participant. Its functions, `verify`, `verify2` and `legs`, depend only on their input; none uses state, the network or a clock. Every honest confirmer therefore returns the same bytes.
+Canton calls this Rust service through its external-call extension. One instance runs beside each confirming participant. Its functions are `verify`, `verify2`, `verify3` and `legs`. `verify`, `verify2` and `legs` depend only on their input; none uses state, the network or a clock. `verify3` is the one exception: it reads the proof it checks from a proof source by the proof's SHA-256 (see `verify3`). The hash fixes the bytes, so every honest confirmer that has the proof returns the same bytes, and a confirmer that cannot get it answers `no the proof is not available` (a delay, never a wrong answer).
 
-The request and response formats are defined in [daml/README.md](../daml/README.md) (`verify2`: see below). This page describes the implementation and tests.
+The request and response formats are defined in [daml/README.md](../daml/README.md) (`verify2` and `verify3`: see below). This page describes the implementation and tests.
 
 ## Running it
 
@@ -19,9 +19,30 @@ Replace the placeholders with the two recorded values. The default listen addres
 
 `--zisk-release` is the ZisK release the chain's proofs are made with, `1.3.1`, `1.3.2` or `1.4.0` (ZisK's own `-alpha` tag suffix is allowed), and it picks the verifying key the proof is checked under. **It is required: there is no default release.** A sidecar started without it stops before it listens (it used to check as ZisK 1.3.1, which is not a release a new deployment may run). A new chain is set up on 1.4.0 (`network/up.sh` and `network/external/sidecar.sh` pass it; the second reads it from `zisk=` in the record it is given: CZE_SESSION_FILE, else the recorded session in prover/fixtures/session.txt). Any other value stops the sidecar before it listens. Releases 1.3.1 and 1.3.2 share one PLONK key, so for those two the pins are what tell their proofs apart; ZisK 1.4.0 has its own key (our own PLONK setup on ZisK's Poseidon1 key, `prover/build-plonk-key.sh`), so a 1.4.0 proof is refused under the 1.3.x key and a 1.3.x proof under the 1.4.0 key. See [SECURITY.md](../SECURITY.md) for why 1.3.1 is for existing chains only.
 
+### Kinds of key: PLONK, STARK and fold
+
+The release of a `--key` also says what its proofs are:
+
+| Release text | Kind | Checked by |
+|---|---|---|
+| `1.4.0` (or `1.3.1`, `1.3.2`; a trailing `-alpha` is allowed) | PLONK: the wrapped 1,344-byte proof | `verify`, `verify2` |
+| `1.4.0-stark` (`1.4.0-alpha-stark`) | STARK: the unwrapped proof of one block | `verify3` |
+| `1.4.0-fold+<foldRoot>` (64 hex digits; `1.4.0-alpha-fold+...`) | fold: a folded STARK of a window of blocks | not checked by this version (it fixes the key rules; the check is `verifyFold`) |
+
+Only ZisK 1.4.0 has a STARK or a fold kind. The rules for a list, all refused before the sidecar listens:
+
+1. An entry is unique by its program key, its kind and, for a fold, its fold root. The same program key may be listed once as a PLONK key, once as a STARK key and once per fold root as a fold key. The same program key twice in one kind (for a fold, with the same fold root) is refused.
+2. The leaf kinds (PLONK and STARK) may not overlap each other, whatever the program key, and fold ranges may not overlap each other. A key without a range counts as every block.
+3. A fold key has a range, and it lies inside one STARK range with the same program key and root, so a fold's window never crosses a key switch.
+4. A list of one leaf kind in which no key has a range stays valid, with today's rule (every key valid for every block). A list that mixes kinds gives every key a range. A range `@0..` is not a range (it is every block, as it always was), so the first STARK range of a chain that mixes kinds must start above block 0.
+
+The switch to STARK proofs at block N is configured as `--key <pvk>:<rootC>:1.4.0@..N --key <pvk>:<rootC>:1.4.0-stark@N..`: the same program key and root, once as a PLONK range and once as a STARK range.
+
+**Answers by kind.** `verify`, `verify2` and `verify3` look only at the keys of their own kind. A PLONK proof of a block in a STARK range is answered `no a PLONK proof is not accepted for a block in a STARK range` (`verify` and `verify2`), and a STARK proof of a block in a PLONK range `no a plain proof is not accepted for a block in a PLONK range` (`verify3`), so no PLONK verb is left open from block N and no STARK is taken before it. A block in no range is refused as before. The block's number is the header's, which the proof's block hash fixes.
+
 ### A short list of keys
 
-Instead of the three single-key options, the sidecar can be started with up to four keys, each given as `--key <programVK>:<rootC>:<release>[@<from>..<until>]` (64 lowercase hex digits each, an optional `0x` in front of them, and a release as for `--zisk-release`, which is required here too):
+Instead of the three single-key options, the sidecar can be started with up to eight keys, each given as `--key <programVK>:<rootC>:<release>[@<from>..<until>]` (64 lowercase hex digits each, an optional `0x` in front of them, and a release as for `--zisk-release`, which is required here too):
 
 ```sh
 cargo run --release -- \
@@ -29,7 +50,7 @@ cargo run --release -- \
   --key <new programVK>:<new rootC>:1.4.0@<switch block>..
 ```
 
-A proof is accepted when it verifies under the PLONK key of an entry's release and carries that entry's own `programVK` and `rootC`. The pins are never matched across entries: a proof with one entry's program key and another entry's root is refused. The `ok` answer carries the program key and root of the entry the proof was accepted under, so the caller sees which one verified. The sidecar stops before it listens when more than four keys are given, when two entries have the same `programVK`, when a key is not in that form, has no release or its release is not one this sidecar knows, when a block range is not `<from>..<until>` (either side may be empty, `from` must be below `until`), and when `--key` is mixed with `--program-vk`, `--root-c` or `--zisk-release`. A sidecar started with the single-key options behaves exactly as before (with the release named).
+A proof is accepted when it verifies under the PLONK key of an entry's release and carries that entry's own `programVK` and `rootC`. The pins are never matched across entries: a proof with one entry's program key and another entry's root is refused. The `ok` answer carries the program key and root of the entry the proof was accepted under, so the caller sees which one verified. The sidecar stops before it listens when more than eight keys are given, when two entries have the same `programVK`, when a key is not in that form, has no release or its release is not one this sidecar knows, when a block range is not `<from>..<until>` (either side may be empty, `from` must be below `until`), and when `--key` is mixed with `--program-vk`, `--root-c` or `--zisk-release`. A sidecar started with the single-key options behaves exactly as before (with the release named).
 
 **Block ranges.** A key without a range is valid for every block. A key with `@<from>..<until>` is valid for the blocks from `from` up to, but not including, `until`; either side may be empty (`@..N` is the blocks before N, `@N..` is block N and after). A program switch at block N is configured as the old key `@..N` and the new key `@N..`: a block with number N-1 is accepted under the old key and refused under the new one, and a block with number N is accepted under the new key and refused under the old one (`no the proof's key is not valid for this block number`). The number is the one in the block's header, which the proof's block hash fixes, so it cannot be chosen by the prover. The explorer's Verify check picks its key by block number the same way (`pinsAt`, from the key ranges in its pins file).
 
@@ -45,9 +66,9 @@ On DevNet, from the switch on 2026-10-27 (12:02Z, first block under key B: 15573
 |---|---|
 | `GET /api/v1/version` | 200 and a small JSON object |
 | `POST /api/v1/external-call` with header `X-Daml-External-Function-Id: verify` or `legs` | 200 and the hex of the answer line. The body is the hex of the input line. |
-| `POST /api/v1/external-call` with header `X-Daml-External-Function-Id: verify2` | 200 and the hex of the answer line. The body is the input line itself (it is already hex text), not the hex of it. |
+| `POST /api/v1/external-call` with header `X-Daml-External-Function-Id: verify2` or `verify3` | 200 and the hex of the answer line. The body is the input line itself (it is already hex text), not the hex of it. |
 
-A function id that is not `verify`, `verify2` or `legs`, a missing id, for `verify` and `legs` a body that is not lowercase hex of text, or for `verify2` a body that is not UTF-8 text, gets 400. An input line that is not in the right shape is not an error of the call: it gets the answer `no malformed input`.
+A function id that is not `verify`, `verify2`, `verify3` or `legs`, a missing id, for `verify` and `legs` a body that is not lowercase hex of text, or for `verify2` and `verify3` a body that is not UTF-8 text, gets 400. An input line that is not in the right shape is not an error of the call: it gets the answer `no malformed input`.
 
 ## `verify`
 
@@ -77,6 +98,27 @@ The line is `H` followed by `B`:
 The line is refused, with the answer `no malformed input`, if it is shorter than 64 characters, if `H` is not the SHA-256 of what follows it, if a length is not 10 decimal digits or reaches past the end of the line, or if a field is not lowercase hex of whole bytes. Otherwise the proof, the header and the transactions go through the checks of `verify` above, and the answer is `verify`'s.
 
 The hash is there because the caller's runtime lowercases the text it sends. A capital letter that the caller keeps in its own copy of a field then reaches the sidecar as a small letter, and the field would pass; the hash of the text as the caller holds it no longer matches the lowercased text, so the line is refused, as it is under `verify`.
+
+## `verify3`
+
+The checks of `verify2` for a block whose proof is a STARK. The proof is not in the line (it is about 370 KB): the line carries its SHA-256, and the sidecar finds the bytes by that hash.
+
+The line is `H` followed by `B`:
+
+- `B` is `<proofSha256>`, `lp(headerHex)`, `txsHex`, joined with nothing between them: the SHA-256 of the proof file as 64 lowercase hex digits, then the header and the transactions as in `verify2`.
+- `H` is the SHA-256 of `B` as 64 lowercase hex digits. The body of the HTTP call is the line itself, as for `verify2`.
+
+It does this, in this order:
+
+1. The line is read as `verify2`'s is, and `no malformed input` for anything that is not in the shape.
+2. The proof is fetched by its hash from the proof source (`ProofSource`, `src/source.rs`): `no the proof is not available` when the source does not hold it. This version ships the trait with an in-memory source for the tests and a source that holds nothing, which is what the program runs with until the proof store is added: every `verify3` call to the program answers `no the proof is not available` until then.
+3. The object is at most 1 MiB and its SHA-256 is the hash in the line: `no the proof does not match its hash`. A source needs no trust.
+4. The STARK is checked with ZisK's own verifier (`zisk-verifier`, unmodified, pinned by commit in `Cargo.toml`), under the key of the release that is compiled into it, never one the proof carries. The proof must be a Poseidon1 `vadcop_final` proof of a leaf. A folded proof is refused with `a folded proof is not accepted as a block proof`; anything else that does not verify with `the proof does not verify`.
+5. The program key and the root the proof states must be a STARK key's: `the proof was made by another program or ZisK release`. The program key is four 64-bit words written as 32 bytes, each big-endian, and so is the root, as ZisK writes them into the PLONK input (as ZisK's own calldata export writes them; the root is checked against `PINS`).
+6. The proof's public values have the layout of the PLONK proof's (64 slots of 8 little-endian bytes; the words together are `0x20`, the 32-byte hash and zeros), and the hash is the block hash: `the proof does not commit to one block hash`. That a STARK of this chain's guest has that layout is expected (the guest is unchanged) and is checked by `tests/stark_real.rs` on the real proofs, which wait for the fixtures (see Tests).
+7. The header, the transactions and the key's range are checked as in `verify`. The answer is `verify`'s: `ok <programVK> <rootC> <blockHash> <parent> <number> <stateRoot> <timestamp> <gasLimit> <gasUsed> <txCount>`.
+
+`zk-sidecar proof-facts <file> --key <programVK>:<rootC>:<release>[@<from>..<until>] [--key ...]` runs the same check on a file and prints `ok <programVK> <rootC> <blockHash>` or `no <reason>` (exit 0 for `ok`, 1 for `no`, 2 for a wrong command line). A file that is the 1,344-byte PLONK input (raw, or as hex text) is checked as a PLONK proof, anything else as a STARK. The block's number is not known, so no key's range is looked at. The builder's check that a proof is of the block it asked for uses it, so there is one parser.
 
 ## `legs`
 
@@ -109,6 +151,8 @@ cargo test
 ```
 
 Most tests use real data. Four kinds of test data are built by hand, as listed below. `tests/keys.rs` covers the key list: a proof is accepted under each listed entry in either order, crossed pins (one entry's program key with another's root) and an unlisted key are refused, the entry's own release chooses the PLONK key, and `tests/cli.rs` covers the list's start refusals.
+
+STARK proofs (`verify3`): `tests/kinds.rs` has the key rules, each both ways, and the lists the switch uses (the same program key as a PLONK and a STARK range, a fold range inside the STARK range, a later fold key, a replacement fold key, eight keys loading and nine refused). `tests/stark.rs` tests `verify3` and the answers by kind on the real block with a **STARK stand-in**: `stand_in_proof` in `tests/common/mod.rs` makes "proof" bytes that are the program key, the root and the block hash one after the other, with no STARK in them, and a check that replaces the STARK check reads them back (the `test-proof-check` feature, as for PLONK). They test everything around the STARK (the hash, the pins, the ranges, the block, the answer's form, the source), and never the STARK check itself. The PLONK side of the downgrade tests is real: the recorded proof of block 1, with its real block, is accepted under a PLONK range and refused by `verify` and `verify2` once the same program key and root are a STARK range from that block. `tests/stark_check.rs` runs the real check on inputs that need no proof of our program (a folded proof, the other families, a compressed proof, bytes that are not a proof), and, when `ZISK_VERIFIER_FIXTURES` names a folder with ZisK's own published test proofs (`verifier/tests/fixtures` of the pinned commit), a real STARK of ZisK's test program: it verifies, is reported with the program key and the root in the PLONK input's form, and is refused when a byte changes. **`tests/stark_real.rs` is pending:** the real STARK proofs of this chain's program (the block-1 block, and a block before and after a chosen N) are made by the measurement step and are not in the repository yet, so its tests are ignored; the format of the folder they read is in the file's header. Until they run, it is not checked that a real STARK of our guest has the public-values layout, nor that a real proof of a block before N is refused by `verify3`.
 
 Real data:
 
