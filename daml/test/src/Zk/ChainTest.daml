@@ -179,7 +179,7 @@ advanceWith chain header proof = advanceWithTxs chain header "" proof
 advanceWithTxs : ContractId ZkChain -> Text -> Text -> Text -> [Text] -> [Text] -> [Leg] -> Commands (ContractId ZkChain, ContractId BlockRecord)
 advanceWithTxs chain header txs proof accountNodes storageNodes legs = exerciseCmd chain Advance with
   headerHex = header; txsHex = txs; proofHex = proof
-  gatewayAccountNodes = accountNodes; gatewayStorageNodes = storageNodes; extraGateways = None; ..
+  gatewayAccountNodes = accountNodes; gatewayStorageNodes = storageNodes; extraGateways = None; proofSha256 = None; ..
 
 -- A good call: the block recorded exactly `recorded`, and the builder attaches `legs`.
 advance : ContractId ZkChain -> Text -> [Text] -> [Leg] -> Commands (ContractId ZkChain, ContractId BlockRecord)
@@ -2004,7 +2004,7 @@ gwBlock addr hash recorded legs = GatewayBlock with
 advanceX : ContractId ZkChain -> Text -> [Text] -> [Leg] -> [GatewayBlock] -> Commands (ContractId ZkChain, ContractId BlockRecord)
 advanceX chain header recorded legs extras = exerciseCmd chain Advance with
   headerHex = header; txsHex = ""; proofHex = "aa"; gatewayAccountNodes = ["aa"]; gatewayStorageNodes = recordedNodes recorded
-  legs; extraGateways = Some extras
+  legs; extraGateways = Some extras; proofSha256 = None
 
 -- Each entry in turn, on the chain contract the one before made.
 registerAll : F -> ContractId ZkChain -> [RegisteredContract] -> Script (ContractId ZkChain)

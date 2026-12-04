@@ -1,0 +1,458 @@
+-- Daml Script tests for package 0.9.0, the per-block part: the proof's hash and the ratchet, the hash chain and its test vector, the checkpoint log made at
+-- block N, and the seats. They run against the stub form of the sidecar module and the draft seat package (daml/README.md: "Package 0.9.0").
+-- The stub's block "01" is block 1 on the genesis and "11" block 2 on block 1; a proof hash of 64 "b" is a proof that does not verify (sidecar/stub.daml).
+module Zk.ProofHashTest where
+
+import DA.Assert ((===))
+import DA.Foldable (forA_)
+import DA.Time (seconds)
+import qualified DA.Text as T
+import Daml.Script
+
+import qualified Seat as S
+import Zk.Chain
+import Zk.ChainTest
+import Zk.Hex
+import Zk.Sidecar
+
+-- Hash chain vector v1 (vectors/hash-chain-v1.json: daml/check-vectors.sh checks that every value of the file is in this test). Made outside Daml, with Python's hashlib.
+vectorChainId : Int
+vectorChainId = 770101
+
+vectorParent, vectorSeed : Text
+vectorParent = "3e1af62b1a41114213d32d1b7194c53a814bba72547261aa62dc9cd7c3a958c1"
+vectorSeed = "081e828b381706873d4602cb95673cff23ac8d105d9b5a6d23d7f75fe5cd9701"
+
+-- (the block's hash, the link over it)
+vectorLinks : [(Text, Text)]
+vectorLinks =
+  [ ("27c4e82dfbf161fb2898ea312904cb05db027db5dca11907873706c06b406bfb", "910ed75f6410c51f02a10687f3b4aff81ebec3e94c725d2c1292998526f8899b")
+  , ("7e495cb94d58a2dce8193af10079f3d8fa0067cea257165a443380cc3c56458a", "4fdaadf74f42180e101344ae408fec81361d6c0c2d00285b399af19a7668bc05")
+  , ("4139b755e0dd8aec5bcb4209a17da5f1142d808e4ba8ea38888a694d38cf311c", "a93966dd51cfa94fdba3092480c192b1082e5b54fc3f65f69ea4ad58b52b186c") ]
+
+-- The inputs of the vector, as text: the seed's, and each link's (the previous link, then the block's hash).
+vectorSeedInput : Text
+vectorSeedInput = "ostia-hash-chain-v1,770101,3e1af62b1a41114213d32d1b7194c53a814bba72547261aa62dc9cd7c3a958c1"
+
+vectorInputs : [Text]
+vectorInputs =
+  [ "081e828b381706873d4602cb95673cff23ac8d105d9b5a6d23d7f75fe5cd970127c4e82dfbf161fb2898ea312904cb05db027db5dca11907873706c06b406bfb"
+  , "910ed75f6410c51f02a10687f3b4aff81ebec3e94c725d2c1292998526f8899b7e495cb94d58a2dce8193af10079f3d8fa0067cea257165a443380cc3c56458a"
+  , "4fdaadf74f42180e101344ae408fec81361d6c0c2d00285b399af19a7668bc054139b755e0dd8aec5bcb4209a17da5f1142d808e4ba8ea38888a694d38cf311c" ]
+
+testHashChainFollowsTheVector : Script ()
+testHashChainFollowsTheVector = do
+  hashChainTag === "ostia-hash-chain-v1,"
+  vectorChainId === 770101
+  T.sha256 vectorSeedInput === vectorSeed
+  chainSeed vectorChainId vectorParent === vectorSeed
+  -- Each link is the hash of the previous link and the block's hash, as text; the result is lowercase hex of 64 digits.
+  let previous = vectorSeed :: map snd vectorLinks
+  forA_ (zip previous (zip vectorLinks vectorInputs)) $ \(prev, ((b, r), input)) -> do
+    input === prev <> b
+    T.sha256 input === r
+    chainLink prev b === r
+    T.length r === 64
+
+-- The line `verify3` takes: the hash of the rest, the proof's hash, the header behind its 10-digit length, the transactions.
+testVerify3LineShape : Script ()
+testVerify3LineShape = do
+  let body = shaA <> "0000000002" <> "01" <> "ff"
+  verify3Line shaA "01" "ff" === T.sha256 body <> body
+  T.length (verify3Line shaA "01" "") === 64 + 64 + 10 + 2
+
+-- Proof hashes the tests use.
+shaA, shaB : Text
+shaA = mconcat (replicate 64 "a")
+shaB = mconcat (replicate 64 "d")
+
+-- A block with a proof hash: no proofHex, no legs.
+advance3 : ContractId ZkChain -> Text -> Text -> Commands (ContractId ZkChain, ContractId BlockRecord)
+advance3 chain header sha = advance3With chain header (Some sha) ""
+
+advance3With : ContractId ZkChain -> Text -> Optional Text -> Text -> Commands (ContractId ZkChain, ContractId BlockRecord)
+advance3With chain header sha proof = exerciseCmd chain Advance with
+  headerHex = header; txsHex = ""; proofHex = proof; gatewayAccountNodes = ["aa"]; gatewayStorageNodes = []; legs = []; extraGateways = None; proofSha256 = sha
+
+stark : F -> ContractId ZkChain -> Text -> Text -> Script (ContractId ZkChain, ContractId BlockRecord)
+stark f chain header sha = submit (asBuilder f) (advance3 chain header sha)
+
+chainOf : F -> Script ZkChain
+chainOf f = do
+  [(_, c)] <- query @ZkChain f.operator
+  pure c
+
+-- A command the chain must refuse, for a reason that contains `why`; the head and the hash chain stay as they were.
+mustRefuseBlock : Text -> F -> Commands a -> Script ()
+mustRefuseBlock why f cmds = do
+  before <- chainOf f
+  r <- trySubmit (asBuilder f) cmds
+  case r of
+    Left e -> assertMsg ("refused, but not for \"" <> why <> "\": " <> show e) (why `T.isInfixOf` show e)
+    Right _ -> abort ("the chain committed a block that it should have refused (" <> why <> ")")
+  after <- chainOf f
+  (after.headNumber, after.headHash, after.hashChain) === (before.headNumber, before.headHash, before.hashChain)
+
+-- Blocks before N, as before: a PLONK proof in proofHex, no hash chain, no log.
+testABlockWithAPlonkProofIsAsBefore : Script ()
+testABlockWithAPlonkProofIsAsBefore = do
+  f <- fixture
+  (_, r) <- submit (asBuilder f) $ advance f.chain "01" [] []
+  c <- chainOf f
+  c.hashChain === None
+  c.seats === None
+  Some rec <- queryContractId f.operator r
+  (rec.proofSha256, rec.hashChain, rec.checkedBy, rec.proofHex) === (None, None, None, "aa")
+  query @CheckpointLog f.operator >>= \ls -> length ls === 0
+
+-- The first block that carries a proof hash is block N: it sets the hash chain from the seed over its own hash, and makes the log, once.
+testTheFirstProofHashBlockSetsTheChainAndMakesOneLog : Script ()
+testTheFirstProofHashBlockSetsTheChainAndMakesOneLog = do
+  f <- fixture
+  (c1, r1) <- stark f f.chain "01" shaA
+  let seed = chainSeed 770101 stubHash0
+  let link1 = chainLink seed stubHash1
+  c <- chainOf f
+  (c.headNumber, c.hashChain) === (1, Some link1)
+  Some rec <- queryContractId f.operator r1
+  (rec.proofSha256, rec.hashChain, rec.proofHex, rec.checkedBy) === (Some shaA, Some link1, "", None)
+  [(_, lg)] <- query @CheckpointLog f.operator
+  (lg.startNumber, lg.lastNumber, lg.lastHashChain) === (1, 0, seed)
+  (length lg.foldKeys, lg.changeDelay, lg.seats, lg.chainId) === (0, None, None, 770101)
+  (lg.builder, lg.reader) === (f.builder, f.reader)
+  -- The next block links over the head's link, and no second log is made.
+  (_, r2) <- stark f c1 "11" shaB
+  c' <- chainOf f
+  c'.hashChain === Some (chainLink link1 stubHash2)
+  Some rec2 <- queryContractId f.operator r2
+  (rec2.proofSha256, rec2.hashChain) === (Some shaB, c'.hashChain)
+  query @CheckpointLog f.operator >>= \ls -> length ls === 1
+
+-- N need not be block 1: the seed is over the head's hash when the first proof hash comes, and the blocks before it have no link.
+testTheSeedIsOverTheHeadAtN : Script ()
+testTheSeedIsOverTheHeadAtN = do
+  f <- fixture
+  (c1, r1) <- submit (asBuilder f) $ advance f.chain "01" [] []
+  (_, _) <- stark f c1 "11" shaA
+  c <- chainOf f
+  c.hashChain === Some (chainLink (chainSeed 770101 stubHash1) stubHash2)
+  Some rec1 <- queryContractId f.operator r1
+  rec1.hashChain === None
+  [(_, lg)] <- query @CheckpointLog f.operator
+  (lg.startNumber, lg.lastNumber, lg.lastHashChain) === (2, 1, chainSeed 770101 stubHash1)
+
+-- After N a block with no proof hash is refused by Daml, before any external call: the header here is one the stub answers "no unknown block" to,
+-- so a call would have shown another reason.
+testAfterNABlockWithNoProofHashIsRefusedBeforeAnyCall : Script ()
+testAfterNABlockWithNoProofHashIsRefusedBeforeAnyCall = do
+  f <- fixture
+  (c1, _) <- stark f f.chain "01" shaA
+  mustRefuseBlock "a block after the switch must carry its proof's hash" f $ advance3With c1 "ff" None "aa"
+  mustRefuseBlock "a block after the switch must carry its proof's hash" f $ advance3With c1 "11" None ""
+  -- and the block with its hash goes on
+  (_, _) <- stark f c1 "11" shaB
+  pure ()
+
+-- The hash must be 64 lowercase hex digits.
+testABadProofHashIsRefused : Script ()
+testABadProofHashIsRefused = do
+  f <- fixture
+  forA_ [mconcat (replicate 64 "A"), mconcat (replicate 63 "a"), mconcat (replicate 65 "a"), mconcat (replicate 63 "a") <> "g", "", "0x" <> mconcat (replicate 62 "a")] $ \bad ->
+    mustRefuseBlock "the proof's hash must be 64 lowercase hex digits" f $ advance3With f.chain "01" (Some bad) ""
+
+-- A block that carries its proof's hash carries no proof.
+testAProofHashWithAProofHexIsRefused : Script ()
+testAProofHashWithAProofHexIsRefused = do
+  f <- fixture
+  mustRefuseBlock "carries no proofHex" f $ advance3With f.chain "01" (Some shaA) "aa"
+
+-- The sidecar's `no` for the proof refuses the block, and nothing is set: not the chain's hash, not the log.
+testTheSidecarsNoRefusesAProofHashBlock : Script ()
+testTheSidecarsNoRefusesAProofHashBlock = do
+  f <- fixture
+  mustRefuseBlock "the sidecar refused the block: no the proof does not verify" f $ advance3With f.chain "01" (Some stubBadProofHash) ""
+  c <- chainOf f
+  c.hashChain === None
+  query @CheckpointLog f.operator >>= \ls -> length ls === 0
+
+-- Every check Advance made is still made for a block with a proof hash.
+testAProofHashBlockIsHeldToTheSameChecks : Script ()
+testAProofHashBlockIsHeldToTheSameChecks = do
+  f <- fixture
+  mustRefuseBlock "the block's parent is not the chain's head" f $ advance3With f.chain "02" (Some shaA) ""
+  mustRefuseBlock "the block's number is not the head's plus one" f $ advance3With f.chain "03" (Some shaA) ""
+  mustRefuseBlock "the block is over the gas cap" f $ advance3With f.chain "04" (Some shaA) ""
+  mustRefuseBlock "the block was proven by another program" f $ advance3With f.chain "05" (Some shaA) ""
+  mustRefuseBlock "the sidecar refused the block: no unknown block" f $ advance3With f.chain "ff" (Some shaA) ""
+
+-- A package 0.8.0 chain made by the old code has `hashChain` and `seats` unset, and goes on: the CI job `upgrade` checks the DARs; here the chain behaves
+-- as it did with the argument unset.
+testAChainWithNoHashChainAndNoSeatRunsAsBefore : Script ()
+testAChainWithNoHashChainAndNoSeatRunsAsBefore = do
+  f <- fixture
+  c <- chainOf f
+  (c.hashChain, c.seats) === (None, None)
+  (c1, _) <- submit (asBuilder f) $ advance f.chain "01" [] []
+  (_, _) <- submit (asBuilder f) $ advance c1 "11" [] []
+  c' <- chainOf f
+  (c'.headNumber, c'.hashChain, c'.seats) === (2, None, None)
+
+-- ---- The seats ----
+
+-- A seat: its party, and its `Seat` contract made by the operator's proposal and the seat's acceptance.
+makeSeat : F -> Text -> Script (Party, ContractId S.Seat)
+makeSeat f name = do
+  seat <- allocateParty name
+  p <- submit f.operator $ createCmd S.SeatProposal with operator = f.operator; seat
+  c <- submit seat $ exerciseCmd p S.SeatProposal_Accept
+  pure (seat, c)
+
+-- Rome's parties are on one participant: the confirmer reads what the operator does, as it does when it accepts a seat.
+asConfirmer : F -> SubmitOptions
+asConfirmer f = actAs f.confirmer <> readAs f.operator
+
+mustWaitAs : SubmitOptions -> Commands a -> Script ()
+mustWaitAs as cmd = do
+  r <- trySubmit as cmd
+  case r of
+    Left e -> assertMsg ("refused, but not for the wait: " <> show e) ("may be accepted from" `T.isInfixOf` show e)
+    Right _ -> abort "the change was accepted before its delay had passed"
+
+-- The operator proposes the change and the confirmer accepts it on `chain` and `log`.
+changeSeats : F -> ContractId ZkChain -> Optional (ContractId CheckpointLog) -> SeatChange -> Script (ContractId ZkChain, Optional (ContractId CheckpointLog))
+changeSeats f chain log change = do
+  p <- submit f.operator $ exerciseCmd chain ProposeSeatChange with change
+  submit (asConfirmer f) $ exerciseCmd p AcceptSeatChange with chain; log
+
+addSeat : F -> ContractId ZkChain -> Optional (ContractId CheckpointLog) -> ContractId S.Seat -> Script (ContractId ZkChain, Optional (ContractId CheckpointLog))
+addSeat f chain log seat = changeSeats f chain log (SeatAdd seat)
+
+removeSeat : F -> ContractId ZkChain -> Optional (ContractId CheckpointLog) -> ContractId S.Seat -> Script (ContractId ZkChain, Optional (ContractId CheckpointLog))
+removeSeat f chain log seat = changeSeats f chain log (SeatRemove seat)
+
+logOf : F -> Script (ContractId CheckpointLog, CheckpointLog)
+logOf f = do
+  [l] <- query @CheckpointLog f.operator
+  pure l
+
+-- A seat added before N is copied into the log by block N's Advance; each block is checked by every seat, and `checkedBy` names them.
+testEverySeatChecksEachBlockAndTheLogHoldsTheList : Script ()
+testEverySeatChecksEachBlockAndTheLogHoldsTheList = do
+  f <- fixture
+  (sA, seatA) <- makeSeat f "SeatA"
+  (sB, seatB) <- makeSeat f "SeatB"
+  (c1, None) <- addSeat f f.chain None seatA
+  (c2, None) <- addSeat f c1 None seatB
+  c <- chainOf f
+  c.seats === Some [seatA, seatB]
+  (c3, r1) <- submit (asBuilder f) $ advance3 c2 "01" shaA
+  Some rec <- queryContractId f.operator r1
+  rec.checkedBy === Some [sA, sB]
+  (_, lg) <- logOf f
+  lg.seats === Some [seatA, seatB]
+  c' <- chainOf f
+  c'.seats === Some [seatA, seatB]
+  -- every later block is checked too, and the seats hold nothing of it: the record and the log are Rome's alone
+  (_, r2) <- submit (asBuilder f) $ advance3 c3 "11" shaB
+  Some rec2 <- queryContractId f.operator r2
+  rec2.checkedBy === Some [sA, sB]
+  query @BlockRecord sA >>= \rs -> length rs === 0
+  query @CheckpointLog sA >>= \ls -> length ls === 0
+  query @ZkChain sA >>= \cs -> length cs === 0
+
+-- A block of the PLONK era is checked by the seats as well: the verb is `verify2`, the seat's sidecar answers for it.
+testASeatChecksAPlonkBlockWithItsVerb : Script ()
+testASeatChecksAPlonkBlockWithItsVerb = do
+  f <- fixture
+  (sA, seatA) <- makeSeat f "SeatA"
+  (c1, None) <- addSeat f f.chain None seatA
+  (_, r) <- submit (asBuilder f) $ advance c1 "01" [] []
+  Some rec <- queryContractId f.operator r
+  (rec.checkedBy, rec.proofSha256, rec.hashChain) === (Some [sA], None, None)
+
+-- The seat gets the block's number, the verb of its proof kind and the line `Advance` sent that verb, and the input of each legs call.
+testASeatIsGivenTheBlocksOwnLines : Script ()
+testASeatIsGivenTheBlocksOwnLines = do
+  f <- fixture
+  (_, seatL) <- makeSeat f "EchoLineSeat"
+  (c1, None) <- addSeat f f.chain None seatL
+  mustRefuseBlock ("no echo|1|verify3|" <> verify3Line shaA "01" "") f $ advance3 c1 "01" shaA
+  mustRefuseBlock ("no echo|1|verify2|" <> verify2Line "aa" "01" "") f $ advance3With c1 "01" None "aa"
+  (_, seatG) <- makeSeat f "EchoLegsSeat"
+  (c2, None) <- removeSeat f c1 None seatL
+  (c3, None) <- addSeat f c2 None seatG
+  mustRefuseBlock ("no echo|legs|" <> stubStateRoot <> ",1," <> gatewayAddr <> ",aa,,") f $ advance3 c3 "01" shaA
+
+-- One seat's `no` refuses the block, with the others' yes, and nothing is written.
+testASeatsNoRefusesTheBlock : Script ()
+testASeatsNoRefusesTheBlock = do
+  f <- fixture
+  (sA, seatA) <- makeSeat f "SeatA"
+  (_, seatR) <- makeSeat f "RefusingSeat"
+  (c1, None) <- addSeat f f.chain None seatA
+  (c2, None) <- addSeat f c1 None seatR
+  mustRefuseBlock "the seat refused the block: no the seat's sidecar refuses" f $ advance3 c2 "01" shaA
+  query @BlockRecord f.operator >>= \rs -> length rs === 0
+  query @CheckpointLog f.operator >>= \ls -> length ls === 0
+  -- Rome takes the refusing seat out, and the block goes on
+  (c3, None) <- removeSeat f c2 None seatR
+  (_, r) <- submit (asBuilder f) $ advance3 c3 "01" shaA
+  Some rec <- queryContractId f.operator r
+  rec.checkedBy === Some [sA]
+  rec.hashChain === Some (chainLink (chainSeed 770101 stubHash0) stubHash1)
+
+-- With no seat (none ever, or all taken out), Advance runs as without seats: no call, no `checkedBy`.
+testWithNoSeatAdvanceCallsNoSeat : Script ()
+testWithNoSeatAdvanceCallsNoSeat = do
+  f <- fixture
+  (_, seatA) <- makeSeat f "SeatA"
+  (c1, None) <- addSeat f f.chain None seatA
+  (c2, None) <- removeSeat f c1 None seatA
+  c <- chainOf f
+  c.seats === Some []
+  (_, r) <- submit (asBuilder f) $ advance3 c2 "01" shaA
+  Some rec <- queryContractId f.operator r
+  rec.checkedBy === None
+  (_, lg) <- logOf f
+  lg.seats === Some []
+
+-- From block N the list is on the log as well, and each change sets both in one transaction; the log is named, and replaced by the new one.
+testAddAndRemoveSetBothListsInOneTransaction : Script ()
+testAddAndRemoveSetBothListsInOneTransaction = do
+  f <- fixture
+  (c1, _) <- stark f f.chain "01" shaA
+  (lid, _) <- logOf f
+  (sA, seatA) <- makeSeat f "SeatA"
+  (sB, seatB) <- makeSeat f "SeatB"
+  -- the log must be named once there is one
+  p <- submit f.operator $ exerciseCmd c1 ProposeSeatChange with change = SeatAdd seatA
+  submitMustFail (asConfirmer f) $ exerciseCmd p AcceptSeatChange with chain = c1; log = None
+  (c2, Some l2) <- submit (asConfirmer f) $ exerciseCmd p AcceptSeatChange with chain = c1; log = Some lid
+  c <- chainOf f
+  c.seats === Some [seatA]
+  (lid', lg) <- logOf f
+  lid' === l2
+  lg.seats === Some [seatA]
+  (lg.startNumber, lg.lastNumber) === (1, 0)
+  (c3, Some l3) <- addSeat f c2 (Some l2) seatB
+  (_, lg3) <- logOf f
+  lg3.seats === Some [seatA, seatB]
+  (c4, Some _) <- removeSeat f c3 (Some l3) seatA
+  c' <- chainOf f
+  c'.seats === Some [seatB]
+  (_, lg4) <- logOf f
+  lg4.seats === Some [seatB]
+  query @CheckpointLog f.operator >>= \ls -> length ls === 1
+  -- the chain goes on, with the log's list in step
+  (_, r) <- submit (asBuilder f) $ advance3 c4 "11" shaB
+  Some rec <- queryContractId f.operator r
+  rec.checkedBy === Some [sB]
+
+-- A log can be named only for a chain that has one: another chain, which has none yet, refuses the log of this one.
+testALogIsNamedForThisChainOnly : Script ()
+testALogIsNamedForThisChainOnly = do
+  f <- fixture
+  (_, _) <- stark f f.chain "01" shaA
+  (lid, _) <- logOf f
+  g <- fixture
+  (_, seatG) <- makeSeat g "SeatG"
+  p <- submit g.operator $ exerciseCmd g.chain ProposeSeatChange with change = SeatAdd seatG
+  submitMustFail (asConfirmer g) $ exerciseCmd p AcceptSeatChange with chain = g.chain; log = Some lid
+
+-- A change waits out the chain's change delay, as a gas cap does.
+testASeatChangeWaitsOutTheDelay : Script ()
+testASeatChangeWaitsOutTheDelay = do
+  f <- fixture
+  chain <- setDelay f f.chain (Some (seconds 100))
+  (_, seatA) <- makeSeat f "SeatA"
+  p <- submit f.operator $ exerciseCmd chain ProposeSeatChange with change = SeatAdd seatA
+  mustWaitAs (asConfirmer f) $ exerciseCmd p AcceptSeatChange with chain; log = None
+  passTime (seconds 99)
+  mustWaitAs (asConfirmer f) $ exerciseCmd p AcceptSeatChange with chain; log = None
+  passTime (seconds 1)
+  (next, None) <- submit (asConfirmer f) $ exerciseCmd p AcceptSeatChange with chain; log = None
+  Some c <- queryContractId f.operator next
+  (c.seats, c.changeDelay) === (Some [seatA], Some (seconds 100))
+  -- the same wait for taking the seat out
+  p2 <- submit f.operator $ exerciseCmd next ProposeSeatChange with change = SeatRemove seatA
+  mustWaitAs (asConfirmer f) $ exerciseCmd p2 AcceptSeatChange with chain = next; log = None
+
+-- Only the operator proposes, only the confirmer accepts; the builder, the reader and a seat can do neither, and a change is not made by a direct call.
+testWhoChangesTheSeats : Script ()
+testWhoChangesTheSeats = do
+  f <- fixture
+  (sA, seatA) <- makeSeat f "SeatA"
+  submitMustFail f.confirmer $ exerciseCmd f.chain ProposeSeatChange with change = SeatAdd seatA
+  submitMustFail f.builder $ exerciseCmd f.chain ProposeSeatChange with change = SeatAdd seatA
+  submitMustFail sA $ exerciseCmd f.chain ProposeSeatChange with change = SeatAdd seatA
+  p <- submit f.operator $ exerciseCmd f.chain ProposeSeatChange with change = SeatAdd seatA
+  submitMustFail f.operator $ exerciseCmd p AcceptSeatChange with chain = f.chain; log = None
+  submitMustFail f.builder $ exerciseCmd p AcceptSeatChange with chain = f.chain; log = None
+  -- AddSeat and RemoveSeat need the operator and the confirmer together
+  submitMustFail f.operator $ exerciseCmd f.chain AddSeat with seat = seatA; log = None
+  submitMustFail f.confirmer $ exerciseCmd f.chain AddSeat with seat = seatA; log = None
+  submitMustFail f.operator $ exerciseCmd f.chain RemoveSeat with seat = seatA; log = None
+  -- the operator takes its proposal back, the confirmer may turn one down
+  submit f.operator $ exerciseCmd p WithdrawSeatChange
+  p2 <- submit f.operator $ exerciseCmd f.chain ProposeSeatChange with change = SeatAdd seatA
+  submit f.confirmer $ exerciseCmd p2 RejectSeatChange
+  c <- chainOf f
+  c.seats === None
+
+-- A seat is listed once, is of the chain's operator, and the list holds at most `maxSeats`; a seat not in the list cannot be taken out.
+testTheSeatListIsHeldToItsRules : Script ()
+testTheSeatListIsHeldToItsRules = do
+  f <- fixture
+  (_, seatA) <- makeSeat f "SeatA"
+  (c1, None) <- addSeat f f.chain None seatA
+  -- twice
+  p <- submit f.operator $ exerciseCmd c1 ProposeSeatChange with change = SeatAdd seatA
+  submitMustFail (asConfirmer f) $ exerciseCmd p AcceptSeatChange with chain = c1; log = None
+  -- a seat that is not in the list
+  (_, seatB) <- makeSeat f "SeatB"
+  p2 <- submit f.operator $ exerciseCmd c1 ProposeSeatChange with change = SeatRemove seatB
+  submitMustFail (asConfirmer f) $ exerciseCmd p2 AcceptSeatChange with chain = c1; log = None
+  -- another operator's seat: the chain's operator is the seat party of it, so it can see it, and the chain refuses it
+  other <- allocateParty "OtherOperator"
+  op <- submit other $ createCmd S.SeatProposal with operator = other; seat = f.operator
+  foreign <- submit f.operator $ exerciseCmd op S.SeatProposal_Accept
+  p3 <- submit f.operator $ exerciseCmd c1 ProposeSeatChange with change = SeatAdd foreign
+  r <- trySubmit (asConfirmer f) $ exerciseCmd p3 AcceptSeatChange with chain = c1; log = None
+  case r of
+    Left e -> assertMsg ("refused, but not as another operator's: " <> show e) ("the seat is of another operator" `T.isInfixOf` show e)
+    Right _ -> abort "a seat of another operator was added"
+  -- the limit
+  c8 <- fillSeats f c1 1
+  c <- chainOf f
+  length (fromSome c.seats) === maxSeats
+  (_, seatX) <- makeSeat f "SeatX"
+  p4 <- submit f.operator $ exerciseCmd c8 ProposeSeatChange with change = SeatAdd seatX
+  submitMustFail (asConfirmer f) $ exerciseCmd p4 AcceptSeatChange with chain = c8; log = None
+  where
+    fromSome (Some x) = x
+    fromSome None = []
+
+-- Seats until the chain has `maxSeats`: seat number `n` is the next one to make.
+fillSeats : F -> ContractId ZkChain -> Int -> Script (ContractId ZkChain)
+fillSeats f c n
+  | n >= maxSeats = pure c
+  | otherwise = do
+      (_, s) <- makeSeat f ("Seat" <> show n)
+      (c', None) <- addSeat f c None s
+      fillSeats f c' (n + 1)
+
+-- A seat contract that is gone (archived by the operator and the seat) leaves a stale id: Advance is refused until Rome takes it out, which needs no fetch.
+testAStaleSeatStopsBlocksUntilRomeRemovesIt : Script ()
+testAStaleSeatStopsBlocksUntilRomeRemovesIt = do
+  f <- fixture
+  (sA, seatA) <- makeSeat f "SeatA"
+  (c1, None) <- addSeat f f.chain None seatA
+  submit (actAs [f.operator, sA]) $ archiveCmd seatA
+  r <- trySubmit (asBuilder f) $ advance3 c1 "01" shaA
+  case r of
+    Left _ -> pure ()
+    Right _ -> abort "a block was checked by a seat that is gone"
+  (c2, None) <- removeSeat f c1 None seatA
+  (_, rec) <- submit (asBuilder f) $ advance3 c2 "01" shaA
+  Some record <- queryContractId f.operator rec
+  record.checkedBy === None

@@ -11,8 +11,9 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck disable=SC1091
 . "$ROOT/PINS"
-# The commit that built 0.7.0: the last to change the package before 0.8.0.
+# The commit that built 0.7.0: the last to change the package before 0.8.0. And the commit of 0.8.0 (the source has moved on since): this test is the move from 0.7.0 to 0.8.0.
 REF_V0_7_0=${REF_V0_7_0:-d962ff6302d2b1d7cefcafdea16f3262a91e7e4d}
+REF_V0_8_0=${REF_V0_8_0:-1de83fa9348c6f434fd166cc4d65dde279d2c47f}
 WORK=$(mktemp -d)
 export CZE_STATE_DIR=$WORK/state WORK CANTON_PROTOCOL_VERSION
 export CZE_TOOLS_DIR=${CZE_TOOLS_DIR:-$CZE_STATE_DIR/tools}
@@ -28,6 +29,7 @@ cleanup() {
   fi
   for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done
   git -C "$ROOT" worktree remove --force "$WORK/v070" 2>/dev/null || true
+  git -C "$ROOT" worktree remove --force "$WORK/v080" 2>/dev/null || true
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -37,15 +39,16 @@ tools=$("$ROOT/network/canton/fetch.sh")
 CANTON_JAR=$(sed -n 's/^CANTON_JAR=//p' <<<"$tools")
 export DPM_HOME=$CZE_TOOLS_DIR/dpm DPM_REGISTRY PATH="$CZE_TOOLS_DIR/bin:$PATH"
 
-# 0.7.0 from its commit and the current source, both in the stub form, on the toolchain the network runs.
-git -C "$ROOT" cat-file -e "$REF_V0_7_0^{tree}" 2>/dev/null || git -C "$ROOT" fetch --no-tags --depth=1 origin "$REF_V0_7_0"
-git -C "$ROOT" worktree add --detach "$WORK/v070" "$REF_V0_7_0" >/dev/null
-grep -qx 'version: 0.7.0' "$WORK/v070/daml/daml.yaml" || fail "$REF_V0_7_0 is not 0.7.0"
-grep -qx 'version: 0.8.0' "$ROOT/daml/daml.yaml" || fail "this source is not 0.8.0"
-(cd "$WORK/v070" && SDK_VERSION=$DAML_SDK_VERSION TARGET=$DAML_TARGET daml/build.sh stub >&2)
+# 0.7.0 and 0.8.0, each from its commit, both in the stub form, on the toolchain the network runs.
+for v in 0.7.0 0.8.0; do
+  ref_var=REF_V${v//./_}; ref=${!ref_var}; dir=$WORK/v${v//./}
+  git -C "$ROOT" cat-file -e "$ref^{tree}" 2>/dev/null || git -C "$ROOT" fetch --no-tags --depth=1 origin "$ref"
+  git -C "$ROOT" worktree add --detach "$dir" "$ref" >/dev/null
+  grep -qx "version: $v" "$dir/daml/daml.yaml" || fail "$ref is not $v"
+  (cd "$dir" && SDK_VERSION=$DAML_SDK_VERSION TARGET=$DAML_TARGET daml/build.sh stub >&2)
+done
 cp "$WORK/v070/daml/dist/canton-zk-evm-stub.dar" "$WORK/old.dar"
-SDK_VERSION=$DAML_SDK_VERSION TARGET=$DAML_TARGET "$ROOT/daml/build.sh" stub >&2
-cp "$ROOT/daml/dist/canton-zk-evm-stub.dar" "$WORK/new.dar"
+cp "$WORK/v080/daml/dist/canton-zk-evm-stub.dar" "$WORK/new.dar"
 OLD_PACKAGE_ID=$("$ROOT/network/canton/dar-id.sh" "$WORK/old.dar" | sed -n 's/^package_id=//p')
 NEW_PACKAGE_ID=$("$ROOT/network/canton/dar-id.sh" "$WORK/new.dar" | sed -n 's/^package_id=//p')
 export ROME_DAR=$WORK/old.dar NEW_DAR=$WORK/new.dar OLD_PACKAGE_ID NEW_PACKAGE_ID

@@ -9,7 +9,7 @@ module Zk.Chain where
 import DA.Date (date, Month(Jan))
 import DA.Foldable (forA_)
 import DA.List (dedup, last)
-import DA.Optional (fromOptional, isSome)
+import DA.Optional (fromOptional, isNone, isSome)
 import DA.Time (RelTime, addRelTime, subTime, time, days, hours, seconds, convertRelTimeToMicroseconds, convertMicrosecondsToRelTime)
 import qualified DA.Text as T
 import qualified DA.TextMap as TM
@@ -19,6 +19,7 @@ import Splice.Api.Token.AllocationV1
 import Splice.Api.Token.TransferInstructionV1
 import qualified Twin.Amount as TA
 import qualified Twin.Twin as TW
+import qualified Seat as S
 import Zk.Hex
 import Zk.Sidecar
 
@@ -157,7 +158,7 @@ template ChainProposal
         create ZkChain with
           headNumber = 0; headHash = genesisHash; headStateRoot = genesisStateRoot; changeDelay = None
           pauseMax = None; pausedUntil = None; pauseCooldownUntil = None; pauseStartedAt = None; withdrawalQuota = None; quotaWindow = None; withdrawn = None
-          contracts = None; twins = None; pins = None; ..
+          contracts = None; twins = None; pins = None; hashChain = None; seats = None; ..
 
 -- The chain's one state contract. Every block consumes it, so Canton alone decides which block comes next.
 -- The gateway is the party that holds the Canton tokens locked for the EVM tokens that stand for them.
@@ -206,6 +207,13 @@ template ZkChain
     twins : Optional [PinnedTwin]
     -- The instruments pinned to their wrapper and gate (see `PinnedInstrument`). Last and optional as well; `None` is no pin, so every registration behaves as in 0.6.0.
     pins : Optional [PinnedInstrument]
+    -- The ledger's own hash chain (package 0.9.0, see `chainLink`): `None` until block N, the first block that carries a proof hash, and then the link over every
+    -- block since. It is also the mark of the switch: once it is set, `Advance` takes a block with a proof hash only (a PLONK block is refused here, whatever any
+    -- confirmer's keys say). Last and optional, so a chain made under an earlier version still upgrades and behaves as it did.
+    hashChain : Optional Text
+    -- The outside seats (package 0.9.0): the `Seat` contracts of `ostia-seat`, each exercised by `Advance` for every block. `None` or empty is no seat, which behaves
+    -- as no seat did. Changed by `AddSeat` and `RemoveSeat` only; see `SeatChangeProposal`.
+    seats : Optional [ContractId S.Seat]
   where
     signatory operator, confirmer, gateway
     observer builder
@@ -276,6 +284,46 @@ template ZkChain
         assertMsg "the wrapper is pinned already" (entry.pinWrapper `notElem` map (.pinWrapper) known)
         assertMsg ("the chain pins at most " <> show maxPins <> " instruments") (length known < maxPins)
         create this with pins = Some (known ++ [entry])
+
+    -- A seat is added, or taken out, by the operator and the confirmer together, through a proposal that waited out the change delay (`SeatChangeProposal`).
+    -- Each sets the list on this contract and on the checkpoint log in one transaction: before block N there is no log (`hashChain` is `None`, `log` is `None`), and from
+    -- block N there is one, which the caller names. The seat's own consent is the `SeatProposal` of `ostia-seat`, accepted before; Rome alone takes a seat out.
+    choice AddSeat : (ContractId ZkChain, Optional (ContractId CheckpointLog))
+      with
+        seat : ContractId S.Seat
+        log : Optional (ContractId CheckpointLog)
+      controller operator, confirmer
+      do
+        s <- fetch seat
+        assertMsg "the seat is of another operator" (s.operator == operator)
+        let known = fromOptional [] seats
+        assertMsg "the seat is in the list already" (seat `notElem` known)
+        assertMsg ("the chain has at most " <> show maxSeats <> " seats") (length known < maxSeats)
+        let list = Some (known ++ [seat])
+        newLog <- setLogSeats this log list
+        next <- create this with seats = list
+        pure (next, newLog)
+
+    -- The seat is not fetched: a `Seat` that was archived (by the operator and the seat together) leaves a stale id that `Advance` cannot exercise, and this is what drops it.
+    choice RemoveSeat : (ContractId ZkChain, Optional (ContractId CheckpointLog))
+      with
+        seat : ContractId S.Seat
+        log : Optional (ContractId CheckpointLog)
+      controller operator, confirmer
+      do
+        let known = fromOptional [] seats
+        assertMsg "the seat is not in the list" (seat `elem` known)
+        let list = Some (filter (/= seat) known)
+        newLog <- setLogSeats this log list
+        next <- create this with seats = list
+        pure (next, newLog)
+
+    nonconsuming choice ProposeSeatChange : ContractId SeatChangeProposal
+      with change : SeatChange
+      controller operator
+      do
+        now <- getTime
+        create SeatChangeProposal with operator; confirmer; reader; chainId; change; proposedAt = now
 
     -- The wait that gas-cap and program changes sit out is replaced like the program is, and by a proposal that itself waited
     -- out the current wait; see `ChangeDelayProposal`.
@@ -427,15 +475,29 @@ template ZkChain
         -- One entry per gateway in the registry (`contracts`), in any order, and none for the first gateway, whose proofs and legs are the
         -- arguments above. `None` is a chain whose registry holds no gateway.
         extraGateways : Optional [GatewayBlock]
+        -- The SHA-256 of the block's STARK proof (package 0.9.0): 64 lowercase hex digits, and `proofHex` empty; the proof itself is not on the ledger but in the
+        -- archive, found by this hash. `None` is a block with its PLONK proof in `proofHex`, as before. Once the chain's `hashChain` is set it is required.
+        proofSha256 : Optional Text
       controller builder
       do
         now <- getTime
+        -- The ratchet: a chain whose hash chain is set takes a block with a proof hash only, and the check is Daml's, before any external call.
+        assertMsg "a block after the switch must carry its proof's hash" (isNone hashChain || isSome proofSha256)
+        forA_ proofSha256 $ \h -> do
+          assertMsg "the proof's hash must be 64 lowercase hex digits" (hexOfLength 64 h)
+          assertMsg "a block that carries its proof's hash carries no proofHex" (proofHex == "")
         -- While the legs are paused a block may still carry no leg, so the chain goes on; one that carries a leg waits for the expiry or
         -- the early unpause (the gateway contract on the EVM side has no pause of its own).
         let extras = fromOptional [] extraGateways
         let allLegs = legs ++ concatMap (.legs) extras
         assertMsg ("the legs are paused until " <> optional "" show pausedUntil <> ": a block that carries a leg is refused") (null allLegs || not (pausedAt this now))
-        answer <- verifyBlockCall proofHex headerHex txsHex
+        -- `verify3` (the proof found by its hash) for a block with a proof hash, `verify2` as before for the others; both answer in the same line.
+        let (verb, verifyLine) = case proofSha256 of
+              Some h -> ("verify3", verify3Line h headerHex txsHex)
+              None -> ("verify2", verify2Line proofHex headerHex txsHex)
+        answer <- case proofSha256 of
+          Some h -> verifyBlock3Call h headerHex txsHex
+          None -> verifyBlockCall proofHex headerHex txsHex
         b <- either (\why -> abort ("the sidecar refused the block: " <> why)) pure (parseVerify answer)
         assertMsg "the block was proven by another program" (b.programVK == programVK)
         assertMsg "the block was proven by another ZisK release" (b.rootC == rootC)
@@ -447,26 +509,48 @@ template ZkChain
         -- result with the proven value. One call is made also for a block with no legs: it proves that the block needs none.
         legLines <- mapA (legLine this) legs
         checkTwinIdsDistinct legs
-        legsAnswer <- legsCall (T.intercalate "," [b.stateRoot, show b.number, gatewayAddress,
-          T.intercalate ";" gatewayAccountNodes, T.intercalate ";" gatewayStorageNodes, T.intercalate "|" legLines])
+        let legsInput = T.intercalate "," [b.stateRoot, show b.number, gatewayAddress,
+              T.intercalate ";" gatewayAccountNodes, T.intercalate ";" gatewayStorageNodes, T.intercalate "|" legLines]
+        legsAnswer <- legsCall legsInput
         assertMsg ("the legs are not the ones the block recorded: " <> legsAnswer)
           (legsAnswer == T.intercalate " " ["ok", b.stateRoot, show b.number, gatewayAddress, show (length legs)])
         -- The same for every gateway in the registry: the block must carry exactly one entry for each, and its account proof must be of the
         -- contract the registry names.
         checkRegisteredGateways this extras
-        forA_ extras $ \g -> do
+        extraInputs <- forA extras $ \g -> do
           gLines <- mapA (legLine this) g.legs
           checkTwinIdsDistinct g.legs
-          gAnswer <- legsCall (T.intercalate "," [b.stateRoot, show b.number, g.address,
-            T.intercalate ";" g.accountNodes, T.intercalate ";" g.storageNodes, T.intercalate "|" gLines])
+          let gInput = T.intercalate "," [b.stateRoot, show b.number, g.address,
+                T.intercalate ";" g.accountNodes, T.intercalate ";" g.storageNodes, T.intercalate "|" gLines]
+          gAnswer <- legsCall gInput
           assertMsg ("the legs of the gateway " <> g.address <> " are not the ones the block recorded: " <> gAnswer)
             (gAnswer == T.intercalate " " ["ok", b.stateRoot, show b.number, g.address, show (length g.legs)])
+          pure gInput
         -- The withdrawals of the block, with those still counted from earlier blocks, may not be over the quota.
         tallies <- takeAgainstQuota this now allLegs
         forA_ allLegs settle
+        -- The hash chain (package 0.9.0). A block with a proof hash extends it; the first such block, with the chain's `hashChain` unset, is block N: it
+        -- starts the chain from the seed, which the new checkpoint log holds, and makes that log (once: the chain's `hashChain` is set from then on).
+        newHashChain <- case (hashChain, proofSha256) of
+          (_, None) -> pure None
+          (previous, Some _) -> do
+            assertMsg "the block's hash must be 64 lowercase hex digits" (hexOfLength 64 b.blockHash)
+            case previous of
+              Some link -> pure (Some (chainLink link b.blockHash))
+              None -> do
+                let seed = chainSeed chainId headHash
+                _ <- create CheckpointLog with
+                  operator; confirmer; builder; reader; chainId; startNumber = b.number; lastNumber = b.number - 1; lastHashChain = seed
+                  changeDelay; foldKeys = []; seats
+                pure (Some (chainLink seed b.blockHash))
+        -- Every seat checks the block with its own sidecar, after Rome's checks; one `no` refuses the block. With no seat, nothing is called.
+        checkedBy <- case seats of
+          Some seatIds@(_ :: _) -> Some <$> forA seatIds (\seat ->
+            exercise seat S.Check with blockNumber = b.number; verb; verifyLine; legsInputs = legsInput :: extraInputs)
+          _ -> pure None
         record <- create BlockRecord with
-          number = b.number; blockHash = b.blockHash; parentHash = b.parentHash; ..
-        next <- create this with headNumber = b.number; headHash = b.blockHash; headStateRoot = b.stateRoot; withdrawn = tallies
+          number = b.number; blockHash = b.blockHash; parentHash = b.parentHash; hashChain = newHashChain; ..
+        next <- create this with headNumber = b.number; headHash = b.blockHash; headStateRoot = b.stateRoot; withdrawn = tallies; hashChain = newHashChain
         pure (next, record)
 
 -- One twin pinned in the chain record (`ZkChain.twins`): the ERC-20 (40 lowercase hex digits), its decimals and the `TwinRules` contract that
@@ -1254,6 +1338,11 @@ template BlockRecord
     headerHex : Text
     txsHex : Text
     proofHex : Text
+    -- Package 0.9.0, appended and optional: the block's proof hash (the proof is then in the archive, `proofHex` is empty), the hash chain's link over this block,
+    -- and the seats that checked the block (the record is signed by Rome alone). All `None` on a block made before block N.
+    proofSha256 : Optional Text
+    hashChain : Optional Text
+    checkedBy : Optional [Party]
   where
     signatory operator, confirmer
     observer builder, reader
@@ -1751,3 +1840,123 @@ template RedeemRequest
         assertMsg "the twin is of another token than the request's" (r.token == token)
         _ <- exercise rules TW.Burn with owner = holder; holdingCids = holdings; amount = amount; reference = ref
         pure ()
+
+-- The ledger's hash chain (package 0.9.0), shared by this module, the explorer and the audit tool through the vector `vectors/hash-chain-v1.json`.
+-- Every hash is SHA-256 over the ASCII text of its input, and every block hash is 64 lowercase hex digits with no `0x`, so a link is over 128 hex characters.
+-- The seed of a chain is over the tag, the chain id in decimal and the hash of block N-1; the link over a block is over the previous link and the block's hash.
+hashChainTag : Text
+hashChainTag = "ostia-hash-chain-v1,"
+
+chainSeed : Int -> Text -> Text
+chainSeed chainId parentHash = T.sha256 (hashChainTag <> show chainId <> "," <> parentHash)
+
+chainLink : Text -> Text -> Text
+chainLink previous blockHash = T.sha256 (previous <> blockHash)
+
+-- The most seats a chain may have, so that `Advance`'s work stays bounded.
+maxSeats : Int
+maxSeats = 8
+
+-- One fold key of the checkpoint log: the leaves' program key and final-circuit root and the fold kind's own root, valid from `fromBlock`.
+data FoldKey = FoldKey with
+    fromBlock : Int
+    programVK : Text
+    rootC : Text
+    foldRoot : Text
+  deriving (Eq, Show)
+
+-- The checkpoint log (package 0.9.0): one per chain, made by `Advance` at block N with the seed as `lastHashChain`; the checkpoint choices of the next
+-- part consume it. The seats are a plain field, not signatories: a seat confirms a checkpoint through `Seat.CheckFold` and holds no record of it.
+template CheckpointLog
+  with
+    operator : Party
+    confirmer : Party
+    builder : Party
+    reader : Party
+    chainId : Int
+    startNumber : Int
+    lastNumber : Int
+    lastHashChain : Text
+    changeDelay : Optional RelTime
+    foldKeys : [FoldKey]
+    seats : Optional [ContractId S.Seat]
+  where
+    signatory operator, confirmer
+    observer builder, reader
+    ensure chainId > 0 && lastNumber >= startNumber - 1 && hexOfLength 64 lastHashChain
+
+-- One per window of blocks, with the pins it was folded under, so that an auditor has them from the ledger. Plain data for the seats, as in the log.
+template CheckpointRecord
+  with
+    operator : Party
+    confirmer : Party
+    builder : Party
+    reader : Party
+    chainId : Int
+    firstNumber : Int
+    lastNumber : Int
+    count : Int
+    startHashChain : Text
+    endHashChain : Text
+    programVK : Text
+    rootC : Text
+    foldRoot : Text
+    proofHex : Text
+    seats : Optional [ContractId S.Seat]
+  where
+    signatory operator, confirmer
+    observer builder, reader
+
+-- The seat list goes to the checkpoint log in the same transaction as to the chain: from block N the chain has a log, and the caller names it; before
+-- block N it has none. The log must be this chain's.
+setLogSeats : ZkChain -> Optional (ContractId CheckpointLog) -> Optional [ContractId S.Seat] -> Update (Optional (ContractId CheckpointLog))
+setLogSeats chain log list = case (chain.hashChain, log) of
+  (None, None) -> pure None
+  (None, Some _) -> abort "the chain has no checkpoint log before block N"
+  (Some _, None) -> abort "the chain has a checkpoint log: name it"
+  (Some _, Some l) -> do
+    lg <- fetch l
+    assertMsg "the checkpoint log is of another chain" (lg.chainId == chain.chainId && lg.operator == chain.operator && lg.confirmer == chain.confirmer)
+    archive l
+    Some <$> create lg with seats = list
+
+-- A change of the seat list: a seat added or taken out.
+data SeatChange = SeatAdd (ContractId S.Seat) | SeatRemove (ContractId S.Seat)
+  deriving (Eq, Show)
+
+-- The operator proposes a change of the seat list, and the confirmer accepts it on the chain's current contract (and, from block N, the log's) once the chain's
+-- change delay has passed, like `GasCapProposal`. A seat added needs its own consent first: its `SeatProposal` accepted, which made the `Seat`. Rome alone takes one out.
+template SeatChangeProposal
+  with
+    operator : Party
+    confirmer : Party
+    reader : Party
+    chainId : Int
+    change : SeatChange
+    proposedAt : Time
+  where
+    -- Made by `ZkChain.ProposeSeatChange` only (the confirmer signs as well), which stamps it with the ledger time.
+    signatory operator, confirmer
+    ensure chainId > 0
+    observer reader
+
+    choice WithdrawSeatChange : ()
+      controller operator
+      do pure ()
+
+    choice RejectSeatChange : ()
+      controller confirmer
+      do pure ()
+
+    choice AcceptSeatChange : (ContractId ZkChain, Optional (ContractId CheckpointLog))
+      with
+        chain : ContractId ZkChain
+        log : Optional (ContractId CheckpointLog)
+      controller confirmer
+      do
+        c <- fetch chain
+        assertMsg "the proposal is for another chain" (c.chainId == chainId && c.operator == operator && c.confirmer == confirmer)
+        waitedOut "the seat list" proposedAt c.changeDelay
+        case change of
+          SeatAdd seat -> exercise chain AddSeat with seat; log
+          SeatRemove seat -> exercise chain RemoveSeat with seat; log

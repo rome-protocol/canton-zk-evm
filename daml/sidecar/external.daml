@@ -13,6 +13,11 @@ verifyBlockCall : Text -> Text -> Text -> Update Text
 verifyBlockCall proofHex headerHex txsHex =
   fromHex <$> externalCall "canton-zk-evm" "verify2" "" (verify2Line proofHex headerHex txsHex)
 
+-- The proof's hash, the header and the transactions in; one line out, the same as `verifyBlockCall`'s (README: "verify3"). Package 0.9.0.
+verifyBlock3Call : Text -> Text -> Text -> Update Text
+verifyBlock3Call proofSha256 headerHex txsHex =
+  fromHex <$> externalCall "canton-zk-evm" "verify3" "" (verify3Line proofSha256 headerHex txsHex)
+
 -- The proven block's state root and number, the gateway's address, the gateway's two storage proofs and the attached legs
 -- in; one line out (README: "legs").
 legsCall : Text -> Update Text
