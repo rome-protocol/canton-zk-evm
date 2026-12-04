@@ -175,6 +175,31 @@ describe.skipIf(!TEST_URL)("the journal loaded into the lifecycle tables", () =>
     });
   });
 
+  it("keeps that a held deposit in a block was taken back, and which attempt a cancelled block depended on, whatever the order of the two lines", async () => {
+    await inDb(async (pool) => {
+      const chain = makeChain([{ txs: 1 }, { txs: 1 }, { txs: 1 }]);
+      const dir = makeFolder();
+      const r = new Run(RUN1);
+      r.start(T0);
+      const cutBuilt = (attempt: number, n: number, ms: number) => {
+        r.add(ms, "cut", { attempt, number: n, strategy: "on_demand", cut_reason: "pool", pool_waiting: 1, idle_before_cut_ms: 0, in_flight_at_cut: 0 });
+        r.add(ms + 10, "built", { attempt, block_hash: chain.blocks[n - 1]!.block.hash, parent_hash: chain.blocks[n - 1]!.block.parentHash, tx_hashes: [chain.blocks[n - 1]!.block.transactions[0]!.hash], gas_used: 21000, legs: 0, rebuilds: 0, left_out: [] });
+      };
+      cutBuilt(1, 1, T0 + 1000);
+      cutBuilt(2, 2, T0 + 1500);
+      r.add(T0 + 2000, "cancelled", { attempt: 2, number: 2, depends_on: 1, reason: "an earlier block did not commit" });   // the builder writes it before the failed block's last line
+      r.add(T0 + 2010, "answered", { attempt: 1, outcome: "failed", stage: "proof_ended", reason: "a leg has no Canton side now", held_taken_back: [chain.blocks[0]!.block.transactions[0]!.hash] });
+      cutBuilt(3, 3, T0 + 3000);
+      r.add(T0 + 4000, "answered", { attempt: 3, outcome: "failed", stage: "proof_ended", reason: "the prover failed" });
+      putFile(dir, "2026-10-21.jsonl", r.lines);
+      await loader(pool, dir).load();
+      const q = (seq: number) => one(pool, "select held_taken_back, depends_on_seq, outcome from block_attempts where attempt_seq = $1", [seq]);
+      expect(await q(1)).toMatchObject({ held_taken_back: true, depends_on_seq: null, outcome: "failed" });
+      expect(await q(2)).toMatchObject({ held_taken_back: false, depends_on_seq: 1, outcome: "cancelled" });
+      expect(await q(3)).toMatchObject({ held_taken_back: false, depends_on_seq: null, outcome: "failed" });
+    });
+  });
+
   it("settles an attempt: refused or not taken gives the transactions back; resolved committed and restarted say what became of it", async () => {
     await inDb(async (pool) => {
       const chain = makeChain([{ txs: 1 }, { txs: 1 }, { txs: 1 }]);

@@ -85,7 +85,12 @@ class StaleProof(BuilderError):
 
 
 class StaleLegs(StaleProof):
-    """A leg of the block has no Canton side any more (a contract it uses was archived while the block was proven), checked again just before the Advance would be sent: the proof is dropped and the block is built again, which leaves that leg out."""
+    """A leg of the block has no Canton side any more (a contract it uses was archived while the block was proven), checked again just before the Advance would be sent: the proof is dropped and the block is built again, which leaves that leg out.
+    `taken_back` is the hashes of the transactions of held deposits in the block whose transfer its sender took back: the journal says it on the attempt's last line."""
+
+    def __init__(self, message: str, taken_back: list | tuple = ()):
+        super().__init__(message)
+        self.taken_back = list(taken_back)
 
 
 class ReaderMissing(BuilderError):
@@ -4223,14 +4228,17 @@ def recheck_legs(cfg: Config, reth: Reth, built: Built) -> None:
     if parties and cfg.blame is not None:
         cfg.blame.hold(parties)
     gone = [(event, reason) for event, reason in missing if not isinstance(reason, Unread)]
-    if cfg.blame is not None:   # a held deposit's sender is held for a take-back (by the choice that archived the transfer: Rome's own reject and an admin's update hold nobody) and for a transfer that ends
-        cfg.blame.hold(sorted({r.sender for _, r in gone if isinstance(r, HeldReason) and held_sender_blamed(Ledger(cfg), chain, r)}))
+    # A held deposit's sender is held for a take-back (by the choice that archived the transfer: Rome's own reject and an admin's update hold nobody) and for a transfer that ends.
+    blamed = [(event, r) for event, r in gone if isinstance(r, HeldReason) and held_sender_blamed(Ledger(cfg), chain, r)]
+    if cfg.blame is not None:
+        cfg.blame.hold(sorted({r.sender for _, r in blamed}))
+    taken_back = sorted({event.tx for event, r in blamed if r.kind == "gone"})   # a transfer that is gone and blamed was taken back by its sender
     if changed:
         was, now = changed[0]
-        raise StaleLegs(f"a leg of block {built.n} is not the one that was proven: it used {', '.join(was.owned) or was.tag} and would now use {', '.join(now.owned) or now.tag}: the proof is dropped and the block is built again")
+        raise StaleLegs(f"a leg of block {built.n} is not the one that was proven: it used {', '.join(was.owned) or was.tag} and would now use {', '.join(now.owned) or now.tag}: the proof is dropped and the block is built again", taken_back)
     if gone:
         event, reason = gone[0]
-        raise StaleLegs(f"a leg of block {built.n} has no Canton side now: {reason}: the proof is dropped and the block is built again")
+        raise StaleLegs(f"a leg of block {built.n} has no Canton side now: {reason}: the proof is dropped and the block is built again", taken_back)
 
 
 def prepare_submit(cfg: Config, reth: Reth, built: Built, proven: Proven, attempt: "Attempt") -> Submission:
@@ -4366,13 +4374,15 @@ def settle_reply(cfg: Config, reth: Reth, sub: Submission, reply: Reply, unknown
         # A definite rejection that names the timeout is the same: with no such leg it is not a refusal (the step counts a failure and nobody is held back).
         if timed_out:
             rejected = bool(report.get("legParties"))
-        answered("refused" if rejected else "not_taken", reason=reason[:600])
+        refused = held_refusals(cfg, sub.built, reason, written) if sub.built.held_legs else []   # what became of the held-deposit legs the refusal names
+        taken_back = sorted({h.tx for h in sub.built.held_legs if any(r["instruction"] == h.instruction and r["kind"] == "withdrawn" for r in refused)})
+        answered("refused" if rejected else "not_taken", reason=reason[:600], **({"held_taken_back": taken_back} if taken_back else {}))
         return {"committed": False, "rejected": rejected, **report, "reason": reason, "keptTransactions": [t["hash"] for t in chosen],
                 **({"timedOut": True, "timeoutCode": timeout_code(reason), **({"unresponsive": unresponsive} if unresponsive else {}), **({"reportedByParticipant": True} if reported else {})} if timed_out else {}),
                 **(gateway_evidence(cfg, sub) if GATEWAY_REFUSAL.search(reason) else {}),   # the entries the block carried and the registry as Canton holds it now, to tell a race from a forged sentence
                 **({"chainContract": sub.built.chain["contractId"]} if "CONTRACT_NOT_FOUND" in reason else {}),   # which contract is gone: the Advance's own chain contract, or another
                 **({"contractParties": parties} if "CONTRACT_NOT_FOUND" in reason and (parties := named_leg_parties(sub.built, reason)) else {}),   # another: the parties of the legs whose contract it is
-                **({"heldRefusals": refused} if sub.built.held_legs and (refused := held_refusals(cfg, sub.built, reason, written)) else {})}   # what became of the held-deposit legs the refusal names
+                **({"heldRefusals": refused} if refused else {})}
     # Committed. After a lost reply the update id and offset are not known: null.
     report.update(updateId=answer.get("updateId"), completionOffset=answer.get("completionOffset"))
     # No traffic state is configured to measure from (a participant on the Canton Network has none): what the completion says it paid. With a state
@@ -5074,7 +5084,7 @@ class Producer:
             result = self.build(self.cfg, exclude, prove_empty=trigger == "heartbeat", unknown_pairs=pairs, journal=attempt)
         except Exception as e:   # not a block Canton answered: reth, the ledger, the prover or the pending check failed
             if attempt:
-                attempt.failed(failure_report(e)["error"])
+                attempt.failed(failure_report(e)["error"], e)
             if isinstance(e, ProvingError):
                 self.proof_failed(e, now)
             if isinstance(e, ReaderMissing):   # a wrong --read-as: retrying cannot help, so the producer ends, with its status naming why
@@ -5787,7 +5797,7 @@ class Pipeline(Producer):
             if fault:   # the failed cut is told first; this failure ends the step in the back-off
                 self.tell_cut_failed(fault)
             if attempt:
-                attempt.failed(failure_report(e)["error"])
+                attempt.failed(failure_report(e)["error"], e)
             if isinstance(e, ProvingError):
                 self.proof_failed(e, now)
             if isinstance(e, (ForeignHead, ReaderMissing)):   # nothing here knows what to build on, or the --read-as is wrong: the producer ends, with its status naming why
@@ -5799,7 +5809,7 @@ class Pipeline(Producer):
         """A block that failed while it was cut, with blocks in flight: reported, and the step ends in the failure back-off (`wait` False: one
         was taken already for another failure of the step)."""
         if wait:
-            fault[1].failed(failure_report(fault[0])["error"])
+            fault[1].failed(failure_report(fault[0])["error"], fault[0])
             self.fail(failure_report(fault[0], fault[1].number))
         else:
             self.tell_cut_failed(fault)
@@ -5807,7 +5817,7 @@ class Pipeline(Producer):
     def tell_cut_failed(self, fault: tuple) -> None:
         """The report of a failed cut, with no back-off of its own."""
         report = failure_report(fault[0], fault[1].number)
-        fault[1].failed(report["error"])
+        fault[1].failed(report["error"], fault[0])
         self.note_lost(report.get("lostTransactions"), self.clock())
         self.emit(report)
 
@@ -6033,7 +6043,7 @@ class Pipeline(Producer):
         try:
             self.start_send(nxt)   # a failure here has unwound the flight already: it is reported once the commit is booked
         except Exception as e:
-            nxt.attempt.failed(failure_report(e)["error"])
+            nxt.attempt.failed(failure_report(e)["error"], e)
             self.send_fault = e
 
     def cancel_later(self, culprit: "InFlight", result: dict) -> None:

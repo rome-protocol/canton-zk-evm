@@ -214,6 +214,7 @@ async function applyLines(c: PoolClient, lines: JournalLine[]): Promise<number> 
         counted.add(id);
         await set(id, {
           answered_at: t, outcome, reason: attemptReason(outcome, text(ev.reason)), update_id: text(ev.update_id, 200), completion_offset: whole(ev.completion_offset), traffic_bytes: whole(ev.traffic_bytes),
+          held_taken_back: list(ev.held_taken_back).length > 0, // a held deposit in the block was taken back by its sender: not a fault, and the soft-confirmation row counts it apart
         });
         if (outcome !== null && OUT_BACK.has(outcome)) await putBack(id, t, `the block was ${outcome.replace("_", " ")}`);
         // The update may be joined to this attempt already: an indexed block settles an attempt whose answered line is not read yet, and the
@@ -264,7 +265,7 @@ async function applyLines(c: PoolClient, lines: JournalLine[]): Promise<number> 
         const id = await idOf(ev.run, ev.attempt);
         if (id === null) { orphans++; break; }
         counted.add(id);
-        await set(id, { outcome: "cancelled", reason: publicText(text(ev.reason) ?? text(ev.depends_on)) });
+        await set(id, { outcome: "cancelled", reason: publicText(text(ev.reason) ?? text(ev.depends_on)), depends_on_seq: whole(ev.depends_on) });
         await putBack(id, t, "the block was cancelled");
         break;
       }
