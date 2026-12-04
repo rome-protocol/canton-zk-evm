@@ -5,7 +5,8 @@
 # CZE_PROVER_SNARK says whether the worker loads the final SNARK key (our PLONK key), so that a PLONK-wrapped proof does not pay for the
 # start-up:
 #   1 (the default)  the worker starts with --snark --preload-snark, as before: it makes PLONK-wrapped proofs (prove-one.sh with
-#                    CZE_PROOF_KIND=plonk) and STARK proofs.
+#                    CZE_PROOF_KIND=plonk). Whether it also returns a plain STARK when asked for no wrap is Unverified (no real run;
+#                    the ZisK source suggests it does).
 #   0                the worker starts without them: it makes STARK proofs only, and does not read the PLONK key.
 # Any other value is refused. A worker that a watch restarts finds the value in that watch's environment file, not on a command line.
 #

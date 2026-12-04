@@ -18,7 +18,8 @@
 #                          proof.stark       the file as cargo-zisk saves it, unchanged
 #                          proof.sha256      its SHA-256: 64 lowercase hex characters and a newline, nothing else
 #                        It needs no PLONK key and writes none of the plonk files. Whoever holds the bytes of proof.stark holds the proof, and
-#                        proofSha256 is the hash in proof.sha256. It works with a worker started with either value of CZE_PROVER_SNARK.
+#                        proofSha256 is the hash in proof.sha256. It is meant to work with a worker started with either value of CZE_PROVER_SNARK;
+#                        that a worker with --snark --preload-snark (CZE_PROVER_SNARK=1) returns a plain STARK when asked for no wrap is Unverified.
 #
 # and prints the proof time. It fails if the prover refuses the input or the proof does not verify.
 #
