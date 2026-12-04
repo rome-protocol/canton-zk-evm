@@ -8,7 +8,7 @@ Each claim is marked **Verified** (with its source: a file and line at the pinne
 
 Fixed by this file: a leaf's public values as the fold reads them (section 3), keys as field elements (4), the accumulator as a function of the hash (6), the fold's public values (7), the checks the fold circuit makes (8), the checks a verifier makes (9), the order of the folds and the free inputs of each (10), and the command that gives these values (11).
 
-**Held:** the hash family (section 5), and with it the in-circuit hash, the fold circuit's setup and its key (the fold root). Every function here that hashes takes the family as a parameter, and the crate builds in none (`family::FIXED` is `None`). Fixing the family adds its adapter to `src/family.rs`, its values to `vectors/acc-v1.json`, and nothing else in this file changes.
+**Held:** the hash family (section 5), and with it the in-circuit hash, the fold circuit's setup and its key (the fold root). Every function here that hashes takes the family as a parameter, and the crate builds in none (`family::FIXED` is `None`). Fixing the family adds its adapter to `src/family.rs` and its values to `vectors/acc-v1.json`, and section 5 names it; nothing else in this file changes.
 
 The fold circuit is ZisK's recurser at the pinned commit, unmodified, with two templates of ours (`NormalizePublics` and `AggregatePublics`) and its toml, which are the extension points the recurser offers (Verified, in source: `recurser/templates/aggregator.circom.tera`, which takes both in at lines 22 and 42 and calls them at 151-160 and 228-229). Those templates are written in a later change, against this file.
 
@@ -101,9 +101,9 @@ require  A.programVK = B.programVK, A.rootC = B.rootC else "another program key 
 output   accIn = A.accIn;  accOut = B.accOut;  count = A.count + B.count;  programVK, rootC of A
 ```
 
-It hashes nothing. The recurser itself also requires each leaf's program key to be on the allow-list, two folds to have the same domain, and gives the result the fold root as its domain (Verified, in source: `aggregator.circom.tera:113-115`, `:241-264`).
+It hashes nothing. The recurser itself also requires each leaf's program key to be on the allow-list and two folds to declare the same domain, and gives the result a declared domain, its own root for a fold of two leaves and an input fold's domain otherwise (Verified, in source: `aggregator.circom.tera:113-115`, `:241-264`). A verifier checks that domain against the fold root it verifies under (section 9).
 
-The crate's `normalize` and `aggregate` are these two templates as functions: `aggregate` returns `Err` exactly where the circuit is unsatisfiable. Verified, by the tests: every binary tree of folds over 2 to 6 leaves, with each leaf given the accumulator before it, gives the window's outputs; so does every plan of section 10 for 2, 3, 5, 8 and 64 leaves, and each of its folds has the outputs of its own range; a leaf given another free input, a skipped leaf, and an input with another program key or root (any of the four words) do not fold.
+The crate's `normalize` and `aggregate` are these two templates as functions, and the circuit must be unsatisfiable exactly where `aggregate` returns `Err`. Verified, by the tests: every binary tree of folds over 2 to 6 leaves, with each leaf given the accumulator before it, gives the window's outputs; so does every plan of section 10 for 2, 3, 5, 8 and 64 leaves, and each of its folds has the outputs of its own range; a leaf given another free input, a skipped leaf, and an input with another program key or root (any of the four words) do not fold.
 
 ## 9. What a verifier checks of a folded proof
 
