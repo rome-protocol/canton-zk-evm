@@ -1,0 +1,13 @@
+# TEST ONLY: the stand-in caller of the seat's choices, built against the external form of ostia-seat for the three-participant test
+# (tests/seat_network.sh). The Daml Script tests (test.sh) compile the same source inside their own package. Never shipped.
+sdk-version: __SDK__
+name: ostia-seat-test-caller
+version: 1.0.0
+source: src
+dependencies:
+  - daml-prim
+  - daml-stdlib
+data-dependencies:
+  - __SEAT_DAR__
+build-options:
+  - --target=__TARGET__

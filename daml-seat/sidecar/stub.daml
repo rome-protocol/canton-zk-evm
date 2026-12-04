@@ -1,0 +1,48 @@
+-- The test form of the sidecar module. It answers in the same one-line format as the real sidecar, but from a small table
+-- instead of checking anything: Daml Script's test ledger cannot make an external call. The line of a call picks the scenario,
+-- so a test says "block 7" and gets a well-formed answer for block 7. Every check the Seat choices make on an answer is the real
+-- one; only where the answer comes from is stubbed. The package is built under another name (ostia-seat-stub), so it can never
+-- be loaded in place of the real one.
+module Ostia.SeatSidecar where
+
+import qualified DA.Text as T
+import Ostia.SeatHex
+
+stubVK, stubRoot, stubHash, stubStateRoot, stubGateway, stubFoldRoot : Text
+stubVK = mconcat (replicate 64 "a")
+stubRoot = mconcat (replicate 64 "b")
+stubHash = mconcat (replicate 64 "1")
+stubStateRoot = mconcat (replicate 64 "5")
+stubGateway = mconcat (replicate 40 "3")
+stubFoldRoot = mconcat (replicate 64 "c")
+
+-- The verbs the stub knows are the sidecar's: "verify3" and "verifyFold". The line of a call:
+--   "block <n>"        a good block <n>: ok, programVK, rootC, blockHash, parent, number, stateRoot, timestamp, gasLimit, gasUsed, txCount
+--   "refuse"           no, the proof does not verify
+--   "short"            the word ok and nothing else
+--   "fold <first> <count>"  a good checkpoint: ok, programVK, rootC, foldRoot, first, count
+-- Any other line is "no malformed input", and any other verb "no unknown verb".
+lineCall : Text -> Text -> Update Text
+lineCall verb line = pure (fromHex (toHex (lineAnswer verb line)))
+
+lineAnswer : Text -> Text -> Text
+lineAnswer verb line = case (verb, T.splitOn " " line) of
+  ("verify3", ["block", n]) | Some k <- T.parseInt n -> T.intercalate " " ["ok", stubVK, stubRoot, stubHash, stubHash, show k, stubStateRoot, "1700000000", "30000000", "21000", "1"]
+  ("verify3", ["refuse"]) -> "no the proof does not verify"
+  ("verify3", ["short"]) -> "ok"
+  ("verifyFold", ["fold", first, count]) | Some f <- T.parseInt first, Some c <- T.parseInt count -> T.intercalate " " ["ok", stubVK, stubRoot, stubFoldRoot, show f, show c]
+  ("verifyFold", ["refuse"]) -> "no a folded proof is not accepted as a block proof"
+  ("verify3", _) -> "no malformed input"
+  ("verifyFold", _) -> "no malformed input"
+  _ -> "no unknown verb"
+
+-- The "legs" call: "legs <n>" is the legs of block <n> as the block recorded them (one leg): ok, the state root, the number, the
+-- gateway's address, the count. "legs-no" is a refusal.
+legsCall : Text -> Update Text
+legsCall input = pure (fromHex (toHex (legsAnswer input)))
+
+legsAnswer : Text -> Text
+legsAnswer input = case T.splitOn " " input of
+  ["legs", n] | Some k <- T.parseInt n -> T.intercalate " " ["ok", stubStateRoot, show k, stubGateway, "1"]
+  ["legs-no"] -> "no the legs are not the ones the block recorded"
+  _ -> "no malformed input"
