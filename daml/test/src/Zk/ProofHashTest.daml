@@ -314,7 +314,7 @@ testEverySeatChecksTheBlocksAfterNAndTheLogHoldsTheList = do
 testASeatIsGivenTheBlocksOwnLines : Script ()
 testASeatIsGivenTheBlocksOwnLines = do
   f <- fixture
-  (_, seatA) <- makeSeat f "SeatA"
+  (sA, seatA) <- makeSeat f "SeatA"
   n <- atN f f.chain
   (c1, _) <- addSeat f n seatA
   mustRefuseBlock ("the seat's sidecar refused the block: no echo|verify3|" <> verify3Line shaEcho "11" "") f $ advance3 c1 "11" shaEcho
@@ -330,7 +330,7 @@ testASeatIsGivenEachLegsInput : Script ()
 testASeatIsGivenEachLegsInput = do
   f <- fixture
   c0 <- register f f.chain gatewayEntry
-  (_, seatA) <- makeSeat f "SeatA"
+  (sA, seatA) <- makeSeat f "SeatA"
   (c1, _) <- submit (asBuilder f) $ advance3Gateways c0 "01" (Some shaA) "" ["aa"] (Some [gwBlock gw2Addr codeHash2 [] []])
   (lid, _) <- logOf f
   (c2, _) <- addSeat f (c1, lid) seatA
