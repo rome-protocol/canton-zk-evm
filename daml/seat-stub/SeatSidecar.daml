@@ -7,6 +7,10 @@
 --   verify3: a proof hash of 64 "f" answers `no the seat's sidecar refuses`; of 64 "e" answers `no echo|<verb>|<line>`, so a test reads the verb and the line
 --     that `Advance` gave `Check`; any other hash is a proof that verifies, for header "01" or "11".
 --   legs: a first account node "e6" answers `no the seat's sidecar refuses`; "e5" answers `no echo|legs|<input>`; any other answers `ok`.
+--   verifyFold: a fold root (the line's third key) of 64 "f" answers `no the seat's sidecar refuses`; of 64 "e" answers `no echo|verifyFold|<line>`; any other is a window that
+--     verifies, answered `ok` for the line's own keys, first block and count (the proof is not checked: Rome's own stub does that, and this one stands for a seat's sidecar
+--     that agrees with it).
+--   Blocks: header "01" is block 1, "11" block 2, and "c3" to "c9" blocks 3 to 9, as in the chain package's stub.
 -- The chain package's own stub answers these hashes and nodes as it answers any other (a proof that verifies, a well-formed legs answer), so only the seats refuse.
 module Ostia.SeatSidecar where
 
@@ -30,9 +34,13 @@ lineCall verb line = pure (fromHex (toHex (lineAnswer verb (T.asciiToLower line)
 legsCall : Text -> Update Text
 legsCall input = pure (fromHex (toHex (legsAnswer input)))
 
--- `verify3`: the hash of the rest, the proof's hash, the header behind its 10-digit length, the transactions.
 lineAnswer : Text -> Text -> Text
-lineAnswer verb line
+lineAnswer "verifyFold" line = foldAnswer line
+lineAnswer verb line = blockAnswer verb line
+
+-- `verify3`: the hash of the rest, the proof's hash, the header behind its 10-digit length, the transactions.
+blockAnswer : Text -> Text -> Text
+blockAnswer verb line
   | verb /= "verify3" = "no unknown verb"
   | T.length line < 128 || T.sha256 body /= T.take 64 line = "no malformed input"
   | otherwise = case lengthPrefixed (T.drop 64 body) of
@@ -41,6 +49,7 @@ lineAnswer verb line
         | sha == replicate64 "e" -> "no echo|" <> verb <> "|" <> line
         | header == "01" -> ok stubHash1 stubHash0 1 stubStateRoot
         | header == "11" -> ok stubHash2 stubHash1 2 stubStateRoot2
+        | Some n <- laterBlock header -> ok (hashOf n) (hashOf (n - 1)) n (rootOf n)
         | otherwise -> "no unknown block"
       None -> "no malformed input"
   where
@@ -50,6 +59,35 @@ lineAnswer verb line
 
 replicate64 : Text -> Text
 replicate64 c = mconcat (replicate 64 c)
+
+laterBlock : Text -> Optional Int
+laterBlock header = case T.explode header of
+  ["c", d] | Some n <- T.parseInt d, n >= 3 -> Some n
+  _ -> None
+
+hashOf : Int -> Text
+hashOf n = replicate64 (show n)
+
+rootOf : Int -> Text
+rootOf n
+  | n == 1 = stubStateRoot
+  | n == 2 = stubStateRoot2
+  | otherwise = replicate64 (show n)
+
+-- `verifyFold`: the hash of the rest, then the chain id (20 digits), the first block and the count (10 each), the program key, the root and the fold root (64 each), the proof
+-- behind its length and the hashes. The seat's sidecar answers for the line's own fields, unless the fold root says otherwise.
+foldAnswer : Text -> Text
+foldAnswer line
+  | T.length line < 64 + 20 + 10 + 10 + 3 * 64 + 10 || T.sha256 body /= T.take 64 line = "no malformed input"
+  | not (all digits [T.take 10 (T.drop 20 body), T.take 10 (T.drop 30 body)]) = "no malformed input"
+  | foldRoot == replicate64 "f" = "no the seat's sidecar refuses"
+  | foldRoot == replicate64 "e" = "no echo|verifyFold|" <> line
+  | otherwise = T.intercalate " " ["ok", T.take 64 (T.drop 40 body), T.take 64 (T.drop 104 body), foldRoot, number 20, number 30]
+  where
+    body = T.drop 64 line
+    foldRoot = T.take 64 (T.drop 168 body)
+    digits s = T.length s == 10 && all (`elem` T.explode "0123456789") (T.explode s)
+    number from = show (fromOptional 0 (T.parseInt (T.take 10 (T.drop from body))))
 
 lengthPrefixed : Text -> Optional (Text, Text)
 lengthPrefixed s

@@ -1,0 +1,9 @@
+# The one advisory the supply-chain scan (the `audit` job of .github/workflows/sidecar.yml) ignores.
+# Every other advisory, and every warning (unmaintained, unsound, yanked), fails the job.
+[advisories]
+ignore = [
+  # paste 1.0.15, marked unmaintained: no vulnerability and no fixed upgrade. It is reached through ark-ff and the
+  # pinned, unmodified ZisK verifier crates, and it is not in the fetch's TLS tree.
+  # Revisit when ark-ff or the ZisK crates drop paste: remove this line then.
+  "RUSTSEC-2024-0436",
+]
