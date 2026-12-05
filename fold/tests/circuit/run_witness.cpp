@@ -47,8 +47,8 @@ int main(int argc, char **argv)
     const size_t n_in = std::stoul(argv[3]);
     const size_t n_out = std::stoul(argv[4]);
     std::vector<uint64_t> w(size());
-    if (w.size() < 1 + n_out + n_in) {
-        std::cerr << "the witness is shorter than its inputs and outputs\n";
+    if (w.size() < 1 + n_out) {
+        std::cerr << "the witness is shorter than its outputs\n";
         return 1;
     }
     std::string line;
@@ -65,16 +65,13 @@ int main(int argc, char **argv)
             std::cerr << "the witness was not computed\n";
             return 1;
         }
-        // Circom's witness order: the constant 1, the main outputs, then the main inputs.
+        // Circom's witness order: the constant 1, then the main outputs. The main inputs need not
+        // follow them: with --O2 the compiler may keep them out of the witness ("private inputs:
+        // 68 (none belong to witness)" for the step circuit). Outputs read from the wrong place
+        // could not equal the reference's step, so the test that reads them would fail.
         if (w[0] != 1) {
             std::cerr << "the witness does not start with 1\n";
             return 1;
-        }
-        for (size_t i = 0; i < n_in; i++) {
-            if (w[1 + n_out + i] % P != in[i]) {
-                std::cerr << "the inputs are not where the outputs end\n";
-                return 1;
-            }
         }
         for (size_t i = 0; i < n_out; i++) {
             std::cout << (i ? " " : "") << w[1 + i] % P;
