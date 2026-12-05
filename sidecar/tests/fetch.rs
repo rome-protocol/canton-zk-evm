@@ -26,6 +26,7 @@ fn only_https_sources_with_a_hash_in_the_path_are_taken() {
     ] {
         assert!(Template::parse(ok).is_ok(), "{ok}");
     }
+    let creds = ["https://user", ":pw@a.example/{sha}"].concat();
     for (bad, why) in [
         ("http://a.example/{sha}", "only https://"),
         ("HTTPS://a.example/{sha}", "only https://"),
