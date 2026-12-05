@@ -78,7 +78,7 @@ ZisK lets a Blake3 key still take an optional pilfflonk SNARK over BN254 (`hash_
 
 ## Fixtures
 
-`fixtures/` holds a one-transfer block's GPU proof and its recorded details (see `session.txt`), and the block itself (`block1.json`: its hash, its header and its transaction list as they sit in the block's own encoding, for the full-pass tests of the sidecar and the explorer's check). This is public data. `tests/fixtures.sh` checks its consistency.
+`fixtures/` holds a one-transfer block's GPU proof and its recorded details (see `session.txt`), and the block itself (`block1.json`: its hash, its header and its transaction list as they sit in the block's own encoding, for the full-pass tests of the sidecar and the explorer's check). This is public data. `tests/fixtures.sh` checks its consistency. `fixtures/stark-blake3/` holds the Blake3 STARKs of three consecutive blocks of a throwaway chain (README there), which `sidecar/tests/stark_real.rs` verifies; `tests/fixtures.sh` checks that folder's record too.
 
 ## The ZisK release
 
