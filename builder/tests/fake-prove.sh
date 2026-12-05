@@ -27,7 +27,16 @@ fi
 sleep "${FAKE_PROVER_SLEEP:-0}"   # a slow prover, to signal the builder in the middle of a block
 if [ "${FAKE_PROVER_FAILS:-}" = 1 ]; then echo "the prover is down" >&2; exit 1; fi
 mkdir -p "$2"
+[ -z "${FAKE_KIND_LOG:-}" ] || echo "${CZE_PROOF_KIND:-unset}" >> "$FAKE_KIND_LOG"   # the kind the builder asked for, one line per job
 if [ "${FAKE_PROVER_WRITES_NOTHING:-}" = 1 ]; then exit 0; fi   # exits 0 and leaves no proof
+# CZE_PROOF_KIND=stark (what the builder sets from the switch block): proof.stark holds "STARK " and the block hash as text, so that fake-proof-facts.sh can read it, and
+# proof.sha256 its SHA-256; no wrapped-proof.hex. FAKE_PROVER_BAD_HASH=1 writes a proof.sha256 that is not the file's. Any other kind (and none): the wrapped proof, as before.
+if [ "${CZE_PROOF_KIND:-plonk}" = stark ]; then
+  block=$(tr -d '\n' < "$1"); [ -z "${FAKE_PROVER_WRONG_BLOCK:-}" ] || block="0x$(printf 'ff%.0s' $(seq 32))"
+  printf 'STARK %s %s\n' "$block" "$$-$RANDOM" > "$2/proof.stark"
+  if [ "${FAKE_PROVER_BAD_HASH:-}" = 1 ]; then printf '%064d\n' 0 > "$2/proof.sha256"; else python3 -c 'import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$2/proof.stark" > "$2/proof.sha256"; fi
+  exit 0
+fi
 # 832 bytes of 0xab, then public values in the layout the sidecar accepts: 64 slots of a 4-byte word and four zero bytes; the words are
 # 0x20, the 32-byte block hash and zeros. FAKE_PROVER_WRONG_BLOCK=1 commits to another block.
 python3 - "$(tr -d '\n' < "$1")" "${FAKE_PROVER_WRONG_BLOCK:-}" > "$2/wrapped-proof.hex" <<'PY'
