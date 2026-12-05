@@ -121,7 +121,8 @@ otherChain f op conf cid = do
     gasCap = 30000000; gatewayAddress = gatewayAddr
   c <- submit conf $ exerciseCmd p Accept
   (_, r) <- submit (asBuilder f <> readAs [op, conf]) $ advance3 c "01" (cpProofSha 1)
-  [(l, _)] <- query @CheckpointLog op
+  logs <- query @CheckpointLog op
+  [(l, _)] <- pure (filter (\(_, lg) -> lg.chainId == cid && lg.confirmer == conf) logs)
   pure (l, r)
 
 -- ---- A window, and the log after it ----
