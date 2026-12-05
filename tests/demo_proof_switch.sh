@@ -256,6 +256,11 @@ refused() {
   local pin=$1 head=$2 what=$3 reason=$4 out status
   shift 4
   set +e; out=$(build "$pin" "$@"); status=$?; set -e
+  # The refused block was cut before this moment. The builder stamps a block max(now, parent+1) seconds, so a rebuild in the same wall-clock second has
+  # the same hash, and its new stand-in proof (another nonce) would meet the create-only manifest name of the refused one and never be stored. Wait for
+  # the next second, so every rebuild after a refusal is cut in a later second than the refused cut.
+  cut_end=$(date +%s)
+  while [ "$(date +%s)" -le "$cut_end" ]; do sleep 0.2; done
   echo "$out" | jq -c '{committed, rejected, reason: (.reason // "" | .[0:300])}'
   is "$status" 2 "the builder's exit status for $what"
   is "$(jq -r .committed <<<"$out")" false "$what committed"
