@@ -13,7 +13,7 @@
 //! of the key line.** A feature or a setting would let one sidecar build or one configuration accept
 //! a different hash family, with other security parameters, under the same `1.4.0-stark` kind; the
 //! constant makes the kind mean one family. A proof of another family is answered `no`, and the key
-//! line still pins the root (the root of the Blake3 final circuit, `BLAKE3_ROOT_C` in `PINS`), which
+//! line still pins the root (the root of the Blake3 final circuit, `rootC` in `prover/fixtures/blake3-key.txt`), which
 //! no other family's proof can carry. The fallback family, were it ever wanted, is a change of this
 //! constant and of the pins, made as a new key range.
 //!

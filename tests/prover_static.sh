@@ -323,13 +323,11 @@ for fam in unset empty named; do
   grep -q 'Node does not match NODE_SHA256' "$P/install.out" || fail "the Poseidon1 install did not go on to Node ($fam): $(tail -3 "$P/install.out")"
 done
 
-# The pins of the Blake3 key: a SHA-256 for the archive, a list of 1,012 files under provingKey/ with no path that leaves it, and the Blake3 root of the final circuit.
+# The Blake3 key: a SHA-256 for the archive in PINS, a list of 1,012 files under provingKey/ with no path that leaves it, and the recorded root of the final circuit.
 # shellcheck disable=SC1091
 . "$HERE/PINS"
 [[ ${ZISK_BLAKE3_SETUP_SHA256:-} =~ ^[0-9a-f]{64}$ ]] || fail "ZISK_BLAKE3_SETUP_SHA256 is missing from PINS or is not a SHA-256"
-[[ ${BLAKE3_ROOT_C:-} =~ ^0x[0-9a-f]{64}$ ]] || fail "BLAKE3_ROOT_C is missing from PINS or is not 0x and 64 hex digits"
 [ "$ZISK_BLAKE3_SETUP_SHA256" != "$ZISK_STARK_SETUP_SHA256" ] || fail "the Blake3 and Poseidon1 archives have one SHA-256"
-[ "$BLAKE3_ROOT_C" != "$GUEST_ROOT_C" ] || fail "BLAKE3_ROOT_C is the Poseidon1 root"
 L=$HERE/prover/zisk-$ZISK_VERSION-keys-blake3.sha256
 [ "$(wc -l < "$L" | tr -d ' ')" = 1012 ] || fail "$L does not list 1,012 files"
 ! grep -vqE '^[0-9a-f]{64}  provingKey/[A-Za-z0-9_./-]+$' "$L" || fail "$L has a line that is not a SHA-256 and a path under provingKey/"
@@ -337,12 +335,12 @@ L=$HERE/prover/zisk-$ZISK_VERSION-keys-blake3.sha256
 [ "$(sort -u "$L" | wc -l | tr -d ' ')" = 1012 ] || fail "$L lists a file twice"
 grep -q '^[0-9a-f]\{64\}  provingKey/pilout.globalInfo.json$' "$L" || fail "$L does not list the key's pilout.globalInfo.json"
 grep -q '^[0-9a-f]\{64\}  provingKey/zisk/vadcop_final/vadcop_final.verkey.json$' "$L" || fail "$L does not list vadcop_final.verkey.json"
-# The Blake3 program key is its own line, not today's, and it is the one the recorded run of the ROM setup gave, with the same guest ELF, the same archive and the same root.
-[[ ${GUEST_PROGRAM_VK_BLAKE3:-} =~ ^0x[0-9a-f]{64}$ ]] || fail "GUEST_PROGRAM_VK_BLAKE3 is missing from PINS or is not 0x and 64 hex digits"
-[ "$GUEST_PROGRAM_VK_BLAKE3" != "$GUEST_PROGRAM_VK" ] || fail "GUEST_PROGRAM_VK_BLAKE3 is today's program key"
+# The Blake3 program key and root are the record's (prover/fixtures/blake3-key.txt, from the recorded run of the ROM setup), each 0x and 64 hex digits; the program key is not today's, and the root is not the Poseidon1 root.
 rec() { grep -E "^$1=" "$HERE/prover/fixtures/blake3-key.txt" | cut -d= -f2-; }
-[ "$(rec programVK)" = "$GUEST_PROGRAM_VK_BLAKE3" ] || fail "programVK in prover/fixtures/blake3-key.txt is not GUEST_PROGRAM_VK_BLAKE3 in PINS"
-[ "$(rec rootC)" = "$BLAKE3_ROOT_C" ] || fail "rootC in prover/fixtures/blake3-key.txt is not BLAKE3_ROOT_C in PINS"
+[[ $(rec programVK) =~ ^0x[0-9a-f]{64}$ ]] || fail "programVK in prover/fixtures/blake3-key.txt is missing or is not 0x and 64 hex digits"
+[[ $(rec rootC) =~ ^0x[0-9a-f]{64}$ ]] || fail "rootC in prover/fixtures/blake3-key.txt is missing or is not 0x and 64 hex digits"
+[ "$(rec programVK)" != "$GUEST_PROGRAM_VK" ] || fail "programVK in prover/fixtures/blake3-key.txt is today's program key"
+[ "$(rec rootC)" != "$GUEST_ROOT_C" ] || fail "rootC in prover/fixtures/blake3-key.txt is the Poseidon1 root"
 [ "$(rec elf_sha256)" = "$GUEST_ELF_SHA256" ] || fail "elf_sha256 in prover/fixtures/blake3-key.txt is not GUEST_ELF_SHA256 in PINS"
 [ "$(rec archive_sha256)" = "$ZISK_BLAKE3_SETUP_SHA256" ] || fail "archive_sha256 in prover/fixtures/blake3-key.txt is not ZISK_BLAKE3_SETUP_SHA256 in PINS"
 [ "$(rec rulesHash)" = "$(tr -d '\n' < "$HERE/guest/fixtures/rules-hash.txt")" ] || fail "rulesHash in prover/fixtures/blake3-key.txt is not guest/fixtures/rules-hash.txt"

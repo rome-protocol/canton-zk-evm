@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
-//! The switch list with the real pins of `PINS`: a PLONK range before N under today's program key and
-//! root, and a STARK range from N under the Blake3 pair (`GUEST_PROGRAM_VK_BLAKE3`, `BLAKE3_ROOT_C`),
+//! The switch list with the real keys: a PLONK range before N under today's program key and root
+//! (`PINS`), and a STARK range from N under the Blake3 pair (`programVK` and `rootC` of `prover/fixtures/blake3-key.txt`),
 //! which is a different program key and a different root. The list is built from the key lines the
 //! sidecar's command line takes, so the lines themselves are checked. The STARK check is the stand-in
 //! of `common` (the real Blake3 check is in `stark_check.rs`); what is tested here is the list and the
@@ -21,6 +21,20 @@ fn pin(name: &str) -> String {
         .to_string()
 }
 
+/// A value of the Blake3 key's record, `prover/fixtures/blake3-key.txt`.
+fn blake3(name: &str) -> String {
+    let rec = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../prover/fixtures/blake3-key.txt"
+    ))
+    .unwrap();
+    rec.lines()
+        .find_map(|l| l.strip_prefix(&format!("{name}=")))
+        .unwrap_or_else(|| panic!("blake3-key.txt has no {name}"))
+        .trim()
+        .to_string()
+}
+
 /// The two key lines of the switch at block `n`, from the pins.
 fn lines(n: u64) -> (String, String) {
     (
@@ -31,16 +45,16 @@ fn lines(n: u64) -> (String, String) {
         ),
         format!(
             "{}:{}:1.4.0-stark@{n}..",
-            pin("GUEST_PROGRAM_VK_BLAKE3"),
-            pin("BLAKE3_ROOT_C")
+            blake3("programVK"),
+            blake3("rootC")
         ),
     )
 }
 
 #[test]
 fn the_pins_of_the_two_ranges_are_two_different_pairs() {
-    assert_ne!(pin("GUEST_PROGRAM_VK"), pin("GUEST_PROGRAM_VK_BLAKE3"));
-    assert_ne!(pin("GUEST_ROOT_C"), pin("BLAKE3_ROOT_C"));
+    assert_ne!(pin("GUEST_PROGRAM_VK"), blake3("programVK"));
+    assert_ne!(pin("GUEST_ROOT_C"), blake3("rootC"));
 }
 
 #[test]
@@ -49,8 +63,8 @@ fn the_switch_list_with_the_real_pins_loads_in_either_order() {
     let (p, s) = (Key::parse(&p).unwrap(), Key::parse(&s).unwrap());
     assert_eq!(s.kind, Kind::Stark);
     assert_eq!(p.kind, Kind::Plonk);
-    assert_eq!(hex(&s.program_vk), pin("GUEST_PROGRAM_VK_BLAKE3")[2..]);
-    assert_eq!(hex(&s.root_c), pin("BLAKE3_ROOT_C")[2..]);
+    assert_eq!(hex(&s.program_vk), blake3("programVK")[2..]);
+    assert_eq!(hex(&s.root_c), blake3("rootC")[2..]);
     assert_eq!(hex(&p.program_vk), pin("GUEST_PROGRAM_VK")[2..]);
     for list in [vec![p, s], vec![s, p]] {
         let cfg = Config::with_keys(list).unwrap();
@@ -79,8 +93,8 @@ fn a_block_is_answered_by_its_range_under_the_two_pairs() {
     assert!(
         answer.starts_with(&format!(
             "ok {} {} {}",
-            &pin("GUEST_PROGRAM_VK_BLAKE3")[2..],
-            &pin("BLAKE3_ROOT_C")[2..],
+            &blake3("programVK")[2..],
+            &blake3("rootC")[2..],
             hex(&b.hash)
         )),
         "{answer}"

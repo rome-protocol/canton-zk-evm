@@ -148,13 +148,17 @@ fn upstream(name: &str) -> Vec<u8> {
     std::fs::read(fixtures_dir().join(name)).unwrap()
 }
 
-/// The `rootC` line of `PINS` for the Blake3 family, as 32 bytes of hex.
+/// The `rootC` line of `prover/fixtures/blake3-key.txt` for the Blake3 family, as 32 bytes of hex.
 fn pinned_blake3_root_c() -> String {
-    let pins = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../PINS")).unwrap();
-    let line = pins
+    let rec = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../prover/fixtures/blake3-key.txt"
+    ))
+    .unwrap();
+    let line = rec
         .lines()
-        .find_map(|l| l.strip_prefix("BLAKE3_ROOT_C=0x"))
-        .expect("PINS has BLAKE3_ROOT_C");
+        .find_map(|l| l.strip_prefix("rootC=0x"))
+        .expect("blake3-key.txt has rootC");
     line.trim().to_string()
 }
 
@@ -178,7 +182,7 @@ fn zisks_own_blake3_leaf_proof_verifies_and_is_reported_in_the_plonk_input_form(
     let expected: Vec<u8> = words.iter().flat_map(|w| w.to_be_bytes()).collect();
     assert_eq!(facts.program_vk.as_slice(), expected.as_slice());
     // The root is the Blake3 final circuit's, as 32 bytes written the way PINS writes `rootC`, and it is
-    // the one PINS holds as `BLAKE3_ROOT_C` (the line the STARK range's key carries).
+    // the one `prover/fixtures/blake3-key.txt` records as `rootC` (the root the STARK range's key carries).
     let root = "edf3a1f810d95764e99c0db7affc52918f3bbc7444f222891d1675897a63cb2d";
     assert_eq!(zk_sidecar::hex(&facts.root_c), root);
     assert_eq!(pinned_blake3_root_c(), root);
