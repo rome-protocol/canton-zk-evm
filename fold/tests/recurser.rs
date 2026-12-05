@@ -25,6 +25,7 @@ use zk_fold::family::FIXED;
 use zk_fold::*;
 
 const FOLD_PINS: &str = include_str!("../PINS");
+const VECTORS: &str = include_str!("../vectors/acc-v1.json");
 
 fn pin(key: &str) -> Words {
     let value = FOLD_PINS
@@ -41,6 +42,22 @@ fn program() -> Words {
 
 fn root() -> Words {
     pin("FOLD_LEAF_ROOT_C")
+}
+
+/// The vectors' outputs of the fold of test leaves 1 to `n` (`SPEC.md` section 12), with the
+/// circuit's program key in place of the vectors' test value, which the accumulator does not use.
+fn vector_outputs(n: usize) -> Outputs {
+    let v: serde_json::Value = serde_json::from_str(VECTORS).unwrap();
+    let w = v["windows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["count"] == n)
+        .unwrap_or_else(|| panic!("the vectors hold a window of {n}"));
+    let mut out: Outputs =
+        core::array::from_fn(|i| w["outputs"][i].as_str().unwrap().parse().unwrap());
+    out[PROGRAM_VK].copy_from_slice(&program());
+    out
 }
 
 /// The recursion domain the prover gives a fold of two leaves (`rootCRecurserAgg`). The circuit
@@ -217,6 +234,11 @@ fn windows_of_2_3_and_8_leaves_fold_to_the_reference_in_both_shapes() {
                 check_window(FIXED, &last.outputs, &hs, &program(), &root()),
                 Ok(()),
                 "{shape:?} {n}"
+            );
+            assert_eq!(
+                last.outputs,
+                vector_outputs(n),
+                "{shape:?} {n}: the vectors"
             );
         }
     }
