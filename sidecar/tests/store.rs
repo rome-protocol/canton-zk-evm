@@ -14,6 +14,8 @@ use zk_sidecar::fetch::{Fetcher, Template, Transport};
 use zk_sidecar::store::{PutError, Store, StoreConfig, StoreSource, Stored};
 use zk_sidecar::{http, verify3, ProofSource};
 
+const BEARER: &[u8] = b"a-bearer-made-up-for-the-tests";
+
 #[test]
 fn a_put_is_kept_and_read_back() {
     let dir = Scratch::new();
@@ -337,4 +339,72 @@ fn the_store_source_hands_over_what_the_store_holds() {
     let source = StoreSource::new(store, None);
     assert_eq!(source.get(&sha(&bytes)), Some(bytes));
     assert_eq!(source.get(&[0; 32]), None);
+}
+
+#[test]
+fn a_put_the_full_store_refused_is_still_checked_from_memory_with_no_source() {
+    let (b, proof, digest, line) = stand_in_of_block();
+    let dir = Scratch::new();
+    let (store, _, told) = store_in(dir.path(), 100, 3600);
+    let other = payload(96, 1);
+    store.put(&sha(&other), &other).unwrap();
+    // The builder's push only: a put listener over the store, and no source behind verify3.
+    let routes = zk_sidecar::put::PutRoutes::new(Arc::clone(&store), BEARER, 60, false);
+    let reply = routes.handle(
+        "PUT",
+        &format!("/api/v1/proof/{}", hex(&digest)),
+        Some("Bearer a-bearer-made-up-for-the-tests"),
+        Some(proof.len() as u64),
+        &mut std::io::Cursor::new(proof.clone()),
+        std::time::Instant::now(),
+    );
+    assert_eq!(reply.status, 507);
+    assert!(!store.holds(&digest), "not on disk");
+    assert!(told.lock().unwrap().iter().any(|m| m.contains("full of uncovered")));
+    let source = StoreSource::new(Arc::clone(&store), None);
+    assert_eq!(verify3(&switch(b.number), &source, &line), ok_line(&b));
+    assert!(store.holds(&sha(&other)), "the uncovered proof stayed");
+}
+
+#[test]
+fn the_holding_area_is_bounded_and_lets_the_oldest_go() {
+    let dir = Scratch::new();
+    let (store, ..) = store_in(dir.path(), 100, 3600);
+    let first = payload(96, 1);
+    store.put(&sha(&first), &first).unwrap();
+    let refused: Vec<Vec<u8>> = (0..=zk_sidecar::store::OVERFLOW_PROOFS as u8)
+        .map(|i| payload(96, 10 + i))
+        .collect();
+    for p in &refused {
+        assert_eq!(store.put(&sha(p), p), Err(PutError::Full));
+    }
+    assert!(store.held_over(&sha(&refused[0])).is_none(), "the oldest went");
+    assert_eq!(
+        store.held_over(&sha(refused.last().unwrap())),
+        refused.last().cloned()
+    );
+}
+
+#[test]
+fn a_read_error_keeps_the_proof_and_a_gone_file_drops_it() {
+    let dir = Scratch::new();
+    let (store, _, told) = store_in(dir.path(), 10_000, 3600);
+    let bytes = payload(100, 1);
+    let name = sha(&bytes);
+    store.put(&name, &bytes).unwrap();
+    let path = dir.join(&format!("{}.proof", hex(&name)));
+    // A directory where the file was: reading it fails, and not with "not found".
+    std::fs::rename(&path, dir.join("aside")).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    assert_eq!(store.get(&name), None);
+    assert!(store.holds(&name), "a read error does not evict");
+    assert_eq!(store.stats().used, 100);
+    assert!(told.lock().unwrap().iter().any(|m| m.contains("cannot read")));
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::rename(dir.join("aside"), &path).unwrap();
+    assert_eq!(store.get(&name), Some(bytes.clone()));
+    // A file that is really gone is dropped.
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(store.get(&name), None);
+    assert!(!store.holds(&name));
 }

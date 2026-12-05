@@ -8,19 +8,21 @@
 //! store has a size cap (`--proof-store-cap`):
 //!
 //! - **An uncovered proof is never evicted.** A proof is covered once a `verifyFold` answer `ok`
-//!   for a window holding its block has been noted ([`Store::mark_covered`], S2's call). Only
+//!   for a window holding its block has been noted ([`Store::mark_covered`], the call `verifyFold` makes). Only
 //!   covered proofs are removed: those past the retention margin by [`Store::sweep`], and, when a
 //!   put needs the room, the oldest covered ones first.
 //! - **At the cap with only uncovered proofs, nothing new is stored.** [`Store::put`] says
-//!   [`PutError::Full`] and raises the alarm; [`StoreSource`] still hands the bytes to the check
-//!   from memory, so a block is never refused for disk.
+//!   [`PutError::Full`] and raises the alarm, and keeps the bytes of the refused proof in a small
+//!   holding area in memory ([`OVERFLOW_PROOFS`] proofs, the oldest let go first); [`StoreSource`]
+//!   reads it after the store and before any fetch, so the check still runs and a block is never
+//!   refused for disk, with or without a `--proof-source`.
 //! - The store keeps an index from block hash to proof hash, filled when `verify3` answers `ok`
 //!   ([`ProofSource::verified`]). Marking a block covered reads it; no answer does.
 //!
 //! The store trusts nothing it is given: a put and a read both check the SHA-256 of the bytes
 //! against the name.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -31,6 +33,10 @@ use sha2::{Digest, Sha256};
 
 use crate::fetch::Fetcher;
 use crate::{hex, unhex, ProofSource, MAX_PROOF_BYTES};
+
+/// How many proofs the holding area keeps in memory for puts the full store refused (at most
+/// 1 MiB each, so under 16 MiB).
+pub const OVERFLOW_PROOFS: usize = 16;
 
 /// The default of `--proof-retention-after-checkpoint`: 24 hours.
 pub const DEFAULT_RETENTION: Duration = Duration::from_secs(24 * 3600);
@@ -124,6 +130,8 @@ struct Inner {
     by_block: HashMap<[u8; 32], Vec<[u8; 32]>>,
     used: u64,
     seq: u64,
+    /// Proofs a full store refused, newest last; never on disk.
+    overflow: VecDeque<([u8; 32], Vec<u8>)>,
 }
 
 /// The store. Safe to share between threads.
@@ -241,6 +249,11 @@ impl Store {
                 self.cfg.cap_bytes,
                 inner.entries.len()
             ));
+            inner.overflow.retain(|(held, _)| held != sha);
+            if inner.overflow.len() >= OVERFLOW_PROOFS {
+                inner.overflow.pop_front();
+            }
+            inner.overflow.push_back((*sha, bytes.to_vec()));
             return Err(PutError::Full);
         }
         let io = |e: std::io::Error| PutError::Io(e.to_string());
@@ -254,6 +267,7 @@ impl Store {
             self.alarm(&format!("cannot write a proof: {e}"));
             return Err(io(e));
         }
+        inner.overflow.retain(|(held, _)| held != sha);
         inner.seq += 1;
         let seq = inner.seq;
         inner.used += size;
@@ -312,19 +326,38 @@ impl Store {
     }
 
     /// The proof held under `sha`, read from disk and checked against its name; `None` when it
-    /// is not held or the file no longer hashes to its name (it is then dropped).
+    /// is not held. A file that is gone, or whose bytes no longer hash to its name, is dropped.
+    /// Any other read error (a transient one, such as too many open files) raises the alarm and
+    /// leaves the proof held: an uncovered proof is never evicted.
     pub fn get(&self, sha: &[u8; 32]) -> Option<Vec<u8>> {
         let mut inner = self.lock();
         inner.entries.get(sha)?;
-        let bytes = fs::read(proof_path(&self.cfg.dir, sha)).ok();
-        match bytes {
-            Some(bytes) if Sha256::digest(&bytes)[..] == sha[..] => Some(bytes),
-            _ => {
-                self.alarm("a stored proof is missing or does not match its name: dropped");
+        match fs::read(proof_path(&self.cfg.dir, sha)) {
+            Ok(bytes) if Sha256::digest(&bytes)[..] == sha[..] => Some(bytes),
+            Ok(_) => {
+                self.alarm("a stored proof does not match its name: dropped");
                 self.remove(&mut inner, sha);
                 None
             }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                self.alarm("a stored proof is missing: dropped");
+                self.remove(&mut inner, sha);
+                None
+            }
+            Err(e) => {
+                self.alarm(&format!("cannot read a stored proof, kept: {e}"));
+                None
+            }
         }
+    }
+
+    /// The bytes of a proof the full store refused, from the holding area in memory.
+    pub fn held_over(&self, sha: &[u8; 32]) -> Option<Vec<u8>> {
+        self.lock()
+            .overflow
+            .iter()
+            .find(|(held, _)| held == sha)
+            .map(|(_, bytes)| bytes.clone())
     }
 
     /// Whether `sha` is held.
@@ -465,6 +498,11 @@ impl StoreSource {
 impl ProofSource for StoreSource {
     fn get(&self, sha: &[u8; 32]) -> Option<Vec<u8>> {
         if let Some(bytes) = self.store.get(sha) {
+            return Some(bytes);
+        }
+        if let Some(bytes) = self.store.held_over(sha) {
+            // Room may have come since the put was refused: try to keep it now.
+            let _ = self.store.put(sha, &bytes);
             return Some(bytes);
         }
         let bytes = self.fetcher.as_ref()?.fetch(sha)?;
