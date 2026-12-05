@@ -130,4 +130,4 @@ PACKAGE_ID_V0_5_0=191b0f83dec1a72187ba273f31404c2b65360c69531543be3c6899fbf7319d
 # workflow checks that the package id of the external form, on the pinned toolchain, is PACKAGE_ID_SEAT. The seat package is vetted before the chain package (it is the one the seat's node
 # vets), so a new seat commit moves both lines together and the chain package is rebuilt.
 SEAT_SOURCE=765e847f35fbb9b0ff6bd97538ed2ba17800ea91
-PACKAGE_ID_SEAT=TBD
+PACKAGE_ID_SEAT=9a556d36e5800353941af6b95f85300ccda840c7fa4ccfb95dbdf7bc086cf3a2
