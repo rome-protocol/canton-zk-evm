@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
 //! Real folds made by the fold circuit on a GPU (`SPEC.md` section 13). Pending until the first
-//! fold of real blocks with the fold circuit: the circuit, its setup and its key (the fold root)
-//! are made after this change, so these are written now and ignored until real folds exist. Run
-//! with `ZK_FOLD_REAL=<folder> cargo test --test real_fold -- --ignored`, where the folder holds:
+//! fold of real blocks with the fold circuit: they need real BLAKE3 block proofs, the circuit's
+//! setup (`prover/fold-setup.sh`) and a GPU. `tests/real_fold_make.sh` makes the folds and the
+//! folders. Run with `ZK_FOLD_REAL=<folder> cargo test --test real_fold -- --ignored`, where the
+//! folder holds:
 //!
 //! - `hashes.txt`: the window's block hashes in order, one 64-hex hash a line;
 //! - `keys.txt`: `programVK=<64 hex>`, `rootC=<64 hex>` and `foldRoot=<64 hex>` lines;

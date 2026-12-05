@@ -3,7 +3,8 @@
 //
 // Runs a circuit's witness library, built the way ZisK's setup builds one, on lines of input
 // values, and prints the circuit's outputs: one line of decimal numbers in (the main inputs in
-// declaration order), one line out (the main outputs in declaration order).
+// declaration order), one line out (the main outputs in declaration order), or `refused` when the
+// witness code finds a constraint the inputs break (it says which on standard error).
 //
 // Usage: run_witness <library.so> <circuit.dat> <number of inputs> <number of outputs>
 
@@ -62,8 +63,8 @@ int main(int argc, char **argv)
             }
         }
         if (get(in.data(), circuit, w.data(), 32) != 0) {
-            std::cerr << "the witness was not computed\n";
-            return 1;
+            std::cout << "refused\n" << std::flush;
+            continue;
         }
         // Circom's witness order: the constant 1, then the main outputs. The main inputs need not
         // follow them: with --O2 the compiler may keep them out of the witness ("private inputs:

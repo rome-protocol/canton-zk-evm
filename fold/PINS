@@ -1,0 +1,31 @@
+# The fold circuit's pins (SPEC.md sections 8 and 14). Plain key=value, read by prover/fold-setup.sh and checked by tests/circuit_files.rs.
+#
+# The one program key on the circuit's allow-list: the guest of PINS (the ELF of GUEST_ELF_SHA256) under the BLAKE3 proving key below, as ZisK's
+# ROM setup gives it (prover/build-guest.sh with that key printed it, from an ELF it built that has GUEST_ELF_SHA256). circuits/normalize.circom
+# holds it as four words, and the setup checks that the recurser derived the same key from the ELF.
+FOLD_PROGRAM_VK=0x05258ce2289769297264b753d8696897ec9899df26c92683fe8f7ad8ccbc1529
+# The root of the release's BLAKE3 final circuit, which the recurser checks every leaf under: VADCOP_FINAL_VK_BLAKE3 of ZisK's verifier at
+# ZISK_COMMIT, and the vadcop_final key of the proving key below. circuits/normalize.circom holds it as four words.
+FOLD_LEAF_ROOT_C=0xedf3a1f810d95764e99c0db7affc52918f3bbc7444f222891d1675897a63cb2d
+# The BLAKE3 proving key the setup runs under: zisk-provingkey-1.4.0-alpha.tar.gz from ZisK's setup bucket (ZisK publishes only an md5 of it),
+# and the four of its files the setup reads (pilout.globalInfo.json and zisk/vadcop_final/vadcop_final.{verkey,starkinfo,verifierinfo}.json),
+# which prover/fold-setup.sh checks.
+FOLD_BLAKE3_SETUP_SHA256=3939c8045576071c75079af066e81fad10f0c5f5e78d4888783fa6f923a573aa
+FOLD_SETUP_GLOBALINFO_SHA256=65f6009fcddb384b25bb5337ca2cc67373f87aa1bd13c47a180bfedae156a6fd
+FOLD_SETUP_FINAL_VK_SHA256=8a44d3733cce11aa622ded25eb5294ca4e977307b44b05da1a46c85ced1d4b1d
+FOLD_SETUP_STARKINFO_SHA256=fe0ea987549e7d444d7aa4afb4abb0754c77386cd4cdca00835451c03ee8ad3c
+FOLD_SETUP_VERIFIERINFO_SHA256=d11c8150566f62b029796be4940239127551b6063e56622fd05c743de2962127
+# The setup's one Node tool, pil2-compiler, installed from package-lock.json (npm ci, install scripts off): the node_modules tree's digest
+# (node_tree_digest of prover/zisk-artifacts.sh). The lock pins it to a commit; every package in it is the same entry as in
+# prover/plonk-key/package-lock.json. Two installs gave this digest.
+FOLD_NODE_TREE_SHA256=1632236572916c2cfa2606b351ccc9b4655dcd3042bcdca438dd9f39e864b850
+# What the setup gives (prover/fold-setup.sh, byte-identical on two runs): the recurser's id, the fold root (the circuit's key,
+# recurser_aggregator.verkey.json as 32 bytes, SPEC.md section 4), and the SHA-256 of its files.
+FOLD_RECURSER_ID=792b6a01512232b75e09eeb533e0f79d1f4bfbe35eff330d28a2d68a433a7b29
+FOLD_ROOT=0x53d65826b679f4c966b4bd8e2e9d53351e4869bea98fe0739deb7d376157382c
+FOLD_CONST_SHA256=a8eb0503ddf0d07541d166c83f1d08a9051f34327dd7bc41581621d37abf6bef
+FOLD_VK_JSON_SHA256=90cef2729d0e6a5e93d87ff1f7c1d8addab97609afaca093fcad2fd10a4fe483
+FOLD_VK_BIN_SHA256=2245173bc589d6dc459060dde75a8ff570b3269a5f07a166fd78375e551cc742
+FOLD_EXEC_SHA256=1ed9dcb9f8d43cbc5ff30e4ef2aa9216ddc61fce79ec4ac92c6800b27a350593
+FOLD_DAT_SHA256=9e273a704357138df14bd4ddf20edc857759e12110f4bca346ae889211ca5f46
+FOLD_MANIFEST_SHA256=25f80037f7e29cb48967c1c4900c23a87b1e07c7e51311b45eae6b3f57bec3be

@@ -470,6 +470,8 @@ macro_rules! suite {
                 // Leaves 2 and 3 of the window, from the accumulator after leaf 1.
                 let acc = prefixes(f(), &hs);
                 let tail = aggregate(&norm(&hs, &acc, 2), &norm(&hs, &acc, 3)).unwrap();
+                // It ends at the window's accumulator, so only its start and count refuse it.
+                assert_eq!(&tail[ACC_OUT], &acc[3][..]);
                 assert_eq!(check(&tail, &hs[1..]), Err(Refusal::NotFromStart));
                 assert_eq!(check(&tail, &hs[..]), Err(Refusal::OtherCount));
             }

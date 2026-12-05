@@ -2,10 +2,10 @@ name: fold
 
 on:
   pull_request:
-    paths: ["fold/**", "prover/fixtures/**", "PINS", ".github/workflows/fold.yml"]
+    paths: ["fold/**", "prover/fixtures/**", "prover/fold-setup.sh", "prover/common.sh", "prover/zisk-artifacts.sh", "PINS", ".github/workflows/fold.yml"]
   push:
     branches: [main]
-    paths: ["fold/**", "prover/fixtures/**", "PINS", ".github/workflows/fold.yml"]
+    paths: ["fold/**", "prover/fixtures/**", "prover/fold-setup.sh", "prover/common.sh", "prover/zisk-artifacts.sh", "PINS", ".github/workflows/fold.yml"]
 
 permissions:
   contents: read
@@ -25,8 +25,27 @@ jobs:
       - run: rustup target add wasm32-unknown-unknown
       - run: cargo build --locked --lib --target wasm32-unknown-unknown
 
+  # The renderer the circuit check uses (tests/recurser_check.sh, on a CPU host with ZisK).
+  render:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: fold/tests/circuit/render
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+
+  # prover/fold-setup.sh against stand-ins for cargo-zisk, node and npm.
+  setup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - run: fold/tests/fold_setup_static.sh
+
   shellcheck:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-      - run: shellcheck fold/tests/*.sh
+      - run: shellcheck fold/tests/*.sh prover/fold-setup.sh
