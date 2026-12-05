@@ -419,3 +419,40 @@ fn a_read_error_keeps_the_proof_and_a_gone_file_drops_it() {
     assert_eq!(store.get(&name), None);
     assert!(!store.holds(&name));
 }
+
+#[test]
+fn a_delete_the_disk_refuses_frees_nothing_and_the_proof_stays_counted() {
+    let dir = Scratch::new();
+    let (store, now, told) = store_in(dir.path(), 200, 10);
+    let (a, b, c) = (payload(100, 1), payload(100, 2), payload(100, 3));
+    store.put(&sha(&a), &a).unwrap();
+    store.put(&sha(&b), &b).unwrap();
+    store.index(&sha(&a), &[1; 32]);
+    assert_eq!(store.mark_covered(&[[1; 32]]), 1);
+    // The first proof's file is now a directory: the disk will not delete it with `remove_file`.
+    let path = dir.join(&format!("{}.proof", hex(&sha(&a))));
+    std::fs::rename(&path, dir.join("aside")).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    // A put that needs the room of the covered proof cannot have it: the delete failed, so no
+    // bytes were freed, and the store does not claim room it does not have.
+    assert_eq!(store.put(&sha(&c), &c), Err(PutError::Full));
+    assert!(store.holds(&sha(&a)));
+    assert_eq!(store.stats().used, 200);
+    assert_eq!(store.stats().held, 2);
+    assert!(told
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|m| m.contains("cannot delete")));
+    // The sweep past the margin removes nothing and does not count it as removed.
+    now.fetch_add(11, Ordering::SeqCst);
+    assert_eq!(store.sweep(), 0);
+    assert_eq!(store.stats().used, 200);
+    // Once the disk lets go, the next sweep removes it and the bytes are freed.
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::rename(dir.join("aside"), &path).unwrap();
+    assert_eq!(store.sweep(), 1);
+    assert!(!store.holds(&sha(&a)));
+    assert_eq!(store.stats().used, 100);
+    assert_eq!(store.put(&sha(&c), &c), Ok(Stored::New));
+}

@@ -305,6 +305,11 @@ pub struct ProofSettings {
     sources: Vec<String>,
     serve_proofs: bool,
     rate: u32,
+    /// Which of the three tuning flags were given, so that one given alone, or for a part that
+    /// is not running, is refused and not ignored.
+    given_rate: bool,
+    given_budget: bool,
+    given_retention: bool,
 }
 
 impl Default for ProofSettings {
@@ -319,6 +324,9 @@ impl Default for ProofSettings {
             sources: Vec::new(),
             serve_proofs: false,
             rate: DEFAULT_RATE,
+            given_rate: false,
+            given_budget: false,
+            given_retention: false,
         }
     }
 }
@@ -363,12 +371,14 @@ impl ProofSettings {
                     format!("--proof-fetch-budget-ms {v:?} is not a number of milliseconds above 0")
                 })?;
                 self.budget = Duration::from_millis(ms);
+                self.given_budget = true;
             }
             "--proof-retention-after-checkpoint" => {
                 let v = value()?;
                 self.retention = parse_duration(&v).ok_or_else(|| {
                     format!("--proof-retention-after-checkpoint {v:?} is not a length of time such as 24h, 90m or 3600s")
                 })?;
+                self.given_retention = true;
             }
             "--proof-source" => {
                 let v = value()?;
@@ -381,6 +391,7 @@ impl ProofSettings {
                 self.rate = v.parse().ok().filter(|r| *r > 0).ok_or_else(|| {
                     format!("--proof-put-rate-per-minute {v:?} is not a number above 0")
                 })?;
+                self.given_rate = true;
             }
             _ => return Ok(false),
         }
@@ -396,6 +407,9 @@ impl ProofSettings {
             || self.token_file.is_some()
             || !self.sources.is_empty()
             || self.serve_proofs
+            || self.given_rate
+            || self.given_budget
+            || self.given_retention
     }
 
     /// The listener's address, as given.
@@ -414,6 +428,14 @@ impl ProofSettings {
         if self.put_listen.is_none() && self.sources.is_empty() {
             return Err(
                 "--proof-store needs --proof-put-listen or at least one --proof-source".into(),
+            );
+        }
+        if self.given_budget && self.sources.is_empty() {
+            return Err("--proof-fetch-budget-ms does nothing without --proof-source".into());
+        }
+        if self.given_rate && self.put_listen.is_none() {
+            return Err(
+                "--proof-put-rate-per-minute does nothing without --proof-put-listen".into(),
             );
         }
         match &self.put_listen {

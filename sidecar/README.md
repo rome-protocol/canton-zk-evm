@@ -74,7 +74,7 @@ On DevNet, from the switch on 2026-10-27 (12:02Z, first block under key B: 15573
 | `--proof-fetch-budget-ms <ms>` | The budget of one whole fetch, over all the sources (default 3000). |
 | `--proof-retention-after-checkpoint <time>` | How long a covered proof is kept (default `24h`; `90m`, `3600s`, `2d`). |
 
-The sidecar stops before it listens when the flags do not fit together (a store without a cap, a put address without a token file, a token file or `--serve-proofs` without a put address, a source that is not `https://` or has no `{sha}`, a store with neither a put address nor a source).
+The sidecar stops before it listens when the flags do not fit together (a store without a cap, a put address without a token file, a token file or `--serve-proofs` without a put address, a source that is not `https://` or has no `{sha}`, a store with neither a put address nor a source, and a setting for a part that is not running: `--proof-fetch-budget-ms` without a source, `--proof-put-rate-per-minute` without a put address, or any proof flag without the store).
 
 ### The put listener
 
@@ -106,6 +106,18 @@ One file per proof, `<dir>/<sha256>.proof`, written whole and renamed into place
 ### The fetch
 
 `src/fetch.rs`. For a proof the store does not hold, the sources are tried in order and the whole fetch has the one budget: a source that does not answer costs the call what is left of the budget and no more, and the answer is then `no the proof is not available`. An answer is accepted only if it is a `200` of at most 1 MiB whose SHA-256 is the hash asked for (a source needs no trust: a wrong or too long answer is a miss and the next source is tried); a redirect is not followed; a proof that is found is kept in the store if there is room. The client is `ureq` 3 (blocking, one thread per request as the rest of the program) over `rustls` with the `ring` provider and the Mozilla root list (`webpki-roots`), with no content decoding, no proxy taken from the environment and `https://` only. It is behind the `fetch` Cargo feature, which is on by default and which does not exist for `wasm32`: the dependency is declared for non-wasm targets, so the explorer's browser module, which takes this crate's default features, links no network code (`tests/no-network-in-wasm.sh`, run by CI, reads its dependency tree). A build with `--no-default-features` has no client and refuses `--proof-source`.
+
+### The TLS stack of the fetch
+
+The fetch uses `ureq` 3.5.2 with `rustls` 0.23.46, its `ring` 0.17.14 provider, `rustls-webpki` 0.103.17 and the Mozilla root list from `webpki-roots` 1.0.12 (the versions in `Cargo.lock`). It was chosen because it is blocking (no async runtime comes into the program), written in Rust, and has no system TLS library to depend on. Nothing but the sources of `--proof-source` is fetched, and what comes back is checked against the hash asked for, so a source needs no trust and TLS only keeps a passive observer from reading what a confirmer fetches.
+
+What the projects themselves publish about audits, read when this was written:
+
+| Crate | Audit status | Source |
+|---|---|---|
+| `rustls` | **Verified, for an old version:** Cure53, May and June 2020, for the Linux Foundation (CNCF), on rustls 0.16.0 and newer as they were then. Four minor findings, none a vulnerability. No later audit is published in the project's repository. 0.23.46 came after the audited code, so it is **Unverified** as a version. | `audit/TLS-01-report.pdf` in the rustls repository (https://github.com/rustls/rustls/blob/main/audit/TLS-01-report.pdf) |
+| `ring` | **Verified, for an old version:** the same report puts ring in scope (work package 2) and found no issue in its cryptographic engineering. The ring project publishes no audit of its own and says of itself that it is an experiment (its `README.md`), so 0.17.14 is **Unverified**. | the same report; https://github.com/briansmith/ring/blob/main/README.md |
+| `rustls-webpki`, `webpki-roots` | **Unverified.** The 2020 report names `webpki`, not `rustls-webpki`, and says nothing of the root list. | the same report |
 
 ## What Canton calls
 

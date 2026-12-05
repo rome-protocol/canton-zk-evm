@@ -495,3 +495,48 @@ fn the_defaults_are_three_seconds_a_day_and_sixty_a_minute() {
         assert_eq!(parse_duration(bad), None, "{bad:?}");
     }
 }
+
+#[test]
+fn the_tuning_flags_are_refused_when_what_they_tune_is_not_running() {
+    let check = |f: &[&str]| settings(f).and_then(|s| s.validate("127.0.0.1:8085"));
+    // Given alone, each counts as a proof flag, so the store flags are needed.
+    for flag in [
+        ["--proof-fetch-budget-ms", "100"],
+        ["--proof-retention-after-checkpoint", "1h"],
+        ["--proof-put-rate-per-minute", "5"],
+    ] {
+        assert!(settings(&flag).unwrap().any(), "{flag:?}");
+        let err = check(&flag).unwrap_err();
+        assert!(err.contains("need --proof-store"), "{flag:?}: {err}");
+    }
+    let store = ["--proof-store", "d", "--proof-store-cap", "1048576"];
+    let listener = [
+        "--proof-put-listen",
+        "127.0.0.1:9090",
+        "--proof-put-token-file",
+        "t",
+    ];
+    let source = ["--proof-source", "https://a.example/{sha}"];
+    let budget = ["--proof-fetch-budget-ms", "100"];
+    let rate = ["--proof-put-rate-per-minute", "5"];
+    let retention = ["--proof-retention-after-checkpoint", "1h"];
+    let all = |parts: &[&[&str]]| -> Vec<String> {
+        parts
+            .iter()
+            .flat_map(|p| p.iter().map(|s| s.to_string()))
+            .collect()
+    };
+    let run = |parts: &[&[&str]]| {
+        let flags = all(parts);
+        let flags: Vec<&str> = flags.iter().map(String::as_str).collect();
+        check(&flags)
+    };
+    // The budget tunes the sources and the rate tunes the put listener; the retention tunes the
+    // store, which is always there.
+    let err = run(&[&store, &listener, &budget]).unwrap_err();
+    assert!(err.contains("without --proof-source"), "{err}");
+    let err = run(&[&store, &source, &rate]).unwrap_err();
+    assert!(err.contains("without --proof-put-listen"), "{err}");
+    assert!(run(&[&store, &source, &budget, &retention]).is_ok());
+    assert!(run(&[&store, &listener, &rate, &retention]).is_ok());
+}

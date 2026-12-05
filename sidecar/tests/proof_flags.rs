@@ -247,3 +247,17 @@ fn with_a_put_address_it_listens_there_and_says_so() {
     let line = expect_line(child, "proofs: put listener on");
     assert!(line.ends_with("127.0.0.1:0"), "{line}");
 }
+
+#[test]
+fn a_tuning_flag_given_alone_stops_it_before_it_listens() {
+    for flags in [
+        ["--proof-fetch-budget-ms", "100"],
+        ["--proof-retention-after-checkpoint", "1h"],
+        ["--proof-put-rate-per-minute", "5"],
+    ] {
+        let (code, err) = run(&flags);
+        assert_eq!(code, Some(2), "{flags:?}");
+        assert!(err.contains("need --proof-store"), "{flags:?}: {err}");
+        assert!(!err.contains("cannot listen"), "{flags:?}: {err}");
+    }
+}

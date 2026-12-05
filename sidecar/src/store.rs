@@ -303,16 +303,29 @@ impl Store {
             }
             free += self.remove(inner, &sha);
         }
-        true
+        // A delete the disk refused frees nothing, so the room may still be short.
+        free >= need
     }
 
-    /// Removes a proof and its record, and returns the bytes freed.
+    /// Removes a proof and its record, and returns the bytes freed. When the disk will not delete
+    /// the file, the proof stays held and counted (it still takes the room), the alarm is raised,
+    /// and nothing is freed.
     fn remove(&self, inner: &mut Inner, sha: &[u8; 32]) -> u64 {
+        let Some(size) = inner.entries.get(sha).map(|e| e.size) else {
+            return 0;
+        };
+        match fs::remove_file(proof_path(&self.cfg.dir, sha)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                self.alarm(&format!("cannot delete a proof, kept and counted: {e}"));
+                return 0;
+            }
+        }
+        let _ = fs::remove_file(meta_path(&self.cfg.dir, sha));
         let Some(entry) = inner.entries.remove(sha) else {
             return 0;
         };
-        let _ = fs::remove_file(proof_path(&self.cfg.dir, sha));
-        let _ = fs::remove_file(meta_path(&self.cfg.dir, sha));
         if let Some(block) = entry.block {
             if let Some(held) = inner.by_block.get_mut(&block) {
                 held.retain(|s| s != sha);
@@ -321,8 +334,8 @@ impl Store {
                 }
             }
         }
-        inner.used -= entry.size;
-        entry.size
+        inner.used -= size;
+        size
     }
 
     /// The proof held under `sha`, read from disk and checked against its name; `None` when it
@@ -408,7 +421,7 @@ impl Store {
         marked.len()
     }
 
-    /// Removes the covered proofs whose retention margin has passed. Returns how many.
+    /// Removes the covered proofs whose retention margin has passed. Returns how many it removed.
     pub fn sweep(&self) -> usize {
         let now = (self.clock)();
         let margin = self.cfg.retention.as_secs();
@@ -422,10 +435,9 @@ impl Store {
             })
             .map(|(sha, _)| *sha)
             .collect();
-        for sha in &due {
-            self.remove(&mut inner, sha);
-        }
-        due.len()
+        due.iter()
+            .filter(|sha| self.remove(&mut inner, sha) > 0)
+            .count()
     }
 
     /// What the store holds.
