@@ -4,6 +4,8 @@ set -euo pipefail
 [ $# -eq 2 ] || { echo "usage: $0 input out" >&2; exit 2; }
 [ -s "$1" ] || { echo "missing $1" >&2; exit 1; }
 echo "prove $*" >> "${FAKE_LOG:?}"
+# FAKE_URL_KIND_LOG: one line per job, "<the coordinator's URL as a plan file name> <the kind asked for>", written when the job starts, whatever then happens to it.
+[ -z "${FAKE_URL_KIND_LOG:-}" ] || echo "$(printf %s "${ZISK_COORDINATOR_URL:-none}" | tr -c 'a-z0-9\n' _) ${CZE_PROOF_KIND:-plonk}" >> "$FAKE_URL_KIND_LOG"
 # A pool of provers: FAKE_PROVER_PLAN is a folder with a file per coordinator URL (the URL with every character outside a-z, 0-9 turned into "_"),
 # one line per job, taken in order: "ok", "fail", "connect" (the coordinator cannot be reached), "busy" / "capacity" (the coordinator refuses at once: its workers are busy / it has no ready worker), "hang" (never finishes), "sleep <seconds>" (slow, then ok),
 # "wrong" (a proof of another block). No line left, or no file: "ok". Each job is also logged, as "<file> <line>", to the folder's own file "log".
