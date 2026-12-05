@@ -114,7 +114,7 @@ export function chainRoutes({ rest, reth, block, transaction }: ChainRouteDeps) 
   async function record(id: string): Promise<Answer> {
     const n = await finalBlock(id), r = n === undefined ? undefined : await rest.record(n);
     if (!r) return fail(404, NOT_FOUND_HERE);
-    return cached(ok(pick({ number: r.number, hash: r.hash, contractId: r.contractId, header: r.headerHex, txs: r.txsHex, proof: r.proofHex }, F.record)), "immutable");
+    return cached(ok(pick({ number: r.number, hash: r.hash, contractId: r.contractId, header: r.headerHex, txs: r.txsHex, proof: r.proofHex, proofSha256: r.proofSha256 }, F.record)), "immutable");
   }
 
   const TX_FILTERS = ["all", "failed", "calls"] as const;

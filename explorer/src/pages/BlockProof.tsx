@@ -24,11 +24,31 @@ function FactRows({ label, fact, match, mismatch }: { label: string; fact: Fact;
   );
 }
 
+/** The plain STARK is not in the record: only its SHA-256 is. Its facts (program key, release root, block hash) are read from the proof itself, by Verify, after the proof is fetched by that hash and checked against it. */
+function StarkHash({ sha, plain = false, route }: { sha: string; plain?: boolean; /** The explorer serves the proof by its hash; with the route off there is nothing to link to. */ route: boolean }) {
+  return (
+    <>
+      <span className="mono" title={sha}>{plain ? short(sha, 8, 6) : sha}</span>
+      {route && <>{" "}<a className="muted small" href={`/api/proof/${sha}`} download={`${sha}.stark`}>download the proof</a></>}
+    </>
+  );
+}
+const STARK_NOTE = "The record holds this hash and not the proof. Verify downloads the proof by the hash, checks it against the hash, and reads its program key, release root and block hash from it.";
+
 /** The release the block's key range is under, as the pins name it. */
 const release = (pins: { zisk: string | undefined } | undefined) => (pins && pins.zisk === undefined ? "ZisK release not named by the pins" : `ZisK ${pins?.zisk ?? FIRST_ZISK_RELEASE}`);
 
 /** The compact form of a transaction's page: the three facts as rows of the card, value and verdict on one line, with nothing around them. */
-function CompactFacts({ c, pins, block }: { c: CantonSummary; pins: ReturnType<typeof pinsAt> | undefined; block: number }) {
+function CompactFacts({ c, pins, block, route }: { c: CantonSummary; pins: ReturnType<typeof pinsAt> | undefined; block: number; route: boolean }) {
+  if (c.proofKind === "stark" && c.proofSha256) {
+    return (
+      <Kv wide label="The proof">
+        <Item label="Kind">STARK <span className="muted">· plain, no wrap</span></Item>
+        <Item label="SHA-256"><StarkHash sha={c.proofSha256} plain route={route} /></Item>
+        <Item label="Facts"><span className="muted">read from the proof by Verify</span></Item>
+      </Kv>
+    );
+  }
   if (!c.proof) return <div className="alert bad-alert flat facts-gap"><Icon name="cross" size={15} /><div>{PROOF_LENGTH}</div></div>;
   const { programVK, rootC, blockHash } = c.proof;
   const pin = (v: string | undefined) => <>does not match this explorer's pin{v && <> <span className="mono">{short(v)}</span></>}</>;
@@ -48,7 +68,27 @@ function CompactFacts({ c, pins, block }: { c: CantonSummary; pins: ReturnType<t
   );
 }
 
-function ProofFacts({ c, pins }: { c: CantonSummary; pins: ReturnType<typeof pinsAt> | undefined }) {
+function ProofFacts({ c, pins, route }: { c: CantonSummary; pins: ReturnType<typeof pinsAt> | undefined; route: boolean }) {
+  if (c.proofKind === "stark" && c.proofSha256) {
+    return (
+      <>
+        <dl className="facts" role="group" aria-label="The block's proof">
+          <dt className="f-k">Kind</dt>
+          <dd className="f-v wide2">STARK <span className="muted">· plain, no wrap</span></dd>
+          <dt className="f-k">SHA-256</dt>
+          <dd className="f-v wide2"><StarkHash sha={c.proofSha256} route={route} /></dd>
+          {pins && (
+            <>
+              <dt className="f-k">Checked under</dt>
+              <dd className="f-v"><HashLink value={pins.programVK} /></dd>
+              <dd className="f-s muted">key from block {pins.fromBlock}</dd>
+            </>
+          )}
+        </dl>
+        <div className="facts-note small muted">{STARK_NOTE}</div>
+      </>
+    );
+  }
   if (!c.proof) return <div className="alert bad-alert flat facts-gap"><Icon name="cross" size={15} /><div>{PROOF_LENGTH}</div></div>;
   const { programVK, rootC, blockHash } = c.proof;
   const pin = (v: string | undefined) => <>does not match this explorer's pin{v && <> <span className="mono">{short(v)}</span></>}</>;
@@ -67,7 +107,7 @@ function ProofFacts({ c, pins }: { c: CantonSummary; pins: ReturnType<typeof pin
           </>
         )}
         <dt className="f-k">Proof</dt>
-        <dd className="f-v wide2"><span className="num">{count(c.proofBytes)} bytes</span>{c.proofBytes === 1344 && <span className="muted"> · {PARTS}</span>}</dd>
+        <dd className="f-v wide2"><span className="num">{count(c.proofBytes ?? 0)} bytes</span>{c.proofBytes === 1344 && <span className="muted"> · {PARTS}</span>}</dd>
       </dl>
       {red && <div className="facts-note small muted">The status word stays Final: Canton's confirmers checked the proof against their own pins when the block committed. A red fact means the proof differs from the pins this explorer was given.</div>}
     </>
@@ -75,13 +115,13 @@ function ProofFacts({ c, pins }: { c: CantonSummary; pins: ReturnType<typeof pin
 }
 
 /** "The proof": what the proof's own bytes say, next to this explorer's pins, with the in-browser check under it. */
-export function ProofCard({ c, pins: all, block, children, compactFor }: { c: CantonSummary; pins: ApiStatus["pins"] | undefined; /** The block's number: the key it is checked under is the one for this height. */ block: number; children: ReactNode; /** A transaction's page passes its block's number and gets the compact form. */ compactFor?: number }) {
+export function ProofCard({ c, pins: all, block, children, compactFor, proofRoute = false }: { c: CantonSummary; pins: ApiStatus["pins"] | undefined; /** `proofRoute` of /api/status: the cards link to the proof only when the explorer serves it. */ proofRoute?: boolean; /** The block's number: the key it is checked under is the one for this height. */ block: number; children: ReactNode; /** A transaction's page passes its block's number and gets the compact form. */ compactFor?: number }) {
   const compact = compactFor !== undefined;
   const pins = all && pinsAt(all, block);
   return (
     <section className={`card side canton proof${compact ? " compact" : ""}`} aria-labelledby="proof-h">
       <div className="side-h"><span className="side-l" id="proof-h">The proof</span>{compact ? <span className="muted small">{`of block ${compactFor}`}</span> : <Info about="the proof">Read from the proof's own bytes, compared with this explorer's pins{pins?.file && <>, from <span className="mono">{pins.file}</span></>}.</Info>}</div>
-      {compact ? <CompactFacts c={c} pins={pins} block={compactFor} /> : <ProofFacts c={c} pins={pins} />}
+      {compact ? <CompactFacts c={c} pins={pins} block={compactFor} route={proofRoute} /> : <ProofFacts c={c} pins={pins} route={proofRoute} />}
       <div className="proof-verify">{children}</div>
     </section>
   );

@@ -10,10 +10,18 @@ publish = false
 # cdylib is the .wasm file; rlib is what the tests link against.
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# The STARK check: release byte 3 of `verify_block`, `verify_keys` and `verify_fold`. Off by default, so the default build is the PLONK-only
+# module the Verify button has always downloaded; the page loads the build with it on (a second file) only for a block of a STARK range.
+# The two builds are one source: this feature is the whole difference between them.
+stark = ["dep:sha2"]
+
 [dependencies]
 # The sidecar's own crate, with its default features and no others. The feature that lets a
 # test replace the proof check stays off, so nothing here can swap the check out.
 zk-sidecar = { path = "../../sidecar" }
+# The same crate and version as the sidecar's (the lockfiles are checked to agree): the SHA-256 of a block's proof, which `verify3` takes the proof by (STARK build only).
+sha2 = { version = "0.10", optional = true }
 
 [dev-dependencies]
 serde_json = "1"
@@ -24,3 +32,8 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# The tests of the STARK build; the PLONK-only build's are tests/plonk_module.rs (run both: `cargo test` and `cargo test --features stark`).
+[[test]]
+name = "verify"
+required-features = ["stark"]

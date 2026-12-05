@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
-import { screen, within } from "@testing-library/react";
+import { cleanup, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { ApiBlock, ApiStatus } from "../api.ts";
@@ -193,6 +193,54 @@ describe("the block page, for a final block", () => {
     expect(row(facts, "Block hash committed").nextElementSibling).toHaveTextContent("this block");
     expect(row(facts, "Proof")).toHaveTextContent("1,344 bytes · proof 768, program key 32, release 32, public values 512");
     expect(screen.getByRole("group", { name: "Facts read from the proof" })).not.toHaveClass("facts-bad");
+  });
+
+  describe("a block proven with the STARK", () => {
+    const SHA = "ab".repeat(32);
+    const stark = () => withProof({ proofKind: "stark", proofSha256: SHA, proofBytes: null, proof: null, proofHex: "" });
+
+    it("shows the proof's hash with a link to download it when the explorer serves proofs, says Verify reads the facts, and does not call the proof 0 bytes or too short", async () => {
+      await open(stark(), status({ proofRoute: true }));
+      const facts = within(screen.getByRole("group", { name: "The block's proof" }));
+      expect(row(facts, "Kind")).toHaveTextContent("STARK · plain, no wrap");
+      expect(row(facts, "SHA-256")).toHaveTextContent(SHA);
+      expect(facts.getByRole("link", { name: "download the proof" })).toHaveAttribute("href", `/api/proof/${SHA}`);
+      expect(screen.getByText(/The record holds this hash and not the proof\. Verify downloads the proof by the hash/)).toBeInTheDocument();
+      expect(screen.queryByText(/not 1,344 bytes/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/0 bytes/)).not.toBeInTheDocument();
+    });
+
+    it("links to no proof when the route is off, or when the server does not say: the link would be a 404", async () => {
+      for (const st of [status({ proofRoute: false }), status({ proofRoute: undefined })]) {
+        await open(stark(), st);
+        const facts = within(screen.getByRole("group", { name: "The block's proof" }));
+        expect(row(facts, "SHA-256")).toHaveTextContent(SHA);
+        expect(facts.queryByRole("link", { name: "download the proof" })).not.toBeInTheDocument();
+        cleanup();
+      }
+    });
+
+    it("leaves the proof out of the record's data: its size, the bar and the copy buttons list the header and the transactions only", async () => {
+      await open(stark());
+      const evm = side("On the EVM");
+      expect(row(evm, "Record data")).toHaveTextContent("793 bytes · header 612, transactions 181");
+      expect(row(evm, "Record data")).not.toHaveTextContent("proof");
+      expect(screen.queryByRole("button", { name: "Copy the proof" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Copy the header" })).toBeInTheDocument();
+    });
+
+    it("hands the Verify panel the hash, and says it will download the proof", async () => {
+      await open(stark(), status());
+      const panel = (await screen.findByRole("heading", { name: "Verify this block in your browser" })).closest("section")!;
+      expect(within(panel).getByRole("button", { name: "Verify" })).toBeEnabled();
+      expect(within(panel).getByText(/with the block's proof \(about 400 KB\)/)).toBeInTheDocument();
+    });
+
+    it("leaves a PLONK block's card with its facts and its size, as before", async () => {
+      await open();
+      expect(screen.queryByRole("group", { name: "The block's proof" })).not.toBeInTheDocument();
+      expect(screen.queryByText(/The record holds this hash and not the proof/)).not.toBeInTheDocument();
+    });
   });
 
   it("says in full that Daml legs are not shown, and shows no count of them", async () => {

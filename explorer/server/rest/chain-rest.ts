@@ -103,7 +103,7 @@ export interface CantonStats {
 export const STATS_WINDOWS = { "24h": 24, "7d": 168 } as const;
 /** An update in the list around one: what the producer's log says it submitted is null for an update the log does not hold. */
 export interface UpdateAroundItem extends UpdateItem { submittedTemplate: string | null; submittedChoice: string | null }
-export interface BlockRecordRow { number: number; hash: string; contractId: string; headerHex: string; txsHex: string; proofHex: string | null }
+export interface BlockRecordRow { number: number; hash: string; contractId: string; headerHex: string; txsHex: string; proofHex: string | null; /** The SHA-256 of the block's STARK proof; null for a block with a PLONK proof, whose bytes `proofHex` holds. */ proofSha256: string | null }
 
 export const txSelect = `t.block_number, t.tx_index, t.hash, extract(epoch from b.timestamp)::bigint as ts, t.from_address, t.to_address, t.value::text as value, t.nonce, t.type, t.gas_used,
   t.effective_gas_price::text as price, t.status, t.created_contract, t.method_id, b.update_id, ${US("b.record_time")} as record_time`;
@@ -234,10 +234,10 @@ export function createChainRest(pool: Pool, now: () => number = Date.now) {
   /** A block's record as the Verify page needs it: the header, the transactions and the proof, all as hex. */
   async function record(number: number): Promise<BlockRecordRow | undefined> {
     const [r] = await query(
-      "select b.number, b.hash, r.contract_id, r.header, r.txs, p.proof from blocks b join block_records r on r.number = b.number left join proofs p on p.number = b.number where b.number = $1",
+      "select b.number, b.hash, r.contract_id, r.header, r.txs, p.proof, r.proof_sha256 from blocks b join block_records r on r.number = b.number left join proofs p on p.number = b.number where b.number = $1",
       [number],
     );
-    return r && { number: Number(r.number), hash: hex(r.hash), contractId: r.contract_id, headerHex: (r.header as Buffer).toString("hex"), txsHex: (r.txs as Buffer).toString("hex"), proofHex: r.proof ? (r.proof as Buffer).toString("hex") : null };
+    return r && { number: Number(r.number), hash: hex(r.hash), contractId: r.contract_id, headerHex: (r.header as Buffer).toString("hex"), txsHex: (r.txs as Buffer).toString("hex"), proofHex: r.proof ? (r.proof as Buffer).toString("hex") : null, proofSha256: r.proof_sha256 ? (r.proof_sha256 as Buffer).toString("hex") : null };
   }
 
   /** Where a final transaction sits. */

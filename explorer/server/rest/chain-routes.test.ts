@@ -749,3 +749,50 @@ describe.skipIf(!TEST_URL)("the REST routes of the chain", () => {
     });
   });
 });
+
+describe.skipIf(!TEST_URL)("the record of a block proven with the STARK", () => {
+  checkRequired();
+  let db: TestDatabase, pool: Pool, chain: ReturnType<typeof makeChain>;
+  const stark = { fromBlock: 2, programVK: PINS.programVK, rootC: PINS.rootC, zisk: "1.4.0" as const, kind: "stark" as const };
+  const pins = { ...PINS, keys: [{ ...PINS.keys[0]!, zisk: "1.4.0" as const }, stark], foldKeys: [] };
+  const get = (target: string) => {
+    const config = loadConfig({ READER_PARTY: "reader::1220" + "11".repeat(32), PINS_FILE: "pins.txt" }, () => `${settings}zisk=1.4.0\nzisk@2=1.4.0-stark\nprogramVK@2=${PINS.programVK}\nrootC@2=${PINS.rootC}\n`);
+    return createApi({ config, reth: {} as unknown as Reth, ledger: { ledgerEnd: async () => 1 } as never, chain: createChainDb(pool), rest: createChainRest(pool) })("GET", target);
+  };
+  beforeAll(async () => {
+    db = await makeDatabase();
+    pool = db.pool;
+    await migrate(pool);
+    chain = makeChain([{ txs: 1 }, { txs: 2, stark: true }]);
+    const indexer = createIndexer({ pool, reads: chain.reads, ledger: chain.ledger, pins, chainId: CHAIN_ID, gateway: GATEWAY, derive: "inline" });
+    await indexer.open();
+    try { await indexer.runOnce(); } finally { await indexer.close(); }
+  });
+  afterAll(async () => { await db?.drop(); });
+
+  it("gives the hash and no proof bytes, immutable, and the PLONK block's proof as before", async () => {
+    const one = await get("/api/blocks/1/record");
+    const two = await get("/api/blocks/2/record");
+    expect(one.status).toBe(200);
+    expect(two.status).toBe(200);
+    same(one.body as object, F.record);
+    same(two.body as object, F.record);
+    expect(one.body).toMatchObject({ number: 1, proofSha256: null, proof: chain.blocks[0]!.record.proofHex });
+    expect(two.body).toMatchObject({ number: 2, proofSha256: chain.blocks[1]!.record.proofSha256, proof: null, header: chain.blocks[1]!.record.headerHex });
+    expect(two.headers?.["cache-control"]).toBe(CACHE_CONTROL.immutable);
+  });
+
+  it("gives the block's page the kind and the hash, and no facts of a proof it does not hold", async () => {
+    const { canton } = (await get("/api/blocks/2")).body as { canton: Record<string, unknown> };
+    same(canton, F.cantonSummary);
+    expect(canton).toMatchObject({ proofKind: "stark", proofSha256: chain.blocks[1]!.record.proofSha256, proofBytes: null, proof: null });
+    const first = (await get("/api/blocks/1")).body as { canton: Record<string, unknown> };
+    expect(first.canton).toMatchObject({ proofKind: "plonk", proofSha256: null, proofBytes: 1344 });
+  });
+
+  it("shows a STARK block's update with the check of its proof as not made here, and stores no proof row for it", async () => {
+    expect((await pool.query("select count(*) as n from proofs where number = 2")).rows[0].n).toBe("0");
+    const update = (await get(`/api/canton/updates/${chain.blocks[1]!.record.updateId}`)).body as { view: { proofCheck: Record<string, unknown> } };
+    expect(update.view.proofCheck).toMatchObject({ matchesPins: null, matchesBlock: null });
+  });
+});

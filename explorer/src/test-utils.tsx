@@ -27,7 +27,7 @@ export function status(over: Partial<ApiStatus> = {}): ApiStatus {
       { number: 3, hash: hash(3), timestamp: T0 + 8, txCount: 1, updateId: update(3), recordTime: "2026-10-04T01:37:23.412Z" },
       { number: 2, hash: hash(2), timestamp: T0, txCount: 0, updateId: update(2), recordTime: "2026-10-04T01:37:08.250Z" },
     ],
-    signers: { operator: "operator::1220" + "ab".repeat(32), confirmer: "confirmer::1220" + "cd".repeat(32) }, faucet: { on: false }, publicRpc: true, rpcMinTipWei: "0", ownTraffic: false, swapUrl: null, bridgeUrl: null, notice: null, notices: [],
+    signers: { operator: "operator::1220" + "ab".repeat(32), confirmer: "confirmer::1220" + "cd".repeat(32) }, faucet: { on: false }, publicRpc: true, proofRoute: false, rpcMinTipWei: "0", ownTraffic: false, swapUrl: null, bridgeUrl: null, notice: null, notices: [],
     indexHead: 3, indexLag: 0, deriveCursor: 3, chainInstance: "instance-1",
     ...over,
   };
@@ -49,7 +49,7 @@ export function block(over: Partial<ApiBlock> = {}): ApiBlock {
     status: "final", number: 3, hash: hash(3), parentHash: hash(2), timestamp: T0 + 8, txCount: 1, gasUsed: 51698, gasLimit: 30000000, baseFee: "670000000",
     miner: "0x" + "00".repeat(18) + "0fee", stateRoot: hash(0x10), genesisReferenced: null,
     canton: {
-      updateId: update(3), recordTime: "2026-10-04T01:37:23.412Z", template: "Zk.Chain:BlockRecord", proofBytes: 1344,
+      updateId: update(3), recordTime: "2026-10-04T01:37:23.412Z", template: "Zk.Chain:BlockRecord", proofKind: "plonk", proofSha256: null, proofBytes: 1344,
       proof: { programVK: { value: KEYS, ok: true }, rootC: { value: KEYS, ok: true }, blockHash: { value: hash(3), ok: true } },
       hashesMatch: true, headerHex: "22".repeat(612), txsHex: "33".repeat(181), proofHex: "11".repeat(1344),
     },

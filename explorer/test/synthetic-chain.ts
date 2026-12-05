@@ -3,6 +3,7 @@
  * fake of reth's final reads and a fake of the Ledger API. Nothing here is a real transaction; every hash and every link is checked the way
  * the indexer checks a real one, so the checks can be broken one at a time.
  */
+import { createHash } from "node:crypto";
 import { encodeAbiParameters, keccak256, serializeTransaction } from "viem";
 import type { Pins } from "../server/config.ts";
 import type { BlockRecord, Ledger } from "../server/ledger.ts";
@@ -12,7 +13,7 @@ import { answerOfCall, type FinalBlock, type FinalReads, type FinalReceipt, type
 
 export const GATEWAY = "0x" + "9a".repeat(20);
 const PIN_VK = "0x" + "a1".repeat(32), PIN_ROOT = "0x" + "b2".repeat(32);
-export const PINS: Pins = { programVK: PIN_VK, rootC: PIN_ROOT, file: "test-pins.txt", keys: [{ fromBlock: 0, programVK: PIN_VK, rootC: PIN_ROOT, zisk: "1.3.1" }] };
+export const PINS: Pins = { programVK: PIN_VK, rootC: PIN_ROOT, file: "test-pins.txt", keys: [{ fromBlock: 0, programVK: PIN_VK, rootC: PIN_ROOT, zisk: "1.3.1", kind: "plonk" }], foldKeys: [] };
 export const GENESIS_HASH = "0x" + "00".repeat(31) + "01";
 export const PARTICIPANT = "PAR::participant::1220" + "aa".repeat(32);
 export const OPERATOR = "operator::1220" + "cd".repeat(32);
@@ -45,6 +46,8 @@ export interface BlockShape {
   gasUsed?: number;
   /** When the block's record became readable, as an ISO time. Fixed by the block's number when absent; a load test gives the time of the writing. */
   at?: string;
+  /** The block is proven with the STARK: its record names the proof by the SHA-256 that this block's number makes, and holds no proof bytes. */
+  stark?: boolean;
 }
 
 /** The leg hash of README.md's formula, written out here on its own so that a mistake in the indexer's copy shows up as a failing test. */
@@ -71,6 +74,9 @@ function proofHex(blockHash: string, pins: Pins): string {
   for (let slot = 0; slot < 64; slot++) words.copy(b, 832 + slot * 8, slot * 4, slot * 4 + 4);
   return b.toString("hex");
 }
+
+/** The SHA-256 a made-up STARK block names: of its number and instance, so every block has its own. */
+export const starkSha = (number: number, instance: number): string => createHash("sha256").update(`stark ${number} ${instance}`).digest("hex");
 
 /** The RLP list of the transactions, a typed one as a byte string, as a block record holds it. */
 function txList(serialized: string[]): string {
@@ -148,7 +154,7 @@ export function makeBlock(number: number, parentHash: string, shape: BlockShape,
   const at = shape.at ?? new Date(Date.UTC(2026, 9, 21, 0, 0, 0) + number * 3000).toISOString();
   const record: BlockRecord = {
     updateId: `1220${number.toString(16).padStart(8, "0")}${instance.toString(16).padStart(2, "0")}${"ee".repeat(27)}`, offset: number * 10, recordTime: at, chainId: CHAIN_ID, number, blockHash: hash, parentHash,
-    headerHex, txsHex: txList(serialized), proofHex: proofHex(hash, pins), operator: OPERATOR, confirmer: CONFIRMER, synchronizerId: "sync::1220" + "99".repeat(32),
+    headerHex, txsHex: txList(serialized), proofHex: shape.stark ? "" : proofHex(hash, pins), proofSha256: shape.stark ? starkSha(number, instance) : null, operator: OPERATOR, confirmer: CONFIRMER, synchronizerId: "sync::1220" + "99".repeat(32),
     effectiveAt: at, contractId: "00" + number.toString(16).padStart(8, "0"), template: { packageId: "abc123def456", module: "Zk.Chain", entity: "BlockRecord" },
     signatories: [OPERATOR, CONFIRMER],
   };

@@ -13,7 +13,8 @@ export interface ApiStatus {
   /** `logo` is the path of the coin's mark on this site when the explorer names one for it; absent from a server older than this page, and null when none is set. */
   coin: { symbol: string; decimals: number; logo?: string | null };
   /** `programVK`, `rootC` and `file` are the current key, the last range. `keys` lists every key and the block it starts at; a server from before key ranges does not send it. */
-  pins: { programVK: string; rootC: string; file: string; keys?: { fromBlock: number; programVK: string; rootC: string; /** The ZisK release the key is under, as 1.3.1, 1.3.2 or 1.4.0; a server from before releases were named does not send it, and the key is 1.3.1's. */ zisk?: string }[] };
+  pins: { programVK: string; rootC: string; file: string; keys?: { fromBlock: number; programVK: string; rootC: string; /** The ZisK release the key is under, as 1.3.1, 1.3.2 or 1.4.0; a server from before releases were named does not send it, and the key is 1.3.1's. */ zisk?: string; /** What the key's blocks are proven with: the wrapped PLONK proof or the plain STARK; a server from before the STARK does not send it, and the key is PLONK's. */ kind?: "plonk" | "stark" }[];
+    /** The fold keys, a chain of their own beside `keys`; a server from before checkpoints does not send them. */ foldKeys?: { fromBlock: number; foldRoot: string }[] };
   /** True when reth and Canton can be read and every check the index runs passes. */
   ok: boolean;
   /** True while the explorer is still reading up to the newest block, for the first time or after a new run. `ok` is false meanwhile. A failed check or a failed look is never "starting". */
@@ -29,6 +30,8 @@ export interface ApiStatus {
   faucet: { on: boolean };
   /** True when this explorer serves the public RPC at /rpc. */
   publicRpc: boolean;
+  /** True when this explorer serves a block's STARK proof by its hash (`GET /api/proof/<sha256>`); the proof cards link to it only then. Absent from a server older than this: read as false. */
+  proofRoute?: boolean;
   /** The least priority fee (tip) in wei per gas that the public RPC takes, as a decimal string; "0" is no floor. Absent from a server older than this. */
   rpcMinTipWei?: string;
   /** True when this deployment names its own test and load addresses (OWN_ADDRESSES). Absent from a server older than this page: read as false. */
@@ -58,8 +61,13 @@ export interface CantonSide {
   updateId: string;
   recordTime: string;
   template: string;
-  proofBytes: number;
-  /** Null when the proof is not 1,344 bytes of hex, so its facts cannot be read. */
+  /** What the block is proven with: the wrapped PLONK proof, which the record holds, or the plain STARK, which the record names by its SHA-256. A server from before the STARK does not send it: read as PLONK. */
+  proofKind?: "plonk" | "stark";
+  /** The SHA-256 of a STARK block's proof (64 lowercase hex digits), by which the proof is fetched and checked; null for a PLONK block. */
+  proofSha256?: string | null;
+  /** The size of the wrapped proof; null for a STARK block, whose record holds no proof bytes. */
+  proofBytes: number | null;
+  /** Null when the proof is not 1,344 bytes of hex, so its facts cannot be read, and for a STARK block, whose facts are read from the proof by Verify. */
   proof: { programVK: Fact; rootC: Fact; blockHash: Fact } | null;
   hashesMatch: boolean;
   headerHex: string;
@@ -406,7 +414,7 @@ export const getTxPageOldest = async (after: string | null, limit = PAGE, filter
 /** The newest final transactions of the filter as a file, with the list's columns. */
 export const txsCsvPath = (filter: TxFilter) => `/api/txs?format=csv&filter=${filter}`;
 /** A block's record as Canton holds it, read only when Verify is pressed. */
-export const getBlockRecord = async (id: string | number) => (await call(`/api/blocks/${encodeURIComponent(String(id))}/record`, [200])).body as { number: number; hash: string; contractId: string; header: string; txs: string; proof: string | null };
+export const getBlockRecord = async (id: string | number) => (await call(`/api/blocks/${encodeURIComponent(String(id))}/record`, [200])).body as { number: number; hash: string; contractId: string; header: string; txs: string; proof: string | null; proofSha256?: string | null };
 export const getBlockTxs = async (id: string, after: string | null, limit = PAGE) => (await call(`/api/blocks/${encodeURIComponent(id)}/transactions?limit=${limit}${cursor("after", after)}`, [200])).body as Page<TxListItem>;
 export const getBlockLegs = async (id: string, after: string | null, limit = PAGE) => (await call(`/api/blocks/${encodeURIComponent(id)}/legs?limit=${limit}${cursor("after", after)}`, [200])).body as Page<LegItem & { canton: LegCanton | null }>;
 /** A gateway leg as the legs routes give it: what the EVM recorded, with the block and the transaction that made it. `txHash` is null when the explorer has not stored that transaction; `party` is the Canton party a withdrawal paid, null on the other kinds. */

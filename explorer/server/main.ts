@@ -13,6 +13,7 @@ import { clientHasher, loadClientKey } from "./faucet-store.ts";
 import { createVerifyApi } from "./verifier/api.ts";
 import { JobQueue } from "./verifier/jobs.ts";
 import { createHttpServer } from "./http.ts";
+import { createProofRoute } from "./proof-route.ts";
 import { ledgerFromConfig } from "./ledger-config.ts";
 import { createPublicRpc } from "./public-rpc.ts";
 import { createLegCheck } from "./leg-check.ts";
@@ -61,13 +62,15 @@ try {
       },
     })
     : undefined;
-  const api = createApi({ config, ...(rwa ? { rwa } : {}), ...(rpc ? { rpc: rpc.handler } : {}), ...(verify ? { verify } : {}), reth, ledger, chain, faucet, tracker, ...(health ? { health } : {}), ...(storage.chainRest ? { rest: storage.chainRest } : {}), ...(storage.accountRest ? { accounts: storage.accountRest } : {}), ...(storage.etherscanRest ? { etherscanRest: storage.etherscanRest } : {}), ...(storage.statsRest ? { stats: storage.statsRest } : {}), live: Boolean(storage.pool && config.database) });
+  // The proof route (PROOF_SOURCE): a block's STARK proof by its hash, from the archive; off without a source.
+  const proofs = config.proof ? createProofRoute(config.proof) : undefined;
+  const api = createApi({ config, ...(proofs ? { proofs: true } : {}), ...(rwa ? { rwa } : {}), ...(rpc ? { rpc: rpc.handler } : {}), ...(verify ? { verify } : {}), reth, ledger, chain, faucet, tracker, ...(health ? { health } : {}), ...(storage.chainRest ? { rest: storage.chainRest } : {}), ...(storage.accountRest ? { accounts: storage.accountRest } : {}), ...(storage.etherscanRest ? { etherscanRest: storage.etherscanRest } : {}), ...(storage.statsRest ? { stats: storage.statsRest } : {}), live: Boolean(storage.pool && config.database) });
   // Live updates (design 6.4): the indexer's NOTIFY, heard on a connection of its own, told to the clients of GET /api/stream.
   const hub = createStreamHub();
   const source = storage.pool && config.database
     ? createStreamSource({ pool: storage.pool, connection: config.database, hub, inflight: async () => (await api("GET", "/api/in-flight")).body })
     : null;
-  const server = createHttpServer(api, dist, rpc, config.publicRpc.trustedIpHeader, source ? hub : undefined, undefined, config.captcha?.scriptUrl ?? null);
+  const server = createHttpServer(api, dist, rpc, config.publicRpc.trustedIpHeader, source ? hub : undefined, undefined, config.captcha?.scriptUrl ?? null, proofs);
   await Promise.all([tracker.ready(), faucet.ready()]);
   server.listen(config.port, config.host, () => {
     console.log(`explorer for ${config.chainName} listening on http://${config.host}:${config.port}`);

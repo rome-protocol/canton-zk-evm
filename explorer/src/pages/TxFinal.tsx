@@ -24,7 +24,7 @@ export function stepsOf(t: ApiTx, block: BlockSummary | undefined, read: BlockRe
   const inBlock = t.block !== null;
   const where = !inBlock ? null : index !== null && block ? `position ${index} of ${block.txCount}` : read === "reading" ? "reading the block…" : read === "failed" ? "the block cannot be read right now" : null;
   const proofDone = l?.proofEndedAt != null;
-  const proofNote = canton ? `ZisK, ${canton.proofBytes.toLocaleString("en-US")} bytes` : proofDone || final ? "ZisK" : null;
+  const proofNote = canton ? (canton.proofBytes === null ? "ZisK, STARK" : `ZisK, ${canton.proofBytes.toLocaleString("en-US")} bytes`) : proofDone || final ? "ZisK" : null;
   return [
     { name: "Accepted", reached: l?.acceptedAt != null || inBlock || t.status === "waiting", time: l?.acceptedAt ?? null, digits: 3, note: via(l?.acceptedVia ?? null), source: l?.acceptedAt ? "producer log" : null },
     { name: inBlock ? `In block ${t.block!.number}` : "In a block", reached: inBlock, time: l?.includedAt ?? null, digits: 3, note: where, source: l?.includedAt ? "producer log" : null },

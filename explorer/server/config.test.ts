@@ -241,7 +241,7 @@ describe("settings", () => {
 
 describe("pins", () => {
   it("reads programVK and rootC from the file named by PINS_FILE, and names the file", () => {
-    expect(load().pins).toEqual({ programVK: VK, rootC: ROOT, file: "guest.txt", keys: [{ fromBlock: 0, programVK: VK, rootC: ROOT, zisk: "1.3.1" }] });
+    expect(load().pins).toEqual({ programVK: VK, rootC: ROOT, file: "guest.txt", keys: [{ fromBlock: 0, programVK: VK, rootC: ROOT, zisk: "1.3.1", kind: "plonk" }], foldKeys: [] });
   });
 
   it("reads the recorded session's published pins by default", () => {
@@ -261,7 +261,9 @@ describe("pins", () => {
         rootC: "0xe9414e134bb6945a148a79d44c8e850e5ef582a2b0e8dbfb2428ff0a515a6e66",
         // The recorded session names the release it was made with, `zisk=1.4.0-alpha`.
         zisk: "1.4.0",
+        kind: "plonk",
       }],
+      foldKeys: [],
     });
   });
 
@@ -279,14 +281,14 @@ describe("pin key ranges", () => {
 
   it("reads the old two-line file as one range from block 0", () => {
     const p = parsePins(base, "x.txt");
-    expect(p.keys).toEqual([{ fromBlock: 0, programVK: VK, rootC: ROOT, zisk: "1.3.1" }]);
+    expect(p.keys).toEqual([{ fromBlock: 0, programVK: VK, rootC: ROOT, zisk: "1.3.1", kind: "plonk" }]);
     expect(keyFor(p, 0)).toBe(p.keys[0]);
     expect(keyFor(p, 5_000_000)).toBe(p.keys[0]);
   });
 
   it("reads later ranges, and the current key is the last one", () => {
     const p = parsePins(`# a switch\n${two}zisk@250=1.3.1\nprogramVK@250 = ${VK3}\nrootC@250=${ROOT3.toUpperCase().replace("0X", "0x")}\n`, "x.txt");
-    expect(p.keys).toEqual([{ fromBlock: 0, programVK: VK, rootC: ROOT, zisk: "1.3.1" }, { fromBlock: 100, programVK: VK2, rootC: ROOT2, zisk: "1.3.1" }, { fromBlock: 250, programVK: VK3, rootC: ROOT3, zisk: "1.3.1" }]);
+    expect(p.keys).toEqual([{ fromBlock: 0, programVK: VK, rootC: ROOT, zisk: "1.3.1", kind: "plonk" }, { fromBlock: 100, programVK: VK2, rootC: ROOT2, zisk: "1.3.1", kind: "plonk" }, { fromBlock: 250, programVK: VK3, rootC: ROOT3, zisk: "1.3.1", kind: "plonk" }]);
     expect(p).toMatchObject({ programVK: VK3, rootC: ROOT3, file: "x.txt" });
   });
 
@@ -294,7 +296,7 @@ describe("pin key ranges", () => {
     const p = parsePins(two, "x.txt");
     expect(keyFor(p, 0).programVK).toBe(VK);
     expect(keyFor(p, 99).programVK).toBe(VK);
-    expect(keyFor(p, 100)).toEqual({ fromBlock: 100, programVK: VK2, rootC: ROOT2, zisk: "1.3.1" });
+    expect(keyFor(p, 100)).toEqual({ fromBlock: 100, programVK: VK2, rootC: ROOT2, zisk: "1.3.1", kind: "plonk" });
     expect(keyFor(p, 101).rootC).toBe(ROOT2);
   });
 
@@ -332,17 +334,17 @@ describe("pin key ranges", () => {
 
   it("reads the switch to ZisK 1.4.0: key B on 1.3.2 up to the switch block, key C on 1.4.0 from it", () => {
     const p = parsePins(`zisk=1.3.2-alpha\n${base}zisk@100 = 1.4.0-alpha\nprogramVK@100=${VK2}\nrootC@100=${ROOT2}\n`, "x.txt");
-    expect(p.keys).toEqual([{ fromBlock: 0, programVK: VK, rootC: ROOT, zisk: "1.3.2" }, { fromBlock: 100, programVK: VK2, rootC: ROOT2, zisk: "1.4.0" }]);
-    expect(keyFor(p, 99)).toMatchObject({ programVK: VK, rootC: ROOT, zisk: "1.3.2" });
-    expect(keyFor(p, 100)).toMatchObject({ programVK: VK2, rootC: ROOT2, zisk: "1.4.0" });
+    expect(p.keys).toEqual([{ fromBlock: 0, programVK: VK, rootC: ROOT, zisk: "1.3.2", kind: "plonk" }, { fromBlock: 100, programVK: VK2, rootC: ROOT2, zisk: "1.4.0", kind: "plonk" }]);
+    expect(keyFor(p, 99)).toMatchObject({ programVK: VK, rootC: ROOT, zisk: "1.3.2", kind: "plonk" });
+    expect(keyFor(p, 100)).toMatchObject({ programVK: VK2, rootC: ROOT2, zisk: "1.4.0", kind: "plonk" });
     expect(() => parsePins(`zisk=1.4.1\n${base}`, "x.txt")).toThrow(/not a ZisK release/);
   });
 
   it("reads a two-range file, 1.3.1 and then 1.3.2, with the release at the block where it changes", () => {
     const p = parsePins(`zisk=1.3.1-alpha\n${base}zisk@100 = 1.3.2-alpha\nprogramVK@100=${VK2}\nrootC@100=${ROOT2}\n`, "x.txt");
-    expect(p.keys).toEqual([{ fromBlock: 0, programVK: VK, rootC: ROOT, zisk: "1.3.1" }, { fromBlock: 100, programVK: VK2, rootC: ROOT2, zisk: "1.3.2" }]);
-    expect(keyFor(p, 99)).toMatchObject({ programVK: VK, zisk: "1.3.1" });
-    expect(keyFor(p, 100)).toMatchObject({ programVK: VK2, zisk: "1.3.2" });
+    expect(p.keys).toEqual([{ fromBlock: 0, programVK: VK, rootC: ROOT, zisk: "1.3.1", kind: "plonk" }, { fromBlock: 100, programVK: VK2, rootC: ROOT2, zisk: "1.3.2", kind: "plonk" }]);
+    expect(keyFor(p, 99)).toMatchObject({ programVK: VK, zisk: "1.3.1", kind: "plonk" });
+    expect(keyFor(p, 100)).toMatchObject({ programVK: VK2, zisk: "1.3.2", kind: "plonk" });
   });
 
   it("puts a first range that names no release on 1.3.1, and a first range on 1.3.2 when it says so", () => {
@@ -385,6 +387,91 @@ describe("pin key ranges", () => {
   it("refuses at startup, naming the file", () => {
     expect(() => load({}, `${base}zisk@100=1.3.1\nprogramVK@100=${VK2}\n`)).toThrow(ConfigError);
     expect(load({}, two).pins.keys).toHaveLength(2);
+  });
+});
+
+describe("pin proof kinds and the fold chain", () => {
+  const VK2 = "0x" + "a2".repeat(32), ROOT2 = "0x" + "b3".repeat(32), VK3 = "0x" + "a3".repeat(32), ROOT3 = "0x" + "b4".repeat(32);
+  const FOLD1 = "0x" + "f1".repeat(32), FOLD2 = "0x" + "f2".repeat(32);
+  const base = `zisk=1.4.0-alpha\nprogramVK=${VK}\nrootC=${ROOT}\n`;
+  /** The switch to the STARK at block 100, as the runbook writes it: all three lines at N, the program key and root of the key before N when the program does not change. */
+  const stark = `${base}zisk@100=1.4.0-stark\nprogramVK@100=${VK}\nrootC@100=${ROOT}\n`;
+  const fail = (text: string, re: RegExp) => expect(() => parsePins(text, "x.txt"), text).toThrow(re);
+
+  it("reads `1.4.0-stark` as the plain STARK on ZisK 1.4.0, and `1.4.0` as PLONK", () => {
+    const p = parsePins(stark, "x.txt");
+    expect(p.keys).toEqual([{ fromBlock: 0, programVK: VK, rootC: ROOT, zisk: "1.4.0", kind: "plonk" }, { fromBlock: 100, programVK: VK, rootC: ROOT, zisk: "1.4.0", kind: "stark" }]);
+    expect(keyFor(p, 99).kind).toBe("plonk");
+    expect(keyFor(p, 100).kind).toBe("stark");
+    expect(keyFor(p, 5000).kind).toBe("stark");
+    expect(p.foldKeys).toEqual([]);
+  });
+
+  it("takes -alpha before -stark, as the confirmers' key ranges do, and a STARK key from block 0", () => {
+    expect(parsePins(`zisk@100=1.4.0-alpha-stark\nprogramVK@100=${VK2}\nrootC@100=${ROOT2}\n${base}`, "x.txt").keys[1]).toMatchObject({ zisk: "1.4.0", kind: "stark" });
+    expect(parsePins(`zisk=1.4.0-stark\nprogramVK=${VK}\nrootC=${ROOT}\n`, "x.txt").keys).toEqual([{ fromBlock: 0, programVK: VK, rootC: ROOT, zisk: "1.4.0", kind: "stark" }]);
+  });
+
+  it("refuses a STARK on a release that has none, and a STARK range with no release of its own", () => {
+    fail(`${base}zisk@100=1.3.2-stark\nprogramVK@100=${VK}\nrootC@100=${ROOT}\n`, /only ZisK 1.4.0 has a STARK check/);
+    fail(`zisk=1.3.1-stark\nprogramVK=${VK}\nrootC=${ROOT}\n`, /only ZisK 1.4.0 has a STARK check/);
+    fail(`${base}programVK@100=${VK}\nrootC@100=${ROOT}\n`, /block 100 needs zisk@100=/);
+    fail(`${base}zisk@100=1.4.0-starks\nprogramVK@100=${VK}\nrootC@100=${ROOT}\n`, /not a ZisK release/);
+  });
+
+  it("refuses a PLONK key after a STARK key: the kind never goes back", () => {
+    fail(`${stark}zisk@200=1.4.0\nprogramVK@200=${VK2}\nrootC@200=${ROOT2}\n`, /block 200 goes back to PLONK proofs after a STARK key/);
+    // A later STARK key (a program switch) is fine, and keeps the kind.
+    const p = parsePins(`${stark}zisk@200=1.4.0-stark\nprogramVK@200=${VK2}\nrootC@200=${ROOT2}\n`, "x.txt");
+    expect(p.keys.map((k) => [k.fromBlock, k.kind])).toEqual([[0, "plonk"], [100, "stark"], [200, "stark"]]);
+    expect(p).toMatchObject({ programVK: VK2, rootC: ROOT2 });
+  });
+
+  it("keeps a block's key in its own range when both ranges carry the same program key and root", () => {
+    const p = parsePins(stark, "x.txt");
+    expect(keyFor(p, 99)).toMatchObject({ programVK: VK, rootC: ROOT, kind: "plonk" });
+    expect(keyFor(p, 100)).toMatchObject({ programVK: VK, rootC: ROOT, kind: "stark" });
+  });
+
+  it("reads the fold keys as a chain of their own, from `foldRoot@<fromBlock>=`, with or without 0x", () => {
+    const p = parsePins(`${stark}foldRoot@100=${FOLD1}\nfoldRoot@150=${FOLD1}\n`, "x.txt");
+    expect(p.foldKeys).toEqual([{ fromBlock: 100, foldRoot: FOLD1 }, { fromBlock: 150, foldRoot: FOLD1 }]);
+    expect(parsePins(`${stark}foldRoot@120=${FOLD2.slice(2).toUpperCase()}\n`, "x.txt").foldKeys).toEqual([{ fromBlock: 120, foldRoot: FOLD2 }]);
+    // A fold line never replaces a leaf line.
+    expect(p.keys).toEqual(parsePins(stark, "x.txt").keys);
+  });
+
+  it("refuses a fold key before the first STARK block, or with no STARK key at all", () => {
+    fail(`${stark}foldRoot@99=${FOLD1}\n`, /foldRoot@99= starts before the first STARK block \(100\)/);
+    fail(`${base}foldRoot@50=${FOLD1}\n`, /foldRoot@50= starts where no key has STARK proofs/);
+    fail(`zisk=1.4.0-stark\nprogramVK=${VK}\nrootC=${ROOT}\nfoldRoot@1=${FOLD1}\n`.replace("foldRoot@1=", "foldRoot@0="), /needs a block number above 0/);
+  });
+
+  it("refuses a fold key that lies across a leaf switch, and takes one fold key for each side", () => {
+    const switched = `${stark}zisk@200=1.4.0-stark\nprogramVK@200=${VK2}\nrootC@200=${ROOT2}\n`;
+    fail(`${switched}foldRoot@100=${FOLD1}\n`, /foldRoot@100= covers blocks up to no end, and the key switches at block 200 inside it/);
+    fail(`${switched}foldRoot@100=${FOLD1}\nfoldRoot@250=${FOLD2}\n`, /foldRoot@100= covers blocks up to 250, and the key switches at block 200/);
+    const ok = parsePins(`${switched}foldRoot@100=${FOLD1}\nfoldRoot@200=${FOLD2}\n`, "x.txt");
+    expect(ok.foldKeys).toEqual([{ fromBlock: 100, foldRoot: FOLD1 }, { fromBlock: 200, foldRoot: FOLD2 }]);
+    // A fold key that starts after the switch is inside the later range.
+    expect(parsePins(`${switched}foldRoot@230=${FOLD2}\n`, "x.txt").foldKeys).toEqual([{ fromBlock: 230, foldRoot: FOLD2 }]);
+  });
+
+  it("refuses a fold line that is malformed, repeated, out of order or has no block", () => {
+    fail(`${stark}foldRoot@120=0x12\n`, /foldRoot@120= needs 64 hex digits/);
+    fail(`${stark}foldRoot@120=\n`, /foldRoot@120= needs 64 hex digits/);
+    fail(`${stark}foldRoot=${FOLD1}\n`, /not a key line/);
+    fail(`${stark}foldRoot @120=${FOLD1}\n`, /not a key line/);
+    fail(`${stark}foldRoot@120=${FOLD1}\nfoldRoot@120=${FOLD2}\n`, /foldRoot@120= is given twice/);
+    fail(`${stark}foldRoot@130=${FOLD1}\nfoldRoot@120=${FOLD2}\n`, /foldRoot@120= does not come after the fold key before it/);
+    fail(`${stark}foldRoot@01=${FOLD1}\n`, /block number above 0/);
+  });
+
+  it("starts the server with the kinds and the fold keys, and refuses at startup a file with a wrong one", () => {
+    const c = load({}, `${stark}foldRoot@100=${FOLD1}\n`);
+    expect(c.pins.keys.map((k) => k.kind)).toEqual(["plonk", "stark"]);
+    expect(c.pins.foldKeys).toEqual([{ fromBlock: 100, foldRoot: FOLD1 }]);
+    expect(() => load({}, `${stark}foldRoot@50=${FOLD1}\n`)).toThrow(ConfigError);
   });
 });
 

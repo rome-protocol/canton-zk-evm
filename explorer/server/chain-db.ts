@@ -19,8 +19,10 @@ export interface FinalBlockRow extends FinalSummary {
   stateRoot: string;
   headerHex: string;
   txsHex: string;
-  /** Null when the block has no proof row, which the indexer never writes. */
+  /** The PLONK proof's bytes. Null for a block proven with the STARK, which has no proof row (its record holds the hash, below), and for a block with no record. */
   proofHex: string | null;
+  /** The SHA-256 of the block's STARK proof, as the record holds it; null for a block with a PLONK proof. */
+  proofSha256: string | null;
 }
 
 export interface FinalBlockTx { hash: string; from: string; to: string | null; success: boolean; /** The input, only for a call of `transfer(address,uint256)`: the page decodes the transfer from it. */ transferInput: string | null }
@@ -108,14 +110,14 @@ export function createChainDb(pool: Pool, healthPool: Pool = pool) {
   async function block(key: number | string, withTxs = true): Promise<FinalBlockRow | undefined> {
     const byNumber = typeof key === "number";
     const [r] = await query(
-      `select ${SUMMARY}, b.parent_hash, b.gas_used, b.gas_limit, b.base_fee_per_gas::text as base_fee, b.fee_recipient, b.state_root, r.header, ${withTxs ? "r.txs" : "null::bytea as txs"}, p.proof
+      `select ${SUMMARY}, b.parent_hash, b.gas_used, b.gas_limit, b.base_fee_per_gas::text as base_fee, b.fee_recipient, b.state_root, r.header, ${withTxs ? "r.txs" : "null::bytea as txs"}, p.proof, r.proof_sha256
        from blocks b left join block_records r on r.number = b.number left join proofs p on p.number = b.number
        where ${byNumber ? "b.number = $1" : "b.hash = $1"}`,
       [byNumber ? key : bytes(key)],
     );
     return r && {
       ...summary(r), parentHash: hex(r.parent_hash), gasUsed: Number(r.gas_used), gasLimit: Number(r.gas_limit), baseFee: r.base_fee, miner: hex(r.fee_recipient), stateRoot: hex(r.state_root),
-      headerHex: r.header ? (r.header as Buffer).toString("hex") : "", txsHex: r.txs ? (r.txs as Buffer).toString("hex") : "", proofHex: r.proof ? (r.proof as Buffer).toString("hex") : null,
+      headerHex: r.header ? (r.header as Buffer).toString("hex") : "", txsHex: r.txs ? (r.txs as Buffer).toString("hex") : "", proofHex: r.proof ? (r.proof as Buffer).toString("hex") : null, proofSha256: r.proof_sha256 ? (r.proof_sha256 as Buffer).toString("hex") : null,
     };
   }
 

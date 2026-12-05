@@ -154,13 +154,17 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e CANTON_OPENAPI=/openapi.json -v "$RUNNER_TEMP/openapi.json:/openapi.json:ro" -v "$PWD:/repo" -w /repo/explorer "$EXPLORER_NODE_IMAGE" \
             sh -c "npm ci --ignore-scripts && npx vitest run server/ledger.openapi.test.ts"
 
-  # The Verify button's check: the sidecar's own `verify`, built for WebAssembly by explorer/verify/. It runs when the sidecar,
-  # the verifier or the trie checker changes, because the module is built from them. The Rust tests check that the module's
-  # export answers as the sidecar does; then the built file is loaded in Node through the page's own loader and asked the same.
+  # The Verify button's check: the sidecar's own `verify` and `verify3`, built for WebAssembly by explorer/verify/ in two files: the PLONK module (a PLONK block's download, the size it
+  # always was) and the STARK module (ZisK's STARK verifier, loaded only for a block of a STARK range). It runs when the sidecar,
+  # the verifier or the trie checker changes, because the modules are built from them. The Rust tests check that each build's exports
+  # answer as the sidecar does; then the built files are loaded in Node through the page's own loader and asked the same, their real sizes are bounded
+  # (src/verify/module-size.test.ts), ZisK's own test STARKs (the folder of the pinned ZisK checkout) and this chain's real Blake3 STARKs (prover/fixtures/stark-blake3/) are run through the built STARK module. A module or a fixture folder
+  # that is not there fails the job (VERIFY_WASM_REQUIRED, and the Rust tests read the folder without a skip).
   verify-wasm:
     runs-on: ubuntu-latest
     env:
-      WASM: explorer/verify/target/wasm32-unknown-unknown/release/zk_explorer_verify.wasm
+      WASM: explorer/public/verify/zk_explorer_verify.wasm
+      STARK_WASM: explorer/public/verify/zk_explorer_verify_stark.wasm
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - uses: ./.github/actions/pinned-images
@@ -171,16 +175,38 @@ jobs:
       - run: shellcheck explorer/verify/check-lock-versions.sh explorer/verify/build.sh
       - run: explorer/verify/check-lock-versions.sh
       - run: cargo fmt --check --manifest-path explorer/verify/Cargo.toml
+      # Both builds: the PLONK module (the default) and the STARK module (the `stark` feature).
       - run: cargo clippy --locked --all-targets --manifest-path explorer/verify/Cargo.toml -- -D warnings
+      - run: cargo clippy --locked --all-targets --features stark --manifest-path explorer/verify/Cargo.toml -- -D warnings
       - run: cargo test --locked --manifest-path explorer/verify/Cargo.toml
-      - name: Build for WebAssembly, into the folder the explorer serves it from
+      - run: cargo test --locked --features stark --manifest-path explorer/verify/Cargo.toml
+      - name: Build both modules for WebAssembly, into the folder the explorer serves them from
         run: explorer/verify/build.sh
-      - name: Run the loader's and the block page's tests on the built file, and check the pages' build serves it
+      - name: Find ZisK's own test STARKs, in the checkout of the pinned ZisK that the build made
+        run: |
+          dir=$(cargo metadata --locked --format-version 1 --manifest-path explorer/verify/Cargo.toml | python3 -c 'import json,os,sys; m=json.load(sys.stdin); print(os.path.join(os.path.dirname(next(p["manifest_path"] for p in m["packages"] if p["name"]=="zisk-verifier")), "tests", "fixtures"))')
+          test -s "$dir/blake3_leaf.bin" -a -s "$dir/poseidon1_leaf.bin"
+          echo "ZISK_FIXTURES=$dir" >> "$GITHUB_ENV"
+      - name: Run the loader's and the block page's tests on the built files, and check the pages' build serves them
         run: |
           set -a; . ./PINS; set +a
-          ls -l "$WASM"
-          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e VERIFY_WASM="/repo/$WASM" -v "$PWD:/repo" -w /repo/explorer "$EXPLORER_NODE_IMAGE" \
-            sh -c "npm ci --ignore-scripts && npx vitest run src/verify src/pages/block.test.tsx && npm run build && cmp dist/verify/zk_explorer_verify.wasm verify/target/wasm32-unknown-unknown/release/zk_explorer_verify.wasm"
+          ls -l "$WASM" "$STARK_WASM"
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e VERIFY_WASM="/repo/$WASM" -e VERIFY_STARK_WASM="/repo/$STARK_WASM" -e VERIFY_WASM_REQUIRED=1 -e ZISK_VERIFIER_FIXTURES=/zisk-fixtures \
+            -v "$ZISK_FIXTURES:/zisk-fixtures:ro" -v "$PWD:/repo" -w /repo/explorer "$EXPLORER_NODE_IMAGE" \
+            sh -c "npm ci --ignore-scripts && npx vitest run src/verify src/pages/block.test.tsx && npm run build && cmp dist/verify/zk_explorer_verify.wasm public/verify/zk_explorer_verify.wasm && cmp dist/verify/zk_explorer_verify_stark.wasm public/verify/zk_explorer_verify_stark.wasm"
+
+  # The module's own lockfile (explorer/verify/Cargo.lock) against the RustSec advisory database, with the same pinned cargo-audit, the same script and the
+  # same one ignore as the sidecar's (sidecar/.cargo/audit.toml): warnings are denied, and a scan that could not update the crates.io index fails
+  # instead of passing without the yanked-crate check.
+  verify-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - name: Install cargo-audit 0.23.0 (checked against its SHA-256 before use)
+        run: sidecar/tests/audit-lock.sh install
+      - name: Scan explorer/verify/Cargo.lock, warnings denied
+        working-directory: sidecar
+        run: tests/audit-lock.sh scan ../explorer/verify/Cargo.lock
 
   # The explorer's database: the migrations, the partition maintenance and every server test, against the PostgreSQL that PINS pins (the same image
   # network/explorer-db.sh runs). The tests make a database of their own for each case. EXPLORER_TEST_REQUIRE_DATABASE makes a

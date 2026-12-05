@@ -76,7 +76,10 @@ export interface BlockRecord {
   parentHash: string;
   headerHex: string;
   txsHex: string;
+  /** The wrapped PLONK proof, as hex. Empty for a block proven with the STARK, whose record names the proof by `proofSha256` instead. */
   proofHex: string;
+  /** The SHA-256 of the block's STARK proof (64 lowercase hex digits, no prefix); null for a block with a PLONK proof. The proof is fetched by this hash and checked against it. */
+  proofSha256: string | null;
   /** The two signers of the record: the chain's root of trust. The builder's and the reader's party ids are read and dropped. */
   operator: string;
   confirmer: string;
@@ -117,6 +120,19 @@ const HASH = (s: string) => /^(0x)?[0-9a-f]{64}$/.test(s);
 const HEX = (s: string) => isHexBytes(s, { prefix: "none", empty: false });
 /** Hex that may be empty: a block with no transactions has a txsHex of "", which Daml accepts and the record keeps. */
 const HEX_OR_EMPTY = (s: string) => isHexBytes(s, { prefix: "none" });
+const SHA256 = (s: string) => /^[0-9a-f]{64}$/.test(s);
+
+/**
+ * The proof of a record, as one of its two kinds. A record under the older package has no `proofSha256` (it is absent, or null), and its `proofHex` is the PLONK proof. A record with
+ * `proofSha256` is a STARK block: the hash is 64 lowercase hex digits and `proofHex` is empty, because Daml sends it empty (a record with both has two proofs and is refused).
+ */
+function proofOf(a: Json, updateId: string): { proofHex: string; proofSha256: string | null } {
+  const sha = a.proofSha256;
+  if (sha === undefined || sha === null) return { proofHex: text(a, "proofHex", updateId, HEX), proofSha256: null };
+  if (typeof sha !== "string" || !SHA256(sha)) throw new LedgerError(`the block record in update ${updateId} has a proofSha256 that is not 64 lowercase hex digits`);
+  if (text(a, "proofHex", updateId, HEX_OR_EMPTY) !== "") throw new LedgerError(`the block record in update ${updateId} has a proofSha256 and also proof bytes: a record holds one proof`);
+  return { proofHex: "", proofSha256: sha };
+}
 
 function record(tx: Json, event: Json): BlockRecord {
   const updateId = text(tx, "updateId", "?"), recordTime = text(tx, "recordTime", updateId, (s) => Number.isFinite(Date.parse(s)));
@@ -132,7 +148,7 @@ function record(tx: Json, event: Json): BlockRecord {
   return {
     updateId, offset: whole(tx, "offset", updateId), recordTime, chainId: whole(a, "chainId", updateId), number: whole(a, "number", updateId),
     blockHash: hash("blockHash"), parentHash: hash("parentHash"),
-    headerHex: text(a, "headerHex", updateId, HEX), txsHex: text(a, "txsHex", updateId, HEX_OR_EMPTY), proofHex: text(a, "proofHex", updateId, HEX),
+    headerHex: text(a, "headerHex", updateId, HEX), txsHex: text(a, "txsHex", updateId, HEX_OR_EMPTY), ...proofOf(a, updateId),
     operator: text(a, "operator", updateId), confirmer: text(a, "confirmer", updateId),
     synchronizerId: text(tx, "synchronizerId", updateId),
     effectiveAt: tx.effectiveAt === undefined ? recordTime : text(tx, "effectiveAt", updateId, (s) => Number.isFinite(Date.parse(s))),

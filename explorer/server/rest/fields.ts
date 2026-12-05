@@ -7,7 +7,7 @@ export const pick = <T extends object, K extends keyof T>(o: T, fields: readonly
 
 /** The fields of each answer, and of each object inside one. Nothing else is ever sent: the answers are built field by field, and the API field test holds every object to these lists. */
 export const FIELDS = {
-  status: ["chainId", "chainName", "networkName", "coin", "pins", "ok", "starting", "problems", "evm", "canton", "final", "proving", "latest", "signers", "faucet", "publicRpc", "rpcMinTipWei", "ownTraffic", "swapUrl", "bridgeUrl", "notice", "notices", "indexHead", "indexLag", "deriveCursor", "chainInstance", "paidPath"],
+  status: ["chainId", "chainName", "networkName", "coin", "pins", "ok", "starting", "problems", "evm", "canton", "final", "proving", "latest", "signers", "faucet", "publicRpc", "proofRoute", "rpcMinTipWei", "ownTraffic", "swapUrl", "bridgeUrl", "notice", "notices", "indexHead", "indexLag", "deriveCursor", "chainInstance", "paidPath"],
   /** The paid path in /api/status, while the buy worker is on: the price and the least buy (Canton Coin, plain decimal text), the party to send to, and `open` or `sold out`. */
   paidPath: ["price", "minBuy", "party", "state"],
   coin: ["symbol", "decimals", "logo"],
@@ -25,8 +25,9 @@ export const FIELDS = {
   health: ["status", "instance", "starting", "problems", "checks"],
   healthCheck: ["id", "role", "status", "written", "value", "threshold", "detail", "sinceSeconds", "changedAt", "refreshedAt", "refreshedAgoSeconds", "intervalSeconds", "stale", "elsewhere"],
   /** The current key, as before there were ranges. `keys` is the list of every key and the block it starts at. */
-  pins: ["programVK", "rootC", "file", "keys"],
-  pinsKey: ["fromBlock", "programVK", "rootC", "zisk"],
+  pins: ["programVK", "rootC", "file", "keys", "foldKeys"],
+  pinsKey: ["fromBlock", "programVK", "rootC", "zisk", "kind"],
+  pinsFoldKey: ["fromBlock", "foldRoot"],
   final: ["number", "hash", "timestamp", "recordTime"],
   proving: ["number", "hash", "timestamp"],
   /** One of the newest final blocks, for the home page's list. */
@@ -48,7 +49,7 @@ export const FIELDS = {
   blockLeg: ["block", "legIndex", "txIndex", "logIndex", "kind", "legId", "token", "account", "amount", "txHash", "updateId", "canton"],
   legCanton: ["role", "amount", "instrument", "settledUpdateId", "recipient"],
   legInstrument: ["admin", "id"],
-  canton: ["updateId", "recordTime", "template", "proofBytes", "proof", "hashesMatch", "headerHex", "txsHex", "proofHex"],
+  canton: ["updateId", "recordTime", "template", "proofKind", "proofSha256", "proofBytes", "proof", "hashesMatch", "headerHex", "txsHex", "proofHex"],
   /** The proof's three facts, each of which is a {value, ok} pair. */
   proof: ["programVK", "rootC", "blockHash"],
   fact: ["value", "ok"],
@@ -83,7 +84,7 @@ export const REST_FIELDS = {
   /** One block: what the pages already have, with the legs count, whether stage 2 has derived it, and the producer's times. */
   blockDetail: [...FIELDS.block.filter((f) => f !== "transactions"), "legsCount", "derived", "lifecycle"],
   /** The Canton side of a block as its page shows it: the record's hex is served by /record. */
-  cantonSummary: ["updateId", "recordTime", "template", "proofBytes", "proof", "hashesMatch"],
+  cantonSummary: ["updateId", "recordTime", "template", "proofKind", "proofSha256", "proofBytes", "proof", "hashesMatch"],
   blockLifecycle: ["strategy", "cutReason", "cutAt", "builtAt", "proofStartedAt", "proofEndedAt", "submittedAt", "answeredAt"],
   txItem: ["hash", "block", "index", "timestamp", "from", "to", "value", "nonce", "type", "gasUsed", "gasPrice", "success", "created", "methodId", "tokenMoves", "updateId", "recordTime"],
   /** What a transaction in a list moved in tokens: how many moves (counted to a cap, `more` past it) and the first; the whole object is null while stage 2 has not reached the block. */
@@ -96,7 +97,7 @@ export const REST_FIELDS = {
   /** One transaction: what the pages already have, with the stage 2 fields (null until the block is derived), its place in its block, and the fee caps the sender signed. */
   txDetail: [...FIELDS.tx.filter((f) => f !== "logs"), "derived", "callCount", "revertReason", "index", "maxFeePerGas", "maxPriorityFeePerGas"],
   leg: ["legIndex", "txIndex", "logIndex", "kind", "gateway", "legId", "token", "account", "amount", "canton"],
-  record: ["number", "hash", "contractId", "header", "txs", "proof"],
+  record: ["number", "hash", "contractId", "header", "txs", "proof", "proofSha256"],
   /** `logIndex` is the log's place in its block, as Ethereum counts it; `position` is its place among this transaction's logs. Both are 0-based. */
   log: ["logIndex", "position", "address", "topics", "data", "decoded"],
   rawLog: ["logIndex", "address", "topics", "data"],

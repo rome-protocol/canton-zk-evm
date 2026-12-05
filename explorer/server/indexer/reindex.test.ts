@@ -339,6 +339,58 @@ describe.skipIf(!TEST_URL)("reindex, export, rebuild and the genesis contracts, 
     });
   }, 60_000);
 
+  it("exports and rebuilds a chain with STARK blocks: a line has the proof's hash and no proof bytes, and the rebuilt database is the same", async () => {
+    await inDb(async () => {
+      const key = { fromBlock: 3, programVK: PINS.programVK, rootC: PINS.rootC, zisk: "1.4.0" as const, kind: "stark" as const };
+      const pins = { ...PINS, keys: [...PINS.keys, key], foldKeys: [] };
+      const chain = makeChain([{ txs: 1 }, { txs: 2 }, { txs: 3, stark: true }, { txs: 0, stark: true }]);
+      const poolA = await newDb();
+      const a = createIndexer({ pool: poolA, reads: chain.reads, ledger: chain.ledger, pins, chainId: CHAIN_ID, gateway: GATEWAY, derive: "inline" });
+      opened.push(a);
+      await a.open();
+      await a.runOnce();
+      const file = scratch("records.jsonl");
+      // Every block is in the export: a STARK block has no row in `proofs`, and the export does not leave it out.
+      expect(await exportRecordsToFile(poolA, file)).toBe(4);
+      const lines = readFileSync(file, "utf8").trim().split("\n").slice(1).map((l) => JSON.parse(l) as Record<string, unknown>);
+      expect(lines.map((l) => [l.number, l.proofSha256 ?? null, (l.proofHex as string).length > 0])).toEqual([
+        [1, null, true], [2, null, true], [3, chain.blocks[2]!.record.proofSha256, false], [4, chain.blocks[3]!.record.proofSha256, false],
+      ]);
+      const poolB = await newDb();
+      const dead = () => { throw new Error("Canton is not reachable"); };
+      const ledger = { ...chain.ledger, participantId: dead, ledgerEnd: dead, recordPages: dead } as unknown as typeof chain.ledger;
+      const b = createIndexer({ pool: poolB, reads: chain.reads, ledger, pins, chainId: CHAIN_ID, gateway: GATEWAY, derive: "inline" });
+      opened.push(b);
+      await b.open();
+      expect(await b.rebuild(readRecords(file))).toBe(4);
+      expect(await snapshot(poolB)).toEqual(await snapshot(poolA));
+      expect((await poolB.query("select count(*) as n from proofs")).rows[0].n).toBe("2");
+    });
+  }, 60_000);
+
+  it("reads an export of before the STARK as it was, and refuses a line that holds both a hash and proof bytes", async () => {
+    await inDb(async () => {
+      const chain = makeChain(SHAPES);
+      const pool = await newDb();
+      await (await open(pool, chain)).runOnce();
+      const file = scratch("records.jsonl");
+      await exportRecordsToFile(pool, file);
+      const lines = readFileSync(file, "utf8").trim().split("\n");
+      // A line of an older export has no proofSha256 field and reads with null.
+      const older = scratch("older.jsonl");
+      writeFileSync(older, lines.slice(0, 2).map((l, i) => (i === 0 ? l : JSON.stringify((({ proofSha256: _gone, ...rest }) => rest)(JSON.parse(l))))).join("\n") + "\n");
+      const read: unknown[] = [];
+      for await (const r of readRecords(older)) read.push(r);
+      expect(read[1]).toMatchObject({ number: 1, proofSha256: null });
+      const both = scratch("both.jsonl");
+      writeFileSync(both, [lines[0], JSON.stringify({ ...JSON.parse(lines[1]!), proofSha256: "ab".repeat(32) })].join("\n") + "\n");
+      await expect((async () => { for await (const _ of readRecords(both)) { /* read */ } })()).rejects.toThrow(/holds no proofHex/);
+      const badHash = scratch("bad.jsonl");
+      writeFileSync(badHash, [lines[0], JSON.stringify({ ...JSON.parse(lines[1]!), proofSha256: "AB", proofHex: "" })].join("\n") + "\n");
+      await expect((async () => { for await (const _ of readRecords(badHash)) { /* read */ } })()).rejects.toThrow(/proofSha256 is not 64 lowercase hex digits/);
+    });
+  }, 60_000);
+
   it("rebuilds on a database that is ahead of the file without moving its cursor back, and still checks the hashes", async () => {
     await inDb(async () => {
       const chain = makeChain(SHAPES);

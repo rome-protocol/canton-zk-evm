@@ -96,8 +96,10 @@ table block_records
   column header bytea not null
   column txs bytea not null
   column contract_id text not null
+  column proof_sha256 bytea
   constraint block_records_number_fkey FOREIGN KEY (number) REFERENCES blocks(number)
   constraint block_records_pkey PRIMARY KEY (number)
+  constraint block_records_proof_sha256_check CHECK ((length(proof_sha256) = 32))
   CREATE UNIQUE INDEX block_records_pkey ON public.block_records USING btree (number)
 
 table blocks
