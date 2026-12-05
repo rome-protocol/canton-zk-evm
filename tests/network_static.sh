@@ -105,7 +105,9 @@ grep -q 'network/sync_reth.py' "$R" || fail "restart.sh does not check Canton's 
 [ "$(grep -n 'sidecar-\$port\|run.sh" resume' "$R" | head -1 | grep -c sidecar)" = 1 ] || fail "restart.sh starts Canton before the sidecars"
 # A restart keeps the chain's own keys and ZisK release: the sidecars (local, or the external one through its record) read guest.txt, never the recorded session.
 grep -q 'CZE_SESSION_FILE="$NET/guest.txt" "$ROOT/network/external/sidecar.sh" start' "$R" || fail "restart.sh starts the external sidecar from something other than the chain's guest.txt"
-grep -q 'ZISK_RELEASE=$(guest zisk)' "$R" && grep -q -- '--zisk-release "$ZISK_RELEASE"' "$R" || fail "restart.sh does not start the sidecars under the release recorded in guest.txt"
+grep -q 'sidecar_key_args "$NET/guest.txt"' "$R" && grep -q -- '"${SIDECAR_KEY_ARGS\[@\]}" --listen' "$R" || fail "restart.sh does not start the sidecars on the keys, release and kind recorded in guest.txt"
+grep -q 'sidecar_key_args "$rec"' "$ROOT/network/external/sidecar.sh" && grep -q -- '"${SIDECAR_KEY_ARGS\[@\]}" --listen' "$ROOT/network/external/sidecar.sh" || fail "sidecar.sh does not start the sidecar on the keys of its record"
+grep -q "sed -n 's/^zisk=//p'" "$ROOT/network/sidecar-keys.sh" && grep -q 'has no zisk= line' "$ROOT/network/sidecar-keys.sh" || fail "network/sidecar-keys.sh does not read the release from zisk= and refuse a record without one"
 grep -q 'echo "zisk=$ZISK_VERSION" >> "$NET/guest.txt"' "$ROOT/network/up.sh" || fail "up.sh does not record the chain's ZisK release in guest.txt"
 grep -q 'CZE_SESSION_FILE="$NET/guest.txt" "$ROOT/network/external/sidecar.sh" start' "$ROOT/network/up.sh" || fail "up.sh starts the external sidecar from something other than the chain's guest.txt"
 # It refuses to run without a persistent chain, and says how to make one.
@@ -258,7 +260,7 @@ line=$("$X/participant-config.sh" 172.17.0.1 8085)
 "$X/participant-config.sh" 'x"y' 8085 >/dev/null 2>&1 && fail "participant-config.sh took an address with a quote"
 "$X/participant-config.sh" 127.0.0.1 99999999 >/dev/null 2>&1 && fail "participant-config.sh took a port that is not one"
 # The lone sidecar: the recorded keys, loopback by default, a pid file down.sh finds, no reth, no container.
-grep -q 'session.txt' "$X/sidecar.sh" && grep -q -- '--program-vk "$PROGRAM_VK" --root-c "$ROOT_C"' "$X/sidecar.sh" || fail "sidecar.sh does not pin the recorded program key and root key"
+grep -q 'session.txt' "$X/sidecar.sh" && grep -q -- '--program-vk "$pvk" --root-c "$rootc"' "$ROOT/network/sidecar-keys.sh" || fail "sidecar.sh does not pin the recorded program key and root key"
 grep -q 'CZE_SIDECAR_LISTEN:-127.0.0.1:8085' "$X/sidecar.sh" || fail "sidecar.sh does not listen on 127.0.0.1 by default"
 grep -q 'sidecar-\$port.pid' "$X/sidecar.sh" || fail "sidecar.sh does not keep its pid where down.sh looks"
 ! grep -qE 'docker|reth' "$X/sidecar.sh" || fail "sidecar.sh starts something other than the sidecar"
