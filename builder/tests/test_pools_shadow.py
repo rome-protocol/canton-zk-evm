@@ -8,6 +8,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
+import archive as ar
 import builder as b
 import provers as pv
 import shadow as sh
@@ -186,6 +187,37 @@ class PoolsAtAnyDepth:
         self.commit_one(s2, p2, N)
         self.assertEqual([x for e in ("proof_queued", "proof_started", "proof_ended") for x in self.lines(s2, e) if "pool" in x], [])
 
+    def idle_head_reads(self, s, p, steps=20):
+        """How many times the ledger's head is read by `steps` steps with nothing in the pool and nothing in flight."""
+        real = b.Ledger.head
+        p.empty_every = 0   # no heartbeat block: nothing is cut, so nothing but the gate could read the head
+        with mock.patch.object(b.Ledger, "head", autospec=True, side_effect=real) as spy:
+            for _ in range(steps):
+                p.step()
+        return spy.call_count
+
+    def test_an_idle_loop_with_two_pools_reads_the_head_no_more_often_than_with_one(self):
+        for plonk, stark in (((A,), (B_,)), ((A, "http://127.0.0.1:7005"), (B_,)), ((A,), (B_, "http://127.0.0.1:7004")),
+                             ((A, "http://127.0.0.1:7005"), (B_, "http://127.0.0.1:7004"))):
+            with self.subTest(plonk=len(plonk), stark=len(stark)):
+                one = self.started(pool={ALICE: []}, from_block=N + 1)
+                one.cfg.pool = one.cfg.stark_pool = None
+                reads_one = self.idle_head_reads(one, self.producer(one, **self.kw))
+                two = self.started(pool={ALICE: []}, from_block=N + 1)
+                self.pools(two, plonk=plonk, stark=stark)
+                reads_two = self.idle_head_reads(two, self.producer(two, **self.kw))
+                self.assertEqual(reads_one, 0)
+                self.assertLessEqual(reads_two, 1 if len(plonk) + len(stark) > 2 else reads_one)   # one read at the start when a pool has two provers, kept after that; none otherwise
+
+    def test_the_pool_of_the_next_block_is_read_again_after_a_block_commits(self):
+        s = self.started(pool={}, from_block=N + 1)
+        self.pools(s, plonk=(A, "http://127.0.0.1:7005"), stark=(B_,))
+        p = self.producer(s, **self.kw)
+        self.assertIs(p.next_pool(), s.cfg.pool)   # block N is PLONK
+        self.commit_one(s, p, N)
+        self.assertIs(p.next_pool(), s.cfg.stark_pool)   # block N + 1 is STARK: the kept answer is dropped by the commit
+        self.assertIs(p.next_pool(), s.cfg.stark_pool)
+
     def test_the_status_lists_the_stark_provers_only_when_one_has_no_ready_worker_or_there_are_two(self):
         s = self.started(pool={}, from_block=N)
         self.pools(s, plonk=(A,), stark=(B_, "http://127.0.0.1:7004"))
@@ -212,6 +244,8 @@ class PoolsAtDepth2(PoolsAtAnyDepth, Rig):
         s.reth.pool[ALICE] = [tx(ALICE, 0)]
         self.drive(p, lambda: len(self.lines(s, "cut")) == 1)
         s.reth.pool[BOB] = [tx(BOB, 0)]
+        self.assertEqual([e.state for e in p.flight], ["proving"])   # block N - 1 is on the only PLONK prover
+        self.assertIsNone(p.cut_blocked())   # and the next block, a STARK block, may be cut: its own pool has a free prover
         self.drive(p, lambda: self.committed() == [N, N + 1])
         self.assertEqual([x["in_flight_at_cut"] for x in self.lines(s, "cut")], [0, 1])   # one PLONK and one STARK prover: two blocks at once
         self.assertEqual(sorted(self.jobs()), sorted([(tag(A), "plonk"), (tag(B_), "stark")]))
@@ -367,7 +401,14 @@ class Shadowed(Rig):
             self.addCleanup(side.close)
         self.token = Path(s.dir) / "push.token"
         self.token.write_text(TOKEN + "\n")
+        self.confirmer = FakeSidecar(self.store)   # a confirmer's sidecar, which a block's own STARK proof is pushed to (--proof-push-url) and a shadow proof never is
+        self.addCleanup(self.confirmer.close)
+        s.cfg.proof_push_urls, s.cfg.proof_push_token_file = (self.confirmer.url,), str(self.token)
+        s.cfg.archive = ar.Archive(PUT, s.cfg.proof_push_urls, s.cfg.proof_push_token_file, retry_start=0.01)
         return s
+
+    def assertConfirmerUntouched(self):
+        self.assertEqual((self.confirmer.puts, self.confirmer.calls, self.confirmer.other), ([], [], []))
 
     def shadow(self, s, every=1, stark_from=None, **k):
         s.cfg.shadow = sh.Shadow(pv.Prover("shadow", SHADOW), every, s.cfg.prove_cmd, lambda h: b.stark_proof_check(s.cfg, h), s.cfg.archive, self.put_side.url,
@@ -423,7 +464,15 @@ class TheShadowJob(Shadowed):
         self.assertIn(s.ledger.submitted[0]["commands"][0]["ExerciseCommand"]["choiceArgument"]["headerHex"], verify)   # the line carries the block's own header
         self.assertEqual(self.jobs(), [("none", "plonk"), (tag(SHADOW), "stark")])   # the shadow job asks for the STARK kind of the same block, on its own coordinator
         self.assertEqual(self.put_side.other + self.verify_side.other, [])
+        self.assertConfirmerUntouched()   # a shadow proof is never pushed to a confirmer, where no checkpoint would ever evict it
         self.assertEqual([p_.name for p_ in Path(s.cfg.work_dir).glob("shadow-*")], [])   # the job's folder is gone
+
+    def test_the_rigs_confirmer_url_is_the_one_a_blocks_own_stark_proof_is_pushed_to(self):
+        s = self.started()
+        s.cfg.stark_from = N   # no shadow: the block itself is a STARK block
+        p = self.producer(s)
+        self.commit(s, p, 0)
+        self.assertEqual(len(self.confirmer.puts), 1)
 
     def test_a_shadow_proof_of_the_same_input_is_the_blocks_proof(self):
         s = self.started()
@@ -486,6 +535,7 @@ class TheShadowJob(Shadowed):
         self.assertEqual(line["outcome"], "wrong_block")
         self.assertIsInstance(line["seconds"], float)
         self.assertEqual((self.shadow_objects(), self.put_side.puts, self.verify_side.calls), ([], [], []))   # not archived, pushed or verified
+        self.assertConfirmerUntouched()
         self.assertEqual(len(s.ledger.submitted), 1)
 
     def test_a_proof_the_check_refuses_is_a_failure(self):
@@ -508,6 +558,8 @@ class TheShadowJob(Shadowed):
         (line,) = self.settle(s, p)
         self.assertEqual(line["event"], "shadow_fail")
         self.assertIn("the scratch sidecar refused the proof: no the proof does not verify", line["reason"])
+        self.assertEqual(len(self.put_side.puts), 1)   # the proof reached the scratch sidecar before it said no, and still no confirmer saw it
+        self.assertConfirmerUntouched()
 
     def test_an_answer_with_a_field_unlike_the_committed_blocks_is_a_failure(self):
         s = self.started()

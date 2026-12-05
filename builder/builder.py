@@ -5059,6 +5059,7 @@ class Producer:
         self.open_read = None             # when it was last read (or tried); None: not yet
         self.open_dirty = False           # a block with legs committed since: it is read again at the next step
         self.open_warned = False          # the "cannot read" line is printed once until a read works
+        self.pool_kind: tuple | None = None   # (`pool_marker`, the kind of the next block) as last read with nothing in flight; see `next_pool`
         self.started = self.last_block_at = self.last_written = self.clock()
         self.committed = self.refused = self.unknown = self.failures = self.refusals_in_row = 0
         self.last_committed = self.last_error = None
@@ -5177,18 +5178,32 @@ class Producer:
         for line in self.cfg.shadow.drain():
             self.journal.event(line.pop("event"), **line)
 
+    def pool_marker(self):
+        """What the next block's number and chain record depend on while nothing is in flight: the last block this process saw Canton commit."""
+        c = self.last_committed
+        return (c["number"], c["hash"]) if c else None
+
     def next_pool(self):
         """The pool the next block would go to (`pool_for`): with `--stark-prover` it depends on the block's kind, which is read from the chain record and the
-        number the block would get. Without it, the pool, with no look at Canton."""
+        number the block would get. Without it, the pool, with no look at Canton. A block in flight gives both; with nothing in flight the answer matters
+        only when a pool has two or more provers (the gate counts up provers), and then Canton's head is read once and kept until this process sees
+        a block commit, so an idle loop reads nothing."""
         cfg = self.cfg
         if cfg.stark_pool is None:
             return cfg.pool
-        try:
-            flight = getattr(self, "flight", None)
-            chain = flight[-1].built.chain if flight else Ledger(cfg).head()
-            return pool_for(cfg, proof_kind(cfg, chain, self.next_number()))
-        except Exception:   # a read that fails is the cut's own to report; the gate only asks which pool, and the number decides when the record is not known
-            return cfg.pool
+        flight = getattr(self, "flight", None)
+        if flight:
+            return pool_for(cfg, proof_kind(cfg, flight[-1].built.chain, flight[-1].number + 1))
+        if not any(p is not None and p.managed for p in (cfg.pool, cfg.stark_pool)):
+            return cfg.pool   # one prover each, and the gate has nothing in flight to count: both pools answer the same
+        marker = self.pool_marker()
+        if self.pool_kind is None or self.pool_kind[0] != marker:
+            try:
+                chain = Ledger(cfg).head()
+                self.pool_kind = (marker, proof_kind(cfg, chain, int(chain["headNumber"]) + 1))
+            except Exception:   # a read that fails is the cut's own to report; the gate only asks which pool, and the number decides when the record is not known
+                return cfg.pool
+        return pool_for(cfg, self.pool_kind[1])
 
     def abandon(self) -> None:
         """What the run leaves behind when it ends: nothing at one block at a time (the block in progress finished)."""
@@ -5828,6 +5843,9 @@ class Pipeline(Producer):
 
     def next_number(self) -> int:
         return self.flight[-1].number + 1 if self.flight else super().next_number()
+
+    def pool_marker(self):
+        return self.last
 
     def cut_blocked(self) -> str | None:
         if self.head_fault:
