@@ -383,7 +383,10 @@ impl Store {
         let due: Vec<[u8; 32]> = inner
             .entries
             .iter()
-            .filter(|(_, e)| e.covered_at.is_some_and(|at| at.saturating_add(margin) <= now))
+            .filter(|(_, e)| {
+                e.covered_at
+                    .is_some_and(|at| at.saturating_add(margin) <= now)
+            })
             .map(|(sha, _)| *sha)
             .collect();
         for sha in &due {
@@ -416,7 +419,8 @@ impl Store {
             text += &format!("covered {at}\n");
         }
         let tmp = self.cfg.dir.join(format!("{}.meta.tmp", hex(sha)));
-        let done = fs::write(&tmp, text).and_then(|()| fs::rename(&tmp, meta_path(&self.cfg.dir, sha)));
+        let done =
+            fs::write(&tmp, text).and_then(|()| fs::rename(&tmp, meta_path(&self.cfg.dir, sha)));
         if let Err(e) = done {
             let _ = fs::remove_file(&tmp);
             self.alarm(&format!("cannot write a proof's record: {e}"));

@@ -201,7 +201,10 @@ pub fn serve(server: tiny_http::Server, routes: Arc<PutRoutes>) {
                 .find(|h| h.field.equiv("Authorization"))
                 .map(|h| h.value.to_string());
             let length = request.body_length().map(|n| n as u64);
-            let (method, url) = (request.method().as_str().to_string(), request.url().to_string());
+            let (method, url) = (
+                request.method().as_str().to_string(),
+                request.url().to_string(),
+            );
             let reply = routes.handle(
                 &method,
                 &url,
@@ -345,17 +348,19 @@ impl ProofSettings {
                     .parse()
                     .ok()
                     .filter(|c| *c >= MAX_PROOF_BYTES as u64)
-                    .ok_or_else(|| format!("--proof-store-cap {v:?} is not a number of bytes of at least 1048576"))?;
+                    .ok_or_else(|| {
+                        format!(
+                            "--proof-store-cap {v:?} is not a number of bytes of at least 1048576"
+                        )
+                    })?;
                 self.cap = Some(cap);
             }
             "--proof-put-token-file" => self.token_file = Some(PathBuf::from(value()?)),
             "--proof-fetch-budget-ms" => {
                 let v = value()?;
-                let ms: u64 = v
-                    .parse()
-                    .ok()
-                    .filter(|m| *m > 0)
-                    .ok_or_else(|| format!("--proof-fetch-budget-ms {v:?} is not a number of milliseconds above 0"))?;
+                let ms: u64 = v.parse().ok().filter(|m| *m > 0).ok_or_else(|| {
+                    format!("--proof-fetch-budget-ms {v:?} is not a number of milliseconds above 0")
+                })?;
                 self.budget = Duration::from_millis(ms);
             }
             "--proof-retention-after-checkpoint" => {
@@ -372,11 +377,9 @@ impl ProofSettings {
             "--serve-proofs" => self.serve_proofs = true,
             "--proof-put-rate-per-minute" => {
                 let v = value()?;
-                self.rate = v
-                    .parse()
-                    .ok()
-                    .filter(|r| *r > 0)
-                    .ok_or_else(|| format!("--proof-put-rate-per-minute {v:?} is not a number above 0"))?;
+                self.rate = v.parse().ok().filter(|r| *r > 0).ok_or_else(|| {
+                    format!("--proof-put-rate-per-minute {v:?} is not a number above 0")
+                })?;
             }
             _ => return Ok(false),
         }
@@ -408,7 +411,9 @@ impl ProofSettings {
             return Err("the proof flags need --proof-store and --proof-store-cap".into());
         }
         if self.put_listen.is_none() && self.sources.is_empty() {
-            return Err("--proof-store needs --proof-put-listen or at least one --proof-source".into());
+            return Err(
+                "--proof-store needs --proof-put-listen or at least one --proof-source".into(),
+            );
         }
         match &self.put_listen {
             Some(addr) => {
@@ -419,10 +424,15 @@ impl ProofSettings {
             }
             None => {
                 if self.token_file.is_some() {
-                    return Err("--proof-put-token-file does nothing without --proof-put-listen".into());
+                    return Err(
+                        "--proof-put-token-file does nothing without --proof-put-listen".into(),
+                    );
                 }
                 if self.serve_proofs {
-                    return Err("--serve-proofs is served on the put listener: it needs --proof-put-listen".into());
+                    return Err(
+                        "--serve-proofs is served on the put listener: it needs --proof-put-listen"
+                            .into(),
+                    );
                 }
             }
         }
@@ -486,16 +496,21 @@ impl ProofSettings {
 /// The bearer token in a file: its text without the line end. At least 16 bytes. A file that
 /// other users can read gets a warning.
 fn read_token(path: &std::path::Path) -> Result<Vec<u8>, String> {
-    let raw = std::fs::read(path).map_err(|e| format!("cannot read the token file {path:?}: {e}"))?;
+    let raw =
+        std::fs::read(path).map_err(|e| format!("cannot read the token file {path:?}: {e}"))?;
     let bearer = raw.trim_ascii_end();
     if bearer.len() < MIN_BEARER_LEN {
-        return Err(format!("the token in {path:?} is shorter than {MIN_BEARER_LEN} bytes"));
+        return Err(format!(
+            "the token in {path:?} is shorter than {MIN_BEARER_LEN} bytes"
+        ));
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         if std::fs::metadata(path).is_ok_and(|m| m.permissions().mode() & 0o077 != 0) {
-            eprintln!("warning: the token file {path:?} can be read by other users; make it mode 0600");
+            eprintln!(
+                "warning: the token file {path:?} can be read by other users; make it mode 0600"
+            );
         }
     }
     Ok(bearer.to_vec())
