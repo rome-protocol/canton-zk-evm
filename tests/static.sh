@@ -70,6 +70,32 @@ session_fact() { grep -E "^$1=" "$ROOT/prover/fixtures/session.txt" | cut -d= -f
 [ "$(session_fact rootC)" = "$GUEST_ROOT_C" ] || fail "rootC in prover/fixtures/session.txt is not GUEST_ROOT_C in PINS"
 [ "$(session_fact elf_sha256)" = "$GUEST_ELF_SHA256" ] || fail "elf_sha256 in prover/fixtures/session.txt is not GUEST_ELF_SHA256 in PINS"
 [ "$(session_fact rulesHash)" = "$(tr -d '\n' < "$ROOT/guest/fixtures/rules-hash.txt")" ] || fail "rulesHash in prover/fixtures/session.txt is not guest/fixtures/rules-hash.txt"
+# The same guest under the Blake3 key: its pair is a new pair of PINS beside today's (which stay what the recorded session holds, above), and it is the record's
+# (prover/fixtures/blake3-key.txt) and the fold circuit's (fold/PINS, which holds the same two values and the same archive).
+for k in GUEST_PROGRAM_VK_BLAKE3 BLAKE3_ROOT_C; do [[ ${!k:-} =~ ^0x[0-9a-f]{64}$ ]] || fail "$k is missing from PINS or is not 0x and 64 hex digits"; done
+[ "$GUEST_PROGRAM_VK_BLAKE3" != "$GUEST_PROGRAM_VK" ] || fail "GUEST_PROGRAM_VK_BLAKE3 is GUEST_PROGRAM_VK: a program key carries its hash mode"
+[ "$BLAKE3_ROOT_C" != "$GUEST_ROOT_C" ] || fail "BLAKE3_ROOT_C is GUEST_ROOT_C: the Blake3 final circuit is not the PLONK one"
+b3_fact() { grep -E "^$1=" "$ROOT/prover/fixtures/blake3-key.txt" | cut -d= -f2-; }
+[ "$(b3_fact programVK)" = "$GUEST_PROGRAM_VK_BLAKE3" ] || fail "programVK in prover/fixtures/blake3-key.txt is not GUEST_PROGRAM_VK_BLAKE3 in PINS"
+[ "$(b3_fact rootC)" = "$BLAKE3_ROOT_C" ] || fail "rootC in prover/fixtures/blake3-key.txt is not BLAKE3_ROOT_C in PINS"
+[ "$(b3_fact elf_sha256)" = "$GUEST_ELF_SHA256" ] || fail "elf_sha256 in prover/fixtures/blake3-key.txt is not GUEST_ELF_SHA256 in PINS"
+fold_pin() { grep -E "^$1=" "$ROOT/fold/PINS" | cut -d= -f2-; }
+[ "$(fold_pin FOLD_PROGRAM_VK)" = "$GUEST_PROGRAM_VK_BLAKE3" ] || fail "FOLD_PROGRAM_VK in fold/PINS is not GUEST_PROGRAM_VK_BLAKE3 in PINS"
+[ "$(fold_pin FOLD_LEAF_ROOT_C)" = "$BLAKE3_ROOT_C" ] || fail "FOLD_LEAF_ROOT_C in fold/PINS is not BLAKE3_ROOT_C in PINS"
+[ "$(fold_pin FOLD_BLAKE3_SETUP_SHA256)" = "$ZISK_BLAKE3_SETUP_SHA256" ] || fail "FOLD_BLAKE3_SETUP_SHA256 in fold/PINS is not ZISK_BLAKE3_SETUP_SHA256 in PINS"
+# The switch recipe (network/README.md, "Switching the proof kind") is there, gives the STARK range its own pair and the pair change its timing, and makes no claim beyond how to switch.
+RECIPE=$(awk '/^## Switching the proof kind$/{on=1; next} on && /^## /{exit} on' "$ROOT/network/README.md")
+[ -n "$RECIPE" ] || fail 'network/README.md has no section "Switching the proof kind"'
+# shellcheck disable=SC2016
+for want in '--key $PVK:$ROOTC:1.4.0@..$N --key $BVK:$BROOTC:1.4.0-stark@$N..' 'GUEST_PROGRAM_VK_BLAKE3' 'BLAKE3_ROOT_C' '--pause-at' 'pause-at-N.release' '--program-step propose' '--program-step accept' 'after block N-1 has committed and before block N' '`log` argument' 'zisk@N=1.4.0-stark' 'sidecar.sh keys'; do
+  grep -qF -- "$want" <<<"$RECIPE" || fail "the switch recipe does not say: $want"
+done
+! grep -qiE 'quantum|post-quantum' <<<"$RECIPE" || fail "the switch recipe makes a claim about more than how to switch"
+! grep -qE -- '--program-vk 0x|--root-c 0x' <<<"$RECIPE" || fail "the switch recipe gives setup.py a 0x value (it takes 64 lowercase hex digits without it)"
+# Every shipped line of the recipe keeps to the public-repository rule: no host, cloud or internal name.
+! grep -qiE 'gcloud|ostia-prover|devnet-ostia|testnet-ostia|rome-ops|internal' <<<"$RECIPE" || fail "the switch recipe names a host, a cloud tool or an internal repository"
+# Today's three lines stay, each once, and the new two are each there once.
+for k in GUEST_PROGRAM_VK GUEST_ROOT_C ZISK_VADCOP_FINAL_VK_SHA256 GUEST_PROGRAM_VK_BLAKE3 BLAKE3_ROOT_C; do [ "$(grep -c "^$k=" "$ROOT/PINS")" = 1 ] || fail "$k is not in PINS exactly once"; done
 
 # The Canton and Daml toolchain is pinned by content: a SHA-256 for the Canton tarball and jar, the dpm program, the SDK manifest and the compiler's registry manifest.
 for k in CANTON_TARBALL_SHA256 CANTON_JAR_SHA256 DPM_LINUX_AMD64_SHA256 DAML_SDK_MANIFEST_SHA256 DAMLC_LINUX_AMD64_MANIFEST_SHA256; do
