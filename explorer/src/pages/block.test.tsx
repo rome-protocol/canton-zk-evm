@@ -211,7 +211,7 @@ describe("the block page, for a final block", () => {
     });
 
     it("links to no proof when the route is off, or when the server does not say: the link would be a 404", async () => {
-      for (const st of [status({ proofRoute: false }), status()]) {
+      for (const st of [status({ proofRoute: false }), status({ proofRoute: undefined })]) {
         await open(stark(), st);
         const facts = within(screen.getByRole("group", { name: "The block's proof" }));
         expect(row(facts, "SHA-256")).toHaveTextContent(SHA);
