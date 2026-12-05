@@ -97,6 +97,11 @@ done
 for want in 'build-guest.sh <the chain' 'ZISK_KEY_FAMILY=blake3' "the chain's own guest" "only for a chain built from \`network/genesis.json\`" 'The roots are the same for every guest'; do
   grep -qF -- "$want" <<<"$RECIPE" || fail "the switch recipe does not say where the chain's own keys come from: $want"
 done
+# The recipe gives the archive's read address to both readers of it: every confirming sidecar (--proof-source, so a push that does not reach it is pulled) and the explorer (PROOF_SOURCE, which turns on /api/proof).
+# shellcheck disable=SC2016
+for want in '--proof-source https://<base>/leaf/{sha2}/{sha}' 'PROOF_SOURCE=https://<base>/leaf/{sha2}/{sha}' '`proofRoute`'; do
+  grep -qF -- "$want" <<<"$RECIPE" || fail "the switch recipe does not give the archive's read address: $want"
+done
 ! grep -qE 'are the four values of .PINS' <<<"$RECIPE" || fail "the switch recipe takes the chain's keys from PINS (they are the default genesis guest's)"
 # Today's three lines stay, each once, and the new two are each there once.
 for k in GUEST_PROGRAM_VK GUEST_ROOT_C ZISK_VADCOP_FINAL_VK_SHA256 GUEST_PROGRAM_VK_BLAKE3 BLAKE3_ROOT_C; do [ "$(grep -c "^$k=" "$ROOT/PINS")" = 1 ] || fail "$k is not in PINS exactly once"; done
