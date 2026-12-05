@@ -37,10 +37,12 @@ def free_provers(in_flight: list, provers: int) -> int:
     return max(0, provers - sum(1 for b in in_flight if b.state in (BUILT, PROVING)))
 
 
-def why_not_cut(max_in_flight: int, in_flight: list, provers: int, any_up: bool = True, in_doubt: bool = False, one_at_a_time: str | None = None) -> str | None:
+def why_not_cut(max_in_flight: int, in_flight: list, provers: int, any_up: bool = True, in_doubt: bool = False, one_at_a_time: str | None = None,
+                same_pool: list | None = None) -> str | None:
     """Why no block is cut now, or None when one may be. A block is cut only when fewer than `max_in_flight` are in flight, a prover is up and
     free, no command is in doubt and no block in flight has failed: the block goes straight to a prover, and the EVM is never more than
-    `max_in_flight` blocks ahead of Canton. `one_at_a_time` (a reason) says the producer is in a mode that cuts only with nothing in flight."""
+    `max_in_flight` blocks ahead of Canton. `one_at_a_time` (a reason) says the producer is in a mode that cuts only with nothing in flight. `same_pool`: with a pool of
+    provers for each kind of proof, the blocks in flight that the next block's own pool has (`provers` are that pool's); None: all of them, as with one pool."""
     if len(in_flight) >= max_in_flight:
         return "the most blocks are in flight"
     if in_doubt:
@@ -51,6 +53,6 @@ def why_not_cut(max_in_flight: int, in_flight: list, provers: int, any_up: bool 
         return "a block in flight has failed"
     if not any_up:
         return "no prover is up"
-    if not free_provers(in_flight, provers):
+    if not free_provers(in_flight if same_pool is None else same_pool, provers):
         return "no prover is free"
     return None
