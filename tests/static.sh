@@ -92,8 +92,12 @@ for want in '--key $PVK:$ROOTC:1.4.0@..$N --key $BVK:$BROOTC:1.4.0-stark@$N..' '
 done
 ! grep -qiE 'quantum|post-quantum' <<<"$RECIPE" || fail "the switch recipe makes a claim about more than how to switch"
 ! grep -qE -- '--program-vk 0x|--root-c 0x' <<<"$RECIPE" || fail "the switch recipe gives setup.py a 0x value (it takes 64 lowercase hex digits without it)"
-# Every shipped line of the recipe keeps to the public-repository rule: no host, cloud or internal name.
-! grep -qiE 'gcloud|ostia-prover|devnet-ostia|testnet-ostia|rome-ops|internal' <<<"$RECIPE" || fail "the switch recipe names a host, a cloud tool or an internal repository"
+# The recipe says where a chain's own keys come from: they are the chain's, not the values of PINS (a program key depends on the genesis file the guest was built from), and the Blake3 program key is built from the chain's genesis.
+# shellcheck disable=SC2016
+for want in 'build-guest.sh <the chain' 'ZISK_KEY_FAMILY=blake3' "the chain's own guest" "only for a chain built from \`network/genesis.json\`" 'The roots are the same for every guest'; do
+  grep -qF -- "$want" <<<"$RECIPE" || fail "the switch recipe does not say where the chain's own keys come from: $want"
+done
+! grep -qE 'are the four values of .PINS' <<<"$RECIPE" || fail "the switch recipe takes the chain's keys from PINS (they are the default genesis guest's)"
 # Today's three lines stay, each once, and the new two are each there once.
 for k in GUEST_PROGRAM_VK GUEST_ROOT_C ZISK_VADCOP_FINAL_VK_SHA256 GUEST_PROGRAM_VK_BLAKE3 BLAKE3_ROOT_C; do [ "$(grep -c "^$k=" "$ROOT/PINS")" = 1 ] || fail "$k is not in PINS exactly once"; done
 

@@ -343,6 +343,39 @@ zisk=1.4.0-alpha
 key=$B1:$B2:1.4.0@..500
 key=$B1:$B2:1.4.0-stark@500..
 "
+# Each half of the guard on each side: the program key alone or the root alone of the other family's pair is enough to refuse.
+refuses "a PLONK key= line with the Blake3 root" "programVK=0x$P1
+rootC=0x$P2
+zisk=1.4.0-alpha
+key=$P1:$B2:1.4.0@..500
+key=$B1:$B2:1.4.0-stark@500..
+"
+refuses "a PLONK key= line with the Blake3 program key" "programVK=0x$P1
+rootC=0x$P2
+zisk=1.4.0-alpha
+key=$B1:$P2:1.4.0@..500
+key=$B1:$B2:1.4.0-stark@500..
+"
+refuses "a STARK key= line with the PLONK root" "programVK=0x$P1
+rootC=0x$P2
+zisk=1.4.0-alpha
+key=$P1:$P2:1.4.0@..500
+key=$B1:$P2:1.4.0-stark@500..
+"
+refuses "a STARK key= line with the PLONK program key" "programVK=0x$P1
+rootC=0x$P2
+zisk=1.4.0-alpha
+key=$P1:$P2:1.4.0@..500
+key=$P1:$B2:1.4.0-stark@500..
+"
+# A chain built from another genesis has its own program keys (the roots are the same for every guest): its two ranges are accepted, though neither program key is one of PINS.
+CK=$(printf 'c1%.0s' $(seq 32)); CB=$(printf 'd2%.0s' $(seq 32))
+expect_args "the switch's two ranges of a chain with its own guest" "programVK=0x$CK
+rootC=0x$P2
+zisk=1.4.0-alpha
+key=$CK:$P2:1.4.0@..500
+key=$CB:$B2:1.4.0-stark@500..
+" "--key $CK:$P2:1.4.0@..500 --key $CB:$B2:1.4.0-stark@500.. --listen $L"
 refuses "a fold kind in zisk=" "programVK=0x$B1
 rootC=0x$B2
 zisk=1.4.0-fold+$FOLD
