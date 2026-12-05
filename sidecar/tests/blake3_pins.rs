@@ -79,8 +79,8 @@ fn a_block_is_answered_by_its_range_under_the_two_pairs() {
     assert!(
         answer.starts_with(&format!(
             "ok {} {} {}",
-            pin("GUEST_PROGRAM_VK_BLAKE3")[2..],
-            pin("BLAKE3_ROOT_C")[2..],
+            &pin("GUEST_PROGRAM_VK_BLAKE3")[2..],
+            &pin("BLAKE3_ROOT_C")[2..],
             hex(&b.hash)
         )),
         "{answer}"
