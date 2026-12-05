@@ -22,7 +22,7 @@ FAKE_TOKENS = {"admin": "tok-admin-1", "operator": "tok-operator-2", "confirmer"
 class FakeParticipant:
     """What setup.py touches: packages, parties, users and their rights, the chain's two templates. `calls` lists (method, path, authorization)."""
     def __init__(self, packages=(), vetting=True):
-        self.packages, self.vetting, self.parties, self.users, self.contracts, self.calls = list(packages), vetting, [], {}, {"ZkChain": [], "ChainProposal": [], "GasCapProposal": [], "ProgramProposal": [], "ChangeDelayProposal": [], "LegLimitsProposal": [], "RenewPauseProposal": []}, []
+        self.packages, self.vetting, self.parties, self.users, self.contracts, self.calls = list(packages), vetting, [], {}, {"ZkChain": [], "ChainProposal": [], "GasCapProposal": [], "ProgramProposal": [], "ChangeDelayProposal": [], "LegLimitsProposal": [], "RenewPauseProposal": [], "CheckpointLog": []}, []
         self.dep, self.dep_vetted, self.ignores_query = None, True, False   # a dependency of the package, whether it is vetted; a participant that ignores vetAllPackages
         self.invalid_dar, self.updates = False, []   # a DAR that /v2/dars/validate refuses; the bodies of /v2/package-vetting/update
         self.remote, self.vetted_by, self.unknown_is_404 = [], "PAR::ostia-test::1220fp", False   # parties hosted elsewhere; who vetted the package; how an unknown party is answered
@@ -181,6 +181,15 @@ class FakeParticipant:
                 if datetime.now(timezone.utc) < ready:
                     return {"code": "INTERPRETATION_ERROR", "cause": f"the change may be accepted from {ready.isoformat()}"}, 400
             if "ExerciseCommand" in command and command["ExerciseCommand"]["templateId"].endswith("ChangeDelayProposal"):
+                # AcceptChangeDelay -> SetChangeDelay: before block N (no hashChain) the log is None; from N it must be named and takes the delay too (the Daml's withLog)
+                named = exercise["choiceArgument"].get("log")
+                if chain["args"].get("hashChain") is None and named is not None:
+                    return {"code": "INTERPRETATION_ERROR", "cause": "the chain has no checkpoint log before block N"}, 400
+                if chain["args"].get("hashChain") is not None:
+                    if named is None:
+                        return {"code": "INTERPRETATION_ERROR", "cause": "the chain has a checkpoint log: name it"}, 400
+                    [log] = [c for c in self.contracts["CheckpointLog"] if c["contractId"] == named]
+                    log["args"]["changeDelay"] = proposal["args"]["newDelay"]
                 self.contracts["ChangeDelayProposal"].remove(proposal)
                 chain["args"]["changeDelay"] = proposal["args"]["newDelay"]
             elif "ExerciseCommand" in command and command["ExerciseCommand"]["templateId"].endswith("GasCapProposal"):
@@ -872,6 +881,47 @@ class Setup(unittest.TestCase):
         self.age("ChangeDelayProposal", 31)
         self.assertTrue(self.delay_step("accept", 0)["submitted"])
         self.assertIsNone(self.node.contracts["ZkChain"][0]["args"]["changeDelay"])   # None: no delay, as a chain starts
+
+    def from_block_n(self, logs=1):
+        """The chain as it is from block N: its record has a hashChain and the participant holds its checkpoint log (the confirmer is a signatory of it)."""
+        args = self.node.contracts["ZkChain"][0]["args"]
+        args["hashChain"] = "ab" * 32
+        self.node.contracts["CheckpointLog"] = [
+            {"contractId": f"log{i}", "args": {k: args[k] for k in ("operator", "confirmer", "chainId")} | {"changeDelay": None}} for i in range(1, logs + 1)]
+
+    def test_before_block_n_the_accept_names_no_checkpoint_log(self):
+        self.run_setup()
+        self.delay_step("propose", 30)
+        self.delay_step("accept", 30)
+        self.assertEqual(self.sent()[-1][0]["ExerciseCommand"]["choiceArgument"], {"chain": "c1"})   # no `log` before block N
+        self.assertEqual(self.node.contracts["ZkChain"][0]["args"]["changeDelay"], {"microseconds": "30000000"})
+
+    def test_from_block_n_the_accept_names_the_chains_checkpoint_log_and_the_log_takes_the_delay(self):
+        self.run_setup()
+        self.from_block_n()
+        other = {"contractId": "other", "args": {**self.node.contracts["CheckpointLog"][0]["args"], "chainId": "999", "changeDelay": None}}
+        self.node.contracts["CheckpointLog"].insert(0, other)   # another chain's log on the same participant is not taken
+        self.delay_step("propose", 30)
+        dry = self.delay_step("accept", 30, "--dry-run")
+        self.assertEqual((dry["dryRun"], dry["submitted"]), (True, False))
+        self.assertEqual(self.sent()[-1][0]["ExerciseCommand"]["choice"], "ProposeChangeDelay")   # the dry run sent nothing
+        self.assertTrue(self.delay_step("accept", 30)["submitted"])
+        command, acting = self.sent()[-1]
+        self.assertEqual((command["ExerciseCommand"]["choice"], command["ExerciseCommand"]["choiceArgument"]), ("AcceptChangeDelay", {"chain": "c1", "log": "log1"}))
+        self.assertEqual(acting, ["ostia-confirmer::1220fp"])
+        self.assertEqual(self.node.contracts["ZkChain"][0]["args"]["changeDelay"], {"microseconds": "30000000"})
+        self.assertEqual([c["args"]["changeDelay"] for c in self.node.contracts["CheckpointLog"]], [None, {"microseconds": "30000000"}])
+
+    def test_from_block_n_an_accept_stops_when_the_participant_holds_no_log_or_two(self):
+        self.run_setup()
+        self.delay_step("propose", 30)
+        for logs in (0, 2):
+            self.from_block_n(logs)
+            before = len(self.sent())
+            with self.subTest(logs=logs), self.assertRaises(SystemExit) as ctx:
+                self.delay_step("accept", 30)
+            self.assertIn(f"found {logs}", str(ctx.exception))
+            self.assertEqual(len(self.sent()), before)
 
     def test_a_change_delay_step_refuses_a_bad_value_another_proposal_and_missing_arguments(self):
         self.run_setup()
