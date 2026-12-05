@@ -111,6 +111,8 @@ One file per proof, `<dir>/<sha256>.proof`, written whole and renamed into place
 
 The fetch uses `ureq` 3.5.2 with `rustls` 0.23.46, its `ring` 0.17.14 provider, `rustls-webpki` 0.103.17 and the Mozilla root list from `webpki-roots` 1.0.12 (the versions in `Cargo.lock`). It was chosen because it is blocking (no async runtime comes into the program), written in Rust, and has no system TLS library to depend on. Nothing but the sources of `--proof-source` is fetched, and what comes back is checked against the hash asked for, so a source needs no trust and TLS only keeps a passive observer from reading what a confirmer fetches.
 
+The dependencies in `Cargo.lock` are scanned in CI (the `audit` job of `.github/workflows/sidecar.yml`) with `cargo-audit` 0.23.0, whose release file is checked against its SHA-256 before it runs. The scan reads the RustSec advisory database fresh on every run, and warnings are denied: an unmaintained, unsound or yanked crate fails the job like a vulnerability does. One advisory is ignored, by name, in `sidecar/.cargo/audit.toml`: RUSTSEC-2024-0436, `paste` 1.0.15, marked unmaintained. It has no vulnerability and no fixed upgrade, it comes in through `ark-ff` and the pinned, unmodified ZisK verifier crates, and it is not in the fetch's TLS tree. The ignore is removed when `ark-ff` or the ZisK crates drop `paste`. Any new advisory fails the job.
+
 What the projects themselves publish about audits, read when this was written:
 
 | Crate | Audit status | Source |
