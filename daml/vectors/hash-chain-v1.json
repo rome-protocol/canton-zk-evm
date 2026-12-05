@@ -1,0 +1,31 @@
+{
+  "name": "hash-chain-v1",
+  "note": "Every hash is SHA-256 over the ASCII text of its input, written as 64 lowercase hex digits. The seed's input is the tag, the chain id in decimal, a comma and the parent hash (block N-1's hash); a link's input is the previous link followed by the block hash, 128 hex characters. The Daml test (test/src/Zk/ProofHashTest.daml) holds the same literals; daml/check-vectors.sh checks that file and test agree.",
+  "seed": {
+    "tag": "ostia-hash-chain-v1,",
+    "chainId": 770101,
+    "parentHash": "3e1af62b1a41114213d32d1b7194c53a814bba72547261aa62dc9cd7c3a958c1",
+    "input": "ostia-hash-chain-v1,770101,3e1af62b1a41114213d32d1b7194c53a814bba72547261aa62dc9cd7c3a958c1",
+    "result": "081e828b381706873d4602cb95673cff23ac8d105d9b5a6d23d7f75fe5cd9701"
+  },
+  "links": [
+    {
+      "previous": "081e828b381706873d4602cb95673cff23ac8d105d9b5a6d23d7f75fe5cd9701",
+      "blockHash": "27c4e82dfbf161fb2898ea312904cb05db027db5dca11907873706c06b406bfb",
+      "input": "081e828b381706873d4602cb95673cff23ac8d105d9b5a6d23d7f75fe5cd970127c4e82dfbf161fb2898ea312904cb05db027db5dca11907873706c06b406bfb",
+      "result": "910ed75f6410c51f02a10687f3b4aff81ebec3e94c725d2c1292998526f8899b"
+    },
+    {
+      "previous": "910ed75f6410c51f02a10687f3b4aff81ebec3e94c725d2c1292998526f8899b",
+      "blockHash": "7e495cb94d58a2dce8193af10079f3d8fa0067cea257165a443380cc3c56458a",
+      "input": "910ed75f6410c51f02a10687f3b4aff81ebec3e94c725d2c1292998526f8899b7e495cb94d58a2dce8193af10079f3d8fa0067cea257165a443380cc3c56458a",
+      "result": "4fdaadf74f42180e101344ae408fec81361d6c0c2d00285b399af19a7668bc05"
+    },
+    {
+      "previous": "4fdaadf74f42180e101344ae408fec81361d6c0c2d00285b399af19a7668bc05",
+      "blockHash": "4139b755e0dd8aec5bcb4209a17da5f1142d808e4ba8ea38888a694d38cf311c",
+      "input": "4fdaadf74f42180e101344ae408fec81361d6c0c2d00285b399af19a7668bc054139b755e0dd8aec5bcb4209a17da5f1142d808e4ba8ea38888a694d38cf311c",
+      "result": "a93966dd51cfa94fdba3092480c192b1082e5b54fc3f65f69ea4ad58b52b186c"
+    }
+  ]
+}

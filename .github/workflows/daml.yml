@@ -36,6 +36,9 @@ jobs:
           echo "$HOME/.dpm/bin" >> "$GITHUB_PATH"
       - name: Build the DAR and run the Daml Script tests
         run: daml/test.sh
+      # The hash chain's test vector is a file, and the Daml test holds the same values as literals (Daml cannot read a file).
+      - name: The hash chain vector file and its Daml test agree
+        run: daml/check-vectors.sh
       # The OTC app is its own package: it depends only on the token-standard packages in daml/dars, not on the package above.
       - name: Build the OTC app and run its Daml Script tests
         run: |
@@ -43,7 +46,7 @@ jobs:
           if cat apps/otc/daml.yaml apps/otc/test/daml.yaml | grep -v '^ *#' | grep -q canton-zk-evm; then echo 'the OTC app must not depend on the canton-zk-evm package' >&2; exit 1; fi
           apps/otc/test.sh
 
-  # 0.8.0 must be a valid upgrade of 0.7.0, of 0.6.0, of 0.5.0, of 0.4.0, of 0.3.0, of 0.2.0 and of 0.1.0. The DARs are the external form, built with the toolchain in PINS
+  # 0.9.0 must be a valid upgrade of 0.8.0, of 0.7.0, of 0.6.0, of 0.5.0, of 0.4.0, of 0.3.0, of 0.2.0 and of 0.1.0. The DARs are the external form, built with the toolchain in PINS
   # (the one the network runs), so each old package id is the live one.
   upgrade:
     runs-on: ubuntu-latest
@@ -54,11 +57,13 @@ jobs:
       PACKAGE_ID_V0_4_0: 4f57b2ae083bf65b23d90f90aca64bab42ba4269a16c77a0236aa0d1a295d75f
       PACKAGE_ID_V0_6_0: 7fb03e1d1a1d421246dcb1a41e48f749363adeb5b834fcf060cf1a4940b52a3c
       PACKAGE_ID_V0_7_0: 89f8c8b255d0cf15af5e71e544ee185ec20c185c681458ffb9a3a73459cf4133
-      # 0.4.0, 0.5.0, 0.6.0 and 0.7.0 have no tag: each is the source of a commit, the last to change the package before the next version.
+      PACKAGE_ID_V0_8_0: efd42935cf30d390728a79a683e0fca7497ffdd04b92601bb775a4814141c94e
+      # 0.4.0, 0.5.0, 0.6.0, 0.7.0 and 0.8.0 have no tag: each is the source of a commit, the last to change the package before the next version.
       REF_V0_4_0: da64b20f73bbf77be1fa002c4c130bd59934ab6e
       REF_V0_5_0: 892e665639a13cd653852c135d2a43255ceab272
       REF_V0_6_0: e3f74c008e9c2283b2507c6f6e4d7edf457ee662
       REF_V0_7_0: d962ff6302d2b1d7cefcafdea16f3262a91e7e4d
+      REF_V0_8_0: 1de83fa9348c6f434fd166cc4d65dde279d2c47f
       CZE_TOOLS_DIR: ${{ github.workspace }}/../tools
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -73,12 +78,12 @@ jobs:
           . ./PINS
           export DPM_HOME=$CZE_TOOLS_DIR/dpm DPM_REGISTRY PATH="$CZE_TOOLS_DIR/bin:$PATH"
           SDK_VERSION=$DAML_SDK_VERSION TARGET=$DAML_TARGET daml/test.sh
-      - name: Rebuild 0.1.0 to 0.7.0 from their tags (0.4.0 to 0.7.0 from their commits) and check their package ids
+      - name: Rebuild 0.1.0 to 0.8.0 from their tags (0.4.0 to 0.8.0 from their commits) and check their package ids
         run: |
           . ./PINS
-          for v in 0.1.0 0.2.0 0.3.0 0.4.0 0.5.0 0.6.0 0.7.0; do
+          for v in 0.1.0 0.2.0 0.3.0 0.4.0 0.5.0 0.6.0 0.7.0 0.8.0; do
             ref=v$v
-            if [ "$v" = 0.4.0 ] || [ "$v" = 0.5.0 ] || [ "$v" = 0.6.0 ] || [ "$v" = 0.7.0 ]; then
+            if [ "$v" = 0.4.0 ] || [ "$v" = 0.5.0 ] || [ "$v" = 0.6.0 ] || [ "$v" = 0.7.0 ] || [ "$v" = 0.8.0 ]; then
               refvar=REF_V${v//./_}
               git fetch --no-tags --depth=1 origin "${!refvar}"
               ref=${!refvar}
@@ -96,17 +101,17 @@ jobs:
           done
       - name: Build this version and run the upgrade checks
         run: |
-          grep -qx 'version: 0.8.0' daml/daml.yaml
+          grep -qx 'version: 0.9.0' daml/daml.yaml
           new=$(network/canton/build-dar.sh)
           cp "$new" "$RUNNER_TEMP/new.dar"
           network/canton/dar-id.sh "$RUNNER_TEMP/new.dar"
           . ./PINS
           export DPM_HOME=$CZE_TOOLS_DIR/dpm DPM_REGISTRY PATH="$CZE_TOOLS_DIR/bin:$PATH"
-          for v in 0.7.0 0.6.0 0.5.0 0.4.0 0.3.0 0.2.0 0.1.0; do
+          for v in 0.8.0 0.7.0 0.6.0 0.5.0 0.4.0 0.3.0 0.2.0 0.1.0; do
             echo "upgrade check from $v"
             dpm upgrade-check --both "$RUNNER_TEMP/old-$v.dar" "$RUNNER_TEMP/new.dar"
           done
-      # The chain packages 0.5.0, 0.6.0, 0.7.0 and 0.8.0 are built against ostia-twin 0.1.0: daml/build.sh builds that twin from the commit in PINS, so the
+      # The chain packages 0.5.0 to 0.9.0 are built against ostia-twin 0.1.0: daml/build.sh builds that twin from the commit in PINS, so the
       # twin must have the live id (the rebuilt 0.5.0 above already has its live id). The current twin (0.2.0) is built from the source in this
       # tree, as its own package, and must be a valid upgrade of 0.1.0.
       - name: Check the package id of twin 0.1.0, and that twin 0.2.0 upgrades 0.1.0
@@ -114,7 +119,11 @@ jobs:
           . ./PINS
           export DPM_HOME=$CZE_TOOLS_DIR/dpm DPM_REGISTRY PATH="$CZE_TOOLS_DIR/bin:$PATH"
           pkg() { network/canton/dar-id.sh "$1" | sed -n 's/^package_id=//p'; }
-          echo "canton-zk-evm 0.8.0 package id: $(pkg "$RUNNER_TEMP/new.dar")"
+          echo "canton-zk-evm 0.9.0 package id: $(pkg "$RUNNER_TEMP/new.dar")"
+          # The seat package 0.9.0 depends on, by package id: built from the commit PINS names (SEAT_SOURCE), its external form must have the id PINS records.
+          seat=$(pkg daml/dist/ostia-seat-external.dar)
+          echo "ostia-seat package id: $seat"
+          [ "$seat" = "$PACKAGE_ID_SEAT" ] || { echo "FAIL: ostia-seat built from $SEAT_SOURCE has package id $seat, not $PACKAGE_ID_SEAT" >&2; exit 1; }
           id=$(pkg apps/twin/dist/ostia-twin-0.1.0.dar)
           echo "ostia-twin 0.1.0 package id: $id"
           [ "$id" = "$PACKAGE_ID_TWIN_V0_1_0" ] || { echo "FAIL: ostia-twin 0.1.0 has package id $id, not $PACKAGE_ID_TWIN_V0_1_0" >&2; exit 1; }

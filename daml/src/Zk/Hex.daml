@@ -43,3 +43,10 @@ lengthField s = mconcat (replicate (10 - T.length n) "0") <> n
 verify2Line : Text -> Text -> Text -> Text
 verify2Line proofHex headerHex txsHex = T.sha256 body <> body
   where body = lengthField proofHex <> proofHex <> lengthField headerHex <> headerHex <> txsHex
+
+-- The line `verify3` takes (package 0.9.0): the SHA-256 of the rest as 64 lowercase hex digits, then the block proof's own SHA-256
+-- (64 hex digits, the proof is not in the line), the header behind its length, then the transactions. The sidecar finds the proof by that
+-- hash. The same text-hash rule as for `verify2Line`.
+verify3Line : Text -> Text -> Text -> Text
+verify3Line proofSha256 headerHex txsHex = T.sha256 body <> body
+  where body = proofSha256 <> lengthField headerHex <> headerHex <> txsHex

@@ -100,7 +100,7 @@ jobs:
         run: tests/canton_vetting_view.sh
 
   # The held deposit on the pinned Canton (tests/canton_held_withdraw.sh): 0.7.0 contracts used under 0.8.0 with the sender's participant lacking Rome's package, and a withdraw before the block
-  # refused with the head unchanged and the coin back with the sender. The chain package is the stub form, built from this source and from the commit of 0.7.0.
+  # refused with the head unchanged and the coin back with the sender. The chain package is the stub form, built from the commits of 0.7.0 and of 0.8.0.
   canton-held-withdraw:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

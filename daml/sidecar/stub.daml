@@ -32,6 +32,12 @@ verifyBlockCall : Text -> Text -> Text -> Update Text
 verifyBlockCall proofHex headerHex txsHex =
   pure (fromHex (toHex (verify2Answer (T.asciiToLower (verify2Line proofHex headerHex txsHex)))))
 
+-- `verify3`: the stand-in takes the line apart as the sidecar does (the hash of the rest, the proof's hash, the header behind its length, the
+-- transactions) and answers for the header as `verify2` does. The proof's hash picks the failure: 64 "b" is a proof that does not verify.
+verifyBlock3Call : Text -> Text -> Text -> Update Text
+verifyBlock3Call proofSha256 headerHex txsHex =
+  pure (fromHex (toHex (verify3Answer (T.asciiToLower (verify3Line proofSha256 headerHex txsHex)))))
+
 legsCall : Text -> Update Text
 legsCall input = pure (fromHex (stubService legsAnswer (toHex input)))
 
@@ -57,6 +63,23 @@ verify2Answer line
   where
     body = T.drop 64 line
     malformed = "no malformed input"
+
+stubBadProofHash : Text
+stubBadProofHash = mconcat (replicate 64 "b")
+
+verify3Answer : Text -> Text
+verify3Answer line
+  | T.length line < 128 || T.sha256 body /= T.take 64 line = "no malformed input"
+  | not (isHex64 sha) = "no malformed input"
+  | otherwise = case lengthPrefixed (T.drop 64 body) of
+      Some (header, txs)
+        | sha == stubBadProofHash -> "no the proof does not verify"
+        | otherwise -> verifyAnswer "aa" header txs
+      None -> "no malformed input"
+  where
+    body = T.drop 64 line
+    sha = T.take 64 body
+    isHex64 s = T.length s == 64 && all (`elem` T.explode "0123456789abcdef") (T.explode s)
 
 lengthPrefixed : Text -> Optional (Text, Text)
 lengthPrefixed s
