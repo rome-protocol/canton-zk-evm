@@ -1,5 +1,6 @@
 -- Daml Script tests for package 0.9.0, the per-block part: the proof's hash and the ratchet, the hash chain and its test vector, the checkpoint log made at
--- block N, and the seats. They run against the stub form of the sidecar module and the draft seat package (daml/README.md: "Package 0.9.0").
+-- block N, and the seats. They run against the stub form of the sidecar module and the seat package `ostia-seat` of the commit PINS names (SEAT_SOURCE), built with the
+-- test sidecar of daml/seat-stub (daml/README.md: "Package 0.9.0"; "The seat package").
 -- The stub's block "01" is block 1 on the genesis and "11" block 2 on block 1; a proof hash of 64 "b" is a proof that does not verify (sidecar/stub.daml).
 module Zk.ProofHashTest where
 
@@ -9,7 +10,7 @@ import DA.Time (seconds)
 import qualified DA.Text as T
 import Daml.Script
 
-import qualified Seat as S
+import qualified Ostia.Seat as S
 import Zk.Chain
 import Zk.ChainTest
 import Zk.Hex
@@ -61,18 +62,26 @@ testVerify3LineShape = do
   verify3Line shaA "01" "ff" === T.sha256 body <> body
   T.length (verify3Line shaA "01" "") === 64 + 64 + 10 + 2
 
--- Proof hashes the tests use.
-shaA, shaB : Text
+-- Proof hashes the tests use. Rome's stub answers each as a proof that verifies; the seats' stub (daml/seat-stub/SeatSidecar.daml) answers 64 "f" with a `no` and
+-- 64 "e" with the verb and the line it was given.
+shaA, shaB, shaRefused, shaEcho : Text
 shaA = mconcat (replicate 64 "a")
 shaB = mconcat (replicate 64 "d")
+shaRefused = mconcat (replicate 64 "f")
+shaEcho = mconcat (replicate 64 "e")
 
 -- A block with a proof hash: no proofHex, no legs.
 advance3 : ContractId ZkChain -> Text -> Text -> Commands (ContractId ZkChain, ContractId BlockRecord)
 advance3 chain header sha = advance3With chain header (Some sha) ""
 
 advance3With : ContractId ZkChain -> Text -> Optional Text -> Text -> Commands (ContractId ZkChain, ContractId BlockRecord)
-advance3With chain header sha proof = exerciseCmd chain Advance with
-  headerHex = header; txsHex = ""; proofHex = proof; gatewayAccountNodes = ["aa"]; gatewayStorageNodes = []; legs = []; extraGateways = None; proofSha256 = sha
+advance3With chain header sha proof = advance3Gateways chain header sha proof ["aa"] None
+
+-- The same, with the first gateway's account nodes (the seats' stub reads the first one: "e5" has it echo the legs input, "e6" has it refuse) and the entries for
+-- the registered gateways.
+advance3Gateways : ContractId ZkChain -> Text -> Optional Text -> Text -> [Text] -> Optional [GatewayBlock] -> Commands (ContractId ZkChain, ContractId BlockRecord)
+advance3Gateways chain header sha proof accountNodes extraGateways = exerciseCmd chain Advance with
+  headerHex = header; txsHex = ""; proofHex = proof; gatewayAccountNodes = accountNodes; gatewayStorageNodes = []; legs = []; extraGateways; proofSha256 = sha
 
 stark : F -> ContractId ZkChain -> Text -> Text -> Script (ContractId ZkChain, ContractId BlockRecord)
 stark f chain header sha = submit (asBuilder f) (advance3 chain header sha)
@@ -248,31 +257,33 @@ logOf f = do
   pure l
 
 -- A seat is added at block N or later, not before: before N every block is a PLONK block, which a seat does not check, so a seat listed then would
--- refuse each block. The proposal is made (the seat is the operator's), and its accept is refused until the chain has its hash chain.
+-- refuse each block. The proposal is made (the seat is the operator's), and its accept is refused until the chain has its hash chain; the PLONK blocks go on;
+-- block 2 is block N here, and the proposal made before N is then accepted.
 testASeatCannotBeAddedBeforeBlockN : Script ()
 testASeatCannotBeAddedBeforeBlockN = do
   f <- fixture
   (_, seatA) <- makeSeat f "SeatA"
-  p <- submit f.operator $ exerciseCmd f.chain ProposeSeatChange with change = SeatAdd seatA
-  r <- trySubmit f.confirmer $ exerciseCmd p AcceptSeatChange with chain = f.chain; log = None
+  (c1, _) <- submit (asBuilder f) $ advance f.chain "01" [] []
+  p <- submit f.operator $ exerciseCmd c1 ProposeSeatChange with change = SeatAdd seatA
+  r <- trySubmit f.confirmer $ exerciseCmd p AcceptSeatChange with chain = c1; log = None
   case r of
     Left e -> assertMsg ("refused, but not for the chain before N: " <> show e) ("a seat is added from block N on" `T.isInfixOf` show e)
     Right _ -> abort "a seat was added before block N"
   -- the direct call is refused for the same reason, with both parties acting
-  r2 <- trySubmit (actAs [f.operator, f.confirmer]) $ exerciseCmd f.chain AddSeat with seat = seatA; log = None
+  r2 <- trySubmit (actAs [f.operator, f.confirmer]) $ exerciseCmd c1 AddSeat with seat = seatA; log = None
   case r2 of
     Left e -> assertMsg ("refused, but not for the chain before N: " <> show e) ("a seat is added from block N on" `T.isInfixOf` show e)
     Right _ -> abort "a seat was added before block N"
   c <- chainOf f
-  c.seats === None
-  -- the PLONK blocks go on, as they did
-  (c1, _) <- submit (asBuilder f) $ advance f.chain "01" [] []
-  (_, _) <- submit (asBuilder f) $ advance c1 "11" [] []
-  -- and from block N the same seat is added
-  f' <- fixture
-  (_, seatB) <- makeSeat f' "SeatB"
-  (n, lid) <- atN f' f'.chain
-  (_, Some _) <- changeSeats f' n (Some lid) (SeatAdd seatB)
+  (c.headNumber, c.seats) === (1, None)
+  -- block 2 carries a proof hash: it is block N, and the proposal made before it is accepted on the chain and its log
+  (c2, _) <- stark f c1 "11" shaA
+  (lid, _) <- logOf f
+  (_, Some l3) <- submit f.confirmer $ exerciseCmd p AcceptSeatChange with chain = c2; log = Some lid
+  c' <- chainOf f
+  c'.seats === Some [seatA]
+  (lid', lg) <- logOf f
+  (lid', lg.seats, lg.startNumber) === (l3, Some [seatA], 2)
   pure ()
 
 -- Block N is checked by no seat (the list is empty then), a seat added at N checks the next block, and `checkedBy` names it; the seats hold nothing of the block.
@@ -297,35 +308,59 @@ testEverySeatChecksTheBlocksAfterNAndTheLogHoldsTheList = do
   query @CheckpointLog sA >>= \ls -> length ls === 0
   query @ZkChain sA >>= \cs -> length cs === 0
 
--- The seat gets the block's number, the verb of its proof kind and the line `Advance` sent that verb, and the input of each legs call.
+-- `Advance` passes `Check` exactly its own call's verb, line and legs inputs: the seats' stub echoes what it is given (shaEcho for the proof's line, the first account
+-- node "e5" for a legs input), and each is the text built here from the same functions and values that Rome's own call used (`verify3Line`, the state root of
+-- block 2 as Rome's stub answered it, the gateway's address, the account nodes of the block). The block's number is checked by `Check` itself against the answer.
 testASeatIsGivenTheBlocksOwnLines : Script ()
 testASeatIsGivenTheBlocksOwnLines = do
   f <- fixture
-  (_, seatL) <- makeSeat f "EchoLineSeat"
+  (_, seatA) <- makeSeat f "SeatA"
   n <- atN f f.chain
-  p1@(c1, _) <- addSeat f n seatL
-  mustRefuseBlock ("no echo|2|verify3|" <> verify3Line shaB "11" "") f $ advance3 c1 "11" shaB
-  (_, seatG) <- makeSeat f "EchoLegsSeat"
-  p2 <- removeSeat f p1 seatL
-  (c3, _) <- addSeat f p2 seatG
-  mustRefuseBlock ("no echo|legs|" <> stubStateRoot2 <> ",2," <> gatewayAddr <> ",aa,,") f $ advance3 c3 "11" shaB
+  (c1, _) <- addSeat f n seatA
+  mustRefuseBlock ("the seat's sidecar refused the block: no echo|verify3|" <> verify3Line shaEcho "11" "") f $ advance3 c1 "11" shaEcho
+  mustRefuseBlock ("the seat's sidecar refused the legs: no echo|legs|" <> stubStateRoot2 <> ",2," <> gatewayAddr <> ",e5,,") f $
+    advance3Gateways c1 "11" (Some shaB) "" ["e5"] None
+  -- the same block with the account nodes a seat accepts commits: the seat answered for block 2 and the state root of Rome's own answer
+  (_, r) <- submit (asBuilder f) $ advance3 c1 "11" shaB
+  Some rec <- queryContractId f.operator r
+  rec.checkedBy === Some [sA]
 
--- One seat's `no` refuses the block, with the others' yes, and nothing is written.
+-- Every legs input reaches the seat, the first gateway's and then each registered gateway's, in that order, as the legs calls of `Advance` itself were made.
+testASeatIsGivenEachLegsInput : Script ()
+testASeatIsGivenEachLegsInput = do
+  f <- fixture
+  c0 <- register f f.chain gatewayEntry
+  (_, seatA) <- makeSeat f "SeatA"
+  (c1, _) <- submit (asBuilder f) $ advance3Gateways c0 "01" (Some shaA) "" ["aa"] (Some [gwBlock gw2Addr codeHash2 [] []])
+  (lid, _) <- logOf f
+  (c2, _) <- addSeat f (c1, lid) seatA
+  let second = gwBlock gw2Addr codeHash2 [] []
+  mustRefuseBlock ("the seat's sidecar refused the legs: no echo|legs|" <> stubStateRoot2 <> ",2," <> gw2Addr <> ",e5;ccdd" <> codeHash2 <> ",,") f $
+    advance3Gateways c2 "11" (Some shaB) "" ["aa"] (Some [second with accountNodes = ["e5", "ccdd" <> codeHash2]])
+  mustRefuseBlock ("the seat's sidecar refused the legs: no echo|legs|" <> stubStateRoot2 <> ",2," <> gatewayAddr <> ",e5,,") f $
+    advance3Gateways c2 "11" (Some shaB) "" ["e5"] (Some [second])
+  (_, r) <- submit (asBuilder f) $ advance3Gateways c2 "11" (Some shaB) "" ["aa"] (Some [second])
+  Some rec <- queryContractId f.operator r
+  rec.checkedBy === Some [sA]
+
+-- One seat's `no` refuses the block, for the proof and for the legs, and nothing is written; Rome's own checks pass the same block.
 testASeatsNoRefusesTheBlock : Script ()
 testASeatsNoRefusesTheBlock = do
   f <- fixture
-  (sA, seatA) <- makeSeat f "SeatA"
-  (_, seatR) <- makeSeat f "RefusingSeat"
+  (_, seatA) <- makeSeat f "SeatA"
+  (_, seatB) <- makeSeat f "SeatB"
   n <- atN f f.chain
   p1 <- addSeat f n seatA
-  p2@(c2, _) <- addSeat f p1 seatR
-  mustRefuseBlock "the seat refused the block: no the seat's sidecar refuses" f $ advance3 c2 "11" shaB
+  p2@(c2, _) <- addSeat f p1 seatB
+  mustRefuseBlock "the seat's sidecar refused the block: no the seat's sidecar refuses" f $ advance3 c2 "11" shaRefused
+  mustRefuseBlock "the seat's sidecar refused the legs: no the seat's sidecar refuses" f $ advance3Gateways c2 "11" (Some shaB) "" ["e6"] None
   query @BlockRecord f.operator >>= \rs -> length rs === 1
-  -- Rome takes the refusing seat out, and the block goes on
-  (c3, _) <- removeSeat f p2 seatR
-  (_, r) <- submit (asBuilder f) $ advance3 c3 "11" shaB
+  -- Rome takes the seats out, and the same block goes on
+  p3 <- removeSeat f p2 seatB
+  (c4, _) <- removeSeat f p3 seatA
+  (_, r) <- submit (asBuilder f) $ advance3 c4 "11" shaRefused
   Some rec <- queryContractId f.operator r
-  rec.checkedBy === Some [sA]
+  rec.checkedBy === None
   rec.hashChain === Some (chainLink (chainLink (chainSeed 770101 stubHash0) stubHash1) stubHash2)
 
 -- With no seat (none ever, or all taken out), Advance runs as without seats: no call, no `checkedBy`.
@@ -374,6 +409,20 @@ testAddAndRemoveSetBothListsInOneTransaction = do
   (_, r) <- submit (asBuilder f) $ advance3 c4 "11" shaB
   Some rec <- queryContractId f.operator r
   rec.checkedBy === Some [sB]
+
+-- The proposal names the party a seat admits, read from the `Seat` by the operator's proposal, and the confirmer, which is not a stakeholder of the `Seat`, sees it.
+testTheProposalNamesTheSeatsParty : Script ()
+testTheProposalNamesTheSeatsParty = do
+  f <- fixture
+  (sA, seatA) <- makeSeat f "SeatA"
+  (c1, _) <- atN f f.chain
+  p <- submit f.operator $ exerciseCmd c1 ProposeSeatChange with change = SeatAdd seatA
+  Some pr <- queryContractId f.confirmer p
+  pr.admits === Some sA
+  query @S.Seat f.confirmer >>= \ss -> length ss === 0
+  p2 <- submit f.operator $ exerciseCmd c1 ProposeSeatChange with change = SeatRemove seatA
+  Some pr2 <- queryContractId f.confirmer p2
+  pr2.admits === None
 
 -- A log can be named only for the chain's own: another chain, at its own block N, refuses the log of this one.
 testALogIsNamedForThisChainOnly : Script ()

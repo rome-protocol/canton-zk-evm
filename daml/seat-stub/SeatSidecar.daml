@@ -1,0 +1,70 @@
+-- The test form of the seat's sidecar module, for the tests of the chain package (daml/test.sh). It replaces daml-seat/sidecar/stub.daml, which answers by a line
+-- of its own ("block <n>", "legs <n>") and so cannot answer the lines that `Advance` really sends. This module takes those lines apart as the sidecar does and
+-- answers in the same one-line format, from the same small table as the chain package's own stub (daml/sidecar/stub.daml): header "01" is block 1 on the
+-- genesis, "11" is block 2. Every check the Seat choices make on an answer is the real one; only where the answer comes from is stubbed. The package is built
+-- under another name (ostia-seat-stub), so it can never be loaded in place of the real one.
+-- What picks the answer is in the call, since the seat's party is not (the real module does not get it):
+--   verify3: a proof hash of 64 "f" answers `no the seat's sidecar refuses`; of 64 "e" answers `no echo|<verb>|<line>`, so a test reads the verb and the line
+--     that `Advance` gave `Check`; any other hash is a proof that verifies, for header "01" or "11".
+--   legs: a first account node "e6" answers `no the seat's sidecar refuses`; "e5" answers `no echo|legs|<input>`; any other answers `ok`.
+-- The chain package's own stub answers these hashes and nodes as it answers any other (a proof that verifies, a well-formed legs answer), so only the seats refuse.
+module Ostia.SeatSidecar where
+
+import DA.Optional (fromOptional)
+import qualified DA.Text as T
+import Ostia.SeatHex
+
+stubVK, stubRoot, stubHash0, stubHash1, stubHash2, stubStateRoot, stubStateRoot2 : Text
+stubVK = mconcat (replicate 64 "a")
+stubRoot = mconcat (replicate 64 "b")
+stubHash0 = mconcat (replicate 64 "0")
+stubHash1 = mconcat (replicate 64 "1")
+stubHash2 = mconcat (replicate 64 "2")
+stubStateRoot = mconcat (replicate 64 "5")
+stubStateRoot2 = mconcat (replicate 64 "6")
+
+-- The call as the real module makes it: the line is lowercased by the runtime, the answer comes back as hex and is read as text.
+lineCall : Text -> Text -> Update Text
+lineCall verb line = pure (fromHex (toHex (lineAnswer verb (T.asciiToLower line))))
+
+legsCall : Text -> Update Text
+legsCall input = pure (fromHex (toHex (legsAnswer input)))
+
+-- `verify3`: the hash of the rest, the proof's hash, the header behind its 10-digit length, the transactions.
+lineAnswer : Text -> Text -> Text
+lineAnswer verb line
+  | verb /= "verify3" = "no unknown verb"
+  | T.length line < 128 || T.sha256 body /= T.take 64 line = "no malformed input"
+  | otherwise = case lengthPrefixed (T.drop 64 body) of
+      Some (header, _txs)
+        | sha == replicate64 "f" -> "no the seat's sidecar refuses"
+        | sha == replicate64 "e" -> "no echo|" <> verb <> "|" <> line
+        | header == "01" -> ok stubHash1 stubHash0 1 stubStateRoot
+        | header == "11" -> ok stubHash2 stubHash1 2 stubStateRoot2
+        | otherwise -> "no unknown block"
+      None -> "no malformed input"
+  where
+    body = T.drop 64 line
+    sha = T.take 64 body
+    ok blockHash parent n root = T.intercalate " " ["ok", stubVK, stubRoot, blockHash, parent, show n, root, "1700000000", "30000000", "21000", "1"]
+
+replicate64 : Text -> Text
+replicate64 c = mconcat (replicate 64 c)
+
+lengthPrefixed : Text -> Optional (Text, Text)
+lengthPrefixed s
+  | T.length digits == 10 && all (`elem` T.explode "0123456789") (T.explode digits) && n <= T.length rest = Some (T.take n rest, T.drop n rest)
+  | otherwise = None
+  where
+    digits = T.take 10 s
+    rest = T.drop 10 s
+    n = fromOptional 0 (T.parseInt digits)
+
+-- `legs`: the input is `<state root>,<number>,<gateway>,<account nodes>,<storage nodes>,<legs>`; the answer is `ok <state root> <number> <gateway> <count>`.
+legsAnswer : Text -> Text
+legsAnswer input = case T.splitOn "," input of
+  [root, number, gateway, account, _storage, legs] -> case T.splitOn ";" account of
+    "e6" :: _ -> "no the seat's sidecar refuses"
+    "e5" :: _ -> "no echo|legs|" <> input
+    _ -> T.intercalate " " ["ok", root, number, gateway, show (if legs == "" then 0 else length (T.splitOn "|" legs))]
+  _ -> "no malformed input"

@@ -125,9 +125,9 @@ POSTGRES_IMAGE_ID=sha256:3cbd775daa28461ef484ed88ca1e5a5a72ff126e196deeebce6fec7
 TWIN_V0_1_0_COMMIT=4bde6117d2b78bc4ea24b39d11bdcab6bc190e9b
 PACKAGE_ID_TWIN_V0_1_0=c776aec6d802991f7867bd02c42ba50bb03930f44aaed8d532ef28270cba6d54
 PACKAGE_ID_V0_5_0=191b0f83dec1a72187ba273f31404c2b65360c69531543be3c6899fbf7319da5
-# The chain package 0.9.0 depends on the seat package `ostia-seat` 1.0.0 by package id. SEAT_SOURCE=draft is the draft in daml/draft-seat, made from the seat choices
-# that are fixed for it; daml/build.sh builds it with the same toolchain, and the daml workflow checks that its package id (on the pinned toolchain) is
-# PACKAGE_ID_SEAT_DRAFT. The final seat package replaces it before the chain package is vetted: SEAT_SOURCE then names its source commit and its package id,
-# and the chain package is rebuilt (a rebuild, not a rewrite: the choices' names and types are fixed).
-SEAT_SOURCE=draft
-PACKAGE_ID_SEAT_DRAFT=971d0ec9499065b9cfe07aecdfc8fa70a9c46442241d957aba41a0f9e6c0d158
+# The chain package 0.9.0 depends on the seat package `ostia-seat` 1.0.0 by package id. SEAT_SOURCE is the commit of daml-seat/ that it is built from: daml/build.sh
+# takes daml-seat/src, daml-seat/sidecar/external.daml and daml-seat/daml.yaml of that commit (git archive) and builds them with the same toolchain as the chain package, and the daml
+# workflow checks that the package id of the external form, on the pinned toolchain, is PACKAGE_ID_SEAT. The seat package is vetted before the chain package (it is the one the seat's node
+# vets), so a new seat commit moves both lines together and the chain package is rebuilt.
+SEAT_SOURCE=765e847f35fbb9b0ff6bd97538ed2ba17800ea91
+PACKAGE_ID_SEAT=TBD

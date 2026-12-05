@@ -120,12 +120,10 @@ jobs:
           export DPM_HOME=$CZE_TOOLS_DIR/dpm DPM_REGISTRY PATH="$CZE_TOOLS_DIR/bin:$PATH"
           pkg() { network/canton/dar-id.sh "$1" | sed -n 's/^package_id=//p'; }
           echo "canton-zk-evm 0.9.0 package id: $(pkg "$RUNNER_TEMP/new.dar")"
-          # The seat package 0.9.0 depends on, by package id: while PINS names the draft, the draft built here must have the id PINS records.
-          if [ "$SEAT_SOURCE" = draft ]; then
-            seat=$(pkg daml/dist/ostia-seat-external.dar)
-            echo "ostia-seat (draft) package id: $seat"
-            [ "$seat" = "$PACKAGE_ID_SEAT_DRAFT" ] || { echo "FAIL: the draft ostia-seat has package id $seat, not $PACKAGE_ID_SEAT_DRAFT" >&2; exit 1; }
-          fi
+          # The seat package 0.9.0 depends on, by package id: built from the commit PINS names (SEAT_SOURCE), its external form must have the id PINS records.
+          seat=$(pkg daml/dist/ostia-seat-external.dar)
+          echo "ostia-seat package id: $seat"
+          [ "$seat" = "$PACKAGE_ID_SEAT" ] || { echo "FAIL: ostia-seat built from $SEAT_SOURCE has package id $seat, not $PACKAGE_ID_SEAT" >&2; exit 1; }
           id=$(pkg apps/twin/dist/ostia-twin-0.1.0.dar)
           echo "ostia-twin 0.1.0 package id: $id"
           [ "$id" = "$PACKAGE_ID_TWIN_V0_1_0" ] || { echo "FAIL: ostia-twin 0.1.0 has package id $id, not $PACKAGE_ID_TWIN_V0_1_0" >&2; exit 1; }

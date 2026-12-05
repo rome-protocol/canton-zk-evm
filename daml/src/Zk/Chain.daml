@@ -19,7 +19,7 @@ import Splice.Api.Token.AllocationV1
 import Splice.Api.Token.TransferInstructionV1
 import qualified Twin.Amount as TA
 import qualified Twin.Twin as TW
-import qualified Seat as S
+import qualified Ostia.Seat as S
 import Zk.Hex
 import Zk.Sidecar
 
@@ -324,13 +324,15 @@ template ZkChain
       controller operator
       do
         -- The operator is a stakeholder of the `Seat`, the confirmer is not: the seat is checked here, by the operator, and `AddSeat` does not fetch it.
-        case change of
+        -- The party the seat admits is read from the `Seat` and kept in the proposal, which the confirmer signs, so the confirmer sees whom it admits.
+        admits <- case change of
           SeatAdd seat -> do
             s <- fetch seat
             assertMsg "the seat is of another operator" (s.operator == operator)
-          SeatRemove _ -> pure ()
+            pure (Some s.seat)
+          SeatRemove _ -> pure None
         now <- getTime
-        create SeatChangeProposal with operator; confirmer; reader; chainId; change; proposedAt = now
+        create SeatChangeProposal with operator; confirmer; reader; chainId; change; admits; proposedAt = now
 
     -- The wait that gas-cap and program changes sit out is replaced like the program is, and by a proposal that itself waited
     -- out the current wait; see `ChangeDelayProposal`.
@@ -501,6 +503,8 @@ template ZkChain
         -- `verify3` (the proof found by its hash) for a block with a proof hash, `verify2` as before for the others; both answer in the same line.
         -- The line is built for the seats only: with none, no second line and no second hash is made.
         let verb = optional "verify2" (const "verify3") proofSha256
+        -- The `verify2` case is not reached today: a seat is added from block N on, and from block N every block carries a proof hash (the ratchet). It stays so that the
+        -- verb and the line a seat gets are always those of the call `Advance` itself made, should a later version let a seat check a block with no hash.
         let verifyLine = case (seats, proofSha256) of
               (Some (_ :: _), Some h) -> verify3Line h headerHex txsHex
               (Some (_ :: _), None) -> verify2Line proofHex headerHex txsHex
@@ -1943,6 +1947,9 @@ template SeatChangeProposal
     reader : Party
     chainId : Int
     change : SeatChange
+    -- The party a `SeatAdd` admits, read from the `Seat` by `ProposeSeatChange`; `None` for a `SeatRemove`. The confirmer is not a stakeholder of the `Seat`, so this is
+    -- what it sees of it: one seat's refusal stops every block until a removal waits out the change delay.
+    admits : Optional Party
     proposedAt : Time
   where
     -- Made by `ZkChain.ProposeSeatChange` only (the confirmer signs as well), which stamps it with the ledger time.
