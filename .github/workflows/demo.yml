@@ -3,10 +3,10 @@ name: demo
 on:
   workflow_dispatch:
   pull_request:
-    paths: [".github/actions/pinned-images/**", "demo/**", "apps/otc/**", "apps/twin/**", "gateway/**", "tests/demo_*", "tests/test_demo_*", "network/**", "daml/**", "builder/**", "sidecar/**", "verifier/**", "mpt/**", "explorer/**", "PINS", "tests/FOUNDRY", ".github/workflows/demo.yml"]
+    paths: [".github/actions/pinned-images/**", "demo/**", "apps/otc/**", "apps/twin/**", "gateway/**", "tests/demo_*", "tests/test_demo_*", "network/**", "daml/**", "daml-seat/**", "builder/**", "sidecar/**", "verifier/**", "mpt/**", "explorer/**", "prover/fixtures/**", "PINS", "tests/FOUNDRY", ".github/workflows/demo.yml"]
   push:
     branches: [main]
-    paths: [".github/actions/pinned-images/**", "demo/**", "apps/otc/**", "apps/twin/**", "gateway/**", "tests/demo_*", "tests/test_demo_*", "network/**", "daml/**", "builder/**", "sidecar/**", "verifier/**", "mpt/**", "explorer/**", "PINS", "tests/FOUNDRY", ".github/workflows/demo.yml"]
+    paths: [".github/actions/pinned-images/**", "demo/**", "apps/otc/**", "apps/twin/**", "gateway/**", "tests/demo_*", "tests/test_demo_*", "network/**", "daml/**", "daml-seat/**", "builder/**", "sidecar/**", "verifier/**", "mpt/**", "explorer/**", "prover/fixtures/**", "PINS", "tests/FOUNDRY", ".github/workflows/demo.yml"]
 
 permissions:
   contents: read
@@ -36,6 +36,7 @@ jobs:
           python3 -W error::ResourceWarning -m unittest discover -s tests -p 'test_demo_call_log.py' -v
           python3 -m unittest discover -s tests -p 'test_demo_nightly_l3.py' -v
           python3 -m unittest discover -s tests -p 'test_demo_nightly_l5_probe.py' -v
+          python3 -m unittest discover -s tests -p 'test_demo_proof_sidecar.py' -v
 
   # demo/TKA.bin is what the pinned solc makes of demo/TKA.sol.
   token:
@@ -168,3 +169,22 @@ jobs:
           distribution: temurin
           java-version: "21"
       - run: tests/demo_program_switch.sh
+
+  # The switch from the PLONK proof to the STARK proof, on the real network: the chain on 0.8.0 (rebuilt from its commit), 0.9.0 vetted and run with PLONK, the way back to
+  # 0.8.0 and forward, the switch rehearsed and rolled back, a shadow run beside the live blocks, then the switch at block 8 (block 7 through the PLONK pool, block 8
+  # refused on old pins and then committed through the STARK pool with its proof hash on Canton, the archive put, the hash chain and the checkpoint log), a PLONK block
+  # refused by Daml and by the sidecar, verify3 with no source, a missed push pulled, and the checkpoint log's change delay. Real reth (launch.sh, discovery off),
+  # Canton, builder and sidecar; the proofs are stand-ins, and the sidecar is also run on the real Blake3 STARK fixtures (tests/demo_proof_switch.sh says what is real).
+  proof-switch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: ./.github/actions/pinned-images
+        with:
+          images: RETH_IMAGE BUSYBOX_IMAGE
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: tests/demo_proof_switch.sh
