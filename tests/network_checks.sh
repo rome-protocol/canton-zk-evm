@@ -224,11 +224,13 @@ for key in "0x$(tr a-f A-F <<<"${GATEWAY_ADDRESS#0x}")" "${GATEWAY_ADDRESS#0x}";
 done
 # --- network/external/sidecar.sh: the keys and the ZisK release come from the record it is given (restart.sh gives it the chain's own guest.txt)
 T=$WORK/sc; mkdir -p "$T/network/external" "$T/sidecar/target/release" "$T/fbin"
-cp "$ROOT/network/external/sidecar.sh" "$T/network/external/"
+cp "$ROOT/network/external/sidecar.sh" "$T/network/external/"; cp "$ROOT/network/sidecar-keys.sh" "$T/network/"; cp "$ROOT/PINS" "$T/"
 # shellcheck disable=SC2016
 printf '#!/usr/bin/env bash\necho "$*" > "$FAKE_SC_ARGS"\nexec -a "zk-sidecar $*" sleep 30\n' > "$T/sidecar/target/release/zk-sidecar"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$T/fbin/cargo"; printf '#!/usr/bin/env bash\nexit 0\n' > "$T/fbin/curl"
-chmod +x "$T/sidecar/target/release/zk-sidecar" "$T/fbin/cargo" "$T/fbin/curl"
+# The stand-in's argument list ends with the "30" of its sleep, which a real sidecar's does not: the ps seen by the script drops it.
+printf '#!/usr/bin/env bash\n/bin/ps "$@" | sed '"'"'s/ 30$//'"'"'\n' > "$T/fbin/ps"
+chmod +x "$T/sidecar/target/release/zk-sidecar" "$T/fbin/cargo" "$T/fbin/curl" "$T/fbin/ps"
 K1=$(printf '0a%.0s' $(seq 32)); R1=$(printf '6b%.0s' $(seq 32)); K2=$(printf 'db%.0s' $(seq 32)); R2=$(printf 'c3%.0s' $(seq 32))
 export FAKE_SC_ARGS=$T/args CZE_STATE_DIR=$T/state
 side() { PATH="$T/fbin:$PATH" "$T/network/external/sidecar.sh" "$@"; }
@@ -262,6 +264,269 @@ runs "programVK=0x$K1
 rootC=0x$R1
 zisk=1.3.2x
 " "$K1" 1.3.2x
+# The kind in zisk= and the key= lines (the switch to the STARK proof): a STARK record starts one --key of its own kind with no range, a record with key= lines starts those lines and nothing else.
+B1=$(sed -n 's/^GUEST_PROGRAM_VK_BLAKE3=0x//p' "$ROOT/PINS"); B2=$(sed -n 's/^BLAKE3_ROOT_C=0x//p' "$ROOT/PINS")
+P1=$(sed -n 's/^GUEST_PROGRAM_VK=0x//p' "$ROOT/PINS"); P2=$(sed -n 's/^GUEST_ROOT_C=0x//p' "$ROOT/PINS")
+FOLD=$(printf 'ab%.0s' $(seq 32))
+args_of() { # record text -> the sidecar's whole command line, or fails
+  printf '%s' "$1" > "$T/rec.txt"; rm -f "$FAKE_SC_ARGS"; mkdir -p "$CZE_STATE_DIR/net"
+  CZE_SESSION_FILE=$T/rec.txt side start 127.0.0.1:18085 >/dev/null 2>&1 || return 1
+  for _ in $(seq 1 20); do [ -s "$FAKE_SC_ARGS" ] && break; sleep 0.1; done
+  cat "$FAKE_SC_ARGS"; side stop 127.0.0.1:18085 >/dev/null
+}
+refuses() { # what, record text
+  rm -f "$FAKE_SC_ARGS"; side stop 127.0.0.1:18085 >/dev/null 2>&1 || true
+  if args_of "$2" >/dev/null; then side stop 127.0.0.1:18085 >/dev/null 2>&1 || true; fail "sidecar.sh accepted $1"; fi
+  [ ! -s "$FAKE_SC_ARGS" ] || fail "sidecar.sh started a sidecar for $1"
+}
+expect_args() { # what, record text, expected command line
+  got=$(args_of "$2") || fail "sidecar.sh refused $1"
+  [ "$got" = "$3" ] || fail "$1: got '$got', want '$3'"
+}
+L=127.0.0.1:18085
+# The proof settings come from the shell (network/sidecar-keys.sh): a sidecar that checks STARK or fold proofs is started with its store, its put listener (the PATH of the
+# token file, never the token) and its source, after --listen. The token below is a stand-in that no command line may carry.
+TOK=$T/put-token; printf 'stand-in-token-never-on-a-command-line\n' > "$TOK"
+PS_VARS="CZE_PROOF_STORE CZE_PROOF_STORE_CAP CZE_PROOF_PUT_LISTEN CZE_PROOF_PUT_TOKEN_FILE CZE_PROOF_SERVE CZE_PROOF_PUT_RATE CZE_PROOF_FETCH_BUDGET_MS CZE_PROOF_RETENTION CZE_PROOF_SOURCES"
+# shellcheck disable=SC2086
+proofs_off() { unset $PS_VARS; }
+proofs_on() {
+  proofs_off
+  export CZE_PROOF_STORE=$T/proofs CZE_PROOF_STORE_CAP=1073741824 CZE_PROOF_PUT_LISTEN=127.0.0.1:18095 CZE_PROOF_PUT_TOKEN_FILE=$TOK CZE_PROOF_SOURCES='https://archive.example/leaf/{sha2}/{sha}'
+}
+PA="--proof-store $T/proofs --proof-store-cap 1073741824 --proof-put-listen 127.0.0.1:18095 --proof-put-token-file $TOK --proof-source https://archive.example/leaf/{sha2}/{sha}"
+proofs_on
+expect_args "a STARK record" "programVK=0x$B1
+rootC=0x$B2
+zisk=1.4.0-alpha-stark
+" "--key $B1:$B2:1.4.0-stark --listen $L $PA"
+expect_args "a STARK record without -alpha" "programVK=0x$B1
+rootC=0x$B2
+zisk=1.4.0-stark
+" "--key $B1:$B2:1.4.0-stark --listen $L $PA"
+# A PLONK record is what it was: the single-key options, nothing else (no proof setting given: no proof flag).
+proofs_off
+expect_args "a PLONK record on today's pair" "programVK=0x$P1
+rootC=0x$P2
+zisk=1.4.0-alpha
+" "--program-vk $P1 --root-c $P2 --zisk-release 1.4.0 --listen $L"
+proofs_on
+# With the settings given it takes them too, after --listen.
+expect_args "a PLONK record with proof settings" "programVK=0x$P1
+rootC=0x$P2
+zisk=1.4.0-alpha
+" "--program-vk $P1 --root-c $P2 --zisk-release 1.4.0 --listen $L $PA"
+# The switch: the PLONK range up to N and the STARK range from N, each on its own pair, in the record's order.
+expect_args "the switch's two ranges" "programVK=0x$P1
+rootC=0x$P2
+zisk=1.4.0-alpha
+key=$P1:$P2:1.4.0@..500
+key=$B1:$B2:1.4.0-stark@500..
+" "--key $P1:$P2:1.4.0@..500 --key $B1:$B2:1.4.0-stark@500.. --listen $L $PA"
+# A fold range is a key= line too.
+expect_args "a fold range beside the STARK range" "programVK=0x$B1
+rootC=0x$B2
+zisk=1.4.0-alpha-stark
+key=$B1:$B2:1.4.0-stark@500..
+key=$B1:$B2:1.4.0-fold+$FOLD@500..
+" "--key $B1:$B2:1.4.0-stark@500.. --key $B1:$B2:1.4.0-fold+$FOLD@500.. --listen $L $PA"
+# The keys action prints the same lines, one per line, and starts and builds nothing.
+printf 'programVK=0x%s\nrootC=0x%s\nzisk=1.4.0-alpha\nkey=%s:%s:1.4.0@..500\nkey=%s:%s:1.4.0-stark@500..\n' "$P1" "$P2" "$P1" "$P2" "$B1" "$B2" > "$T/rec.txt"
+rm -f "$FAKE_SC_ARGS"
+[ "$(CZE_SESSION_FILE=$T/rec.txt side keys)" = "--key
+$P1:$P2:1.4.0@..500
+--key
+$B1:$B2:1.4.0-stark@500.." ] || fail "sidecar.sh keys did not print the record's key arguments"
+[ ! -e "$FAKE_SC_ARGS" ] || fail "sidecar.sh keys started a sidecar"
+# A STARK range on the PLONK pair or a PLONK range on the Blake3 pair is refused (it would stall at N), as is a text that is not a key line.
+refuses "a STARK record on the PLONK pair" "programVK=0x$P1
+rootC=0x$P2
+zisk=1.4.0-alpha-stark
+"
+refuses "a STARK record whose root is the PLONK root" "programVK=0x$B1
+rootC=0x$P2
+zisk=1.4.0-alpha-stark
+"
+refuses "a STARK key= line on the PLONK pair" "programVK=0x$P1
+rootC=0x$P2
+zisk=1.4.0-alpha
+key=$P1:$P2:1.4.0@..500
+key=$P1:$P2:1.4.0-stark@500..
+"
+refuses "a fold key= line on the PLONK pair" "programVK=0x$P1
+rootC=0x$P2
+zisk=1.4.0-alpha
+key=$P1:$P2:1.4.0-fold+$FOLD@500..
+"
+refuses "a PLONK key= line on the Blake3 pair" "programVK=0x$P1
+rootC=0x$P2
+zisk=1.4.0-alpha
+key=$B1:$B2:1.4.0@..500
+key=$B1:$B2:1.4.0-stark@500..
+"
+# Each half of the guard on each side: the program key alone or the root alone of the other family's pair is enough to refuse.
+refuses "a PLONK key= line with the Blake3 root" "programVK=0x$P1
+rootC=0x$P2
+zisk=1.4.0-alpha
+key=$P1:$B2:1.4.0@..500
+key=$B1:$B2:1.4.0-stark@500..
+"
+refuses "a PLONK key= line with the Blake3 program key" "programVK=0x$P1
+rootC=0x$P2
+zisk=1.4.0-alpha
+key=$B1:$P2:1.4.0@..500
+key=$B1:$B2:1.4.0-stark@500..
+"
+refuses "a STARK key= line with the PLONK root" "programVK=0x$P1
+rootC=0x$P2
+zisk=1.4.0-alpha
+key=$P1:$P2:1.4.0@..500
+key=$B1:$P2:1.4.0-stark@500..
+"
+refuses "a STARK key= line with the PLONK program key" "programVK=0x$P1
+rootC=0x$P2
+zisk=1.4.0-alpha
+key=$P1:$P2:1.4.0@..500
+key=$P1:$B2:1.4.0-stark@500..
+"
+# A chain built from another genesis has its own program keys (the roots are the same for every guest): its two ranges are accepted, though neither program key is one of PINS.
+CK=$(printf 'c1%.0s' $(seq 32)); CB=$(printf 'd2%.0s' $(seq 32))
+expect_args "the switch's two ranges of a chain with its own guest" "programVK=0x$CK
+rootC=0x$P2
+zisk=1.4.0-alpha
+key=$CK:$P2:1.4.0@..500
+key=$CB:$B2:1.4.0-stark@500..
+" "--key $CK:$P2:1.4.0@..500 --key $CB:$B2:1.4.0-stark@500.. --listen $L $PA"
+# On a chain with its own guest the PINS values are not its keys: the guard also compares with the record's own programVK= (a PLONK record's program key on a STARK or fold line, a STARK record's on a PLONK line).
+proofs_on
+refuses "a STARK key= line that carries the record's own PLONK program key" "programVK=0x$CK
+rootC=0x$P2
+zisk=1.4.0-alpha
+key=$CK:$P2:1.4.0@..500
+key=$CK:$B2:1.4.0-stark@500..
+"
+refuses "a fold key= line that carries the record's own PLONK program key" "programVK=0x$CK
+rootC=0x$P2
+zisk=1.4.0-alpha
+key=$CK:$P2:1.4.0@..500
+key=$CK:$B2:1.4.0-fold+$FOLD@500..
+"
+refuses "a PLONK key= line that carries the record's own STARK program key" "programVK=0x$CB
+rootC=0x$B2
+zisk=1.4.0-alpha-stark
+key=$CB:$P2:1.4.0@..500
+key=$CB:$B2:1.4.0-stark@500..
+"
+proofs_off
+refuses "a fold kind in zisk=" "programVK=0x$B1
+rootC=0x$B2
+zisk=1.4.0-fold+$FOLD
+"
+refuses "a key= line with a 0x" "programVK=0x$P1
+rootC=0x$P2
+zisk=1.4.0-alpha
+key=0x$P1:$P2:1.4.0@..500
+"
+refuses "a key= line with a range that is not from..until" "programVK=0x$P1
+rootC=0x$P2
+zisk=1.4.0-alpha
+key=$P1:$P2:1.4.0@500
+"
+refuses "a key= line that is cut short" "programVK=0x$P1
+rootC=0x$P2
+zisk=1.4.0-alpha
+key=$P1:$P2
+"
+refuses "a STARK record with no release" "programVK=0x$B1
+rootC=0x$B2
+zisk=-stark
+"
+# The proof settings: every one reaches the command line, in the sidecar's own flags, and the token file is a path.
+proofs_on
+export CZE_PROOF_SERVE=1 CZE_PROOF_PUT_RATE=30 CZE_PROOF_FETCH_BUDGET_MS=2500 CZE_PROOF_RETENTION=24h
+export CZE_PROOF_SOURCES='https://archive.example/leaf/{sha2}/{sha} https://mirror.example/leaf/{sha2}/{sha}'
+STARK_REC="programVK=0x$B1
+rootC=0x$B2
+zisk=1.4.0-alpha-stark
+"
+expect_args "a STARK record with every proof setting" "$STARK_REC" "--key $B1:$B2:1.4.0-stark --listen $L --proof-store $T/proofs --proof-store-cap 1073741824 --proof-put-listen 127.0.0.1:18095 --proof-put-token-file $TOK --serve-proofs --proof-put-rate-per-minute 30 --proof-source https://archive.example/leaf/{sha2}/{sha} --proof-source https://mirror.example/leaf/{sha2}/{sha} --proof-fetch-budget-ms 2500 --proof-retention-after-checkpoint 24h"
+! args_of "$STARK_REC" | grep -q stand-in-token || fail "sidecar.sh put the token's contents on the command line"
+# A store with a put listener and no source, and a store with a source and no put listener, are each enough.
+proofs_on; unset CZE_PROOF_SOURCES
+expect_args "a STARK record with a put listener and no source" "$STARK_REC" "--key $B1:$B2:1.4.0-stark --listen $L --proof-store $T/proofs --proof-store-cap 1073741824 --proof-put-listen 127.0.0.1:18095 --proof-put-token-file $TOK"
+proofs_on; unset CZE_PROOF_PUT_LISTEN CZE_PROOF_PUT_TOKEN_FILE
+expect_args "a STARK record with a source and no put listener" "$STARK_REC" "--key $B1:$B2:1.4.0-stark --listen $L --proof-store $T/proofs --proof-store-cap 1073741824 --proof-source https://archive.example/leaf/{sha2}/{sha}"
+# A record with a STARK or fold key and no store, or no put listener and no source, is refused: the sidecar would have no source of proofs and refuse every block from N.
+proofs_off
+refuses "a STARK record with no proof settings" "$STARK_REC"
+refuses "a STARK key= line (the switch's two ranges) with no proof settings" "programVK=0x$P1
+rootC=0x$P2
+zisk=1.4.0-alpha
+key=$P1:$P2:1.4.0@..500
+key=$B1:$B2:1.4.0-stark@500..
+"
+refuses "a fold key= line with no proof settings" "programVK=0x$B1
+rootC=0x$B2
+zisk=1.4.0-alpha-stark
+key=$B1:$B2:1.4.0-fold+$FOLD@500..
+"
+export CZE_PROOF_SOURCES='https://archive.example/leaf/{sha2}/{sha}'
+refuses "a STARK record with a source and no store" "$STARK_REC"
+proofs_on; unset CZE_PROOF_PUT_LISTEN CZE_PROOF_PUT_TOKEN_FILE CZE_PROOF_SOURCES
+refuses "a STARK record with a store and neither a put listener nor a source" "$STARK_REC"
+# A setting that is not complete or not well formed is refused for a PLONK record too.
+PLONK_REC="programVK=0x$P1
+rootC=0x$P2
+zisk=1.4.0-alpha
+"
+for bad in "CZE_PROOF_STORE_CAP=" "CZE_PROOF_STORE_CAP=lots" "CZE_PROOF_PUT_TOKEN_FILE=" "CZE_PROOF_PUT_TOKEN_FILE=$T/no-such-token" "CZE_PROOF_PUT_TOKEN_FILE=stand-in-token-never-on-a-command-line" \
+  "CZE_PROOF_PUT_LISTEN=nowhere" "CZE_PROOF_SERVE=yes" "CZE_PROOF_PUT_RATE=fast" "CZE_PROOF_FETCH_BUDGET_MS=soon" "CZE_PROOF_RETENTION=forever" "CZE_PROOF_SOURCES=http://archive.example/{sha}"; do
+  proofs_on; export "${bad?}"
+  [ "${bad#*=}" != "" ] || unset "${bad%%=*}"
+  refuses "a PLONK record with $bad" "$PLONK_REC"
+done
+proofs_off; export CZE_PROOF_STORE=$T/proofs
+refuses "a PLONK record with a store and no cap" "$PLONK_REC"
+proofs_off; export CZE_PROOF_PUT_LISTEN=127.0.0.1:18095 CZE_PROOF_PUT_TOKEN_FILE=$TOK
+refuses "a PLONK record with a put listener and no store" "$PLONK_REC"
+proofs_off; export CZE_PROOF_STORE=$T/proofs CZE_PROOF_STORE_CAP=1073741824 CZE_PROOF_SERVE=1 CZE_PROOF_SOURCES='https://archive.example/leaf/{sha2}/{sha}'
+refuses "serve-proofs with no put listener" "$STARK_REC"
+# The keys action needs no proof settings and prints the key arguments only.
+proofs_off
+printf '%s' "$STARK_REC" > "$T/rec.txt"
+[ "$(CZE_SESSION_FILE=$T/rec.txt side keys)" = "--key
+$B1:$B2:1.4.0-stark" ] || fail "sidecar.sh keys needed the proof settings or printed more than the keys"
+# A sidecar that runs already is the same one only with the same proof settings: the settings are part of the comparison.
+proofs_on
+CZE_SESSION_FILE=$T/rec.txt side start $L >/dev/null || fail "sidecar.sh did not start a STARK sidecar with its proof settings"
+CZE_SESSION_FILE=$T/rec.txt side start $L >/dev/null 2>&1 || fail "sidecar.sh took the same keys and proof settings on the same address for another sidecar"
+CZE_PROOF_STORE_CAP=2147483648 CZE_SESSION_FILE=$T/rec.txt side start $L >/dev/null 2>&1 && fail "sidecar.sh took a sidecar with another store cap for this one"
+CZE_PROOF_SOURCES='https://other.example/leaf/{sha2}/{sha}' CZE_SESSION_FILE=$T/rec.txt side start $L >/dev/null 2>&1 && fail "sidecar.sh took a sidecar with another source for this one"
+( unset CZE_PROOF_SOURCES; CZE_SESSION_FILE=$T/rec.txt side start $L >/dev/null 2>&1 ) && fail "sidecar.sh took a sidecar with fewer proof settings for this one"
+side stop $L >/dev/null
+# One started on the same keys with no proof flag (a hand start, or an older script) is not the one that the settings describe.
+nohup "$T/sidecar/target/release/zk-sidecar" --key "$B1:$B2:1.4.0-stark" --listen $L >/dev/null 2>&1 < /dev/null &
+echo $! > "$CZE_STATE_DIR/net/sidecar-18085.pid"
+CZE_SESSION_FILE=$T/rec.txt side start $L >/dev/null 2>&1 && fail "sidecar.sh took a sidecar with no proof flag for one with a store"
+side stop $L >/dev/null
+# A PLONK sidecar that runs with no proof flag is still the one a PLONK record without settings describes, and is not the one for a record with settings.
+proofs_off
+printf '%s' "$PLONK_REC" > "$T/rec.txt"
+CZE_SESSION_FILE=$T/rec.txt side start $L >/dev/null || fail "sidecar.sh did not start the PLONK sidecar"
+CZE_SESSION_FILE=$T/rec.txt side start $L >/dev/null 2>&1 || fail "sidecar.sh took the same PLONK sidecar for another one"
+proofs_on
+CZE_SESSION_FILE=$T/rec.txt side start $L >/dev/null 2>&1 && fail "sidecar.sh took a PLONK sidecar with no proof flag for one with proof settings"
+side stop $L >/dev/null
+proofs_off
+# A sidecar that runs already on the very same key list is not an error either, and one on another list is.
+proofs_on
+printf 'programVK=0x%s\nrootC=0x%s\nzisk=1.4.0-alpha\nkey=%s:%s:1.4.0@..500\nkey=%s:%s:1.4.0-stark@500..\n' "$P1" "$P2" "$P1" "$P2" "$B1" "$B2" > "$T/rec.txt"
+CZE_SESSION_FILE=$T/rec.txt side start $L >/dev/null || fail "sidecar.sh did not start the list"
+CZE_SESSION_FILE=$T/rec.txt side start $L >/dev/null 2>&1 || fail "sidecar.sh took the same key list on the same address for another sidecar"
+printf 'programVK=0x%s\nrootC=0x%s\nzisk=1.4.0-alpha-stark\n' "$B1" "$B2" > "$T/rec2.txt"
+CZE_SESSION_FILE=$T/rec2.txt side start $L >/dev/null 2>&1 && fail "sidecar.sh took a sidecar on two ranges for one on a STARK key"
+side stop $L >/dev/null
+proofs_off
 # A sidecar that runs already without the flag is the 1.3.1 one for the same keys and address, not "another one".
 printf 'programVK=0x%s\nrootC=0x%s\nzisk=1.3.1\n' "$K2" "$R2" > "$T/rec.txt"
 CZE_SESSION_FILE=$T/rec.txt side start 127.0.0.1:18085 >/dev/null
