@@ -102,7 +102,7 @@ done
 for want in '--proof-source https://<base>/leaf/{sha2}/{sha}' 'PROOF_SOURCE=https://<base>/leaf/{sha2}/{sha}' '`proofRoute`'; do
   grep -qF -- "$want" <<<"$RECIPE" || fail "the switch recipe does not give the archive's read address: $want"
 done
-# The recipe says that the scripts take the proof settings across a restart, which keys a live chain and the scratch sidecar use, and the cheap exact points of the review.
+# The recipe says that the scripts take the proof settings across a restart, which keys a live chain and the scratch sidecar use, and the exact wording the checks below look for.
 # shellcheck disable=SC2016
 for want in 'CZE_PROOF_STORE' 'CZE_PROOF_PUT_TOKEN_FILE' 'CZE_PROOF_SOURCES' 'no the proof is not available' 'the Blake3 program key of that chain'"'"'s own guest ELF' '$BUILDER_WORK` is the builder' 'one argument per line' 'a `pause-at-$N.release` that is left' 'put port cannot be reached at all from another host' 'is installed on the builder'"'"'s host'; do
   grep -qF -- "$want" <<<"$RECIPE" || fail "the switch recipe does not say: $want"

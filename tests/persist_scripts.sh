@@ -28,6 +28,9 @@ fresh() {   # a copy of the scripts and a state folder of a persistent chain mad
   printf 'CZE_PERSIST=1\nCANTON_VERSION=x\nCANTON_PROTOCOL_VERSION=x\nCHAIN_ID=1\nCZE_PG_CONTAINER=mypg\nCZE_PG_PORT=5999\nCZE_EXPLORER_DB_CONTAINER=myexp\nCZE_EXPLORER_DB_PORT=5998\nRETH_CONTAINER=myreth\nRETH_HTTP_PORT=18545\nRETH_WS_PORT=18546\nRETH_ENGINE_PORT=18551\n' > "$WORK/state/persist.env"
   : > "$FAKE_DOCKER_LOG"
 }
+plonk_record() {   # a chain's guest.txt for a PLONK chain: its program key, root and ZisK release, which restart.sh gives the sidecar
+  printf 'programVK=%s\nrootC=%s\nzisk=1.4.0-alpha\n' "$(sed -n 's/^GUEST_PROGRAM_VK=//p' "$ROOT/PINS")" "$(sed -n 's/^GUEST_ROOT_C=//p' "$ROOT/PINS")"
+}
 record() {   # the builder's in-doubt command and kept transactions, and a file of the builder's that is not theirs
   mkdir -p "$WORK/state/builder"; echo '{}' > "$WORK/state/builder/unresolved.json"; echo '[]' > "$WORK/state/builder/kept-transactions.json"; echo '{}' > "$WORK/state/builder/status.json"
 }
@@ -121,7 +124,7 @@ fresh
 sed -i.bak "s/^CHAIN_ID=.*/CHAIN_ID=$(sed -n 's/^CHAIN_ID=//p' "$ROOT/PINS")/; s/^CANTON_VERSION=.*/CANTON_VERSION=$(sed -n 's/^CANTON_VERSION=//p' "$ROOT/PINS")/; s/^CANTON_PROTOCOL_VERSION=.*/CANTON_PROTOCOL_VERSION=$(sed -n 's/^export CANTON_PROTOCOL_VERSION=//p' "$ROOT/PINS")/" "$WORK/state/persist.env"
 for f in postgres.env jwt.hex genesis.json; do echo x > "$WORK/state/$f"; done
 mkdir -p "$WORK/state/canton" "$WORK/state/net" "$WORK/state/reth-data" "$WORK/repo/prover"
-echo x > "$WORK/state/canton/parties.env"; echo x > "$WORK/state/net/chain.json"; echo x > "$WORK/state/net/guest.txt"; echo x > "$WORK/state/net/dar.txt"; echo x > "$WORK/state/reth-data/f"
+echo x > "$WORK/state/canton/parties.env"; echo x > "$WORK/state/net/chain.json"; plonk_record > "$WORK/state/net/guest.txt"; echo x > "$WORK/state/net/dar.txt"; echo x > "$WORK/state/reth-data/f"
 : > "$WORK/repo/prover/common.sh"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$WORK/bin/cargo-zisk"; chmod +x "$WORK/bin/cargo-zisk"
 printf '#!/usr/bin/env bash\necho "port is already allocated" >&2; exit 125\n' > "$WORK/repo/network/explorer-db.sh"
@@ -203,7 +206,7 @@ prep_restart() {   # a persistent chain whose restart goes as far as reth (launc
   sed -i.bak "s/^CHAIN_ID=.*/CHAIN_ID=$(sed -n 's/^CHAIN_ID=//p' "$ROOT/PINS")/; s/^CANTON_VERSION=.*/CANTON_VERSION=$(sed -n 's/^CANTON_VERSION=//p' "$ROOT/PINS")/; s/^CANTON_PROTOCOL_VERSION=.*/CANTON_PROTOCOL_VERSION=$(sed -n 's/^export CANTON_PROTOCOL_VERSION=//p' "$ROOT/PINS")/" "$WORK/state/persist.env"
   for f in postgres.env jwt.hex genesis.json; do echo x > "$WORK/state/$f"; done
   mkdir -p "$WORK/state/canton" "$WORK/state/net" "$WORK/state/reth-data" "$WORK/state/prover" "$WORK/repo/prover"
-  echo x > "$WORK/state/canton/parties.env"; echo x > "$WORK/state/net/chain.json"; echo x > "$WORK/state/net/guest.txt"; echo x > "$WORK/state/net/dar.txt"; echo x > "$WORK/state/reth-data/f"
+  echo x > "$WORK/state/canton/parties.env"; echo x > "$WORK/state/net/chain.json"; plonk_record > "$WORK/state/net/guest.txt"; echo x > "$WORK/state/net/dar.txt"; echo x > "$WORK/state/reth-data/f"
   : > "$WORK/repo/prover/common.sh"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$WORK/bin/cargo-zisk"; chmod +x "$WORK/bin/cargo-zisk"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$WORK/repo/network/explorer-db.sh"; chmod +x "$WORK/repo/network/explorer-db.sh"
