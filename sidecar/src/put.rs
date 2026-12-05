@@ -266,7 +266,8 @@ pub fn check_put_listen(value: &str, extension: &str) -> Result<SocketAddr, Stri
     }
     if let Ok(ext) = extension.parse::<SocketAddr>() {
         let same_host = ext.ip() == addr.ip() || ext.ip() == IpAddr::V4(Ipv4Addr::UNSPECIFIED);
-        if same_host && ext.port() == addr.port() {
+        // Port 0 is "any free port": two of them are two ports.
+        if same_host && ext.port() == addr.port() && addr.port() != 0 {
             return Err(format!(
                 "--proof-put-listen {value:?} is the extension endpoint (--listen): the put listener is a listener of its own"
             ));

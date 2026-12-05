@@ -348,6 +348,10 @@ fn the_put_listener_takes_a_private_address_only_and_not_the_extension_endpoint(
     assert!(check_put_listen("127.0.0.1:8085", "127.0.0.1:8085").is_err());
     assert!(check_put_listen("127.0.0.1:8085", "0.0.0.0:8085").is_err());
     assert!(check_put_listen("127.0.0.1:8086", "127.0.0.1:8085").is_ok());
+    assert!(
+        check_put_listen("127.0.0.1:0", "127.0.0.1:0").is_ok(),
+        "two free ports are two ports"
+    );
     assert!(check_put_listen("127.0.0.2:8085", "127.0.0.1:8085").is_ok());
 }
 
