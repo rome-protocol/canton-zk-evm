@@ -49,11 +49,13 @@ done
 if [ -n "${CZE_RETH_TXFEECAP:-}" ]; then
   [[ $cmd == *" --rpc.txfeecap $CZE_RETH_TXFEECAP "* ]] || fail "the command line lacks: --rpc.txfeecap $CZE_RETH_TXFEECAP"
 fi
-# 5c. The minimum tip, when this run asks for one (CZE_RETH_MIN_TIP_WEI is set): the running process carries it as both flags.
+# 5c. The minimum tip, when this run asks for one (CZE_RETH_MIN_TIP_WEI is set): the running process carries it as the pool minimum, the suggestion's
+#     ceiling and ignore price (the same number), and the 100th percentile.
 if [ -n "${CZE_RETH_MIN_TIP_WEI:-}" ]; then
-  for f in --txpool.minimum-priority-fee --gpo.maxprice; do
+  for f in --txpool.minimum-priority-fee --gpo.maxprice --gpo.ignoreprice; do
     [[ $cmd == *" $f $CZE_RETH_MIN_TIP_WEI "* ]] || fail "the command line lacks: $f $CZE_RETH_MIN_TIP_WEI"
   done
+  [[ $cmd == *" --gpo.percentile 100 "* ]] || fail "the command line lacks: --gpo.percentile 100"
 fi
 # 6. The container is hardened: not root (the container's setting and the running process), no capabilities, no new privileges, a read-only root filesystem,
 #    and limits on processes and memory.
