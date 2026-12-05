@@ -65,6 +65,15 @@ describe("parseAnswer", () => {
 // The PLONK check is in both, and the same cases run on each: the answers must be the sidecar's (the Rust tests in explorer/verify/tests/ hold the same cases against the sidecar itself).
 const PLONK_WASM = process.env.VERIFY_WASM;
 const STARK_WASM = process.env.VERIFY_STARK_WASM;
+// The verify-wasm job sets VERIFY_WASM_REQUIRED: there, a built module that is not given is a failure, not a skipped test.
+if (process.env.VERIFY_WASM_REQUIRED === "1") {
+  describe("the built modules are given to the tests", () => {
+    it("names both files", () => {
+      expect(PLONK_WASM, "VERIFY_WASM").toBeTruthy();
+      expect(STARK_WASM, "VERIFY_STARK_WASM").toBeTruthy();
+    });
+  });
+}
 describe.each([["PLONK module", PLONK_WASM], ["STARK module", STARK_WASM]] as const)("the built %s, through the loader", (_name, path) => { describe.skipIf(!path)("the PLONK check", () => {
   const load = (): Promise<Verifier> => loadVerifier(readFileSync(path!));
 
@@ -255,13 +264,12 @@ describe.skipIf(!STARK_WASM)("the built STARK module, by proof kind", () => {
   });
 });
 
-// Real Blake3 STARK proofs of this chain's program: PENDING. The fixtures of the measurement step do not exist yet, so nothing below has been run. When the folder exists (the one the sidecar's own
-// real-proof tests read: `SIDECAR_STARK_FIXTURES`, or sidecar/tests/fixtures/stark, with a manifest.json of the Blake3 `programVK` and `rootC` and cases `{ name, proof, number, blockHash, header, txs }`)
-// these run by themselves. `SIDECAR_STARK_OTHER_FAMILY` may name a STARK file of the other hash family.
-const STARK_DIR = process.env.SIDECAR_STARK_FIXTURES ?? new URL("../../../sidecar/tests/fixtures/stark", import.meta.url).pathname;
-const REAL = !!STARK_WASM && existsSync(`${STARK_DIR}/manifest.json`);
-describe.skipIf(!REAL)("PENDING (needs the Blake3 STARK fixtures): the built STARK module on real STARK proofs of the chain's program", () => {
-  const manifest = () => JSON.parse(readFileSync(`${STARK_DIR}/manifest.json`, "utf8")) as { programVK: string; rootC: string; cases: { name: string; proof: string; number: number; blockHash: string; header: string; txs: string }[] };
+// Real Blake3 STARK proofs of this chain's program, through the built STARK module. The folder is the one the sidecar's own real-proof tests read (`SIDECAR_STARK_FIXTURES`, or
+// prover/fixtures/stark-blake3, see its README): a manifest.json with the Blake3 `programVK` and `rootC`, cases `{ name, proof, number, blockHash, header, txs }`, and `otherFamily`, a
+// Poseidon1 STARK of the block of that number. With the built STARK module given, a missing folder is a failure of the tests below, not a skip.
+const STARK_DIR = process.env.SIDECAR_STARK_FIXTURES ?? new URL("../../../prover/fixtures/stark-blake3", import.meta.url).pathname;
+describe.skipIf(!STARK_WASM)("the built STARK module on real Blake3 STARK proofs of the chain's program", () => {
+  const manifest = () => JSON.parse(readFileSync(`${STARK_DIR}/manifest.json`, "utf8")) as { programVK: string; rootC: string; otherFamily: { poseidon1Stark: string; block: number }; cases: { name: string; proof: string; number: number; blockHash: string; header: string; txs: string }[] };
   const load = (): Promise<Verifier> => loadVerifier(readFileSync(STARK_WASM!));
   const strip = (h: string) => h.replace(/^0x/, "");
   const cases = () => manifest().cases.slice().sort((a, b) => a.number - b.number);
@@ -271,11 +279,20 @@ describe.skipIf(!REAL)("PENDING (needs the Blake3 STARK fixtures): the built STA
   const range = (kind: "plonk" | "stark", fromBlock: number, untilBlock: number | null): KeyRangePin => ({ programVK: manifest().programVK, rootC: manifest().rootC, zisk: "1.4.0", kind, fromBlock, untilBlock });
   const at = (keys: KeyRangePin[]) => ({ programVK: manifest().programVK, rootC: manifest().rootC, zisk: "1.4.0", kind: "stark" as const, keys });
 
+  it("has the fixtures: at least a block before another, each with its proof file", () => {
+    expect(existsSync(`${STARK_DIR}/manifest.json`), `no STARK fixtures in ${STARK_DIR}`).toBe(true);
+    expect(cases().length).toBeGreaterThanOrEqual(2);
+    expect(cases()[0]!.number).toBeLessThan(cases().at(-1)!.number);
+    for (const c of cases()) expect(bytes(c).length, c.name).toBeGreaterThan(0);
+  });
+
   it("passes each block's STARK in its range, and the answer commits to that block's hash", async () => {
     const verify = await load();
     for (const c of cases()) {
       const b = bytes(c);
+      const t0 = performance.now();
       const got = await checkBlock(verify, rec(c, b), at([range("stark", c.number, null)]), { fetchProof: async () => b });
+      console.log(`${c.name}: the built STARK module checked its ${b.length}-byte STARK in Node in ${Math.round(performance.now() - t0)} ms`);
       expect(parseAnswer(got.line), c.name).toMatchObject({ ok: true, blockHash: strip(c.blockHash), number: String(c.number) });
     }
   });
@@ -311,10 +328,12 @@ describe.skipIf(!REAL)("PENDING (needs the Blake3 STARK fixtures): the built STA
     expect((await checkBlock(verify, rec(c, good), at([wrong]), { fetchProof: async () => good })).line).toBe("no the proof was made by another program or ZisK release");
   });
 
-  it.skipIf(!process.env.SIDECAR_STARK_OTHER_FAMILY)("refuses a STARK of the other hash family", async () => {
+  it("refuses the Poseidon1 STARK of block 1, a STARK of the other hash family", async () => {
     const verify = await load();
-    const c = cases()[0]!;
-    const other = Uint8Array.from(readFileSync(process.env.SIDECAR_STARK_OTHER_FAMILY!));
+    const { poseidon1Stark, block } = manifest().otherFamily;
+    const c = cases().find((x) => x.number === block)!;
+    expect(c, `the case of block ${block}`).toBeDefined();
+    const other = Uint8Array.from(readFileSync(`${STARK_DIR}/${poseidon1Stark}`));
     const got = await checkBlock(verify, rec(c, other), at([range("stark", c.number, null)]), { fetchProof: async () => other });
     expect(got.line).toBe("no the proof does not verify");
   });

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests audit-lock.sh's scan against a stand-in cargo-audit: a clean scan passes, a finding fails, and a scan that could not update
+# Tests audit-lock.sh's scan against a stand-in cargo-audit: a clean scan passes, a finding fails, and a scan that could not update, open or download
 # the crates.io index fails even though cargo-audit itself exited 0.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -21,6 +21,12 @@ if run; then echo "FAIL: a finding must fail the scan"; exit 1; fi
 fake 0 "warning: couldn't update crates.io index: network is unreachable"
 if run; then echo "FAIL: a scan that could not update the index must fail"; exit 1; fi
 grep -q "yanked-crate check did not run" "$dir/out" || { echo "FAIL: the failure must say why"; exit 1; }
+
+for text in "warning: couldn't open crates.io index: not a git repository" "warning: Failed to download crates.io index. Data may be missing or stale when checking for yanked packages."; do
+  fake 0 "$text"
+  if run; then echo "FAIL: a scan with '$text' must fail"; exit 1; fi
+  grep -q "yanked-crate check did not run" "$dir/out" || { echo "FAIL: the failure must say why"; exit 1; }
+done
 
 fake 1 "warning: couldn't update crates.io index: network is unreachable"
 if run; then echo "FAIL: both at once must fail"; exit 1; fi

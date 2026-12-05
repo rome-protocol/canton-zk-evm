@@ -5,8 +5,8 @@
 #   audit-lock.sh scan <lock>    runs it on <lock> with warnings denied (an unmaintained, unsound or yanked crate fails like a vulnerability does).
 #                                Run it from the sidecar folder: sidecar/.cargo/audit.toml, which names the one advisory ignored and why, is read from there.
 #
-# The yanked-crate check needs the crates.io index. When cargo-audit cannot update it, it warns and goes on without that check, and the
-# scan would pass without having looked for yanked crates: the scan fails on that warning instead.
+# The yanked-crate check needs the crates.io index. When cargo-audit cannot update or open it, or fails to download it, it warns and goes on without that check, and the
+# scan would pass without having looked for yanked crates: the scan fails on those warnings instead.
 set -euo pipefail
 
 case "${1:-}" in
@@ -26,8 +26,8 @@ case "${1:-}" in
     status=0
     cargo-audit audit --file "$lock" --deny warnings > "$out" 2>&1 || status=$?
     cat "$out"
-    if grep -qF "couldn't update crates.io index" "$out"; then
-      echo "audit-lock.sh: cargo-audit could not update the crates.io index, so the yanked-crate check did not run. Failing instead of passing without it." >&2
+    if grep -qF -e "couldn't update crates.io index" -e "couldn't open crates.io index" -e "Failed to download crates.io index" "$out"; then
+      echo "audit-lock.sh: cargo-audit could not update, open or download the crates.io index, so the yanked-crate check did not run. Failing instead of passing without it." >&2
       exit 1
     fi
     exit "$status"

@@ -580,18 +580,18 @@ fn the_fold_export_takes_the_leaf_pins_and_the_fold_root_apart_and_never_accepts
     );
 }
 
-// ---- Real Blake3 STARK proofs of this chain's program: PENDING ----
+// ---- Real Blake3 STARK proofs of this chain's program ----
 //
-// These need the fixtures of the measurement step, in the Blake3 family (the STARK range's family), which do not exist yet, so each test is ignored and nothing here has been
-// run against a real STARK. They read the folder the sidecar's own real-proof tests read (`SIDECAR_STARK_FIXTURES`, or `sidecar/tests/fixtures/stark`), so one set of fixtures
-// drives both: a `manifest.json` with the Blake3 `programVK` and `rootC` and a list of cases `{ name, proof, number, blockHash, header, txs }`, and the proof files it names.
-// A case with a lower `number` than the others is the block before N. `SIDECAR_STARK_OTHER_FAMILY` may name a STARK file of the other hash family.
-// When the fixtures exist: `cargo test --test verify -- --ignored`.
+// They read the folder the sidecar's own real-proof tests read (`SIDECAR_STARK_FIXTURES`, or `prover/fixtures/stark-blake3`, see its README), so one set of fixtures
+// drives both: a `manifest.json` with the Blake3 `programVK` and `rootC`, a list of cases `{ name, proof, number, blockHash, header, txs }`, the proof files it names, and
+// `otherFamily`, a STARK of the other hash family (Poseidon1) of the block of that number. A case with a lower `number` than the others is the block before N.
+// A missing folder is a failure, not a skip.
 
 struct Case {
     name: String,
     proof: Vec<u8>,
     number: u64,
+    block_hash: String,
     header: Vec<u8>,
     txs: Vec<u8>,
 }
@@ -600,11 +600,13 @@ struct Fixtures {
     program_vk: [u8; 32],
     root_c: [u8; 32],
     cases: Vec<Case>,
+    /// A STARK of the other hash family (Poseidon1) and the number of the block it is of.
+    other_family: (Vec<u8>, u64),
 }
 
 fn real_fixtures() -> Fixtures {
     let dir = std::env::var("SIDECAR_STARK_FIXTURES")
-        .unwrap_or_else(|_| format!("{ROOT}/../../sidecar/tests/fixtures/stark"));
+        .unwrap_or_else(|_| format!("{ROOT}/../../prover/fixtures/stark-blake3"));
     let manifest: serde_json::Value = serde_json::from_slice(
         &std::fs::read(format!("{dir}/manifest.json"))
             .unwrap_or_else(|e| panic!("no STARK fixtures in {dir}: {e}")),
@@ -619,15 +621,23 @@ fn real_fixtures() -> Fixtures {
             name: text(&c["name"]),
             proof: std::fs::read(format!("{dir}/{}", text(&c["proof"]))).unwrap(),
             number: c["number"].as_u64().unwrap(),
+            block_hash: text(&c["blockHash"]),
             header: unhex(&text(&c["header"])),
             txs: unhex(&text(&c["txs"])),
         })
         .collect();
     cases.sort_by_key(|c| c.number);
+    let other = &manifest["otherFamily"];
+    let other_family = (
+        std::fs::read(format!("{dir}/{}", text(&other["poseidon1Stark"]))).unwrap(),
+        other["block"].as_u64().unwrap(),
+    );
+    assert!(!cases.is_empty(), "no cases in {dir}/manifest.json");
     Fixtures {
         program_vk: unhex(&text(&manifest["programVK"])).try_into().unwrap(),
         root_c: unhex(&text(&manifest["rootC"])).try_into().unwrap(),
         cases,
+        other_family,
     }
 }
 
@@ -653,13 +663,16 @@ fn header_txs(c: &Case) -> String {
 }
 
 #[test]
-#[ignore = "pending: needs the Blake3 STARK fixtures of the measurement step"]
 fn real_a_stark_of_each_block_passes_in_its_range_and_the_answer_is_the_sidecars() {
     let f = real_fixtures();
     for c in &f.cases {
         let keys = stark_key(&f, c.number, None);
         let got = answer_keys(&keys, &c.proof, header_txs(c).as_bytes());
         assert!(got.starts_with("ok "), "{}: {got}", c.name);
+        // The answer commits to this block's own hash and number.
+        let fields: Vec<&str> = got.split(' ').collect();
+        assert_eq!(fields[3], c.block_hash, "{}", c.name);
+        assert_eq!(fields[5], c.number.to_string(), "{}", c.name);
         // The answer is the sidecar's `verify3` for the same list and the same proof.
         let mut source = zk_sidecar::MemorySource::new();
         let sha = source.put(c.proof.clone());
@@ -682,7 +695,6 @@ fn real_a_stark_of_each_block_passes_in_its_range_and_the_answer_is_the_sidecars
 }
 
 #[test]
-#[ignore = "pending: needs the Blake3 STARK fixtures of the measurement step"]
 fn real_release_byte_3_passes_each_block_with_the_proof_apart_and_refuses_a_changed_one() {
     let f = real_fixtures();
     let pins = [f.program_vk.as_slice(), f.root_c.as_slice(), &[3]].concat();
@@ -706,7 +718,6 @@ fn real_release_byte_3_passes_each_block_with_the_proof_apart_and_refuses_a_chan
 }
 
 #[test]
-#[ignore = "pending: needs the Blake3 STARK fixtures of the measurement step"]
 fn real_the_downgrade_a_stark_of_a_block_before_the_range_is_refused() {
     let f = real_fixtures();
     let (before, after) = (&f.cases[0], f.cases.last().unwrap());
@@ -728,7 +739,6 @@ fn real_the_downgrade_a_stark_of_a_block_before_the_range_is_refused() {
 }
 
 #[test]
-#[ignore = "pending: needs the Blake3 STARK fixtures of the measurement step"]
 fn real_a_changed_proof_a_proof_of_another_block_and_other_pins_are_refused() {
     let f = real_fixtures();
     let c = &f.cases[0];
@@ -763,17 +773,18 @@ fn real_a_changed_proof_a_proof_of_another_block_and_other_pins_are_refused() {
 }
 
 #[test]
-#[ignore = "pending: needs a STARK of the other hash family (SIDECAR_STARK_OTHER_FAMILY) and the Blake3 fixtures"]
 fn real_a_stark_of_the_other_hash_family_is_refused() {
     let f = real_fixtures();
-    let c = &f.cases[0];
-    let path = std::env::var("SIDECAR_STARK_OTHER_FAMILY")
-        .expect("SIDECAR_STARK_OTHER_FAMILY names a STARK file of the other family");
-    let other = std::fs::read(path).unwrap();
+    let (other, number) = &f.other_family;
+    let c = f
+        .cases
+        .iter()
+        .find(|c| c.number == *number)
+        .expect("the case of the block the other family's STARK is of");
     assert_eq!(
         answer_keys(
             &stark_key(&f, c.number, None),
-            &other,
+            other,
             header_txs(c).as_bytes()
         ),
         "no the proof does not verify"

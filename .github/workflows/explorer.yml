@@ -158,7 +158,8 @@ jobs:
   # always was) and the STARK module (ZisK's STARK verifier, loaded only for a block of a STARK range). It runs when the sidecar,
   # the verifier or the trie checker changes, because the modules are built from them. The Rust tests check that each build's exports
   # answer as the sidecar does; then the built files are loaded in Node through the page's own loader and asked the same, their real sizes are bounded
-  # (src/verify/module-size.test.ts), and ZisK's own test STARKs (the folder of the pinned ZisK checkout) are run through the built STARK module.
+  # (src/verify/module-size.test.ts), ZisK's own test STARKs (the folder of the pinned ZisK checkout) and this chain's real Blake3 STARKs (prover/fixtures/stark-blake3/) are run through the built STARK module. A module or a fixture folder
+  # that is not there fails the job (VERIFY_WASM_REQUIRED, and the Rust tests read the folder without a skip).
   verify-wasm:
     runs-on: ubuntu-latest
     env:
@@ -190,7 +191,7 @@ jobs:
         run: |
           set -a; . ./PINS; set +a
           ls -l "$WASM" "$STARK_WASM"
-          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e VERIFY_WASM="/repo/$WASM" -e VERIFY_STARK_WASM="/repo/$STARK_WASM" -e ZISK_VERIFIER_FIXTURES=/zisk-fixtures \
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e VERIFY_WASM="/repo/$WASM" -e VERIFY_STARK_WASM="/repo/$STARK_WASM" -e VERIFY_WASM_REQUIRED=1 -e ZISK_VERIFIER_FIXTURES=/zisk-fixtures \
             -v "$ZISK_FIXTURES:/zisk-fixtures:ro" -v "$PWD:/repo" -w /repo/explorer "$EXPLORER_NODE_IMAGE" \
             sh -c "npm ci --ignore-scripts && npx vitest run src/verify src/pages/block.test.tsx && npm run build && cmp dist/verify/zk_explorer_verify.wasm public/verify/zk_explorer_verify.wasm && cmp dist/verify/zk_explorer_verify_stark.wasm public/verify/zk_explorer_verify_stark.wasm"
 

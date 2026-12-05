@@ -41,10 +41,20 @@ describe("the check's file size", () => {
 });
 
 // The REAL built files, from the explorer's CI job (VERIFY_WASM and VERIFY_STARK_WASM are their paths): what a visitor downloads. A PLONK block downloads the PLONK module, which must stay about the
-// size it was before the STARK check existed (174,137 bytes, 61,956 gzipped, then; the bounds are those plus a small margin), and the STARK module, which holds ZisK's STARK verifier, must stay about its measured size.
+// size it was before the STARK check existed (174,137 bytes, 61,902 gzipped, then; the bounds are those plus a small margin), and the STARK module, which holds ZisK's STARK verifier, must stay about its measured size.
 // Raw sizes are bounded and the compressed sizes are printed for the README. A bound that is hit is a decision to make, not a number to raise: say what grew.
 const PLONK_WASM = process.env.VERIFY_WASM, STARK_WASM = process.env.VERIFY_STARK_WASM;
 const PLONK_MAX = 190_000, PLONK_GZIP_MAX = 68_000, PLONK_BROTLI_MAX = 56_000, STARK_MAX = 5_900_000;
+
+// The verify-wasm job sets VERIFY_WASM_REQUIRED: there, a module that is not given is a failure, so a bound cannot vanish by a lost variable.
+if (process.env.VERIFY_WASM_REQUIRED === "1") {
+  describe("the built modules are given to the size tests", () => {
+    it("names both files", () => {
+      expect(PLONK_WASM, "VERIFY_WASM").toBeTruthy();
+      expect(STARK_WASM, "VERIFY_STARK_WASM").toBeTruthy();
+    });
+  });
+}
 
 describe.skipIf(!PLONK_WASM)("the built PLONK module's size", () => {
   const file = () => readFileSync(PLONK_WASM!);
