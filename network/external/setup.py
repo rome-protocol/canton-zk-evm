@@ -940,10 +940,18 @@ def change_delay_step(url: str, step: str, seconds: int, dry_run: bool) -> dict:
             return {**result, "submitted": False, "alreadyAccepted": True, **timing(None, chain)}
         raise SystemExit("no proposal for this change delay is on this participant")
     result.update(timing(mine[0], chain))
+    argument = {"chain": chain["contractId"]}
+    if chain.get("hashChain"):
+        # From block N the chain has a checkpoint log, which takes the new delay in the same transaction, so the accept names it (before block N there is none).
+        # The confirmer is a signatory of the log, so its token sees it.
+        logs = [l for l in ledger.active("CheckpointLog") if l.get("chainId") == chain["chainId"] and l.get("operator") == chain["operator"] and l.get("confirmer") == chain["confirmer"]]
+        if len(logs) != 1:
+            raise SystemExit(f"the chain has a checkpoint log and expected one on this participant, found {len(logs)}")
+        argument["log"] = logs[0]["contractId"]
     if not dry_run:
         check_waited(result, "the change delay")
         submit_step(ledger, {"ExerciseCommand": {"templateId": propose.PKG + "ChangeDelayProposal", "contractId": mine[0]["contractId"], "choice": "AcceptChangeDelay",
-                                                    "choiceArgument": {"chain": chain["contractId"]}}}, "accept")
+                                                    "choiceArgument": argument}}, "accept")
     return {**result, "submitted": not dry_run}
 
 
