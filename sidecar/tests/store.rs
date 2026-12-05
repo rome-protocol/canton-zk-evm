@@ -360,7 +360,11 @@ fn a_put_the_full_store_refused_is_still_checked_from_memory_with_no_source() {
     );
     assert_eq!(reply.status, 507);
     assert!(!store.holds(&digest), "not on disk");
-    assert!(told.lock().unwrap().iter().any(|m| m.contains("full of uncovered")));
+    assert!(told
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|m| m.contains("full of uncovered")));
     let source = StoreSource::new(Arc::clone(&store), None);
     assert_eq!(verify3(&switch(b.number), &source, &line), ok_line(&b));
     assert!(store.holds(&sha(&other)), "the uncovered proof stayed");
@@ -378,7 +382,10 @@ fn the_holding_area_is_bounded_and_lets_the_oldest_go() {
     for p in &refused {
         assert_eq!(store.put(&sha(p), p), Err(PutError::Full));
     }
-    assert!(store.held_over(&sha(&refused[0])).is_none(), "the oldest went");
+    assert!(
+        store.held_over(&sha(&refused[0])).is_none(),
+        "the oldest went"
+    );
     assert_eq!(
         store.held_over(&sha(refused.last().unwrap())),
         refused.last().cloned()
@@ -399,7 +406,11 @@ fn a_read_error_keeps_the_proof_and_a_gone_file_drops_it() {
     assert_eq!(store.get(&name), None);
     assert!(store.holds(&name), "a read error does not evict");
     assert_eq!(store.stats().used, 100);
-    assert!(told.lock().unwrap().iter().any(|m| m.contains("cannot read")));
+    assert!(told
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|m| m.contains("cannot read")));
     std::fs::remove_dir(&path).unwrap();
     std::fs::rename(dir.join("aside"), &path).unwrap();
     assert_eq!(store.get(&name), Some(bytes.clone()));
