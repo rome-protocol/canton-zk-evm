@@ -168,6 +168,10 @@ describe("the proof source", () => {
     expect(checkSource(withUser)).toMatch(/user name/);
     expect(checkSource("https://archive.example.org/{sha}#x")).toMatch(/fragment/);
     expect(checkSource("https://{sha}.example.org/x")).toMatch(/host name/);
+    // The scheme in capitals is https to the address parser, so the host check reads it the same: the hash stays out of the host.
+    expect(checkSource("HTTPS://{sha}.example.org/x")).toMatch(/host name/);
+    expect(checkSource("Https://{sha2}.example.org/{sha}")).toMatch(/host name/);
+    expect(checkSource("HTTPS://archive.example.org/{sha}")).toBeNull();
     expect(checkSource("archive.example.org/{sha}")).toMatch(/not an address/);
     expect(() => createProofRoute({ source: "http://x/{sha}" })).toThrow(/https/);
   });

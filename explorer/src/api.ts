@@ -30,6 +30,8 @@ export interface ApiStatus {
   faucet: { on: boolean };
   /** True when this explorer serves the public RPC at /rpc. */
   publicRpc: boolean;
+  /** True when this explorer serves a block's STARK proof by its hash (`GET /api/proof/<sha256>`); the proof cards link to it only then. Absent from a server older than this: read as false. */
+  proofRoute?: boolean;
   /** The least priority fee (tip) in wei per gas that the public RPC takes, as a decimal string; "0" is no floor. Absent from a server older than this. */
   rpcMinTipWei?: string;
   /** True when this deployment names its own test and load addresses (OWN_ADDRESSES). Absent from a server older than this page: read as false. */

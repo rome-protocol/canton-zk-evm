@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import "./VerifyPanel.css";
 import { Info } from "../components/Info.tsx";
 import { checkBlock, fetchVerifier, parseAnswer, type BlockFields, type BlockPins, type LoadedVerifier } from "./verifier.ts";
+import { STARK_MODULE_URL } from "./module-size.ts";
 
 /** The pins as /api/status gives them, with the file they came from. For a block of a STARK range they also carry its kind and the key ranges around it (`pinsAt` and `keysAround`). */
 export type PinsWithFile = BlockPins & { file: string };
@@ -15,12 +16,14 @@ export interface VerifyPanelProps {
   pins: PinsWithFile;
   /** True while the block is being proven. The panel is greyed and does nothing. */
   proving: boolean;
-  /** Where the .wasm file is served from. It is fetched on the first press of Verify, and not before. */
+  /** Where the PLONK check's .wasm file is served from. It is fetched on the first press of Verify, and not before. */
   moduleUrl: string;
-  /** The file's size in bytes, if the page knows it, to say before the press what the download is. */
+  /** Where the STARK check's file is served from; it is fetched, instead of the PLONK file, only for a block of a STARK range. */
+  starkModuleUrl?: string;
+  /** The size in bytes of the file the press will download (the STARK file for a block of a STARK range), if the page knows it, to say before the press what the download is. */
   moduleSize?: number;
-  /** Downloads and loads the check. The default fetches `moduleUrl`. */
-  load?: () => Promise<LoadedVerifier>;
+  /** Downloads and loads the check, the STARK module or the PLONK one. The default fetches `starkModuleUrl` or `moduleUrl`. */
+  load?: (module: "plonk" | "stark") => Promise<LoadedVerifier>;
   /** The clock the check is timed by, in milliseconds. The default is the browser's `performance.now`. */
   now?: () => number;
   /** Fetches a STARK block's proof by its hash. The default downloads it from this explorer's `/api/proof/<sha256>`. */
@@ -82,13 +85,13 @@ function transactions(n: number): string {
  * The "Verify this block in your browser" card. It runs the check the confirmers' sidecars run, on the record's proof, header and
  * transactions, and shows pass or fail with the check's own reason and how long it took here.
  */
-export function VerifyPanel({ block, blockHash, pins, proving, moduleUrl, moduleSize, load, now = () => performance.now(), fetchProof }: VerifyPanelProps) {
+export function VerifyPanel({ block, blockHash, pins, proving, moduleUrl, starkModuleUrl = STARK_MODULE_URL, moduleSize, load, now = () => performance.now(), fetchProof }: VerifyPanelProps) {
   const [state, setState] = useState<State>({ kind: "idle" });
   // The check is downloaded once per panel. A failed download is dropped so that the next press tries again.
-  const loaded = useRef<Promise<LoadedVerifier> | null>(null);
+  const loaded = useRef<Record<"plonk" | "stark", Promise<LoadedVerifier> | null>>({ plonk: null, stark: null });
   // Which block the last press was for: an answer that arrives after the page moved to another block is dropped.
   const run = useRef(0);
-  const loadModule = load ?? (() => fetchVerifier(moduleUrl));
+  const loadModule = load ?? ((module: "plonk" | "stark") => fetchVerifier(module === "stark" ? starkModuleUrl : moduleUrl));
 
   useEffect(() => { run.current++; setState({ kind: "idle" }); }, [blockHash, block?.proofHex, block?.proofSha256, block?.headerHex, block?.txsHex]);
   const stark = block?.proofSha256 != null;
@@ -113,8 +116,10 @@ export function VerifyPanel({ block, blockHash, pins, proving, moduleUrl, module
     const mine = ++run.current;
     setState({ kind: "running" });
     try {
-      loaded.current ??= loadModule();
-      const { verify } = await loaded.current.catch((e: unknown) => { loaded.current = null; throw e; });
+      // A block of a STARK range needs the module with the STARK check in it; any other block, the PLONK module, which is the download it always was.
+      const module = pins.kind === "stark" ? "stark" : "plonk";
+      loaded.current[module] ??= loadModule(module);
+      const { verify } = await loaded.current[module]!.catch((e: unknown) => { loaded.current[module] = null; throw e; });
       const { line, ms } = await checkBlock(verify, block, pins, {
         now, fetchProof,
         beforeCheck: async () => { await paint(); if (run.current !== mine) throw new Stale(); },

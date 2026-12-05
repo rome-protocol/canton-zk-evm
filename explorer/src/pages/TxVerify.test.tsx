@@ -34,6 +34,23 @@ describe("Verify across the switch to ZisK 1.4.0", () => {
   });
 });
 
+describe("Verify on a transaction's page picks the module the block's range needs", () => {
+  it("loads the PLONK module for a block that is not in a STARK range, and the STARK module for one that is", async () => {
+    const withStark = { programVK: CC, rootC: CC, file: "p.txt", keys: [{ fromBlock: 0, programVK: BB, rootC: BB, zisk: "1.3.2", kind: "plonk" as const }, { fromBlock: 7000, programVK: CC, rootC: CC, zisk: "1.4.0", kind: "stark" as const }] };
+    for (const [number, module] of [[499, "plonk"], [7777, "stark"]] as const) {
+      const verify = Object.assign(vi.fn<Verifier>(() => "no the proof does not verify"), { withKeys: vi.fn(() => "no the proof does not verify") });
+      const load = vi.fn(async () => ({ verify, bytes: 1 }));
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(new Uint8Array([1, 2, 3, 4]))));
+      try {
+        render(<TxVerify number={number} blockHash="0x00" pins={withStark} final proofBytes={null} load={load} />);
+        await userEvent.click(screen.getByRole("button", { name: new RegExp(`Verify block ${number}`) }));
+        await vi.waitFor(() => expect(load).toHaveBeenCalled());
+        expect(load.mock.calls).toEqual([[module]]);
+      } finally { vi.unstubAllGlobals(); cleanup(); }
+    }
+  });
+});
+
 describe("Verify on a transaction's page with more than one program key", () => {
   it.each([[499, AA, "1.3.1"], [500, CD, "1.3.2"]])("hands the check the key and the ZisK release for block %i", async (number, key, zisk) => {
     const verify = vi.fn<Verifier>(() => "fail the proof does not verify");

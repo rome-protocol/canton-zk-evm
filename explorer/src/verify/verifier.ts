@@ -12,9 +12,13 @@ import type { KeyRangePin } from "../pins.ts";
 export interface BlockFields { proofHex: string; headerHex: string; txsHex: string; proofSha256?: string | null }
 /** The two pins, as /api/status gives them: 0x and 64 hex digits each. `zisk` is the ZisK release the proofs are made with, 1.3.1, 1.3.2 or 1.4.0; the proof is checked under that release's key. Without it the check refuses: no release is assumed. */
 export interface Pins { programVK: string; rootC: string; zisk?: string; kind?: "plonk" | "stark" }
-/** Runs the PLONK check and returns the sidecar's answer line. `withKeys` is the check by key ranges: the sidecar's refusals by kind, and the STARK. */
+/**
+ * Runs the PLONK check and returns the sidecar's answer line. `withKeys`, `stark` and `fold` are the STARK check and the check by key ranges (the sidecar's refusals by kind): they come
+ * only with the STARK module (`zk_explorer_verify_stark.wasm`), which holds ZisK's STARK verifier and is most of that file's size. The PLONK module, the one a PLONK block downloads,
+ * is the PLONK check alone and has none of the three.
+ */
 export type Verifier = ((block: BlockFields, pins: Pins) => string) & {
-  /** `proof` is a STARK's bytes, or null for a PLONK block, whose proof is in `line` (`proofHex,headerHex,txsHex`); with a proof `line` is `headerHex,txsHex`. The loaded module has it; a stand-in for the PLONK check may not. */
+  /** `proof` is a STARK's bytes, or null for a PLONK block, whose proof is in `line` (`proofHex,headerHex,txsHex`); with a proof `line` is `headerHex,txsHex`. Only the STARK module has it; a stand-in for the PLONK check may not. */
   withKeys?(keys: KeyRangePin[], proof: Uint8Array | null, line: string): string;
   /** A block's STARK checked under one key valid for every block: `pins` has `kind: "stark"` (release byte 3 of the module's `verify_block`), the proof is passed apart from the line, and `line` is `headerHex,txsHex`. */
   stark?(pins: Pins, proof: Uint8Array, line: string): string;
@@ -31,8 +35,10 @@ interface Exports {
   alloc(len: number): number;
   dealloc(ptr: number, len: number): void;
   verify_block(pins: number, line: number, len: number, proof: number, proofLen: number): number;
-  verify_fold(pins: number, foldRoot: number, proof: number, proofLen: number, line: number, lineLen: number): number;
-  verify_keys(keys: number, keysLen: number, proof: number, proofLen: number, line: number, lineLen: number): number;
+  /** The STARK module only. */
+  verify_fold?(pins: number, foldRoot: number, proof: number, proofLen: number, line: number, lineLen: number): number;
+  /** The STARK module only. */
+  verify_keys?(keys: number, keysLen: number, proof: number, proofLen: number, line: number, lineLen: number): number;
   answer_ptr(): number;
 }
 
@@ -86,13 +92,17 @@ export function keyBytes(keys: KeyRangePin[]): Uint8Array {
   return out;
 }
 
-/** Loads the module from its bytes, or from a fetch of the .wasm file. */
+/** Loads either build of the module from its bytes, or from a fetch of the .wasm file. The PLONK check is in both, and is all the PLONK module has: a module without `verify_keys` and `verify_fold` (the PLONK module, or an older file a browser still holds) still runs it. */
 export async function loadVerifier(source: BufferSource | Response | Promise<Response>): Promise<Verifier> {
   const wasm = source instanceof Response || source instanceof Promise
     ? await WebAssembly.instantiateStreaming(source, {})
     : await WebAssembly.instantiate(source, {});
   const x = wasm.instance.exports as unknown as Exports;
-  if (!(x.memory instanceof WebAssembly.Memory) || typeof x.verify_block !== "function" || typeof x.verify_keys !== "function" || typeof x.verify_fold !== "function") throw new Error("This is not the verify module.");
+  if (!(x.memory instanceof WebAssembly.Memory) || typeof x.verify_block !== "function" || typeof x.alloc !== "function" || typeof x.dealloc !== "function" || typeof x.answer_ptr !== "function") throw new Error("This is not the verify module.");
+  const verifyKeys = typeof x.verify_keys === "function" ? x.verify_keys.bind(x) : undefined;
+  const verifyFold = typeof x.verify_fold === "function" ? x.verify_fold.bind(x) : undefined;
+  // Release byte 3 of `verify_block` (the plain STARK) is answered by the STARK module; the PLONK module refuses it by name.
+  const hasStark = verifyKeys !== undefined && verifyFold !== undefined;
 
   const withKeys = (keys: KeyRangePin[], proof: Uint8Array | null, text: string): string => {
     const [k, p, l] = [keyBytes(keys), proof ?? new Uint8Array(0), new TextEncoder().encode(text)];
@@ -104,7 +114,7 @@ export async function loadVerifier(source: BufferSource | Response | Promise<Res
       memory.set(k, at[0]!);
       memory.set(p, at[1]!);
       memory.set(l, at[2]!);
-      const len = x.verify_keys(at[0]!, k.length, at[1]!, p.length, at[2]!, l.length);
+      const len = verifyKeys!(at[0]!, k.length, at[1]!, p.length, at[2]!, l.length);
       return new TextDecoder().decode(new Uint8Array(x.memory.buffer, x.answer_ptr(), len));
     } finally {
       x.dealloc(at[0]!, k.length);
@@ -159,7 +169,7 @@ export async function loadVerifier(source: BufferSource | Response | Promise<Res
       memory.set(root, at[1]!);
       memory.set(proof, at[2]!);
       memory.set(l, at[3]!);
-      const len = x.verify_fold(at[0]!, at[1]!, at[2]!, proof.length, at[3]!, l.length);
+      const len = verifyFold!(at[0]!, at[1]!, at[2]!, proof.length, at[3]!, l.length);
       return new TextDecoder().decode(new Uint8Array(x.memory.buffer, x.answer_ptr(), len));
     } finally {
       x.dealloc(at[0]!, 65);
@@ -168,7 +178,7 @@ export async function loadVerifier(source: BufferSource | Response | Promise<Res
       x.dealloc(at[3]!, l.length);
     }
   };
-  return Object.assign(plonk, { withKeys, stark, fold });
+  return hasStark ? Object.assign(plonk, { withKeys, stark, fold }) : plonk;
 }
 
 /** Reads the answer line: `ok` and ten facts, or `no` and the reason. */
@@ -261,7 +271,7 @@ export async function checkBlock(verify: Verifier, block: BlockFields, pins: Blo
   if (sha === null && kind === "plonk") return timed(() => verify(block, { programVK: pins.programVK, rootC: pins.rootC, zisk: pins.zisk }));
   if (sha !== null && kind === "plonk") return { line: `no ${PLAIN_IN_PLONK}`, ms: 0 };
   const withKeys = verify.withKeys?.bind(verify);
-  if (!withKeys) throw new Error("This check cannot run a block that is proven with a STARK.");
+  if (!withKeys) throw new Error("This check has no STARK check in it, so it cannot run a block that is proven with a STARK or one in a STARK range.");
   const keys = pins.keys && pins.keys.length > 0 ? pins.keys : [{ programVK: pins.programVK, rootC: pins.rootC, zisk: pins.zisk, kind, fromBlock: 0, untilBlock: null }];
   if (sha === null) return timed(() => withKeys(keys, null, `${block.proofHex},${block.headerHex},${block.txsHex}`));
   step("proof");

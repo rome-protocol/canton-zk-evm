@@ -346,6 +346,35 @@ describe("a block proven with the STARK", () => {
     expect(fetchProof).not.toHaveBeenCalled();
   });
 
+  it("loads the STARK module for a block of a STARK range and the PLONK module for any other, and never both for one block", async () => {
+    const m = stark(pass());
+    panel({ block: starkBlock, pins, load: m.load, fetchProof: async () => PROOF });
+    await userEvent.click(screen.getByRole("button", { name: "Verify" }));
+    await screen.findByText(/Failed|Passed|Could not/);
+    expect(m.load.mock.calls).toEqual([["stark"]]);
+    cleanup();
+    const f = fakes(pass());
+    panel({ load: f.load, now: f.now });
+    await userEvent.click(screen.getByRole("button", { name: "Verify" }));
+    await screen.findByText("Passed.");
+    expect(f.load.mock.calls).toEqual([["plonk"]]);
+  });
+
+  it("downloads the file of the module it needs: the STARK file for a STARK range, the PLONK file otherwise", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => { urls.push(url); return new Response("no", { status: 404 }); }));
+    try {
+      panel({ block: starkBlock, pins, load: undefined, moduleUrl: "/plonk.wasm", starkModuleUrl: "/stark.wasm" });
+      await userEvent.click(screen.getByRole("button", { name: "Verify" }));
+      await screen.findByText(/could not be downloaded \(404\)/);
+      cleanup();
+      panel({ load: undefined, moduleUrl: "/plonk.wasm", starkModuleUrl: "/stark.wasm" });
+      await userEvent.click(screen.getByRole("button", { name: "Verify" }));
+      await waitFor(() => expect(urls).toHaveLength(2));
+      expect(urls).toEqual(["/stark.wasm", "/plonk.wasm"]);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("leaves a PLONK block's card as it was: no proof download is announced and the PLONK check runs", async () => {
     const f = fakes(pass());
     const fetchProof = vi.fn(async () => PROOF);

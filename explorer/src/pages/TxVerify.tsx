@@ -5,7 +5,7 @@ import { short } from "../format.ts";
 import { keysAround, pinsAt } from "../pins.ts";
 import { checkBlock, fetchVerifier, parseAnswer, type LoadedVerifier } from "../verify/verifier.ts";
 import { formatTime } from "../verify/VerifyPanel.tsx";
-import { VERIFY_MODULE_URL } from "../verify/module-size.ts";
+import { moduleUrlFor } from "../verify/module-size.ts";
 
 type State =
   | { kind: "idle" }
@@ -22,7 +22,7 @@ const hex = (s: string) => s.replace(/^0x/i, "").toLowerCase();
  * The check is the one the confirmers run; a pass must commit to this block's own hash.
  */
 export function TxVerify({ number, blockHash, pins, final, unindexed = false, proofBytes, load }: {
-  number: number; blockHash: string; pins: ApiStatus["pins"]; final: boolean; /** Final on Canton, and the explorer has not read the record yet. */ unindexed?: boolean; proofBytes: number | null; load?: () => Promise<LoadedVerifier>;
+  number: number; blockHash: string; pins: ApiStatus["pins"]; final: boolean; /** Final on Canton, and the explorer has not read the record yet. */ unindexed?: boolean; proofBytes: number | null; load?: (module: "plonk" | "stark") => Promise<LoadedVerifier>;
 }) {
   const [state, setState] = useState<State>({ kind: "idle" });
   const run = useRef(0);
@@ -37,9 +37,11 @@ export function TxVerify({ number, blockHash, pins, final, unindexed = false, pr
       // A STARK block's record holds the proof's hash and no proof bytes; a block with neither has no proof.
       if (record.proof === null && !record.proofSha256) { setState({ kind: "failed", reason: "the block's record holds no proof" }); return; }
       setState({ kind: "running", step: "check" });
-      const { verify } = await (load ?? (() => fetchVerifier(VERIFY_MODULE_URL)))();
-      if (run.current !== mine) return;
       const key = pinsAt(pins, number);
+      // The STARK module only for a block of a STARK range: any other block downloads the PLONK module, as it always did.
+      const module = key.kind === "stark" ? "stark" : "plonk";
+      const { verify } = await (load ?? ((m: "plonk" | "stark") => fetchVerifier(moduleUrlFor(m))))(module);
+      if (run.current !== mine) return;
       const { line, ms } = await checkBlock(verify, { proofHex: record.proof ?? "", proofSha256: record.proofSha256 ?? null, headerHex: record.header, txsHex: record.txs }, { ...key, keys: keysAround(pins, number) }, {
         step: (step) => { if (run.current === mine) setState({ kind: "running", step }); },
       });

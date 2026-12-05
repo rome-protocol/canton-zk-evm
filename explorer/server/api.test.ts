@@ -58,7 +58,7 @@ function handlers(chain: FakeChain, finalized: () => number) {
 /** Adds a `leaked` field to every object it holds, as a careless pass-through of the index's or the config's own objects would send it on. */
 const leaky = <T>(x: T): T => (Array.isArray(x) ? (x.map(leaky) as T) : x && typeof x === "object" ? ({ ...Object.fromEntries(Object.entries(x).map(([k, v]) => [k, leaky(v)])), leaked: "x" } as T) : x);
 
-interface Options { pagePassFetch?: typeof fetch; pinsText?: string; tracker?: ReturnType<typeof createTracker>; leak?: boolean; faucet?: boolean; store?: FaucetStore; indexed?: number; empty?: boolean; finalized?: number | "unreadable"; missFirstBlockRead?: boolean; checksWritten?: boolean; builder?: BuilderOptions; githubFetch?: typeof fetch }
+interface Options { proofs?: boolean; pagePassFetch?: typeof fetch; pinsText?: string; tracker?: ReturnType<typeof createTracker>; leak?: boolean; faucet?: boolean; store?: FaucetStore; indexed?: number; empty?: boolean; finalized?: number | "unreadable"; missFirstBlockRead?: boolean; checksWritten?: boolean; builder?: BuilderOptions; githubFetch?: typeof fetch }
 
 /**
  * `indexed` is the newest block the database holds, for an indexer that is behind Canton; `empty` is a database the indexer has not written to at all.
@@ -70,7 +70,7 @@ const writeFreshChecks = (pool: import("pg").Pool, age = "0 seconds") =>
   pool.query(`insert into health_checks (check_id, status, changed_at, checked_at) select c, 'ok', now() - interval '${age}', now() - interval '${age}' from unnest($1::text[]) as c
     on conflict (check_id) do update set status = 'ok', checked_at = excluded.checked_at, changed_at = excluded.changed_at`, [REFRESHED]);
 
-async function boot(chain: FakeChain, { tracker, leak = false, faucet = false, store, indexed = Infinity, empty = false, finalized, missFirstBlockRead = false, checksWritten = true, pinsText = settings, builder, githubFetch, pagePassFetch }: Options = {}) {
+async function boot(chain: FakeChain, { proofs = false, tracker, leak = false, faucet = false, store, indexed = Infinity, empty = false, finalized, missFirstBlockRead = false, checksWritten = true, pinsText = settings, builder, githubFetch, pagePassFetch }: Options = {}) {
   let finalizedAt = 0;
   const base = handlers(chain, () => finalizedAt);
   reth = await startFakeReth(finalized === "unreadable" ? { ...base, eth_getBlockByNumber: (p: unknown[]) => { if (p[0] === "finalized") throw new Error("finalized is not served"); return base.eth_getBlockByNumber(p); } } : base);
@@ -99,7 +99,7 @@ async function boot(chain: FakeChain, { tracker, leak = false, faucet = false, s
   const key = faucet ? FAUCET_KEY : null;
   const faucetTracker = { track: (_raw: string, _hash: string, _from: string, _nonce: number, _via?: string) => {}, state: (_hash: string): Tracked | undefined => undefined };
   const faucetOf = createFaucet({ key, chainId: real.chainId, ...real.faucet, captcha: null, reth: r, ...(builder ? { builder, fetch: githubFetch } : {}), ...(pagePassFetch ? { pagePass: true, fetch: pagePassFetch, captcha: { secret: "s", verifyUrl: "https://check.example/verify", scriptUrl: "https://check.example/api.js", siteKey: "k", widgetClass: "c" } } : {}), ...(store ? { store } : {}), tracker: { track: (...a) => faucetTracker.track(...a), state: (h) => faucetTracker.state(h) } });
-  const api = createApi({ config, reth: r, ledger: l, chain: chainDb, tracker, faucet: faucetOf });
+  const api = createApi({ config, ...(proofs ? { proofs: true } : {}), reth: r, ledger: l, chain: chainDb, tracker, faucet: faucetOf });
   return { api, pool: db.pool, get: (target: string) => api("GET", target), faucet: faucetOf, tracker: faucetTracker };
 }
 
@@ -127,6 +127,7 @@ function checkFields(kind: "status" | "block" | "tx" | "address", body: unknown)
   if (kind === "status") {
     same(b.coin, FIELDS.coin); same(b.pins, FIELDS.pins); for (const k of (b.pins as { keys: Obj[] }).keys) same(k, FIELDS.pinsKey); same(b.faucet, FIELDS.faucet);
     expect(typeof b.publicRpc).toBe("boolean");
+    expect(typeof b.proofRoute).toBe("boolean");
     expect(typeof b.rpcMinTipWei).toBe("string");
     expect(typeof b.ownTraffic).toBe("boolean");
     expect([b.swapUrl, b.bridgeUrl]).toEqual([null, null]);   // no related app is named in this setup
@@ -504,6 +505,11 @@ describe.skipIf(!TEST_URL)("transactions and addresses", () => {
   it("says in the status whether the public RPC is on", async () => {
     const { get } = await boot(chain());
     expect((await get("/api/status")).body).toMatchObject({ publicRpc: false });
+  });
+
+  it("says in the status whether the proof route is on, which the proof cards link to only then", async () => {
+    expect((await (await boot(chain())).get("/api/status")).body).toMatchObject({ proofRoute: false });
+    expect((await (await boot(chain(), { proofs: true })).get("/api/status")).body).toMatchObject({ proofRoute: true });
   });
 
   it("says in the status the least tip the public RPC takes: 0 without a floor", async () => {

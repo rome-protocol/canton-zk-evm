@@ -53,7 +53,8 @@ export function checkSource(template: string): string | null {
   if (u.username !== "" || u.password !== "" || u.hash !== "") return "must not carry a user name, a password or a fragment";
   if (!template.includes("{sha}")) return "must name the hash with {sha}";
   // The host is fixed: a hash in the host name would send the fetch wherever the hash says.
-  const host = /^https:\/\/([^/?#]*)/.exec(template)?.[1] ?? "";
+  // The scheme is matched in lower case: the address parser takes `HTTPS://` for https, so a template written so must not slip past this check.
+  const host = /^https:\/\/([^/?#]*)/.exec(template.toLowerCase())?.[1] ?? "";
   if (host.includes("{")) return "must not put the hash in the host name";
   return null;
 }

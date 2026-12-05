@@ -61,10 +61,12 @@ describe("parseAnswer", () => {
   });
 });
 
-// The built module, from the explorer's CI job (VERIFY_WASM is the path of the .wasm file). The same cases as the Rust tests in
-// explorer/verify/tests/verify.rs: the answers must be the sidecar's.
-describe.skipIf(!process.env.VERIFY_WASM)("the built module, through the loader", () => {
-  const load = (): Promise<Verifier> => loadVerifier(readFileSync(process.env.VERIFY_WASM!));
+// The built modules, from the explorer's CI job: VERIFY_WASM is the path of the PLONK module (the one a PLONK block downloads) and VERIFY_STARK_WASM that of the module with the STARK check in it.
+// The PLONK check is in both, and the same cases run on each: the answers must be the sidecar's (the Rust tests in explorer/verify/tests/ hold the same cases against the sidecar itself).
+const PLONK_WASM = process.env.VERIFY_WASM;
+const STARK_WASM = process.env.VERIFY_STARK_WASM;
+describe.each([["PLONK module", PLONK_WASM], ["STARK module", STARK_WASM]] as const)("the built %s, through the loader", (_name, path) => { describe.skipIf(!path)("the PLONK check", () => {
+  const load = (): Promise<Verifier> => loadVerifier(readFileSync(path!));
 
   it("passes the proof with its own block: the real ZisK 1.4.0 proof of block 1 and that block's own header and transactions", async () => {
     const own = JSON.parse(fixture("prover/fixtures/block1.json").toString()) as { hash: string; number: number; header: string; txs: string };
@@ -105,12 +107,65 @@ describe.skipIf(!process.env.VERIFY_WASM)("the built module, through the loader"
     const time = () => { const t = performance.now(); verify(block, pins); return Math.round(performance.now() - t); };
     console.log(`one check in Node: first ${time()} ms, second ${time()} ms`);
   });
+}); });
+
+// What the PLONK module does not hold: the STARK check. A page that gets it for a block of a STARK range is refused, and a PLONK block downloads no more than it did before.
+describe.skipIf(!PLONK_WASM)("the built PLONK module, which holds the PLONK check alone", () => {
+  const load = (): Promise<Verifier> => loadVerifier(readFileSync(PLONK_WASM!));
+  const own = JSON.parse(fixture("prover/fixtures/block1.json").toString()) as { hash: string; number: number; header: string; txs: string };
+
+  it("has no key-list, STARK or fold check, and its exports are the five of the PLONK check", async () => {
+    const verify = await load();
+    expect(verify.withKeys).toBeUndefined();
+    expect(verify.stark).toBeUndefined();
+    expect(verify.fold).toBeUndefined();
+    // (The linker's two address globals, `__data_end` and `__heap_base`, are exported by every build and are not part of the interface.)
+    const exported = WebAssembly.Module.exports(new WebAssembly.Module(readFileSync(PLONK_WASM!))).filter((e) => e.kind === "function" || e.kind === "memory").map((e) => e.name).sort();
+    expect(exported).toEqual(["alloc", "answer_ptr", "dealloc", "memory", "verify_block"]);
+  });
+  it("still passes a PLONK block exactly as before, through the page's own check", async () => {
+    const verify = await load();
+    const record: BlockFields = { proofHex, headerHex: own.header, txsHex: own.txs };
+    const got = await checkBlock(verify, record, { programVK: pins.programVK, rootC: pins.rootC, zisk: "1.4.0", kind: "plonk" });
+    expect(parseAnswer(got.line)).toMatchObject({ ok: true, blockHash: own.hash });
+  });
+  it("cannot run a block of a STARK range, and says why instead of passing it", async () => {
+    const verify = await load();
+    const record: BlockFields = { proofHex, headerHex: own.header, txsHex: own.txs };
+    await expect(checkBlock(verify, record, { ...pins, kind: "stark", keys: [{ programVK: pins.programVK, rootC: pins.rootC, zisk: "1.4.0", kind: "stark", fromBlock: 0, untilBlock: null }] })).rejects.toThrow("no STARK check in it");
+  });
 });
+
+// A module that holds the PLONK check and neither `verify_keys` nor `verify_fold`: an older file a browser still has cached runs the PLONK check. (Built by hand: the exports of the
+// PLONK module with a `verify_block` that answers a fixed text.)
+describe("a module without the key-list and fold exports", () => {
+  it("runs the PLONK check and offers nothing else", async () => {
+    const verify = await loadVerifier(wasmWithFixedAnswer(new TextEncoder().encode("no fixed")));
+    expect(verify({ proofHex: "", headerHex: "", txsHex: "" }, { programVK: "00".repeat(32), rootC: "00".repeat(32), zisk: "1.4.0" })).toBe("no fixed");
+    expect(verify.withKeys).toBeUndefined();
+    expect(verify.stark).toBeUndefined();
+    expect(verify.fold).toBeUndefined();
+  });
+});
+
+/** A WebAssembly module with the exports of the PLONK module (memory, alloc, dealloc, verify_block, answer_ptr), whose check always answers `answer` (under 24 bytes, kept at address 8; `alloc` hands out address 32). */
+function wasmWithFixedAnswer(answer: Uint8Array): Uint8Array<ArrayBuffer> {
+  const u = (n: number) => [n]; // a LEB128 byte, for values under 128
+  const str = (t: string) => [t.length, ...new TextEncoder().encode(t)];
+  const section = (id: number, body: number[]) => [id, ...u(body.length), ...body];
+  const types = section(1, [4, 0x60, 1, 0x7f, 1, 0x7f, 0x60, 2, 0x7f, 0x7f, 0, 0x60, 5, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 1, 0x7f, 0x60, 0, 1, 0x7f]);
+  const funcs = section(3, [4, 0, 1, 2, 3]);
+  const memory = section(5, [1, 0, 1]);
+  const exports = section(7, [5, ...str("memory"), 2, 0, ...str("alloc"), 0, 0, ...str("dealloc"), 0, 1, ...str("verify_block"), 0, 2, ...str("answer_ptr"), 0, 3]);
+  const code = section(10, [4, 4, 0, 0x41, 32, 0x0b, 2, 0, 0x0b, 4, 0, 0x41, answer.length, 0x0b, 4, 0, 0x41, 8, 0x0b]);
+  const data = section(11, [1, 0, 0x41, 8, 0x0b, answer.length, ...answer]);
+  return new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, ...types, ...funcs, ...memory, ...exports, ...code, ...data]);
+}
 
 // The kinds, through the built module: the sidecar's own refusals by kind, on the real PLONK proof of block 1 with the same program key and root on both sides of the switch. The module
 // answers as the sidecar's `verify` and `verify3` do (the Rust tests in explorer/verify/tests/verify.rs hold the same cases against the sidecar itself).
-describe.skipIf(!process.env.VERIFY_WASM)("the built module, by proof kind", () => {
-  const load = (): Promise<Verifier> => loadVerifier(readFileSync(process.env.VERIFY_WASM!));
+describe.skipIf(!STARK_WASM)("the built STARK module, by proof kind", () => {
+  const load = (): Promise<Verifier> => loadVerifier(readFileSync(STARK_WASM!));
   const own = JSON.parse(fixture("prover/fixtures/block1.json").toString()) as { hash: string; number: number; header: string; txs: string };
   const sessionBlock: BlockFields = { proofHex, headerHex: own.header, txsHex: own.txs };
   const programVK = pins.programVK, rootC = pins.rootC;
@@ -204,10 +259,10 @@ describe.skipIf(!process.env.VERIFY_WASM)("the built module, by proof kind", () 
 // real-proof tests read: `SIDECAR_STARK_FIXTURES`, or sidecar/tests/fixtures/stark, with a manifest.json of the Blake3 `programVK` and `rootC` and cases `{ name, proof, number, blockHash, header, txs }`)
 // these run by themselves. `SIDECAR_STARK_OTHER_FAMILY` may name a STARK file of the other hash family.
 const STARK_DIR = process.env.SIDECAR_STARK_FIXTURES ?? new URL("../../../sidecar/tests/fixtures/stark", import.meta.url).pathname;
-const REAL = !!process.env.VERIFY_WASM && existsSync(`${STARK_DIR}/manifest.json`);
-describe.skipIf(!REAL)("PENDING (needs the Blake3 STARK fixtures): the built module on real STARK proofs of the chain's program", () => {
+const REAL = !!STARK_WASM && existsSync(`${STARK_DIR}/manifest.json`);
+describe.skipIf(!REAL)("PENDING (needs the Blake3 STARK fixtures): the built STARK module on real STARK proofs of the chain's program", () => {
   const manifest = () => JSON.parse(readFileSync(`${STARK_DIR}/manifest.json`, "utf8")) as { programVK: string; rootC: string; cases: { name: string; proof: string; number: number; blockHash: string; header: string; txs: string }[] };
-  const load = (): Promise<Verifier> => loadVerifier(readFileSync(process.env.VERIFY_WASM!));
+  const load = (): Promise<Verifier> => loadVerifier(readFileSync(STARK_WASM!));
   const strip = (h: string) => h.replace(/^0x/, "");
   const cases = () => manifest().cases.slice().sort((a, b) => a.number - b.number);
   const bytes = (c: { proof: string }) => Uint8Array.from(readFileSync(`${STARK_DIR}/${c.proof}`));
@@ -262,6 +317,42 @@ describe.skipIf(!REAL)("PENDING (needs the Blake3 STARK fixtures): the built mod
     const other = Uint8Array.from(readFileSync(process.env.SIDECAR_STARK_OTHER_FAMILY!));
     const got = await checkBlock(verify, rec(c, other), at([range("stark", c.number, null)]), { fetchProof: async () => other });
     expect(got.line).toBe("no the proof does not verify");
+  });
+});
+
+// ZisK's own test STARKs, the ones sidecar/tests/stark_check.rs reads from zisk-verifier's tests/fixtures (the folder of the pinned ZisK checkout; CI names it in ZISK_VERIFIER_FIXTURES),
+// through the built STARK module: they are not blocks of this chain, so what they show is the STARK check itself, run in WebAssembly, and where it stops. The Blake3 leaf of ZisK's fib_mod
+// program is a real Blake3 STARK: the full check runs and passes, and the answer is the refusal of its program key (it is not the chain's program). The other families' proofs and the compressed ones are refused.
+const ZISK_FIXTURES = process.env.ZISK_VERIFIER_FIXTURES;
+describe.skipIf(!STARK_WASM || !ZISK_FIXTURES)("ZisK's own test STARKs, through the built STARK module", () => {
+  const load = (): Promise<Verifier> => loadVerifier(readFileSync(STARK_WASM!));
+  const upstream = (name: string) => Uint8Array.from(readFileSync(`${ZISK_FIXTURES}/${name}`));
+  const at = { programVK: pins.programVK, rootC: pins.rootC, zisk: "1.4.0", kind: "stark" as const };
+  // Any well-formed header and transactions: the proof is refused before they are looked at.
+  const line = "00,00";
+  const OTHER_PROGRAM = "no the proof was made by another program or ZisK release";
+
+  it("runs the whole Blake3 check on the real fib_mod leaf, which ends in the refusal of its program key, by both ways in", async () => {
+    const verify = await load();
+    const leaf = upstream("blake3_leaf.bin");
+    const t0 = performance.now();
+    expect(verify.stark!(at, leaf, line)).toBe(OTHER_PROGRAM);
+    console.log(`ZisK's Blake3 leaf STARK (${leaf.length} bytes) in the built module under Node: ${Math.round(performance.now() - t0)} ms`);
+    // The key-list way in: the same refusal, with the chain's own range.
+    const keys: KeyRangePin[] = [{ programVK: pins.programVK, rootC: pins.rootC, zisk: "1.4.0", kind: "stark", fromBlock: 0, untilBlock: null }];
+    expect(verify.withKeys!(keys, leaf, line)).toBe(OTHER_PROGRAM);
+    // It was the STARK that was run, not a lookup: one flipped byte of the proof, of its public values, and a proof cut short do not verify.
+    const flip = (at: number) => { const bytes = Uint8Array.from(leaf); bytes[at] = (bytes[at] ?? 0) ^ 1; return bytes; };
+    const mid = flip(Math.floor(leaf.length / 2));
+    const publics = flip(16 + 8 * 5);
+    for (const bad of [mid, publics, leaf.slice(0, leaf.length - 8)]) expect(verify.stark!(at, bad, line)).toBe("no the proof does not verify");
+  });
+
+  it("refuses the other families' proofs and the compressed ones, which are real STARKs under their own keys", async () => {
+    const verify = await load();
+    for (const name of ["blake3_compressed.bin", "poseidon1_leaf.bin", "poseidon1_compressed.bin", "poseidon2_leaf.bin", "poseidon2_compressed.bin"]) {
+      expect(verify.stark!(at, upstream(name), line), name).toBe("no the proof does not verify");
+    }
   });
 });
 

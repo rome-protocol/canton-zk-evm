@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
-import { screen, within } from "@testing-library/react";
+import { cleanup, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { ApiBlock, ApiStatus } from "../api.ts";
@@ -199,8 +199,8 @@ describe("the block page, for a final block", () => {
     const SHA = "ab".repeat(32);
     const stark = () => withProof({ proofKind: "stark", proofSha256: SHA, proofBytes: null, proof: null, proofHex: "" });
 
-    it("shows the proof's hash with a link to download it, says Verify reads the facts, and does not call the proof 0 bytes or too short", async () => {
-      await open(stark());
+    it("shows the proof's hash with a link to download it when the explorer serves proofs, says Verify reads the facts, and does not call the proof 0 bytes or too short", async () => {
+      await open(stark(), status({ proofRoute: true }));
       const facts = within(screen.getByRole("group", { name: "The block's proof" }));
       expect(row(facts, "Kind")).toHaveTextContent("STARK · plain, no wrap");
       expect(row(facts, "SHA-256")).toHaveTextContent(SHA);
@@ -208,6 +208,16 @@ describe("the block page, for a final block", () => {
       expect(screen.getByText(/The record holds this hash and not the proof\. Verify downloads the proof by the hash/)).toBeInTheDocument();
       expect(screen.queryByText(/not 1,344 bytes/)).not.toBeInTheDocument();
       expect(screen.queryByText(/0 bytes/)).not.toBeInTheDocument();
+    });
+
+    it("links to no proof when the route is off, or when the server does not say: the link would be a 404", async () => {
+      for (const st of [status({ proofRoute: false }), status()]) {
+        await open(stark(), st);
+        const facts = within(screen.getByRole("group", { name: "The block's proof" }));
+        expect(row(facts, "SHA-256")).toHaveTextContent(SHA);
+        expect(facts.queryByRole("link", { name: "download the proof" })).not.toBeInTheDocument();
+        cleanup();
+      }
     });
 
     it("leaves the proof out of the record's data: its size, the bar and the copy buttons list the header and the transactions only", async () => {

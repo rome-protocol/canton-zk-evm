@@ -9,10 +9,21 @@
 //! The caller copies its input into the module's memory with `alloc`, calls `verify_block`, reads
 //! the answer's length from the result and its bytes from `answer_ptr`, and gives its input back
 //! with `dealloc`. The answer stays where it is until the next call.
+//!
+//! There are two builds of it. Without the `stark` feature (the default) the module holds the PLONK
+//! check only, which is what the Verify button has always downloaded: `alloc`, `dealloc`,
+//! `verify_block` for the three PLONK releases, and `answer_ptr`. With the `stark` feature the module
+//! also holds the STARK check (the sidecar's `verify3`, which brings ZisK's STARK verifier with it,
+//! most of the file's size): release byte 3 of `verify_block`, `verify_keys` and `verify_fold`. The
+//! page loads the second only for a block of a STARK range, so a PLONK block downloads no more than it
+//! did before.
 
+#[cfg(feature = "stark")]
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
-use zk_sidecar::{hex, verify, verify3, Config, Key, MemorySource, Release};
+#[cfg(feature = "stark")]
+use zk_sidecar::{hex, verify3, Key, MemorySource};
+use zk_sidecar::{verify, Config, Release};
 
 /// The sidecar's answer to `line` (`proofHex,headerHex,txsHex`) under the two pins, with the proof
 /// checked as `release`'s.
@@ -27,9 +38,11 @@ pub fn answer(program_vk: [u8; 32], root_c: [u8; 32], release: Release, line: &[
 /// the kind byte (0 is PLONK on ZisK 1.3.1, 1 is PLONK on 1.3.2, 2 is PLONK on 1.4.0, 3 is the plain
 /// STARK on 1.4.0), the first block the key is for and the block it is no longer for, each 8 bytes
 /// little-endian. The end `u64::MAX` means no end, and a first block of 0 means from the start.
+#[cfg(feature = "stark")]
 pub const KEY_BYTES: usize = 81;
 
 /// The keys of `bytes`, which is a whole number of `KEY_BYTES`.
+#[cfg(feature = "stark")]
 fn keys_of(bytes: &[u8]) -> Result<Vec<Key>, String> {
     if bytes.is_empty() || !bytes.len().is_multiple_of(KEY_BYTES) {
         return Err("malformed keys".to_string());
@@ -68,6 +81,7 @@ fn keys_of(bytes: &[u8]) -> Result<Vec<Key>, String> {
 /// proof in it is checked as `verify` does; with a `proof` (the bytes of a block's STARK) the line
 /// is `headerHex,txsHex` and the answer is `verify3`'s, for a source that holds that proof under
 /// its own SHA-256, the way a sidecar finds it.
+#[cfg(feature = "stark")]
 pub fn answer_keys(keys: &[u8], proof: &[u8], line: &[u8]) -> String {
     let cfg = match keys_of(keys).and_then(Config::with_keys) {
         Ok(cfg) => cfg,
@@ -84,6 +98,7 @@ pub fn answer_keys(keys: &[u8], proof: &[u8], line: &[u8]) -> String {
 
 /// `verify3`'s answer under `cfg` for a block's STARK `proof` and `line` (`headerHex,txsHex`), for a
 /// source that holds that proof under its own SHA-256, the way a sidecar finds it.
+#[cfg(feature = "stark")]
 fn answer_stark(cfg: &Config, proof: &[u8], line: &str) -> String {
     let Some((header, txs)) = line.split_once(',') else {
         return "no malformed input".to_string();
@@ -103,6 +118,7 @@ pub const STARK_RELEASE: u8 = 3;
 /// The sidecar's answer to a block proven with the plain STARK, under the leaf pins (a STARK key
 /// valid for every block, the sidecar's list of one kind with no range): `line` is
 /// `headerHex,txsHex` and the proof is passed apart from it, as `verify_block` takes it.
+#[cfg(feature = "stark")]
 pub fn answer_stark_pins(
     program_vk: [u8; 32],
     root_c: [u8; 32],
@@ -123,6 +139,7 @@ pub fn answer_stark_pins(
 
 /// What `verify_fold` answers: the sidecar of this tree has no fold check (`verifyFold` is the
 /// checkpoint slice's), so no fold is accepted here, whatever it holds.
+#[cfg(feature = "stark")]
 pub const NO_FOLD_CHECK: &str = "no the fold check is not in this module";
 
 /// The answer to a fold of a window of blocks, which is checked under the leaf pins (the program
@@ -130,6 +147,7 @@ pub const NO_FOLD_CHECK: &str = "no the fold check is not in this module";
 /// byte 3) and the `fold_root` of the fold circuit, apart from them. The two keys are held to the
 /// sidecar's list rules (a fold range lies inside one STARK range with the same keys), then the
 /// answer is `NO_FOLD_CHECK`: this function never answers `ok`.
+#[cfg(feature = "stark")]
 pub fn answer_fold(pins: &[u8; 65], fold_root: [u8; 32], proof: &[u8], line: &[u8]) -> String {
     if pins[64] != STARK_RELEASE {
         return "no a fold is checked under the leaf pins of a STARK range (release byte 3)"
@@ -154,6 +172,20 @@ pub fn answer_fold(pins: &[u8; 65], fold_root: [u8; 32], proof: &[u8], line: &[u
         return "no malformed input".to_string();
     }
     NO_FOLD_CHECK.to_string()
+}
+
+/// What the PLONK-only build answers to release byte 3: the STARK check is in the other build of this module.
+#[cfg(not(feature = "stark"))]
+pub const NO_STARK_CHECK: &str = "no the STARK check is not in this module";
+
+#[cfg(feature = "stark")]
+fn stark_pins_answer(program_vk: [u8; 32], root_c: [u8; 32], proof: &[u8], line: &[u8]) -> String {
+    answer_stark_pins(program_vk, root_c, proof, line)
+}
+
+#[cfg(not(feature = "stark"))]
+fn stark_pins_answer(_: [u8; 32], _: [u8; 32], _: &[u8], _: &[u8]) -> String {
+    NO_STARK_CHECK.to_string()
 }
 
 thread_local! {
@@ -183,7 +215,8 @@ pub unsafe extern "C" fn dealloc(ptr: *mut u8, len: usize) {
 /// ZisK 1.3.1 PLONK, 1 is 1.3.2 PLONK, 2 is 1.4.0 PLONK, 3 is the plain STARK on 1.4.0).
 /// For a PLONK release, `line` is `proofHex,headerHex,txsHex` (`line_len` bytes) and `proof_len`
 /// is 0. For release byte 3, the proof (the bytes of the block's STARK, at most 1 MiB) is passed
-/// apart from the line, at `proof` for `proof_len` bytes, and `line` is `headerHex,txsHex`.
+/// apart from the line, at `proof` for `proof_len` bytes, and `line` is `headerHex,txsHex`. Byte 3 is
+/// answered by the build with the `stark` feature; the PLONK-only build answers `NO_STARK_CHECK`.
 ///
 /// # Safety
 /// `pins` must point to 65 readable bytes, `line` to `line_len` readable bytes and `proof` to
@@ -208,7 +241,7 @@ pub unsafe extern "C" fn verify_block(
         pins[32..64].try_into().unwrap(),
     );
     let text = if pins[64] == STARK_RELEASE {
-        answer_stark_pins(program_vk, root_c, proof, line)
+        stark_pins_answer(program_vk, root_c, proof, line)
     } else {
         match Release::from_code(pins[64]) {
             // A PLONK proof is in the line: a proof passed apart is not one.
@@ -223,6 +256,7 @@ pub unsafe extern "C" fn verify_block(
     })
 }
 
+#[cfg(feature = "stark")]
 /// Runs the check on a fold of a window of blocks, under the leaf pins and the fold circuit's root
 /// apart: `pins` is 65 bytes as `verify_block` takes them, with release byte 3 (the leaves are
 /// STARK proofs), `fold_root` is 32 bytes, `proof` the fold's STARK (`proof_len` bytes) and `line`
@@ -263,6 +297,7 @@ pub unsafe extern "C" fn verify_fold(
     })
 }
 
+#[cfg(feature = "stark")]
 /// Runs the check on a list of keys (`KEY_BYTES` each, `keys_len` bytes in all), a block's STARK proof
 /// (`proof_len` bytes, none for a PLONK block) and `line`: `proofHex,headerHex,txsHex` when there
 /// is no proof, `headerHex,txsHex` when there is one. Returns the length of the answer, which
