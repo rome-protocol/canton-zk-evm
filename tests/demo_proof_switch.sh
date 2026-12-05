@@ -53,6 +53,8 @@ cleanup() {
     echo "--- Canton warnings and errors"; grep -E 'WARN|ERROR' "$NET/logs/canton.log" 2>/dev/null | cut -c1-700 | tail -n 40 || true
     echo "--- reth log (tail)"; docker logs --tail 30 "${RETH_CONTAINER:-cze-reth}" 2>&1 || true
     echo "--- the run builder's log (tail)"; tail -n 30 "$NET/logs/run-builder.log" 2>/dev/null | cut -c1-500 || true
+    echo "--- the stand-ins' log and the proofs they were asked for (tail)"; tail -n 10 "$NET/logs/stand-in-8085.log" 2>/dev/null | cut -c1-400 || true; tail -n 10 "$FAKE_LOG.proofs" 2>/dev/null || true
+    echo "--- the prover jobs (tail)"; tail -n 10 "$DEMO_PROVE_LOG" 2>/dev/null || true
   fi
   for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done
   "$ROOT/network/reth/stop.sh" || true
