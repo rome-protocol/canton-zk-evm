@@ -1,10 +1,12 @@
 import { readFileSync } from "node:fs";
+import { isIP } from "node:net";
 import { basename, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseEther } from "viem";
 import type { PoolConfig } from "pg";
 import { connectionConfig } from "./db/connect.ts";
 import { MAX_HEAVY_PLACES } from "./rpc-heavy.ts";
+import { checkSource } from "./proof-route.ts";
 import { listLogoIds, parseTokenLogos, type TokenLogos } from "./token-logos.ts";
 import { parseRwa, RwaSettingError, type RwaConfig } from "./rwa/settings.ts";
 
@@ -26,12 +28,25 @@ export class ConfigError extends Error {}
 export const ZISK_RELEASES = ["1.3.1", "1.3.2", "1.4.0"] as const;
 export type ZiskRelease = (typeof ZISK_RELEASES)[number];
 
-/** One program key: the two facts the confirmers pin (which program may prove blocks, and which ZisK release made the proof), from this block on, and the ZisK release it is under, which picks the verifying key. */
+/**
+ * What a key range's blocks are proven with: the wrapped PLONK proof, which the record holds, or the plain STARK, which the record names by its SHA-256 and which is fetched by that hash.
+ * The pins name the kind in the release (`1.4.0` is PLONK, `1.4.0-stark` is the STARK), as the confirmers' key ranges do.
+ */
+export type ProofKind = "plonk" | "stark";
+
+/** One program key: the two facts the confirmers pin (which program may prove blocks, and which ZisK release made the proof), from this block on, the ZisK release it is under, which picks the verifying key, and the kind of proof its blocks carry. */
 export interface KeyRange {
   fromBlock: number;
   programVK: string;
   rootC: string;
   zisk: ZiskRelease;
+  kind: ProofKind;
+}
+
+/** The verifying key of the fold circuit from a block on (`foldRoot@<fromBlock>=`). Its program key and root are those of the leaf chain at that block; a fold line never replaces a leaf line. */
+export interface FoldKey {
+  fromBlock: number;
+  foldRoot: string;
 }
 
 /**
@@ -44,6 +59,8 @@ export interface Pins {
   /** The name of the file they came from, which the block page shows next to them. */
   file: string;
   keys: KeyRange[];
+  /** The fold keys, a chain of their own beside `keys` and in increasing order of `fromBlock`; empty until checkpoints are on. */
+  foldKeys: FoldKey[];
 }
 
 /** The key a block is checked under: the last range that starts at or before it. */
@@ -93,6 +110,8 @@ export interface Config {
   readerParty: string;
   pollMs: number;
   pins: Pins;
+  /** The route that serves a STARK block's proof by its hash (`GET /api/proof/<sha256>`, see server/proof-route.ts); null when PROOF_SOURCE is not set, and then the route is off. */
+  proof: { source: string; allow: string[] } | null;
   publicRpc: {
     /** The public RPC at POST /rpc. Off unless PUBLIC_RPC=1. */
     on: boolean;
@@ -294,33 +313,59 @@ function captcha(env: Env): Config["captcha"] {
  * block 0 that names none is on ZisK 1.3.1, so a file from before releases were named reads as it always did. A later key must name its release:
  * a file whose `programVK@<fromBlock>=` has no `zisk@<fromBlock>=` is refused, because a release left out at a switch would otherwise be
  * taken for 1.3.1 and every block under the new key would show as failed.
+ *
+ * The release also names the kind of proof the key's blocks carry: `1.4.0` is the wrapped PLONK proof, `1.4.0-stark` (or `1.4.0-alpha-stark`) the plain
+ * STARK, which only ZisK 1.4.0 has. A switch to the STARK at block N writes all three lines at N (`programVK@N=`, `rootC@N=`, `zisk@N=1.4.0-stark`),
+ * with the program key and root of the key before N when the program does not change. The kind never goes back: a PLONK key after a STARK key is refused,
+ * as the ledger's ratchet is one way.
+ *
+ * The fold keys are lines of a chain of their own: `foldRoot@<fromBlock>=<64 hex digits>`, with or without 0x, in increasing order of block. A fold key's
+ * program key and root are those of the leaf chain at its block, so a fold line never replaces a leaf line. The chain is refused when a fold key starts before
+ * the first STARK block, or when a leaf key switches inside a fold key's blocks (up to the next fold key, or with no end): a window never crosses a key
+ * switch, so a switch at S needs the fold key for S in the file.
  */
 export function parsePins(text: string, file: string): Pins {
   const kv = new Map<string, string>();
-  const later = new Map<number, { programVK?: string; rootC?: string; zisk?: ZiskRelease }>();
-  let last = 0;
+  const later = new Map<number, { programVK?: string; rootC?: string; zisk?: { release: ZiskRelease; kind: ProofKind } }>();
+  const folds = new Map<number, string>();
+  let last = 0, lastFold = 0;
   const hex = (key: string, value: string | undefined): string => {
     const v = value?.toLowerCase();
     if (!v || !HEX32.test(v)) throw new ConfigError(`${file} has no ${key}= line of 0x and 64 hex digits`);
     return v;
   };
-  const release = (key: string, value: string | undefined): ZiskRelease => {
-    const v = value?.trim().replace(/-alpha$/, "");
+  const release = (key: string, value: string | undefined): { release: ZiskRelease; kind: ProofKind } => {
+    const raw = value?.trim() ?? "";
+    const kind: ProofKind = raw.endsWith("-stark") ? "stark" : "plonk";
+    const v = (kind === "stark" ? raw.slice(0, -"-stark".length) : raw).replace(/-alpha$/, "");
     const found = ZISK_RELEASES.find((r) => r === v);
-    if (!found) throw new ConfigError(`${file}: ${key}= is "${value?.trim() ?? ""}", which is not a ZisK release this explorer knows (${ZISK_RELEASES.join(" or ")})`);
-    return found;
+    if (!found) throw new ConfigError(`${file}: ${key}= is "${raw}", which is not a ZisK release this explorer knows (${ZISK_RELEASES.join(" or ")}, and 1.4.0-stark for its plain STARK)`);
+    if (kind === "stark" && found !== "1.4.0") throw new ConfigError(`${file}: ${key}= is "${raw}", but only ZisK 1.4.0 has a STARK check`);
+    return { release: found, kind };
+  };
+  const foldRoot = (key: string, value: string | undefined): string => {
+    const v = value?.trim().toLowerCase().replace(/^0x/, "");
+    if (!v || !/^[0-9a-f]{64}$/.test(v)) throw new ConfigError(`${file}: ${key}= needs 64 hex digits (with or without 0x)`);
+    return `0x${v}`;
   };
   for (const line of text.split("\n")) {
     const t = line.trim();
-    const at = /^(programVK|rootC|zisk)@([^=\s]*)\s*=(.*)$/.exec(t);
+    const at = /^(programVK|rootC|zisk|foldRoot)@([^=\s]*)\s*=(.*)$/.exec(t);
     // A line that looks like a key line but is not in the exact form is refused, not skipped: a range dropped without a word would be a wrong key.
-    if (!at && !t.startsWith("#") && !/^(programVK|rootC|zisk)=/.test(t) && /^(programvk|rootc)|^zisk\s*=|^[^=]*@/i.test(t)) {
-      throw new ConfigError(`${file}: "${t.split("=")[0]!.trim()}" is not a key line: write programVK=, rootC=, zisk=, programVK@<fromBlock>=, rootC@<fromBlock>= or zisk@<fromBlock>= (no space between the name and the @)`);
+    if (!at && !t.startsWith("#") && !/^(programVK|rootC|zisk)=/.test(t) && /^(programvk|rootc|foldroot)|^zisk\s*=|^[^=]*@/i.test(t)) {
+      throw new ConfigError(`${file}: "${t.split("=")[0]!.trim()}" is not a key line: write programVK=, rootC=, zisk=, programVK@<fromBlock>=, rootC@<fromBlock>=, zisk@<fromBlock>= or foldRoot@<fromBlock>= (no space between the name and the @)`);
     }
     if (at) {
-      const name = at[1] as "programVK" | "rootC" | "zisk", label = `${name}@${at[2]}`;
+      const name = at[1] as "programVK" | "rootC" | "zisk" | "foldRoot", label = `${name}@${at[2]}`;
       if (!/^[1-9][0-9]{0,14}$/.test(at[2]!) || !Number.isSafeInteger(Number(at[2]))) throw new ConfigError(`${file}: ${label}= needs a block number above 0 after the @`);
       const from = Number(at[2]);
+      if (name === "foldRoot") {
+        if (folds.has(from)) throw new ConfigError(`${file}: ${label}= is given twice`);
+        if (from <= lastFold) throw new ConfigError(`${file}: ${label}= does not come after the fold key before it: the fold keys go in increasing order of block`);
+        lastFold = from;
+        folds.set(from, foldRoot(label, at[3]));
+        continue;
+      }
       const range = later.get(from) ?? {};
       if (range[name] !== undefined) throw new ConfigError(`${file}: ${label}= is given twice`);
       if (!later.has(from)) {
@@ -338,18 +383,34 @@ export function parsePins(text: string, file: string): Pins {
       kv.set(m[1]!, m[2]!.trim());
     }
   }
-  const keys: KeyRange[] = [{ fromBlock: 0, programVK: hex("programVK", kv.get("programVK")), rootC: hex("rootC", kv.get("rootC")), zisk: kv.has("zisk") ? release("zisk", kv.get("zisk")) : "1.3.1" }];
+  const first = kv.has("zisk") ? release("zisk", kv.get("zisk")) : { release: "1.3.1" as ZiskRelease, kind: "plonk" as ProofKind };
+  const keys: KeyRange[] = [{ fromBlock: 0, programVK: hex("programVK", kv.get("programVK")), rootC: hex("rootC", kv.get("rootC")), zisk: first.release, kind: first.kind }];
   for (const [fromBlock, r] of later) {
     if (r.programVK === undefined || r.rootC === undefined) {
       throw new ConfigError(`${file}: the key from block ${fromBlock} needs both programVK@${fromBlock}= and rootC@${fromBlock}=`);
     }
     if (r.zisk === undefined) {
-      throw new ConfigError(`${file}: the key from block ${fromBlock} needs zisk@${fromBlock}= naming its ZisK release (${ZISK_RELEASES.join(", ")}): a later key's release is not guessed`);
+      throw new ConfigError(`${file}: the key from block ${fromBlock} needs zisk@${fromBlock}= naming its ZisK release (${ZISK_RELEASES.join(", ")}, or 1.4.0-stark): a later key's release is not guessed`);
     }
-    keys.push({ fromBlock, programVK: r.programVK, rootC: r.rootC, zisk: r.zisk });
+    if (r.zisk.kind === "plonk" && keys.some((k) => k.kind === "stark")) {
+      throw new ConfigError(`${file}: the key from block ${fromBlock} goes back to PLONK proofs after a STARK key: the proof kind never goes back (the ledger's ratchet is one way)`);
+    }
+    keys.push({ fromBlock, programVK: r.programVK, rootC: r.rootC, zisk: r.zisk.release, kind: r.zisk.kind });
   }
+  const foldKeys: FoldKey[] = [...folds].map(([fromBlock, root]) => ({ fromBlock, foldRoot: root }));
+  const firstStark = keys.find((k) => k.kind === "stark");
+  foldKeys.forEach((f, i) => {
+    if (!firstStark || f.fromBlock < firstStark.fromBlock) {
+      throw new ConfigError(`${file}: foldRoot@${f.fromBlock}= starts ${firstStark ? `before the first STARK block (${firstStark.fromBlock})` : "where no key has STARK proofs"}: a fold key is for blocks proven with the STARK`);
+    }
+    const end = foldKeys[i + 1]?.fromBlock ?? Infinity;
+    const switched = keys.find((k) => k.fromBlock > f.fromBlock && k.fromBlock < end);
+    if (switched) {
+      throw new ConfigError(`${file}: foldRoot@${f.fromBlock}= covers blocks up to ${end === Infinity ? "no end" : `${end}`}, and the key switches at block ${switched.fromBlock} inside it: a window never crosses a key switch, so the fold key for block ${switched.fromBlock} has to be in the file`);
+    }
+  });
   const now = keys[keys.length - 1]!;
-  return { programVK: now.programVK, rootC: now.rootC, file, keys };
+  return { programVK: now.programVK, rootC: now.rootC, file, keys, foldKeys };
 }
 
 /** The database is on when it is named: EXPLORER_DATABASE_URL, or the password file of the one network/explorer-db.sh starts. */
@@ -360,6 +421,24 @@ function databaseSettings(env: Env, readFile: ReadFile): PoolConfig | null {
   } catch (e) {
     throw new ConfigError((e as Error).message);
   }
+}
+
+/**
+ * PROOF_SOURCE: the archive's public read address for a proof, https, with `{sha}` (the hash) and optionally `{sha2}` (its first two digits) in it. PROOF_ALLOW: the egress addresses of the outside
+ * confirmers, which the proof route's rate never refuses; IPv4 or IPv6 addresses separated by commas. Without a source the route is off, and PROOF_ALLOW alone is refused.
+ */
+function proofSettings(env: Env): Config["proof"] {
+  const source = env.PROOF_SOURCE?.trim();
+  const allowRaw = env.PROOF_ALLOW?.trim();
+  if (!source) {
+    if (allowRaw) throw new ConfigError("PROOF_ALLOW needs PROOF_SOURCE: it lists the clients of the proof route, which is off without a source");
+    return null;
+  }
+  const bad = checkSource(source);
+  if (bad !== null) throw new ConfigError(`PROOF_SOURCE ${bad} (for example https://archive.example.org/leaf/{sha2}/{sha})`);
+  const allow = allowRaw ? allowRaw.split(",").map((a) => a.trim()) : [];
+  for (const a of allow) if (isIP(a) === 0) throw new ConfigError(`PROOF_ALLOW must be IP addresses separated by commas, not "${a.slice(0, 60)}"`);
+  return { source, allow };
 }
 
 /** The logo ids the setting may name: the png files in the built pages' `logos/` folder (`EXPLORER_DIST`), or in the source's `public/logos/` when there is no build. */
@@ -484,6 +563,7 @@ export function loadConfig(env: Env = process.env, readFile: ReadFile = (p) => r
     readerParty: env.READER_PARTY,
     pollMs: whole(env, "POLL_MS", 2000, 100),
     pins: parsePins(pinsText, basename(pinsPath)),
+    proof: proofSettings(env),
     publicRpc: {
       on: flag(env, "PUBLIC_RPC"),
       ratePerMinute: whole(env, "RPC_RATE_PER_MINUTE", 300, 1),

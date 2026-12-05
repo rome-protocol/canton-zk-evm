@@ -17,6 +17,8 @@ export const RULES = {
   etherscan: [{ capacity: 10, perSecond: 10 }, { capacity: 600, perSecond: 10 }],
   /** Contract verification: 30 an hour. */
   verification: [{ capacity: 30, perSecond: 30 / 3600 }],
+  /** A block's STARK proof, `GET /api/proof/<sha256>` (about 413 KB an answer): 1 a second, bursts of 20. A client in PROOF_ALLOW is never refused by it. */
+  proof: [{ capacity: 20, perSecond: 1 }],
   /** The builder grant's sign-in (its start and its return, a sign-in uses one of each): 10 a minute. Each call to GitHub's token endpoint carries the app's secret. */
   builder: [{ capacity: 10, perSecond: 10 / 60 }],
 } as const satisfies Record<string, readonly Bucket[]>;

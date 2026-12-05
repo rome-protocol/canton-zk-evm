@@ -151,8 +151,8 @@ function ProofFacts({ c, zisk }: { c: NonNullable<ApiBlock["canton"]>; /** The Z
   const f = c.proof;
   return (
     <>
-      <span className="num">{count(c.proofBytes)} bytes</span>{" "}
-      {!f ? <span className="muted">its facts cannot be read</span> : (
+      {c.proofKind === "stark" ? <span className="muted">STARK, named by its hash</span> : <span className="num">{count(c.proofBytes ?? 0)} bytes</span>}{" "}
+      {c.proofKind === "stark" ? <span className="muted">its facts are read by Verify</span> : !f ? <span className="muted">its facts cannot be read</span> : (
         <>
           {f.programVK.ok ? <Good>ours</Good> : <Bad>program key is not ours</Bad>} <span className="muted">·</span>{" "}
           {f.rootC.ok ? <Good>{`ZisK ${zisk ?? "release not named by the pins"}`}</Good> : <Bad>{`ZisK release is not ${zisk ?? "named by the pins"}`}</Bad>} <span className="muted">·</span>{" "}
@@ -219,7 +219,7 @@ function CopyPart({ name, hex }: { name: string; hex: string }) {
 
 /** The three parts of the record, in proportion, each to copy. Verify itself is on the block page, which holds the pins it checks them against. */
 function RecordHolds({ c, block }: { c: NonNullable<ApiBlock["canton"]>; block: number }) {
-  const parts = [["header", c.headerHex], ["transactions", c.txsHex], ["proof", c.proofHex]] as const;
+  const parts = ([["header", c.headerHex], ["transactions", c.txsHex], ["proof", c.proofHex]] as const).filter(([name]) => !(c.proofKind === "stark" && name === "proof")); // a STARK block's record holds no proof bytes
   const size = (hex: string) => hex.length / 2;
   const total = parts.reduce((n, [, hex]) => n + size(hex), 0);
   return (

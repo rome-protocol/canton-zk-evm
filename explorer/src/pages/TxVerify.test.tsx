@@ -6,7 +6,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { TxVerify } from "./TxVerify.tsx";
 import type { Verifier } from "../verify/verifier.ts";
 
-vi.mock("../api.ts", async (orig) => ({ ...(await orig<typeof import("../api.ts")>()), getBlockRecord: async (n: number) => ({ number: n, hash: "0x00", contractId: "c", header: "bb", txs: "cc", proof: "aa" }) }));
+// Block 7777 is proven with the STARK: its record holds the SHA-256 of the proof bytes [1, 2, 3, 4] and no proof; the others hold a PLONK proof.
+vi.mock("../api.ts", async (orig) => {
+  const { createHash } = await import("node:crypto");
+  const starkSha = createHash("sha256").update(new Uint8Array([1, 2, 3, 4])).digest("hex");
+  return {
+    ...(await orig<typeof import("../api.ts")>()),
+    getBlockRecord: async (n: number) => ({ number: n, hash: "0x00", contractId: "c", header: "bb", txs: "cc", proof: n === 7777 ? null : "aa", proofSha256: n === 7777 ? starkSha : null }),
+  };
+});
 afterEach(cleanup);
 
 const AA = "0x" + "aa".repeat(32), CD = "0x" + "cd".repeat(32);
@@ -33,5 +41,62 @@ describe("Verify on a transaction's page with more than one program key", () => 
     await userEvent.click(screen.getByRole("button", { name: new RegExp(`Verify block ${number}`) }));
     await vi.waitFor(() => expect(verify).toHaveBeenCalled());
     expect(verify.mock.calls[0]![1]).toEqual({ programVK: key, rootC: key, zisk });
+  });
+});
+
+describe("Verify on a transaction's page for a block proven with the STARK", () => {
+  const stark = { programVK: CC, rootC: CC, file: "p.txt", keys: [{ fromBlock: 0, programVK: BB, rootC: BB, zisk: "1.3.2", kind: "plonk" as const }, { fromBlock: 7000, programVK: CC, rootC: CC, zisk: "1.4.0", kind: "stark" as const }] };
+  const mod = (line: string) => {
+    const withKeys = vi.fn((_k: unknown, _p: Uint8Array | null, _l: string) => line);
+    const verify: Verifier = Object.assign(vi.fn(() => "no the PLONK check must not run"), { withKeys });
+    return { verify, withKeys };
+  };
+  const pass = `ok ${CC.slice(2)} ${CC.slice(2)} ${"00".repeat(32)} ${"11".repeat(32)} 7777 ${"22".repeat(32)} 1 2 3 0`;
+
+  it("reads the record, downloads the proof by its hash, checks its SHA-256 and gives the module the proof and the ranges around the block", async () => {
+    const m = mod(pass);
+    const fetcher = vi.fn(async () => new Response(new Uint8Array([1, 2, 3, 4])));
+    vi.stubGlobal("fetch", fetcher);
+    try {
+      render(<TxVerify number={7777} blockHash={"0x" + "00".repeat(32)} pins={stark} final proofBytes={null} load={async () => ({ verify: m.verify, bytes: 1 })} />);
+      await userEvent.click(screen.getByRole("button", { name: /Verify block 7777/ }));
+      expect(await screen.findByText(/Passed\./)).toBeInTheDocument();
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(String((fetcher.mock.calls[0] as unknown[])[0])).toMatch(/^\/api\/proof\/[0-9a-f]{64}$/);
+      const [keys, proof, line] = m.withKeys.mock.calls[0]!;
+      expect(proof).toEqual(new Uint8Array([1, 2, 3, 4]));
+      expect(line).toBe("bb,cc");
+      expect((keys as { kind: string; fromBlock: number }[]).map((k) => [k.kind, k.fromBlock])).toEqual([["plonk", 0], ["stark", 7000]]);
+      expect(m.verify).not.toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("fails when the proof that comes is not the one the record's hash names, and says when it cannot be downloaded", async () => {
+    const m = mod(pass);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(new Uint8Array([9, 9, 9]))));
+    try {
+      render(<TxVerify number={7777} blockHash="0x00" pins={stark} final proofBytes={null} load={async () => ({ verify: m.verify, bytes: 1 })} />);
+      await userEvent.click(screen.getByRole("button", { name: /Verify block 7777/ }));
+      expect(await screen.findByText(/Failed: the proof does not match its hash\./)).toBeInTheDocument();
+      expect(m.withKeys).not.toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); }
+    cleanup();
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("no", { status: 404 })));
+    try {
+      render(<TxVerify number={7777} blockHash="0x00" pins={stark} final proofBytes={null} load={async () => ({ verify: m.verify, bytes: 1 })} />);
+      await userEvent.click(screen.getByRole("button", { name: /Verify block 7777/ }));
+      expect(await screen.findByText(/Could not run the check here: The explorer does not hold this block's proof\./)).toBeInTheDocument();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("refuses a STARK's hash for a block of the PLONK range, with no download", async () => {
+    const fetcher = vi.fn();
+    vi.stubGlobal("fetch", fetcher);
+    try {
+      render(<TxVerify number={7777} blockHash="0x00" pins={{ ...stark, keys: [{ ...stark.keys[0]!, fromBlock: 0 }] }} final proofBytes={null} load={async () => ({ verify: mod(pass).verify, bytes: 1 })} />);
+      await userEvent.click(screen.getByRole("button", { name: /Verify block 7777/ }));
+      expect(await screen.findByText(/Failed: a plain proof is not accepted for a block in a PLONK range\./)).toBeInTheDocument();
+      expect(fetcher).not.toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); }
   });
 });

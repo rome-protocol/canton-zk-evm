@@ -4,7 +4,7 @@ import { backTo } from "./faucet-builder.ts";
 import { LedgerError, type Ledger } from "./ledger.ts";
 import { keccak256 } from "viem";
 import { ChainDbError, type ChainDb } from "./chain-db.ts";
-import { checkProofFacts, readProofFacts, type FactCheck, type ProofCheck } from "./proof.ts";
+import { checkProofFacts, kindOfRecord, readProofFacts, type FactCheck, type ProofCheck } from "./proof.ts";
 import { RethError, type Reth, type TokenInfo } from "./reth.ts";
 import type { Tracker, TxState } from "./tracker.ts";
 import { cached, type Rule } from "./rest/cache.ts";
@@ -57,6 +57,8 @@ export interface ApiDeps { config: Config; reth: Reth; ledger: Ledger; chain: Ch
   rpc?: PublicRpc;
   /** The reads behind `/api/stats/summary` and `/api/stats/series`; without them those routes are off. */
   stats?: StatsRest;
+  /** True when the server in front of this API also serves `GET /api/proof/<sha256>` (a block's STARK proof by its hash), which the description then lists. */
+  proofs?: boolean;
   /** True when the server in front of this API also serves `GET /api/stream` (live updates), which the description then lists. */
   live?: boolean;
   /** The checks this API instance writes about what it sees: its own timer writes the rows in the background, and `/api/health` only reads the table and says which instance answered. Without it the answer shows the rows the other roles wrote. */
@@ -80,7 +82,7 @@ const dec = (n: bigint | number) => n.toString();
 const TOKENS_KEPT = 1000;
 const TOKENS_KEPT_MS = 60_000;
 
-export function createApi({ config, reth, ledger, chain, tracker, rest, accounts, etherscanRest, rpc, stats, live, verify, rwa, health: apiHealth, faucet = createFaucet({ ...config.faucet, builder: null, captcha: null, key: null, chainId: config.chainId, reth }), now = Date.now }: ApiDeps): RoutedApi {
+export function createApi({ config, reth, ledger, chain, tracker, rest, accounts, etherscanRest, rpc, stats, live, proofs, verify, rwa, health: apiHealth, faucet = createFaucet({ ...config.faucet, builder: null, captcha: null, key: null, chainId: config.chainId, reth }), now = Date.now }: ApiDeps): RoutedApi {
   // What reth said about an address as a token, as the promise, so that the transfers of one block share one set of calls. An address without code is no token and is
   // not asked about it. An entry is dropped after TOKENS_KEPT_MS (a new chain on the same database can put something else at an address) and the oldest goes first when
   // the cache is full. A failed read is asked again next time.
@@ -149,7 +151,7 @@ export function createApi({ config, reth, ledger, chain, tracker, rest, accounts
     return {
       status: serving ? 200 : 503,
       body: {
-        chainId: config.chainId, chainName: config.chainName, networkName: config.networkName, coin: pick({ ...config.coin, logo: config.logos.coin }, FIELDS.coin), pins: { ...pick(config.pins, FIELDS.pins), keys: config.pins.keys.map((k) => pick(k, FIELDS.pinsKey)) }, ok: all, starting, problems: s.problems, evm: latest !== undefined, canton,
+        chainId: config.chainId, chainName: config.chainName, networkName: config.networkName, coin: pick({ ...config.coin, logo: config.logos.coin }, FIELDS.coin), pins: { ...pick(config.pins, FIELDS.pins), keys: config.pins.keys.map((k) => pick(k, FIELDS.pinsKey)), foldKeys: config.pins.foldKeys.map((k) => pick(k, FIELDS.pinsFoldKey)) }, ok: all, starting, problems: s.problems, evm: latest !== undefined, canton,
         final: head ? pick(head, FIELDS.final) : null,
         proving: proving ? pick(proving, FIELDS.proving) : null,
         latest: newest.map((b) => pick(b, FIELDS.latest)),
@@ -186,6 +188,7 @@ export function createApi({ config, reth, ledger, chain, tracker, rest, accounts
     const final = await chain.block(key, !light);
     if (final) {
       const hashesMatch = keccak256(`0x${final.headerHex}`) === final.hash;
+      // A STARK block's record holds the proof's hash and no proof bytes, so it has no facts to read here and no size to give: Verify fetches the proof by its hash and reads them from it.
       const facts = final.proofHex && readProofFacts(final.proofHex);
       const transactions = light ? [] : await Promise.all((await chain.blockTxs(final.number)).map(async (t) => ({
         hash: t.hash, from: t.from, to: t.to, success: t.success, transfer: await transferOf(t.transferInput, t.to),
@@ -195,7 +198,7 @@ export function createApi({ config, reth, ledger, chain, tracker, rest, accounts
         txCount: final.txCount, gasUsed: final.gasUsed, gasLimit: final.gasLimit, baseFee: final.baseFee, miner: final.miner, stateRoot: final.stateRoot,
         genesisReferenced: null,
         canton: {
-          updateId: final.updateId, recordTime: final.recordTime, template: "Zk.Chain:BlockRecord", proofBytes: (final.proofHex?.length ?? 0) / 2, proof: proofOf(facts ? checkProofFacts(facts, keyFor(config.pins, final.number), final.hash) : null),
+          updateId: final.updateId, recordTime: final.recordTime, template: "Zk.Chain:BlockRecord", proofKind: kindOfRecord(final), proofSha256: final.proofSha256, proofBytes: final.proofSha256 === null ? (final.proofHex?.length ?? 0) / 2 : null, proof: proofOf(facts ? checkProofFacts(facts, keyFor(config.pins, final.number), final.hash) : null),
           hashesMatch, headerHex: final.headerHex, txsHex: final.txsHex, proofHex: final.proofHex ?? "",
         },
         transactions,
@@ -354,7 +357,7 @@ export function createApi({ config, reth, ledger, chain, tracker, rest, accounts
     ["/api/openapi.json", async () => ok(openapi)],
   ]);
   // Every route this API answers. `/api/faucet` has two methods and its own code; `/api/stream` is answered by the server in front, when there is one.
-  const routes = [...new Set([...(restRoutes?.paths ?? []), ...(accountRestRoutes?.paths ?? []), ...(statsRestRoutes?.paths ?? []), ...(rwaRestRoutes?.paths ?? []), ...legacy.paths, "/api/faucet", ...(verify ? ["/api/verify"] : []), "/healthz", ...(etherscanDoor ? ["/api", "/v2/api"] : []), ...(live ? ["/api/stream"] : []), ...(config.publicRpc.on ? ["/rpc"] : [])])];
+  const routes = [...new Set([...(restRoutes?.paths ?? []), ...(accountRestRoutes?.paths ?? []), ...(statsRestRoutes?.paths ?? []), ...(rwaRestRoutes?.paths ?? []), ...legacy.paths, "/api/faucet", ...(verify ? ["/api/verify"] : []), "/healthz", ...(etherscanDoor ? ["/api", "/v2/api"] : []), ...(live ? ["/api/stream"] : []), ...(proofs ? ["/api/proof/{sha256}"] : []), ...(config.publicRpc.on ? ["/rpc"] : [])])];
   const openapi = buildOpenApi(routes, { title: `${config.chainName} explorer API`, limits: config.publicRpc.on ? { rpcPerMinute: config.publicRpc.ratePerMinute } : undefined });
 
   const api: Api = async (method, target, body, ip, cookie, site, mode) => {

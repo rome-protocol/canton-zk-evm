@@ -374,10 +374,11 @@ describe.skipIf(!TEST_URL)("pin key ranges", () => {
     checkFields("status", body);
     expect(body.pins).toEqual({
       programVK: "0x" + "ee".repeat(32), rootC: "0x" + "ee".repeat(32), file: "guest.txt",
-      keys: [{ fromBlock: 0, programVK: "0x" + "cd".repeat(32), rootC: "0x" + "ef".repeat(32), zisk: "1.3.1" }, { fromBlock: 2, programVK: "0x" + "ee".repeat(32), rootC: "0x" + "ee".repeat(32), zisk: "1.3.1" }],
+      keys: [{ fromBlock: 0, programVK: "0x" + "cd".repeat(32), rootC: "0x" + "ef".repeat(32), zisk: "1.3.1", kind: "plonk" }, { fromBlock: 2, programVK: "0x" + "ee".repeat(32), rootC: "0x" + "ee".repeat(32), zisk: "1.3.1", kind: "plonk" }],
+      foldKeys: [],
     });
     const one = (await (await boot(chain())).get("/api/status")).body as { pins: { keys: unknown } };
-    expect(one.pins.keys).toEqual([{ fromBlock: 0, programVK: "0x" + "cd".repeat(32), rootC: "0x" + "ef".repeat(32), zisk: "1.3.1" }]);
+    expect(one.pins.keys).toEqual([{ fromBlock: 0, programVK: "0x" + "cd".repeat(32), rootC: "0x" + "ef".repeat(32), zisk: "1.3.1", kind: "plonk" }]);
     expect(one.pins).toMatchObject({ programVK: "0x" + "cd".repeat(32), rootC: "0x" + "ef".repeat(32) });
   });
 
@@ -385,6 +386,40 @@ describe.skipIf(!TEST_URL)("pin key ranges", () => {
     const { get } = await boot(chain(), { pinsText: OLD + NEW.replace("zisk@2=1.3.1", "zisk@2=1.3.2") });
     const body = (await get("/api/status")).body as { pins: { keys: { fromBlock: number; zisk: string }[] } };
     expect(body.pins.keys.map((k) => [k.fromBlock, k.zisk])).toEqual([[0, "1.3.1"], [2, "1.3.2"]]);
+  });
+});
+
+describe.skipIf(!TEST_URL)("a block proven with the STARK", () => {
+  const SHA = "ab".repeat(32);
+  const OLD = "programVK=0x" + "cd".repeat(32) + "\nrootC=0x" + "ef".repeat(32) + "\nzisk=1.4.0\n";
+  /** The STARK range starts at block 3 and keeps the program key and root of the PLONK range before it. */
+  const SWITCH = "zisk@3=1.4.0-stark\nprogramVK@3=0x" + "cd".repeat(32) + "\nrootC@3=0x" + "ef".repeat(32) + "\nfoldRoot@3=0x" + "f1".repeat(32) + "\n";
+  const stark = () => {
+    const c = chain(); // block 3 is made by reth only: Canton commits it here, with the hash of its proof and no proof bytes
+    c.commit(3, { proofSha256: SHA, proofHex: "" });
+    return c;
+  };
+
+  it("gives the record's hash and kind, no proof facts and no size, and the PLONK block beside it as it was", async () => {
+    const { get } = await boot(stark(), { pinsText: OLD + SWITCH });
+    const three = (await get("/api/block/3")).body as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+    checkFields("block", three);
+    same(three.canton, FIELDS.canton);
+    expect(three).toMatchObject({ status: "final", number: 3, canton: { proofKind: "stark", proofSha256: SHA, proofBytes: null, proof: null, proofHex: "" } });
+    expect(three.canton.headerHex.length).toBeGreaterThan(0);
+    expect(three.canton.hashesMatch).toBe(true);
+    const two = (await get("/api/block/2")).body as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+    expect(two.canton).toMatchObject({ proofKind: "plonk", proofSha256: null, proofBytes: 1344, proofHex: "ee".repeat(1344) });
+    expect(two.canton.proof).not.toBeNull();
+  });
+
+  it("says the kind of each key in /api/status, and lists the fold keys", async () => {
+    const { get } = await boot(stark(), { pinsText: OLD + SWITCH });
+    const body = (await get("/api/status")).body as { pins: { keys: Record<string, unknown>[]; foldKeys: Record<string, unknown>[] } };
+    checkFields("status", body);
+    expect(body.pins.keys.map((k) => [k.fromBlock, k.zisk, k.kind])).toEqual([[0, "1.4.0", "plonk"], [3, "1.4.0", "stark"]]);
+    expect(body.pins.foldKeys).toEqual([{ fromBlock: 3, foldRoot: "0x" + "f1".repeat(32) }]);
+    for (const f of body.pins.foldKeys) same(f, FIELDS.pinsFoldKey);
   });
 });
 

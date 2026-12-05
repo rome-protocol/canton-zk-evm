@@ -10,7 +10,7 @@ import { keccak256 } from "viem";
 import type { PoolClient } from "pg";
 import { keyFor, type Pins } from "../config.ts";
 import type { BlockRecord } from "../ledger.ts";
-import { checkProofFacts, readProofFacts } from "../proof.ts";
+import { checkProofFacts, kindMismatch, kindOfRecord, readProofFacts } from "../proof.ts";
 import { setHealth } from "./health.ts";
 import { decodeLeg, legHash, LEG_TOPIC, type Leg } from "./legs.ts";
 import { IndexerStop, LegUndecodable } from "./errors.ts";
@@ -236,11 +236,17 @@ export async function stage1(c: PoolClient, i: Stage1Input): Promise<Stage1Resul
     throw new IndexerStop("C3", `block ${n}: reth's receipts are not those of its ${b.transactions.length} transactions, in order`, n);
   }
 
-  // C7: the program key and the ZisK release in the proof are the pins. The proof's own block hash is recorded, and C1 is what stops a wrong block.
-  const facts = readProofFacts(r.proofHex);
+  // C7: the program key and the ZisK release in the proof are the pins, and the proof is of the kind the pins give for this height. The proof's own block hash is recorded, and C1 is what stops a wrong block.
+  // A STARK block's record names its proof by hash and holds no bytes, so there are no facts to read here: the browser reads them from the proof, fetched by that hash.
   const key = keyFor(i.pins, n);
+  const wrongKind = kindMismatch(kindOfRecord(r), key);
+  if (wrongKind !== null) {
+    throw new IndexerStop("C7", `block ${n}: ${wrongKind}: the pins give blocks from ${key.fromBlock} ${key.kind === "stark" ? "STARK" : "PLONK"} proofs and the record carries ${r.proofSha256 === null ? "a PLONK proof" : "a STARK's hash"}`,
+      n, { kind: r.proofSha256 === null ? "plonk" : "stark", pinned: { kind: key.kind, fromBlock: key.fromBlock } });
+  }
+  const facts = r.proofSha256 === null ? readProofFacts(r.proofHex) : null;
   const checked = facts ? checkProofFacts(facts, key, r.blockHash) : null;
-  if (!facts || !checked || !checked.programVK.ok || !checked.rootC.ok) {
+  if (r.proofSha256 === null && (!facts || !checked || !checked.programVK.ok || !checked.rootC.ok)) {
     throw new IndexerStop("C7", `block ${n}: ${!facts ? "the proof is not 1,344 bytes of hex" : `the proof's program key is ${facts.programVK} and its release root ${facts.rootC}, not the ${key.programVK} and ${key.rootC} pinned for this height`}`,
       n, { programVK: facts?.programVK ?? null, rootC: facts?.rootC ?? null, pinned: { programVK: key.programVK, rootC: key.rootC, fromBlock: key.fromBlock } });
   }
@@ -252,11 +258,14 @@ export async function stage1(c: PoolClient, i: Stage1Input): Promise<Stage1Resul
   // 3. Write.
   const { updateId } = await writeCanton(c, i);
   const logCount = await writeBlockRow(c, i, false);
-  await c.query("insert into block_records (number, header, txs, contract_id) values ($1, $2, $3, $4)", [n, bytea(r.headerHex), bytea(r.txsHex), r.contractId]);
-  await c.query(
-    "insert into proofs (number, proof, program_vk, root_c, committed_block_hash, matches_pins, matches_block) values ($1, $2, $3, $4, $5, $6, $7)",
-    [n, bytea(r.proofHex), bytea(facts.programVK), bytea(facts.rootC), byteaOrNull(facts.blockHash) ?? Buffer.alloc(32), true, checked.blockHash.ok],
-  );
+  await c.query("insert into block_records (number, header, txs, contract_id, proof_sha256) values ($1, $2, $3, $4, $5)", [n, bytea(r.headerHex), bytea(r.txsHex), r.contractId, byteaOrNull(r.proofSha256)]);
+  // A PLONK block's proof and its facts are rows of their own; a STARK block has none: its record holds the proof's hash and the proof is in the archive.
+  if (facts && checked) {
+    await c.query(
+      "insert into proofs (number, proof, program_vk, root_c, committed_block_hash, matches_pins, matches_block) values ($1, $2, $3, $4, $5, $6, $7)",
+      [n, bytea(r.proofHex), bytea(facts.programVK), bytea(facts.rootC), byteaOrNull(facts.blockHash) ?? Buffer.alloc(32), true, checked.blockHash.ok],
+    );
+  }
 
   const { rowsTx, rowsLogs } = await writeFacts(c, n, b, receipts, i.legs);
   const txs = b.transactions;

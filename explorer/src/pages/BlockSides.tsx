@@ -29,7 +29,7 @@ export function EvmSide({ b, st }: { b: ApiBlock; st: ApiStatus | undefined }) {
   const coin = st?.coin;
   const burnt = b.baseFee === null ? null : (BigInt(b.baseFee) * BigInt(b.gasUsed)).toString();
   const c = b.canton;
-  const sizes = c && [["header", c.headerHex], ["transactions", c.txsHex], ["proof", c.proofHex]] as const;
+  const sizes = c && ([["header", c.headerHex], ["transactions", c.txsHex], ["proof", c.proofHex]] as const).filter(([name]) => !(c.proofKind === "stark" && name === "proof")); // a STARK block's record holds no proof bytes
   return (
     <section className="card side evm" aria-labelledby="evm-h">
       <div className="side-h"><span className="side-l" id="evm-h">On the EVM</span><span className="muted small">from reth{b.status === "final" ? ", at the final head" : ""}</span></div>

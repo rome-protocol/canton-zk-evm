@@ -208,7 +208,7 @@ describe.skipIf(!TEST_URL)("the indexer's write path, on the pinned PostgreSQL",
   }, "C7"));
 
   // A chain that switches program at block 2: blocks before it are checked under the first key, blocks from it under the second.
-  const KEY2 = { fromBlock: 2, programVK: "0x" + "c3".repeat(32), rootC: "0x" + "d4".repeat(32), zisk: "1.3.1" as const };
+  const KEY2 = { fromBlock: 2, programVK: "0x" + "c3".repeat(32), rootC: "0x" + "d4".repeat(32), zisk: "1.3.1" as const, kind: "plonk" as const };
   const RANGED = { ...PINS, programVK: KEY2.programVK, rootC: KEY2.rootC, keys: [...PINS.keys, KEY2] };
   const proveUnder = (c: SyntheticChain, i: number, k: { programVK: string; rootC: string }) => {
     const r = c.blocks[i]!.record;
@@ -241,6 +241,58 @@ describe.skipIf(!TEST_URL)("the indexer's write path, on the pinned PostgreSQL",
     const r = await indexer.runOnce();
     expect(r.state).toBe("stopped");
     if (r.state === "stopped") expect([r.stop.check, r.stop.block]).toEqual(["C7", 1]);
+    await indexer.close();
+  }));
+
+  // A chain that switches from PLONK to the STARK at block 2 and changes no program: the STARK key carries the same program key and root as the PLONK key before it, which is the case
+  // where the kind is all that keeps one proof from standing for the other.
+  const STARK_KEY = { fromBlock: 2, programVK: PINS.programVK, rootC: PINS.rootC, zisk: "1.4.0" as const, kind: "stark" as const };
+  const SWITCHED = { ...PINS, keys: [{ ...PINS.keys[0]!, zisk: "1.4.0" as const }, STARK_KEY], foldKeys: [] };
+
+  it("writes a STARK block with the hash its record names and no proof row, beside the PLONK block before it, and the checks say ok", () => inDb(async (pool) => {
+    const { chain, indexer } = await setup(pool, [{ txs: 1 }, { txs: 2, stark: true }, { txs: 0, stark: true }], "inline", { pins: SWITCHED });
+    expect(await indexer.runOnce()).toEqual({ state: "caught-up", indexed: 3 });
+    expect(await counts(pool)).toMatchObject({ blocks: 3, block_records: 3, proofs: 1 });
+    const rows = (await pool.query("select number, encode(proof_sha256, 'hex') as sha from block_records order by number")).rows;
+    expect(rows).toEqual([{ number: "1", sha: null }, { number: "2", sha: chain.blocks[1]!.record.proofSha256 }, { number: "3", sha: chain.blocks[2]!.record.proofSha256 }]);
+    expect(rows[1]!.sha).toMatch(/^[0-9a-f]{64}$/);
+    expect((await pool.query("select number from proofs order by number")).rows).toEqual([{ number: "1" }]);
+    for (const id of ["C1", "C2", "C3", "C7"]) expect((await health(pool, id)).status).toBe("ok");
+    await indexer.close();
+  }));
+
+  it("stops at C7 for a PLONK proof in a block of the STARK range, though its program key and root are the pins' (the downgrade)", () => inDb(async (pool) => {
+    const { chain, indexer } = await setup(pool, [{ txs: 1 }, { txs: 1 }], "inline", { pins: SWITCHED });
+    // Block 2 carries a PLONK proof that has the pinned program key and root, as a compromised builder would send.
+    expect(chain.blocks[1]!.record.proofSha256).toBeNull();
+    expect(chain.blocks[1]!.record.proofHex.slice(1536, 1600)).toBe(PINS.programVK.slice(2));
+    const r = await indexer.runOnce();
+    expect(r.state).toBe("stopped");
+    if (r.state === "stopped") {
+      expect([r.stop.check, r.stop.block]).toEqual(["C7", 2]);
+      expect(r.stop.message).toMatch(/a PLONK proof is not accepted for a block in a STARK range/);
+    }
+    expect((await counts(pool)).blocks).toBe(1);
+    expect((await counts(pool)).block_records).toBe(1);
+    await indexer.close();
+  }));
+
+  it("stops at C7 for a STARK's hash in a block of the PLONK range", () => inDb(async (pool) => {
+    const { indexer } = await setup(pool, [{ txs: 1, stark: true }, { txs: 1, stark: true }], "inline", { pins: SWITCHED });
+    const r = await indexer.runOnce(); // block 1 is before the STARK range
+    expect(r.state).toBe("stopped");
+    if (r.state === "stopped") {
+      expect([r.stop.check, r.stop.block]).toEqual(["C7", 1]);
+      expect(r.stop.message).toMatch(/a plain proof is not accepted for a block in a PLONK range/);
+    }
+    expect((await counts(pool)).blocks).toBe(0);
+    await indexer.close();
+  }));
+
+  it("takes a STARK block under later STARK keys and checks nothing of the program key it cannot see", () => inDb(async (pool) => {
+    const later = { ...SWITCHED, keys: [...SWITCHED.keys, { fromBlock: 3, programVK: "0x" + "c3".repeat(32), rootC: "0x" + "d4".repeat(32), zisk: "1.4.0" as const, kind: "stark" as const }] };
+    const { indexer } = await setup(pool, [{ txs: 1 }, { txs: 1, stark: true }, { txs: 1, stark: true }], "inline", { pins: later });
+    expect(await indexer.runOnce()).toEqual({ state: "caught-up", indexed: 3 });
     await indexer.close();
   }));
 

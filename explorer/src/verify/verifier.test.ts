@@ -1,7 +1,9 @@
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parsePins } from "../../server/config.ts";
-import { fetchVerifier, loadVerifier, parseAnswer, pinBytes, type BlockFields, type Verifier } from "./verifier.ts";
+import type { KeyRangePin } from "../pins.ts";
+import { checkBlock, fetchVerifier, loadVerifier, parseAnswer, pinBytes, PLAIN_IN_PLONK, PLONK_IN_STARK, type BlockFields, type Verifier } from "./verifier.ts";
 
 const fixture = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url));
 const parsed = parsePins(fixture("prover/fixtures/session.txt").toString(), "session.txt");
@@ -96,6 +98,148 @@ describe.skipIf(!process.env.VERIFY_WASM)("the built module, through the loader"
     const verify = await load();
     const time = () => { const t = performance.now(); verify(block, pins); return Math.round(performance.now() - t); };
     console.log(`one check in Node: first ${time()} ms, second ${time()} ms`);
+  });
+});
+
+// The kinds, through the built module: the sidecar's own refusals by kind, on the real PLONK proof of block 1 with the same program key and root on both sides of the switch. The module
+// answers as the sidecar's `verify` and `verify3` do (the Rust tests in explorer/verify/tests/verify.rs hold the same cases against the sidecar itself).
+describe.skipIf(!process.env.VERIFY_WASM)("the built module, by proof kind", () => {
+  const load = (): Promise<Verifier> => loadVerifier(readFileSync(process.env.VERIFY_WASM!));
+  const own = JSON.parse(fixture("prover/fixtures/block1.json").toString()) as { hash: string; number: number; header: string; txs: string };
+  const sessionBlock: BlockFields = { proofHex, headerHex: own.header, txsHex: own.txs };
+  const programVK = pins.programVK, rootC = pins.rootC;
+  const range = (kind: "plonk" | "stark", fromBlock: number, untilBlock: number | null): KeyRangePin => ({ programVK, rootC, zisk: "1.4.0", kind, fromBlock, untilBlock });
+  // The chain switches to the STARK at block 1: the PLONK range ends before it.
+  const switchedAt1 = [range("plonk", 0, 1), range("stark", 1, null)];
+  const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
+  const wrapped = Uint8Array.from(Buffer.from(proofHex, "hex"));
+
+  it("passes a PLONK block in a PLONK range exactly as before, whether it goes through the PLONK check or the key list", async () => {
+    const verify = await load();
+    const before = verify(sessionBlock, pins);
+    expect(before).toMatch(/^ok /);
+    const viaChecker = await checkBlock(verify, sessionBlock, { programVK, rootC, zisk: "1.4.0", kind: "plonk", keys: [range("plonk", 0, null)] });
+    expect(viaChecker.line).toBe(before);
+    expect(verify.withKeys!([range("plonk", 0, null)], null, `${proofHex},${own.header},${own.txs}`)).toBe(before);
+    // Later ranges around it change nothing for a block they do not cover.
+    expect(verify.withKeys!([range("plonk", 0, 2), range("stark", 2, null)], null, `${proofHex},${own.header},${own.txs}`)).toBe(before);
+  });
+
+  it("refuses a real PLONK proof for a block in a STARK range, with the same program key and root, by the sidecar's own words (the downgrade)", async () => {
+    const verify = await load();
+    const asked = await checkBlock(verify, sessionBlock, { programVK, rootC, zisk: "1.4.0", kind: "stark", keys: switchedAt1 });
+    expect(asked.line).toBe(`no ${PLONK_IN_STARK}`);
+    // The module alone says it too, with the STARK range the only one listed.
+    expect(verify.withKeys!([range("stark", 1, null)], null, `${proofHex},${own.header},${own.txs}`)).toBe(`no ${PLONK_IN_STARK}`);
+    expect(parseAnswer(asked.line)).toEqual({ ok: false, reason: PLONK_IN_STARK });
+  });
+
+  it("refuses a STARK's hash for a block in a PLONK range, before it downloads anything", async () => {
+    const verify = await load();
+    let downloads = 0;
+    const record: BlockFields = { proofHex: "", proofSha256: sha(wrapped), headerHex: own.header, txsHex: own.txs };
+    const got = await checkBlock(verify, record, { programVK, rootC, zisk: "1.4.0", kind: "plonk", keys: [range("plonk", 0, 100), range("stark", 100, null)] }, { fetchProof: async () => { downloads++; return wrapped; } });
+    expect(got.line).toBe(`no ${PLAIN_IN_PLONK}`);
+    expect(downloads).toBe(0);
+  });
+
+  it("refuses the wrapped proof where a block's STARK is wanted, by name, even when its hash is the one the record names", async () => {
+    const verify = await load();
+    const record: BlockFields = { proofHex: "", proofSha256: sha(wrapped), headerHex: own.header, txsHex: own.txs };
+    const got = await checkBlock(verify, record, { programVK, rootC, zisk: "1.4.0", kind: "stark", keys: switchedAt1 }, { fetchProof: async () => wrapped });
+    expect(got.line).toBe("no a wrapped proof is not accepted as a block's STARK");
+    // As the hex text of the record, too.
+    const text = new TextEncoder().encode(proofHex);
+    const asText = await checkBlock(verify, { ...record, proofSha256: sha(text) }, { programVK, rootC, zisk: "1.4.0", kind: "stark", keys: switchedAt1 }, { fetchProof: async () => text });
+    expect(asText.line).toBe("no a wrapped proof is not accepted as a block's STARK");
+  });
+
+  it("refuses bytes that are not a STARK, though their hash is the record's, and bytes that are not the hash's", async () => {
+    const verify = await load();
+    const junk = new Uint8Array(5000).fill(7);
+    const at = { programVK, rootC, zisk: "1.4.0", kind: "stark" as const, keys: switchedAt1 };
+    const record: BlockFields = { proofHex: "", proofSha256: sha(junk), headerHex: own.header, txsHex: own.txs };
+    expect((await checkBlock(verify, record, at, { fetchProof: async () => junk })).line).toBe("no the proof does not verify");
+    expect((await checkBlock(verify, record, at, { fetchProof: async () => new Uint8Array(5000).fill(8) })).line).toBe("no the proof does not match its hash");
+  });
+
+  it("answers the key list's refusals, and keeps answering after one", async () => {
+    const verify = await load();
+    const line = `${proofHex},${own.header},${own.txs}`;
+    expect(verify.withKeys!([range("plonk", 0, 10), range("stark", 5, null)], null, line)).toMatch(/^no .*overlap/);
+    expect(verify.withKeys!([range("plonk", 0, null), range("stark", 5, null)], null, line)).toMatch(/^no .*no block range/);
+    expect(verify.withKeys!([], null, line)).toBe("no malformed keys");
+    expect(verify.withKeys!([range("plonk", 0, null)], null, line)).toMatch(/^ok /);
+  });
+
+  it("is not changed in its PLONK export by the key list: the release byte 3 is still no release there", async () => {
+    const verify = await load();
+    expect(() => verify(sessionBlock, { ...pins, zisk: "1.4.1" })).toThrow("not a release this check knows");
+  });
+});
+
+// Real Blake3 STARK proofs of this chain's program: PENDING. The fixtures of the measurement step do not exist yet, so nothing below has been run. When the folder exists (the one the sidecar's own
+// real-proof tests read: `SIDECAR_STARK_FIXTURES`, or sidecar/tests/fixtures/stark, with a manifest.json of the Blake3 `programVK` and `rootC` and cases `{ name, proof, number, blockHash, header, txs }`)
+// these run by themselves. `SIDECAR_STARK_OTHER_FAMILY` may name a STARK file of the other hash family.
+const STARK_DIR = process.env.SIDECAR_STARK_FIXTURES ?? new URL("../../../sidecar/tests/fixtures/stark", import.meta.url).pathname;
+const REAL = !!process.env.VERIFY_WASM && existsSync(`${STARK_DIR}/manifest.json`);
+describe.skipIf(!REAL)("PENDING (needs the Blake3 STARK fixtures): the built module on real STARK proofs of the chain's program", () => {
+  const manifest = () => JSON.parse(readFileSync(`${STARK_DIR}/manifest.json`, "utf8")) as { programVK: string; rootC: string; cases: { name: string; proof: string; number: number; blockHash: string; header: string; txs: string }[] };
+  const load = (): Promise<Verifier> => loadVerifier(readFileSync(process.env.VERIFY_WASM!));
+  const strip = (h: string) => h.replace(/^0x/, "");
+  const cases = () => manifest().cases.slice().sort((a, b) => a.number - b.number);
+  const bytes = (c: { proof: string }) => Uint8Array.from(readFileSync(`${STARK_DIR}/${c.proof}`));
+  const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
+  const rec = (c: { header: string; txs: string }, b: Uint8Array): BlockFields => ({ proofHex: "", proofSha256: sha(b), headerHex: strip(c.header), txsHex: strip(c.txs) });
+  const range = (kind: "plonk" | "stark", fromBlock: number, untilBlock: number | null): KeyRangePin => ({ programVK: manifest().programVK, rootC: manifest().rootC, zisk: "1.4.0", kind, fromBlock, untilBlock });
+  const at = (keys: KeyRangePin[]) => ({ programVK: manifest().programVK, rootC: manifest().rootC, zisk: "1.4.0", kind: "stark" as const, keys });
+
+  it("passes each block's STARK in its range, and the answer commits to that block's hash", async () => {
+    const verify = await load();
+    for (const c of cases()) {
+      const b = bytes(c);
+      const got = await checkBlock(verify, rec(c, b), at([range("stark", c.number, null)]), { fetchProof: async () => b });
+      expect(parseAnswer(got.line), c.name).toMatchObject({ ok: true, blockHash: strip(c.blockHash), number: String(c.number) });
+    }
+  });
+
+  it("refuses the STARK of a block before the STARK range, with the same program key and root on both sides (the downgrade, the other way)", async () => {
+    const verify = await load();
+    const [before, after] = [cases()[0]!, cases().at(-1)!];
+    expect(before.number).toBeLessThan(after.number);
+    const keys = [range("plonk", 0, after.number), range("stark", after.number, null)];
+    const b = bytes(before);
+    // The page itself refuses it by the kind of the key at the block's height; the module refuses it too when the key list is asked directly.
+    const viaModule = verify.withKeys!(keys, b, `${strip(before.header)},${strip(before.txs)}`);
+    expect(viaModule).toBe(`no ${PLAIN_IN_PLONK}`);
+    expect((await checkBlock(verify, rec(before, b), { ...at(keys), kind: "plonk" }, { fetchProof: async () => b })).line).toBe(`no ${PLAIN_IN_PLONK}`);
+    const a = bytes(after);
+    expect(parseAnswer((await checkBlock(verify, rec(after, a), at(keys), { fetchProof: async () => a })).line)).toMatchObject({ ok: true });
+  });
+
+  it("refuses a changed proof (its hash is not the record's, and with the changed bytes' own hash it does not verify), the proof of another block, and other pins", async () => {
+    const verify = await load();
+    const c = cases()[0]!;
+    const good = bytes(c);
+    const changed = Uint8Array.from(good);
+    changed[Math.floor(changed.length / 2)] = (changed[Math.floor(changed.length / 2)] ?? 0) ^ 1;
+    const keys = [range("stark", c.number, null)];
+    expect((await checkBlock(verify, rec(c, good), at(keys), { fetchProof: async () => changed })).line).toBe("no the proof does not match its hash");
+    expect((await checkBlock(verify, rec(c, changed), at(keys), { fetchProof: async () => changed })).line).toBe("no the proof does not verify");
+    const other = cases().at(-1)!;
+    if (other.number !== c.number) {
+      expect((await checkBlock(verify, { ...rec(other, good) }, at([range("stark", other.number, null)]), { fetchProof: async () => good })).line).toBe("no the header does not hash to the proven block hash");
+    }
+    const wrong = { ...range("stark", c.number, null), programVK: "0x" + "00".repeat(32) };
+    expect((await checkBlock(verify, rec(c, good), at([wrong]), { fetchProof: async () => good })).line).toBe("no the proof was made by another program or ZisK release");
+  });
+
+  it.skipIf(!process.env.SIDECAR_STARK_OTHER_FAMILY)("refuses a STARK of the other hash family", async () => {
+    const verify = await load();
+    const c = cases()[0]!;
+    const other = Uint8Array.from(readFileSync(process.env.SIDECAR_STARK_OTHER_FAMILY!));
+    const got = await checkBlock(verify, rec(c, other), at([range("stark", c.number, null)]), { fetchProof: async () => other });
+    expect(got.line).toBe("no the proof does not verify");
   });
 });
 

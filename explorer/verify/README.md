@@ -20,13 +20,14 @@ In Node's WebAssembly (V8) on GitHub's CI runners, one check took 8 to 32 ms. Th
 
 ## The interface
 
-The module imports nothing. It exports its `memory` and four functions:
+The module imports nothing. It exports its `memory` and five functions:
 
 | Export | What it does |
 |---|---|
 | `alloc(len)` | Returns the address of `len` bytes of room for the caller's input |
 | `dealloc(ptr, len)` | Gives that room back |
 | `verify_block(pins, line, line_len)` | `pins` is 65 bytes: the program key, then the ZisK release root, then one byte for the ZisK release (0 is 1.3.1, 1 is 1.3.2, 2 is 1.4.0; any other byte is answered with `no unknown ZisK release`). The release picks the key the proof is checked under. `line` is `proofHex,headerHex,txsHex` as text. Returns the length of the answer |
+| `verify_keys(keys, keys_len, proof, proof_len, line, line_len)` | The check by key ranges, for a block proven with the plain STARK and for the sidecar's refusals by kind. `keys` is a list of 81-byte keys: the program key (32), the ZisK release root (32), a kind byte (0 is PLONK on ZisK 1.3.1, 1 PLONK on 1.3.2, 2 PLONK on 1.4.0, 3 the plain STARK on 1.4.0; any other byte is answered with `no unknown ZisK release`), the first block of the key's range and the block it ends before, 8 bytes little-endian each (an end of 2^64-1 is no end). The list is held to the sidecar's own rules (`Config::with_keys`: no overlapping leaf ranges, a list of more than one kind gives every key a range, and so on), and a list it refuses is answered with its reason. With `proof_len` 0, `line` is `proofHex,headerHex,txsHex` and the answer is `verify`'s, so a PLONK proof for a block in a STARK range is `no a PLONK proof is not accepted for a block in a STARK range`. With a proof (a block's STARK, at most 1 MiB), `line` is `headerHex,txsHex` and the answer is the sidecar's `verify3` for a source that holds that proof under its own SHA-256: the STARK is checked by ZisK's own verifier in the Blake3 family, under the root the key names, and a STARK of a block before the range is `no a plain proof is not accepted for a block in a PLONK range`. `verify_block` is as it was |
 | `answer_ptr()` | The address of the answer's bytes. It stays until the next call |
 
 The answer is the sidecar's own: `ok` and ten facts, or `no` and the reason. The reasons are listed in [sidecar/README.md](../../sidecar/README.md). Bytes that are not text get `no malformed input`.
@@ -53,5 +54,7 @@ They check that the export answers exactly as the sidecar's `verify` does, on th
 - with other pins, `no the proof was made by another program or ZisK release`;
 - with a proof of the wrong length, and with lines that are not well formed, the sidecar's own answers;
 - through the exported functions, the same answers as the plain call.
+
+The key list is tested on the same proof with the same program key and root on both sides of a switch: a real PLONK proof of block 1 passes in a PLONK range and is refused in a STARK range, with the sidecar's own words, and the module answers the sidecar's `verify` exactly for the same list (the same for `verify3` is in the pending tests below). The wrapped proof (raw and as hex text), bytes that are not a STARK and a proof longer than a proof may be are refused where a STARK is wanted. The tests with a real Blake3 STARK of the chain's program (a STARK passes in its range, a STARK of a block before the range is refused, a changed proof, another block's header, other pins and a STARK of the other hash family are refused) are written and pending: they need the fixtures of the measurement step, which do not exist yet, so they are ignored (`cargo test --test verify -- --ignored`, with `SIDECAR_STARK_FIXTURES` naming the folder the sidecar's real-proof tests read). Nothing in this module has been run against a real STARK.
 
 The full pass is tested on the real ZisK 1.4.0 proof of block 1 with that block's own header and transactions (`prover/fixtures/block1.json`): the answer is `ok` and the block's ten facts, from the plain call, from the exported functions and from the sidecar's `verify`. CI also builds the module and asks the built file the same questions through the loader (`explorer/src/verify/verifier.test.ts`), and loads it through the panel's own download in a jsdom page (`explorer/src/verify/VerifyPanel.test.tsx`). Both run in Node's WebAssembly, not in a browser.

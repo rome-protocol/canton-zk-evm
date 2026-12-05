@@ -6,6 +6,7 @@
 import { FIELDS, REST_FIELDS as F } from "./fields.ts";
 import { BUFFER_BLOCKS, PER_CLIENT, TOPICS, TXS_MAX } from "./stream.ts";
 import { MAX_VERIFY_SOURCE, RULES } from "../limits.ts";
+import { MAX_PROOF_BYTES } from "../proof-route.ts";
 import { MAX_LIMIT, DEFAULT_LIMIT, AROUND_MAX, AROUND_DEFAULT } from "./paging.ts";
 import { MAX_LABELS, SORTS } from "./account-routes.ts";
 import { STATS_WINDOWS, TOKEN_MOVES_CAP } from "./chain-rest.ts";
@@ -211,6 +212,10 @@ export const DOCS: Record<string, Doc> = {
   "/api": { tag: "Etherscan", summary: "The Etherscan-compatible API: GET or POST (a query or a form). Foundry, Hardhat and ethers can be pointed at it as they are at Etherscan.", query: ETHERSCAN_QUERY, note: ETHERSCAN_NOTE },
   "/v2/api": { tag: "Etherscan", summary: "The same door at Etherscan's v2 path, with `chainid`.", query: ETHERSCAN_QUERY, note: ETHERSCAN_NOTE },
   "/api/openapi.json": { tag: "Status", summary: "This description.", note: "An OpenAPI 3.1 document." },
+  "/api/proof/{sha256}": {
+    tag: "Proofs", summary: `A block's STARK proof, by the SHA-256 that the block's record names (\`proofSha256\` of /api/block/{id} and /api/blocks/{id}/record). The answer is the proof's bytes (application/octet-stream), read from the archive and checked against the hash before it is sent, so the bytes are the proof the hash names; it never changes, and is cached for good. A proof is at most ${MAX_PROOF_BYTES} bytes. Read only; GET or HEAD. The route has a rate of its own: ${RULES.proof[0].perSecond} a second, bursts of ${RULES.proof[0].capacity}.`,
+    param: "The 64 lowercase hex digits of the proof's SHA-256.", note: "The proof's bytes.",
+  },
   "/api/stream": {
     tag: "Live", summary: `A server-sent event stream. Events: \`block\` and \`txs\` (the first ${TXS_MAX} hashes of a new final block's transactions), whose id is the block number, \`derived\` (stage 2 has reached a block), \`inflight\` (an attempt changed step) and \`stats\` (every 5 s). A comment line every 15 s keeps proxies from closing it. A client that reconnects with the \`Last-Event-ID\` header gets the blocks it missed, up to ${BUFFER_BLOCKS}. ${PER_CLIENT} streams a client; a fifth is answered with 429.`,
     query: [{ name: "topics", about: `A comma-separated list of ${TOPICS.join(", ")}; all of them when left out.`, values: TOPICS }], note: "text/event-stream",
@@ -261,6 +266,12 @@ export function buildOpenApi(paths: readonly string[], info: { title: string; li
         get: { tags: [d.tag], summary: d.summary, parameters, responses: { 200: answer }, ...(path === "/api" ? { "x-modules": Object.fromEntries(Object.entries(MODULES).map(([m, a]) => [m, Object.keys(a)])) } : {}) },
         post: { tags: [d.tag], summary: d.summary, requestBody: { required: false, content: { "application/x-www-form-urlencoded": { schema: { type: "object" } } } }, parameters, responses: { 200: answer } },
       };
+      continue;
+    }
+    if (path === "/api/proof/{sha256}") {
+      out[path] = { get: { tags: [d.tag], summary: d.summary, parameters,
+        responses: { 200: { description: d.note ?? "The proof's bytes.", content: { "application/octet-stream": { schema: { type: "string", format: "binary" } } } }, 400: fail("The hash is not 64 lowercase hex digits."), 404: fail("No proof is held for that hash."),
+          429: fail("Too many requests; Retry-After says when to try again."), 502: fail("The proof cannot be read from the archive right now.") } } };
       continue;
     }
     const type = path === "/api/stream" ? "text/event-stream" : "application/json";

@@ -11,6 +11,7 @@ import type { Api } from "./api.ts";
 import { MAX_BODY as RPC_MAX_BODY, type PublicRpc } from "./public-rpc.ts";
 import { lastIdOf, topicsOf, type StreamHub } from "./rest/stream.ts";
 import { backTo } from "./faucet-builder.ts";
+import { PROOF_PATH, type ProofRoute } from "./proof-route.ts";
 import { ETHERSCAN_REFUSED, MAX_PROXY_BODY, MAX_VERIFY_BODY, REST_REFUSED, createLimits, isProxy, isVerification, proxyTooBig, retryAfter, verificationRefused, verificationTooBig, type Limits } from "./limits.ts";
 
 const TYPES: Record<string, string> = {
@@ -81,7 +82,7 @@ function clientIp(req: IncomingMessage, ipHeader: string | null): string {
 }
 
 /** `ipHeader` names the header that carries the client's address for the faucet's and the REST limits (6.6), and is the public RPC's when none is given. `captchaScriptUrl` is the faucet's human-check script (its origin may run scripts on the pages, see `csp.ts`). `limits` holds the per-client limits of the REST routes, the Etherscan door and verification; `/rpc`, the live streams and the faucet keep their own. Serves `/api/*` and `/healthz` from the API, `POST /rpc` from the public RPC when it is on, and everything else from the pages' build in `dist`, with the home page for any route the pages own. */
-export function createHttpServer(api: Api, dist: string, rpc?: RpcDoor, ipHeader: string | null = rpc?.ipHeader ?? null, stream?: StreamHub, limits: Limits = createLimits(), captchaScriptUrl: string | null = null): Server {
+export function createHttpServer(api: Api, dist: string, rpc?: RpcDoor, ipHeader: string | null = rpc?.ipHeader ?? null, stream?: StreamHub, limits: Limits = createLimits(), captchaScriptUrl: string | null = null, proofs?: ProofRoute): Server {
   const root = resolve(dist);
   const csp = contentSecurityPolicy(captchaScriptUrl);
   async function page(pathname: string): Promise<{ file: string; bytes: Buffer } | null> {
@@ -187,6 +188,16 @@ export function createHttpServer(api: Api, dist: string, rpc?: RpcDoor, ipHeader
         }
         const { status, body, headers } = await api(method, target, sent, ip);
         return await send(status, body, { ...headers });
+      }
+      // A block's STARK proof by its hash: raw bytes, immutable, with a rate of its own that the pages' REST rate does not share (and none for the confirmers' addresses, see proof-route.ts).
+      const proofPath = PROOF_PATH.exec(pathname);
+      if (proofPath) {
+        if (!proofs) return void res.writeHead(404, { ...JSON_TYPE, "cache-control": "no-store" }).end(JSON.stringify({ error: "Serving proofs is off on this explorer." }));
+        const answer = await proofs(method, proofPath[1]!, clientIp(req, ipHeader));
+        if (answer.status === 200 && (method === "GET" || method === "HEAD") && matches(req.headers["if-none-match"], answer.headers.etag!)) {
+          return void res.writeHead(304, { etag: answer.headers.etag!, "cache-control": answer.headers["cache-control"]!, "access-control-allow-origin": "*" }).end();
+        }
+        return void res.writeHead(answer.status, answer.headers).end(method === "HEAD" ? undefined : answer.body);
       }
       // The builder grant's two browser routes have a small rate of their own, on top of the REST rate: each return makes a call to GitHub with the app's secret. A browser is sent back to the page, not shown JSON.
       if (pathname === "/api/faucet/github/start" || pathname === "/api/faucet/github/callback") {

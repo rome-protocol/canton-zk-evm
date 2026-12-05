@@ -25,6 +25,7 @@ const noRwa = createRwaRest({ rwa: { on: true, assets: [] }, chainName: "Ostia",
 const full = (cfg = config, rwa?: typeof noRwa): RoutedApi => createApi({ config: cfg, ...(rwa ? { rwa } : {}), reth, ledger: {} as never, chain: createChainDb(unreachable), rest: createChainRest(unreachable), accounts: createAccountRest(unreachable), etherscanRest: createEtherscanRest(unreachable), stats: createStatsRest(unreachable), live: true, verify: { submit: async () => ({ status: 202, body: { guid: "g" } }), status: async () => ({ status: 404, body: {} }), enqueue: async () => ({ status: 202, body: { guid: "g" } }), proxy: async () => ({ status: 202, body: { guid: "g" } }), proxyStatus: async () => ({ status: 404, body: {} }) } });
 const plain = (): RoutedApi => createApi({ config, reth, ledger: {} as never, chain: createChainDb(unreachable) });
 const RWA_PATHS = ["/api/rwa/{token}", "/api/rwa/{token}/backing"];
+const PROOF_PATHS = ["/api/proof/{sha256}"];
 const fullWithRwa = (): RoutedApi => full(config, noRwa);
 const sample: Record<string, string> = {
   id: "1", hash: "0x" + "00".repeat(32), updateId: "1220" + "00".repeat(32), address: "0x" + "00".repeat(20), ticket: "t1", guid: "00000000-0000-4000-8000-000000000000",
@@ -36,11 +37,24 @@ describe("the API description", () => {
   it("describes every route the API registers, and only those", () => {
     const api = full();
     const described = Object.keys(DOCS);
-    expect([...api.routes].sort()).toEqual(described.filter((p) => p !== "/rpc" && !RWA_PATHS.includes(p)).sort());
+    expect([...api.routes].sort()).toEqual(described.filter((p) => p !== "/rpc" && !RWA_PATHS.includes(p) && !PROOF_PATHS.includes(p)).sort());
     expect(new Set(api.routes).size).toBe(api.routes.length);
-    expect([...full(withRpc).routes].sort()).toEqual(described.filter((p) => !RWA_PATHS.includes(p)).sort());
-    expect([...fullWithRwa().routes].sort()).toEqual(described.filter((p) => p !== "/rpc").sort());
+    expect([...full(withRpc).routes].sort()).toEqual(described.filter((p) => !RWA_PATHS.includes(p) && !PROOF_PATHS.includes(p)).sort());
+    expect([...fullWithRwa().routes].sort()).toEqual(described.filter((p) => p !== "/rpc" && !PROOF_PATHS.includes(p)).sort());
+    // The proof route is listed only when the server in front serves it (PROOF_SOURCE).
+    expect(api.routes).not.toContain("/api/proof/{sha256}");
+    const served = createApi({ config, reth, ledger: {} as never, chain: createChainDb(unreachable), proofs: true });
+    expect(served.routes).toContain("/api/proof/{sha256}");
     expect(api.routes).toContain("/healthz");
+  });
+
+  it("describes the proof route as raw bytes, with its rate, when the route is on", async () => {
+    const served = createApi({ config, reth, ledger: {} as never, chain: createChainDb(unreachable), proofs: true });
+    const doc = (await served("GET", "/api/openapi.json")).body as { paths: Record<string, { get: { parameters: { name: string }[]; responses: Record<string, { content?: Record<string, unknown> }> } }> };
+    const get = doc.paths["/api/proof/{sha256}"]!.get;
+    expect(get.parameters.map((p) => p.name)).toEqual(["sha256"]);
+    expect(Object.keys(get.responses["200"]!.content!)).toEqual(["application/octet-stream"]);
+    expect(Object.keys(get.responses).sort()).toEqual(["200", "400", "404", "429", "502"]);
   });
 
   it("lists, without a database, only the routes that exist: no chain, account or stream routes", async () => {

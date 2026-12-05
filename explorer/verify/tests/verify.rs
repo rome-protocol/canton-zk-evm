@@ -4,7 +4,9 @@
 //! proof of block 1 of a throwaway copy of the chain) and on blocks that do not belong to it. The
 //! last test goes through the exported functions the browser calls.
 
-use zk_explorer_verify::{alloc, answer, answer_ptr, dealloc, verify_block};
+use zk_explorer_verify::{
+    alloc, answer, answer_keys, answer_ptr, dealloc, verify_block, verify_keys, KEY_BYTES,
+};
 use zk_sidecar::Release;
 
 /// The release the recorded session was made with.
@@ -251,4 +253,377 @@ fn the_release_byte_picks_the_release_and_an_unknown_one_is_refused() {
     );
     assert_eq!(with(3), "no unknown ZisK release");
     assert_eq!(with(255), "no unknown ZisK release");
+}
+
+// ---- The key list: the kinds, and the sidecar's own refusals by kind ----
+
+/// One key of the list `verify_keys` takes. `kind` is the byte: 2 is PLONK on ZisK 1.4.0, 3 the plain STARK.
+fn key(s: &Session, kind: u8, first: u64, until: Option<u64>) -> Vec<u8> {
+    [
+        s.program_vk.as_slice(),
+        s.root_c.as_slice(),
+        &[kind],
+        &first.to_le_bytes(),
+        &until.unwrap_or(u64::MAX).to_le_bytes(),
+    ]
+    .concat()
+}
+
+/// The sidecar, started with the same key list, asked the PLONK line.
+fn sidecar_with(keys: Vec<zk_sidecar::Key>, line: &str) -> String {
+    zk_sidecar::verify(&zk_sidecar::Config::with_keys(keys).unwrap(), line)
+}
+
+const PLONK_IN_STARK: &str = "no a PLONK proof is not accepted for a block in a STARK range";
+
+#[test]
+fn a_plonk_key_with_no_range_answers_as_verify_block_does() {
+    let s = session();
+    let (header, txs) = session_block();
+    let l = line(&s.proof, &header, &txs);
+    let expected = answer(s.program_vk, s.root_c, RELEASE, l.as_bytes());
+    assert!(expected.starts_with("ok "), "{expected}");
+    assert_eq!(
+        answer_keys(&key(&s, 2, 0, None), &[], l.as_bytes()),
+        expected
+    );
+    // Another block's header is the same refusal, and another release's key the same one.
+    let (other_header, other_txs) = other_block();
+    let l = line(&s.proof, &other_header, &other_txs);
+    assert_eq!(
+        answer_keys(&key(&s, 2, 0, None), &[], l.as_bytes()),
+        answer(s.program_vk, s.root_c, RELEASE, l.as_bytes())
+    );
+}
+
+#[test]
+fn the_downgrade_a_real_plonk_proof_of_a_block_in_a_stark_range_is_refused() {
+    // The same program key and root on both sides, as a switch that changes no program has them: block 1 is the first block of the STARK range.
+    let s = session();
+    let (header, txs) = session_block();
+    let l = line(&s.proof, &header, &txs);
+    // The PLONK range ends before block 1 and the STARK range starts at it; or the STARK range is the only one listed.
+    let both = [key(&s, 2, 0, Some(1)), key(&s, 3, 1, None)].concat();
+    let only_stark = key(&s, 3, 1, None);
+    for keys in [&both, &only_stark] {
+        assert_eq!(answer_keys(keys, &[], l.as_bytes()), PLONK_IN_STARK);
+    }
+    // It is the sidecar's own answer for the same list.
+    let listed = vec![
+        zk_sidecar::Key::new(s.program_vk, s.root_c, RELEASE).before_block(1),
+        zk_sidecar::Key::stark(s.program_vk, s.root_c).from_block(1),
+    ];
+    assert_eq!(sidecar_with(listed, &l), PLONK_IN_STARK);
+    // The PLONK range that covers the block passes it, with the STARK range after it.
+    let later = [key(&s, 2, 0, Some(2)), key(&s, 3, 2, None)].concat();
+    let expected = answer(s.program_vk, s.root_c, RELEASE, l.as_bytes());
+    assert!(expected.starts_with("ok "), "{expected}");
+    assert_eq!(answer_keys(&later, &[], l.as_bytes()), expected);
+}
+
+#[test]
+fn a_wrapped_proof_is_not_a_block_stark_whatever_range_the_block_is_in() {
+    let s = session();
+    let (header, txs) = session_block();
+    let hl = format!("{},{}", hex(&header), hex(&txs));
+    let stark_range = key(&s, 3, 1, None);
+    // The 1,344-byte wrapped proof, raw, and as the hex text the record holds, passed where a STARK is.
+    let wrapped_hex = hex(&s.proof).into_bytes();
+    for proof in [s.proof.as_slice(), wrapped_hex.as_slice()] {
+        assert_eq!(
+            answer_keys(&stark_range, proof, hl.as_bytes()),
+            "no a wrapped proof is not accepted as a block's STARK"
+        );
+    }
+    // The same through a list with a PLONK range too.
+    let both = [key(&s, 2, 0, Some(1)), key(&s, 3, 1, None)].concat();
+    assert_eq!(
+        answer_keys(&both, &s.proof, hl.as_bytes()),
+        "no a wrapped proof is not accepted as a block's STARK"
+    );
+}
+
+#[test]
+fn bytes_that_are_not_a_stark_do_not_verify() {
+    let s = session();
+    let (header, txs) = session_block();
+    let hl = format!("{},{}", hex(&header), hex(&txs));
+    let stark_range = key(&s, 3, 1, None);
+    for proof in [
+        vec![0u8; 100],
+        vec![7u8; 4096],
+        b"ZISKSTRK-not-a-proof".to_vec(),
+    ] {
+        assert_eq!(
+            answer_keys(&stark_range, &proof, hl.as_bytes()),
+            "no the proof does not verify"
+        );
+    }
+    // Longer than a proof may be: refused before the check, as the sidecar refuses a longer object.
+    assert_eq!(
+        answer_keys(&stark_range, &vec![1u8; (1 << 20) + 1], hl.as_bytes()),
+        "no the proof does not match its hash"
+    );
+}
+
+#[test]
+fn a_stark_line_that_is_not_well_formed_is_malformed_input() {
+    let s = session();
+    let stark_range = key(&s, 3, 1, None);
+    // No comma, a field that is not hex, an odd length: refused as the sidecar refuses them, before the proof is looked at.
+    for bad in ["", "00", "zz,00", "00,zz", "00,0"] {
+        assert_eq!(
+            answer_keys(&stark_range, &[0u8; 8], bad.as_bytes()),
+            "no malformed input",
+            "{bad:?}"
+        );
+    }
+    assert_eq!(
+        answer_keys(&stark_range, &[0u8; 8], &[0xff, 0xfe]),
+        "no malformed input"
+    );
+    assert_eq!(
+        answer_keys(&stark_range, &[0u8; 8], b"no comma"),
+        "no malformed input"
+    );
+}
+
+#[test]
+fn a_key_list_that_the_sidecar_would_refuse_is_refused_with_its_reason() {
+    let s = session();
+    let (header, txs) = session_block();
+    let l = line(&s.proof, &header, &txs);
+    let say = |keys: Vec<u8>| answer_keys(&keys, &[], l.as_bytes());
+    // Nothing, a partial key, a release that does not exist.
+    assert_eq!(say(vec![]), "no malformed keys");
+    assert_eq!(say(key(&s, 2, 0, None)[..80].to_vec()), "no malformed keys");
+    assert_eq!(say(key(&s, 4, 0, None)), "no unknown ZisK release");
+    assert_eq!(say(key(&s, 255, 0, None)), "no unknown ZisK release");
+    // Two leaf ranges that overlap, a mixed list with a key that has no range, the same key twice in one kind.
+    assert!(say([key(&s, 2, 0, Some(10)), key(&s, 3, 5, None)].concat()).contains("overlap"));
+    assert!(say([key(&s, 2, 0, None), key(&s, 3, 5, None)].concat()).contains("no block range"));
+    assert!(say([key(&s, 3, 5, None), key(&s, 3, 9, None)].concat()).contains("listed twice"));
+}
+
+#[test]
+fn the_exported_function_answers_as_the_plain_call() {
+    let s = session();
+    let (header, txs) = session_block();
+    let hl = format!("{},{}", hex(&header), hex(&txs));
+    let l = line(&s.proof, &header, &txs);
+    let both = [key(&s, 2, 0, Some(1)), key(&s, 3, 1, None)].concat();
+    let only_plonk = key(&s, 2, 0, None);
+    assert_eq!(KEY_BYTES, 81);
+    // (keys, proof, line): a PLONK block, the downgrade, a wrapped proof as a STARK, and a malformed list.
+    let cases: Vec<(Vec<u8>, Vec<u8>, String)> = vec![
+        (only_plonk.clone(), vec![], l.clone()),
+        (both.clone(), vec![], l.clone()),
+        (both.clone(), s.proof.clone(), hl),
+        (vec![1, 2, 3], vec![], l.clone()),
+    ];
+    for (keys, proof, line) in &cases {
+        let expected = answer_keys(keys, proof, line.as_bytes());
+        let got = unsafe {
+            // Copy the three inputs in as the browser does, an empty one included.
+            let at = [alloc(keys.len()), alloc(proof.len()), alloc(line.len())];
+            std::ptr::copy_nonoverlapping(keys.as_ptr(), at[0], keys.len());
+            std::ptr::copy_nonoverlapping(proof.as_ptr(), at[1], proof.len());
+            std::ptr::copy_nonoverlapping(line.as_ptr(), at[2], line.len());
+            let len = verify_keys(at[0], keys.len(), at[1], proof.len(), at[2], line.len());
+            let text = std::slice::from_raw_parts(answer_ptr(), len).to_vec();
+            dealloc(at[0], keys.len());
+            dealloc(at[1], proof.len());
+            dealloc(at[2], line.len());
+            String::from_utf8(text).unwrap()
+        };
+        assert_eq!(got, expected);
+    }
+    assert!(answer_keys(&only_plonk, &[], l.as_bytes()).starts_with("ok "));
+    assert_eq!(answer_keys(&both, &[], l.as_bytes()), PLONK_IN_STARK);
+}
+
+#[test]
+fn verify_block_is_as_it_was_and_knows_no_stark_release_byte() {
+    // The PLONK path of the page does not change: its release byte 3 is still not a release, and the STARK is reached only through the key list.
+    let s = session();
+    let (header, txs) = session_block();
+    let l = line(&s.proof, &header, &txs);
+    let pins = [s.program_vk.as_slice(), s.root_c.as_slice(), &[3]].concat();
+    assert_eq!(exported(&pins, &l), "no unknown ZisK release");
+}
+
+// ---- Real Blake3 STARK proofs of this chain's program: PENDING ----
+//
+// These need the fixtures of the measurement step, in the Blake3 family (the STARK range's family), which do not exist yet, so each test is ignored and nothing here has been
+// run against a real STARK. They read the folder the sidecar's own real-proof tests read (`SIDECAR_STARK_FIXTURES`, or `sidecar/tests/fixtures/stark`), so one set of fixtures
+// drives both: a `manifest.json` with the Blake3 `programVK` and `rootC` and a list of cases `{ name, proof, number, blockHash, header, txs }`, and the proof files it names.
+// A case with a lower `number` than the others is the block before N. `SIDECAR_STARK_OTHER_FAMILY` may name a STARK file of the other hash family.
+// When the fixtures exist: `cargo test --test verify -- --ignored`.
+
+struct Case {
+    name: String,
+    proof: Vec<u8>,
+    number: u64,
+    header: Vec<u8>,
+    txs: Vec<u8>,
+}
+
+struct Fixtures {
+    program_vk: [u8; 32],
+    root_c: [u8; 32],
+    cases: Vec<Case>,
+}
+
+fn real_fixtures() -> Fixtures {
+    let dir = std::env::var("SIDECAR_STARK_FIXTURES")
+        .unwrap_or_else(|_| format!("{ROOT}/../../sidecar/tests/fixtures/stark"));
+    let manifest: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(format!("{dir}/manifest.json"))
+            .unwrap_or_else(|e| panic!("no STARK fixtures in {dir}: {e}")),
+    )
+    .unwrap();
+    let text = |v: &serde_json::Value| v.as_str().unwrap().trim_start_matches("0x").to_string();
+    let mut cases: Vec<Case> = manifest["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| Case {
+            name: text(&c["name"]),
+            proof: std::fs::read(format!("{dir}/{}", text(&c["proof"]))).unwrap(),
+            number: c["number"].as_u64().unwrap(),
+            header: unhex(&text(&c["header"])),
+            txs: unhex(&text(&c["txs"])),
+        })
+        .collect();
+    cases.sort_by_key(|c| c.number);
+    Fixtures {
+        program_vk: unhex(&text(&manifest["programVK"])).try_into().unwrap(),
+        root_c: unhex(&text(&manifest["rootC"])).try_into().unwrap(),
+        cases,
+    }
+}
+
+fn stark_key(f: &Fixtures, first: u64, until: Option<u64>) -> Vec<u8> {
+    [
+        f.program_vk.as_slice(),
+        f.root_c.as_slice(),
+        &[3],
+        &first.to_le_bytes(),
+        &until.unwrap_or(u64::MAX).to_le_bytes(),
+    ]
+    .concat()
+}
+
+fn plonk_key(f: &Fixtures, first: u64, until: Option<u64>) -> Vec<u8> {
+    let mut k = stark_key(f, first, until);
+    k[64] = 2;
+    k
+}
+
+fn header_txs(c: &Case) -> String {
+    format!("{},{}", hex(&c.header), hex(&c.txs))
+}
+
+#[test]
+#[ignore = "pending: needs the Blake3 STARK fixtures of the measurement step"]
+fn real_a_stark_of_each_block_passes_in_its_range_and_the_answer_is_the_sidecars() {
+    let f = real_fixtures();
+    for c in &f.cases {
+        let keys = stark_key(&f, c.number, None);
+        let got = answer_keys(&keys, &c.proof, header_txs(c).as_bytes());
+        assert!(got.starts_with("ok "), "{}: {got}", c.name);
+        // The answer is the sidecar's `verify3` for the same list and the same proof.
+        let mut source = zk_sidecar::MemorySource::new();
+        let sha = source.put(c.proof.clone());
+        let cfg =
+            zk_sidecar::Config::with_keys(vec![
+                zk_sidecar::Key::stark(f.program_vk, f.root_c).from_block(c.number)
+            ])
+            .unwrap();
+        let body = format!(
+            "{}{:010}{}{}",
+            hex(&sha),
+            hex(&c.header).len(),
+            hex(&c.header),
+            hex(&c.txs)
+        );
+        use sha2::{Digest, Sha256};
+        let l = format!("{}{body}", hex(&Sha256::digest(body.as_bytes())));
+        assert_eq!(got, zk_sidecar::verify3(&cfg, &source, &l), "{}", c.name);
+    }
+}
+
+#[test]
+#[ignore = "pending: needs the Blake3 STARK fixtures of the measurement step"]
+fn real_the_downgrade_a_stark_of_a_block_before_the_range_is_refused() {
+    let f = real_fixtures();
+    let (before, after) = (&f.cases[0], f.cases.last().unwrap());
+    assert!(
+        before.number < after.number,
+        "the fixtures need a block before another"
+    );
+    // The same program key and root on both sides; the STARK range starts at the later block, the PLONK range ends before it.
+    let keys = [
+        plonk_key(&f, 0, Some(after.number)),
+        stark_key(&f, after.number, None),
+    ]
+    .concat();
+    assert_eq!(
+        answer_keys(&keys, &before.proof, header_txs(before).as_bytes()),
+        "no a plain proof is not accepted for a block in a PLONK range"
+    );
+    assert!(answer_keys(&keys, &after.proof, header_txs(after).as_bytes()).starts_with("ok "));
+}
+
+#[test]
+#[ignore = "pending: needs the Blake3 STARK fixtures of the measurement step"]
+fn real_a_changed_proof_a_proof_of_another_block_and_other_pins_are_refused() {
+    let f = real_fixtures();
+    let c = &f.cases[0];
+    let keys = stark_key(&f, c.number, None);
+    let mut changed = c.proof.clone();
+    let middle = changed.len() / 2;
+    changed[middle] ^= 1;
+    assert_eq!(
+        answer_keys(&keys, &changed, header_txs(c).as_bytes()),
+        "no the proof does not verify"
+    );
+    // The proof of one block with the header and transactions of another.
+    let other = f.cases.last().unwrap();
+    if other.number != c.number {
+        let got = answer_keys(&keys, &c.proof, header_txs(other).as_bytes());
+        assert_eq!(got, "no the header does not hash to the proven block hash");
+    }
+    let mut pins = f.program_vk;
+    pins[0] ^= 1;
+    let wrong = [
+        pins.as_slice(),
+        f.root_c.as_slice(),
+        &[3],
+        &c.number.to_le_bytes(),
+        &u64::MAX.to_le_bytes(),
+    ]
+    .concat();
+    assert_eq!(
+        answer_keys(&wrong, &c.proof, header_txs(c).as_bytes()),
+        "no the proof was made by another program or ZisK release"
+    );
+}
+
+#[test]
+#[ignore = "pending: needs a STARK of the other hash family (SIDECAR_STARK_OTHER_FAMILY) and the Blake3 fixtures"]
+fn real_a_stark_of_the_other_hash_family_is_refused() {
+    let f = real_fixtures();
+    let c = &f.cases[0];
+    let path = std::env::var("SIDECAR_STARK_OTHER_FAMILY")
+        .expect("SIDECAR_STARK_OTHER_FAMILY names a STARK file of the other family");
+    let other = std::fs::read(path).unwrap();
+    assert_eq!(
+        answer_keys(
+            &stark_key(&f, c.number, None),
+            &other,
+            header_txs(c).as_bytes()
+        ),
+        "no the proof does not verify"
+    );
 }

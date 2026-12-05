@@ -264,3 +264,97 @@ describe.skipIf(!process.env.VERIFY_WASM)("the panel with the built module", () 
     } finally { vi.unstubAllGlobals(); }
   });
 });
+
+describe("a block proven with the STARK", () => {
+  const SHA = "ab".repeat(32);
+  const PROOF = new Uint8Array([1, 2, 3, 4]);
+  const starkBlock: BlockFields = { proofHex: "", proofSha256: SHA, headerHex: "bb", txsHex: "cc" };
+  const pins = { programVK: VK, rootC: ROOT, file: "pins.txt", zisk: "1.4.0", kind: "stark" as const, keys: [{ programVK: VK, rootC: ROOT, zisk: "1.4.0", kind: "stark" as const, fromBlock: 5, untilBlock: null }] };
+  /** A module whose key-list check answers `line`, and what it was asked. */
+  function stark(line: string) {
+    const withKeys = vi.fn((_k: unknown, _p: Uint8Array | null, _l: string) => line);
+    const verify: Verifier = Object.assign(vi.fn(() => "no the PLONK check must not run"), { withKeys });
+    return { verify, withKeys, load: vi.fn(async () => ({ verify, bytes: 200_000 })) };
+  }
+
+  it("tells what the press will download: the module and the block's proof, by the hash the record holds, before anything is fetched", () => {
+    const { load, verify } = stark(pass());
+    const fetchProof = vi.fn(async () => PROOF);
+    panel({ block: starkBlock, pins, load, fetchProof });
+    expect(screen.getByText(/with the block's proof \(about 400 KB\), which is fetched by the hash the record holds and checked against it/)).toBeInTheDocument();
+    expect(load).not.toHaveBeenCalled();
+    expect(fetchProof).not.toHaveBeenCalled();
+    expect(verify).not.toHaveBeenCalled();
+  });
+
+  it("downloads the proof by its hash, shows that step, and on a pass says the proof is the one the record names", async () => {
+    const m = stark(pass());
+    let release: (b: Uint8Array) => void = () => {};
+    const fetchProof = vi.fn(() => new Promise<Uint8Array>((r) => { release = r; }));
+    // The hash is worked out in the browser: a real SHA-256, so the stand-in proof's own hash is the record's.
+    const { createHash } = await import("node:crypto");
+    const hash = createHash("sha256").update(PROOF).digest("hex");
+    panel({ block: { ...starkBlock, proofSha256: hash }, pins, load: m.load, fetchProof });
+    await userEvent.click(screen.getByRole("button", { name: "Verify" }));
+    expect(await screen.findByText("Downloading the block's proof…")).toBeInTheDocument();
+    expect(fetchProof).toHaveBeenCalledWith(hash);
+    release(PROOF);
+    expect(await screen.findByText("Passed.")).toBeInTheDocument();
+    expect(screen.getByText(/the proof you downloaded is the one the record names: its SHA-256, worked out here, is/)).toBeInTheDocument();
+    expect(m.withKeys).toHaveBeenCalledTimes(1);
+    expect(m.withKeys.mock.calls[0]![1]).toEqual(PROOF);
+    expect(m.withKeys.mock.calls[0]![2]).toBe("bb,cc");
+    expect(m.verify).not.toHaveBeenCalled();
+  });
+
+  it("fails with the check's own reason when the downloaded proof is not the one the record's hash names, and never runs the check", async () => {
+    const m = stark(pass());
+    panel({ block: starkBlock, pins, load: m.load, fetchProof: async () => PROOF }); // SHA is not the hash of PROOF
+    await userEvent.click(screen.getByRole("button", { name: "Verify" }));
+    expect(await screen.findByText(/Failed: the proof does not match its hash\./)).toBeInTheDocument();
+    expect(m.withKeys).not.toHaveBeenCalled();
+  });
+
+  it("shows the check's refusal of a proof, and says when the proof could not be downloaded", async () => {
+    const { createHash } = await import("node:crypto");
+    const hash = createHash("sha256").update(PROOF).digest("hex");
+    const refused = stark("no the proof does not verify");
+    panel({ block: { ...starkBlock, proofSha256: hash }, pins, load: refused.load, fetchProof: async () => PROOF });
+    await userEvent.click(screen.getByRole("button", { name: "Verify" }));
+    expect(await screen.findByText(/Failed: the proof does not verify\./)).toBeInTheDocument();
+    cleanup();
+    const down = stark(pass());
+    panel({ block: { ...starkBlock, proofSha256: hash }, pins, load: down.load, fetchProof: async () => { throw new Error("The explorer does not hold this block's proof."); } });
+    await userEvent.click(screen.getByRole("button", { name: "Verify" }));
+    expect(await screen.findByText(/Could not run the check here: The explorer does not hold this block's proof\./)).toBeInTheDocument();
+    expect(down.withKeys).not.toHaveBeenCalled();
+  });
+
+  it("refuses a PLONK proof for a block of the STARK range with the check's own refusal, and a STARK's hash for a PLONK range without a download", async () => {
+    const plonkInStark = stark("no a PLONK proof is not accepted for a block in a STARK range");
+    panel({ block: { proofHex: "aa", headerHex: "bb", txsHex: "cc" }, pins, load: plonkInStark.load });
+    await userEvent.click(screen.getByRole("button", { name: "Verify" }));
+    expect(await screen.findByText(/Failed: a PLONK proof is not accepted for a block in a STARK range\./)).toBeInTheDocument();
+    expect(plonkInStark.withKeys.mock.calls[0]![1]).toBeNull();
+    expect(plonkInStark.withKeys.mock.calls[0]![2]).toBe("aa,bb,cc");
+    cleanup();
+    const fetchProof = vi.fn(async () => PROOF);
+    const plain = stark(pass());
+    panel({ block: starkBlock, pins: { ...pins, kind: "plonk" as const }, load: plain.load, fetchProof });
+    await userEvent.click(screen.getByRole("button", { name: "Verify" }));
+    expect(await screen.findByText(/Failed: a plain proof is not accepted for a block in a PLONK range\./)).toBeInTheDocument();
+    expect(fetchProof).not.toHaveBeenCalled();
+  });
+
+  it("leaves a PLONK block's card as it was: no proof download is announced and the PLONK check runs", async () => {
+    const f = fakes(pass());
+    const fetchProof = vi.fn(async () => PROOF);
+    panel({ load: f.load, now: f.now, fetchProof });
+    expect(screen.queryByText(/with the block's proof/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Verify" }));
+    await screen.findByText("Passed.");
+    expect(screen.queryByText(/the proof you downloaded/)).not.toBeInTheDocument();
+    expect(f.verify).toHaveBeenCalledTimes(1);
+    expect(fetchProof).not.toHaveBeenCalled();
+  });
+});

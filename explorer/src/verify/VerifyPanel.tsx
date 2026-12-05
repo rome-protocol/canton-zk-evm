@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import "./VerifyPanel.css";
 import { Info } from "../components/Info.tsx";
-import { fetchVerifier, parseAnswer, type BlockFields, type LoadedVerifier, type Pins } from "./verifier.ts";
+import { checkBlock, fetchVerifier, parseAnswer, type BlockFields, type BlockPins, type LoadedVerifier } from "./verifier.ts";
 
-/** The pins as /api/status gives them, with the file they came from. */
-export type PinsWithFile = Pins & { file: string };
+/** The pins as /api/status gives them, with the file they came from. For a block of a STARK range they also carry its kind and the key ranges around it (`pinsAt` and `keysAround`). */
+export type PinsWithFile = BlockPins & { file: string };
 
 export interface VerifyPanelProps {
-  /** The block record's proof, header and transactions, as /api/block gives them. Null when the block has no record yet. */
+  /** The block record's proof (or, for a STARK block, the proof's SHA-256), header and transactions, as /api/block gives them. Null when the block has no record yet. */
   block: BlockFields | null;
   /** The block's hash as reth gives it. A pass must commit to this hash. */
   blockHash: string;
@@ -23,17 +23,21 @@ export interface VerifyPanelProps {
   load?: () => Promise<LoadedVerifier>;
   /** The clock the check is timed by, in milliseconds. The default is the browser's `performance.now`. */
   now?: () => number;
+  /** Fetches a STARK block's proof by its hash. The default downloads it from this explorer's `/api/proof/<sha256>`. */
+  fetchProof?: (sha256: string) => Promise<Uint8Array>;
 }
 
 type State =
   | { kind: "idle" }
-  | { kind: "running" }
+  | { kind: "running"; step?: "proof" | "check" }
   | { kind: "passed"; ms: number; txCount: number; blockHash: string }
   | { kind: "failed"; ms: number; reason: string }
   | { kind: "otherBlock"; ms: number; provenHash: string }
   | { kind: "error"; message: string };
 
 const hex = (s: string) => s.replace(/^0x/i, "").toLowerCase();
+/** The page moved to another block while the check was going: it stops without a word. */
+class Stale extends Error {}
 const short = (s: string) => { const h = hex(s); return h.length > 12 ? `0x${h.slice(0, 4)}…${h.slice(-4)}` : `0x${h}`; };
 
 /** "12 ms" under a second, "1.3 s" after. */
@@ -78,7 +82,7 @@ function transactions(n: number): string {
  * The "Verify this block in your browser" card. It runs the check the confirmers' sidecars run, on the record's proof, header and
  * transactions, and shows pass or fail with the check's own reason and how long it took here.
  */
-export function VerifyPanel({ block, blockHash, pins, proving, moduleUrl, moduleSize, load, now = () => performance.now() }: VerifyPanelProps) {
+export function VerifyPanel({ block, blockHash, pins, proving, moduleUrl, moduleSize, load, now = () => performance.now(), fetchProof }: VerifyPanelProps) {
   const [state, setState] = useState<State>({ kind: "idle" });
   // The check is downloaded once per panel. A failed download is dropped so that the next press tries again.
   const loaded = useRef<Promise<LoadedVerifier> | null>(null);
@@ -86,7 +90,8 @@ export function VerifyPanel({ block, blockHash, pins, proving, moduleUrl, module
   const run = useRef(0);
   const loadModule = load ?? (() => fetchVerifier(moduleUrl));
 
-  useEffect(() => { run.current++; setState({ kind: "idle" }); }, [blockHash, block?.proofHex, block?.headerHex, block?.txsHex]);
+  useEffect(() => { run.current++; setState({ kind: "idle" }); }, [blockHash, block?.proofHex, block?.proofSha256, block?.headerHex, block?.txsHex]);
+  const stark = block?.proofSha256 != null;
 
   const greyed = proving || block === null;
   const pinLine = (
@@ -110,17 +115,18 @@ export function VerifyPanel({ block, blockHash, pins, proving, moduleUrl, module
     try {
       loaded.current ??= loadModule();
       const { verify } = await loaded.current.catch((e: unknown) => { loaded.current = null; throw e; });
-      await paint();
-      if (run.current !== mine) return;
-      const t0 = now();
-      const line = verify(block, { programVK: pins.programVK, rootC: pins.rootC, zisk: pins.zisk });
-      const ms = now() - t0;
+      const { line, ms } = await checkBlock(verify, block, pins, {
+        now, fetchProof,
+        beforeCheck: async () => { await paint(); if (run.current !== mine) throw new Stale(); },
+        step: (step) => { if (run.current === mine) setState({ kind: "running", step }); },
+      });
       const answer = parseAnswer(line);
       if (run.current !== mine) return;
       if (!answer.ok) setState({ kind: "failed", ms, reason: answer.reason });
       else if (hex(answer.blockHash) !== hex(blockHash)) setState({ kind: "otherBlock", ms, provenHash: answer.blockHash });
       else setState({ kind: "passed", ms, txCount: Number(answer.txCount), blockHash: answer.blockHash });
     } catch (e) {
+      if (e instanceof Stale) return;
       if (run.current === mine) setState({ kind: "error", message: e instanceof Error ? e.message : String(e) });
     }
   }
@@ -134,7 +140,7 @@ export function VerifyPanel({ block, blockHash, pins, proving, moduleUrl, module
     return (
       <section className="card verify" aria-busy="true">
         <div className="v-h"><h3>Verify this block in your browser</h3><button type="button" className="btn" disabled>Checking…</button></div>
-        <div className="v-run" role="status"><span className="spinner" aria-hidden="true" />Running the check in your browser…</div>
+        <div className="v-run" role="status"><span className="spinner" aria-hidden="true" />{state.step === "proof" ? "Downloading the block's proof…" : "Running the check in your browser…"}</div>
       </section>
     );
   }
@@ -146,6 +152,7 @@ export function VerifyPanel({ block, blockHash, pins, proving, moduleUrl, module
         <div className="v-res ok-res" role="status"><Tick size={16} /><b>Passed.</b>{timing(state)}</div>
         <p>Canton's confirmers ran this check before the commit. It just ran again here, in your browser, on the same proof, header and transactions:</p>
         <ul className="v-list">
+          {stark && <li><Tick size={13} />the proof you downloaded is the one the record names: its SHA-256, worked out here, is <span className="mono">{short(block!.proofSha256!)}</span>;</li>}
           <li><Tick size={13} />the proof verifies under the program key below;</li>
           <li><Tick size={13} />program <span className="mono">{short(pins.programVK)}</span> and ZisK release <span className="mono">{short(pins.rootC)}</span> made it (this explorer's pins, from <span className="mono">{pins.file}</span>);</li>
           <li><Tick size={13} />it commits to block hash <span className="mono">{short(state.blockHash)}</span>, which is this block;</li>
@@ -197,7 +204,7 @@ export function VerifyPanel({ block, blockHash, pins, proving, moduleUrl, module
     <section className="card verify">
       <div className="v-h"><span className="v-t"><h3>Verify this block in your browser</h3><Info about="Verify">Canton's confirmers checked this block's proof before it committed. Verify runs the same check again, here, on your own machine, on the proof, header and transactions this block's record holds.</Info></span>{button("Verify", true)}</div>
       <p>The same check Canton's confirmers ran, on your own machine.</p>
-      <p className="small muted">{pinLine} The check downloads once{moduleSize !== undefined && <>, about {formatSize(moduleSize)},</>} when you press Verify.</p>
+      <p className="small muted">{pinLine} The check downloads once{moduleSize !== undefined && <>, about {formatSize(moduleSize)},</>} when you press Verify{stark && <>, with the block's proof (about 400 KB), which is fetched by the hash the record holds and checked against it</>}.</p>
     </section>
   );
 }

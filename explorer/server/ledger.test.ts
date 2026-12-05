@@ -25,7 +25,7 @@ describe("block records", () => {
     expect(await l.records(0, 7)).toEqual([{
       updateId: "1220" + "19".repeat(32), offset: 7, recordTime: "2026-10-04T01:37:15.412Z", chainId: 770101, number: 3,
       blockHash: "0x" + "35".repeat(32), parentHash: "0x" + "0b".repeat(32),
-      headerHex: "f9".repeat(40), txsHex: "02".repeat(20), proofHex: "ee".repeat(1344), operator: FAKE_OPERATOR, confirmer: FAKE_CONFIRMER,
+      headerHex: "f9".repeat(40), txsHex: "02".repeat(20), proofHex: "ee".repeat(1344), proofSha256: null, operator: FAKE_OPERATOR, confirmer: FAKE_CONFIRMER,
       synchronizerId: "sync::1220" + "99".repeat(32), effectiveAt: "2026-10-04T01:37:15.412Z", contractId: "0000000007",
       template: { packageId: "abc123def456", module: "Zk.Chain", entity: "BlockRecord" }, signatories: [FAKE_OPERATOR, FAKE_CONFIRMER],
     }]);
@@ -48,6 +48,37 @@ describe("block records", () => {
     (noSigners.CreatedEvent as Record<string, unknown>).signatories = [];
     await expect((await ledger([transaction(7, "u1", [noSigners])])).records(0, 7)).rejects.toThrow(/signatories/);
     await expect((await ledger([transaction(7, "u1", [createdEvent(7, recordFields(), "a:b:Zk.Chain:BlockRecord")])])).records(0, 7)).rejects.toThrow(/template/);
+  });
+
+  describe("the proof of a record", () => {
+    const SHA = "ab".repeat(32);
+    const read = async (over: Record<string, unknown>) => (await (await ledger([transaction(7, "u1", [createdEvent(7, recordFields(over))])])).records(0, 7))[0]!;
+
+    it("reads a record with no proofSha256 (absent, as under the older package, or null) as a PLONK block, as it always did", async () => {
+      expect(await read({})).toMatchObject({ proofHex: "ee".repeat(1344), proofSha256: null });
+      expect(await read({ proofSha256: null })).toMatchObject({ proofHex: "ee".repeat(1344), proofSha256: null });
+    });
+
+    it("reads a record with a proofSha256 and an empty proofHex, as Daml sends a STARK block, with no proof bytes", async () => {
+      expect(await read({ proofSha256: SHA, proofHex: "" })).toMatchObject({ proofHex: "", proofSha256: SHA, number: 3, headerHex: "f9".repeat(40) });
+    });
+
+    it("still refuses a PLONK record with an empty or missing proofHex", async () => {
+      await expect(read({ proofHex: "" })).rejects.toThrow(/proofHex/);
+      await expect(read({ proofSha256: null, proofHex: "" })).rejects.toThrow(/proofHex/);
+      await expect(read({ proofHex: undefined })).rejects.toThrow(/has no proofHex/);
+    });
+
+    it("refuses a hash that is not 64 lowercase hex digits, and a record that has a hash and proof bytes", async () => {
+      for (const bad of ["AB".repeat(32), "ab".repeat(31), "0x" + SHA, "zz".repeat(32), "", 7, {}]) {
+        await expect(read({ proofSha256: bad, proofHex: "" }), String(bad)).rejects.toThrow(/proofSha256 that is not 64 lowercase hex digits/);
+      }
+      await expect(read({ proofSha256: SHA })).rejects.toThrow(/proofSha256 and also proof bytes/);
+    });
+
+    it("needs the proofHex field even when the record has a hash: Daml sends it empty, never leaves it out", async () => {
+      await expect(read({ proofSha256: SHA, proofHex: undefined })).rejects.toThrow(/has no proofHex/);
+    });
   });
 
   it("reads the participant's own id", async () => {

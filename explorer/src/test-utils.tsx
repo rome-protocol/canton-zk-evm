@@ -49,7 +49,7 @@ export function block(over: Partial<ApiBlock> = {}): ApiBlock {
     status: "final", number: 3, hash: hash(3), parentHash: hash(2), timestamp: T0 + 8, txCount: 1, gasUsed: 51698, gasLimit: 30000000, baseFee: "670000000",
     miner: "0x" + "00".repeat(18) + "0fee", stateRoot: hash(0x10), genesisReferenced: null,
     canton: {
-      updateId: update(3), recordTime: "2026-10-04T01:37:23.412Z", template: "Zk.Chain:BlockRecord", proofBytes: 1344,
+      updateId: update(3), recordTime: "2026-10-04T01:37:23.412Z", template: "Zk.Chain:BlockRecord", proofKind: "plonk", proofSha256: null, proofBytes: 1344,
       proof: { programVK: { value: KEYS, ok: true }, rootC: { value: KEYS, ok: true }, blockHash: { value: hash(3), ok: true } },
       hashesMatch: true, headerHex: "22".repeat(612), txsHex: "33".repeat(181), proofHex: "11".repeat(1344),
     },

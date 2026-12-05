@@ -43,13 +43,16 @@ export async function seedBlocks(pool: Pool, blocks: SeedBlock[], txOf: (block: 
       [r.number, bytea(raw.hash as string), bytea(raw.parentHash as string), num(raw.timestamp), bytea(raw.miner as string), num(raw.gasLimit), num(raw.gasUsed), num(raw.baseFeePerGas),
         txs.length, logs.length, bytea(raw.stateRoot as string), Buffer.alloc(32), Buffer.alloc(32), Buffer.alloc(0), r.updateId, r.recordTime],
     );
-    await pool.query("insert into block_records (number, header, txs, contract_id) values ($1, $2, $3, $4)", [r.number, bytea(r.headerHex), bytea(r.txsHex), r.contractId]);
-    const facts = readProofFacts(r.proofHex);
-    const checked = facts && checkProofFacts(facts, pins, r.blockHash);
-    await pool.query(
-      "insert into proofs (number, proof, program_vk, root_c, committed_block_hash, matches_pins, matches_block) values ($1, $2, $3, $4, $5, $6, $7)",
-      [r.number, bytea(r.proofHex), bytea(facts?.programVK ?? "00".repeat(32)), bytea(facts?.rootC ?? "00".repeat(32)), bytea(facts?.blockHash ?? "00".repeat(32)), !!checked && checked.programVK.ok && checked.rootC.ok, !!checked?.blockHash.ok],
-    );
+    await pool.query("insert into block_records (number, header, txs, contract_id, proof_sha256) values ($1, $2, $3, $4, $5)", [r.number, bytea(r.headerHex), bytea(r.txsHex), r.contractId, r.proofSha256 === null ? null : bytea(r.proofSha256)]);
+    // A STARK block has no proof row: its record holds the proof's hash.
+    if (r.proofSha256 === null) {
+      const facts = readProofFacts(r.proofHex);
+      const checked = facts && checkProofFacts(facts, pins, r.blockHash);
+      await pool.query(
+        "insert into proofs (number, proof, program_vk, root_c, committed_block_hash, matches_pins, matches_block) values ($1, $2, $3, $4, $5, $6, $7)",
+        [r.number, bytea(r.proofHex), bytea(facts?.programVK ?? "00".repeat(32)), bytea(facts?.rootC ?? "00".repeat(32)), bytea(facts?.blockHash ?? "00".repeat(32)), !!checked && checked.programVK.ok && checked.rootC.ok, !!checked?.blockHash.ok],
+      );
+    }
     for (const { hash, i, t, rc } of txs) {
       await pool.query(
         `insert into transactions (block_number, tx_index, hash, type, from_address, to_address, created_contract, nonce, value, gas_limit, effective_gas_price, gas_used, cumulative_gas_used, status, method_id, input, log_count)

@@ -12,7 +12,7 @@ import { useFollowing, useStatus } from "../useStatus.ts";
 import { VERIFY_MODULE_URL, useModuleSize } from "../verify/module-size.ts";
 import { VerifyPanel } from "../verify/VerifyPanel.tsx";
 import { HowFinal, Tiles, timesOf } from "./BlockFinal.tsx";
-import { pinsAt } from "../pins.ts";
+import { keysAround, pinsAt } from "../pins.ts";
 import { Info } from "../components/Info.tsx";
 import { LegsPanel } from "../components/Swap.tsx";
 import { LegsPrivacy } from "./LegParts.tsx";
@@ -70,7 +70,7 @@ function Transactions({ rows }: { rows: BlockRow[] }) {
 
 /** The three parts of the record that Verify checks, as the record holds them, to copy. */
 function RecordData({ c }: { c: CantonSide }) {
-  const parts = [["proof", c.proofHex], ["header", c.headerHex], ["transactions", c.txsHex]] as const;
+  const parts = ([["proof", c.proofHex], ["header", c.headerHex], ["transactions", c.txsHex]] as const).filter(([name]) => !(c.proofKind === "stark" && name === "proof")); // a STARK block's record holds no proof bytes
   return (
     <section className="card rec" aria-label="The record's data">
       <div className="rec-row">
@@ -86,8 +86,8 @@ function RecordData({ c }: { c: CantonSide }) {
 function Verify({ b, st }: { b: ApiBlock; st: ApiStatus | undefined }) {
   const moduleSize = useModuleSize(VERIFY_MODULE_URL);
   if (!st) return null;
-  const record = b.canton && { proofHex: b.canton.proofHex, headerHex: b.canton.headerHex, txsHex: b.canton.txsHex };
-  return <VerifyPanel block={record} blockHash={b.hash} pins={pinsAt(st.pins, b.number)} proving={b.status === "proving"} moduleUrl={VERIFY_MODULE_URL} moduleSize={moduleSize} />;
+  const record = b.canton && { proofHex: b.canton.proofHex, proofSha256: b.canton.proofSha256 ?? null, headerHex: b.canton.headerHex, txsHex: b.canton.txsHex };
+  return <VerifyPanel block={record} blockHash={b.hash} pins={{ ...pinsAt(st.pins, b.number), keys: keysAround(st.pins, b.number) }} proving={b.status === "proving"} moduleUrl={VERIFY_MODULE_URL} moduleSize={moduleSize} />;
 }
 
 export function Block() {

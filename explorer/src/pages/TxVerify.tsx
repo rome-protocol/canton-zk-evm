@@ -2,14 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { getBlockRecord, type ApiStatus } from "../api.ts";
 import { Icon } from "../components/Icon.tsx";
 import { short } from "../format.ts";
-import { pinsAt } from "../pins.ts";
-import { fetchVerifier, parseAnswer, type LoadedVerifier } from "../verify/verifier.ts";
+import { keysAround, pinsAt } from "../pins.ts";
+import { checkBlock, fetchVerifier, parseAnswer, type LoadedVerifier } from "../verify/verifier.ts";
 import { formatTime } from "../verify/VerifyPanel.tsx";
 import { VERIFY_MODULE_URL } from "../verify/module-size.ts";
 
 type State =
   | { kind: "idle" }
-  | { kind: "running"; step: "record" | "check" }
+  | { kind: "running"; step: "record" | "proof" | "check" }
   | { kind: "passed"; ms: number }
   | { kind: "failed"; reason: string }
   | { kind: "otherBlock"; provenHash: string }
@@ -34,14 +34,16 @@ export function TxVerify({ number, blockHash, pins, final, unindexed = false, pr
     try {
       const record = await getBlockRecord(number);
       if (run.current !== mine) return;
-      if (record.proof === null) { setState({ kind: "failed", reason: "the block's record holds no proof" }); return; }
+      // A STARK block's record holds the proof's hash and no proof bytes; a block with neither has no proof.
+      if (record.proof === null && !record.proofSha256) { setState({ kind: "failed", reason: "the block's record holds no proof" }); return; }
       setState({ kind: "running", step: "check" });
       const { verify } = await (load ?? (() => fetchVerifier(VERIFY_MODULE_URL)))();
       if (run.current !== mine) return;
       const key = pinsAt(pins, number);
-      const t0 = performance.now();
-      const answer = parseAnswer(verify({ proofHex: record.proof, headerHex: record.header, txsHex: record.txs }, { programVK: key.programVK, rootC: key.rootC, zisk: key.zisk }));
-      const ms = performance.now() - t0;
+      const { line, ms } = await checkBlock(verify, { proofHex: record.proof ?? "", proofSha256: record.proofSha256 ?? null, headerHex: record.header, txsHex: record.txs }, { ...key, keys: keysAround(pins, number) }, {
+        step: (step) => { if (run.current === mine) setState({ kind: "running", step }); },
+      });
+      const answer = parseAnswer(line);
       if (run.current !== mine) return;
       if (!answer.ok) setState({ kind: "failed", reason: answer.reason });
       else if (hex(answer.blockHash) !== hex(blockHash)) setState({ kind: "otherBlock", provenHash: answer.blockHash });
@@ -60,7 +62,7 @@ export function TxVerify({ number, blockHash, pins, final, unindexed = false, pr
         </button>
         <span className="muted small">{!final ? (unindexed ? "opens once the explorer has read the record" : "opens once the block is final on Canton") : proofBytes !== null ? `${proofBytes.toLocaleString("en-US")}-byte proof` : ""}</span>
       </div>
-      {state.kind === "running" && <p className="small muted" role="status">{state.step === "record" ? "Reading the block's record…" : "Running the check in your browser…"}</p>}
+      {state.kind === "running" && <p className="small muted" role="status">{state.step === "record" ? "Reading the block's record…" : state.step === "proof" ? "Downloading the block's proof…" : "Running the check in your browser…"}</p>}
       {state.kind === "passed" && <p className="small fact-ok" role="status"><Icon name="check" size={13} />Passed. The proof, header and transactions of block {number} check out, and the proof commits to this block's hash. Ran in your browser in {formatTime(state.ms)}.</p>}
       {state.kind === "failed" && <p className="small fact-bad" role="status"><Icon name="cross" size={13} />Failed: {state.reason}.</p>}
       {state.kind === "otherBlock" && <p className="small fact-bad" role="status"><Icon name="cross" size={13} />The check passed, but the proof is for block <span className="mono">{short(state.provenHash)}</span>, not for this block.</p>}

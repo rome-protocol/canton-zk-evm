@@ -24,11 +24,31 @@ function FactRows({ label, fact, match, mismatch }: { label: string; fact: Fact;
   );
 }
 
+/** The plain STARK is not in the record: only its SHA-256 is. Its facts (program key, release root, block hash) are read from the proof itself, by Verify, after the proof is fetched by that hash and checked against it. */
+function StarkHash({ sha, plain = false }: { sha: string; plain?: boolean }) {
+  return (
+    <>
+      <span className="mono" title={sha}>{plain ? short(sha, 8, 6) : sha}</span>{" "}
+      <a className="muted small" href={`/api/proof/${sha}`} download={`${sha}.stark`}>download the proof</a>
+    </>
+  );
+}
+const STARK_NOTE = "The record holds this hash and not the proof. Verify downloads the proof by the hash, checks it against the hash, and reads its program key, release root and block hash from it.";
+
 /** The release the block's key range is under, as the pins name it. */
 const release = (pins: { zisk: string | undefined } | undefined) => (pins && pins.zisk === undefined ? "ZisK release not named by the pins" : `ZisK ${pins?.zisk ?? FIRST_ZISK_RELEASE}`);
 
 /** The compact form of a transaction's page: the three facts as rows of the card, value and verdict on one line, with nothing around them. */
 function CompactFacts({ c, pins, block }: { c: CantonSummary; pins: ReturnType<typeof pinsAt> | undefined; block: number }) {
+  if (c.proofKind === "stark" && c.proofSha256) {
+    return (
+      <Kv wide label="The proof">
+        <Item label="Kind">STARK <span className="muted">· plain, no wrap</span></Item>
+        <Item label="SHA-256"><StarkHash sha={c.proofSha256} plain /></Item>
+        <Item label="Facts"><span className="muted">read from the proof by Verify</span></Item>
+      </Kv>
+    );
+  }
   if (!c.proof) return <div className="alert bad-alert flat facts-gap"><Icon name="cross" size={15} /><div>{PROOF_LENGTH}</div></div>;
   const { programVK, rootC, blockHash } = c.proof;
   const pin = (v: string | undefined) => <>does not match this explorer's pin{v && <> <span className="mono">{short(v)}</span></>}</>;
@@ -49,6 +69,26 @@ function CompactFacts({ c, pins, block }: { c: CantonSummary; pins: ReturnType<t
 }
 
 function ProofFacts({ c, pins }: { c: CantonSummary; pins: ReturnType<typeof pinsAt> | undefined }) {
+  if (c.proofKind === "stark" && c.proofSha256) {
+    return (
+      <>
+        <dl className="facts" role="group" aria-label="The block's proof">
+          <dt className="f-k">Kind</dt>
+          <dd className="f-v wide2">STARK <span className="muted">· plain, no wrap</span></dd>
+          <dt className="f-k">SHA-256</dt>
+          <dd className="f-v wide2"><StarkHash sha={c.proofSha256} /></dd>
+          {pins && (
+            <>
+              <dt className="f-k">Checked under</dt>
+              <dd className="f-v"><HashLink value={pins.programVK} /></dd>
+              <dd className="f-s muted">key from block {pins.fromBlock}</dd>
+            </>
+          )}
+        </dl>
+        <div className="facts-note small muted">{STARK_NOTE}</div>
+      </>
+    );
+  }
   if (!c.proof) return <div className="alert bad-alert flat facts-gap"><Icon name="cross" size={15} /><div>{PROOF_LENGTH}</div></div>;
   const { programVK, rootC, blockHash } = c.proof;
   const pin = (v: string | undefined) => <>does not match this explorer's pin{v && <> <span className="mono">{short(v)}</span></>}</>;
@@ -67,7 +107,7 @@ function ProofFacts({ c, pins }: { c: CantonSummary; pins: ReturnType<typeof pin
           </>
         )}
         <dt className="f-k">Proof</dt>
-        <dd className="f-v wide2"><span className="num">{count(c.proofBytes)} bytes</span>{c.proofBytes === 1344 && <span className="muted"> · {PARTS}</span>}</dd>
+        <dd className="f-v wide2"><span className="num">{count(c.proofBytes ?? 0)} bytes</span>{c.proofBytes === 1344 && <span className="muted"> · {PARTS}</span>}</dd>
       </dl>
       {red && <div className="facts-note small muted">The status word stays Final: Canton's confirmers checked the proof against their own pins when the block committed. A red fact means the proof differs from the pins this explorer was given.</div>}
     </>

@@ -57,9 +57,9 @@ export async function exportRecords(pool: Pool, write: (line: string) => Promise
     for (;;) {
       const page = await c.query(
         `select b.number, '0x' || encode(b.hash, 'hex') as hash, '0x' || encode(b.parent_hash, 'hex') as parent, b.update_id, encode(br.header, 'hex') as header, encode(br.txs, 'hex') as txs,
-           br.contract_id, encode(p.proof, 'hex') as proof, cu.participant, cu.reader_offset, to_char(cu.record_time at time zone 'UTC', ${TIMESTAMP}) as record_time,
+           br.contract_id, encode(p.proof, 'hex') as proof, encode(br.proof_sha256, 'hex') as proof_sha256, cu.participant, cu.reader_offset, to_char(cu.record_time at time zone 'UTC', ${TIMESTAMP}) as record_time,
            to_char(cu.effective_at at time zone 'UTC', ${TIMESTAMP}) as effective_at, cu.synchronizer, cu.reader_template, cu.signatories
-         from blocks b join block_records br on br.number = b.number join proofs p on p.number = b.number join canton_updates cu on cu.update_id = b.update_id
+         from blocks b join block_records br on br.number = b.number left join proofs p on p.number = b.number join canton_updates cu on cu.update_id = b.update_id
          where b.number > $1 order by b.number limit $2`, [after, size]);
       for (const r of page.rows) {
         const number = Number(r.number);
@@ -68,7 +68,7 @@ export async function exportRecords(pool: Pool, write: (line: string) => Promise
         if (operator === undefined || confirmer === undefined) throw new Error(`block ${number}: the database has no operator or confirmer party: the export is stopped`);
         const line: ExportedRecord = {
           updateId: r.update_id, offset: Number(r.reader_offset), recordTime: r.record_time, chainId: header.chainId, number, blockHash: r.hash, parentHash: r.parent,
-          headerHex: r.header, txsHex: r.txs, proofHex: r.proof, operator, confirmer,
+          headerHex: r.header, txsHex: r.txs, proofHex: r.proof ?? "", proofSha256: r.proof_sha256 ?? null, operator, confirmer,
           synchronizerId: need(synchronizers, r.synchronizer, "synchronizer", number), effectiveAt: r.effective_at ?? r.record_time, contractId: r.contract_id,
           template: need(templates, r.reader_template, "template", number), signatories, participant: need(participants, r.participant, "participant", number),
         };
@@ -123,6 +123,15 @@ const str = (v: unknown, what: string, at: number): string => (typeof v === "str
 const int = (v: unknown, what: string, at: number): number => (Number.isSafeInteger(v) && (v as number) >= 0 ? (v as number) : fail(at, `${what} is not a whole number`));
 function fail(at: number, message: string): never { throw new Error(`records file, line ${at}: ${message}`); }
 
+/** A line holds a PLONK proof (`proofHex`) or, for a STARK block, the proof's hash (`proofSha256`) and an empty `proofHex`; a line of an older export has no `proofSha256`. */
+function proofFields(o: Record<string, unknown>, at: number): { proofHex: string; proofSha256: string | null } {
+  const sha = o.proofSha256;
+  if (sha === undefined || sha === null) return { proofHex: str(o.proofHex, "proofHex", at), proofSha256: null };
+  if (typeof sha !== "string" || !/^[0-9a-f]{64}$/.test(sha)) return fail(at, "proofSha256 is not 64 lowercase hex digits");
+  if (o.proofHex !== "") return fail(at, "a line with a proofSha256 holds no proofHex");
+  return { proofHex: "", proofSha256: sha };
+}
+
 function parseRecord(line: string, at: number): ExportedRecord {
   let o: Record<string, unknown>;
   try {
@@ -135,7 +144,7 @@ function parseRecord(line: string, at: number): ExportedRecord {
   return {
     updateId: str(o.updateId, "updateId", at), offset: int(o.offset, "offset", at), recordTime: str(o.recordTime, "recordTime", at), chainId: int(o.chainId, "chainId", at),
     number: int(o.number, "number", at), blockHash: str(o.blockHash, "blockHash", at), parentHash: str(o.parentHash, "parentHash", at), headerHex: str(o.headerHex, "headerHex", at),
-    txsHex: typeof o.txsHex === "string" ? o.txsHex : fail(at, "txsHex is missing"), proofHex: str(o.proofHex, "proofHex", at), operator: str(o.operator, "operator", at),
+    txsHex: typeof o.txsHex === "string" ? o.txsHex : fail(at, "txsHex is missing"), ...proofFields(o, at), operator: str(o.operator, "operator", at),
     confirmer: str(o.confirmer, "confirmer", at), synchronizerId: str(o.synchronizerId, "synchronizerId", at), effectiveAt: str(o.effectiveAt, "effectiveAt", at),
     contractId: str(o.contractId, "contractId", at), signatories,
     template: { packageId: str(template.packageId, "template.packageId", at), module: str(template.module, "template.module", at), entity: str(template.entity, "template.entity", at) },
