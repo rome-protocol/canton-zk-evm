@@ -374,7 +374,10 @@ fn the_flags_are_checked_against_each_other() {
     let ext = "127.0.0.1:8085";
     let ok = |f: &[&str]| settings(f).and_then(|s| s.validate(ext));
     let base = ["--proof-store", "d", "--proof-store-cap", "1048576"];
-    let with = |more: &[&str]| [&base[..], more].concat();
+    fn joined<'a>(base: &[&'a str], more: &[&'a str]) -> Vec<&'a str> {
+        [base, more].concat()
+    }
+    let with = |more: &[&'static str]| joined(&base, more);
     assert!(ok(&with(&["--proof-source", "https://a.example/{sha}"])).is_ok());
     assert!(ok(&with(&[
         "--proof-put-listen",

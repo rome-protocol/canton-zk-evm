@@ -21,6 +21,10 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+      # Without the HTTPS client (the `fetch` feature) the crate and the program still build.
+      - run: cargo check --locked --no-default-features --lib --bins
+      # The browser module takes this crate's default features: its wasm32 tree must hold no HTTP client.
+      - run: tests/no-network-in-wasm.sh
 
   shellcheck:
     runs-on: ubuntu-latest

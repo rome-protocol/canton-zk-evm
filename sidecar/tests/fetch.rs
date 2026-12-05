@@ -36,10 +36,7 @@ fn only_https_sources_with_a_hash_in_the_path_are_taken() {
         ("file:///{sha}", "only https://"),
         ("https://", "no host"),
         ("https:///{sha}", "no host"),
-        (
-            &["https://user", ":pw@a.example/{sha}"].concat(),
-            "credentials",
-        ),
+        (creds.as_str(), "credentials"),
         ("https://{sha}.a.example/x", "not the host"),
         ("https://a.example{sha}", "not the host"),
         ("https://a.example/", "no {sha}"),
@@ -67,10 +64,13 @@ fn the_url_has_the_hash_and_its_first_two_digits() {
     );
 }
 
+type Answer = (Result<Vec<u8>, String>, Duration);
+type Asked = Arc<Mutex<Vec<(String, Duration)>>>;
+
 /// A transport that answers from a script and keeps what it was asked.
 struct Script {
-    answers: Mutex<Vec<(Result<Vec<u8>, String>, Duration)>>,
-    asked: Arc<Mutex<Vec<(String, Duration)>>>,
+    answers: Mutex<Vec<Answer>>,
+    asked: Asked,
 }
 
 impl Transport for Script {
@@ -82,11 +82,7 @@ impl Transport for Script {
     }
 }
 
-fn scripted(
-    urls: &[&str],
-    answers: Vec<(Result<Vec<u8>, String>, Duration)>,
-    budget: Duration,
-) -> (Fetcher, Arc<Mutex<Vec<(String, Duration)>>>) {
+fn scripted(urls: &[&str], answers: Vec<Answer>, budget: Duration) -> (Fetcher, Asked) {
     let asked = Arc::new(Mutex::new(Vec::new()));
     let transport = Script {
         answers: Mutex::new(answers),
