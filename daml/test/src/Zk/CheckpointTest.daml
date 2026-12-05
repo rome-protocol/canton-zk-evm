@@ -513,7 +513,7 @@ testASetChangeDelayMustNameTheLogFromBlockN = do
     Left e -> assertMsg ("refused, but not for the other chain's log: " <> show e) ("the checkpoint log is of another chain" `T.isInfixOf` show e)
     Right _ -> abort "a delay change named another chain's log"
   -- nothing moved
-  c <- chainOf f
+  Some c <- queryContractId f.operator c1
   (c.changeDelay, c.headNumber) === (Some (seconds 5), 1)
   (_, lg') <- cpLogOf f
   lg'.changeDelay === Some (seconds 5)
