@@ -6,9 +6,9 @@ Three consecutive blocks of a throwaway chain, each with its proof as a plain ST
 |---|---|
 | `block<N>.json` | the block, in the format of `../block1.json`: its hash, its header and its transaction list in the block's own encoding |
 | `input<N>.bin` | the guest's input for the block, the file `prover/prove-one.sh` takes. It holds the block's header |
-| `block<N>.stark` | the plain STARK of the block, as `cargo-zisk remote prove -e <guest ELF> -i input<N>.bin` saves it (no `--plonk`, no `--pilfflonk`, no wrap): 412,800 bytes. It verifies with `cargo-zisk verify -p block<N>.stark` and with `zk-sidecar proof-facts` under the Blake3 pair below |
+| `block<N>.stark` | the plain STARK of the block, as `cargo-zisk remote prove -e <guest ELF> -i input<N>.bin` saves it (no `--plonk`, no `--pilfflonk`, no wrap): 412,800 bytes. It verifies with `cargo-zisk verify -p block<N>.stark` and with `zk-sidecar proof-facts` under the Blake3 pair below. Its last 80 bytes are not part of the proof (see the note on the trailer below) |
 | `poseidon1-block1.stark` | **not a Blake3 proof**: the Poseidon1 STARK of block 1, a negative case. It is `prover/fixtures/stark/block1.stark` of pull request #318 at its head `ed1a18e01665e7a3351081a6f48eb2231cbc4804`, byte for byte. The sidecar's STARK check refuses it (`the proof does not verify`) |
-| `manifest.json` | the list `sidecar/tests/stark_real.rs` reads: `programVK` and `rootC` (the Blake3 pair, 64 hex each, as in `../blake3-key.txt`) and `cases`, one per block with `name`, `proof`, `number`, `blockHash`, `header` and `txs` (hex, copied from `block<N>.json`) |
+| `manifest.json` | the list `sidecar/tests/stark_real.rs` reads: `family`, `zisk`, `programVK` and `rootC` (the Blake3 pair, 64 hex each, as in `../blake3-key.txt`), `guestElfSha256` (checked by `tests/fixtures.sh` against `GUEST_ELF_SHA256` of `PINS`), `otherFamily` (the Poseidon1 negative case), `cases` (one per block with `name`, `proof`, `number`, `blockHash`, `header` and `txs`, hex, copied from `block<N>.json`) and `pinsRecord` |
 | `SHA256SUMS` | the SHA-256 of each file |
 
 ## Facts
@@ -25,7 +25,7 @@ Three consecutive blocks of a throwaway chain, each with its proof as a plain ST
 |---|---|---|---|---|---|---|
 | 1 | `0xf935ccc6...3c40` | 1 (a plain transfer) | 21,000 | 4.10 s | 412,800 bytes | `cargo-zisk verify`: 2 ms; `zk-sidecar proof-facts`: 3.7 to 4.1 ms |
 | 2 | `0xa59f7a8f...0fe5` | 1 (a token transfer) | 91,089 | 4.12 s | 412,800 bytes | `cargo-zisk verify`: 2 ms; `zk-sidecar proof-facts`: 3.7 to 4.0 ms |
-| 3 | `0x3c542043...8cd` | 3 (a swap and two plain transfers) | 139,849 | 4.14 s | 412,800 bytes | `cargo-zisk verify`: 2 ms; `zk-sidecar proof-facts`: 3.8 to 4.1 ms |
+| 3 | `0x3c542043...88cd` | 3 (a swap and two plain transfers) | 139,849 | 4.14 s | 412,800 bytes | `cargo-zisk verify`: 2 ms; `zk-sidecar proof-facts`: 3.8 to 4.1 ms |
 
 The full hashes are in the `.json` files. Prove time is the wall time `prover/prove-one.sh` prints for the call to `cargo-zisk remote prove` (one coordinator and one GPU worker, three blocks one after the other, the first of them on a worker that had just started). The `proof-facts` time is the whole process (five runs of each proof on the same machine, 48 vCPU), start-up included.
 
@@ -41,5 +41,6 @@ For comparison, the Poseidon1 STARK of block 1 (`poseidon1-block1.stark`) is 369
 ## Notes
 
 - **A STARK is not a function of the block.** Each proving job draws its own random seed, so another proof of the same block is a different valid proof; these files are one proof each, and `SHA256SUMS` has the hashes of these bytes.
+- **The last 80 bytes of each `.stark` file are not part of the proof.** The file is ZisK's flat layout: the publics, the proof, then a trailer of the `vadcop_final` key the producer claims (4 words, here `rootC`), a hash tag, the proving job's seed (4 words) and the `ZISKSEED` tag. The sidecar verifies under its own compiled key and never reads the claimed one, and it strips the seed trailer before the check, so a changed byte in those 80 bytes gives the same `proof-facts` answer (program key, root and block hash). What the sidecar refuses is a changed byte of the proof itself, its publics or its STARK. `SHA256SUMS` pins the whole file, trailer included, and `tests/fixtures.sh` checks it.
 - The three blocks are consecutive, so a test can place a switch between two of them and use one block's proof for another block.
 - These proofs belong to this chain only: its block hashes are not any other chain's.
