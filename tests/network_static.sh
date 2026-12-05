@@ -106,6 +106,9 @@ grep -q 'network/sync_reth.py' "$R" || fail "restart.sh does not check Canton's 
 # A restart keeps the chain's own keys and ZisK release: the sidecars (local, or the external one through its record) read guest.txt, never the recorded session.
 grep -q 'CZE_SESSION_FILE="$NET/guest.txt" "$ROOT/network/external/sidecar.sh" start' "$R" || fail "restart.sh starts the external sidecar from something other than the chain's guest.txt"
 grep -q 'sidecar_key_args "$NET/guest.txt"' "$R" && grep -q -- '"${SIDECAR_KEY_ARGS\[@\]}" --listen' "$R" || fail "restart.sh does not start the sidecars on the keys, release and kind recorded in guest.txt"
+# The proof settings (store, put listener, sources) are read and checked before restart.sh starts anything, and given to the sidecar after --listen.
+grep -q 'sidecar_proof_args' "$R" && [ "$(grep -n 'sidecar_proof_args' "$R" | head -1 | cut -d: -f1)" -lt "$(grep -n 'network/postgres.sh" start' "$R" | head -1 | cut -d: -f1)" ] || fail "restart.sh does not check the sidecars' proof settings before it starts anything"
+grep -q 'SIDECAR_PROOF_ARGS' "$ROOT/network/external/sidecar.sh" && grep -q -- '--listen "$listen" ${SIDECAR_PROOF_ARGS' "$ROOT/network/external/sidecar.sh" || fail "sidecar.sh does not start the sidecar with the proof settings after --listen"
 grep -q 'sidecar_key_args "$rec"' "$ROOT/network/external/sidecar.sh" && grep -q -- '"${SIDECAR_KEY_ARGS\[@\]}" --listen' "$ROOT/network/external/sidecar.sh" || fail "sidecar.sh does not start the sidecar on the keys of its record"
 grep -q "sed -n 's/^zisk=//p'" "$ROOT/network/sidecar-keys.sh" && grep -q 'has no zisk= line' "$ROOT/network/sidecar-keys.sh" || fail "network/sidecar-keys.sh does not read the release from zisk= and refuse a record without one"
 grep -q 'echo "zisk=$ZISK_VERSION" >> "$NET/guest.txt"' "$ROOT/network/up.sh" || fail "up.sh does not record the chain's ZisK release in guest.txt"

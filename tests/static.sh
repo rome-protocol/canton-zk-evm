@@ -102,6 +102,12 @@ done
 for want in '--proof-source https://<base>/leaf/{sha2}/{sha}' 'PROOF_SOURCE=https://<base>/leaf/{sha2}/{sha}' '`proofRoute`'; do
   grep -qF -- "$want" <<<"$RECIPE" || fail "the switch recipe does not give the archive's read address: $want"
 done
+# The recipe says that the scripts take the proof settings across a restart, which keys a live chain and the scratch sidecar use, and the cheap exact points of the review.
+# shellcheck disable=SC2016
+for want in 'CZE_PROOF_STORE' 'CZE_PROOF_PUT_TOKEN_FILE' 'CZE_PROOF_SOURCES' 'no the proof is not available' 'the Blake3 program key of that chain'"'"'s own guest ELF' '$BUILDER_WORK` is the builder' 'one argument per line' 'a `pause-at-$N.release` that is left' 'put port cannot be reached at all from another host' 'is installed on the builder'"'"'s host'; do
+  grep -qF -- "$want" <<<"$RECIPE" || fail "the switch recipe does not say: $want"
+done
+! grep -qF 'keep starting the sidecars with the single key of the record' "$ROOT/network/README.md" || fail "network/README.md says the scripts start sidecars with a single key only"
 ! grep -qE 'are the four values of .PINS' <<<"$RECIPE" || fail "the switch recipe takes the chain's keys from PINS (they are the default genesis guest's)"
 # Today's three lines stay, each once, and the new two are each there once.
 for k in GUEST_PROGRAM_VK GUEST_ROOT_C ZISK_VADCOP_FINAL_VK_SHA256 GUEST_PROGRAM_VK_BLAKE3 BLAKE3_ROOT_C; do [ "$(grep -c "^$k=" "$ROOT/PINS")" = 1 ] || fail "$k is not in PINS exactly once"; done

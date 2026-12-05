@@ -59,6 +59,17 @@ load_persist_settings "$STATE" || exit 1
 # The same for the protocol version: the synchronizer was made on one, and a restart must not quietly resume on another.
 [ "$CANTON_MODE" = external ] || [ "$(sed -n 's/^CANTON_PROTOCOL_VERSION=//p' "$STATE/persist.env")" = "$CANTON_PROTOCOL_VERSION" ] \
   || fail "the synchronizer was made on protocol version $(sed -n 's/^CANTON_PROTOCOL_VERSION=//p' "$STATE/persist.env"), and PINS now says $CANTON_PROTOCOL_VERSION"
+# The sidecars' keys and proof settings are read and checked here, before anything is started: a record that needs a proof store and a shell that gives none
+# (a chain that has passed its switch to the STARK proof, restarted from a shell with no CZE_PROOF_* settings) is refused now, not after reth and Canton are up.
+# shellcheck disable=SC1091
+. "$ROOT/network/sidecar-keys.sh"
+sidecar_key_args "$NET/guest.txt"
+if [ "$CANTON_MODE" != external ] || [ -n "${CZE_SIDECAR_LISTEN:-}" ]; then
+  sidecar_proof_args
+  if [ "$CANTON_MODE" != external ] && { [ "${#SIDECAR_PROOF_ARGS[@]}" -gt 0 ] || [ "$SIDECAR_NEEDS_PROOFS" = 1 ]; }; then
+    fail "a local chain's two sidecars run on one machine and carry no proof store: a chain with a STARK or fold key, or proof settings, runs on an external participant (network/README.md, \"Switching the proof kind\")"
+  fi
+fi
 umask 077
 mkdir -p "$NET/logs"
 # Nothing of this chain may be running: a pid file left by a reboot is stale, one that points at a live process is an error.
@@ -102,10 +113,8 @@ guest() { sed -n "s/^$1=//p" "$NET/guest.txt"; }
 PROGRAM_VK=$(guest programVK); ROOT_C=$(guest rootC)
 [[ $PROGRAM_VK =~ ^0x[0-9a-f]{64}$ && $ROOT_C =~ ^0x[0-9a-f]{64}$ ]] || fail "$NET/guest.txt does not hold the guest's keys"
 # The sidecars' keys come from the chain's record, with the release (up.sh records it as zisk= in guest.txt), its kind (zisk=1.4.0-alpha-stark for the plain STARK)
-# and any key= lines (the ranges of a switch to the STARK proof): network/sidecar-keys.sh. A guest.txt with no zisk= line is refused: no release is assumed.
-# shellcheck disable=SC1091
-. "$ROOT/network/sidecar-keys.sh"
-sidecar_key_args "$NET/guest.txt"
+# and any key= lines (the ranges of a switch to the STARK proof): network/sidecar-keys.sh, read and checked before anything starts (above). A guest.txt with no zisk= line is
+# refused: no release is assumed. The external sidecar also takes the proof settings (CZE_PROOF_STORE, ... of network/sidecar-keys.sh) from this shell.
 SIDECAR=$ROOT/sidecar/target/release/zk-sidecar
 [ -x "$SIDECAR" ] || cargo build --release --locked --manifest-path "$ROOT/sidecar/Cargo.toml"
 if [ "$CANTON_MODE" = external ]; then
