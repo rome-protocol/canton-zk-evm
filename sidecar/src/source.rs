@@ -15,6 +15,11 @@ pub trait ProofSource {
     /// The bytes whose SHA-256 is `sha`, or `None` when the source does not have them (or cannot
     /// get them in the time it has).
     fn get(&self, sha: &[u8; 32]) -> Option<Vec<u8>>;
+
+    /// Told after `verify3` answered `ok` for the proof `sha`: the block hash it proves. A source
+    /// that keeps an index from block hash to proof (the proof store) records it; the answer
+    /// never depends on it. The default does nothing.
+    fn verified(&self, _sha: &[u8; 32], _block_hash: &[u8; 32]) {}
 }
 
 /// A source that holds nothing: every `verify3` asks it and is answered `the proof is not available`.

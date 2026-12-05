@@ -11,10 +11,16 @@
 //! `sidecar/README.md`).
 
 pub mod block;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod fetch;
 pub mod http;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod put;
 pub mod rlp;
 pub mod source;
 pub mod stark;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod store;
 pub mod trie;
 
 pub use source::{MemorySource, NoSource, ProofSource};

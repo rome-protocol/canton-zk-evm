@@ -44,7 +44,9 @@ pub fn route_with(
         ("POST", "/api/v1/external-call") if matches!(function, Some("verify2" | "verify3")) => {
             match std::str::from_utf8(body) {
                 Ok(line) if function == Some("verify3") => {
-                    (200, hex(verify3(cfg, source, line).as_bytes()))
+                    let answer = verify3(cfg, source, line);
+                    note_verified(source, line, &answer);
+                    (200, hex(answer.as_bytes()))
                 }
                 Ok(line) => (200, hex(verify2(cfg, line).as_bytes())),
                 Err(_) => (400, "the body is not text".into()),
@@ -70,6 +72,23 @@ pub fn route_with(
         }
         (_, "/api/v1/version" | "/api/v1/external-call") => (405, "method not allowed".into()),
         _ => (404, "not found".into()),
+    }
+}
+
+/// Tells `source` which block a proof proved, when `verify3` answered `ok` for it: the answer's
+/// block hash and the proof hash that opens the line's body. The answer is already made and is
+/// not read again.
+fn note_verified(source: &dyn ProofSource, line: &str, answer: &str) {
+    let hash = |s: Option<&str>| s.and_then(unhex).and_then(|b| <[u8; 32]>::try_from(b).ok());
+    let mut fields = answer.split(' ');
+    if fields.next() != Some("ok") {
+        return;
+    }
+    let block = hash(fields.nth(2));
+    // `H` (64 characters) and then `B`, which opens with the proof's SHA-256.
+    let sha = hash(line.get(64..128));
+    if let (Some(sha), Some(block)) = (sha, block) {
+        source.verified(&sha, &block);
     }
 }
 
