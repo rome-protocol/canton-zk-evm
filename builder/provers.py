@@ -7,7 +7,7 @@ nor the journal: they report state changes through `Pool.events()`, and the prod
 With one prover (or none configured: the local prover the prove command names) the pool is a plain synchronous runner: one try, no health,
 no retry, no events. With two or more, a failed job is tried once more on another prover, and a prover's health is tracked.
 """
-import math, os, re, shutil, signal, subprocess, sys, threading, time
+import hashlib, math, os, re, shutil, signal, subprocess, sys, threading, time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -18,6 +18,9 @@ BUSY_RETRY_WAIT = 3.0          # seconds a job waits before it asks a coordinato
 NO_WORKER_RETRY_MAX = 30.0     # with one prover: the longest wait before it is asked again after "no ready worker" (--no-worker-retry-seconds); the waits start at the cool-down start and double up to this
 BUSY_RETRIES = 5               # how many times in a row a job asks again before the prover counts as unavailable (a cool-down, like a capacity refusal)
 PROOF_HEX_LENGTH = 2688        # a wrapped proof: 1,344 bytes as lowercase hex
+STARK_MAX_BYTES = 1 << 20      # a STARK proof: the wire cap of the proof store's put route (1 MiB); the measured size is 369,776 bytes
+PROOF_KINDS = ("plonk", "stark")   # what `CZE_PROOF_KIND` gives prover/prove-one.sh: the wrapped PLONK proof (the default there) or the STARK file
+SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 # What cargo-zisk and the tools under it print when the coordinator cannot be reached (as opposed to refusing or failing a proof).
 CONNECTION_ERROR = re.compile(
     r"connection refused|connection reset|connection closed|connection aborted|error trying to connect|tcp connect error|dns error|"
@@ -109,9 +112,46 @@ def run_command(cmd: str, args: list, env: dict | None = None, timeout: float | 
 
 
 @dataclass
+class Stark:
+    """A leaf proof of kind `stark`: the file the prover left, its size and the SHA-256 of its bytes as the prover returned them (64 lowercase hex).
+    `facts` is filled by the job's check: what the proof states (programVK, rootC, blockHash)."""
+    path: Path
+    sha256: str
+    size: int
+    facts: dict | None = None
+
+
+def read_stark(out: Path) -> Stark:
+    """The STARK leaf proof in a prove command's output folder: `proof.stark` (not empty, at most 1 MiB) and `proof.sha256` (its SHA-256 as 64
+    lowercase hex and a newline). The hash is taken from the bytes here; a `proof.sha256` that says another is a failed try, since the folder is then
+    not what the prover returned."""
+    proof_file, hash_file = out / "proof.stark", out / "proof.sha256"
+    if not proof_file.is_file():
+        raise JobError("the prover finished but left no proof.stark")
+    size = proof_file.stat().st_size
+    if not 0 < size <= STARK_MAX_BYTES:
+        raise JobError(f"proof.stark is {size} bytes: a STARK proof is not empty and at most {STARK_MAX_BYTES}")
+    digest = hashlib.sha256()
+    with open(proof_file, "rb") as f:
+        while chunk := f.read(1 << 20):
+            digest.update(chunk)
+    sha = digest.hexdigest()
+    try:
+        said = hash_file.read_text().strip()
+    except OSError:
+        raise JobError("the prover finished but left no proof.sha256") from None
+    if not SHA256_HEX.fullmatch(said) or said != sha:
+        raise JobError("proof.sha256 is not the SHA-256 of proof.stark")
+    return Stark(proof_file, sha, size)
+
+
+@dataclass
 class Job:
     """What one block needs proven. `make_input` is the input tool's command and arguments (run once, on no prover); `prove_cmd` is
-    run as `prove_cmd <input> <out>`. `check(proof_hex)` raises a JobError (outcome wrong_block) for a proof that is not this block's."""
+    run as `prove_cmd <input> <out>`. `check(proof)` raises a JobError (outcome wrong_block) for a proof that is not this block's: it gets the
+    wrapped proof as lowercase hex (kind plonk) or a `Stark` (kind stark). `kind` is what the prove command is asked for, in its environment as
+    CZE_PROOF_KIND. `publish(ticket, proof)`, when set, runs after the prover is free and before the ticket is done (the archive put and the push of a
+    STARK block): it returns a dict of facts for the journal, and a JobError from it fails the block."""
     make_input: list | None        # [cmd, *args], or None when input.bin is already there
     prove_cmd: str
     input_path: Path
@@ -122,15 +162,18 @@ class Job:
     # passed (the file is uploaded, if the client does that); with input_dir set the input is copied into that folder first (a folder the
     # coordinator's machine can see) and that copy's path is passed, and removed after the try. Neither has run against a second machine.
     input_dir: Path | None = None
+    kind: str = "plonk"
+    publish: object = None
 
 
 @dataclass
 class Proved:
-    proof: str
+    proof: "str | Stark"
     out_dir: Path
     prover: str
     seconds: float
     tried: list = field(default_factory=list)   # the provers a failed try was made on first, in order
+    published: dict | None = None               # what the job's `publish` returned
 
 
 class Ticket:
@@ -215,6 +258,8 @@ class Pool:
     def _work(self, ticket: Ticket, job: Job) -> None:
         try:
             ticket.proved = self._run(ticket, job)
+            if job.publish is not None and not ticket.cancelled:   # the prover is free already: a put that waits for the store holds no prover
+                ticket.proved.published = job.publish(ticket, ticket.proved.proof)
         except Exception as e:   # the ticket carries every error to result(); a job thread never dies silently
             ticket.error = e
         finally:
@@ -312,8 +357,8 @@ class Pool:
     def _note(self, text: str) -> None:
         print(f"prover pool: {text}", file=sys.stderr, flush=True)
 
-    def _try(self, prover: Prover, job: Job, out: Path) -> str:
-        env = {"CZE_PROVE_TIMEOUT": str(math.ceil(self.timeout))}
+    def _try(self, prover: Prover, job: Job, out: Path) -> "str | Stark":
+        env = {"CZE_PROVE_TIMEOUT": str(math.ceil(self.timeout)), "CZE_PROOF_KIND": job.kind}
         if prover.url:
             env["ZISK_COORDINATOR_URL"] = prover.url
         shutil.rmtree(out, ignore_errors=True)
@@ -328,12 +373,15 @@ class Pool:
         finally:
             if copy:
                 copy.unlink(missing_ok=True)
-        proof_file = out / "wrapped-proof.hex"
-        if not proof_file.is_file():
-            raise JobError("the prover finished but left no wrapped-proof.hex")
-        proof = proof_file.read_text().strip()
-        if len(proof) != PROOF_HEX_LENGTH or proof.strip("0123456789abcdef"):
-            raise JobError("the wrapped proof is not 1,344 bytes of lowercase hex")
+        if job.kind == "stark":
+            proof = read_stark(out)
+        else:
+            proof_file = out / "wrapped-proof.hex"
+            if not proof_file.is_file():
+                raise JobError("the prover finished but left no wrapped-proof.hex")
+            proof = proof_file.read_text().strip()
+            if len(proof) != PROOF_HEX_LENGTH or proof.strip("0123456789abcdef"):
+                raise JobError("the wrapped proof is not 1,344 bytes of lowercase hex")
         if job.check:
             job.check(proof)
         return proof
