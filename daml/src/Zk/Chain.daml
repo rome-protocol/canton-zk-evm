@@ -336,11 +336,17 @@ template ZkChain
 
     -- The wait that gas-cap and program changes sit out is replaced like the program is, and by a proposal that itself waited
     -- out the current wait; see `ChangeDelayProposal`.
+    -- From package 0.9.0 the checkpoint log keeps its own copy of the delay (the wait of a fold key, see `FoldKeyProposal`), so the delay is set on the chain and on the log
+    -- in one transaction, as the seat list is: before block N there is no log (`hashChain` is `None`, `log` is `None`), from block N the caller names it, and a call that
+    -- does not is refused, so the log's copy can never fall behind the chain's. The new log is not returned: this choice keeps its return type.
     choice SetChangeDelay : ContractId ZkChain
-      with newDelay : Optional RelTime
+      with
+        newDelay : Optional RelTime
+        log : Optional (ContractId CheckpointLog)
       controller operator, confirmer, gateway
       do
         assertMsg "the change delay must be between zero and maxChangeDelay" (delayInRange newDelay)
+        _ <- setLogDelay this log newDelay
         create this with changeDelay = newDelay
 
     -- The brake. The confirmer alone can pause deposits, withdrawals and payments (every leg) for at most `pauseMax`, when it sees a
@@ -1076,14 +1082,17 @@ template ChangeDelayProposal
       controller confirmer
       do pure ()
 
+    -- From package 0.9.0 it also names the chain's checkpoint log (`None` before block N), which takes the new delay in the same transaction.
     choice AcceptChangeDelay : ContractId ZkChain
-      with chain : ContractId ZkChain
+      with
+        chain : ContractId ZkChain
+        log : Optional (ContractId CheckpointLog)
       controller confirmer
       do
         c <- fetch chain
         assertMsg "the proposal is for another chain" (c.chainId == chainId && c.operator == operator && c.confirmer == confirmer && c.gateway == gateway)
         waitedOut "the change delay" proposedAt c.changeDelay
-        exercise chain SetChangeDelay with newDelay
+        exercise chain SetChangeDelay with newDelay; log
 
 -- The longest change delay a chain may be given.
 maxChangeDelay : RelTime
@@ -1879,8 +1888,9 @@ data FoldKey = FoldKey with
     foldRoot : Text
   deriving (Eq, Show)
 
--- The checkpoint log (package 0.9.0): one per chain, made by `Advance` at block N with the seed as `lastHashChain`; the checkpoint choices of the next
--- part consume it. The seats are a plain field, not signatories: a seat confirms a checkpoint through `Seat.CheckFold` and holds no record of it.
+-- The checkpoint log (package 0.9.0): one per chain, made by `Advance` at block N with the seed as `lastHashChain`. `Checkpoint` consumes it and makes the next one,
+-- so checkpoints are contiguous: each starts at the log's `lastNumber` plus one. The seats are a plain field, not signatories: a seat confirms a checkpoint through
+-- `Seat.CheckFold` and holds no record of it. The log has no fold key until one is added (`FoldKeyProposal`), and until then it takes no checkpoint.
 template CheckpointLog
   with
     operator : Party
@@ -1891,6 +1901,7 @@ template CheckpointLog
     startNumber : Int
     lastNumber : Int
     lastHashChain : Text
+    -- The wait of a fold key. Copied from the chain at block N and set again with the chain's, in the same transaction (`SetChangeDelay`).
     changeDelay : Optional RelTime
     foldKeys : [FoldKey]
     seats : Optional [ContractId S.Seat]
@@ -1898,6 +1909,144 @@ template CheckpointLog
     signatory operator, confirmer
     observer builder, reader
     ensure chainId > 0 && lastNumber >= startNumber - 1 && hexOfLength 64 lastHashChain
+
+    -- One window of blocks. The builder hands over the folded proof, the window's block hashes in order and the record of the window's last block. Nothing of the
+    -- chain contract is read, so a block can commit while this runs; the log is consumed and made again with the window's end.
+    --   * at least 2 blocks (the fold has no one-leaf form), as many as hashes, which are 64 lowercase hex digits each; the window is the `count` blocks after `lastNumber`;
+    --   * the fold key that covers the first block (the last entry from that block or below) must exist, and no later entry may start inside the window: a window never
+    --     crosses a key switch, and a window before the log's first entry is refused;
+    --   * the last block's record must be this chain's, at the window's last number, and its hash chain must be the one recomputed over the hashes from `lastHashChain`,
+    --     which binds every hash of the window, not only the ends, to the committed blocks;
+    --   * the sidecar's `verifyFold` checks the proof against the hashes under that entry's keys, and must answer for the entry's keys, the first block and the count;
+    --   * each seat of the log then checks the window through `Seat.CheckFold`; one `no` refuses the checkpoint. A list of seats is the log's: there is no argument for one.
+    choice Checkpoint : (ContractId CheckpointLog, ContractId CheckpointRecord)
+      with
+        count : Int
+        hashes : [Text]
+        proofHex : Text
+        lastRecord : ContractId BlockRecord
+      controller builder
+      do
+        assertMsg "a checkpoint holds at least 2 blocks" (count >= 2)
+        assertMsg "the count is not the number of hashes" (count == length hashes)
+        assertMsg "every hash of the window must be 64 lowercase hex digits" (all (hexOfLength 64) hashes)
+        assertMsg "the folded proof must be whole bytes of lowercase hex digits" (hexField proofHex && T.length proofHex % 2 == 0)
+        let firstBlock = lastNumber + 1
+        let lastBlock = lastNumber + count
+        assertMsg "a block number must fit in the 10 digits of the verifyFold line" (lastBlock <= maxLineNumber)
+        entry <- case coveringFoldKey foldKeys firstBlock of
+          None -> abort ("no fold key covers block " <> show firstBlock)
+          Some e -> pure e
+        assertMsg "the window crosses a fold-key switch" (all (\k -> k.fromBlock <= entry.fromBlock || k.fromBlock > lastBlock) foldKeys)
+        r <- fetch lastRecord
+        assertMsg "the block record is of another chain" (r.chainId == chainId && r.operator == operator && r.confirmer == confirmer)
+        assertMsg "the block record is not the window's last block" (r.number == lastBlock)
+        let end = foldl chainLink lastHashChain hashes
+        assertMsg "the window's hashes are not the ones the chain committed" (r.hashChain == Some end)
+        let line = verifyFoldLine chainId firstBlock count entry.programVK entry.rootC entry.foldRoot proofHex hashes
+        answer <- verifyFoldCall line
+        folded <- either (\why -> abort ("the sidecar refused the checkpoint: " <> why)) pure (parseFold answer)
+        assertMsg "the checkpoint was folded under another program" (folded.programVK == entry.programVK)
+        assertMsg "the checkpoint was folded under another ZisK release" (folded.rootC == entry.rootC)
+        assertMsg "the checkpoint was folded under another fold root" (folded.foldRoot == entry.foldRoot)
+        assertMsg "the sidecar answered for another first block" (folded.first == firstBlock)
+        assertMsg "the sidecar answered for another block count" (folded.count == count)
+        forA_ (fromOptional [] seats) $ \seat ->
+          exercise seat S.CheckFold with firstNumber = firstBlock; count; verifyFoldLine = line
+        record <- create CheckpointRecord with
+          operator; confirmer; builder; reader; chainId; firstNumber = firstBlock; lastNumber = lastBlock; count
+          startHashChain = lastHashChain; endHashChain = end
+          programVK = entry.programVK; rootC = entry.rootC; foldRoot = entry.foldRoot; proofHex; seats
+        next <- create this with lastNumber = lastBlock; lastHashChain = end
+        pure (next, record)
+
+    -- The operator proposes a fold key; the confirmer accepts it on the log's current contract once the log's change delay has passed (`FoldKeyProposal`). The entry is
+    -- checked here as well as at the accept, so a proposal that can never be accepted is refused at once: a block at or below `lastNumber` is covered already.
+    nonconsuming choice ProposeFoldKey : ContractId FoldKeyProposal
+      with entry : FoldKey
+      controller operator
+      do
+        assertMsg "a fold key starts above the log's last block" (entry.fromBlock > lastNumber)
+        assertMsg "the fold key's program key, root and fold root must each be 64 lowercase hex digits" (foldKeyOk entry)
+        now <- getTime
+        create FoldKeyProposal with operator; confirmer; reader; chainId; entry; proposedAt = now
+
+    -- A fold key is added by the operator and the confirmer together (through `FoldKeyProposal`, which waits out the change delay). It must start above `lastNumber`, so
+    -- an entry that a committed checkpoint has used is never touched. It drops the entries that start at or above its own `fromBlock`, which no checkpoint has reached
+    -- (an entry with the same `fromBlock` is replaced, a later one that was waiting is dropped with it), and keeps every entry below it, an unreached one included, so a
+    -- key proposed ahead of a switch stays when a later one is added. The entries stay in rising `fromBlock`.
+    choice AddFoldKey : ContractId CheckpointLog
+      with entry : FoldKey
+      controller operator, confirmer
+      do
+        assertMsg "a fold key starts above the log's last block" (entry.fromBlock > lastNumber)
+        assertMsg "the fold key's program key, root and fold root must each be 64 lowercase hex digits" (foldKeyOk entry)
+        create this with foldKeys = filter (\k -> k.fromBlock < entry.fromBlock) foldKeys ++ [entry]
+
+-- The entry of a window's first block: the last one that starts at or before it.
+coveringFoldKey : [FoldKey] -> Int -> Optional FoldKey
+coveringFoldKey keys first = case filter (\k -> k.fromBlock <= first) keys of
+  [] -> None
+  covering -> Some (last covering)
+
+foldKeyOk : FoldKey -> Bool
+foldKeyOk e = all (hexOfLength 64) [e.programVK, e.rootC, e.foldRoot]
+
+-- The largest block number the `verifyFold` line holds: its numbers have 10 digits.
+maxLineNumber : Int
+maxLineNumber = 9999999999
+
+-- What `verifyFold` answered (README.md: "verifyFold").
+data Folded = Folded with
+    programVK : Text
+    rootC : Text
+    foldRoot : Text
+    first : Int
+    count : Int
+  deriving (Eq, Show)
+
+-- `ok` and five fields, or `no` and a reason. Anything else is refused too.
+parseFold : Text -> Either Text Folded
+parseFold line = case T.splitOn " " line of
+  ["ok", programVK, rootC, foldRoot, f, c]
+    | Some [first, count] <- mapA T.parseInt [f, c] -> Right Folded with ..
+  _ -> Left line
+
+-- The operator proposes a fold key and the confirmer accepts it on the log's current contract once the log's change delay has passed, like `ProgramProposal`; the
+-- operator's proposal carries the log's signatories, so it needs no one else. The confirmer is expected to accept only an entry that matches its own sidecar's key
+-- ranges. At a program or ZisK switch at block S, the key from S is proposed together with the program.
+template FoldKeyProposal
+  with
+    operator : Party
+    confirmer : Party
+    reader : Party
+    chainId : Int
+    entry : FoldKey
+    proposedAt : Time
+  where
+    -- Made by `CheckpointLog.ProposeFoldKey` only, which stamps it with the ledger time.
+    signatory operator, confirmer
+    ensure chainId > 0 && entry.fromBlock >= 1 && foldKeyOk entry
+    observer reader
+
+    -- The operator takes its proposal back (Withdraw...), or the confirmer turns it down (Reject...); either one alone, so a pending proposal never gets stuck
+    -- (the built-in Archive needs every signatory).
+    choice WithdrawFoldKey : ()
+      controller operator
+      do pure ()
+
+    choice RejectFoldKey : ()
+      controller confirmer
+      do pure ()
+
+    choice AcceptFoldKey : ContractId CheckpointLog
+      with log : ContractId CheckpointLog
+      controller confirmer
+      do
+        l <- fetch log
+        assertMsg "the proposal is for another chain" (l.chainId == chainId && l.operator == operator && l.confirmer == confirmer)
+        waitedOut "the fold key" proposedAt l.changeDelay
+        exercise log AddFoldKey with entry
 
 -- One per window of blocks, with the pins it was folded under, so that an auditor has them from the ledger. Plain data for the seats, as in the log.
 template CheckpointRecord
@@ -1921,10 +2070,10 @@ template CheckpointRecord
     signatory operator, confirmer
     observer builder, reader
 
--- The seat list goes to the checkpoint log in the same transaction as to the chain: from block N the chain has a log, and the caller names it; before
--- block N it has none. The log must be this chain's.
-setLogSeats : ZkChain -> Optional (ContractId CheckpointLog) -> Optional [ContractId S.Seat] -> Update (Optional (ContractId CheckpointLog))
-setLogSeats chain log list = case (chain.hashChain, log) of
+-- A field of the checkpoint log goes in the same transaction as the chain's: from block N the chain has a log, and the caller names it; before block N it has
+-- none. The log must be this chain's. The old log is archived and the new one made, so the caller finds it by a query.
+withLog : ZkChain -> Optional (ContractId CheckpointLog) -> (CheckpointLog -> CheckpointLog) -> Update (Optional (ContractId CheckpointLog))
+withLog chain log change = case (chain.hashChain, log) of
   (None, None) -> pure None
   (None, Some _) -> abort "the chain has no checkpoint log before block N"
   (Some _, None) -> abort "the chain has a checkpoint log: name it"
@@ -1932,7 +2081,13 @@ setLogSeats chain log list = case (chain.hashChain, log) of
     lg <- fetch l
     assertMsg "the checkpoint log is of another chain" (lg.chainId == chain.chainId && lg.operator == chain.operator && lg.confirmer == chain.confirmer)
     archive l
-    Some <$> create lg with seats = list
+    Some <$> create (change lg)
+
+setLogSeats : ZkChain -> Optional (ContractId CheckpointLog) -> Optional [ContractId S.Seat] -> Update (Optional (ContractId CheckpointLog))
+setLogSeats chain log list = withLog chain log (\lg -> lg with seats = list)
+
+setLogDelay : ZkChain -> Optional (ContractId CheckpointLog) -> Optional RelTime -> Update (Optional (ContractId CheckpointLog))
+setLogDelay chain log delay = withLog chain log (\lg -> lg with changeDelay = delay)
 
 -- A change of the seat list: a seat added or taken out.
 data SeatChange = SeatAdd (ContractId S.Seat) | SeatRemove (ContractId S.Seat)

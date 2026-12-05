@@ -1093,7 +1093,7 @@ mustWait confirmer cmd = do
 setDelay : F -> ContractId ZkChain -> Optional RelTime -> Script (ContractId ZkChain)
 setDelay f chain d = do
   p <- submit (actAs [f.operator, f.gateway]) $ exerciseCmd chain ProposeChangeDelay with newDelay = d
-  submit f.confirmer $ exerciseCmd p AcceptChangeDelay with chain
+  submit f.confirmer $ exerciseCmd p AcceptChangeDelay with chain; log = None
 
 testWithNoDelayAChangeIsAcceptedAtOnce : Script ()
 testWithNoDelayAChangeIsAcceptedAtOnce = do
@@ -1163,16 +1163,16 @@ testTheDelayWaitsOutItself = do
   chain <- setDelay f f.chain (Some (seconds 100))
   p <- submit (actAs [f.operator, f.gateway]) $ exerciseCmd chain ProposeChangeDelay with newDelay = Some (seconds 10)
   passTime (seconds 99)
-  mustWait f.confirmer $ exerciseCmd p AcceptChangeDelay with chain
+  mustWait f.confirmer $ exerciseCmd p AcceptChangeDelay with chain; log = None
   passTime (seconds 1)
-  chain2 <- submit f.confirmer $ exerciseCmd p AcceptChangeDelay with chain
+  chain2 <- submit f.confirmer $ exerciseCmd p AcceptChangeDelay with chain; log = None
   Some c <- queryContractId f.operator chain2
   c.changeDelay === Some (seconds 10)
   -- and the lower delay is the one that applies from then on
   q <- submit (actAs [f.operator, f.gateway]) $ exerciseCmd chain2 ProposeChangeDelay with newDelay = None
-  mustWait f.confirmer $ exerciseCmd q AcceptChangeDelay with chain = chain2
+  mustWait f.confirmer $ exerciseCmd q AcceptChangeDelay with chain = chain2; log = None
   passTime (seconds 10)
-  chain3 <- submit f.confirmer $ exerciseCmd q AcceptChangeDelay with chain = chain2
+  chain3 <- submit f.confirmer $ exerciseCmd q AcceptChangeDelay with chain = chain2; log = None
   Some c3 <- queryContractId f.operator chain3
   c3.changeDelay === None
   _ <- raiseCap f chain3 60000000
@@ -1206,14 +1206,14 @@ testTheDelayIsBounded = do
   submitMustFail f.operator $ exerciseCmd f.chain ProposeChangeDelay with newDelay = Some (seconds 5)
   submitMustFail f.confirmer $ exerciseCmd f.chain ProposeChangeDelay with newDelay = Some (seconds 5)
   p <- submit both $ exerciseCmd f.chain ProposeChangeDelay with newDelay = Some (days 30)
-  submitMustFail f.operator $ exerciseCmd p AcceptChangeDelay with chain = f.chain
-  submitMustFail both $ exerciseCmd p AcceptChangeDelay with chain = f.chain
-  chain <- submit f.confirmer $ exerciseCmd p AcceptChangeDelay with chain = f.chain
+  submitMustFail f.operator $ exerciseCmd p AcceptChangeDelay with chain = f.chain; log = None
+  submitMustFail both $ exerciseCmd p AcceptChangeDelay with chain = f.chain; log = None
+  chain <- submit f.confirmer $ exerciseCmd p AcceptChangeDelay with chain = f.chain; log = None
   Some c <- queryContractId f.operator chain
   c.changeDelay === Some (days 30)
   -- SetChangeDelay needs all three parties, and refuses a delay out of bounds
-  submitMustFail (actAs [f.operator, f.confirmer]) $ exerciseCmd chain SetChangeDelay with newDelay = None
-  submitMustFail (actAs [f.operator, f.confirmer, f.gateway]) $ exerciseCmd chain SetChangeDelay with newDelay = Some (seconds (-5))
+  submitMustFail (actAs [f.operator, f.confirmer]) $ exerciseCmd chain SetChangeDelay with newDelay = None; log = None
+  submitMustFail (actAs [f.operator, f.confirmer, f.gateway]) $ exerciseCmd chain SetChangeDelay with newDelay = Some (seconds (-5)); log = None
 
 -- The proposals of a chain with a delay are for the chain's current contract, as before.
 testADelayedProposalNeedsTheCurrentContract : Script ()
@@ -1252,7 +1252,7 @@ testAProposalForAnotherChainIsRefused = do
   passTime (seconds 100)
   refusedAsOtherChain $ exerciseCmd g AcceptGasCap with chain = f.chain
   refusedAsOtherChain $ exerciseCmd q AcceptProgram with chain = f.chain
-  refusedAsOtherChain $ exerciseCmd d AcceptChangeDelay with chain = f.chain
+  refusedAsOtherChain $ exerciseCmd d AcceptChangeDelay with chain = f.chain; log = None
   refusedAsOtherChain $ exerciseCmd k AcceptContract with chain = f.chain
   -- and each is accepted on its own chain
   _ <- submit f.confirmer $ exerciseCmd g AcceptGasCap with chain = other
