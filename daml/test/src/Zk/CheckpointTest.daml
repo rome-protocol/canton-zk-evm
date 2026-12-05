@@ -99,6 +99,13 @@ cpMustRefuse why f log cmds = do
   after <- cpRecords f
   length after === length before
 
+-- The log of the fixture's chain, when another chain's is on the ledger as well.
+cpLogOf : F -> Script (ContractId CheckpointLog, CheckpointLog)
+cpLogOf f = do
+  logs <- query @CheckpointLog f.operator
+  [l] <- pure (filter (\(_, lg) -> lg.chainId == 770101) logs)
+  pure l
+
 -- The fold keys of the (one) log, as their first blocks and their fold roots' first digit.
 cpKeys : F -> Script [(Int, Text)]
 cpKeys f = do
@@ -508,15 +515,15 @@ testASetChangeDelayMustNameTheLogFromBlockN = do
   -- nothing moved
   c <- chainOf f
   (c.changeDelay, c.headNumber) === (Some (seconds 5), 1)
-  (_, lg') <- logOf f
+  (_, lg') <- cpLogOf f
   lg'.changeDelay === Some (seconds 5)
   Some _ <- queryContractId f.operator lid
   -- the right log: both change
   _ <- submit all3 $ exerciseCmd c1 SetChangeDelay with newDelay = Some (seconds 9); log = Some lid
-  (_, lg'') <- logOf f
+  (_, lg'') <- cpLogOf f
   lg''.changeDelay === Some (seconds 9)
   -- the delay's bounds are still the chain's
-  (lid3, _) <- logOf f
+  (lid3, _) <- cpLogOf f
   submitMustFail all3 $ exerciseCmd c1 SetChangeDelay with newDelay = Some (seconds (-5)); log = Some lid3
 
 -- ---- Blocks and checkpoints go on side by side ----
