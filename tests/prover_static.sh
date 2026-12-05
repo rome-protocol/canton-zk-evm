@@ -337,6 +337,16 @@ L=$HERE/prover/zisk-$ZISK_VERSION-keys-blake3.sha256
 [ "$(sort -u "$L" | wc -l | tr -d ' ')" = 1012 ] || fail "$L lists a file twice"
 grep -q '^[0-9a-f]\{64\}  provingKey/pilout.globalInfo.json$' "$L" || fail "$L does not list the key's pilout.globalInfo.json"
 grep -q '^[0-9a-f]\{64\}  provingKey/zisk/vadcop_final/vadcop_final.verkey.json$' "$L" || fail "$L does not list vadcop_final.verkey.json"
+# The Blake3 program key is its own line, not today's, and it is the one the recorded run of the ROM setup gave, with the same guest ELF, the same archive and the same root.
+[[ ${GUEST_PROGRAM_VK_BLAKE3:-} =~ ^0x[0-9a-f]{64}$ ]] || fail "GUEST_PROGRAM_VK_BLAKE3 is missing from PINS or is not 0x and 64 hex digits"
+[ "$GUEST_PROGRAM_VK_BLAKE3" != "$GUEST_PROGRAM_VK" ] || fail "GUEST_PROGRAM_VK_BLAKE3 is today's program key"
+rec() { grep -E "^$1=" "$HERE/prover/fixtures/blake3-key.txt" | cut -d= -f2-; }
+[ "$(rec programVK)" = "$GUEST_PROGRAM_VK_BLAKE3" ] || fail "programVK in prover/fixtures/blake3-key.txt is not GUEST_PROGRAM_VK_BLAKE3 in PINS"
+[ "$(rec rootC)" = "$BLAKE3_ROOT_C" ] || fail "rootC in prover/fixtures/blake3-key.txt is not BLAKE3_ROOT_C in PINS"
+[ "$(rec elf_sha256)" = "$GUEST_ELF_SHA256" ] || fail "elf_sha256 in prover/fixtures/blake3-key.txt is not GUEST_ELF_SHA256 in PINS"
+[ "$(rec archive_sha256)" = "$ZISK_BLAKE3_SETUP_SHA256" ] || fail "archive_sha256 in prover/fixtures/blake3-key.txt is not ZISK_BLAKE3_SETUP_SHA256 in PINS"
+[ "$(rec rulesHash)" = "$(tr -d '\n' < "$HERE/guest/fixtures/rules-hash.txt")" ] || fail "rulesHash in prover/fixtures/blake3-key.txt is not guest/fixtures/rules-hash.txt"
+[ "$(rec zisk)" = "$ZISK_VERSION" ] || fail "prover/fixtures/blake3-key.txt is for another ZisK release than PINS"
 # Today's chain does not change: the pins it runs on are the ones in the recorded session.
 [ "$GUEST_PROGRAM_VK" = "$(grep '^programVK=' "$HERE/prover/fixtures/session.txt" | cut -d= -f2-)" ] || fail "GUEST_PROGRAM_VK is not the recorded session's"
 
