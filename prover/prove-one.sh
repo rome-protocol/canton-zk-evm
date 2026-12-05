@@ -13,8 +13,9 @@
 #                          calldata.json     its four fields: proofBytes, programVK, rootCVadcopFinal, publicValues
 #                          wrapped-proof.hex the same four, one after the other as hex: 768 + 32 + 32 + 512 = 1,344 bytes
 #                        The worker must have been started with CZE_PROVER_SNARK=1 (prover/start.sh).
-#   stark                sends the input with no wrap, so the proof is the final STARK of the guest (vadcop_final, the Poseidon1 family), and
-#                        writes to the folder:
+#   stark                sends the input with no wrap (never a --snark, --plonk or --pilfflonk flag, and a proof the worker returns wrapped anyway, a file
+#                        that starts with the SNARK magic ZISKPLNK, is removed and refused), so the proof is the final STARK of the guest (vadcop_final, of the
+#                        family of the proving key the worker holds: Blake3 for the STARK range, ZISK_KEY_FAMILY=blake3 in install.sh), and writes to the folder:
 #                          proof.stark       the file as cargo-zisk saves it, unchanged
 #                          proof.sha256      its SHA-256: 64 lowercase hex characters and a newline, nothing else
 #                        It needs no PLONK key and writes none of the plonk files. Whoever holds the bytes of proof.stark holds the proof, and
@@ -68,6 +69,12 @@ echo "prove wall time: $(awk -v s="$start" -v e="$end" 'BEGIN { printf "%.2f", e
 
 if [ "$KIND" = stark ]; then
   [ -s "$PROOF" ] || fail "the prover left no proof in $PROOF"
+  # No wrap on the STARK path, whatever the worker did: cargo-zisk saves a SNARK (PLONK or pilfflonk, both over BN254) with the 8-byte magic ZISKPLNK in front
+  # (ZisK 64a1f166 common/src/proof.rs, PLONK_FILE_MAGIC, Proof::encode) and a plain STARK as flat words that never start so. A file that starts so is removed and refused.
+  if [ "$(head -c 8 "$PROOF" | tr -d '\000')" = ZISKPLNK ]; then
+    rm -f "$PROOF"
+    fail "the prover returned a SNARK-wrapped proof for CZE_PROOF_KIND=stark: a STARK block takes the plain proof only"
+  fi
   # A STARK is checked against the release's own key for its family: cargo-zisk takes no -k for it (-k is for a PLONK proof).
   cargo-zisk verify -p "$PROOF"
   echo "verified with cargo-zisk"

@@ -31,6 +31,14 @@ ZISKUP_SHA256=82035c8bc4f334e19dfe4edac1e29fc29950100bc2a0cb4f88f39e35367c07ba
 # installs them; prover/zisk-<version>-keys.sha256 lists every file the Poseidon1 key unpacks to, which install.sh checks after the install.
 ZISK_RELEASE_SHA256=10ebf127e7cb40d46f9c4c5b380cf7a36c6970b4b22ade1118078047ffc97433
 ZISK_STARK_SETUP_SHA256=e839a4453d3571ae01843809e7e313b04b612695159e566cf73904a3abbdab33
+# The Blake3 proving key, ZisK's default key, installed by prover/install.sh with ZISK_KEY_FAMILY=blake3 (the Poseidon1 key above stays the default family).
+# ZISK_BLAKE3_SETUP_SHA256 is the SHA-256 of zisk-provingkey-<version>.tar.gz (no -poseidon1) from ZisK's setup bucket, 6,539,109,839 bytes, which publishes only an md5 of it
+# (6b5ab75f09097b697543d4176250181c); the SHA-256 is ours, taken from a copy that was read. prover/zisk-<version>-keys-blake3.sha256 lists every file it unpacks to (1,012 files),
+# which install.sh checks after the install. BLAKE3_ROOT_C is the root of the Blake3 family's final circuit (the key's vadcop_final.verkey.json, which ZisK's own verifier has compiled in
+# as VADCOP_FINAL_VK_BLAKE3 at ZISK_COMMIT, verifier/src/keys.rs), 32 bytes written the way GUEST_ROOT_C is: the rootC of every Blake3 STARK. It is a new line for the STARK range;
+# GUEST_ROOT_C above, which today's chain runs on, does not change. tests/prover_static.sh checks both against the file list and the verifier's constant.
+ZISK_BLAKE3_SETUP_SHA256=3939c8045576071c75079af066e81fad10f0c5f5e78d4888783fa6f923a573aa
+BLAKE3_ROOT_C=0xedf3a1f810d95764e99c0db7affc52918f3bbc7444f222891d1675897a63cb2d
 # The five files of our PLONK key that the verifier and the sidecars depend on (under provingKeySnark/: final/final.zkey, final/final.verkey.json, final/PlonkVerifier.sol, vadcop_final.verkey.json, recursivef/recursivef.verkey.json): the proving key and its verification key, the
 # Solidity verifier whose eight commitments are verifier/src/vk.rs ZISK_1_4_0, and the two verification keys of ZisK's final circuits (vadcop_final's is
 # the rootC of every proof). The setup is deterministic: two machines built byte-identical files. build-plonk-key.sh checks what it built against these,

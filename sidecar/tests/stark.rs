@@ -358,3 +358,41 @@ fn proof_facts_of_a_stand_in_stark_and_of_the_real_plonk_proof() {
         "no the proof does not verify"
     );
 }
+
+/// The no-wrap guard at `verify3`: a wrapped proof held under its own hash is refused by name, whatever
+/// STARK check is installed (here the stand-in, which would answer `ok` to a 96-byte object), and a
+/// PLONK-wrapped proof of the block (the recorded 1,344 bytes) is not taken for the block's STARK.
+#[test]
+fn verify3_refuses_a_wrapped_proof_by_name() {
+    const WRAPPED: &str = "no a wrapped proof is not accepted as a block's STARK";
+    let b = reth_block();
+    let cfg = switch(b.number);
+    let s = session();
+    let hexed = hex(&s.abi);
+    let mut saved_snark = b"ZISKPLNK".to_vec();
+    saved_snark.extend(std::iter::repeat_n(3u8, 4096));
+    for wrapped in [
+        s.abi.clone(),
+        hexed.clone().into_bytes(),
+        format!("0x{hexed}\n").into_bytes(),
+        saved_snark,
+    ] {
+        let mut source = MemorySource::new();
+        let sha = source.put(wrapped);
+        let line = verify3_line(&sha, &b.header, &b.txs);
+        assert_eq!(verify3(&cfg, &source, &line), WRAPPED);
+    }
+    // The proof-facts command's check says the same for a saved SNARK, and refuses the PLONK input
+    // where no PLONK key is listed.
+    let only_stark = Config::with_keys(vec![Key::stark(s.program_vk, s.root_c)]).unwrap();
+    let mut snark = b"ZISKPLNK".to_vec();
+    snark.extend(std::iter::repeat_n(3u8, 64));
+    assert_eq!(proof_facts(&only_stark, &snark), WRAPPED);
+    assert_eq!(
+        proof_facts(&only_stark, &s.abi),
+        "no the proof does not verify"
+    );
+    // The stand-in still works beside it: the guard does not touch a STARK-shaped object.
+    let (source, line) = held(&b);
+    assert_eq!(verify3(&cfg, &source, &line), ok_line(&b));
+}

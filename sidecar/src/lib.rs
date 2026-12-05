@@ -532,8 +532,13 @@ pub fn proven_block_hash(cfg: &Config, abi: &[u8]) -> Result<[u8; 32], &'static 
 /// Checks a STARK of one block (ZisK's `vadcop_final` proof, as `cargo-zisk` saves it) and returns
 /// the key it was accepted under and the block hash it commits to. Only the STARK keys are looked
 /// at. A proof that verifies but carries no STARK key's program key and root is refused, and so is
-/// a folded proof, which is not a block's.
+/// a folded proof, which is not a block's. So is a wrapped proof (a SNARK, or the PLONK input), by
+/// name and whatever check is installed: a block in a STARK range never has a wrap, so BN254 cannot
+/// come back by a setting.
 pub fn stark_block(cfg: &Config, bytes: &[u8]) -> Result<(Key, [u8; 32]), &'static str> {
+    if stark::is_wrapped(bytes) {
+        return Err(stark::WRAPPED);
+    }
     let facts = cfg.check_stark(bytes)?;
     let key = cfg
         .keys_of(Kind::Stark)
