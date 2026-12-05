@@ -1,0 +1,17 @@
+-- The production form of the sidecar module: each call goes to the "canton-zk-evm" extension service that the seat party's
+-- participant runs beside it. Canton runs the call at every confirming participant of the exercise, so the seat's own sidecar answers
+-- for the seat, and rejects the transaction if the answers of the participants differ.
+-- Needs a Daml toolchain that has DA.ExternalCall (daml-seat/README.md says which).
+module Ostia.SeatSidecar where
+
+import DA.ExternalCall (externalCall)
+import Ostia.SeatHex
+
+-- A call whose line is the sidecar's own line already (hex text, with its SHA-256 in front): it is not hexed again. The verb is the
+-- function name of the call: "verify3" for a block's proof, "verifyFold" for a checkpoint's.
+lineCall : Text -> Text -> Update Text
+lineCall verb line = fromHex <$> externalCall "canton-zk-evm" verb "" line
+
+-- The "legs" call: its input is plain text, hexed.
+legsCall : Text -> Update Text
+legsCall input = fromHex <$> externalCall "canton-zk-evm" "legs" "" (toHex input)

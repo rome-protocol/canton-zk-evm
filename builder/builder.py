@@ -4,6 +4,7 @@
   builder.py once [--exclude <tx hash>]... [--read-as <party>]... [--venue <party>]... [--disclosed <file>] [--package-id <id>]
   builder.py run [--read-as <party>]... [--venue <party>]... [--disclosed <file>] [--package-id <id>] [--idle-ms 500] [--strategy on_demand] [--gather-ms 0]
                  [--heartbeat-seconds 0] [--test] [--status-file <path>] [--exclude-cooldown-seconds 600] [--timeout-no-blame-limit 3]
+                 [--stark-from N] [--archive-put-cmd CMD] [--proof-push-url URL]... [--proof-push-token-file FILE] [--proof-check-cmd CMD] [--pause-at N]
                  [--receipts] [--held-deposits] [--payout-offers] [--expiring-instrument <admin>]... [--custody-floor-days 30] [--custody-due-days 7] [--custody-alert-days 3] [--max-transfer-inputs 50]
   builder.py custody-clear dry-run|run
 
@@ -26,7 +27,8 @@ from pathlib import Path
 from websockets.sync.client import connect
 from websockets.exceptions import ConnectionClosed
 
-from provers import COOLDOWN_MAX, COOLDOWN_START, DEFAULT_TIMEOUT, NO_WORKER_RETRY_MAX, Job, JobError, Pool, Prover, parse_provers, run_command
+from provers import COOLDOWN_MAX, COOLDOWN_START, DEFAULT_TIMEOUT, NO_WORKER_RETRY_MAX, SHA256_HEX, Job, JobError, Pool, Prover, Stark, parse_provers, run_command
+from archive import Archive
 from journal import Attempt, Journal, STRATEGIES, check_settings, completions_paused, iso, pause_completions, paid_traffic_cost, parse_traffic, read_traffic as journal_read_traffic, traffic_used
 from keccak import keccak256
 import precheck as pc
@@ -161,6 +163,13 @@ class Config:
     receipts: bool = False            # --receipts: a deposit may be settled by a Receipt (a transfer to the gateway that it accepted: package 0.6.0), and the status file counts the open receipts and payouts. Off: the builder never reads a Receipt
     recheck_legs: bool = True         # CZE_RECHECK_LEGS=0 turns it off: the block's legs are matched against Canton again just before the Advance is sent (`recheck_legs`). The demo's run 4 turns it off to show Canton's own refusal
     payout_offers: bool = False       # --payout-offers: a withdrawal is a PayoutLeg (Rome pays it after the block, as a transfer offer): it needs no acceptance, no holdings and no choice context. Off: the WithdrawalLeg of 0.5.0
+    stark_from: int | None = None     # --stark-from N: a block numbered N or above is proven as a STARK (the proof's SHA-256 goes to Canton, the proof to the archive); also any block once the chain record has `hashChain`. None: PLONK until the record says otherwise
+    pause_at: int | None = None       # --pause-at N: no block numbered N or above is cut or sent until the release file `pause-at-<N>.release` is in the work folder; None: no pause
+    archive_put_cmd: str = ""         # --archive-put-cmd: `<command> <file> <class> <sha256>`, exits 0 only when the object is durably stored; run before the Advance of a STARK block
+    proof_push_urls: tuple = ()       # --proof-push-url (repeatable): the base URL of a sidecar's proof put listener; a STARK proof is pushed to each before the Advance
+    proof_push_token_file: str = ""   # --proof-push-token-file: the bearer token of those pushes, read again for each push
+    proof_check_cmd: str = "zk-sidecar proof-facts"   # --proof-check-cmd: `<command> <proof file>` prints `ok <programVK> <rootC> <blockHash>` or `no <reason>`; the command carries its own `--key` arguments
+    archive: object = None            # the Archive made from the settings above by main() (archive.Archive); made from them on first use when None
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -395,6 +404,19 @@ def check_port(parts, what: str) -> None:
         parts.port
     except ValueError:
         raise BuilderError(f"the port of {what!r} is not a port (a number from 0 to 65535)") from None
+
+
+def parse_push_urls(items) -> tuple:
+    """The base URLs of --proof-push-url: http or https, a host, no user name or password in it, a good port; each once."""
+    found = []
+    for item in items:
+        item = item.strip()
+        parts = urllib.parse.urlsplit(item)
+        if parts.scheme not in ("http", "https") or not parts.hostname or parts.username is not None or parts.password is not None or parts.query or parts.fragment:
+            raise BuilderError(f"bad arguments: --proof-push-url must be an http or https URL with a host and no credentials, query or fragment, not {item[:80]!r}")
+        check_port(parts, item[:80])
+        found.append(item)
+    return tuple(dict.fromkeys(found))
 
 
 def parse_registries(items) -> dict:
@@ -3799,9 +3821,44 @@ class Built:
 
 @dataclass
 class Proven:
-    """What the prove stage hands on: the wrapped proof, as lowercase hex, and how long the prover took."""
+    """What the prove stage hands on: the wrapped proof, as lowercase hex, and how long the prover took. A STARK block has no hex: `proof` is empty
+    (Advance's `proofHex`), and `sha256` is the proof's SHA-256, which Advance carries as `proofSha256`; the proof itself is in the archive."""
     proof: str
     seconds: float
+    kind: str = "plonk"
+    sha256: str | None = None
+    facts: dict | None = None        # what the archive put and the push did (archive.Archive.publish), for the journal
+
+
+PROOF_CHECK_TIMEOUT = 120.0   # seconds the proof check command may take
+
+
+def proof_kind(cfg: Config, chain: dict, n: int) -> str:
+    """The kind of proof block `n` gets: "stark" when the chain record has `hashChain` (Daml refuses a block with no proof hash from then on, and a
+    proof in the record never comes back), or when `n` is at or above `--stark-from`; "plonk" otherwise. A chain record of a package before 0.9.0 has no `hashChain`."""
+    if chain.get("hashChain"):
+        return "stark"
+    return "stark" if cfg.stark_from is not None and n >= cfg.stark_from else "plonk"
+
+
+def stark_proof_check(cfg: Config, block_hash: str):
+    """The `check` of a STARK job: `--proof-check-cmd <file>` must print `ok <programVK> <rootC> <blockHash>` for this block. The facts go on the Stark."""
+    def check(stark: Stark) -> None:
+        try:
+            done = subprocess.run([*cfg.proof_check_cmd.split(), str(stark.path)], capture_output=True, text=True, timeout=PROOF_CHECK_TIMEOUT)
+        except (OSError, subprocess.SubprocessError) as e:
+            raise JobError(f"the proof check could not run: {type(e).__name__}: {str(e)[:200]}") from None
+        line = (done.stdout.strip().splitlines() or [""])[0]
+        parts = line.split()
+        if done.returncode != 0 or len(parts) != 4 or parts[0] != "ok":
+            if parts and parts[0] == "no":   # the proof's own verdict: it does not verify, or it is another program's
+                raise JobError(f"the proof check refused the proof: {line[:300]}")
+            raise JobError(f"the proof check failed (exit {done.returncode}): {(line or done.stderr.strip())[:300]}")
+        program_vk, root_c, committed = parts[1].lower(), parts[2].lower(), parts[3].lower()
+        if not SHA256_HEX.fullmatch(program_vk) or not SHA256_HEX.fullmatch(root_c) or committed.removeprefix("0x") != block_hash.removeprefix("0x").lower():
+            raise JobError(f"the proof commits to block hash {committed or 'none'}, not this block's {block_hash}", outcome="wrong_block")
+        stark.facts = {"programVK": program_vk, "rootC": root_c, "blockHash": "0x" + committed.removeprefix("0x")}
+    return check
 
 
 def precheck_cut(cfg: Config, reth: Reth, chain: dict, head: str, exclude: set, payload: dict, pairs: list, settled, lost: list, attempt: "Attempt", work: Path,
@@ -4040,6 +4097,7 @@ class Proving:
     began: float
     kept: list
     out: Path
+    kind: str = "plonk"
 
 
 def prove(cfg: Config, built: Built, attempt: "Attempt | None" = None) -> Proven:
@@ -4061,19 +4119,46 @@ def start_proof(cfg: Config, built: Built, attempt: "Attempt | None" = None) -> 
     # Each attempt has its own folder, output included: a prover left behind by a killed builder writes into the old one, never into this one.
     out = attempt_dir / "out"
     shutil.rmtree(work / "out", ignore_errors=True)   # the block's `out` holds only the proof of the attempt that is accepted: an earlier attempt's or run's proof of this height goes now
+    kind = proof_kind(cfg, built.chain, built.n)
     def check(proof: str) -> None:
         committed = committed_hash(proof)
         if committed != block_hash:   # never submit a proof of another block
             raise JobError(f"the proof commits to block hash {committed or 'none'}, not this block's {block_hash}", outcome="wrong_block")
+    publish = None
     try:
         attempt.event("proof_started", prover=prover)
+        if kind == "stark":
+            if not cfg.archive_put_cmd:   # the Advance of a STARK block waits for the archive: with none set the block is never made
+                raise BuilderError("the chain takes STARK proofs (its record has a hashChain, or --stark-from has been reached) and --archive-put-cmd is not set: no block can be sent")
+            check, publish = stark_proof_check(cfg, block_hash), archive_publish(cfg, built)
         if not built.checked_input:
             run(cfg.make_input_cmd, str(attempt_dir / "block.json"), str(attempt_dir / "witness.json"), cfg.genesis, str(attempt_dir / "input.bin"))
-        ticket = pool.submit(Job(None, cfg.prove_cmd, attempt_dir / "input.bin", out, check, cfg.prover_input_dir))
+        ticket = pool.submit(Job(None, cfg.prove_cmd, attempt_dir / "input.bin", out, check, cfg.prover_input_dir, kind, publish))
     except BuilderError as e:
         attempt.event("proof_ended", prover=prover, outcome="failed", seconds=round(time.monotonic() - proving, 3), reason=str(e)[:300])
         raise ProvingError(str(e), kept) from e
-    return Proving(ticket, pool, prover, proving, kept, out)
+    return Proving(ticket, pool, prover, proving, kept, out, kind)
+
+
+def archive_of(cfg: Config) -> Archive:
+    """The archive of the settings, made on first use (one object for the run: it remembers the manifests it put)."""
+    if cfg.archive is None:
+        cfg.archive = Archive(cfg.archive_put_cmd, cfg.proof_push_urls, cfg.proof_push_token_file)
+    return cfg.archive
+
+
+def archive_publish(cfg: Config, built: Built):
+    """The `publish` of a STARK job: the push to the sidecars and the archive put, in the job's thread after the proof has passed its check and the
+    prover is free. It returns when the proof and its manifest are stored, and gives up only for a cancel or a stop."""
+    archive = archive_of(cfg)
+    chain_id = int(built.chain["chainId"])
+    def publish(ticket, stark: Stark) -> dict:
+        def cancelled():   # a falsy answer goes on; "cancelled" a block that was dropped; "stopped" the producer's stop
+            if ticket.cancelled:
+                return "cancelled"
+            return "stopped" if cfg.stop is not None and cfg.stop.is_set() else None
+        return archive.publish(chain_id, built.n, built.block_hash, built.attempt_dir, stark, cancelled)
+    return publish
 
 
 def finish_proof(cfg: Config, built: Built, running: Proving, attempt: "Attempt | None" = None) -> Proven:
@@ -4099,6 +4184,14 @@ def finish_proof(cfg: Config, built: Built, running: Proving, attempt: "Attempt 
     # With two or more provers the end says which one proved it, and which a first try failed on; with one it says what it always did.
     attempt.event("proof_ended", prover=proved.prover if pool.managed else prover, outcome="ok", seconds=prove_seconds,
                   **({"tried_first": proved.tried} if pool.managed and proved.tried else {}))
+    if running.kind == "stark":   # the proof is in the archive (its put exited 0) and pushed: only its hash goes to Canton
+        facts = proved.published
+        if not facts:   # no Advance before the put: a STARK proof that did not go through `publish` is never sent, whatever skipped it
+            raise ProvingError("a STARK proof has no archive facts: it was not put in the archive, so it is not sent", running.kept)
+        attempt.event("archive_put", sha256=facts.get("sha256"), bytes=facts.get("bytes"), seconds=facts.get("seconds"), tries=facts.get("tries"))
+        if "push" in facts:
+            attempt.event("proof_pushed", sha256=facts.get("sha256"), **facts["push"])
+        return Proven("", prove_seconds, "stark", proved.proof.sha256, facts)
     return Proven(proved.proof, prove_seconds)
 
 
@@ -4295,6 +4388,8 @@ def prepare_submit(cfg: Config, reth: Reth, built: Built, proven: Proven, attemp
     n, chain, block_hash, header, txs, legs = built.n, built.chain, built.block_hash, built.header, built.txs, built.legs
     argument = {"headerHex": header.hex(), "txsHex": "" if txs == EMPTY_LIST else txs.hex(), "proofHex": proven.proof,
                 "gatewayAccountNodes": built.account_nodes, "gatewayStorageNodes": built.storage_nodes, "legs": legs}
+    if proven.kind == "stark":   # only a STARK block: a PLONK block's argument is the one the packages before 0.9.0 take, and its proof is in `proofHex`
+        argument["proofSha256"] = proven.sha256
     if built.extra_gateways:   # left out when none is registered, so that the argument is still the one the packages before 0.5.0 take
         argument["extraGateways"] = built.extra_gateways
     argument_text = json.dumps(argument)
@@ -4302,6 +4397,8 @@ def prepare_submit(cfg: Config, reth: Reth, built: Built, proven: Proven, attemp
     command_id = f"ostia-{int(chain['chainId'])}-{n}-{block_hash[2:18]}-{attempt.seq}"   # the same block hash and attempt give the same id
     report = {"number": n, "blockHash": block_hash, "legTransactions": built.leg_txs, "leftOut": built.left_out, "proveSeconds": proven.seconds,
               "commandId": command_id}
+    if proven.kind == "stark":
+        report["proofSha256"] = proven.sha256
     if built.lost:
         report["lostTransactions"] = built.lost
     if built.leg_parties:
@@ -4873,6 +4970,9 @@ class Producer:
                          "idle_ms": round(idle * 1000), "exclude_cooldown_seconds": cooldown, "timeout_no_blame_limit": no_blame_limit, "test": test, "traffic_read": bool(cfg.traffic_url),
                          **({"target_gas_limit": cfg.target_gas_limit} if cfg.target_gas_limit else {}),
                          **({"receipts": True} if cfg.receipts else {}),
+                         **({"stark_from": cfg.stark_from} if cfg.stark_from is not None else {}),
+                         **({"pause_at": cfg.pause_at} if cfg.pause_at is not None else {}),
+                         **({"archive": True, "proof_pushes": len(cfg.proof_push_urls)} if cfg.archive_put_cmd else {}),
                          **({"held_deposits": True} if cfg.held_deposits else {}),
                          **({"payout_offers": True} if cfg.payout_offers else {}),
                          **({"expiring_instruments": list(cfg.expiring), "custody_floor_days": cfg.custody_floor_days, "custody_due_days": cfg.custody_due_days,
@@ -4912,6 +5012,8 @@ class Producer:
         self.passes = 0                   # blocks that passed the input tool and the prover: the proof that the service works
         self.mark = 0                     # `passes` when the failures now being counted began
         self.control = None               # a conviction waiting for a block without the candidates to pass the prover: {"tx", "why"}
+        self.pause_released = False       # --pause-at: the release file has been seen: no more look for it
+        self.paused: dict | None = None   # --pause-at: {"at", "release"} while the producer holds back the block numbered `at`
         self.reported_left = set()        # the left-out transactions the last "skipped" line named
         self.unresolved = None            # the block whose outcome was not known: {"number", "hash", "pairs"}
         self.lost: list = []              # transactions that could not be put back in reth's pool after such a block
@@ -4928,6 +5030,28 @@ class Producer:
         self.committed = self.refused = self.unknown = self.failures = self.refusals_in_row = 0
         self.last_committed = self.last_error = None
         self.timed, self.prove_total, self.advance_total = 0, 0.0, 0.0
+
+    def next_number(self) -> int:
+        """The number of the block that would be cut next: Canton's head plus one."""
+        return int(Ledger(self.cfg).head()["headNumber"]) + 1
+
+    def pause_hold(self) -> str | None:
+        """--pause-at N: why no block is cut now, or None. No block numbered N or above is cut (so none is sent) until the release file
+        `pause-at-<N>.release` is in the work folder; blocks below N go on as usual. Once the file is seen the pause is over for good."""
+        n = self.cfg.pause_at
+        if n is None or self.pause_released:
+            return None
+        release = Path(self.cfg.work_dir) / f"pause-at-{n}.release"
+        if release.exists():
+            self.pause_released, self.paused = True, None
+            self.journal.event("pause_released", number=n)
+            return None
+        if self.next_number() < n:
+            return None
+        if self.paused is None:
+            self.paused = {"at": n, "release": str(release)}
+            self.journal.event("paused", number=n, release=release.name)
+        return f"paused before block {n}: waiting for {release.name}"
 
     def custody_step(self) -> None:
         """For --expiring-instrument. A kept custody check whose Advance is settled runs here (after a restart, or a read that failed after the commit), and
@@ -5103,6 +5227,11 @@ class Producer:
                 if now - self.last_written >= 5:
                     self.write_status()
                 self.wait(min(self.idle, 1.0) if self.idle > 0 else 1.0)
+                return
+            if self.pause_hold():   # --pause-at: the block that would be cut is numbered at or above it: nothing is cut until the release file is there
+                if now - self.last_written >= 5:
+                    self.write_status()
+                self.wait(max(self.idle, 0.5))
                 return
             self.pause = 0.0
             trigger = "heartbeat" if self.control else self.due(now)   # a waiting conviction needs its control block whatever the pool holds
@@ -5522,6 +5651,7 @@ class Producer:
                 "lostTransactions": self.lost,
                 "averageProveSeconds": avg(self.prove_total), "averageAdvanceSeconds": avg(self.advance_total),
                 **({"custody": self.custody_status()} if self.cfg.expiring else {}),
+                **({"paused": self.paused} if self.paused else {}),
                 **({"open": self.open} if self.cfg.receipts or self.cfg.payout_offers else {}),
                 **({"provers": pool_status} if (pool_status := self.cfg.pool.status() if self.cfg.pool else None) else {})}
 
@@ -5629,10 +5759,15 @@ class Pipeline(Producer):
     def provers(self) -> int:
         return len(self.cfg.pool.provers) if self.cfg.pool else 1
 
+    def next_number(self) -> int:
+        return self.flight[-1].number + 1 if self.flight else super().next_number()
+
     def cut_blocked(self) -> str | None:
         pool = self.cfg.pool
         if self.head_fault:
             return "Canton's head is not the parent of the next block to submit"
+        if held := self.pause_hold():   # --pause-at: with block N-1 in flight the next block is numbered N and is not cut
+            return held
         return why_not_cut(self.k, self.flight, self.provers(), any_up=not (pool and pool.managed) or pool.any_up(), in_doubt=self.unresolved is not None,
                            one_at_a_time=self.one_at_a_time())
 
@@ -6296,6 +6431,19 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument("--prover-cooldown-max-seconds", type=float, default=float(os.environ.get("CZE_PROVER_COOLDOWN_MAX_SECONDS", COOLDOWN_MAX)), metavar="SECONDS", help=f"with two or more provers: the longest a prover that went down is left alone (default {COOLDOWN_MAX:g}; also CZE_PROVER_COOLDOWN_MAX_SECONDS; the cool-down starts at {COOLDOWN_START:g} and doubles after each new fault up to this; at least {COOLDOWN_START:g})")
     ap.add_argument("--no-worker-retry-seconds", type=float, default=float(os.environ.get("CZE_NO_WORKER_RETRY_SECONDS", NO_WORKER_RETRY_MAX)), metavar="SECONDS", help=f"with one prover: the longest wait before it is asked again after its coordinator said it has no ready worker (default {NO_WORKER_RETRY_MAX:g}; also CZE_NO_WORKER_RETRY_SECONDS; the waits start at 30 and double up to this)")
     ap.add_argument("--prover-input-dir", metavar="DIR", help="a folder the provers' machines also see: the input is copied there for each proof and its path is given to the prover (default: the input's own path is given)")
+    ap.add_argument("--archive-put-cmd", metavar="CMD", default=os.environ.get("CZE_ARCHIVE_PUT_CMD", ""),
+                    help="the command that stores a proof object in the archive (also CZE_ARCHIVE_PUT_CMD), run as `CMD <file> <class> <sha256>` with class `leaf` (the proof) or `block` (its manifest, named by CZE_ARCHIVE_NAME); it exits 0 only after the object is durably stored and read back with that SHA-256. "
+                         "The Advance of a STARK block is sent only after it has exited 0 for both; a failed put is tried again with back-off. Needed before a STARK block can be sent. A PLONK block is never archived")
+    ap.add_argument("--proof-push-url", action="append", default=[x for x in os.environ.get("CZE_PROOF_PUSH_URLS", "").split(",") if x.strip()], metavar="URL",
+                    help="the base URL of a sidecar's proof put listener (repeatable, also CZE_PROOF_PUSH_URLS, comma separated): a STARK block's proof is put to `URL/api/v1/proof/<sha256>` before the Advance. A push that fails is no error: the sidecar pulls what it misses. Needs --proof-push-token-file")
+    ap.add_argument("--proof-push-token-file", metavar="FILE", default=os.environ.get("CZE_PROOF_PUSH_TOKEN_FILE", ""), help="the file with the bearer token of those pushes (also CZE_PROOF_PUSH_TOKEN_FILE), read again for each push")
+    ap.add_argument("--stark-from", type=int, default=int(os.environ["CZE_STARK_FROM"]) if os.environ.get("CZE_STARK_FROM", "").strip() else None, metavar="N",
+                    help="a block numbered N or above is proven as a STARK (also CZE_STARK_FROM): the prove command is asked for kind `stark`, the proof is put to the archive and pushed, and the Advance carries its SHA-256 and an empty proofHex. "
+                         "A chain whose record has a hashChain gets STARK blocks whatever this says. Default: PLONK until the record says otherwise")
+    ap.add_argument("--pause-at", type=int, default=int(os.environ["CZE_PAUSE_AT"]) if os.environ.get("CZE_PAUSE_AT", "").strip() else None, metavar="N",
+                    help="run: cut and send no block numbered N or above until the file pause-at-N.release is in the work folder (also CZE_PAUSE_AT); blocks below N go on. Unset in normal runs")
+    ap.add_argument("--proof-check-cmd", metavar="CMD", default=os.environ.get("CZE_PROOF_CHECK_CMD", "zk-sidecar proof-facts"),
+                    help="the check that a STARK proof is this block's (also CZE_PROOF_CHECK_CMD): run as `CMD <proof file>`, it prints `ok <programVK> <rootC> <blockHash>` or `no <reason>`. Default: the sidecar's `zk-sidecar proof-facts`, which needs its `--key` arguments, so it is given them here")
     ap.add_argument("--max-in-flight", type=int, default=int(os.environ.get("CZE_MAX_IN_FLIGHT", 1)), metavar="K", help="run: the most blocks made and not yet final at once (default 1; also CZE_MAX_IN_FLIGHT). At most one more than the number of provers")
     ap.add_argument("--idle-ms", type=int, default=500, help=f"run: how long to wait between looks at an empty pool (at least {MIN_IDLE_MS})")
     ap.add_argument("--strategy", default=os.environ.get("CZE_BLOCK_STRATEGY", "on_demand"), help=f"run: when a block is cut: {', '.join(STRATEGIES)} (default; also CZE_BLOCK_STRATEGY)")
@@ -6428,7 +6576,39 @@ def main() -> int:
             raise BuilderError("bad arguments: --no-worker-retry-seconds must be at least 1")
         if not math.isfinite(args.prover_cooldown_max_seconds) or args.prover_cooldown_max_seconds < COOLDOWN_START:
             raise BuilderError(f"bad arguments: --prover-cooldown-max-seconds must be at least {COOLDOWN_START:g}")
+        if args.stark_from is not None and args.stark_from < 0:
+            raise BuilderError("bad arguments: --stark-from cannot be negative")
+        if args.pause_at is not None and args.pause_at < 1:
+            raise BuilderError("bad arguments: --pause-at must be at least 1")
+        if args.pause_at is not None and args.command != "run":
+            raise BuilderError("bad arguments: --pause-at is for run")
+        if not args.proof_check_cmd.split():
+            raise BuilderError("bad arguments: --proof-check-cmd is empty")
+        if args.stark_from is not None and not args.archive_put_cmd.strip():
+            raise BuilderError("bad arguments: --stark-from needs --archive-put-cmd: the Advance of a STARK block is sent only after its proof is in the archive")
+        check_words = args.proof_check_cmd.split()
+        if args.stark_from is not None and "proof-facts" in check_words and "--key" not in check_words:   # the sidecar's own check, which refuses to run with no key: every STARK block would fail
+            raise BuilderError("bad arguments: --proof-check-cmd runs `proof-facts` with no `--key <programVK>:<rootC>:1.4.0-stark`: give it the keys of the program")
+        for flag, command, wanted in (("--archive-put-cmd", args.archive_put_cmd, bool(args.archive_put_cmd.strip())),
+                                      ("--proof-check-cmd", args.proof_check_cmd, args.stark_from is not None or bool(args.archive_put_cmd.strip()))):
+            if wanted and shutil.which(command.split()[0]) is None:   # a command that is not there would fail every STARK block, one whole proof each
+                raise BuilderError(f"bad arguments: {flag} names `{command.split()[0]}`, which is not an executable file or on the PATH")
+        push_urls = parse_push_urls(args.proof_push_url)
+        if args.proof_push_url and not args.proof_push_token_file:
+            raise BuilderError("bad arguments: --proof-push-url needs --proof-push-token-file")
+        if args.proof_push_token_file and not args.proof_push_url:
+            raise BuilderError("bad arguments: --proof-push-token-file is for --proof-push-url")
+        if args.proof_push_token_file:   # a setting to fix at start, not a push that fails every time
+            try:
+                if not Path(args.proof_push_token_file).read_text().strip():
+                    raise BuilderError("bad arguments: --proof-push-token-file is empty")
+            except (OSError, UnicodeError) as e:
+                raise BuilderError(f"bad arguments: --proof-push-token-file cannot be read: {bounded_text(e)}") from None
         cfg = Config.from_env()
+        cfg.stark_from, cfg.pause_at, cfg.proof_check_cmd = args.stark_from, args.pause_at, args.proof_check_cmd.strip()
+        cfg.archive_put_cmd, cfg.proof_push_urls, cfg.proof_push_token_file = args.archive_put_cmd.strip(), push_urls, args.proof_push_token_file
+        if cfg.archive_put_cmd:
+            cfg.archive = Archive(cfg.archive_put_cmd, cfg.proof_push_urls, cfg.proof_push_token_file)
         try:
             specs = args.prover or [x for x in os.environ.get("CZE_PROVERS", "").split(",") if x.strip()]
             cfg.pool = new_pool(parse_provers(specs, Path(cfg.prove_cmd).name), args.prove_timeout, no_worker_retry_max=args.no_worker_retry_seconds,

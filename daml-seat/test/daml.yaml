@@ -1,0 +1,13 @@
+# The Daml Script tests, laid out by test.sh next to the stub-form DAR. Not part of the shipped package.
+sdk-version: 3.5.12
+name: ostia-seat-test
+version: 1.0.0
+source: src
+dependencies:
+  - daml-prim
+  - daml-stdlib
+  - daml-script
+data-dependencies:
+  - __DAR__
+build-options:
+  - --target=2.1
