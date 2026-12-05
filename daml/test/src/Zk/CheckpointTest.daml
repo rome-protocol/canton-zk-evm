@@ -6,7 +6,8 @@
 module Zk.CheckpointTest where
 
 import DA.Assert ((===))
-import DA.Foldable (forA_, foldlA)
+import DA.Action (foldlA)
+import DA.Foldable (forA_)
 import DA.List ((!!))
 import DA.Optional (isNone)
 import DA.Time (RelTime, hours, minutes, seconds)
