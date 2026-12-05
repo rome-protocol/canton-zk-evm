@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
-//! Real folds made by the fold circuit on a GPU (`SPEC.md` section 13). Pending for M2b, the first
+//! Real folds made by the fold circuit on a GPU (`SPEC.md` section 13). Pending until the first
 //! fold of real blocks with the fold circuit: the circuit, its setup and its key (the fold root)
 //! are made after this change, so these are written now and ignored until real folds exist. Run
 //! with `ZK_FOLD_REAL=<folder> cargo test --test real_fold -- --ignored`, where the folder holds:
@@ -21,7 +21,7 @@ use zk_fold::family::FIXED;
 use zk_fold::*;
 
 const PENDING: &str =
-    "pending for M2b: needs real folds from the fold circuit on a GPU (set ZK_FOLD_REAL)";
+    "pending until the first real folds: needs real folds from the fold circuit on a GPU (set ZK_FOLD_REAL)";
 
 fn folder() -> PathBuf {
     std::env::var_os("ZK_FOLD_REAL").expect(PENDING).into()
@@ -78,7 +78,7 @@ fn fold_outputs(k: usize) -> Outputs {
 }
 
 #[test]
-#[ignore = "pending for M2b: needs real folds from the fold circuit on a GPU (set ZK_FOLD_REAL)"]
+#[ignore = "pending until the first real folds: needs real folds from the fold circuit on a GPU (set ZK_FOLD_REAL)"]
 fn every_real_fold_has_the_reference_outputs_and_passes_the_check() {
     let (f, hs, pvk, root) = (FIXED, hashes(), key("programVK"), key("rootC"));
     for k in folds() {
@@ -97,7 +97,7 @@ fn every_real_fold_has_the_reference_outputs_and_passes_the_check() {
 }
 
 #[test]
-#[ignore = "pending for M2b: needs real folds from the fold circuit on a GPU (set ZK_FOLD_REAL)"]
+#[ignore = "pending until the first real folds: needs real folds from the fold circuit on a GPU (set ZK_FOLD_REAL)"]
 fn a_real_fold_is_refused_for_a_window_with_one_hash_changed() {
     let (f, hs, pvk, root) = (FIXED, hashes(), key("programVK"), key("rootC"));
     let n = *folds().last().unwrap();
@@ -114,7 +114,7 @@ fn a_real_fold_is_refused_for_a_window_with_one_hash_changed() {
 }
 
 #[test]
-#[ignore = "pending for M2b: needs real folds from the fold circuit on a GPU (set ZK_FOLD_REAL)"]
+#[ignore = "pending until the first real folds: needs real folds from the fold circuit on a GPU (set ZK_FOLD_REAL)"]
 fn a_real_leaf_and_a_real_fold_do_not_pass_for_each_other() {
     let leaf = std::fs::read(folder().join("leaf-1.proof"))
         .unwrap_or_else(|_| panic!("{PENDING}: no leaf-1.proof"));

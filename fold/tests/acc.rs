@@ -147,6 +147,35 @@ fn every_plan_folds_each_operand_once_in_order_and_ends_with_the_window() {
     }
 }
 
+/// The tree shape ZisK's recursion analysis requires (`SPEC.md` section 10): every fold has two
+/// children, each a leaf of the window or an earlier fold, and each covering at least one leaf.
+#[test]
+fn every_fold_has_two_non_null_children() {
+    for shape in [Shape::Chain, Shape::Balanced] {
+        for n in (2..=70).chain([600, 2400]) {
+            let folds = plan(shape, n).unwrap();
+            for (k, f) in folds.iter().enumerate() {
+                let leaves = |o: Operand| match o {
+                    Operand::Leaf(i) => {
+                        assert!((1..=n).contains(&i), "{shape:?} {n}: leaf {i}");
+                        1
+                    }
+                    Operand::Fold(j) => {
+                        assert!((1..=k).contains(&j), "{shape:?} {n}: fold {j}");
+                        let g = folds[j - 1];
+                        assert!(g.first <= g.last, "{shape:?} {n}: fold {j} is empty");
+                        g.last - g.first + 1
+                    }
+                };
+                assert_ne!(f.a, f.b, "{shape:?} {n}: fold {} folds one operand", k + 1);
+                let (a, b) = (leaves(f.a), leaves(f.b));
+                assert!(a >= 1 && b >= 1, "{shape:?} {n}: fold {}", k + 1);
+                assert_eq!(f.last - f.first + 1, a + b, "{shape:?} {n}: fold {}", k + 1);
+            }
+        }
+    }
+}
+
 #[test]
 fn the_chain_folds_each_block_in_and_the_balanced_tree_is_shallow() {
     let chain = plan(Shape::Chain, 4).unwrap();
