@@ -1,0 +1,8 @@
+# The fold circuit (SPEC.md section 8) as ZisK's recurser takes it: prover/fold-setup.sh puts this
+# file at <programs>/aggregations/ostia_fold.toml beside the guest's ELF and runs
+# `cargo-zisk setup --aggregation` on it.
+programs = ["zec-reth"]
+aggregate-publics = "circuits/aggregate.circom"
+normalize-publics = "circuits/normalize.circom"
+n-publics-agg = 17
+free-inputs = 4

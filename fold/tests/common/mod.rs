@@ -57,8 +57,8 @@ pub fn window(n: usize) -> Vec<[u8; 32]> {
 }
 
 /// The test program key of `SPEC.md` section 12: the SHA-256 of the ASCII text
-/// `ostia-fold-acc-v1 programVK`, as words. The guest's own program key under the BLAKE3 key is
-/// not taken yet (section 14).
+/// `ostia-fold-acc-v1 programVK`, as words. The guest's own program key under the BLAKE3 key, which
+/// the circuit holds, is `FOLD_PROGRAM_VK` of `PINS` (section 15); the accumulator does not depend on it.
 pub const PVK: Words = [
     0xbf8e_5f4f_cec6_6811,
     0x35ba_fb21_8cb0_d12b,
