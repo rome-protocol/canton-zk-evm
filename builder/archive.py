@@ -48,9 +48,9 @@ class Archive:
             k = seen.index(sha)
         return f"{number}-{block_hash.removeprefix('0x').lower()}" + (f"-r{k}" if k else "") + ".json"
 
-    def put(self, file: Path, cls: str, sha: str, cancelled, env: dict | None = None) -> dict:
+    def put(self, file: Path, cls: str, sha: str, cancelled, env: dict | None = None, max_tries: int | None = None) -> dict:
         """Runs the put command until it exits 0, with back-off between tries. A cancelled job or a stop ends the wait: JobError (outcome cancelled).
-        Returns {"tries"}."""
+        `max_tries` ends the wait too, after that many failed tries (the shadow job's: a test put must not hold anything for ever). Returns {"tries"}."""
         delay, tries = self.retry_start, 0
         while True:
             tries += 1
@@ -59,6 +59,8 @@ class Archive:
                 return {"tries": tries}
             except (JobError, OSError) as e:   # a put command that cannot be started is a failed put too: no Advance until it works
                 print(f"archive put: {cls} {sha[:12]} failed (try {tries}), again in {delay:g} s: {str(e)[:200]}", file=sys.stderr, flush=True)
+                if max_tries is not None and tries >= max_tries:
+                    raise JobError(f"the {cls} put failed {tries} times: {str(e)[:200]}") from None
             self.wait(delay, cancelled)
             delay = min(delay * 2, self.retry_max)
 

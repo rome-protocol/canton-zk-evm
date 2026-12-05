@@ -38,6 +38,59 @@ verifyBlock3Call : Text -> Text -> Text -> Update Text
 verifyBlock3Call proofSha256 headerHex txsHex =
   pure (fromHex (toHex (verify3Answer (T.asciiToLower (verify3Line proofSha256 headerHex txsHex)))))
 
+-- `verifyFold`: the stand-in takes the line apart as the sidecar does (README: "verifyFold") and answers from a small table. The sidecar's check of the fold is
+-- stood in for by a proof that is the SHA-256 of the window's hashes written one after the other (`stubFoldProof`): any other whole-byte proof is `no`, as a
+-- fold of other hashes would be. The fold root of the line picks a failure (below); every other line is answered `ok` for the line's own keys, first block and count.
+verifyFoldCall : Text -> Update Text
+verifyFoldCall line = pure (fromHex (toHex (verifyFoldAnswer (T.asciiToLower line))))
+
+-- The hashes of a line, 64 characters each.
+chunks64 : Text -> [Text]
+chunks64 s = if T.length s == 0 then [] else T.take 64 s :: chunks64 (T.drop 64 s)
+
+-- The stand-in for the folded proof of a window of block hashes.
+stubFoldProof : [Text] -> Text
+stubFoldProof hashes = T.sha256 (mconcat hashes)
+
+-- The fold root of the line picks the answer, as the proof hash of a block does for `verify3`:
+--   64 "1", "2", "3": ok, but for another program key, another final-circuit root, another fold root;
+--   64 "4", "5": ok, but for the first block plus one, the count plus one;
+--   64 "6": `no no fold key covers the window`.
+-- The seats' stub (daml/seat-stub/SeatSidecar.daml) refuses 64 "f" and echoes the verb and the line for 64 "e"; this one answers both as any other.
+verifyFoldAnswer : Text -> Text
+verifyFoldAnswer line
+  | T.length line < 64 + 20 + 10 + 10 + 3 * 64 + 10 || T.sha256 body /= T.take 64 line = malformed
+  | not (all (\s -> T.length s == 64 && isHexText s) [vk, rc, foldRoot]) = malformed
+  | not (isDigits chainId && isDigits firstField && isDigits countField) = malformed
+  | otherwise = case lengthPrefixed (T.drop (20 + 10 + 10 + 3 * 64) body) of
+      Some (proof, hashes)
+        | not (wholeBytes proof) || T.length hashes /= 64 * count || not (isHexText hashes) -> malformed
+        | proof == "ba" -> "no the proof does not verify"
+        | proof /= stubFoldProof (chunks64 hashes) -> "no the proof does not match the hashes"
+        | foldRoot == rep "1" -> ok (rep "7") rc foldRoot first count
+        | foldRoot == rep "2" -> ok vk (rep "7") foldRoot first count
+        | foldRoot == rep "3" -> ok vk rc (rep "7") first count
+        | foldRoot == rep "4" -> ok vk rc foldRoot (first + 1) count
+        | foldRoot == rep "5" -> ok vk rc foldRoot first (count + 1)
+        | foldRoot == rep "6" -> "no no fold key covers the window"
+        | otherwise -> ok vk rc foldRoot first count
+      None -> malformed
+  where
+    body = T.drop 64 line
+    chainId = T.take 20 body
+    firstField = T.take 10 (T.drop 20 body)
+    countField = T.take 10 (T.drop 30 body)
+    first = fromOptional 0 (T.parseInt firstField)
+    count = fromOptional 0 (T.parseInt countField)
+    vk = T.take 64 (T.drop 40 body)
+    rc = T.take 64 (T.drop 104 body)
+    foldRoot = T.take 64 (T.drop 168 body)
+    malformed = "no malformed input"
+    rep c = mconcat (replicate 64 c)
+    ok v r f fi c = T.intercalate " " ["ok", v, r, f, show fi, show c]
+    isDigits s = T.length s > 0 && all (`elem` T.explode "0123456789") (T.explode s)
+    isHexText s = all (`elem` T.explode "0123456789abcdef") (T.explode s)
+
 legsCall : Text -> Update Text
 legsCall input = pure (fromHex (stubService legsAnswer (toHex input)))
 
@@ -109,9 +162,26 @@ verifyAnswer proof header txs
   | header == "08" = ok stubVK stubRoot stubHash1 stubHash0 1 60000001 21000
   | header == "09" = ok stubVK stubRoot stubHash1 stubHash0 1 60000000 60000001
   | header == "0a" = ok stubVK stubRoot stubHash1 stubHash0 1 60000000 60000000
+  | Some n <- laterBlock header = ok stubVK stubRoot (stubHashOf n) (stubHashOf (n - 1)) n 30000000 21000
   | otherwise = "no unknown block"
   where
-    ok vk rc bh ph n gl used = T.intercalate " " ["ok", vk, rc, bh, ph, show n, if n == 2 then stubStateRoot2 else stubStateRoot, "1700000000", show gl, show used, "1"]
+    ok vk rc bh ph n gl used = T.intercalate " " ["ok", vk, rc, bh, ph, show n, stubStateRootOf n, "1700000000", show gl, show used, "1"]
+
+-- The blocks after block 2, for the windows of a checkpoint: header "c3" is a good block 3 on block 2, "c4" block 4 on block 3, and so on to "c9". A block's hash is 64 times
+-- its number's digit (as block 1's and block 2's are), and its state root 64 times the digit too, except that blocks 1 and 2 keep theirs.
+laterBlock : Text -> Optional Int
+laterBlock header = case T.explode header of
+  ["c", d] | Some n <- T.parseInt d, n >= 3 -> Some n
+  _ -> None
+
+stubHashOf : Int -> Text
+stubHashOf n = mconcat (replicate 64 (show n))
+
+stubStateRootOf : Int -> Text
+stubStateRootOf n
+  | n == 1 = stubStateRoot
+  | n == 2 = stubStateRoot2
+  | otherwise = mconcat (replicate 64 (show n))
 
 -- The stub cannot hash, so it stands in for the gateway's proofs like this. The roots and numbers are the ones of its blocks:
 -- block 1 under the first state root, block 2 under the second; under any other pair the account proof does not verify.
@@ -122,7 +192,7 @@ legsAnswer : Text -> Text
 legsAnswer input = case T.splitOn "," input of
   [root, number, gateway, account, storage, legs]
     | not (nodesOk account && nodesOk storage) -> "no malformed input"
-    | (root, number) `notElem` [(stubStateRoot, "1"), (stubStateRoot2, "2")] -> "no the account proof does not verify"
+    | not (any (\n -> (root, number) == (stubStateRootOf n, show n)) [1 .. 9]) -> "no the account proof does not verify"
     | "ba" `elem` T.splitOn ";" account -> "no the account proof does not verify"
     | storage == "ba" -> "no the storage proof does not verify"
     | fromHex storage /= legs -> "no the legs are not the ones the block recorded"

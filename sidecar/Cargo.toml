@@ -10,6 +10,11 @@ publish = false
 # Lets the tests replace the proof check (`Config::with_proof_check`). It is switched on by the
 # dev-dependency below, so the program is built without it.
 test-proof-check = []
+# The HTTPS client the proof fetch uses (`src/fetch.rs`). On for the program. The dependency is
+# declared for non-wasm targets only, so the browser module, which takes this crate's default
+# features, links no network code whatever features it takes.
+default = ["fetch"]
+fetch = ["dep:ureq"]
 
 [dependencies]
 zk-verifier = { path = "../verifier" }
@@ -19,6 +24,13 @@ zk-mpt = { path = "../mpt" }
 sha2 = "0.10"
 sha3 = "0.10"
 tiny_http = "0.12"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# The HTTPS client of the proof fetch: blocking (the sidecar answers each request on its own
+# thread), TLS by rustls with its default ring provider and the Mozilla root list, no gzip (an
+# answer is never decoded, so its size cap is the size on the wire), no cookies, no JSON, no
+# redirects followed (the fetch turns them off), no proxy taken from the environment.
+ureq = { version = "3", default-features = false, features = ["rustls"], optional = true }
 
 [dev-dependencies]
 zk-sidecar = { path = ".", features = ["test-proof-check"] }

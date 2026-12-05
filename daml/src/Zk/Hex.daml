@@ -50,3 +50,18 @@ verify2Line proofHex headerHex txsHex = T.sha256 body <> body
 verify3Line : Text -> Text -> Text -> Text
 verify3Line proofSha256 headerHex txsHex = T.sha256 body <> body
   where body = proofSha256 <> lengthField headerHex <> headerHex <> txsHex
+
+-- A whole number written with exactly `width` decimal digits, zero-padded, and no length prefix: the chain id (20 digits), the first block and the block
+-- count (10 digits each) of the `verifyFold` line. A number that does not fit in `width` digits gives a longer field, so a caller checks its range first.
+numberField : Int -> Int -> Text
+numberField width x = mconcat (replicate (width - T.length n) "0") <> n
+  where n = show x
+
+-- The line `verifyFold` takes (package 0.9.0): the SHA-256 of the rest as 64 lowercase hex digits, then the chain id (20 digits), the window's first block (10) and
+-- its block count (10), the program key, the final-circuit root and the fold root (64 hex digits each), the folded proof behind its length, then the window's
+-- block hashes, 64 hex digits each, in order. Every field but the proof has a fixed width, so the line is even and every field is found by its place. The same
+-- text-hash rule as for `verify2Line`.
+verifyFoldLine : Int -> Int -> Int -> Text -> Text -> Text -> Text -> [Text] -> Text
+verifyFoldLine chainId first count programVK rootC foldRoot proofHex hashes = T.sha256 body <> body
+  where body = numberField 20 chainId <> numberField 10 first <> numberField 10 count <> programVK <> rootC <> foldRoot
+               <> lengthField proofHex <> proofHex <> mconcat hashes

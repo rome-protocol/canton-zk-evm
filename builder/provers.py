@@ -82,6 +82,23 @@ def parse_provers(specs: list, default_name: str, default_url: str | None = None
     return found or [Prover(default_name, default_url)]
 
 
+def parse_pool_specs(specs: list, prefix: str) -> list:
+    """`--stark-prover` and `--shadow-prover`: `name=URL` as for `--prover`, or the URL alone (the name is then `<prefix>-<position>`, from 1). An empty
+    list gives no provers: there is no default prover for these pools, since not giving one means the pool is not there."""
+    found = []
+    for i, spec in enumerate(specs, 1):
+        spec = spec.strip()
+        if re.fullmatch(r"https?://\S+", spec):
+            spec = f"{prefix}-{i}={spec}"
+        try:
+            found.extend(parse_provers([spec], prefix))
+        except ValueError:
+            raise ValueError(f"bad {prefix} prover {spec!r}: expected name=URL or a URL, e.g. gpu1=http://127.0.0.1:7000") from None
+        if sum(1 for p in found if p.name == found[-1].name) > 1:
+            raise ValueError(f"bad {prefix} prover: the name {found[-1].name!r} is given twice")
+    return found
+
+
 def run_command(cmd: str, args: list, env: dict | None = None, timeout: float | None = None) -> None:
     """Runs a command in its own session (a Ctrl-C or a service manager's signal to the builder's group must not cut a proof short).
     At the timeout the whole process group is killed. A non-zero exit is a JobError carrying the end of the output."""
@@ -356,6 +373,11 @@ class Pool:
 
     def _note(self, text: str) -> None:
         print(f"prover pool: {text}", file=sys.stderr, flush=True)
+
+    def try_once(self, prover: Prover, job: Job, out: Path) -> "str | Stark":
+        """One try of a job on one prover, now: no queue, no health, no retry and no wait for a refusal (a JobError says what happened, with `unavailable`
+        for a coordinator that refused at once). The shadow job's way to prove, which must never wait for a prover or hold one it does not have."""
+        return self._try(prover, job, out)
 
     def _try(self, prover: Prover, job: Job, out: Path) -> "str | Stark":
         env = {"CZE_PROVE_TIMEOUT": str(math.ceil(self.timeout)), "CZE_PROOF_KIND": job.kind}
