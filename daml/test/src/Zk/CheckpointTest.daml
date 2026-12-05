@@ -1,0 +1,636 @@
+-- Daml Script tests for package 0.9.0, the checkpoint part: the choice `Checkpoint` on the log, the fold keys and their proposal, the log's change delay, and the seats'
+-- check of a checkpoint. They run against the stub form of the sidecar module and the seat package of the commit PINS names, built with the test sidecar of
+-- daml/seat-stub (daml/README.md: "Package 0.9.0, the checkpoint part").
+-- The stub's blocks: "01" is block 1 on the genesis, "11" block 2, "c3" to "c9" blocks 3 to 9. A block's hash is 64 times its number's digit. The stub's fold proof of a window is
+-- the SHA-256 of its hashes written one after the other (`stubFoldProof`), and the fold root of the line picks a failure (sidecar/stub.daml: `verifyFoldAnswer`).
+module Zk.CheckpointTest where
+
+import DA.Assert ((===))
+import DA.Foldable (forA_, foldlA)
+import DA.List ((!!))
+import DA.Optional (isNone)
+import DA.Time (RelTime, hours, minutes, seconds)
+import qualified DA.Text as T
+import Daml.Script
+
+import qualified Ostia.Seat as S
+import Zk.Chain
+import Zk.ChainTest
+import Zk.Hex
+import Zk.ProofHashTest
+import Zk.Sidecar
+
+-- ---- Helpers ----
+
+-- A chain whose first block with a proof hash is block 1 (N = 1): the contract ids after the blocks so far, the records and the hashes of block 1 on.
+data Run = Run with
+    chain : ContractId ZkChain
+    log : ContractId CheckpointLog
+    records : [ContractId BlockRecord]
+    hashes : [Text]
+
+cpHeader : Int -> Text
+cpHeader n
+  | n == 1 = "01"
+  | n == 2 = "11"
+  | otherwise = "c" <> show n
+
+cpProofSha : Int -> Text
+cpProofSha n = T.sha256 ("proof of block " <> show n)
+
+cpDigits : Text -> Text
+cpDigits d = mconcat (replicate 64 d)
+
+-- A fold key from `from` whose fold root is 64 times the digit `d`: "c" is a good one, the others pick the stub's answers (sidecar/stub.daml).
+cpKey : Int -> Text -> FoldKey
+cpKey from d = FoldKey with fromBlock = from; programVK = stubVK; rootC = stubRoot; foldRoot = cpDigits d
+
+startRun : F -> Script Run
+startRun f = do
+  (c1, r1) <- stark f f.chain "01" (cpProofSha 1)
+  (lid, _) <- logOf f
+  pure Run with chain = c1; log = lid; records = [r1]; hashes = [stubHashOf 1]
+
+nextBlock : F -> Run -> Script Run
+nextBlock f run = do
+  let n = length run.records + 1
+  (c, r) <- stark f run.chain (cpHeader n) (cpProofSha n)
+  pure run with chain = c; records = run.records ++ [r]; hashes = run.hashes ++ [stubHashOf n]
+
+-- The blocks 1 to n.
+blocksTo : F -> Int -> Script Run
+blocksTo f n = do
+  r1 <- startRun f
+  foldlA (\r _ -> nextBlock f r) r1 [2 .. n]
+
+-- The hashes of blocks a to b, and the record of block b.
+window : Run -> Int -> Int -> [Text]
+window run a b = take (b - a + 1) (drop (a - 1) run.hashes)
+
+recordAt : Run -> Int -> ContractId BlockRecord
+recordAt run b = run.records !! (b - 1)
+
+-- The operator proposes the fold key and the confirmer accepts it on `log`; the log's change delay must have passed. Returns the new log.
+addKey : F -> ContractId CheckpointLog -> FoldKey -> Script (ContractId CheckpointLog)
+addKey f log entry = do
+  p <- submit f.operator $ exerciseCmd log ProposeFoldKey with entry
+  submit f.confirmer $ exerciseCmd p AcceptFoldKey with log
+
+-- The command of a checkpoint over `hs`, with the stub's fold proof of exactly those hashes.
+cpCmd : ContractId CheckpointLog -> [Text] -> ContractId BlockRecord -> Commands (ContractId CheckpointLog, ContractId CheckpointRecord)
+cpCmd log hs rec = cpCmdWith log (length hs) hs (stubFoldProof hs) rec
+
+cpCmdWith : ContractId CheckpointLog -> Int -> [Text] -> Text -> ContractId BlockRecord -> Commands (ContractId CheckpointLog, ContractId CheckpointRecord)
+cpCmdWith log count hs proof rec = exerciseCmd log Checkpoint with count; hashes = hs; proofHex = proof; lastRecord = rec
+
+cpRecords : F -> Script [(ContractId CheckpointRecord, CheckpointRecord)]
+cpRecords f = query @CheckpointRecord f.operator
+
+-- A checkpoint the chain must refuse, for a reason that contains `why`: the log stays as it was and no record is made.
+cpMustRefuse : Text -> F -> ContractId CheckpointLog -> Commands a -> Script ()
+cpMustRefuse why f log cmds = do
+  before <- cpRecords f
+  r <- trySubmit (asBuilder f) cmds
+  case r of
+    Left e -> assertMsg ("refused, but not for \"" <> why <> "\": " <> show e) (why `T.isInfixOf` show e)
+    Right _ -> abort ("the log took a checkpoint that it should have refused (" <> why <> ")")
+  Some _ <- queryContractId f.operator log
+  after <- cpRecords f
+  length after === length before
+
+-- The fold keys of the (one) log, as their first blocks and their fold roots' first digit.
+cpKeys : F -> Script [(Int, Text)]
+cpKeys f = do
+  (_, lg) <- logOf f
+  pure (map (\k -> (k.fromBlock, T.take 1 k.foldRoot)) lg.foldKeys)
+
+-- The chain's delay and the log's are set to `d`: the operator and the gateway propose, the confirmer accepts on the chain and the log.
+cpSetDelay : F -> ContractId ZkChain -> ContractId CheckpointLog -> Optional RelTime -> Script (ContractId ZkChain)
+cpSetDelay f chain log d = do
+  p <- submit (actAs [f.operator, f.gateway]) $ exerciseCmd chain ProposeChangeDelay with newDelay = d
+  submit f.confirmer $ exerciseCmd p AcceptChangeDelay with chain; log = Some log
+
+-- Another chain of the same gateway and builder, for the records `Checkpoint` must not take: its operator, confirmer and chain id are given; its block 1 carries a proof hash.
+-- Returns the chain's log and the record of block 1.
+otherChain : F -> Party -> Party -> Int -> Script (ContractId CheckpointLog, ContractId BlockRecord)
+otherChain f op conf cid = do
+  p <- submit (actAs [op, f.gateway]) $ createCmd ChainProposal with
+    operator = op; confirmer = conf; gateway = f.gateway; builder = f.builder; reader = f.reader; chainId = cid
+    genesisHash = stubHash0; genesisStateRoot = stubStateRoot0; programVK = stubVK; rootC = stubRoot; rulesHash = stubRoot
+    gasCap = 30000000; gatewayAddress = gatewayAddr
+  c <- submit conf $ exerciseCmd p Accept
+  (_, r) <- submit (asBuilder f <> readAs [op, conf]) $ advance3 c "01" (cpProofSha 1)
+  [(l, _)] <- query @CheckpointLog op
+  pure (l, r)
+
+-- ---- A window, and the log after it ----
+
+-- A checkpoint covers the `count` blocks after the log's last one under the fold key that covers the first, makes its record and the next log, and the next
+-- window starts where this one ended: the hash chain's link at the end of each window is the link of the window's last block on the chain.
+testACheckpointCoversAWindowAndMakesTheNextLog : Script ()
+testACheckpointCoversAWindowAndMakesTheNextLog = do
+  f <- fixture
+  run <- blocksTo f 4
+  let seed = chainSeed 770101 stubHash0
+  l1 <- addKey f run.log (cpKey 1 "c")
+  (l2, rec1) <- submit (asBuilder f) $ cpCmd l1 (window run 1 2) (recordAt run 2)
+  Some r1 <- queryContractId f.operator rec1
+  (r1.firstNumber, r1.lastNumber, r1.count, r1.startHashChain) === (1, 2, 2, seed)
+  Some b2 <- queryContractId f.operator (recordAt run 2)
+  b2.hashChain === Some r1.endHashChain
+  (r1.programVK, r1.rootC, r1.foldRoot, r1.proofHex, r1.seats) === (stubVK, stubRoot, cpDigits "c", stubFoldProof (window run 1 2), None)
+  (r1.chainId, r1.operator, r1.confirmer, r1.builder, r1.reader) === (770101, f.operator, f.confirmer, f.builder, f.reader)
+  (lid, lg) <- logOf f
+  lid === l2
+  (lg.startNumber, lg.lastNumber, lg.lastHashChain, lg.seats) === (1, 2, r1.endHashChain, None)
+  -- the old log is gone, and the next window starts at block 3
+  queryContractId f.operator l1 >>= \o -> assertMsg "the log that took the checkpoint is still active" (isNone o)
+  (_, rec2) <- submit (asBuilder f) $ cpCmd l2 (window run 3 4) (recordAt run 4)
+  Some r2 <- queryContractId f.operator rec2
+  (r2.firstNumber, r2.lastNumber, r2.count, r2.startHashChain) === (3, 4, 2, r1.endHashChain)
+  c <- chainOf f
+  c.hashChain === Some r2.endHashChain
+  (_, lg') <- logOf f
+  (lg'.lastNumber, lg'.lastHashChain) === (4, r2.endHashChain)
+  recs <- cpRecords f
+  length recs === 2
+  -- the reader and the builder see the records
+  query @CheckpointRecord f.reader >>= \rs -> length rs === 2
+  query @CheckpointRecord f.builder >>= \rs -> length rs === 2
+
+-- A window of 3, and a window that is not the whole range up to the head: the record's link is the chain's link at the window's last block.
+testAWindowOfThreeEndsAtTheLinkOfItsLastBlock : Script ()
+testAWindowOfThreeEndsAtTheLinkOfItsLastBlock = do
+  f <- fixture
+  run <- blocksTo f 5
+  l1 <- addKey f run.log (cpKey 1 "c")
+  (_, rec) <- submit (asBuilder f) $ cpCmd l1 (window run 1 3) (recordAt run 3)
+  Some r <- queryContractId f.operator rec
+  Some b3 <- queryContractId f.operator (recordAt run 3)
+  (r.count, r.lastNumber, Some r.endHashChain) === (3, 3, b3.hashChain)
+
+-- N need not be block 1: the log starts at N, and a fold key from the block before N is below the log's last block and refused.
+testTheLogStartsAtNAndAKeyBelowItIsRefused : Script ()
+testTheLogStartsAtNAndAKeyBelowItIsRefused = do
+  f <- fixture
+  (c1, _) <- submit (asBuilder f) $ advance f.chain "01" [] []
+  (c2, r2) <- stark f c1 "11" (cpProofSha 2)
+  (lid, lg) <- logOf f
+  (lg.startNumber, lg.lastNumber) === (2, 1)
+  (_, r3) <- stark f c2 "c3" (cpProofSha 3)
+  submitMustFail f.operator $ exerciseCmd lid ProposeFoldKey with entry = cpKey 1 "c"
+  l1 <- addKey f lid (cpKey 2 "c")
+  (_, rec) <- submit (asBuilder f) $ cpCmd l1 [stubHashOf 2, stubHashOf 3] r3
+  Some r <- queryContractId f.operator rec
+  (r.firstNumber, r.lastNumber, r.startHashChain) === (2, 3, chainSeed 770101 stubHash1)
+  Some b2 <- queryContractId f.operator r2
+  b2.hashChain === Some (chainLink (chainSeed 770101 stubHash1) stubHash2)
+
+-- ---- The log is dormant until a fold key is on it ----
+
+testWithNoFoldKeyNoCheckpointIsTaken : Script ()
+testWithNoFoldKeyNoCheckpointIsTaken = do
+  f <- fixture
+  run <- blocksTo f 3
+  (_, lg) <- logOf f
+  lg.foldKeys === []
+  cpMustRefuse "no fold key covers block 1" f run.log $ cpCmd run.log (window run 1 2) (recordAt run 2)
+
+-- A key that starts after the window's first block does not cover it.
+testAWindowBeforeTheFirstKeyIsRefused : Script ()
+testAWindowBeforeTheFirstKeyIsRefused = do
+  f <- fixture
+  run <- blocksTo f 4
+  l1 <- addKey f run.log (cpKey 3 "c")
+  cpMustRefuse "no fold key covers block 1" f l1 $ cpCmd l1 (window run 1 2) (recordAt run 2)
+
+-- ---- What the builder hands over ----
+
+testACountBelowTwoOrNotTheNumberOfHashesIsRefused : Script ()
+testACountBelowTwoOrNotTheNumberOfHashesIsRefused = do
+  f <- fixture
+  run <- blocksTo f 3
+  l1 <- addKey f run.log (cpKey 1 "c")
+  let hs = window run 1 2
+  forA_ [0, 1, -1] $ \c -> cpMustRefuse "a checkpoint holds at least 2 blocks" f l1 $ cpCmdWith l1 c hs (stubFoldProof hs) (recordAt run 2)
+  cpMustRefuse "a checkpoint holds at least 2 blocks" f l1 $ cpCmd l1 [stubHashOf 1] (recordAt run 1)
+  cpMustRefuse "a checkpoint holds at least 2 blocks" f l1 $ cpCmd l1 [] (recordAt run 1)
+  forA_ [3, 4] $ \c -> cpMustRefuse "the count is not the number of hashes" f l1 $ cpCmdWith l1 c hs (stubFoldProof hs) (recordAt run 2)
+  -- and with the right count the same hashes go through
+  (_, _) <- submit (asBuilder f) $ cpCmd l1 hs (recordAt run 2)
+  pure ()
+
+testAHashThatIsNot64LowercaseHexDigitsIsRefused : Script ()
+testAHashThatIsNot64LowercaseHexDigitsIsRefused = do
+  f <- fixture
+  run <- blocksTo f 2
+  l1 <- addKey f run.log (cpKey 1 "c")
+  forA_ [cpDigits "A", mconcat (replicate 63 "1"), mconcat (replicate 65 "1"), "", mconcat (replicate 63 "1") <> "g"] $ \bad -> do
+    let hs = [stubHashOf 1, bad]
+    cpMustRefuse "every hash of the window must be 64 lowercase hex digits" f l1 $ cpCmd l1 hs (recordAt run 2)
+
+testAProofThatIsNotWholeBytesOfLowercaseHexIsRefused : Script ()
+testAProofThatIsNotWholeBytesOfLowercaseHexIsRefused = do
+  f <- fixture
+  run <- blocksTo f 2
+  l1 <- addKey f run.log (cpKey 1 "c")
+  let hs = window run 1 2
+  forA_ ["", "abc", "AA", "0g", "aa "] $ \bad ->
+    cpMustRefuse "the folded proof must be whole bytes of lowercase hex digits" f l1 $ cpCmdWith l1 2 hs bad (recordAt run 2)
+
+-- A hash that differs from the chain's, at any place of the window, the middle included: the proof is the stub's fold proof of the hashes handed over, so that only
+-- Daml's recomputation of the hash chain over them can refuse (the check that binds each hash to the committed blocks, not only the ends).
+testAHashThatDiffersFromTheChainsIsRefusedAtAnyPlace : Script ()
+testAHashThatDiffersFromTheChainsIsRefusedAtAnyPlace = do
+  f <- fixture
+  run <- blocksTo f 4
+  l1 <- addKey f run.log (cpKey 1 "c")
+  let hs = window run 1 4
+  forA_ [0 .. 3] $ \i -> do
+    let hs' = take i hs ++ [cpDigits "f"] ++ drop (i + 1) hs
+    cpMustRefuse "the window's hashes are not the ones the chain committed" f l1 $ cpCmd l1 hs' (recordAt run 4)
+  -- two hashes swapped, and the window of the right hashes under the wrong end
+  let swapped = [hs !! 1, hs !! 0, hs !! 2, hs !! 3]
+  cpMustRefuse "the window's hashes are not the ones the chain committed" f l1 $ cpCmd l1 swapped (recordAt run 4)
+  cpMustRefuse "the block record is not the window's last block" f l1 $ cpCmd l1 hs (recordAt run 3)
+  (_, _) <- submit (asBuilder f) $ cpCmd l1 hs (recordAt run 4)
+  pure ()
+
+-- The sidecar's own check: a proof of other hashes, and a proof that does not verify, are `no`, and Daml says so.
+testTheSidecarsNoRefusesTheCheckpoint : Script ()
+testTheSidecarsNoRefusesTheCheckpoint = do
+  f <- fixture
+  run <- blocksTo f 2
+  l1 <- addKey f run.log (cpKey 1 "c")
+  let hs = window run 1 2
+  cpMustRefuse "the sidecar refused the checkpoint: no the proof does not match the hashes" f l1 $
+    cpCmdWith l1 2 hs (stubFoldProof [stubHashOf 2, stubHashOf 1]) (recordAt run 2)
+  cpMustRefuse "the sidecar refused the checkpoint: no the proof does not verify" f l1 $ cpCmdWith l1 2 hs "ba" (recordAt run 2)
+
+-- The sidecar's answer must be for the entry's keys, the first block and the count: the stub's fold roots 1 to 5 answer ok for something else, 6 is a `no`.
+testTheAnswerMustBeForTheEntryAndTheWindow : Script ()
+testTheAnswerMustBeForTheEntryAndTheWindow = do
+  f <- fixture
+  run <- blocksTo f 2
+  let hs = window run 1 2
+  let cases =
+        [ ("1", "the checkpoint was folded under another program")
+        , ("2", "the checkpoint was folded under another ZisK release")
+        , ("3", "the checkpoint was folded under another fold root")
+        , ("4", "the sidecar answered for another first block")
+        , ("5", "the sidecar answered for another block count")
+        , ("6", "the sidecar refused the checkpoint: no no fold key covers the window") ]
+  -- each case replaces the first entry (same first block), so the log goes on from the one before
+  _ <- foldlA (\l (d, why) -> do
+      l' <- addKey f l (cpKey 1 d)
+      cpMustRefuse why f l' $ cpCmd l' hs (recordAt run 2)
+      pure l') run.log cases
+  pure ()
+
+-- ---- The block record ----
+
+-- The record must be this chain's: the chain id, the operator and the confirmer; each other chain below shares the others' parties.
+testARecordOfAnotherChainOperatorOrConfirmerIsRefused : Script ()
+testARecordOfAnotherChainOperatorOrConfirmerIsRefused = do
+  f <- fixture
+  run <- blocksTo f 2
+  l1 <- addKey f run.log (cpKey 1 "c")
+  let hs = window run 1 2
+  op2 <- allocateParty "Operator2"
+  conf2 <- allocateParty "Confirmer2"
+  (_, otherId) <- otherChain f f.operator f.confirmer 770102
+  (_, otherOp) <- otherChain f op2 f.confirmer 770101
+  (_, otherConf) <- otherChain f f.operator conf2 770101
+  forA_ [otherId, otherOp, otherConf] $ \r ->
+    cpMustRefuse "the block record is of another chain" f l1 $ cpCmd l1 hs r
+  (_, _) <- submit (asBuilder f) $ cpCmd l1 hs (recordAt run 2)
+  pure ()
+
+-- A record at another number than the window's last.
+testARecordAtAnotherNumberIsRefused : Script ()
+testARecordAtAnotherNumberIsRefused = do
+  f <- fixture
+  run <- blocksTo f 4
+  l1 <- addKey f run.log (cpKey 1 "c")
+  forA_ [1, 3, 4] $ \n ->
+    cpMustRefuse "the block record is not the window's last block" f l1 $ cpCmd l1 (window run 1 2) (recordAt run n)
+
+-- ---- Fold keys ----
+
+-- A window never crosses a switch: the entry that covers its first block must be the last one that starts at or before its last block. The block before the switch is
+-- checkpointed under the old entry, and the head has moved to the new key by then; the next window starts at the switch, under the new entry.
+testAWindowAcrossAFoldKeySwitchIsRefused : Script ()
+testAWindowAcrossAFoldKeySwitchIsRefused = do
+  f <- fixture
+  run <- blocksTo f 6
+  l1 <- addKey f run.log (cpKey 1 "c")
+  l2 <- addKey f l1 (cpKey 3 "d")
+  cpMustRefuse "the window crosses a fold-key switch" f l2 $ cpCmd l2 (window run 1 3) (recordAt run 3)
+  cpMustRefuse "the window crosses a fold-key switch" f l2 $ cpCmd l2 (window run 1 6) (recordAt run 6)
+  (l3, rec1) <- submit (asBuilder f) $ cpCmd l2 (window run 1 2) (recordAt run 2)
+  Some r1 <- queryContractId f.operator rec1
+  r1.foldRoot === cpDigits "c"
+  (_, rec2) <- submit (asBuilder f) $ cpCmd l3 (window run 3 6) (recordAt run 6)
+  Some r2 <- queryContractId f.operator rec2
+  (r2.foldRoot, r2.firstNumber, r2.lastNumber) === (cpDigits "d", 3, 6)
+
+-- An entry that no checkpoint has reached stays when a later one is added above it, and an entry from the log's last block or below is refused (and never is dropped).
+testTheAcceptOfAFoldKeyDropsOnlyTheUnreachedEntriesAtOrAboveTheNewOne : Script ()
+testTheAcceptOfAFoldKeyDropsOnlyTheUnreachedEntriesAtOrAboveTheNewOne = do
+  f <- fixture
+  run <- blocksTo f 2
+  l1 <- addKey f run.log (cpKey 1 "c")
+  l2 <- addKey f l1 (cpKey 5 "c")
+  l3 <- addKey f l2 (cpKey 8 "c")
+  -- S2 above an unreached S1 keeps S1
+  l4 <- addKey f l3 (cpKey 9 "c")
+  cpKeys f >>= \ks -> ks === [(1, "c"), (5, "c"), (8, "c"), (9, "c")]
+  -- an entry at 6 drops the unreached 8 and 9, which are above it, and keeps 1 and 5
+  l5 <- addKey f l4 (cpKey 6 "d")
+  cpKeys f >>= \ks -> ks === [(1, "c"), (5, "c"), (6, "d")]
+  -- an entry with the first block of 5 replaces it, and drops the later 6 too
+  l6 <- addKey f l5 (cpKey 5 "e")
+  cpKeys f >>= \ks -> ks === [(1, "c"), (5, "e")]
+  -- an entry between keeps the one below and sits before the one above only if that one is below it
+  l7 <- addKey f l6 (cpKey 3 "d")
+  cpKeys f >>= \ks -> ks === [(1, "c"), (3, "d")]
+  -- the first entry is replaced as well, when nothing has used it yet
+  l8 <- addKey f l7 (cpKey 1 "e")
+  cpKeys f >>= \ks -> ks === [(1, "e")]
+  (_, lg) <- logOf f
+  (lg.lastNumber, lg.startNumber) === (0, 1)
+  pure ()
+
+-- After a replacement of the first entry, the first checkpoint runs under the new one.
+testAfterAReplacementTheFirstCheckpointRunsUnderTheNewEntry : Script ()
+testAfterAReplacementTheFirstCheckpointRunsUnderTheNewEntry = do
+  f <- fixture
+  run <- blocksTo f 2
+  l1 <- addKey f run.log (cpKey 1 "1")
+  l2 <- addKey f l1 (cpKey 1 "c")
+  (_, rec) <- submit (asBuilder f) $ cpCmd l2 (window run 1 2) (recordAt run 2)
+  Some r <- queryContractId f.operator rec
+  r.foldRoot === cpDigits "c"
+
+-- An entry that a committed checkpoint has used is never dropped or re-keyed: every new entry starts above the log's last block, so it is above the used ones; an entry at
+-- or below that block is refused, at the proposal, at the accept (a proposal that was above the log's last block when made, and no longer is) and in a direct add.
+testAnEntryACheckpointReachedIsNeverDropped : Script ()
+testAnEntryACheckpointReachedIsNeverDropped = do
+  f <- fixture
+  run <- blocksTo f 4
+  l1 <- addKey f run.log (cpKey 1 "c")
+  l2 <- addKey f l1 (cpKey 4 "d")
+  -- a proposal for block 2, made while the log's last block is 0, that a checkpoint outruns
+  late <- submit f.operator $ exerciseCmd l2 ProposeFoldKey with entry = cpKey 2 "e"
+  (l3, _) <- submit (asBuilder f) $ cpCmd l2 (window run 1 2) (recordAt run 2)
+  forA_ [0, 1, 2] $ \from -> do
+    submitMustFail f.operator $ exerciseCmd l3 ProposeFoldKey with entry = cpKey from "c"
+    submitMustFail (actAs [f.operator, f.confirmer]) $ exerciseCmd l3 AddFoldKey with entry = cpKey from "c"
+  r <- trySubmit f.confirmer $ exerciseCmd late AcceptFoldKey with log = l3
+  case r of
+    Left e -> assertMsg ("refused, but not for the log's last block: " <> show e) ("a fold key starts above the log's last block" `T.isInfixOf` show e)
+    Right _ -> abort "a fold key at or below the log's last block was accepted"
+  cpKeys f >>= \ks -> ks === [(1, "c"), (4, "d")]
+  -- block 3 is above the last block, and the entries below it, the used one included, stay
+  l4 <- addKey f l3 (cpKey 3 "e")
+  cpKeys f >>= \ks -> ks === [(1, "c"), (3, "e")]
+  (_, rec) <- submit (asBuilder f) $ cpCmd l4 (window run 3 4) (recordAt run 4)
+  Some r2 <- queryContractId f.operator rec
+  r2.foldRoot === cpDigits "e"
+
+-- The entry's keys are 64 lowercase hex digits each, and a block is 1 or more.
+testAFoldKeyWithBadKeysIsRefused : Script ()
+testAFoldKeyWithBadKeysIsRefused = do
+  f <- fixture
+  run <- blocksTo f 2
+  let good = cpKey 1 "c"
+  forA_ [ (good with programVK = cpDigits "A"), (good with rootC = mconcat (replicate 63 "b")), (good with foldRoot = ""), (good with foldRoot = mconcat (replicate 65 "c")) ] $ \bad -> do
+    submitMustFail f.operator $ exerciseCmd run.log ProposeFoldKey with entry = bad
+    submitMustFail (actAs [f.operator, f.confirmer]) $ exerciseCmd run.log AddFoldKey with entry = bad
+  submitMustFail f.operator $ exerciseCmd run.log ProposeFoldKey with entry = (good with fromBlock = 0)
+  submitMustFail f.operator $ exerciseCmd run.log ProposeFoldKey with entry = (good with fromBlock = -3)
+
+-- The operator proposes, the confirmer accepts or turns down, the operator takes back; the reader sees a pending proposal, the builder does not; a direct add needs both.
+testWhoMayProposeAndAcceptAFoldKey : Script ()
+testWhoMayProposeAndAcceptAFoldKey = do
+  f <- fixture
+  run <- blocksTo f 2
+  let entry = cpKey 1 "c"
+  forA_ [f.confirmer, f.builder, f.reader] $ \p -> submitMustFail p $ exerciseCmd run.log ProposeFoldKey with entry
+  pr <- submit f.operator $ exerciseCmd run.log ProposeFoldKey with entry
+  query @FoldKeyProposal f.reader >>= \ps -> length ps === 1
+  query @FoldKeyProposal f.builder >>= \ps -> length ps === 0
+  -- the nonconsuming proposal leaves the log; only the confirmer accepts
+  Some _ <- queryContractId f.operator run.log
+  forA_ [f.operator, f.builder, f.reader] $ \p -> submitMustFail p $ exerciseCmd pr AcceptFoldKey with log = run.log
+  submitMustFail f.confirmer $ exerciseCmd pr WithdrawFoldKey
+  submitMustFail f.operator $ exerciseCmd pr RejectFoldKey
+  submit f.operator $ exerciseCmd pr WithdrawFoldKey
+  query @FoldKeyProposal f.operator >>= \ps -> length ps === 0
+  pr2 <- submit f.operator $ exerciseCmd run.log ProposeFoldKey with entry
+  submit f.confirmer $ exerciseCmd pr2 RejectFoldKey
+  query @FoldKeyProposal f.operator >>= \ps -> length ps === 0
+  cpKeys f >>= \ks -> ks === []
+  -- a direct add, with both parties and no wait
+  submitMustFail f.operator $ exerciseCmd run.log AddFoldKey with entry
+  submitMustFail f.confirmer $ exerciseCmd run.log AddFoldKey with entry
+  _ <- submit (actAs [f.operator, f.confirmer]) $ exerciseCmd run.log AddFoldKey with entry
+  cpKeys f >>= \ks -> ks === [(1, "c")]
+
+-- A proposal for another chain's log is refused.
+testAProposalIsForItsOwnChainsLog : Script ()
+testAProposalIsForItsOwnChainsLog = do
+  f <- fixture
+  run <- blocksTo f 2
+  (other, _) <- otherChain f f.operator f.confirmer 770102
+  pr <- submit f.operator $ exerciseCmd run.log ProposeFoldKey with entry = cpKey 1 "c"
+  r <- trySubmit f.confirmer $ exerciseCmd pr AcceptFoldKey with log = other
+  case r of
+    Left e -> assertMsg ("refused, but not for the other chain: " <> show e) ("the proposal is for another chain" `T.isInfixOf` show e)
+    Right _ -> abort "a proposal was accepted on another chain's log"
+
+-- ---- The change delay ----
+
+-- A fold key is accepted after the log's change delay, which is the chain's: `SetChangeDelay` sets both in one transaction and, from block N, refuses a call that does
+-- not name the log or names another chain's, so the log's copy cannot fall behind. A proposal made before the delay was raised waits out the raised delay.
+testTheFoldKeyWaitsOutTheChainsChangeDelay : Script ()
+testTheFoldKeyWaitsOutTheChainsChangeDelay = do
+  f <- fixture
+  run <- blocksTo f 2
+  (_, lg0) <- logOf f
+  lg0.changeDelay === None
+  -- proposed while there is no delay
+  pr <- submit f.operator $ exerciseCmd run.log ProposeFoldKey with entry = cpKey 1 "c"
+  c1 <- cpSetDelay f run.chain run.log (Some (hours 1))
+  (lid, lg1) <- logOf f
+  lg1.changeDelay === Some (hours 1)
+  c <- chainOf f
+  c.changeDelay === Some (hours 1)
+  mustWait f.confirmer $ exerciseCmd pr AcceptFoldKey with log = lid
+  passTime (minutes 59)
+  mustWait f.confirmer $ exerciseCmd pr AcceptFoldKey with log = lid
+  passTime (minutes 2)
+  _ <- submit f.confirmer $ exerciseCmd pr AcceptFoldKey with log = lid
+  cpKeys f >>= \ks -> ks === [(1, "c")]
+  -- the delay is kept when the log is made again, by an accept and by a checkpoint
+  (_, lg2) <- logOf f
+  lg2.changeDelay === Some (hours 1)
+  -- the chain's delay goes back to none, through the direct choice: the log follows
+  (lid2, _) <- logOf f
+  _ <- submit (actAs [f.operator, f.confirmer, f.gateway]) $ exerciseCmd c1 SetChangeDelay with newDelay = None; log = Some lid2
+  (_, lg3) <- logOf f
+  lg3.changeDelay === None
+  c' <- chainOf f
+  c'.changeDelay === None
+
+-- From block N a delay change that does not name the log is refused, and so is one that names another chain's log; before N there is no log and `None` is right.
+testASetChangeDelayMustNameTheLogFromBlockN : Script ()
+testASetChangeDelayMustNameTheLogFromBlockN = do
+  f <- fixture
+  let all3 = actAs [f.operator, f.confirmer, f.gateway]
+  -- before N, `None` is the only call there is, and it works
+  c0 <- submit all3 $ exerciseCmd f.chain SetChangeDelay with newDelay = Some (seconds 5); log = None
+  (c1, _) <- stark f c0 "01" (cpProofSha 1)
+  (lid, lg) <- logOf f
+  -- block N copied the chain's delay
+  lg.changeDelay === Some (seconds 5)
+  r <- trySubmit all3 $ exerciseCmd c1 SetChangeDelay with newDelay = Some (seconds 9); log = None
+  case r of
+    Left e -> assertMsg ("refused, but not for the missing log: " <> show e) ("the chain has a checkpoint log: name it" `T.isInfixOf` show e)
+    Right _ -> abort "a delay change that named no log was committed after block N"
+  (other, _) <- otherChain f f.operator f.confirmer 770102
+  r2 <- trySubmit all3 $ exerciseCmd c1 SetChangeDelay with newDelay = Some (seconds 9); log = Some other
+  case r2 of
+    Left e -> assertMsg ("refused, but not for the other chain's log: " <> show e) ("the checkpoint log is of another chain" `T.isInfixOf` show e)
+    Right _ -> abort "a delay change named another chain's log"
+  -- nothing moved
+  c <- chainOf f
+  (c.changeDelay, c.headNumber) === (Some (seconds 5), 1)
+  (_, lg') <- logOf f
+  lg'.changeDelay === Some (seconds 5)
+  Some _ <- queryContractId f.operator lid
+  -- the right log: both change
+  _ <- submit all3 $ exerciseCmd c1 SetChangeDelay with newDelay = Some (seconds 9); log = Some lid
+  (_, lg'') <- logOf f
+  lg''.changeDelay === Some (seconds 9)
+  -- the delay's bounds are still the chain's
+  (lid3, _) <- logOf f
+  submitMustFail all3 $ exerciseCmd c1 SetChangeDelay with newDelay = Some (seconds (-5)); log = Some lid3
+
+-- ---- Blocks and checkpoints go on side by side ----
+
+-- `Checkpoint` consumes the log only and never reads the chain contract: the chain contract of a block before it is still active after it, and `Advance` on it commits; and
+-- `Advance` after block N never touches the log, so the log of block N's transaction is still there after later blocks, and takes the checkpoint.
+testBlocksAndCheckpointsDoNotContend : Script ()
+testBlocksAndCheckpointsDoNotContend = do
+  f <- fixture
+  run <- blocksTo f 3
+  -- the log id of block N's transaction is still active after blocks 2 and 3
+  Some _ <- queryContractId f.operator run.log
+  l1 <- addKey f run.log (cpKey 1 "c")
+  (_, _) <- submit (asBuilder f) $ cpCmd l1 (window run 1 2) (recordAt run 2)
+  -- the chain contract that block 4 would use is the one of block 3, which the checkpoint did not read or consume
+  Some _ <- queryContractId f.operator run.chain
+  (_, _) <- stark f run.chain "c4" (cpProofSha 4)
+  c <- chainOf f
+  c.headNumber === 4
+
+-- ---- The seats ----
+
+-- The choice has the arguments of the plan and no list of seats: this does not compile if the choice took another field.
+testCheckpointTakesNoListOfSeats : Script ()
+testCheckpointTakesNoListOfSeats = do
+  f <- fixture
+  run <- blocksTo f 2
+  let args = Checkpoint with count = 2; hashes = window run 1 2; proofHex = ""; lastRecord = recordAt run 2
+  args.count === 2
+
+-- With no seat, a checkpoint runs as above (the tests before are with none) and its record has no seat list.
+testWithNoSeatTheRecordHoldsNone : Script ()
+testWithNoSeatTheRecordHoldsNone = do
+  f <- fixture
+  run <- blocksTo f 2
+  l1 <- addKey f run.log (cpKey 1 "c")
+  (_, rec) <- submit (asBuilder f) $ cpCmd l1 (window run 1 2) (recordAt run 2)
+  Some r <- queryContractId f.operator rec
+  r.seats === None
+  c <- chainOf f
+  c.seats === None
+
+-- A seat added at block N checks the blocks after it and the checkpoint over them: the list is the log's (the one `AddSeat` set), the record keeps it, and the seat
+-- itself holds nothing of the checkpoint.
+testEverySeatOfTheLogChecksTheCheckpoint : Script ()
+testEverySeatOfTheLogChecksTheCheckpoint = do
+  f <- fixture
+  (sA, seatA) <- makeSeat f "SeatA"
+  (sB, seatB) <- makeSeat f "SeatB"
+  r1 <- startRun f
+  (c1, l1) <- addSeat f (r1.chain, r1.log) seatA
+  (c2, l2) <- addSeat f (c1, l1) seatB
+  run <- nextBlock f (r1 with chain = c2; log = l2)
+  run' <- nextBlock f run
+  l3 <- addKey f l2 (cpKey 1 "c")
+  (l4, rec) <- submit (asBuilder f) $ cpCmd l3 (window run' 1 3) (recordAt run' 3)
+  Some r <- queryContractId f.operator rec
+  r.seats === Some [seatA, seatB]
+  (_, lg) <- logOf f
+  lg.seats === Some [seatA, seatB]
+  c <- chainOf f
+  c.seats === Some [seatA, seatB]
+  forA_ [sA, sB] $ \s -> do
+    query @CheckpointRecord s >>= \rs -> length rs === 0
+    query @CheckpointLog s >>= \ls -> length ls === 0
+  Some _ <- queryContractId f.operator l4
+  pure ()
+
+-- A seat's `no` refuses the checkpoint, and Rome's own stub answered the same line `ok`; the seat is taken out and the same window then commits.
+testASeatsNoRefusesTheCheckpoint : Script ()
+testASeatsNoRefusesTheCheckpoint = do
+  f <- fixture
+  (_, seatA) <- makeSeat f "SeatA"
+  r1 <- startRun f
+  (c1, l1) <- addSeat f (r1.chain, r1.log) seatA
+  run <- nextBlock f (r1 with chain = c1; log = l1)
+  l2 <- addKey f l1 (cpKey 1 "f")
+  let hs = window run 1 2
+  cpMustRefuse "the seat's sidecar refused the checkpoint: no the seat's sidecar refuses" f l2 $ cpCmd l2 hs (recordAt run 2)
+  (_, l3) <- removeSeat f (run.chain, l2) seatA
+  (_, rec) <- submit (asBuilder f) $ cpCmd l3 hs (recordAt run 2)
+  Some r <- queryContractId f.operator rec
+  (r.foldRoot, r.seats) === (cpDigits "f", Some [])
+
+-- `Checkpoint` gives each seat the line it sent its own sidecar, and the window's first block and count: the seats' stub echoes the verb and the line it was given for
+-- a fold root of 64 "e", and the line is the one `verifyFoldLine` makes from the same values.
+testASeatIsGivenTheCheckpointsOwnLine : Script ()
+testASeatIsGivenTheCheckpointsOwnLine = do
+  f <- fixture
+  (_, seatA) <- makeSeat f "SeatA"
+  r1 <- startRun f
+  (c1, l1) <- addSeat f (r1.chain, r1.log) seatA
+  run <- nextBlock f (r1 with chain = c1; log = l1)
+  l2 <- addKey f l1 (cpKey 1 "e")
+  let hs = window run 1 2
+  let line = verifyFoldLine 770101 1 2 stubVK stubRoot (cpDigits "e") (stubFoldProof hs) hs
+  cpMustRefuse ("the seat's sidecar refused the checkpoint: no echo|verifyFold|" <> line) f l2 $ cpCmd l2 hs (recordAt run 2)
+
+-- The line's shape: the hash of the rest, the chain id in 20 digits, the first block and the count in 10, the three keys, the proof behind its length, the hashes.
+testTheVerifyFoldLineShape : Script ()
+testTheVerifyFoldLineShape = do
+  let hs = [cpDigits "1", cpDigits "2"]
+  let body = "00000000000000770101" <> "0000000001" <> "0000000002" <> stubVK <> stubRoot <> cpDigits "c" <> "0000000004" <> "aabb" <> mconcat hs
+  let line = verifyFoldLine 770101 1 2 stubVK stubRoot (cpDigits "c") "aabb" hs
+  line === T.sha256 body <> body
+  numberField 10 7 === "0000000007"
+  numberField 20 770101 === "00000000000000770101"
+  T.length line === 64 + 20 + 10 + 10 + 3 * 64 + 10 + 4 + 128
+  T.length line % 2 === 0
+
+-- Who may take a checkpoint: the builder alone.
+testOnlyTheBuilderTakesACheckpoint : Script ()
+testOnlyTheBuilderTakesACheckpoint = do
+  f <- fixture
+  run <- blocksTo f 2
+  l1 <- addKey f run.log (cpKey 1 "c")
+  forA_ [f.operator, f.confirmer, f.reader] $ \p -> submitMustFail p $ cpCmd l1 (window run 1 2) (recordAt run 2)
+  (_, _) <- submit (asBuilder f) $ cpCmd l1 (window run 1 2) (recordAt run 2)
+  pure ()
