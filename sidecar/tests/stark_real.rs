@@ -125,6 +125,11 @@ fn a_changed_proof_wrong_pins_or_another_blocks_header_are_refused() {
     let mid = flipped.len() / 2;
     flipped[mid] ^= 1;
     assert_eq!(answer(&cfg, c, &flipped), "no the proof does not verify");
+    // A byte of the committed block hash, in the proof's publics: the file starts with three words and the program key (four
+    // words), then come the publics, so the byte at 8 * 8 is in the words that hold the block hash.
+    let mut publics = c.proof.clone();
+    publics[8 * 8] ^= 1;
+    assert_eq!(answer(&cfg, c, &publics), "no the proof does not verify");
     for at in [c.proof.len() / 4, c.proof.len() * 3 / 4] {
         let mut changed = c.proof.clone();
         changed[at] ^= 1;
