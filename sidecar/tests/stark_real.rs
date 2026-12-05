@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
-//! `verify3` and the key ranges on REAL STARK proofs of this chain's program: PENDING.
+//! `verify3` and the key ranges on REAL Blake3 STARK proofs of this chain's program: PENDING.
 //!
-//! These tests need the fixtures the measurement step makes: the STARK of the block-1 transfer
-//! block, and of a block before and a block after a chosen N. They do not exist yet, so every test
+//! These tests need the fixtures the measurement step makes, in the Blake3 family (the STARK range's
+//! family: the Poseidon1 STARKs of the chain's program that exist are refused by the check): the STARK of
+//! the block-1 transfer block, and of a block before and a block after a chosen N. `programVK` and `rootC`
+//! in the manifest are the Blake3 pair (`programVK` and `rootC` of `prover/fixtures/blake3-key.txt`). They do not exist yet, so every test
 //! here is ignored, and the fixture folder is not in the repository. When the measurement step has made them, put
 //! them in `tests/fixtures/stark/` (or name another folder in `SIDECAR_STARK_FIXTURES`) and run
 //! `cargo test --test stark_real -- --ignored`. Nothing here has been run against a real proof.

@@ -1,0 +1,17 @@
+# The guest's program key under ZisK's Blake3 proving key, and the facts of the install it came from.
+# Recorded on 2026-12-05 by running, twice, each time from an empty folder in a fresh container (Ubuntu 22.04) on a 16-vCPU machine with no GPU:
+#   ZISK_CPU_ONLY=1 ZISK_KEY_FAMILY=blake3 prover/install.sh   (the CPU build of the release in PINS; every download checked against PINS, all 1,012 key files against
+#                                                               prover/zisk-1.4.0-alpha-keys-blake3.sha256, the installed key's own hash field read as blake3)
+#   prover/build-guest.sh                                        (the guest ELF, then its ROM setup, which gives the program key, under that key)
+# Both runs gave the same program key, the same root and the same ELF, and the ELF is the one PINS holds (GUEST_ELF_SHA256). The program key is what
+# `cargo-zisk-dev program-setup` writes as four little-endian 64-bit words, written here as 32 bytes with each word big-endian, as GUEST_PROGRAM_VK is.
+# It is not GUEST_PROGRAM_VK: a program key carries its hash mode. Plain facts, one key=value per line; tests/prover_static.sh checks them against PINS.
+zisk=1.4.0-alpha
+family=blake3
+archive_sha256=3939c8045576071c75079af066e81fad10f0c5f5e78d4888783fa6f923a573aa
+files_checked=1012
+elf_sha256=2473f2bedae8a569046a0691400883755f2b5d116222004810ba797692463f59
+programVK=0x05258ce2289769297264b753d8696897ec9899df26c92683fe8f7ad8ccbc1529
+rootC=0xedf3a1f810d95764e99c0db7affc52918f3bbc7444f222891d1675897a63cb2d
+rulesHash=4f695c4d6399408ba9966b86bf0bafdb0b3251c0df10aa432eb7dfd32a126211
+runs=2
