@@ -112,9 +112,18 @@ class Sidecar:
             except (urllib.error.URLError, OSError):
                 pass
         if self.archive_dir:
-            path = Path(self.archive_dir) / "leaf" / sha[:2] / sha
-            if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == sha:
-                return path.read_bytes(), "pull"
+            # The name is looked up among the files listed under leaf/, so the request never becomes a path.
+            leaf = os.path.join(self.archive_dir, "leaf")
+            if os.path.isdir(leaf):
+                for shard in sorted(os.listdir(leaf)):
+                    shard_dir = os.path.join(leaf, shard)
+                    if not os.path.isdir(shard_dir):
+                        continue
+                    for name in os.listdir(shard_dir):
+                        if name == sha:
+                            data = Path(os.path.join(shard_dir, name)).read_bytes()
+                            if hashlib.sha256(data).hexdigest() == sha:
+                                return data, "pull"
         return None, "missing"
 
     def verify3(self, line, port):
