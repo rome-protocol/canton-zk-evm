@@ -16,6 +16,10 @@ export interface Pins { programVK: string; rootC: string; zisk?: string; kind?: 
 export type Verifier = ((block: BlockFields, pins: Pins) => string) & {
   /** `proof` is a STARK's bytes, or null for a PLONK block, whose proof is in `line` (`proofHex,headerHex,txsHex`); with a proof `line` is `headerHex,txsHex`. The loaded module has it; a stand-in for the PLONK check may not. */
   withKeys?(keys: KeyRangePin[], proof: Uint8Array | null, line: string): string;
+  /** A block's STARK checked under one key valid for every block: `pins` has `kind: "stark"` (release byte 3 of the module's `verify_block`), the proof is passed apart from the line, and `line` is `headerHex,txsHex`. */
+  stark?(pins: Pins, proof: Uint8Array, line: string): string;
+  /** A fold of a window of blocks, under the leaf pins (`kind: "stark"`) and the fold circuit's root (64 hex digits) apart: the module's `verify_fold`. The fold check is not in the module yet, so the answer is a refusal. */
+  fold?(pins: Pins, foldRoot: string, proof: Uint8Array, line: string): string;
 };
 
 export type Answer =
@@ -26,7 +30,8 @@ interface Exports {
   memory: WebAssembly.Memory;
   alloc(len: number): number;
   dealloc(ptr: number, len: number): void;
-  verify_block(pins: number, line: number, len: number): number;
+  verify_block(pins: number, line: number, len: number, proof: number, proofLen: number): number;
+  verify_fold(pins: number, foldRoot: number, proof: number, proofLen: number, line: number, lineLen: number): number;
   verify_keys(keys: number, keysLen: number, proof: number, proofLen: number, line: number, lineLen: number): number;
   answer_ptr(): number;
 }
@@ -34,11 +39,19 @@ interface Exports {
 /** The byte the module takes for each ZisK release. */
 const RELEASE_CODES: Record<string, number> = { "1.3.1": 0, "1.3.2": 1, "1.4.0": 2 };
 
-/** The 65 bytes the module takes: the program key, then the ZisK release root, then the ZisK release. */
+/** The 65 bytes the module takes: the program key, then the ZisK release root, then the release byte (0 to 2 the PLONK releases, 3 the plain STARK on 1.4.0, which `kind: "stark"` asks for). */
 export function pinBytes(pins: Pins): Uint8Array {
+  if (pins.kind === "stark") {
+    if (pins.zisk !== "1.4.0") throw new Error(`ZisK ${pins.zisk ?? "(none)"} has no STARK check (only 1.4.0 does).`);
+    return pinBytesWithCode(pins, 3);
+  }
   if (pins.zisk === undefined) throw new Error("These pins name no ZisK release, and the check does not guess one (1.3.1, 1.3.2 or 1.4.0).");
   const code = RELEASE_CODES[pins.zisk];
   if (code === undefined) throw new Error(`ZisK ${pins.zisk} is not a release this check knows (1.3.1, 1.3.2 or 1.4.0).`);
+  return pinBytesWithCode(pins, code);
+}
+
+function pinBytesWithCode(pins: Pins, code: number): Uint8Array {
   const bytes = new Uint8Array(65);
   bytes[64] = code;
   [pins.programVK, pins.rootC].forEach((pin, i) => {
@@ -79,7 +92,7 @@ export async function loadVerifier(source: BufferSource | Response | Promise<Res
     ? await WebAssembly.instantiateStreaming(source, {})
     : await WebAssembly.instantiate(source, {});
   const x = wasm.instance.exports as unknown as Exports;
-  if (!(x.memory instanceof WebAssembly.Memory) || typeof x.verify_block !== "function" || typeof x.verify_keys !== "function") throw new Error("This is not the verify module.");
+  if (!(x.memory instanceof WebAssembly.Memory) || typeof x.verify_block !== "function" || typeof x.verify_keys !== "function" || typeof x.verify_fold !== "function") throw new Error("This is not the verify module.");
 
   const withKeys = (keys: KeyRangePin[], proof: Uint8Array | null, text: string): string => {
     const [k, p, l] = [keyBytes(keys), proof ?? new Uint8Array(0), new TextEncoder().encode(text)];
@@ -109,14 +122,53 @@ export async function loadVerifier(source: BufferSource | Response | Promise<Res
       const memory = new Uint8Array(x.memory.buffer);
       memory.set(pinBytes(pins), p);
       memory.set(line, l);
-      const len = x.verify_block(p, l, line.length);
+      const len = x.verify_block(p, l, line.length, 0, 0);
       return new TextDecoder().decode(new Uint8Array(x.memory.buffer, x.answer_ptr(), len));
     } finally {
       x.dealloc(p, 65);
       x.dealloc(l, line.length);
     }
   };
-  return Object.assign(plonk, { withKeys });
+
+  const stark = (pins: Pins, proof: Uint8Array, text: string): string => {
+    const [pb, l] = [pinBytes({ ...pins, kind: "stark" }), new TextEncoder().encode(text)];
+    const at = [x.alloc(65), x.alloc(l.length), x.alloc(proof.length)];
+    try {
+      const memory = new Uint8Array(x.memory.buffer);
+      memory.set(pb, at[0]!);
+      memory.set(l, at[1]!);
+      memory.set(proof, at[2]!);
+      const len = x.verify_block(at[0]!, at[1]!, l.length, at[2]!, proof.length);
+      return new TextDecoder().decode(new Uint8Array(x.memory.buffer, x.answer_ptr(), len));
+    } finally {
+      x.dealloc(at[0]!, 65);
+      x.dealloc(at[1]!, l.length);
+      x.dealloc(at[2]!, proof.length);
+    }
+  };
+
+  const fold = (pins: Pins, foldRoot: string, proof: Uint8Array, text: string): string => {
+    const m = /^(?:0x)?([0-9a-f]{64})$/i.exec(foldRoot);
+    if (!m) throw new Error("The fold root must be 64 hex digits, with or without 0x.");
+    const [pb, l] = [pinBytes({ ...pins, kind: "stark" }), new TextEncoder().encode(text)];
+    const root = Uint8Array.from({ length: 32 }, (_, b) => parseInt(m[1]!.slice(2 * b, 2 * b + 2), 16));
+    const at = [x.alloc(65), x.alloc(32), x.alloc(proof.length), x.alloc(l.length)];
+    try {
+      const memory = new Uint8Array(x.memory.buffer);
+      memory.set(pb, at[0]!);
+      memory.set(root, at[1]!);
+      memory.set(proof, at[2]!);
+      memory.set(l, at[3]!);
+      const len = x.verify_fold(at[0]!, at[1]!, at[2]!, proof.length, at[3]!, l.length);
+      return new TextDecoder().decode(new Uint8Array(x.memory.buffer, x.answer_ptr(), len));
+    } finally {
+      x.dealloc(at[0]!, 65);
+      x.dealloc(at[1]!, 32);
+      x.dealloc(at[2]!, proof.length);
+      x.dealloc(at[3]!, l.length);
+    }
+  };
+  return Object.assign(plonk, { withKeys, stark, fold });
 }
 
 /** Reads the answer line: `ok` and ten facts, or `no` and the reason. */

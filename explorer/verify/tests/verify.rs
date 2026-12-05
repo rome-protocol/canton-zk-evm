@@ -5,7 +5,8 @@
 //! last test goes through the exported functions the browser calls.
 
 use zk_explorer_verify::{
-    alloc, answer, answer_keys, answer_ptr, dealloc, verify_block, verify_keys, KEY_BYTES,
+    alloc, answer, answer_fold, answer_keys, answer_ptr, answer_stark_pins, dealloc, verify_block,
+    verify_fold, verify_keys, KEY_BYTES, NO_FOLD_CHECK,
 };
 use zk_sidecar::Release;
 
@@ -195,7 +196,7 @@ fn the_exported_functions_answer_the_same() {
         let got = unsafe {
             std::ptr::copy_nonoverlapping(pins.as_ptr(), pins_at, pins.len());
             std::ptr::copy_nonoverlapping(line.as_ptr(), line_at, line.len());
-            let len = verify_block(pins_at, line_at, line.len());
+            let len = verify_block(pins_at, line_at, line.len(), std::ptr::null(), 0);
             let text = std::slice::from_raw_parts(answer_ptr(), len).to_vec();
             dealloc(pins_at, pins.len());
             dealloc(line_at, line.len());
@@ -205,16 +206,23 @@ fn the_exported_functions_answer_the_same() {
     }
 }
 
-/// Calls the exported check with `pins` (65 bytes) and `line`, the way the browser does.
+/// Calls the exported check with `pins` (65 bytes) and `line`, the way the browser does, with no proof apart.
 fn exported(pins: &[u8], line: &str) -> String {
-    let (pins_at, line_at) = (alloc(pins.len()), alloc(line.len()));
+    exported_with(pins, line, &[])
+}
+
+/// Calls the exported check with `pins` (65 bytes), `line` and `proof` passed apart from it, copied in the way the browser does (an empty one included).
+fn exported_with(pins: &[u8], line: &str, proof: &[u8]) -> String {
+    let (pins_at, line_at, proof_at) = (alloc(pins.len()), alloc(line.len()), alloc(proof.len()));
     unsafe {
         std::ptr::copy_nonoverlapping(pins.as_ptr(), pins_at, pins.len());
         std::ptr::copy_nonoverlapping(line.as_ptr(), line_at, line.len());
-        let len = verify_block(pins_at, line_at, line.len());
+        std::ptr::copy_nonoverlapping(proof.as_ptr(), proof_at, proof.len());
+        let len = verify_block(pins_at, line_at, line.len(), proof_at, proof.len());
         let text = std::slice::from_raw_parts(answer_ptr(), len).to_vec();
         dealloc(pins_at, pins.len());
         dealloc(line_at, line.len());
+        dealloc(proof_at, proof.len());
         String::from_utf8(text).unwrap()
     }
 }
@@ -251,7 +259,8 @@ fn the_release_byte_picks_the_release_and_an_unknown_one_is_refused() {
         with(0),
         answer(s.program_vk, s.root_c, Release::V1_3_1, l.as_bytes())
     );
-    assert_eq!(with(3), "no unknown ZisK release");
+    // Release byte 3 is the plain STARK: a line with a PLONK proof in it has no STARK apart, so it is not checked.
+    assert!(with(3).starts_with("no "), "{}", with(3));
     assert_eq!(with(255), "no unknown ZisK release");
 }
 
@@ -442,14 +451,133 @@ fn the_exported_function_answers_as_the_plain_call() {
     assert_eq!(answer_keys(&both, &[], l.as_bytes()), PLONK_IN_STARK);
 }
 
+/// The 65 bytes `verify_block` takes with release byte 3 (the plain STARK on ZisK 1.4.0).
+fn stark_pins(s: &Session) -> Vec<u8> {
+    [s.program_vk.as_slice(), s.root_c.as_slice(), &[3]].concat()
+}
+
 #[test]
-fn verify_block_is_as_it_was_and_knows_no_stark_release_byte() {
-    // The PLONK path of the page does not change: its release byte 3 is still not a release, and the STARK is reached only through the key list.
+fn release_byte_3_is_the_plain_stark_with_the_proof_apart_from_the_line() {
+    // I6: the release byte of `pins` gains 3 and the proof is passed apart from the line. The answer is the sidecar's `verify3` for one STARK key valid for every block.
+    let s = session();
+    let (header, txs) = session_block();
+    let hl = format!("{},{}", hex(&header), hex(&txs));
+    let pins = stark_pins(&s);
+    // The same inputs through the key list's one STARK key with no range give the same answer, whatever the proof is.
+    let one_key = key(&s, 3, 0, None);
+    for proof in [
+        vec![0u8; 100],
+        vec![7u8; 4096],
+        b"ZISKSTRK-not-a-proof".to_vec(),
+        s.proof.clone(),
+        vec![1u8; (1 << 20) + 1],
+    ] {
+        let got = exported_with(&pins, &hl, &proof);
+        assert_eq!(got, answer_keys(&one_key, &proof, hl.as_bytes()));
+        assert!(got.starts_with("no "), "{got}");
+    }
+    // A wrapped PLONK proof is not a STARK, and the answer says so as the key list's does.
+    assert_eq!(
+        exported_with(&pins, &hl, &s.proof),
+        "no a wrapped proof is not accepted as a block's STARK"
+    );
+    assert_eq!(
+        exported_with(&pins, &hl, &[0u8; 8]),
+        "no the proof does not verify"
+    );
+    // No proof apart: there is nothing to check, in the sidecar's words for a proof it does not hold.
+    assert_eq!(
+        exported_with(&pins, &hl, &[]),
+        "no the proof is not available"
+    );
+    // The line is held to the sidecar's own form, before the proof is looked at.
+    for bad in ["00", "zz,00", "00,zz", "00,0", "no comma"] {
+        assert_eq!(
+            exported_with(&pins, bad, &[0u8; 8]),
+            "no malformed input",
+            "{bad:?}"
+        );
+    }
+    assert_eq!(
+        answer_stark_pins(s.program_vk, s.root_c, &[0u8; 8], &[0xff, 0xfe]),
+        "no malformed input"
+    );
+    // Other pins, the same kind: still a refusal, never an accept.
+    let other = [[9u8; 32].as_slice(), s.root_c.as_slice(), &[3]].concat();
+    assert!(exported_with(&other, &hl, &[0u8; 8]).starts_with("no "));
+}
+
+#[test]
+fn a_plonk_release_takes_its_proof_in_the_line_and_none_apart() {
     let s = session();
     let (header, txs) = session_block();
     let l = line(&s.proof, &header, &txs);
-    let pins = [s.program_vk.as_slice(), s.root_c.as_slice(), &[3]].concat();
-    assert_eq!(exported(&pins, &l), "no unknown ZisK release");
+    let pins = [s.program_vk.as_slice(), s.root_c.as_slice(), &[2]].concat();
+    assert!(exported_with(&pins, &l, &[]).starts_with("ok "));
+    // A proof passed apart for a PLONK release is refused, not ignored.
+    assert_eq!(exported_with(&pins, &l, &s.proof), "no malformed input");
+    assert_eq!(exported_with(&pins, &l, &[0u8; 8]), "no malformed input");
+}
+
+/// Calls the exported fold check with the leaf `pins`, the `fold_root` apart, a `proof` and a `line`.
+fn exported_fold(pins: &[u8], fold_root: &[u8], proof: &[u8], line: &str) -> String {
+    let (a, b, c, d) = (
+        alloc(pins.len()),
+        alloc(fold_root.len()),
+        alloc(proof.len()),
+        alloc(line.len()),
+    );
+    unsafe {
+        std::ptr::copy_nonoverlapping(pins.as_ptr(), a, pins.len());
+        std::ptr::copy_nonoverlapping(fold_root.as_ptr(), b, fold_root.len());
+        std::ptr::copy_nonoverlapping(proof.as_ptr(), c, proof.len());
+        std::ptr::copy_nonoverlapping(line.as_ptr(), d, line.len());
+        let len = verify_fold(a, b, c, proof.len(), d, line.len());
+        let text = std::slice::from_raw_parts(answer_ptr(), len).to_vec();
+        dealloc(a, pins.len());
+        dealloc(b, fold_root.len());
+        dealloc(c, proof.len());
+        dealloc(d, line.len());
+        String::from_utf8(text).unwrap()
+    }
+}
+
+#[test]
+fn the_fold_export_takes_the_leaf_pins_and_the_fold_root_apart_and_never_accepts_yet() {
+    // I6: a fold is checked through a second export that takes the leaf pins (the program key, the root and release byte 3, as `verify_block` takes them) and the foldRoot apart.
+    // The fold check is the checkpoint slice's (the sidecar's `verifyFold` is not in this tree), so the answer is a refusal, and never `ok`.
+    let s = session();
+    let pins = stark_pins(&s);
+    let fold_root = [5u8; 32];
+    let l = "00,00";
+    assert_eq!(
+        exported_fold(&pins, &fold_root, &[1u8; 64], l),
+        NO_FOLD_CHECK
+    );
+    assert_eq!(
+        exported_fold(&pins, &fold_root, &[], l),
+        "no the proof is not available"
+    );
+    // The leaves of a fold are STARK proofs: any other release byte is refused as a leaf pin.
+    for code in [0u8, 1, 2, 4, 255] {
+        let mut p = pins.clone();
+        p[64] = code;
+        assert_eq!(
+            exported_fold(&p, &fold_root, &[1u8; 64], l),
+            "no a fold is checked under the leaf pins of a STARK range (release byte 3)",
+            "byte {code}"
+        );
+    }
+    // The pair of keys the export builds is the sidecar's own list, which it accepts: a fold range inside one STARK range with the same keys.
+    assert_eq!(
+        answer_fold(
+            pins.as_slice().try_into().unwrap(),
+            fold_root,
+            &[1u8; 64],
+            l.as_bytes()
+        ),
+        NO_FOLD_CHECK
+    );
 }
 
 // ---- Real Blake3 STARK proofs of this chain's program: PENDING ----
@@ -550,6 +678,30 @@ fn real_a_stark_of_each_block_passes_in_its_range_and_the_answer_is_the_sidecars
         use sha2::{Digest, Sha256};
         let l = format!("{}{body}", hex(&Sha256::digest(body.as_bytes())));
         assert_eq!(got, zk_sidecar::verify3(&cfg, &source, &l), "{}", c.name);
+    }
+}
+
+#[test]
+#[ignore = "pending: needs the Blake3 STARK fixtures of the measurement step"]
+fn real_release_byte_3_passes_each_block_with_the_proof_apart_and_refuses_a_changed_one() {
+    let f = real_fixtures();
+    let pins = [f.program_vk.as_slice(), f.root_c.as_slice(), &[3]].concat();
+    for c in &f.cases {
+        let got = exported_with(&pins, &header_txs(c), &c.proof);
+        assert!(got.starts_with("ok "), "{}: {got}", c.name);
+        // The same answer as the key list's one STARK key with no range.
+        assert_eq!(
+            got,
+            answer_keys(&stark_key(&f, 0, None), &c.proof, header_txs(c).as_bytes())
+        );
+        let mut changed = c.proof.clone();
+        let mid = changed.len() / 2;
+        changed[mid] ^= 1;
+        assert!(
+            exported_with(&pins, &header_txs(c), &changed).starts_with("no "),
+            "{}",
+            c.name
+        );
     }
 }
 

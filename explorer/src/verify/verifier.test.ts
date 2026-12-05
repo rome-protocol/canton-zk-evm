@@ -28,6 +28,12 @@ describe("pinBytes", () => {
     expect(pinBytes({ ...pins, zisk: "1.3.2" })[64]).toBe(1);
     expect(pinBytes({ ...pins, zisk: "1.4.0" })[64]).toBe(2);
   });
+  it("ends with 3 for the plain STARK, which only 1.4.0 has", () => {
+    const pins = { programVK: "0x" + "01".repeat(32), rootC: "0x" + "02".repeat(32), kind: "stark" as const };
+    expect(pinBytes({ ...pins, zisk: "1.4.0" })[64]).toBe(3);
+    expect(() => pinBytes({ ...pins, zisk: "1.3.2" })).toThrow("no STARK check");
+    expect(() => pinBytes(pins)).toThrow("no STARK check");
+  });
   it("refuses pins that name no release, instead of checking under 1.3.1's key", () => {
     expect(() => pinBytes({ programVK: "00".repeat(32), rootC: "00".repeat(32) })).toThrow("name no ZisK release");
     expect(() => pinBytes({ programVK: "00".repeat(32), rootC: "00".repeat(32), zisk: "" })).toThrow("not a release this check knows");
@@ -172,9 +178,25 @@ describe.skipIf(!process.env.VERIFY_WASM)("the built module, by proof kind", () 
     expect(verify.withKeys!([range("plonk", 0, null)], null, line)).toMatch(/^ok /);
   });
 
-  it("is not changed in its PLONK export by the key list: the release byte 3 is still no release there", async () => {
+  it("takes release byte 3 for the plain STARK, with the proof apart from the line, and answers as the key list's one STARK key does", async () => {
     const verify = await load();
+    const at = { programVK: pins.programVK, rootC: pins.rootC, zisk: "1.4.0", kind: "stark" as const };
+    const line = `${own.header},${own.txs}`;
+    const junk = new Uint8Array(4096).fill(7);
+    expect(verify.stark!(at, junk, line)).toBe("no the proof does not verify");
+    expect(verify.stark!(at, junk, line)).toBe(verify.withKeys!([range("stark", 0, null)], junk, line));
+    expect(verify.stark!(at, new Uint8Array(0), line)).toBe("no the proof is not available");
+    expect(verify.stark!(at, new TextEncoder().encode(proofHex), line)).toBe("no a wrapped proof is not accepted as a block's STARK");
+    // The PLONK check by the same loader is as it was.
+    expect(verify(sessionBlock, pins)).toMatch(/^ok /);
     expect(() => verify(sessionBlock, { ...pins, zisk: "1.4.1" })).toThrow("not a release this check knows");
+  });
+
+  it("takes the fold through its own export, the leaf pins and the foldRoot apart, and accepts no fold yet", async () => {
+    const verify = await load();
+    const at = { programVK: pins.programVK, rootC: pins.rootC, zisk: "1.4.0", kind: "stark" as const };
+    expect(verify.fold!(at, "ab".repeat(32), new Uint8Array(64).fill(1), "00,00")).toBe("no the fold check is not in this module");
+    expect(() => verify.fold!(at, "ab", new Uint8Array(1), "00")).toThrow("64 hex digits");
   });
 });
 
