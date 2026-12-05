@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
 //! The leaf's slots and the keys' word order (`SPEC.md` sections 3 and 4) against real proofs:
-//! this repository's first block proof, and ZisK's own leaf proofs of both candidate families,
-//! checked with ZisK's verifier. None of this depends on the fold's family.
+//! this repository's first block proof, and ZisK's own BLAKE3 leaf proof, checked with ZisK's
+//! verifier.
 
 mod common;
 
-use common::bytes32;
+use common::{bytes32, zisk_checkout, ROOT};
 use zisk_verifier::{decode_saved, vadcop_vk, verify};
+use zk_fold::family::FIXED;
 use zk_fold::*;
 
 const SESSION: &str = include_str!("../../prover/fixtures/session.txt");
@@ -42,8 +43,9 @@ fn the_leaf_layout_is_the_one_of_a_real_block_proof() {
     assert_eq!(abi[800..832], session("rootC"));
 }
 
-/// The chain's proofs today are of the Poseidon1 family: the release's root as ZisK's verifier
-/// has it compiled in, written as four big-endian words, is the rootC every one of them carries.
+/// This chain's block proofs before the switch are of ZisK's other family, Poseidon1: the
+/// release's Poseidon1 root as ZisK's verifier has it compiled in, written as four big-endian
+/// words, is the rootC every one of them carries. A real proof, so a check of the word order.
 #[test]
 fn the_root_s_word_order_is_the_release_s() {
     let release = vadcop_vk("Poseidon1", false).expect("the release's Poseidon1 key");
@@ -52,62 +54,41 @@ fn the_root_s_word_order_is_the_release_s() {
     assert!(key_words(&session("programVK")).is_some());
 }
 
-/// Each candidate family's release root has a field form, so either can be a fold key's `rootC`.
+/// The root of the release's BLAKE3 final circuit, in the same word order: the tests' and the
+/// vectors' rootC, with a field form.
 #[test]
-fn each_candidate_s_root_has_a_field_form() {
-    for family in ["blake3", "Poseidon1"] {
-        let root = vadcop_vk(family, false).unwrap_or_else(|| panic!("the release's {family} key"));
-        assert_eq!(key_words(&key_bytes(&root)), Some(root), "{family}");
-    }
+fn the_blake3_release_root_is_the_tests_root() {
+    let release = vadcop_vk(FIXED.name(), false).expect("the release's BLAKE3 key");
+    assert_eq!(release, ROOT);
+    assert_eq!(
+        key_bytes(&ROOT),
+        bytes32("edf3a1f810d95764e99c0db7affc52918f3bbc7444f222891d1675897a63cb2d")
+    );
+    assert_eq!(key_words(&key_bytes(&ROOT)), Some(ROOT));
 }
 
-/// ZisK's own leaf of each candidate family (`fib_mod`, which commits the bytes 100, 233 and 2)
-/// reports, once verified, the committed bytes packed little-endian into 32-bit slots: the
-/// packing `leaf_slots` uses.
+/// ZisK's own BLAKE3 leaf (`fib_mod`, which commits the bytes 100, 233 and 2) reports, once
+/// verified, the committed bytes packed little-endian into 32-bit slots: the packing `leaf_slots`
+/// uses. ZisK's verifier names its family as `FIXED` does.
 #[test]
-fn zisk_packs_the_committed_bytes_little_endian_in_both_candidate_families() {
-    for (file, family) in [
-        ("blake3_leaf.bin", "blake3"),
-        ("poseidon1_leaf.bin", "Poseidon1"),
-    ] {
-        let bytes = std::fs::read(fixtures_dir().join(file)).unwrap();
-        let saved = decode_saved(&bytes).unwrap();
-        assert_eq!(saved.proof.hash, family, "{file}");
-        let key = vadcop_vk(family, false).unwrap();
-        let v = verify(&saved.proof, &key).unwrap_or_else(|e| panic!("{file} verifies: {e:?}"));
-        assert_eq!(v.is_aggregate, Some(false), "{file}");
-        assert_eq!(v.outputs[0], 100 | 233 << 8 | 2 << 16, "{file}");
-        assert!(v.outputs[1..].iter().all(|&x| x == 0), "{file}");
-    }
+fn zisk_packs_the_committed_bytes_little_endian() {
+    let bytes = std::fs::read(fixtures_dir().join("blake3_leaf.bin")).unwrap();
+    let saved = decode_saved(&bytes).unwrap();
+    assert_eq!(saved.proof.hash, FIXED.name());
+    let key = vadcop_vk(FIXED.name(), false).unwrap();
+    let v = verify(&saved.proof, &key).unwrap_or_else(|e| panic!("the leaf verifies: {e:?}"));
+    assert_eq!(v.is_aggregate, Some(false));
+    assert_eq!(v.outputs[0], 100 | 233 << 8 | 2 << 16);
+    assert!(v.outputs[1..].iter().all(|&x| x == 0));
 }
 
-/// The folder `verifier/tests/fixtures` of the ZisK checkout this crate is built against, which
-/// `cargo metadata --locked` names (or `ZISK_VERIFIER_FIXTURES`).
+/// The folder `verifier/tests/fixtures` of the ZisK checkout this crate is built against (or
+/// `ZISK_VERIFIER_FIXTURES`).
 fn fixtures_dir() -> std::path::PathBuf {
     if let Ok(dir) = std::env::var("ZISK_VERIFIER_FIXTURES") {
         return dir.into();
     }
-    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-    let out = std::process::Command::new(cargo)
-        .args(["metadata", "--locked", "--format-version", "1"])
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .output()
-        .expect("cargo metadata runs");
-    assert!(out.status.success(), "cargo metadata --locked failed");
-    let meta: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    let manifest = meta["packages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|p| p["name"] == "zisk-verifier")
-        .expect("zisk-verifier is a dependency")["manifest_path"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let dir = std::path::Path::new(&manifest)
-        .parent()
-        .unwrap()
-        .join("tests/fixtures");
+    let dir = zisk_checkout().join("verifier/tests/fixtures");
     assert!(dir.is_dir(), "{} is not a folder", dir.display());
     dir
 }

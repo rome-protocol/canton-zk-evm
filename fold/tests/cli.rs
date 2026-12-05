@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
-//! The `zk-fold` command (`SPEC.md` section 11): the program as built, which has no family yet,
-//! and the same commands given a family through the seam.
+//! The `zk-fold` command (`SPEC.md` section 11): the program as built, which hashes with BLAKE3,
+//! and the same commands given another family through the seam.
 
 mod common;
 
@@ -9,7 +9,7 @@ use std::process::Command;
 
 use common::*;
 use zk_fold::cli::run;
-use zk_fold::family::{FIXED, HELD};
+use zk_fold::family::FIXED;
 use zk_fold::*;
 
 fn program(args: &[&str], stdin: &str) -> (bool, String, String) {
@@ -33,7 +33,7 @@ fn program(args: &[&str], stdin: &str) -> (bool, String, String) {
 
 fn with(family: &dyn Family, args: &[&str], stdin: &str) -> Result<String, String> {
     let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
-    run(Some(family), &args, &mut stdin.as_bytes())
+    run(family, &args, &mut stdin.as_bytes())
 }
 
 fn hashes_text(hs: &[[u8; 32]]) -> String {
@@ -41,24 +41,31 @@ fn hashes_text(hs: &[[u8; 32]]) -> String {
 }
 
 #[test]
-fn the_family_is_held_and_the_commands_that_hash_say_so() {
-    assert!(
-        FIXED.is_none(),
-        "fixing the family adds its values to vectors/acc-v1.json too"
-    );
-    let hs = hashes_text(&window(3));
+fn the_program_hashes_with_blake3_and_gives_the_reference_s_values() {
+    let hs = window(3);
+    let text = hashes_text(&hs);
+    let (ok, out, _) = program(&["family"], "");
+    assert!(ok);
+    assert_eq!(out, "blake3\n");
     let vk = hex(&key_bytes(&PVK));
     let root = hex(&key_bytes(&ROOT));
-    for args in [
-        vec!["family"],
-        vec!["free-inputs", "chain"],
-        vec!["outputs", vk.as_str(), root.as_str()],
-    ] {
-        let (ok, out, err) = program(&args, &hs);
-        assert!(!ok, "{args:?}");
-        assert_eq!(out, "");
-        assert_eq!(err.trim(), HELD, "{args:?}");
-    }
+    let (ok, out, err) = program(&["outputs", vk.as_str(), root.as_str()], &text);
+    assert!(ok, "{err}");
+    let got: Vec<u64> = out.split_whitespace().map(|x| x.parse().unwrap()).collect();
+    assert_eq!(got, window_outputs(FIXED, &hs, &PVK, &ROOT).unwrap());
+    let (ok, out, err) = program(&["free-inputs", "balanced"], &text);
+    assert!(ok, "{err}");
+    let acc = prefixes(FIXED, &hs);
+    let csv = |w: &Words| w.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
+    assert_eq!(
+        out,
+        format!(
+            "1 leaf:1 leaf:2 {} {}\n2 fold:1 leaf:3 0,0,0,0 {}\n",
+            csv(&acc[0]),
+            csv(&acc[1]),
+            csv(&acc[2])
+        )
+    );
 }
 
 #[test]
@@ -111,11 +118,7 @@ fn bad_input_is_refused() {
 
 #[test]
 fn given_a_family_the_commands_give_the_reference_s_values() {
-    for family in [
-        &StandIn as &dyn Family,
-        &Blake3Candidate,
-        &Poseidon1Candidate,
-    ] {
+    for family in [&StandIn as &dyn Family, FIXED] {
         let hs = window(5);
         let text = hashes_text(&hs);
         assert_eq!(

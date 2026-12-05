@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
 //! The layout, the accumulator, the circuit's two templates, the verifier's check and the order of
-//! the folds (`SPEC.md` sections 2 to 10). The checks that hash run over every family the tests
-//! know (`common`): the two candidates and a stand-in, none of them fixed.
+//! the folds (`SPEC.md` sections 2 to 10). The checks that hash run over the fold's family,
+//! BLAKE3, and over a stand-in (`common`), so the structure holds for any hash.
 
 mod common;
 
@@ -479,5 +479,4 @@ macro_rules! suite {
 }
 
 suite!(stand_in, StandIn);
-suite!(candidate_blake3, Blake3Candidate);
-suite!(candidate_poseidon1, Poseidon1Candidate);
+suite!(blake3, zk_fold::family::Blake3);

@@ -5,7 +5,7 @@
 //! order of the folds with their free inputs.
 //!
 //! Every value is a Goldilocks element held as its canonical `u64`. The hash the accumulator uses
-//! is a parameter, [`Family`]: the fold's family is not fixed yet ([`family::FIXED`]).
+//! is a parameter, [`Family`]; the fold's family is [`family::FIXED`], ZisK's BLAKE3.
 
 #![forbid(unsafe_code)]
 

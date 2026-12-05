@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
-//! The `zk-fold` command (`SPEC.md` section 11). The program passes it [`crate::family::FIXED`];
-//! the commands that hash answer [`crate::family::HELD`] while that is `None`.
+//! The `zk-fold` command (`SPEC.md` section 11). The program passes it [`crate::family::FIXED`].
 
 use std::io::Read;
 
-use crate::family::HELD;
 use crate::{
     free_inputs, key_words, leaf_slots, plan, prefixes, window_outputs, Family, Shape, Words,
 };
@@ -17,7 +15,7 @@ pub const USAGE: &str = "usage:
   zk-fold free-inputs chain|balanced      the free inputs of each fold: <k> <a> <b> <a's> <b's>
   zk-fold outputs <programVK> <rootC>     the 64 outputs of the window's fold
   zk-fold family                          the hash family
-The last two read the window's block hashes, one a line, from standard input.";
+free-inputs and outputs read the window's block hashes, one a line, from standard input.";
 
 fn bytes32(text: &str) -> Result<[u8; 32], String> {
     let hex = text.trim();
@@ -52,12 +50,7 @@ fn shape(name: &str) -> Result<Shape, String> {
 }
 
 /// Runs one command; `Ok` is what it prints, `Err` why it fails.
-pub fn run(
-    family: Option<&dyn Family>,
-    args: &[String],
-    input: &mut dyn Read,
-) -> Result<String, String> {
-    let held = || HELD.to_owned();
+pub fn run(family: &dyn Family, args: &[String], input: &mut dyn Read) -> Result<String, String> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let out = match args[..] {
         ["slots", hash] => line(&leaf_slots(&bytes32(hash)?), " "),
@@ -72,7 +65,6 @@ pub fn run(
         }
         ["free-inputs", s] => {
             let s = shape(s)?;
-            let family = family.ok_or_else(held)?;
             let hs = hashes(input)?;
             let folds = plan(s, hs.len()).ok_or("a window holds at least two blocks")?;
             let acc = prefixes(family, &hs);
@@ -91,13 +83,12 @@ pub fn run(
         }
         ["outputs", vk, root] => {
             let (vk, root) = (key(vk)?, key(root)?);
-            let family = family.ok_or_else(held)?;
             let hs = hashes(input)?;
             let out = window_outputs(family, &hs, &vk, &root)
                 .ok_or("a window holds at least two blocks")?;
             line(&out, " ")
         }
-        ["family"] => family.ok_or_else(held)?.name().to_owned(),
+        ["family"] => family.name().to_owned(),
         _ => return Err(USAGE.to_owned()),
     };
     Ok(out + "\n")

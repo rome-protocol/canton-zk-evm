@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
-//! Real folds made by the fold circuit on a GPU (`SPEC.md` section 13). Pending: the circuit, its
-//! family, its setup and its key are held, so these are written now and ignored until real folds
-//! exist. Run with `ZK_FOLD_REAL=<folder> cargo test --test real_fold -- --ignored`, where the
-//! folder holds:
+//! Real folds made by the fold circuit on a GPU (`SPEC.md` section 13). Pending for M2b, the first
+//! fold of real blocks with the fold circuit: the circuit, its setup and its key (the fold root)
+//! are made after this change, so these are written now and ignored until real folds exist. Run
+//! with `ZK_FOLD_REAL=<folder> cargo test --test real_fold -- --ignored`, where the folder holds:
 //!
 //! - `hashes.txt`: the window's block hashes in order, one 64-hex hash a line;
-//! - `keys.txt`: `family=<blake3|Poseidon1>`, `programVK=<64 hex>`, `rootC=<64 hex>` and
-//!   `foldRoot=<64 hex>` lines;
+//! - `keys.txt`: `programVK=<64 hex>`, `rootC=<64 hex>` and `foldRoot=<64 hex>` lines;
 //! - `fold-<k>.proof` for each k it has: a fold of the first k leaves, in any shape, as
 //!   `cargo-zisk aggregate --output` saves it;
 //! - optionally `leaf-1.proof`: the block proof of the first leaf, as `cargo-zisk prove -o` saves it.
@@ -16,11 +15,13 @@ mod common;
 
 use std::path::PathBuf;
 
-use common::{bytes32, candidate};
+use common::bytes32;
 use zisk_verifier::{decode_saved, vadcop_vk, verify};
+use zk_fold::family::FIXED;
 use zk_fold::*;
 
-const PENDING: &str = "pending: needs real folds from the fold circuit on a GPU (set ZK_FOLD_REAL)";
+const PENDING: &str =
+    "pending for M2b: needs real folds from the fold circuit on a GPU (set ZK_FOLD_REAL)";
 
 fn folder() -> PathBuf {
     std::env::var_os("ZK_FOLD_REAL").expect(PENDING).into()
@@ -39,10 +40,6 @@ fn keys_line(name: &str) -> String {
 
 fn key(name: &str) -> Words {
     key_words(&bytes32(&keys_line(name))).unwrap_or_else(|| panic!("{name} is four words below p"))
-}
-
-fn family() -> &'static dyn Family {
-    candidate(&keys_line("family"))
 }
 
 fn hashes() -> Vec<[u8; 32]> {
@@ -67,8 +64,8 @@ fn fold_outputs(k: usize) -> Outputs {
     let saved = decode_saved(&bytes).expect("a saved proof");
     assert_eq!(
         saved.proof.hash,
-        family().name(),
-        "fold-{k} is of the family keys.txt names"
+        FIXED.name(),
+        "fold-{k} is of the fold's family"
     );
     let v = verify(&saved.proof, &key("foldRoot")).expect("the fold verifies under the fold root");
     assert_eq!(v.is_aggregate, Some(true), "fold-{k} is a fold");
@@ -81,9 +78,9 @@ fn fold_outputs(k: usize) -> Outputs {
 }
 
 #[test]
-#[ignore = "pending: needs real folds from the fold circuit on a GPU (set ZK_FOLD_REAL)"]
+#[ignore = "pending for M2b: needs real folds from the fold circuit on a GPU (set ZK_FOLD_REAL)"]
 fn every_real_fold_has_the_reference_outputs_and_passes_the_check() {
-    let (f, hs, pvk, root) = (family(), hashes(), key("programVK"), key("rootC"));
+    let (f, hs, pvk, root) = (FIXED, hashes(), key("programVK"), key("rootC"));
     for k in folds() {
         let out = fold_outputs(k);
         assert_eq!(
@@ -100,9 +97,9 @@ fn every_real_fold_has_the_reference_outputs_and_passes_the_check() {
 }
 
 #[test]
-#[ignore = "pending: needs real folds from the fold circuit on a GPU (set ZK_FOLD_REAL)"]
+#[ignore = "pending for M2b: needs real folds from the fold circuit on a GPU (set ZK_FOLD_REAL)"]
 fn a_real_fold_is_refused_for_a_window_with_one_hash_changed() {
-    let (f, hs, pvk, root) = (family(), hashes(), key("programVK"), key("rootC"));
+    let (f, hs, pvk, root) = (FIXED, hashes(), key("programVK"), key("rootC"));
     let n = *folds().last().unwrap();
     let out = fold_outputs(n);
     for at in [0, n / 2, n - 1] {
@@ -117,7 +114,7 @@ fn a_real_fold_is_refused_for_a_window_with_one_hash_changed() {
 }
 
 #[test]
-#[ignore = "pending: needs real folds from the fold circuit on a GPU (set ZK_FOLD_REAL)"]
+#[ignore = "pending for M2b: needs real folds from the fold circuit on a GPU (set ZK_FOLD_REAL)"]
 fn a_real_leaf_and_a_real_fold_do_not_pass_for_each_other() {
     let leaf = std::fs::read(folder().join("leaf-1.proof"))
         .unwrap_or_else(|_| panic!("{PENDING}: no leaf-1.proof"));
@@ -129,7 +126,7 @@ fn a_real_leaf_and_a_real_fold_do_not_pass_for_each_other() {
     let n = folds()[0];
     let fold = std::fs::read(folder().join(format!("fold-{n}.proof"))).unwrap();
     let fold = decode_saved(&fold).unwrap().proof;
-    let release = vadcop_vk(family().name(), false).unwrap();
+    let release = vadcop_vk(FIXED.name(), false).unwrap();
     assert!(
         verify(&fold, &release).is_err(),
         "a fold under the release's leaf key"

@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
-//! A candidate family's in-circuit hash against the reference (`SPEC.md` section 13):
-//! `circuit/step_<family>.circom` computes one step of the accumulator with the circom library's
-//! own `LinearHash` of that family, and its witness, computed by ZisK's witness code, must give the
-//! reference's step with the same family on every input. `tests/circuit_check.sh` builds the
-//! circuit with a ZisK install and runs this test, which is ignored otherwise (`ZK_FOLD_CIRCUIT`
-//! names the program that runs the circuit, `ZK_FOLD_FAMILY` the family).
+//! The in-circuit hash against the reference (`SPEC.md` section 13): `circuit/step_blake3.circom`
+//! computes one step of the accumulator with the circom library's own BLAKE3 `LinearHash`, and its
+//! witness, computed by ZisK's witness code, must give the reference's step on every input.
+//! `tests/circuit_check.sh` builds the circuit with a ZisK install and runs this test, which is
+//! ignored otherwise (`ZK_FOLD_CIRCUIT` names the program that runs the circuit).
 
 mod common;
 
@@ -13,6 +12,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 
 use common::*;
+use zk_fold::family::FIXED;
 use zk_fold::*;
 
 /// Every step of the test windows, and steps over values a leaf never carries (a fold's
@@ -40,7 +40,7 @@ fn inputs(f: &dyn Family) -> Vec<(Words, Outputs)> {
 #[ignore = "needs a ZisK install: run fold/tests/circuit_check.sh"]
 fn the_circuit_s_step_gives_the_reference_s() {
     let program = std::env::var("ZK_FOLD_CIRCUIT").expect("ZK_FOLD_CIRCUIT names the program");
-    let f = candidate(&std::env::var("ZK_FOLD_FAMILY").expect("ZK_FOLD_FAMILY names the family"));
+    let f = FIXED;
     let mut child = Command::new(program)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

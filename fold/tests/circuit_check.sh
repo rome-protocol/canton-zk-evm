@@ -2,15 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rome Protocol
 #
-# Checks one candidate family's in-circuit hash against the reference, on the CPU (fold/SPEC.md
-# section 13). It compiles tests/circuit/step_<family>.circom (one step of the accumulator, with the
-# circom library's own LinearHash of that family) with ZisK's circom, builds its witness library the
-# way ZisK's setup builds one (the Goldilocks sources and ZisK's witness helpers in one folder, the
-# circuit's C++ as verifier.cpp, then `make witness`), and runs the ignored test in tests/circuit.rs
-# against it. It fixes no family: it is run for each candidate. Nothing is installed; everything is
-# built in a temporary folder.
+# Checks the fold's in-circuit hash against the reference, on the CPU (fold/SPEC.md section 13). It
+# compiles tests/circuit/step_blake3.circom (one step of the accumulator, with the circom library's
+# own BLAKE3 LinearHash) with ZisK's circom, builds its witness library the way ZisK's setup builds
+# one (the Goldilocks sources and ZisK's witness helpers in one folder, the circuit's C++ as
+# verifier.cpp, then `make witness`), and runs the ignored test in tests/circuit.rs against it.
+# Nothing is installed; everything is built in a temporary folder.
 #
-# Usage: fold/tests/circuit_check.sh <ZisK bin folder> poseidon1|blake3
+# Usage: fold/tests/circuit_check.sh <ZisK bin folder>
 #   The folder is the `bin` folder of a ZisK install of the release in PINS, which holds
 #   setup/circom (ZisK's circom and its witness helpers),
 #   setup/stark-recurser/stark2circom/circom_verifier/circuits.gl (the circom library) and
@@ -19,13 +18,8 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
-zisk=${1:?usage: $0 <ZisK bin folder> poseidon1|blake3}
-family=${2:?usage: $0 <ZisK bin folder> poseidon1|blake3}
-case $family in
-  poseidon1) name=Poseidon1 ;;
-  blake3) name=blake3 ;;
-  *) echo "no candidate family named $family" >&2; exit 2 ;;
-esac
+zisk=${1:?usage: $0 <ZisK bin folder>}
+family=blake3
 helpers=$zisk/setup/circom
 library=$zisk/setup/stark-recurser/stark2circom/circom_verifier/circuits.gl
 goldilocks=$zisk/pil2-stark/src/goldilocks/src
@@ -64,5 +58,5 @@ exec "$work/run_witness" "$work/step.so" "$work/step_${family}_cpp/step_$family.
 EOF
 chmod +x "$work/run"
 
-ZK_FOLD_CIRCUIT="$work/run" ZK_FOLD_FAMILY="$name" cargo test --locked --manifest-path "$here/../Cargo.toml" \
+ZK_FOLD_CIRCUIT="$work/run" cargo test --locked --manifest-path "$here/../Cargo.toml" \
   --test circuit -- --ignored --nocapture
