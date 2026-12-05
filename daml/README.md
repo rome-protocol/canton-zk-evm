@@ -429,6 +429,8 @@ On DevNet, 0.4.0 (package id `4f57b2ae083bf65b23d90f90aca64bab42ba4269a16c77a023
 | `splice-test-token-v1` | 1.0.1 | `da294b5651ed00af8565fd31351d0c1d8778f10393d250e32c9844311f681436` | 2026-11-23 |
 | `canton-zk-evm` | 0.6.0 | `7fb03e1d1a1d421246dcb1a41e48f749363adeb5b834fcf060cf1a4940b52a3c` | 2026-11-23 18:25:51 UTC |
 | `canton-zk-evm` | 0.7.0 | `89f8c8b255d0cf15af5e71e544ee185ec20c185c681458ffb9a3a73459cf4133` | 2026-11-30 15:23:11 UTC |
+| `ostia-seat` | 1.0.0 | `9a556d36e5800353941af6b95f85300ccda840c7fa4ccfb95dbdf7bc086cf3a2` | 2026-12-05 12:55:20 UTC |
+| `canton-zk-evm` | 0.9.0 | `c3064cc5b37d30dd17f2bcff75cce934af15e2f6721fa88ad94c149c9e1b8908` | 2026-12-05 13:21:57 UTC |
 
 ### The gas cap
 
