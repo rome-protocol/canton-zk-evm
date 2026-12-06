@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
-//! `verifyFold` on REAL folds, with no stand-in installed. Pending until the first fold of real
-//! blocks with the fold circuit exists (a GPU run), so every test is ignored. Run with
-//! `ZK_FOLD_REAL=<folder> cargo test --test fold_real -- --ignored`, the folder having the shape
-//! `fold/tests/real_fold.rs` documents: `hashes.txt` (the window's block hashes in order, one 64-hex
-//! hash a line), `keys.txt` (`programVK=`, `rootC=` and `foldRoot=` lines, 64 hex each),
-//! `fold-<k>.proof` for each `k` it has (a fold of the first `k` leaves, as `cargo-zisk aggregate
-//! --output` saves it) and optionally `leaf-1.proof` (the block proof of the first leaf).
+//! `verifyFold` on REAL folds of live blocks, with no stand-in installed. They read the folder
+//! `fold/tests/fixtures/real` (a small one, made by the fold circuit on a GPU), or the folder
+//! `ZK_FOLD_REAL` names, of the shape `fold/tests/real_fold.rs` documents: `hashes.txt` (the
+//! window's block hashes in order, one 64-hex hash a line), `keys.txt` (`programVK=`, `rootC=` and
+//! `foldRoot=` lines, 64 hex each, and `first=`, the number of the window's first block, 1 when
+//! absent), `fold-<k>.proof` for each `k` it has (a fold of the first `k` leaves, as `cargo-zisk
+//! aggregate --output` saves it) and optionally `leaf-1.proof` (the block proof of the first leaf).
 
 mod common;
 
@@ -16,13 +16,23 @@ use std::path::PathBuf;
 use zk_sidecar::stark::check_leaf;
 use zk_sidecar::{verify_fold, Config, Key};
 
-const PENDING: &str =
-    "pending until the first real folds: needs real folds from the fold circuit (set ZK_FOLD_REAL)";
-/// The first block of the window: the range of the keys starts at 1.
-const FIRST: u64 = 1;
+const MISSING: &str = "no fold in the folder";
 
 fn folder() -> PathBuf {
-    std::env::var_os("ZK_FOLD_REAL").expect(PENDING).into()
+    std::env::var_os("ZK_FOLD_REAL")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fold/tests/fixtures/real")
+        })
+}
+
+/// The first block of the window, which the range of the keys starts at (`first=` in keys.txt).
+fn first() -> u64 {
+    std::fs::read_to_string(folder().join("keys.txt"))
+        .unwrap()
+        .lines()
+        .find_map(|l| l.strip_prefix("first="))
+        .map_or(1, |v| v.trim().parse().unwrap())
 }
 
 fn key(name: &str) -> [u8; 32] {
@@ -47,26 +57,45 @@ fn folds() -> Vec<usize> {
     let ks: Vec<usize> = (2..=hashes().len())
         .filter(|k| folder().join(format!("fold-{k}.proof")).exists())
         .collect();
-    assert!(!ks.is_empty(), "{PENDING}: no fold-<k>.proof in the folder");
+    assert!(!ks.is_empty(), "{MISSING}: no fold-<k>.proof in the folder");
     ks
 }
 
 fn cfg() -> Config {
     let (vk, rc, fold) = (key("programVK"), key("rootC"), key("foldRoot"));
     Config::with_keys(vec![
-        Key::stark(vk, rc).from_block(FIRST),
-        Key::fold(vk, rc, fold).from_block(FIRST),
+        Key::stark(vk, rc).from_block(first()),
+        Key::fold(vk, rc, fold).from_block(first()),
     ])
     .unwrap()
 }
 
 fn line(count: u64, proof: &[u8], hs: &[[u8; 32]], fold_root: &[u8; 32]) -> String {
+    line_keys(
+        count,
+        proof,
+        hs,
+        &key("programVK"),
+        &key("rootC"),
+        fold_root,
+    )
+}
+
+fn line_keys(
+    count: u64,
+    proof: &[u8],
+    hs: &[[u8; 32]],
+    program_vk: &[u8; 32],
+    root_c: &[u8; 32],
+    fold_root: &[u8; 32],
+) -> String {
     let proof_hex = hex(proof);
+    let first = first();
     let body = format!(
-        "{:020}{FIRST:010}{count:010}{}{}{}{:010}{proof_hex}{}",
+        "{:020}{first:010}{count:010}{}{}{}{:010}{proof_hex}{}",
         1,
-        hex(&key("programVK")),
-        hex(&key("rootC")),
+        hex(program_vk),
+        hex(root_c),
         hex(fold_root),
         proof_hex.len(),
         hs.iter().map(|h| hex(h)).collect::<String>()
@@ -79,23 +108,27 @@ fn proof(k: usize) -> Vec<u8> {
 }
 
 #[test]
-#[ignore = "pending until the first real folds (set ZK_FOLD_REAL)"]
 fn every_real_fold_is_ok_for_its_window() {
     let (hs, root) = (hashes(), key("foldRoot"));
     for k in folds() {
+        let t = std::time::Instant::now();
         let answer = verify_fold(&cfg(), &line(k as u64, &proof(k), &hs[..k], &root));
+        eprintln!(
+            "verifyFold fold-{k}: {:.1} ms",
+            t.elapsed().as_secs_f64() * 1e3
+        );
         let want = format!(
-            "ok {} {} {} {FIRST} {k}",
+            "ok {} {} {} {} {k}",
             hex(&key("programVK")),
             hex(&key("rootC")),
-            hex(&root)
+            hex(&root),
+            first()
         );
         assert_eq!(answer, want, "fold-{k}");
     }
 }
 
 #[test]
-#[ignore = "pending until the first real folds (set ZK_FOLD_REAL)"]
 fn a_real_fold_is_no_for_a_window_with_one_hash_changed_or_another_count() {
     let (hs, root) = (hashes(), key("foldRoot"));
     let k = *folds().last().unwrap();
@@ -114,7 +147,6 @@ fn a_real_fold_is_no_for_a_window_with_one_hash_changed_or_another_count() {
 }
 
 #[test]
-#[ignore = "pending until the first real folds (set ZK_FOLD_REAL)"]
 fn a_real_fold_does_not_verify_under_another_fold_root() {
     let hs = hashes();
     let k = folds()[0];
@@ -122,8 +154,8 @@ fn a_real_fold_does_not_verify_under_another_fold_root() {
     other[31] ^= 1;
     let (vk, rc) = (key("programVK"), key("rootC"));
     let cfg = Config::with_keys(vec![
-        Key::stark(vk, rc).from_block(FIRST),
-        Key::fold(vk, rc, other).from_block(FIRST),
+        Key::stark(vk, rc).from_block(first()),
+        Key::fold(vk, rc, other).from_block(first()),
     ])
     .unwrap();
     let answer = verify_fold(&cfg, &line(k as u64, &proof(k), &hs[..k], &other));
@@ -131,12 +163,43 @@ fn a_real_fold_does_not_verify_under_another_fold_root() {
 }
 
 #[test]
-#[ignore = "pending until the first real folds (set ZK_FOLD_REAL)"]
+fn a_real_fold_is_no_for_another_program_key_or_root() {
+    let hs = hashes();
+    let k = folds()[0];
+    let (vk, rc, fold) = (key("programVK"), key("rootC"), key("foldRoot"));
+    let (mut other_vk, mut other_rc) = (vk, rc);
+    other_vk[31] ^= 1;
+    other_rc[31] ^= 1;
+    // The sidecar trusts the other key as well, so the answer comes from the window's check.
+    for (vk2, rc2) in [(other_vk, rc), (vk, other_rc)] {
+        let cfg = Config::with_keys(vec![
+            Key::stark(vk2, rc2).from_block(first()),
+            Key::fold(vk2, rc2, fold).from_block(first()),
+        ])
+        .unwrap();
+        let answer = verify_fold(
+            &cfg,
+            &line_keys(k as u64, &proof(k), &hs[..k], &vk2, &rc2, &fold),
+        );
+        assert_eq!(
+            answer,
+            "no the folded proof was made for another program key or root"
+        );
+    }
+    // And a sidecar that trusts only the real keys has no key for the other one.
+    let answer = verify_fold(
+        &cfg(),
+        &line_keys(k as u64, &proof(k), &hs[..k], &other_vk, &rc, &fold),
+    );
+    assert!(answer.starts_with("no "), "{answer}");
+}
+
+#[test]
 fn a_real_leaf_and_a_real_fold_are_not_taken_for_each_other() {
     let hs = hashes();
     let k = folds()[0];
     let leaf = std::fs::read(folder().join("leaf-1.proof"))
-        .unwrap_or_else(|_| panic!("{PENDING}: no leaf-1.proof"));
+        .unwrap_or_else(|_| panic!("{MISSING}: no leaf-1.proof"));
     let answer = verify_fold(&cfg(), &line(k as u64, &leaf, &hs[..k], &key("foldRoot")));
     assert_eq!(answer, "no a block proof is not accepted as a folded proof");
     assert_eq!(

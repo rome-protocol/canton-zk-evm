@@ -30,6 +30,15 @@ jobs:
       - run: rustup target add wasm32-unknown-unknown
       - run: cargo build --locked --lib --target wasm32-unknown-unknown
 
+  # The helpers of the M2b measurement (fold/tests/m2b): which blocks form a window, the fold plan, the soundness terms.
+  m2b:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - run: python3 -m unittest discover -s fold/tests/m2b -p 'test_*.py' -v
+      - run: node --check fold/tests/m2b/wasm_verify.mjs
+      - run: fold/tests/m2b/run_check.sh
+
   # The renderer the circuit check uses (tests/recurser_check.sh, on a CPU host with ZisK).
   render:
     runs-on: ubuntu-latest
@@ -53,4 +62,4 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-      - run: shellcheck fold/tests/*.sh prover/fold-setup.sh
+      - run: shellcheck fold/tests/*.sh fold/tests/m2b/*.sh prover/fold-setup.sh

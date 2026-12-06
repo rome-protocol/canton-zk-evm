@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rome Protocol
 #
-# Real folds of real leaves with the fold circuit, on a GPU (fold/SPEC.md section 13). Pending until
-# the first fold of real blocks with the fold circuit: it needs real BLAKE3 block proofs, the setup
-# prover/fold-setup.sh made, and a GPU. It folds windows of 2, 3 and 8 leaves as a chain and as a
+# Real folds of real leaves with the fold circuit, on a GPU (fold/SPEC.md section 13), one process at a
+# time (`cargo-zisk aggregate`). The measurement on live leaves through the resident worker is
+# tests/m2b/run.sh. It needs real BLAKE3 block proofs, the setup prover/fold-setup.sh made, and a GPU. It folds windows of 2, 3 and 8 leaves as a chain and as a
 # balanced tree, with the free inputs `zk-fold free-inputs` gives, checks that the circuit refuses
 # a leaf of another program and a leaf given another accumulator, and leaves the folds where
 # tests/real_fold.rs reads them (run it with ZK_FOLD_REAL=<work>/real-chain and <work>/real-balanced).
