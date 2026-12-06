@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The switch from the PLONK proof to the STARK proof, on the real network (the local one: the pinned Canton with three participants, the real reth through
 # network/reth/launch.sh with discovery off, the real builder, the real sidecar). What is real and what is not:
-#   real:      reth, Canton, the Daml packages 0.8.0 and 0.9.0 (0.8.0 rebuilt from its commit), the builder (both pools, the archive put, the push, the shadow job),
+#   real:      reth, Canton, the Daml packages 0.8.0 and 0.9.0 (each rebuilt from its commit), the builder (both pools, the archive put, the push, the shadow job),
 #              the sidecar for `legs`, and the sidecar's proof store (the put route the builder pushes to and the read route) in the run beside the chain; and,
 #              with no Canton, the sidecar's `verify3` on the REAL Blake3 STARK fixtures of prover/fixtures/stark-blake3 (stage 0).
 #   stand-in:  the proofs (no GPU), so the sidecar's cryptographic check: tests/demo_proof_sidecar.py answers `verify2` and `verify3` in front of the real
@@ -43,6 +43,8 @@ mkdir -p "$NET/logs" "$FAKE_ARCHIVE_DIR/leaf" "$LINES_DIR"
 : > "$FAKE_LOG"; : > "$FAKE_LOG.refused"; : > "$FAKE_LOG.proofs"; : > "$DEMO_PROVE_LOG"
 LIVE_PACKAGE_ID_0_8_0=efd42935cf30d390728a79a683e0fca7497ffdd04b92601bb775a4814141c94e   # 0.8.0, as the daml workflow says
 REF_V0_8_0=1de83fa9348c6f434fd166cc4d65dde279d2c47f                                         # the commit of 0.8.0 (no tag)
+LIVE_PACKAGE_ID_0_9_0=c3064cc5b37d30dd17f2bcff75cce934af15e2f6721fa88ad94c149c9e1b8908   # 0.9.0, as the daml workflow says
+REF_V0_9_0=5139c8147863ac9b2b9b5edbfb8e3d13647825b5                                         # the commit of 0.9.0 (no tag)
 fail() { echo "FAIL: $*" >&2; exit 1; }
 step() { echo "== $* ($(date -u +%T))"; }
 is() { [ "$1" = "$2" ] || fail "$3: got $1, expected $2"; }
@@ -59,6 +61,7 @@ cleanup() {
   for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done
   "$ROOT/network/reth/stop.sh" || true
   git -C "$ROOT" worktree remove --force "$WORK/v0.8.0" 2>/dev/null || true
+  git -C "$ROOT" worktree remove --force "$WORK/v0.9.0" 2>/dev/null || true
   rm -rf "${WORK:?}"
 }
 trap cleanup EXIT
@@ -170,7 +173,7 @@ rpc eth_chainId >/dev/null || fail "reth does not answer"
 GENESIS_HASH=$(rpc eth_getBlockByNumber '"0x0",false' | jq -r .hash)
 GENESIS_STATE_ROOT=$(rpc eth_getBlockByNumber '"0x0",false' | jq -r .stateRoot)
 
-step "the two DARs: 0.8.0 from its commit, and 0.9.0 from this source, with the pinned Daml compiler"
+step "the two DARs: 0.8.0 and 0.9.0, each from its commit, with the pinned Daml compiler"
 tools=$("$ROOT/network/canton/fetch.sh")
 CANTON_JAR=$(sed -n 's/^CANTON_JAR=//p' <<<"$tools")
 export CZE_TOOLS_DIR=${CZE_TOOLS_DIR:-$CZE_STATE_DIR/tools}
@@ -179,11 +182,14 @@ git -C "$ROOT" worktree add --detach "$WORK/v0.8.0" "$REF_V0_8_0" >/dev/null 2>&
 grep -qx 'version: 0.8.0' "$WORK/v0.8.0/daml/daml.yaml" || fail "the commit of 0.8.0 is not version 0.8.0"
 OLD_DAR=$WORK/old.dar; NEW_DAR=$WORK/new.dar
 cp "$("$WORK/v0.8.0/network/canton/build-dar.sh")" "$OLD_DAR"
-cp "$("$ROOT/network/canton/build-dar.sh")" "$NEW_DAR"
-grep -qx 'version: 0.9.0' "$ROOT/daml/daml.yaml" || fail "this source is not version 0.9.0"
+git -C "$ROOT" cat-file -e "$REF_V0_9_0^{commit}" 2>/dev/null || git -C "$ROOT" fetch --no-tags --depth=1 origin "$REF_V0_9_0"
+git -C "$ROOT" worktree add --detach "$WORK/v0.9.0" "$REF_V0_9_0" >/dev/null 2>&1
+grep -qx 'version: 0.9.0' "$WORK/v0.9.0/daml/daml.yaml" || fail "the commit of 0.9.0 is not version 0.9.0"
+cp "$("$WORK/v0.9.0/network/canton/build-dar.sh")" "$NEW_DAR"
 OLD=$("$ROOT/network/canton/dar-id.sh" "$OLD_DAR" | sed -n 's/^package_id=//p')
 NEW=$("$ROOT/network/canton/dar-id.sh" "$NEW_DAR" | sed -n 's/^package_id=//p')
 is "$OLD" "$LIVE_PACKAGE_ID_0_8_0" "the package id of 0.8.0 as rebuilt from its commit"
+is "$NEW" "$LIVE_PACKAGE_ID_0_9_0" "the package id of 0.9.0 as rebuilt from its commit"
 [[ $NEW =~ ^[0-9a-f]{64}$ ]] || fail "no package id for the 0.9.0 DAR: $NEW"
 [ "$NEW" != "$OLD" ] || fail "0.9.0 has the package id of 0.8.0"
 echo "0.8.0 is $OLD, 0.9.0 is $NEW"
