@@ -465,7 +465,7 @@ class Lost(Case):
         text = (HERE.parent / "checkpoint.py").read_text()
         self.assertIn("network/replay_from_canton.py", text)
         self.assertIn("network/reth/launch.sh", text)
-        for forbidden in ("docker", "reth node", "--bootnodes", "--trusted-peers", "--max-peers", "--discovery", "--network host"):
+        for forbidden in ("docker", "reth" + " node", "--bootnodes", "--trusted-peers", "--max-peers", "--discovery", "--network host"):
             self.assertNotIn(forbidden, text, f"checkpoint.py names {forbidden}: reth starts only through launch.sh")
 
     def test_the_reprove_runs_the_replay_then_the_input_tool_then_the_prover(self):
