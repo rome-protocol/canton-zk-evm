@@ -40,6 +40,7 @@ cat > "$T/zisk/bin/cargo-zisk" << 'STUB'
 # and prints noise on stdout.
 set -euo pipefail
 echo "cargo-zisk $*" >> "$STUB_LOG"
+echo "where $PWD target=[${CARGO_TARGET_DIR:-}] build_target=[${CARGO_BUILD_TARGET_DIR:-}]" >> "$STUB_LOG"
 [ "${1:-}" = remote ] && [ "${2:-}" = aggregate ] || exit 0
 out=; a=; b=; fa=; fb=; shift 2
 while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift ;; --proof-a) a=$2; shift ;; --proof-b) b=$2; shift ;; --free-inputs-a) fa=$2; shift ;; --free-inputs-b) fb=$2; shift ;; esac; shift; done
@@ -60,15 +61,34 @@ if [ -n "${STUB_BIG:-}" ]; then head -c 1048577 /dev/zero > "$out"; exit 0; fi
 STUB
 cat > "$T/zisk/bin/curl" << 'STUB'
 #!/usr/bin/env bash
-# Serves $FAKE_REMOTE/<path after $FAKE_BASE>; records every call. Like a server that ignores --max-filesize.
+# Serves $FAKE_REMOTE/<path after $FAKE_BASE> with status 200, 404 for a file it has not, and prints the status for -w like curl does (no -f:
+# an error status is not an exit code). Like a server that ignores --max-filesize. STUB_CURL: a status for every request, "timeout" (exit 28,
+# status 000) or "toobig" (exit 63).
 set -euo pipefail
 echo "curl $*" >> "$STUB_LOG"
-out=; url=
-while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift ;; --proto | --proto-redir | --max-filesize | --max-time) shift ;; -*) ;; *) url=$1 ;; esac; shift; done
+out=; url=; w=; fflag=
+while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift ;; -w) w=$2; shift ;; --proto | --proto-redir | --max-filesize | --max-time) shift ;; --*) ;; -*f*) fflag=1 ;; -*) ;; *) url=$1 ;; esac; shift; done
+# -f makes an error status an exit 22 (404 and 500 alike), which is why the script must not use it.
+say() { [ -z "$w" ] || printf '%s' "$1"; if [ -n "$fflag" ] && [ "$1" -ge 400 ] 2> /dev/null; then exit 22; fi; }
+case "${STUB_CURL:-}" in
+  timeout) say 000; exit 28 ;;
+  toobig) head -c 100 /dev/zero > "$out"; say 200; exit 63 ;;
+  "") ;;
+  *) echo "server error" > "$out"; say "$STUB_CURL"; exit 0 ;;
+esac
 f=$FAKE_REMOTE/${url#"$FAKE_BASE"/}
-[ -f "$f" ] || exit 22
+if [ ! -f "$f" ]; then echo "not found" > "$out"; say 404; exit 0; fi
 cp "$f" "$out"
+say 200
 STUB
+# Record where the script writes with cp and mv (the stand-ins' folder is first on PATH).
+for tool in cp mv; do
+  cat > "$T/zisk/bin/$tool" << STUB
+#!/usr/bin/env bash
+echo "$tool \$*" >> "\${STUB_LOG:-/dev/null}"
+exec "$(command -v "$tool")" "\$@"
+STUB
+done
 chmod +x "$T"/zisk/bin/*
 BASE=https://archive.example.test/ostia
 
@@ -110,6 +130,20 @@ grep -q "^operands $A1 $L1\$" "$T/log" || fail "the operands reached cargo-zisk 
 [ "$(cat "$T/stdout")" = "$(sha "$T/out")" ] || fail "the printed hash is not the SHA-256 of the output file"
 [[ $(cat "$T/stdout") =~ ^[0-9a-f]{64}$ ]] || fail "the printed line is not 64 lowercase hex characters"
 [ "$(cat "$T/out")" = "$(printf 'fold of\nfold accumulator bytesleaf one bytes')" ] || fail "the output file is not the aggregate's result"
+grep -q "^where $PROGS target=\[\] build_target=\[\]\$" "$T/log" || fail "the call does not run from the setup's programs folder with the cargo target directories unset: $(grep '^where' "$T/log")"
+[[ $call == *" -a $PROGS/aggregations/ostia_fold.toml "* ]] || fail "the aggregation path is not absolute: $call"
+# a caller with the cargo target directories set gets the same call
+ENVS=("CARGO_TARGET_DIR=/elsewhere" "CARGO_BUILD_TARGET_DIR=/elsewhere2")
+run "$T/out" "fold:$A1" "leaf:$L1" || fail "the fold failed with the cargo target directories set"
+grep -q "^where $PROGS target=\[\] build_target=\[\]\$" "$T/log" || fail "the cargo target directories reached cargo-zisk: $(grep '^where' "$T/log")"
+ENVS=()
+# a relative aggregation path (from another folder) is made absolute
+( cd "$PROGS/.." && ENVS=("CZE_FOLD_AGG_TOML=progs/aggregations/ostia_fold.toml") && run "$T/out" "fold:$A1" "leaf:$L1" ) || fail "a relative CZE_FOLD_AGG_TOML failed"
+[[ $(grep '^cargo-zisk remote' "$T/log") == *" -a $PROGS/aggregations/ostia_fold.toml "* ]] || fail "a relative aggregation path reached cargo-zisk as is: $(grep '^cargo-zisk' "$T/log")"
+# <out> is written through a temporary file and moved into place, never in place
+run "$T/out" "fold:$A1" "leaf:$L1" || fail "the fold failed"
+grep -q "^mv .* $T/out\$" "$T/log" || fail "<out> was not moved into place: $(grep '^mv\|^cp' "$T/log")"
+! grep -q "^cp .* $T/out\$" "$T/log" || fail "<out> was written in place"
 # the order is kept when the operands are swapped
 run "$T/out" "leaf:$L1" "fold:$A1" || fail "the swapped fold failed"
 grep -q "^operands $L1 $A1\$" "$T/log" || fail "swapped operands were reordered"
@@ -124,7 +158,7 @@ for bad in "" "leaf:$L1" "leaf:$L1 leaf:$L2 leaf:$L2" "leaf:xyz leaf:$L2" "blob:
 done
 if run; then fail "a call with no arguments was accepted"; fi
 # the free inputs: four decimal u64 per side, both given
-for bad in "" "1,2,3" "1,2,3,4,5" "1,2,3,x" "1,2,3,-4" "1 2 3 4" "1,2,3,18446744073709551616" "1,2,3,99999999999999999999999" "1,2,3,"; do
+for bad in "" "1,2,3" "1,2,3,4,5" "1,2,3,x" "1,2,3,-4" "1 2 3 4" "1,2,3,18446744073709551616" "1,2,3,99999999999999999999999" "1,2,3,100000000000000000000" "1,2,3,"; do
   FREE=(--free-a "$bad" --free-b "$FREE_B")
   if run "$T/out" "leaf:$L1" "leaf:$L2"; then fail "--free-a '$bad' was accepted"; fi
   FREE=(--free-a "$FREE_A" --free-b "$bad")
@@ -137,9 +171,44 @@ FREE=(--free-a "$FREE_A" --free-b "$FREE_B")
 # the largest u64 and leading zeros are fine
 FREE=(--free-a "18446744073709551615,0,00,1" --free-b "0000000000000000000000,0,0,0"); run "$T/out" "leaf:$L1" "leaf:$L2" || { cat "$T/stderr" >&2; fail "valid free inputs were refused"; }
 FREE=(--free-a "$FREE_A" --free-b "$FREE_B")
-if run "$T/out" "leaf:$L1" "leaf:$(printf '0%.0s' {1..64})"; then fail "a missing operand was accepted"; fi
-[ ! -s "$T/stdout" ] && [ ! -e "$T/out" ] && [ "$(agg_calls)" = 0 ] || fail "a missing operand printed, wrote or aggregated"
+run_rc() { rc=0; run "$@" || rc=$?; }
+ZERO=$(printf '0%.0s' {1..64})
+ONE=$(printf '1%.0s' {1..64})
+# an operand in no copy: `missing` on stdout, exit 4, nothing aggregated
+run_rc "$T/out" "leaf:$L1" "leaf:$ZERO"
+[ "$rc" = 4 ] || fail "a missing operand did not exit 4 (exit $rc)"
+[ "$(cat "$T/stdout")" = "missing leaf:$ZERO" ] || fail "stdout is not the missing line: $(cat "$T/stdout")"
+[ ! -e "$T/out" ] && [ "$(agg_calls)" = 0 ] || fail "a missing operand wrote or aggregated"
 grep -q "no source holds leaf:" "$T/stderr" || fail "the refusal of a missing operand does not name it: $(cat "$T/stderr")"
+# both operands in no copy: both are named, in order
+run_rc "$T/out" "fold:$ONE" "leaf:$ZERO"
+[ "$rc" = 4 ] || fail "two missing operands did not exit 4 (exit $rc)"
+[ "$(cat "$T/stdout")" = "$(printf 'missing fold:%s\nmissing leaf:%s' "$ONE" "$ZERO")" ] || fail "stdout is not both missing lines: $(cat "$T/stdout")"
+[ ! -e "$T/out" ] && [ "$(agg_calls)" = 0 ] || fail "two missing operands wrote or aggregated"
+# the left one missing, the right one held: only the left is named
+run_rc "$T/out" "leaf:$ZERO" "leaf:$L1"
+[ "$rc" = 4 ] && [ "$(cat "$T/stdout")" = "missing leaf:$ZERO" ] || fail "a missing left operand: exit $rc, stdout $(cat "$T/stdout")"
+# no read base: a miss is certain too
+ENVS=("CZE_ARCHIVE_READ_BASE=")
+run_rc "$T/out" "leaf:$L1" "leaf:$ZERO"
+[ "$rc" = 4 ] && [ "$(cat "$T/stdout")" = "missing leaf:$ZERO" ] || fail "a missing operand with no read base: exit $rc, stdout $(cat "$T/stdout")"
+ENVS=()
+# a read base that does not answer 404 leaves the question open: exit 1, no missing line, nothing aggregated
+for mode in 500 503 403 timeout; do
+  ENVS=("STUB_CURL=$mode")
+  run_rc "$T/out" "leaf:$L1" "leaf:$ZERO"
+  [ "$rc" = 1 ] || fail "a read base answering '$mode' did not exit 1 (exit $rc)"
+  ! grep -q '^missing' "$T/stdout" && [ ! -s "$T/stdout" ] && [ ! -e "$T/out" ] && [ "$(agg_calls)" = 0 ] || fail "a read base answering '$mode' printed, wrote or aggregated: $(cat "$T/stdout")"
+  # both operands asked of the read base: still exit 1 and nothing named
+  run_rc "$T/out" "leaf:$ZERO" "leaf:$ONE"
+  [ "$rc" = 1 ] && [ ! -s "$T/stdout" ] || fail "an operand not known beside one not known gave exit $rc, stdout $(cat "$T/stdout")"
+done
+ENVS=()
+# a wrong-bytes copy and an oversize copy count as missing
+ENVS=("STUB_CURL=toobig")
+run_rc "$T/out" "leaf:$L1" "leaf:$ZERO"
+[ "$rc" = 4 ] && [ "$(cat "$T/stdout")" = "missing leaf:$ZERO" ] || fail "an oversize copy at the read base: exit $rc, stdout $(cat "$T/stdout")"
+ENVS=()
 
 # ---- the order of the sources: local archive, then the cache, then the read base -----------------------------------------------------
 reset
@@ -181,8 +250,9 @@ grep -q "^operands $L1 $L2\$" "$T/log" || fail "corrupt bytes reached cargo-zisk
 reset
 mkdir -p "$T/remote/leaf/${L1:0:2}"; printf 'not the proof' > "$T/remote/leaf/${L1:0:2}/$L1"
 put "$T/archive" leaf leaf2
-if run "$T/out" "leaf:$L1" "leaf:$L2"; then fail "bytes that do not match the hash were accepted from the read base"; fi
-[ "$(agg_calls)" = 0 ] && [ ! -e "$T/out" ] && [ ! -s "$T/stdout" ] || fail "a wrong-hash operand was aggregated, written or printed"
+run_rc "$T/out" "leaf:$L1" "leaf:$L2"
+[ "$rc" = 4 ] && [ "$(cat "$T/stdout")" = "missing leaf:$L1" ] || fail "bytes that do not match the hash at the read base: exit $rc, stdout $(cat "$T/stdout")"
+[ "$(agg_calls)" = 0 ] && [ ! -e "$T/out" ] || fail "a wrong-hash operand was aggregated or written"
 [ -z "$(find "$T/state" -type f 2> /dev/null)" ] || fail "a wrong-hash operand was cached: $(find "$T/state" -type f)"
 # bytes over 1 MiB are refused even when the hash is right and the server ignores the cap
 reset
