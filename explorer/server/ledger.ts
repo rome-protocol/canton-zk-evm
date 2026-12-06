@@ -228,8 +228,8 @@ function recordsIn(item: unknown): { offset: number; records: BlockRecord[]; che
 
 /** How long the walk leaves the checkpoint template out of its request after a participant refused it (the package that has it is not vetted there): then it asks again. */
 const CHECKPOINTS_RETRY_MS = 10 * 60_000;
-/** The participant's code for a request that names a template it has no vetted package for. */
-const TEMPLATE_NOT_FOUND = "TEMPLATES_OR_INTERFACES_NOT_FOUND";
+// The participant's codes for a template it cannot resolve: by package name (what the explorer sends) or by package id.
+const TEMPLATE_NOT_FOUND_CODES = ["NO_TEMPLATES_FOR_PACKAGE_NAME_AND_QUALIFIED_NAME", "PACKAGE_NAMES_NOT_FOUND", "TEMPLATES_OR_INTERFACES_NOT_FOUND"];
 
 /** One registered token (a `GatewayToken` of the gateway): its contract, which the gateway's receipts and payouts name, the EVM token and the Canton instrument it stands for. */
 export interface RegisteredToken { contractId: string; evmToken: string; instrumentAdmin: string; instrumentId: string }
@@ -543,7 +543,7 @@ export function createLedger(url: string, timeoutMs: number, readerParty: string
 
   /**
    * The reader's updates after `begin`. A participant that has not vetted the package with the checkpoint template refuses a request that names it with its not-found code for the template: the walk
-   * then reads without it for a while. Any other failure, a 404 of another kind included, stops the walk: a pause that read on without the template would let the cursor pass a checkpoint record for good.
+   * then reads without it for a while. Any other failure, whatever its status, stops the walk: a pause that read on without the template would let the cursor pass a checkpoint record for good.
    */
   let noCheckpointsUntil = 0, leftOut = false;
   async function updates(begin: number, upTo: number): Promise<unknown> {
@@ -554,7 +554,7 @@ export function createLedger(url: string, timeoutMs: number, readerParty: string
       leftOut = false;
       return withCheckpoints;
     } catch (e) {
-      if (!(e instanceof LedgerError) || e.status !== 404 || !(e.body ?? "").includes(TEMPLATE_NOT_FOUND)) throw e;
+      if (!(e instanceof LedgerError) || !TEMPLATE_NOT_FOUND_CODES.some((code) => (e.body ?? "").includes(code))) throw e;
       const without = await call("POST", path, updatesRequest(party, begin, upTo, false));
       noCheckpointsUntil = Date.now() + CHECKPOINTS_RETRY_MS;
       if (!leftOut) console.warn("the participant has not vetted the checkpoint template (Daml before 0.9.0): reading the block records without it, and asking again every 10 minutes");

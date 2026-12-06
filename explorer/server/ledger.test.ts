@@ -71,6 +71,13 @@ describe("checkpoint records", () => {
     expect(asked().slice(2)).toEqual([false]);
   });
 
+  it("falls back on the participant's other not-found code too (the package name is unknown), and on a code of the template by package id", async () => {
+    for (const lackCode of ["PACKAGE_NAMES_NOT_FOUND", "TEMPLATES_OR_INTERFACES_NOT_FOUND"]) {
+      const l = await ledger([transaction(1, "u1", [createdEvent(1, recordFields({ number: "1" }))])], { lacks: ["CheckpointRecord"], lackCode });
+      expect((await l.records(0, 1)).map((r) => r.number), lackCode).toEqual([1]);
+    }
+  });
+
   it("falls back only on the participant's not-found code for the template: any other 404 stops the walk, so no checkpoint record is passed by the cursor", async () => {
     const l = await ledger([], { updatesNotFound: true });
     await expect(l.records(0, 5)).rejects.toThrow(/HTTP 404/);
@@ -86,6 +93,13 @@ describe("checkpoint records", () => {
       await l.records(0, 5);
       expect(warn).toHaveBeenCalledTimes(1);
       expect(String(warn.mock.calls[0]?.[0])).toMatch(/checkpoint/i);
+      // Ten minutes on, the template is asked for again and refused again: still the one warning.
+      const now = Date.now();
+      const clock = vi.spyOn(Date, "now").mockReturnValue(now + 11 * 60_000);
+      try {
+        await l.records(0, 5);
+        expect(warn).toHaveBeenCalledTimes(1);
+      } finally { clock.mockRestore(); }
     } finally { warn.mockRestore(); }
   });
 
