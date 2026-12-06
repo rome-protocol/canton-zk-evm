@@ -446,6 +446,17 @@ describe.skipIf(!TEST_URL)("the REST routes of the chain", () => {
       expect(body(await get("/api/block/2")).checkpoint).toBeUndefined();
     });
 
+    it("does not say a block after a window is covered by it: the last window that starts before the block must reach it", async () => {
+      // The window moved to blocks 1 to 2, so that block 3 comes after it.
+      await pool.query("update checkpoints set first_number = 1, last_number = 2 where first_number = 2");
+      try {
+        expect(body(await get("/api/blocks/2")).checkpoint).toMatchObject({ first: 1, last: 2 });
+        expect(body(await get("/api/blocks/3")).checkpoint).toBeNull();
+      } finally {
+        await pool.query("update checkpoints set first_number = 2, last_number = 3 where first_number = 1");
+      }
+    });
+
     it("serves a checkpoint by its first block: the facts, the folded proof as hex, and the hashes of the window's blocks in order", async () => {
       const c = body(await get("/api/checkpoints/2"));
       same(c, F.checkpoint);

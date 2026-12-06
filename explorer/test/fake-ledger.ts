@@ -152,7 +152,7 @@ const offsetOf = (item: Json): number => {
  * A small stand-in for the JSON Ledger API: the ledger end and the updates after an offset. Like the real endpoint it needs an
  * upper bound (`endInclusive`) to finish, and it honours `limit` (and a lower `cap`, as Canton's own list maximum). The fake answers any other path with 404, as a missing endpoint.
  */
-export async function startFakeLedger(items: Json[], opts: { httpStatus?: number; ledgerEnd?: number; cap?: number; active?: ActiveContract[]; lacks?: string[] } = {}): Promise<FakeLedger> {
+export async function startFakeLedger(items: Json[], opts: { httpStatus?: number; ledgerEnd?: number; cap?: number; active?: ActiveContract[]; lacks?: string[]; updatesNotFound?: boolean } = {}): Promise<FakeLedger> {
   const requests: FakeRequest[] = [];
   const server: Server = createServer((req, res) => {
     let raw = "";
@@ -170,6 +170,8 @@ export async function startFakeLedger(items: Json[], opts: { httpStatus?: number
       if (req.method === "POST" && u.pathname === "/v2/updates") {
         const begin = body?.beginExclusive, end = body?.endInclusive;
         if (typeof begin !== "number" || typeof end !== "number" || !body?.updateFormat) return send(400, { code: "INVALID_ARGUMENT" });
+        // `updatesNotFound`: a 404 that is not the template's (a proxy or a wrong path in front of the participant).
+        if (opts.updatesNotFound) return send(404, { code: "NOT_FOUND" });
         // Like a participant that has not vetted the package of a template (`lacks`, by entity name): a filter that names it is refused, 404.
         const named = JSON.stringify(body.updateFormat);
         if ((opts.lacks ?? []).some((entity) => named.includes(`:${entity}"`))) return send(404, { code: "TEMPLATES_OR_INTERFACES_NOT_FOUND" });

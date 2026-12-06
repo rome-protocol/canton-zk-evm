@@ -46,7 +46,12 @@ const INSTRUCTION_SUFFIX = ":Splice.Api.Token.TransferInstructionV1:TransferInst
 /** The key of a payout's offer that names the payout it pays. */
 export const WITHDRAWAL_KEY = "romeprotocol.com/ostia-withdrawal";
 
-export class LedgerError extends Error {}
+export class LedgerError extends Error {
+  /** For a refusal by the participant: its HTTP status and the start of its body (it names the cause by a code). */
+  readonly status: number | undefined;
+  readonly body: string | undefined;
+  constructor(message: string, status?: number, body?: string) { super(message); this.status = status; this.body = body; }
+}
 
 /**
  * The bearer token of a participant that needs a login, read from the file LEDGER_TOKEN_FILE names. It is read on every call, so a file
@@ -223,6 +228,8 @@ function recordsIn(item: unknown): { offset: number; records: BlockRecord[]; che
 
 /** How long the walk leaves the checkpoint template out of its request after a participant refused it (the package that has it is not vetted there): then it asks again. */
 const CHECKPOINTS_RETRY_MS = 10 * 60_000;
+/** The participant's code for a request that names a template it has no vetted package for. */
+const TEMPLATE_NOT_FOUND = "TEMPLATES_OR_INTERFACES_NOT_FOUND";
 
 /** One registered token (a `GatewayToken` of the gateway): its contract, which the gateway's receipts and payouts name, the EVM token and the Canton instrument it stands for. */
 export interface RegisteredToken { contractId: string; evmToken: string; instrumentAdmin: string; instrumentId: string }
@@ -471,10 +478,13 @@ export function createLedger(url: string, timeoutMs: number, readerParty: string
       const res = await fetch(url + path, {
         method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        const text = await res.text().catch(() => "");
+        throw new LedgerError(`HTTP ${res.status}`, res.status, text.slice(0, 2000));
+      }
       return await res.json();
     } catch (e) {
-      throw new LedgerError(`${route}: cannot read Canton (${(e as Error).message})`);
+      throw new LedgerError(`${route}: cannot read Canton (${(e as Error).message})`, e instanceof LedgerError ? e.status : undefined, e instanceof LedgerError ? e.body : undefined);
     }
   }
 
@@ -531,17 +541,24 @@ export function createLedger(url: string, timeoutMs: number, readerParty: string
     }
   }
 
-  /** The reader's updates after `begin`. A participant that has not vetted the package with the checkpoint template refuses a request that names it: the walk then reads without it for a while. */
-  let noCheckpointsUntil = 0;
+  /**
+   * The reader's updates after `begin`. A participant that has not vetted the package with the checkpoint template refuses a request that names it with its not-found code for the template: the walk
+   * then reads without it for a while. Any other failure, a 404 of another kind included, stops the walk: a pause that read on without the template would let the cursor pass a checkpoint record for good.
+   */
+  let noCheckpointsUntil = 0, leftOut = false;
   async function updates(begin: number, upTo: number): Promise<unknown> {
     const party = readerParty as string, path = `/v2/updates?limit=${pageSize}`;
     if (Date.now() < noCheckpointsUntil) return call("POST", path, updatesRequest(party, begin, upTo, false));
     try {
-      return await call("POST", path, updatesRequest(party, begin, upTo, true));
+      const withCheckpoints = await call("POST", path, updatesRequest(party, begin, upTo, true));
+      leftOut = false;
+      return withCheckpoints;
     } catch (e) {
-      if (!(e instanceof LedgerError) || !e.message.endsWith("(HTTP 404)")) throw e;
+      if (!(e instanceof LedgerError) || e.status !== 404 || !(e.body ?? "").includes(TEMPLATE_NOT_FOUND)) throw e;
       const without = await call("POST", path, updatesRequest(party, begin, upTo, false));
       noCheckpointsUntil = Date.now() + CHECKPOINTS_RETRY_MS;
+      if (!leftOut) console.warn("the participant has not vetted the checkpoint template (Daml before 0.9.0): reading the block records without it, and asking again every 10 minutes");
+      leftOut = true;
       return without;
     }
   }
