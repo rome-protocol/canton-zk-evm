@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
 use alloy_genesis::ChainConfig;
-use cze_rules::{canonical_encoding, chain_config, check, rules_hash, CHAIN_ID};
+use cze_rules::{
+    canonical_encoding, chain_config, check, mldsa_settings, rules_hash, MlDsaSettings, CHAIN_ID,
+};
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
 
@@ -104,4 +106,100 @@ fn testnet_differs_from_devnet_only_in_the_chain_id() {
 fn each_chain_refuses_the_other() {
     assert!(check(&testnet_config()).is_err());
     assert!(check(&chain_config()).is_ok());
+}
+
+// The ML-DSA precompiles' settings are the chain config's `ostiaMlDsa` object. It is read from the config the guest is
+// built for, so it is part of the canonical encoding and so of the rules hash.
+fn with_mldsa(value: serde_json::Value) -> ChainConfig {
+    let mut config = chain_config();
+    config.extra_fields.insert("ostiaMlDsa".to_string(), value);
+    config
+}
+
+fn settings_json() -> serde_json::Value {
+    serde_json::json!({ "time": 1_800_000_000u64, "base44": 39168, "base65": 65720, "perWord": 42 })
+}
+
+#[test]
+fn the_default_genesis_has_no_mldsa_settings() {
+    assert_eq!(mldsa_settings(&chain_config()), Ok(None));
+}
+
+#[test]
+fn the_settings_are_read_from_ostia_mldsa() {
+    let s = mldsa_settings(&with_mldsa(settings_json())).unwrap().unwrap();
+    assert_eq!(
+        s,
+        MlDsaSettings { time: 1_800_000_000, base44: 39168, base65: 65720, per_word: 42 }
+    );
+}
+
+#[test]
+fn the_settings_are_in_the_rules_hash() {
+    let base = rules_hash(&chain_config());
+    let with = with_mldsa(settings_json());
+    assert_ne!(rules_hash(&with), base);
+    let enc = String::from_utf8(canonical_encoding(&with)).unwrap();
+    assert!(enc.contains(r#""ostiaMlDsa":{"base44":39168,"base65":65720,"perWord":42,"time":1800000000}"#));
+    // Each setting changes the hash.
+    for key in ["time", "base44", "base65", "perWord"] {
+        let mut v = settings_json();
+        v[key] = serde_json::json!(v[key].as_u64().unwrap() + 1);
+        assert_ne!(rules_hash(&with_mldsa(v)), rules_hash(&with), "{key}");
+    }
+}
+
+#[test]
+fn a_guest_built_with_settings_refuses_a_config_without_or_with_other_settings() {
+    // `check` compares against the built-in config; model that with the encoding comparison it makes.
+    let ours = canonical_encoding(&with_mldsa(settings_json()));
+    assert_ne!(ours, canonical_encoding(&chain_config()));
+    let mut other = settings_json();
+    other["time"] = serde_json::json!(1);
+    assert_ne!(ours, canonical_encoding(&with_mldsa(other)));
+}
+
+#[test]
+fn the_settings_survive_the_encoding_the_guest_reads() {
+    let wrapped = AsTheGuestReadsIt { config: with_mldsa(settings_json()) };
+    let bytes = bincode::serde::encode_to_vec(&wrapped, bincode::config::standard()).unwrap();
+    let (back, _): (AsTheGuestReadsIt, usize) =
+        bincode::serde::decode_from_slice(&bytes, bincode::config::standard()).unwrap();
+    assert_eq!(rules_hash(&back.config), rules_hash(&with_mldsa(settings_json())));
+    assert_eq!(mldsa_settings(&back.config), mldsa_settings(&with_mldsa(settings_json())));
+}
+
+// All four settings or none; no other key; each a whole number that fits u64. Anything else is an error, never a default.
+#[test]
+fn partial_unknown_or_wrongly_typed_settings_are_refused() {
+    let mut cases = vec![
+        serde_json::json!({}),
+        serde_json::json!(null),
+        serde_json::json!(42),
+        serde_json::json!("x"),
+        serde_json::json!([1, 2, 3, 4]),
+    ];
+    for key in ["time", "base44", "base65", "perWord"] {
+        let mut v = settings_json();
+        v.as_object_mut().unwrap().remove(key);
+        cases.push(v);
+        let mut v = settings_json();
+        v[key] = serde_json::json!("1");
+        cases.push(v);
+        let mut v = settings_json();
+        v[key] = serde_json::json!(-1);
+        cases.push(v);
+        let mut v = settings_json();
+        v[key] = serde_json::json!(1.5);
+        cases.push(v);
+    }
+    let mut v = settings_json();
+    v["extra"] = serde_json::json!(1);
+    cases.push(v);
+    let mut v = settings_json();
+    v["per_word"] = serde_json::json!(42); // the snake-case spelling is not accepted
+    cases.push(v);
+    for case in cases {
+        assert!(mldsa_settings(&with_mldsa(case.clone())).is_err(), "{case}");
+    }
 }
