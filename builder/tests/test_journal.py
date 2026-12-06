@@ -431,6 +431,19 @@ class Traffic(Lines):
         self.assertIn("limit=1&", path)
         self.assertEqual(body["beginExclusive"], 42)
 
+    def test_a_checkpoint_before_the_completion_is_read_past_with_one_more_read(self):
+        s = self.setup({ALICE: [tx(ALICE, 0)]})
+        s.ledger.paid = 5700
+        s.ledger.checkpoint_first = True
+        jr.reset_traffic_pause()
+        self.addCleanup(jr.reset_traffic_pause)
+        s.ledger.submitted.append({"commandId": "c"})
+        self.assertEqual(b.Ledger(s.cfg).paid_traffic("c", 43), 5700)
+        paths = [p for p, _ in s.ledger.completion_queries]
+        self.assertEqual(len(paths), 2)
+        self.assertIn("limit=1&", paths[0])
+        self.assertIn("limit=2&", paths[1])
+
     def test_a_first_completion_that_is_not_the_commands_gives_no_traffic(self):
         s = self.setup({ALICE: [tx(ALICE, 0)]})
         jr.reset_traffic_pause()

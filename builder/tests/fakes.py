@@ -503,6 +503,7 @@ class FakeLedger:
         self.land_offset = 43   # the offset `land` gives a decided command's completion
         self.earlier: list = []   # completions of the builder user from before the submit (offset <= the ledger end), as the participant shows them
         self.others: list = []   # completions of other commands, each with its own offset
+        self.checkpoint_first = False   # a completions read shows an OffsetCheckpoint at beginExclusive first (the participant's cached checkpoint), then the rest
         self.http = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
         threading.Thread(target=self.http.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         self.url = f"http://127.0.0.1:{self.http.server_address[1]}"
@@ -796,6 +797,8 @@ class FakeLedger:
                     def offset(item):
                         return next(iter(item["completionResponse"].values()))["value"]["offset"]
                     shown = sorted((i for i in shown if offset(i) > body.get("beginExclusive", 0)), key=offset)
+                    if ledger.checkpoint_first:
+                        shown.insert(0, {"completionResponse": {"OffsetCheckpoint": {"value": {"offset": body.get("beginExclusive", 0), "synchronizerTimes": []}}}})
                     limit = dict(q.split("=") for q in self.path.partition("?")[2].split("&") if "=" in q).get("limit")
                     return self._reply(200, shown[:int(limit)] if limit else shown)
                 if self.path == "/v2/commands/submit-and-wait":

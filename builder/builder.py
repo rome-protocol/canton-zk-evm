@@ -1283,15 +1283,20 @@ class Ledger:
 
     def paid_traffic(self, command_id: str, offset: int) -> int | None:
         """The traffic the participant paid for the command's confirmation request (`paidTrafficCost` of its completion, in bytes), or None.
-        Reads the one completion at `offset` (the answer of submit-and-wait): it asks for one (limit=1), so the read ends when that one is
-        shown and does not wait out the idle timeout for more; it waits for it only a few seconds. This never raises: a block
+        Reads the one completion at `offset` (the answer of submit-and-wait): it asks for one (limit=1), so the read ends at the command's
+        completion and does not wait out the idle timeout for more; it waits for it only a few seconds. The participant may show one
+        OffsetCheckpoint at the offset before it (the cached checkpoint, which counts toward the limit): when the one item is that, the read is
+        made once more with limit=2, the checkpoint and then the completion, which ends at the second item as well. This never raises: a block
         Canton committed stays committed whatever this read does."""
         if completions_paused():   # a read that timed out leaves the participant alone for a minute, as the traffic read does
             return None
         body = {"userId": self.cfg.ledger_user, "parties": [self.cfg.party], "beginExclusive": max(0, offset - 1)}
         try:
-            items = post_json(f"{self.cfg.ledger_url}/v2/commands/completions?limit=1&stream_idle_timeout_ms={COMPLETION_IDLE_MS}", body, self.auth,
-                              timeout=COMPLETION_TIMEOUT)
+            for limit in (1, 2):
+                items = post_json(f"{self.cfg.ledger_url}/v2/commands/completions?limit={limit}&stream_idle_timeout_ms={COMPLETION_IDLE_MS}", body, self.auth,
+                                  timeout=COMPLETION_TIMEOUT)
+                if limit == 2 or not _only_a_checkpoint(items):
+                    break
             return paid_traffic_cost(items, command_id)
         except urllib.error.HTTPError as e:
             e.close()
@@ -1300,6 +1305,14 @@ class Ledger:
             if isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError):
                 pause_completions()
             return None
+
+
+def _only_a_checkpoint(items: object) -> bool:
+    """True when a completions read shows no completion and its one item is an OffsetCheckpoint."""
+    if not isinstance(items, list) or len(items) != 1 or not isinstance(items[0], dict):
+        return False
+    shown = items[0].get("completionResponse")
+    return isinstance(shown, dict) and "OffsetCheckpoint" in shown and "Completion" not in shown
 
 
 # ---- the legs a block records ----------------------------------------------------------------------------------
@@ -4474,7 +4487,7 @@ def settle_reply(cfg: Config, reth: Reth, sub: Submission, reply: Reply, unknown
     """The last half of the third stage, for the thread that owns reth, the journal and the files. Settles the answer: commit (reth's safe and
     finalized move to the block, its head to `tip`, the newest block in flight, which is the block itself when it is alone), refusal or
     not taken (reth goes back to Canton's head and the transactions return to the pool), or unknown (nothing moves).
-    `after_commit(reth)` runs once a commit is booked and its record is gone, before the paid traffic is read (a read of about a second): the
+    `after_commit(reth)` runs once a commit is booked and its record is gone, before the paid traffic is read (a read that ends at the command's completion): the
     next block's Advance can go first. The `answered` line is written before that, so the attempt is closed before the next block's record
     replaces its record; the paid traffic of such a block follows on a `paid_traffic` line of its attempt."""
     attempt, n, block_hash, head, chosen, legs = sub.attempt, sub.n, sub.built.block_hash, sub.built.head, sub.built.chosen, sub.built.legs + [x for g in sub.built.extra_gateways for x in g["legs"]]
