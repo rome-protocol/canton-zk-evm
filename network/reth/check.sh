@@ -42,7 +42,7 @@ done
 cmd=" $(docker exec "$NAME" cat /proc/1/cmdline | tr '\0' ' ')"
 for f in --disable-discovery "--nat none" "--max-outbound-peers 0" "--max-inbound-peers 0" "--addr 127.0.0.1" --ipcdisable \
          --engine.always-process-payload-attributes-on-canonical-head --engine.allow-unwind-canonical-header \
-         --testing.skip-invalid-transactions "--builder.gaslimit $GAS_CAP" "--rpc.eth-proof-window 1" "--rpc.gascap $GAS_CAP" "--http.api eth,net,web3,trace" "--log.file.max-files 0"; do
+         --testing.skip-invalid-transactions "--builder.gaslimit $GAS_CAP" "--rpc.eth-proof-window 1" "--rpc.gascap $GAS_CAP" "--http.api eth,net,web3,trace,debug" "--rpc.max-tracing-requests 4" "--log.file.max-files 0"; do
   [[ $cmd == *" $f "* ]] || fail "the command line lacks: $f"
 done
 # 5b. The fee cap, when this run asks for one (CZE_RETH_TXFEECAP is set): the running process carries it.

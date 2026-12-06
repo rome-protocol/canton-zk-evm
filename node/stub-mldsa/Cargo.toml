@@ -6,9 +6,6 @@ edition = "2021"
 license = "Apache-2.0"
 publish = false
 
-# Its own workspace, so the node's lockfile is the only one that matters for the node build.
-[workspace]
-
 [features]
 default = []
 config = ["dep:serde_json"]

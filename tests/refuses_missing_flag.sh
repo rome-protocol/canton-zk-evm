@@ -48,7 +48,8 @@ for f in --engine.always-process-payload-attributes-on-canonical-head --engine.a
 done
 grep -q -- " --rpc.eth-proof-window 1 " <<<"$out " || { echo "FAIL: dry run lacks --rpc.eth-proof-window 1" >&2; exit 1; }
 grep -q -- " --rpc.gascap $GAS_CAP " <<<"$out " || { echo "FAIL: dry run lacks --rpc.gascap $GAS_CAP" >&2; exit 1; }
-grep -q -- " --http.api eth,net,web3,trace " <<<"$out " || { echo "FAIL: dry run lacks --http.api eth,net,web3,trace" >&2; exit 1; }
+grep -q -- " --http.api eth,net,web3,trace,debug " <<<"$out " || { echo "FAIL: dry run lacks --http.api eth,net,web3,trace,debug" >&2; exit 1; }
+grep -q -- " --rpc.max-tracing-requests 4 " <<<"$out " || { echo "FAIL: dry run lacks --rpc.max-tracing-requests 4" >&2; exit 1; }
 grep -q -- " --log.file.max-files 0 " <<<"$out " || { echo "FAIL: dry run lacks --log.file.max-files 0" >&2; exit 1; }
 grep -q -- " --builder.gaslimit $GAS_CAP " <<<"$out " || { echo "FAIL: dry run lacks --builder.gaslimit $GAS_CAP" >&2; exit 1; }
 # Every published port is bound to 127.0.0.1, and the p2p port is not published.
@@ -185,7 +186,7 @@ done
 
 # 2. Remove each required flag in turn; every variant must be refused.
 for flag in --disable-discovery --nat --max-outbound-peers --max-inbound-peers --addr --ipcdisable \
-    --engine.always-process-payload-attributes-on-canonical-head --engine.allow-unwind-canonical-header --testing.skip-invalid-transactions --builder.gaslimit --rpc.eth-proof-window --rpc.gascap --http.api --log.file.max-files; do
+    --engine.always-process-payload-attributes-on-canonical-head --engine.allow-unwind-canonical-header --testing.skip-invalid-transactions --builder.gaslimit --rpc.eth-proof-window --rpc.gascap --http.api --rpc.max-tracing-requests --log.file.max-files; do
   fresh_copy
   sed -E -i.bak "/^ *$flag( |\$)/d" "$WORK/repo/network/reth/launch.sh"
   if grep -qE -- "^ *$flag( |\$)" "$WORK/repo/network/reth/launch.sh"; then
@@ -283,12 +284,13 @@ wrong_value --max-outbound-peers 0 5
 wrong_value --max-inbound-peers 0 5
 wrong_value --addr 127.0.0.1 0.0.0.0
 wrong_value --rpc.eth-proof-window 1 0
-# The HTTP port serves trace for the indexer and nothing that builds or debugs: a list with debug or txpool, or without trace, is refused.
-for apis in "eth,net,web3" "eth,net,web3,trace,debug" "eth,net,web3,trace,txpool" "eth,net,web3,trace,testing"; do
+wrong_value --rpc.max-tracing-requests 4 64
+# The HTTP port serves trace for the indexer and debug for the bundler, and nothing that builds: a list without trace or without debug, or with txpool or testing, is refused.
+for apis in "eth,net,web3" "eth,net,web3,trace" "eth,net,web3,debug" "eth,net,web3,trace,debug,txpool" "eth,net,web3,trace,debug,testing"; do
   fresh_copy
-  sed -E -i.bak "s/^( *--http.api) \"eth,net,web3,trace\"\$/\1 \"$apis\"/" "$WORK/repo/network/reth/launch.sh"
+  sed -E -i.bak "s/^( *--http.api) \"eth,net,web3,trace,debug\"\$/\1 \"$apis\"/" "$WORK/repo/network/reth/launch.sh"
   grep -qF -- "--http.api \"$apis\"" "$WORK/repo/network/reth/launch.sh" || { echo "FAIL: test could not set --http.api $apis" >&2; exit 1; }
-  expect_refusal "with --http.api $apis" "--http.api eth,net,web3,trace"
+  expect_refusal "with --http.api $apis" "--http.api eth,net,web3,trace,debug"
 done
 
 # 4. Options that would let peers in or find peers are refused. The first three go into
