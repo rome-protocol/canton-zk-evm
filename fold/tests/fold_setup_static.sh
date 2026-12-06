@@ -81,6 +81,7 @@ mkdir "$W/nd" && (cd "$W/nd" && npm ci)
 tree=$(node_tree_digest "$W/nd/node_modules")
 sha() { sha256sum "$1" | cut -d' ' -f1; }
 sed -i -e "s/^FOLD_NODE_TREE_SHA256=.*/FOLD_NODE_TREE_SHA256=$tree/" \
+  -e "s/^FOLD_ELF_SHA256=.*/FOLD_ELF_SHA256=$(sha "$W/guest.elf")/" \
   -e "s/^FOLD_SETUP_GLOBALINFO_SHA256=.*/FOLD_SETUP_GLOBALINFO_SHA256=$(sha "$W/key/pilout.globalInfo.json")/" \
   -e "s/^FOLD_SETUP_FINAL_VK_SHA256=.*/FOLD_SETUP_FINAL_VK_SHA256=$(sha "$W/key/zisk/vadcop_final/vadcop_final.verkey.json")/" \
   -e "s/^FOLD_SETUP_STARKINFO_SHA256=.*/FOLD_SETUP_STARKINFO_SHA256=$(sha "$W/key/zisk/vadcop_final/vadcop_final.starkinfo.json")/" \

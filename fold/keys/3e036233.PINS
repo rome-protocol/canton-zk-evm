@@ -1,0 +1,6 @@
+# The fold key of the TestNet chain whose guest is built from its own genesis (a chain's program key is its guest's, so another genesis is another key).
+# Read by prover/fold-setup.sh after fold/PINS, when FOLD_KEY_PINS names it: it sets the key, the guest's ELF and what the setup gives for them.
+# Everything else (the release, the proving key, the Node tool) stays fold/PINS'. The key is the guest ELF below under the BLAKE3 proving key, as
+# ZisK's ROM setup gives it, and the setup checks that the recurser derived the same key from the ELF.
+FOLD_PROGRAM_VK=0x3e0362338c6f5b3811c7a3399c64a32eeae1212c028fad24d1574777cdb5ab8d
+FOLD_ELF_SHA256=79239ad0cda15bbc31284b68d1a864eb70a3ff199bca4e7eb0f09f5ce1c0cdf4
