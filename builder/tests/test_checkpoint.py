@@ -340,7 +340,8 @@ class BackFill(Case):
 
 
 SCAN_ANSWER = json.loads((HERE / "fixtures" / "scan-traffic-status.json").read_text())
-PARTICIPANT = "PAR::validator::1220" + "ab" * 32
+LEDGER_PARTICIPANT = "validator::1220" + "ab" * 32   # as the Ledger API names it: no PAR:: code
+PARTICIPANT = "PAR::" + LEDGER_PARTICIPANT   # as the Scan names it
 DOMAIN = "global-domain::1220" + "cd" * 32
 
 
@@ -358,7 +359,7 @@ class Participant:
             def do_GET(self):
                 outer.asked.append(self.path)
                 if self.path == "/v2/parties/participant-id":
-                    code, body = 200, {"participantId": PARTICIPANT}
+                    code, body = 200, {"participantId": LEDGER_PARTICIPANT}
                 elif self.path == "/v2/state/connected-synchronizers":
                     code, body = 200, {"connectedSynchronizers": [{"synchronizerAlias": "global", "synchronizerId": DOMAIN, "permission": "PARTICIPANT_PERMISSION_SUBMISSION"}]}
                 elif self.path == f"/api/scan/v0/domains/{DOMAIN}/members/{PARTICIPANT}/traffic-status":
@@ -412,6 +413,40 @@ class TrafficSource(Case):
         p.asked.clear()
         self.assertEqual(c.balance(), 13_631_488)
         self.assertEqual(len(p.asked), 1, "the ids are read once, then only the status")
+
+    def test_the_ledgers_bare_participant_id_gets_the_par_code_for_the_scan(self):
+        p = self.host()
+        c = self.real(p)
+        self.assertEqual(c.scan_ids()[0], PARTICIPANT)
+        self.assertEqual(c.balance(), 13_631_488)
+        asked = [q for q in p.asked if "traffic-status" in q]
+        self.assertTrue(asked and all("/members/PAR::" in q for q in asked), asked)
+        self.assertEqual(self.real(p, member_id=LEDGER_PARTICIPANT).scan_ids()[0], PARTICIPANT, "a named id without the code gets it too")
+        self.assertEqual(self.real(p, member_id=PARTICIPANT).scan_ids()[0], PARTICIPANT, "one with the code keeps it")
+
+    def test_the_reason_a_balance_cannot_be_read_is_printed_once_each_time_it_changes(self):
+        p = self.host(scan_status=403)
+        c = self.real(p)
+        with redirect_stderr(io.StringIO()) as err:
+            self.assertIsNone(c.balance())
+            self.assertIsNone(c.balance())
+        lines = [x for x in err.getvalue().splitlines() if "traffic" in x]
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn("403", lines[0])
+        p.scan_status = 200
+        with redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(c.balance(), 13_631_488)
+            p.scan_status = 400
+            self.assertIsNone(c.balance())
+        self.assertEqual(len([x for x in err.getvalue().splitlines() if "traffic" in x]), 1)
+        self.assertIn("400", err.getvalue())
+
+    def test_two_synchronizers_name_the_setting_to_use(self):
+        c = cp.Canton("http://x", "u", "p", scan_url="http://y", member_id=PARTICIPANT)
+        c.ledger_get = lambda path: {"connectedSynchronizers": [{"synchronizerId": "a"}, {"synchronizerId": "b"}]}
+        with redirect_stderr(io.StringIO()) as err:
+            self.assertIsNone(c.balance())
+        self.assertIn("--traffic-domain-id", err.getvalue())
 
     def test_named_ids_are_used_and_the_ledger_is_not_asked(self):
         p = self.host()
@@ -605,6 +640,19 @@ class Alarms(Case):
         lines = [l for l in out.getvalue().splitlines() if "back-fill" in l]
         self.assertEqual(len(lines), 2, lines)
         self.assertRegex(lines[0], r"2 windows behind.*oldest .*folds left, ETA")
+
+    def test_the_progress_line_says_held_only_when_the_back_fill_is_off(self):
+        for k, word in ((0, "none (held)"), (2, "unknown")):
+            self.canton.blocks.clear()
+            self.canton.add(30)
+            self.canton.add(125, step=0)   # the newest blocks share one timestamp: the block rate cannot be measured
+            c = self.make(backfill=k)
+            out = io.StringIO()
+            with redirect_stderr(out):
+                c.pass_()
+            lines = [l for l in out.getvalue().splitlines() if "back-fill:" in l]
+            self.assertEqual(len(lines), 1, (k, out.getvalue()))
+            self.assertTrue(lines[0].endswith(f"ETA {word}"), lines[0])
 
     def test_a_stall_never_holds_the_prover_lock(self):
         lock = self.dir / "prover.lock"

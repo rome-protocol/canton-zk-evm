@@ -120,6 +120,7 @@ class Canton:
         self.cfg = SimpleNamespace(**{"ledger_url": ledger_url.rstrip("/"), "ledger_user": user, "party": party, "ledger_token": bearer, "ledger_token_file": bearer_file,
                                       "read_as": (), "package_id": package_id})
         self.ledger, self.traffic_url, self.scan_url = b.Ledger(self.cfg), traffic_url, scan_url.rstrip("/")
+        self.reason = ""
         self.member_id, self.domain_id = member_id, domain_id   # the Scan's names for this participant and its synchronizer: given, else read from the ledger once
 
     def log(self) -> "dict | None":
@@ -187,15 +188,24 @@ class Canton:
             return json.load(r)
 
     def scan_ids(self) -> tuple:
-        """(member id, synchronizer id) as the Scan names them: `PAR::...` from the ledger's participant id and the synchronizer the participant is connected to."""
+        """(member id, synchronizer id) as the Scan names them: `PAR::` plus the ledger's participant id (the ledger answers without the code) and the synchronizer the participant is connected to."""
         if not self.member_id:
             self.member_id = str(self.ledger_get("/v2/parties/participant-id")["participantId"])
+        if not self.member_id.startswith("PAR::"):
+            self.member_id = "PAR::" + self.member_id
         if not self.domain_id:
             found = [c["synchronizerId"] for c in self.ledger_get("/v2/state/connected-synchronizers")["connectedSynchronizers"]]
             if len(found) != 1:
                 raise ValueError(f"the participant is connected to {len(found)} synchronizers: set --traffic-domain-id")
             self.domain_id = str(found[0])
         return self.member_id, self.domain_id
+
+    def note(self, reason: str) -> None:
+        """The reason the balance cannot be read, on stderr once each time it changes (the Scan call sends no credential)."""
+        if reason != self.reason:
+            self.reason = reason
+            if reason:
+                print(f"checkpoint: traffic: {reason}", file=sys.stderr, flush=True)
 
     def balance(self) -> "int | None":
         """Bytes of traffic the participant can still use. From the Scan: the extra traffic limit less consumed (the free base allowance is not in it, so this is a
@@ -205,11 +215,15 @@ class Canton:
                 member, domain = self.scan_ids()
                 url = f"{self.scan_url}/api/scan/v0/domains/{urllib.parse.quote(domain, safe=':')}/members/{urllib.parse.quote(member, safe=':')}/traffic-status"
                 with urllib.request.urlopen(urllib.request.Request(url), timeout=10) as r:
-                    return journal.parse_scan_traffic(json.load(r))
+                    found = journal.parse_scan_traffic(json.load(r))
+                self.note("" if found is not None else "the Scan answer is not a traffic status")
+                return found
             except urllib.error.HTTPError as e:   # an answer that is an error: no balance
                 e.close()
+                self.note(f"the Scan answered HTTP {e.code} {e.reason}")
                 return None
-            except Exception:
+            except Exception as e:
+                self.note(f"the Scan balance cannot be read: {e}")
                 return None
         return read_balance(self.traffic_url, lambda: self.ledger.auth)
 
@@ -340,7 +354,7 @@ class Checkpointer:
         self.progress_at = now
         old, eta = back["oldestUncovered"], back["etaSeconds"]
         when = time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(old["time"])) if old["time"] is not None else "?"
-        finish = "none (held)" if eta is None else f"{eta}s" if eta < 60 else f"{eta // 60}m" if eta < 3600 else f"{eta // 3600}h{eta % 3600 // 60:02d}m"
+        finish = ("none (held)" if self.k == 0 else "unknown") if eta is None else f"{eta}s" if eta < 60 else f"{eta // 60}m" if eta < 3600 else f"{eta // 3600}h{eta % 3600 // 60:02d}m"
         print(f"checkpoint: back-fill: {back['windowsBehind']} window{'s' if back['windowsBehind'] != 1 else ''} behind, oldest {old['first']}..{old['last']} (from {when}), "
               f"{back['foldsLeft']} fold{'s' if back['foldsLeft'] != 1 else ''} left, ETA {finish}", file=sys.stderr, flush=True)
 
@@ -731,7 +745,7 @@ def main(argv=None) -> int:
     canton = Canton(e.get("CZE_LEDGER_URL", "http://127.0.0.1:7575"), user, party, e.get("CZE_LEDGER_TOKEN", ""), e.get("CZE_LEDGER_TOKEN_FILE", ""), args.package_id, args.traffic_url,
                     args.traffic_scan_url, args.traffic_member_id, args.traffic_domain_id)
     print(f"checkpoint: traffic gate: {canton.traffic_source or 'off (no --traffic-scan-url and no --traffic-url)'}", file=sys.stderr, flush=True)
-    journal = args.journal_dir or str(Path(args.work_dir).parent / "journal")
+    journal_dir = args.journal_dir or str(Path(args.work_dir).parent / "journal")
     archive = Archive(args.archive_put_cmd.strip())
     lock = ProverLock(args.prover_lock) if args.prover_lock else None
     reprove = None
@@ -742,7 +756,7 @@ def main(argv=None) -> int:
                            e.get("CZE_GENESIS", str(ROOT / "network/genesis.json")), e.get("CZE_PROOF_CHECK_CMD", "zk-sidecar proof-facts"), archive, args.prover, lock,
                            Path(args.work_dir), log["chainId"] if log else 0, connect=connect)
     cp = Checkpointer(canton, args.work_dir, args.fold_cmd, archive, args.prover_lock or None, args.checkpoint_every, args.checkpoint_max_leaves, args.backfill_folds_per_interval,
-                      args.block_reserve_seconds, rate=lambda now: block_rate(journal, now), reprove=reprove, after_offset=args.after_offset, free_cmd=args.free_cmd)
+                      args.block_reserve_seconds, rate=lambda now: block_rate(journal_dir, now), reprove=reprove, after_offset=args.after_offset, free_cmd=args.free_cmd)
     while True:
         try:
             cp.pass_()
