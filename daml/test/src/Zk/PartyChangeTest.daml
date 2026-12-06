@@ -555,9 +555,10 @@ testAPinIsRemovedWithTheOldAdminsAcceptance = do
   P.pinsOf f c >>= \x -> x === Some [other]
   -- a second removal of it is refused, and the instrument can be pinned again
   P.refusedTo "the instrument is not pinned" both $ proposeRemoval f c
+  pp <- submit both $ exerciseCmd c ProposePin with entry = P.tkbPin f
+  pa <- submit f.registry $ exerciseCmd pp AcceptPin
   passTime (seconds 100)
-  c1 <- setDelay f c None
-  c2 <- P.pinOn f c1 (P.tkbPin f)
+  (c2, _) <- P.recordOn f c pa (P.tkbPin f)
   P.pinsOf f c2 >>= \x -> x === Some [other, P.tkbPin f]
 
 -- After a removal the pair's old registration is an ordinary, unpinned one: deposits to any recipient settle again.
