@@ -1,0 +1,11 @@
+[package]
+name = "ostia-mldsa"
+description = "STAND-IN for the shared ML-DSA crate: its API exactly, no signature check. Replaced by guest/mldsa."
+version = "0.0.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[workspace]
+
+[dependencies]
