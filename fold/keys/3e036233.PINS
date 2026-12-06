@@ -1,0 +1,15 @@
+# The fold key of the TestNet chain whose guest is built from its own genesis (a chain's program key is its guest's, so another genesis is another key).
+# Read by prover/fold-setup.sh after fold/PINS, when FOLD_KEY_PINS names it: it sets the key, the guest's ELF and what the setup gives for them.
+# Everything else (the release, the proving key, the Node tool) stays fold/PINS'. The key is the guest ELF below under the BLAKE3 proving key, as
+# ZisK's ROM setup gives it, and the setup checks that the recurser derived the same key from the ELF.
+FOLD_PROGRAM_VK=0x3e0362338c6f5b3811c7a3399c64a32eeae1212c028fad24d1574777cdb5ab8d
+FOLD_ELF_SHA256=79239ad0cda15bbc31284b68d1a864eb70a3ff199bca4e7eb0f09f5ce1c0cdf4
+# What the setup gives for this key (prover/fold-setup.sh, byte-identical on two runs): the recurser's id, the fold root (the circuit's key, SPEC.md section 4), and the SHA-256 of its files.
+FOLD_RECURSER_ID=91cce8ca64c776d1a353766e056ac1b327b63b7c24d96137c6e0f1d0848a850b
+FOLD_ROOT=0x6b73ba5b737df84a60c9bb6b289c4a510f9195322db4fabc47011725f8cb941d
+FOLD_CONST_SHA256=9546add559e213c918a579ea7ef3ccb903f7e9ce93c541a487d6b009192bb903
+FOLD_VK_JSON_SHA256=46ff74570964f498aba71269a2eb86f7a478a6c4e8eac1045dbee331e87b6612
+FOLD_VK_BIN_SHA256=4b5c8dfdbe18b82a51f72f1f046b635eab16b4172a98937979ee74ed3e14b47d
+FOLD_EXEC_SHA256=1498a9e2d66201c1c95b597ac90beb23e6f765e2fd703147bd513abb72d8ef88
+FOLD_DAT_SHA256=9e273a704357138df14bd4ddf20edc857759e12110f4bca346ae889211ca5f46
+FOLD_MANIFEST_SHA256=fcbb18a94a36ca4eb1c8376bceb733ac78691b40b4a8e3bbfaebc60bc93b99ac

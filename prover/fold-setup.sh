@@ -2,19 +2,26 @@
 # Sets up the fold circuit (fold/SPEC.md section 8) with ZisK's recurser, unmodified:
 # `cargo-zisk setup --aggregation` on fold/ostia_fold.toml under the BLAKE3 proving key. It runs the
 # setup twice in two folders and stops unless both runs give byte-identical key files, then checks
-# them against fold/PINS (or prints the lines for fold/PINS with --print, for a new circuit). The
+# them against the pins (or prints the lines for them with --print, for a new circuit or key). The
 # first run's files stay in <out>/run-1; the recurser's own files are under
 # <out>/run-1/home/recurser/provingKey/recurser/<recurser id>/.
 #
 # Usage: prover/fold-setup.sh [--print] <guest ELF> <BLAKE3 proving key folder> <out folder>
 #
+# The pins are fold/PINS, the default genesis' key. A chain whose guest has another program key
+# (its guest is built from its own genesis) names a key pins file in FOLD_KEY_PINS (fold/keys/<first
+# four bytes of the key>.PINS), which is read after fold/PINS and sets FOLD_PROGRAM_VK, the guest's
+# FOLD_ELF_SHA256 and the results below for that key; the circuit is one text, and the script writes
+# the key into its own copy of it.
+#
 # What it checks before the setup:
 #   - cargo-zisk is the release of PINS (ZISK_COMMIT);
-#   - the ELF is the guest of PINS (GUEST_ELF_SHA256): the recurser takes the allow-listed program
+#   - the ELF is the guest of the pins (FOLD_ELF_SHA256): the recurser takes the allow-listed program
 #     key from it (ZisK's ROM setup of that ELF under the key's hash family);
 #   - the four files of the proving key the setup reads have the SHA-256 fold/PINS gives them, and
 #     its final circuit's key is FOLD_LEAF_ROOT_C;
-#   - fold/circuits/normalize.circom holds FOLD_PROGRAM_VK and FOLD_LEAF_ROOT_C as its constants;
+#   - fold/circuits/normalize.circom holds FOLD_LEAF_ROOT_C as its constant, and one PROGRAM_VK line,
+#     which the script rewrites to FOLD_PROGRAM_VK in the copy the setup reads (<out>/circuits);
 #   - pil2-compiler, which the setup runs, is the tree fold/package-lock.json installs (npm ci,
 #     install scripts off), FOLD_NODE_TREE_SHA256. PIL2C_EXEC points the setup at it, so ZisK's own
 #     unpinned `npm install` of it never runs.
@@ -22,11 +29,11 @@
 #   - the recurser took FOLD_PROGRAM_VK as its allow-list and FOLD_LEAF_ROOT_C as the leaves' root;
 #   - the circuit it generated verifies both proofs with no input that switches a verifier off
 #     (`enabled <== 1`): every fold has two non-null children (fold/SPEC.md section 10);
-#   - both runs gave the same files; their recurser id, fold root and file digests are fold/PINS'.
+#   - both runs gave the same files; their recurser id, fold root and file digests are the pins'.
 #
 # Needs: ZisK installed (prover/install.sh; ZISK_DIR as in common.sh), cargo, jq, python3, and Node at
 # NODE_VERSION with its npm. On 16 CPU cores each setup took about 5.7 minutes and its largest
-# process held 43.2 GiB of memory; it needs no GPU. FOLD_PINS names another pins file (the tests use it).
+# process held 43.2 GiB of memory; it needs no GPU. FOLD_PINS names another base pins file (the tests use it).
 set -euo pipefail
 # shellcheck disable=SC1091
 . "$(dirname "$0")/common.sh"
@@ -43,6 +50,11 @@ FOLD=$ROOT/fold
 set -a
 # shellcheck disable=SC1090
 . "$FOLD_PINS"
+if [ -n "${FOLD_KEY_PINS:-}" ]; then
+  [ -f "$FOLD_KEY_PINS" ] || fail "no key pins file at $FOLD_KEY_PINS"
+  # shellcheck disable=SC1090
+  . "$FOLD_KEY_PINS"
+fi
 set +a
 
 # dec_words HEX: a 32-byte key in hex as its four words, decimal, comma-separated (SPEC.md section 4).
@@ -61,7 +73,7 @@ case $version in *"($(printf %.7s "$ZISK_COMMIT")"*) ;; *) fail "cargo-zisk is n
 
 # The guest.
 [ -f "$elf" ] || fail "no guest ELF at $elf"
-[ "$(sha "$elf")" = "$GUEST_ELF_SHA256" ] || fail "the ELF is not the guest of PINS (GUEST_ELF_SHA256)"
+[ "$(sha "$elf")" = "$FOLD_ELF_SHA256" ] || fail "the ELF is not the guest of the pins (FOLD_ELF_SHA256)"
 
 # The proving key: the files the setup reads.
 gi=$key/pilout.globalInfo.json
@@ -79,12 +91,18 @@ root_words=$(dec_words "$FOLD_LEAF_ROOT_C")
 pvk_words=$(dec_words "$FOLD_PROGRAM_VK")
 [ "$(json_words "$vf/vadcop_final.verkey.json")" = "$root_words" ] || fail "the proving key's final circuit key is not FOLD_LEAF_ROOT_C"
 [ "$(const_words ROOT_C)" = "$root_words" ] || fail "normalize.circom's ROOT_C is not FOLD_LEAF_ROOT_C"
-[ "$(const_words PROGRAM_VK)" = "$pvk_words" ] || fail "normalize.circom's PROGRAM_VK is not FOLD_PROGRAM_VK"
+[ "$(grep -c '^ *var PROGRAM_VK\[4\] = \[.*\];$' "$FOLD/circuits/normalize.circom")" = 1 ] || fail "normalize.circom has not exactly one PROGRAM_VK line"
 
 # pil2-compiler, from the lock file.
 [ "$(node -v 2> /dev/null || true)" = "v$NODE_VERSION" ] || fail "Node $NODE_VERSION is not on PATH"
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
+# The circuit the setup reads: ours with FOLD_PROGRAM_VK written as PROGRAM_VK, in the source's own
+# spelling (", " between words), so the default key gives the source's text and fold/PINS' fold root.
+rm -rf "$out/circuits"
+cp -R "$FOLD/circuits" "$out/circuits"
+sed -E "s/^( *var PROGRAM_VK\[4\] = \[).*(\];)$/\1${pvk_words//,/, }\2/" "$FOLD/circuits/normalize.circom" > "$out/circuits/normalize.circom"
+[ "$(sed -n 's/^ *var PROGRAM_VK\[4\] = \[\(.*\)\];$/\1/p' "$out/circuits/normalize.circom" | tr -d ' ')" = "$pvk_words" ] || fail "the circuit's copy does not hold FOLD_PROGRAM_VK"
 nd=$out/node-deps
 rm -rf "$nd"
 mkdir -p "$nd"
@@ -107,7 +125,7 @@ setup_once() {
   echo 'fn main() {}' > "$p/src/main.rs"
   cp "$elf" "$p/target/elf/riscv64ima-zisk-zkvm-elf/release/zec-reth"
   cp "$FOLD/ostia_fold.toml" "$p/aggregations/"
-  cp -R "$FOLD/circuits" "$p/aggregations/circuits"
+  cp -R "$out/circuits" "$p/aggregations/circuits"
   ln -s "$(cd "$key" && pwd)" "$d/home/provingKey"
   local x
   for x in bin zisk; do [ -e "$ZISK_DIR/$x" ] && ln -s "$(cd "$ZISK_DIR/$x" && pwd)" "$d/home/$x"; done
@@ -167,7 +185,7 @@ if [ "$print" = 1 ]; then
 fi
 bad=0
 while IFS='=' read -r k v; do
-  [ "${!k:-}" = "$v" ] || { echo "fold/PINS $k is ${!k:-<unset>}, the setup gave $v" >&2; bad=1; }
+  [ "${!k:-}" = "$v" ] || { echo "the pins have $k ${!k:-<unset>}, the setup gave $v" >&2; bad=1; }
 done <<< "$lines"
-[ "$bad" = 0 ] || fail "the setup is not the one fold/PINS pins"
-echo "the setup is the one fold/PINS pins: recurser $id, fold root $fold_root"
+[ "$bad" = 0 ] || fail "the setup is not the one the pins pin"
+echo "the setup is the one the pins pin: recurser $id, fold root $fold_root"
