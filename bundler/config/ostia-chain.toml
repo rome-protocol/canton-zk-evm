@@ -1,0 +1,20 @@
+# Rundler's chain specification for Ostia (--chain_spec, or CHAIN_SPEC). No "base": Ethereum's hard-coded spec turns on Flashbots, which Ostia has not.
+# The keys are fields of ChainSpec (crates/types/src/chain.rs of the pinned Rundler); test/run.sh checks that each one exists there.
+name = "Ostia"
+id = 770101
+
+# EntryPoint v0.9.0. This is the address Rundler expects, and the one the CREATE2 deployment of the audited code should land on. After the deploy
+# the code hash at this address is checked; if the EntryPoint ended up at another address, this line is the one setting to change.
+entry_point_address_v0_9 = "0x433709009B8330FDa32311DF1C2AFA402eD8D009"
+
+# The chain's block gas limit (GAS_CAP in the PINS at the top of the repo), and the per-transaction cap of Osaka (EIP-7825), which genesis turns on at time 0.
+block_gas_limit = 30000000
+transaction_gas_limit = 16777216
+
+# Prague is on from genesis: the calldata floor of EIP-7623 applies. EIP-7702 stays off: no operation of ours needs a delegated EOA.
+eip1559_enabled = true
+eip7623_enabled = true
+eip7702_enabled = false
+
+# A bundle is sent at once; with no new block the builder still tries every quarter of a second.
+bundle_max_send_interval_millis = 250
