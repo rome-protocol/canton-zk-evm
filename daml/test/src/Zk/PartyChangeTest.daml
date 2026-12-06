@@ -342,7 +342,8 @@ testAPinnedPairIsRegisteredAgainThroughProposePinnedToken = do
   submitMustFail f.confirmer $ exerciseCmd p AcceptToken
   token <- submit g.confirmer $ exerciseCmd p AcceptToken
   Some t <- queryContractId g.operator token
-  (t.evmToken, t.instrumentId, t.operator, t.confirmer, t.gateway, t.builder) === (wTkb, P.instr f "TKB", n.operator, n.confirmer, n.gateway, n.builder)
+  (t.evmToken, t.instrumentId) === (wTkb, P.instr f "TKB")
+  (t.operator, t.confirmer, t.gateway, t.builder) === (n.operator, n.confirmer, n.gateway, n.builder)
   -- the registration is the pin's own pair: another gate is refused, the pin's gate settles
   toOther <- makeDeposit g.operator g.confirmer g.gateway g.builder 770101 g.reg g.d g.gateway g.operator "TKB" "m2" P.otherGateAddr
   P.refusedTo "is for that gate alone" (asBuilder g) $ advance c "01" [P.depositLineTo (depositIdOf f.d "m2") P.otherGateAddr] [P.depositLegWith toOther token]
@@ -459,7 +460,7 @@ testAPinChangeIsCheckedWhenProposedAndWhenRecorded = do
   p <- submit both $ propose (P.instr f "TKB") ((P.tkbPin f) with pinGate = P.otherGateAddr)
   a <- submit f.registry $ exerciseCmd p AcceptPinChange
   c2 <- submit f.confirmer $ exerciseCmd a RecordPinChange with chain = c
-  P.pinsOf f c2 >>= \x -> x === Some [(P.tkbPin f) with pinGate = P.otherGateAddr, other]
+  P.pinsOf f c2 >>= \x -> x === Some [((P.tkbPin f) with pinGate = P.otherGateAddr), other]
   -- an acceptance whose instrument another change replaced since is refused: the old instrument is not pinned any more
   pa <- submit both $ exerciseCmd c2 ProposePinChange with oldInstrument = P.instr f "TKB"; entry = P.tkbPin f
   aa <- submit f.registry $ exerciseCmd pa AcceptPinChange
