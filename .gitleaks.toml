@@ -39,3 +39,9 @@ description = "Package names in the node's lockfile: the rule reads the crate li
 condition = "AND"
 paths = ['''node/Cargo\.lock''']
 regexes = ['''^libcrux-sha3$''']
+
+[[allowlists]]
+description = "Two crate names in the dependency list of libcrux-ml-dsa in the ML-DSA crate's lock file (libcrux-secrets, libcrux-sha3), not a secret"
+condition = "AND"
+paths = ['''guest/mldsa/Cargo\.lock''']
+regexes = ['''libcrux-sha3''']
