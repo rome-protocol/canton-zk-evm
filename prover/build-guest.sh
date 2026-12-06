@@ -33,6 +33,11 @@ LOCK=$ROOT/guest/bin/guests/stateless-validator-reth/Cargo.lock
 guest_prepare_build "${1:-}"
 guest_build_env
 PKG=$GUEST_BUILD_PKG
+# The hash comes from the copy that will be built, so it is the hash of the genesis the ELF holds. It is taken
+# first and assigned (not read inside echo, which would hide a failure): a bad ostiaMlDsa stops the build here.
+rules=$(cargo run -q --release --locked --manifest-path "$GUEST_BUILD_DIR/src/guest/rules/Cargo.toml" --bin rules-hash) \
+  || fail "the rules of the genesis cannot be read (see above); not building"
+[ -n "$rules" ] || fail "rules-hash printed nothing; not building"
 ( cd "$PKG" && cargo-zisk build --release )
 cmp -s "$LOCK" "$PKG/Cargo.lock" || fail "the build changed Cargo.lock; commit the new lock ($PKG/Cargo.lock) first"
 
@@ -64,5 +69,4 @@ print("rootC=" + be(root_c))
 PY
 
 echo "elf_sha256=$(sha256sum "$GUEST_ELF" | cut -d' ' -f1)"
-# The hash comes from the copy that was built, so it is the hash of the genesis the ELF holds.
-echo "rulesHash=$(cargo run -q --release --locked --manifest-path "$GUEST_BUILD_DIR/src/guest/rules/Cargo.toml" --bin rules-hash)"
+echo "rulesHash=$rules"

@@ -95,6 +95,32 @@ pub fn check(config: &ChainConfig) -> Result<(), String> {
     }
 }
 
+/// The ML-DSA precompile settings of the chain config's `ostiaMlDsa` object, as the genesis writes them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MlDsaSettings {
+    /// First block time at which 0x12 and 0x13 exist.
+    pub time: u64,
+    pub base44: u64,
+    pub base65: u64,
+    pub per_word: u64,
+}
+
+/// The settings in `config`'s `ostiaMlDsa` field: `Ok(None)` if the field is absent (the precompiles never exist),
+/// an error if it is not exactly the four whole numbers `time`, `base44`, `base65`, `perWord`.
+pub fn mldsa_settings(config: &ChainConfig) -> Result<Option<MlDsaSettings>, String> {
+    let Some(value) = config.extra_fields.get("ostiaMlDsa") else {
+        return Ok(None);
+    };
+    // serde would also read a four-element array into the struct; only an object is accepted.
+    if !value.is_object() {
+        return Err("the chain config's ostiaMlDsa is not an object".to_string());
+    }
+    serde_json::from_value::<MlDsaSettings>(value.clone())
+        .map(Some)
+        .map_err(|e| format!("the chain config's ostiaMlDsa is not valid: {e}"))
+}
+
 // The `chainId` of a genesis file's `config`, read at compile time (the first `"chainId"` key, which is the config's).
 // It sits at the end of the file so that the lines above keep their numbers: a panic message carries its line.
 // It is private and used only in constants, so no code of it reaches the guest: a DevNet build is the same ELF as before.
