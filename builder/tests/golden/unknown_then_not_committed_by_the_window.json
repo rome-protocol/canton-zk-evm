@@ -594,7 +594,7 @@
   [
    "ledger",
    "completions",
-   "/v2/commands/completions?limit=5&stream_idle_timeout_ms=1000",
+   "/v2/commands/completions?limit=1&stream_idle_timeout_ms=1000",
    {
     "beginExclusive": 42,
     "parties": [
