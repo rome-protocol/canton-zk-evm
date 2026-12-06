@@ -18,6 +18,16 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - run: cargo test --locked
 
+  guest-adapter:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: guest/bin/guests/stateless-validator-reth
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - name: The ML-DSA precompiles are in the block's EVM from the chain config's time, and only then (native test of the guest crate)
+        run: cargo test --locked -p guest-reth
+
   shellcheck:
     runs-on: ubuntu-latest
     steps:
