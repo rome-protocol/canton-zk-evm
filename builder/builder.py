@@ -5998,6 +5998,7 @@ class Pipeline(Producer):
                 self.check_head(oldest)   # fails closed: nothing is submitted, and the step ends in the failure back-off
                 attempt = oldest.attempt
                 self.start_send(oldest)
+                attempt = None   # the Advance is out in its thread and answers for itself: a failure in the cut decision below is not this attempt's
                 if self.k > 1:
                     self.write_status()   # the block is shown as submitting while its Advance is out
             blocked, cut, trigger = self.cut_blocked(), False, None

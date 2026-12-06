@@ -100,7 +100,7 @@ class SendBeforeCut(Held):
                 mock.patch.object(b.Pipeline, "refuse_foreign", lambda self_, got: None):
             self.drive(p, lambda: self.committed() == [FIRST] and p.sending is None)
             order, start, cut = self.recording()
-            s.reth.pool[tx(ALICE, 1)["from"] if "from" in tx(ALICE, 1) else ALICE] = [tx(ALICE, 1)]
+            s.reth.pool[ALICE] = [tx(ALICE, 1)]
             with start, cut:
                 self.step(p)
         self.assertEqual(order, [], "no Advance and no cut while the head is not the parent")
@@ -108,6 +108,26 @@ class SendBeforeCut(Held):
         self.assertEqual(self.numbers(s), [FIRST])
         self.assertEqual(p.flight[0].number, FIRST + 1)
         self.assertEqual(p.flight[0].state, "proven")
+
+    def test_a_pool_read_that_fails_after_the_early_send_leaves_the_sent_attempt_open(self):
+        s = self.setup({})
+        p = self.pipeline(s, 3)
+        self.first_proof_in(s, p)
+        s.reth.pool[BOB] = [tx(BOB, 0)]
+        def broken(cfg):
+            raise b.BuilderError("pool unreadable")
+        p.pending = broken
+        reports = len(self.reports)
+        self.step(p)
+        self.assertEqual(p.flight[0].state, "submitting", "the Advance is out")
+        self.assertGreater(len(self.reports), reports, "the failure is reported")
+        self.assertIn("pool unreadable", self.reports[-1]["error"])
+        self.assertIsNone(self.reports[-1].get("number"), "the failure names no block: it is not the sent block's")
+        self.assertEqual([x for x in self.lines(s, "answered") if x["outcome"] == "failed"], [], "the sent attempt is not closed as failed")
+        p.pending = lambda cfg: 0
+        self.release(s)
+        self.drive(p, lambda: self.committed() == [FIRST])
+        self.assertEqual([(x["attempt"], x["outcome"]) for x in self.lines(s, "answered")], [(1, "committed")], "one answer for the sent block")
 
 
 if __name__ == "__main__":
