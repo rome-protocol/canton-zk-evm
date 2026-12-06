@@ -40,6 +40,10 @@ jobs:
         run: |
           cargo run --locked --release --features vectors --bin mldsa-vectors > "$RUNNER_TEMP/mldsa.json"
           cmp "$RUNNER_TEMP/mldsa.json" vectors/mldsa.json
+      - name: Make vectors/claims.json again and compare
+        run: |
+          cargo run --locked --release --features signer --bin pq-claim-signer -- vectors > "$RUNNER_TEMP/claims.json"
+          cmp "$RUNNER_TEMP/claims.json" vectors/claims.json
       - name: The NIST test-data file is the one the README records
         run: |
           want=$(sed -n 's/^| tests\/data\/acvp-sigver.json | `\([0-9a-f]\{64\}\)` |.*/\1/p' README.md)
@@ -47,8 +51,8 @@ jobs:
           [ -n "$want" ] && [ "$want" = "$have" ] || { echo "README hash '$want', file '$have'"; exit 1; }
       - name: Every direct dependency is pinned to one exact version
         run: |
-          grep -cE '^(libcrux-ml-dsa|serde_json|fips204) *= *\{ *version = "=' Cargo.toml
-          ! grep -E '^(libcrux-ml-dsa|serde_json|fips204) *=' Cargo.toml | grep -v 'version = "='
+          grep -cE '^(libcrux-ml-dsa|serde_json|fips204|sha3) *= *\{ *version = "=' Cargo.toml
+          ! grep -E '^(libcrux-ml-dsa|serde_json|fips204|sha3) *=' Cargo.toml | grep -v 'version = "='
 
   shellcheck:
     runs-on: ubuntu-latest

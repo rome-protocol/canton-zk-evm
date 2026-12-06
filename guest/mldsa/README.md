@@ -63,6 +63,20 @@ CI makes the file again and fails on any difference.
 
 The file keeps the ML-DSA-44 and ML-DSA-65 groups: 30 vectors of the pure external interface (15 per level) and 30 of the internal interface with the message given (15 per level). ML-DSA-87 and the pre-hash and external-mu groups are left out, as the precompile serves none of them. Of the pure external vectors only 3 use the empty context the precompile fixes, so those go through `run`; all 30 go through libcrux's `verify` with their own context. The 30 internal vectors go through libcrux's `verify_internal`, which needs libcrux's `acvp` feature, turned on here only by this crate's `acvp` feature (tests: `cargo test --locked --all-features`; never in a build the node or the guest uses).
 
+## Claim signer
+
+`src/bin/pq-claim-signer.rs` (feature `signer`, which adds `sha3` =0.10.9 for Keccak-256) is the signer tool of the post-quantum claim issuer in `../../rwa/`. It builds the claim message and the admin message the contract builds, signs them with ML-DSA-65 (empty context) and prints the message, the call input and, for a claim, the `addClaim` arguments (scheme 3, the key id as the signature field).
+
+```
+cargo run --release --features signer --bin pq-claim-signer -- pubkey --seed-file F
+cargo run --release --features signer --bin pq-claim-signer -- claim  --seed-file F --chain-id N --issuer 0xA --identity 0xA --topic N --serial N --issued-at T --payload 0xHEX
+cargo run --release --features signer --bin pq-claim-signer -- admin  --seed-file F --chain-id N --issuer 0xA --action N --nonce N --deadline N (--argument 0xW | --new-key-seed-file F)
+```
+
+A seed file holds the 32-byte seed as 64 hex characters and must be mode 600 (the tool refuses a file that group or other can read). The tool prints no seed. Signing takes its randomness from the operating system.
+
+`vectors/claims.json` is made by `pq-claim-signer vectors` from fixed public seeds (nothing in it is secret, and it holds no signing key): the keys' public halves and ids, three claims and ten admin actions with their messages, signatures and call inputs, for the deployer's first contract. The contract's tests read it. CI makes it again and fails on any difference.
+
 ## Other tests
 
 - Unit tests in `src/lib.rs`: the parse at the fixed part -1, +0, +1, +31, +32, +33; gas against every row of the table; the gas cap; the activation rule; `OutOfGas` one short and success at exactly the gas.
