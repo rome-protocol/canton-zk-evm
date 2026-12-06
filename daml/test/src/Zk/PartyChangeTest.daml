@@ -119,7 +119,7 @@ testFromBlockNTheMoveMustNameTheLog = do
   n <- freshParties
   p <- proposeMove f run.chain n
   a <- acceptAll n p
-  P.refusedTo "the chain has a checkpoint log: name it" f.confirmer $ confirmMove f run.chain None a
+  P.refusedTo "the chain has a checkpoint log: name it" (actAs f.confirmer) $ confirmMove f run.chain None a
   (_, Some _) <- submit f.confirmer $ confirmMove f run.chain (Some run.log) a
   pure ()
 
@@ -133,7 +133,7 @@ testBeforeBlockNNoLogMayBeNamed = do
   p <- proposeMove f f.chain n
   a <- acceptAll n p
   -- any log, which the chain before N must not take at all
-  P.refusedTo "the chain has no checkpoint log before block N" f.confirmer $ confirmMove f f.chain (Some otherLog) a
+  P.refusedTo "the chain has no checkpoint log before block N" (actAs f.confirmer) $ confirmMove f f.chain (Some otherLog) a
 
 -- Only the operator and the gateway together propose; only a party that must accept accepts, once; the confirmer confirms.
 testWhoProposesAcceptsAndConfirmsAPartyChange : Script ()
@@ -154,9 +154,9 @@ testWhoProposesAcceptsAndConfirmsAPartyChange = do
   submitMustFail n.operator $ exerciseCmd p AcceptPartyChange with who = n.confirmer
   p1 <- submit n.operator $ exerciseCmd p AcceptPartyChange with who = n.operator
   -- a party accepts once
-  P.refusedTo "is not waiting to accept" n.operator $ exerciseCmd p1 AcceptPartyChange with who = n.operator
+  P.refusedTo "is not waiting to accept" (actAs n.operator) $ exerciseCmd p1 AcceptPartyChange with who = n.operator
   -- the confirmer alone confirms, and only when every new party has accepted
-  P.refusedTo "have not accepted" f.confirmer $ confirmMove f f.chain None p1
+  P.refusedTo "have not accepted" (actAs f.confirmer) $ confirmMove f f.chain None p1
   p2 <- foldlA (\q who -> submit who $ exerciseCmd q AcceptPartyChange with who) p1 [n.confirmer, n.gateway, n.builder, n.reader]
   submitMustFail f.operator $ confirmMove f f.chain None p2
   submitMustFail n.confirmer $ confirmMove f f.chain None p2
@@ -227,7 +227,7 @@ testAPartyKeepingItsRoleIsNotAskedAgain = do
   p <- proposeMove f f.chain m
   submitMustFail f.builder $ exerciseCmd p AcceptPartyChange with who = f.builder
   submitMustFail f.operator $ exerciseCmd p AcceptPartyChange with who = f.operator
-  P.refusedTo "have not accepted" f.confirmer $ confirmMove f f.chain None p
+  P.refusedTo "have not accepted" (actAs f.confirmer) $ confirmMove f f.chain None p
   a <- submit n.gateway $ exerciseCmd p AcceptPartyChange with who = n.gateway
   (_, None) <- submit f.confirmer $ confirmMove f f.chain None a
   (_, x) <- chainAs f.operator
@@ -243,7 +243,7 @@ testAChainWithASeatDoesNotMove = do
   n <- freshParties
   p <- proposeMove f c1 n
   a <- acceptAll n p
-  P.refusedTo "take each seat out first" f.confirmer $ confirmMove f c1 (Some l1) a
+  P.refusedTo "take each seat out first" (actAs f.confirmer) $ confirmMove f c1 (Some l1) a
   (c2, l2) <- Q.removeSeat f (c1, l1) seatA
   (_, Some _) <- submit f.confirmer $ confirmMove f c2 (Some l2) a
   (_, x) <- chainAs n.operator
@@ -364,7 +364,7 @@ movedPin f = do
   rulesCid <- submit registry2 $ createCmd TokenRules with admin = registry2
   Some rules <- queryDisclosure registry2 rulesCid
   let reg2 = Reg with registry = registry2; rulesCid; rules
-  let entry = (P.tkbPin f) with pinInstrument = H.InstrumentId with admin = registry2; id = "TKB"; pinAdmin = registry2
+  let entry = (P.tkbPin f) with pinInstrument = (H.InstrumentId with admin = registry2; id = "TKB"); pinAdmin = registry2
   pure Moved with ..
 
 proposeChange : F -> ContractId ZkChain -> PinnedInstrument -> Commands (ContractId PinChangeProposal)
