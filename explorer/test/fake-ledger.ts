@@ -16,6 +16,7 @@ export const FAKE_READER = "reader::1220" + "ab".repeat(32);
 export const FAKE_OPERATOR = "operator::1220" + "cd".repeat(32);
 export const FAKE_CONFIRMER = "confirmer::1220" + "ef".repeat(32);
 export const RECORD_ID = "abc123def456:Zk.Chain:BlockRecord";
+export const CHECKPOINT_RECORD_ID = "abc123def456:Zk.Chain:CheckpointRecord";
 export const FAKE_PARTICIPANT = "PAR::participant::1220" + "aa".repeat(32);
 
 /** The fields of a BlockRecord as the JSON Ledger API shows them (an Int64 is a string, a hash is hex without 0x). */
@@ -23,6 +24,15 @@ export function recordFields(over: Json = {}): Json {
   return {
     operator: FAKE_OPERATOR, confirmer: FAKE_CONFIRMER, builder: "builder::1220" + "11".repeat(32), reader: FAKE_READER, chainId: "770101",
     number: "3", blockHash: "35".repeat(32), parentHash: "0b".repeat(32), headerHex: "f9".repeat(40), txsHex: "02".repeat(20), proofHex: "ee".repeat(1344), ...over,
+  };
+}
+
+/** The fields of a CheckpointRecord (Daml 0.9.0): a window of blocks, the keys it was folded under, and the folded proof, all as lowercase hex without 0x. */
+export function checkpointFields(over: Json = {}): Json {
+  return {
+    operator: FAKE_OPERATOR, confirmer: FAKE_CONFIRMER, builder: "builder::1220" + "11".repeat(32), reader: FAKE_READER, chainId: "770101",
+    firstNumber: "10", lastNumber: "13", count: "4", startHashChain: "a1".repeat(32), endHashChain: "a2".repeat(32),
+    programVK: "31".repeat(32), rootC: "32".repeat(32), foldRoot: "33".repeat(32), proofHex: "ff".repeat(64), seats: null, ...over,
   };
 }
 

@@ -22,7 +22,7 @@ export type Verifier = ((block: BlockFields, pins: Pins) => string) & {
   withKeys?(keys: KeyRangePin[], proof: Uint8Array | null, line: string): string;
   /** A block's STARK checked under one key valid for every block: `pins` has `kind: "stark"` (release byte 3 of the module's `verify_block`), the proof is passed apart from the line, and `line` is `headerHex,txsHex`. */
   stark?(pins: Pins, proof: Uint8Array, line: string): string;
-  /** A fold of a window of blocks, under the leaf pins (`kind: "stark"`) and the fold circuit's root (64 hex digits) apart: the module's `verify_fold`. The fold check is not in the module yet, so the answer is a refusal. */
+  /** A fold of a window of blocks, under the leaf pins (`kind: "stark"`) and the fold circuit's root (64 hex digits) apart: the module's `verify_fold`, the sidecar's `verifyFold`. `line` is `first,count,hashes`: the window's first block, its block count and the `count` block hashes as 64 lowercase hex digits each, in order. */
   fold?(pins: Pins, foldRoot: string, proof: Uint8Array, line: string): string;
 };
 
@@ -279,4 +279,46 @@ export async function checkBlock(verify: Verifier, block: BlockFields, pins: Blo
   if ((await (hooks.sha256 ?? sha256Hex)(bytes)) !== sha) return { line: `no ${HASH_MISMATCH}`, ms: 0 };
   step("check");
   return timed(() => withKeys(keys, bytes, `${block.headerHex},${block.txsHex}`));
+}
+
+/** A checkpoint as `/api/checkpoints/{first}` gives it, in the fields the check reads: its window, the keys it was folded under (0x), the folded proof as hex and the window's block hashes (0x), in order. */
+export interface CheckpointFields { first: number; last: number; count: number; programVK: string; rootC: string; foldRoot: string; proof: string; hashes: string[] }
+
+/** The reason a checkpoint is refused when its record names other keys than this explorer's pins: the record does not choose the keys a fold is checked under. */
+export const FOLD_KEYS_NOT_PINS = "the checkpoint was folded under keys that are not this explorer's pins";
+
+const bare = (h: string) => h.replace(/^0x/i, "").toLowerCase();
+
+/** The fold's answer line: `ok <programVK> <rootC> <foldRoot> <first> <count>`, or `no` and the reason. */
+export type FoldAnswer = { ok: true; programVK: string; rootC: string; foldRoot: string; first: number; count: number } | { ok: false; reason: string };
+
+export function parseFoldAnswer(line: string): FoldAnswer {
+  const [word, ...rest] = line.split(" ");
+  if (word === "no" && rest.length > 0) return { ok: false, reason: rest.join(" ") };
+  if (word === "ok" && rest.length === 5 && /^\d+$/.test(rest[3]!) && /^\d+$/.test(rest[4]!)) {
+    return { ok: true, programVK: rest[0]!, rootC: rest[1]!, foldRoot: rest[2]!, first: Number(rest[3]), count: Number(rest[4]) };
+  }
+  throw new Error(`The check gave an answer that is not in its form: ${line}`);
+}
+
+/**
+ * Checks a checkpoint with the module's fold check, and returns the sidecar's answer line and how long the module ran. The keys are the pins' (`leaf`: the leaf pins of the STARK range
+ * the window lies in, `foldRoot`: the fold key the pins name for it); a record that names other keys is refused with `FOLD_KEYS_NOT_PINS` before the module runs, since the record
+ * is what is being checked. The window's hashes are the explorer's indexed blocks', which the folded proof has to commit to.
+ */
+export async function checkCheckpoint(verify: Verifier, cp: CheckpointFields, leaf: Pins, foldRoot: string, hooks: CheckHooks = {}): Promise<{ line: string; ms: number }> {
+  const { now = () => performance.now(), beforeCheck = async () => undefined } = hooks;
+  if (!verify.fold) throw new Error("This check has no fold check in it, so it cannot run a checkpoint.");
+  const whole = cp.count === cp.last - cp.first + 1 && cp.hashes.length === cp.count && cp.hashes.every((h) => /^[0-9a-f]{64}$/.test(bare(h)));
+  if (!whole) throw new Error("This checkpoint's window is not whole: its count, its last block and its hashes do not agree.");
+  const hexProof = cp.proof;
+  if (hexProof === "" || hexProof.length % 2 !== 0 || !/^[0-9a-f]+$/.test(hexProof)) throw new Error("This checkpoint's folded proof is not whole bytes of hex.");
+  if (hexProof.length / 2 > MAX_PROOF_BYTES) throw new Error("This checkpoint's folded proof is longer than a proof may be.");
+  if (bare(cp.programVK) !== bare(leaf.programVK) || bare(cp.rootC) !== bare(leaf.rootC) || bare(cp.foldRoot) !== bare(foldRoot)) return { line: `no ${FOLD_KEYS_NOT_PINS}`, ms: 0 };
+  const proof = Uint8Array.from(hexProof.match(/../g)!, (b) => parseInt(b, 16));
+  const line = `${cp.first},${cp.count},${cp.hashes.map(bare).join("")}`;
+  await beforeCheck();
+  const t0 = now();
+  const answer = verify.fold(leaf, foldRoot, proof, line);
+  return { line: answer, ms: now() - t0 };
 }

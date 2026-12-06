@@ -45,8 +45,14 @@ export interface TokenMove { token: string; amount: string | null; tokenId: stri
 export interface TokenMoves { count: number; more: boolean; first: TokenMove | null }
 /** The most token moves counted for one transaction in a list; a transaction with more says `more`. */
 export const TOKEN_MOVES_CAP = 100;
+/** The checkpoint that covers a block: its window, the keys it was folded under (0x, as the pins hold them), and the folded proof's size. */
+export interface CheckpointRef { first: number; last: number; count: number; recordTime: string; contractId: string; programVK: string; rootC: string; foldRoot: string; proofBytes: number }
+/** A checkpoint as Verify needs it: the folded proof as hex, and the hashes of the window's blocks, in order (the indexed blocks' own; the record does not hold them). */
+export interface CheckpointRow extends CheckpointRef { proofHex: string; hashes: string[] }
 export interface BlockExtras {
   legsCount: number;
+  /** The checkpoint whose window holds the block; null when none does (yet). */
+  checkpoint: CheckpointRef | null;
   /** The producer's attempt that made the block, from its journal; null before the journal is loaded. */
   lifecycle: { strategy: string; cutReason: string; cutAt: string; builtAt: string | null; proofStartedAt: string | null; proofEndedAt: string | null; submittedAt: string | null; answeredAt: string | null } | null;
 }
@@ -144,6 +150,12 @@ export async function withTokenMoves(query: (sql: string, values?: unknown[]) =>
   return items.map((t) => (t.block <= cursor ? { ...t, tokenMoves: by.get(`${t.block}:${t.index}`) ?? { count: 0, more: false, first: null } } : t));
 }
 
+const CHECKPOINT_REF = `first_number, last_number, count, ${US("record_time")} as record_time, contract_id, program_vk, root_c, fold_root, length(proof) as proof_bytes`;
+const checkpointRef = (r: Row): CheckpointRef => ({
+  first: Number(r.first_number), last: Number(r.last_number), count: Number(r.count), recordTime: isoTime(r.record_time), contractId: r.contract_id,
+  programVK: hex(r.program_vk), rootC: hex(r.root_c), foldRoot: hex(r.fold_root), proofBytes: Number(r.proof_bytes),
+});
+
 export type ChainRest = ReturnType<typeof createChainRest>;
 
 export function createChainRest(pool: Pool, now: () => number = Date.now) {
@@ -191,12 +203,25 @@ export function createChainRest(pool: Pool, now: () => number = Date.now) {
        from blocks b left join block_attempts a on a.attempt_id = b.attempt_id where b.number = $1`,
       [number],
     );
-    return r && {
+    if (!r) return undefined;
+    // The last checkpoint that starts at or before the block, if its window reaches the block: windows do not overlap, so it is the only one that can.
+    const [c] = await query(`select ${CHECKPOINT_REF} from checkpoints where first_number <= $1 order by first_number desc limit 1`, [number]);
+    return {
+      checkpoint: c && Number(c.last_number) >= number ? checkpointRef(c) : null,
       legsCount: r.legs_count,
       lifecycle: r.strategy === null ? null : {
         strategy: r.strategy, cutReason: r.cut_reason, cutAt: r.cut_at, builtAt: r.built_at, proofStartedAt: r.proof_started_at, proofEndedAt: r.proof_ended_at, submittedAt: r.submitted_at, answeredAt: r.answered_at,
       },
     };
+  }
+
+  /** The checkpoint that starts at block `first`, with the hashes of its window; undefined when none does, or when the blocks of the window are not all indexed yet. */
+  async function checkpoint(first: number): Promise<CheckpointRow | undefined> {
+    const [c] = await query(`select ${CHECKPOINT_REF}, proof from checkpoints where first_number = $1`, [first]);
+    if (!c) return undefined;
+    const rows = await query("select hash from blocks where number between $1 and $2 order by number", [first, Number(c.last_number)]);
+    if (rows.length !== Number(c.count)) return undefined;
+    return { ...checkpointRef(c), proofHex: (c.proof as Buffer).toString("hex"), hashes: rows.map((r) => hex(r.hash)) };
   }
 
   /** All transactions, newest first, after the key (block, index) when one is given; `filter` keeps the reverted ones or the calls that name a method (a `to` and at least 4 bytes of input). `moves` false leaves their token moves null: a file that does not write them need not read them. */
@@ -435,5 +460,5 @@ export function createChainRest(pool: Pool, now: () => number = Date.now) {
     };
   }
 
-  return { deriveCursor, numberOf, blocks, blockExtras, txs, txTotal, blockTxs, blockLegs, record, placeOf, feeCapsOf, traceOf, txLogs, txInternal, txTransfers, updates, update, cantonStats, updateBlock, around, aroundOne };
+  return { deriveCursor, numberOf, blocks, blockExtras, checkpoint, txs, txTotal, blockTxs, blockLegs, record, placeOf, feeCapsOf, traceOf, txLogs, txInternal, txTransfers, updates, update, cantonStats, updateBlock, around, aroundOne };
 }

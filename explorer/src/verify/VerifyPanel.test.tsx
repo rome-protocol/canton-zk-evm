@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
+import { createHash as nodeCreateHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
@@ -385,5 +386,124 @@ describe("a block proven with the STARK", () => {
     expect(screen.queryByText(/the proof you downloaded/)).not.toBeInTheDocument();
     expect(f.verify).toHaveBeenCalledTimes(1);
     expect(fetchProof).not.toHaveBeenCalled();
+  });
+});
+
+describe("a block covered by a checkpoint", () => {
+  const SHA = "ab".repeat(32);
+  const FOLD = "0x" + "33".repeat(32);
+  const PROOF = new Uint8Array([1, 2, 3, 4]);
+  const hash = nodeCreateHash("sha256").update(PROOF).digest("hex");
+  const starkBlock: BlockFields = { proofHex: "", proofSha256: hash, headerHex: "bb", txsHex: "cc" };
+  const pins = { programVK: VK, rootC: ROOT, file: "pins.txt", zisk: "1.4.0", kind: "stark" as const, keys: [{ programVK: VK, rootC: ROOT, zisk: "1.4.0", kind: "stark" as const, fromBlock: 5, untilBlock: null }] };
+  const ref = { first: 10, last: 12, count: 3, recordTime: "2026-12-07T10:00:00.000Z", contractId: "00cp", programVK: VK, rootC: ROOT, foldRoot: FOLD, proofBytes: 370_000 };
+  const cp = { ...ref, proof: "f0".repeat(8), hashes: ["0x" + "aa".repeat(32), HASH, "0x" + "cc".repeat(32)] };
+  const okFold = `ok ${VK.slice(2)} ${ROOT.slice(2)} ${FOLD.slice(2)} 10 3`;
+  /** A module that passes the block (verify3 through the key list) and answers the fold with `fold`. */
+  function module(fold: string, block = pass()) {
+    const withKeys = vi.fn((_k: unknown, _p: Uint8Array | null, _l: string) => block);
+    const foldCall = vi.fn((_p: unknown, _r: string, _proof: Uint8Array, _l: string) => fold);
+    const verify: Verifier = Object.assign(vi.fn(() => "no"), { withKeys, fold: foldCall });
+    return { verify, withKeys, fold: foldCall, load: vi.fn(async () => ({ verify, bytes: 5_000_000 })) };
+  }
+  const press = async () => userEvent.click(screen.getByRole("button", { name: "Verify" }));
+  const open = (m: ReturnType<typeof module>, over: Partial<VerifyPanelProps> = {}) => {
+    const fetchCheckpoint = vi.fn(async () => cp);
+    const view = panel({ block: starkBlock, pins, load: m.load, fetchProof: async () => PROOF, checkpoint: { ref, foldRoot: FOLD }, fetchCheckpoint, ...over });
+    return { ...view, fetchCheckpoint };
+  };
+
+  it("says before the press that the covering checkpoint's folded proof comes with the block's", () => {
+    open(module(okFold));
+    expect(screen.getByText(/and the checkpoint's folded proof \(about 370 KB\)/)).toBeInTheDocument();
+  });
+
+  it("after the block passes, downloads the checkpoint, runs the fold check under the pins' leaf keys and the pinned fold key, and says the folded proof covers this block's hash", async () => {
+    const m = module(okFold);
+    const { fetchCheckpoint } = open(m);
+    await press();
+    expect(await screen.findByText("Passed.")).toBeInTheDocument();
+    expect(fetchCheckpoint).toHaveBeenCalledWith(10);
+    expect(m.fold).toHaveBeenCalledTimes(1);
+    const [leaf, root, proof, line] = m.fold.mock.calls[0]!;
+    expect(leaf).toMatchObject({ programVK: VK, rootC: ROOT, zisk: "1.4.0", kind: "stark" });
+    expect(root).toBe(FOLD);
+    expect([...(proof as Uint8Array)]).toEqual(Array(8).fill(0xf0));
+    expect(line).toBe(`10,3,${"aa".repeat(32)}${HASH.slice(2)}${"cc".repeat(32)}`);
+    expect(screen.getByText(/The checkpoint of blocks 10 to 12 covers this block/)).toBeInTheDocument();
+    expect(screen.getByText(/one folded proof verifies under the fold key/)).toBeInTheDocument();
+  });
+
+  it("shows the fold check's refusal beside the block's pass, in the check's own words", async () => {
+    const m = module("no the folded proof's count is not the number of blocks");
+    open(m);
+    await press();
+    expect(await screen.findByText("Passed.")).toBeInTheDocument();
+    expect(await screen.findByText(/The checkpoint's check failed: the folded proof's count is not the number of blocks/)).toBeInTheDocument();
+  });
+
+  it("does not take a checkpoint whose window does not hold this block's hash, or an answer for another window", async () => {
+    const m = module(okFold);
+    open(m, { fetchCheckpoint: async () => ({ ...cp, hashes: cp.hashes.map(() => "0x" + "dd".repeat(32)) }) });
+    await press();
+    expect(await screen.findByText(/The checkpoint's check failed: this block's hash is not among the hashes of its window/)).toBeInTheDocument();
+    expect(m.fold).not.toHaveBeenCalled();
+    cleanup();
+    const other = module(`ok ${VK.slice(2)} ${ROOT.slice(2)} ${FOLD.slice(2)} 11 3`);
+    open(other);
+    await press();
+    expect(await screen.findByText(/The checkpoint's check failed: the check answered for another window/)).toBeInTheDocument();
+  });
+
+  it("refuses a record folded under other keys than the pins' without running the module, and does not fetch for a block whose own check failed", async () => {
+    const m = module(okFold);
+    open(m, { fetchCheckpoint: async () => ({ ...cp, foldRoot: "0x" + "00".repeat(32) }) });
+    await press();
+    expect(await screen.findByText(/The checkpoint's check failed: the checkpoint was folded under keys that are not this explorer's pins/)).toBeInTheDocument();
+    expect(m.fold).not.toHaveBeenCalled();
+    cleanup();
+    const bad = module(okFold, "no the proof does not verify");
+    const { fetchCheckpoint } = open(bad);
+    await press();
+    expect(await screen.findByText(/Failed: the proof does not verify/)).toBeInTheDocument();
+    expect(fetchCheckpoint).not.toHaveBeenCalled();
+    expect(bad.fold).not.toHaveBeenCalled();
+  });
+
+  it("says the checkpoint is not checked here when the pins name no fold key for it, and fetches nothing", async () => {
+    const m = module(okFold);
+    const { fetchCheckpoint } = open(m, { checkpoint: { ref, foldRoot: null } });
+    await press();
+    expect(await screen.findByText("Passed.")).toBeInTheDocument();
+    expect(screen.getByText(/This explorer's pins have no fold key for these blocks, so the checkpoint is not checked here/)).toBeInTheDocument();
+    expect(fetchCheckpoint).not.toHaveBeenCalled();
+  });
+
+  it("keeps the block's pass and says so when the checkpoint cannot be downloaded", async () => {
+    const m = module(okFold);
+    open(m, { fetchCheckpoint: async () => { throw new Error("the checkpoint could not be downloaded (502)"); } });
+    await press();
+    expect(await screen.findByText("Passed.")).toBeInTheDocument();
+    expect(screen.getByText(/The checkpoint could not be checked: the checkpoint could not be downloaded \(502\)/)).toBeInTheDocument();
+  });
+
+  it("shows the step of the checkpoint's download while it runs", async () => {
+    const m = module(okFold);
+    let release: (c: typeof cp) => void = () => {};
+    open(m, { fetchCheckpoint: () => new Promise<typeof cp>((r) => { release = r; }) });
+    await press();
+    expect(await screen.findByText("Downloading the checkpoint…")).toBeInTheDocument();
+    release(cp);
+    expect(await screen.findByText(/covers this block/)).toBeInTheDocument();
+  });
+
+  it("is as it was for a block no checkpoint covers", async () => {
+    const m = module(okFold);
+    open(m, { checkpoint: null });
+    expect(screen.queryByText(/checkpoint/)).not.toBeInTheDocument();
+    await press();
+    expect(await screen.findByText("Passed.")).toBeInTheDocument();
+    expect(screen.queryByText(/checkpoint/i)).not.toBeInTheDocument();
+    expect(m.fold).not.toHaveBeenCalled();
   });
 });

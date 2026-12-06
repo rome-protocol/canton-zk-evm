@@ -34,6 +34,7 @@ import { REINDEX_KEY } from "./reindex.ts";
 import { registeredLegsHealth, registeredLegsOnce } from "./registered-legs.ts";
 import { twinTotalsOnce } from "./twin-totals.ts";
 import { checkLegs, legsOf, stage1, type Stage1Input } from "./stage1.ts";
+import { storeCheckpoints } from "./checkpoints.ts";
 
 /** Any fixed number; it only has to be the same for every indexer of this schema, and not one the migration runner (001) or the partition maintenance (002) holds. */
 export const LOCK_KEY = 7_207_371_003;
@@ -327,7 +328,7 @@ export function createIndexer(o: IndexerOptions) {
         let first = true;
         // Page by page: each record is committed before the next page is read, so memory stays at one page, a Canton read that fails partway
         // keeps the blocks before it (the cursor has moved), and a stop request takes effect between records.
-        walk: for await (const page of o.ledger.recordPages(cursor.position, end)) {
+        walk: for await (const page of o.ledger.recordPages(cursor.position, end, async (rows) => { await storeCheckpoints(o.pool, rows, o.chainId); })) {
           if (page.length > 0) newestSeen = Math.max(newestSeen, ...page.map((r) => r.number));
           for (const r of page) {
             if (!isRunning()) break walk;

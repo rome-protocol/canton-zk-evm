@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import { encodeAbiParameters, keccak256, serializeTransaction } from "viem";
 import type { Pins } from "../server/config.ts";
-import type { BlockRecord, Ledger } from "../server/ledger.ts";
+import type { BlockRecord, CheckpointRecord, Ledger } from "../server/ledger.ts";
 import { LEG_TOPIC } from "../server/indexer/legs.ts";
 import { RethError } from "../server/reth.ts";
 import { answerOfCall, type FinalBlock, type FinalReads, type FinalReceipt, type FinalTx, type TraceFrame, type TxTrace } from "../server/indexer/reads.ts";
@@ -166,8 +166,16 @@ export interface SyntheticChain {
   /** reth, serving blocks 0 to `rethHead`. */
   reads: FinalReads & { calls: Record<string, number>; rethHead: number; rethFinalized: number | null; /** The code at block 0, by lowercase address; an account not named has none. */ codes: Record<string, string>; storage: Record<string, string>; liveCode: Record<string, string>; callResults: Record<string, string>; /** The coin balance of an account at a block, by "address:block"; else by the address alone, else 0. */ balances: Record<string, bigint> };
   /** The Ledger API, serving the records of blocks 1 to `ledgerHead`. */
-  ledger: Ledger & { ledgerHead: number; pageSize: number; failAfterPages: number | null };
+  ledger: Ledger & { ledgerHead: number; pageSize: number; failAfterPages: number | null; /** The checkpoint records Canton holds: the walk hands over those in its range before its first page. */ checkpoints: CheckpointRecord[] };
   genesisHash: string;
+}
+
+/** A checkpoint record for the window `first` to `last` (at least two blocks), at the ledger offset `offset` (which the walk's range decides on), with the keys and proof a test may change. */
+export function makeCheckpoint(first: number, last: number, offset: number, over: Partial<CheckpointRecord> = {}): CheckpointRecord {
+  return {
+    updateId: `1220${"cc".repeat(30)}${offset.toString(16).padStart(4, "0")}`, offset, recordTime: "2026-12-07T10:00:00.000Z", contractId: `00cp${offset}`, chainId: CHAIN_ID, firstNumber: first, lastNumber: last, count: last - first + 1,
+    startHashChain: "0x" + "a1".repeat(32), endHashChain: "0x" + "a2".repeat(32), programVK: "0x" + "31".repeat(32), rootC: "0x" + "32".repeat(32), foldRoot: "0x" + "33".repeat(32), proofHex: "f0".repeat(300), ...over,
+  };
 }
 
 /** `shapes[i]` is block i + 1. Both `rethHead` and `ledgerHead` are properties a test may move. */
@@ -214,8 +222,10 @@ export function makeChain(shapes: BlockShape[], pins: Pins = PINS, instance = 0)
     ledgerEnd: async () => ledger.ledgerHead * 10,
     participantId: async () => PARTICIPANT,
     /** Records a page at a time, as the Ledger API walk does; `failAfterPages` makes the read after that many pages fail, as a Canton timeout would. */
-    pageSize: 1000, failAfterPages: null as number | null,
-    recordPages: async function* (after: number, upTo: number) {
+    pageSize: 1000, failAfterPages: null as number | null, checkpoints: [] as CheckpointRecord[],
+    recordPages: async function* (after: number, upTo: number, onCheckpoints?: (rows: CheckpointRecord[]) => Promise<void>) {
+      const held = ledger.checkpoints.filter((c) => c.offset > after && c.offset <= upTo);
+      if (held.length > 0) await onCheckpoints?.(held);
       const all = blocks.map((b) => b.record).filter((r) => r.offset > after && r.offset <= upTo);
       for (let i = 0, page = 0; i < all.length; i += ledger.pageSize, page++) {
         if (ledger.failAfterPages !== null && page >= ledger.failAfterPages) throw new Error("Canton timed out");

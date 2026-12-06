@@ -349,6 +349,28 @@ table canton_view_hour
   constraint canton_view_hour_pkey PRIMARY KEY (hour)
   CREATE UNIQUE INDEX canton_view_hour_pkey ON public.canton_view_hour USING btree (hour)
 
+table checkpoints
+  column first_number bigint not null
+  column last_number bigint not null
+  column count integer not null
+  column contract_id text not null
+  column update_id text not null
+  column record_time timestamp with time zone not null
+  column start_hash_chain bytea not null
+  column end_hash_chain bytea not null
+  column program_vk bytea not null
+  column root_c bytea not null
+  column fold_root bytea not null
+  column proof bytea not null
+  constraint checkpoints_count_check CHECK ((count >= 2))
+  constraint checkpoints_end_hash_chain_check CHECK ((length(end_hash_chain) = 32))
+  constraint checkpoints_fold_root_check CHECK ((length(fold_root) = 32))
+  constraint checkpoints_pkey PRIMARY KEY (first_number)
+  constraint checkpoints_program_vk_check CHECK ((length(program_vk) = 32))
+  constraint checkpoints_root_c_check CHECK ((length(root_c) = 32))
+  constraint checkpoints_start_hash_chain_check CHECK ((length(start_hash_chain) = 32))
+  CREATE UNIQUE INDEX checkpoints_pkey ON public.checkpoints USING btree (first_number)
+
 table coin_balance_history
   column address bytea not null
   column block_number bigint not null

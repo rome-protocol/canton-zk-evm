@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parsePins } from "../../server/config.ts";
 import type { KeyRangePin } from "../pins.ts";
-import { checkBlock, fetchVerifier, loadVerifier, parseAnswer, pinBytes, PLAIN_IN_PLONK, PLONK_IN_STARK, type BlockFields, type Verifier } from "./verifier.ts";
+import { checkBlock, checkCheckpoint, fetchVerifier, FOLD_KEYS_NOT_PINS, loadVerifier, parseAnswer, parseFoldAnswer, pinBytes, PLAIN_IN_PLONK, PLONK_IN_STARK, type BlockFields, type CheckpointFields, type Verifier } from "./verifier.ts";
 
 const fixture = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url));
 const parsed = parsePins(fixture("prover/fixtures/session.txt").toString(), "session.txt");
@@ -256,10 +256,13 @@ describe.skipIf(!STARK_WASM)("the built STARK module, by proof kind", () => {
     expect(() => verify(sessionBlock, { ...pins, zisk: "1.4.1" })).toThrow("not a release this check knows");
   });
 
-  it("takes the fold through its own export, the leaf pins and the foldRoot apart, and accepts no fold yet", async () => {
+  it("takes the fold through its own export, the leaf pins and the foldRoot apart, and runs the sidecar's fold check on it", async () => {
     const verify = await load();
     const at = { programVK: pins.programVK, rootC: pins.rootC, zisk: "1.4.0", kind: "stark" as const };
-    expect(verify.fold!(at, "ab".repeat(32), new Uint8Array(64).fill(1), "00,00")).toBe("no the fold check is not in this module");
+    const window = `1,2,${"ab".repeat(64)}`;
+    expect(verify.fold!(at, "ab".repeat(32), new Uint8Array(64).fill(1), window)).toBe("no the proof does not verify");
+    expect(verify.fold!(at, "ab".repeat(32), new Uint8Array(0), window)).toBe("no the proof is not available");
+    expect(verify.fold!(at, "ab".repeat(32), new Uint8Array(64).fill(1), "1,2")).toBe("no malformed input");
     expect(() => verify.fold!(at, "ab", new Uint8Array(1), "00")).toThrow("64 hex digits");
   });
 });
@@ -328,6 +331,14 @@ describe.skipIf(!STARK_WASM)("the built STARK module on real Blake3 STARK proofs
     expect((await checkBlock(verify, rec(c, good), at([wrong]), { fetchProof: async () => good })).line).toBe("no the proof was made by another program or ZisK release");
   });
 
+  it("does not take a block's own STARK for a fold, whatever the window says: the check refuses the leaf proof by name", async () => {
+    const verify = await load();
+    for (const c of cases()) {
+      const line = verify.fold!({ programVK: manifest().programVK, rootC: manifest().rootC, zisk: "1.4.0", kind: "stark" }, "ab".repeat(32), bytes(c), `${c.number},2,${strip(c.blockHash)}${strip(c.blockHash)}`);
+      expect(line, c.name).toBe("no a block proof is not accepted as a folded proof");
+    }
+  });
+
   it("refuses the Poseidon1 STARK of block 1, a STARK of the other hash family", async () => {
     const verify = await load();
     const { poseidon1Stark, block } = manifest().otherFamily;
@@ -390,5 +401,67 @@ describe("fetchVerifier", () => {
     const { verify, bytes } = await fetchVerifier("/verify.wasm", fetcher);
     expect(bytes).toBe(file.length);
     expect(verify(block, pins)).toBe("no the header does not hash to the proven block hash");
+  });
+});
+
+
+// The checkpoint check around the module's fold export, with a stand-in for the module: what is handed to it, and what the page decides before and after.
+describe("checkCheckpoint", () => {
+  const leaf = { programVK: "0x" + "31".repeat(32), rootC: "0x" + "32".repeat(32), zisk: "1.4.0", kind: "stark" as const };
+  const hashes = ["0x" + "aa".repeat(32), "0x" + "bb".repeat(32), "0x" + "cc".repeat(32)];
+  const cp: CheckpointFields = { first: 10, last: 12, count: 3, programVK: leaf.programVK, rootC: leaf.rootC, foldRoot: "0x" + "33".repeat(32), proof: "f0".repeat(40), hashes };
+  const FOLD = "33".repeat(32);
+  const stand = (answer: string) => {
+    const calls: { pins: typeof leaf; foldRoot: string; proof: Uint8Array; line: string }[] = [];
+    const verify = Object.assign(() => "no", { fold: (pins: typeof leaf, foldRoot: string, proof: Uint8Array, line: string) => { calls.push({ pins, foldRoot, proof, line }); return answer; } }) as unknown as Verifier;
+    return { verify, calls };
+  };
+
+  it("hands the module the pins, the fold root apart, the proof as bytes and the window as first, count and hashes without 0x, and times only the module's run", async () => {
+    const { verify, calls } = stand(`ok ${"31".repeat(32)} ${"32".repeat(32)} ${FOLD} 10 3`);
+    const times = [100, 112];
+    const order: string[] = [];
+    const got = await checkCheckpoint(verify, cp, leaf, "0x" + FOLD, { now: () => times.shift()!, beforeCheck: async () => { order.push("paint"); } });
+    expect(got).toEqual({ line: `ok ${"31".repeat(32)} ${"32".repeat(32)} ${FOLD} 10 3`, ms: 12 });
+    expect(order).toEqual(["paint"]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.pins).toEqual(leaf);
+    expect(calls[0]!.foldRoot).toBe("0x" + FOLD);
+    expect([...calls[0]!.proof]).toEqual(Array(40).fill(0xf0));
+    expect(calls[0]!.line).toBe(`10,3,${"aa".repeat(32)}${"bb".repeat(32)}${"cc".repeat(32)}`);
+  });
+
+  it("refuses, without running the module, a checkpoint folded under keys that are not the pins' (the explorer's pin decides, not the record)", async () => {
+    for (const [field, value] of [["programVK", "0x" + "00".repeat(32)], ["rootC", "0x" + "00".repeat(32)], ["foldRoot", "0x" + "00".repeat(32)]] as const) {
+      const { verify, calls } = stand("ok");
+      expect((await checkCheckpoint(verify, { ...cp, [field]: value }, leaf, "0x" + FOLD)).line, field).toBe(`no ${FOLD_KEYS_NOT_PINS}`);
+      expect(calls).toHaveLength(0);
+    }
+    // Case and the 0x prefix do not matter.
+    const { verify } = stand("ok");
+    expect((await checkCheckpoint(verify, { ...cp, foldRoot: "33".repeat(32).toUpperCase() }, leaf, FOLD)).line).toBe("ok");
+  });
+
+  it("refuses a checkpoint whose proof or hashes are not what its own count and hex say, before the module runs", async () => {
+    const bad: Partial<CheckpointFields>[] = [{ proof: "" }, { proof: "f" }, { proof: "zz" }, { hashes: hashes.slice(1) }, { count: 4 }, { last: 13 }, { hashes: [hashes[0]!, hashes[1]!, "0x12"] }, { proof: "00".repeat((1 << 20) + 1) }];
+    for (const over of bad) {
+      const { verify, calls } = stand("ok");
+      await expect(checkCheckpoint(verify, { ...cp, ...over }, leaf, "0x" + FOLD), JSON.stringify(over).slice(0, 60)).rejects.toThrow(/checkpoint/);
+      expect(calls).toHaveLength(0);
+    }
+  });
+
+  it("needs the module with the fold check: the PLONK module has none", async () => {
+    await expect(checkCheckpoint((() => "no") as unknown as Verifier, cp, leaf, "0x" + FOLD)).rejects.toThrow("no fold check");
+  });
+});
+
+describe("parseFoldAnswer", () => {
+  it("reads a pass with its keys and window, and a refusal with its reason", () => {
+    expect(parseFoldAnswer("ok vk root fold 10 3")).toEqual({ ok: true, programVK: "vk", rootC: "root", foldRoot: "fold", first: 10, count: 3 });
+    expect(parseFoldAnswer("no the proof does not verify")).toEqual({ ok: false, reason: "the proof does not verify" });
+  });
+  it("refuses an answer that is in neither form, a pass with a window that is not numbers", () => {
+    for (const bad of ["", "no", "ok a b c 1", "ok a b c x 3", "ok a b c 1 -3", "maybe"]) expect(() => parseFoldAnswer(bad), bad).toThrow("not in its form");
   });
 });

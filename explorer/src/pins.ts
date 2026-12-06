@@ -28,3 +28,10 @@ export function keysAround(pins: ApiStatus["pins"], blockNumber: number): KeyRan
     fromBlock: k.fromBlock, untilBlock: all[all.indexOf(k) + 1]?.fromBlock ?? null,
   }));
 }
+
+/** The fold key this explorer's pins name for a window that starts at `firstBlock`: the last fold line that starts at or before it; null when there is none (checkpoints are not checked, or not on). */
+export function foldKeyAt(pins: ApiStatus["pins"], firstBlock: number): string | null {
+  let root: string | null = null;
+  for (const k of pins.foldKeys ?? []) if (k.fromBlock <= firstBlock) root = k.foldRoot;
+  return root;
+}

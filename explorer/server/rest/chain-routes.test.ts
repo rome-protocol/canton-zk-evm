@@ -8,7 +8,7 @@ import { TEST_URL, checkRequired, makeDatabase, type TestDatabase } from "../db/
 import { refreshCantonView } from "../indexer/canton-view.ts";
 import { createIndexer } from "../indexer/indexer.ts";
 import { RethTooBig, type Reth } from "../reth.ts";
-import { CHAIN_ID, GATEWAY, PINS, makeChain } from "../../test/synthetic-chain.ts";
+import { CHAIN_ID, GATEWAY, PINS, makeChain, makeCheckpoint } from "../../test/synthetic-chain.ts";
 import { createChainRest, txSelect } from "./chain-rest.ts";
 import { CACHE_CONTROL } from "./cache.ts";
 import { REST_FIELDS as F } from "./fields.ts";
@@ -47,6 +47,8 @@ describe.skipIf(!TEST_URL)("the REST routes of the chain", () => {
     pool = db.pool;
     await migrate(pool);
     chain = makeChain([{ txs: 0 }, { txs: 5, leg: 2 }, { txs: 7 }]);
+    // One checkpoint, over blocks 2 and 3 (the first block is outside it).
+    chain.ledger.checkpoints.push(makeCheckpoint(2, 3, 25, { proofHex: "5a".repeat(900) }));
     const indexer = createIndexer({ pool, reads: chain.reads, ledger: chain.ledger, pins: PINS, chainId: CHAIN_ID, gateway: GATEWAY, derive: "inline" });
     await indexer.open();
     try { await indexer.runOnce(); } finally { await indexer.close(); }
@@ -424,6 +426,46 @@ describe.skipIf(!TEST_URL)("the REST routes of the chain", () => {
     expect((await get("/api/blocks/999/transactions")).status).toBe(404);
     expect((await get(`/api/txs/0x${"ab".repeat(32)}/logs`)).status).toBe(404);
     expect((await get("/api/blocks/3/legs/extra")).status).toBe(404);
+  });
+
+  describe("checkpoints", () => {
+    const window = () => [chain.blocks[1]!.block.hash, chain.blocks[2]!.block.hash];
+
+    it("says on a block's detail which checkpoint covers it, by the blocks it holds and the keys it was folded under, and null for a block outside every window", async () => {
+      for (const n of [2, 3]) {
+        const b = body(await get(`/api/blocks/${n}`));
+        same(b, F.blockDetail);
+        same(b.checkpoint, F.checkpointRef);
+        expect(b.checkpoint).toEqual({
+          first: 2, last: 3, count: 2, recordTime: "2026-12-07T10:00:00.000Z", contractId: "00cp25", proofBytes: 900,
+          programVK: "0x" + "31".repeat(32), rootC: "0x" + "32".repeat(32), foldRoot: "0x" + "33".repeat(32),
+        });
+      }
+      expect(body(await get("/api/blocks/1")).checkpoint).toBeNull();
+      // The legacy block answer is the pages' own and has no checkpoint: the detail does.
+      expect(body(await get("/api/block/2")).checkpoint).toBeUndefined();
+    });
+
+    it("serves a checkpoint by its first block: the facts, the folded proof as hex, and the hashes of the window's blocks in order", async () => {
+      const c = body(await get("/api/checkpoints/2"));
+      same(c, F.checkpoint);
+      expect(c).toMatchObject({ first: 2, last: 3, count: 2, proof: "5a".repeat(900) });
+      expect(c.hashes).toEqual(window());
+      expect((await get("/api/checkpoints/2")).headers?.["cache-control"]).toBe(CACHE_CONTROL.immutable);
+    });
+
+    it("answers 404 for a window nobody holds (also a block inside one, which is not its first) and 400 for what is not a block number; and 404 until every block of the window is indexed", async () => {
+      expect((await get("/api/checkpoints/1")).status).toBe(404);
+      expect((await get("/api/checkpoints/3")).status).toBe(404);
+      expect((await get("/api/checkpoints/999")).status).toBe(404);
+      for (const bad of ["x", "-2", "0x2", "2.5"]) expect((await get(`/api/checkpoints/${bad}`)).status, bad).toBe(400);
+      await pool.query("insert into checkpoints (first_number, last_number, count, contract_id, update_id, record_time, start_hash_chain, end_hash_chain, program_vk, root_c, fold_root, proof) select 3, 4, 2, 'c', 'u', now(), start_hash_chain, end_hash_chain, program_vk, root_c, fold_root, proof from checkpoints where first_number = 2");
+      try {
+        expect((await get("/api/checkpoints/3")).status).toBe(404);
+      } finally {
+        await pool.query("delete from checkpoints where first_number = 3");
+      }
+    });
   });
 
   it("caches what cannot change for a year, what can for seconds, and lists for a second", async () => {
