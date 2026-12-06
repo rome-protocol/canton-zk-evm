@@ -909,6 +909,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "zk-fold"
+version = "0.1.0"
+dependencies = [
+ "proofman-fields",
+]
+
+[[package]]
 name = "zk-mpt"
 version = "0.1.0"
 dependencies = [
@@ -924,6 +931,7 @@ dependencies = [
  "tiny_http",
  "ureq",
  "zisk-verifier",
+ "zk-fold",
  "zk-mpt",
  "zk-verifier",
 ]

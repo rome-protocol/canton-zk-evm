@@ -18,6 +18,9 @@ export const ALLOWED_ENDPOINTS: ReadonlySet<string> = new Set([...READER_ENDPOIN
 /** The package is named, not pinned by id, as the demo does; Canton picks the vetted version. */
 export const BLOCK_RECORD_TEMPLATE = "#canton-zk-evm:Zk.Chain:BlockRecord";
 const RECORD_SUFFIX = ":Zk.Chain:BlockRecord";
+/** One per window of blocks (Daml 0.9.0): the folded proof of the window and the keys it was folded under. The reader party is an observer. */
+export const CHECKPOINT_RECORD_TEMPLATE = "#canton-zk-evm:Zk.Chain:CheckpointRecord";
+const CHECKPOINT_SUFFIX = ":Zk.Chain:CheckpointRecord";
 export const GATEWAY_TOKEN_TEMPLATE = "#canton-zk-evm:Zk.Chain:GatewayToken";
 export const ZK_CHAIN_TEMPLATE = "#canton-zk-evm:Zk.Chain:ZkChain";
 const ZK_CHAIN_SUFFIX = ":Zk.Chain:ZkChain";
@@ -43,7 +46,12 @@ const INSTRUCTION_SUFFIX = ":Splice.Api.Token.TransferInstructionV1:TransferInst
 /** The key of a payout's offer that names the payout it pays. */
 export const WITHDRAWAL_KEY = "romeprotocol.com/ostia-withdrawal";
 
-export class LedgerError extends Error {}
+export class LedgerError extends Error {
+  /** For a refusal by the participant: its HTTP status and the start of its body (it names the cause by a code). */
+  readonly status: number | undefined;
+  readonly body: string | undefined;
+  constructor(message: string, status?: number, body?: string) { super(message); this.status = status; this.body = body; }
+}
 
 /**
  * The bearer token of a participant that needs a login, read from the file LEDGER_TOKEN_FILE names. It is read on every call, so a file
@@ -92,6 +100,27 @@ export interface BlockRecord {
   template: { packageId: string; module: string; entity: string };
   /** The party ids that signed the record's creation: the operator and the confirmer, and no one else. */
   signatories: string[];
+}
+
+/**
+ * One checkpoint on Canton: the blocks `firstNumber` to `lastNumber` (`count` of them), covered by one folded proof under the keys the record names. The keys and the hash chain
+ * are 0x and lowercase; the proof is lowercase hex, as the record holds it. The window's block hashes are not in the record: they are the indexed blocks' own.
+ */
+export interface CheckpointRecord {
+  updateId: string;
+  offset: number;
+  recordTime: string;
+  contractId: string;
+  chainId: number;
+  firstNumber: number;
+  lastNumber: number;
+  count: number;
+  startHashChain: string;
+  endHashChain: string;
+  programVK: string;
+  rootC: string;
+  foldRoot: string;
+  proofHex: string;
 }
 
 type Json = Record<string, unknown>;
@@ -156,22 +185,51 @@ function record(tx: Json, event: Json): BlockRecord {
   };
 }
 
-/** The block records an update created. An update of another kind (a checkpoint) has none; other contracts and archived events are not read. */
-function recordsIn(item: unknown): { offset: number; records: BlockRecord[] } {
+const KEY64 = (s: string) => /^[0-9a-f]{64}$/.test(s);
+
+/** A checkpoint record as the walk reads it; the field readers speak of block records, so a refusal is reworded here. */
+function checkpointRecord(tx: Json, event: Json): CheckpointRecord {
+  try {
+    return readCheckpoint(tx, event);
+  } catch (e) {
+    throw e instanceof LedgerError ? new LedgerError(e.message.replace("the block record", "the checkpoint record")) : e;
+  }
+}
+
+function readCheckpoint(tx: Json, event: Json): CheckpointRecord {
+  const updateId = text(tx, "updateId", "?"), recordTime = text(tx, "recordTime", updateId, (s) => Number.isFinite(Date.parse(s)));
+  const a = obj(event.createArgument, "a createArgument");
+  const bad = (what: string): never => { throw new LedgerError(`the checkpoint record in update ${updateId} ${what}`); };
+  const key = (name: string) => "0x" + text(a, name, updateId, KEY64);
+  const firstNumber = whole(a, "firstNumber", updateId), lastNumber = whole(a, "lastNumber", updateId), count = whole(a, "count", updateId);
+  if (count < 2 || lastNumber !== firstNumber + count - 1) bad("does not hold a window of at least two blocks, first to last");
+  return {
+    updateId, offset: whole(tx, "offset", updateId), recordTime, contractId: text(event, "contractId", updateId), chainId: whole(a, "chainId", updateId), firstNumber, lastNumber, count,
+    startHashChain: key("startHashChain"), endHashChain: key("endHashChain"), programVK: key("programVK"), rootC: key("rootC"), foldRoot: key("foldRoot"),
+    proofHex: text(a, "proofHex", updateId, HEX),
+  };
+}
+
+/** The block records, and the checkpoint records, an update created. An update of another kind has none; other contracts and archived events are not read. */
+function recordsIn(item: unknown): { offset: number; records: BlockRecord[]; checkpoints: CheckpointRecord[] } {
   const [kind, body] = Object.entries(obj(obj(item, "an update").update, "an update"))[0] ?? fail("an empty update");
   const value = obj(obj(body, "an update").value, "an update");
   const offset = value.offset;
   if (typeof offset !== "number") fail("an update with no offset");
-  if (kind !== "Transaction") return { offset: offset as number, records: [] };
+  if (kind !== "Transaction") return { offset: offset as number, records: [], checkpoints: [] };
   const events = Array.isArray(value.events) ? value.events : fail("a transaction with no events");
-  const records = (events as unknown[]).flatMap((e) => {
-    const created = obj(e, "an event").CreatedEvent;
-    if (created === undefined) return [];
-    const c = obj(created, "an event");
-    return typeof c.templateId === "string" && c.templateId.endsWith(RECORD_SUFFIX) ? [record(value, c)] : [];
+  const created = (events as unknown[]).flatMap((e) => {
+    const c = obj(e, "an event").CreatedEvent;
+    return c === undefined ? [] : [obj(c, "an event")];
   });
-  return { offset: offset as number, records };
+  const named = (suffix: string) => created.filter((c) => typeof c.templateId === "string" && c.templateId.endsWith(suffix));
+  return { offset: offset as number, records: named(RECORD_SUFFIX).map((c) => record(value, c)), checkpoints: named(CHECKPOINT_SUFFIX).map((c) => checkpointRecord(value, c)) };
 }
+
+/** How long the walk leaves the checkpoint template out of its request after a participant refused it (the package that has it is not vetted there): then it asks again. */
+const CHECKPOINTS_RETRY_MS = 10 * 60_000;
+// The participant's codes for a template it cannot resolve: by package name (what the explorer sends) or by package id.
+const TEMPLATE_NOT_FOUND_CODES = ["NO_TEMPLATES_FOR_PACKAGE_NAME_AND_QUALIFIED_NAME", "PACKAGE_NAMES_NOT_FOUND", "TEMPLATES_OR_INTERFACES_NOT_FOUND"];
 
 /** One registered token (a `GatewayToken` of the gateway): its contract, which the gateway's receipts and payouts name, the EVM token and the Canton instrument it stands for. */
 export interface RegisteredToken { contractId: string; evmToken: string; instrumentAdmin: string; instrumentId: string }
@@ -420,10 +478,13 @@ export function createLedger(url: string, timeoutMs: number, readerParty: string
       const res = await fetch(url + path, {
         method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        const text = await res.text().catch(() => "");
+        throw new LedgerError(`HTTP ${res.status}`, res.status, text.slice(0, 2000));
+      }
       return await res.json();
     } catch (e) {
-      throw new LedgerError(`${route}: cannot read Canton (${(e as Error).message})`);
+      throw new LedgerError(`${route}: cannot read Canton (${(e as Error).message})`, e instanceof LedgerError ? e.status : undefined, e instanceof LedgerError ? e.body : undefined);
     }
   }
 
@@ -433,10 +494,10 @@ export function createLedger(url: string, timeoutMs: number, readerParty: string
     return offset === undefined ? 0 : typeof offset === "number" ? offset : fail("a ledger end");
   }
 
-  const updatesRequest = (party: string, begin: number, end: number) => ({
+  const updatesRequest = (party: string, begin: number, end: number, checkpoints: boolean) => ({
     beginExclusive: begin, endInclusive: end,
     updateFormat: { includeTransactions: {
-      eventFormat: { filtersByParty: { [party]: { cumulative: [{ identifierFilter: { TemplateFilter: { value: { templateId: BLOCK_RECORD_TEMPLATE, includeCreatedEventBlob: false } } } }] } }, verbose: false },
+      eventFormat: { filtersByParty: { [party]: { cumulative: [BLOCK_RECORD_TEMPLATE, ...(checkpoints ? [CHECKPOINT_RECORD_TEMPLATE] : [])].map((templateId) => ({ identifierFilter: { TemplateFilter: { value: { templateId, includeCreatedEventBlob: false } } } })) } }, verbose: false },
       transactionShape: "TRANSACTION_SHAPE_ACS_DELTA",
     } },
   });
@@ -451,26 +512,54 @@ export function createLedger(url: string, timeoutMs: number, readerParty: string
    * The block records Canton committed after offset `after`, up to and including `upTo` (a ledger end read first), oldest first, one page of
    * the walk at a time: a caller that indexes each page before it asks for the next keeps its memory to one page, and a read that fails
    * on a later page does not take back what the earlier pages gave.
+   *
+   * The walk also reads the checkpoint records that come with the pages and hands each page's to `onCheckpoints`, before the page's block records are given (so that the cursor,
+   * which moves with the block records, cannot pass a checkpoint that was not handed over); a page of checkpoints alone gives no block page. Without `onCheckpoints` they are dropped.
    */
-  async function* recordPages(after: number, upTo: number): AsyncGenerator<BlockRecord[]> {
+  async function* recordPages(after: number, upTo: number, onCheckpoints?: (rows: CheckpointRecord[]) => Promise<void>): AsyncGenerator<BlockRecord[]> {
     if (!readerParty) throw new LedgerError("READER_PARTY is not set: the explorer reads Canton as the reader party only");
     // The gateway's client shares the updates call but never reads the block records: those are the reader's.
     if (endpoints === CUSTODY_ENDPOINTS) throw new LedgerError("the block records are read with the reader's client, not the gateway's");
     for (let begin = after; begin < upTo; ) {
-      const items = await call("POST", `/v2/updates?limit=${pageSize}`, updatesRequest(readerParty, begin, upTo));
+      const items = await updates(begin, upTo);
       if (!Array.isArray(items)) return fail("an answer that is not a list");
       let last = begin;
       const page: BlockRecord[] = [];
+      const checkpoints: CheckpointRecord[] = [];
       for (const item of items) {
         const r = recordsIn(item);
         last = Math.max(last, r.offset);
         page.push(...r.records);
+        checkpoints.push(...r.checkpoints);
       }
       // Only an empty answer ends the walk: Canton may cap `limit` below ours, or close a list early, so a short page proves nothing.
       if (items.length === 0) break;
       if (last <= begin) throw new LedgerError("Canton's updates did not move forward");
       begin = last;
+      if (checkpoints.length > 0) await onCheckpoints?.(checkpoints);
       if (page.length > 0) yield page;
+    }
+  }
+
+  /**
+   * The reader's updates after `begin`. A participant that has not vetted the package with the checkpoint template refuses a request that names it with its not-found code for the template: the walk
+   * then reads without it for a while. Any other failure, whatever its status, stops the walk: a pause that read on without the template would let the cursor pass a checkpoint record for good.
+   */
+  let noCheckpointsUntil = 0, leftOut = false;
+  async function updates(begin: number, upTo: number): Promise<unknown> {
+    const party = readerParty as string, path = `/v2/updates?limit=${pageSize}`;
+    if (Date.now() < noCheckpointsUntil) return call("POST", path, updatesRequest(party, begin, upTo, false));
+    try {
+      const withCheckpoints = await call("POST", path, updatesRequest(party, begin, upTo, true));
+      leftOut = false;
+      return withCheckpoints;
+    } catch (e) {
+      if (!(e instanceof LedgerError) || !TEMPLATE_NOT_FOUND_CODES.some((code) => (e.body ?? "").includes(code))) throw e;
+      const without = await call("POST", path, updatesRequest(party, begin, upTo, false));
+      noCheckpointsUntil = Date.now() + CHECKPOINTS_RETRY_MS;
+      if (!leftOut) console.warn("the participant has not vetted the checkpoint template (Daml before 0.9.0): reading the block records without it, and asking again every 10 minutes");
+      leftOut = true;
+      return without;
     }
   }
 

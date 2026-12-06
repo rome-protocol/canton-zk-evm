@@ -1858,6 +1858,7 @@ name = "guest-reth"
 version = "0.14.0"
 dependencies = [
  "alloy-consensus",
+ "alloy-evm 0.33.3 (registry+https://github.com/rust-lang/crates.io-index)",
  "alloy-genesis",
  "alloy-primitives",
  "alloy-rlp",
@@ -1867,6 +1868,7 @@ dependencies = [
  "cze-rules",
  "guest-common",
  "k256",
+ "ostia-mldsa",
  "rayon",
  "reth-chainspec",
  "reth-ethereum-primitives",
@@ -2506,6 +2508,10 @@ dependencies = [
  "critical-section",
  "portable-atomic",
 ]
+
+[[package]]
+name = "ostia-mldsa"
+version = "0.0.0"
 
 [[package]]
 name = "p256"

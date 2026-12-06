@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { BLOCK_RECORD_TEMPLATE, READER_ENDPOINTS, createLedger, LedgerError } from "./ledger.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { BLOCK_RECORD_TEMPLATE, CHECKPOINT_RECORD_TEMPLATE, READER_ENDPOINTS, createLedger, LedgerError, type CheckpointRecord } from "./ledger.ts";
 import {
-  checkpoint, createdEvent, FAKE_CONFIRMER, FAKE_OPERATOR, FAKE_PARTICIPANT, FAKE_READER, RECORD_ID, recordFields, startFakeLedger, transaction, type FakeLedger,
+  checkpoint, checkpointFields, CHECKPOINT_RECORD_ID, createdEvent, FAKE_CONFIRMER, FAKE_OPERATOR, FAKE_PARTICIPANT, FAKE_READER, RECORD_ID, recordFields, startFakeLedger, transaction, type FakeLedger,
 } from "../test/fake-ledger.ts";
 
 let fake: FakeLedger | undefined;
@@ -16,6 +16,96 @@ describe("the ledger end", () => {
     const l = await ledger([], { ledgerEnd: 41 });
     expect(await l.ledgerEnd()).toBe(41);
     expect(await (await ledger([])).ledgerEnd()).toBe(0);
+  });
+});
+
+describe("checkpoint records", () => {
+  const cp = (offset: number, over: Record<string, unknown> = {}, updateId = `cp${offset}`) =>
+    transaction(offset, updateId, [createdEvent(offset, checkpointFields(over), CHECKPOINT_RECORD_ID)], "2026-12-07T10:00:00.000Z");
+  /** The pages of a walk, with the checkpoints each page of the walk handed over before it. */
+  async function walk(items: ReturnType<typeof transaction>[], opts: Parameters<typeof startFakeLedger>[1] = {}, pageSize?: number) {
+    const l = await ledger(items, opts, FAKE_READER, pageSize);
+    const log: string[] = [];
+    const cps: CheckpointRecord[] = [];
+    for await (const page of l.recordPages(0, 100, async (rows) => { cps.push(...rows); log.push(`checkpoints ${rows.map((r) => r.firstNumber)}`); })) log.push(`blocks ${page.map((r) => r.number)}`);
+    return { log, cps, l };
+  }
+
+  it("reads every field of a checkpoint record, with its update id and times, and the keys as 0x", async () => {
+    const { cps } = await walk([cp(7)]);
+    expect(cps).toEqual([{
+      updateId: "cp7", offset: 7, recordTime: "2026-12-07T10:00:00.000Z", contractId: "0000000007", chainId: 770101, firstNumber: 10, lastNumber: 13, count: 4,
+      startHashChain: "0x" + "a1".repeat(32), endHashChain: "0x" + "a2".repeat(32), programVK: "0x" + "31".repeat(32), rootC: "0x" + "32".repeat(32), foldRoot: "0x" + "33".repeat(32),
+      proofHex: "ff".repeat(64),
+    }]);
+  });
+
+  it("hands the checkpoints of a page over before the page's block records, and a page with only a checkpoint gives no empty page", async () => {
+    const block = (n: number) => transaction(n, `u${n}`, [createdEvent(n, recordFields({ number: String(n) }))]);
+    const { log } = await walk([block(1), block(2), cp(3), block(4), cp(5)], {}, 3);
+    expect(log).toEqual(["checkpoints 10", "blocks 1,2", "checkpoints 10", "blocks 4"]);
+    // A page of a checkpoint alone is handed over with no block page after it.
+    expect((await walk([cp(5)])).log).toEqual(["checkpoints 10"]);
+  });
+
+  it("reads one update that holds a block record and a checkpoint record, and the block-record walk without a callback keeps only the blocks", async () => {
+    const both = transaction(7, "u7", [createdEvent(7), createdEvent(7, checkpointFields(), CHECKPOINT_RECORD_ID)]);
+    const { log } = await walk([both]);
+    expect(log).toEqual(["checkpoints 10", "blocks 3"]);
+    expect((await (await ledger([both])).records(0, 7)).map((r) => r.number)).toEqual([3]);
+  });
+
+  it("refuses a checkpoint record whose window or keys are not valid", async () => {
+    for (const over of [{ count: "1", lastNumber: "10" }, { lastNumber: "14" }, { firstNumber: "-1" }, { programVK: "zz".repeat(32) }, { foldRoot: "33".repeat(31) }, { startHashChain: "0x" + "a1".repeat(32) }, { proofHex: "" }, { proofHex: "f" }, { proofHex: undefined }, { chainId: "x" }]) {
+      await expect(walk([cp(7, over)]), JSON.stringify(over)).rejects.toThrow(LedgerError);
+    }
+  });
+
+  it("asks for the checkpoint template too, and when the participant has not vetted the package that has it (Daml before 0.9.0) it reads the block records without it and does not ask again for a while", async () => {
+    const block = (n: number) => transaction(n, `u${n}`, [createdEvent(n, recordFields({ number: String(n) }))]);
+    const l = await ledger([block(1), block(2)], { lacks: ["CheckpointRecord"] });
+    expect((await l.records(0, 2)).map((r) => r.number)).toEqual([1, 2]);
+    const asked = () => fake!.requests.filter((r) => r.path === "/v2/updates").map((r) => JSON.stringify(r.body).includes("CheckpointRecord"));
+    expect(asked()).toEqual([true, false]); // refused, then the same call without it
+    await l.records(0, 2);
+    expect(asked().slice(2)).toEqual([false]);
+  });
+
+  it("falls back on the participant's other not-found code too (the package name is unknown), and on a code of the template by package id", async () => {
+    for (const lackCode of ["PACKAGE_NAMES_NOT_FOUND", "TEMPLATES_OR_INTERFACES_NOT_FOUND"]) {
+      const l = await ledger([transaction(1, "u1", [createdEvent(1, recordFields({ number: "1" }))])], { lacks: ["CheckpointRecord"], lackCode });
+      expect((await l.records(0, 1)).map((r) => r.number), lackCode).toEqual([1]);
+    }
+  });
+
+  it("falls back only on the participant's not-found code for the template: any other 404 stops the walk, so no checkpoint record is passed by the cursor", async () => {
+    const l = await ledger([], { updatesNotFound: true });
+    await expect(l.records(0, 5)).rejects.toThrow(/HTTP 404/);
+    // One call only: no fallback request, and no pause that would skip records.
+    expect(fake!.requests.filter((r) => r.path === "/v2/updates")).toHaveLength(1);
+  });
+
+  it("says once that the checkpoint template is left out, when the fallback starts", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const l = await ledger([], { lacks: ["CheckpointRecord"] });
+      await l.records(0, 5);
+      await l.records(0, 5);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0]?.[0])).toMatch(/checkpoint/i);
+      // Ten minutes on, the template is asked for again and refused again: still the one warning.
+      const now = Date.now();
+      const clock = vi.spyOn(Date, "now").mockReturnValue(now + 11 * 60_000);
+      try {
+        await l.records(0, 5);
+        expect(warn).toHaveBeenCalledTimes(1);
+      } finally { clock.mockRestore(); }
+    } finally { warn.mockRestore(); }
+  });
+
+  it("does not take a refusal of the block record's own template for a missing checkpoint template", async () => {
+    const l = await ledger([], { lacks: ["BlockRecord"] });
+    await expect(l.records(0, 5)).rejects.toThrow(/HTTP 404/);
   });
 });
 
@@ -104,7 +194,7 @@ describe("block records", () => {
     expect(body).toEqual({
       beginExclusive: 4, endInclusive: 9,
       updateFormat: { includeTransactions: {
-        eventFormat: { filtersByParty: { [FAKE_READER]: { cumulative: [{ identifierFilter: { TemplateFilter: { value: { templateId: BLOCK_RECORD_TEMPLATE, includeCreatedEventBlob: false } } } }] } }, verbose: false },
+        eventFormat: { filtersByParty: { [FAKE_READER]: { cumulative: [BLOCK_RECORD_TEMPLATE, CHECKPOINT_RECORD_TEMPLATE].map((templateId) => ({ identifierFilter: { TemplateFilter: { value: { templateId, includeCreatedEventBlob: false } } } })) } }, verbose: false },
         transactionShape: "TRANSACTION_SHAPE_ACS_DELTA",
       } },
     });

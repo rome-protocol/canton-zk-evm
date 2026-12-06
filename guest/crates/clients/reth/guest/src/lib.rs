@@ -11,6 +11,7 @@ use reth_ethereum_primitives::{Block, TransactionSigned};
 use stateless_reth::{StatelessInput, UncompressedPublicKey};
 
 mod crypto;
+pub mod mldsa;
 mod run;
 mod utils;
 mod validation;

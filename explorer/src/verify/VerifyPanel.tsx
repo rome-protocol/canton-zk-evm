@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import "./VerifyPanel.css";
 import { Info } from "../components/Info.tsx";
-import { checkBlock, fetchVerifier, parseAnswer, type BlockFields, type BlockPins, type LoadedVerifier } from "./verifier.ts";
+import { checkBlock, checkCheckpoint, fetchVerifier, parseAnswer, parseFoldAnswer, type BlockFields, type BlockPins, type CheckpointFields, type LoadedVerifier } from "./verifier.ts";
+import { getCheckpoint, type CheckpointRef } from "../api.ts";
 import { STARK_MODULE_URL } from "./module-size.ts";
 
 /** The pins as /api/status gives them, with the file they came from. For a block of a STARK range they also carry its kind and the key ranges around it (`pinsAt` and `keysAround`). */
@@ -28,12 +29,25 @@ export interface VerifyPanelProps {
   now?: () => number;
   /** Fetches a STARK block's proof by its hash. The default downloads it from this explorer's `/api/proof/<sha256>`. */
   fetchProof?: (sha256: string) => Promise<Uint8Array>;
+  /**
+   * The checkpoint that covers the block, when one does: once the block's own check has passed, the folded proof of its window is checked too. `foldRoot` is the fold key this
+   * explorer's pins name for the window (null when they name none: the checkpoint is then not checked here).
+   */
+  checkpoint?: { ref: CheckpointRef; foldRoot: string | null } | null;
+  /** Downloads the checkpoint's folded proof and the hashes of its window. The default reads this explorer's `/api/checkpoints/{first}`. */
+  fetchCheckpoint?: (first: number) => Promise<CheckpointFields>;
 }
+
+/** What the checkpoint's own check came to, shown beside the block's pass. */
+type Fold =
+  | { kind: "ok"; ms: number; first: number; last: number; count: number; foldRoot: string }
+  | { kind: "failed"; reason: string }
+  | { kind: "unchecked"; reason: string };
 
 type State =
   | { kind: "idle" }
-  | { kind: "running"; step?: "proof" | "check" }
-  | { kind: "passed"; ms: number; txCount: number; blockHash: string }
+  | { kind: "running"; step?: "proof" | "check" | "checkpoint" }
+  | { kind: "passed"; ms: number; txCount: number; blockHash: string; fold: Fold | null }
   | { kind: "failed"; ms: number; reason: string }
   | { kind: "otherBlock"; ms: number; provenHash: string }
   | { kind: "error"; message: string };
@@ -76,6 +90,18 @@ const paint = () => new Promise<void>((resolve) => {
   setTimeout(next, 100);
 });
 
+/** The checkpoint's result under the block's: the folded proof covers this block's hash under the pinned fold key, or why it was not shown to. */
+function CheckpointResult({ fold }: { fold: Fold | null }) {
+  if (fold === null) return null;
+  if (fold.kind === "ok") {
+    return (
+      <p className="v-fold"><Tick size={13} /> The checkpoint of blocks {fold.first} to {fold.last} covers this block: one folded proof verifies under the fold key <span className="mono">{short(fold.foldRoot)}</span> (this explorer's pin) and commits to the hashes of its {fold.count} blocks, this block's among them. <span className="muted small">Ran in your browser in {formatTime(fold.ms)}.</span></p>
+    );
+  }
+  if (fold.kind === "failed") return <div className="v-res bad-res" role="status"><Cross size={16} /><b>The checkpoint's check failed: {fold.reason}.</b></div>;
+  return <p className="small muted">{fold.reason}</p>;
+}
+
 function transactions(n: number): string {
   if (n === 0) return "the header is that block's, and it holds no transactions.";
   return `the header and the ${n === 1 ? "1 transaction" : `${n} transactions`} are that block's.`;
@@ -85,7 +111,7 @@ function transactions(n: number): string {
  * The "Verify this block in your browser" card. It runs the check the confirmers' sidecars run, on the record's proof, header and
  * transactions, and shows pass or fail with the check's own reason and how long it took here.
  */
-export function VerifyPanel({ block, blockHash, pins, proving, moduleUrl, starkModuleUrl = STARK_MODULE_URL, moduleSize, load, now = () => performance.now(), fetchProof }: VerifyPanelProps) {
+export function VerifyPanel({ block, blockHash, pins, proving, moduleUrl, starkModuleUrl = STARK_MODULE_URL, moduleSize, load, now = () => performance.now(), fetchProof, checkpoint = null, fetchCheckpoint = getCheckpoint }: VerifyPanelProps) {
   const [state, setState] = useState<State>({ kind: "idle" });
   // The check is downloaded once per panel. A failed download is dropped so that the next press tries again.
   const loaded = useRef<Record<"plonk" | "stark", Promise<LoadedVerifier> | null>>({ plonk: null, stark: null });
@@ -93,6 +119,9 @@ export function VerifyPanel({ block, blockHash, pins, proving, moduleUrl, starkM
   const run = useRef(0);
   const loadModule = load ?? ((module: "plonk" | "stark") => fetchVerifier(module === "stark" ? starkModuleUrl : moduleUrl));
 
+  // The checkpoint can arrive after the press (the block's detail comes late, or a checkpoint lands while the page is open): it is read when the block's check has passed, and a change of it never resets a press.
+  const latest = useRef(checkpoint);
+  latest.current = checkpoint;
   useEffect(() => { run.current++; setState({ kind: "idle" }); }, [blockHash, block?.proofHex, block?.proofSha256, block?.headerHex, block?.txsHex]);
   const stark = block?.proofSha256 != null;
 
@@ -129,10 +158,35 @@ export function VerifyPanel({ block, blockHash, pins, proving, moduleUrl, starkM
       if (run.current !== mine) return;
       if (!answer.ok) setState({ kind: "failed", ms, reason: answer.reason });
       else if (hex(answer.blockHash) !== hex(blockHash)) setState({ kind: "otherBlock", ms, provenHash: answer.blockHash });
-      else setState({ kind: "passed", ms, txCount: Number(answer.txCount), blockHash: answer.blockHash });
+      else {
+        // The block's own check passed. The checkpoint that covers it is checked after, and only then: its result stands beside the block's and never changes it.
+        const cover = latest.current;
+        const fold = cover ? await foldOf(verify, cover, mine) : null;
+        if (run.current !== mine) return;
+        setState({ kind: "passed", ms, txCount: Number(answer.txCount), blockHash: answer.blockHash, fold });
+      }
     } catch (e) {
       if (e instanceof Stale) return;
       if (run.current === mine) setState({ kind: "error", message: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  /** The checkpoint's check, after the block's: the folded proof and the window's hashes are downloaded and the module's fold check runs under the pins' keys. A refusal or an error is a result here, not a failure of the block's. */
+  async function foldOf(verify: LoadedVerifier["verify"], cover: NonNullable<VerifyPanelProps["checkpoint"]>, mine: number): Promise<Fold> {
+    if (cover.foldRoot === null) return { kind: "unchecked", reason: "This explorer's pins have no fold key for these blocks, so the checkpoint is not checked here." };
+    try {
+      setState({ kind: "running", step: "checkpoint" });
+      const cp = await fetchCheckpoint(cover.ref.first);
+      if (run.current !== mine) throw new Stale();
+      if (!cp.hashes.some((h) => hex(h) === hex(blockHash))) return { kind: "failed", reason: "this block's hash is not among the hashes of its window" };
+      const { line, ms } = await checkCheckpoint(verify, cp, pins, cover.foldRoot, { now, beforeCheck: async () => { setState({ kind: "running", step: "check" }); await paint(); if (run.current !== mine) throw new Stale(); } });
+      const answer = parseFoldAnswer(line);
+      if (!answer.ok) return { kind: "failed", reason: answer.reason };
+      if (answer.first !== cp.first || answer.count !== cp.count) return { kind: "failed", reason: "the check answered for another window" };
+      return { kind: "ok", ms, first: cp.first, last: cp.last, count: cp.count, foldRoot: answer.foldRoot };
+    } catch (e) {
+      if (e instanceof Stale) throw e;
+      return { kind: "unchecked", reason: `The checkpoint could not be checked: ${e instanceof Error ? e.message : String(e)}` };
     }
   }
 
@@ -145,7 +199,7 @@ export function VerifyPanel({ block, blockHash, pins, proving, moduleUrl, starkM
     return (
       <section className="card verify" aria-busy="true">
         <div className="v-h"><h3>Verify this block in your browser</h3><button type="button" className="btn" disabled>Checking…</button></div>
-        <div className="v-run" role="status"><span className="spinner" aria-hidden="true" />{state.step === "proof" ? "Downloading the block's proof…" : "Running the check in your browser…"}</div>
+        <div className="v-run" role="status"><span className="spinner" aria-hidden="true" />{state.step === "proof" ? "Downloading the block's proof…" : state.step === "checkpoint" ? "Downloading the checkpoint…" : "Running the check in your browser…"}</div>
       </section>
     );
   }
@@ -163,6 +217,8 @@ export function VerifyPanel({ block, blockHash, pins, proving, moduleUrl, starkM
           <li><Tick size={13} />it commits to block hash <span className="mono">{short(state.blockHash)}</span>, which is this block;</li>
           <li><Tick size={13} />{transactions(state.txCount)}</li>
         </ul>
+        <CheckpointResult fold={state.fold} />
+        {state.fold === null && checkpoint && <p className="small muted">A checkpoint now covers this block: Run again checks it too.</p>}
         <p className="small muted">{notChecked}</p>
       </section>
     );
@@ -209,7 +265,7 @@ export function VerifyPanel({ block, blockHash, pins, proving, moduleUrl, starkM
     <section className="card verify">
       <div className="v-h"><span className="v-t"><h3>Verify this block in your browser</h3><Info about="Verify">Canton's confirmers checked this block's proof before it committed. Verify runs the same check again, here, on your own machine, on the proof, header and transactions this block's record holds.</Info></span>{button("Verify", true)}</div>
       <p>The same check Canton's confirmers ran, on your own machine.</p>
-      <p className="small muted">{pinLine} The check downloads once{moduleSize !== undefined && <>, about {formatSize(moduleSize)},</>} when you press Verify{stark && <>, with the block's proof (about 400 KB), which is fetched by the hash the record holds and checked against it</>}.</p>
+      <p className="small muted">{pinLine} The check downloads once{moduleSize !== undefined && <>, about {formatSize(moduleSize)},</>} when you press Verify{stark && <>, with the block's proof (about 400 KB), which is fetched by the hash the record holds and checked against it</>}{checkpoint && checkpoint.foldRoot !== null && <>, and the checkpoint's folded proof (about {formatSize(checkpoint.ref.proofBytes)}) that covers it</>}.</p>
     </section>
   );
 }

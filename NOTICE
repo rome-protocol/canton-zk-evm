@@ -21,9 +21,11 @@ guest/ (a copy of part of zisk-eth-client)
     Rome Protocol's additions and modifications, under LICENSE, are:
     - guest/rules/, guest/fixtures/ and guest/README.md;
     - the workspace configuration guest/Cargo.toml, cut down to the crates and dependencies in use;
-    - the two changes marked "canton-zk-evm change": in crates/clients/reth/guest/src/run.rs, and in
-      crates/clients/reth/guest/Cargo.toml (which adds the cze-rules dependency);
-    - the lockfile guest/bin/guests/stateless-validator-reth/Cargo.lock, which has the two entries that
+    - the three changes marked "canton-zk-evm change": in crates/clients/reth/guest/src/run.rs, in
+      crates/clients/reth/guest/src/validation.rs, and in crates/clients/reth/guest/Cargo.toml (which
+      adds the cze-rules, ostia-mldsa and alloy-evm dependencies), and the new file
+      crates/clients/reth/guest/src/mldsa.rs and folder guest/mldsa-stub/;
+    - the lockfile guest/bin/guests/stateless-validator-reth/Cargo.lock, which has the new packages and dependency lines that
       match the dependency above and five security updates of locked crates (crossbeam-epoch, zstd,
       zstd-safe, zstd-sys). The file carries no marking of its own; this notice and
       guest/README.md record the changes.
@@ -129,3 +131,12 @@ CODE_OF_CONDUCT.md
     Adapted from the Contributor Covenant, version 2.1
     (https://www.contributor-covenant.org/version/2/1/code_of_conduct.html), licensed under
     CC BY 4.0. The file's Attribution section credits it.
+
+bundler/
+    The recipe to build Rundler (https://github.com/alchemyplatform/rundler, release v0.11.0, commit
+    2a3db23724bc995e3d7fcf7ee270fa2b759612aa) with one patch. Rundler's library crates are under
+    LGPL-3.0 and its binary under GPL-3.0 (COPYING and COPYING.lesser of its repository). The patch,
+    bundler/patches/0001-tracer-allow-precompiles-0x0a-to-0x13.diff, changes crates/sim/tracer/src/
+    validationTracerV0_7.ts, a file of the LGPL-3.0 crate, and is under that licence. No Rundler source
+    or binary is in this repository; fetch.sh fetches the pinned commit. Everything else in bundler/ is
+    Rome Protocol's own, under LICENSE.

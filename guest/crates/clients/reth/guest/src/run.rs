@@ -25,7 +25,7 @@ pub fn run() {
     // Get chain config
     let chain_config = public.chain_config().clone();
 
-    // canton-zk-evm change (the only one in this folder): refuse any chain config other than
+    // canton-zk-evm change: refuse any chain config other than
     // this chain's, which is built into cze-rules. See README.md.
     cze_rules::check(&chain_config).expect("Chain config is not this chain's");
 

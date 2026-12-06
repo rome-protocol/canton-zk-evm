@@ -327,8 +327,17 @@ export const getStatsSummary = async (window: StatsWindow) => (await call(`/api/
 export const getStatsSeries = async (metric: StatsMetric, window: StatsWindow, step?: StatsSeries["step"]) =>
   (await call(`/api/stats/series?metric=${metric}&window=${window}${step ? `&step=${step}` : ""}`, [200])).body as StatsSeries;
 
-/** What /api/blocks/:id adds to a block's page: the producer's times for the attempt that made it (null when the journal holds none) and its gateway legs. */
-export interface BlockDetail { number: number; legsCount: number | null; derived: boolean; lifecycle: Lifecycle | null }
+/** The checkpoint that covers a block: one folded proof of a window of blocks, with the keys it was folded under (0x) and the folded proof's size. */
+export interface CheckpointRef { first: number; last: number; count: number; recordTime: string; contractId: string; programVK: string; rootC: string; foldRoot: string; proofBytes: number }
+/** A checkpoint with the folded proof (hex) and the hashes of its window's blocks in order, as `/api/checkpoints/{first}` gives it. */
+export interface Checkpoint extends CheckpointRef { proof: string; hashes: string[] }
+/**
+ * What /api/blocks/:id adds to a block's page: the producer's times for the attempt that made it (null when the journal holds none) and its gateway legs.
+ * `checkpoint` is null for a block no checkpoint covers (yet); a server from before checkpoints does not send it.
+ */
+export interface BlockDetail { number: number; legsCount: number | null; derived: boolean; lifecycle: Lifecycle | null; checkpoint?: CheckpointRef | null }
+/** A checkpoint by the number of its window's first block; read only when Verify is pressed. */
+export const getCheckpoint = async (first: number) => (await call(`/api/checkpoints/${first}`, [200])).body as Checkpoint;
 export const getBlockDetail = async (id: string) => (await call(`/api/blocks/${encodeURIComponent(id)}`, [200])).body as BlockDetail;
 /** The faucet's own address, or null when it has none (the faucet is off). */
 /** What /api/faucet says; null when the faucet is off or cannot be read. */

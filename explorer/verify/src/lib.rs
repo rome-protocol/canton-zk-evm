@@ -22,7 +22,7 @@
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
 #[cfg(feature = "stark")]
-use zk_sidecar::{hex, verify3, Key, MemorySource};
+use zk_sidecar::{hex, verify3, verify_fold as sidecar_verify_fold, Key, MemorySource};
 use zk_sidecar::{verify, Config, Release};
 
 /// The sidecar's answer to `line` (`proofHex,headerHex,txsHex`) under the two pins, with the proof
@@ -137,16 +137,50 @@ pub fn answer_stark_pins(
     }
 }
 
-/// What `verify_fold` answers: the sidecar of this tree has no fold check (`verifyFold` is the
-/// checkpoint slice's), so no fold is accepted here, whatever it holds.
+/// The text length of `count` block hashes (64 hex digits each); None when it does not fit in 32 bits. Checked in u32, which is the width of wasm32's usize, so that
+/// a count whose product wraps there (67108864 gives 0) is refused on every target, as the sidecar's own length check refuses it.
 #[cfg(feature = "stark")]
-pub const NO_FOLD_CHECK: &str = "no the fold check is not in this module";
+fn window_hashes_len(count: u32) -> Option<usize> {
+    count.checked_mul(64).map(|n| n as usize)
+}
+
+/// The sidecar's `verifyFold` line for a window: `line` is `first,count,hashes` (the window's first block, its block count and the `count` block hashes, 64 lowercase hex digits
+/// each, in order), and the proof goes in the sidecar's line as hex behind its length. The chain id of that line is read and not used by the sidecar, so it is zero here.
+#[cfg(feature = "stark")]
+fn fold_line(keys: [&[u8; 32]; 3], proof: &[u8], line: &str) -> Result<String, &'static str> {
+    let mut parts = line.splitn(3, ',');
+    let (first, count, hashes) = (parts.next(), parts.next(), parts.next());
+    let digits = |s: Option<&str>| -> Option<u32> {
+        let s = s?;
+        (!s.is_empty() && s.len() <= 9 && s.bytes().all(|c| c.is_ascii_digit()))
+            .then(|| s.parse().ok())
+            .flatten()
+    };
+    let (Some(first), Some(count), Some(hashes)) = (digits(first), digits(count), hashes) else {
+        return Err("malformed input");
+    };
+    let lower_hex = |s: &str| s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'));
+    if !lower_hex(hashes) || window_hashes_len(count) != Some(hashes.len()) {
+        return Err("malformed input");
+    }
+    let proof_hex = hex(proof);
+    let body = format!(
+        "{:020}{first:010}{count:010}{}{}{}{:010}{proof_hex}{hashes}",
+        0,
+        hex(keys[0]),
+        hex(keys[1]),
+        hex(keys[2]),
+        proof_hex.len()
+    );
+    Ok(format!("{}{body}", hex(&Sha256::digest(body.as_bytes()))))
+}
 
 /// The answer to a fold of a window of blocks, which is checked under the leaf pins (the program
 /// key and root of the STARK range the window lies in, as `verify_block` takes them with release
 /// byte 3) and the `fold_root` of the fold circuit, apart from them. The two keys are held to the
 /// sidecar's list rules (a fold range lies inside one STARK range with the same keys), then the
-/// answer is `NO_FOLD_CHECK`: this function never answers `ok`.
+/// answer is the sidecar's `verifyFold` for that list: `ok <programVK> <rootC> <foldRoot> <first>
+/// <count>`, or `no` and the reason. Both ranges are every block, so a window never crosses a switch here.
 #[cfg(feature = "stark")]
 pub fn answer_fold(pins: &[u8; 65], fold_root: [u8; 32], proof: &[u8], line: &[u8]) -> String {
     if pins[64] != STARK_RELEASE {
@@ -162,16 +196,20 @@ pub fn answer_fold(pins: &[u8; 65], fold_root: [u8; 32], proof: &[u8], line: &[u
         Key::stark(program_vk, root_c).before_block(u64::MAX),
         Key::fold(program_vk, root_c, fold_root).before_block(u64::MAX),
     ];
-    if let Err(why) = Config::with_keys(keys) {
-        return format!("no {why}");
-    }
+    let cfg = match Config::with_keys(keys) {
+        Ok(cfg) => cfg,
+        Err(why) => return format!("no {why}"),
+    };
     if proof.is_empty() {
         return "no the proof is not available".to_string();
     }
-    if std::str::from_utf8(line).is_err() {
+    let Ok(line) = std::str::from_utf8(line) else {
         return "no malformed input".to_string();
+    };
+    match fold_line([&program_vk, &root_c, &fold_root], proof, line) {
+        Ok(line) => sidecar_verify_fold(&cfg, &line),
+        Err(why) => format!("no {why}"),
     }
-    NO_FOLD_CHECK.to_string()
 }
 
 /// What the PLONK-only build answers to release byte 3: the STARK check is in the other build of this module.
@@ -260,8 +298,8 @@ pub unsafe extern "C" fn verify_block(
 /// Runs the check on a fold of a window of blocks, under the leaf pins and the fold circuit's root
 /// apart: `pins` is 65 bytes as `verify_block` takes them, with release byte 3 (the leaves are
 /// STARK proofs), `fold_root` is 32 bytes, `proof` the fold's STARK (`proof_len` bytes) and `line`
-/// the window's text. Returns the length of the answer, which `answer_ptr` points to. The fold
-/// check itself is not in this module yet (see `answer_fold`): the answer is never `ok`.
+/// the window as `first,count,hashes` (see `answer_fold`). Returns the length of the answer, which
+/// `answer_ptr` points to: the sidecar's `verifyFold` answer.
 ///
 /// # Safety
 /// `pins` must point to 65 readable bytes, `fold_root` to 32, `proof` to `proof_len` and `line` to
@@ -330,4 +368,23 @@ pub unsafe extern "C" fn verify_keys(
 #[no_mangle]
 pub extern "C" fn answer_ptr() -> *const u8 {
     ANSWER.with(|a| a.borrow().as_ptr())
+}
+
+#[cfg(all(test, feature = "stark"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_whose_hash_text_length_wraps_in_32_bits_is_malformed() {
+        assert_eq!(window_hashes_len(2), Some(128));
+        assert_eq!(window_hashes_len(67_108_863), Some(4_294_967_232));
+        // 67108864 * 64 is 2^32: unchecked, it is 0 on wasm32 and an empty hash list would pass for 67108864 blocks.
+        assert_eq!(window_hashes_len(67_108_864), None);
+        assert_eq!(window_hashes_len(999_999_999), None);
+        let line = "1,67108864,";
+        assert_eq!(
+            fold_line([&[0; 32], &[0; 32], &[0; 32]], &[1], line),
+            Err("malformed input")
+        );
+    }
 }

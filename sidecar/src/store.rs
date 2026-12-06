@@ -526,4 +526,8 @@ impl ProofSource for StoreSource {
     fn verified(&self, sha: &[u8; 32], block_hash: &[u8; 32]) {
         self.store.index(sha, block_hash);
     }
+
+    fn covered(&self, block_hashes: &[[u8; 32]]) {
+        self.store.mark_covered(block_hashes);
+    }
 }

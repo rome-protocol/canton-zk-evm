@@ -2,11 +2,12 @@ import { describe, expect, it } from "vitest";
 import type { Pool, PoolClient } from "pg";
 import { migrate } from "../db/migrate.ts";
 import { TEST_URL, checkRequired, withDatabase } from "../db/testing.ts";
-import { CHAIN_ID, GATEWAY, PINS, makeChain, type BlockShape, type SyntheticChain } from "../../test/synthetic-chain.ts";
+import { CHAIN_ID, GATEWAY, PINS, makeChain, makeCheckpoint, type BlockShape, type SyntheticChain } from "../../test/synthetic-chain.ts";
 import { RethError } from "../reth.ts";
 import { createIndexer, type DeriveShape, type Indexer, type Timing } from "./indexer.ts";
 import { setHealth } from "./health.ts";
 import { reindexRange } from "./reindex.ts";
+import { storeCheckpoints } from "./checkpoints.ts";
 import { dictionary } from "./stage1.ts";
 
 // Every indexer a test opens is closed when the test ends, pass or fail: an open one holds the advisory lock, and the database cannot be dropped
@@ -62,6 +63,24 @@ describe.skipIf(!TEST_URL)("the indexer's write path, on the pinned PostgreSQL",
       for (const id of ["C1", "C2", "C3", "C7"]) expect((await health(pool, id)).status).toBe("ok");
       const b = (await pool.query("select tx_count, log_count, legs_count, encode(legs_hash, 'hex') as lh from blocks where number = 2")).rows[0];
       expect(b).toMatchObject({ tx_count: 10, legs_count: 1, lh: (chain.blocks[1]!.legsHash as string).slice(2), log_count: logsOf(chain, 1) });
+      await indexer.close();
+    });
+  });
+
+  it("keeps the checkpoint records Canton holds, one row each, with no change to the blocks or the cursor, and a record read again adds nothing", async () => {
+    await inDb(async (pool) => {
+      const { chain, indexer } = await setup(pool, [{ txs: 1 }, { txs: 1 }, { txs: 1 }, { txs: 1 }]);
+      chain.ledger.checkpoints.push(makeCheckpoint(1, 3, 25, { proofHex: "ab".repeat(400) }), makeCheckpoint(4, 4 + 1, 26), makeCheckpoint(9, 10, 27, { chainId: CHAIN_ID + 1 }));
+      expect(await indexer.runOnce()).toEqual({ state: "caught-up", indexed: 4 });
+      const rows = (await pool.query("select first_number, last_number, count, contract_id, update_id, encode(program_vk, 'hex') as vk, encode(fold_root, 'hex') as fr, length(proof) as n, record_time from checkpoints order by first_number")).rows;
+      // The record of another chain is not this chain's; the window that reaches past the blocks indexed so far is still kept (the row names the window, the blocks follow).
+      expect(rows.map((r) => [Number(r.first_number), Number(r.last_number), r.count])).toEqual([[1, 3, 3], [4, 5, 2]]);
+      expect(rows[0]).toMatchObject({ contract_id: "00cp25", vk: "31".repeat(32), fr: "33".repeat(32), n: 400 });
+      expect(await cursor(pool, "reader_updates")).toBe(40);
+      expect(await counts(pool)).toMatchObject({ blocks: 4, block_records: 4 });
+      // Read again, as when the cursor stays where the last block record put it: the same rows, nothing added.
+      expect(await storeCheckpoints(pool, chain.ledger.checkpoints, CHAIN_ID)).toBe(0);
+      expect(await count(pool, "checkpoints")).toBe(2);
       await indexer.close();
     });
   });

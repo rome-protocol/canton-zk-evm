@@ -91,7 +91,7 @@ export function chainRoutes({ rest, reth, block, transaction }: ChainRouteDeps) 
     const derived = final && body.number <= cursor;
     // The record's hex is kept apart (/record): a block's page is small.
     const canton = body.canton && pick(body.canton, F.cantonSummary);
-    return cached(ok(pick({ ...body, canton, legsCount: extras?.legsCount ?? null, derived, lifecycle: extras?.lifecycle ? pick(extras.lifecycle, F.blockLifecycle) : null } as Record<string, unknown>, F.blockDetail)), "composite");
+    return cached(ok(pick({ ...body, canton, legsCount: extras?.legsCount ?? null, derived, lifecycle: extras?.lifecycle ? pick(extras.lifecycle, F.blockLifecycle) : null, checkpoint: extras?.checkpoint ? pick(extras.checkpoint, F.checkpointRef) : null } as Record<string, unknown>, F.blockDetail)), "composite");
   }
 
   async function blockTxs(id: string, q: URLSearchParams): Promise<Answer> {
@@ -115,6 +115,14 @@ export function chainRoutes({ rest, reth, block, transaction }: ChainRouteDeps) 
     const n = await finalBlock(id), r = n === undefined ? undefined : await rest.record(n);
     if (!r) return fail(404, NOT_FOUND_HERE);
     return cached(ok(pick({ number: r.number, hash: r.hash, contractId: r.contractId, header: r.headerHex, txs: r.txsHex, proof: r.proofHex, proofSha256: r.proofSha256 }, F.record)), "immutable");
+  }
+
+  /** A checkpoint never changes once Canton holds it: its window, keys, folded proof and the hashes of the window's blocks, which Verify checks the proof against. */
+  async function oneCheckpoint(first: string): Promise<Answer> {
+    if (!/^\d{1,15}$/.test(first)) throw new BadRequest("A checkpoint is named by its first block's number.");
+    const c = await rest.checkpoint(Number(first));
+    if (!c) return fail(404, "No checkpoint starts at that block, or the blocks of its window are not all indexed yet.");
+    return cached(ok(pick({ ...c, proof: c.proofHex }, F.checkpoint)), "immutable");
   }
 
   const TX_FILTERS = ["all", "failed", "calls"] as const;
@@ -298,6 +306,7 @@ export function chainRoutes({ rest, reth, block, transaction }: ChainRouteDeps) 
     ["/api/blocks/{id}/transactions", (id, q) => blockTxs(id, q)],
     ["/api/blocks/{id}/legs", (id, q) => blockLegs(id, q)],
     ["/api/blocks/{id}/record", (id) => record(id)],
+    ["/api/checkpoints/{first}", (first) => oneCheckpoint(first)],
     ["/api/txs", (_, q) => txs(q)],
     ["/api/txs/{hash}", (hash, q) => oneTx(hash, q)],
     ["/api/txs/{hash}/logs", (hash, q) => logs(hash, q)],

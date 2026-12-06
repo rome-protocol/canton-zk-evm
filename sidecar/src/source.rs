@@ -20,6 +20,11 @@ pub trait ProofSource {
     /// that keeps an index from block hash to proof (the proof store) records it; the answer
     /// never depends on it. The default does nothing.
     fn verified(&self, _sha: &[u8; 32], _block_hash: &[u8; 32]) {}
+
+    /// Told after `verifyFold` answered `ok` for a window: the block hashes it covers. A source
+    /// that keeps proofs by block (the proof store) marks their proofs covered; the answer never
+    /// depends on it. The default does nothing.
+    fn covered(&self, _block_hashes: &[[u8; 32]]) {}
 }
 
 /// A source that holds nothing: every `verify3` asks it and is answered `the proof is not available`.

@@ -4,6 +4,9 @@
 # ROM setup gives it (prover/build-guest.sh with that key printed it, from an ELF it built that has GUEST_ELF_SHA256). circuits/normalize.circom
 # holds it as four words, and the setup checks that the recurser derived the same key from the ELF.
 FOLD_PROGRAM_VK=0x05258ce2289769297264b753d8696897ec9899df26c92683fe8f7ad8ccbc1529
+# The ELF of that guest (GUEST_ELF_SHA256 of PINS); prover/fold-setup.sh checks the ELF it is given against this pin. A key pins file of fold/keys/
+# sets both for another chain's guest.
+FOLD_ELF_SHA256=2473f2bedae8a569046a0691400883755f2b5d116222004810ba797692463f59
 # The root of the release's BLAKE3 final circuit, which the recurser checks every leaf under: VADCOP_FINAL_VK_BLAKE3 of ZisK's verifier at
 # ZISK_COMMIT, and the vadcop_final key of the proving key below. circuits/normalize.circom holds it as four words.
 FOLD_LEAF_ROOT_C=0xedf3a1f810d95764e99c0db7affc52918f3bbc7444f222891d1675897a63cb2d

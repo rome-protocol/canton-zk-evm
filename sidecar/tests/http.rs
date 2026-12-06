@@ -235,7 +235,10 @@ fn fact_is_no_longer_a_function() {
         &hex(b.line().as_bytes()),
     );
     assert_eq!(status, 400);
-    assert_eq!(body, "the function is not verify, verify2, verify3 or legs");
+    assert_eq!(
+        body,
+        "the function is not verify, verify2, verify3, verifyFold or legs"
+    );
 }
 
 #[test]

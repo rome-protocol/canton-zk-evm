@@ -1,0 +1,16 @@
+# Pinned versions of everything bundler/ builds and tests with. Plain key=value, read by fetch.sh, build.sh and test/run.sh.
+# Node (NODE_VERSION, NODE_SHA256) is read from the PINS at the top of the repo.
+# Rundler: the stable release v0.11.0 (2026-02-12), not a beta. fetch.sh checks that the tag still names this commit and that the checkout is exactly it.
+RUNDLER_REPO=https://github.com/alchemyplatform/rundler.git
+RUNDLER_TAG=v0.11.0
+RUNDLER_COMMIT=2a3db23724bc995e3d7fcf7ee270fa2b759612aa
+# The image Rundler is compiled in: rust:1.92.0-bookworm (Rundler's own rust-toolchain.toml and Dockerfile name Rust 1.92.0), by the digest of its multi-arch index (the same on Docker Hub and ECR Public).
+BUNDLER_BUILD_IMAGE=public.ecr.aws/docker/library/rust:1.92.0-bookworm@sha256:e90e846de4124376164ddfbaab4b0774c7bdeef5e738866295e5a90a34a307a2
+# The image Rundler runs in: Debian bookworm-slim, the same digest as SOLC_SANDBOX_IMAGE at the top of the repo (the same glibc as the build image).
+BUNDLER_RUNTIME_IMAGE=public.ecr.aws/docker/library/debian@sha256:7ff6ba31527b9e336162fa061746c366c4b2032f4d2cff2078bea43f78efe3f8
+# Yarn 1 builds Rundler's tracer (crates/sim/build.rs runs "yarn"). The tarball is the one of the npm registry (its sha512 integrity there is prL3kGtyG7o9Z9Sv8IPfBNrWTDmXB4Qbes8A9rEzt6wkJV8mUvoirjU0Mp3GGAU06Y0XQyA3/2/RQFVuK7MTfg==).
+YARN_VERSION=1.22.22
+YARN_SHA256=c17d3797fb9a9115bf375e31bfd30058cac6bc9c3b8807a3d8cb2094794b51ca
+# Forge builds the contract ABIs Rundler embeds (crates/contracts/build.rs). 1.5.1 is the version Rundler's own Dockerfile installs; the hash is the one rwa/PINS holds for the same release file.
+FORGE_VERSION=1.5.1
+FORGE_LINUX_AMD64_SHA256=73640b01bd9ed29fdb4965085099371f8cf0dbbec3e2086cf54564efc4dcfe88

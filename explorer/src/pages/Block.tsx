@@ -1,6 +1,6 @@
 import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { getBlock, getBlockDetail, type ApiBlock, type ApiStatus, type BlockRow, type CantonSide } from "../api.ts";
+import { getBlock, getBlockDetail, type ApiBlock, type ApiStatus, type BlockRow, type CantonSide, type CheckpointRef } from "../api.ts";
 import { unready } from "../components/Cards.tsx";
 import { PagedTransactions } from "../components/BlockParts.tsx";
 import { Chip } from "../components/Chip.tsx";
@@ -12,7 +12,7 @@ import { useFollowing, useStatus } from "../useStatus.ts";
 import { STARK_MODULE_URL, VERIFY_MODULE_URL, moduleUrlFor, useModuleSize } from "../verify/module-size.ts";
 import { VerifyPanel } from "../verify/VerifyPanel.tsx";
 import { HowFinal, Tiles, timesOf } from "./BlockFinal.tsx";
-import { keysAround, pinsAt } from "../pins.ts";
+import { foldKeyAt, keysAround, pinsAt } from "../pins.ts";
 import { Info } from "../components/Info.tsx";
 import { LegsPanel } from "../components/Swap.tsx";
 import { LegsPrivacy } from "./LegParts.tsx";
@@ -83,12 +83,12 @@ function RecordData({ c }: { c: CantonSide }) {
 }
 
 /** The Verify card. It checks the block record's proof, header and transactions against this explorer's pins, and is greyed while the block has no record. It waits for the pins, which come with the status answer. */
-function Verify({ b, st }: { b: ApiBlock; st: ApiStatus | undefined }) {
+function Verify({ b, st, checkpoint }: { b: ApiBlock; st: ApiStatus | undefined; /** The checkpoint that covers the block, when its detail says one does. */ checkpoint?: CheckpointRef | null }) {
   // The size said before the press is that of the file the press downloads: the STARK module for a block of a STARK range, the PLONK module for any other.
   const moduleSize = useModuleSize(moduleUrlFor(st ? pinsAt(st.pins, b.number).kind : undefined));
   if (!st) return null;
   const record = b.canton && { proofHex: b.canton.proofHex, proofSha256: b.canton.proofSha256 ?? null, headerHex: b.canton.headerHex, txsHex: b.canton.txsHex };
-  return <VerifyPanel block={record} blockHash={b.hash} pins={{ ...pinsAt(st.pins, b.number), keys: keysAround(st.pins, b.number) }} proving={b.status === "proving"} moduleUrl={VERIFY_MODULE_URL} starkModuleUrl={STARK_MODULE_URL} moduleSize={moduleSize} />;
+  return <VerifyPanel block={record} blockHash={b.hash} pins={{ ...pinsAt(st.pins, b.number), keys: keysAround(st.pins, b.number) }} proving={b.status === "proving"} moduleUrl={VERIFY_MODULE_URL} starkModuleUrl={STARK_MODULE_URL} moduleSize={moduleSize} checkpoint={checkpoint ? { ref: checkpoint, foldRoot: foldKeyAt(st.pins, checkpoint.first) } : null} />;
 }
 
 export function Block() {
@@ -126,7 +126,7 @@ export function Block() {
       {b.status !== "genesis" && (
         <>
           <HowFinal times={times} final={b.canton !== null} unindexed={b.status === "unindexed"} />
-          {b.canton && <ProofCard c={b.canton} pins={st?.pins} block={b.number} proofRoute={st?.proofRoute === true}><Verify b={b} st={st} /></ProofCard>}
+          {b.canton && <ProofCard c={b.canton} pins={st?.pins} block={b.number} proofRoute={st?.proofRoute === true} checkpoint={detail.data?.checkpoint}><Verify b={b} st={st} checkpoint={detail.data?.checkpoint} /></ProofCard>}
           {!b.canton && <Verify b={b} st={st} />}
           {b.legs.length === 0 && <LegsPrivacy />}
           <LegsPanel title="Settled with this block" info={`The deposits, payments, claims and withdrawals this block recorded on the gateway and on the registered gateways, with the locks and releases of the twins. ${LEGS_PANEL_WHO}`} legs={b.legs} total={detail.data?.legsCount ?? b.legs.length} block={String(b.number)} />
