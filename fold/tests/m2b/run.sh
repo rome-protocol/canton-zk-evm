@@ -93,17 +93,21 @@ stage_start() {
   home=$(setup_home)
   [ -d "$home" ] || fail "no setup at $home"
   [ "$GPU" = 1 ] || gpu=
-  pkill -f '^zisk-worker' || true
-  pkill -f '^zisk-coordinator' || true
+  # Only the processes this script started earlier (pid files), never another run's.
+  for p in worker coordinator; do
+    [ ! -f "$W/$p.pid" ] || kill "$(cat "$W/$p.pid")" 2> /dev/null || true
+  done
   sleep 2
   export ZISK_DIR=$home ZISK_HOME=$home
   export PATH=$home/bin:$PATH
   setsid nohup zisk-coordinator > "$W/log/coordinator.log" 2>&1 < /dev/null &
+  echo $! > "$W/coordinator.pid"
   sleep 2
   : > "$W/log/worker.log"
   t0=$(date +%s)
   # shellcheck disable=SC2086
   setsid nohup zisk-worker --coordinator-url http://127.0.0.1:50051 $gpu > "$W/log/worker.log" 2>&1 < /dev/null &
+  echo $! > "$W/worker.pid"
   for _ in $(seq 1 2400); do
     grep -q "Registration accepted" "$W/log/worker.log" 2> /dev/null && break
     sleep 0.5
