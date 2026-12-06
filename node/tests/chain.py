@@ -16,6 +16,7 @@ import importlib.util, json, os, secrets, sys
 from pathlib import Path
 
 from eth_account import Account
+from eth_utils import to_checksum_address
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -69,7 +70,7 @@ def build(state: Path, time: int, calldata: str | None) -> None:
         account = Account.from_key(key_of(state))
         nonce = int(mb.rpc_http(HTTP, "eth_getTransactionCount", [account.address, "latest"]), 16)
         tx = Account.sign_transaction(
-            {"type": 2, "chainId": int(mb.rpc_http(HTTP, "eth_chainId", []), 16), "nonce": nonce, "to": PROBE, "value": 0, "data": calldata,
+            {"type": 2, "chainId": int(mb.rpc_http(HTTP, "eth_chainId", []), 16), "nonce": nonce, "to": to_checksum_address(PROBE), "value": 0, "data": calldata,
              "gas": 3_000_000, "maxFeePerGas": 10 * 10**9, "maxPriorityFeePerGas": 10**9}, key_of(state))
         raws.append("0x" + tx.raw_transaction.hex().removeprefix("0x"))
     parent = mb.rpc_http(HTTP, "eth_getBlockByNumber", ["latest", False])

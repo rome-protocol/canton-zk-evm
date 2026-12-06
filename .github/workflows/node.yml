@@ -43,12 +43,14 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --require-hashes -r demo/requirements.txt
-      - name: The chain test must fail on reth's own image (the control)
+      - name: The chain test must fail on reth's own image (the control), at the vectors
         run: |
           set -a; . ./PINS; set +a
-          if PYTHON="$RUNNER_TEMP/venv/bin/python" OSTIA_NODE_IMAGE="$RETH_IMAGE" node/tests/chain.sh; then
+          if PYTHON="$RUNNER_TEMP/venv/bin/python" OSTIA_NODE_IMAGE="$RETH_IMAGE" node/tests/chain.sh > "$RUNNER_TEMP/control.log" 2>&1; then
             echo "the chain test passed on reth's own image: it does not test the node" >&2; exit 1
           fi
+          grep -a -- '--- 3\. a block at T-1' "$RUNNER_TEMP/control.log" > /dev/null || { tail -30 "$RUNNER_TEMP/control.log" >&2; echo "the control failed before step 3, for another reason" >&2; exit 1; }
+          grep -a -E 'AssertionError: (vector [0-9]+ .*(success|costs)|0x1[345] )|0x13 did not answer|FAIL: 0x13' "$RUNNER_TEMP/control.log" > /dev/null || { tail -30 "$RUNNER_TEMP/control.log" >&2; echo "the control did not fail at the vectors or the transaction" >&2; exit 1; }
       - name: launch.sh refuses what it must, with the node image as the node's image
         run: |
           sed -i "s|^RETH_IMAGE=.*|RETH_IMAGE=ostia-node:ci|" PINS
