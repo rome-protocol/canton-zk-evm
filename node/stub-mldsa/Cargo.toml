@@ -1,0 +1,15 @@
+[package]
+name = "ostia-mldsa"
+description = "TEMPORARY copy of the ML-DSA core crate (src/ and vectors/ as built for guest/mldsa): replaced by the path ../guest/mldsa once that crate is merged."
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[features]
+default = []
+config = ["dep:serde_json"]
+
+[dependencies]
+libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa44", "mldsa65"] }
+serde_json = { version = "=1.0.154", default-features = false, features = ["alloc"], optional = true }
