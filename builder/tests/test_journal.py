@@ -420,6 +420,27 @@ class Traffic(Lines):
         self.assertLess(abs(stamp - s.ledger.answer_time), 0.25)              # and the line does not show it
         self.assertLess(stamp, read_ended[0] - 0.4)
 
+    def test_the_paid_traffic_read_asks_for_the_one_completion_at_the_offset(self):
+        s = self.setup({ALICE: [tx(ALICE, 0)]})
+        s.ledger.paid = 5700
+        jr.reset_traffic_pause()
+        self.addCleanup(jr.reset_traffic_pause)
+        s.ledger.submitted.append({"commandId": "c"})
+        self.assertEqual(b.Ledger(s.cfg).paid_traffic("c", 43), 5700)
+        path, body = s.ledger.completion_queries[-1]
+        self.assertIn("limit=1&", path)
+        self.assertEqual(body["beginExclusive"], 42)
+
+    def test_a_first_completion_that_is_not_the_commands_gives_no_traffic(self):
+        s = self.setup({ALICE: [tx(ALICE, 0)]})
+        jr.reset_traffic_pause()
+        self.addCleanup(jr.reset_traffic_pause)
+        s.ledger.submitted.append({"commandId": "c"})
+        s.ledger.others = [{"commandId": "other", "offset": 43, "paidTrafficCost": 9}]   # the first completion after the offset is another command's
+        s.ledger.paid = None
+        self.assertIsNone(b.Ledger(s.cfg).paid_traffic("c", 43))
+        self.assertIn("limit=1&", s.ledger.completion_queries[-1][0])
+
     def test_a_completion_read_that_timed_out_is_not_repeated_for_a_minute(self):
         s = self.setup({ALICE: [tx(ALICE, 0)]})
         s.ledger.paid = 5700

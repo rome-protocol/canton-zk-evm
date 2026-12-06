@@ -1283,13 +1283,14 @@ class Ledger:
 
     def paid_traffic(self, command_id: str, offset: int) -> int | None:
         """The traffic the participant paid for the command's confirmation request (`paidTrafficCost` of its completion, in bytes), or None.
-        Reads the one completion at `offset` (the answer of submit-and-wait) and waits for it only a few seconds. This never raises: a block
+        Reads the one completion at `offset` (the answer of submit-and-wait): it asks for one (limit=1), so the read ends when that one is
+        shown and does not wait out the idle timeout for more; it waits for it only a few seconds. This never raises: a block
         Canton committed stays committed whatever this read does."""
         if completions_paused():   # a read that timed out leaves the participant alone for a minute, as the traffic read does
             return None
         body = {"userId": self.cfg.ledger_user, "parties": [self.cfg.party], "beginExclusive": max(0, offset - 1)}
         try:
-            items = post_json(f"{self.cfg.ledger_url}/v2/commands/completions?limit=5&stream_idle_timeout_ms={COMPLETION_IDLE_MS}", body, self.auth,
+            items = post_json(f"{self.cfg.ledger_url}/v2/commands/completions?limit=1&stream_idle_timeout_ms={COMPLETION_IDLE_MS}", body, self.auth,
                               timeout=COMPLETION_TIMEOUT)
             return paid_traffic_cost(items, command_id)
         except urllib.error.HTTPError as e:
