@@ -6,8 +6,9 @@
 
 use zk_explorer_verify::{
     alloc, answer, answer_fold, answer_keys, answer_ptr, answer_stark_pins, dealloc, verify_block,
-    verify_fold, verify_keys, KEY_BYTES, NO_FOLD_CHECK,
+    verify_fold, verify_keys, KEY_BYTES,
 };
+use zk_sidecar::fold::BLOCK_AS_FOLD;
 use zk_sidecar::Release;
 
 /// The release the recorded session was made with.
@@ -542,20 +543,26 @@ fn exported_fold(pins: &[u8], fold_root: &[u8], proof: &[u8], line: &str) -> Str
     }
 }
 
+/// The window's text the export takes: the first block, the count, and the `count` block hashes, 64 hex digits each, in order.
+fn window(first: u64, count: usize, hashes: usize) -> String {
+    format!("{first},{count},{}", "ab".repeat(32 * hashes))
+}
+
 #[test]
-fn the_fold_export_takes_the_leaf_pins_and_the_fold_root_apart_and_never_accepts_yet() {
-    // I6: a fold is checked through a second export that takes the leaf pins (the program key, the root and release byte 3, as `verify_block` takes them) and the foldRoot apart.
-    // The fold check is the checkpoint slice's (the sidecar's `verifyFold` is not in this tree), so the answer is a refusal, and never `ok`.
+fn the_fold_export_takes_the_leaf_pins_and_the_fold_root_apart_and_runs_the_sidecars_check() {
+    // I6: a fold is checked through its own export, which takes the leaf pins (the program key, the root and release byte 3) and the foldRoot apart.
+    // The answer is the sidecar's `verifyFold` for one STARK range and one fold range of those keys, both valid for every block.
     let s = session();
     let pins = stark_pins(&s);
     let fold_root = [5u8; 32];
-    let l = "00,00";
+    let l = window(1, 2, 2);
+    // Bytes that are not a proof are refused by the check, with the sidecar's own words.
     assert_eq!(
-        exported_fold(&pins, &fold_root, &[1u8; 64], l),
-        NO_FOLD_CHECK
+        exported_fold(&pins, &fold_root, &[1u8; 64], &l),
+        "no the proof does not verify"
     );
     assert_eq!(
-        exported_fold(&pins, &fold_root, &[], l),
+        exported_fold(&pins, &fold_root, &[], &l),
         "no the proof is not available"
     );
     // The leaves of a fold are STARK proofs: any other release byte is refused as a leaf pin.
@@ -563,12 +570,33 @@ fn the_fold_export_takes_the_leaf_pins_and_the_fold_root_apart_and_never_accepts
         let mut p = pins.clone();
         p[64] = code;
         assert_eq!(
-            exported_fold(&p, &fold_root, &[1u8; 64], l),
+            exported_fold(&p, &fold_root, &[1u8; 64], &l),
             "no a fold is checked under the leaf pins of a STARK range (release byte 3)",
             "byte {code}"
         );
     }
-    // The pair of keys the export builds is the sidecar's own list, which it accepts: a fold range inside one STARK range with the same keys.
+    // A window line that is not `first,count,hashes` with exactly `count` hashes is malformed, before any proof is read.
+    for bad in [
+        window(1, 3, 2),
+        window(1, 2, 3),
+        "1,2".to_string(),
+        "x,2,".to_string(),
+        format!("1,2,{}", "AB".repeat(64)),
+        String::new(),
+    ] {
+        assert_eq!(
+            exported_fold(&pins, &fold_root, &[1u8; 64], &bad),
+            "no malformed input",
+            "{bad}"
+        );
+    }
+    // Fewer than two leaves is not a fold.
+    assert!(exported_fold(&pins, &fold_root, &[1u8; 64], &window(1, 1, 1)).starts_with("no "));
+    assert_ne!(
+        exported_fold(&pins, &fold_root, &[1u8; 64], &window(1, 1, 1)),
+        "no malformed input"
+    );
+    // The function the export wraps answers the same.
     assert_eq!(
         answer_fold(
             pins.as_slice().try_into().unwrap(),
@@ -576,8 +604,57 @@ fn the_fold_export_takes_the_leaf_pins_and_the_fold_root_apart_and_never_accepts
             &[1u8; 64],
             l.as_bytes()
         ),
-        NO_FOLD_CHECK
+        "no the proof does not verify"
     );
+}
+
+#[test]
+fn a_blocks_own_stark_is_not_accepted_as_a_fold() {
+    // A leaf proof carries the leaf flag; the fold check refuses it before it runs the STARK, with the sidecar's reason.
+    let f = real_fixtures();
+    let pins = [f.program_vk.as_slice(), f.root_c.as_slice(), &[3]].concat();
+    for c in &f.cases {
+        assert_eq!(
+            exported_fold(&pins, &[5u8; 32], &c.proof, &window(c.number, 2, 2)),
+            format!("no {BLOCK_AS_FOLD}"),
+            "{}",
+            c.name
+        );
+    }
+}
+
+/// A real fold, as `fold/tests/real_fold.rs` documents the folder: `hashes.txt`, `keys.txt` (`programVK=`, `rootC=`, `foldRoot=`) and `fold-<k>.proof`.
+/// Pending the first fold of real blocks (a GPU run): set `ZK_FOLD_REAL` and run `cargo test --features stark -- --ignored`.
+#[test]
+#[ignore = "pending the first real folds: set ZK_FOLD_REAL to the folder"]
+fn a_real_fold_passes_through_the_export_and_a_changed_hash_does_not() {
+    let dir = std::env::var("ZK_FOLD_REAL").expect("ZK_FOLD_REAL names the folder of a real fold");
+    let read = |f: &str| std::fs::read_to_string(format!("{dir}/{f}")).unwrap();
+    let keys = read("keys.txt");
+    let key = |n: &str| -> Vec<u8> {
+        let v = keys
+            .lines()
+            .find_map(|l| l.strip_prefix(&format!("{n}=")))
+            .unwrap();
+        unhex(v.trim().trim_start_matches("0x"))
+    };
+    let hashes: Vec<String> = read("hashes.txt")
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| l.trim().to_string())
+        .collect();
+    let k = (2..=hashes.len())
+        .rev()
+        .find(|k| std::path::Path::new(&format!("{dir}/fold-{k}.proof")).exists())
+        .expect("a fold-<k>.proof");
+    let proof = std::fs::read(format!("{dir}/fold-{k}.proof")).unwrap();
+    let pins = [key("programVK").as_slice(), key("rootC").as_slice(), &[3]].concat();
+    let line = |hs: &[String]| format!("1,{k},{}", hs[..k].concat());
+    let ok = exported_fold(&pins, &key("foldRoot"), &proof, &line(&hashes));
+    assert!(ok.starts_with("ok "), "{ok}");
+    let mut changed = hashes.clone();
+    changed[0] = "cd".repeat(32);
+    assert!(exported_fold(&pins, &key("foldRoot"), &proof, &line(&changed)).starts_with("no "));
 }
 
 // ---- Real Blake3 STARK proofs of this chain's program ----

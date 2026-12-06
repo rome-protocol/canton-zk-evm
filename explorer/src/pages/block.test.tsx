@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
-import { cleanup, screen, within } from "@testing-library/react";
+import { act, cleanup, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { ApiBlock, ApiStatus } from "../api.ts";
@@ -37,6 +37,8 @@ function serving(h: Parameters<typeof route>[0], file: { size?: number; get?: nu
   }));
   return calls;
 }
+/** Lets the detail request answer: a test that finds nothing wrong waits for what could have shown it. */
+const settled = () => act(async () => { await new Promise((r) => setTimeout(r, 60)); });
 const side = (name: string) => within(screen.getByRole("region", { name }));
 /** The value beside a label in one of the page's lists of facts. */
 const row = (scope: ReturnType<typeof within>, label: string) => scope.getByText(label, { selector: "dt" }).nextElementSibling as HTMLElement;
@@ -240,6 +242,54 @@ describe("the block page, for a final block", () => {
       await open();
       expect(screen.queryByRole("group", { name: "The block's proof" })).not.toBeInTheDocument();
       expect(screen.queryByText(/The record holds this hash and not the proof/)).not.toBeInTheDocument();
+    });
+
+    describe("and the checkpoints", () => {
+      const FOLD = "0x" + "33".repeat(32);
+      const ref = { first: 2, last: 4, count: 3, recordTime: "2026-12-07T10:00:00.000Z", contractId: "00cp", programVK: KEY, rootC: KEY, foldRoot: FOLD, proofBytes: 370_000 };
+      const withFold = (foldKeys: { fromBlock: number; foldRoot: string }[]) => status({ pins: { programVK: KEY, rootC: KEY, file: "pins.txt", keys: [{ fromBlock: 0, programVK: KEY, rootC: KEY, zisk: "1.4.0", kind: "stark" }], foldKeys } });
+      const opened = (st: ApiStatus, checkpoint: typeof ref | null | undefined) => open(stark(), st, "3", { blockDetail: () => reply(blockDetail({ number: 3, ...(checkpoint === undefined ? {} : { checkpoint }) })) });
+      const proofRow = (label: string) => row(within(screen.getByRole("group", { name: "The block's proof" })), label);
+
+      it("says which checkpoint covers the block: its blocks, when Canton recorded it", async () => {
+        await opened(withFold([{ fromBlock: 1, foldRoot: FOLD }]), ref);
+        expect(await within(screen.getByRole("group", { name: "The block's proof" })).findByText("Checkpoint", { selector: "dt" })).toBeInTheDocument();
+        expect(proofRow("Checkpoint")).toHaveTextContent("Covered: blocks 2 to 4 (3 blocks), recorded 07 Dec 2026, 10:00:00 UTC");
+      });
+
+      it("says a block is not covered yet when checkpoints are on (the pins name a fold key) and none holds it", async () => {
+        await opened(withFold([{ fromBlock: 1, foldRoot: FOLD }]), null);
+        expect(await within(screen.getByRole("group", { name: "The block's proof" })).findByText("Checkpoint", { selector: "dt" })).toBeInTheDocument();
+        expect(proofRow("Checkpoint")).toHaveTextContent("Not covered yet");
+      });
+
+      it("shows no checkpoint line where checkpoints are not on (no fold key in the pins), where the server does not say, and for a PLONK block", async () => {
+        await opened(withFold([]), null);
+        await settled();
+        expect(screen.queryByText("Checkpoint", { selector: "dt" })).not.toBeInTheDocument();
+        cleanup();
+        await opened(withFold([{ fromBlock: 1, foldRoot: FOLD }]), undefined);
+        await settled();
+        expect(screen.queryByText("Checkpoint", { selector: "dt" })).not.toBeInTheDocument();
+        cleanup();
+        await open(block(), withFold([{ fromBlock: 1, foldRoot: FOLD }]), "3", { blockDetail: () => reply(blockDetail({ number: 3, checkpoint: ref })) });
+        await settled();
+        expect(screen.queryByText("Checkpoint", { selector: "dt" })).not.toBeInTheDocument();
+      });
+
+      it("hands the Verify panel the checkpoint with the fold key the pins name for its window, and says it will download the folded proof", async () => {
+        await opened(withFold([{ fromBlock: 1, foldRoot: FOLD }]), ref);
+        const panel = (await screen.findByRole("heading", { name: "Verify this block in your browser" })).closest("section")!;
+        expect(await within(panel).findByText(/and the checkpoint's folded proof \(about 370 KB\)/)).toBeInTheDocument();
+      });
+
+      it("hands it no fold key when the pins name none for the window (a fold key that starts after the window's first block), and then does not announce the download", async () => {
+        await opened(withFold([{ fromBlock: 3, foldRoot: FOLD }]), ref);
+        await screen.findByText("Checkpoint", { selector: "dt" }); // the detail has arrived: the panel has what it is going to have
+        const panel = (await screen.findByRole("heading", { name: "Verify this block in your browser" })).closest("section")!;
+        expect(within(panel).getByRole("button", { name: "Verify" })).toBeEnabled();
+        expect(within(panel).queryByText(/checkpoint's folded proof/)).not.toBeInTheDocument();
+      });
     });
   });
 

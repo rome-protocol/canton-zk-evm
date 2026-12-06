@@ -82,7 +82,10 @@ export const REST_FIELDS = {
   txPage: ["items", "next", "total", "totalAsOfBlock", "totalAsOf"],
   blockItem: ["number", "hash", "timestamp", "txCount", "gasUsed", "gasLimit", "miner", "legsCount", "baseFee", "updateId", "recordTime", "proofSeconds", "finalSeconds", "commitSeconds"],
   /** One block: what the pages already have, with the legs count, whether stage 2 has derived it, and the producer's times. */
-  blockDetail: [...FIELDS.block.filter((f) => f !== "transactions"), "legsCount", "derived", "lifecycle"],
+  blockDetail: [...FIELDS.block.filter((f) => f !== "transactions"), "legsCount", "derived", "lifecycle", "checkpoint"],
+  /** The checkpoint that covers a block, as its detail names it; the folded proof and the hashes are `checkpoint`'s (/api/checkpoints/{first}). */
+  checkpointRef: ["first", "last", "count", "recordTime", "contractId", "programVK", "rootC", "foldRoot", "proofBytes"],
+  checkpoint: ["first", "last", "count", "recordTime", "contractId", "programVK", "rootC", "foldRoot", "proofBytes", "proof", "hashes"],
   /** The Canton side of a block as its page shows it: the record's hex is served by /record. */
   cantonSummary: ["updateId", "recordTime", "template", "proofKind", "proofSha256", "proofBytes", "proof", "hashesMatch"],
   blockLifecycle: ["strategy", "cutReason", "cutAt", "builtAt", "proofStartedAt", "proofEndedAt", "submittedAt", "answeredAt"],
