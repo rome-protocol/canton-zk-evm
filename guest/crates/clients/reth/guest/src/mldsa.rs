@@ -23,11 +23,6 @@ use revm::{
     Inspector,
 };
 
-/// The settings in `cze_rules` form, as the crate wants them.
-pub fn settings_of(s: &cze_rules::MlDsaSettings) -> Settings {
-    Settings { time: s.time, base44: s.base44, base65: s.base65, per_word: s.per_word }
-}
-
 /// One call of the precompile at `addr`: `ostia_mldsa::run`'s result as the EVM's.
 pub fn call(addr: u8, s: &Settings, data: &[u8], gas: u64, reservoir: u64) -> PrecompileResult {
     match ostia_mldsa::run(addr, s, data, gas) {
@@ -195,9 +190,37 @@ mod tests {
         assert!(call(0x14, &S, &[], u64::MAX, 0).is_err());
     }
 
+    const VECTORS: &str = include_str!("../../../../../mldsa/vectors/mldsa.json");
+    const PINS: &str = include_str!("../../../../../../PINS");
+
+    fn pinned(key: &str) -> &'static str {
+        PINS.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix('=')).expect("PINS has the key")
+    }
+
+    // The crate's own vectors (the file the node's chain test replays), through the call the precompile makes: the word and the gas of every vector,
+    // the call with exactly that gas succeeds, and with one less it halts out of gas.
     #[test]
-    fn settings_of_copies_all_four() {
-        let r = cze_rules::MlDsaSettings { time: 1, base44: 2, base65: 3, per_word: 4 };
-        assert_eq!(settings_of(&r), Settings { time: 1, base44: 2, base65: 3, per_word: 4 });
+    fn the_crates_vectors_give_their_word_and_gas() {
+        use sha2::{Digest, Sha256};
+        let sha: String = Sha256::digest(VECTORS).iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(sha, pinned("MLDSA_VECTORS_SHA256"), "the vectors file is not the one PINS records");
+        let doc: serde_json::Value = serde_json::from_str(VECTORS).unwrap();
+        let get = |k: &str| doc["settings"][k].as_u64().unwrap();
+        let s = Settings { time: T, base44: get("base44"), base65: get("base65"), per_word: get("perWord") };
+        let vectors = doc["vectors"].as_array().unwrap();
+        assert!(vectors.len() > 40);
+        let mut valid = 0;
+        for (i, v) in vectors.iter().enumerate() {
+            let addr = u8::from_str_radix(v["addr"].as_str().unwrap().trim_start_matches("0x"), 16).unwrap();
+            let input = alloy_primitives::hex::decode(v["input"].as_str().unwrap()).unwrap();
+            let want = alloy_primitives::hex::decode(v["output"].as_str().unwrap()).unwrap();
+            let gas = v["gas"].as_u64().unwrap();
+            valid += (want[31] == 1) as usize;
+            let ok = call(addr, &s, &input, gas, 3).unwrap();
+            assert_eq!(ok, PrecompileOutput::new(gas, Bytes::from(want), 3), "vector {i}");
+            let oog = call(addr, &s, &input, gas - 1, 3).unwrap();
+            assert_eq!(oog, PrecompileOutput::halt(PrecompileHalt::OutOfGas, 3), "vector {i}");
+        }
+        assert!(valid > 10, "the file holds valid signatures: the check is not a stand-in");
     }
 }

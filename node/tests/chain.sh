@@ -23,7 +23,10 @@ export RETH_HTTP_PORT=${RETH_HTTP_PORT:-18845}
 export RETH_WS_PORT=${RETH_WS_PORT:-18846}
 export RETH_ENGINE_PORT=${RETH_ENGINE_PORT:-18851}
 STATE=$WORK/state
-VECTORS=${VECTORS:-$HERE/../stub-mldsa/vectors/mldsa.json}
+VECTORS=${VECTORS:-$HERE/../../guest/mldsa/vectors/mldsa.json}
+# The vectors are the core crate's file, the one the guest adapter replays too: use no other.
+have=$(sha256sum "$VECTORS" | cut -d' ' -f1)
+[ "$have" = "$MLDSA_VECTORS_SHA256" ] || { echo "FAIL: $VECTORS is not the file PINS records (MLDSA_VECTORS_SHA256): $have" >&2; exit 1; }
 T=2000
 
 cleanup() {

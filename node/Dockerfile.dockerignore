@@ -1,0 +1,7 @@
+# The context of node/Dockerfile is the repository root; the build reads only these.
+*
+!node
+!guest/mldsa
+!prover/check-libcrux-portable.sh
+node/target
+guest/mldsa/target

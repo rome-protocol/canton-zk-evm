@@ -30,6 +30,8 @@ set -euo pipefail
 . "$ROOT/prover/guest-env.sh"
 
 LOCK=$ROOT/guest/bin/guests/stateless-validator-reth/Cargo.lock
+# A guest built against the stand-in crate (0.0.0) answers word 0 where the node answers 1, so it must never be built; and the libcrux-* packages must be the crate's own.
+"$ROOT/prover/check-mldsa-lock.sh" "$LOCK" "$ROOT/guest/mldsa/Cargo.lock" "$ROOT/node/Cargo.lock" || fail "the lock files do not hold the ML-DSA crate; not building"
 guest_prepare_build "${1:-}"
 guest_build_env
 PKG=$GUEST_BUILD_PKG

@@ -11,8 +11,8 @@ discovery-off flags and the same refusals (`tests/refuses_missing_flag.sh`, `net
 |---|---|
 | `src/main.rs` | reth's own `main` (`bin/reth/src/main.rs`), with the node's executor replaced by `OstiaExecutorBuilder`. |
 | `src/evm.rs` | `OstiaEvmFactory`: wraps `RethEvmFactory` and, in `configure_evm`, swaps the precompile provider when the block's time is at least the genesis' `ostiaMlDsa.time`. `OstiaExecutorBuilder` reads that setting. |
-| `stub-mldsa/` | A temporary copy of the core crate (the EIP-8355 input, the gas, the check and the activation rule; `src/` and `vectors/mldsa.json`). Replaced by `../guest/mldsa` when that crate merges (see its README). |
-| `Dockerfile` | Builds the image from `Cargo.lock` on the two base images that `PINS` pins (`NODE_BUILD_IMAGE`, `NODE_RUNTIME_IMAGE`). |
+| `../guest/mldsa/` | The ML-DSA core crate (the EIP-8355 input, the gas, the check and the activation rule), a path dependency; the node, the guest and the vectors file are all this one crate. |
+| `Dockerfile` | Builds the image from `Cargo.lock` on the two base images that `PINS` pins (`NODE_BUILD_IMAGE`, `NODE_RUNTIME_IMAGE`), from the repository root (`docker build -f node/Dockerfile .`: the crate is outside `node/`). It sets `LIBCRUX_DISABLE_SIMD128=1` and `LIBCRUX_DISABLE_SIMD256=1`, so that libcrux runs its portable code, as in the guest; the `features` stage fails if a build script turned SIMD code on. |
 | `tests/chain.sh` | The image on a local chain (see below). `tests/probe.py` is the probe contract it calls. |
 | `../.github/workflows/node.yml` | The image is built and tested in CI only. |
 
