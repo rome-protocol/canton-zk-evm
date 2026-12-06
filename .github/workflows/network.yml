@@ -20,6 +20,8 @@ jobs:
       - run: tests/network_checks.sh
       - name: The stop and restart scripts of the persistent network, against a fake Docker
         run: tests/persist_scripts.sh
+      - name: The genesis field ostiaMlDsa: added, removed and checked
+        run: python3 -m unittest discover -s tests -p 'test_mldsa_fields.py' -v
       - name: The proposal script, against a fake Ledger API
         run: python3 -m unittest discover -s tests -p 'test_propose.py' -v
       - name: Setting Ostia up on an existing participant, against a fake participant
