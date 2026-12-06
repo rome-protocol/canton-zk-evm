@@ -85,7 +85,7 @@ describe("checkpoint records", () => {
       await l.records(0, 5);
       await l.records(0, 5);
       expect(warn).toHaveBeenCalledTimes(1);
-      expect(String(warn.mock.calls[0][0])).toMatch(/checkpoint/i);
+      expect(String(warn.mock.calls[0]?.[0])).toMatch(/checkpoint/i);
     } finally { warn.mockRestore(); }
   });
 
