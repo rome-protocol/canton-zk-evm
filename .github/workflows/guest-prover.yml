@@ -28,8 +28,21 @@ jobs:
       - name: ZisK's native build script needs an assembler
         run: sudo apt-get install -y --no-install-recommends nasm
         working-directory: .
-      - name: The ML-DSA precompiles are in the block's EVM from the chain config's time, and only then (native test of the guest crate)
+      - name: The ML-DSA precompiles are in the block's EVM from the chain config's time, and only then; the crate's vectors through the adapter (native test of the guest crate)
         run: cargo test --locked -p guest-reth
+      - name: No SIMD feature of libcrux in the guest's dependency tree (the single portable path, as in the node)
+        run: |
+          for c in libcrux-ml-dsa libcrux-sha3 libcrux-intrinsics; do
+            cargo tree --locked --target all -e features -i "$c" | tee "$RUNNER_TEMP/tree-$c.txt"
+            grep -q "^$c v" "$RUNNER_TEMP/tree-$c.txt"
+            if grep -E 'simd(128|256)' "$RUNNER_TEMP/tree-$c.txt"; then echo "a SIMD feature of $c is on" >&2; exit 1; fi
+          done
+      - name: The lock files hold the real core crate, with the crate's own libcrux versions
+        run: ../../../../prover/check-mldsa-lock.sh Cargo.lock ../../../mldsa/Cargo.lock ../../../../node/Cargo.lock
+      - name: The core crate's vectors are the file PINS records
+        run: |
+          set -a; . ../../../../PINS; set +a
+          echo "$MLDSA_VECTORS_SHA256  ../../../mldsa/vectors/mldsa.json" | sha256sum -c -
 
   shellcheck:
     runs-on: ubuntu-latest

@@ -45,8 +45,8 @@ eyre = "0.6"
 serde_json = "1"
 tracing = "0.1"
 
-# TEMPORARY: the snapshot of the core crate (see stub-mldsa/README.md).
-ostia-mldsa = { path = "stub-mldsa", features = ["config"] }
+# The ML-DSA core crate (tag ostia-mldsa-v0.1.0), the same folder the guest uses: the image builds from the repository root.
+ostia-mldsa = { path = "../guest/mldsa", features = ["config"] }
 
 # What reth's own workspace sets for its dependents: its patches and its release profiles (a dependent crate does not inherit either).
 # evm2 is patched through its pre-transfer URL, which redirects to alloy-rs/evm2, because Cargo rejects a patch from the same source.

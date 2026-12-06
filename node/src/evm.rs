@@ -190,7 +190,7 @@ mod tests {
 
     const T: u64 = 1_000;
     const SPEC: SpecId = SpecId::OSAKA;
-    const VECTORS: &str = include_str!("../stub-mldsa/vectors/mldsa.json");
+    const VECTORS: &str = include_str!("../../guest/mldsa/vectors/mldsa.json");
 
     fn settings() -> Settings {
         Settings { time: T, base44: 39_168, base65: 65_720, per_word: 42 }

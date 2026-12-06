@@ -8,7 +8,7 @@ use reth_ethereum_primitives::Block;
 use reth_evm_ethereum::EthEvmConfig;
 use reth_primitives_traits::RecoveredBlock;
 
-use crate::mldsa::{settings_of, OstiaGuestFactory};
+use crate::mldsa::OstiaGuestFactory;
 use stateless_reth::{
     recover_block_with_public_keys, stateless_validation_recovered_with_trie,
     validation::StatelessValidationError, UncompressedPublicKey,
@@ -36,8 +36,7 @@ pub fn validate_block_stateless(
     // canton-zk-evm change: the EVM factory adds the ML-DSA precompiles from the chain config's time (see README.md).
     // The settings are the built-in config's; `run` has already checked that the input's config is that one.
     let settings = cze_rules::mldsa_settings(&cze_rules::chain_config())
-        .expect("The chain config's ostiaMlDsa is not valid")
-        .map(|s| settings_of(&s));
+        .expect("The chain config's ostiaMlDsa is not valid");
     let evm_config =
         EthEvmConfig::new_with_evm_factory(chain_spec.clone(), OstiaGuestFactory::new(settings));
 

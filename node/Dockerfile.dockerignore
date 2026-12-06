@@ -1,0 +1,6 @@
+# The context of node/Dockerfile is the repository root; the build reads only these.
+*
+!node
+!guest/mldsa
+node/target
+guest/mldsa/target

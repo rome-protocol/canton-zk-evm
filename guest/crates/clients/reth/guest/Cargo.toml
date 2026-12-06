@@ -10,9 +10,9 @@ ziskos.workspace = true
 
 # canton-zk-evm change: this chain's rules, checked in run.rs.
 cze-rules = { path = "../../../../rules" }
-# canton-zk-evm change: the ML-DSA precompiles (see README.md). Today a stand-in with the crate's API, and alloy-evm
+# canton-zk-evm change: the ML-DSA precompiles (see README.md): the core crate guest/mldsa, and alloy-evm
 # from crates.io: the same package reth-evm-ethereum builds its EVM with.
-ostia-mldsa = { path = "../../../../mldsa-stub" }
+ostia-mldsa = { path = "../../../../mldsa" }
 alloy-evm = { version = "0.33.3", default-features = false }
 
 anyhow.workspace = true
@@ -49,3 +49,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(zisk_hints)',
   'cfg(zisk_hints_debug)',
 ] }
+
+[dev-dependencies]
+serde_json = "1"
+sha2 = "0.10"
