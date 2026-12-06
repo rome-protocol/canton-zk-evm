@@ -177,7 +177,9 @@ fn each_key_pins_file_is_one_chain_s_key_on_top_of_the_fold_pins() {
     let files = key_files();
     assert!(!files.is_empty(), "fold/keys holds a key");
     for (name, text) in files {
-        let stem = name.strip_suffix(".PINS").unwrap_or_else(|| panic!("{name} ends .PINS"));
+        let stem = name
+            .strip_suffix(".PINS")
+            .unwrap_or_else(|| panic!("{name} ends .PINS"));
         assert!(is_hex(stem, 8), "{name}: the name is eight hex digits");
         let pins = lines(&text);
         let keys: Vec<&str> = pins.iter().map(|(k, _)| *k).collect();
@@ -188,18 +190,42 @@ fn each_key_pins_file_is_one_chain_s_key_on_top_of_the_fold_pins() {
         assert_eq!(got, want, "{name}: exactly the key file's pins, once each");
         let get = |k: &str| pins.iter().find(|(n, _)| *n == k).unwrap().1;
         let vk = get("FOLD_PROGRAM_VK");
-        assert!(vk.starts_with(&format!("0x{stem}")), "{name}: named by its key");
+        assert!(
+            vk.starts_with(&format!("0x{stem}")),
+            "{name}: named by its key"
+        );
         assert!(is_hex(&vk[2..], 64), "{name}: FOLD_PROGRAM_VK");
         for k in KEY_FILE_PINS.iter().filter(|k| **k != "FOLD_PROGRAM_VK") {
             let v = get(k);
-            let v = if *k == "FOLD_ROOT" { v.strip_prefix("0x").expect("0x") } else { v };
+            let v = if *k == "FOLD_ROOT" {
+                v.strip_prefix("0x").expect("0x")
+            } else {
+                v
+            };
             assert!(is_hex(v, 64), "{name}: {k}");
         }
-        for k in ["FOLD_PROGRAM_VK", "FOLD_ELF_SHA256", "FOLD_RECURSER_ID", "FOLD_ROOT"] {
-            assert_ne!(get(k), value(FOLD_PINS, "fold/PINS", k), "{name}: {k} is the default's");
+        for k in [
+            "FOLD_PROGRAM_VK",
+            "FOLD_ELF_SHA256",
+            "FOLD_RECURSER_ID",
+            "FOLD_ROOT",
+        ] {
+            assert_ne!(
+                get(k),
+                value(FOLD_PINS, "fold/PINS", k),
+                "{name}: {k} is the default's"
+            );
         }
-        assert_ne!(get("FOLD_ROOT"), vk, "{name}: a fold's key is not the program key");
-        assert_ne!(get("FOLD_PROGRAM_VK"), value(PINS, "PINS", "GUEST_PROGRAM_VK"), "{name}");
+        assert_ne!(
+            get("FOLD_ROOT"),
+            vk,
+            "{name}: a fold's key is not the program key"
+        );
+        assert_ne!(
+            get("FOLD_PROGRAM_VK"),
+            value(PINS, "PINS", "GUEST_PROGRAM_VK"),
+            "{name}"
+        );
     }
 }
 

@@ -102,7 +102,7 @@ lines=$(setup --print | grep '^FOLD_')
 [ "$(echo "$lines" | wc -l)" = 8 ] || fail "--print gave: $lines"
 grep -q '^FOLD_ROOT=0x00000000000000010000000000000002ffffffff000000000000000000000004$' <<< "$lines" || fail "the fold root is not the verkey's four words, big-endian"
 while IFS='=' read -r k v; do sed -i "s/^$k=.*/$k=$v/" "$T/fold/PINS"; done <<< "$lines"
-setup | grep -q "the setup is the one fold/PINS pins" || fail "the pinned setup was not accepted"
+setup | grep -q "the setup is the one the pins pin" || fail "the pinned setup was not accepted"
 echo "accepted: the setup fold/PINS pins"
 # The default key written into the copy gives the source's text, so the fold root of fold/PINS stays what it was.
 cmp -s "$W/out/circuits/normalize.circom" "$T/fold/circuits/normalize.circom" || fail "the default key changed the circuit's text"
