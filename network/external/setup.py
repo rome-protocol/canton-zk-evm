@@ -134,6 +134,19 @@
       accept   the confirmer's token, which exercises AcceptIntake on the proposal and so creates the intake.
     With --dry-run nothing is submitted.
 
+  setup.py --ledger-url <URL> --fold-key-step propose|accept|withdraw [--fold-from-block <N> --fold-program-vk <hex> --fold-root-c <hex> --fold-root <hex>] [--dry-run]
+
+    The fold key of the chain's checkpoint log (Daml 0.9.0, `CheckpointLog.foldKeys`): the program key, ZisK root and fold root that hourly checkpoints are folded
+    under, valid from a block. The log exists from block N and takes no checkpoint until it has a key. Each step prints one JSON line.
+      propose   the operator's token (for the operator alone): exercises ProposeFoldKey on the chain's one checkpoint log. Nothing is done if the same proposal is there already.
+      accept    the confirmer's token, which exercises AcceptFoldKey on the proposal for exactly these four values, naming the log as it is now (the log is made again by every checkpoint),
+                once the log's change delay has passed (the line prints "changeDelaySeconds", "proposedAt" and "acceptableAt"; a dry run sends nothing). Accept only a key that matches
+                your own sidecar's key line and the explorer's foldRoot@ pin: the ledger cannot check that.
+      withdraw  the operator's token (WithdrawFoldKey): takes back every pending proposal for the chain. It takes no values.
+    propose and accept refuse, before anything is sent, a block at or below the log's last block (a covered window is never re-keyed), a value that is not 64 lowercase hex digits, a
+    chain whose participant holds no log (before block N) or two, and (propose) a key the log holds already or another proposal pending. An entry from the same block as an
+    unreached one replaces it, and drops every unreached entry from that block on ("replacesFromBlocks" lists them). With --dry-run nothing is submitted.
+
   setup.py --ledger-url <URL> --withdraw-proposal gas-cap|program|change-delay|leg-limits|renew-pause [--dry-run]
 
     The operator's token: withdraws every pending proposal of that kind for the chain (the Withdraw choice). The confirmer rejects one with
@@ -955,6 +968,76 @@ def change_delay_step(url: str, step: str, seconds: int, dry_run: bool) -> dict:
     return {**result, "submitted": not dry_run}
 
 
+# Every option of another step: a fold-key step takes none of them (a defaulted or boolean option is not listed; --dry-run is its own).
+FOLD_EXCLUSIVE = ("demo", "package_step", "twin_dar", "gas_cap_step", "new_gas_cap", "program_step", "program_vk", "root_c", "rules_hash", "change_delay_step", "delay_seconds",
+                  "pause_step", "pause_seconds", "leg_limits_step", "quota", "quota_window_seconds", "no_quota", "pause_max_seconds", "contract_step", "contract_address",
+                  "contract_kind", "intake_step", "twin_step", "twin_token", "twin_decimals", "twin_rules", "twin_rules_disclosed", "custody_refresh_step", "instrument",
+                  "registry", "registry_token_file", "max_transfer_inputs", "custody_floor_days", "withdraw_proposal")
+MAX_LINE_NUMBER = 9_999_999_999   # the Daml's maxLineNumber: the verifyFold line holds block numbers of 10 digits
+FOLD_FIELDS = (("programVK", "--fold-program-vk"), ("rootC", "--fold-root-c"), ("foldRoot", "--fold-root"))
+
+
+def check_fold_key(from_block: int, values: dict) -> dict:
+    """The refusals of FoldKeyProposal's ensure and ProposeFoldKey, made before anything is sent; returns the entry as the ledger takes it (the block is an Int, a string in JSON)."""
+    if not 1 <= from_block <= MAX_LINE_NUMBER:
+        raise SystemExit(f"--fold-from-block must be between 1 and {MAX_LINE_NUMBER}")
+    for field, flag in FOLD_FIELDS:
+        if not HEX64.fullmatch(values[field]):
+            raise SystemExit(f"{flag} must be 64 lowercase hex digits without 0x")
+    return {"fromBlock": str(from_block), **{field: values[field] for field, _ in FOLD_FIELDS}}
+
+
+def fold_key_of(entry: dict) -> tuple:
+    return (int(entry["fromBlock"]), *(entry[field] for field, _ in FOLD_FIELDS))
+
+
+def fold_key_step(url: str, step: str, entry, dry_run: bool) -> dict:
+    """FoldKeyProposal by the operator (ProposeFoldKey on the checkpoint log), AcceptFoldKey by the confirmer, WithdrawFoldKey by the operator. `entry` is None for withdraw."""
+    ledger, chain = step_chain(url, "accept" if step == "accept" else "propose")
+    ours = lambda c: c.get("chainId") == chain["chainId"] and c.get("operator") == chain["operator"] and c.get("confirmer") == chain["confirmer"]
+    proposals = [p for p in ledger.active("FoldKeyProposal") if ours(p)]
+    result = {"step": step, "chainId": chain["chainId"], "dryRun": dry_run}
+    if step == "withdraw":
+        if not dry_run:
+            for p in proposals:
+                submit_step(ledger, {"ExerciseCommand": {"templateId": propose.PKG + "FoldKeyProposal", "contractId": p["contractId"], "choice": "WithdrawFoldKey", "choiceArgument": {}}}, "withdraw")
+        return {**result, "kind": "fold-key", "pending": len(proposals), "withdrawn": 0 if dry_run else len(proposals)}
+    logs = [l for l in ledger.active("CheckpointLog") if ours(l)]
+    if len(logs) != 1:
+        raise SystemExit(f"expected one checkpoint log of this chain on this participant, found {len(logs)} (the chain has one from block N)")
+    [log] = logs
+    key, last = fold_key_of(entry), int(log["lastNumber"])
+    held = key in [fold_key_of(k) for k in log.get("foldKeys") or []]
+    mine = [p for p in proposals if fold_key_of(p["entry"]) == key]
+    result.update(entry=entry, logLastNumber=last, replacesFromBlocks=[int(k["fromBlock"]) for k in log.get("foldKeys") or [] if int(k["fromBlock"]) >= key[0]])
+    if step == "propose":
+        if held:
+            raise SystemExit("the log holds this fold key already")
+        if key[0] <= last:
+            raise SystemExit(f"a fold key must start above the log's last block {last}: block {key[0]} is covered by a checkpoint already")
+        if proposals and not mine:
+            raise SystemExit("a proposal for another fold key is on this participant already. Accept it only if that key is wanted; "
+                             "otherwise the operator takes it back (--fold-key-step withdraw: the WithdrawFoldKey choice, with the operator's token) and proposes again")
+        was_there = bool(mine)
+        if not mine and not dry_run:
+            submit_step(ledger, {"ExerciseCommand": {"templateId": propose.PKG + "CheckpointLog", "contractId": log["contractId"], "choice": "ProposeFoldKey",
+                                                        "choiceArgument": {"entry": entry}}}, "propose")
+            mine = [p for p in ledger.active("FoldKeyProposal") if ours(p) and fold_key_of(p["entry"]) == key]   # read again, for the time the ledger gave it
+        return {**result, "submitted": not was_there and not dry_run, "alreadyProposed": was_there, **timing((mine or [None])[0], log)}
+    if not mine:
+        if held:   # a re-run after the accept went through (or committed after a timeout): done
+            return {**result, "submitted": False, "alreadyAccepted": True}
+        raise SystemExit("no proposal for this fold key is on this participant")
+    if key[0] <= last:
+        raise SystemExit(f"a fold key must start above the log's last block {last}: block {key[0]} is covered by a checkpoint already, so the ledger would refuse the accept; withdraw the proposal")
+    result.update(timing(mine[0], log))   # the log's own copy of the delay is the one AcceptFoldKey reads
+    if not dry_run:
+        check_waited(result, "the fold key")
+        submit_step(ledger, {"ExerciseCommand": {"templateId": propose.PKG + "FoldKeyProposal", "contractId": mine[0]["contractId"], "choice": "AcceptFoldKey",
+                                                    "choiceArgument": {"log": log["contractId"]}}}, "accept")
+    return {**result, "submitted": not dry_run}
+
+
 MAX_QUOTA_WINDOW = 30 * 24 * 3600   # the Daml's maxQuotaWindow (30 days), in seconds
 MAX_PAUSE_MAX = 14 * 24 * 3600      # the Daml's maxPauseMax (14 days), in seconds
 DEFAULT_PAUSE_MAX = 3 * 24 * 3600   # the Daml's defaultPauseMax (3 days), in seconds, for a chain that has no pauseMax
@@ -1483,7 +1566,7 @@ def main(argv: list) -> int:
     ap.add_argument("--twin-dar", action="append", default=[], metavar="DAR", help="a twin app DAR (apps/twin/dist/ostia-twin-<version>.dar) to put on the participant before the chain DAR; give it once for each version (0.1.0 and 0.2.0)")
     ap.add_argument("--demo", action="store_true", help="also the demo's parties and users (u, v, registry, demo)")
     ap.add_argument("--package-step", choices=("check", "upload", "vet"), help="only this step of putting the DAR's package on the participant (see the top of this file)")
-    ap.add_argument("--dry-run", action="store_true", help="with --package-step vet: the participant prepares the vetting and applies nothing; with --gas-cap-step, --program-step, --change-delay-step, --pause-step, --leg-limits-step --contract-step, --twin-step or --intake-step: nothing is submitted")
+    ap.add_argument("--dry-run", action="store_true", help="with --package-step vet: the participant prepares the vetting and applies nothing; with --gas-cap-step, --program-step, --change-delay-step, --pause-step, --leg-limits-step --contract-step, --twin-step, --intake-step or --fold-key-step: nothing is submitted")
     ap.add_argument("--gas-cap-step", choices=("propose", "accept"), help="raise the chain's gas cap: the operator proposes, the confirmer accepts (see the top of this file)")
     ap.add_argument("--new-gas-cap", type=int, help="with --gas-cap-step: the new gas cap")
     ap.add_argument("--program-step", choices=("propose", "accept"), help="replace the chain's program key, ZisK root and rules hash: the operator proposes, the confirmer accepts (see the top of this file)")
@@ -1515,9 +1598,35 @@ def main(argv: list) -> int:
     ap.add_argument("--registry-token-file", action="append", default=[], metavar="ADMIN=FILE", help="with --custody-refresh-step: the file with the token that registry wants, as for the builder")
     ap.add_argument("--max-transfer-inputs", type=int, help="with --custody-refresh-step: the most holdings one transfer takes, as for the builder (default: the builder's, from its status file; refused when that row has none yet; the open round's limit is the other)")
     ap.add_argument("--custody-floor-days", type=float, help="with --custody-refresh-step: the builder's floor, in days of holding life (default: the builder's, from its status file): no transfer makes a holding under it")
+    ap.add_argument("--fold-key-step", choices=("propose", "accept", "withdraw"), help="the fold key of the checkpoint log: the operator proposes, the confirmer accepts after the change delay, the operator withdraws (see the top of this file)")
+    ap.add_argument("--fold-from-block", type=int, help="with --fold-key-step propose or accept: the first block the fold key covers")
+    ap.add_argument("--fold-program-vk", help="with --fold-key-step propose or accept: the leaves' program key (64 lowercase hex digits)")
+    ap.add_argument("--fold-root-c", help="with --fold-key-step propose or accept: the ZisK root of the leaves (64 lowercase hex digits)")
+    ap.add_argument("--fold-root", help="with --fold-key-step propose or accept: the fold root (64 lowercase hex digits)")
     ap.add_argument("--withdraw-proposal", choices=tuple(PROPOSAL_KINDS), help="the operator takes back its pending proposals of this kind (the Withdraw choice); use it for a proposal that is not wanted")
     own, rest = ap.parse_known_args(argv)
     rest = [a for a in rest if a != "--"]
+    fold_values = (own.fold_from_block, own.fold_program_vk, own.fold_root_c, own.fold_root)
+    if own.fold_key_step:
+        if not own.ledger_url:
+            ap.error("--ledger-url (CZE_LEDGER_URL) is required")
+        others = [k for k in FOLD_EXCLUSIVE if getattr(own, k) not in (None, False, [])]
+        if rest or others:
+            ap.error("--fold-key-step does only the fold key's step: no other step, no --demo, no other values and no chain arguments")
+        if own.fold_key_step == "withdraw":
+            if any(v is not None for v in fold_values):
+                ap.error("--fold-key-step withdraw takes no values: it takes back every pending proposal")
+            entry = None
+        else:
+            if any(v is None for v in fold_values):
+                ap.error(f"--fold-key-step {own.fold_key_step} needs --fold-from-block, --fold-program-vk, --fold-root-c and --fold-root")
+            entry = check_fold_key(own.fold_from_block, {"programVK": own.fold_program_vk, "rootC": own.fold_root_c, "foldRoot": own.fold_root})
+        check_settings(own.ledger_url, ("confirmer",) if own.fold_key_step == "accept" else ("operator",))
+        os.environ.setdefault("CZE_USER_PREFIX", "ostia-")
+        print(json.dumps(fold_key_step(own.ledger_url, own.fold_key_step, entry, own.dry_run)))
+        return 0
+    if any(v is not None for v in fold_values):
+        ap.error("--fold-from-block, --fold-program-vk, --fold-root-c and --fold-root go with --fold-key-step")
     refresh_values = (own.instrument, own.registry, own.registry_token_file, own.custody_floor_days is not None, own.max_transfer_inputs is not None)
     if own.custody_refresh_step:
         if not own.ledger_url:
@@ -1687,7 +1796,7 @@ def main(argv: list) -> int:
     if not own.ledger_url or not own.dar:
         ap.error("--ledger-url (CZE_LEDGER_URL) and --dar (CZE_DAR) are required")
     if own.dry_run and own.package_step != "vet":
-        ap.error("--dry-run goes with --package-step vet, --gas-cap-step, --program-step, --change-delay-step, --pause-step, --leg-limits-step, --contract-step, --twin-step, --intake-step or --withdraw-proposal")
+        ap.error("--dry-run goes with --package-step vet, --gas-cap-step, --program-step, --change-delay-step, --pause-step, --leg-limits-step, --contract-step, --twin-step, --intake-step, --fold-key-step or --withdraw-proposal")
     if own.package_step and (rest or own.demo):
         ap.error("--package-step does only the package: no --demo and no chain arguments")
     twin_dars = [Path(p) for p in own.twin_dar]
