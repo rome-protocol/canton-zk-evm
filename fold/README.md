@@ -1,7 +1,7 @@
 # The fold client
 
 `prover/fold-one.sh` folds two proofs on the prover and gives the result to the builder. It is the command side of the builder's `--fold-cmd`
-contract: the builder calls `<cmd> <out> <a> <b>`, each operand is `leaf:<sha256>` or `fold:<sha256>` (the left operand of a left chain is the
+contract: the caller runs `<cmd> --free-a <w,x,y,z> --free-b <w,x,y,z> <out> <a> <b>`, each operand is `leaf:<sha256>` or `fold:<sha256>` (the left operand of a left chain is the
 accumulator, a `fold:`), and `<out>` is a path on the builder's machine. The command exits 0 only after `<out>` holds the fold proof, and prints
 that file's SHA-256 as its one line on stdout. Everything else it says goes to stderr.
 
@@ -10,8 +10,16 @@ the fold runs in the worker that stays loaded, about 50 ms of GPU and under 0.1 
 (`cargo-zisk aggregate`) cannot start beside the leaf worker, which holds nearly all of the card's memory, so it is not used.
 
 ```
-prover/fold-one.sh --prover-lock <file> <out> leaf:<sha256> fold:<sha256>
+prover/fold-one.sh --prover-lock <file> --free-a <w,x,y,z> --free-b <w,x,y,z> <out> leaf:<sha256> fold:<sha256>
 ```
+
+## The free inputs
+
+The fold circuit takes four free inputs from each side (`free-inputs = 4` in `ostia_fold.toml`), and ZisK refuses a side that does not bring exactly
+four. Two hashes do not give them, so the caller, which knows the window, passes them: `--free-a` and `--free-b`, each four decimal u64 values,
+comma-separated, as `cargo-zisk` takes them. Per `SPEC.md` section 10 they are `acc_(i-1)` for `leaf:i` and `0,0,0,0` for a fold; `zk-fold
+free-inputs chain` computes them from the window's block hashes. The script checks the form and passes them through; a missing or malformed value
+is refused before anything runs.
 
 ## Where an operand comes from
 
@@ -30,9 +38,29 @@ An operand that no source holds with the right hash is a failure: nothing is agg
 
 One GPU serves leaf proofs and folds, and a busy worker answers "insufficient ready capacity", which the builder reads as "no worker". So the fold
 runs under the same lock as every leaf job: `flock` on the file named by `--prover-lock <file>` (or `CZE_PROVER_LOCK`), the file the builder's
-`--prover-lock` names. The lock is held for the aggregate call only, one fold per hold, and is let go before the hash is printed. A fold waits up to
-`CZE_PROVER_LOCK_WAIT` seconds (default 600) and then fails; a leaf waits at most one fold. A call with no lock named is refused;
-`--no-prover-lock` runs it anyway, for a prover that is idle.
+`--prover-lock` names. The lock is taken around the aggregate call only (the fetch of operands is outside it), one fold per hold, and is let go
+before the hash is printed. The call is bounded by `CZE_FOLD_TIMEOUT` seconds as a whole: `--timeout` for the job and `--request-timeout` for the
+upload and the submit, so a stalled coordinator cannot hold the lock longer. A fold waits up to `CZE_PROVER_LOCK_WAIT` seconds (default 600) and
+then fails; a leaf waits at most one fold. A call with no lock named is refused; `--no-prover-lock` runs it anyway, for a prover that is idle.
+
+The caller must not hold the lock around this command: the script opens the file again, and would wait on its caller until the wait runs out.
+There is no leaf-priority marker beside the lock file yet; when a leaf lets go, a fold already waiting in `flock` can take it before a leaf that
+polls, and that leaf then waits one fold.
+
+## The aggregation file
+
+`CZE_FOLD_AGG_TOML` is required: the `ostia_fold.toml` of the fold setup's own folder, `<programs>/aggregations/ostia_fold.toml`, which
+`prover/fold-setup.sh` leaves at `<out>/run-1/programs/`. The script refuses a path that is not laid out so (`<programs>/Cargo.toml`,
+`aggregations/circuits/` and the guest's ELF at `target/elf/riscv64ima-zisk-zkvm-elf/release/zec-reth`). The repository's own copy of the toml is
+not used: ZisK resolves the aggregation on the calling machine, taking the toml's grandparent as the guest workspace, and the recurser it makes is
+fixed by those templates, the allow-list's program key and the local proving key, so only the setup's own copy is the circuit the prover has.
+
+The calling machine needs, all of it checked or used inside the lock and before the job (so it counts in what a waiting leaf sees):
+
+- `cargo`, for the `cargo metadata` that finds the guest's ELF (the script refuses without it);
+- the guest's ELF in that folder, from which the program key is derived on this machine;
+- the local proving key under `ZISK_HOME` (`ZISK_DIR`, as for the other prover scripts) with this circuit's recurser files: `cargo-zisk setup
+  --recursive` has to have run on this machine, even with a remote coordinator.
 
 ## Settings
 
@@ -43,16 +71,17 @@ runs under the same lock as every leaf job: `flock` on the file named by `--prov
 | `CZE_ARCHIVE_READ_BASE` | none | the read base, `https://` |
 | `CZE_FOLD_FETCH_TIMEOUT` | 60 | seconds for one fetch |
 | `CZE_PROVER_LOCK`, `CZE_PROVER_LOCK_WAIT` | none, 600 | the lock file and the wait |
-| `CZE_FOLD_AGG_TOML` | `fold/ostia_fold.toml` | the aggregation file given to `-a` |
-| `CZE_FOLD_TIMEOUT` | 60 | seconds for the aggregate call (`--timeout`) |
+| `CZE_FOLD_AGG_TOML` | none, required | the setup's `<programs>/aggregations/ostia_fold.toml`, given to `-a` |
+| `CZE_FOLD_TIMEOUT` | 60 | seconds for the aggregate call (`--timeout` and `--request-timeout`) |
 | `ZISK_COORDINATOR_URL` | `http://127.0.0.1:7000` | as for the other prover scripts |
 
 ## Checks
 
-`tests/fold_one_static.sh` (workflow `fold-exec.yml`) runs the script against stand-ins for `cargo-zisk` and `curl` and the real `flock`: the
-operands' order, the one line of stdout, the order of the sources, a wrong hash or an oversize copy refused and not cached, an `http://` base
-refused, the lock (a fold waits for a holder, a wait that runs out fails, the lock is free afterwards), and every failure leaving no output.
+`tests/fold_one_static.sh` (workflow `fold-exec.yml`) runs the script against stand-ins for `cargo-zisk`, `cargo`, `curl` and `sha256sum` and the real
+`flock`: the operands' order, the one line of stdout, the free inputs (four per side, per side, bad forms refused; the stand-in refuses a call
+without them), the order of the sources, a wrong hash or an oversize copy refused and not cached, an `http://` base refused, the lock (a fold waits
+for a holder, a wait that runs out fails, the lock is free afterwards and before the result is hashed, a child left by the call does not keep it),
+the aggregation file (unset, or not laid out as the setup leaves it, refused), the cache's age, and every failure leaving no output.
 
-It does not show that a real ZisK accepts the call. Not yet checked on a real prover: that `-a` takes `fold/ostia_fold.toml` as it takes a toml
-beside its `circuits/` folder (the setup of `prover/fold-setup.sh` puts the file beside them), and that `cargo-zisk remote aggregate` sends the
-proofs from a machine other than the prover's, which is the first live test fold.
+It does not show that a real ZisK accepts the call. Not yet checked on a real prover: that `cargo-zisk remote aggregate` takes the setup's toml and
+the free inputs as laid out here, and that it sends the proofs from a machine other than the prover's, which is the first live test fold.

@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # The command side of the builder's --fold-cmd contract: one fold of two proofs on the prover, taking the operands by hash.
 #
-# Usage: fold-one.sh [--prover-lock <file> | --no-prover-lock] <out> <a> <b>
+# Usage: fold-one.sh [--prover-lock <file> | --no-prover-lock] --free-a <w,x,y,z> --free-b <w,x,y,z> <out> <a> <b>
 #   <a>, <b>   leaf:<sha256> or fold:<sha256>; <a> is the left operand (the accumulator of a left chain is a fold:).
+#   --free-a, --free-b  the four free inputs of each operand, four decimal u64 comma-separated (fold/SPEC.md section 10: acc_(i-1) for leaf:i,
+#              0,0,0,0 for a fold). The caller that knows the window gives them; ZisK refuses a side without exactly four.
 #   <out>      where the fold proof is written. Exit 0 only after <out> holds it; stdout is its SHA-256 and nothing else.
 #
 # Each operand is looked for, in this order, in the local archive (CZE_ARCHIVE_DIR, laid out as leaf/<sha2>/<sha> and fold/<sha2>/<sha>), in the
@@ -13,8 +15,11 @@
 # --prover-lock names), so that a fold never meets a leaf proof on the one GPU. The lock is held for the call only, one fold per hold.
 # A call with no lock named is refused unless --no-prover-lock says the prover is idle.
 #
-# Settings: CZE_FOLD_AGG_TOML (the fold's aggregation file, default fold/ostia_fold.toml), CZE_PROVER_LOCK_WAIT (seconds to wait for the lock,
-# default 600), CZE_FOLD_TIMEOUT (seconds for the call, default 60), CZE_FOLD_FETCH_TIMEOUT (default 60), CZE_FOLD_CACHE_DAYS (default 2).
+# The caller must not hold the prover lock itself: this script takes it, and a second open of the file waits on its caller.
+#
+# Settings: CZE_FOLD_AGG_TOML (required: <programs>/aggregations/ostia_fold.toml in the fold setup's own folder, see fold/README.md),
+# CZE_PROVER_LOCK_WAIT (seconds to wait for the lock, default 600), CZE_FOLD_TIMEOUT (seconds for the whole call, upload and submit
+# included, default 60), CZE_FOLD_FETCH_TIMEOUT (default 60), CZE_FOLD_CACHE_DAYS (default 2).
 set -euo pipefail
 # shellcheck disable=SC1091
 . "$(dirname "$0")/common.sh"
@@ -22,33 +27,56 @@ set -euo pipefail
 CAP=1048576
 lock=${CZE_PROVER_LOCK:-}
 nolock=0
+fa='' fb=''
 while [ $# -gt 0 ]; do
   case $1 in
     --prover-lock) [ $# -ge 2 ] || fail "--prover-lock needs a file"; lock=$2; shift 2 ;;
     --no-prover-lock) nolock=1; shift ;;
+    --free-a) [ $# -ge 2 ] || fail "--free-a needs four values"; fa=$2; shift 2 ;;
+    --free-b) [ $# -ge 2 ] || fail "--free-b needs four values"; fb=$2; shift 2 ;;
     --) shift; break ;;
     -*) fail "unknown option $1" ;;
     *) break ;;
   esac
 done
-[ $# -eq 3 ] || fail "usage: $0 [--prover-lock <file> | --no-prover-lock] <out> <leaf:|fold:><sha256> <leaf:|fold:><sha256>"
+[ $# -eq 3 ] || fail "usage: $0 [--prover-lock <file> | --no-prover-lock] --free-a <w,x,y,z> --free-b <w,x,y,z> <out> <leaf:|fold:><sha256> <leaf:|fold:><sha256>"
 out=$1 a=$2 b=$3
 for op in "$a" "$b"; do
   [[ $op =~ ^(leaf|fold):[0-9a-f]{64}$ ]] || fail "an operand is leaf:<sha256> or fold:<sha256> (64 lowercase hex), not '$op'"
 done
+# free_ok VALUES: four comma-separated decimal u64.
+free_ok() {
+  local v max=18446744073709551615
+  [[ $1 =~ ^[0-9]+(,[0-9]+){3}$ ]] || return 1
+  for v in ${1//,/ }; do
+    v=${v#"${v%%[!0]*}"}
+    [ ${#v} -le 20 ] || return 1
+    # shellcheck disable=SC2071  # equal lengths: the string order is the numeric order
+    [ ${#v} -lt 20 ] || [[ ! $v > $max ]] || return 1
+  done
+}
+free_ok "$fa" || fail "--free-a is four decimal u64 values, comma-separated (the operand's free inputs), not '$fa'"
+free_ok "$fb" || fail "--free-b is four decimal u64 values, comma-separated (the operand's free inputs), not '$fb'"
 if [ "$nolock" = 1 ]; then lock=; elif [ -z "$lock" ]; then
   fail "no prover lock named (--prover-lock <file> or CZE_PROVER_LOCK); a fold outside the lock can hold a leaf proof, --no-prover-lock if the prover is idle"
 fi
 
 base=${CZE_ARCHIVE_READ_BASE:-}
 [ -z "$base" ] || [[ $base == https://* ]] || fail "CZE_ARCHIVE_READ_BASE must start with https://"
-agg=${CZE_FOLD_AGG_TOML:-$ROOT/fold/ostia_fold.toml}
-[ -f "$agg" ] || fail "no aggregation file at $agg (CZE_FOLD_AGG_TOML)"
+# The CLI resolves the fold on this machine: the toml's grandparent is the guest workspace (cargo metadata, the guest's ELF), and it has to be
+# the setup's own folder (prover/fold-setup.sh leaves it at <out>/run-1/programs), so that the circuit is the one the prover was set up with.
+agg=${CZE_FOLD_AGG_TOML:-}
+[ -n "$agg" ] || fail "CZE_FOLD_AGG_TOML is not set: it is <programs>/aggregations/ostia_fold.toml of the fold setup's folder (fold/README.md)"
+progs=$(dirname "$(dirname "$agg")")
+[ -f "$agg" ] && [ "$(basename "$agg")" = ostia_fold.toml ] && [ "$(basename "$(dirname "$agg")")" = aggregations ] &&
+  [ -f "$progs/Cargo.toml" ] && [ -d "$(dirname "$agg")/circuits" ] && [ -f "$progs/target/elf/riscv64ima-zisk-zkvm-elf/release/zec-reth" ] ||
+  fail "the aggregation file $agg is not laid out as the fold setup leaves it: <programs>/aggregations/ostia_fold.toml with <programs>/Cargo.toml, aggregations/circuits and the guest's ELF under target/elf/riscv64ima-zisk-zkvm-elf/release/zec-reth"
+command -v cargo > /dev/null || fail "cargo is not installed (the aggregate call runs cargo metadata on $progs)"
 command -v cargo-zisk > /dev/null || fail "cargo-zisk is not installed (ZISK_DIR=$ZISK_DIR)"
 [ -z "$lock" ] || command -v flock > /dev/null || fail "flock is not installed"
 
 cache=${CZE_FOLD_CACHE:-$STATE/fold-cache}
-[ ! -d "$cache" ] || find "$cache" -type f -mtime +"${CZE_FOLD_CACHE_DAYS:-2}" -delete
+[ ! -d "$cache" ] || find "$cache" -type f -mmin +"$((${CZE_FOLD_CACHE_DAYS:-2} * 1440))" -delete
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -89,7 +117,8 @@ if [ -n "$lock" ]; then
 fi
 # stdout of cargo-zisk goes to stderr: this script's stdout is the hash. fd 9 is closed for it, so that the lock is the script's alone.
 rc=0
-cargo-zisk remote aggregate -a "$agg" --proof-a "$work/a" --proof-b "$work/b" -o "$work/fold" --timeout "${CZE_FOLD_TIMEOUT:-60}" >&2 9>&- || rc=$?
+cargo-zisk remote aggregate -a "$agg" --proof-a "$work/a" --proof-b "$work/b" --free-inputs-a "$fa" --free-inputs-b "$fb" \
+  -o "$work/fold" --timeout "${CZE_FOLD_TIMEOUT:-60}" --request-timeout "${CZE_FOLD_TIMEOUT:-60}" >&2 9>&- || rc=$?
 if [ -n "$lock" ]; then flock -u 9; fi
 [ "$rc" = 0 ] || fail "cargo-zisk remote aggregate failed (exit $rc)"
 
