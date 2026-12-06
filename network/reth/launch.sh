@@ -64,7 +64,8 @@ RETH_ARGS=(
   --http
   --http.addr 0.0.0.0
   --http.port 8545
-  --http.api "eth,net,web3,trace"
+  --http.api "eth,net,web3,trace,debug"
+  --rpc.max-tracing-requests 8
   --ws
   --ws.addr 0.0.0.0
   --ws.port 8546
@@ -137,9 +138,13 @@ require --testing.skip-invalid-transactions
 require --rpc.eth-proof-window 1
 # No eth_call or eth_estimateGas runs past one block's gas, whoever asks (the public RPC, the Etherscan proxy, a token read): reth's default is 50M, above the chain's block limit.
 require --rpc.gascap "$GAS_CAP"
-# The explorer's indexer reads each final block's traces (trace_replayBlockTransactions) on this port. It listens on the machine only, and the
-# public RPC forwards no trace_ or debug_ method. Nothing that can build or change blocks, and no debug, is ever served on it.
-require --http.api "eth,net,web3,trace"
+# The explorer's indexer reads each final block's traces (trace_replayBlockTransactions) on this port, and the bundler's validation reads debug_traceCall on it. It listens on the
+# machine only, and the public RPC forwards no trace_ or debug_ method. Nothing that can build or change blocks is ever served on it. trace_*, debug_traceCall and
+# debug_executionWitness (the builder's read for every block it proves) all take a permit from one pool, across HTTP and WS. The cap is the sum of its holders:
+# 4 leg checks (debug_traceCall, up to 4 at once) + 2 builder blocks in flight (--max-in-flight) + 1 explorer indexer + 1 for the bundler = 8. A burst of them
+# still cannot starve the node, and the witness read is never left waiting behind the leg checks.
+require --http.api "eth,net,web3,trace,debug"
+require --rpc.max-tracing-requests 8
 # The root filesystem is read-only, and by default reth writes log files under its user's home (there is none). Its log is on standard output: docker logs.
 require --log.file.max-files 0
 

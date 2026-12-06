@@ -277,7 +277,7 @@ echo "== the static check fails on a job without the step, with it late, and wit
 copy_repo() {
   rm -rf "$WORK/repo"; mkdir -p "$WORK/repo/.github" "$WORK/repo/tests"
   cp -R "$ROOT/.github/workflows" "$WORK/repo/.github/"
-  for d in network gateway demo explorer sidecar builder prover; do cp -R "$ROOT/$d" "$WORK/repo/$d" 2>/dev/null || true; done
+  for d in network gateway demo explorer sidecar builder prover node; do cp -R "$ROOT/$d" "$WORK/repo/$d" 2>/dev/null || true; done
   cp "$ROOT"/tests/*.sh "$ROOT"/tests/*.py "$WORK/repo/tests/"
 }
 check() { python3 "$WORK/repo/tests/ci_images_static.py" >/dev/null 2>"$WORK/err"; }
