@@ -1,0 +1,76 @@
+[package]
+name = "ostia-node"
+description = "reth v2.11.0 with the ML-DSA precompiles (0x12, 0x13) added from a block time that the genesis names."
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+rust-version = "1.96"
+
+# Its own workspace: it is built from its own lockfile, with the toolchain in rust-toolchain.toml (reth's own, not the repository's).
+[workspace]
+
+[[bin]]
+name = "ostia-reth"
+path = "src/main.rs"
+
+[features]
+default = ["jemalloc", "asm-keccak", "gmp", "js-tracer", "keccak-cache-global", "min-trace-logs", "portable"]
+jemalloc = ["reth/jemalloc"]
+asm-keccak = ["reth/asm-keccak"]
+gmp = ["reth/gmp"]
+js-tracer = ["reth/js-tracer"]
+keccak-cache-global = ["reth/keccak-cache-global"]
+min-trace-logs = ["reth/min-trace-logs"]
+portable = ["reth/portable"]
+
+# Every reth crate is the one tagged v2.11.0 (commit b9abbcc1b982755baa9021e6874e2e58936ca65f). Not the stock default feature set: the evm2 JIT
+# (experimental, refused at start) and the OTLP exporters are left out.
+[dependencies]
+reth = { git = "https://github.com/paradigmxyz/reth", rev = "b9abbcc1b982755baa9021e6874e2e58936ca65f", default-features = false }
+reth-chainspec = { git = "https://github.com/paradigmxyz/reth", rev = "b9abbcc1b982755baa9021e6874e2e58936ca65f", default-features = false }
+reth-cli-util = { git = "https://github.com/paradigmxyz/reth", rev = "b9abbcc1b982755baa9021e6874e2e58936ca65f" }
+reth-ethereum-cli = { git = "https://github.com/paradigmxyz/reth", rev = "b9abbcc1b982755baa9021e6874e2e58936ca65f", default-features = false }
+reth-ethereum-primitives = { git = "https://github.com/paradigmxyz/reth", rev = "b9abbcc1b982755baa9021e6874e2e58936ca65f", default-features = false }
+reth-evm = { git = "https://github.com/paradigmxyz/reth", rev = "b9abbcc1b982755baa9021e6874e2e58936ca65f", default-features = false }
+reth-evm-ethereum = { git = "https://github.com/paradigmxyz/reth", rev = "b9abbcc1b982755baa9021e6874e2e58936ca65f", default-features = false }
+reth-node-api = { git = "https://github.com/paradigmxyz/reth", rev = "b9abbcc1b982755baa9021e6874e2e58936ca65f" }
+reth-node-builder = { git = "https://github.com/paradigmxyz/reth", rev = "b9abbcc1b982755baa9021e6874e2e58936ca65f" }
+reth-node-ethereum = { git = "https://github.com/paradigmxyz/reth", rev = "b9abbcc1b982755baa9021e6874e2e58936ca65f", default-features = false }
+reth-primitives-traits = { version = "0.8.2", default-features = false }
+evm2 = { git = "https://github.com/alloy-rs/evm2", rev = "66687c18b34d3bdbb899f5eb7605070615c03475", default-features = false }
+alloy-primitives = { version = "1", default-features = false }
+clap = { version = "4", features = ["derive", "env"] }
+eyre = "0.6"
+serde_json = "1"
+tracing = "0.1"
+
+# TEMPORARY: the snapshot of the core crate (see stub-mldsa/README.md).
+ostia-mldsa = { path = "stub-mldsa", features = ["config"] }
+
+# What reth's own workspace sets for its dependents: its patches and its release profiles (a dependent crate does not inherit either).
+# evm2 is patched through its pre-transfer URL, which redirects to alloy-rs/evm2, because Cargo rejects a patch from the same source.
+[patch."https://github.com/alloy-rs/evm2"]
+evm2 = { git = "https://github.com/DaniPopes/evm2", rev = "66687c18b34d3bdbb899f5eb7605070615c03475" }
+evm2-inspectors = { git = "https://github.com/DaniPopes/evm2", rev = "66687c18b34d3bdbb899f5eb7605070615c03475" }
+evm2-jit = { git = "https://github.com/DaniPopes/evm2", rev = "66687c18b34d3bdbb899f5eb7605070615c03475" }
+
+[patch.crates-io]
+reth-codecs = { git = "https://github.com/paradigmxyz/reth-core", rev = "275ce4cf5befeb9f1e8acd935ff2882d2d25fc61" }
+reth-codecs-derive = { git = "https://github.com/paradigmxyz/reth-core", rev = "275ce4cf5befeb9f1e8acd935ff2882d2d25fc61" }
+reth-primitives-traits = { git = "https://github.com/paradigmxyz/reth-core", rev = "275ce4cf5befeb9f1e8acd935ff2882d2d25fc61" }
+reth-rpc-traits = { git = "https://github.com/paradigmxyz/reth-core", rev = "275ce4cf5befeb9f1e8acd935ff2882d2d25fc61" }
+reth-zstd-compressors = { git = "https://github.com/paradigmxyz/reth-core", rev = "275ce4cf5befeb9f1e8acd935ff2882d2d25fc61" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+debug = "none"
+strip = "symbols"
+panic = "unwind"
+codegen-units = 16
+
+[profile.maxperf]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
