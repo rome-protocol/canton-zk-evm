@@ -24,7 +24,7 @@ guest/ (a copy of part of zisk-eth-client)
     - the three changes marked "canton-zk-evm change": in crates/clients/reth/guest/src/run.rs, in
       crates/clients/reth/guest/src/validation.rs, and in crates/clients/reth/guest/Cargo.toml (which
       adds the cze-rules, ostia-mldsa and alloy-evm dependencies), and the new file
-      crates/clients/reth/guest/src/mldsa.rs and folder guest/mldsa-stub/;
+      crates/clients/reth/guest/src/mldsa.rs;
     - the lockfile guest/bin/guests/stateless-validator-reth/Cargo.lock, which has the new packages and dependency lines that
       match the dependency above and five security updates of locked crates (crossbeam-epoch, zstd,
       zstd-safe, zstd-sys). The file carries no marking of its own; this notice and
