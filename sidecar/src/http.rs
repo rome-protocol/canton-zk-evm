@@ -2,11 +2,14 @@
 // Copyright 2026 Rome Protocol
 //! Canton's HTTP contract for an external-call service: `GET /api/v1/version` answers JSON, and
 //! `POST /api/v1/external-call` takes the function in the `X-Daml-External-Function-Id` header and
-//! the hex of the input line as its body, and answers the hex of the answer line. `verify2` and
-//! `verify3` are the exceptions on the way in: their body is the input line itself (already hex
+//! the hex of the input line as its body, and answers the hex of the answer line. `verify2`,
+//! `verify3` and `verifyFold` are the exceptions on the way in: their body is the input line itself (already hex
 //! text), not the hex of it.
 
-use crate::{hex, legs, unhex, verify, verify2, verify3, Config, NoSource, ProofSource};
+use crate::fold::covered_hashes;
+use crate::{
+    hex, legs, unhex, verify, verify2, verify3, verify_fold, Config, NoSource, ProofSource,
+};
 use std::io::Read;
 use std::sync::Arc;
 
@@ -41,11 +44,21 @@ pub fn route_with(
                 env!("CARGO_PKG_VERSION")
             ),
         ),
-        ("POST", "/api/v1/external-call") if matches!(function, Some("verify2" | "verify3")) => {
+        ("POST", "/api/v1/external-call")
+            if matches!(function, Some("verify2" | "verify3" | "verifyFold")) =>
+        {
             match std::str::from_utf8(body) {
                 Ok(line) if function == Some("verify3") => {
                     let answer = verify3(cfg, source, line);
                     note_verified(source, line, &answer);
+                    (200, hex(answer.as_bytes()))
+                }
+                Ok(line) if function == Some("verifyFold") => {
+                    let answer = verify_fold(cfg, line);
+                    let covered = covered_hashes(line, &answer);
+                    if !covered.is_empty() {
+                        source.covered(&covered);
+                    }
                     (200, hex(answer.as_bytes()))
                 }
                 Ok(line) => (200, hex(verify2(cfg, line).as_bytes())),
@@ -66,7 +79,7 @@ pub fn route_with(
                 (Some("legs"), Some(line)) => (200, hex(legs(&line).as_bytes())),
                 _ => (
                     400,
-                    "the function is not verify, verify2, verify3 or legs".into(),
+                    "the function is not verify, verify2, verify3, verifyFold or legs".into(),
                 ),
             }
         }
