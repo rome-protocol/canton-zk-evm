@@ -160,6 +160,24 @@ template ChainProposal
           pauseMax = None; pausedUntil = None; pauseCooldownUntil = None; pauseStartedAt = None; withdrawalQuota = None; quotaWindow = None; withdrawn = None
           contracts = None; twins = None; pins = None; hashChain = None; seats = None; ..
 
+-- The five parties of a chain, by role. A party change moves a chain from one set to another (`PartyChangeProposal`).
+data ChainParties = ChainParties with
+    operator : Party
+    confirmer : Party
+    gateway : Party
+    builder : Party
+    reader : Party
+  deriving (Eq, Show)
+
+partiesOf : ChainParties -> [Party]
+partiesOf p = dedup [p.operator, p.confirmer, p.gateway, p.builder, p.reader]
+
+-- The parties that must accept a move from `old` to `new`: each one that takes a role it did not hold and is not a signatory of the chain already.
+mustAccept : ChainParties -> ChainParties -> [Party]
+mustAccept old new = dedup
+  [ p | (p, was) <- [(new.operator, old.operator), (new.confirmer, old.confirmer), (new.gateway, old.gateway), (new.builder, old.builder), (new.reader, old.reader)]
+      , p /= was, p `notElem` [old.operator, old.confirmer, old.gateway] ]
+
 -- The chain's one state contract. Every block consumes it, so Canton alone decides which block comes next.
 -- The gateway is the party that holds the Canton tokens locked for the EVM tokens that stand for them.
 template ZkChain
@@ -333,6 +351,63 @@ template ZkChain
           SeatRemove _ -> pure None
         now <- getTime
         create SeatChangeProposal with operator; confirmer; reader; chainId; change; admits; proposedAt = now
+
+    -- The chain moves to new parties (package 0.10.0): the operator and the gateway propose, every new party accepts, and the confirmer confirms after the change
+    -- delay (`PartyChangeProposal`). The chain and, from block N, its log are made again under the new parties in this one transaction, the log named by the caller as
+    -- in `SetChangeDelay`. Every other field stays. Seats consented to the old operator, so none may be listed; take each out first and add it again afterwards.
+    -- Registrations, token rules, custody holdings and the settings outside Canton name the old parties and follow by their own propose and accept (README).
+    choice SetParties : (ContractId ZkChain, Optional (ContractId CheckpointLog))
+      with
+        newParties : ChainParties
+        log : Optional (ContractId CheckpointLog)
+      controller operator, confirmer, gateway, newParties.operator, newParties.confirmer, newParties.gateway
+      do
+        assertMsg "the parties are the chain's already" (newParties /= ChainParties with operator; confirmer; gateway; builder; reader)
+        assertMsg "a seat consented to the old operator: take each seat out first (RemoveSeat), then add it again" (null (fromOptional [] seats))
+        newLog <- withLog this log (\lg -> lg with operator = newParties.operator; confirmer = newParties.confirmer; builder = newParties.builder; reader = newParties.reader)
+        next <- create this with operator = newParties.operator; confirmer = newParties.confirmer; gateway = newParties.gateway; builder = newParties.builder; reader = newParties.reader
+        pure (next, newLog)
+
+    nonconsuming choice ProposePartyChange : ContractId PartyChangeProposal
+      with newParties : ChainParties
+      controller operator, gateway
+      do
+        assertMsg "the parties are the chain's already" (newParties /= ChainParties with operator; confirmer; gateway; builder; reader)
+        now <- getTime
+        create PartyChangeProposal with operator; confirmer; gateway; builder; reader; chainId; newParties; accepted = []; proposedAt = now
+
+    -- A pin is replaced in its place by another entry (package 0.10.0): the instrument may move to another admin party, and the wrapper and gate may change, as long as no
+    -- other pin has the new instrument or wrapper. The operator, the confirmer, the gateway and the new admin party decide together, through `PinChangeProposal`.
+    choice ChangePin : ContractId ZkChain
+      with
+        oldInstrument : InstrumentId
+        entry : PinnedInstrument
+      controller operator, confirmer, gateway, entry.pinAdmin
+      do
+        checkPinChange this oldInstrument entry
+        create this with pins = Some (map (\p -> if p.pinInstrument == oldInstrument then entry else p) (fromOptional [] pins))
+
+    nonconsuming choice ProposePinChange : ContractId PinChangeProposal
+      with
+        oldInstrument : InstrumentId
+        entry : PinnedInstrument
+      controller operator, gateway
+      do
+        checkPinChange this oldInstrument entry
+        now <- getTime
+        create PinChangeProposal with operator; confirmer; gateway; reader; chainId; oldInstrument; entry; proposedAt = now
+
+    -- The registration of a pinned pair, proposed again under the chain's current parties (`ProposeToken` refuses a pinned pair): the wrapper is the pin's own.
+    -- The confirmer accepts it as any registration (`AcceptToken`).
+    nonconsuming choice ProposePinnedToken : ContractId GatewayTokenProposal
+      with
+        instrumentId : InstrumentId
+        factory : ContractId TransferFactory
+      controller operator, gateway
+      do
+        case [p | p <- fromOptional [] pins, p.pinInstrument == instrumentId] of
+          [p] -> create GatewayTokenProposal with operator; confirmer; gateway; builder; chainId; evmToken = p.pinWrapper; instrumentId; factory
+          _ -> abort "the instrument is not pinned"
 
     -- The wait that gas-cap and program changes sit out is replaced like the program is, and by a proposal that itself waited
     -- out the current wait; see `ChangeDelayProposal`.
@@ -2132,3 +2207,141 @@ template SeatChangeProposal
         case change of
           SeatAdd seat -> exercise chain AddSeat with seat; log
           SeatRemove seat -> exercise chain RemoveSeat with seat; log
+
+-- What a pin change must satisfy: the old instrument is pinned, the entry is a good pin that differs from it, and no other pin has its instrument or wrapper.
+checkPinChange : ZkChain -> InstrumentId -> PinnedInstrument -> Update ()
+checkPinChange chain oldInstrument entry = do
+  assertMsg "the pin's wrapper and gate must be 40 lowercase hex digits, its instrument's id not empty, and its admin the instrument's" (pinOk entry)
+  let known = fromOptional [] chain.pins
+  assertMsg "the instrument is not pinned" (oldInstrument `elem` map (.pinInstrument) known)
+  let others = filter (\p -> p.pinInstrument /= oldInstrument) known
+  assertMsg "the instrument is pinned already" (entry.pinInstrument `notElem` map (.pinInstrument) others)
+  assertMsg "the wrapper is pinned already" (entry.pinWrapper `notElem` map (.pinWrapper) others)
+  assertMsg "the pin is unchanged" (entry `notElem` known)
+
+-- The operator and the gateway propose to move the chain to new parties; every new party accepts, each by adding itself to `accepted` (it signs from then on, so its
+-- authority reaches `SetParties`); the confirmer confirms on the chain's current contract and log once all have accepted and the chain's change delay has passed, like
+-- `ProgramProposal`. A proposal that is open when the chain moves names the old parties and can never be accepted again.
+template PartyChangeProposal
+  with
+    operator : Party
+    confirmer : Party
+    gateway : Party
+    builder : Party
+    reader : Party
+    chainId : Int
+    newParties : ChainParties
+    accepted : [Party]
+    proposedAt : Time
+  where
+    -- Made by `ZkChain.ProposePartyChange` only (the confirmer signs as well), which stamps it with the ledger time.
+    signatory operator, gateway, confirmer, accepted
+    ensure chainId > 0 && all (`elem` mustAccept (ChainParties with operator; confirmer; gateway; builder; reader) newParties) accepted
+    observer builder, reader, partiesOf newParties
+
+    choice WithdrawPartyChange : ()
+      controller operator
+      do pure ()
+
+    choice RejectPartyChange : ()
+      controller confirmer
+      do pure ()
+
+    -- A new party turns the move down, before or after it accepted.
+    choice DeclinePartyChange : ()
+      with who : Party
+      controller who
+      do assertMsg "the party is not one that must accept this change" (who `elem` mustAccept (ChainParties with operator; confirmer; gateway; builder; reader) newParties)
+
+    choice AcceptPartyChange : ContractId PartyChangeProposal
+      with who : Party
+      controller who
+      do
+        let waiting = filter (`notElem` accepted) (mustAccept (ChainParties with operator; confirmer; gateway; builder; reader) newParties)
+        assertMsg "the party is not waiting to accept this change" (who `elem` waiting)
+        create this with accepted = who :: accepted
+
+    choice ConfirmPartyChange : (ContractId ZkChain, Optional (ContractId CheckpointLog))
+      with
+        chain : ContractId ZkChain
+        log : Optional (ContractId CheckpointLog)
+      controller confirmer
+      do
+        c <- fetch chain
+        assertMsg "the proposal is for another chain"
+          (c.chainId == chainId && c.operator == operator && c.confirmer == confirmer && c.gateway == gateway && c.builder == builder && c.reader == reader)
+        let waiting = filter (`notElem` accepted) (mustAccept (ChainParties with operator; confirmer; gateway; builder; reader) newParties)
+        assertMsg ("these parties have not accepted: " <> show waiting) (null waiting)
+        waitedOut "the parties" proposedAt c.changeDelay
+        exercise chain SetParties with newParties; log
+
+-- The operator and the gateway propose a pin change; the new admin party accepts, as for a new pin (`PinProposal`).
+template PinChangeProposal
+  with
+    operator : Party
+    confirmer : Party
+    gateway : Party
+    reader : Party
+    chainId : Int
+    oldInstrument : InstrumentId
+    entry : PinnedInstrument
+    proposedAt : Time
+  where
+    -- Made by `ZkChain.ProposePinChange` only (the confirmer signs as well), which stamps it with the ledger time.
+    signatory operator, gateway, confirmer
+    ensure chainId > 0 && pinOk entry
+    observer reader, entry.pinAdmin
+
+    choice WithdrawPinChange : ()
+      controller operator
+      do pure ()
+
+    choice RejectPinChange : ()
+      controller confirmer
+      do pure ()
+
+    choice DeclinePinChange : ()
+      controller entry.pinAdmin
+      do pure ()
+
+    choice AcceptPinChange : ContractId PinChangeAcceptance
+      controller entry.pinAdmin
+      do create PinChangeAcceptance with ..
+
+-- The new admin party has accepted; only the confirmer records the change, after the change delay, and `ZkChain.ChangePin` needs the admin party's authority, which only
+-- this contract brings. Each signatory can take it away until it is recorded.
+template PinChangeAcceptance
+  with
+    operator : Party
+    confirmer : Party
+    gateway : Party
+    reader : Party
+    chainId : Int
+    oldInstrument : InstrumentId
+    entry : PinnedInstrument
+    proposedAt : Time
+  where
+    signatory operator, gateway, confirmer, entry.pinAdmin
+    ensure chainId > 0 && pinOk entry
+    observer reader
+
+    choice WithdrawPinChangeAcceptance : ()
+      controller operator
+      do pure ()
+
+    choice RejectPinChangeAcceptance : ()
+      controller confirmer
+      do pure ()
+
+    choice RevokePinChangeAcceptance : ()
+      controller entry.pinAdmin
+      do pure ()
+
+    choice RecordPinChange : ContractId ZkChain
+      with chain : ContractId ZkChain
+      controller confirmer
+      do
+        c <- fetch chain
+        assertMsg "the proposal is for another chain" (c.chainId == chainId && c.operator == operator && c.confirmer == confirmer && c.gateway == gateway)
+        waitedOut "the pin change" proposedAt c.changeDelay
+        exercise chain ChangePin with oldInstrument; entry

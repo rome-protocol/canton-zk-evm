@@ -1,0 +1,512 @@
+-- Daml Script tests for package 0.10.0: the party change (`ProposePartyChange`, `AcceptPartyChange`, `ConfirmPartyChange`, `SetParties`), the pin change
+-- (`ProposePinChange`, `AcceptPinChange`, `RecordPinChange`, `ChangePin`) and the registration of a pinned pair under the chain's current parties
+-- (`ProposePinnedToken`). As in ChainTest, the stub sidecar takes the block's recorded lines as the proof.
+module Zk.PartyChangeTest where
+
+import DA.Assert ((===))
+import DA.Action (foldlA)
+import DA.Foldable (forA_)
+import DA.List (dedup)
+import DA.Time (seconds)
+import qualified DA.Text as T
+import Daml.Script
+
+import qualified Splice.Api.Token.HoldingV1 as H
+import Splice.Testing.Tokens.TestTokenV1 (TokenRules(..))
+import Zk.Chain
+import Zk.ChainTest
+import qualified Zk.CheckpointTest as C
+import qualified Zk.PinTest as P
+import qualified Zk.ProofHashTest as Q
+
+-- ---- Helpers ----
+
+-- Five new parties for the chain's five roles.
+freshParties : Script ChainParties
+freshParties = do
+  [operator, confirmer, gateway, builder, reader] <- mapA allocateParty ["Operator2", "Confirmer2", "Gateway2", "Builder2", "Reader2"]
+  pure ChainParties with ..
+
+-- The parties the fixture's chain has.
+current : F -> ChainParties
+current f = ChainParties with operator = f.operator; confirmer = f.confirmer; gateway = f.gateway; builder = f.builder; reader = f.reader
+
+-- The fixture as it is after the chain moved to `n`: the other parties (the registry, the users) stay.
+movedTo : F -> ChainParties -> ContractId ZkChain -> F
+movedTo f n chain = f with operator = n.operator; confirmer = n.confirmer; gateway = n.gateway; builder = n.builder; reader = n.reader; chain
+
+-- Every new party accepts, in the order of the roles.
+acceptAll : ChainParties -> ContractId PartyChangeProposal -> Script (ContractId PartyChangeProposal)
+acceptAll n p = foldlA (\q who -> submit who $ exerciseCmd q AcceptPartyChange with who) p (dedup [n.operator, n.confirmer, n.gateway, n.builder, n.reader])
+
+proposeMove : F -> ContractId ZkChain -> ChainParties -> Script (ContractId PartyChangeProposal)
+proposeMove f chain n = submit (actAs [f.operator, f.gateway]) $ exerciseCmd chain ProposePartyChange with newParties = n
+
+confirmMove : F -> ContractId ZkChain -> Optional (ContractId CheckpointLog) -> ContractId PartyChangeProposal -> Commands (ContractId ZkChain, Optional (ContractId CheckpointLog))
+confirmMove _ chain log p = exerciseCmd p ConfirmPartyChange with chain; log
+
+-- The whole move: Rome proposes, every new party accepts, the confirmer confirms. Returns the new chain and the new log, if there is one.
+move : F -> ContractId ZkChain -> Optional (ContractId CheckpointLog) -> ChainParties -> Script (ContractId ZkChain, Optional (ContractId CheckpointLog))
+move f chain log n = do
+  p <- proposeMove f chain n
+  a <- acceptAll n p
+  submit f.confirmer $ confirmMove f chain log a
+
+-- The chain's contract, read by the party `p`.
+chainAs : Party -> Script (ContractId ZkChain, ZkChain)
+chainAs p = do
+  [x] <- query @ZkChain p
+  pure x
+
+logAs : Party -> Script (ContractId CheckpointLog, CheckpointLog)
+logAs p = do
+  [x] <- query @CheckpointLog p
+  pure x
+
+-- ---- The party change ----
+
+-- Rome proposes, every new party accepts, the confirmer confirms: the chain and its log are made again under the new parties in one transaction, with everything else
+-- as it was, and the old ones are gone.
+testThePartiesChangeAndTheLogMovesWithTheChain : Script ()
+testThePartiesChangeAndTheLogMovesWithTheChain = do
+  f <- fixture
+  run <- C.blocksTo f 2
+  (_, before) <- chainAs f.operator
+  (_, logBefore) <- logAs f.operator
+  n <- freshParties
+  (c, Some l) <- move f run.chain (Some run.log) n
+  -- the old contracts are archived
+  None <- queryContractId f.operator run.chain
+  None <- queryContractId f.operator run.log
+  (cid, after) <- chainAs n.operator
+  cid === c
+  (after.operator, after.confirmer, after.gateway, after.builder, after.reader) === (n.operator, n.confirmer, n.gateway, n.builder, n.reader)
+  -- every other field is the old chain's
+  after === (before with operator = n.operator; confirmer = n.confirmer; gateway = n.gateway; builder = n.builder; reader = n.reader)
+  after.headNumber === 2
+  (lid, lg) <- logAs n.operator
+  lid === l
+  (lg.operator, lg.confirmer, lg.builder, lg.reader) === (n.operator, n.confirmer, n.builder, n.reader)
+  lg === (logBefore with operator = n.operator; confirmer = n.confirmer; builder = n.builder; reader = n.reader)
+  (lg.startNumber, lg.lastNumber) === (1, 0)
+  -- the old parties hold no chain and no log any more
+  query @ZkChain f.operator >>= \xs -> length xs === 0
+  query @CheckpointLog f.confirmer >>= \xs -> length xs === 0
+
+-- Before block N the chain has no log, and the move names none.
+testAChainBeforeBlockNMovesWithNoLog : Script ()
+testAChainBeforeBlockNMovesWithNoLog = do
+  f <- fixture
+  n <- freshParties
+  (c, log) <- move f f.chain None n
+  log === None
+  let g = movedTo f n c
+  (_, after) <- chainAs n.operator
+  (after.operator, after.headNumber) === (n.operator, 0)
+  -- the new parties go on with blocks: the new builder advances, the old one cannot
+  P.refusedTo "" (asBuilder f) $ advance c "01" [] []
+  (c1, _) <- submit (asBuilder g) $ advance c "01" [] []
+  (_, x) <- chainAs n.operator
+  x.headNumber === 1
+  (_, _) <- submit (asBuilder g) $ advance c1 "11" [] []
+  pure ()
+
+-- From block N the log is named, and it must be the chain's.
+testFromBlockNTheMoveMustNameTheLog : Script ()
+testFromBlockNTheMoveMustNameTheLog = do
+  f <- fixture
+  run <- C.blocksTo f 1
+  n <- freshParties
+  p <- proposeMove f run.chain n
+  a <- acceptAll n p
+  P.refusedTo "the chain has a checkpoint log: name it" f.confirmer $ confirmMove f run.chain None a
+  (_, Some _) <- submit f.confirmer $ confirmMove f run.chain (Some run.log) a
+  pure ()
+
+-- A chain before block N has no log to name.
+testBeforeBlockNNoLogMayBeNamed : Script ()
+testBeforeBlockNNoLogMayBeNamed = do
+  f <- fixture
+  [op, conf] <- mapA allocateParty ["OtherOperator", "OtherConfirmer"]
+  (otherLog, _) <- C.otherChain f op conf 770999
+  n <- freshParties
+  p <- proposeMove f f.chain n
+  a <- acceptAll n p
+  -- any log, which the chain before N must not take at all
+  P.refusedTo "the chain has no checkpoint log before block N" f.confirmer $ confirmMove f f.chain (Some otherLog) a
+
+-- Only the operator and the gateway together propose; only a party that must accept accepts, once; the confirmer confirms.
+testWhoProposesAcceptsAndConfirmsAPartyChange : Script ()
+testWhoProposesAcceptsAndConfirmsAPartyChange = do
+  f <- fixture
+  n <- freshParties
+  let propose = exerciseCmd f.chain ProposePartyChange with newParties = n
+  submitMustFail f.operator propose
+  submitMustFail f.gateway propose
+  submitMustFail f.confirmer propose
+  submitMustFail f.builder propose
+  submitMustFail (actAs [f.operator, f.confirmer]) propose
+  -- the new parties must differ from the chain's
+  P.refusedTo "the parties are the chain's already" (actAs [f.operator, f.gateway]) $ exerciseCmd f.chain ProposePartyChange with newParties = current f
+  p <- proposeMove f f.chain n
+  -- no one but a new party accepts, and each only for itself
+  forA_ [f.operator, f.confirmer, f.gateway, f.builder, f.reader, f.u] $ \who -> submitMustFail who $ exerciseCmd p AcceptPartyChange with who
+  submitMustFail n.operator $ exerciseCmd p AcceptPartyChange with who = n.confirmer
+  p1 <- submit n.operator $ exerciseCmd p AcceptPartyChange with who = n.operator
+  -- a party accepts once
+  P.refusedTo "is not waiting to accept" n.operator $ exerciseCmd p1 AcceptPartyChange with who = n.operator
+  -- the confirmer alone confirms, and only when every new party has accepted
+  P.refusedTo "have not accepted" f.confirmer $ confirmMove f f.chain None p1
+  p2 <- foldlA (\q who -> submit who $ exerciseCmd q AcceptPartyChange with who) p1 [n.confirmer, n.gateway, n.builder, n.reader]
+  submitMustFail f.operator $ confirmMove f f.chain None p2
+  submitMustFail n.confirmer $ confirmMove f f.chain None p2
+  submitMustFail (actAs [f.operator, f.gateway, n.operator]) $ confirmMove f f.chain None p2
+  _ <- submit f.confirmer $ confirmMove f f.chain None p2
+  pure ()
+
+-- The chain's own `SetParties` is not a way round: it needs the new parties' authority, which only their acceptances bring.
+testSetPartiesNeedsTheNewPartiesAuthority : Script ()
+testSetPartiesNeedsTheNewPartiesAuthority = do
+  f <- fixture
+  n <- freshParties
+  submitMustFail (actAs [f.operator, f.confirmer, f.gateway]) $ exerciseCmd f.chain SetParties with newParties = n; log = None
+  submitMustFail (actAs [f.operator, f.confirmer, f.gateway, n.operator, n.confirmer]) $ exerciseCmd f.chain SetParties with newParties = n; log = None
+
+-- The change waits out the chain's change delay, counted from the proposal.
+testAPartyChangeWaitsOutTheChangeDelay : Script ()
+testAPartyChangeWaitsOutTheChangeDelay = do
+  f <- fixture
+  run <- C.blocksTo f 1
+  _ <- C.cpSetDelay f run.chain run.log (Some (seconds 100))
+  (chain, _) <- chainAs f.operator
+  (log, _) <- logAs f.operator
+  n <- freshParties
+  p <- proposeMove f chain n
+  a <- acceptAll n p
+  mustWait f.confirmer $ confirmMove f chain (Some log) a
+  passTime (seconds 99)
+  mustWait f.confirmer $ confirmMove f chain (Some log) a
+  passTime (seconds 1)
+  (_, Some l) <- submit f.confirmer $ confirmMove f chain (Some log) a
+  -- the delay is carried to both
+  (_, after) <- chainAs n.operator
+  after.changeDelay === Some (seconds 100)
+  (lid, lg) <- logAs n.operator
+  (lid, lg.changeDelay) === (l, Some (seconds 100))
+
+-- The operator takes the proposal back, the confirmer turns it down, and a new party declines; each alone, and each at any stage.
+testAPartyChangeIsTakenBackTurnedDownOrDeclined : Script ()
+testAPartyChangeIsTakenBackTurnedDownOrDeclined = do
+  f <- fixture
+  n <- freshParties
+  p <- proposeMove f f.chain n
+  submitMustFail f.confirmer $ exerciseCmd p WithdrawPartyChange
+  submit f.operator $ exerciseCmd p WithdrawPartyChange
+  p2 <- proposeMove f f.chain n
+  submitMustFail f.operator $ exerciseCmd p2 RejectPartyChange
+  submit f.confirmer $ exerciseCmd p2 RejectPartyChange
+  p3 <- proposeMove f f.chain n
+  -- only a party that is to accept declines, whether it accepted or not
+  submitMustFail f.builder $ exerciseCmd p3 DeclinePartyChange with who = f.builder
+  submitMustFail f.operator $ exerciseCmd p3 DeclinePartyChange with who = n.builder
+  submit n.builder $ exerciseCmd p3 DeclinePartyChange with who = n.builder
+  p4 <- proposeMove f f.chain n
+  a <- acceptAll n p4
+  submit n.reader $ exerciseCmd a DeclinePartyChange with who = n.reader
+  -- the chain is as it was
+  (c, x) <- chainAs f.operator
+  (c, x.operator) === (f.chain, f.operator)
+
+-- A party that keeps its role does not accept again, and one that is a signatory of the chain already has consented by signing it.
+testAPartyKeepingItsRoleIsNotAskedAgain : Script ()
+testAPartyKeepingItsRoleIsNotAskedAgain = do
+  f <- fixture
+  n <- freshParties
+  -- only the gateway changes: the new gateway alone accepts
+  let m = current f with gateway = n.gateway
+  p <- proposeMove f f.chain m
+  submitMustFail f.builder $ exerciseCmd p AcceptPartyChange with who = f.builder
+  submitMustFail f.operator $ exerciseCmd p AcceptPartyChange with who = f.operator
+  P.refusedTo "have not accepted" f.confirmer $ confirmMove f f.chain None p
+  a <- submit n.gateway $ exerciseCmd p AcceptPartyChange with who = n.gateway
+  (_, None) <- submit f.confirmer $ confirmMove f f.chain None a
+  (_, x) <- chainAs f.operator
+  (x.operator, x.confirmer, x.gateway, x.builder, x.reader) === (f.operator, f.confirmer, n.gateway, f.builder, f.reader)
+
+-- Seats consented to the old operator, so a chain with a seat does not move until each seat is taken out; the seat is then added again under the new operator.
+testAChainWithASeatDoesNotMove : Script ()
+testAChainWithASeatDoesNotMove = do
+  f <- fixture
+  (_, seatA) <- Q.makeSeat f "SeatA"
+  pr <- Q.atN f f.chain
+  (c1, l1) <- Q.addSeat f pr seatA
+  n <- freshParties
+  p <- proposeMove f c1 n
+  a <- acceptAll n p
+  P.refusedTo "take each seat out first" f.confirmer $ confirmMove f c1 (Some l1) a
+  (c2, l2) <- Q.removeSeat f (c1, l1) seatA
+  (_, Some _) <- submit f.confirmer $ confirmMove f c2 (Some l2) a
+  (_, x) <- chainAs n.operator
+  x.seats === Some []
+
+-- A proposal made before the move is of the old parties: it dies with them.
+testAnOldProposalIsRefusedOnTheMovedChain : Script ()
+testAnOldProposalIsRefusedOnTheMovedChain = do
+  f <- fixture
+  gp <- submit f.operator $ exerciseCmd f.chain ProposeGasCap with newCap = 40000000
+  n <- freshParties
+  (c, _) <- move f f.chain None n
+  submitMustFail f.confirmer $ exerciseCmd gp AcceptGasCap with chain = c
+  submitMustFail n.confirmer $ exerciseCmd gp AcceptGasCap with chain = c
+  -- a new proposal under the new parties goes through
+  let g = movedTo f n c
+  gp2 <- submit n.operator $ exerciseCmd c ProposeGasCap with newCap = 40000000
+  _ <- submit g.confirmer $ exerciseCmd gp2 AcceptGasCap with chain = c
+  pure ()
+
+-- After the move the blocks and the checkpoints go on under the new parties. A window whose last block is an old one is refused (its record names the old parties); a
+-- window that ends after the move covers the old blocks as well.
+testBlocksAndCheckpointsGoOnAfterAMove : Script ()
+testBlocksAndCheckpointsGoOnAfterAMove = do
+  f <- fixture
+  run <- C.blocksTo f 3
+  n <- freshParties
+  (c, Some l) <- move f run.chain (Some run.log) n
+  let g = movedTo f n c
+  run2 <- C.nextBlock g (run with chain = c; log = l)
+  length run2.records === 4
+  -- the old builder can no longer advance the chain
+  submitMustFail (asBuilder f) $ advance3Of run2.chain "c5" 5
+  -- the fold key is added by the new operator and the new confirmer
+  l2 <- C.addKey g l (C.cpKey 1 "c")
+  -- a window that ends at an old block names the old parties' record
+  r <- trySubmit (asBuilder g <> readAs [f.operator, f.confirmer]) $ C.cpCmd l2 (C.window run2 1 3) (C.recordAt run2 3)
+  case r of
+    Left e -> assertMsg ("refused, but not for the record of another operator: " <> show e) ("the block record is of another chain" `T.isInfixOf` show e)
+    Right _ -> abort "a checkpoint ended at a block of the old parties"
+  -- a window that ends after the move is taken
+  _ <- submit (asBuilder g) $ C.cpCmd l2 (C.window run2 1 4) (C.recordAt run2 4)
+  (_, lg) <- logAs n.operator
+  lg.lastNumber === 4
+
+advance3Of : ContractId ZkChain -> Text -> Int -> Commands (ContractId ZkChain, ContractId BlockRecord)
+advance3Of chain header n = Q.advance3 chain header (C.cpProofSha n)
+
+-- ---- The registrations follow by their own propose and accept ----
+
+-- A registration names the chain's parties, and every leg checks them, so the old ones are refused on the moved chain; the new one is proposed through the chain and
+-- accepted by the new confirmer, and settles.
+testARegistrationFollowsByItsOwnProposeAndAccept : Script ()
+testARegistrationFollowsByItsOwnProposeAndAccept = do
+  f <- fixture
+  n <- freshParties
+  (c, _) <- move f f.chain None n
+  let g = movedTo f n c
+  dep <- makeDeposit g.operator g.confirmer g.gateway g.builder 770101 g.reg g.d g.gateway g.operator "TKB" "m1" recipientAddr
+  let recorded = [P.depositLineTo (depositIdOf f.d "m1") recipientAddr]
+  P.refusedTo "names another operator than the chain's" (asBuilder g) $ advance c "01" recorded [P.depositLegWith dep f.token]
+  -- the new registration: proposed through the chain, accepted by the new confirmer
+  submitMustFail f.operator $ exerciseCmd c ProposeToken with
+    evmToken = wTkb; instrumentId = P.instr f "TKB"; factory = toInterfaceContractId f.reg.rulesCid
+  p <- submit (actAs [g.operator, g.gateway]) $ exerciseCmd c ProposeToken with
+    evmToken = wTkb; instrumentId = P.instr f "TKB"; factory = toInterfaceContractId f.reg.rulesCid
+  submitMustFail f.confirmer $ exerciseCmd p AcceptToken
+  token <- submit g.confirmer $ exerciseCmd p AcceptToken
+  (_, _) <- submit (asBuilder g) $ advance c "01" recorded [P.depositLegWith dep token]
+  holds g.gateway "TKB" >>= \xs -> xs === [10.0]
+
+-- ---- A pinned pair under the new parties ----
+
+-- The pin is a field of the chain and goes with it; its pair's registration names the old parties and is refused. `ProposePinnedToken` proposes the pair again
+-- under the current parties, and `ProposeToken` still refuses it.
+testAPinnedPairIsRegisteredAgainThroughProposePinnedToken : Script ()
+testAPinnedPairIsRegisteredAgainThroughProposePinnedToken = do
+  f <- P.pinned =<< fixture
+  n <- freshParties
+  (c, _) <- move f f.chain None n
+  let g = movedTo f n c
+  P.pinsOf g c >>= \x -> x === Some [P.tkbPin f]
+  dep <- makeDeposit g.operator g.confirmer g.gateway g.builder 770101 g.reg g.d g.gateway g.operator "TKB" "m1" P.gateAddr
+  let recorded = [P.depositLineTo (depositIdOf f.d "m1") P.gateAddr]
+  P.refusedTo "names another operator than the chain's" (asBuilder g) $ advance c "01" recorded [P.depositLegWith dep f.token]
+  -- ProposeToken refuses a pinned pair, as before
+  P.refusedTo "the instrument is pinned already" (actAs [g.operator, g.gateway]) $ exerciseCmd c ProposeToken with
+    evmToken = wTkb; instrumentId = P.instr f "TKB"; factory = toInterfaceContractId f.reg.rulesCid
+  -- only the operator and the gateway together propose the pinned pair, and only a pinned instrument
+  submitMustFail g.operator $ exerciseCmd c ProposePinnedToken with instrumentId = P.instr f "TKB"; factory = toInterfaceContractId f.reg.rulesCid
+  submitMustFail g.gateway $ exerciseCmd c ProposePinnedToken with instrumentId = P.instr f "TKB"; factory = toInterfaceContractId f.reg.rulesCid
+  P.refusedTo "the instrument is not pinned" (actAs [g.operator, g.gateway]) $ exerciseCmd c ProposePinnedToken with
+    instrumentId = P.instr f "TKC"; factory = toInterfaceContractId f.reg.rulesCid
+  p <- submit (actAs [g.operator, g.gateway]) $ exerciseCmd c ProposePinnedToken with
+    instrumentId = P.instr f "TKB"; factory = toInterfaceContractId f.reg.rulesCid
+  submitMustFail f.confirmer $ exerciseCmd p AcceptToken
+  token <- submit g.confirmer $ exerciseCmd p AcceptToken
+  Some t <- queryContractId g.operator token
+  (t.evmToken, t.instrumentId, t.operator, t.confirmer, t.gateway, t.builder) === (wTkb, P.instr f "TKB", n.operator, n.confirmer, n.gateway, n.builder)
+  -- the registration is the pin's own pair: another gate is refused, the pin's gate settles
+  toOther <- makeDeposit g.operator g.confirmer g.gateway g.builder 770101 g.reg g.d g.gateway g.operator "TKB" "m2" P.otherGateAddr
+  P.refusedTo "is for that gate alone" (asBuilder g) $ advance c "01" [P.depositLineTo (depositIdOf f.d "m2") P.otherGateAddr] [P.depositLegWith toOther token]
+  (_, _) <- submit (asBuilder g) $ advance c "01" [P.depositLineTo (depositIdOf f.d "m1") P.gateAddr] [P.depositLegWith dep token]
+  holds g.gateway "TKB" >>= \xs -> xs === [10.0]
+
+-- ---- The pin change ----
+
+-- The registry that issues the instrument the pin moves to: another admin party, with its own rules.
+data Moved = Moved with
+  registry2 : Party
+  reg2 : Reg
+  entry : PinnedInstrument
+
+-- TKB of another admin party, with the same wrapper and gate.
+movedPin : F -> Script Moved
+movedPin f = do
+  registry2 <- allocateParty "Registry2"
+  rulesCid <- submit registry2 $ createCmd TokenRules with admin = registry2
+  Some rules <- queryDisclosure registry2 rulesCid
+  let reg2 = Reg with registry = registry2; rulesCid; rules
+  let entry = (P.tkbPin f) with pinInstrument = H.InstrumentId with admin = registry2; id = "TKB"; pinAdmin = registry2
+  pure Moved with ..
+
+proposeChange : F -> ContractId ZkChain -> PinnedInstrument -> Commands (ContractId PinChangeProposal)
+proposeChange f chain e = exerciseCmd chain ProposePinChange with oldInstrument = P.instr f "TKB"; entry = e
+
+-- Rome proposes, the new admin party accepts, the confirmer records, on `chain`.
+changeOn : F -> ContractId ZkChain -> PinnedInstrument -> Script (ContractId ZkChain)
+changeOn f chain e = do
+  p <- submit (actAs [f.operator, f.gateway]) $ proposeChange f chain e
+  a <- submit e.pinAdmin $ exerciseCmd p AcceptPinChange
+  submit f.confirmer $ exerciseCmd a RecordPinChange with chain
+
+-- A pin follows its registry to a new admin party: proposed by the operator and the gateway, accepted by the new admin party, recorded by the confirmer after the
+-- delay. The entry takes the old one's place in the list, and the other pins stay.
+testAPinChangesToANewAdminParty : Script ()
+testAPinChangesToANewAdminParty = do
+  f0 <- P.pinned =<< fixture
+  let other = (P.tkbPin f0) with pinInstrument = P.instr f0 "TKC"; pinWrapper = P.wOther; pinGate = P.otherGateAddr
+  c0 <- P.pinOn f0 f0.chain other
+  let f = f0 with chain = c0
+  P.pinsOf f c0 >>= \x -> x === Some [P.tkbPin f, other]
+  m <- movedPin f
+  chain <- setDelay f c0 (Some (seconds 100))
+  let both = actAs [f.operator, f.gateway]
+  -- only the operator and the gateway together propose
+  submitMustFail f.operator $ proposeChange f chain m.entry
+  submitMustFail f.gateway $ proposeChange f chain m.entry
+  submitMustFail m.registry2 $ proposeChange f chain m.entry
+  p <- submit both $ proposeChange f chain m.entry
+  -- a change reaches the chain only through the new admin party's acceptance
+  submitMustFail f.confirmer $ exerciseCmd chain ChangePin with oldInstrument = P.instr f "TKB"; entry = m.entry
+  submitMustFail (actAs [f.operator, f.confirmer, f.gateway]) $ exerciseCmd chain ChangePin with oldInstrument = P.instr f "TKB"; entry = m.entry
+  -- only the new admin party accepts
+  forA_ [f.operator, f.confirmer, f.gateway, f.registry, f.u] $ \who -> submitMustFail who $ exerciseCmd p AcceptPinChange
+  a <- submit m.registry2 $ exerciseCmd p AcceptPinChange
+  -- only the confirmer records, on the chain's own contract, after the delay
+  submitMustFail (actAs [f.operator, f.gateway, m.registry2]) $ exerciseCmd a RecordPinChange with chain
+  mustWait f.confirmer $ exerciseCmd a RecordPinChange with chain
+  passTime (seconds 99)
+  mustWait f.confirmer $ exerciseCmd a RecordPinChange with chain
+  passTime (seconds 1)
+  c <- submit f.confirmer $ exerciseCmd a RecordPinChange with chain
+  P.pinsOf f c >>= \x -> x === Some [m.entry, other]
+  -- the proposal and the acceptance are used up
+  None <- queryContractId f.confirmer a
+  None <- queryContractId f.operator p
+  pure ()
+
+-- After the change the old registration (the old admin's instrument with the wrapper) is not the pin's own pair and settles nothing; the new instrument's pair is
+-- registered by `ProposePinnedToken` and settles for the pin's gate alone.
+testAfterAPinChangeTheNewInstrumentSettlesAndTheOldDoesNot : Script ()
+testAfterAPinChangeTheNewInstrumentSettlesAndTheOldDoesNot = do
+  f0 <- P.pinned =<< fixture
+  m <- movedPin f0
+  c <- changeOn f0 f0.chain m.entry
+  let f = f0 with chain = c
+  -- the old registration of the wrapper is refused
+  old <- P.requestTo f "o1" P.gateAddr
+  P.refusedTo "not the pin's own pair" (asBuilder f) $ advance c "01" [P.depositLineTo (depositIdOf f.d "o1") P.gateAddr] [P.depositLegOf f old]
+  -- the new instrument's pair, registered under the same parties
+  p <- submit (actAs [f.operator, f.gateway]) $ exerciseCmd c ProposePinnedToken with instrumentId = m.entry.pinInstrument; factory = toInterfaceContractId m.reg2.rulesCid
+  token <- submit f.confirmer $ exerciseCmd p AcceptToken
+  let asB = actAs f.builder <> readAs [f.operator, f.confirmer, f.gateway, f.u, f.v, f.d, m.registry2] <> disclose m.reg2.rules
+  toGate <- makeDeposit f.operator f.confirmer f.gateway f.builder 770101 m.reg2 f.d f.gateway f.operator "TKB" "n1" P.gateAddr
+  toOther <- makeDeposit f.operator f.confirmer f.gateway f.builder 770101 m.reg2 f.d f.gateway f.operator "TKB" "n2" P.otherGateAddr
+  P.refusedTo "is for that gate alone" asB $ advance c "01" [P.depositLineTo (depositIdOf f.d "n2") P.otherGateAddr] [P.depositLegWith toOther token]
+  (_, _) <- submit asB $ advance c "01" [P.depositLineTo (depositIdOf f.d "n1") P.gateAddr] [P.depositLegWith toGate token]
+  holds f.gateway "TKB" >>= \xs -> xs === [10.0]
+
+-- What a pin change may not do, refused when it is proposed (so that no proposal waits that can never be recorded) and again when it is recorded.
+testAPinChangeIsCheckedWhenProposedAndWhenRecorded : Script ()
+testAPinChangeIsCheckedWhenProposedAndWhenRecorded = do
+  f0 <- P.pinned =<< fixture
+  let other = (P.tkbPin f0) with pinInstrument = P.instr f0 "TKC"; pinWrapper = P.wOther; pinGate = P.otherGateAddr
+  c <- P.pinOn f0 f0.chain other
+  let f = f0 with chain = c
+  m <- movedPin f
+  let both = actAs [f.operator, f.gateway]
+  let propose old e = exerciseCmd c ProposePinChange with oldInstrument = old; entry = e
+  -- the instrument is not pinned
+  P.refusedTo "the instrument is not pinned" both $ propose (P.instr f "TKX") m.entry
+  -- the entry is the old pin
+  P.refusedTo "the pin is unchanged" both $ propose (P.instr f "TKB") (P.tkbPin f)
+  -- the entry's instrument or wrapper is another pin's
+  P.refusedTo "the instrument is pinned already" both $ propose (P.instr f "TKB") ((P.tkbPin f) with pinInstrument = P.instr f "TKC")
+  P.refusedTo "the wrapper is pinned already" both $ propose (P.instr f "TKB") (m.entry with pinWrapper = P.wOther)
+  -- the admin party is the instrument's
+  P.refusedTo "its admin the instrument's" both $ propose (P.instr f "TKB") (m.entry with pinAdmin = f.registry)
+  -- a wrapper or gate that is not 40 hex digits
+  P.refusedTo "must be 40 lowercase hex digits" both $ propose (P.instr f "TKB") (m.entry with pinGate = "zz")
+  -- a change of the gate alone is a change, and the admin party stays
+  p <- submit both $ propose (P.instr f "TKB") ((P.tkbPin f) with pinGate = P.otherGateAddr)
+  a <- submit f.registry $ exerciseCmd p AcceptPinChange
+  c2 <- submit f.confirmer $ exerciseCmd a RecordPinChange with chain = c
+  P.pinsOf f c2 >>= \x -> x === Some [(P.tkbPin f) with pinGate = P.otherGateAddr, other]
+  -- an acceptance whose instrument another change replaced since is refused: the old instrument is not pinned any more
+  pa <- submit both $ exerciseCmd c2 ProposePinChange with oldInstrument = P.instr f "TKB"; entry = P.tkbPin f
+  aa <- submit f.registry $ exerciseCmd pa AcceptPinChange
+  pb <- submit both $ exerciseCmd c2 ProposePinChange with oldInstrument = P.instr f "TKB"; entry = m.entry
+  ab <- submit m.registry2 $ exerciseCmd pb AcceptPinChange
+  c3 <- submit f.confirmer $ exerciseCmd ab RecordPinChange with chain = c2
+  P.refusedTo "the instrument is not pinned" (actAs f.confirmer) $ exerciseCmd aa RecordPinChange with chain = c3
+  P.pinsOf f c3 >>= \x -> x === Some [m.entry, other]
+
+-- The proposal is taken back by the operator, turned down by the confirmer or declined by the new admin party; the acceptance is taken back by the operator, turned
+-- down by the confirmer or revoked by the admin party.
+testAPinChangeProposalAndAcceptanceAreTakenAway : Script ()
+testAPinChangeProposalAndAcceptanceAreTakenAway = do
+  f <- P.pinned =<< fixture
+  m <- movedPin f
+  let propose = submit (actAs [f.operator, f.gateway]) $ proposeChange f f.chain m.entry
+  p1 <- propose
+  submitMustFail f.confirmer $ exerciseCmd p1 WithdrawPinChange
+  submit f.operator $ exerciseCmd p1 WithdrawPinChange
+  p2 <- propose
+  submitMustFail f.operator $ exerciseCmd p2 RejectPinChange
+  submit f.confirmer $ exerciseCmd p2 RejectPinChange
+  p3 <- propose
+  submitMustFail f.confirmer $ exerciseCmd p3 DeclinePinChange
+  submit m.registry2 $ exerciseCmd p3 DeclinePinChange
+  let accepted = propose >>= \p -> submit m.registry2 $ exerciseCmd p AcceptPinChange
+  a1 <- accepted
+  submitMustFail f.confirmer $ exerciseCmd a1 WithdrawPinChangeAcceptance
+  submit f.operator $ exerciseCmd a1 WithdrawPinChangeAcceptance
+  a2 <- accepted
+  submitMustFail f.operator $ exerciseCmd a2 RejectPinChangeAcceptance
+  submit f.confirmer $ exerciseCmd a2 RejectPinChangeAcceptance
+  a3 <- accepted
+  submitMustFail f.confirmer $ exerciseCmd a3 RevokePinChangeAcceptance
+  submit m.registry2 $ exerciseCmd a3 RevokePinChangeAcceptance
+  -- nothing changed
+  P.pinsOf f f.chain >>= \x -> x === Some [P.tkbPin f]
+
+-- A pin change is for the chain of its proposal and its parties.
+testAPinChangeIsForItsOwnChain : Script ()
+testAPinChangeIsForItsOwnChain = do
+  f <- P.pinned =<< fixture
+  m <- movedPin f
+  p <- submit (actAs [f.operator, f.gateway]) $ proposeChange f f.chain m.entry
+  a <- submit m.registry2 $ exerciseCmd p AcceptPinChange
+  n <- freshParties
+  (c, _) <- move f f.chain None n
+  -- the chain's parties are other than the acceptance's now
+  submitMustFail f.confirmer $ exerciseCmd a RecordPinChange with chain = c
+  submitMustFail n.confirmer $ exerciseCmd a RecordPinChange with chain = c
