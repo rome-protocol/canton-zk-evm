@@ -33,3 +33,9 @@ condition = "AND"
 paths = ['''demo/tests/test_canton_external\.py''']
 regexTarget = "line"
 regexes = ['''TEST_TOKEN_PACKAGE = "da294b5651ed00af8565fd31351d0c1d8778f10393d250e32c9844311f681436"''']
+
+[[allowlists]]
+description = "Two crate names in the dependency list of libcrux-ml-dsa in the ML-DSA crate's lock file (libcrux-secrets, libcrux-sha3), not a secret"
+condition = "AND"
+paths = ['''guest/mldsa/Cargo\.lock''']
+regexes = ['''libcrux-sha3''']
