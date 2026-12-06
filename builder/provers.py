@@ -7,7 +7,7 @@ nor the journal: they report state changes through `Pool.events()`, and the prod
 With one prover (or none configured: the local prover the prove command names) the pool is a plain synchronous runner: one try, no health,
 no retry, no events. With two or more, a failed job is tried once more on another prover, and a prover's health is tracked.
 """
-import hashlib, math, os, re, shutil, signal, subprocess, sys, threading, time
+import contextlib, fcntl, hashlib, math, os, re, shutil, signal, subprocess, sys, threading, time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -17,6 +17,8 @@ COOLDOWN_MAX = 300.0           # the cool-down doubles after each new fault, up 
 BUSY_RETRY_WAIT = 3.0          # seconds a job waits before it asks a coordinator again that said its workers are busy (a timed-out or abandoned job may still be finishing there)
 NO_WORKER_RETRY_MAX = 30.0     # with one prover: the longest wait before it is asked again after "no ready worker" (--no-worker-retry-seconds); the waits start at the cool-down start and double up to this
 BUSY_RETRIES = 5               # how many times in a row a job asks again before the prover counts as unavailable (a cool-down, like a capacity refusal)
+LOCK_WAIT_MAX = 300.0          # a leaf job gives up waiting for the prover lock after this long (a fold holds it well under a second; a stuck holder must not hold a block for ever)
+LOCK_POLL = 0.005              # seconds between two tries for the lock
 PROOF_HEX_LENGTH = 2688        # a wrapped proof: 1,344 bytes as lowercase hex
 STARK_MAX_BYTES = 1 << 20      # a STARK proof: the wire cap of the proof store's put route (1 MiB); the measured size is 369,776 bytes
 PROOF_KINDS = ("plonk", "stark")   # what `CZE_PROOF_KIND` gives prover/prove-one.sh: the wrapped PLONK proof (the default there) or the STARK file
@@ -128,6 +130,63 @@ def run_command(cmd: str, args: list, env: dict | None = None, timeout: float | 
         raise JobError(f"{name} failed: {text[-400:]}", connection=bool(CONNECTION_ERROR.search(text[-4000:])), unavailable=refusal_kind(tail))
 
 
+class ProverLock:
+    """The lock one GPU is shared through (`--prover-lock <file>`; off by default): a flock on the file, held by a leaf job for the whole prove command and by a
+    fold for one fold. A leaf that is due while a fold runs waits for that fold only: a leaf takes `<file>.want` first, and the checkpointer starts no fold
+    while that is held (`leaf_waiting`), so the leaf is always next. Each hold opens the file anew, so holders in one process exclude each other too."""
+
+    def __init__(self, path: "str | Path", wait_max: float = LOCK_WAIT_MAX, poll: float = LOCK_POLL, clock=time.monotonic):
+        self.path, self.wait_max, self.poll, self.clock = Path(path), wait_max, poll, clock
+
+    @property
+    def want(self) -> Path:
+        return self.path.with_name(self.path.name + ".want")
+
+    def _take(self, path: Path, deadline: "float | None"):
+        """The open file with the exclusive lock; None when `deadline` is None and the lock is held (one try); JobError (busy) at the deadline."""
+        f = open(path, "a+")
+        while True:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return f
+            except OSError:
+                if deadline is None:
+                    f.close()
+                    return None
+                if self.clock() >= deadline:
+                    f.close()
+                    raise JobError(f"the prover lock {self.path.name} stayed held for {self.wait_max:g} s", unavailable="busy") from None
+                time.sleep(self.poll)
+
+    @staticmethod
+    def leaf_waiting(path: "str | Path") -> bool:
+        """True while a leaf job waits for the lock or is taking it. The checkpointer asks before each fold."""
+        path = Path(path)
+        try:
+            with open(path.with_name(path.name + ".want"), "a+") as f:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return False
+        except OSError:
+            return True
+
+    @contextlib.contextmanager
+    def hold(self, wait: bool = True):
+        """Holds the lock and yields the seconds it waited. `wait` False: one try, JobError (busy) when it is held: the shadow job never waits for a prover."""
+        began = self.clock()
+        want = self._take(self.want, began + self.wait_max) if wait else None
+        try:
+            main = self._take(self.path, began + self.wait_max if wait else None)
+            if main is None:
+                raise JobError(f"the prover lock {self.path.name} is held", unavailable="busy")
+        finally:
+            if want is not None:
+                want.close()
+        try:
+            yield self.clock() - began
+        finally:
+            main.close()
+
+
 @dataclass
 class Stark:
     """A leaf proof of kind `stark`: the file the prover left, its size and the SHA-256 of its bytes as the prover returned them (64 lowercase hex).
@@ -191,6 +250,7 @@ class Proved:
     seconds: float
     tried: list = field(default_factory=list)   # the provers a failed try was made on first, in order
     published: dict | None = None               # what the job's `publish` returned
+    lock_wait: float = 0.0                      # seconds its prove command waited for the prover lock (0 with no lock)
 
 
 class Ticket:
@@ -224,13 +284,14 @@ class Pool:
     def __init__(self, provers: list, timeout: float = DEFAULT_TIMEOUT, clock=time.monotonic, run=run_command,
                  cooldown_start: float = COOLDOWN_START, cooldown_max: float = COOLDOWN_MAX,
                  busy_wait: float = BUSY_RETRY_WAIT, busy_retries: int = BUSY_RETRIES, stop: threading.Event | None = None,
-                 no_worker_retry_max: float = NO_WORKER_RETRY_MAX):
+                 no_worker_retry_max: float = NO_WORKER_RETRY_MAX, lock: "ProverLock | None" = None):
         if not provers:
             raise ValueError("a pool needs at least one prover")
         self.provers, self.timeout, self.clock, self.run = list(provers), timeout, clock, run
         self.cooldown_start, self.cooldown_max = cooldown_start, cooldown_max
         self.busy_wait, self.busy_retries = busy_wait, busy_retries
         self.no_worker_retry_max = no_worker_retry_max
+        self.lock = lock    # --prover-lock: held around each prove command; None: no lock
         self.stop = stop    # set by a stop signal: the waits that follow a coordinator's refusal end (the block is given up, its transactions kept)
         for p in self.provers:
             p.cooldown = cooldown_start
@@ -293,6 +354,7 @@ class Pool:
         tried: list = []     # (prover, error) of the tries that failed
         avoid_now: list = []  # a prover that just said its workers are busy, while another is free
         busy_asked = 0       # refusals "workers are busy" in a row
+        waits: list = []     # seconds each try's prove command waited for the prover lock
         refused = False      # a coordinator refused this job at least once: its later waits end on a stop and it keeps its place in the queue
         single_wait = min(self.cooldown_start, self.no_worker_retry_max)   # the wait before a lone prover is asked again after "no ready worker"; it doubles, up to no_worker_retry_max
         while True:
@@ -302,7 +364,7 @@ class Pool:
                 raise JobError("cancelled" if ticket.cancelled else "stopped while its prover was unavailable", outcome="cancelled")
             out = job.out_dir if not tried else job.out_dir.with_name(job.out_dir.name + "-retry")
             try:
-                proof = self._try(prover, job, out)
+                proof = self._try(prover, job, out, waits=waits)
             except JobError as e:
                 if not self.managed and not (e.unavailable == "capacity" and not e.connection):
                     self._lone_state(prover, False)   # any answer but "no ready worker": its worker is there
@@ -349,7 +411,7 @@ class Pool:
             if not ticket.cancelled:
                 for earlier, e in tried:   # it failed on one prover and then succeeded on another: that prover is at fault
                     self._down(earlier, f"{e.outcome} on a block that then succeeded on {prover.name}: {str(e)[:120]}")
-            return Proved(proof, out, prover.name, round(self.clock() - started, 3), [t[0].name for t in tried])
+            return Proved(proof, out, prover.name, round(self.clock() - started, 3), [t[0].name for t in tried], lock_wait=round(sum(waits), 3))
 
     def _failed(self, last: JobError, tried: list) -> JobError:
         """The error of a block that failed on every prover it was sent to. It marks no prover down."""
@@ -377,9 +439,9 @@ class Pool:
     def try_once(self, prover: Prover, job: Job, out: Path) -> "str | Stark":
         """One try of a job on one prover, now: no queue, no health, no retry and no wait for a refusal (a JobError says what happened, with `unavailable`
         for a coordinator that refused at once). The shadow job's way to prove, which must never wait for a prover or hold one it does not have."""
-        return self._try(prover, job, out)
+        return self._try(prover, job, out, wait=False)
 
-    def _try(self, prover: Prover, job: Job, out: Path) -> "str | Stark":
+    def _try(self, prover: Prover, job: Job, out: Path, wait: bool = True, waits: "list | None" = None) -> "str | Stark":
         env = {"CZE_PROVE_TIMEOUT": str(math.ceil(self.timeout)), "CZE_PROOF_KIND": job.kind}
         if prover.url:
             env["ZISK_COORDINATOR_URL"] = prover.url
@@ -391,7 +453,10 @@ class Pool:
             source = copy
         try:
             # With one prover the builder never kills: the prove command's own limit (CZE_PROVE_TIMEOUT) is the only one, as before.
-            self.run(job.prove_cmd, [str(source), str(out)], env=env, timeout=self.timeout if self.managed else None)
+            with self.lock.hold(wait) if self.lock else contextlib.nullcontext() as waited:   # a fold on the same GPU runs only outside this
+                if waits is not None and waited:
+                    waits.append(waited)
+                self.run(job.prove_cmd, [str(source), str(out)], env=env, timeout=self.timeout if self.managed else None)
         finally:
             if copy:
                 copy.unlink(missing_ok=True)
