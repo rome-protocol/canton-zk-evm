@@ -1,0 +1,14 @@
+diff --git a/crates/sim/tracer/src/validationTracerV0_7.ts b/crates/sim/tracer/src/validationTracerV0_7.ts
+index 66a124d..ff0832f 100644
+--- a/crates/sim/tracer/src/validationTracerV0_7.ts
++++ b/crates/sim/tracer/src/validationTracerV0_7.ts
+@@ -344,7 +344,8 @@ interface BundlerCollectorTracer extends LogTracer<BundlerTracerResult>, Bundler
+         // this.debug.push(`isPrecompiled address=${addrHex} addressInt=${addressInt}`)
+ 
+         // MODIFICATION: allow precompile RIP-7212 through - which is at 256
+-        return (addressInt > 0 && addressInt < 10) || addressInt == 256
++        // MODIFICATION (Ostia): also allow 0x0a to 0x13, so validation may call the post-quantum precompiles 0x12 and 0x13
++        return (addressInt > 0 && addressInt < 20) || addressInt == 256
+       }
+       // [OP-041]
+       if (opcode.match(/^(EXT.*|CALL|CALLCODE|DELEGATECALL|STATICCALL)$/) != null) {
