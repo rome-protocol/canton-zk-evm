@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 jobs:
-  # The settings, and Rundler's tracer from its pinned commit, with our patch and without it, against the tracer tests. The full image build (a Rust build) runs on the build VM: bundler/build.sh.
+  # The settings, and Rundler's tracer from its pinned commit, with our patch and without it, against the tracer tests. The full image build (a Rust build) runs on a build machine: bundler/build.sh.
   test:
     runs-on: ubuntu-latest
     steps:

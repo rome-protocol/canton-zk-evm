@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the Rundler image: the pinned release plus bundler/patches. Heavy (a full Rust build): run it on the build VM, never on a laptop.
+# Builds the Rundler image: the pinned release plus bundler/patches. Heavy (a full Rust build): run it on a build machine, not a laptop.
 #   build.sh [image-name]      default name: ostia-rundler:<RUNDLER_TAG>-ostia
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)

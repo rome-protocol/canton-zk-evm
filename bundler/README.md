@@ -13,7 +13,7 @@ ERC-7562 (rule OP-062) lets an account's validation call only the precompiles 0x
 | `PINS` | Rundler release `v0.11.0`, commit `2a3db23724bc995e3d7fcf7ee270fa2b759612aa`; the build and runtime images by digest; Yarn and Forge by SHA-256 (Node is the one in the PINS at the top of the repository). |
 | `patches/0001-tracer-allow-precompiles-0x0a-to-0x13.diff` | The patch: `addressInt < 10` becomes `addressInt < 20`, so validation may call 0x01 to 0x13 (and 0x100 as before). 0x0a to 0x11 are allowed by ERC-7562 already; 0x12 and 0x13 are ours. |
 | `fetch.sh` | Fetches Rundler at the pinned commit (it fails if the tag moved), then applies the patches. |
-| `Dockerfile`, `build.sh` | Build the image from that source. After the compile, the tracer that went into the binary runs `test/tracer.test.mjs`. A full Rust build: run it on the build VM. |
+| `Dockerfile`, `build.sh` | Build the image from that source. After the compile, the tracer that went into the binary runs `test/tracer.test.mjs`. A full Rust build: run it on a build machine. |
 | `config/ostia-chain.toml` | Rundler's chain spec for chain 770101, with the EntryPoint v0.9.0 address as a setting. |
 | `config/ostia.env` | Rundler's settings: EntryPoint v0.9 only, one operation per bundle, several senders, reth at `http://127.0.0.1:8545`, `UNSAFE` and `ENABLE_UNSAFE_FALLBACK` unset. No key. |
 | `test/run.sh`, `test/tracer.test.mjs` | The tests. |
@@ -42,7 +42,7 @@ docker run --rm --network host --env-file bundler/config/ostia.env \
   -v "$PWD/bundler/config:/etc/rundler:ro" ostia-rundler:v0.11.0-ostia node
 ```
 
-- **Senders.** Each builder is one sender. `NUM_BUILDERS_V0_9` builders need that many keys in `SIGNER_PRIVATE_KEYS`; the keys are EOAs that hold gas only. (The phase 0 note named `--num_signers`; Rundler `v0.11.0` has no such flag.)
+- **Senders.** Each builder is one sender. `NUM_BUILDERS_V0_9` builders need that many keys in `SIGNER_PRIVATE_KEYS`; the keys are EOAs that hold gas only. (Rundler `v0.11.0` has no `--num_signers` flag; one builder is one sender.)
 - **EntryPoint.** `entry_point_address_v0_9` in `config/ostia-chain.toml` is the address Rundler expects, `0x433709009B8330FDa32311DF1C2AFA402eD8D009`. After the deploy, check the code hash at it; if the EntryPoint is elsewhere, change that one line.
 - **reth.** Rundler traces with `debug_traceCall` and a JS tracer on `http://127.0.0.1:8545`. reth serves `debug` there only once the node's local HTTP set includes it.
 
