@@ -79,10 +79,19 @@ def query_bits(info):
     return s["numQueries"] * -math.log2(1 - sec["proximityParameter"]) + s["grindingBitsQueries"]
 
 
+def batch_size(info):
+    """l, the number of polynomials the FRI polynomial combines with powers of one challenge: the starkinfo's evaluation map (evMap), one entry per opened evaluation."""
+    ev = info.get("evMap")
+    if not isinstance(ev, list) or not ev:
+        raise ValueError("the starkinfo has no evaluation map (evMap)")
+    return len(ev)
+
+
 def commit_bits(info):
-    """Bits of the commit phase (proximity gap) under BCIKS20 theorem 1.2: error (m+1/2)^7 n^2 / (3 rho^(3/2) |F|) for a word
-    delta-far, valid for delta <= 1 - sqrt(rho) (1 + 1/(2m)), m >= 3 the smallest that holds; added over the folding rounds
-    (the rate stays rho, n shrinks, so the first round dominates and the sum is taken as rounds * the first)."""
+    """Bits of the commit phase: batched FRI, whose polynomial is a random combination (powers of one challenge) of l = len(evMap) polynomials. Correlated
+    agreement over that curve of degree l gives an error of l * eps, with eps the proximity-gap error of BCIKS20 theorem 1.2: (m+1/2)^7 n^2 / (3 rho^(3/2) |F|)
+    for a word delta-far, valid for delta <= 1 - sqrt(rho) (1 + 1/(2m)), m >= 3 the smallest that holds (the first round's n; later rounds shrink n at the same rate,
+    so they add less than it does and are not summed)."""
     s, sec = info["starkStruct"], info["security"]
     rho = 2.0 ** -(s["nBitsExt"] - s["nBits"])
     delta = sec["proximityParameter"]
@@ -91,8 +100,8 @@ def commit_bits(info):
         raise ValueError("delta is not below the Johnson bound")
     m = max(3, math.ceil(root / (2 * (1 - root - delta))))
     log_eps = 7 * math.log2(m + 0.5) + 2 * s["nBitsExt"] - math.log2(3) + 1.5 * -math.log2(rho) - FIELD_BITS
-    rounds = len(s.get("foldingFactors") or [1])
-    return {"m": m, "rho": rho, "rounds": rounds, "bits": -(log_eps + math.log2(rounds))}
+    batch = batch_size(info)
+    return {"m": m, "rho": rho, "batch": batch, "bits": -(log_eps + math.log2(batch))}
 
 
 def level_bits(info):

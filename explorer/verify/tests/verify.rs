@@ -626,8 +626,12 @@ fn a_blocks_own_stark_is_not_accepted_as_a_fold() {
 /// A real fold of live blocks, as `fold/tests/real_fold.rs` documents the folder (`hashes.txt`, `keys.txt`, `fold-<k>.proof`): `fold/tests/fixtures/real`, or the folder `ZK_FOLD_REAL` names.
 #[test]
 fn a_real_fold_passes_through_the_export_and_a_changed_hash_does_not() {
-    let dir = std::env::var("ZK_FOLD_REAL")
-        .unwrap_or_else(|_| format!("{}/../../fold/tests/fixtures/real", env!("CARGO_MANIFEST_DIR")));
+    let dir = std::env::var("ZK_FOLD_REAL").unwrap_or_else(|_| {
+        format!(
+            "{}/../../fold/tests/fixtures/real",
+            env!("CARGO_MANIFEST_DIR")
+        )
+    });
     let read = |f: &str| std::fs::read_to_string(format!("{dir}/{f}")).unwrap();
     let keys = read("keys.txt");
     let key = |n: &str| -> Vec<u8> {

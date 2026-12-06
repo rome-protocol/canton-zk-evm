@@ -71,13 +71,31 @@ fn cfg() -> Config {
 }
 
 fn line(count: u64, proof: &[u8], hs: &[[u8; 32]], fold_root: &[u8; 32]) -> String {
+    line_keys(
+        count,
+        proof,
+        hs,
+        &key("programVK"),
+        &key("rootC"),
+        fold_root,
+    )
+}
+
+fn line_keys(
+    count: u64,
+    proof: &[u8],
+    hs: &[[u8; 32]],
+    program_vk: &[u8; 32],
+    root_c: &[u8; 32],
+    fold_root: &[u8; 32],
+) -> String {
     let proof_hex = hex(proof);
     let first = first();
     let body = format!(
         "{:020}{first:010}{count:010}{}{}{}{:010}{proof_hex}{}",
         1,
-        hex(&key("programVK")),
-        hex(&key("rootC")),
+        hex(program_vk),
+        hex(root_c),
         hex(fold_root),
         proof_hex.len(),
         hs.iter().map(|h| hex(h)).collect::<String>()
@@ -95,7 +113,10 @@ fn every_real_fold_is_ok_for_its_window() {
     for k in folds() {
         let t = std::time::Instant::now();
         let answer = verify_fold(&cfg(), &line(k as u64, &proof(k), &hs[..k], &root));
-        eprintln!("verifyFold fold-{k}: {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
+        eprintln!(
+            "verifyFold fold-{k}: {:.1} ms",
+            t.elapsed().as_secs_f64() * 1e3
+        );
         let want = format!(
             "ok {} {} {} {} {k}",
             hex(&key("programVK")),
@@ -139,6 +160,38 @@ fn a_real_fold_does_not_verify_under_another_fold_root() {
     .unwrap();
     let answer = verify_fold(&cfg, &line(k as u64, &proof(k), &hs[..k], &other));
     assert_eq!(answer, "no the proof does not verify");
+}
+
+#[test]
+fn a_real_fold_is_no_for_another_program_key_or_root() {
+    let hs = hashes();
+    let k = folds()[0];
+    let (vk, rc, fold) = (key("programVK"), key("rootC"), key("foldRoot"));
+    let (mut other_vk, mut other_rc) = (vk, rc);
+    other_vk[31] ^= 1;
+    other_rc[31] ^= 1;
+    // The sidecar trusts the other key as well, so the answer comes from the window's check.
+    for (vk2, rc2) in [(other_vk, rc), (vk, other_rc)] {
+        let cfg = Config::with_keys(vec![
+            Key::stark(vk2, rc2).from_block(first()),
+            Key::fold(vk2, rc2, fold).from_block(first()),
+        ])
+        .unwrap();
+        let answer = verify_fold(
+            &cfg,
+            &line_keys(k as u64, &proof(k), &hs[..k], &vk2, &rc2, &fold),
+        );
+        assert_eq!(
+            answer,
+            "no the folded proof was made for another program key or root"
+        );
+    }
+    // And a sidecar that trusts only the real keys has no key for the other one.
+    let answer = verify_fold(
+        &cfg(),
+        &line_keys(k as u64, &proof(k), &hs[..k], &other_vk, &rc, &fold),
+    );
+    assert!(answer.starts_with("no "), "{answer}");
 }
 
 #[test]

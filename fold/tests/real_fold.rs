@@ -112,6 +112,28 @@ fn a_real_fold_is_refused_for_a_window_with_one_hash_changed() {
 }
 
 #[test]
+fn a_real_fold_is_refused_for_another_program_key_or_root() {
+    let (f, hs, pvk, root) = (FIXED, hashes(), key("programVK"), key("rootC"));
+    let n = *folds().last().unwrap();
+    let out = fold_outputs(n);
+    let flipped = |name: &str| {
+        let mut b = bytes32(&keys_line(name));
+        b[31] ^= 1;
+        key_words(&b).unwrap_or_else(|| panic!("{name} with its last bit changed is below p"))
+    };
+    assert_eq!(
+        check_window(f, &out, &hs[..n], &flipped("programVK"), &root),
+        Err(Refusal::OtherKeys),
+        "another program key"
+    );
+    assert_eq!(
+        check_window(f, &out, &hs[..n], &pvk, &flipped("rootC")),
+        Err(Refusal::OtherKeys),
+        "another rootC"
+    );
+}
+
+#[test]
 fn a_real_leaf_and_a_real_fold_do_not_pass_for_each_other() {
     let leaf = std::fs::read(folder().join("leaf-1.proof"))
         .unwrap_or_else(|_| panic!("{MISSING}: no leaf-1.proof"));

@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rome Protocol
+#
+# run.sh against stand-ins: a stage whose step fails must fail the run (and stop it for the early stages), not pass because a later command succeeded.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+mkdir -p "$T/fold/tests/m2b" "$T/fold/keys" "$T/prover" "$T/bin" "$T/w"
+cp "$here/run.sh" "$T/fold/tests/m2b/"
+printf 'NODE_VERSION=1\nNODE_SHA256=0\n' > "$T/PINS"
+printf 'FOLD_ELF_SHA256=0\nFOLD_PROGRAM_VK=0\nFOLD_LEAF_ROOT_C=0\nFOLD_ROOT=0\n' > "$T/fold/PINS"
+: > "$T/fold/keys/3e036233.PINS"
+export HOME=$T/home
+mkdir -p "$HOME"
+export W=$T/w M2B_GPU=0 PATH=$T/bin:$PATH
+
+# 1. fold-setup.sh fails (its two-run or pin check): the setup stage fails, and the run stops there.
+printf '#!/bin/sh\necho "the two runs gave different files"\nexit 1\n' > "$T/prover/fold-setup.sh"
+printf 'x' > "$W/zec-reth.elf"
+rc=0
+bash "$T/fold/tests/m2b/run.sh" setup > "$T/out1" 2>&1 || rc=$?
+[ "$rc" = 1 ] || { cat "$T/out1"; echo "FAIL: a failed fold-setup.sh gave exit $rc"; exit 1; }
+grep -q "stage setup FAILED" "$T/out1" || { cat "$T/out1"; echo "FAIL: no 'stage setup FAILED' line"; exit 1; }
+
+# 2. `m2b leaves` fails and the cargo build after it succeeds: the leaves stage fails.
+printf 'import sys\nsys.exit(3)\n' > "$T/fold/tests/m2b/m2b.py"
+printf '#!/bin/sh\nexit 0\n' > "$T/bin/cargo"
+chmod +x "$T/bin/cargo"
+rc=0
+M2B_READ_BASE=https://example.invalid M2B_NAMES=/dev/null bash "$T/fold/tests/m2b/run.sh" leaves swap > "$T/out2" 2>&1 || rc=$?
+[ "$rc" = 1 ] || { cat "$T/out2"; echo "FAIL: a failed m2b leaves gave exit $rc"; exit 1; }
+! grep -q "== swap" "$T/out2" || { cat "$T/out2"; echo "FAIL: the run went on after the leaves stage failed"; exit 1; }
+
+# 3. A late stage that fails does not stop the others, and the exit code is 1.
+rc=0
+bash "$T/fold/tests/m2b/run.sh" bits pack > "$T/out3" 2>&1 || rc=$?
+[ "$rc" = 1 ] || { cat "$T/out3"; echo "FAIL: a failed bits stage gave exit $rc"; exit 1; }
+grep -q "== pack" "$T/out3" || { cat "$T/out3"; echo "FAIL: pack did not run after a failed bits stage"; exit 1; }
+echo "run_check: ok"

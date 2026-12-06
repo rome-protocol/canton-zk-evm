@@ -83,7 +83,7 @@ class Stats(unittest.TestCase):
 
 
 class Bits(unittest.TestCase):
-    VG = {"starkStruct": {"nBits": 18, "nBitsExt": 22, "numQueries": 51, "grindingBitsQueries": 27, "foldingFactors": [4, 4, 4, 3]},
+    VG = {"starkStruct": {"nBits": 18, "nBitsExt": 22, "numQueries": 51, "grindingBitsQueries": 27, "foldingFactors": [4, 4, 4, 3]}, "evMap": [{}] * 1122,
           "security": {"proximityGap": 0.0033333333333333335, "proximityParameter": 0.7466666666666667, "regime": "JBR"}}
 
     def test_query_term_is_queries_times_the_bits_of_one_plus_grinding(self):
@@ -92,17 +92,28 @@ class Bits(unittest.TestCase):
         self.assertGreater(q, 128.0)
 
     def test_commit_term_matches_the_hand_worked_figure(self):
-        # rho 1/16, n 2^22, delta .7467: m = 38, (38.5)^7 n^2 / (3 rho^1.5 |F|), four rounds: about 104.6 bits
+        # rho 1/16, n 2^22, delta .7467: m = 38, eps = (38.5)^7 n^2 / (3 rho^1.5 |F|) = 2^-106.72; the batch of 1,122 evaluations (vadcop_final)
+        # costs log2(1122) = 10.13 bits: 96.6 bits (not the 104.7 of a multiplier of the four folding rounds)
         c = plan.commit_bits(self.VG)
-        self.assertAlmostEqual(c["bits"], 104.6, delta=0.3)
+        self.assertAlmostEqual(c["bits"], 96.59, delta=0.05)
         self.assertEqual(c["m"], 38)
+        self.assertEqual(c["batch"], 1122)
+
+    def test_the_batch_is_the_evaluation_map_not_the_rounds(self):
+        one = dict(self.VG, evMap=[{}])
+        self.assertAlmostEqual(plan.commit_bits(one)["bits"] - plan.commit_bits(self.VG)["bits"], math.log2(1122), places=6)
+
+    def test_a_starkinfo_without_an_evaluation_map_is_refused(self):
+        for bad in ({k: v for k, v in self.VG.items() if k != "evMap"}, dict(self.VG, evMap=[])):
+            with self.assertRaises(ValueError):
+                plan.commit_bits(bad)
 
     def test_a_larger_domain_gives_fewer_bits(self):
-        big = {"starkStruct": dict(self.VG["starkStruct"], nBits=22, nBitsExt=26), "security": self.VG["security"]}
+        big = dict(self.VG, starkStruct=dict(self.VG["starkStruct"], nBits=22, nBitsExt=26))
         self.assertLess(plan.commit_bits(big)["bits"], plan.commit_bits(self.VG)["bits"])
 
     def test_a_delta_beyond_the_johnson_bound_is_refused(self):
-        bad = {"starkStruct": self.VG["starkStruct"], "security": {"proximityParameter": 0.76, "proximityGap": 0.0, "regime": "JBR"}}
+        bad = dict(self.VG, security={"proximityParameter": 0.76, "proximityGap": 0.0, "regime": "JBR"})
         with self.assertRaises(ValueError):
             plan.commit_bits(bad)
 

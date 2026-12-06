@@ -5,17 +5,23 @@
 # The M2b measurement of the fold circuit on real leaves of the live chain (fold/MEASUREMENTS.md), on a prover machine with a GPU and about 100 GB of
 # disk. One stage at a time, or `all`; each stage logs under $W/log and is safe to run again. The summary lines go to stdout, the rest to the logs.
 #
-# Usage: run.sh <stage>...      install node elf setup start leaves chain balanced swap beside bits folders verify pack     (all = every stage)
+# Usage: run.sh <stage>...      install node elf setup start leaves swap beside bits chain balanced folders verify pack     (all = every stage, in this order:
+#                               the gate rows (swap, beside, bits) come before the long chains)
+# A stage that fails stops the script for install node elf setup start leaves; the others run on and the exit code is 1.
 # Environment (all but W have defaults):
 #   W               the work folder (required)
 #   M2B_ELF         the live guest's ELF, or M2B_GENESIS: the chain's genesis file, from which prover/build-guest.sh builds it (its SHA-256 is checked)
 #   M2B_READ_BASE   the archive's public read address (https), M2B_NAMES: a file with the object names of the block manifests (blocks/<chain>/<n>-<hash>.json)
-#   M2B_PROBE       the guest input of one real block, the leaf the "beside" stage proves
+#   M2B_PROBE       the guest input of one real block, the leaf the "beside" stage proves; M2B_HEAVY the heaviest real input there is, for its leaf right after a fold
+#                   (default: the probe)
+#   M2B_FIRST, M2B_CHAIN_ID   the first block of the windows (default 138534) and the chain's id (default 770101)
 #   M2B_GPU=1       0 for a CPU-only dry run (no --gpu, no GPU sampler)
 #   M2B_REAL        how many real leaves to fetch (default 2400, the cap; fewer when the chain has fewer blocks: windows past them repeat the same leaves)
 #   M2B_WINDOWS     window sizes (default 2,3,8,260,2400); M2B_BALANCED the sizes folded as a balanced tree (default 8,260,2400); M2B_LEAVES leaves a phase (100)
 #   M2B_RESULT      where `pack` leaves the files to bring back (default $W/result)
 # The key pins are fold/keys/3e036233.PINS (the live chain's key, its fold root).
+# A stage's own failures are returned with `|| return 1` (set -e does not act inside a function called as `if ! stage`); the stages are called by name.
+# shellcheck disable=SC2329
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 SRC=$(cd "$here/../../.." && pwd)
@@ -33,7 +39,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 say() { echo "[$(date -u +%H:%M:%S)] $*"; }
 # A pin of the key file, else of fold/PINS (the leaves' root and the circuit's settings are not per chain).
 pin() { { sed -n "s/^$1=//p" "$KP"; sed -n "s/^$1=//p" "$SRC/fold/PINS"; } | head -n1; }
-# shellcheck disable=SC1090
+# shellcheck disable=SC1090,SC1091
 . "$SRC/PINS"
 export PATH=$W/node/bin:$HOME/.cargo/bin:$HOME/.zisk/bin:$PATH
 export CZE_PROVER_STATE=$W/state
@@ -62,29 +68,32 @@ stage_install() {
 
 stage_node() {
   if [ "$(node -v 2> /dev/null || true)" != "v$NODE_VERSION" ]; then
-    curl -sSfL -o "$W/node.tar.xz" "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz"
-    echo "$NODE_SHA256  $W/node.tar.xz" | sha256sum -c -
+    curl -sSfL -o "$W/node.tar.xz" "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" || return 1
+    echo "$NODE_SHA256  $W/node.tar.xz" | sha256sum -c - || return 1
     rm -rf "$W/node"
     mkdir -p "$W/node"
-    tar -xJf "$W/node.tar.xz" -C "$W/node" --strip-components=1
+    tar -xJf "$W/node.tar.xz" -C "$W/node" --strip-components=1 || return 1
   fi
   say "node $(node -v)"
 }
 
 stage_elf() {
   if [ -n "${M2B_ELF:-}" ]; then
-    cp "$M2B_ELF" "$ELF"
+    cp "$M2B_ELF" "$ELF" || return 1
   else
     [ -n "${M2B_GENESIS:-}" ] || fail "M2B_ELF or M2B_GENESIS is needed"
-    CZE_GUEST_ELF=$ELF timed elf-build bash "$SRC/prover/build-guest.sh" "$M2B_GENESIS"
+    CZE_GUEST_ELF=$ELF timed elf-build bash "$SRC/prover/build-guest.sh" "$M2B_GENESIS" || return 1
   fi
   [ "$(sha256sum "$ELF" | cut -d' ' -f1)" = "$(pin FOLD_ELF_SHA256)" ] || fail "the ELF is not the guest of the key pins"
   say "elf ok: $(pin FOLD_ELF_SHA256)"
 }
 
 stage_setup() {
-  timed setup env -u ZISK_DIR -u ZISK_HOME FOLD_KEY_PINS="$KP" bash "$SRC/prover/fold-setup.sh" "$ELF" "$HOME/.zisk/provingKey" "$W/setup"
+  # fold-setup.sh runs the setup twice and stops unless both runs agree and match the pins: its failure is the stage's.
+  local rc=0
+  timed setup env -u ZISK_DIR -u ZISK_HOME FOLD_KEY_PINS="$KP" bash "$SRC/prover/fold-setup.sh" "$ELF" "$HOME/.zisk/provingKey" "$W/setup" || rc=1
   grep -E "root|recurser|identical|same" "$W/log/setup.log" | tail -n 8 || true
+  return "$rc"
 }
 
 # The call runs from <programs>, as the setup and fold-one.sh do, so the guest's ELF is found where the setup left it.
@@ -117,9 +126,9 @@ stage_start() {
   grep -q "Registration accepted" "$W/log/worker.log" || fail "the worker was not accepted"
   echo "$(($(date +%s) - t0))" > "$OUT/time-worker-ready"
   say "worker ready after $(cat "$OUT/time-worker-ready") s"
-  timed remote-setup-aggregation remote_setup_agg
-  [ -n "$gpu" ] && nvidia-smi --query-gpu=name,memory.used,memory.total --format=csv,noheader | tee "$OUT/gpu-after-setup.txt"
-  true
+  timed remote-setup-aggregation remote_setup_agg || return 1
+  if [ -n "$gpu" ]; then nvidia-smi --query-gpu=name,memory.used,memory.total --format=csv,noheader | tee "$OUT/gpu-after-setup.txt"; fi
+  return 0
 }
 
 env_zisk() {
@@ -132,8 +141,8 @@ fold_common() { echo --src "$SRC" --zk-fold "$(zk_fold)" --agg-toml "$(progs)/ag
 
 stage_leaves() {
   [ -n "${M2B_READ_BASE:-}" ] && [ -n "${M2B_NAMES:-}" ] || fail "M2B_READ_BASE and M2B_NAMES are needed"
-  m2b leaves --base "$M2B_READ_BASE" --names "$M2B_NAMES" --chain-id "$CHAIN_ID" --first "$FIRST_BLOCK" --count "${M2B_REAL:-2400}" --program-vk "$(pin FOLD_PROGRAM_VK)" --out "$OUT/m2b" 2>&1 | tee "$W/log/leaves.log"
-  cargo build --release --locked --bin zk-fold --manifest-path "$SRC/fold/Cargo.toml" > "$W/log/zkfold-build.log" 2>&1
+  m2b leaves --base "$M2B_READ_BASE" --names "$M2B_NAMES" --chain-id "$CHAIN_ID" --first "$FIRST_BLOCK" --count "${M2B_REAL:-2400}" --program-vk "$(pin FOLD_PROGRAM_VK)" --out "$OUT/m2b" 2>&1 | tee "$W/log/leaves.log" || return 1
+  cargo build --release --locked --bin zk-fold --manifest-path "$SRC/fold/Cargo.toml" > "$W/log/zkfold-build.log" 2>&1 || return 1
 }
 
 stage_chain() {
@@ -160,20 +169,24 @@ stage_beside() {
   timed remote-setup-guest cargo-zisk remote setup -e "$ELF" || return 1
   [ -n "${M2B_PROBE:-}" ] || fail "M2B_PROBE (the input of one real block) is needed"
   # shellcheck disable=SC2046
-  m2b beside $(fold_common) --elf "$ELF" --input "$M2B_PROBE" --leaves "$LEAVES" 2>&1 | tee "$W/log/beside.log"
+  m2b beside $(fold_common) --elf "$ELF" --input "$M2B_PROBE" --heavy-input "${M2B_HEAVY:-$M2B_PROBE}" --leaves "$LEAVES" 2>&1 | tee "$W/log/beside.log"
 }
 
 stage_bits() {
-  m2b bits --proving-key "$HOME/.zisk/provingKey" --out "$OUT/m2b" 2>&1 | tee "$W/log/bits.log"
+  # The setup's own logs, to check that the fold's circuit takes vadcop_final's starkinfo (the fold's level is then vadcop_final's).
+  cat "$W/log/setup.log" "$W/setup/run-1/setup.log" > "$OUT/setup-lines.txt" 2> /dev/null || true
+  m2b bits --proving-key "$HOME/.zisk/provingKey" --setup-log "$OUT/setup-lines.txt" --setup-home "$(setup_home)" --out "$OUT/m2b" 2>&1 | tee "$W/log/bits.log"
 }
 
 stage_folders() {
   local sizes
   sizes=$(echo "$WINDOWS" | tr ',' '\n' | sort -n | tail -n1)
+  local rc=0
   m2b folder --out "$OUT/m2b" --dest "$OUT/real-chain" --shape chain --windows "$WINDOWS" --hashes "$sizes" \
-    --program-vk "$(pin FOLD_PROGRAM_VK)" --root-c "$(pin FOLD_LEAF_ROOT_C)" --fold-root "$(pin FOLD_ROOT)"
+    --program-vk "$(pin FOLD_PROGRAM_VK)" --root-c "$(pin FOLD_LEAF_ROOT_C)" --fold-root "$(pin FOLD_ROOT)" || rc=1
   m2b folder --out "$OUT/m2b" --dest "$OUT/real-balanced" --shape balanced --windows "$BALANCED" --hashes "$sizes" \
-    --program-vk "$(pin FOLD_PROGRAM_VK)" --root-c "$(pin FOLD_LEAF_ROOT_C)" --fold-root "$(pin FOLD_ROOT)"
+    --program-vk "$(pin FOLD_PROGRAM_VK)" --root-c "$(pin FOLD_LEAF_ROOT_C)" --fold-root "$(pin FOLD_ROOT)" || rc=1
+  return "$rc"
 }
 
 stage_verify() {
@@ -206,22 +219,23 @@ stage_verify() {
 }
 
 stage_pack() {
-  # The files to bring back are few and small (a serial console carries about 600 KB): one xz archive of the rows, short log tails, and one fold proof.
+  # The files to bring back are few and small (a serial console carries about 600 KB, sent in name order): a- : the rows and tails, b- : the test logs, c- : one fold
+  # proof (413 KB, last so that it cannot push the rows out). blocks.tsv (two 64-hex values a block) is left out: blocks-head.tsv and the count stay, the hashes are the archive's.
   local r=${M2B_RESULT:-$W/result} l
   rm -rf "$r"
   mkdir -p "$r"
-  head -n 12 "$OUT/m2b/blocks.tsv" > "$OUT/blocks-head.tsv"
-  wc -l < "$OUT/m2b/blocks.tsv" > "$OUT/blocks-count.txt"
-  ( cd "$OUT" && tar cJf "$r/b-results.tar.xz" --exclude='m2b/archive' --exclude='m2b/tmp' --exclude='m2b/windows' -- m2b/csv m2b/blocks.tsv time-* ./*.txt ./*.tsv 2> /dev/null || true )
-  for l in coordinator worker setup chain balanced beside; do tail -c 6000 "$W/log/$l.log" 2> /dev/null | gzip > "$r/log-$l.gz" || true; done
-  ( cd "$W/log" && tar cJf "$r/c-tests.tar.xz" -- native-*.log zisk-verify-*.log 2> /dev/null || true )
-  [ ! -f "$OUT/m2b/windows/chain-window-8.proof" ] || cp "$OUT/m2b/windows/chain-window-8.proof" "$r/a-fold-8.proof"
+  head -n 12 "$OUT/m2b/blocks.tsv" > "$OUT/blocks-head.tsv" 2> /dev/null || true
+  wc -l < "$OUT/m2b/blocks.tsv" > "$OUT/blocks-count.txt" 2> /dev/null || true
+  ( cd "$OUT" && tar cJf "$r/a-results.tar.xz" --exclude='m2b/archive' --exclude='m2b/tmp' --exclude='m2b/windows' --exclude='m2b/blocks.tsv' -- m2b/csv time-* ./*.txt ./*.tsv 2> /dev/null || true )
+  for l in coordinator worker setup chain balanced beside; do tail -c 6000 "$W/log/$l.log" 2> /dev/null | gzip > "$r/a-log-$l.gz" || true; done
+  ( cd "$W/log" && tar cJf "$r/b-tests.tar.xz" -- native-*.log zisk-verify-*.log 2> /dev/null || true )
+  [ ! -f "$OUT/m2b/windows/chain-window-8.proof" ] || cp "$OUT/m2b/windows/chain-window-8.proof" "$r/c-fold-8.proof"
   ls -l "$r"
 }
 
 stages=("$@")
 [ ${#stages[@]} -gt 0 ] || fail "usage: run.sh <stage>... (see the header)"
-[ "${stages[0]}" != all ] || stages=(install node elf setup start leaves chain balanced swap beside bits folders verify pack)
+[ "${stages[0]}" != all ] || stages=(install node elf setup start leaves swap beside bits chain balanced folders verify pack)
 rc=0
 for s in "${stages[@]}"; do
   say "== $s"

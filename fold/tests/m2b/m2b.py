@@ -9,6 +9,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -22,6 +23,7 @@ import plan
 
 UA = {"User-Agent": "Rome Protocol rome@romeprotocol.com"}
 LEAF_CAP = 1 << 20
+FOLD_SIZE_BOUND = 405_000  # the bound of the design's section 6 rule 4 under BLAKE3 (the sidecar's own cap is 1 MiB)
 
 
 def sha256_file(p):
@@ -184,7 +186,8 @@ def cmd_folds(a):
                             "total_s": round(sum(r["wall_s"] for r in sub), 2), "median_s": round(plan.median([r["wall_s"] for r in sub]), 4) if sub else None,
                             "p99_s": round(plan.percentile([r["wall_s"] for r in sub], 0.99), 4) if sub else None,
                             "max_s": round(max(r["wall_s"] for r in sub), 4) if sub else None,
-                            "proof_bytes": src.stat().st_size if src.exists() else None})
+                            "proof_bytes": src.stat().st_size if src.exists() else None,
+                            "over_size_bound": src.stat().st_size > FOLD_SIZE_BOUND if src.exists() else None})
         if failed:
             summary.append({"shape": shape, "window": n, "ok": False, "error": rows[-1].get("err", f"rc {rows[-1]['rc']}")})
         if walls:
@@ -265,7 +268,7 @@ class Sampler:
             self.p.terminate()
 
 
-def leaf_prove(a, tag, i, lock_fd):
+def leaf_prove(a, tag, i, lock_fd, inp=None):
     """One leaf proof under the prover lock, as the builder takes it. Returns the row; wait_s is the time to get the lock."""
     out = Path(a.out) / "tmp" / f"{tag}-leaf{i}.stark"
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -273,7 +276,7 @@ def leaf_prove(a, tag, i, lock_fd):
     fcntl.flock(lock_fd, fcntl.LOCK_EX)
     t1 = time.time()
     try:
-        p = subprocess.run(["cargo-zisk", "remote", "prove", "-e", a.elf, "-i", a.input, "-o", str(out), "--timeout", "1800"], capture_output=True, text=True)
+        p = subprocess.run(["cargo-zisk", "remote", "prove", "-e", a.elf, "-i", inp or a.input, "-o", str(out), "--timeout", "1800"], capture_output=True, text=True)
     finally:
         t2 = time.time()
         fcntl.flock(lock_fd, fcntl.LOCK_UN)
@@ -314,7 +317,7 @@ def cmd_beside(a):
     # warm: one leaf, so the first timed one does not pay the worker's first start
     leaf_prove(a, "warm", 0, lock_fd)
 
-    def phase(name, k, mode, n_leaves):
+    def phase(name, k, mode, n_leaves, inp=None):
         # A race folds back to back for as long as the leaves last (a chain of up to 2,400 leaves is 2,399 folds).
         steps, leaf_sha = folds_for(k, n_leaves, 2400 if mode == "race" else None)
         folds, frows, lrows = {}, [], []
@@ -323,7 +326,8 @@ def cmd_beside(a):
         stop = threading.Event()
 
         def next_fold():
-            if idx[0] >= len(steps):
+            """Runs the next fold; returns its row, or None when the plan is used up or a fold failed (the next one would lack its input)."""
+            if idx[0] >= len(steps) or (frows and frows[-1]["rc"] != 0):
                 return None
             f = steps[idx[0]]
             idx[0] += 1
@@ -343,10 +347,15 @@ def cmd_beside(a):
             th.start()
         for i in range(1, n_leaves + 1):
             tick = time.time()
-            lrows.append(leaf_prove(a, name, i, lock_fd))
+            lrows.append(leaf_prove(a, name, i, lock_fd, inp))
+            if lrows[-1]["rc"] != 0:
+                break
             if mode == "serial":
                 for _ in range(k + 1):
-                    next_fold()
+                    if next_fold() is None:
+                        break
+                if frows and frows[-1]["rc"] != 0:
+                    break
             elif mode == "race":
                 time.sleep(max(0.0, a.interval - (time.time() - tick)))
         stop.set()
@@ -357,30 +366,62 @@ def cmd_beside(a):
         write_csv(Path(a.out) / "csv" / f"beside-{name}-folds.csv", frows)
         ok = [r for r in lrows if r["rc"] == 0]
         fk = [r["wall_s"] for r in frows if r["rc"] == 0]
-        s = {"phase": name, "mode": mode, "k": k, "leaves": len(ok), "leaf_failed": len(lrows) - len(ok),
+        wait_max = round(max(r["wait_s"] for r in ok), 3) if ok else None
+        fold_max = round(max(fk), 3) if fk else None
+        s = {"phase": name, "mode": mode, "k": k, "leaves": len(ok), "leaf_failed": len(lrows) - len(ok), "stopped_early": len(lrows) < n_leaves,
+             "input_bytes": os.path.getsize(inp or a.input),
              "leaf_p50_s": round(plan.median([r["prove_s"] for r in ok]), 3) if ok else None,
              "leaf_p99_s": round(plan.percentile([r["prove_s"] for r in ok], 0.99), 3) if ok else None,
-             "leaf_wait_max_s": round(max(r["wait_s"] for r in ok), 3) if ok else None,
+             "leaf_wait_max_s": wait_max,
              "leaf_wait_p50_s": round(plan.median([r["wait_s"] for r in ok]), 3) if ok else None,
              "folds": len(fk), "fold_failed": len(frows) - len(fk), "fold_median_s": round(plan.median(fk), 3) if fk else None,
-             "fold_max_s": round(max(fk), 3) if fk else None, "gpu_peak_mib": sampler.peak(t_start, t_end)}
+             "fold_max_s": fold_max, "gpu_peak_mib": sampler.peak(t_start, t_end)}
+        if mode == "race":
+            # The row's claim: a leaf due during a fold waits at most one fold.
+            s["leaf_waits_at_most_one_fold"] = wait_max is not None and fold_max is not None and wait_max <= fold_max
         summary.append(s)
         print(json.dumps(s), flush=True)
+        if mode == "race":
+            print(f"{name}: leaf wait max {wait_max} s against fold max {fold_max} s: {'at most one fold' if s['leaf_waits_at_most_one_fold'] else 'MORE THAN ONE FOLD'}", flush=True)
 
     phase("alone", 0, "alone", a.leaves)
     for k in [int(x) for x in a.ks.split(",")]:
         phase(f"serial-k{k}", k, "serial", a.leaves)
+    # One leaf right after a fold with the sampler on: the heaviest real input there is (--heavy-input, else the probe), its GPU memory peak in the row.
+    phase("heavy-k1", 1, "serial", a.heavy_leaves, a.heavy_input or None)
     phase("race-k1", 1, "race", a.race_leaves)
     sampler.stop()
     Path(a.out, "csv").mkdir(parents=True, exist_ok=True)
     Path(a.out, "csv", "beside-summary.json").write_text(json.dumps({"idle_loaded_mib": idle, "phases": summary}, indent=1))
-    sys.exit(0 if all(s["leaf_failed"] == 0 and s["fold_failed"] == 0 for s in summary) else 1)
+    sys.exit(0 if all(s["leaf_failed"] == 0 and s["fold_failed"] == 0 and not s["stopped_early"] for s in summary) else 1)
 
 
 # ---- soundness terms ------------------------------------------------------------------------------------------------------------------
 
+BORROW = re.compile(r"starkinfo.*vadcop_final|vadcop_final.*starkinfo", re.I)
+
+
+def fold_starkinfo(a, root, vg_sha):
+    """What the fold's recurser verifies under: the line of the setup log that says it borrows vadcop_final's starkinfo, or its own starkinfo files under the
+    setup's recurser folder (their level is then the fold's). Returns (evidence text or None, the levels of the recurser's own starkinfo files)."""
+    own, evidence = [], None
+    if a.setup_log and Path(a.setup_log).is_file():
+        for line in Path(a.setup_log).read_text(errors="replace").splitlines():
+            if BORROW.search(line):
+                evidence = "setup log: " + line.strip()[:200]
+                break
+    if a.setup_home:
+        for p in sorted((Path(a.setup_home) / "recurser").rglob("*starkinfo.json")):
+            info = json.loads(p.read_text())
+            if "security" in info and "evMap" in info and isinstance(info["starkStruct"]["numQueries"], int):
+                own.append({"file": str(p.relative_to(a.setup_home)), "level_bits": round(plan.level_bits(info)["level"], 1), "same_as_vadcop_final": sha256_file(p) == vg_sha})
+    if own and evidence is None and all(o["same_as_vadcop_final"] for o in own):
+        evidence = "the recurser's starkinfo file is vadcop_final's (same SHA-256)"
+    return evidence, own
+
+
 def cmd_bits(a):
-    rows, skipped = [], []
+    rows, skipped, no_evmap = [], [], []
     root = Path(a.proving_key).resolve()
     for p in sorted(root.rglob("*.starkinfo.json")):
         info = json.loads(p.read_text())
@@ -388,24 +429,31 @@ def cmd_bits(a):
         if "security" not in info or not isinstance(info["starkStruct"]["numQueries"], int):
             skipped.append(p.name)
             continue
-        lv = plan.level_bits(info)
+        try:
+            lv = plan.level_bits(info)
+        except ValueError as e:
+            no_evmap.append(f"{p.name}: {e}")
+            continue
         s = info["starkStruct"]
         c = plan.commit_bits(info)
         rows.append({"file": str(p.relative_to(root)), "rate_log2": s["nBitsExt"] - s["nBits"], "domain_log2": s["nBitsExt"], "queries": s["numQueries"],
-                     "grinding": s["grindingBitsQueries"], "delta": round(info["security"]["proximityParameter"], 4), "m": c["m"], "query_bits": round(lv["query"], 1),
-                     "commit_bits": round(lv["commit"], 1), "level_bits": round(lv["level"], 1)})
+                     "grinding": s["grindingBitsQueries"], "delta": round(info["security"]["proximityParameter"], 4), "m": c["m"], "batch": c["batch"],
+                     "query_bits": round(lv["query"], 1), "commit_bits": round(lv["commit"], 1), "level_bits": round(lv["level"], 1)})
     if not rows:
-        sys.exit(f"FAIL: no starkinfo files under {a.proving_key}")
-    a.proving_key = str(root)
+        sys.exit(f"FAIL: no usable starkinfo files under {a.proving_key}: {no_evmap}")
     write_csv(Path(a.out) / "csv" / "starkinfo-bits.csv", rows)
+    vgp = next(root.rglob("vadcop_final.starkinfo.json"), None)
     vg = [r for r in rows if r["file"].endswith("vadcop_final.starkinfo.json")]
     leaf_min = min(r["level_bits"] for r in rows)
-    fold_level = vg[0]["level_bits"] if vg else None
-    res = {"files": len(rows), "skipped": skipped, "leaf_levels_min": leaf_min, "leaf_levels_max": max(r["level_bits"] for r in rows), "query_min": min(r["query_bits"] for r in rows),
-           "commit_min": min(r["commit_bits"] for r in rows), "fold_level_vadcop_final": fold_level,
-           "fold_at_least_leaf_min": bool(vg) and fold_level >= leaf_min}
+    evidence, own = fold_starkinfo(a, root, sha256_file(vgp) if vgp else "")
+    fold_level = (min(o["level_bits"] for o in own) if own else vg[0]["level_bits"]) if (vg and (own or evidence)) else None
+    res = {"files": len(rows), "skipped": skipped, "no_evmap": no_evmap, "leaf_levels_min": leaf_min, "leaf_levels_max": max(r["level_bits"] for r in rows),
+           "query_min": min(r["query_bits"] for r in rows), "commit_min": min(r["commit_bits"] for r in rows), "fold_level": fold_level,
+           "fold_starkinfo_evidence": evidence, "recurser_starkinfo_files": own, "fold_at_least_leaf_min": fold_level is not None and fold_level >= leaf_min,
+           "bound": "BCIKS20 theorem 1.2 proximity gap with the batched-FRI factor l = len(evMap) (correlated agreement over a curve of degree l)"}
     Path(a.out, "csv", "starkinfo-bits.json").write_text(json.dumps(res, indent=1))
     print(json.dumps(res))
+    sys.exit(0 if not no_evmap and evidence else 1)
 
 
 # ---- the folder the tests read ----------------------------------------------------------------------------------------------------------
@@ -471,6 +519,8 @@ def main():
     p.add_argument("--leaves", type=int, default=100)
     p.add_argument("--ks", default="1,2")
     p.add_argument("--race-leaves", type=int, default=60)
+    p.add_argument("--heavy-input", default="")
+    p.add_argument("--heavy-leaves", type=int, default=5)
     p.add_argument("--interval", type=float, default=7.0)
     p.set_defaults(f=cmd_beside)
 
@@ -486,6 +536,8 @@ def main():
 
     p = common(sub.add_parser("bits"))
     p.add_argument("--proving-key", required=True)
+    p.add_argument("--setup-log", default="")
+    p.add_argument("--setup-home", default="")
     p.set_defaults(f=cmd_bits)
 
     a = ap.parse_args()

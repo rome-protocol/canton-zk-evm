@@ -37,6 +37,7 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - run: python3 -m unittest discover -s fold/tests/m2b -p 'test_*.py' -v
       - run: node --check fold/tests/m2b/wasm_verify.mjs
+      - run: fold/tests/m2b/run_check.sh
 
   # The renderer the circuit check uses (tests/recurser_check.sh, on a CPU host with ZisK).
   render:
