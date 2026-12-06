@@ -92,8 +92,9 @@ def main(argv) -> int:
     rem.add_argument("genesis", type=Path)
     chk = sub.add_parser("check", parents=[values])
     chk.add_argument("genesis", type=Path)
-    chk.add_argument("--present", action="store_true")
-    chk.add_argument("--absent", action="store_true")
+    where = chk.add_mutually_exclusive_group()
+    where.add_argument("--present", action="store_true")
+    where.add_argument("--absent", action="store_true")
     chk.add_argument("--base", type=Path)
     a = ap.parse_args(argv)
     try:

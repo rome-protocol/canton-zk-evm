@@ -158,6 +158,37 @@ class Fields(unittest.TestCase):
         self.path.write_text("{}")
         self.assertNotEqual(run("check", self.path)[0], 0)
 
+    def test_add_refuses_when_a_misspelled_key_is_already_in_config(self):
+        g = self.doc()
+        g["config"]["ostia_mldsa"] = SETTINGS
+        self.path.write_text(json.dumps(g, indent=2) + "\n")
+        before = self.path.read_text()
+        code, _, err = run("add", self.path, *ARGS)
+        self.assertNotEqual(code, 0)
+        self.assertIn("ostia_mldsa", err)
+        self.assertEqual(self.path.read_text(), before)
+
+    def test_add_and_remove_keep_the_file_mode(self):
+        for mode in (0o644, 0o600):
+            self.path.chmod(mode)
+            run("add", self.path, *ARGS)
+            self.assertEqual(self.path.stat().st_mode & 0o777, mode)
+            run("remove", self.path)
+            self.assertEqual(self.path.stat().st_mode & 0o777, mode)
+
+    def test_check_against_a_base_refuses_a_base_that_has_the_field(self):
+        run("add", self.path, *ARGS)
+        base = Path(self.dir.name) / "base.json"
+        base.write_text(self.path.read_text())
+        code, _, err = run("check", self.path, "--base", base)
+        self.assertNotEqual(code, 0)
+        self.assertIn("base", err)
+
+    def test_present_and_absent_together_are_refused_as_arguments(self):
+        code, _, err = run("check", self.path, "--present", "--absent")
+        self.assertEqual(code, 2)
+        self.assertIn("not allowed with", err)
+
     def test_a_failed_write_leaves_the_file_as_it_was(self):
         before = self.path.read_text()
         code, _, _ = run("add", self.path, "--time", "x", *ARGS[2:])

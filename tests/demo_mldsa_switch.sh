@@ -43,7 +43,8 @@ NETREPO=$WORK/repo   # the scripts of the repository with the node image as reth
 VECTORS=${CZE_MLDSA_VECTORS:-$ROOT/node/stub-mldsa/vectors/mldsa.json}
 KIND=${CZE_MLDSA_KIND:-invalid}
 T_SECONDS=${CZE_MLDSA_T_SECONDS:-300}
-SETTINGS=(--base44 39168 --base65 65720 --per-word 42)   # the provisional gas of the design; the vectors file holds the same
+# The gas settings are the vectors file's own, so that a swap of the file cannot leave the demo on other numbers.
+SETTINGS=(--base44 "$(jq -er .settings.base44 "$VECTORS")" --base65 "$(jq -er .settings.base65 "$VECTORS")" --per-word "$(jq -er .settings.perWord "$VECTORS")")
 ZISK_DIR=${ZISK_DIR:-$HOME/.zisk}
 ZISKEMU=${CZE_ZISKEMU:-$ZISK_DIR/bin/ziskemu}
 umask 077
@@ -284,7 +285,6 @@ switch_program() {
   is "$(printf '%d' "$(rpc eth_blockNumber | jq -r .)")" "$head" "reth's head at the switch to $label"
   echo "c. ostiaMlDsa (time $t) goes into the genesis copy, and reth restarts on its data, on the node image"
   "$FIELDS" add "$CZE_STATE_DIR/genesis.json" --time "$t" "${SETTINGS[@]}" >/dev/null
-  chmod 644 "$CZE_STATE_DIR/genesis.json"
   CUR_T=$t
   "$FIELDS" check "$CZE_STATE_DIR/genesis.json" --present --time "$t" "${SETTINGS[@]}" --base "$WORK/genesis.before-field.json" >/dev/null
   docker stop -t 60 "${RETH_CONTAINER:-cze-reth}" >/dev/null
@@ -347,7 +347,7 @@ if [ "${CZE_MLDSA_NO_EMULATOR:-0}" != 1 ] && [ ! -s "$ELF" ]; then
   [ -x "$ZISKEMU" ] || fail "the emulator $ZISKEMU is not there: install ZisK (tests/demo_zisk_cpu_install.sh) or set CZE_ZISKEMU, or CZE_MLDSA_NO_EMULATOR=1 to leave step 5 out"
   cp "$CZE_STATE_DIR/genesis.json" "$WORK/genesis.with-field.json"
   build_elf "$WORK/genesis.with-field.json" > "$WORK/elf-build.log" 2>&1 &
-  ELF_PID=$!
+  ELF_PID=$!; pids+=("$ELF_PID")
 fi
 
 # The inputs of the emulator step: the block, its execution witness and the chain's genesis copy, taken as soon as the block is reth's head.
