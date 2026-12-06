@@ -9,8 +9,8 @@ import fcntl
 import hashlib
 import json
 import os
-import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -64,6 +64,21 @@ def write_csv(path, rows):
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
         w.writeheader()
         w.writerows(rows)
+
+
+FOLD_FIELDS = ["tag", "k", "wall_s", "rc", "bytes", "err"]
+
+
+def append_csv(path, row):
+    """One fold's row, written as the fold completes (a cut run keeps every row it got to)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    new = not path.exists()
+    with open(path, "a", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=FOLD_FIELDS, restval="")
+        if new:
+            w.writeheader()
+        w.writerow(row)
 
 
 def load_blocks(work):
@@ -146,56 +161,87 @@ def run_fold(a, env, f, resolve, tag):
     return row, sha
 
 
+class Cut(BaseException):
+    """SIGTERM or Ctrl-C during the folds: the rows and windows done so far are kept and the summary is written."""
+
+
+def window_row(shape, w, real, rows, k, proof):
+    sub = [r for r in rows if r["k"] <= k and r["rc"] == 0]
+    return {"shape": shape, "window": w, "real_leaves": plan.real_in_window(real, w), "folds": len(sub), "ok": len(sub) == k,
+            "total_s": round(sum(r["wall_s"] for r in sub), 2), "median_s": round(plan.median([r["wall_s"] for r in sub]), 4) if sub else None,
+            "p99_s": round(plan.percentile([r["wall_s"] for r in sub], 0.99), 4) if sub else None,
+            "max_s": round(max(r["wall_s"] for r in sub), 4) if sub else None,
+            "proof_bytes": proof.stat().st_size, "over_size_bound": proof.stat().st_size > FOLD_SIZE_BOUND}
+
+
 def cmd_folds(a):
     blocks = load_blocks(a.out)
     real = len(blocks)
     windows = sorted({int(x) for x in a.windows.split(",")})
     env = fold_env(a)
-    summary = []
+    summary, cut = [], False
+    spath = Path(a.out) / "csv" / f"folds-summary-{a.shape}.json"
+
+    def flush():
+        spath.parent.mkdir(parents=True, exist_ok=True)
+        spath.write_text(json.dumps(summary, indent=1))
+
+    def on_signal(_sig, _frame):
+        raise Cut()
+
+    signal.signal(signal.SIGTERM, on_signal)
     runs = [(a.shape, max(windows), windows)] if a.shape == "chain" else [("balanced", n, [n]) for n in windows]
-    a.keep, a.keep_k = True, set()
-    for shape, n, keep in runs:
-        hashes = plan.window_hashes([b["hash"] for b in blocks], n)
-        leaf_sha = [blocks[i % real]["sha"] for i in range(n)]
-        steps = free_inputs(a.zk_fold, shape, hashes)
-        a.keep_k = {plan.chain_fold_for_window(w) for w in keep} if shape == "chain" else {len(steps)}
-        folds, rows, failed = {}, [], False
+    a.keep = True
+    try:
+        for shape, n, keep in runs:
+            hashes = plan.window_hashes([b["hash"] for b in blocks], n)
+            leaf_sha = [blocks[i % real]["sha"] for i in range(n)]
+            steps = free_inputs(a.zk_fold, shape, hashes)
+            # fold index -> window it completes: a window's proof and row are kept the moment its fold is done
+            done_at = {plan.chain_fold_for_window(w) if shape == "chain" else len(steps): w for w in keep}
+            a.keep_k = set(done_at)
+            folds, rows, failed = {}, [], False
+            tag = f"{shape}-{n}"
+            csv_path = Path(a.out) / "csv" / f"folds-{tag}.csv"
+            csv_path.unlink(missing_ok=True)
 
-        def resolve(op, folds=folds, leaf_sha=leaf_sha):
-            kind, i = op.split(":")
-            return f"leaf:{leaf_sha[int(i) - 1]}" if kind == "leaf" else f"fold:{folds[int(i)]}"
+            def resolve(op, folds=folds, leaf_sha=leaf_sha):
+                kind, i = op.split(":")
+                return f"leaf:{leaf_sha[int(i) - 1]}" if kind == "leaf" else f"fold:{folds[int(i)]}"
 
-        tag = f"{shape}-{n}"
-        for f in steps:
-            row, sha = run_fold(a, env, f, resolve, tag)
-            rows.append(row)
-            if not sha:
-                failed = True
+            try:
+                for f in steps:
+                    row, sha = run_fold(a, env, f, resolve, tag)
+                    rows.append(row)
+                    append_csv(csv_path, row)
+                    if not sha:
+                        failed = True
+                        break
+                    folds[f.k] = sha
+                    w = done_at.get(f.k)
+                    if w is not None:
+                        src = Path(a.out) / "windows" / f"{tag}-fold{f.k}.proof"
+                        dst = Path(a.out) / "windows" / f"{shape}-window-{w}.proof"
+                        shutil.copyfile(src, dst)
+                        summary.append(window_row(shape, w, real, rows, f.k, dst))
+                        flush()
+            except (Cut, KeyboardInterrupt):
+                cut = True
+            walls = [r["wall_s"] for r in rows if r["rc"] == 0]
+            finished = {s_["window"] for s_ in summary if s_["shape"] == shape}
+            for w in keep:
+                if w not in finished:
+                    err = "cut by a signal" if cut else (rows[-1].get("err") or f"rc {rows[-1]['rc']}") if rows else "no fold ran"
+                    summary.append({"shape": shape, "window": w, "ok": False, "folds": len(walls), "error": err})
+            flush()
+            if walls:
+                print(f"{tag}: {len(walls)} folds, median {plan.median(walls):.3f} s, p99 {plan.percentile(walls, 0.99):.3f} s, max {max(walls):.3f} s", flush=True)
+            if cut:
                 break
-            folds[f.k] = sha
-        write_csv(Path(a.out) / "csv" / f"folds-{tag}.csv", rows)
-        walls = [r["wall_s"] for r in rows if r["rc"] == 0]
-        for w in keep:
-            k = plan.chain_fold_for_window(w) if shape == "chain" else len(steps)
-            sub = [r for r in rows if r["k"] <= k and r["rc"] == 0]
-            done = len(sub) == k
-            src = Path(a.out) / "windows" / f"{tag}-fold{k}.proof"
-            if done and src.exists():
-                shutil.copyfile(src, Path(a.out) / "windows" / f"{shape}-window-{w}.proof")
-            summary.append({"shape": shape, "window": w, "real_leaves": plan.real_in_window(real, w), "folds": len(sub), "ok": done,
-                            "total_s": round(sum(r["wall_s"] for r in sub), 2), "median_s": round(plan.median([r["wall_s"] for r in sub]), 4) if sub else None,
-                            "p99_s": round(plan.percentile([r["wall_s"] for r in sub], 0.99), 4) if sub else None,
-                            "max_s": round(max(r["wall_s"] for r in sub), 4) if sub else None,
-                            "proof_bytes": src.stat().st_size if src.exists() else None,
-                            "over_size_bound": src.stat().st_size > FOLD_SIZE_BOUND if src.exists() else None})
-        if failed:
-            summary.append({"shape": shape, "window": n, "ok": False, "error": rows[-1].get("err", f"rc {rows[-1]['rc']}")})
-        if walls:
-            print(f"{tag}: {len(walls)} folds, median {plan.median(walls):.3f} s, p99 {plan.percentile(walls, 0.99):.3f} s, max {max(walls):.3f} s", flush=True)
-    path = Path(a.out) / "csv" / f"folds-summary-{a.shape}.json"
-    path.write_text(json.dumps(summary, indent=1))
+    finally:
+        flush()
     print(json.dumps(summary))
-    sys.exit(0 if all(s.get("ok", False) for s in summary) else 1)
+    sys.exit(0 if not cut and all(s_.get("ok", False) for s_ in summary) else 1)
 
 
 # ---- kinds swapped --------------------------------------------------------------------------------------------------------------------
@@ -369,7 +415,7 @@ def cmd_beside(a):
         wait_max = round(max(r["wait_s"] for r in ok), 3) if ok else None
         fold_max = round(max(fk), 3) if fk else None
         s = {"phase": name, "mode": mode, "k": k, "leaves": len(ok), "leaf_failed": len(lrows) - len(ok), "stopped_early": len(lrows) < n_leaves,
-             "input_bytes": os.path.getsize(inp or a.input),
+             "input_bytes": os.path.getsize(inp or a.input), "input_is_probe": sha256_file(inp or a.input) == sha256_file(a.input),
              "leaf_p50_s": round(plan.median([r["prove_s"] for r in ok]), 3) if ok else None,
              "leaf_p99_s": round(plan.percentile([r["prove_s"] for r in ok], 0.99), 3) if ok else None,
              "leaf_wait_max_s": wait_max,
@@ -389,6 +435,8 @@ def cmd_beside(a):
         phase(f"serial-k{k}", k, "serial", a.leaves)
     # One leaf right after a fold with the sampler on: the heaviest real input there is (--heavy-input, else the probe), its GPU memory peak in the row.
     phase("heavy-k1", 1, "serial", a.heavy_leaves, a.heavy_input or None)
+    if summary[-1]["input_is_probe"]:
+        print("heavy-k1: its input is the probe, a light block: the memory of a HEAVY leaf right after a fold is NOT measured (pass M2B_HEAVY)", flush=True)
     phase("race-k1", 1, "race", a.race_leaves)
     sampler.stop()
     Path(a.out, "csv").mkdir(parents=True, exist_ok=True)
@@ -398,26 +446,34 @@ def cmd_beside(a):
 
 # ---- soundness terms ------------------------------------------------------------------------------------------------------------------
 
-BORROW = re.compile(r"starkinfo.*vadcop_final|vadcop_final.*starkinfo", re.I)
+FOLD_EVIDENCE = ("a fold is accepted through zisk_verifier::verify (sidecar/src/fold.rs:55; fold_outputs in fold/tests/real_fold.rs), which picks the verifier by the "
+                 "proof's family and compressed flag (verifier/src/verifier.rs:291-306 at ZisK 64a1f16): a BLAKE3 fold goes to blake3/vadcop_final.rs, with only the root "
+                 "changed, so the soundness level verifyFold gets for a fold is vadcop_final's; the setup writes no starkinfo into the recurser's folder "
+                 "(recurser/src/setup/proving_key.rs:235-236)")
 
 
-def fold_starkinfo(a, root, vg_sha):
-    """What the fold's recurser verifies under: the line of the setup log that says it borrows vadcop_final's starkinfo, or its own starkinfo files under the
-    setup's recurser folder (their level is then the fold's). Returns (evidence text or None, the levels of the recurser's own starkinfo files)."""
-    own, evidence = [], None
-    if a.setup_log and Path(a.setup_log).is_file():
-        for line in Path(a.setup_log).read_text(errors="replace").splitlines():
-            if BORROW.search(line):
-                evidence = "setup log: " + line.strip()[:200]
-                break
-    if a.setup_home:
-        for p in sorted((Path(a.setup_home) / "recurser").rglob("*starkinfo.json")):
+def fold_starkinfo(a):
+    """Returns (evidence, the recurser's own usable starkinfo files with their levels, its starkinfo files that cannot be read). The setup is not expected
+    to write any starkinfo into the recurser's folder, so the folder is checked at run time: with none, the level is vadcop_final's (FOLD_EVIDENCE); with
+    readable ones, theirs; a file that cannot be read, or no recurser folder to look in, leaves the level unknown."""
+    rec = Path(a.setup_home) / "recurser" if a.setup_home else None
+    if rec is None or not rec.is_dir():
+        return None, [], ["no recurser folder under the setup home"]
+    own, unread = [], []
+    for p in sorted(rec.rglob("*starkinfo*")):
+        if not p.is_file():
+            continue
+        rel = str(p.relative_to(a.setup_home))
+        try:
             info = json.loads(p.read_text())
-            if "security" in info and "evMap" in info and isinstance(info["starkStruct"]["numQueries"], int):
-                own.append({"file": str(p.relative_to(a.setup_home)), "level_bits": round(plan.level_bits(info)["level"], 1), "same_as_vadcop_final": sha256_file(p) == vg_sha})
-    if own and evidence is None and all(o["same_as_vadcop_final"] for o in own):
-        evidence = "the recurser's starkinfo file is vadcop_final's (same SHA-256)"
-    return evidence, own
+            if not isinstance(info["starkStruct"]["numQueries"], int) or "security" not in info:
+                raise ValueError("not a single-stage starkinfo")
+            own.append({"file": rel, "level_bits": round(plan.level_bits(info)["level"], 1)})
+        except (ValueError, KeyError, TypeError, OSError):
+            unread.append(rel)
+    if own:
+        return "the recurser's own starkinfo files are used", own, unread
+    return (None if unread else FOLD_EVIDENCE), own, unread
 
 
 def cmd_bits(a):
@@ -442,18 +498,17 @@ def cmd_bits(a):
     if not rows:
         sys.exit(f"FAIL: no usable starkinfo files under {a.proving_key}: {no_evmap}")
     write_csv(Path(a.out) / "csv" / "starkinfo-bits.csv", rows)
-    vgp = next(root.rglob("vadcop_final.starkinfo.json"), None)
     vg = [r for r in rows if r["file"].endswith("vadcop_final.starkinfo.json")]
     leaf_min = min(r["level_bits"] for r in rows)
-    evidence, own = fold_starkinfo(a, root, sha256_file(vgp) if vgp else "")
-    fold_level = (min(o["level_bits"] for o in own) if own else vg[0]["level_bits"]) if (vg and (own or evidence)) else None
+    evidence, own, unread = fold_starkinfo(a)
+    fold_level = min(o["level_bits"] for o in own) if own else (vg[0]["level_bits"] if vg and evidence else None)
     res = {"files": len(rows), "skipped": skipped, "no_evmap": no_evmap, "leaf_levels_min": leaf_min, "leaf_levels_max": max(r["level_bits"] for r in rows),
            "query_min": min(r["query_bits"] for r in rows), "commit_min": min(r["commit_bits"] for r in rows), "fold_level": fold_level,
-           "fold_starkinfo_evidence": evidence, "recurser_starkinfo_files": own, "fold_at_least_leaf_min": fold_level is not None and fold_level >= leaf_min,
+           "fold_starkinfo_evidence": evidence, "recurser_starkinfo_files": own, "recurser_starkinfo_unreadable": unread, "fold_at_least_leaf_min": fold_level is not None and fold_level >= leaf_min,
            "bound": "BCIKS20 theorem 1.2 proximity gap with the batched-FRI factor l = len(evMap) (correlated agreement over a curve of degree l)"}
     Path(a.out, "csv", "starkinfo-bits.json").write_text(json.dumps(res, indent=1))
     print(json.dumps(res))
-    sys.exit(0 if not no_evmap and evidence else 1)
+    sys.exit(0 if not no_evmap and res["fold_at_least_leaf_min"] else 1)
 
 
 # ---- the folder the tests read ----------------------------------------------------------------------------------------------------------
@@ -536,7 +591,6 @@ def main():
 
     p = common(sub.add_parser("bits"))
     p.add_argument("--proving-key", required=True)
-    p.add_argument("--setup-log", default="")
     p.add_argument("--setup-home", default="")
     p.set_defaults(f=cmd_bits)
 

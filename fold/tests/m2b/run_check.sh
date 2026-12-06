@@ -38,4 +38,16 @@ rc=0
 bash "$T/fold/tests/m2b/run.sh" bits pack > "$T/out3" 2>&1 || rc=$?
 [ "$rc" = 1 ] || { cat "$T/out3"; echo "FAIL: a failed bits stage gave exit $rc"; exit 1; }
 grep -q "== pack" "$T/out3" || { cat "$T/out3"; echo "FAIL: pack did not run after a failed bits stage"; exit 1; }
+# 4. start: the worker registers but `remote setup --aggregation` fails: the stage fails and the run stops there (it is not carried by the later `return 0`).
+mkdir -p "$W/setup/run-1/home" "$W/setup/run-1/programs"
+printf '#!/bin/sh\nexec "$@"\n' > "$T/bin/setsid"
+printf '#!/bin/sh\nexit 0\n' > "$T/bin/zisk-coordinator"
+printf '#!/bin/sh\necho "Registration accepted"\n' > "$T/bin/zisk-worker"
+printf '#!/bin/sh\nexit 1\n' > "$T/bin/cargo-zisk"
+chmod +x "$T/bin/setsid" "$T/bin/zisk-coordinator" "$T/bin/zisk-worker" "$T/bin/cargo-zisk"
+rc=0
+bash "$T/fold/tests/m2b/run.sh" start leaves > "$T/out4" 2>&1 || rc=$?
+[ "$rc" = 1 ] || { cat "$T/out4"; echo "FAIL: a failed remote setup gave exit $rc"; exit 1; }
+grep -q "stage start FAILED" "$T/out4" || { cat "$T/out4"; echo "FAIL: no 'stage start FAILED' line"; exit 1; }
+! grep -q "== leaves" "$T/out4" || { cat "$T/out4"; echo "FAIL: the run went on after the start stage failed"; exit 1; }
 echo "run_check: ok"

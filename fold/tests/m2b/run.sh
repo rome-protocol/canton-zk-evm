@@ -5,8 +5,10 @@
 # The M2b measurement of the fold circuit on real leaves of the live chain (fold/MEASUREMENTS.md), on a prover machine with a GPU and about 100 GB of
 # disk. One stage at a time, or `all`; each stage logs under $W/log and is safe to run again. The summary lines go to stdout, the rest to the logs.
 #
-# Usage: run.sh <stage>...      install node elf setup start leaves swap beside bits chain balanced folders verify pack     (all = every stage, in this order:
-#                               the gate rows (swap, beside, bits) come before the long chains)
+# Usage: run.sh <stage>...      install node elf setup start leaves swap beside bits chain folders_chain verify_chain balanced folders_balanced verify_balanced pack
+#                               (all = every stage, in this order: the gate rows (swap, beside, bits) come before the long chains, and the chain's folder and
+#                               verify rows before the balanced folds, so a cut in the balanced 2,400 does not lose them; `folders` and `verify` = both shapes.
+#                               The chain keeps every fold's row and each window's proof as the fold is done, so a cut run still packs what it got to.)
 # A stage that fails stops the script for install node elf setup start leaves; the others run on and the exit code is 1.
 # Environment (all but W have defaults):
 #   W               the work folder (required)
@@ -173,48 +175,58 @@ stage_beside() {
 }
 
 stage_bits() {
-  # The setup's own logs, to check that the fold's circuit takes vadcop_final's starkinfo (the fold's level is then vadcop_final's).
-  cat "$W/log/setup.log" "$W/setup/run-1/setup.log" > "$OUT/setup-lines.txt" 2> /dev/null || true
-  m2b bits --proving-key "$HOME/.zisk/provingKey" --setup-log "$OUT/setup-lines.txt" --setup-home "$(setup_home)" --out "$OUT/m2b" 2>&1 | tee "$W/log/bits.log"
+  # The fold's level is vadcop_final's (the verifier's choice, text in m2b.py) unless the setup left starkinfo of its own in the recurser's folder; the stage checks that.
+  m2b bits --proving-key "$HOME/.zisk/provingKey" --setup-home "$(setup_home)" --out "$OUT/m2b" 2>&1 | tee "$W/log/bits.log"
 }
 
-stage_folders() {
+folders_of() { # folders_of SHAPE WINDOWS DIR
   local sizes
-  sizes=$(echo "$WINDOWS" | tr ',' '\n' | sort -n | tail -n1)
+  sizes=$(echo "$2" | tr ',' '\n' | sort -n | tail -n1)
+  m2b folder --out "$OUT/m2b" --dest "$OUT/$3" --shape "$1" --windows "$2" --hashes "$sizes" \
+    --program-vk "$(pin FOLD_PROGRAM_VK)" --root-c "$(pin FOLD_LEAF_ROOT_C)" --fold-root "$(pin FOLD_ROOT)"
+}
+
+stage_folders_chain() { folders_of chain "$WINDOWS" real-chain; }
+stage_folders_balanced() { folders_of balanced "$BALANCED" real-balanced; }
+stage_folders() {
   local rc=0
-  m2b folder --out "$OUT/m2b" --dest "$OUT/real-chain" --shape chain --windows "$WINDOWS" --hashes "$sizes" \
-    --program-vk "$(pin FOLD_PROGRAM_VK)" --root-c "$(pin FOLD_LEAF_ROOT_C)" --fold-root "$(pin FOLD_ROOT)" || rc=1
-  m2b folder --out "$OUT/m2b" --dest "$OUT/real-balanced" --shape balanced --windows "$BALANCED" --hashes "$sizes" \
-    --program-vk "$(pin FOLD_PROGRAM_VK)" --root-c "$(pin FOLD_LEAF_ROOT_C)" --fold-root "$(pin FOLD_ROOT)" || rc=1
+  stage_folders_chain || rc=1
+  stage_folders_balanced || rc=1
   return "$rc"
 }
 
-stage_verify() {
-  local d rc=0 k vk
+# verify_of SHAPE DIR WINDOWS: the three Rust suites on the folder (ZisK's verifier, the sidecar's verifyFold, the explorer module's export), ZisK's own check of
+# each window's proof under the setup's fold key, and the explorer's WebAssembly module run in Node (the module's own runtime, not a browser).
+verify_of() {
+  local shape=$1 d=$2 k vk rc=0
   env_zisk
-  # The three Rust suites on each folder: ZisK's verifier (fold), the sidecar's verifyFold, the explorer module's export.
-  for d in real-chain real-balanced; do
-    say "native tests on $d"
-    ( cd "$SRC/fold" && ZK_FOLD_REAL=$OUT/$d cargo test --release --locked --test real_fold -- --nocapture ) > "$W/log/native-fold-$d.log" 2>&1 || rc=1
-    ( cd "$SRC/sidecar" && ZK_FOLD_REAL=$OUT/$d cargo test --release --locked --test fold_real -- --nocapture ) > "$W/log/native-sidecar-$d.log" 2>&1 || rc=1
-    ( cd "$SRC/explorer/verify" && ZK_FOLD_REAL=$OUT/$d cargo test --release --locked --features stark --test verify a_real_fold ) > "$W/log/native-explorer-$d.log" 2>&1 || rc=1
-    grep -h "^test \|verifyFold\|test result" "$W/log/native-fold-$d.log" "$W/log/native-sidecar-$d.log" "$W/log/native-explorer-$d.log" || true
-  done
-  # ZisK's own check of each window's proof under the setup's fold key.
+  say "native tests on $d"
+  ( cd "$SRC/fold" && ZK_FOLD_REAL=$OUT/$d cargo test --release --locked --test real_fold -- --nocapture ) > "$W/log/native-fold-$d.log" 2>&1 || rc=1
+  ( cd "$SRC/sidecar" && ZK_FOLD_REAL=$OUT/$d cargo test --release --locked --test fold_real -- --nocapture ) > "$W/log/native-sidecar-$d.log" 2>&1 || rc=1
+  ( cd "$SRC/explorer/verify" && ZK_FOLD_REAL=$OUT/$d cargo test --release --locked --features stark --test verify a_real_fold ) > "$W/log/native-explorer-$d.log" 2>&1 || rc=1
+  grep -h "^test \|verifyFold\|test result" "$W/log/native-fold-$d.log" "$W/log/native-sidecar-$d.log" "$W/log/native-explorer-$d.log" || true
   vk=$(find "$(setup_home)/recurser" -name recurser_aggregator.verkey.json | head -n1)
-  for k in $(echo "$WINDOWS" | tr ',' ' '); do
-    local f=$OUT/m2b/windows/chain-window-$k.proof t0
+  for k in $(echo "$3" | tr ',' ' '); do
+    local f=$OUT/m2b/windows/$shape-window-$k.proof t0
     [ -f "$f" ] || continue
     t0=$(date +%s.%N)
-    cargo-zisk verify -p "$f" --setup-vk "$vk" > "$W/log/zisk-verify-$k.log" 2>&1 || rc=1
-    awk -v a="$t0" -v b="$(date +%s.%N)" -v k="$k" 'BEGIN { printf "cargo-zisk verify window %s: %.0f ms\n", k, (b - a) * 1000 }' | tee -a "$OUT/zisk-verify.txt"
+    cargo-zisk verify -p "$f" --setup-vk "$vk" > "$W/log/zisk-verify-$shape-$k.log" 2>&1 || rc=1
+    awk -v a="$t0" -v b="$(date +%s.%N)" -v k="$k" -v s="$shape" 'BEGIN { printf "cargo-zisk verify %s window %s: %.0f ms\n", s, k, (b - a) * 1000 }' | tee -a "$OUT/zisk-verify.txt"
   done
-  # The explorer's WebAssembly module, run in Node (the module's own runtime, not a browser).
-  rustup target add wasm32-unknown-unknown > /dev/null 2>&1 || true
-  ( cd "$SRC/explorer/verify" && sh build.sh ) > "$W/log/wasm-build.log" 2>&1 || rc=1
-  for d in real-chain real-balanced; do
-    node "$here/wasm_verify.mjs" "$SRC/explorer/public/verify/zk_explorer_verify_stark.wasm" "$OUT/$d" 2>&1 | tee -a "$OUT/wasm-verify.txt" || rc=1
-  done
+  if [ ! -f "$W/wasm-built" ]; then
+    rustup target add wasm32-unknown-unknown > /dev/null 2>&1 || true
+    if ( cd "$SRC/explorer/verify" && sh build.sh ) > "$W/log/wasm-build.log" 2>&1; then : > "$W/wasm-built"; else rc=1; fi
+  fi
+  node "$here/wasm_verify.mjs" "$SRC/explorer/public/verify/zk_explorer_verify_stark.wasm" "$OUT/$d" 2>&1 | tee -a "$OUT/wasm-verify.txt" || rc=1
+  return "$rc"
+}
+
+stage_verify_chain() { verify_of chain real-chain "$WINDOWS"; }
+stage_verify_balanced() { verify_of balanced real-balanced "$BALANCED"; }
+stage_verify() {
+  local rc=0
+  stage_verify_chain || rc=1
+  stage_verify_balanced || rc=1
   return "$rc"
 }
 
@@ -235,7 +247,7 @@ stage_pack() {
 
 stages=("$@")
 [ ${#stages[@]} -gt 0 ] || fail "usage: run.sh <stage>... (see the header)"
-[ "${stages[0]}" != all ] || stages=(install node elf setup start leaves swap beside bits chain balanced folders verify pack)
+[ "${stages[0]}" != all ] || stages=(install node elf setup start leaves swap beside bits chain folders_chain verify_chain balanced folders_balanced verify_balanced pack)
 rc=0
 for s in "${stages[@]}"; do
   say "== $s"
