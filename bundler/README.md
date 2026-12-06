@@ -64,7 +64,7 @@ EXPLORER_URL=<the explorer> SIGNER_PRIVATE_KEYS=<the same keys> node main.mjs
 
 `runner/test/runner.test.mjs` runs the front door on a loopback port in front of a stand-in Rundler (pool, status, `debug_bundler_clearMempool`), a stand-in reth whose pool takes a replacement only at a fee at least 10% higher, a stand-in block builder that leaves a transaction out, and a stand-in explorer. It shows: debug and admin calls are refused and never reach Rundler; a left-out operation is dropped from the pool, the others waiting are put back and a mined one is left alone; the builder's waiting transaction is replaced by a self-transfer at a higher fee with the same nonce, and the next block takes it, so the nonce is free; the account gets the cool-down (600 s, then refused with `-32504`, then accepted again after it) and no other account and no sender does; nothing is touched for a transaction in a block, one with no reason, or one the explorer does not know; a failure before the pool changed charges nobody and is repeated without a second replacement; an operation Rundler refuses on the way back is tried again; and a restart keeps the ledger. `runner/test/signer.test.mjs` shows the signer makes the same signed transactions as foundry's `cast mktx`.
 
-**What these tests are not:** a run against the real Rundler and reth. The stand-ins follow Rundler's source at the pinned commit (the status call and its `pendingBundle`, `debug_bundler_clearMempool`, the `-32504` error code of ERC-4337), but the real run needs the image build (a Rust build, on a build machine) and a local network with the EntryPoint and an account deployed. It is the check after the deploy.
+**What these tests are not:** a run against the real Rundler and reth. The stand-ins follow Rundler's source at the pinned commit (the status call and its `pendingBundle`, `debug_bundler_clearMempool`, the `-32504` error code of ERC-4337). The real run (a left-out operation is dropped and its nonce freed, on the local network) cannot run yet: see "Not here yet".
 
 ## The drop rule
 
@@ -83,7 +83,7 @@ The rule holds no key and no address of any service: the explorer, reth, the sig
 
 ## Not here yet
 
-- A run of the runner against the real Rundler and reth, with a deployed EntryPoint and an account with our validator (see the end of "The runner").
+- **The local-network test** (a left-out operation is dropped and its nonce freed, with the real Rundler and reth, the EntryPoint and an account with our validator deployed). It cannot run yet, and the reason is not the machine size: Rundler simulates every operation with `debug_traceCall` over reth's HTTP, and the local network's HTTP set is `eth,net,web3,trace` (`network/reth/launch.sh` requires exactly that and refuses a start with anything else; `debug` is on the WebSocket set only), so Rundler cannot simulate and takes no operation. The set gains `debug` with phase 2's restart of the node (the restart that brings the precompiles at `0x12` and `0x13`). Until then the runner and the drop rule are shown against stand-ins only. This stays open, tied to phase 2: after that restart, build the image (`build.sh`, a full Rust build), start the local network with the EntryPoint and an account deployed, have the block builder leave out one operation, and check that the operation is gone from the pool, the builder's waiting transaction is replaced and its nonce is free, and the account is cooling down.
 - The v0.6 tracer is not patched; only EntryPoint v0.9 is served.
 
 ## Licence

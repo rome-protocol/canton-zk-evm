@@ -140,7 +140,7 @@ bundler/
     validationTracerV0_7.ts, a file of the LGPL-3.0 crate, and is under that licence. No Rundler source
     or binary is in this repository; fetch.sh fetches the pinned commit. Everything else in bundler/ is
     Rome Protocol's own, under LICENSE. The runner in bundler/runner uses @noble/curves 1.9.7 and
-    @noble/hashes 1.8.0 (Paul Miller, MIT), which are not in this repository: runner/package-lock.json
+    @noble/hashes 1.8.0 (MIT), which are not in this repository: runner/package-lock.json
     pins them and npm ci installs them.
 
 accounts/
