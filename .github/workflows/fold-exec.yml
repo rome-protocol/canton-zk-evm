@@ -1,0 +1,20 @@
+name: fold-exec
+
+on:
+  pull_request:
+    paths: ["prover/fold-one.sh", "prover/common.sh", "tests/fold_one_static.sh", "fold/README.md", "fold/ostia_fold.toml", "PINS", ".github/workflows/fold-exec.yml"]
+  push:
+    branches: [main]
+    paths: ["prover/fold-one.sh", "prover/common.sh", "tests/fold_one_static.sh", "fold/README.md", "fold/ostia_fold.toml", "PINS", ".github/workflows/fold-exec.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  # prover/fold-one.sh against stand-ins for cargo-zisk and curl, with the real flock.
+  fold-one:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - run: shellcheck prover/fold-one.sh tests/fold_one_static.sh
+      - run: tests/fold_one_static.sh
