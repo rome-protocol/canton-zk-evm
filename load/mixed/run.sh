@@ -9,6 +9,11 @@
 #   run.sh load seed|calibrate|run [name]|report <name>   the mixed load (see scripts/load.mjs): wallets, one of each kind, the timed run, its numbers
 #   run.sh node <args...>   run any node command in the kit's Node container (the deploy and the driver are scripts/*.mjs)
 #
+# Controlled load (run.sh load run): LOAD_RATE_FILE=<path> makes the run one open-ended phase whose rate is read every 2 s from that file (a tx/s figure, or the word stop);
+#   LOAD_MAX_MINUTES caps it (default 240). The file's folder is mounted read-only into the container (inside RUN_DIR it is reached through the run folder's own mount),
+#   so write the file by renaming a new one over it. LOAD_TIP_WEI replaces the chain's tip quote, LOAD_RPC_PER_MIN the RPC calls a minute, LOAD_MAX_INFLIGHT (default 40) the
+#   sends in flight. LOAD_DOCKER_NETWORK=host runs the containers on the host network (to reach an RPC on the machine's own loopback).
+#
 # RUN_DIR (default ./runs/<UTC date>) holds the run's own files: keys/ (0700), addresses.json, txs.json, logs. Keys never leave it and are never printed.
 # keys/distributor.key (0600, put there by you) is the funded account that deploys and funds the test wallets.
 set -euo pipefail
@@ -27,11 +32,25 @@ CHAIN_ID=$(grep -o '"chainId": *[0-9]*' config.json | grep -o '[0-9]*$')
 RPC=${RPC:-$(grep -o '"rpc": *"[^"]*"' config.json | cut -d'"' -f4)}
 EXPLORER_API=$(grep -o '"explorerApi": *"[^"]*"' config.json | cut -d'"' -f4)
 
-node_c() { docker run --rm --user "$UIDGID" -e HOME=/w/.home -e npm_config_cache=/w/.npm-cache -e RUN_DIR=/run-dir -e "RPC=$RPC" ${REDSTONE_WAIT_MIN:+-e REDSTONE_WAIT_MIN} ${ALLOW_PARTIAL:+-e ALLOW_PARTIAL} ${RESUBMIT_PARTIAL:+-e RESUBMIT_PARTIAL} ${LOAD_PHASES:+-e LOAD_PHASES} \
-  -v "$HERE:/w" -v "$RUN_DIR:/run-dir" -w /w "$EXPLORER_NODE_IMAGE" "$@"; }
-forge_c() { docker run --rm --user "$UIDGID" -e HOME=/w/.home -e FOUNDRY_PROFILE="${PROFILE:-default}" -v "$HERE:/w" -w /w --entrypoint forge "$FOUNDRY_IMAGE" "$@"; }
+case ${LOAD_DOCKER_NETWORK:-} in ""|host) ;; *) echo "LOAD_DOCKER_NETWORK must be host (or unset), got: $LOAD_DOCKER_NETWORK" >&2; exit 2 ;; esac
 
-forge_c_in() { local wd=$1; shift; docker run --rm --user "$UIDGID" -e HOME=/w/.home -e FOUNDRY_PROFILE="${PROFILE:-default}" -v "$HERE:/w" -w "$wd" --entrypoint forge "$FOUNDRY_IMAGE" "$@"; }
+# The rate file of a controlled load: where the container finds it, and the extra mount when its folder is outside RUN_DIR.
+RATE_IN=""; RATE_MOUNT=""
+if [ -n "${LOAD_RATE_FILE:-}" ]; then
+  rf_dir=$(cd "$(dirname "$LOAD_RATE_FILE")" 2>/dev/null && pwd) || { echo "LOAD_RATE_FILE: the folder of $LOAD_RATE_FILE does not exist" >&2; exit 2; }
+  rf_path="$rf_dir/$(basename "$LOAD_RATE_FILE")"
+  case $rf_path in
+    "$RUN_DIR"/*) RATE_IN="/run-dir/${rf_path#"$RUN_DIR"/}" ;;
+    *) RATE_IN="/rate-file-dir/$(basename "$rf_path")"; RATE_MOUNT="$rf_dir:/rate-file-dir:ro" ;;
+  esac
+fi
+
+node_c() { docker run --rm ${LOAD_DOCKER_NETWORK:+--network "$LOAD_DOCKER_NETWORK"} --user "$UIDGID" -e HOME=/w/.home -e npm_config_cache=/w/.npm-cache -e RUN_DIR=/run-dir -e "RPC=$RPC" ${REDSTONE_WAIT_MIN:+-e REDSTONE_WAIT_MIN} ${ALLOW_PARTIAL:+-e ALLOW_PARTIAL} ${RESUBMIT_PARTIAL:+-e RESUBMIT_PARTIAL} ${LOAD_PHASES:+-e LOAD_PHASES} \
+  ${RATE_IN:+-e "LOAD_RATE_FILE=$RATE_IN"} ${LOAD_MAX_MINUTES:+-e LOAD_MAX_MINUTES} ${LOAD_TIP_WEI:+-e LOAD_TIP_WEI} ${LOAD_RPC_PER_MIN:+-e LOAD_RPC_PER_MIN} ${LOAD_MAX_INFLIGHT:+-e LOAD_MAX_INFLIGHT} \
+  ${RATE_MOUNT:+-v "$RATE_MOUNT"} -v "$HERE:/w" -v "$RUN_DIR:/run-dir" -w /w "$EXPLORER_NODE_IMAGE" "$@"; }
+forge_c() { docker run --rm ${LOAD_DOCKER_NETWORK:+--network "$LOAD_DOCKER_NETWORK"} --user "$UIDGID" -e HOME=/w/.home -e FOUNDRY_PROFILE="${PROFILE:-default}" -v "$HERE:/w" -w /w --entrypoint forge "$FOUNDRY_IMAGE" "$@"; }
+
+forge_c_in() { local wd=$1; shift; docker run --rm ${LOAD_DOCKER_NETWORK:+--network "$LOAD_DOCKER_NETWORK"} --user "$UIDGID" -e HOME=/w/.home -e FOUNDRY_PROFILE="${PROFILE:-default}" -v "$HERE:/w" -w "$wd" --entrypoint forge "$FOUNDRY_IMAGE" "$@"; }
 
 case ${1:-} in
   build)

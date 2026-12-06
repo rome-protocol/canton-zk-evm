@@ -90,7 +90,7 @@ for (const k of Object.keys(rep.gas)) rep.gas[k] = stat(rep.gas[k]);
 const mins = by("rpcMinute");
 const end = by("end")[0];
 rep.rpc = { budgetPerMinute: end?.rpc?.budget, peakCallsInAMinute: mins.length ? Math.max(...mins.map((m) => m.used)) : null, calls: end?.rpc?.calls, limitedAnswers: end?.rpc?.httpLimited, waitedForBudgetSeconds: end ? Math.round(end.rpc.waitedMs / 1000) : null, receiptsChecked: end?.receipts?.checked, receiptMismatches: end?.receipts?.mismatched };
-rep.phases = phases.map((p) => { const pe = by("phaseEnd").find((x) => x.name === p.name.replace(/ \(.*\)$/, "")) ?? by("phaseEnd").find((x) => x.rate === p.rate); const ok = by("phaseOk").find((x) => x.name === p.name.replace(/ \(.*\)$/, "")); return { name: p.name, target: p.rate, achieved: pe?.achieved, everyTxFinal: ok?.ok, minutes: Math.round((p.end - p.start) / 60000) }; });
+rep.phases = phases.map((p) => { const pe = by("phaseEnd").find((x) => x.name === p.name.replace(/ \(.*\)$/, "")) ?? by("phaseEnd").find((x) => x.rate === p.rate); const ok = by("phaseOk").find((x) => x.name === p.name.replace(/ \(.*\)$/, "")); return { name: p.name, target: p.rate, achieved: pe?.achieved, everyTxFinal: ok?.ok, minutes: Math.round(pe?.minutes ?? (p.end - p.start) / 60000) }; });
 rep.redstone = { tried: by("redstone").length, gotPrices: by("redstone").filter((x) => x.ok).length, vaultRecords: kinds.vaultRecord?.sent ?? 0, vaultReads: by("vaultRead").filter((x) => !x.err).length };
 rep.merces = { proofs: by("proof").length, proofMs: stat(by("proof").map((x) => x.ms)) };
 rep.run = { name: NAME, start: lines[0] && new Date(lines[0].t).toISOString(), end: end && new Date(end.t).toISOString(), wallets: end?.wallets, skipped: end?.skipped };

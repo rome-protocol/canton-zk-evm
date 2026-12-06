@@ -8,7 +8,8 @@
 import { appendFileSync, writeFileSync, readFileSync, existsSync, mkdirSync, chmodSync } from "node:fs";
 import { ethers } from "ethers";
 import { cfg, state, save, log, provider, distributor, wallets, done, step, deploy, att, artifact, RUN } from "./lib.mjs";
-import { fees } from "./fee.mjs";
+import { createFeeSource, parseTipOverride } from "./fee.mjs";
+import { readRateFile, RATE_FILE_POLL_MS } from "./rate-file.mjs";
 import { Ledger, QuoteBook, RefillBudget, WrappedBooks, emptyRefillStats, refillCycle, refillGate, refillLine, planTopUp, refillEvents, pickWallet, readAllOnce, wtAllowed, wtDelta } from "./refill.mjs";
 import { classify, emptyTally, tallyLine, passes, reasonFromError, reasonFinder } from "./classify.mjs";
 import { rpc, rpcBatch, left, used, stats as rpcStats, setBudget, sleep, UA } from "./load-rpc.mjs";
@@ -16,7 +17,22 @@ import { rpc, rpcBatch, left, used, stats as rpcStats, setBudget, sleep, UA } fr
 const mode = process.argv[2];
 const M = cfg.mix;
 // LOAD_PHASES="2:1,3:1" replaces the phases of config.json with rate:minutes pairs (for a short trial); "best" is allowed as a rate
-if (process.env.LOAD_PHASES) M.phases = process.env.LOAD_PHASES.split(",").map((x, i) => { const [r, m] = x.split(":"); return { name: r === "best" ? "best" : `${r} tx/s`, rate: r === "best" ? "best" : Number(r), minutes: Number(m) }; });
+// LOAD_RATE_FILE=<path> replaces the phases with ONE open-ended controlled phase: the file holds a tx/s figure or "stop" and is read again every 2 s (see rate-file.mjs);
+// the phase ends on "stop" or after LOAD_MAX_MINUTES (default 240). LOAD_RPC_PER_MIN replaces mix.rpcCallsPerMinute. LOAD_MAX_INFLIGHT (default 40) caps the sends in flight.
+// LOAD_TIP_WEI replaces the tip the chain quotes (see fee.mjs).
+const RATE_FILE = process.env.LOAD_RATE_FILE || null;
+const envPositive = (name, dflt) => {
+  const v = process.env[name];
+  if (v === undefined || v === "") return dflt;
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) throw new Error(`${name} must be a positive number, got "${v}"`);
+  return n;
+};
+const MAX_MINUTES = envPositive("LOAD_MAX_MINUTES", 240);
+const MAX_INFLIGHT = envPositive("LOAD_MAX_INFLIGHT", 40);
+if (process.env.LOAD_RPC_PER_MIN) M.rpcCallsPerMinute = Math.floor(envPositive("LOAD_RPC_PER_MIN"));
+if (RATE_FILE) M.phases = [{ name: "controlled", rate: "controlled", minutes: MAX_MINUTES }];
+else if (process.env.LOAD_PHASES) M.phases = process.env.LOAD_PHASES.split(",").map((x, i) => { const [r, m] = x.split(":"); return { name: r === "best" ? "best" : `${r} tx/s`, rate: r === "best" ? "best" : Number(r), minutes: Number(m) }; });
 const E = ethers.parseEther;
 const U = (s) => ethers.parseUnits(String(s), 6);
 const need = (n) => { const c = state.contracts[n]; if (!c) throw new Error(`${n} is not deployed: run deploy first`); return c.address; };
@@ -236,8 +252,9 @@ function plan(kind, w) {
 }
 
 // ---------------------------------------------------------------- sending
-let gasPrice = 1_000_000_150n;
-async function refreshGasPrice() { try { gasPrice = BigInt(await rpc("eth_gasPrice")); } catch {} }
+// the tip is the chain's quote (eth_maxPriorityFeePerGas, read at most once a minute), the max fee twice the latest base fee plus the tip (see fee.mjs)
+const feeSource = createFeeSource({ rpc, override: parseTipOverride(process.env.LOAD_TIP_WEI) });
+const refreshFees = () => feeSource.refresh();
 let EVENTS = null;
 const ev = (o) => { if (EVENTS) appendFileSync(EVENTS, JSON.stringify({ t: Date.now(), ...o }) + "\n"); };
 const sent = new Map(); // hash -> record
@@ -262,7 +279,7 @@ const reasonJobs = [];
 
 function signed(w, spec, nonce) {
   const t = ethers.Transaction.from({ type: 2, chainId: cfg.chainId, nonce, to: spec.to, data: spec.data, value: spec.value ?? 0n, gasLimit: spec.gas,
-    ...fees(gasPrice) });
+    ...feeSource.fees() });
   t.signature = w.signingKey.sign(t.unsignedHash);
   return { raw: t.serialized, hash: t.hash };
 }
@@ -282,7 +299,7 @@ async function send(w, spec, phase) {
     try {
       await rpc("eth_sendRawTransaction", [raw]);
       rec.acceptedAt = Date.now(); sent.set(hash, rec); counters.sent++;
-      ledger.spend(w.address, { trome: (spec.value ?? ZERO) + BigInt(spec.gas) * gasPrice, ...spec.spend });
+      ledger.spend(w.address, { trome: (spec.value ?? ZERO) + BigInt(spec.gas) * feeSource.price(), ...spec.spend });
       ev({ e: "sent", hash, kind: spec.kind, sub: spec.sub, from: w.address, nonce, phase, sentAt: rec.sentAt, acceptedAt: rec.acceptedAt, gas: spec.gas, expectRevert: rec.expectRevert });
     } catch (e) {
       counters.rejected++;
@@ -332,7 +349,7 @@ if (mode === "check-reverts") {
 // ---------------------------------------------------------------- calibrate
 if (mode === "calibrate") {
   EVENTS = null;
-  await refreshGasPrice();
+  await refreshFees();
   // fresh nonces, MPC keys, one prover set-up, one RedStone try
   for (const w of [...pool.slice(0, 6), ...holders]) nonces.set(w.address, Number(await rpc("eth_getTransactionCount", [w.address, "pending"])));
   const { mpcKeys, proveTransfer } = await import("./merces-lib.mjs");
@@ -398,8 +415,9 @@ for (let i = 0; i < pool.length + holders.length; i += 20) {
   const res = await rpcBatch(part.map((w) => ["eth_getTransactionCount", [w.address, "pending"]]));
   part.forEach((w, j) => nonces.set(w.address, Number(res[j].result)));
 }
-await refreshGasPrice();
+await refreshFees();
 log(`run ${NAME}: ${pool.length} wallets and ${holders.length} holders; RPC budget ${M.rpcCallsPerMinute} calls a minute`);
+{ const f = feeSource.state(); log(`fees: base fee ${f.baseFee} wei, tip ${f.tip} wei${process.env.LOAD_TIP_WEI ? " (LOAD_TIP_WEI)" : " (the chain's quote)"}`); }
 
 // block watcher: the explorer's block list (REST, its own budget). A block with its final time set is final; its transactions are read then.
 const blocks = new Map();
@@ -489,7 +507,7 @@ async function misc() {
   let n = 0;
   while (running) {
     await sleep(15_000); n++;
-    if (n % 2 === 0) await refreshGasPrice();
+    if (n % 2 === 0) await refreshFees();
     if (n % 4 === 0) ev({ e: "rpcMinute", used: used(), calls: rpcStats.calls, httpLimited: rpcStats.httpLimited, waitedMs: rpcStats.waitedMs, sent: counters.sent, rejected: counters.rejected, final: finalCount, outcomes: { ...outcomes }, queue: queue.length, inflight });
     if (n % 4 === 0) log(`sent ${counters.sent}  final ${finalCount}  ${tallyLine(outcomes)}  rejected ${counters.rejected}  ${refillLine(refillStats)}  rpc ${used()}/min  proofs ${proofs.length}  prices ${fresh() ? "fresh" : "none"}  blocks ${blocks.size}`);
   }
@@ -685,28 +703,45 @@ if (refillOn) {
 }
 const bg = [watch(), receipts(), redstoneLoop(), proofLoop(), misc(), vaultRead(), refillLoop(), quoteLoop()];
 for (const ph of M.phases) {
-  const rate = ph.rate === "best" ? best() : ph.rate;
-  const start = Date.now(), end = start + ph.minutes * 60_000, interval = 1000 / rate;
+  const controlled = ph.rate === "controlled";
+  let rate = controlled ? 0 : ph.rate === "best" ? best() : ph.rate;
+  const start = Date.now(), planned = start + ph.minutes * 60_000;
+  let end = planned, interval = rate > 0 ? 1000 / rate : Infinity;
   curRate = rate;
-  ev({ e: "phase", name: ph.name === "best" ? `best (${rate} tx/s)` : ph.name, rate, start, end });
-  log(`phase ${ph.name}: ${rate} tx/s for ${ph.minutes} min`);
+  ev({ e: "phase", name: ph.name === "best" ? `best (${rate} tx/s)` : ph.name, rate: controlled ? "controlled" : rate, start, end });
+  log(controlled ? `phase ${ph.name}: the rate comes from ${RATE_FILE} (a tx/s figure or "stop"), at most ${ph.minutes} min` : `phase ${ph.name}: ${rate} tx/s for ${ph.minutes} min`);
   const sentBefore = counters.sent + counters.rejected;
-  let next = start;
-  while (Date.now() < end) {
+  let next = start, nextPoll = start, stopped = false;
+  while (Date.now() < planned && !stopped) {
+    if (controlled && Date.now() >= nextPoll) {
+      nextPoll = Date.now() + RATE_FILE_POLL_MS;
+      const r = readRateFile(RATE_FILE, rate);
+      if (r.stop) { stopped = true; log(`phase ${ph.name}: stop read from ${RATE_FILE}`); ev({ e: "rate", rate: 0, stop: true }); break; }
+      if (r.rate !== rate) {
+        log(`phase ${ph.name}: rate ${rate} -> ${r.rate} tx/s`);
+        ev({ e: "rate", rate: r.rate, was: rate });
+        rate = r.rate; curRate = rate; interval = rate > 0 ? 1000 / rate : Infinity;
+        next = Date.now(); // the new rate takes effect at once
+      }
+    }
+    if (!(rate > 0)) { await sleep(200); next = Date.now(); continue; } // rate 0: send nothing, keep polling
     const wait = next - Date.now();
-    if (wait > 0) await sleep(wait);
-    if (inflight > 40) { await sleep(100); next = Math.max(next, Date.now()); continue; } // the RPC budget is the limit: do not pile sends up
+    if (wait > 0) await sleep(Math.min(wait, controlled ? RATE_FILE_POLL_MS : wait));
+    if (Date.now() < next) continue; // woke early to poll the file
+    if (inflight > MAX_INFLIGHT) { await sleep(100); next = Math.max(next, Date.now()); continue; } // the RPC budget is the limit: do not pile sends up
     await dispatchOne(ph.name);
     next += interval;
     if (Date.now() - next > 2000) next = Date.now(); // far behind (a proof, a stall): do not burst to catch up
   }
-  const achieved = (counters.sent + counters.rejected - sentBefore) / ph.minutes / 60;
-  phaseResults.push({ name: ph.name, rate, achieved, end, ok: null });
-  ev({ e: "phaseEnd", name: ph.name, rate, achieved });
+  if (controlled) end = Date.now(); // a controlled phase lasts until stop (or the cap)
+  const minutes = (end - start) / 60_000;
+  const achieved = minutes > 0 ? (counters.sent + counters.rejected - sentBefore) / minutes / 60 : 0;
+  phaseResults.push({ name: ph.name, rate: controlled ? "controlled" : rate, achieved, end, ok: null });
+  ev({ e: "phaseEnd", name: ph.name, rate: controlled ? "controlled" : rate, achieved, end, minutes }); // the real end: a controlled phase is planned for its cap but ends at stop
   // decide whether the phase that just ended kept every transaction final (the transactions sent in its last minute are left out: they need time)
   const prev = phaseResults[phaseResults.length - 1];
   const mine = [...sent.values()].filter((r) => r.phase === ph.name && r.sentAt < prev.end - 60_000);
-  prev.ok = mine.every((r) => r.finalAt) && prev.achieved >= 0.9 * rate;
+  prev.ok = mine.every((r) => r.finalAt) && (controlled || prev.achieved >= 0.9 * rate);
   ev({ e: "phaseOk", name: ph.name, ok: prev.ok, accepted: mine.length, notFinal: mine.filter((r) => !r.finalAt).length });
   log(`phase ${ph.name} done: achieved ${achieved.toFixed(2)} tx/s, every transaction final: ${prev.ok}`);
 }
