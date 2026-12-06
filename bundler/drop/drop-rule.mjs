@@ -1,9 +1,10 @@
 // The drop rule: what happens to an operation the builder left out of its bundle.
-//   1. Read the builder's transaction from the explorer (GET /api/tx/:hash): its state, and the reason the explorer gives.
+//   1. Read the builder's transaction from the explorer (GET /api/tx/:hash): its state, and the reason the block builder gave for leaving the operation out
+//      (lifecycle.leftOutReason; the top-level reason only when that is missing).
 //   2. If that transaction is still waiting in reth's pool, replace it with a transaction from the builder to itself (value 0) at the same nonce
 //      and a higher fee, so the nonce is free again.
 //   3. Drop the operation from the bundler's pool.
-//   4. Charge the builder a cool-down, which doubles each time (up to a cap). The account that sent the operation is charged nothing.
+//   4. Give the account that sent the operation a cool-down, which doubles each time (up to a cap). Nobody else is held back: not the bundler's senders.
 // All input and output goes through the ports given to makeDropRule, so the rule itself holds no key and no address of any service.
 //   explorer.tx(hash)         the explorer's answer for a transaction, or null when it does not know it
 //   node.getTransaction(hash) { from, nonce, maxFeePerGas?, maxPriorityFeePerGas?, gasPrice? } of a transaction reth holds, or null
@@ -14,11 +15,14 @@ const HASH = /^0x[0-9a-f]{64}$/
 const ADDRESS = /^0x[0-9a-f]{40}$/
 
 export const DEFAULTS = {
-  cooldownBaseMs: 30_000,
-  cooldownMaxMs: 1_800_000,
+  // The same hold as the block builder gives a party (600 s, twice as long each time, up to a day).
+  cooldownBaseMs: 600_000,
+  cooldownMaxMs: 86_400_000,
   // reth takes a replacement only when both fees are at least 10% higher; 25% leaves room.
   feeBumpPercent: 25,
 }
+
+const reasonOf = (t) => t.lifecycle?.leftOutReason ?? t.reason ?? null
 
 const bump = (x, percent) => (x * BigInt(100 + percent) + 99n) / 100n
 
@@ -26,8 +30,8 @@ export function makeDropRule({ explorer, node, sign, pool, chainId, now = Date.n
   const { cooldownBaseMs, cooldownMaxMs, feeBumpPercent } = { ...DEFAULTS, ...settings }
   if (!Number.isInteger(chainId) || chainId <= 0) throw new Error('chainId is needed')
   if (!Number.isInteger(feeBumpPercent) || feeBumpPercent < 10) throw new Error('feeBumpPercent must be at least 10 (reth refuses a smaller replacement)')
-  const builders = new Map() // builder -> { count, until }
-  const handled = new Map() // operation hash -> the result given for it
+  const accounts = new Map() // account that sent an operation -> { count, until }
+  const handled = new Map() // operation hash + transaction hash -> the result given for it
 
   /** The builder's waiting transaction is replaced by a self-transfer at a higher fee. Returns the new hash, or null when reth no longer holds the transaction. */
   async function replaceWaiting(txHash, builder, nonce) {
@@ -42,12 +46,12 @@ export function makeDropRule({ explorer, node, sign, pool, chainId, now = Date.n
     return node.sendRaw(raw)
   }
 
-  function chargeBuilder(builder) {
-    const b = builders.get(builder) ?? { count: 0, until: 0 }
+  function chargeAccount(account) {
+    const b = accounts.get(account) ?? { count: 0, until: 0 }
     b.count += 1
     const cooldownMs = Math.min(cooldownBaseMs * 2 ** (b.count - 1), cooldownMaxMs)
     b.until = now() + cooldownMs
-    builders.set(builder, b)
+    accounts.set(account, b)
     return { cooldownMs, cooldownUntil: b.until }
   }
 
@@ -60,24 +64,26 @@ export function makeDropRule({ explorer, node, sign, pool, chainId, now = Date.n
       builder = String(builder).toLowerCase()
       if (!HASH.test(op?.hash) || !ADDRESS.test(String(op?.sender).toLowerCase())) throw new Error('op needs a hash and a sender')
       if (!ADDRESS.test(builder) || !HASH.test(txHash)) throw new Error('builder needs an address and txHash a hash')
-      // The same operation is charged once.
-      if (handled.has(op.hash)) return handled.get(op.hash)
+      const sender = String(op.sender).toLowerCase()
+      // The same operation left out of the same transaction is charged once; sent again and left out of a new transaction, it is handled again.
+      const key = `${op.hash}:${txHash}`
+      if (handled.has(key)) return handled.get(key)
 
       const t = await explorer.tx(txHash)
       // Nothing is done on what could not be read.
       if (!t) return { outcome: 'unread' }
-      if (String(t.from).toLowerCase() !== builder) return { outcome: 'not-the-builders', state: t.state, reason: t.reason ?? null }
+      if (String(t.from).toLowerCase() !== builder) return { outcome: 'not-the-builders', state: t.state, reason: reasonOf(t) }
 
       // The replacement goes first: it is the only step that may fail after the reads, and a retry then starts again with the same state.
       const replacedWith = t.state === 'pending' ? await replaceWaiting(txHash, builder, t.nonce) : null
       await pool.drop(op)
-      const result = { outcome: 'dropped', state: t.state, reason: t.reason ?? null, replacedWith, ...chargeBuilder(builder) }
-      handled.set(op.hash, result)
+      const result = { outcome: 'dropped', state: t.state, reason: reasonOf(t), replacedWith, ...chargeAccount(sender) }
+      handled.set(key, result)
       return result
     },
-    /** True while the builder's cool-down runs: it takes no new operation. */
-    isCoolingDown(builder) {
-      const b = builders.get(String(builder).toLowerCase())
+    /** True while the cool-down of an account runs: the bundler takes no new operation from it. */
+    isCoolingDown(account) {
+      const b = accounts.get(String(account).toLowerCase())
       return !!b && now() < b.until
     },
   }

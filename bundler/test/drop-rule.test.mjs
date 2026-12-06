@@ -49,7 +49,7 @@ function setup({ state = 'pending', reason = null, from = BUILDER, waiting = tru
   const pool = fakePool()
   const clock = { t: 1_000_000 }
   const rule = makeDropRule({
-    explorer: explorerFor({ [txHash]: { hash: txHash, state, reason, from, nonce: 7 } }),
+    explorer: explorerFor({ [txHash]: { hash: txHash, state, reason: null, lifecycle: { state, leftOutReason: reason }, from, nonce: 7 } }),
     node, sign: signAs(BUILDER), pool, chainId: CHAIN_ID, now: () => clock.t,
   })
   return { node, txHash, pool, clock, rule }
@@ -77,15 +77,38 @@ test('a left-out operation is dropped, and the builder\'s waiting transaction be
   assert.equal(node.pool.size, 0)
 })
 
-test('the account that sent the operation is charged nothing: only the builder gets a cool-down', async () => {
+test('the account that sent the operation gets the cool-down; the bundler\'s sender and every other account are held back by nothing', async () => {
   const { txHash, rule } = setup()
   await rule.handle({ op: op(1), builder: BUILDER, txHash })
-  assert.equal(rule.isCoolingDown(BUILDER), true)
-  assert.equal(rule.isCoolingDown(ACCOUNT), false)
+  assert.equal(rule.isCoolingDown(ACCOUNT), true)
+  assert.equal(rule.isCoolingDown(BUILDER), false)
   assert.equal(rule.isCoolingDown(BUILDER2), false)
+  assert.equal(rule.isCoolingDown('0x' + 'a2'.repeat(20)), false)
 })
 
-test('the builder\'s cool-down doubles each time, up to the cap, and ends when its time has passed', async () => {
+test('three left-out operations of one account cool down that account only, not the bundler\'s three senders', async () => {
+  const node = fakeNode(); const pool = fakePool()
+  const senders = ['0x' + 'b1'.repeat(20), '0x' + 'b2'.repeat(20), '0x' + 'b3'.repeat(20)]
+  const answers = {}
+  senders.forEach((from, i) => { answers[h(600 + i)] = { state: 'dropped', from, nonce: 1, lifecycle: { leftOutReason: null } } })
+  const rule = makeDropRule({ explorer: explorerFor(answers), node, sign: signAs(BUILDER), pool, chainId: CHAIN_ID })
+  for (let i = 0; i < 3; i++) await rule.handle({ op: op(i + 1), builder: senders[i], txHash: h(600 + i) })
+  for (const s of senders) assert.equal(rule.isCoolingDown(s), false)
+  assert.equal(rule.isCoolingDown(ACCOUNT), true)
+})
+
+test('the account\'s cool-down starts at 600 s and doubles each time, as the block builder\'s hold does, up to a day', async () => {
+  const node = fakeNode(); const pool = fakePool()
+  const answers = {}
+  for (let i = 1; i <= 10; i++) answers[h(700 + i)] = { state: 'dropped', from: BUILDER, nonce: i }
+  const rule = makeDropRule({ explorer: explorerFor(answers), node, sign: signAs(BUILDER), pool, chainId: CHAIN_ID, now: () => 0 })
+  const got = []
+  for (let i = 1; i <= 10; i++) got.push((await rule.handle({ op: op(i), builder: BUILDER, txHash: h(700 + i) })).cooldownMs)
+  assert.deepEqual(got.slice(0, 4), [600_000, 1_200_000, 2_400_000, 4_800_000])
+  assert.equal(got[9], 86_400_000)
+})
+
+test('the account\'s cool-down doubles each time, up to the cap, and ends when its time has passed', async () => {
   const node = fakeNode()
   const pool = fakePool()
   const clock = { t: 0 }
@@ -95,9 +118,9 @@ test('the builder\'s cool-down doubles each time, up to the cap, and ends when i
   const got = []
   for (let i = 1; i <= 6; i++) got.push((await rule.handle({ op: op(i), builder: BUILDER, txHash: h(500 + i) })).cooldownMs)
   assert.deepEqual(got, [1000, 2000, 4000, 8000, 10_000, 10_000])
-  assert.equal(rule.isCoolingDown(BUILDER), true)
-  clock.t = 9_999; assert.equal(rule.isCoolingDown(BUILDER), true)
-  clock.t = 10_000; assert.equal(rule.isCoolingDown(BUILDER), false)
+  assert.equal(rule.isCoolingDown(ACCOUNT), true)
+  clock.t = 9_999; assert.equal(rule.isCoolingDown(ACCOUNT), true)
+  clock.t = 10_000; assert.equal(rule.isCoolingDown(ACCOUNT), false)
 })
 
 test('a transaction that is no longer waiting is not replaced; the operation is still dropped', async () => {
@@ -124,21 +147,21 @@ test('what the explorer does not know is left alone: no drop, no replacement, no
   const node = fakeNode(); const pool = fakePool()
   const rule = makeDropRule({ explorer: explorerFor({}), node, sign: signAs(BUILDER), pool, chainId: CHAIN_ID })
   assert.deepEqual(await rule.handle({ op: op(1), builder: BUILDER, txHash: h(1) }), { outcome: 'unread' })
-  assert.equal(pool.dropped.length, 0); assert.equal(node.sent.length, 0); assert.equal(rule.isCoolingDown(BUILDER), false)
+  assert.equal(pool.dropped.length, 0); assert.equal(node.sent.length, 0); assert.equal(rule.isCoolingDown(ACCOUNT), false)
 })
 
 test('a transaction of another sender is never replaced', async () => {
   const { node, txHash, pool, rule } = setup({ from: BUILDER2 })
   const r = await rule.handle({ op: op(1), builder: BUILDER, txHash })
   assert.equal(r.outcome, 'not-the-builders')
-  assert.equal(node.sent.length, 0); assert.equal(pool.dropped.length, 0); assert.equal(rule.isCoolingDown(BUILDER), false)
+  assert.equal(node.sent.length, 0); assert.equal(pool.dropped.length, 0); assert.equal(rule.isCoolingDown(ACCOUNT), false)
 })
 
 test('the same operation is charged once; a failed replacement charges nothing and can be retried', async () => {
   const { node, txHash, pool, rule } = setup()
   const first = await rule.handle({ op: op(1), builder: BUILDER, txHash })
   assert.deepEqual(await rule.handle({ op: op(1), builder: BUILDER, txHash }), first)
-  assert.equal(first.cooldownMs, 30_000)
+  assert.equal(first.cooldownMs, 600_000)
   assert.equal(node.sent.length, 1)
   assert.deepEqual(pool.dropped, [h(1)])
 
@@ -146,17 +169,44 @@ test('the same operation is charged once; a failed replacement charges nothing a
   const real = t.node.sendRaw.bind(t.node)
   t.node.sendRaw = async () => { throw new Error('boom') }
   await assert.rejects(t.rule.handle({ op: op(2), builder: BUILDER, txHash: t.txHash }), /boom/)
-  assert.equal(t.pool.dropped.length, 0); assert.equal(t.rule.isCoolingDown(BUILDER), false)
+  assert.equal(t.pool.dropped.length, 0); assert.equal(t.rule.isCoolingDown(ACCOUNT), false)
   t.node.sendRaw = real
   const again = await t.rule.handle({ op: op(2), builder: BUILDER, txHash: t.txHash })
-  assert.equal(again.cooldownMs, 30_000)
+  assert.equal(again.cooldownMs, 600_000)
+})
+
+test('the reason is read from lifecycle.leftOutReason, and from the top-level reason when that is missing', async () => {
+  const node = fakeNode(); const pool = fakePool()
+  const answers = {
+    [h(801)]: { state: 'dropped', from: BUILDER, nonce: 1, reason: null, lifecycle: { leftOutReason: 'held back until later: it could not be proven' } },
+    [h(802)]: { state: 'dropped', from: BUILDER, nonce: 2, reason: 'top-level words' },
+    [h(803)]: { state: 'dropped', from: BUILDER, nonce: 3, reason: 'top-level words', lifecycle: { leftOutReason: null } },
+    [h(804)]: { state: 'dropped', from: BUILDER, nonce: 4 },
+  }
+  const rule = makeDropRule({ explorer: explorerFor(answers), node, sign: signAs(BUILDER), pool, chainId: CHAIN_ID })
+  const got = []
+  for (let i = 1; i <= 4; i++) got.push((await rule.handle({ op: op(i), builder: BUILDER, txHash: h(800 + i) })).reason)
+  assert.deepEqual(got, ['held back until later: it could not be proven', 'top-level words', 'top-level words', null])
+})
+
+test('an operation sent again after its drop and left out of a new transaction is dropped and charged again', async () => {
+  const node = fakeNode(); const pool = fakePool()
+  const answers = { [h(901)]: { state: 'dropped', from: BUILDER, nonce: 1 }, [h(902)]: { state: 'dropped', from: BUILDER2, nonce: 1 } }
+  const rule = makeDropRule({ explorer: explorerFor(answers), node, sign: signAs(BUILDER), pool, chainId: CHAIN_ID, now: () => 0 })
+  const a = await rule.handle({ op: op(1), builder: BUILDER, txHash: h(901) })
+  assert.deepEqual(await rule.handle({ op: op(1), builder: BUILDER, txHash: h(901) }), a) // the same pair: once
+  assert.deepEqual(pool.dropped, [h(1)])
+  const b = await rule.handle({ op: op(1), builder: BUILDER2, txHash: h(902) })
+  assert.equal(b.outcome, 'dropped')
+  assert.deepEqual(pool.dropped, [h(1), h(1)])
+  assert.equal(a.cooldownMs, 600_000); assert.equal(b.cooldownMs, 1_200_000)
 })
 
 test('a failed drop charges nothing', async () => {
   const { txHash, node } = setup()
   const rule = makeDropRule({ explorer: explorerFor({ [txHash]: { state: 'dropped', from: BUILDER, nonce: 7 } }), node, sign: signAs(BUILDER), pool: { drop: async () => { throw new Error('no pool') } }, chainId: CHAIN_ID })
   await assert.rejects(rule.handle({ op: op(1), builder: BUILDER, txHash }), /no pool/)
-  assert.equal(rule.isCoolingDown(BUILDER), false)
+  assert.equal(rule.isCoolingDown(ACCOUNT), false)
 })
 
 test('a fee bump below reth\'s 10% is refused at set-up', () => {

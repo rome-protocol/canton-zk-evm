@@ -53,16 +53,16 @@ docker run --rm --network host --env-file bundler/config/ostia.env \
 
 Rundler has no setting for what to do with an operation the builder left out of its bundle, so this is our own code (`drop/drop-rule.mjs`, no dependencies). For an operation the builder left out, given the operation, the builder's address and the builder's transaction whose bundle did not hold it:
 
-1. It reads that transaction from the explorer (`GET /api/tx/:hash`): its `state` and its `reason`, which it hands back. If the explorer does not know the transaction, nothing is done. If the transaction is from another sender than the builder, nothing is done.
+1. It reads that transaction from the explorer (`GET /api/tx/:hash`): its `state` and the reason the block builder gave for leaving the operation out (`lifecycle.leftOutReason`; the top-level `reason` only when that is missing, since the explorer's tracker does not follow transactions sent straight to reth), which it hands back. If the explorer does not know the transaction, nothing is done. If the transaction is from another sender than the builder, nothing is done.
 2. If the transaction is still waiting (`pending`) and reth still holds it, it is replaced by a transaction from the builder to itself, value 0, 21000 gas, the same nonce, both fees raised by `feeBumpPercent` (default 25; reth needs 10), so the nonce is free. A transaction in any other state is not replaced.
 3. The operation is dropped from the bundler's pool.
-4. The builder gets a cool-down: `cooldownBaseMs` (default 30 s) the first time, doubled each time after, up to `cooldownMaxMs` (default 30 min). Nothing is taken from the account that sent the operation. The same operation is charged once.
+4. The account that sent the operation gets a cool-down: `cooldownBaseMs` (default 600 s, the block builder's hold) the first time, doubled each time after, up to `cooldownMaxMs` (default a day). Nothing is taken from the bundler's senders, and nobody else is held back. The same operation left out of the same transaction is charged once; sent again and left out of a new transaction, it is handled again.
 
 A failure in step 2 or 3 throws before the builder is charged, and the call can be repeated.
 
-The rule holds no key and no address of any service: the explorer, reth, the signer of the builder's key (from the secret store) and the pool are handed in (`makeDropRule({ explorer, node, sign, pool, chainId })`; `drop/io.mjs` has the explorer and reth readers). `isCoolingDown(builder)` says whether a builder takes new operations.
+The rule holds no key and no address of any service: the explorer, reth, the signer of the builder's key (from the secret store) and the pool are handed in (`makeDropRule({ explorer, node, sign, pool, chainId })`; `drop/io.mjs` has the explorer and reth readers). `isCoolingDown(account)` says whether the bundler takes new operations from that account.
 
-`node --test bundler/test/drop-rule.test.mjs` (run by `test/run.sh`) shows, against stand-ins: a left-out operation is dropped and the builder's waiting transaction becomes a self-transfer at a higher fee that frees its nonce; the account is charged nothing; the cool-down doubles up to the cap; nothing is replaced when the transaction is not waiting, not the builder's, or unknown; and the readers send `User-Agent: Rome Protocol rome@romeprotocol.com`.
+`node --test bundler/test/drop-rule.test.mjs` (run by `test/run.sh`) shows, against stand-ins: a left-out operation is dropped and the builder's waiting transaction becomes a self-transfer at a higher fee that frees its nonce; the account that sent the operation gets the cool-down (600 s, doubling, up to a day) and the bundler's senders get none; a second leave-out is handled again; nothing is replaced when the transaction is not waiting, not the builder's, or unknown; and the readers send `User-Agent: Rome Protocol rome@romeprotocol.com`.
 
 ## Not here yet
 
