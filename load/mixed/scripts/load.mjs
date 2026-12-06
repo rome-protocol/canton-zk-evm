@@ -737,7 +737,7 @@ for (const ph of M.phases) {
   const minutes = (end - start) / 60_000;
   const achieved = minutes > 0 ? (counters.sent + counters.rejected - sentBefore) / minutes / 60 : 0;
   phaseResults.push({ name: ph.name, rate: controlled ? "controlled" : rate, achieved, end, ok: null });
-  ev({ e: "phaseEnd", name: ph.name, rate: controlled ? "controlled" : rate, achieved });
+  ev({ e: "phaseEnd", name: ph.name, rate: controlled ? "controlled" : rate, achieved, end, minutes }); // the real end: a controlled phase is planned for its cap but ends at stop
   // decide whether the phase that just ended kept every transaction final (the transactions sent in its last minute are left out: they need time)
   const prev = phaseResults[phaseResults.length - 1];
   const mine = [...sent.values()].filter((r) => r.phase === ph.name && r.sentAt < prev.end - 60_000);

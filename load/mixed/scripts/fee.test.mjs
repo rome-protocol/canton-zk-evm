@@ -65,13 +65,24 @@ test("fee source: LOAD_TIP_WEI overrides the quote and the quote is never read",
 });
 
 test("fee source: a failed read keeps the last values", async () => {
-  const c = fakeChain();
-  const s = createFeeSource({ rpc: c.rpc, tipRefreshMs: 0 });
+  let t = 1_000_000;
+  let down = false;
+  const calls = [];
+  const rpc = async (m) => {
+    calls.push(m);
+    if (down) throw new Error("down");
+    if (m === "eth_getBlockByNumber") return { baseFeePerGas: "0x5" };
+    if (m === "eth_maxPriorityFeePerGas") return "0x7";
+    throw new Error("unexpected " + m);
+  };
+  const s = createFeeSource({ rpc, now: () => t });
   await s.refresh();
-  const before = s.state();
-  const bad = fakeChain({ fail: true });
-  const s2 = createFeeSource({ rpc: bad.rpc });
-  await s2.refresh();
-  assert.ok(s2.fees().maxFeePerGas >= s2.fees().maxPriorityFeePerGas);
-  assert.deepEqual(s.state(), before);
+  assert.deepEqual(s.state(), { baseFee: 5n, tip: 7n });
+  down = true;
+  t += 61_000; // past the 60 s window, so both reads are tried and both fail
+  calls.length = 0;
+  await s.refresh();
+  assert.ok(calls.includes("eth_getBlockByNumber") && calls.includes("eth_maxPriorityFeePerGas"));
+  assert.deepEqual(s.state(), { baseFee: 5n, tip: 7n });
+  assert.deepEqual(s.fees(), { maxPriorityFeePerGas: 7n, maxFeePerGas: 17n });
 });
