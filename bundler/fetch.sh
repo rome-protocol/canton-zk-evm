@@ -39,8 +39,8 @@ git checkout -q --detach FETCH_HEAD
 [ "$(git rev-parse HEAD)" = "$commit" ] || { echo "FAIL: the checkout is not at $commit" >&2; exit 1; }
 
 if [ "$tracer_only" = no ]; then
-  # Only the submodules the build needs. The spec-tests submodules use an ssh address and are not needed.
-  git submodule update --init --depth 1 -- \
+  # Only the submodules the build needs, with their own (forge finds forge-std for the v0_6 contracts in one of them). The spec-tests submodules use an ssh address and are not needed.
+  git submodule update --init --depth 1 --recursive -- \
     crates/contracts/contracts/common/lib/forge-std \
     crates/contracts/contracts/v0_6/lib/account-abstraction crates/contracts/contracts/v0_6/lib/openzeppelin-contracts \
     crates/contracts/contracts/v0_7/lib/account-abstraction crates/contracts/contracts/v0_7/lib/openzeppelin-contracts \
