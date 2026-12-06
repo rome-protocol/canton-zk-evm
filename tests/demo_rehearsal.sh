@@ -229,12 +229,12 @@ jq -s -e --arg r "$READER_PARTY" --arg g "${GATEWAY_PARTY:-}" '
   and ($bodies | all(
       ([.. | objects | select(has("filtersForAnyParty"))] | length == 0)
       and (
-        (keys_are($r) and (templates | (length > 0 and all(endswith(":Zk.Chain:BlockRecord")))))
+        (keys_are($r) and (templates | (length > 0 and all(endswith(":Zk.Chain:BlockRecord") or endswith(":Zk.Chain:CheckpointRecord")))))
         or ($g != "" and keys_are($g) and (templates | (length > 0 and all(endswith(":Zk.Chain:GatewayToken") or endswith(":Zk.Chain:VenueTrade") or endswith(":Zk.Chain:FundedClaim")))))
         or ($g != "" and keys_are($g) and (templates | all(endswith(":Zk.Chain:Receipt") or endswith(":Zk.Chain:Payout"))) and ([.. | objects | select(has("interfaceId")) | .interfaceId] | (length > 0 and all(endswith(":Splice.Api.Token.HoldingV1:Holding") or endswith(":Splice.Api.Token.TransferInstructionV1:TransferInstruction")))))
       )
   ))' "$WORK/ledger-calls" >/dev/null \
-  || fail "an update request was not for the reader party and the block record alone, nor for the gateway party and the token, trade and claim templates alone, nor for the gateway party and the holding, transfer instruction, receipt and payout alone: $(jq -r 'select(.method == "POST") | .body' "$WORK/ledger-calls" | head -n 3 | cut -c1-600)"
+  || fail "an update request was not for the reader party and the block and checkpoint records alone, nor for the gateway party and the token, trade and claim templates alone, nor for the gateway party and the holding, transfer instruction, receipt and payout alone: $(jq -r 'select(.method == "POST") | .body' "$WORK/ledger-calls" | head -n 3 | cut -c1-600)"
 for party in "$OPERATOR_PARTY" "$BUILDER_PARTY" "$CONFIRMER_PARTY" "$U_PARTY" "$V_PARTY" "$REGISTRY_PARTY"; do
   ! jq -r 'select(.method == "POST") | .body' "$WORK/ledger-calls" | grep -qF "$party" || fail "a request named a party other than the reader or, for the custody read, the gateway: $party"
 done
