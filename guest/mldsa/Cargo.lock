@@ -488,6 +488,7 @@ dependencies = [
  "fips204",
  "libcrux-ml-dsa",
  "serde_json",
+ "sha3",
 ]
 
 [[package]]

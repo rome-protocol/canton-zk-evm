@@ -2,10 +2,10 @@ name: rwa
 
 on:
   pull_request:
-    paths: ["rwa/**", "gateway/Gateway.sol", ".github/workflows/rwa.yml"]
+    paths: ["rwa/**", "gateway/Gateway.sol", "guest/mldsa/vectors/**", ".github/workflows/rwa.yml"]
   push:
     branches: [main]
-    paths: ["rwa/**", "gateway/Gateway.sol", ".github/workflows/rwa.yml"]
+    paths: ["rwa/**", "gateway/Gateway.sol", "guest/mldsa/vectors/**", ".github/workflows/rwa.yml"]
 
 permissions:
   contents: read
@@ -29,6 +29,8 @@ jobs:
         run: rwa/deps.sh
       - name: No source under rwa/src imports a GPL file
         run: rwa/check-licence.sh
+      - name: The known-answer file is made again from the precompile vectors
+        run: python3 rwa/gen-known-answer.py | cmp - rwa/src/PqKnownAnswer.sol
       - name: Build and test
         working-directory: rwa
         run: |

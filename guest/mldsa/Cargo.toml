@@ -16,12 +16,15 @@ default = []
 config = ["dep:serde_json"]
 # The tool that writes vectors/mldsa.json (needs std).
 vectors = []
+# The signer tool of the post-quantum claim issuer, and the file vectors/claims.json (needs std).
+signer = ["dep:sha3"]
 # Turns on libcrux's internal-verify entry point, which the NIST ACVP test uses. Tests only; never in a build the node or the guest uses.
 acvp = ["libcrux-ml-dsa/acvp"]
 
 [dependencies]
 libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa44", "mldsa65"] }
 serde_json = { version = "=1.0.154", default-features = false, features = ["alloc"], optional = true }
+sha3 = { version = "=0.10.9", default-features = false, optional = true }
 
 [dev-dependencies]
 fips204 = { version = "=0.5.0", default-features = false, features = ["ml-dsa-44", "ml-dsa-65"] }
@@ -31,6 +34,11 @@ serde_json = { version = "=1.0.154", features = ["std"] }
 name = "mldsa-vectors"
 path = "src/bin/mldsa-vectors.rs"
 required-features = ["vectors"]
+
+[[bin]]
+name = "pq-claim-signer"
+path = "src/bin/pq-claim-signer.rs"
+required-features = ["signer"]
 
 [[bench]]
 name = "native"
