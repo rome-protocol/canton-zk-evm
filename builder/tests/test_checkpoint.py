@@ -1,6 +1,7 @@
 """The checkpointer (checkpoint.py): windows by block time, the fold schedule and the back-fill pace, the traffic gate, retries and alarms, re-proving a lost leaf,
 and the state file. Against a fake Canton (the same four methods), a fake fold command and a fake archive. Run: python3 -m unittest discover -s builder/tests"""
-import hashlib, json, os, re, sys, tempfile, threading, time, unittest
+import hashlib, http.server, io, json, os, re, sys, tempfile, threading, time, unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -8,6 +9,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 import checkpoint as cp
 import freeinputs as fi
+import journal as jr
 import provers as pv
 
 N = 138534
@@ -35,7 +37,7 @@ class FakeCanton:
     def __init__(self, keys=None):
         self.chain_id, self.last, self.last_hash, self.keys = 7, N - 1, SEED, keys if keys is not None else [KEY]
         self.blocks, self.links, self.submits, self.refuse, self.unknown = [], {}, [], [], False
-        self.traffic_url, self.bal, self.reads = "", None, 0
+        self.traffic_source, self.bal, self.reads = "", None, 0
         self._link = SEED
         self.hash_of = lambda n: sha(f"block{n}")
 
@@ -337,6 +339,139 @@ class BackFill(Case):
         self.assertLessEqual(len(self.fold.calls), cp.MAX_NEW * 2)
 
 
+SCAN_ANSWER = json.loads((HERE / "fixtures" / "scan-traffic-status.json").read_text())
+LEDGER_PARTICIPANT = "validator::1220" + "ab" * 32   # as the Ledger API names it: no PAR:: code
+PARTICIPANT = "PAR::" + LEDGER_PARTICIPANT   # as the Scan names it
+DOMAIN = "global-domain::1220" + "cd" * 32
+
+
+class Participant:
+    """A participant's JSON Ledger API (the two reads that name the member) and an SV's Scan API (the member's traffic status), served on one local port."""
+
+    def __init__(self, scan_status=200, scan_body=None):
+        self.asked, self.scan_status, self.scan_body = [], scan_status, scan_body if scan_body is not None else SCAN_ANSWER
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                outer.asked.append(self.path)
+                if self.path == "/v2/parties/participant-id":
+                    code, body = 200, {"participantId": LEDGER_PARTICIPANT}
+                elif self.path == "/v2/state/connected-synchronizers":
+                    code, body = 200, {"connectedSynchronizers": [{"synchronizerAlias": "global", "synchronizerId": DOMAIN, "permission": "PARTICIPANT_PERMISSION_SUBMISSION"}]}
+                elif self.path == f"/api/scan/v0/domains/{DOMAIN}/members/{PARTICIPANT}/traffic-status":
+                    code, body = outer.scan_status, outer.scan_body
+                else:
+                    code, body = 404, {}
+                raw = json.dumps(body).encode()
+                self.send_response(code)
+                self.send_header("content-type", "application/json")
+                self.send_header("content-length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class TrafficSource(Case):
+    """The traffic balance on a Canton Network participant, which has no traffic-state URL: the Scan API's member traffic status, read for the participant the
+    ledger names. The answer in fixtures/scan-traffic-status.json has the shape of Splice's scan.yaml (GetMemberTrafficStatusResponse)."""
+
+    def host(self, **k):
+        p = Participant(**k)
+        self.addCleanup(p.close)
+        return p
+
+    def real(self, p, **k):
+        return cp.Canton(p.url, "user", "builder::1220" + "ef" * 32, bearer="t", scan_url=p.url, **k)
+
+    def test_the_scan_answer_gives_the_traffic_left(self):
+        self.assertEqual(jr.parse_scan_traffic(SCAN_ANSWER), 20_971_520 - 7_340_032)
+        self.assertEqual(jr.parse_scan_traffic({"traffic_status": {"actual": {"total_consumed": "5", "total_limit": "9"}}}), 4)
+        self.assertEqual(jr.parse_scan_traffic({"traffic_status": {"actual": {"total_consumed": 9, "total_limit": 5}}}), 0, "consumed over the limit is nothing left, not a negative")
+
+    def test_an_answer_that_is_not_the_status_gives_none(self):
+        for bad in (None, [], {}, {"traffic_status": {}}, {"traffic_status": {"actual": {"total_consumed": 1}}}, {"traffic_status": {"actual": {"total_consumed": -1, "total_limit": 3}}},
+                    {"traffic_status": {"actual": {"total_consumed": "x", "total_limit": 3}}}, {"traffic_status": {"actual": {"total_consumed": True, "total_limit": 3}}}):
+            self.assertIsNone(jr.parse_scan_traffic(bad), bad)
+
+    def test_the_balance_is_read_from_the_scan_for_the_participant_and_synchronizer_the_ledger_names(self):
+        p = self.host()
+        c = self.real(p)
+        self.assertEqual(c.traffic_source, "scan")
+        self.assertEqual(c.balance(), 13_631_488)
+        self.assertEqual(sorted(p.asked), sorted(["/v2/parties/participant-id", "/v2/state/connected-synchronizers", f"/api/scan/v0/domains/{DOMAIN}/members/{PARTICIPANT}/traffic-status"]))
+        p.asked.clear()
+        self.assertEqual(c.balance(), 13_631_488)
+        self.assertEqual(len(p.asked), 1, "the ids are read once, then only the status")
+
+    def test_the_ledgers_bare_participant_id_gets_the_par_code_for_the_scan(self):
+        p = self.host()
+        c = self.real(p)
+        self.assertEqual(c.scan_ids()[0], PARTICIPANT)
+        self.assertEqual(c.balance(), 13_631_488)
+        asked = [q for q in p.asked if "traffic-status" in q]
+        self.assertTrue(asked and all("/members/PAR::" in q for q in asked), asked)
+        self.assertEqual(self.real(p, member_id=LEDGER_PARTICIPANT).scan_ids()[0], PARTICIPANT, "a named id without the code gets it too")
+        self.assertEqual(self.real(p, member_id=PARTICIPANT).scan_ids()[0], PARTICIPANT, "one with the code keeps it")
+
+    def test_the_reason_a_balance_cannot_be_read_is_printed_once_each_time_it_changes(self):
+        p = self.host(scan_status=403)
+        c = self.real(p)
+        with redirect_stderr(io.StringIO()) as err:
+            self.assertIsNone(c.balance())
+            self.assertIsNone(c.balance())
+        lines = [x for x in err.getvalue().splitlines() if "traffic" in x]
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn("403", lines[0])
+        p.scan_status = 200
+        with redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(c.balance(), 13_631_488)
+            p.scan_status = 400
+            self.assertIsNone(c.balance())
+        self.assertEqual(len([x for x in err.getvalue().splitlines() if "traffic" in x]), 1)
+        self.assertIn("400", err.getvalue())
+
+    def test_two_synchronizers_name_the_setting_to_use(self):
+        c = cp.Canton("http://x", "u", "p", scan_url="http://y", member_id=PARTICIPANT)
+        c.ledger_get = lambda path: {"connectedSynchronizers": [{"synchronizerId": "a"}, {"synchronizerId": "b"}]}
+        with redirect_stderr(io.StringIO()) as err:
+            self.assertIsNone(c.balance())
+        self.assertIn("--traffic-domain-id", err.getvalue())
+
+    def test_named_ids_are_used_and_the_ledger_is_not_asked(self):
+        p = self.host()
+        c = self.real(p, member_id=PARTICIPANT, domain_id=DOMAIN)
+        self.assertEqual(c.balance(), 13_631_488)
+        self.assertEqual(len(p.asked), 1)
+
+    def test_a_scan_that_does_not_answer_gives_none_and_the_gate_stays_shut(self):
+        p = self.host(scan_status=500)
+        c = self.real(p)
+        self.assertIsNone(c.balance())
+        self.assertEqual(c.traffic_source, "scan")
+        self.canton = c   # the checkpointer's gate reads this Canton's balance
+        self.assertEqual(self.make().traffic_refusal(100, TS0), "the traffic balance cannot be read")
+
+    def test_a_scan_answer_with_nonsense_gives_none(self):
+        p = self.host(scan_body={"traffic_status": "none"})
+        self.assertIsNone(self.real(p).balance())
+
+    def test_the_gate_is_named_at_start(self):
+        self.assertEqual(cp.Canton("http://x", "u", "p").traffic_source, "")
+        self.assertEqual(cp.Canton("http://x", "u", "p", traffic_url="http://y").traffic_source, "url")
+        self.assertEqual(cp.Canton("http://x", "u", "p", scan_url="http://y", traffic_url="http://z").traffic_source, "scan", "the Scan source goes first")
+
+
 class Submit(Case):
     def ready(self, **k):
         self.canton.add(14)
@@ -369,7 +504,7 @@ class Submit(Case):
         self.assertEqual((self.canton.last, len(self.canton.submits)), (N + 11, 1), "a checkpoint that committed was sent twice or counted as failed")
 
     def test_the_traffic_gate_holds_a_checkpoint_the_balance_does_not_cover(self):
-        self.canton.traffic_url, self.canton.bal = "http://x", 100_000   # under the 2 minutes (120,000 bytes) of blocks at 1,000 a second
+        self.canton.traffic_source, self.canton.bal = "scan", 100_000   # under the 2 minutes (120,000 bytes) of blocks at 1,000 a second
         c = self.ready(rate=lambda now: 1000.0)
         self.grow(c)
         self.assertEqual(self.canton.submits, [])
@@ -377,7 +512,7 @@ class Submit(Case):
 
     def test_the_gate_leaves_two_minutes_of_block_traffic(self):
         c = self.ready(rate=lambda now: 1000.0)
-        self.canton.traffic_url = "http://x"
+        self.canton.traffic_source = "scan"
         cost = 3 * (len(f"FOLD fold:{'0' * 64} {self.leaf(0)}".encode().hex())) + 128 * 12
         reserve = 120 * 1000
         self.canton.bal = cost + reserve - 4000
@@ -394,7 +529,7 @@ class Submit(Case):
         self.assertEqual(self.canton.last, N + 11)
 
     def test_an_unreadable_balance_holds_the_checkpoint(self):
-        self.canton.traffic_url, self.canton.bal = "http://x", None
+        self.canton.traffic_source, self.canton.bal = "scan", None
         c = self.ready()
         self.grow(c)
         self.assertEqual(self.canton.submits, [])
@@ -410,19 +545,114 @@ class Submit(Case):
 
 
 class Alarms(Case):
-    def test_blocks_uncovered_for_two_windows_raise_the_alarm_and_clear(self):
-        self.canton.add(6)
-        c = self.make()
-        self.clock.t = TS0 + 120
+    def failing(self, windows_blocks=30):
+        """Two closed windows (12 blocks each) and a live one, every fold failing; the clock moves 100 s a block, past each retry delay."""
+        self.canton.add(windows_blocks)
+        self.fold.fail = 10 ** 6
+        c = self.make(backfill=2)
         c.pass_()
-        self.assertFalse(c.state["alarms"].get("uncovered"))
-        self.clock.t = TS0 + 121 + 60
+        return c
+
+    def step(self, c, count=1):
+        for _ in range(count):
+            self.canton.add(1)
+            self.clock.t += 100
+            c.pass_()
+
+    def test_a_back_fill_far_behind_raises_no_alarm_while_it_makes_progress(self):
+        self.canton.add(30)
+        c = self.make(backfill=2)
+        self.clock.t = TS0 + 10 * 3600   # the first block is 10 hours old: ten windows' time
         c.pass_()
+        self.grow(c, 3)
+        self.assertEqual(c.state["alarms"], {}, "windows the back-fill has not reached are not uncovered windows")
+        self.assertEqual(self.alarms, [])
+
+    def test_two_windows_whose_retries_are_used_up_raise_the_alarm_and_a_cover_clears_it(self):
+        c = self.failing()
+        self.step(c, 1)
+        self.assertEqual([w["fails"] for w in c.state["windows"][:2]], [1, 1])
+        self.assertNotIn("uncovered", c.state["alarms"])
+        self.step(c, 1)
+        self.assertEqual([w["fails"] for w in c.state["windows"][:2]], [2, 2])
         self.assertIn("uncovered", c.state["alarms"])
         self.assertTrue(any(a.startswith("ALARM uncovered") for a in self.alarms))
         status = json.loads((self.dir / "cp" / "status.json").read_text())
         self.assertIn("uncovered", status["alarms"])
-        self.assertEqual(status["lagBlocks"], 6)
+        self.fold.fail = 0
+        self.step(c, 5)
+        self.assertNotIn("uncovered", c.state["alarms"])
+        self.assertIn("RESOLVED uncovered", self.alarms)
+
+    def test_one_window_with_its_retries_used_up_is_not_enough(self):
+        self.canton.add(30)
+        c = self.make(backfill=2)
+        c.pass_()
+        self.fold.fail = 10 ** 6
+        for w in c.state["windows"]:
+            w["fails"] = 0
+        c.state["windows"][0]["fails"] = cp.ALARM_FAILS
+        c.state["windows"][1]["fails"] = cp.ALARM_FAILS - 1
+        self.clock.t += 5000
+        c.alarms(N - 1, self.clock())
+        self.assertNotIn("uncovered", c.state["alarms"])
+
+    def test_the_status_says_how_far_the_back_fill_is(self):
+        self.canton.add(30)   # windows [N..N+11] and [N+12..N+23] closed, the live one open
+        c = self.make(backfill=2)
+        c.pass_()
+        status = json.loads((self.dir / "cp" / "status.json").read_text())
+        back = status["backfill"]
+        self.assertEqual(back["windowsBehind"], 2)
+        self.assertEqual(back["oldestUncovered"]["first"], N)
+        self.assertEqual(back["oldestUncovered"]["last"], N + 11)
+        self.assertEqual(back["foldsLeft"], 11 + 11)
+        self.assertGreater(back["etaSeconds"], 0)
+        # a block every 5 s and 2 back-fill folds a block: 0.4 folds a second
+        self.assertAlmostEqual(back["etaSeconds"], back["foldsLeft"] / 0.4, delta=1)
+        self.grow(c, 4)
+        later = json.loads((self.dir / "cp" / "status.json").read_text())["backfill"]
+        self.assertLess(later["foldsLeft"], back["foldsLeft"], "the folds left fall as the back-fill goes")
+        self.assertEqual(later["oldestUncovered"]["first"], N)
+
+    def test_the_status_progress_is_empty_with_nothing_behind_and_the_eta_is_none_when_held(self):
+        self.canton.add(30)
+        c = self.make(backfill=0)
+        c.pass_()
+        back = json.loads((self.dir / "cp" / "status.json").read_text())["backfill"]
+        self.assertEqual(back["windowsBehind"], 2)
+        self.assertIsNone(back["etaSeconds"], "a held back-fill has no finish time")
+        c2 = self.make()
+        self.canton.last = N + 29   # all covered but nothing new
+        c2.pass_()
+        done = json.loads((self.dir / "cp" / "status.json").read_text())
+        self.assertIsNone(done.get("backfill"))
+
+    def test_the_progress_line_goes_to_stderr_at_most_every_ten_minutes(self):
+        self.canton.add(30)
+        c = self.make(backfill=2)
+        out = io.StringIO()
+        with redirect_stderr(out):
+            c.pass_()
+            self.grow(c, 2)
+            self.clock.t += 700
+            self.grow(c, 1)
+        lines = [l for l in out.getvalue().splitlines() if "back-fill" in l]
+        self.assertEqual(len(lines), 2, lines)
+        self.assertRegex(lines[0], r"2 windows behind.*oldest .*folds left, ETA")
+
+    def test_the_progress_line_says_held_only_when_the_back_fill_is_off(self):
+        for k, word in ((0, "none (held)"), (2, "unknown")):
+            self.canton.blocks.clear()
+            self.canton.add(30)
+            self.canton.add(125, step=0)   # the newest blocks share one timestamp: the block rate cannot be measured
+            c = self.make(backfill=k)
+            out = io.StringIO()
+            with redirect_stderr(out):
+                c.pass_()
+            lines = [l for l in out.getvalue().splitlines() if "back-fill:" in l]
+            self.assertEqual(len(lines), 1, (k, out.getvalue()))
+            self.assertTrue(lines[0].endswith(f"ETA {word}"), lines[0])
 
     def test_a_stall_never_holds_the_prover_lock(self):
         lock = self.dir / "prover.lock"
@@ -710,6 +940,65 @@ class Reprove(Case):
         self.assertTrue((host.dir / "reth-data" / "db").exists())
 
 
+class Safety(Case):
+    """A re-prove never runs on the live node's reth: --reprove-state-dir may not be the folder the node itself uses."""
+
+    def start(self, reprove_dir, live=None, link=None):
+        env = {"CZE_LEDGER_USER": "u", "CZE_BUILDER_PARTY": "builder::1220" + "ab" * 32}
+        if live is not None:
+            env["CZE_STATE_DIR"] = str(live)
+        saved = dict(os.environ)
+        os.environ.pop("CZE_STATE_DIR", None)
+        os.environ.update(env)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(saved)))
+        built = []
+        original = (cp.Canton, cp.Reprover)
+        cp.Canton = lambda *a, **k: built.append("canton") or (_ for _ in ()).throw(AssertionError("the start went on to Canton"))
+        cp.Reprover = lambda *a, **k: built.append("reprover") or (_ for _ in ()).throw(AssertionError("a Reprover was made"))
+        self.addCleanup(lambda: setattr(cp, "Canton", original[0]) or setattr(cp, "Reprover", original[1]))
+        err = io.StringIO()
+        with redirect_stderr(err):
+            code = cp.main(["once", "--fold-cmd", "x", "--archive-put-cmd", "y", "--reprove-state-dir", str(reprove_dir), "--work-dir", str(self.dir / "w")])
+        return code, err.getvalue(), built
+
+    def test_the_live_state_folder_is_refused_before_anything_starts(self):
+        live = self.dir / "live"
+        live.mkdir()
+        code, err, built = self.start(live, live=live)
+        self.assertEqual(code, 1)
+        self.assertIn("live node's state folder", err)
+        self.assertEqual(built, [])
+
+    def test_the_default_live_folder_is_state_in_the_checkout(self):
+        code, err, built = self.start(cp.ROOT / "state")
+        self.assertEqual((code, built), (1, []))
+        self.assertIn("live node's state folder", err)
+
+    def test_a_different_spelling_of_the_same_folder_is_refused(self):
+        live = self.dir / "live"
+        live.mkdir()
+        (self.dir / "alias").symlink_to(live)
+        for spelling in (str(live) + "/", str(live / ".." / "live"), str(self.dir / "alias")):
+            code, err, built = self.start(spelling, live=live)
+            self.assertEqual((code, built), (1, []), spelling)
+
+    def test_a_scratch_folder_whose_reth_data_is_the_live_reth_data_is_refused(self):
+        live = self.dir / "live"
+        (live / "reth-data").mkdir(parents=True)
+        scratch = self.dir / "scratch"
+        scratch.mkdir()
+        (scratch / "reth-data").symlink_to(live / "reth-data")
+        code, err, built = self.start(scratch, live=live)
+        self.assertEqual((code, built), (1, []))
+
+    def test_a_folder_of_its_own_goes_on(self):
+        live = self.dir / "live"
+        live.mkdir()
+        scratch = self.dir / "scratch"
+        with self.assertRaises(AssertionError):   # the stub Canton: the check passed and the start reached Canton
+            self.start(scratch, live=live)
+
+
 class Files(Case):
     def test_a_restart_in_the_middle_of_a_window_resumes_it(self):
         self.canton.add(6)
@@ -770,13 +1059,16 @@ class RealFold(Case):
         self.canton.add(1)
         worker = threading.Thread(target=c.pass_, daemon=True)
         worker.start()
+        deadline = time.monotonic() + 20   # no fold ever starting must fail the test, not hang the suite
         while not (self.dir / "fold.log").exists():
+            self.assertLess(time.monotonic(), deadline, "no fold started within 20 s")
             time.sleep(0.01)
         time.sleep(0.1)   # the fold is running
         began = time.monotonic()
         with pv.ProverLock(lock).hold() as waited:
             pass
-        worker.join()
+        worker.join(20)
+        self.assertFalse(worker.is_alive(), "the pass did not end within 20 s")
         self.assertLessEqual(waited, 0.3 + 0.1)
         self.assertGreater(waited, 0.05)
         folds = (self.dir / "fold.log").read_text().splitlines()

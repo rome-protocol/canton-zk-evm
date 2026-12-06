@@ -148,6 +148,17 @@ def parse_traffic(state: object) -> dict | None:
     return {"extra_consumed": extra, "base_remainder": _count(state.get("baseTrafficRemainder")), "timestamp": stamp if isinstance(stamp, str) else None}
 
 
+def parse_scan_traffic(answer: object) -> int | None:
+    """The extra traffic a member has left, from a Scan API member traffic status (`traffic_status.actual`: `total_limit` less `total_consumed`, each
+    a number or the digits of an int64; 0 where it is used up). None where either is not there. The free base allowance is not counted: it is not in this answer."""
+    status = answer.get("traffic_status") if isinstance(answer, dict) else None
+    actual = status.get("actual") if isinstance(status, dict) else None
+    if not isinstance(actual, dict):
+        return None
+    consumed, limit = _count(actual.get("total_consumed")), _count(actual.get("total_limit"))
+    return None if consumed is None or limit is None else max(0, limit - consumed)
+
+
 def traffic_used(before: dict | None, after: dict | None) -> int | None:
     """The bytes used between two traffic states: the extra traffic consumed, plus what the free base allowance covered first (its remainder
     that dropped). A refill of the allowance in between makes this a little low. None where either state, or either base remainder, is missing,
