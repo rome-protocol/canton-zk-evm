@@ -72,11 +72,12 @@ class Shadow:
 
     def __init__(self, prover: Prover, every: int, prove_cmd: str, check_for, archive, put_url: str, verify_url: str, token_file: str, work_dir: str,
                  timeout: float, stop: threading.Event | None = None, stark_from: int | None = None, run=None, send=send_verify3, push=push_proof,
-                 clock=time.monotonic):
+                 clock=time.monotonic, lock=None):
         self.prover, self.every, self.prove_cmd, self.check_for, self.archive = prover, every, prove_cmd, check_for, archive
         self.put_url, self.verify_url, self.token_file, self.work_dir = put_url, verify_url, token_file, Path(work_dir)
         self.stop, self.stark_from, self.send, self.push, self.clock = stop, stark_from, send, push, clock
         self.pool = Pool([prover], timeout, **({"run": run} if run else {}))   # one prover: tried once, with no health and no retry (Pool.try_once)
+        self.pool.lock = lock         # --prover-lock: one try, never a wait (Pool.try_once)
         self.lock = threading.RLock()
         self.busy = False
         self.seen = 0                 # committed PLONK blocks seen: every `every`th is shadowed

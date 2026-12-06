@@ -14,6 +14,7 @@ fi
 case "$cls" in
   leaf) dest="${FAKE_ARCHIVE_DIR:?}/leaf/${sha:0:2}/$sha" ;;
   block) dest="${FAKE_ARCHIVE_DIR:?}/${CZE_ARCHIVE_NAME:?}" ;;
+  fold) dest="${FAKE_ARCHIVE_DIR:?}/fold/${sha:0:2}/$sha" ;;
   shadow) dest="${FAKE_ARCHIVE_DIR:?}/shadow/${sha:0:2}/$sha" ;;
   *) echo "unknown class $cls" >&2; exit 2 ;;
 esac

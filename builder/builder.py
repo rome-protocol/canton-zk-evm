@@ -27,7 +27,7 @@ from pathlib import Path
 from websockets.sync.client import connect
 from websockets.exceptions import ConnectionClosed
 
-from provers import COOLDOWN_MAX, COOLDOWN_START, DEFAULT_TIMEOUT, NO_WORKER_RETRY_MAX, SHA256_HEX, Job, JobError, Pool, Prover, Stark, parse_pool_specs, parse_provers, run_command
+from provers import COOLDOWN_MAX, COOLDOWN_START, DEFAULT_TIMEOUT, NO_WORKER_RETRY_MAX, SHA256_HEX, Job, JobError, Pool, Prover, ProverLock, Stark, parse_pool_specs, parse_provers, run_command
 from archive import Archive
 from shadow import Shadow
 from journal import Attempt, Journal, STRATEGIES, check_settings, completions_paused, iso, pause_completions, paid_traffic_cost, parse_traffic, read_traffic as journal_read_traffic, traffic_used
@@ -173,6 +173,7 @@ class Config:
     archive: object = None            # the Archive made from the settings above by main() (archive.Archive); made from them on first use when None
     stark_pool: object = None         # --stark-prover: the prover pool of STARK blocks (provers.Pool), while `pool` is the PLONK pool; None: both kinds use `pool`, as before
     shadow: object = None             # --shadow-prover: the shadow job (shadow.Shadow); None: no shadow
+    prover_lock: object = None        # --prover-lock: the provers.ProverLock a prove command holds (and a fold of checkpoint.py waits for); None: no lock
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -1337,8 +1338,8 @@ def run_prover(cmd: str, args: list, env: dict | None = None, timeout: float | N
 
 
 def new_pool(provers: list, timeout: float = DEFAULT_TIMEOUT, stop: "threading.Event | None" = None, no_worker_retry_max: float = NO_WORKER_RETRY_MAX,
-             cooldown_max: float = COOLDOWN_MAX) -> Pool:
-    return Pool(provers, timeout, run=lambda *a, **k: run_prover(*a, **k), stop=stop, no_worker_retry_max=no_worker_retry_max, cooldown_max=cooldown_max)
+             cooldown_max: float = COOLDOWN_MAX, lock: "ProverLock | None" = None) -> Pool:
+    return Pool(provers, timeout, run=lambda *a, **k: run_prover(*a, **k), stop=stop, no_worker_retry_max=no_worker_retry_max, cooldown_max=cooldown_max, lock=lock)
 
 
 def utcnow() -> datetime:
@@ -4143,7 +4144,7 @@ def start_proof(cfg: Config, built: Built, attempt: "Attempt | None" = None) -> 
     work, attempt_dir, block_hash = built.work, built.attempt_dir, built.block_hash
     prover = Path(cfg.prove_cmd).name
     kind = proof_kind(cfg, built.chain, built.n)
-    pool = pool_for(cfg, kind) or new_pool([Prover(prover)], stop=cfg.stop)
+    pool = pool_for(cfg, kind) or new_pool([Prover(prover)], stop=cfg.stop, lock=cfg.prover_lock)
     attempt.event("proof_queued", prover=prover, **pool_field(cfg, kind))
     proving = time.monotonic()
     kept = [t["hash"] for t in built.chosen]
@@ -4213,7 +4214,8 @@ def finish_proof(cfg: Config, built: Built, running: Proving, attempt: "Attempt 
     prove_seconds = round(time.monotonic() - proving, 3)
     # With two or more provers the end says which one proved it, and which a first try failed on; with one it says what it always did.
     attempt.event("proof_ended", prover=proved.prover if pool.managed else prover, outcome="ok", seconds=prove_seconds,
-                  **({"tried_first": proved.tried} if pool.managed and proved.tried else {}), **pool_field(cfg, running.kind))
+                  **({"tried_first": proved.tried} if pool.managed and proved.tried else {}), **({"lock_wait": proved.lock_wait} if pool.lock else {}),
+                  **pool_field(cfg, running.kind))
     if running.kind == "stark":   # the proof is in the archive (its put exited 0) and pushed: only its hash goes to Canton
         facts = proved.published
         if not facts:   # no Advance before the put: a STARK proof that did not go through `publish` is never sent, whatever skipped it
@@ -6570,6 +6572,8 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument("--stark-from", type=int, default=int(os.environ["CZE_STARK_FROM"]) if os.environ.get("CZE_STARK_FROM", "").strip() else None, metavar="N",
                     help="a block numbered N or above is proven as a STARK (also CZE_STARK_FROM): the prove command is asked for kind `stark`, the proof is put to the archive and pushed, and the Advance carries its SHA-256 and an empty proofHex. "
                          "A chain whose record has a hashChain gets STARK blocks whatever this says. Default: PLONK until the record says otherwise")
+    ap.add_argument("--prover-lock", metavar="FILE", default=os.environ.get("CZE_PROVER_LOCK", "").strip(),
+                    help="a file the prove command holds a flock on for each leaf job (also CZE_PROVER_LOCK): the checkpointer's folds take the same lock, so one GPU serves both and a leaf due during a fold waits for that fold only. Off by default")
     ap.add_argument("--pause-at", type=int, default=int(os.environ["CZE_PAUSE_AT"]) if os.environ.get("CZE_PAUSE_AT", "").strip() else None, metavar="N",
                     help="run: cut and send no block numbered N or above until the file pause-at-N.release is in the work folder (also CZE_PAUSE_AT); blocks below N go on. Unset in normal runs")
     ap.add_argument("--proof-check-cmd", metavar="CMD", default=os.environ.get("CZE_PROOF_CHECK_CMD", "zk-sidecar proof-facts"),
@@ -6752,20 +6756,23 @@ def main() -> int:
                 raise BuilderError(f"bad arguments: --proof-push-token-file cannot be read: {bounded_text(e)}") from None
         cfg = Config.from_env()
         cfg.stark_from, cfg.pause_at, cfg.proof_check_cmd = args.stark_from, args.pause_at, args.proof_check_cmd.strip()
+        cfg.prover_lock = ProverLock(args.prover_lock) if args.prover_lock else None
         cfg.archive_put_cmd, cfg.proof_push_urls, cfg.proof_push_token_file = args.archive_put_cmd.strip(), push_urls, args.proof_push_token_file
         if cfg.archive_put_cmd:
             cfg.archive = Archive(cfg.archive_put_cmd, cfg.proof_push_urls, cfg.proof_push_token_file)
         try:
             specs = args.prover or [x for x in os.environ.get("CZE_PROVERS", "").split(",") if x.strip()]
             cfg.pool = new_pool(parse_provers(specs, Path(cfg.prove_cmd).name), args.prove_timeout, no_worker_retry_max=args.no_worker_retry_seconds,
-                                 cooldown_max=args.prover_cooldown_max_seconds)
+                                 cooldown_max=args.prover_cooldown_max_seconds, lock=cfg.prover_lock)
             stark_provers = parse_pool_specs(args.stark_prover, "stark")
             if stark_provers:
-                cfg.stark_pool = new_pool(stark_provers, args.prove_timeout, no_worker_retry_max=args.no_worker_retry_seconds, cooldown_max=args.prover_cooldown_max_seconds)
+                cfg.stark_pool = new_pool(stark_provers, args.prove_timeout, no_worker_retry_max=args.no_worker_retry_seconds, cooldown_max=args.prover_cooldown_max_seconds,
+                                          lock=cfg.prover_lock)
             if shadow_on:
                 (shadow_prover,) = parse_pool_specs([args.shadow_prover], "shadow")
                 cfg.shadow = Shadow(shadow_prover, args.shadow_every or 1, cfg.prove_cmd, lambda block_hash: stark_proof_check(cfg, block_hash), cfg.archive,
-                                    shadow_put_url, shadow_verify_url, args.proof_push_token_file, cfg.work_dir, args.prove_timeout, stark_from=args.stark_from)
+                                    shadow_put_url, shadow_verify_url, args.proof_push_token_file, cfg.work_dir, args.prove_timeout, stark_from=args.stark_from,
+                                    lock=cfg.prover_lock)
                 if args.stark_from is not None:
                     print("the shadow job is off: --stark-from is set, so no block is shadowed (the shadow prover is the STARK pool's machine)", file=sys.stderr, flush=True)
         except ValueError as e:
