@@ -53,12 +53,14 @@ grep -q "stage start FAILED" "$T/out4" || { cat "$T/out4"; echo "FAIL: no 'stage
 # 5. wasm: a build that fails fails the stage and shows its log; a build that leaves the module passes (and verify_of would find it where it looks).
 mkdir -p "$T/explorer/verify" "$T/explorer/public/verify"
 printf '#!/bin/sh\necho "linker not found"\nexit 1\n' > "$T/explorer/verify/build.sh"
-printf '#!/bin/sh\nexit 0\n' > "$T/bin/rustup"
+# the stub rustup records the folder it runs in: it must be the checkout, which holds the toolchain file (the driver is called from another folder, as on the GPU machine)
+printf '#!/bin/sh\npwd -P > "%s/rustup.pwd"\nexit 0\n' "$T" > "$T/bin/rustup"
 chmod +x "$T/bin/rustup"
 rc=0
-bash "$T/fold/tests/m2b/run.sh" wasm > "$T/out5" 2>&1 || rc=$?
+( cd "$W" && bash "$T/fold/tests/m2b/run.sh" wasm > "$T/out5" 2>&1 ) || rc=$?
 [ "$rc" = 1 ] || { cat "$T/out5"; echo "FAIL: a failed wasm build gave exit $rc"; exit 1; }
 grep -q "stage wasm FAILED" "$T/out5" || { cat "$T/out5"; echo "FAIL: no 'stage wasm FAILED' line"; exit 1; }
+[ "$(cat "$T/rustup.pwd" 2>/dev/null)" = "$(cd "$T" && pwd -P)" ] || { cat "$T/out5"; echo "FAIL: rustup target add did not run in the checkout (ran in: $(cat "$T/rustup.pwd" 2>/dev/null))"; exit 1; }
 grep -q "linker not found" "$T/out5" || { cat "$T/out5"; echo "FAIL: the failed wasm build did not show its log"; exit 1; }
 # shellcheck disable=SC2016
 printf '#!/bin/sh\nprintf wasm > "$(dirname "$0")/../public/verify/zk_explorer_verify_stark.wasm"\n' > "$T/explorer/verify/build.sh"

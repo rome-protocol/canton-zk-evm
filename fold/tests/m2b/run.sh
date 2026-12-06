@@ -199,7 +199,8 @@ stage_folders() {
 # the end of its log goes to the output (the log is also packed).
 WASM=$SRC/explorer/public/verify/zk_explorer_verify_stark.wasm
 stage_wasm() {
-  rustup target add wasm32-unknown-unknown > "$W/log/wasm-build.log" 2>&1 || true
+  # from the checkout, where rust-toolchain.toml picks the toolchain the module is built with (the driver itself runs from the work folder)
+  ( cd "$SRC" && rustup target add wasm32-unknown-unknown ) > "$W/log/wasm-build.log" 2>&1 || true
   if ( cd "$SRC/explorer/verify" && sh build.sh ) >> "$W/log/wasm-build.log" 2>&1 && [ -f "$WASM" ]; then
     say "wasm: $(wc -c < "$WASM" | tr -d ' ') bytes"
   else
