@@ -299,8 +299,8 @@ def cmd_beside(a):
     lock_fd = os.open(a.lock, os.O_RDWR | os.O_CREAT, 0o644)
     leaves, summary = [], []
 
-    def folds_for(k, n_leaves):
-        need = max(2, n_leaves * (k + 1) + 1)
+    def folds_for(k, n_leaves, need=None):
+        need = need or max(2, n_leaves * (k + 1) + 1)
         hashes = plan.window_hashes([b["hash"] for b in blocks], need)
         leaf_sha = [blocks[i % real]["sha"] for i in range(need)]
         return free_inputs(a.zk_fold, "chain", hashes), leaf_sha
@@ -314,8 +314,9 @@ def cmd_beside(a):
     # warm: one leaf, so the first timed one does not pay the worker's first start
     leaf_prove(a, "warm", 0, lock_fd)
 
-    def phase(name, k, mode):
-        steps, leaf_sha = folds_for(k, a.leaves)
+    def phase(name, k, mode, n_leaves):
+        # A race folds back to back for as long as the leaves last (a chain of up to 2,400 leaves is 2,399 folds).
+        steps, leaf_sha = folds_for(k, n_leaves, 2400 if mode == "race" else None)
         folds, frows, lrows = {}, [], []
         resolve = mk_resolve(folds, leaf_sha)
         idx = [0]
@@ -340,7 +341,7 @@ def cmd_beside(a):
         if mode == "race":
             th = threading.Thread(target=folder)
             th.start()
-        for i in range(1, a.leaves + 1):
+        for i in range(1, n_leaves + 1):
             tick = time.time()
             lrows.append(leaf_prove(a, name, i, lock_fd))
             if mode == "serial":
@@ -366,10 +367,10 @@ def cmd_beside(a):
         summary.append(s)
         print(json.dumps(s), flush=True)
 
-    phase("alone", 0, "alone")
+    phase("alone", 0, "alone", a.leaves)
     for k in [int(x) for x in a.ks.split(",")]:
-        phase(f"serial-k{k}", k, "serial")
-    phase("race-k1", 1, "race")
+        phase(f"serial-k{k}", k, "serial", a.leaves)
+    phase("race-k1", 1, "race", a.race_leaves)
     sampler.stop()
     Path(a.out, "csv").mkdir(parents=True, exist_ok=True)
     Path(a.out, "csv", "beside-summary.json").write_text(json.dumps({"idle_loaded_mib": idle, "phases": summary}, indent=1))
@@ -469,6 +470,7 @@ def main():
     p.add_argument("--input", required=True)
     p.add_argument("--leaves", type=int, default=100)
     p.add_argument("--ks", default="1,2")
+    p.add_argument("--race-leaves", type=int, default=60)
     p.add_argument("--interval", type=float, default=7.0)
     p.set_defaults(f=cmd_beside)
 

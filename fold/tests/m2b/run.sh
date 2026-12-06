@@ -206,14 +206,16 @@ stage_verify() {
 }
 
 stage_pack() {
-  local r=${M2B_RESULT:-$W/result}
+  # The files to bring back are few and small (a serial console carries about 600 KB): one xz archive of the rows, short log tails, and one fold proof.
+  local r=${M2B_RESULT:-$W/result} l
   rm -rf "$r"
   mkdir -p "$r"
   head -n 12 "$OUT/m2b/blocks.tsv" > "$OUT/blocks-head.tsv"
   wc -l < "$OUT/m2b/blocks.tsv" > "$OUT/blocks-count.txt"
-  ( cd "$OUT" && tar czf "$r/a-results.tgz" --exclude='m2b/archive' --exclude='m2b/tmp' --exclude='m2b/windows' --exclude='real-*' -- m2b time-* *.txt *.tsv 2> /dev/null || true )
-  for l in coordinator worker setup; do tail -c 20000 "$W/log/$l.log" | gzip > "$r/log-$l.gz" 2> /dev/null || true; done
-  [ ! -f "$OUT/m2b/windows/chain-window-8.proof" ] || cp "$OUT/m2b/windows/chain-window-8.proof" "$r/b-fold-8.proof"
+  ( cd "$OUT" && tar cJf "$r/b-results.tar.xz" --exclude='m2b/archive' --exclude='m2b/tmp' --exclude='m2b/windows' -- m2b/csv m2b/blocks.tsv time-* ./*.txt ./*.tsv 2> /dev/null || true )
+  for l in coordinator worker setup chain balanced beside; do tail -c 6000 "$W/log/$l.log" 2> /dev/null | gzip > "$r/log-$l.gz" || true; done
+  ( cd "$W/log" && tar cJf "$r/c-tests.tar.xz" -- native-*.log zisk-verify-*.log 2> /dev/null || true )
+  [ ! -f "$OUT/m2b/windows/chain-window-8.proof" ] || cp "$OUT/m2b/windows/chain-window-8.proof" "$r/a-fold-8.proof"
   ls -l "$r"
 }
 
