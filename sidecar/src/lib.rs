@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
 //! The service Canton calls through its external-call extension, one beside each confirming
-//! participant. Four functions. `verify` and `verify2` check a proven block whose proof is the
+//! participant. Five functions. `verify` and `verify2` check a proven block whose proof is the
 //! wrapped PLONK proof (`verify2` takes it with length prefixes and a hash); `verify3` checks a
 //! proven block whose proof is a STARK, which it finds by its SHA-256 (see `source`); `legs` checks
 //! that the Canton legs attached to a block are exactly the ones the block recorded in the gateway
-//! contract. `verify`, `verify2` and `legs` are pure functions of their input line (no state, no
-//! network, no clock). `verify3` is the one exception: it reads the proof from a `ProofSource`.
-//! The lines and the answers are those of `daml/README.md` (`verify2`, `verify3`: see
-//! `sidecar/README.md`).
+//! contract; `verifyFold` checks the folded proof of a window of blocks (`fold`). `verify`,
+//! `verify2`, `verifyFold` and `legs` are pure functions of their input line (no state, no network,
+//! no clock). `verify3` is the one exception: it reads the proof from a `ProofSource`.
+//! The lines and the answers are those of `daml/README.md` (`verify2`, `verify3`, `verifyFold`:
+//! see `sidecar/README.md`).
 
 pub mod block;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod fetch;
+pub mod fold;
 pub mod http;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod put;
@@ -23,6 +25,7 @@ pub mod stark;
 pub mod store;
 pub mod trie;
 
+pub use fold::verify_fold;
 pub use source::{MemorySource, NoSource, ProofSource};
 pub use stark::StarkFacts;
 
@@ -111,6 +114,9 @@ type ProofCheck = fn(Release, &[u8]) -> Result<bool, zk_verifier::Error>;
 
 /// A proof check for a STARK: the facts a leaf proof states, or the reason it is refused.
 type StarkCheck = fn(&[u8]) -> Result<StarkFacts, &'static str>;
+
+/// A proof check for a fold: the 64 outputs a fold states under the fold root, or the reason it is refused.
+type FoldCheck = fn(&[u8], &[u8; 32]) -> Result<zk_fold::Outputs, &'static str>;
 
 /// The most keys one sidecar lists: a PLONK range, a STARK range and a fold range for each of the
 /// program switches a chain goes through, with room to spare.
@@ -308,6 +314,8 @@ pub struct Config {
     check_override: Option<ProofCheck>,
     /// The same for the STARK check (see `with_stark_check`).
     stark_override: Option<StarkCheck>,
+    /// The same for the fold check (see `with_fold_check`).
+    fold_override: Option<FoldCheck>,
 }
 
 impl Config {
@@ -317,6 +325,7 @@ impl Config {
             keys: vec![Key::new(program_vk, root_c, release)],
             check_override: None,
             stark_override: None,
+            fold_override: None,
         }
     }
 
@@ -415,6 +424,7 @@ impl Config {
             keys,
             check_override: None,
             stark_override: None,
+            fold_override: None,
         })
     }
 
@@ -450,6 +460,17 @@ impl Config {
         }
     }
 
+    fn check_fold(
+        &self,
+        bytes: &[u8],
+        fold_root: &[u8; 32],
+    ) -> Result<zk_fold::Outputs, &'static str> {
+        match self.fold_override {
+            Some(f) => f(bytes, fold_root),
+            None => fold::check_fold(bytes, fold_root),
+        }
+    }
+
     /// Replaces the PLONK proof check, for the tests only (the `test-proof-check` feature). It lets
     /// the tests check the rest of `verify` with a block that has no proof of its own. The feature is
     /// switched on by this crate's own dev-dependency, so the program and any crate that depends
@@ -467,6 +488,15 @@ impl Config {
     pub fn with_stark_check(self, check: StarkCheck) -> Config {
         Config {
             stark_override: Some(check),
+            ..self
+        }
+    }
+
+    /// Replaces the fold's STARK check, for the tests only, under the same feature.
+    #[cfg(feature = "test-proof-check")]
+    pub fn with_fold_check(self, check: FoldCheck) -> Config {
+        Config {
+            fold_override: Some(check),
             ..self
         }
     }
