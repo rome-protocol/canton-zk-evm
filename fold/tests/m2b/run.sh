@@ -31,7 +31,8 @@ KP=$SRC/fold/keys/3e036233.PINS
 ELF=$W/zec-reth.elf
 fail() { echo "FAIL: $*" >&2; exit 1; }
 say() { echo "[$(date -u +%H:%M:%S)] $*"; }
-pin() { sed -n "s/^$1=//p" "$KP" | tail -n1; }
+# A pin of the key file, else of fold/PINS (the leaves' root and the circuit's settings are not per chain).
+pin() { { sed -n "s/^$1=//p" "$KP"; sed -n "s/^$1=//p" "$SRC/fold/PINS"; } | head -n1; }
 # shellcheck disable=SC1090
 . "$SRC/PINS"
 export PATH=$W/node/bin:$HOME/.cargo/bin:$HOME/.zisk/bin:$PATH
