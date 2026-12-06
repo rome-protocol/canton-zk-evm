@@ -12,6 +12,7 @@
 #   M2B_READ_BASE   the archive's public read address (https), M2B_NAMES: a file with the object names of the block manifests (blocks/<chain>/<n>-<hash>.json)
 #   M2B_PROBE       the guest input of one real block, the leaf the "beside" stage proves
 #   M2B_GPU=1       0 for a CPU-only dry run (no --gpu, no GPU sampler)
+#   M2B_REAL        how many real leaves to fetch (default 2400, the cap; fewer when the chain has fewer blocks: windows past them repeat the same leaves)
 #   M2B_WINDOWS     window sizes (default 2,3,8,260,2400); M2B_BALANCED the sizes folded as a balanced tree (default 8,260,2400); M2B_LEAVES leaves a phase (100)
 #   M2B_RESULT      where `pack` leaves the files to bring back (default $W/result)
 # The key pins are fold/keys/3e036233.PINS (the live chain's key, its fold root).
@@ -131,7 +132,7 @@ fold_common() { echo --src "$SRC" --zk-fold "$(zk_fold)" --agg-toml "$(progs)/ag
 
 stage_leaves() {
   [ -n "${M2B_READ_BASE:-}" ] && [ -n "${M2B_NAMES:-}" ] || fail "M2B_READ_BASE and M2B_NAMES are needed"
-  m2b leaves --base "$M2B_READ_BASE" --names "$M2B_NAMES" --chain-id "$CHAIN_ID" --first "$FIRST_BLOCK" --program-vk "$(pin FOLD_PROGRAM_VK)" --out "$OUT/m2b" 2>&1 | tee "$W/log/leaves.log"
+  m2b leaves --base "$M2B_READ_BASE" --names "$M2B_NAMES" --chain-id "$CHAIN_ID" --first "$FIRST_BLOCK" --count "${M2B_REAL:-2400}" --program-vk "$(pin FOLD_PROGRAM_VK)" --out "$OUT/m2b" 2>&1 | tee "$W/log/leaves.log"
   cargo build --release --locked --bin zk-fold --manifest-path "$SRC/fold/Cargo.toml" > "$W/log/zkfold-build.log" 2>&1
 }
 
