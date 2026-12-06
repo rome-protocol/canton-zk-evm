@@ -17,6 +17,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 [[ $(cat "$ROOT/demo/TKA.bin") =~ ^[0-9a-f]{200,}$ ]] || fail "demo/TKA.bin is not creation code in hex"
 grep -q "pragma solidity $SOLC_VERSION;" "$ROOT/demo/TKA.sol" || fail "demo/TKA.sol does not pin solc $SOLC_VERSION"
 
+# node/tests/with-image.sh makes the same PINS edit for node/tests/chain.sh and lies outside this grep; reth still starts only through launch.sh there, with check.sh after each start.
 others=$(grep -rIlE 'RETH_IMAGE|paradigmxyz|reth node' "$ROOT/demo" "$ROOT"/tests/demo_* 2>/dev/null | grep -v 'tests/demo_static.sh$' || true)
 [ -z "$others" ] || fail "something in the demo starts or names reth's image: $others"
 ! grep -rInE '(secret|password|passwd|private[-_ ]?key) *[=:] *["'"'"']?[A-Za-z0-9+/]{16,}' "$ROOT/demo" || fail "something that looks like a secret in demo/"

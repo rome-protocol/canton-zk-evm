@@ -3,10 +3,10 @@ name: demo
 on:
   workflow_dispatch:
   pull_request:
-    paths: [".github/actions/pinned-images/**", "demo/**", "apps/otc/**", "apps/twin/**", "gateway/**", "tests/demo_*", "tests/test_demo_*", "network/**", "daml/**", "daml-seat/**", "builder/**", "sidecar/**", "verifier/**", "mpt/**", "fold/**", "explorer/**", "prover/fixtures/**", "PINS", "tests/FOUNDRY", ".github/workflows/demo.yml"]
+    paths: [".github/actions/pinned-images/**", "demo/**", "apps/otc/**", "apps/twin/**", "gateway/**", "tests/demo_*", "tests/test_demo_*", "network/**", "daml/**", "daml-seat/**", "builder/**", "sidecar/**", "verifier/**", "mpt/**", "fold/**", "explorer/**", "prover/fixtures/**", "node/**", "guest/**", "prover/make-input/**", "prover/make-input.sh", "prover/guest-env.sh", "prover/common.sh", "prover/zisk-artifacts.sh", "PINS", "tests/FOUNDRY", ".github/workflows/demo.yml"]
   push:
     branches: [main]
-    paths: [".github/actions/pinned-images/**", "demo/**", "apps/otc/**", "apps/twin/**", "gateway/**", "tests/demo_*", "tests/test_demo_*", "network/**", "daml/**", "daml-seat/**", "builder/**", "sidecar/**", "verifier/**", "mpt/**", "fold/**", "explorer/**", "prover/fixtures/**", "PINS", "tests/FOUNDRY", ".github/workflows/demo.yml"]
+    paths: [".github/actions/pinned-images/**", "demo/**", "apps/otc/**", "apps/twin/**", "gateway/**", "tests/demo_*", "tests/test_demo_*", "network/**", "daml/**", "daml-seat/**", "builder/**", "sidecar/**", "verifier/**", "mpt/**", "fold/**", "explorer/**", "prover/fixtures/**", "node/**", "guest/**", "prover/make-input/**", "prover/make-input.sh", "prover/guest-env.sh", "prover/common.sh", "prover/zisk-artifacts.sh", "PINS", "tests/FOUNDRY", ".github/workflows/demo.yml"]
 
 permissions:
   contents: read
@@ -37,6 +37,7 @@ jobs:
           python3 -m unittest discover -s tests -p 'test_demo_nightly_l3.py' -v
           python3 -m unittest discover -s tests -p 'test_demo_nightly_l5_probe.py' -v
           python3 -m unittest discover -s tests -p 'test_demo_proof_sidecar.py' -v
+          python3 -m unittest discover -s tests -p 'test_demo_mldsa.py' -v
 
   # demo/TKA.bin is what the pinned solc makes of demo/TKA.sol.
   token:
@@ -169,6 +170,31 @@ jobs:
           distribution: temurin
           java-version: "21"
       - run: tests/demo_program_switch.sh
+
+  # A chain that runs is switched to another program key with the ML-DSA precompiles (0x12, 0x13) from a later block time T, on the real network: reth on OUR node
+  # image (built here from node/Cargo.lock) through launch.sh (discovery off), Canton, builder and the real sidecar for the legs; the proof is a stand-in. The chain
+  # starts on key A with no ostiaMlDsa; at the switch the genesis copy gets the field (network/mldsa-fields.py) and reth restarts on its data with the same head and
+  # genesis hash; a block before T gets plain accounts at 0x12 and 0x13, the first block at or after T the precompiles' answer and gas. The guest, built from the same
+  # genesis with ZisK's CPU build (no proving key) and run in the emulator on those two blocks, must give reth's block hashes (tests/demo_mldsa_switch.sh).
+  mldsa-switch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: ./.github/actions/pinned-images
+        with:
+          images: NODE_BUILD_IMAGE NODE_RUNTIME_IMAGE RETH_IMAGE BUSYBOX_IMAGE
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: The node image
+        run: |
+          set -a; . ./PINS; set +a
+          docker build --target run -t ostia-node:ci --build-arg NODE_BUILD_IMAGE="$NODE_BUILD_IMAGE" --build-arg NODE_RUNTIME_IMAGE="$NODE_RUNTIME_IMAGE" node
+      - name: ZisK (CPU build, no proving key; every file against its SHA-256 in PINS)
+        run: tests/demo_zisk_cpu_install.sh
+      - run: OSTIA_NODE_IMAGE=ostia-node:ci tests/demo_mldsa_switch.sh
 
   # The switch from the PLONK proof to the STARK proof, on the real network: the chain on 0.8.0 (rebuilt from its commit), 0.9.0 vetted and run with PLONK, the way back to
   # 0.8.0 and forward, the switch rehearsed and rolled back, a shadow run beside the live blocks, then the switch at block 8 (block 7 through the PLONK pool, block 8
