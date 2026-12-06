@@ -3,8 +3,9 @@
 #   1. the settings in bundler/config (static checks);
 #   2. Rundler's tracer, from the pinned commit with the patch and without it, compiled and type-checked with the tracer's own yarn.lock
 #      in the pinned Node image;
-#   3. test/tracer.test.mjs against both compiled tracers.
-# Needs git, docker and network. Light enough for CI; on a lab host run it through testrun.sh.
+#   3. test/tracer.test.mjs against both compiled tracers;
+#   4. test/drop-rule.test.mjs, the drop rule (drop/), with no network.
+# Needs git, docker and network. Light enough for CI.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 B=$(cd "$HERE/.." && pwd)
@@ -42,7 +43,7 @@ echo "== patch: exactly one source file changes, and the tracer builds and type-
 [ "$(git -C "$W/patched" diff --name-only)" = "crates/sim/tracer/src/validationTracerV0_7.ts" ] || fail "the patch must change only validationTracerV0_7.ts"
 
 # Yarn and Node come from the pinned image; the folder is mounted, and the container runs as the caller's user.
-docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$W:/w" -v "$HERE:/t:ro" "$EXPLORER_NODE_IMAGE" sh -ec '
+docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$W:/w" -v "$HERE:/t:ro" -v "$B:/b:ro" "$EXPLORER_NODE_IMAGE" sh -ec '
   for d in patched plain; do
     cd /w/$d/crates/sim/tracer
     yarn install --frozen-lockfile --ignore-scripts --non-interactive
@@ -52,5 +53,7 @@ docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$W:/w" -v "$HERE:/t:
   echo "== tracer test"
   TRACER_JS=/w/patched/crates/sim/tracer/dist/validationTracerV0_7.js TRACER_JS_UNPATCHED=/w/plain/crates/sim/tracer/dist/validationTracerV0_7.js \
     node --test /t/tracer.test.mjs
+  echo "== drop rule test"
+  node --test /b/test/drop-rule.test.mjs
 '
 echo "bundler tests: PASS"

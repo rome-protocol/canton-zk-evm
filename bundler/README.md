@@ -16,7 +16,8 @@ ERC-7562 (rule OP-062) lets an account's validation call only the precompiles 0x
 | `Dockerfile`, `build.sh` | Build the image from that source. After the compile, the tracer that went into the binary runs `test/tracer.test.mjs`. A full Rust build: run it on a build machine. |
 | `config/ostia-chain.toml` | Rundler's chain spec for chain 770101, with the EntryPoint v0.9.0 address as a setting. |
 | `config/ostia.env` | Rundler's settings: EntryPoint v0.9 only, one operation per bundle, several senders, reth at `http://127.0.0.1:8545`, `UNSAFE` and `ENABLE_UNSAFE_FALLBACK` unset. No key. |
-| `test/run.sh`, `test/tracer.test.mjs` | The tests. |
+| `drop/drop-rule.mjs`, `drop/io.mjs` | The drop rule (below), and its two readers: the explorer's `GET /api/tx/:hash` and reth's JSON-RPC. |
+| `test/run.sh`, `test/tracer.test.mjs`, `test/drop-rule.test.mjs` | The tests. |
 
 ## Tests
 
@@ -30,6 +31,8 @@ It needs git, docker and network. It checks the settings, builds Rundler's trace
 - it still refuses 0x00, 0x14, 0x15, 0x20, 0xff, 0x101, 0x1000 and 0xffff as forbidden precompiles (the rule Rundler applies to what the tracer records: an address under 0x10000 with no code);
 - its allowed set is exactly 0x01 to 0x13 and 0x100;
 - the control, without the patch, refuses 0x12 and 0x13, and the two differ only by 0x0a to 0x13.
+
+`drop-rule.test.mjs` runs the drop rule against stand-ins for the explorer, reth and the pool (below).
 
 The tracer is run against a stand-in for the node's tracer interface, not on reth. That the whole tracer runs on reth's JS tracer inside Rundler's 10 s limit is checked on the local network, once the EntryPoint is deployed.
 
@@ -46,9 +49,24 @@ docker run --rm --network host --env-file bundler/config/ostia.env \
 - **EntryPoint.** `entry_point_address_v0_9` in `config/ostia-chain.toml` is the address Rundler expects, `0x433709009B8330FDa32311DF1C2AFA402eD8D009`. After the deploy, check the code hash at it; if the EntryPoint is elsewhere, change that one line.
 - **reth.** Rundler traces with `debug_traceCall` and a JS tracer on `http://127.0.0.1:8545`. reth serves `debug` there only once the node's local HTTP set includes it.
 
+## The drop rule
+
+Rundler has no setting for what to do with an operation the builder left out of its bundle, so this is our own code (`drop/drop-rule.mjs`, no dependencies). For an operation the builder left out, given the operation, the builder's address and the builder's transaction whose bundle did not hold it:
+
+1. It reads that transaction from the explorer (`GET /api/tx/:hash`): its `state` and its `reason`, which it hands back. If the explorer does not know the transaction, nothing is done. If the transaction is from another sender than the builder, nothing is done.
+2. If the transaction is still waiting (`pending`) and reth still holds it, it is replaced by a transaction from the builder to itself, value 0, 21000 gas, the same nonce, both fees raised by `feeBumpPercent` (default 25; reth needs 10), so the nonce is free. A transaction in any other state is not replaced.
+3. The operation is dropped from the bundler's pool.
+4. The builder gets a cool-down: `cooldownBaseMs` (default 30 s) the first time, doubled each time after, up to `cooldownMaxMs` (default 30 min). Nothing is taken from the account that sent the operation. The same operation is charged once.
+
+A failure in step 2 or 3 throws before the builder is charged, and the call can be repeated.
+
+The rule holds no key and no address of any service: the explorer, reth, the signer of the builder's key (from the secret store) and the pool are handed in (`makeDropRule({ explorer, node, sign, pool, chainId })`; `drop/io.mjs` has the explorer and reth readers). `isCoolingDown(builder)` says whether a builder takes new operations.
+
+`node --test bundler/test/drop-rule.test.mjs` (run by `test/run.sh`) shows, against stand-ins: a left-out operation is dropped and the builder's waiting transaction becomes a self-transfer at a higher fee that frees its nonce; the account is charged nothing; the cool-down doubles up to the cap; nothing is replaced when the transaction is not waiting, not the builder's, or unknown; and the readers send `User-Agent: Rome Protocol rome@romeprotocol.com`.
+
 ## Not here yet
 
-- The rule that drops an operation the builder left out (read its state and reason from the explorer, take nothing from that account for the builder's cool-down, replace the sender's waiting transaction with a self-transfer at a higher fee). Rundler has no setting for it; it is our own code and goes in its own change.
+- The program that runs the rule next to Rundler: it finds the left-out operations, and gives the rule the pool and the signer. Rundler `v0.11.0` has no call that drops an operation by hash (`rundler_dropLocalUserOperation` needs the account's own signature), so `pool.drop` has no implementation yet.
 - The v0.6 tracer is not patched; only EntryPoint v0.9 is served.
 - A run against a deployed EntryPoint and an account with our validator.
 
