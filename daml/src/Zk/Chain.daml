@@ -355,7 +355,9 @@ template ZkChain
     -- The chain moves to new parties (package 0.10.0): the operator and the gateway propose, every new party accepts, and the confirmer confirms after the change
     -- delay (`PartyChangeProposal`). The chain and, from block N, its log are made again under the new parties in this one transaction, the log named by the caller as
     -- in `SetChangeDelay`, and so is each open fold-key proposal the caller names (they are proposed again, the wait starting over). `PartyChangeRecord` links the old
-    -- parties to the new ones. Every other field stays. Seats consented to the old operator, so none may be listed; take each out first and add it again afterwards.
+    -- parties to the new ones. From block N the move waits until the log has checkpointed every block (`lastNumber` is the head): the old records cannot be fetched
+    -- afterwards, so a window that ends at an old block is refused, and an uncovered tail that cannot close in one window (a fold-key switch in it, or more blocks than a
+    -- window holds) would stop the log for good. Every other field stays. Seats consented to the old operator, so none may be listed; take each out first and add it again afterwards.
     -- The twins' rules are the old gateway's, so the gateway stays while a twin is pinned. Registrations, custody holdings and the settings outside Canton name the old
     -- parties and follow by their own propose and accept (README).
     choice SetParties : (ContractId ZkChain, Optional (ContractId CheckpointLog))
@@ -368,6 +370,7 @@ template ZkChain
         checkPartyChange this newParties
         assertMsg "a seat consented to the old operator: take each seat out first (RemoveSeat), then add it again" (null (fromOptional [] seats))
         (newLog, oldLog) <- withLogSeen this log (\lg -> lg with operator = newParties.operator; confirmer = newParties.confirmer; builder = newParties.builder; reader = newParties.reader)
+        forA_ oldLog $ \lg -> assertMsg "the checkpoint log does not reach the chain's head: checkpoint every block before the move" (lg.lastNumber == headNumber)
         moveFoldKeys this newParties foldKeyProposals
         let oldParties = ChainParties with operator; confirmer; gateway; builder; reader
         _ <- create PartyChangeRecord with

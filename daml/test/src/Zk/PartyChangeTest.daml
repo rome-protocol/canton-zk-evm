@@ -16,6 +16,7 @@ import qualified Splice.Api.Token.HoldingV1 as H
 import Splice.Testing.Tokens.TestTokenV1 (TokenRules(..))
 import Zk.Chain
 import Zk.ChainTest
+import Zk.Sidecar
 import qualified Zk.CheckpointTest as C
 import qualified Zk.PinTest as P
 import qualified Zk.TwinLegsTest as TL
@@ -68,6 +69,27 @@ logAs p = do
   [x] <- query @CheckpointLog p
   pure x
 
+-- The log has checkpointed every block of `run` (a move from block N waits for that): a fold key from block 1, then one window of all the blocks. Needs 2 blocks or more.
+covered : F -> C.Run -> Script C.Run
+covered f run = do
+  l1 <- C.addKey f run.log (C.cpKey 1 "c")
+  let n = length run.records
+  (l2, _) <- submit (asBuilder f) $ C.cpCmd l1 (C.window run 1 n) (C.recordAt run n)
+  pure run with log = l2
+
+-- A second chain of the same operator, confirmer, gateway, builder and reader, under another chain id, at block N: its chain and its log.
+sameCrew : F -> Int -> Script (ContractId ZkChain, ContractId CheckpointLog)
+sameCrew f cid = do
+  p <- submit (actAs [f.operator, f.gateway]) $ createCmd ChainProposal with
+    operator = f.operator; confirmer = f.confirmer; gateway = f.gateway; builder = f.builder; reader = f.reader; chainId = cid
+    genesisHash = stubHash0; genesisStateRoot = stubStateRoot0; programVK = stubVK; rootC = stubRoot; rulesHash = stubRoot
+    gasCap = 30000000; gatewayAddress = gatewayAddr
+  c <- submit f.confirmer $ exerciseCmd p Accept
+  (c1, _) <- submit (asBuilder f) $ Q.advance3 c "01" (C.cpProofSha 1)
+  logs <- query @CheckpointLog f.operator
+  [(l, _)] <- pure (filter (\(_, lg) -> lg.chainId == cid) logs)
+  pure (c1, l)
+
 -- ---- The party change ----
 
 -- Rome proposes, every new party accepts, the confirmer confirms: the chain and its log are made again under the new parties in one transaction, with everything else
@@ -75,7 +97,7 @@ logAs p = do
 testThePartiesChangeAndTheLogMovesWithTheChain : Script ()
 testThePartiesChangeAndTheLogMovesWithTheChain = do
   f <- fixture
-  run <- C.blocksTo f 2
+  run <- C.blocksTo f 2 >>= covered f
   (_, before) <- chainAs f.operator
   (_, logBefore) <- logAs f.operator
   n <- freshParties
@@ -93,7 +115,7 @@ testThePartiesChangeAndTheLogMovesWithTheChain = do
   lid === l
   (lg.operator, lg.confirmer, lg.builder, lg.reader) === (n.operator, n.confirmer, n.builder, n.reader)
   lg === (logBefore with operator = n.operator; confirmer = n.confirmer; builder = n.builder; reader = n.reader)
-  (lg.startNumber, lg.lastNumber) === (1, 0)
+  (lg.startNumber, lg.lastNumber) === (1, 2)
   -- the old parties hold no chain and no log any more
   query @ZkChain f.operator >>= \xs -> length xs === 0
   query @CheckpointLog f.confirmer >>= \xs -> length xs === 0
@@ -120,7 +142,7 @@ testAChainBeforeBlockNMovesWithNoLog = do
 testFromBlockNTheMoveMustNameTheLog : Script ()
 testFromBlockNTheMoveMustNameTheLog = do
   f <- fixture
-  run <- C.blocksTo f 1
+  run <- C.blocksTo f 2 >>= covered f
   n <- freshParties
   p <- proposeMove f run.chain n
   a <- acceptAll n p
@@ -181,7 +203,7 @@ testSetPartiesNeedsTheNewPartiesAuthority = do
 testAPartyChangeWaitsOutTheChangeDelay : Script ()
 testAPartyChangeWaitsOutTheChangeDelay = do
   f <- fixture
-  run <- C.blocksTo f 1
+  run <- C.blocksTo f 2 >>= covered f
   _ <- C.cpSetDelay f run.chain run.log (Some (seconds 100))
   (chain, _) <- chainAs f.operator
   (log, _) <- logAs f.operator
@@ -243,14 +265,15 @@ testAChainWithASeatDoesNotMove : Script ()
 testAChainWithASeatDoesNotMove = do
   f <- fixture
   (_, seatA) <- Q.makeSeat f "SeatA"
-  pr <- Q.atN f f.chain
-  (c1, l1) <- Q.addSeat f pr seatA
+  run <- C.blocksTo f 2
+  (c1, l1) <- Q.addSeat f (run.chain, run.log) seatA
   n <- freshParties
   p <- proposeMove f c1 n
   a <- acceptAll n p
   P.refusedTo "take each seat out first" (actAs f.confirmer) $ confirmMove f c1 (Some l1) a
   (c2, l2) <- Q.removeSeat f (c1, l1) seatA
-  (_, Some _) <- submit f.confirmer $ confirmMove f c2 (Some l2) a
+  run2 <- covered f (run with chain = c2; log = l2)
+  (_, Some _) <- submit f.confirmer $ confirmMove f c2 (Some run2.log) a
   (_, x) <- chainAs n.operator
   x.seats === Some []
 
@@ -269,12 +292,11 @@ testAnOldProposalIsRefusedOnTheMovedChain = do
   _ <- submit g.confirmer $ exerciseCmd gp2 AcceptGasCap with chain = c
   pure ()
 
--- After the move the blocks and the checkpoints go on under the new parties. A window whose last block is an old one is refused (its record names the old parties); a
--- window that ends after the move covers the old blocks as well (it fetches the last record only).
+-- After the move the blocks and the checkpoints go on under the new parties: the first window starts after the last old block, which the log had covered.
 testBlocksAndCheckpointsGoOnAfterAMove : Script ()
 testBlocksAndCheckpointsGoOnAfterAMove = do
   f <- fixture
-  run <- C.blocksTo f 3
+  run <- C.blocksTo f 3 >>= covered f
   n <- freshParties
   (c, Some l) <- move f run.chain (Some run.log) n
   let g = movedTo f n c
@@ -282,12 +304,32 @@ testBlocksAndCheckpointsGoOnAfterAMove = do
   length run2.records === 4
   -- the old builder can no longer advance the chain
   submitMustFail (asBuilder f) $ advance3Of run2.chain "c5" 5
-  -- the fold key is added by the new operator and the new confirmer
-  l2 <- C.addKey g l (C.cpKey 1 "c")
-  -- a window that ends at an old block needs that block's record, which the new parties cannot fetch: the old parties are its stakeholders
-  submitMustFail (asBuilder g <> readAs (partiesOf (current f))) $ C.cpCmd l2 (C.window run2 1 3) (C.recordAt run2 3)
-  -- a window that ends after the move is taken
-  _ <- submit (asBuilder g) $ C.cpCmd l2 (C.window run2 1 4) (C.recordAt run2 4)
+  run3 <- C.nextBlock g run2
+  -- the fold key from block 1 moved with the log; a window of the new blocks is taken
+  _ <- submit (asBuilder g) $ C.cpCmd l (C.window run3 4 5) (C.recordAt run3 5)
+  (_, lg) <- logAs n.operator
+  lg.lastNumber === 5
+
+-- From block N the move waits for the checkpoints: while a block is not covered it is refused, and it goes through once the log reaches the head.
+testAMoveWaitsUntilEveryBlockIsCheckpointed : Script ()
+testAMoveWaitsUntilEveryBlockIsCheckpointed = do
+  f <- fixture
+  run <- C.blocksTo f 3
+  n <- freshParties
+  p <- proposeMove f run.chain n
+  a <- acceptAll n p
+  let why = "the checkpoint log does not reach the chain's head"
+  -- no checkpoint at all
+  P.refusedTo why (actAs f.confirmer) $ confirmMove f run.chain (Some run.log) a
+  -- blocks 1 and 2 are checkpointed, block 3 is not
+  l1 <- C.addKey f run.log (C.cpKey 1 "c")
+  (l2, _) <- submit (asBuilder f) $ C.cpCmd l1 (C.window run 1 2) (C.recordAt run 2)
+  P.refusedTo why (actAs f.confirmer) $ confirmMove f run.chain (Some l2) a
+  -- the next block makes the tail two blocks, which one window takes
+  run2 <- C.nextBlock f (run with log = l2)
+  P.refusedTo why (actAs f.confirmer) $ confirmMove f run2.chain (Some l2) a
+  (l3, _) <- submit (asBuilder f) $ C.cpCmd l2 (C.window run2 3 4) (C.recordAt run2 4)
+  (_, Some _) <- submit f.confirmer $ confirmMove f run2.chain (Some l3) a
   (_, lg) <- logAs n.operator
   lg.lastNumber === 4
 
@@ -589,6 +631,7 @@ testAPinChangeProposalIsTakenAway = do
   p3 <- propose
   submitMustFail f.confirmer $ exerciseCmd p3 DeclinePinChange with who = f.registry
   submitMustFail f.registry $ exerciseCmd p3 DeclinePinChange with who = f.u
+  P.refusedTo "is not one that must accept" (actAs f.reader) $ exerciseCmd p3 DeclinePinChange with who = f.reader
   submit m.registry2 $ exerciseCmd p3 DeclinePinChange with who = m.registry2
   p4 <- propose
   submit f.registry $ exerciseCmd p4 DeclinePinChange with who = f.registry
@@ -611,6 +654,9 @@ testAPinChangeIsForItsOwnChain = do
   -- the chain's parties are other than the proposal's now
   submitMustFail f.confirmer $ exerciseCmd a RecordPinChange with chain = c
   submitMustFail n.confirmer $ exerciseCmd a RecordPinChange with chain = c
+  -- another chain of the same parties, under another chain id: only the chain check stops it
+  (c2, _) <- sameCrew f 770999
+  P.refusedTo "the proposal is for another chain" (actAs f.confirmer) $ exerciseCmd a RecordPinChange with chain = c2
 
 -- ---- The record of a move, the open fold keys, the twins, and a swap of roles ----
 
@@ -618,7 +664,7 @@ testAPinChangeIsForItsOwnChain = do
 testAMoveWritesARecordBothReadersSee : Script ()
 testAMoveWritesARecordBothReadersSee = do
   f <- fixture
-  run <- C.blocksTo f 3
+  run <- C.blocksTo f 3 >>= covered f
   n <- freshParties
   (_, logBefore) <- logAs f.operator
   (_, Some _) <- move f run.chain (Some run.log) n
@@ -642,31 +688,66 @@ testAMoveWritesARecordBothReadersSee = do
 testAnOpenFoldKeyProposalMovesWithTheLog : Script ()
 testAnOpenFoldKeyProposalMovesWithTheLog = do
   f <- fixture
-  run <- C.blocksTo f 2
-  p1 <- submit f.operator $ exerciseCmd run.log ProposeFoldKey with entry = C.cpKey 1 "a"
+  run <- C.blocksTo f 2 >>= covered f
+  p1 <- submit f.operator $ exerciseCmd run.log ProposeFoldKey with entry = C.cpKey 3 "a"
   p2 <- submit f.operator $ exerciseCmd run.log ProposeFoldKey with entry = C.cpKey 5 "b"
   n <- freshParties
   p <- proposeMove f run.chain n
   a <- acceptAll n p
-  -- a proposal of another log is refused
-  [op, conf] <- mapA allocateParty ["OtherOperator", "OtherConfirmer"]
-  (otherLog, _) <- C.otherChain f op conf 770999
-  other <- submit op $ exerciseCmd otherLog ProposeFoldKey with entry = C.cpKey 1 "d"
-  submitMustFail f.confirmer $ confirmMoveWith f run.chain (Some run.log) [other] a
+  -- a proposal of another log is refused (another chain id, the same operator and confirmer: only the chain check stops it)
+  (_, otherLog) <- sameCrew f 770999
+  other <- submit f.operator $ exerciseCmd otherLog ProposeFoldKey with entry = C.cpKey 3 "d"
+  P.refusedTo "the fold-key proposal is of another chain" (actAs f.confirmer) $ confirmMoveWith f run.chain (Some run.log) [other] a
   (c, Some l) <- submit f.confirmer $ confirmMoveWith f run.chain (Some run.log) [p1] a
   None <- queryContractId f.operator p1
   [(np, moved)] <- query @FoldKeyProposal n.operator
-  (moved.operator, moved.confirmer, moved.reader, moved.chainId, moved.entry) === (n.operator, n.confirmer, n.reader, 770101, C.cpKey 1 "a")
+  (moved.operator, moved.confirmer, moved.reader, moved.chainId, moved.entry) === (n.operator, n.confirmer, n.reader, 770101, C.cpKey 3 "a")
   -- the old confirmer cannot accept it; the new one does, on the new log
   submitMustFail f.confirmer $ exerciseCmd np AcceptFoldKey with log = l
   l2 <- submit n.confirmer $ exerciseCmd np AcceptFoldKey with log = l
   (_, lg) <- logAs n.operator
-  lg.foldKeys === [C.cpKey 1 "a"]
+  lg.foldKeys === [C.cpKey 1 "c", C.cpKey 3 "a"]
   -- the proposal left out stays signed by the old parties and can never be accepted
   Some _ <- queryContractId f.operator p2
   submitMustFail f.confirmer $ exerciseCmd p2 AcceptFoldKey with log = l2
   submitMustFail n.confirmer $ exerciseCmd p2 AcceptFoldKey with log = l2
   c === c
+
+-- The wait of a fold-key proposal starts over when it moves: it was ripe before the move, and it is not after.
+testAMovedFoldKeyProposalWaitsAgain : Script ()
+testAMovedFoldKeyProposalWaitsAgain = do
+  f <- fixture
+  run <- C.blocksTo f 2 >>= covered f
+  _ <- C.cpSetDelay f run.chain run.log (Some (seconds 100))
+  (chain, _) <- chainAs f.operator
+  (log, _) <- logAs f.operator
+  p1 <- submit f.operator $ exerciseCmd log ProposeFoldKey with entry = C.cpKey 3 "a"
+  n <- freshParties
+  p <- proposeMove f chain n
+  a <- acceptAll n p
+  passTime (seconds 100)
+  (_, Some l) <- submit f.confirmer $ confirmMoveWith f chain (Some log) [p1] a
+  [(np, _)] <- query @FoldKeyProposal n.operator
+  mustWait n.confirmer $ exerciseCmd np AcceptFoldKey with log = l
+  passTime (seconds 99)
+  mustWait n.confirmer $ exerciseCmd np AcceptFoldKey with log = l
+  passTime (seconds 1)
+  _ <- submit n.confirmer $ exerciseCmd np AcceptFoldKey with log = l
+  pure ()
+
+-- A proposal confirms only on the chain that has its parties: after one move the other open proposal is refused, whatever else it changes.
+testAnOpenProposalIsRefusedOnAChainThatMovedAnotherWay : Script ()
+testAnOpenProposalIsRefusedOnAChainThatMovedAnotherWay = do
+  f <- fixture
+  n <- freshParties
+  p1 <- proposeMove f f.chain (current f with builder = n.builder)
+  a1 <- submit n.builder $ exerciseCmd p1 AcceptPartyChange with who = n.builder
+  p2 <- proposeMove f f.chain (current f with reader = n.reader)
+  a2 <- submit n.reader $ exerciseCmd p2 AcceptPartyChange with who = n.reader
+  (c, None) <- submit f.confirmer $ confirmMove f f.chain None a1
+  P.refusedTo "the proposal is for another chain" (actAs f.confirmer) $ confirmMove f c None a2
+  (_, x) <- chainAs f.operator
+  (x.builder, x.reader) === (n.builder, f.reader)
 
 -- The twins' rules are the old gateway's: a move that changes the gateway is refused while a twin is pinned, when it is proposed and when it is confirmed. A move that
 -- keeps the gateway is not.
