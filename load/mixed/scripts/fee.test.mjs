@@ -1,21 +1,77 @@
 // node --test scripts/fee.test.mjs : no chain needed.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fees, TIP } from "./fee.mjs";
+import { fees, parseTipOverride, createFeeSource } from "./fee.mjs";
 
-test("the tip never exceeds the max fee, and the max fee covers the gas price", () => {
-  for (const g of [0n, 1n, 12n, 999_999_999n, TIP, 1_000_000_150n, 50n * TIP]) {
-    const f = fees(g);
-    assert.ok(f.maxPriorityFeePerGas <= f.maxFeePerGas, `tip above max fee at gas price ${g}`);
-    assert.ok(f.maxFeePerGas >= g, `max fee below the gas price ${g}`);
-    assert.ok(f.maxPriorityFeePerGas <= TIP);
+test("max fee is twice the base fee plus the tip, and covers the tip", () => {
+  for (const [base, tip] of [[0n, 0n], [12n, 5n], [1_000_000_000n, 1_000_000_000n], [50n * 10n ** 9n, 3n * 10n ** 9n]]) {
+    const f = fees(base, tip);
+    assert.equal(f.maxPriorityFeePerGas, tip);
+    assert.equal(f.maxFeePerGas, base * 2n + tip);
+    assert.ok(f.maxPriorityFeePerGas <= f.maxFeePerGas);
   }
 });
 
-test("an idle chain (gas price 12 wei): the tip is the gas price", () => {
-  assert.deepEqual(fees(12n), { maxPriorityFeePerGas: 12n, maxFeePerGas: 24n });
+test("LOAD_TIP_WEI: whole numbers only", () => {
+  assert.equal(parseTipOverride(undefined), undefined);
+  assert.equal(parseTipOverride(""), undefined);
+  assert.equal(parseTipOverride("2500000000"), 2_500_000_000n);
+  assert.equal(parseTipOverride("0"), 0n);
+  for (const bad of ["1.5", "-1", "1e9", "abc", "0x10"]) assert.throws(() => parseTipOverride(bad), /whole number/);
 });
 
-test("a busy chain keeps the 1 gwei tip", () => {
-  assert.deepEqual(fees(1_000_000_150n), { maxPriorityFeePerGas: TIP, maxFeePerGas: 2_000_000_300n });
+function fakeChain(over = {}) {
+  const calls = [];
+  let base = "0x3b9aca00", quote = "0x77359400"; // 1 gwei, 2 gwei
+  const rpc = async (m) => {
+    calls.push(m);
+    if (over.fail) throw new Error("down");
+    if (m === "eth_getBlockByNumber") return { baseFeePerGas: base };
+    if (m === "eth_maxPriorityFeePerGas") return quote;
+    throw new Error("unexpected " + m);
+  };
+  return { rpc, calls, set: (b, q) => { base = b ?? base; quote = q ?? quote; } };
+}
+
+test("fee source: tip from the chain's quote, max fee = 2 x base + tip", async () => {
+  const c = fakeChain();
+  const s = createFeeSource({ rpc: c.rpc });
+  await s.refresh();
+  assert.deepEqual(s.fees(), { maxPriorityFeePerGas: 2_000_000_000n, maxFeePerGas: 4_000_000_000n });
+  assert.equal(s.price(), 3_000_000_000n);
+});
+
+test("fee source: the tip is read at most every 60 s, the base fee every time", async () => {
+  let t = 1_000_000;
+  const c = fakeChain();
+  const s = createFeeSource({ rpc: c.rpc, now: () => t });
+  await s.refresh();
+  c.set("0x1", "0x1"); t += 30_000;
+  await s.refresh();
+  assert.deepEqual(s.state(), { baseFee: 1n, tip: 2_000_000_000n });
+  assert.equal(c.calls.filter((m) => m === "eth_maxPriorityFeePerGas").length, 1);
+  t += 30_000;
+  await s.refresh();
+  assert.equal(s.state().tip, 1n);
+});
+
+test("fee source: LOAD_TIP_WEI overrides the quote and the quote is never read", async () => {
+  const c = fakeChain();
+  const s = createFeeSource({ rpc: c.rpc, override: 7n });
+  await s.refresh();
+  assert.equal(s.fees().maxPriorityFeePerGas, 7n);
+  assert.equal(s.fees().maxFeePerGas, 2_000_000_007n);
+  assert.ok(!c.calls.includes("eth_maxPriorityFeePerGas"));
+});
+
+test("fee source: a failed read keeps the last values", async () => {
+  const c = fakeChain();
+  const s = createFeeSource({ rpc: c.rpc, tipRefreshMs: 0 });
+  await s.refresh();
+  const before = s.state();
+  const bad = fakeChain({ fail: true });
+  const s2 = createFeeSource({ rpc: bad.rpc });
+  await s2.refresh();
+  assert.ok(s2.fees().maxFeePerGas >= s2.fees().maxPriorityFeePerGas);
+  assert.deepEqual(s.state(), before);
 });
