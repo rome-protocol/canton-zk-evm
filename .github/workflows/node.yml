@@ -1,0 +1,57 @@
+name: node
+
+on:
+  pull_request:
+    paths: [".github/actions/pinned-images/**", "node/**", "network/reth/**", "network/make-state.sh", "network/genesis.json", "gateway/Gateway.bin-runtime", "prover/make-block.py", "demo/requirements.txt", "tests/refuses_missing_flag.sh", "PINS", ".github/workflows/node.yml"]
+  push:
+    branches: [main]
+    paths: [".github/actions/pinned-images/**", "node/**", "network/reth/**", "network/make-state.sh", "network/genesis.json", "gateway/Gateway.bin-runtime", "prover/make-block.py", "demo/requirements.txt", "tests/refuses_missing_flag.sh", "PINS", ".github/workflows/node.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  # The probe contract of the chain test, on a tiny EVM: no Docker, no node.
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - run: python3 -m unittest discover -s node/tests -p 'test_probe.py' -v
+
+  # The node image: built from node/Cargo.lock on the two pinned base images, its own tests run, and then the image itself on a local chain, started only through
+  # network/reth/launch.sh (peer discovery off, no peers) and checked with network/reth/check.sh. The same chain test must FAIL on reth's own image: it is the control
+  # that shows the test can tell the two apart.
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: ./.github/actions/pinned-images
+        with:
+          images: NODE_BUILD_IMAGE NODE_RUNTIME_IMAGE RETH_IMAGE BUSYBOX_IMAGE
+      - name: The node's own tests
+        run: |
+          set -a; . ./PINS; set +a
+          docker build --target test --build-arg NODE_BUILD_IMAGE="$NODE_BUILD_IMAGE" --build-arg NODE_RUNTIME_IMAGE="$NODE_RUNTIME_IMAGE" node
+      - name: The image
+        run: |
+          set -a; . ./PINS; set +a
+          docker build --target run -t ostia-node:ci --build-arg NODE_BUILD_IMAGE="$NODE_BUILD_IMAGE" --build-arg NODE_RUNTIME_IMAGE="$NODE_RUNTIME_IMAGE" node
+          docker image inspect ostia-node:ci --format '{{.Id}} {{.Size}}'
+          docker run --rm --network none ostia-node:ci --version
+      - name: Install the packages, by hash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --require-hashes -r demo/requirements.txt
+      - name: The chain test must fail on reth's own image (the control)
+        run: |
+          set -a; . ./PINS; set +a
+          if PYTHON="$RUNNER_TEMP/venv/bin/python" OSTIA_NODE_IMAGE="$RETH_IMAGE" node/tests/chain.sh; then
+            echo "the chain test passed on reth's own image: it does not test the node" >&2; exit 1
+          fi
+      - name: launch.sh refuses what it must, with the node image as the node's image
+        run: |
+          sed -i "s|^RETH_IMAGE=.*|RETH_IMAGE=ostia-node:ci|" PINS
+          tests/refuses_missing_flag.sh
+      - name: The chain test on the node image
+        run: PYTHON="$RUNNER_TEMP/venv/bin/python" OSTIA_NODE_IMAGE=ostia-node:ci node/tests/chain.sh

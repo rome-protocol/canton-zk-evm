@@ -155,7 +155,6 @@ impl PrecompileProvider<BaseEvmTypes> for MlDsaPrecompiles {
 /// Builds the node's EVM: stock reth's, with [`OstiaEvmFactory`]. The settings come from the genesis' `ostiaMlDsa`
 /// (all four keys or none; anything else stops the node).
 #[derive(Debug, Default, Clone, Copy)]
-#[non_exhaustive]
 pub struct OstiaExecutorBuilder;
 
 impl<Node> ExecutorBuilder<Node> for OstiaExecutorBuilder
@@ -175,5 +174,126 @@ where
             evm_config = evm_config.with_sender_recovery_cache(cache.clone());
         }
         Ok(evm_config)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloy_primitives::U256;
+    use evm2::{
+        env::BlockEnv,
+        evm::{precompile::NoPrecompiles, InMemoryDB},
+        interpreter::MessageKind,
+        registry::TxRegistry,
+    };
+
+    const T: u64 = 1_000;
+    const SPEC: SpecId = SpecId::OSAKA;
+    const VECTORS: &str = include_str!("../stub-mldsa/vectors/mldsa.json");
+
+    fn settings() -> Settings {
+        Settings { time: T, base44: 39_168, base65: 65_720, per_word: 42 }
+    }
+
+    /// An EVM the way the factory builds one (stock precompiles, then `configure_evm`), with a block at `time`.
+    fn evm_at(factory: &OstiaEvmFactory, time: u64) -> Evm<'static, BaseEvmTypes> {
+        let mut block = BlockEnv::<BaseEvmTypes>::default();
+        block.timestamp = U256::from(time);
+        let mut evm = Evm::<BaseEvmTypes>::new(SPEC, block, factory.tx_registry(SPEC), InMemoryDB::default(), factory.precompiles(SPEC));
+        factory.configure_evm(&mut evm);
+        evm
+    }
+
+    fn message(address: Address, input: Vec<u8>, gas: u64) -> Message<BaseEvmTypes> {
+        Message::<BaseEvmTypes> {
+            kind: MessageKind::Call,
+            gas_limit: gas,
+            destination: address,
+            code_address: address,
+            call_target: address,
+            input: Bytes::from(input).into(),
+            ..Default::default()
+        }
+    }
+
+    fn vectors() -> Vec<(u8, Vec<u8>, Vec<u8>, u64)> {
+        let doc: serde_json::Value = serde_json::from_str(VECTORS).unwrap();
+        let unhex = |s: &str| (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect::<Vec<u8>>();
+        doc["vectors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| {
+                let addr = u8::from_str_radix(v["addr"].as_str().unwrap().trim_start_matches("0x"), 16).unwrap();
+                (addr, unhex(v["input"].as_str().unwrap()), unhex(v["output"].as_str().unwrap()), v["gas"].as_u64().unwrap())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_stock_set_has_nothing_at_0x12_or_0x13() {
+        let stock = Precompiles::<BaseEvmTypes>::base(SPEC);
+        assert!(ADDRESSES.iter().all(|a| !stock.contains(a)));
+    }
+
+    #[test]
+    fn before_the_time_the_set_is_the_stock_one() {
+        let stock = OstiaEvmFactory::new(None);
+        let ours = OstiaEvmFactory::new(Some(settings()));
+        for time in [0, T - 1] {
+            let evm = evm_at(&ours, time);
+            assert!(ADDRESSES.iter().all(|a| !evm.precompiles().contains(a)), "time {time}");
+            assert_eq!(evm.precompiles().addresses(), evm_at(&stock, time).precompiles().addresses());
+            assert_eq!(evm.precompiles().precompile_ids(), evm_at(&stock, time).precompiles().precompile_ids());
+            let mut warm = PrewarmSet::new();
+            evm.precompiles().warm_addresses(&mut warm);
+            assert!(ADDRESSES.iter().all(|a| !warm.is_warm(a)), "warm at {time}");
+        }
+    }
+
+    #[test]
+    fn without_settings_never() {
+        let evm = evm_at(&OstiaEvmFactory::new(None), u64::MAX);
+        assert!(ADDRESSES.iter().all(|a| !evm.precompiles().contains(a)));
+    }
+
+    #[test]
+    fn from_the_time_the_two_are_served_and_warm() {
+        let ours = OstiaEvmFactory::new(Some(settings()));
+        let stock = evm_at(&OstiaEvmFactory::new(None), T);
+        for time in [T, T + 1, u64::MAX] {
+            let evm = evm_at(&ours, time);
+            assert!(ADDRESSES.iter().all(|a| evm.precompiles().contains(a)), "time {time}");
+            assert!(!evm.precompiles().contains(&Address::with_last_byte(0x14)));
+            let mut want = stock.precompiles().addresses();
+            want.extend(ADDRESSES);
+            assert_eq!(evm.precompiles().addresses(), want);
+            let mut warm = PrewarmSet::new();
+            evm.precompiles().warm_addresses(&mut warm);
+            assert!(ADDRESSES.iter().all(|a| warm.is_warm(a)));
+            assert!(stock.precompiles().addresses().iter().all(|a| warm.is_warm(a)));
+        }
+    }
+
+    #[test]
+    fn every_vector_gives_its_word_and_its_gas_and_one_less_gas_fails() {
+        let mut provider = MlDsaPrecompiles {
+            inner: CachedPrecompileProvider::new(Precompiles::base(SPEC), PrecompileCacheMap::default(), SPEC, PrecompileCachePolicy::All, false),
+            settings: settings(),
+        };
+        let mut evm = Evm::<BaseEvmTypes>::new(SPEC, BlockEnv::<BaseEvmTypes>::default(), TxRegistry::new(), InMemoryDB::default(), NoPrecompiles::default());
+        for (i, (addr, input, want, gas)) in vectors().into_iter().enumerate() {
+            let address = Address::with_last_byte(addr);
+            let mut tracker = GasTracker::new(gas + 7);
+            let out = provider.execute(&mut evm, &message(address, input.clone(), gas + 7), &mut tracker).expect("served").expect("answers");
+            assert_eq!(out.bytes(), want.as_slice(), "vector {i}");
+            assert_eq!(tracker.remaining(), 7, "vector {i}: gas");
+
+            let mut tracker = GasTracker::new(gas - 1);
+            let err = provider.execute(&mut evm, &message(address, input, gas - 1), &mut tracker).expect("served").unwrap_err();
+            assert!(matches!(err, PrecompileError::Halt(PrecompileHalt::OutOfGas)), "vector {i}: {err:?}");
+            assert_eq!(tracker.remaining(), 0, "vector {i}: an out-of-gas call spends all its gas");
+        }
     }
 }

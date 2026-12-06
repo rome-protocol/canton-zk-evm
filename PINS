@@ -19,6 +19,11 @@ BUSYBOX_IMAGE_ID=sha256:30ecbe1509090b38ef3260f3609d64d8261230464eaa4d235901db49
 # The image the verifier's compiles run in: it has glibc's shared libraries, which the official linux-amd64 solc builds need (libdl.so.2 and the others; busybox has none). Debian bookworm-slim, by its index digest.
 SOLC_SANDBOX_IMAGE=public.ecr.aws/docker/library/debian@sha256:7ff6ba31527b9e336162fa061746c366c4b2032f4d2cff2078bea43f78efe3f8
 SOLC_SANDBOX_IMAGE_ID=sha256:8da84df25d28176be84164040cd45e128c6b4c6a80b7d7cbe17fe2b9f198efc2
+# The two images the node's own image (node/Dockerfile) is built from: the Rust toolchain of reth v2.11.0 and the runtime, both Debian trixie (the binary and its libraries must share one glibc).
+NODE_BUILD_IMAGE=public.ecr.aws/docker/library/rust:1.96.0-trixie@sha256:58fe97504a0e4cbba5d85599619a589923d3e779472a6fb0840d58d1c4ba99d7
+NODE_BUILD_IMAGE_ID=sha256:b0bcfa2a9083d37fe2fe20b11168833d380a3cab8151ec1f7061e4d5e69d4258
+NODE_RUNTIME_IMAGE=public.ecr.aws/docker/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+NODE_RUNTIME_IMAGE_ID=sha256:cf7c9dcedc058a74762f2e1f01f6254e2376f3752452ddb347c1bb2a17618fd7
 ZISK_VERSION=1.4.0-alpha
 ZISK_COMMIT=64a1f1664184e76053686745d50c6b9aaa51b034
 ZISK_ETH_CLIENT_VERSION=0.14.0
