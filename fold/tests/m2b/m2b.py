@@ -379,11 +379,13 @@ def cmd_beside(a):
 # ---- soundness terms ------------------------------------------------------------------------------------------------------------------
 
 def cmd_bits(a):
-    rows = []
+    rows, skipped = [], []
     root = Path(a.proving_key).resolve()
     for p in sorted(root.rglob("*.starkinfo.json")):
         info = json.loads(p.read_text())
-        if "security" not in info:
+        # vadcop_final_compressed chains several stages (lists of queries and grinding bits): it is not on the path of a live leaf or of a fold.
+        if "security" not in info or not isinstance(info["starkStruct"]["numQueries"], int):
+            skipped.append(p.name)
             continue
         lv = plan.level_bits(info)
         s = info["starkStruct"]
@@ -398,7 +400,7 @@ def cmd_bits(a):
     vg = [r for r in rows if r["file"].endswith("vadcop_final.starkinfo.json")]
     leaf_min = min(r["level_bits"] for r in rows)
     fold_level = vg[0]["level_bits"] if vg else None
-    res = {"files": len(rows), "leaf_levels_min": leaf_min, "leaf_levels_max": max(r["level_bits"] for r in rows), "query_min": min(r["query_bits"] for r in rows),
+    res = {"files": len(rows), "skipped": skipped, "leaf_levels_min": leaf_min, "leaf_levels_max": max(r["level_bits"] for r in rows), "query_min": min(r["query_bits"] for r in rows),
            "commit_min": min(r["commit_bits"] for r in rows), "fold_level_vadcop_final": fold_level,
            "fold_at_least_leaf_min": bool(vg) and fold_level >= leaf_min}
     Path(a.out, "csv", "starkinfo-bits.json").write_text(json.dumps(res, indent=1))

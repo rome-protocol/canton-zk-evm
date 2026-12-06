@@ -116,7 +116,6 @@ stage_start() {
   grep -q "Registration accepted" "$W/log/worker.log" || fail "the worker was not accepted"
   echo "$(($(date +%s) - t0))" > "$OUT/time-worker-ready"
   say "worker ready after $(cat "$OUT/time-worker-ready") s"
-  timed remote-setup-guest cargo-zisk remote setup -e "$ELF"
   timed remote-setup-aggregation remote_setup_agg
   [ -n "$gpu" ] && nvidia-smi --query-gpu=name,memory.used,memory.total --format=csv,noheader | tee "$OUT/gpu-after-setup.txt"
   true
@@ -156,6 +155,8 @@ stage_swap() {
 
 stage_beside() {
   env_zisk
+  # The guest's own setup on the worker (what the builder's first leaf needs); a leaf proof is then a plain `remote prove`.
+  timed remote-setup-guest cargo-zisk remote setup -e "$ELF" || return 1
   [ -n "${M2B_PROBE:-}" ] || fail "M2B_PROBE (the input of one real block) is needed"
   # shellcheck disable=SC2046
   m2b beside $(fold_common) --elf "$ELF" --input "$M2B_PROBE" --leaves "$LEAVES" 2>&1 | tee "$W/log/beside.log"
