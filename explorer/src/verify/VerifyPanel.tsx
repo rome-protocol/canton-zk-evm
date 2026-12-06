@@ -119,7 +119,10 @@ export function VerifyPanel({ block, blockHash, pins, proving, moduleUrl, starkM
   const run = useRef(0);
   const loadModule = load ?? ((module: "plonk" | "stark") => fetchVerifier(module === "stark" ? starkModuleUrl : moduleUrl));
 
-  useEffect(() => { run.current++; setState({ kind: "idle" }); }, [blockHash, block?.proofHex, block?.proofSha256, block?.headerHex, block?.txsHex, checkpoint?.ref.first]);
+  // The checkpoint can arrive after the press (the block's detail comes late, or a checkpoint lands while the page is open): it is read when the block's check has passed, and a change of it never resets a press.
+  const latest = useRef(checkpoint);
+  latest.current = checkpoint;
+  useEffect(() => { run.current++; setState({ kind: "idle" }); }, [blockHash, block?.proofHex, block?.proofSha256, block?.headerHex, block?.txsHex]);
   const stark = block?.proofSha256 != null;
 
   const greyed = proving || block === null;
@@ -157,7 +160,8 @@ export function VerifyPanel({ block, blockHash, pins, proving, moduleUrl, starkM
       else if (hex(answer.blockHash) !== hex(blockHash)) setState({ kind: "otherBlock", ms, provenHash: answer.blockHash });
       else {
         // The block's own check passed. The checkpoint that covers it is checked after, and only then: its result stands beside the block's and never changes it.
-        const fold = checkpoint ? await foldOf(verify, checkpoint, mine) : null;
+        const cover = latest.current;
+        const fold = cover ? await foldOf(verify, cover, mine) : null;
         if (run.current !== mine) return;
         setState({ kind: "passed", ms, txCount: Number(answer.txCount), blockHash: answer.blockHash, fold });
       }
@@ -214,6 +218,7 @@ export function VerifyPanel({ block, blockHash, pins, proving, moduleUrl, starkM
           <li><Tick size={13} />{transactions(state.txCount)}</li>
         </ul>
         <CheckpointResult fold={state.fold} />
+        {state.fold === null && checkpoint && <p className="small muted">A checkpoint now covers this block: Run again checks it too.</p>}
         <p className="small muted">{notChecked}</p>
       </section>
     );

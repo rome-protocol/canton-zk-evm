@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { BLOCK_RECORD_TEMPLATE, CHECKPOINT_RECORD_TEMPLATE, READER_ENDPOINTS, createLedger, LedgerError, type CheckpointRecord } from "./ledger.ts";
 import {
   checkpoint, checkpointFields, CHECKPOINT_RECORD_ID, createdEvent, FAKE_CONFIRMER, FAKE_OPERATOR, FAKE_PARTICIPANT, FAKE_READER, RECORD_ID, recordFields, startFakeLedger, transaction, type FakeLedger,
@@ -69,6 +69,38 @@ describe("checkpoint records", () => {
     expect(asked()).toEqual([true, false]); // refused, then the same call without it
     await l.records(0, 2);
     expect(asked().slice(2)).toEqual([false]);
+  });
+
+  it("falls back on the participant's other not-found code too (the package name is unknown), and on a code of the template by package id", async () => {
+    for (const lackCode of ["PACKAGE_NAMES_NOT_FOUND", "TEMPLATES_OR_INTERFACES_NOT_FOUND"]) {
+      const l = await ledger([transaction(1, "u1", [createdEvent(1, recordFields({ number: "1" }))])], { lacks: ["CheckpointRecord"], lackCode });
+      expect((await l.records(0, 1)).map((r) => r.number), lackCode).toEqual([1]);
+    }
+  });
+
+  it("falls back only on the participant's not-found code for the template: any other 404 stops the walk, so no checkpoint record is passed by the cursor", async () => {
+    const l = await ledger([], { updatesNotFound: true });
+    await expect(l.records(0, 5)).rejects.toThrow(/HTTP 404/);
+    // One call only: no fallback request, and no pause that would skip records.
+    expect(fake!.requests.filter((r) => r.path === "/v2/updates")).toHaveLength(1);
+  });
+
+  it("says once that the checkpoint template is left out, when the fallback starts", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const l = await ledger([], { lacks: ["CheckpointRecord"] });
+      await l.records(0, 5);
+      await l.records(0, 5);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0]?.[0])).toMatch(/checkpoint/i);
+      // Ten minutes on, the template is asked for again and refused again: still the one warning.
+      const now = Date.now();
+      const clock = vi.spyOn(Date, "now").mockReturnValue(now + 11 * 60_000);
+      try {
+        await l.records(0, 5);
+        expect(warn).toHaveBeenCalledTimes(1);
+      } finally { clock.mockRestore(); }
+    } finally { warn.mockRestore(); }
   });
 
   it("does not take a refusal of the block record's own template for a missing checkpoint template", async () => {

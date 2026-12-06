@@ -497,6 +497,36 @@ describe("a block covered by a checkpoint", () => {
     expect(await screen.findByText(/covers this block/)).toBeInTheDocument();
   });
 
+  it("keeps a press made before the block's detail arrived, and checks the checkpoint that came in while it ran", async () => {
+    const m = module(okFold);
+    let release: (v: { verify: Verifier; bytes: number }) => void = () => {};
+    const load = vi.fn(() => new Promise<{ verify: Verifier; bytes: number }>((r) => { release = r; }));
+    const { rerender, all, fetchCheckpoint } = open(m, { checkpoint: undefined, load });
+    await press();
+    expect(screen.getByRole("button", { name: "Checking…" })).toBeDisabled();
+    // The detail arrives with the checkpoint while the check is going: the press is not reset.
+    rerender(<VerifyPanel {...all} checkpoint={{ ref, foldRoot: FOLD }} />);
+    expect(screen.getByRole("button", { name: "Checking…" })).toBeDisabled();
+    release({ verify: m.verify, bytes: 1 });
+    expect(await screen.findByText("Passed.")).toBeInTheDocument();
+    expect(await screen.findByText(/The checkpoint of blocks 10 to 12 covers this block/)).toBeInTheDocument();
+    expect(fetchCheckpoint).toHaveBeenCalledWith(10);
+  });
+
+  it("keeps a pass when a checkpoint lands after it, and says a new run would check the checkpoint", async () => {
+    const m = module(okFold);
+    const { rerender, all, fetchCheckpoint } = open(m, { checkpoint: null });
+    await press();
+    expect(await screen.findByText("Passed.")).toBeInTheDocument();
+    rerender(<VerifyPanel {...all} checkpoint={{ ref, foldRoot: FOLD }} />);
+    expect(screen.getByText("Passed.")).toBeInTheDocument();
+    expect(screen.getByText(/A checkpoint now covers this block/)).toBeInTheDocument();
+    expect(fetchCheckpoint).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Run again" }));
+    expect(await screen.findByText(/The checkpoint of blocks 10 to 12 covers this block/)).toBeInTheDocument();
+    expect(screen.queryByText(/A checkpoint now covers this block/)).not.toBeInTheDocument();
+  });
+
   it("is as it was for a block no checkpoint covers", async () => {
     const m = module(okFold);
     open(m, { checkpoint: null });

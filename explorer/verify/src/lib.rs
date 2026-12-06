@@ -137,6 +137,13 @@ pub fn answer_stark_pins(
     }
 }
 
+/// The text length of `count` block hashes (64 hex digits each); None when it does not fit in 32 bits. Checked in u32, which is the width of wasm32's usize, so that
+/// a count whose product wraps there (67108864 gives 0) is refused on every target, as the sidecar's own length check refuses it.
+#[cfg(feature = "stark")]
+fn window_hashes_len(count: u32) -> Option<usize> {
+    count.checked_mul(64).map(|n| n as usize)
+}
+
 /// The sidecar's `verifyFold` line for a window: `line` is `first,count,hashes` (the window's first block, its block count and the `count` block hashes, 64 lowercase hex digits
 /// each, in order), and the proof goes in the sidecar's line as hex behind its length. The chain id of that line is read and not used by the sidecar, so it is zero here.
 #[cfg(feature = "stark")]
@@ -153,7 +160,7 @@ fn fold_line(keys: [&[u8; 32]; 3], proof: &[u8], line: &str) -> Result<String, &
         return Err("malformed input");
     };
     let lower_hex = |s: &str| s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'));
-    if !lower_hex(hashes) || hashes.len() != count as usize * 64 {
+    if !lower_hex(hashes) || window_hashes_len(count) != Some(hashes.len()) {
         return Err("malformed input");
     }
     let proof_hex = hex(proof);
@@ -361,4 +368,23 @@ pub unsafe extern "C" fn verify_keys(
 #[no_mangle]
 pub extern "C" fn answer_ptr() -> *const u8 {
     ANSWER.with(|a| a.borrow().as_ptr())
+}
+
+#[cfg(all(test, feature = "stark"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_whose_hash_text_length_wraps_in_32_bits_is_malformed() {
+        assert_eq!(window_hashes_len(2), Some(128));
+        assert_eq!(window_hashes_len(67_108_863), Some(4_294_967_232));
+        // 67108864 * 64 is 2^32: unchecked, it is 0 on wasm32 and an empty hash list would pass for 67108864 blocks.
+        assert_eq!(window_hashes_len(67_108_864), None);
+        assert_eq!(window_hashes_len(999_999_999), None);
+        let line = "1,67108864,";
+        assert_eq!(
+            fold_line([&[0; 32], &[0; 32], &[0; 32]], &[1], line),
+            Err("malformed input")
+        );
+    }
 }
