@@ -2,13 +2,13 @@
 """The checkpointer: folds the committed blocks' leaf proofs into one STARK per window and submits it as a `Checkpoint` on Canton. See README.md, "Checkpoints".
 
   checkpoint.py run  [--fold-cmd CMD] [--archive-put-cmd CMD] [--prover-lock FILE] [--checkpoint-every SECONDS] [--checkpoint-max-leaves N]
-                     [--backfill-folds-per-interval K] [--traffic-url URL] [--block-reserve-seconds S] [--reprove-state-dir DIR] ...
+                     [--backfill-folds-per-interval K] [--traffic-scan-url URL] [--traffic-url URL] [--block-reserve-seconds S] [--reprove-state-dir DIR] ...
   checkpoint.py once   (the same, one pass)
 
 Its own process, never a builder thread: it reads the block records from Canton, folds each block in as it commits (`--fold-cmd <out> <a> <b>`, operands
 `leaf:<sha256>` or `fold:<sha256>`), and nothing here is on a block's path. A fold runs under the prover lock the builder's leaf jobs hold, one fold at a
 time, and never starts while a leaf waits for it. Windows are cut by block time, and `Checkpoint` is submitted for the oldest window only, in order."""
-import argparse, hashlib, http.client, json, os, shlex, subprocess, sys, time, urllib.error, urllib.request
+import argparse, hashlib, http.client, json, os, shlex, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 from types import SimpleNamespace
 from typing import NamedTuple
@@ -17,6 +17,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 import builder as b
+import journal
 from archive import Archive
 from freeinputs import FreeInputs, FreeInputsError
 from provers import JobError, Job, Pool, Prover, ProverLock
@@ -36,6 +37,9 @@ ALARM_FAILS = 2         # the second failure in a row of one window raises its a
 FOLD_TIMEOUT = 300.0    # seconds one fold command may take; the command itself waits up to 600 s for the prover lock, so a leaf behind a stalled fold call can wait minutes
 MISSING = 4             # the fold command's exit status for "an operand is not available": it prints `missing <operand>` for each
 MAX_NEW = 10            # the most new blocks one pass counts toward its fold credits (a pass after a long stop is not a burst)
+ALARM_WINDOWS = 2       # the alarm `uncovered`: this many windows whose retries are used up (ALARM_FAILS failures in a row each)
+PROGRESS_EVERY = 600.0  # seconds between two back-fill progress lines on stderr
+RATE_BLOCKS = 120       # the back-fill's finish time is estimated from the block rate over this many of the newest blocks
 GATE_WAIT = 60.0        # the most a fold waits for a leaf that is waiting for the lock
 HEX64 = "0123456789abcdef"
 
@@ -111,10 +115,12 @@ def int_of(x) -> int:
 class Canton:
     """What the checkpointer reads from and sends to Canton, as the builder party. The tests give the checkpointer a fake with the same four methods."""
 
-    def __init__(self, ledger_url: str, user: str, party: str, bearer: str = "", bearer_file: str = "", package_id: str = "", traffic_url: str = ""):
+    def __init__(self, ledger_url: str, user: str, party: str, bearer: str = "", bearer_file: str = "", package_id: str = "", traffic_url: str = "", scan_url: str = "",
+                 member_id: str = "", domain_id: str = ""):
         self.cfg = SimpleNamespace(**{"ledger_url": ledger_url.rstrip("/"), "ledger_user": user, "party": party, "ledger_token": bearer, "ledger_token_file": bearer_file,
                                       "read_as": (), "package_id": package_id})
-        self.ledger, self.traffic_url = b.Ledger(self.cfg), traffic_url
+        self.ledger, self.traffic_url, self.scan_url = b.Ledger(self.cfg), traffic_url, scan_url.rstrip("/")
+        self.member_id, self.domain_id = member_id, domain_id   # the Scan's names for this participant and its synchronizer: given, else read from the ledger once
 
     def log(self) -> "dict | None":
         found = [c for c in self.ledger.active(CHECKPOINT_LOG) if c.get("builder") == self.cfg.party]
@@ -170,9 +176,41 @@ class Canton:
         except (OSError, ValueError, http.client.HTTPException) as e:
             raise Unknown(f"no usable reply from Canton: {e}") from None
 
+    @property
+    def traffic_source(self) -> str:
+        """Where the balance comes from: "scan" (an SV's Scan API, the one a Canton Network participant has), "url" (the participant's own traffic state), or "" (none: the gate is off)."""
+        return "scan" if self.scan_url else "url" if self.traffic_url else ""
+
+    def ledger_get(self, path: str):
+        request = urllib.request.Request(self.cfg.ledger_url + path, headers=self.ledger.auth)
+        with urllib.request.urlopen(request, timeout=5) as r:
+            return json.load(r)
+
+    def scan_ids(self) -> tuple:
+        """(member id, synchronizer id) as the Scan names them: `PAR::...` from the ledger's participant id and the synchronizer the participant is connected to."""
+        if not self.member_id:
+            self.member_id = str(self.ledger_get("/v2/parties/participant-id")["participantId"])
+        if not self.domain_id:
+            found = [c["synchronizerId"] for c in self.ledger_get("/v2/state/connected-synchronizers")["connectedSynchronizers"]]
+            if len(found) != 1:
+                raise ValueError(f"the participant is connected to {len(found)} synchronizers: set --traffic-domain-id")
+            self.domain_id = str(found[0])
+        return self.member_id, self.domain_id
+
     def balance(self) -> "int | None":
-        """Bytes of traffic the participant can still use: purchased less consumed, plus the free base allowance left. None where `--traffic-url` is not set
-        or the participant does not report them. [U] The field names are Canton's TrafficState; the live participant has not been read for them."""
+        """Bytes of traffic the participant can still use. From the Scan: the extra traffic limit less consumed (the free base allowance is not in it, so this is a
+        floor). From `--traffic-url`: purchased less consumed plus the base allowance left. None where no source is set or it does not answer."""
+        if self.scan_url:
+            try:
+                member, domain = self.scan_ids()
+                url = f"{self.scan_url}/api/scan/v0/domains/{urllib.parse.quote(domain, safe=':')}/members/{urllib.parse.quote(member, safe=':')}/traffic-status"
+                with urllib.request.urlopen(urllib.request.Request(url), timeout=10) as r:
+                    return journal.parse_scan_traffic(json.load(r))
+            except urllib.error.HTTPError as e:   # an answer that is an error: no balance
+                e.close()
+                return None
+            except Exception:
+                return None
         return read_balance(self.traffic_url, lambda: self.ledger.auth)
 
 
@@ -249,6 +287,7 @@ class Checkpointer:
         except OSError:
             pass
         self.head = max(self.blocks, default=0)
+        self.progress_at = None
 
     # -- state
 
@@ -271,11 +310,39 @@ class Checkpointer:
     def write_status(self, log: "dict | None", idle: str | None = None) -> dict:
         last = log["lastNumber"] if log else None
         status = {"updatedAt": int(self.clock()), "head": self.head, "lastCovered": last, "lagBlocks": self.head - last if last is not None and self.head else None,
-                  "idle": idle, "windows": [{k: w[k] for k in ("first", "last", "through", "fails")} for w in self.state["windows"]], "alarms": dict(self.state["alarms"])}
+                  "idle": idle, "windows": [{k: w[k] for k in ("first", "last", "through", "fails")} for w in self.state["windows"]], "alarms": dict(self.state["alarms"]),
+                  "backfill": self.backfill()}
         tmp = self.status_path.with_suffix(".tmp")
         tmp.write_text(json.dumps(status))
         os.replace(tmp, self.status_path)
         return status
+
+    def backfill(self) -> "dict | None":
+        """How far the back-fill is: the closed windows not yet covered, the oldest of them, the folds they still need and the time that takes at k folds a block,
+        at the block rate of the newest blocks. None with no closed window. These fall as the back-fill goes; the alarm `uncovered` does not look at them."""
+        closed = [w for w in self.state["windows"] if w["last"] is not None]
+        if not closed:
+            return None
+        first = closed[0]
+        left = sum(w["last"] - (w["first"] if w["acc"] is None else w["through"]) for w in closed)
+        low = max(self.head - RATE_BLOCKS, first["first"])
+        span = self.blocks[self.head].ts - self.blocks[low].ts if low in self.blocks and self.head in self.blocks else 0
+        folds_a_second = self.k * (self.head - low) / span if span > 0 else 0
+        eta = 0 if left == 0 else round(left / folds_a_second) if folds_a_second > 0 else None
+        return {"windowsBehind": len(closed), "oldestUncovered": {"first": first["first"], "last": first["last"], "time": self.blocks[first["first"]].ts if first["first"] in self.blocks else None},
+                "foldsLeft": left, "etaSeconds": eta}
+
+    def progress(self, now: float) -> None:
+        """The back-fill's progress line on stderr, at most once in PROGRESS_EVERY seconds."""
+        back = self.backfill()
+        if back is None or (self.progress_at is not None and now - self.progress_at < PROGRESS_EVERY):
+            return
+        self.progress_at = now
+        old, eta = back["oldestUncovered"], back["etaSeconds"]
+        when = time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(old["time"])) if old["time"] is not None else "?"
+        finish = "none (held)" if eta is None else f"{eta}s" if eta < 60 else f"{eta // 60}m" if eta < 3600 else f"{eta // 3600}h{eta % 3600 // 60:02d}m"
+        print(f"checkpoint: back-fill: {back['windowsBehind']} window{'s' if back['windowsBehind'] != 1 else ''} behind, oldest {old['first']}..{old['last']} (from {when}), "
+              f"{back['foldsLeft']} fold{'s' if back['foldsLeft'] != 1 else ''} left, ETA {finish}", file=sys.stderr, flush=True)
 
     # -- reading
 
@@ -469,6 +536,7 @@ class Checkpointer:
         if closed:
             self.submit(log, closed[0], now)
         self.alarms(last, now)
+        self.progress(now)
         self.save()
         return self.write_status(log)
 
@@ -510,10 +578,10 @@ class Checkpointer:
         print(f"checkpoint: blocks {first}..{last} covered", file=sys.stderr, flush=True)
 
     def traffic_refusal(self, cost: int, now: float) -> "str | None":
-        """Why the traffic does not cover the checkpoint and a reserve for the blocks, or None. With no balance source configured the gate is open."""
+        """Why the traffic does not cover the checkpoint and a reserve for the blocks, or None. With no balance source configured (`traffic_source` is "") the gate is open."""
         balance = self.canton.balance()
         if balance is None:
-            return "the traffic balance cannot be read" if getattr(self.canton, "traffic_url", "") else None
+            return "the traffic balance cannot be read" if self.canton.traffic_source else None
         rate = self.rate(now)
         reserve = int(self.reserve_seconds * (self.assumed_bps if rate is None else rate))
         if balance < cost + reserve:
@@ -521,13 +589,11 @@ class Checkpointer:
         return None
 
     def alarms(self, last: int, now: float) -> None:
+        """`uncovered`: ALARM_WINDOWS windows have each failed ALARM_FAILS times in a row. A window the back-fill has not reached, or one that is only slow, is not one."""
+        spent = [w for w in self.state["windows"] if w["fails"] >= ALARM_FAILS]
         late = None
-        if self.head > last and last + 1 in self.blocks:
-            behind = now - self.blocks[last + 1].ts
-            if behind > 2 * self.every:
-                late = f"block {last + 1} has been uncovered for {int(behind)} s (over 2 windows of {self.every:g} s)"
-            elif self.head - last > 2 * self.cap:
-                late = f"{self.head - last} blocks are uncovered (over 2 windows of {self.cap})"
+        if len(spent) >= ALARM_WINDOWS:
+            late = f"{len(spent)} windows are uncovered after their retries (the first from block {spent[0]['first']})"
         self.alarm("uncovered", late)
 
 
@@ -601,6 +667,20 @@ class Reprover:
         return proved.proof.sha256
 
 
+def live_state_dir(env=None) -> Path:
+    """The folder the live node itself uses: CZE_STATE_DIR, else state/ in the checkout (the default of launch.sh and stop.sh)."""
+    return Path((env if env is not None else os.environ).get("CZE_STATE_DIR") or ROOT / "state")
+
+
+def reprove_dir_clash(scratch: str, live: Path) -> "str | None":
+    """Why `scratch` may not be the re-prove's state folder, or None. A re-prove starts a reth on its folder and, for a block the data is past, wipes its reth-data,
+    so neither the live folder nor a reth-data that is the live one (a link, a spelling) can be it."""
+    folder, node = Path(scratch).resolve(), live.resolve()
+    if folder == node or (folder / "reth-data").resolve() == (node / "reth-data").resolve():
+        return f"--reprove-state-dir {scratch} is the live node's state folder ({live}): a re-prove would start a second reth on its data and could wipe it; use a folder of its own"
+    return None
+
+
 # ---- the command ---------------------------------------------------------------------------------------------------
 
 def env_number(name: str, default, kind=float):
@@ -622,7 +702,10 @@ def main(argv=None) -> int:
     ap.add_argument("--backfill-folds-per-interval", type=int, default=env_number("CZE_BACKFILL_FOLDS_PER_INTERVAL", BACKFILL_K, int),
                     help=f"back-fill folds started after each new block's own fold; 0 holds the back-fill (default {BACKFILL_K})")
     ap.add_argument("--block-reserve-seconds", type=float, default=env_number("CZE_BLOCK_RESERVE_SECONDS", RESERVE_SECONDS), help="seconds of the blocks' traffic a checkpoint leaves in the balance")
-    ap.add_argument("--traffic-url", default=e.get("CZE_TRAFFIC_URL", ""), help="the participant's traffic state (also CZE_TRAFFIC_URL); not set: no traffic gate")
+    ap.add_argument("--traffic-url", default=e.get("CZE_TRAFFIC_URL", ""), help="the participant's own traffic state (also CZE_TRAFFIC_URL); with neither this nor --traffic-scan-url there is no traffic gate")
+    ap.add_argument("--traffic-scan-url", default=e.get("CZE_TRAFFIC_SCAN_URL", ""), help="an SV's Scan API base URL (also CZE_TRAFFIC_SCAN_URL): the traffic balance is its member traffic status of this participant (the source on a Canton Network participant); goes before --traffic-url")
+    ap.add_argument("--traffic-member-id", default=e.get("CZE_TRAFFIC_MEMBER_ID", ""), help="the participant's id for the Scan, PAR::name::fingerprint (also CZE_TRAFFIC_MEMBER_ID); not set: read from the ledger")
+    ap.add_argument("--traffic-domain-id", default=e.get("CZE_TRAFFIC_DOMAIN_ID", ""), help="the synchronizer's id for the Scan (also CZE_TRAFFIC_DOMAIN_ID); not set: the one synchronizer the ledger says the participant is connected to")
     ap.add_argument("--journal-dir", default=e.get("CZE_JOURNAL_DIR", ""), help="the builder's journal folder, read for the blocks' traffic rate (default: journal beside the work folder)")
     ap.add_argument("--after-offset", type=int, default=env_number("CZE_CHECKPOINT_AFTER_OFFSET", 0, int), help="the ledger offset before block N: where the first read of block records starts")
     ap.add_argument("--package-id", default=e.get("CZE_PACKAGE_ID", ""))
@@ -642,7 +725,12 @@ def main(argv=None) -> int:
     except KeyError as err:
         print(f"bad arguments: set {err.args[0]}", file=sys.stderr)
         return 1
-    canton = Canton(e.get("CZE_LEDGER_URL", "http://127.0.0.1:7575"), user, party, e.get("CZE_LEDGER_TOKEN", ""), e.get("CZE_LEDGER_TOKEN_FILE", ""), args.package_id, args.traffic_url)
+    if args.reprove_state_dir and (clash := reprove_dir_clash(args.reprove_state_dir, live_state_dir(e))):
+        print(f"bad arguments: {clash}", file=sys.stderr)
+        return 1
+    canton = Canton(e.get("CZE_LEDGER_URL", "http://127.0.0.1:7575"), user, party, e.get("CZE_LEDGER_TOKEN", ""), e.get("CZE_LEDGER_TOKEN_FILE", ""), args.package_id, args.traffic_url,
+                    args.traffic_scan_url, args.traffic_member_id, args.traffic_domain_id)
+    print(f"checkpoint: traffic gate: {canton.traffic_source or 'off (no --traffic-scan-url and no --traffic-url)'}", file=sys.stderr, flush=True)
     journal = args.journal_dir or str(Path(args.work_dir).parent / "journal")
     archive = Archive(args.archive_put_cmd.strip())
     lock = ProverLock(args.prover_lock) if args.prover_lock else None
