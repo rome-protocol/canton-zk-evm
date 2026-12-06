@@ -2,7 +2,7 @@
 # Puts Rundler at its pinned commit into a new folder and applies the patches of bundler/patches to it.
 #   fetch.sh <dir> [--no-patch] [--tracer-only]
 #   --no-patch      leave the source as Rundler published it (the control of test/run.sh)
-#   --tracer-only   check out only crates/sim/tracer and crates/types/src, without the submodules (enough for the tracer test)
+#   --tracer-only   skip the submodules (enough for the tracer test)
 # <dir> must not exist or must be empty. Without --tracer-only the submodules of the contracts and of fastlz are fetched too, each at the commit Rundler's tree records.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -30,10 +30,6 @@ mkdir -p "$dir"
 cd "$dir"
 git init -q .
 git remote add origin "$repo"
-if [ "$tracer_only" = yes ]; then
-  git sparse-checkout init --cone > /dev/null
-  git sparse-checkout set crates/sim/tracer crates/types/src
-fi
 git fetch -q --depth 1 origin "$commit"
 git checkout -q --detach FETCH_HEAD
 [ "$(git rev-parse HEAD)" = "$commit" ] || { echo "FAIL: the checkout is not at $commit" >&2; exit 1; }
