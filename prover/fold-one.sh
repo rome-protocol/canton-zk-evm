@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# The command side of the builder's --fold-cmd contract: one fold of two proofs on the prover, taking the operands by hash.
+#
+# Usage: fold-one.sh [--prover-lock <file> | --no-prover-lock] <out> <a> <b>
+#   <a>, <b>   leaf:<sha256> or fold:<sha256>; <a> is the left operand (the accumulator of a left chain is a fold:).
+#   <out>      where the fold proof is written. Exit 0 only after <out> holds it; stdout is its SHA-256 and nothing else.
+#
+# Each operand is looked for, in this order, in the local archive (CZE_ARCHIVE_DIR, laid out as leaf/<sha2>/<sha> and fold/<sha2>/<sha>), in the
+# cache (CZE_FOLD_CACHE, default <state>/fold-cache), and at the archive's read base (CZE_ARCHIVE_READ_BASE, https:// only, the same layout under
+# it). Every copy is checked against its hash, at most 1 MiB, and a copy that fails is not used. A fetched operand is kept in the cache.
+#
+# The aggregate call runs under the prover lock, an flock on the file named by --prover-lock or CZE_PROVER_LOCK (the file the builder's
+# --prover-lock names), so that a fold never meets a leaf proof on the one GPU. The lock is held for the call only, one fold per hold.
+# A call with no lock named is refused unless --no-prover-lock says the prover is idle.
+#
+# Settings: CZE_FOLD_AGG_TOML (the fold's aggregation file, default fold/ostia_fold.toml), CZE_PROVER_LOCK_WAIT (seconds to wait for the lock,
+# default 600), CZE_FOLD_TIMEOUT (seconds for the call, default 60), CZE_FOLD_FETCH_TIMEOUT (default 60), CZE_FOLD_CACHE_DAYS (default 2).
+set -euo pipefail
+# shellcheck disable=SC1091
+. "$(dirname "$0")/common.sh"
+
+CAP=1048576
+lock=${CZE_PROVER_LOCK:-}
+nolock=0
+while [ $# -gt 0 ]; do
+  case $1 in
+    --prover-lock) [ $# -ge 2 ] || fail "--prover-lock needs a file"; lock=$2; shift 2 ;;
+    --no-prover-lock) nolock=1; shift ;;
+    --) shift; break ;;
+    -*) fail "unknown option $1" ;;
+    *) break ;;
+  esac
+done
+[ $# -eq 3 ] || fail "usage: $0 [--prover-lock <file> | --no-prover-lock] <out> <leaf:|fold:><sha256> <leaf:|fold:><sha256>"
+out=$1 a=$2 b=$3
+for op in "$a" "$b"; do
+  [[ $op =~ ^(leaf|fold):[0-9a-f]{64}$ ]] || fail "an operand is leaf:<sha256> or fold:<sha256> (64 lowercase hex), not '$op'"
+done
+if [ "$nolock" = 1 ]; then lock=; elif [ -z "$lock" ]; then
+  fail "no prover lock named (--prover-lock <file> or CZE_PROVER_LOCK); a fold outside the lock can hold a leaf proof, --no-prover-lock if the prover is idle"
+fi
+
+base=${CZE_ARCHIVE_READ_BASE:-}
+[ -z "$base" ] || [[ $base == https://* ]] || fail "CZE_ARCHIVE_READ_BASE must start with https://"
+agg=${CZE_FOLD_AGG_TOML:-$ROOT/fold/ostia_fold.toml}
+[ -f "$agg" ] || fail "no aggregation file at $agg (CZE_FOLD_AGG_TOML)"
+command -v cargo-zisk > /dev/null || fail "cargo-zisk is not installed (ZISK_DIR=$ZISK_DIR)"
+[ -z "$lock" ] || command -v flock > /dev/null || fail "flock is not installed"
+
+cache=${CZE_FOLD_CACHE:-$STATE/fold-cache}
+[ ! -d "$cache" ] || find "$cache" -type f -mtime +"${CZE_FOLD_CACHE_DAYS:-2}" -delete
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+rm -f "$out"
+
+sha() { sha256sum "$1" | cut -d' ' -f1; }
+# ok FILE SHA: the file is at most 1 MiB and has this SHA-256.
+ok() { [ -f "$1" ] && [ "$(wc -c < "$1" | tr -d ' ')" -le "$CAP" ] && [ "$(sha "$1")" = "$2" ]; }
+
+# get KIND SHA DEST: the operand's bytes in DEST, from the first source whose copy checks.
+get() {
+  local kind=$1 s=$2 dest=$3 rel src
+  rel=$kind/${s:0:2}/$s
+  for src in "${CZE_ARCHIVE_DIR:+$CZE_ARCHIVE_DIR/$rel}" "$cache/$rel"; do
+    [ -n "$src" ] && [ -f "$src" ] || continue
+    cp "$src" "$dest"
+    if ok "$dest" "$s"; then return 0; fi
+    echo "warning: $src is not $kind:$s, not used" >&2
+  done
+  if [ -n "$base" ]; then
+    if curl -fsS --proto '=https' --proto-redir '=https' --max-filesize "$CAP" --max-time "${CZE_FOLD_FETCH_TIMEOUT:-60}" \
+      -o "$dest" "${base%/}/$rel" >&2 && ok "$dest" "$s"; then
+      mkdir -p "$cache/$kind/${s:0:2}"
+      cp "$dest" "$cache/$rel.tmp.$$" && mv "$cache/$rel.tmp.$$" "$cache/$rel"
+      return 0
+    fi
+    echo "warning: the read base gave no valid $kind:$s" >&2
+  fi
+  rm -f "$dest"
+  return 1
+}
+get "${a%%:*}" "${a#*:}" "$work/a" || fail "no source holds ${a} with that hash"
+get "${b%%:*}" "${b#*:}" "$work/b" || fail "no source holds ${b} with that hash"
+
+if [ -n "$lock" ]; then
+  exec 9>> "$lock"
+  flock -w "${CZE_PROVER_LOCK_WAIT:-600}" 9 || fail "the prover lock ($lock) was not free within ${CZE_PROVER_LOCK_WAIT:-600} s"
+fi
+# stdout of cargo-zisk goes to stderr: this script's stdout is the hash. fd 9 is closed for it, so that the lock is the script's alone.
+rc=0
+cargo-zisk remote aggregate -a "$agg" --proof-a "$work/a" --proof-b "$work/b" -o "$work/fold" --timeout "${CZE_FOLD_TIMEOUT:-60}" >&2 9>&- || rc=$?
+if [ -n "$lock" ]; then flock -u 9; fi
+[ "$rc" = 0 ] || fail "cargo-zisk remote aggregate failed (exit $rc)"
+
+[ -s "$work/fold" ] || fail "the aggregate call left no fold proof"
+[ "$(wc -c < "$work/fold" | tr -d ' ')" -le "$CAP" ] || fail "the fold proof is over 1 MiB"
+result=$(sha "$work/fold")
+mkdir -p "$(dirname "$out")"
+cp "$work/fold" "$out.tmp.$$" && mv "$out.tmp.$$" "$out"
+printf '%s\n' "$result"
