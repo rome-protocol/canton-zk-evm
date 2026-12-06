@@ -14,6 +14,7 @@ interface IEntryPoint {
     function getNonce(address sender, uint192 key) external view returns (uint256);
     function depositTo(address account) external payable;
     function balanceOf(address account) external view returns (uint256);
+    function senderCreator() external view returns (address);
 }
 
 /// The calls of Nexus v1.2.0 the tests use.

@@ -28,7 +28,7 @@ contract SizesTest is PqBase {
         _fits("EntryPoint", vm.getCode("out/EntryPoint.sol/EntryPoint.json"), "", address(ep).code);
         _fits("Nexus", vm.getCode("out/Nexus.sol/Nexus.json"), abi.encode(address(ep), address(validator), dead), impl.code);
         _fits("NexusBootstrap", vm.getCode("out/NexusBootstrap.sol/NexusBootstrap.json"), abi.encode(address(validator), dead), bootstrap.code);
-        _fits("NexusProxy", vm.getCode("out/NexusProxy.sol/NexusProxy.json"), abi.encode(impl, initCall), account.code);
+        _fits("PqAccountProxy", vm.getCode("out/PqAccountProxy.sol/PqAccountProxy.json"), abi.encode(impl, initCall), account.code);
         _fits("PqValidator", vm.getCode("out/PqValidator.sol/PqValidator.json"), "", address(validator).code);
         _fits("PqRecoveryExecutor", vm.getCode("out/PqRecoveryExecutor.sol/PqRecoveryExecutor.json"), abi.encode(address(validator)), address(executor).code);
         _fits(
