@@ -1,0 +1,11 @@
+forge-std/=lib/forge-std/src/
+@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/
+solady/=lib/solady/src/
+sentinellist/=lib/sentinellist/src/
+excessively-safe-call/=lib/excessively-safe-call/src/
+lib-prep/=lib/prep/src/
+composability/=lib/composability/contracts/
+lib/nexus/:account-abstraction/=lib/nexus-aa-interfaces/contracts/
+lib/nexus/:contracts/=lib/nexus/contracts/
+nexus/=lib/nexus/contracts/
+entrypoint/=lib/entrypoint/contracts/

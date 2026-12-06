@@ -1,0 +1,52 @@
+[profile.default]
+src = "src"
+test = "test"
+out = "out"
+libs = ["lib"]
+# Our sources pin solc 0.8.28 like rwa/ and gateway/Gateway.sol.
+auto_detect_solc = true
+evm_version = "cancun"
+optimizer = true
+optimizer_runs = 200
+via_ir = true
+cbor_metadata = false
+bytecode_hash = "none"
+# The two outside contracts are compiled from their pinned sources, unmodified, with settings chosen so each fits EIP-170 (24,576 bytes of runtime code; Ostia runs Osaka):
+# the EntryPoint as eth-infinitism's hardhat.config.ts compiles contracts/core/EntryPoint.sol (solc 0.8.28, cancun, via IR, 1,000,000 runs): 22,371 bytes.
+# Nexus with the solc, runs and EVM version of its own foundry.toml (0.8.27, prague, 777 runs, no metadata hash) but via IR, as its hardhat.config.ts compiles it:
+# 23,440 bytes. Its foundry.toml alone (no IR) gives 29,265 bytes, and its hardhat settings (via IR, 999 runs, cancun) give 24,849: both over the limit.
+# test/Sizes.t.sol fails if any contract the deploy places is over 24,576 bytes of runtime code or 49,152 bytes of init code.
+additional_compiler_profiles = [
+  { name = "entrypoint", solc = "0.8.28", evm_version = "cancun", via_ir = true, optimizer = true, optimizer_runs = 1000000 },
+  { name = "nexus", solc = "0.8.27", evm_version = "prague", via_ir = true, optimizer = true, optimizer_runs = 777 },
+]
+# Everything of Nexus except utils/NexusProxy.sol and lib/Initializable.sol, the proxy our factory deploys, which is compiled with our settings with the factory.
+compilation_restrictions = [
+  { paths = "lib/entrypoint/contracts/**", via_ir = true, evm_version = "cancun", min_optimizer_runs = 1000000, max_optimizer_runs = 1000000 },
+  { paths = "lib/nexus/contracts/Nexus.sol", via_ir = true, evm_version = "prague", min_optimizer_runs = 777, max_optimizer_runs = 777 },
+  { paths = "lib/nexus/contracts/base/**", via_ir = true, evm_version = "prague", min_optimizer_runs = 777, max_optimizer_runs = 777 },
+  { paths = "lib/nexus/contracts/common/**", via_ir = true, evm_version = "prague", min_optimizer_runs = 777, max_optimizer_runs = 777 },
+  { paths = "lib/nexus/contracts/factory/**", via_ir = true, evm_version = "prague", min_optimizer_runs = 777, max_optimizer_runs = 777 },
+  { paths = "lib/nexus/contracts/interfaces/**", via_ir = true, evm_version = "prague", min_optimizer_runs = 777, max_optimizer_runs = 777 },
+  { paths = "lib/nexus/contracts/modules/**", via_ir = true, evm_version = "prague", min_optimizer_runs = 777, max_optimizer_runs = 777 },
+  { paths = "lib/nexus/contracts/types/**", via_ir = true, evm_version = "prague", min_optimizer_runs = 777, max_optimizer_runs = 777 },
+  { paths = "lib/nexus/contracts/utils/NexusBootstrap.sol", via_ir = true, evm_version = "prague", min_optimizer_runs = 777, max_optimizer_runs = 777 },
+  { paths = "lib/nexus/contracts/lib/AssociatedArrayLib.sol", via_ir = true, evm_version = "prague", min_optimizer_runs = 777, max_optimizer_runs = 777 },
+  { paths = "lib/nexus/contracts/lib/EnumerableMap4337.sol", via_ir = true, evm_version = "prague", min_optimizer_runs = 777, max_optimizer_runs = 777 },
+  { paths = "lib/nexus/contracts/lib/EnumerableSet4337.sol", via_ir = true, evm_version = "prague", min_optimizer_runs = 777, max_optimizer_runs = 777 },
+  { paths = "lib/nexus/contracts/lib/ModuleTypeLib.sol", via_ir = true, evm_version = "prague", min_optimizer_runs = 777, max_optimizer_runs = 777 },
+  { paths = "lib/nexus/contracts/lib/ExecLib.sol", via_ir = true, evm_version = "prague", min_optimizer_runs = 777, max_optimizer_runs = 777 },
+  { paths = "lib/nexus/contracts/lib/ModeLib.sol", via_ir = true, evm_version = "prague", min_optimizer_runs = 777, max_optimizer_runs = 777 },
+  { paths = "lib/nexus/contracts/lib/ProxyLib.sol", via_ir = true, evm_version = "prague", min_optimizer_runs = 777, max_optimizer_runs = 777 },
+  { paths = "lib/nexus/contracts/lib/BootstrapLib.sol", via_ir = true, evm_version = "prague", min_optimizer_runs = 777, max_optimizer_runs = 777 },
+  { paths = "lib/nexus/contracts/lib/BytesLib.sol", via_ir = true, evm_version = "prague", min_optimizer_runs = 777, max_optimizer_runs = 777 },
+  { paths = "lib/nexus/contracts/lib/NonceLib.sol", via_ir = true, evm_version = "prague", min_optimizer_runs = 777, max_optimizer_runs = 777 },
+  { paths = "lib/nexus/contracts/lib/local/LocalCallDataParserLib.sol", via_ir = true, evm_version = "prague", min_optimizer_runs = 777, max_optimizer_runs = 777 },
+]
+fs_permissions = [{ access = "read", path = "../guest/mldsa/vectors" }, { access = "read", path = "out" }, { access = "read", path = "PINS" }]
+
+[fuzz]
+runs = 256
+
+[lint]
+lint_on_build = false
