@@ -5,7 +5,7 @@
 # The M2b measurement of the fold circuit on real leaves of the live chain (fold/MEASUREMENTS.md), on a prover machine with a GPU and about 100 GB of
 # disk. One stage at a time, or `all`; each stage logs under $W/log and is safe to run again. The summary lines go to stdout, the rest to the logs.
 #
-# Usage: run.sh <stage>...      install node elf setup start leaves swap beside bits chain folders_chain verify_chain balanced folders_balanced verify_balanced pack
+# Usage: run.sh <stage>...      install node elf setup start leaves swap beside bits wasm chain folders_chain verify_chain balanced folders_balanced verify_balanced pack
 #                               (all = every stage, in this order: the gate rows (swap, beside, bits) come before the long chains, and the chain's folder and
 #                               verify rows before the balanced folds, so a cut in the balanced 2,400 does not lose them; `folders` and `verify` = both shapes.
 #                               The chain keeps every fold's row and each window's proof as the fold is done, so a cut run still packs what it got to.)
@@ -195,6 +195,19 @@ stage_folders() {
   return "$rc"
 }
 
+# wasm: builds the explorer's WebAssembly module with the STARK check (explorer/verify/build.sh) where verify_of looks for it. A failed build fails the stage, and
+# the end of its log goes to the output (the log is also packed).
+WASM=$SRC/explorer/public/verify/zk_explorer_verify_stark.wasm
+stage_wasm() {
+  rustup target add wasm32-unknown-unknown > "$W/log/wasm-build.log" 2>&1 || true
+  if ( cd "$SRC/explorer/verify" && sh build.sh ) >> "$W/log/wasm-build.log" 2>&1 && [ -f "$WASM" ]; then
+    say "wasm: $(wc -c < "$WASM" | tr -d ' ') bytes"
+  else
+    tail -n 30 "$W/log/wasm-build.log"
+    return 1
+  fi
+}
+
 # verify_of SHAPE DIR WINDOWS: the three Rust suites on the folder (ZisK's verifier, the sidecar's verifyFold, the explorer module's export), ZisK's own check of
 # each window's proof under the setup's fold key, and the explorer's WebAssembly module run in Node (the module's own runtime, not a browser).
 verify_of() {
@@ -213,11 +226,9 @@ verify_of() {
     cargo-zisk verify -p "$f" --setup-vk "$vk" > "$W/log/zisk-verify-$shape-$k.log" 2>&1 || rc=1
     awk -v a="$t0" -v b="$(date +%s.%N)" -v k="$k" -v s="$shape" 'BEGIN { printf "cargo-zisk verify %s window %s: %.0f ms\n", s, k, (b - a) * 1000 }' | tee -a "$OUT/zisk-verify.txt"
   done
-  if [ ! -f "$W/wasm-built" ]; then
-    rustup target add wasm32-unknown-unknown > /dev/null 2>&1 || true
-    if ( cd "$SRC/explorer/verify" && sh build.sh ) > "$W/log/wasm-build.log" 2>&1; then : > "$W/wasm-built"; else rc=1; fi
-  fi
-  node "$here/wasm_verify.mjs" "$SRC/explorer/public/verify/zk_explorer_verify_stark.wasm" "$OUT/$d" 2>&1 | tee -a "$OUT/wasm-verify.txt" || rc=1
+  [ -f "$WASM" ] || stage_wasm || rc=1
+  [ -f "$WASM" ] || { echo "FAIL: $WASM is not there (stage wasm)"; return 1; }
+  node "$here/wasm_verify.mjs" "$WASM" "$OUT/$d" 2>&1 | tee -a "$OUT/wasm-verify.txt" || rc=1
   return "$rc"
 }
 
@@ -239,7 +250,7 @@ stage_pack() {
   head -n 12 "$OUT/m2b/blocks.tsv" > "$OUT/blocks-head.tsv" 2> /dev/null || true
   wc -l < "$OUT/m2b/blocks.tsv" > "$OUT/blocks-count.txt" 2> /dev/null || true
   ( cd "$OUT" && tar cJf "$r/a-results.tar.xz" --exclude='m2b/archive' --exclude='m2b/tmp' --exclude='m2b/windows' --exclude='m2b/blocks.tsv' -- m2b/csv time-* ./*.txt ./*.tsv 2> /dev/null || true )
-  for l in coordinator worker setup chain balanced beside; do tail -c 6000 "$W/log/$l.log" 2> /dev/null | gzip > "$r/a-log-$l.gz" || true; done
+  for l in coordinator worker setup chain balanced beside wasm-build; do tail -c 6000 "$W/log/$l.log" 2> /dev/null | gzip > "$r/a-log-$l.gz" || true; done
   ( cd "$W/log" && tar cJf "$r/b-tests.tar.xz" -- native-*.log zisk-verify-*.log 2> /dev/null || true )
   [ ! -f "$OUT/m2b/windows/chain-window-8.proof" ] || cp "$OUT/m2b/windows/chain-window-8.proof" "$r/c-fold-8.proof"
   ls -l "$r"
@@ -247,7 +258,7 @@ stage_pack() {
 
 stages=("$@")
 [ ${#stages[@]} -gt 0 ] || fail "usage: run.sh <stage>... (see the header)"
-[ "${stages[0]}" != all ] || stages=(install node elf setup start leaves swap beside bits chain folders_chain verify_chain balanced folders_balanced verify_balanced pack)
+[ "${stages[0]}" != all ] || stages=(install node elf setup start leaves swap beside bits wasm chain folders_chain verify_chain balanced folders_balanced verify_balanced pack)
 rc=0
 for s in "${stages[@]}"; do
   say "== $s"

@@ -194,6 +194,14 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e VERIFY_WASM="/repo/$WASM" -e VERIFY_STARK_WASM="/repo/$STARK_WASM" -e VERIFY_WASM_REQUIRED=1 -e ZISK_VERIFIER_FIXTURES=/zisk-fixtures \
             -v "$ZISK_FIXTURES:/zisk-fixtures:ro" -v "$PWD:/repo" -w /repo/explorer "$EXPLORER_NODE_IMAGE" \
             sh -c "npm ci --ignore-scripts && npx vitest run src/verify src/pages/block.test.tsx && npm run build && cmp dist/verify/zk_explorer_verify.wasm public/verify/zk_explorer_verify.wasm && cmp dist/verify/zk_explorer_verify_stark.wasm public/verify/zk_explorer_verify_stark.wasm"
+      # The real fold of live blocks (fold/tests/fixtures/real) through the built STARK module in Node: `ok` for its window, `no` for the window with one hash changed.
+      - name: Check the real fold through the built STARK module
+        run: |
+          set -a; . ./PINS; set +a
+          test -s fold/tests/fixtures/real/fold-8.proof
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/repo" -w /repo "$EXPLORER_NODE_IMAGE" \
+            node fold/tests/m2b/wasm_verify.mjs "/repo/$STARK_WASM" /repo/fold/tests/fixtures/real | tee wasm-real-fold.txt
+          grep -q "^wasm fold-8: .* ok, changed hash: no$" wasm-real-fold.txt
 
   # The module's own lockfile (explorer/verify/Cargo.lock) against the RustSec advisory database, with the same pinned cargo-audit, the same script and the
   # same one ignore as the sidecar's (sidecar/.cargo/audit.toml): warnings are denied, and a scan that could not update the crates.io index fails

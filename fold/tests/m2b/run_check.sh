@@ -50,4 +50,18 @@ bash "$T/fold/tests/m2b/run.sh" start leaves > "$T/out4" 2>&1 || rc=$?
 [ "$rc" = 1 ] || { cat "$T/out4"; echo "FAIL: a failed remote setup gave exit $rc"; exit 1; }
 grep -q "stage start FAILED" "$T/out4" || { cat "$T/out4"; echo "FAIL: no 'stage start FAILED' line"; exit 1; }
 ! grep -q "== leaves" "$T/out4" || { cat "$T/out4"; echo "FAIL: the run went on after the start stage failed"; exit 1; }
+# 5. wasm: a build that fails fails the stage and shows its log; a build that leaves the module passes (and verify_of would find it where it looks).
+mkdir -p "$T/explorer/verify" "$T/explorer/public/verify"
+printf '#!/bin/sh\necho "linker not found"\nexit 1\n' > "$T/explorer/verify/build.sh"
+printf '#!/bin/sh\nexit 0\n' > "$T/bin/rustup"
+chmod +x "$T/bin/rustup"
+rc=0
+bash "$T/fold/tests/m2b/run.sh" wasm > "$T/out5" 2>&1 || rc=$?
+[ "$rc" = 1 ] || { cat "$T/out5"; echo "FAIL: a failed wasm build gave exit $rc"; exit 1; }
+grep -q "stage wasm FAILED" "$T/out5" || { cat "$T/out5"; echo "FAIL: no 'stage wasm FAILED' line"; exit 1; }
+grep -q "linker not found" "$T/out5" || { cat "$T/out5"; echo "FAIL: the failed wasm build did not show its log"; exit 1; }
+# shellcheck disable=SC2016
+printf '#!/bin/sh\nprintf wasm > "$(dirname "$0")/../public/verify/zk_explorer_verify_stark.wasm"\n' > "$T/explorer/verify/build.sh"
+bash "$T/fold/tests/m2b/run.sh" wasm > "$T/out6" 2>&1 || { cat "$T/out6"; echo "FAIL: a good wasm build failed"; exit 1; }
+grep -q "wasm: 4 bytes" "$T/out6" || { cat "$T/out6"; echo "FAIL: the wasm stage did not report the module"; exit 1; }
 echo "run_check: ok"
