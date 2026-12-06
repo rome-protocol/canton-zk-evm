@@ -1,0 +1,28 @@
+name: bundler
+
+on:
+  pull_request:
+    paths: ["bundler/**", ".github/actions/pinned-images/**", "PINS", ".github/workflows/bundler.yml"]
+  push:
+    branches: [main]
+    paths: ["bundler/**", ".github/actions/pinned-images/**", "PINS", ".github/workflows/bundler.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  # The settings, and Rundler's tracer from its pinned commit, with our patch and without it, against the tracer tests. The full image build (a Rust build) runs on the build VM: bundler/build.sh.
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: ./.github/actions/pinned-images
+        with:
+          images: EXPLORER_NODE_IMAGE
+      - run: bundler/test/run.sh
+
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - run: shellcheck bundler/*.sh bundler/test/*.sh
