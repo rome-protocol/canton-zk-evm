@@ -51,6 +51,12 @@ has "$rpc" " -e RPC_RATE_PER_MINUTE=120" "the rate limit is passed on"
 has "$rpc" " -e RPC_HEAVY_CONCURRENCY=6" "the heavy-call cap is passed on"
 has "$rpc" " -e RPC_HEAVY_QUEUE=10" "the heavy-call queue is passed on"
 has "$rpc" " -e TRACKER_MAX=500" "the tracker's size is passed on"
+# The proof route's settings reach the container when they are set, and only then.
+proof=$(PROOF_SOURCE='https://archive.example.org/leaf/{sha2}/{sha}' PROOF_ALLOW=192.0.2.1,2001:db8::1 dry start)
+has "$proof" " -e PROOF_SOURCE=https://archive.example.org/leaf/{sha2}/{sha}" "the proof source is passed on"
+has "$proof" " -e PROOF_ALLOW=192.0.2.1,2001:db8::1" "the proof route's allowed addresses are passed on"
+lacks "$start" "PROOF_SOURCE" "no proof source is passed when none is set"
+lacks "$start" "PROOF_ALLOW" "no allowed addresses are passed when none are set"
 # The pages' build settings reach the build when they are set, and only then.
 site=$(VITE_SITE_ORIGIN=https://ostia.testnet.romeprotocol.xyz VITE_BRIDGE_ORIGIN=https://bridge.ostia.testnet.romeprotocol.xyz dry start)
 has "$site" "--build-arg VITE_SITE_ORIGIN=https://ostia.testnet.romeprotocol.xyz" "the site's origin is passed on"
