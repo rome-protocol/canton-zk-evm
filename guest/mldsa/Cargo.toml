@@ -1,0 +1,49 @@
+[package]
+name = "ostia-mldsa"
+description = "The ML-DSA precompile rules (EIP-8355 input, gas, check, activation) that the node and the guest must agree on."
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+# Its own workspace, like rules/, so that it builds and tests on its own, without the guest's
+# dependencies. The node build and the guest use it as a path dependency.
+[workspace]
+
+[features]
+default = []
+# Reads the settings from the chain config of a genesis file (needs an allocator).
+config = ["dep:serde_json"]
+# The tool that writes vectors/mldsa.json (needs std).
+vectors = []
+# Turns on libcrux's internal-verify entry point, which the NIST ACVP test uses. Tests only; never in a build the node or the guest uses.
+acvp = ["libcrux-ml-dsa/acvp"]
+
+[dependencies]
+libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa44", "mldsa65"] }
+serde_json = { version = "=1.0.154", default-features = false, features = ["alloc"], optional = true }
+
+[dev-dependencies]
+fips204 = { version = "=0.5.0", default-features = false, features = ["ml-dsa-44", "ml-dsa-65"] }
+serde_json = { version = "=1.0.154", features = ["std"] }
+
+[[bin]]
+name = "mldsa-vectors"
+path = "src/bin/mldsa-vectors.rs"
+required-features = ["vectors"]
+
+[[bench]]
+name = "native"
+harness = false
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+
+[profile.bench]
+inherits = "release"
+
+# The tests do real lattice arithmetic; unoptimised it is slow.
+[profile.test]
+opt-level = 3

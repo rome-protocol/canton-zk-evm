@@ -1,0 +1,57 @@
+name: mldsa
+
+on:
+  pull_request:
+    paths: ["guest/mldsa/**", ".github/workflows/mldsa.yml", "rust-toolchain.toml"]
+  push:
+    branches: [main]
+    paths: ["guest/mldsa/**", ".github/workflows/mldsa.yml", "rust-toolchain.toml"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: guest/mldsa
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo clippy --locked --all-features --all-targets -- -D warnings
+      - name: Tests with no features (what the node and the guest build)
+        run: cargo test --locked
+      - name: Tests with every feature (settings from the chain config, the NIST internal-interface vectors)
+        run: cargo test --locked --all-features
+      - name: The bench builds and runs
+        run: cargo bench --locked --bench native
+
+  # The vector file is made again from the fixed seed and must be byte for byte the committed one.
+  vectors:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: guest/mldsa
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - name: Make vectors/mldsa.json again and compare
+        run: |
+          cargo run --locked --release --features vectors --bin mldsa-vectors > "$RUNNER_TEMP/mldsa.json"
+          cmp "$RUNNER_TEMP/mldsa.json" vectors/mldsa.json
+      - name: The NIST test-data file is the one the README records
+        run: |
+          want=$(sed -n 's/^| tests\/data\/acvp-sigver.json | `\([0-9a-f]\{64\}\)` |.*/\1/p' README.md)
+          have=$(sha256sum tests/data/acvp-sigver.json | cut -d' ' -f1)
+          [ -n "$want" ] && [ "$want" = "$have" ] || { echo "README hash '$want', file '$have'"; exit 1; }
+      - name: Every direct dependency is pinned to one exact version
+        run: |
+          grep -cE '^(libcrux-ml-dsa|serde_json|fips204) *= *\{ *version = "=' Cargo.toml
+          ! grep -E '^(libcrux-ml-dsa|serde_json|fips204) *=' Cargo.toml | grep -v 'version = "='
+
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - run: shellcheck guest/mldsa/tests/data/acvp-fetch.sh
