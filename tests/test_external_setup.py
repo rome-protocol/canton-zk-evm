@@ -2020,6 +2020,284 @@ class Intake(unittest.TestCase):
             self.step("propose", "--twin-step", "propose", "--twin-token", "11" * 20)
 
 
+class FoldParticipant(FakeParticipant):
+    """The participant of the fold-key steps: the CheckpointLog and FoldKeyProposal templates, as the Daml of 0.9.0 does them (ProposeFoldKey, AcceptFoldKey, AddFoldKey, WithdrawFoldKey)."""
+    def __init__(self):
+        super().__init__()
+        self.contracts["FoldKeyProposal"] = []
+        self.serial = 1
+
+    def route(self, method, path, body, raw):
+        if path == "/v2/commands/submit-and-wait":
+            command = body["commands"][0]
+            exercise = command.get("ExerciseCommand") or {}
+            choice = exercise.get("choice")
+            if choice in ("ProposeFoldKey", "AcceptFoldKey", "WithdrawFoldKey"):
+                self.submitted = getattr(self, "submitted", []) + [(command, body["actAs"])]
+                self.submitted_users = getattr(self, "submitted_users", []) + [body.get("userId")]
+                refuse = lambda why: ({"code": "INTERPRETATION_ERROR", "cause": why}, 400)
+                if choice == "WithdrawFoldKey":
+                    self.contracts["FoldKeyProposal"] = [c for c in self.contracts["FoldKeyProposal"] if c["contractId"] != exercise["contractId"]]
+                    return {}
+                if choice == "ProposeFoldKey":
+                    logs = [c for c in self.contracts["CheckpointLog"] if c["contractId"] == exercise["contractId"]]
+                    if not logs:
+                        return refuse("the log is not active")
+                    [log] = logs
+                    entry = exercise["choiceArgument"]["entry"]
+                    if int(entry["fromBlock"]) <= int(log["args"]["lastNumber"]):
+                        return refuse("a fold key starts above the log's last block")
+                    if not all(re.fullmatch(r"[0-9a-f]{64}", entry[k]) for k in ("programVK", "rootC", "foldRoot")):
+                        return refuse("64 lowercase hex digits")
+                    now = getattr(self, "ledger_time", None) or datetime.now(timezone.utc)
+                    self.contracts["FoldKeyProposal"].append({"contractId": f"fp{len(self.contracts['FoldKeyProposal']) + 1}", "args": {
+                        **{k: log["args"][k] for k in ("operator", "confirmer", "chainId")}, "entry": entry,
+                        "proposedAt": now.isoformat(timespec="microseconds").replace("+00:00", "Z")}})
+                    return {}
+                # AcceptFoldKey: the log's own delay, then AddFoldKey (the log is consumed and made again; entries from the new one's block on are dropped)
+                [proposal] = [c for c in self.contracts["FoldKeyProposal"] if c["contractId"] == exercise["contractId"]]
+                logs = [c for c in self.contracts["CheckpointLog"] if c["contractId"] == exercise["choiceArgument"]["log"]]
+                if not logs:
+                    return refuse("the log is not active")
+                [log] = logs
+                delay = int((log["args"].get("changeDelay") or {"microseconds": "0"})["microseconds"])
+                if datetime.now(timezone.utc) < setup.parse_time(proposal["args"]["proposedAt"]) + timedelta(microseconds=delay):
+                    return refuse("the fold key may be accepted later")
+                entry = proposal["args"]["entry"]
+                if int(entry["fromBlock"]) <= int(log["args"]["lastNumber"]):
+                    return refuse("a fold key starts above the log's last block")
+                self.contracts["FoldKeyProposal"].remove(proposal)
+                self.serial += 1
+                kept = [k for k in log["args"]["foldKeys"] if int(k["fromBlock"]) < int(entry["fromBlock"])]
+                log["contractId"], log["args"]["foldKeys"] = f"log{self.serial}", kept + [entry]
+                return {}
+        return super().route(method, path, body, raw)
+
+
+FOLD = {"from": 138534, "vk": "3e" * 32, "root_c": "ed" * 32, "fold_root": "f0" * 32}
+
+
+class FoldKeys(unittest.TestCase):
+    """setup.py --fold-key-step: the operator proposes a fold key on the checkpoint log, the confirmer accepts it, the operator withdraws it."""
+    run_setup = Setup.run_setup
+
+    def sent(self):
+        return getattr(self.node, "submitted", [])[self.base:]
+
+    def setUp(self):
+        Setup.setUp(self)
+        self.node.close()
+        self.node = FoldParticipant()
+        self.addCleanup(self.node.close)
+        self.base = 0
+        self.run_setup()
+        self.base = len(getattr(self.node, "submitted", []))
+        self.make_log()
+
+    def make_log(self, last=138533, chain_id=None, contract_id="log1", fold_keys=()):
+        chain = self.node.contracts["ZkChain"][0]["args"]
+        self.node.contracts["CheckpointLog"].append({"contractId": contract_id, "args": {
+            **{k: chain[k] for k in ("operator", "confirmer", "builder", "reader")}, "chainId": chain_id or chain["chainId"],
+            "startNumber": "138534", "lastNumber": str(last), "lastHashChain": "11" * 32, "changeDelay": None, "foldKeys": list(fold_keys)}})
+        return self.node.contracts["CheckpointLog"][-1]
+
+    def flags(self, **over):
+        v = {**FOLD, **over}
+        return ["--fold-from-block", str(v["from"]), "--fold-program-vk", v["vk"], "--fold-root-c", v["root_c"], "--fold-root", v["fold_root"]]
+
+    def entry(self, **over):
+        v = {**FOLD, **over}
+        return {"fromBlock": str(v["from"]), "programVK": v["vk"], "rootC": v["root_c"], "foldRoot": v["fold_root"]}
+
+    def step(self, step, *extra, values=True, **over):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = setup.main(["--ledger-url", self.node.url, "--fold-key-step", step, *(self.flags(**over) if values else []), *extra])
+        self.assertEqual(code, 0)
+        return json.loads(out.getvalue())
+
+    def refused(self, *argv):
+        """A run that stops before sending anything: its exit (a message, or code 2 for a bad command line)."""
+        before = len(self.sent())
+        with self.assertRaises(SystemExit) as e, contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            setup.main(["--ledger-url", self.node.url, *argv])
+        self.assertEqual(len(self.sent()), before, argv)
+        return e.exception
+
+    def log(self):
+        [log] = [c for c in self.node.contracts["CheckpointLog"] if c["args"]["chainId"] == self.node.contracts["ZkChain"][0]["args"]["chainId"]]
+        return log
+
+    def age(self, seconds):
+        args = self.node.contracts["FoldKeyProposal"][0]["args"]
+        args["proposedAt"] = setup.show_time(setup.parse_time(args["proposedAt"]) - timedelta(seconds=seconds))
+
+    def test_the_operator_proposes_and_the_confirmer_accepts_onto_the_current_log(self):
+        proposed = self.step("propose")
+        self.assertEqual((proposed["submitted"], proposed["alreadyProposed"], proposed["dryRun"]), (True, False, False))
+        [(command, acts)] = self.sent()
+        self.assertEqual(acts, ["ostia-operator::1220fp"])   # the operator alone: the proposal carries the log's signatories
+        ex = command["ExerciseCommand"]
+        self.assertEqual((ex["templateId"].split(":")[-1], ex["contractId"], ex["choice"], ex["choiceArgument"]), ("CheckpointLog", "log1", "ProposeFoldKey", {"entry": self.entry()}))
+        self.assertEqual(len(self.node.contracts["FoldKeyProposal"]), 1)
+        again = self.step("propose")
+        self.assertEqual((again["submitted"], again["alreadyProposed"]), (False, True))
+        self.assertEqual(len(self.sent()), 1)
+        self.assertEqual(self.log()["args"]["foldKeys"], [])
+        self.log()["contractId"] = "log7"   # a checkpoint made the log again meanwhile: the accept names the log as it is now
+        accepted = self.step("accept")
+        self.assertEqual(accepted["submitted"], True)
+        command, acts = self.sent()[-1]
+        ex = command["ExerciseCommand"]
+        self.assertEqual((ex["templateId"].split(":")[-1], ex["choice"], ex["choiceArgument"], acts), ("FoldKeyProposal", "AcceptFoldKey", {"log": "log7"}, ["ostia-confirmer::1220fp"]))
+        self.assertEqual(self.log()["args"]["foldKeys"], [self.entry()])
+        self.assertEqual(self.node.contracts["FoldKeyProposal"], [])
+        done = self.step("accept")   # a re-run after it went through
+        self.assertEqual((done["submitted"], done["alreadyAccepted"]), (False, True))
+        with self.assertRaises(SystemExit) as ctx, contextlib.redirect_stderr(io.StringIO()):
+            self.step("propose")
+        self.assertIn("already", str(ctx.exception))
+        self.assertEqual(len(self.sent()), 2)
+
+    def test_a_dry_run_sends_nothing_and_says_when_the_accept_may_come(self):
+        dry = self.step("propose", "--dry-run")
+        self.assertEqual((dry["dryRun"], dry["submitted"], self.sent(), self.node.contracts["FoldKeyProposal"]), (True, False, [], []))
+        self.step("propose")
+        self.log()["args"]["changeDelay"] = {"microseconds": "3600000000"}
+        dry = self.step("accept", "--dry-run")
+        self.assertEqual((dry["dryRun"], dry["submitted"], dry["changeDelaySeconds"]), (True, False, 3600))
+        self.assertEqual(setup.parse_time(dry["acceptableAt"]) - setup.parse_time(dry["proposedAt"]), timedelta(hours=1))
+        self.assertEqual(len(self.sent()), 1)
+        self.assertEqual(self.log()["args"]["foldKeys"], [])
+
+    def test_the_accept_waits_out_the_logs_own_change_delay(self):
+        proposed = self.step("propose")
+        self.assertEqual(proposed["changeDelaySeconds"], 0)
+        self.log()["args"]["changeDelay"] = {"microseconds": "60000000"}   # the log's copy counts, as AcceptFoldKey reads it
+        with self.assertRaises(SystemExit) as ctx:
+            self.step("accept")
+        self.assertIn("may be accepted from", str(ctx.exception))
+        self.assertEqual(len(self.sent()), 1)
+        with mock.patch.object(setup, "check_waited"), self.assertRaises(SystemExit) as ctx:   # sent anyway, the ledger refuses it
+            self.step("accept")
+        self.assertIn("the accept was refused: HTTP 400", str(ctx.exception))
+        self.assertEqual(self.log()["args"]["foldKeys"], [])
+        self.age(61)
+        self.assertTrue(self.step("accept")["submitted"])
+        self.assertEqual(self.log()["args"]["foldKeys"], [self.entry()])
+
+    def test_a_key_from_a_covered_block_is_refused_before_anything_is_sent(self):
+        self.log()["args"]["lastNumber"] = "138600"
+        for block in (138600, 1):
+            with self.subTest(block=block, step="propose"), self.assertRaises(SystemExit) as ctx:
+                self.step("propose", **{"from": block})
+            self.assertIn("138600", str(ctx.exception))
+        self.assertEqual(self.sent(), [])
+        self.step("propose", **{"from": 138601})
+        self.log()["args"]["lastNumber"] = "138700"   # checkpoints reached the proposal's block: an accept would be refused
+        with self.assertRaises(SystemExit) as ctx:
+            self.step("accept", **{"from": 138601})
+        self.assertIn("138700", str(ctx.exception))
+        self.assertEqual(len(self.sent()), 1)
+
+    def test_a_corrected_entry_for_the_same_block_replaces_the_one_not_yet_reached(self):
+        self.step("propose")
+        self.step("accept")
+        self.step("propose", fold_root="aa" * 32)   # not "already": the values differ
+        self.assertEqual(self.step("accept", fold_root="aa" * 32)["submitted"], True)
+        self.assertEqual(self.log()["args"]["foldKeys"], [self.entry(fold_root="aa" * 32)])
+
+    def test_the_log_is_found_for_this_chain_only_and_must_be_one(self):
+        self.node.contracts["CheckpointLog"].clear()
+        with self.assertRaises(SystemExit) as ctx:   # before block N the chain has no log
+            self.step("propose")
+        self.assertIn("found 0", str(ctx.exception))
+        self.make_log(chain_id="999", contract_id="other")
+        with self.assertRaises(SystemExit) as ctx:
+            self.step("propose")
+        self.assertIn("found 0", str(ctx.exception))
+        self.make_log()
+        self.assertEqual(self.step("propose")["submitted"], True)
+        self.assertEqual(self.sent()[-1][0]["ExerciseCommand"]["contractId"], "log1")
+        self.make_log(contract_id="log2")
+        with self.assertRaises(SystemExit) as ctx:
+            self.step("propose", fold_root="aa" * 32)
+        self.assertIn("found 2", str(ctx.exception))
+        self.assertEqual(len(self.sent()), 1)
+
+    def test_another_pending_proposal_is_taken_back_before_a_different_one_is_made_or_accepted(self):
+        self.step("propose")
+        with self.assertRaises(SystemExit) as ctx:
+            self.step("propose", fold_root="aa" * 32)
+        self.assertIn("another fold key", str(ctx.exception))
+        self.assertIn("withdraw", str(ctx.exception))
+        with self.assertRaises(SystemExit) as ctx:
+            self.step("accept", fold_root="aa" * 32)   # nobody proposed these values
+        self.assertIn("no proposal", str(ctx.exception))
+        self.assertEqual(len(self.sent()), 1)
+
+    def test_the_operator_withdraws_every_pending_proposal_and_can_propose_again(self):
+        self.step("propose")
+        dry = self.step("withdraw", "--dry-run", values=False)
+        self.assertEqual((dry["pending"], dry["withdrawn"], dry["dryRun"], len(self.node.contracts["FoldKeyProposal"])), (1, 0, True, 1))
+        done = self.step("withdraw", values=False)
+        self.assertEqual((done["pending"], done["withdrawn"]), (1, 1))
+        command, acts = self.sent()[-1]
+        self.assertEqual((command["ExerciseCommand"]["choice"], command["ExerciseCommand"]["choiceArgument"], acts), ("WithdrawFoldKey", {}, ["ostia-operator::1220fp"]))
+        self.assertEqual(self.node.contracts["FoldKeyProposal"], [])
+        self.assertEqual(self.step("withdraw", values=False)["withdrawn"], 0)
+        self.assertTrue(self.step("propose", fold_root="aa" * 32)["submitted"])
+        self.refused("--fold-key-step", "withdraw", *self.flags())   # it takes no values: it takes back every pending proposal
+
+    def test_each_step_needs_only_its_own_token_and_prints_none(self):
+        os.environ.pop("CZE_TOKEN_FILE_ADMIN"); os.environ.pop("CZE_TOKEN_FILE_CONFIRMER")
+        self.node.calls.clear()
+        self.step("propose")
+        self.assertEqual({c[2] for c in self.node.calls}, {"Bearer tok-operator-2"})
+        self.node.calls.clear()
+        self.step("withdraw", values=False)
+        self.assertEqual({c[2] for c in self.node.calls}, {"Bearer tok-operator-2"})
+        self.step("propose")
+        os.environ["CZE_TOKEN_FILE_CONFIRMER"] = str(self.tokens["confirmer"]); os.environ.pop("CZE_TOKEN_FILE_OPERATOR")
+        self.node.calls.clear()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            setup.main(["--ledger-url", self.node.url, "--fold-key-step", "accept", *self.flags()])
+        self.assertEqual({c[2] for c in self.node.calls}, {"Bearer tok-confirmer-3"})
+        self.assertNotIn("tok-", out.getvalue())
+
+    def test_a_token_file_that_others_can_read_stops_the_step_before_any_call(self):
+        self.tokens["operator"].chmod(0o644)
+        self.node.calls.clear()
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            self.step("propose")
+        self.assertEqual(self.node.calls, [])
+
+    def test_the_values_must_be_64_lowercase_hex_digits_and_a_block_from_1(self):
+        for bad in ({"vk": "3E" * 32}, {"vk": "3e" * 31}, {"root_c": "0x" + "ed" * 31}, {"fold_root": "zz" * 32}):
+            with self.subTest(bad=bad), self.assertRaises(SystemExit):
+                self.step("propose", **bad)
+            with self.subTest(bad=bad, step="accept"), self.assertRaises(SystemExit):
+                self.step("accept", **bad)
+        for block in (0, -5):
+            with self.subTest(block=block), self.assertRaises(SystemExit):
+                self.step("propose", **{"from": block})
+        self.assertEqual(self.sent(), [])
+
+    def test_the_arguments_are_checked_before_anything_is_sent(self):
+        url = ["--fold-key-step"]
+        for argv in (["propose"], ["accept", "--fold-from-block", "5"], ["propose", *self.flags()[:-2]],   # a value missing
+                     ["propose", *self.flags(), "--demo"], ["propose", *self.flags(), "--package-step", "check"],
+                     ["propose", *self.flags(), "--gas-cap-step", "propose", "--new-gas-cap", "9"], ["propose", *self.flags(), "--", *CHAIN_ARGS],
+                     ["propose", *self.flags(), "--program-vk", "ab" * 32], ["propose", *self.flags(), "--withdraw-proposal", "program"]):
+            with self.subTest(argv=argv):
+                self.refused(*url, *argv)
+        self.refused(*self.flags())   # the values go with --fold-key-step
+        self.refused("--gas-cap-step", "propose", "--new-gas-cap", "5", *self.flags())
+        self.refused("--fold-key-step", "propose", "--dry-run", "--demo", *self.flags())
+        self.refused("--fold-key-step", "bogus", *self.flags())
+
+
 class Timing(unittest.TestCase):
     def test_the_proposal_time_and_the_accept_time_print_in_one_form(self):
         # the ledger drops trailing zeros of the fraction ("24.1737Z"); both times must print the same way, so a reader can compare them as text
