@@ -144,9 +144,9 @@ bundler/
     pins them and npm ci installs them.
 
 accounts/
-    Rome Protocol's own, under LICENSE. Its sources import one file of another project, Nexus v1.2.0
+    Rome Protocol's own, under LICENSE. Its sources import files of another project, Nexus v1.2.0
     (https://github.com/bcnmy/nexus, commit 8db1a6e41780dd0cc85298b0cbe6ab493adc6bb5, MIT, Copyright (c)
-    2024 Biconomy): contracts/utils/NexusProxy.sol, with the OpenZeppelin files it imports (MIT). The tests
+    2024 Biconomy): contracts/utils/NexusProxy.sol and contracts/lib/Initializable.sol, with the OpenZeppelin files NexusProxy imports (MIT). The tests
     also deploy, unmodified, the EntryPoint v0.9.0 of eth-infinitism
     (https://github.com/eth-infinitism/account-abstraction, commit b36a1ed52ae00da6f8a4c8d50181e2877e4fa410,
     GPL-3.0) and Nexus itself. None of that code is in this repository: accounts/deps.sh fetches each at the

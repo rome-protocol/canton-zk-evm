@@ -1,5 +1,5 @@
 # Pinned versions of everything accounts/ builds and tests with. Plain key=value, read by deps.sh and checked by CI.
-# Our sources import only files beside them, and the one Nexus file NexusProxy.sol (MIT, with the OpenZeppelin files it imports, MIT); accounts/check-licence.sh fails on any other import.
+# Our sources import only files beside them, and two Nexus files, NexusProxy.sol and lib/Initializable.sol (MIT, with the OpenZeppelin files NexusProxy imports, MIT); accounts/check-licence.sh fails on any other import.
 # The EntryPoint (GPL-3.0) is a test dependency only.
 FORGE_VERSION=1.5.1
 FORGE_LINUX_AMD64_SHA256=73640b01bd9ed29fdb4965085099371f8cf0dbbec3e2086cf54564efc4dcfe88
