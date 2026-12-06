@@ -15,13 +15,21 @@ HERE=$(cd "$(dirname "$0")/.." && pwd)
 fail() { echo "FAIL: $*" >&2; exit 1; }
 WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
 
+# write_lock FILE [mldsa-version] [libcrux-ml-dsa-version]: a lock with the packages the ML-DSA lock check reads.
+write_lock() {
+  printf '%s\n' '# lock' '' '[[package]]' 'name = "libcrux-ml-dsa"' "version = \"${3:-0.0.12}\"" 'source = "registry+https://github.com/rust-lang/crates.io-index"' \
+    'checksum = "dd80cac96e7f4a231afcb3369332c3f0718dfba76cf03312506f4388c9de91fa"' '' '[[package]]' 'name = "libcrux-sha3"' 'version = "0.0.12"' \
+    'checksum = "90b0cf80f6519037036d7a6ccfb9e0e38364584f185c03ee53a09f593578fa32"' '' '[[package]]' 'name = "ostia-mldsa"' "version = \"${2:-0.1.0}\"" > "$1"
+}
+
 # make_tree DIR: a small copy of the repository with what build-guest.sh needs, and the stand-ins.
 make_tree() {
   local d=$1 zisk=$1/zisk
   mkdir -p "$d/prover" "$d/guest/bin/guests/stateless-validator-reth/src" "$d/guest/rules/src" "$d/guest/rules/target" \
     "$d/guest/bin/guests/stateless-validator-reth/target" "$d/network" "$zisk/bin" "$zisk/provingKey/zisk"
   cp "$HERE"/prover/*.sh "$d/prover/"; cp "$HERE/PINS" "$d/"
-  echo "# lock" > "$d/guest/bin/guests/stateless-validator-reth/Cargo.lock"
+  mkdir -p "$d/guest/mldsa" "$d/node"
+  write_lock "$d/guest/mldsa/Cargo.lock"; write_lock "$d/node/Cargo.lock"; write_lock "$d/guest/bin/guests/stateless-validator-reth/Cargo.lock"
   echo "[workspace]" > "$d/guest/Cargo.toml"
   echo "fn main() {}" > "$d/guest/bin/guests/stateless-validator-reth/src/main.rs"
   echo "pub fn rules() {}" > "$d/guest/rules/src/lib.rs"
@@ -184,4 +192,39 @@ rc=0; out=$(run_with "$WORK/a" "$WORK/badmldsa.json") || rc=$?
 grep -q 'rules-hash' <<<"$out" || fail "no reason given for the stop: $out"
 ! grep -q '^programVK=' <<<"$out" || fail "a programVK was printed for a bad ostiaMlDsa"
 ! grep -q '^rulesHash=' <<<"$out" || fail "an empty rulesHash was printed for a bad ostiaMlDsa"
+# 8. a lock that holds the stand-in crate (ostia-mldsa 0.0.0) is refused before anything is built.
+L=$WORK/a/guest/bin/guests/stateless-validator-reth/Cargo.lock
+cp "$L" "$WORK/lock.good"
+rm -f "$WORK/a/stub.log" "$WORK/a/stub.log.run"
+write_lock "$L" 0.0.0
+rc=0; out=$(run_build "$WORK/a") || rc=$?
+[ "$rc" -ne 0 ] || fail "a guest lock with the stand-in ostia-mldsa 0.0.0 was built: $out"
+grep -q 'stand-in ostia-mldsa 0.0.0' <<<"$out" || fail "no reason given for refusing the stand-in: $out"
+grep -q 'lock files do not hold the ML-DSA crate' <<<"$out" || fail "the build script did not stop with its own message: $out"
+! grep -q '^programVK=' <<<"$out" || fail "a programVK was printed for a lock with the stand-in"
+[ ! -e "$WORK/a/stub.log" ] || fail "the build started although the lock holds the stand-in"
+# 9. libcrux-* packages that differ from the crate's own lock (a version, in the guest's lock or the node's) are refused.
+write_lock "$L" 0.1.0 0.0.13
+rc=0; out=$(run_build "$WORK/a") || rc=$?
+[ "$rc" -ne 0 ] || fail "a guest lock with another libcrux-ml-dsa version was built: $out"
+grep -q 'libcrux-ml-dsa 0.0.13' <<<"$out" || fail "no reason given for the libcrux difference: $out"
+cp "$WORK/lock.good" "$L"
+write_lock "$WORK/a/node/Cargo.lock" 0.1.0 0.0.13
+rc=0; out=$(run_build "$WORK/a") || rc=$?
+[ "$rc" -ne 0 ] || fail "a node lock with another libcrux-ml-dsa version was built: $out"
+grep -q 'node/Cargo.lock has libcrux-ml-dsa 0.0.13' <<<"$out" || fail "no reason given for the node lock difference: $out"
+[ ! -e "$WORK/a/stub.log" ] || fail "the build started with a differing lock"
+# a lock with no ostia-mldsa at all is refused too, and the good locks build again.
+write_lock "$WORK/a/node/Cargo.lock"
+grep -v '^name = "ostia-mldsa"' "$L" > "$L.x" && mv "$L.x" "$L"
+rc=0; out=$(run_build "$WORK/a") || rc=$?
+[ "$rc" -ne 0 ] || fail "a guest lock without ostia-mldsa was built: $out"
+cp "$WORK/lock.good" "$L"
+out=$(run_build "$WORK/a") || fail "the good locks were refused: $out"
+[ -n "$(vk "$out")" ] || fail "no programVK after the lock checks"
+# 10. the lock check script on its own: the real locks of this repository agree.
+if [ -f "$HERE/guest/mldsa/Cargo.lock" ] && [ -f "$HERE/node/Cargo.lock" ]; then
+  "$HERE/prover/check-mldsa-lock.sh" "$HERE/guest/bin/guests/stateless-validator-reth/Cargo.lock" "$HERE/guest/mldsa/Cargo.lock" "$HERE/node/Cargo.lock" \
+    || fail "the locks of this repository disagree about the ML-DSA crate"
+fi
 echo "guest reproducibility checks passed"

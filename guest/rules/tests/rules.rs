@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
 use alloy_genesis::ChainConfig;
-use cze_rules::{
-    canonical_encoding, chain_config, check, mldsa_settings, rules_hash, MlDsaSettings, CHAIN_ID,
-};
+use cze_rules::{canonical_encoding, chain_config, check, mldsa_settings, rules_hash, CHAIN_ID};
+use ostia_mldsa::Settings;
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
 
@@ -130,7 +129,7 @@ fn the_settings_are_read_from_ostia_mldsa() {
     let s = mldsa_settings(&with_mldsa(settings_json())).unwrap().unwrap();
     assert_eq!(
         s,
-        MlDsaSettings { time: 1_800_000_000, base44: 39168, base65: 65720, per_word: 42 }
+        Settings { time: 1_800_000_000, base44: 39168, base65: 65720, per_word: 42 }
     );
 }
 
@@ -170,8 +169,7 @@ fn the_settings_survive_the_encoding_the_guest_reads() {
 }
 
 // All four settings or none; no other key; each a whole number that fits u64. Anything else is an error, never a default.
-#[test]
-fn partial_unknown_or_wrongly_typed_settings_are_refused() {
+fn bad_cases() -> Vec<serde_json::Value> {
     let mut cases = vec![
         serde_json::json!({}),
         serde_json::json!(null),
@@ -199,7 +197,31 @@ fn partial_unknown_or_wrongly_typed_settings_are_refused() {
     let mut v = settings_json();
     v["per_word"] = serde_json::json!(42); // the snake-case spelling is not accepted
     cases.push(v);
-    for case in cases {
+    cases
+}
+
+#[test]
+fn partial_unknown_or_wrongly_typed_settings_are_refused() {
+    for case in bad_cases() {
         assert!(mldsa_settings(&with_mldsa(case.clone())).is_err(), "{case}");
+    }
+}
+
+// The guest and the node read the field with one parser, the core crate's: what it refuses the guest refuses, and what it reads the guest reads alike.
+#[test]
+fn the_guest_reads_the_field_with_the_crates_parser() {
+    let crate_reads = |v: &serde_json::Value| ostia_mldsa::settings_from_config(&serde_json::json!({ "ostiaMlDsa": v }));
+    let mut cases = bad_cases();
+    cases.push(settings_json());
+    let mut max = settings_json();
+    max["time"] = serde_json::json!(u64::MAX);
+    cases.push(max);
+    for case in cases {
+        let ours = mldsa_settings(&with_mldsa(case.clone()));
+        let theirs = crate_reads(&case);
+        assert_eq!(ours.is_ok(), theirs.is_ok(), "{case}");
+        if let (Ok(a), Ok(b)) = (ours, theirs) {
+            assert_eq!(a, b, "{case}");
+        }
     }
 }
