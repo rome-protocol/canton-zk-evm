@@ -72,7 +72,10 @@ STUB
 set -euo pipefail
 m=""
 while [ $# -gt 0 ]; do [ "$1" = --manifest-path ] && m=$2; shift; done
-sha256sum < "$(dirname "$m")/../../network/genesis.json" | cut -c1-64
+g="$(dirname "$m")/../../network/genesis.json"
+# a genesis with a bad ostiaMlDsa: the real rules-hash exits non-zero
+if grep -q BAD_MLDSA "$g"; then echo "rules-hash: missing field perWord" >&2; exit 1; fi
+sha256sum < "$g" | cut -c1-64
 STUB
   chmod +x "$zisk"/bin/*
 }
@@ -173,4 +176,12 @@ echo '{"alloc":{}}' > "$WORK/noconfig.json"
 out=$(run_with "$WORK/a" "$WORK/noconfig.json" || true)
 grep -q 'no chain config' <<<"$out" || fail "a genesis without a config was accepted: $out"
 ! grep -q '^programVK=' <<<"$out" || fail "a programVK was printed for a bad genesis"
+# 7. a bad ostiaMlDsa stops the build before any programVK is printed (rules-hash fails; a failing command
+#    inside echo's arguments would not stop the script).
+echo '{"config":{"ostiaMlDsa":"BAD_MLDSA"}}' > "$WORK/badmldsa.json"
+rc=0; out=$(run_with "$WORK/a" "$WORK/badmldsa.json") || rc=$?
+[ "$rc" -ne 0 ] || fail "a genesis with a bad ostiaMlDsa was built: $out"
+grep -q 'rules-hash' <<<"$out" || fail "no reason given for the stop: $out"
+! grep -q '^programVK=' <<<"$out" || fail "a programVK was printed for a bad ostiaMlDsa"
+! grep -q '^rulesHash=' <<<"$out" || fail "an empty rulesHash was printed for a bad ostiaMlDsa"
 echo "guest reproducibility checks passed"
