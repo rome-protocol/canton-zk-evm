@@ -9,7 +9,8 @@
 //!
 //! ```text
 //! pq-claim-signer pubkey --seed-file F
-//! pq-claim-signer claim  --seed-file F --chain-id N --issuer 0xA --identity 0xA --topic N --data 0xHEX
+//! pq-claim-signer claim  --seed-file F --chain-id N --issuer 0xA --identity 0xA --topic N
+//!                        --serial N --issued-at T --payload 0xHEX
 //! pq-claim-signer admin  --seed-file F --chain-id N --issuer 0xA --action N --nonce N --deadline N
 //!                        (--argument 0xW | --new-key-seed-file F)
 //! pq-claim-signer vectors
@@ -309,13 +310,22 @@ fn claim_form(issuer: &[u8; 20], topic: &Word, key_id: &Word, data: &[u8]) -> St
     )
 }
 
+/// The claim's data as the design adopts it: abi.encode(serial, issuedAt, payload). The tool always
+/// builds it, so every claim carries an issue serial (a revoked claim can then be issued again).
+fn claim_data_from_args(args: &[String]) -> Result<Vec<u8>, String> {
+    let serial = num(args, "--serial")?;
+    let issued_at = num(args, "--issued-at")?;
+    let payload = unhex(arg(args, "--payload")?)?;
+    Ok(lead_data(serial, issued_at, &payload))
+}
+
 fn cmd_claim(args: &[String]) -> Result<String, String> {
     let s = Signer::from_seed(read_seed(arg(args, "--seed-file")?)?);
     let chain_id = num(args, "--chain-id")?;
     let issuer = parse_addr(arg(args, "--issuer")?)?;
     let identity = parse_addr(arg(args, "--identity")?)?;
     let topic = parse_u256(arg(args, "--topic")?)?;
-    let data = unhex(arg(args, "--data")?)?;
+    let data = claim_data_from_args(args)?;
     let message = claim_message(chain_id, &issuer, &identity, &topic, &data, &s.key_id);
     let signature = s.sign(&message, urandom());
     Ok(obj(
@@ -732,6 +742,36 @@ mod tests {
             let sig = ml_dsa_65::MLDSA65Signature::new(g.try_into().unwrap());
             assert!(ml_dsa_65::verify(&s.kp.verification_key, &m, b"", &sig).is_ok());
         }
+    }
+
+    #[test]
+    fn claim_data_is_abi_encoded_serial_issued_at_payload() {
+        let a: Vec<String> = [
+            "--serial",
+            "7",
+            "--issued-at",
+            "1700000007",
+            "--payload",
+            "0x6b7963",
+        ]
+        .iter()
+        .map(|x| x.to_string())
+        .collect();
+        let got = claim_data_from_args(&a).unwrap();
+        // abi.encode(uint256 7, uint256 1700000007, bytes "kyc"): head 3 words, then length and padded bytes
+        let mut want = Vec::new();
+        want.extend_from_slice(&word_u64(7));
+        want.extend_from_slice(&word_u64(1_700_000_007));
+        want.extend_from_slice(&word_u64(96));
+        want.extend_from_slice(&word_u64(3));
+        let mut tail = [0u8; 32];
+        tail[..3].copy_from_slice(b"kyc");
+        want.extend_from_slice(&tail);
+        assert_eq!(got, want);
+        assert_eq!(got, lead_data(7, 1_700_000_007, b"kyc"));
+        // each option is required
+        assert!(claim_data_from_args(&a[2..]).is_err());
+        assert!(claim_data_from_args(&a[..4]).is_err());
     }
 
     #[test]

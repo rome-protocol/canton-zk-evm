@@ -69,7 +69,7 @@ The file keeps the ML-DSA-44 and ML-DSA-65 groups: 30 vectors of the pure extern
 
 ```
 cargo run --release --features signer --bin pq-claim-signer -- pubkey --seed-file F
-cargo run --release --features signer --bin pq-claim-signer -- claim  --seed-file F --chain-id N --issuer 0xA --identity 0xA --topic N --data 0xHEX
+cargo run --release --features signer --bin pq-claim-signer -- claim  --seed-file F --chain-id N --issuer 0xA --identity 0xA --topic N --serial N --issued-at T --payload 0xHEX
 cargo run --release --features signer --bin pq-claim-signer -- admin  --seed-file F --chain-id N --issuer 0xA --action N --nonce N --deadline N (--argument 0xW | --new-key-seed-file F)
 ```
 
