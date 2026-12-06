@@ -113,7 +113,7 @@ mod tests {
     const S: Settings = Settings { time: T, base44: 39_168, base65: 65_720, per_word: 42 };
 
     fn env_at(time: U256) -> EvmEnv {
-        let mut env = EvmEnv::default();
+        let mut env: EvmEnv = EvmEnv::default();
         env.cfg_env.spec = SpecId::OSAKA;
         env.cfg_env.chain_id = 770101;
         env.block_env.timestamp = time;

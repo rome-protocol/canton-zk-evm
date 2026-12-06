@@ -13,7 +13,7 @@ cze-rules = { path = "../../../../rules" }
 # canton-zk-evm change: the ML-DSA precompiles (see README.md). Today a stand-in with the crate's API, and alloy-evm
 # from crates.io: the same package reth-evm-ethereum builds its EVM with.
 ostia-mldsa = { path = "../../../../mldsa-stub" }
-alloy-evm = "0.33.3"
+alloy-evm = { version = "0.33.3", default-features = false }
 
 anyhow.workspace = true
 bincode.workspace = true
