@@ -5990,6 +5990,16 @@ class Pipeline(Producer):
                 attempt = self.sending.entry.attempt
                 return self.finish_send(now)
             self.collect()
+            if self.flight and self.flight[0].state == PROVEN and self.sending is None and not self.stop.is_set():
+                # A block whose proof is in goes to Canton before the next block is cut: the cut and the build of the next block take their own time
+                # (the pool is read, the block is built and prechecked), and the proven block must not wait for them. Same head check, same send,
+                # same unwinds as below; only the order changes. The step goes on to the cut decision, with this block as the one being submitted.
+                oldest = self.flight[0]
+                self.check_head(oldest)   # fails closed: nothing is submitted, and the step ends in the failure back-off
+                attempt = oldest.attempt
+                self.start_send(oldest)
+                if self.k > 1:
+                    self.write_status()   # the block is shown as submitting while its Advance is out
             blocked, cut, trigger = self.cut_blocked(), False, None
             if self.stop.is_set():   # a signal: nothing more is cut
                 blocked = "stopping"
