@@ -42,9 +42,14 @@ done
 cmd=" $(docker exec "$NAME" cat /proc/1/cmdline | tr '\0' ' ')"
 for f in --disable-discovery "--nat none" "--max-outbound-peers 0" "--max-inbound-peers 0" "--addr 127.0.0.1" --ipcdisable \
          --engine.always-process-payload-attributes-on-canonical-head --engine.allow-unwind-canonical-header \
-         --testing.skip-invalid-transactions "--builder.gaslimit $GAS_CAP" "--rpc.eth-proof-window 1" "--rpc.gascap $GAS_CAP" "--http.api eth,net,web3,trace,debug" "--rpc.max-tracing-requests 4" "--log.file.max-files 0"; do
+         --testing.skip-invalid-transactions "--builder.gaslimit $GAS_CAP" "--rpc.eth-proof-window 1" "--rpc.gascap $GAS_CAP" "--http.api eth,net,web3,trace,debug" "--rpc.max-tracing-requests 8" "--log.file.max-files 0"; do
   [[ $cmd == *" $f "* ]] || fail "the command line lacks: $f"
 done
+# 5a. debug_traceCall answers on the local port, and the image carries the JS tracer the bundler needs (the tracer returns 1).
+tr=$(curl -sf -H 'content-type: application/json' --data \
+  '{"jsonrpc":"2.0","id":1,"method":"debug_traceCall","params":[{"from":"0x0000000000000000000000000000000000000001","to":"0x000000000000000000000000000000000000dEaD","data":"0x"},"latest",{"tracer":"{result: function() { return 1; }, fault: function() {}}"}]}' \
+  "http://$http") || fail "debug_traceCall did not answer on the local HTTP port"
+[ "$(jq -r '.result // "none"' <<<"$tr")" = 1 ] || fail "debug_traceCall with a JS tracer returned no result: $tr"
 # 5b. The fee cap, when this run asks for one (CZE_RETH_TXFEECAP is set): the running process carries it.
 if [ -n "${CZE_RETH_TXFEECAP:-}" ]; then
   [[ $cmd == *" --rpc.txfeecap $CZE_RETH_TXFEECAP "* ]] || fail "the command line lacks: --rpc.txfeecap $CZE_RETH_TXFEECAP"

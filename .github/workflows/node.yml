@@ -51,7 +51,7 @@ jobs:
           fi
           grep -a -- '--- 3\. a block at T-1' "$RUNNER_TEMP/control.log" > /dev/null || { tail -30 "$RUNNER_TEMP/control.log" >&2; echo "the control failed before step 3, for another reason" >&2; exit 1; }
           grep -a -E 'AssertionError: (vector [0-9]+ .*(success|costs)|0x1[345] )|0x13 did not answer|FAIL: 0x13' "$RUNNER_TEMP/control.log" > /dev/null || { tail -30 "$RUNNER_TEMP/control.log" >&2; echo "the control did not fail at the vectors or the transaction" >&2; exit 1; }
-      - name: launch.sh refuses what it must, with the node image as the node's image
+      - name: launch.sh refuses what it must (dry run with a fake docker; the chain test below runs the image)
         run: |
           sed -i "s|^RETH_IMAGE=.*|RETH_IMAGE=ostia-node:ci|" PINS
           tests/refuses_missing_flag.sh

@@ -49,7 +49,7 @@ done
 grep -q -- " --rpc.eth-proof-window 1 " <<<"$out " || { echo "FAIL: dry run lacks --rpc.eth-proof-window 1" >&2; exit 1; }
 grep -q -- " --rpc.gascap $GAS_CAP " <<<"$out " || { echo "FAIL: dry run lacks --rpc.gascap $GAS_CAP" >&2; exit 1; }
 grep -q -- " --http.api eth,net,web3,trace,debug " <<<"$out " || { echo "FAIL: dry run lacks --http.api eth,net,web3,trace,debug" >&2; exit 1; }
-grep -q -- " --rpc.max-tracing-requests 4 " <<<"$out " || { echo "FAIL: dry run lacks --rpc.max-tracing-requests 4" >&2; exit 1; }
+grep -q -- " --rpc.max-tracing-requests 8 " <<<"$out " || { echo "FAIL: dry run lacks --rpc.max-tracing-requests 8" >&2; exit 1; }
 grep -q -- " --log.file.max-files 0 " <<<"$out " || { echo "FAIL: dry run lacks --log.file.max-files 0" >&2; exit 1; }
 grep -q -- " --builder.gaslimit $GAS_CAP " <<<"$out " || { echo "FAIL: dry run lacks --builder.gaslimit $GAS_CAP" >&2; exit 1; }
 # Every published port is bound to 127.0.0.1, and the p2p port is not published.
@@ -284,7 +284,7 @@ wrong_value --max-outbound-peers 0 5
 wrong_value --max-inbound-peers 0 5
 wrong_value --addr 127.0.0.1 0.0.0.0
 wrong_value --rpc.eth-proof-window 1 0
-wrong_value --rpc.max-tracing-requests 4 64
+wrong_value --rpc.max-tracing-requests 8 64
 # The HTTP port serves trace for the indexer and debug for the bundler, and nothing that builds: a list without trace or without debug, or with txpool or testing, is refused.
 for apis in "eth,net,web3" "eth,net,web3,trace" "eth,net,web3,debug" "eth,net,web3,trace,debug,txpool" "eth,net,web3,trace,debug,testing"; do
   fresh_copy
