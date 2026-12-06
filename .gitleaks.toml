@@ -35,13 +35,7 @@ regexTarget = "line"
 regexes = ['''TEST_TOKEN_PACKAGE = "da294b5651ed00af8565fd31351d0c1d8778f10393d250e32c9844311f681436"''']
 
 [[allowlists]]
-description = "Package names in the node's lockfile: the rule reads the crate libcrux-secrets and the name after it as a key and its value"
+description = "Two crate names in the dependency list of libcrux-ml-dsa in the lock files that build it, the ML-DSA crate's and the node's (libcrux-secrets, libcrux-sha3), not a secret"
 condition = "AND"
-paths = ['''node/Cargo\.lock''']
-regexes = ['''^libcrux-sha3$''']
-
-[[allowlists]]
-description = "Two crate names in the dependency list of libcrux-ml-dsa in the ML-DSA crate's lock file (libcrux-secrets, libcrux-sha3), not a secret"
-condition = "AND"
-paths = ['''guest/mldsa/Cargo\.lock''']
+paths = ['''(guest/mldsa|node)/Cargo\.lock''']
 regexes = ['''libcrux-sha3''']
