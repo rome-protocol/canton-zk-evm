@@ -216,7 +216,7 @@ CREATE_GAS=400000
 create_probe() { local r; r=$(send_tx create "$(mldsa initcode)" $CREATE_GAS); jq -e 'has("sent")' <<<"$r" >/dev/null || fail "the probe's creation was refused: $r"; jq -r .sent <<<"$r"; }
 address_of_creation() { local a; a=$(rpc eth_getTransactionReceipt "\"$1\"" | jq -r '.contractAddress // empty'); [ -n "$a" ] || fail "no contract address in the receipt of $1"; echo "$a"; }
 # <probe> <slot> <block number or tag>: a storage slot of the probe as a decimal number.
-slot() { printf '%d' "$(rpc eth_getStorageAt "\"$1\",\"$(hex "$2")\",\"$3\"" | jq -r .)"; }
+slot() { printf '%d' "$(rpc eth_getStorageAt "\"$1\",\"$(hex "$2")\",\"$(hex "$3")\"" | jq -r .)"; }
 call_gas=1000000
 TX_GAS=1500000
 # The vectors the demo calls with, the same before T and at T: the first invalid (or valid, CZE_MLDSA_KIND) one of each size, a message of 32 bytes.
