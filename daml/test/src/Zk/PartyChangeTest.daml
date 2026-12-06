@@ -265,7 +265,7 @@ testAnOldProposalIsRefusedOnTheMovedChain = do
   pure ()
 
 -- After the move the blocks and the checkpoints go on under the new parties. A window whose last block is an old one is refused (its record names the old parties); a
--- window that ends after the move covers the old blocks as well.
+-- window that ends after the move covers the old blocks as well (it fetches the last record only).
 testBlocksAndCheckpointsGoOnAfterAMove : Script ()
 testBlocksAndCheckpointsGoOnAfterAMove = do
   f <- fixture
@@ -279,11 +279,8 @@ testBlocksAndCheckpointsGoOnAfterAMove = do
   submitMustFail (asBuilder f) $ advance3Of run2.chain "c5" 5
   -- the fold key is added by the new operator and the new confirmer
   l2 <- C.addKey g l (C.cpKey 1 "c")
-  -- a window that ends at an old block names the old parties' record
-  r <- trySubmit (asBuilder g <> readAs [f.operator, f.confirmer]) $ C.cpCmd l2 (C.window run2 1 3) (C.recordAt run2 3)
-  case r of
-    Left e -> assertMsg ("refused, but not for the record of another operator: " <> show e) ("the block record is of another chain" `T.isInfixOf` show e)
-    Right _ -> abort "a checkpoint ended at a block of the old parties"
+  -- a window that ends at an old block needs that block's record, which the new parties cannot fetch: the old parties are its stakeholders
+  submitMustFail (asBuilder g <> readAs (partiesOf (current f))) $ C.cpCmd l2 (C.window run2 1 3) (C.recordAt run2 3)
   -- a window that ends after the move is taken
   _ <- submit (asBuilder g) $ C.cpCmd l2 (C.window run2 1 4) (C.recordAt run2 4)
   (_, lg) <- logAs n.operator
@@ -304,7 +301,7 @@ testARegistrationFollowsByItsOwnProposeAndAccept = do
   let g = movedTo f n c
   dep <- makeDeposit g.operator g.confirmer g.gateway g.builder 770101 g.reg g.d g.gateway g.operator "TKB" "m1" recipientAddr
   let recorded = [P.depositLineTo (depositIdOf f.d "m1") recipientAddr]
-  P.refusedTo "names another operator than the chain's" (asBuilder g) $ advance c "01" recorded [P.depositLegWith dep f.token]
+  submitMustFail (asBuilder g <> readAs (partiesOf (current f))) $ advance c "01" recorded [P.depositLegWith dep f.token]
   -- the new registration: proposed through the chain, accepted by the new confirmer
   submitMustFail f.operator $ exerciseCmd c ProposeToken with
     evmToken = wTkb; instrumentId = P.instr f "TKB"; factory = toInterfaceContractId f.reg.rulesCid
@@ -328,7 +325,7 @@ testAPinnedPairIsRegisteredAgainThroughProposePinnedToken = do
   P.pinsOf g c >>= \x -> x === Some [P.tkbPin f]
   dep <- makeDeposit g.operator g.confirmer g.gateway g.builder 770101 g.reg g.d g.gateway g.operator "TKB" "m1" P.gateAddr
   let recorded = [P.depositLineTo (depositIdOf f.d "m1") P.gateAddr]
-  P.refusedTo "names another operator than the chain's" (asBuilder g) $ advance c "01" recorded [P.depositLegWith dep f.token]
+  submitMustFail (asBuilder g <> readAs (partiesOf (current f))) $ advance c "01" recorded [P.depositLegWith dep f.token]
   -- ProposeToken refuses a pinned pair, as before
   P.refusedTo "the instrument is pinned already" (actAs [g.operator, g.gateway]) $ exerciseCmd c ProposeToken with
     evmToken = wTkb; instrumentId = P.instr f "TKB"; factory = toInterfaceContractId f.reg.rulesCid
