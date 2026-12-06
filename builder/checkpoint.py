@@ -18,6 +18,7 @@ ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 import builder as b
 from archive import Archive
+from freeinputs import FreeInputs, FreeInputsError
 from provers import JobError, Job, Pool, Prover, ProverLock
 
 CHECKPOINT_LOG = "#canton-zk-evm:Zk.Chain:CheckpointLog"
@@ -32,7 +33,7 @@ RATE_WINDOW = 600.0     # seconds of the builder's journal the block traffic rat
 RETRY_START = 60.0      # a window that failed is tried again after this long, doubling up to RETRY_MAX
 RETRY_MAX = 1800.0
 ALARM_FAILS = 2         # the second failure in a row of one window raises its alarm
-FOLD_TIMEOUT = 300.0    # seconds one fold command may take
+FOLD_TIMEOUT = 300.0    # seconds one fold command may take; the command itself waits up to 600 s for the prover lock, so a leaf behind a stalled fold call can wait minutes
 MISSING = 4             # the fold command's exit status for "an operand is not available": it prints `missing <operand>` for each
 MAX_NEW = 10            # the most new blocks one pass counts toward its fold credits (a pass after a long stop is not a burst)
 GATE_WAIT = 60.0        # the most a fold waits for a leaf that is waiting for the lock
@@ -224,11 +225,12 @@ def run_process(argv: list, env: dict, timeout: float) -> tuple:
 class Checkpointer:
     def __init__(self, canton, work: "str | Path", fold_cmd: str, archive: Archive, lock: "str | Path | None" = None, every: float = EVERY, cap: int = MAX_LEAVES,
                  backfill: int = BACKFILL_K, reserve_seconds: float = RESERVE_SECONDS, assumed_bps: float = ASSUMED_BPS, rate=None, reprove=None,
-                 after_offset: int = 0, clock=time.time, run=run_process, sleep=time.sleep, alarm=None):
+                 after_offset: int = 0, clock=time.time, run=run_process, sleep=time.sleep, alarm=None, free=None, free_cmd: str = "zk-fold"):
         self.canton, self.work, self.fold_cmd, self.archive, self.lock = canton, Path(work), fold_cmd, archive, str(lock) if lock else None
         self.every, self.cap, self.k, self.reserve_seconds, self.assumed_bps = every, cap, backfill, reserve_seconds, assumed_bps
         self.rate, self.reprove, self.clock, self.run, self.sleep = rate or (lambda now: None), reprove, clock, run, sleep
         self.alarm_out = alarm or (lambda line: print(line, file=sys.stderr, flush=True))
+        self.free = free or FreeInputs(shlex.split(free_cmd))
         self.work.mkdir(parents=True, exist_ok=True)
         self.state_path, self.status_path, self.blocks_path = self.work / "state.json", self.work / "status.json", self.work / "blocks.jsonl"
         self.state = {"offset": after_offset, "seen": None, "live": 0, "bf": 0, "windows": [], "reproved": {}, "alarms": {}}
@@ -376,13 +378,14 @@ class Checkpointer:
         a, c = self.operands(w, upto)
         out = self.work / f"fold-{w['first']}.tmp"
         try:
-            sha = self.run_fold(a, c, out)
+            free = self.free([self.blocks[n].hash for n in range(w["first"], upto + 1)])
+            sha = self.run_fold(a, c, out, *free)
             final = self.fold_file(sha)
             os.replace(out, final)
             self.archive.put(final, "fold", sha, lambda: False, max_tries=3)
         except Missing as e:
             return self.recover(w, e.operands, upto)
-        except (FoldFailed, JobError, OSError) as e:
+        except (FoldFailed, FreeInputsError, JobError, OSError) as e:
             self.fail(w, str(e))
             return False
         if w["acc"] and w["acc"].startswith("fold:"):
@@ -391,14 +394,14 @@ class Checkpointer:
         self.done(w)
         return True
 
-    def run_fold(self, a: str, c: str, out: Path) -> str:
+    def run_fold(self, a: str, c: str, out: Path, free_a: str, free_b: str) -> str:
         env = {"CZE_PROVER_LOCK": self.lock} if self.lock else {}
         if self.lock:   # a leaf that waits for the lock goes first: a fold starts only when none does
             waited = 0.0
             while ProverLock.leaf_waiting(self.lock) and waited < GATE_WAIT:
                 self.sleep(0.005)
                 waited += 0.005
-        code, stdout, stderr = self.run([*shlex.split(self.fold_cmd), str(out), a, c], env, FOLD_TIMEOUT)
+        code, stdout, stderr = self.run([*shlex.split(self.fold_cmd), "--free-a", free_a, "--free-b", free_b, str(out), a, c], env, FOLD_TIMEOUT)
         if code == MISSING:
             raise Missing([line.split(None, 1)[1].strip() for line in stdout.splitlines() if line.startswith("missing ")])
         sha = (stdout.strip().splitlines() or [""])[-1].strip()
@@ -544,30 +547,49 @@ class Reprover:
         self.env = {"CZE_STATE_DIR": str(self.dir), "RETH_CONTAINER": "cze-reth-reprove", "RETH_HTTP_PORT": str(http_port), "RETH_WS_PORT": str(ws_port),
                     "RETH_ENGINE_PORT": str(engine_port), "CZE_PERSIST": "1"}
 
+    def has_data(self) -> bool:
+        """reth-data holds files: launch.sh resumes only on data, and refuses to start fresh on it."""
+        try:
+            return (self.dir / "reth-data").is_dir() and any((self.dir / "reth-data").iterdir())
+        except OSError:
+            return True   # a folder this user cannot list is reth's own
+
     def launch(self) -> None:
-        code, _, err = self.run(["bash", str(ROOT / "network/reth/launch.sh")], {**self.env, **({"CZE_RESUME": "1"} if (self.dir / "jwt.hex").exists() else {})}, 600)
+        resume = (self.dir / "jwt.hex").exists() and self.has_data()
+        code, _, err = self.run(["bash", str(ROOT / "network/reth/launch.sh")], {**self.env, **({"CZE_RESUME": "1"} if resume else {})}, 600)
         if code != 0:
             raise JobError(f"the scratch reth did not start: {err.strip()[-300:]}")
+
+    def stop(self, *flags: str) -> None:
+        self.run(["bash", str(ROOT / "network/reth/stop.sh"), *flags], self.env, 600)
 
     def replay(self, number: int, report: Path) -> tuple:
         argv = [sys.executable, str(ROOT / "network/replay_from_canton.py"), "check", "--from", str(number), "--to", str(number), "--report", str(report), "--party", self.party]
         return self.run(argv, self.env, self.timeout)
 
     def __call__(self, number: int, block: Block) -> str:
+        """The scratch reth is up only for the replay and the two reads; it keeps its data for the next block and is stopped after each one."""
         self.work.mkdir(parents=True, exist_ok=True)
         folder = self.work / f"reprove-{number}"
         folder.mkdir(parents=True, exist_ok=True)
-        self.launch()
-        code, _, err = self.replay(number, folder / "check.json")
-        if code != 0 and "past block" in err:   # the scratch reth is beyond this block: it starts again from nothing
-            self.run(["bash", str(ROOT / "network/reth/stop.sh"), "--wipe-persistent"], self.env, 600)
+        ws = None
+        try:
             self.launch()
             code, _, err = self.replay(number, folder / "check.json")
-        if code != 0:
-            raise JobError(f"the scratch reth could not replay block {number}: {err.strip()[-300:]}")
-        reth = b.Reth(SimpleNamespace(), self.connect(f"ws://127.0.0.1:{self.ws_port}"))
-        (folder / "block.json").write_text(json.dumps(reth.call("eth_getBlockByNumber", [hex(number), True])))
-        (folder / "witness.json").write_text(json.dumps(reth.call("debug_executionWitness", [hex(number)])))
+            if code != 0 and "past block" in err:   # the scratch reth is beyond this block: it starts again from nothing
+                self.stop("--wipe-persistent")
+                self.launch()
+                code, _, err = self.replay(number, folder / "check.json")
+            if code != 0:
+                raise JobError(f"the scratch reth could not replay block {number}: {err.strip()[-300:]}")
+            ws = self.connect(f"ws://127.0.0.1:{self.ws_port}")
+            reth = b.Reth(SimpleNamespace(), ws)
+            (folder / "block.json").write_text(json.dumps(reth.call("eth_getBlockByNumber", [hex(number), True])))
+            (folder / "witness.json").write_text(json.dumps(reth.call("debug_executionWitness", [hex(number)])))
+        finally:
+            if ws is not None and hasattr(ws, "close"):
+                ws.close()
+            self.stop("--keep-data")
         code, _, err = self.run([*shlex.split(self.make_input_cmd), str(folder / "block.json"), str(folder / "witness.json"), self.genesis, str(folder / "input.bin")], {}, self.timeout)
         if code != 0:
             raise JobError(f"the input tool failed for block {number}: {err.strip()[-300:]}")
@@ -591,7 +613,8 @@ def main(argv=None) -> int:
     ap.add_argument("command", choices=["run", "once"])
     ap.add_argument("--work-dir", default=e.get("CZE_CHECKPOINT_DIR") or str(Path(e.get("CZE_WORK_DIR", Path(e.get("CZE_STATE_DIR", ROOT / "state")) / "builder")) / "checkpoint"),
                     help="the checkpointer's own folder: state.json, status.json, the block list and the fold proofs (also CZE_CHECKPOINT_DIR)")
-    ap.add_argument("--fold-cmd", default=e.get("CZE_FOLD_CMD", ""), help="`CMD <out> <a> <b>`: folds two proofs (`leaf:<sha256>` or `fold:<sha256>`) into <out> and prints its SHA-256 (also CZE_FOLD_CMD)")
+    ap.add_argument("--fold-cmd", default=e.get("CZE_FOLD_CMD", ""), help="`CMD --free-a <w,x,y,z> --free-b <w,x,y,z> <out> <a> <b>` (prover/fold-one.sh): folds two proofs (`leaf:<sha256>` or `fold:<sha256>`) into <out> and prints its SHA-256 (also CZE_FOLD_CMD)")
+    ap.add_argument("--free-cmd", default=e.get("CZE_FREE_CMD", "zk-fold"), help="the zk-fold program, run as `CMD free-inputs chain` for the free inputs of each fold (also CZE_FREE_CMD)")
     ap.add_argument("--archive-put-cmd", default=e.get("CZE_ARCHIVE_PUT_CMD", ""), help="the builder's archive command, run as `CMD <file> fold <sha256>` (also CZE_ARCHIVE_PUT_CMD)")
     ap.add_argument("--prover-lock", default=e.get("CZE_PROVER_LOCK", ""), help="the lock file the builder's --prover-lock names (also CZE_PROVER_LOCK); given to the fold command in CZE_PROVER_LOCK")
     ap.add_argument("--checkpoint-every", type=float, default=env_number("CZE_CHECKPOINT_EVERY", EVERY), help=f"seconds of block time in a window (default {EVERY:g})")
@@ -631,7 +654,7 @@ def main(argv=None) -> int:
                            e.get("CZE_GENESIS", str(ROOT / "network/genesis.json")), e.get("CZE_PROOF_CHECK_CMD", "zk-sidecar proof-facts"), archive, args.prover, lock,
                            Path(args.work_dir), log["chainId"] if log else 0, connect=connect)
     cp = Checkpointer(canton, args.work_dir, args.fold_cmd, archive, args.prover_lock or None, args.checkpoint_every, args.checkpoint_max_leaves, args.backfill_folds_per_interval,
-                      args.block_reserve_seconds, rate=lambda now: block_rate(journal, now), reprove=reprove, after_offset=args.after_offset)
+                      args.block_reserve_seconds, rate=lambda now: block_rate(journal, now), reprove=reprove, after_offset=args.after_offset, free_cmd=args.free_cmd)
     while True:
         try:
             cp.pass_()

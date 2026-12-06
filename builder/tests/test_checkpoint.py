@@ -7,6 +7,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 import checkpoint as cp
+import freeinputs as fi
 import provers as pv
 
 N = 138534
@@ -36,13 +37,14 @@ class FakeCanton:
         self.blocks, self.links, self.submits, self.refuse, self.unknown = [], {}, [], [], False
         self.traffic_url, self.bal, self.reads = "", None, 0
         self._link = SEED
+        self.hash_of = lambda n: sha(f"block{n}")
 
     def add(self, count: int, step: int = STEP, ts: int | None = None) -> None:
         for _ in range(count):
             n = N + len(self.blocks)
             t = ts if ts is not None else (self.blocks[-1].ts + step if self.blocks else TS0)
             ts = None
-            h = sha(f"block{n}")
+            h = self.hash_of(n)
             self._link = cp.chain_link(self._link, h)
             self.blocks.append(cp.Block(n, h, t, sha(f"leaf{n}"), f"cid{n}", self._link))
 
@@ -78,10 +80,14 @@ class FakeCanton:
 
 class FakeFold:
     def __init__(self):
-        self.calls, self.missing, self.fail = [], None, 0
+        self.calls, self.missing, self.fail, self.free = [], None, 0, []
 
     def run(self, argv, env, timeout):
         out, a, c = argv[-3:]
+        options = argv[:-3]
+        assert options[-4:-3] == ["--free-a"] and options[-2:-1] == ["--free-b"], f"the fold command was called without the free inputs: {argv}"
+        assert all(fi.FOUR.match(x) for x in (options[-3], options[-1])), argv
+        self.free.append((options[-3], options[-1]))
         self.calls.append((a, c, dict(env)))
         if self.missing in (a, c):
             return cp.MISSING, f"missing {self.missing}\n", ""
@@ -111,9 +117,14 @@ class Case(unittest.TestCase):
         self.reproved = []
 
     def make(self, **k):
-        kw = dict(every=60, cap=2400, backfill=2, clock=self.clock, run=self.fold.run, sleep=lambda s: None, alarm=self.alarms.append)
+        kw = dict(every=60, cap=2400, backfill=2, clock=self.clock, run=self.fold.run, sleep=lambda s: None, alarm=self.alarms.append, free=self.free)
         kw.update(k)
         return cp.Checkpointer(self.canton, self.dir / "cp", "fold-cmd", self.archive, **kw)
+
+    @staticmethod
+    def free(hashes):
+        """A stand-in for zk-fold: the fold over m blocks gets zeros on the left and a value that depends on the window's last hash and its length on the right."""
+        return "0,0,0,0", f"{len(hashes) - 1},{int(hashes[-1][:12], 16)},0,0"
 
     def grow(self, c, count=1):
         """`count` new blocks, one pass after each, as the chain would give them."""
@@ -425,6 +436,76 @@ class Alarms(Case):
             pass
 
 
+VECTORS = json.loads((HERE.parents[1] / "fold/vectors/acc-v1.json").read_text())
+
+
+def test_leaf(i: int) -> str:
+    return hashlib.sha256(f"ostia-fold-acc-v1 leaf {i}".encode()).hexdigest()
+
+
+class FreeInputs(Case):
+    """Every fold carries its free inputs (fold/SPEC.md section 10); ZisK refuses a side without four."""
+
+    def test_each_fold_gets_the_free_inputs_the_vectors_give(self):
+        self.canton.hash_of = lambda n: test_leaf(n - N + 1) if n - N < 8 else sha(f"block{n}")
+        self.canton.add(8)
+        self.clock.t = TS0 + 10
+        c = self.make(cap=8, backfill=20, free=fi.FreeInputs([sys.executable, str(HERE / "fake-zk-fold.py")]))
+        c.pass_()
+        self.grow(c)
+        plan = next(p for p in VECTORS["plans"] if p["shape"] == "chain" and p["count"] == 8)["folds"]
+        want = [(",".join(f["freeInputsA"]), ",".join(f["freeInputsB"])) for f in plan]
+        self.assertEqual(self.fold.free, want)
+        self.assertEqual(self.fold.free[0][0], "0,0,0,0")
+        self.assertEqual(self.fold.free[1][1], ",".join(VECTORS["accumulators"]["testLeaves1To8"][2]), "the second fold's right side is the accumulator after leaf 2")
+
+    def test_the_free_inputs_come_from_the_windows_hashes_up_to_the_leaf_folded(self):
+        seen = []
+        def free(hashes):
+            seen.append(list(hashes))
+            return self.free(hashes)
+        self.canton.add(6)
+        self.clock.t = TS0 + 10
+        c = self.make(free=free)
+        c.pass_()
+        self.grow(c, 2)
+        self.assertEqual(seen[0], [sha(f"block{N}"), sha(f"block{N + 1}")])
+        self.assertEqual(seen[1], [sha(f"block{N + i}") for i in range(3)])
+
+    def test_a_window_that_zk_fold_cannot_serve_fails_and_nothing_is_folded(self):
+        def free(hashes):
+            raise fi.FreeInputsError("zk-fold failed (exit 1)")
+        self.canton.add(6)
+        self.clock.t = TS0 + 10
+        c = self.make(free=free)
+        c.pass_()
+        self.grow(c)
+        self.assertEqual(self.fold.calls, [])
+        self.assertEqual(c.state["windows"][0]["fails"], 1)
+
+    def test_the_fake_fold_command_refuses_a_call_without_the_free_inputs(self):
+        import subprocess
+        out = self.dir / "o"
+        for args in ([str(out), "leaf:" + "0" * 64, "leaf:" + "1" * 64],
+                     ["--free-a", "0,0,0,0", str(out), "leaf:" + "0" * 64, "leaf:" + "1" * 64],
+                     ["--free-a", "0,0,0,0", "--free-b", "1,2,3", str(out), "leaf:" + "0" * 64, "leaf:" + "1" * 64]):
+            done = subprocess.run([sys.executable, str(HERE / "fake-fold.py"), *args], capture_output=True, text=True, env={**os.environ, "FAKE_FOLD_LOG": str(self.dir / "l")})
+            self.assertEqual(done.returncode, 1, args)
+        self.assertFalse(out.exists())
+
+    def test_free_inputs_reads_the_last_row_of_the_chain(self):
+        run = lambda argv, text, timeout: (0, "1 leaf:1 leaf:2 0,0,0,0 5,6,7,8\n2 fold:1 leaf:3 0,0,0,0 9,10,11,12\n", "")
+        self.assertEqual(fi.FreeInputs(["zk-fold"], run=run)(["a" * 64, "b" * 64, "c" * 64]), ("0,0,0,0", "9,10,11,12"))
+        for bad in ("", "1 leaf:1 leaf:2 0,0,0,0 5,6,7,8\n", "1 leaf:1 leaf:2 0,0,0,0 5,6,7,8\n2 fold:1 leaf:3 0,0,0,0 9,10,11\n",
+                    "1 leaf:1 leaf:2 0,0,0,0 5,6,7,8\n2 fold:1 leaf:4 0,0,0,0 9,10,11,12\n"):
+            with self.assertRaises(fi.FreeInputsError, msg=bad):
+                fi.FreeInputs(["zk-fold"], run=lambda argv, text, timeout: (0, bad, ""))(["a" * 64, "b" * 64, "c" * 64])
+        with self.assertRaises(fi.FreeInputsError):
+            fi.FreeInputs(["zk-fold"], run=lambda argv, text, timeout: (1, "", "boom"))(["a" * 64, "b" * 64])
+        with self.assertRaises(fi.FreeInputsError):
+            fi.FreeInputs(["zk-fold"], run=run)(["a" * 64])
+
+
 class Lost(Case):
     def test_a_missing_leaf_is_proved_again_and_its_new_proof_is_folded(self):
         self.canton.add(6)
@@ -485,6 +566,8 @@ class Lost(Case):
         folder = self.dir / "scratch"
         folder.mkdir()
         (folder / "jwt.hex").write_text("00")
+        (folder / "reth-data").mkdir()
+        (folder / "reth-data" / "db").write_text("x")
         block = cp.Block(N + 3, sha("block"), TS0, sha("leaf"), "cid", None)
         prove = HERE / "fake-prove.sh"
         os.environ.update({"FAKE_LOG": str(self.dir / "fake.log")})
@@ -505,7 +588,126 @@ class Lost(Case):
         self.assertEqual(replay[replay.index("--from") + 1:replay.index("--from") + 2], [str(N + 3)])
         self.assertEqual(calls[1][1]["CZE_STATE_DIR"], str(folder))
         self.assertEqual(calls[0][1]["CZE_RESUME"], "1")
-        self.assertEqual(kinds[2], "fake-make-input")
+        self.assertEqual(kinds[2], "stop.sh", "the scratch reth is stopped before the input is made and the proof runs")
+        self.assertEqual(calls[2][0][-1], "--keep-data")
+        self.assertEqual(kinds[3], "fake-make-input")
+
+
+class ScratchHost:
+    """The scratch reth as launch.sh, stop.sh and replay_from_canton.py behave on it: one container name that must be free to start, a data folder that must hold data
+    to resume and be empty to start fresh, a replay that is refused for a block the data is past, and a stop that keeps or wipes the data."""
+
+    def __init__(self, folder: Path):
+        self.dir, self.up, self.head, self.log = folder, False, 0, []
+
+    def run(self, argv, env, timeout):
+        name = Path(argv[1] if argv[0] in ("bash", sys.executable) else argv[0]).name
+        data = self.dir / "reth-data"
+        if name == "launch.sh":
+            self.log.append("launch")
+            if self.up:
+                return 1, "", "docker: Error response: Conflict. The container name /cze-reth-reprove is already in use"
+            has = data.is_dir() and any(data.iterdir())
+            if env.get("CZE_RESUME") == "1" and not has:
+                return 1, "", "refusing to start reth: there is no persistent reth state"
+            if env.get("CZE_RESUME") != "1" and has:
+                return 1, "", "refusing to start reth: has data already"
+            if not has:
+                data.mkdir(parents=True, exist_ok=True)
+                (data / "db").write_text("0")
+                self.head = 0
+            (self.dir / "jwt.hex").write_text("00")
+            self.up = True
+            return 0, "", ""
+        if name == "stop.sh":
+            self.log.append("stop " + (argv[-1] if argv[-1].startswith("--") else ""))
+            self.up = False
+            if argv[-1] == "--wipe-persistent":
+                for f in data.glob("*"):
+                    f.unlink()
+            return 0, "", ""
+        if name == "replay_from_canton.py":
+            n = int(argv[argv.index("--from") + 1])
+            self.log.append(f"replay {n}")
+            if not self.up:
+                return 1, "", "no reth"
+            if self.head >= n:
+                return 1, "", f"reth is at block {self.head}, past block {n - 1}: reth does not execute a block it already has"
+            self.head = n
+            (data / "db").write_text(str(n))
+            return 0, "", ""
+        if name == "fake-make-input":
+            Path(argv[-1]).write_text("0x" + sha("block") + "\n")
+            return 0, "", ""
+        raise AssertionError(argv)
+
+
+class Reprove(Case):
+    def reprover(self, host):
+        class Ws:
+            def __init__(self):
+                self.out, self.closed = [], False
+            def send(self, text):
+                self.out.append(json.loads(text))
+            def recv(self):
+                return json.dumps({"jsonrpc": "2.0", "id": self.out[-1]["id"], "result": {"m": self.out[-1]["method"]}})
+            def close(self):
+                self.closed = True
+        self.sockets = []
+        def connect(url):
+            self.sockets.append(Ws())
+            return self.sockets[-1]
+        env = {"FAKE_LOG": str(self.dir / "fake.log"), "FAKE_ARCHIVE_DIR": str(self.dir / "archive")}
+        os.environ.update(env)
+        self.addCleanup(lambda: [os.environ.pop(k, None) for k in env])
+        original = cp.b.stark_proof_check
+        cp.b.stark_proof_check = lambda cfg, h: (lambda stark: None)
+        self.addCleanup(setattr, cp.b, "stark_proof_check", original)
+        return cp.Reprover(str(host.dir), "builder::1220" + "ab" * 32, str(HERE / "fake-prove.sh"), "fake-make-input", "genesis.json", str(HERE / "fake-proof-facts.sh"),
+                           cp.Archive(str(HERE / "fake-archive-put.sh")), "", None, self.dir / "work", 7, run=host.run, connect=connect)
+
+    def block(self, n):
+        return cp.Block(n, sha(f"block{n}"), TS0, sha("leaf"), "cid", None)
+
+    def test_a_second_reprove_and_a_third_work_and_the_scratch_reth_is_down_after_each(self):
+        host = ScratchHost(self.dir / "scratch")
+        host.dir.mkdir()
+        r = self.reprover(host)
+        for n in (N + 3, N + 4, N + 9):
+            self.assertRegex(r(n, self.block(n)), r"^[0-9a-f]{64}$")
+            self.assertFalse(host.up, f"the scratch reth is still up after block {n}")
+        self.assertTrue(all(s.closed for s in self.sockets), "a WebSocket was left open")
+
+    def test_a_block_before_the_scratch_data_starts_again_from_nothing(self):
+        host = ScratchHost(self.dir / "scratch")
+        host.dir.mkdir()
+        r = self.reprover(host)
+        r(N + 5, self.block(N + 5))
+        host.log.clear()
+        r(N + 2, self.block(N + 2))   # the data is at N+5: the replay says "past block", the data is wiped, the reth starts fresh
+        self.assertEqual(host.log, ["launch", f"replay {N + 2}", "stop --wipe-persistent", "launch", f"replay {N + 2}", "stop --keep-data"])
+        self.assertFalse(host.up)
+
+    def test_the_scratch_reth_is_stopped_when_the_replay_fails(self):
+        host = ScratchHost(self.dir / "scratch")
+        host.dir.mkdir()
+        r = self.reprover(host)
+        run = host.run
+        host.run = lambda argv, env, timeout: (1, "", "the ledger did not answer") if "replay_from_canton.py" in " ".join(argv) else run(argv, env, timeout)
+        r.run = host.run
+        with self.assertRaises(pv.JobError):
+            r(N + 3, self.block(N + 3))
+        self.assertFalse(host.up)
+        r.run = run
+        r(N + 3, self.block(N + 3))   # and the next one starts
+
+    def test_it_resumes_only_where_reth_data_is_there(self):
+        host = ScratchHost(self.dir / "scratch")
+        host.dir.mkdir()
+        (host.dir / "jwt.hex").write_text("00")   # the secret alone is not a state to resume
+        r = self.reprover(host)
+        r(N + 3, self.block(N + 3))
+        self.assertTrue((host.dir / "reth-data" / "db").exists())
 
 
 class Files(Case):
@@ -563,7 +765,7 @@ class RealFold(Case):
         self.canton.add(6)
         self.clock.t = TS0 + 10
         fold_cmd = str(HERE / "fake-fold.py")
-        c = cp.Checkpointer(self.canton, self.dir / "cp", fold_cmd, self.archive, lock=lock, every=60, backfill=2, clock=self.clock, alarm=self.alarms.append)
+        c = cp.Checkpointer(self.canton, self.dir / "cp", fold_cmd, self.archive, lock=lock, every=60, backfill=2, clock=self.clock, alarm=self.alarms.append, free=self.free)
         c.pass_()
         self.canton.add(1)
         worker = threading.Thread(target=c.pass_, daemon=True)
