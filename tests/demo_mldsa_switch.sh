@@ -15,16 +15,16 @@
 #        d. both sidecars restart with program key B, and the chain's guest.txt records it;
 #        e. the confirmer accepts the program (a dry run first); the chain contract then holds key B;
 #        f. the producer starts again.
-#   3. A block under key B before T: three transactions call the three probes (an invalid ML-DSA-44 signature at 0x12, an invalid ML-DSA-65 signature at 0x13,
+#   3. A block under key B before T: three transactions call the three probes (a valid ML-DSA-44 signature at 0x12, a valid ML-DSA-65 signature at 0x13,
 #      junk at 0x14). 0x12 and 0x13 are plain, cold accounts: success, no return data, and the gas of a call to an account with no code.
-#   4. A block at or after T, the same three calls: 0x12 and 0x13 answer with 32 bytes (word 0, the signature is invalid) and cost the rule's gas plus the warm
+#   4. A block at or after T, the same three calls: 0x12 and 0x13 answer with 32 bytes (word 1, the signature is valid) and cost the rule's gas plus the warm
 #      access instead of the cold one; 0x14 is not served. A call at the latest block says the same.
 #   5. The guest, built from the genesis copy (the same bytes reth reads) and run in the emulator on the input of each of the two blocks, gives the hash
 #      reth made for it: the node and the guest agree on the last block before T and the first at or after T.
-# The vectors with a valid signature are used only when the guest's crate checks signatures (CZE_MLDSA_KIND=valid); the temporary crate the guest holds
-# answers word 0 for everything, so the demo calls with invalid signatures, where it and the node agree.
+# The calls carry a vector with a valid signature (CZE_MLDSA_KIND=valid, the default; =invalid for one that fails), so that the guest and the node must both
+# verify it and agree on the word 1.
 #
-# Environment: OSTIA_NODE_IMAGE (required) the node image under test; CZE_MLDSA_VECTORS the core crate's vectors file (default: the one in node/);
+# Environment: OSTIA_NODE_IMAGE (required) the node image under test; CZE_MLDSA_VECTORS the core crate's vectors file (default: guest/mldsa/vectors/mldsa.json, whose sha-256 must be PINS' MLDSA_VECTORS_SHA256);
 # CZE_GUEST_ELF a guest ELF already built from the same genesis (the demo builds one otherwise, with cargo-zisk); CZE_ZISKEMU the emulator
 # (default $ZISK_DIR/bin/ziskemu); CZE_MLDSA_NO_EMULATOR=1 leaves out step 5 (for a machine with no ZisK; CI never sets it);
 # CZE_MLDSA_T_SECONDS how far ahead of the switch T is (default 300).
@@ -40,8 +40,11 @@ export CZE_PERSIST=1   # reth's data stays in the state folder, so that reth can
 NET=$CZE_STATE_DIR/net
 DEMO=$CZE_STATE_DIR/demo
 NETREPO=$WORK/repo   # the scripts of the repository with the node image as reth's image: launch.sh reads it from PINS
-VECTORS=${CZE_MLDSA_VECTORS:-$ROOT/node/stub-mldsa/vectors/mldsa.json}
-KIND=${CZE_MLDSA_KIND:-invalid}
+VECTORS=${CZE_MLDSA_VECTORS:-$ROOT/guest/mldsa/vectors/mldsa.json}
+# The vectors are the core crate's file, the one the node's chain test and the guest adapter replay too: use no other.
+have=$(sha256sum "$VECTORS" | cut -d' ' -f1)
+[ "$have" = "$MLDSA_VECTORS_SHA256" ] || { echo "FAIL: $VECTORS is not the file PINS records (MLDSA_VECTORS_SHA256): $have" >&2; exit 1; }
+KIND=${CZE_MLDSA_KIND:-valid}
 T_SECONDS=${CZE_MLDSA_T_SECONDS:-300}
 # The gas settings are the vectors file's own, so that a swap of the file cannot leave the demo on other numbers.
 SETTINGS=(--base44 "$(jq -er .settings.base44 "$VECTORS")" --base65 "$(jq -er .settings.base65 "$VECTORS")" --per-word "$(jq -er .settings.perWord "$VECTORS")")
@@ -220,7 +223,7 @@ address_of_creation() { local a; a=$(rpc eth_getTransactionReceipt "\"$1\"" | jq
 slot() { printf '%d' "$(rpc eth_getStorageAt "\"$1\",\"$(hex "$2")\",\"$(hex "$3")\"" | jq -r .)"; }
 call_gas=1000000
 TX_GAS=1500000
-# The vectors the demo calls with, the same before T and at T: the first invalid (or valid, CZE_MLDSA_KIND) one of each size, a message of 32 bytes.
+# The vectors the demo calls with, the same before T and at T: the first valid (or invalid, CZE_MLDSA_KIND) one of each size, a message of 32 bytes.
 V12=$(mldsa vector "$VECTORS" 0x12 "$KIND" 32); V13=$(mldsa vector "$VECTORS" 0x13 "$KIND" 32)
 CALL12=$(mldsa call 0x12 $call_gas "$(jq -r .input <<<"$V12")")
 CALL13=$(mldsa call 0x13 $call_gas "$(jq -r .input <<<"$V13")")

@@ -2,5 +2,6 @@
 *
 !node
 !guest/mldsa
+!prover/check-libcrux-portable.sh
 node/target
 guest/mldsa/target

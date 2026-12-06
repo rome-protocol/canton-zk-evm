@@ -8,7 +8,7 @@ sys.path.insert(0, str(ROOT / "node" / "tests"))
 import demo_mldsa
 import probe
 
-VECTORS = ROOT / "node" / "stub-mldsa" / "vectors" / "mldsa.json"
+VECTORS = ROOT / "guest" / "mldsa" / "vectors" / "mldsa.json"
 
 
 class Demo(unittest.TestCase):

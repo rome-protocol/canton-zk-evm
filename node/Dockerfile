@@ -10,6 +10,9 @@ FROM ${NODE_BUILD_IMAGE} AS build
 RUN apt-get update \
  && apt-get install -y --no-install-recommends clang libclang-dev m4 pkg-config cmake \
  && rm -rf /var/lib/apt/lists/*
+# libcrux turns its SIMD code on from build.rs (a compiler cfg, not a Cargo feature) on x86_64 and aarch64 unless these are set: the node must run the one
+# portable path the guest runs. Set before the first cargo build; the `features` stage below reads the build scripts' output.
+ENV LIBCRUX_DISABLE_SIMD128=1 LIBCRUX_DISABLE_SIMD256=1
 WORKDIR /node
 COPY node/rust-toolchain.toml node/Cargo.toml node/Cargo.lock ./
 # Cargo.toml names the core crate as ../guest/mldsa, which is /guest/mldsa from /node.
@@ -24,10 +27,11 @@ RUN touch src/main.rs src/lib.rs && cargo build --release --locked --bin ostia-r
 FROM build AS test
 RUN cargo test --release --locked
 
-# The one portable path of libcrux, on every build that holds the check: no crate in the tree may turn on the SIMD code (Cargo unifies features across the
-# dependency tree, so any one of them could). `cargo tree` must list libcrux-ml-dsa, and none of its features, nor its dependencies', may be simd128 or simd256.
+# The one portable path of libcrux, on every build that holds the check: the build scripts of libcrux-ml-dsa, -sha3 and -intrinsics must have turned no SIMD cfg on
+# (prover/check-libcrux-portable.sh reads their output; `cargo tree` cannot see a cfg from build.rs), and no feature of theirs may be simd128 or simd256.
 FROM build AS features
-RUN set -e; cd /node; for c in libcrux-ml-dsa libcrux-sha3 libcrux-intrinsics; do \
+COPY prover/check-libcrux-portable.sh /check-libcrux-portable.sh
+RUN set -e; /check-libcrux-portable.sh /node/target; cd /node; for c in libcrux-ml-dsa libcrux-sha3 libcrux-intrinsics; do \
       cargo tree --locked --target all -e features -i "$c" > "/tmp/tree-$c.txt"; \
       grep -q "^$c v" "/tmp/tree-$c.txt"; \
       if grep -E 'simd(128|256)' "/tmp/tree-$c.txt"; then echo "a SIMD feature of $c is on" >&2; exit 1; fi; \

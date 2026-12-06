@@ -2,10 +2,10 @@ name: node
 
 on:
   pull_request:
-    paths: [".github/actions/pinned-images/**", "node/**", "guest/mldsa/**", "guest/bin/guests/stateless-validator-reth/Cargo.lock", "prover/check-mldsa-lock.sh", "network/reth/**", "network/make-state.sh", "network/genesis.json", "gateway/Gateway.bin-runtime", "prover/make-block.py", "demo/requirements.txt", "tests/refuses_missing_flag.sh", "PINS", ".github/workflows/node.yml"]
+    paths: [".github/actions/pinned-images/**", "node/**", "guest/mldsa/**", "guest/bin/guests/stateless-validator-reth/Cargo.lock", "prover/check-mldsa-lock.sh", "prover/check-libcrux-portable.sh", "tests/libcrux_portable.sh", "network/reth/**", "network/make-state.sh", "network/genesis.json", "gateway/Gateway.bin-runtime", "prover/make-block.py", "demo/requirements.txt", "tests/refuses_missing_flag.sh", "PINS", ".github/workflows/node.yml"]
   push:
     branches: [main]
-    paths: [".github/actions/pinned-images/**", "node/**", "guest/mldsa/**", "guest/bin/guests/stateless-validator-reth/Cargo.lock", "prover/check-mldsa-lock.sh", "network/reth/**", "network/make-state.sh", "network/genesis.json", "gateway/Gateway.bin-runtime", "prover/make-block.py", "demo/requirements.txt", "tests/refuses_missing_flag.sh", "PINS", ".github/workflows/node.yml"]
+    paths: [".github/actions/pinned-images/**", "node/**", "guest/mldsa/**", "guest/bin/guests/stateless-validator-reth/Cargo.lock", "prover/check-mldsa-lock.sh", "prover/check-libcrux-portable.sh", "tests/libcrux_portable.sh", "network/reth/**", "network/make-state.sh", "network/genesis.json", "gateway/Gateway.bin-runtime", "prover/make-block.py", "demo/requirements.txt", "tests/refuses_missing_flag.sh", "PINS", ".github/workflows/node.yml"]
 
 permissions:
   contents: read
@@ -33,13 +33,15 @@ jobs:
         run: |
           set -a; . ./PINS; set +a
           echo "$MLDSA_VECTORS_SHA256  guest/mldsa/vectors/mldsa.json" | sha256sum -c -
+      - name: The libcrux check fails where a build script turns SIMD code on
+        run: tests/libcrux_portable.sh
       - name: The lock files hold the real core crate, with the crate's own libcrux versions
         run: prover/check-mldsa-lock.sh guest/bin/guests/stateless-validator-reth/Cargo.lock guest/mldsa/Cargo.lock node/Cargo.lock
       - name: The node's own tests
         run: |
           set -a; . ./PINS; set +a
           docker build -f node/Dockerfile --target test --build-arg NODE_BUILD_IMAGE="$NODE_BUILD_IMAGE" --build-arg NODE_RUNTIME_IMAGE="$NODE_RUNTIME_IMAGE" .
-      - name: No SIMD feature of libcrux in the node's dependency tree (the single portable path)
+      - name: No SIMD code of libcrux in the node (the single portable path; the build scripts' output and the feature tree)
         run: |
           set -a; . ./PINS; set +a
           docker build -f node/Dockerfile --target features --progress plain --build-arg NODE_BUILD_IMAGE="$NODE_BUILD_IMAGE" --build-arg NODE_RUNTIME_IMAGE="$NODE_RUNTIME_IMAGE" .

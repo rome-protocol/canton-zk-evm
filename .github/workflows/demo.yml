@@ -172,7 +172,7 @@ jobs:
       - run: tests/demo_program_switch.sh
 
   # A chain that runs is switched to another program key with the ML-DSA precompiles (0x12, 0x13) from a later block time T, on the real network: reth on OUR node
-  # image (built here from node/Cargo.lock) through launch.sh (discovery off), Canton, builder and the real sidecar for the legs; the proof is a stand-in. The chain
+  # image (built here from node/Cargo.lock, from the repository root) through launch.sh (discovery off), Canton, builder and the real sidecar for the legs; the proof is a stand-in. The chain
   # starts on key A with no ostiaMlDsa; at the switch the genesis copy gets the field (network/mldsa-fields.py) and reth restarts on its data with the same head and
   # genesis hash; a block before T gets plain accounts at 0x12 and 0x13, the first block at or after T the precompiles' answer and gas. The guest, built from the same
   # genesis with ZisK's CPU build (no proving key) and run in the emulator on those two blocks, must give reth's block hashes (tests/demo_mldsa_switch.sh).
@@ -191,7 +191,7 @@ jobs:
       - name: The node image
         run: |
           set -a; . ./PINS; set +a
-          docker build --target run -t ostia-node:ci --build-arg NODE_BUILD_IMAGE="$NODE_BUILD_IMAGE" --build-arg NODE_RUNTIME_IMAGE="$NODE_RUNTIME_IMAGE" node
+          docker build --target run -t ostia-node:ci --build-arg NODE_BUILD_IMAGE="$NODE_BUILD_IMAGE" --build-arg NODE_RUNTIME_IMAGE="$NODE_RUNTIME_IMAGE" -f node/Dockerfile .
       - name: ZisK (CPU build, no proving key; every file against its SHA-256 in PINS)
         run: tests/demo_zisk_cpu_install.sh
       - run: OSTIA_NODE_IMAGE=ostia-node:ci tests/demo_mldsa_switch.sh

@@ -222,6 +222,16 @@ rc=0; out=$(run_build "$WORK/a") || rc=$?
 cp "$WORK/lock.good" "$L"
 out=$(run_build "$WORK/a") || fail "the good locks were refused: $out"
 [ -n "$(vk "$out")" ] || fail "no programVK after the lock checks"
+# a libcrux-* package with the crate's version and another checksum, or one the crate's lock does not list, is refused too (the lock check script on its own).
+CHECK=$WORK/a/prover/check-mldsa-lock.sh; G=$WORK/a/guest/mldsa/Cargo.lock
+sed 's/dd80cac96e7f/ffffffffffff/' "$L" > "$WORK/lock.badsum"
+rc=0; out=$("$CHECK" "$WORK/lock.badsum" "$G" "$WORK/a/node/Cargo.lock" 2>&1) || rc=$?
+[ "$rc" -ne 0 ] || fail "a guest lock with another libcrux-ml-dsa checksum passed the lock check: $out"
+grep -q 'libcrux-ml-dsa 0.0.12 (ffffffffffff' <<<"$out" || fail "no reason given for the checksum difference: $out"
+{ cat "$L"; printf '\n%s\n' '[[package]]' 'name = "libcrux-extra"' 'version = "0.0.1"' 'checksum = "00"'; } > "$WORK/lock.extra"
+rc=0; out=$("$CHECK" "$WORK/lock.extra" "$G" "$WORK/a/node/Cargo.lock" 2>&1) || rc=$?
+[ "$rc" -ne 0 ] || fail "a guest lock with an extra libcrux-* package passed the lock check: $out"
+grep -q 'lists libcrux-extra, which the crate' <<<"$out" || fail "no reason given for the extra package: $out"
 # 10. the lock check script on its own: the real locks of this repository agree.
 if [ -f "$HERE/guest/mldsa/Cargo.lock" ] && [ -f "$HERE/node/Cargo.lock" ]; then
   "$HERE/prover/check-mldsa-lock.sh" "$HERE/guest/bin/guests/stateless-validator-reth/Cargo.lock" "$HERE/guest/mldsa/Cargo.lock" "$HERE/node/Cargo.lock" \
