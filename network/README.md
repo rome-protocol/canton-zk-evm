@@ -425,6 +425,18 @@ The STARK range uses its **own pair of keys**, not the pair of the PLONK range. 
 
 The folded proof and the hourly checkpoints are a second, separate switch, after this one. Its order is fixed by the sidecar's key rules (`sidecar/README.md`, "Kinds of key") and by Daml: every confirming sidecar first gets the fold range, inside the STARK range and on the same pair, as one more key line (`--key $BVK:$BROOTC:1.4.0-fold+<foldRoot>@$N..`, a `key=` line of the record) and the explorer's pins file its `foldRoot@<block>=` line; then the operator proposes the fold key on the `CheckpointLog` (`ProposeFoldKey`), and the confirmer accepts it after the change delay; only then does the builder start asking for folds. A fold key a sidecar does not list stalls checkpoints, never blocks.
 
+The fold key goes on the log with `setup.py --fold-key-step`, one user for each step (tokens from the usual `CZE_TOKEN_FILE_*` files, never printed). `FK` is the key's four values; `$FROM` is the first block it covers:
+
+```sh
+FK="--fold-from-block $FROM --fold-program-vk $BVK --fold-root-c $BROOTC --fold-root $FOLDROOT"
+python3 network/external/setup.py --ledger-url "$CZE_LEDGER_URL" --fold-key-step propose $FK --dry-run   # operator's token; submits nothing
+python3 network/external/setup.py --ledger-url "$CZE_LEDGER_URL" --fold-key-step propose $FK             # operator's token
+python3 network/external/setup.py --ledger-url "$CZE_LEDGER_URL" --fold-key-step accept $FK --dry-run    # confirmer's token; prints acceptableAt
+python3 network/external/setup.py --ledger-url "$CZE_LEDGER_URL" --fold-key-step accept $FK              # confirmer's token
+```
+
+The accept waits out the log's own change delay (the line prints `changeDelaySeconds`, `proposedAt` and `acceptableAt`) and names the log as it is at that moment, so a checkpoint made in between is no obstacle: run it again. The accept does not check the key against the sidecar's key line or the explorer's `foldRoot@` pin; the confirmer compares them first. A key from a block that a checkpoint has covered is refused before anything is sent. *Way back, before a checkpoint is made:* `--fold-key-step withdraw` (operator's token) takes back a proposal not yet accepted; an accepted key is replaced by proposing and accepting a corrected one for the same `--fold-from-block`, which also drops any later unreached entry (the line lists them in `replacesFromBlocks`).
+
 `tests/network_checks.sh` runs the record side of this with a stand-in for the sidecar: a STARK record, the two ranges, the fold range, `sidecar.sh keys`, each refusal (a STARK range on the PLONK pair, a PLONK range on the STARK pair, each half of a pair on its own, a `0x` or a cut-short line), the two ranges of a chain with a guest of its own, a restart on the same list, and the proof settings (each reaches the command line after `--listen`, the token file only as a path, a STARK or fold record with no store or no put listener and source is refused, and a sidecar that runs with other settings is not taken for this one). `tests/static.sh` checks that `GUEST_PROGRAM_VK_BLAKE3` and `BLAKE3_ROOT_C` are the record's (`prover/fixtures/blake3-key.txt`) and the fold circuit's (`fold/PINS`), and that today's three pins are unchanged and each there once.
 
 ## Disaster recovery: rebuild reth from Canton, and re-check a range of blocks
