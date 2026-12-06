@@ -623,12 +623,11 @@ fn a_blocks_own_stark_is_not_accepted_as_a_fold() {
     }
 }
 
-/// A real fold, as `fold/tests/real_fold.rs` documents the folder: `hashes.txt`, `keys.txt` (`programVK=`, `rootC=`, `foldRoot=`) and `fold-<k>.proof`.
-/// Pending the first fold of real blocks (a GPU run): set `ZK_FOLD_REAL` and run `cargo test --features stark -- --ignored`.
+/// A real fold of live blocks, as `fold/tests/real_fold.rs` documents the folder (`hashes.txt`, `keys.txt`, `fold-<k>.proof`): `fold/tests/fixtures/real`, or the folder `ZK_FOLD_REAL` names.
 #[test]
-#[ignore = "pending the first real folds: set ZK_FOLD_REAL to the folder"]
 fn a_real_fold_passes_through_the_export_and_a_changed_hash_does_not() {
-    let dir = std::env::var("ZK_FOLD_REAL").expect("ZK_FOLD_REAL names the folder of a real fold");
+    let dir = std::env::var("ZK_FOLD_REAL")
+        .unwrap_or_else(|_| format!("{}/../../fold/tests/fixtures/real", env!("CARGO_MANIFEST_DIR")));
     let read = |f: &str| std::fs::read_to_string(format!("{dir}/{f}")).unwrap();
     let keys = read("keys.txt");
     let key = |n: &str| -> Vec<u8> {
@@ -649,7 +648,11 @@ fn a_real_fold_passes_through_the_export_and_a_changed_hash_does_not() {
         .expect("a fold-<k>.proof");
     let proof = std::fs::read(format!("{dir}/fold-{k}.proof")).unwrap();
     let pins = [key("programVK").as_slice(), key("rootC").as_slice(), &[3]].concat();
-    let line = |hs: &[String]| format!("1,{k},{}", hs[..k].concat());
+    let first = keys
+        .lines()
+        .find_map(|l| l.strip_prefix("first="))
+        .map_or(1, |v| v.trim().parse::<u64>().unwrap());
+    let line = |hs: &[String]| format!("{first},{k},{}", hs[..k].concat());
     let ok = exported_fold(&pins, &key("foldRoot"), &proof, &line(&hashes));
     assert!(ok.starts_with("ok "), "{ok}");
     let mut changed = hashes.clone();

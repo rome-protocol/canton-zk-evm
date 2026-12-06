@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
-//! Real folds made by the fold circuit on a GPU (`SPEC.md` section 13). Pending until the first
-//! fold of real blocks with the fold circuit: they need real BLAKE3 block proofs, the circuit's
-//! setup (`prover/fold-setup.sh`) and a GPU. `tests/real_fold_make.sh` makes the folds and the
-//! folders. Run with `ZK_FOLD_REAL=<folder> cargo test --test real_fold -- --ignored`, where the
-//! folder holds:
+//! Real folds of live blocks made by the fold circuit on a GPU (`SPEC.md` section 13): they read
+//! `tests/fixtures/real`, a small folder, or the folder `ZK_FOLD_REAL` names (`tests/m2b/` and
+//! `tests/real_fold_make.sh` make them). The folder holds:
 //!
 //! - `hashes.txt`: the window's block hashes in order, one 64-hex hash a line;
-//! - `keys.txt`: `programVK=<64 hex>`, `rootC=<64 hex>` and `foldRoot=<64 hex>` lines;
+//! - `keys.txt`: `programVK=<64 hex>`, `rootC=<64 hex>` and `foldRoot=<64 hex>` lines (and `first=<block number>`, used by the sidecar's test);
 //! - `fold-<k>.proof` for each k it has: a fold of the first k leaves, in any shape, as
 //!   `cargo-zisk aggregate --output` saves it;
 //! - optionally `leaf-1.proof`: the block proof of the first leaf, as `cargo-zisk prove -o` saves it.
@@ -21,11 +19,12 @@ use zisk_verifier::{decode_saved, vadcop_vk, verify};
 use zk_fold::family::FIXED;
 use zk_fold::*;
 
-const PENDING: &str =
-    "pending until the first real folds: needs real folds from the fold circuit on a GPU (set ZK_FOLD_REAL)";
+const MISSING: &str = "no fold in the folder";
 
 fn folder() -> PathBuf {
-    std::env::var_os("ZK_FOLD_REAL").expect(PENDING).into()
+    std::env::var_os("ZK_FOLD_REAL")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/real"))
 }
 
 fn keys_line(name: &str) -> String {
@@ -55,7 +54,7 @@ fn folds() -> Vec<usize> {
     let ks: Vec<usize> = (2..=hashes().len())
         .filter(|k| folder().join(format!("fold-{k}.proof")).exists())
         .collect();
-    assert!(!ks.is_empty(), "{PENDING}: no fold-<k>.proof in the folder");
+    assert!(!ks.is_empty(), "{MISSING}: no fold-<k>.proof in the folder");
     ks
 }
 
@@ -79,7 +78,6 @@ fn fold_outputs(k: usize) -> Outputs {
 }
 
 #[test]
-#[ignore = "pending until the first real folds: needs real folds from the fold circuit on a GPU (set ZK_FOLD_REAL)"]
 fn every_real_fold_has_the_reference_outputs_and_passes_the_check() {
     let (f, hs, pvk, root) = (FIXED, hashes(), key("programVK"), key("rootC"));
     for k in folds() {
@@ -98,7 +96,6 @@ fn every_real_fold_has_the_reference_outputs_and_passes_the_check() {
 }
 
 #[test]
-#[ignore = "pending until the first real folds: needs real folds from the fold circuit on a GPU (set ZK_FOLD_REAL)"]
 fn a_real_fold_is_refused_for_a_window_with_one_hash_changed() {
     let (f, hs, pvk, root) = (FIXED, hashes(), key("programVK"), key("rootC"));
     let n = *folds().last().unwrap();
@@ -115,10 +112,9 @@ fn a_real_fold_is_refused_for_a_window_with_one_hash_changed() {
 }
 
 #[test]
-#[ignore = "pending until the first real folds: needs real folds from the fold circuit on a GPU (set ZK_FOLD_REAL)"]
 fn a_real_leaf_and_a_real_fold_do_not_pass_for_each_other() {
     let leaf = std::fs::read(folder().join("leaf-1.proof"))
-        .unwrap_or_else(|_| panic!("{PENDING}: no leaf-1.proof"));
+        .unwrap_or_else(|_| panic!("{MISSING}: no leaf-1.proof"));
     let leaf = decode_saved(&leaf).unwrap().proof;
     assert!(
         verify(&leaf, &key("foldRoot")).is_err(),
