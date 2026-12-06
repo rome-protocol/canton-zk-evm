@@ -1,0 +1,25 @@
+# Pinned versions of everything accounts/ builds and tests with. Plain key=value, read by deps.sh and checked by CI.
+# Our sources import only files beside them, and the one Nexus file NexusProxy.sol (MIT, with the OpenZeppelin files it imports, MIT); accounts/check-licence.sh fails on any other import.
+# The EntryPoint (GPL-3.0) is a test dependency only.
+FORGE_VERSION=1.5.1
+FORGE_LINUX_AMD64_SHA256=73640b01bd9ed29fdb4965085099371f8cf0dbbec3e2086cf54564efc4dcfe88
+# name=url@commit, one per line below. deps.sh clones each into lib/<name> at exactly that commit. Nothing outside the commits below is fetched, and none of it is changed.
+DEP_forge-std=https://github.com/foundry-rs/forge-std.git@77041d2ce690e692d6e03cc812b57d1ddaa4d505
+# EntryPoint v0.9.0 (tag v0.9.0, GPL-3.0): the one the operation goes through. The page's pin b36a1ed.
+DEP_entrypoint=https://github.com/eth-infinitism/account-abstraction.git@b36a1ed52ae00da6f8a4c8d50181e2877e4fa410
+# Nexus v1.2.0 (tag v1.2.0, MIT): the account, unmodified. The page's pin 8db1a6e.
+DEP_nexus=https://github.com/bcnmy/nexus.git@8db1a6e41780dd0cc85298b0cbe6ab493adc6bb5
+# What Nexus v1.2.0 itself builds with: the commits its yarn.lock resolves (it imports the ERC-4337 v0.7.0 interfaces as "account-abstraction/", so lib/nexus-aa-interfaces is the v0.7.0 repository, used by Nexus's files only).
+DEP_nexus-aa-interfaces=https://github.com/eth-infinitism/account-abstraction.git@7af70c8993a6f42973f520ae0752386a5032abe7
+DEP_solady=https://github.com/vectorized/solady.git@1eb89b9af0a09468c6ccff51ce8ed5eb520b4fb5
+DEP_sentinellist=https://github.com/rhinestonewtf/sentinellist.git@6dff696f39fb55bfdde9581544d788932f145e47
+DEP_excessively-safe-call=https://github.com/nomad-xyz/ExcessivelySafeCall.git@81cd99ce3e69117d665d7601c330ea03b97acce0
+DEP_prep=https://github.com/ithacaxyz/account.git@733464120b83c7699ba5a3ccf0b56c9ae6dea001
+DEP_composability=https://github.com/bcnmy/composability.git@c4f072e19bef0e34070cc8a1ece14e54e8634d32
+# OpenZeppelin 5.1.0 (tag v5.1.0): what the EntryPoint v0.9.0 and Nexus v1.2.0 both lock (their yarn.lock files, 5.1.0).
+DEP_openzeppelin-contracts=https://github.com/OpenZeppelin/openzeppelin-contracts.git@69c8def5f222ff96f2b5beff05dfba996368aa79
+# The ERC text the validator follows, by the commit of ethereum/ERCs that last changed it and the SHA-256 of ERCS/erc-7739.md at that commit (status Draft).
+ERC7739_COMMIT=f95ce7f22bc2331e7f76a6268b7aff733cef839e
+ERC7739_SHA256=2c2a083916258d640d35902d8933a8f3f5ec6c46d1cb1a10f45cbfa1123985c0
+# The ML-DSA test vectors of the core crate: tag ostia-mldsa-v0.1.0, guest/mldsa/vectors/mldsa.json in this repository, with its SHA-256.
+MLDSA_VECTORS_SHA256=fdb1749d904402cd239a538d37768151774d4a2c079109453ec0303c65ef6954

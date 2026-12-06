@@ -1,0 +1,160 @@
+# accounts
+
+Post-quantum accounts for Ostia (quantum phase 4): an ERC-4337 smart account that only an ML-DSA-65 key can move or change. EntryPoint v0.9.0 and Nexus v1.2.0, both unmodified; our code is the validator that Nexus uses as its default and only validator, a recovery executor, and the factory. Apache-2.0. Nothing here is deployed.
+
+The ML-DSA-65 check is the precompile at `0x13` (the core crate `guest/mldsa/`, tag `ostia-mldsa-v0.1.0`). It is not on the chain until phase 2 is live, so every test runs against a double of it (see "Tests").
+
+| Contract | What it does |
+|---|---|
+| `PqValidator` | The ERC-7579 validator, one singleton for all accounts, state keyed by the calling account. Checks ML-DSA-65 over `userOpHash`, and over the ERC-7739 digest for ERC-1271. Holds each account's key as the code of a small contract (SSTORE2) and its hash. The key can be replaced only by the account itself. |
+| `PqRecoveryExecutor` | The ERC-7579 executor: a cold ML-DSA-65 key can replace the hot key after a delay (48 h by default); the account's hot key can cancel. |
+| `PqAccountFactory` | One plain transaction from the user's EOA deploys the account (Nexus's own `NexusProxy` over one implementation) with our validator as its only signer. |
+| `MlDsa65` (library) | The call to `0x13`, the key as code, and the deploy-time known-answer check. |
+
+## Pins
+
+All in `PINS`; `deps.sh` clones each dependency at exactly its commit and fails on any other, nothing is changed after.
+
+| What | Pin |
+|---|---|
+| EntryPoint | v0.9.0, `b36a1ed52ae00da6f8a4c8d50181e2877e4fa410` (eth-infinitism, GPL-3.0, test dependency only) |
+| Nexus | v1.2.0, `8db1a6e41780dd0cc85298b0cbe6ab493adc6bb5` (Biconomy, MIT) |
+| What Nexus itself builds with | the commits its `yarn.lock` resolves: ERC-4337 v0.7.0 interfaces `7af70c89...`, solady `1eb89b9a...` (v0.1.9), sentinellist `6dff696f...`, ExcessivelySafeCall `81cd99ce...`, PREP `73346412...`, composability `c4f072e1...`, OpenZeppelin 5.1.0 `69c8def5...` |
+| ERC-7739 | the text of `ERCS/erc-7739.md` at commit `f95ce7f22bc2331e7f76a6268b7aff733cef839e` of ethereum/ERCs (status Draft), SHA-256 `2c2a0839...`; `check-pins.sh` fetches it and compares |
+| ML-DSA vectors | `guest/mldsa/vectors/mldsa.json`, SHA-256 `fdb1749d...` |
+
+**Nexus v1.2.0 on EntryPoint v0.9.0.** Nexus v1.2.0 was built against the ERC-4337 v0.7.0 interfaces (its `package.json`, and its own tests use EntryPoint v0.7). It runs unmodified on EntryPoint v0.9.0: the packed operation is the same, and Nexus treats `userOpHash` (an EIP-712 hash from v0.8 on) as opaque. Every operation test here goes through the real EntryPoint v0.9.0 and Nexus's real `validateUserOp`, `execute`, `installModule`, `uninstallModule`, `upgradeToAndCall` and `executeFromExecutor`. So no other EntryPoint version and no fallback account is needed. What is not shown: that our CREATE2 deployment of the EntryPoint lands the audited code at `0x433709009B8330FDa32311DF1C2AFA402eD8D009` (the code hash is checked at deploy).
+
+Compile settings (`foundry.toml`): our sources solc 0.8.28, cancun, via IR, 200 runs. The EntryPoint is compiled as eth-infinitism's `hardhat.config.ts` compiles `EntryPoint.sol` (0.8.28, cancun, via IR, 1,000,000 runs); Nexus's files as its `foundry.toml` (0.8.27, prague, 777 runs). The one exception is `NexusProxy.sol` (with `lib/Initializable.sol`), the proxy our factory deploys: it is compiled with our settings, with the factory.
+
+## The interface
+
+### The call to 0x13
+
+`STATICCALL` to the constant `0x13`, never a setting. Input: public key (1,952 B), then signature (3,309 B), then the message; empty context (EIP-8355). A check passes only if the call succeeds, `returndatasize() == 32` and the word is 1. An address with no code answers with no data, so before the precompile is active nothing passes.
+
+**Deploy-time known-answer check.** `PqValidator`, `PqRecoveryExecutor` and `PqAccountFactory` each call `0x13` in their constructors with two built-in vectors from the core crate's file (`src/MlDsaKat.sol`, made by `gen-kat.mjs`; `check-pins.sh` fails if it differs from the file): the valid one must answer the word 1 and the invalid one the word 0, each with 32 bytes. Anything else reverts `KnownAnswerFailed`. Tests: no code at `0x13`, a precompile that answers 1 to everything, 0 to everything, 31 or 33 bytes, no data, a revert, or the word 2.
+
+### User operations
+
+The signer signs `userOpHash`, the 32 bytes `EntryPoint.getUserOpHash(op)` returns (EntryPoint v0.9.0: an EIP-712 hash that binds the EntryPoint and the chain id), with the ML-DSA-65 key and the empty context. `op.signature` is the 3,309 raw signature bytes and nothing else. Any other length fails before `0x13` is asked. The nonce key is 0 (Nexus: validation mode 0, the default validator, ours).
+
+### ERC-1271 and ERC-7739
+
+Nexus's `isValidSignature(hash, signature)` takes the first 20 bytes of `signature` as the validator's address (20 zero bytes means the default validator, ours), and passes the rest to `PqValidator.isValidSignatureWithSender(sender, hash, data)`. The signer signs a 32-byte digest, defined here exactly as the pinned ERC-7739 text defines it. **The signer in Rome's pages follows this section.**
+
+The account's domain is the one its `eip712Domain()` (ERC-5267) gives; Nexus v1.2.0 gives `fields = 0x0f`, `name = "Nexus"`, `version = "1.2.0"`, `chainId` the chain's, `verifyingContract` the account, `salt = 0`. If the account gives other fields or a salt, or a chain id or a `verifyingContract` that is not this chain and this account, the validator gives no digest and the signature is invalid.
+
+With `‖` for concatenation, `hash` the bytes32 given to `isValidSignature`, and `sig` the 3,309-byte ML-DSA signature:
+
+```
+DOMAIN_TYPEHASH   = keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)")
+ACCOUNT_DOMAIN    = keccak256(abi.encode(DOMAIN_TYPEHASH, keccak256(name), keccak256(version), chainId, account))
+```
+
+**PersonalSign** (`data` = `sig`, 3,309 bytes, nothing added). The signed digest is
+
+```
+keccak256(0x1901 ‖ ACCOUNT_DOMAIN ‖ keccak256(abi.encode(keccak256("PersonalSign(bytes prefixed)"), hash)))
+```
+
+`hash` is the 32 bytes the application gave `isValidSignature`; the signer does not apply the `\x19Ethereum Signed Message` prefix itself: for an EIP-191 message the application already built `hash` from it.
+
+**TypedDataSign** (`data` = `sig ‖ APP_DOMAIN_SEPARATOR ‖ contents ‖ contentsDescription ‖ uint16(contentsDescription.length)`, all fixed and packed, the length big-endian). It applies when `data` has exactly that length (3,309 + 32 + 32 + the length it states + 2) and `hash == keccak256(0x1901 ‖ APP_DOMAIN_SEPARATOR ‖ contents)`. `contents` is `hashStruct(originalStruct)`. `contentsDescription` is either `contentsType` (implicit mode: it ends with `)` and starts with `contentsName`, which ends at the first `(`) or `contentsType ‖ contentsName` (explicit mode: `contentsType` ends at the last `)`, and the name after it has none). The signed digest is
+
+```
+typeHash   = keccak256("TypedDataSign(" ‖ contentsName ‖ " contents,string name,string version,uint256 chainId,address verifyingContract,bytes32 salt)" ‖ contentsType)
+structHash = keccak256(abi.encode(typeHash, contents, keccak256(name), keccak256(version), chainId, uint256(uint160(account)), bytes32(0)))
+digest     = keccak256(0x1901 ‖ APP_DOMAIN_SEPARATOR ‖ structHash)
+```
+
+The ERC's recommended checks are enforced: `contentsName` must not be empty, must not start with `a` to `z` or `(`, and must not contain `,`, a space, `)` or a zero byte. Data that has the TypedDataSign shape and rebuilds `hash` is never read as PersonalSign: if it fails, the signature is invalid.
+
+The ML-DSA message is the 32-byte digest, empty context, in both workflows. The validator never signs or checks the bare `hash`: a signature over it does not pass.
+
+Worked values (the tests hold them, worked out with `cast`, not with our code): chain id 31337, account `0x00000000000000000000000000000000000A11CE` with domain `Nexus` / `1.2.0`, `hash = keccak256("hello") = 0x1c8aff95...deac8`:
+
+| Case | Digest |
+|---|---|
+| PersonalSign | `0xb10b9464d9baab03638f2b4f2df0109060bd5d5b19e580bdba95fd9c5ea7e597` |
+| TypedDataSign, implicit: `APP_DOMAIN_SEPARATOR = keccak256("app domain separator example")`, `contents = keccak256("contents example")`, `contentsType = "Mail(address from,address to,string message)"` | `0xc686b31970b10b489a36b668fb6c466a931b9869eeaace5a73818a56b1998d36` |
+| TypedDataSign, explicit: the same, `contentsDescription = "Person(string name,address wallet)Mail(Person from,Person to,string message)" ‖ "Mail"` | `0x2d5e833416c9474fce61132f95b764822435c4f67552783b2000bf1fd03acdc2` |
+
+(For the TypedDataSign cases the `hash` given to `isValidSignature` is `keccak256(0x1901 ‖ APP_DOMAIN_SEPARATOR ‖ contents)` = `0xbd8d9e3f...9718`.)
+
+Support detection: `isValidSignature(0x7739773977397739773977397739773977397739773977397739773977397739, "")` on the account returns `0x77390001`.
+
+### Keys and signatures
+
+- The public key is the 1,952 raw bytes (FIPS 204 `pkEncode`), the signature the 3,309 raw bytes, the context empty.
+- `PqValidator.onInstall(data)`: `data` is the public key. One key per account; a second install reverts `AlreadyInstalled`. `onUninstall` always reverts: the account's key can be replaced, never removed. The key is written once as the code of a new contract (a STOP byte, then the key), so a check reads it with one `EXTCODECOPY`.
+- `replaceKey(bytes newPublicKey)` and `replaceKeyFromPointer(address pointer, bytes32 newKeyHash)` change the calling account's own key only (the state is keyed by `msg.sender`; a caller with no key reverts `NotInstalled`). The pointer form, used by the recovery executor, accepts only a contract whose code is a STOP byte and 1,952 bytes that hash to `newKeyHash`.
+
+### Recovery
+
+The cold key signs six 32-byte words (192 bytes, empty context), the ABI encoding of:
+
+| # | Word | What it stops |
+|---|---|---|
+| 1 | `keccak256("Rome PQ recovery v1")` | use of the signature for anything else the key signs |
+| 2 | `block.chainid` | replay on another chain |
+| 3 | the recovery executor's address | replay to another executor with the same key |
+| 4 | `account` | replay on another account with the same cold key |
+| 5 | `newKeyHash`, the `keccak256` of the new ML-DSA-65 public key (the hash the validator stores) | a change of the new key |
+| 6 | `nonce`, the executor's recovery nonce for this account | replay of a used or cancelled request |
+
+- `onInstall(abi.encode(bytes coldPublicKey, uint48 delay))`; delay 0 means 48 hours. The cold key is stored like the hot one, as code, with its hash.
+- `startRecovery(account, newPublicKey, signature)`: anyone, a plain transaction. Checks the signature at `0x13` (65,972 gas for the 192 bytes, provisional), writes the new key as code, records `readyAt = now + delay`, increments the nonce. Refused while a request is pending.
+- `cancelRecovery()`: only the account itself (its state is the caller's), so an operation its hot key signed. Deletes the request and increments the nonce, so the cancelled request's signature is dead.
+- `finishRecovery(account)`: anyone, after `readyAt`. The one call the executor ever makes on an account: its `executeFromExecutor`, single call, to `PqValidator.replaceKeyFromPointer`.
+- `setColdKey(coldPublicKey, delay)` and the executor's install and uninstall are the account's own. The recovery nonce is kept across an uninstall.
+- The cold key never signs operations or ERC-1271: it is not the validator's key.
+
+### Onboarding
+
+`PqAccountFactory.createAccount(publicKey)`, from the user's EOA, as the EOA's own transaction. It deploys a `NexusProxy` over the factory's implementation by CREATE2 with `salt = keccak256(abi.encode(msg.sender, keccak256(publicKey)))`. The proxy's init call is Nexus's `initializeAccount`, with Nexus's own `NexusBootstrap` as bootstrap, which installs the key in our validator. The address (`computeAddress(owner, publicKey)`) is a function of the factory, the EOA and the key, so nobody else can deploy it and nobody can deploy it with another key. The factory keeps no right over the account afterwards. The account holds no ETH yet: with no paymaster the EntryPoint takes each operation's prefund from the account's deposit, so the user funds the account (deposit) before its first operation.
+
+**Call the factory directly from the EOA.** Nexus leaves its init flag (a transient storage slot) set until the end of the deploying transaction, so a contract that deploys an account can re-initialise it again in the same transaction. That is why the EOA is part of the address: only the EOA that onboards can deploy its address, and a contract that onboards only gets an address of its own.
+
+**Deploy order and wiring.** The Nexus implementation and Nexus's `NexusBootstrap` are each deployed with our validator as their default validator and a key nobody holds (a pseudo-random 1,952 bytes, not derived from any secret), which Nexus's constructors install in the validator for themselves, the way Nexus blocks its own implementation. The factory's constructor refuses to deploy unless both have a key in the validator, unless `INexus(implementation).isInitialized()`, and unless the known-answer check passes. Order: EntryPoint, validator, implementation, bootstrap, factory, executor.
+
+## Tests
+
+```
+accounts/deps.sh                 # clone the pinned dependencies into accounts/lib
+accounts/check-licence.sh        # sources are Apache-2.0 and import no GPL file
+accounts/check-pins.sh           # the ERC text, the vector file, the known-answer file
+cd accounts && forge build && forge test
+```
+
+Run `forge build` first: the tests deploy the EntryPoint and Nexus from the artifacts it wrote (`out/EntryPoint.sol/EntryPoint.json` and the like).
+
+**The double of `0x13`** (`test/MldsaDouble.sol`). Forge has no ML-DSA precompile, so a small contract is etched at `0x13`. It answers a 32-byte word for the exact `keccak256` of the whole input and no data for any other input, as an address with no code does. (Not `vm.mockCall`: it matches any call whose data only starts with the mocked bytes, so a longer message would pass on a shorter one's answer. `test/Double.t.sol` shows the difference matters.) It is kept honest by the vector file: every `0x13` vector of `guest/mldsa/vectors/mldsa.json` is loaded with the file's own answer, and `Double.t.sol` checks that each one answers as the file says, that the file is the pinned one, and that the two built-in known-answer vectors are in it. A test that needs an input to pass that only it knows (the hash of an operation) says so with `accept`, one exact `public key ‖ signature ‖ message` at a time, and the key and signature there are filler of the right size. So the tests show what our contracts send to `0x13` and what they do with the answer; they cannot show that real signatures verify. That is the integration level on the real node, once phase 2 is live (the same suite, with `0x13` the real precompile, and real signatures from the signer).
+
+| File | What it shows |
+|---|---|
+| `Double.t.sol` | the double answers what the vector file says and nothing else |
+| `Erc7739.t.sol` | the digests above for both workflows, implicit and explicit; bound to the account and the chain; never the bare hash; the sanitising of `contentsName`; wrong lengths and shapes; an account whose domain lies; support detection |
+| `Validator.t.sol` | the deploy-time check on all three contracts; install and replace; user operations through the real EntryPoint (valid, wrong, short and long signatures, another account's, no precompile); the 3,309-byte signature reaching the validator unchanged; ERC-1271 through Nexus (PersonalSign, TypedDataSign, replay on another account or chain, the bare hash) |
+| `Recovery.t.sol` | start, wait and finish; the delay; a signature for another chain, executor, account, nonce or new key refused; cancel by the account only and the old signature dead; the cold key signing nothing else; uninstall |
+| `Factory.t.sol` | the address bound to the EOA and the key; the wiring checks; gas |
+| `Invariant.t.sol` | the invariant of design 4.2, below |
+
+**The invariant test (design 4.2).** Holding the user's former ECDSA key (its EOA), and again as the factory, the deployer and a Rome key, it tries: every direct entry of Nexus (`execute`, `executeFromExecutor`, `executeUserOp`, `executeComposable`, `validateUserOp`, `installModule` and `uninstallModule` of every module type, `upgradeToAndCall`, `initializeAccount`, `setRegistry`, `emergencyUninstallHook`, the fallback with owner and upgrade selectors), each of which must fail with the error that closes that path (not a wrong encoding); a user operation signed with ECDSA, and one with a 3,309-byte signature `0x13` does not accept, under every validation mode (validate, module enable, PREP, an undefined one) and every nonce key (validator `address(0)`, our validator, an ECDSA validator, the former key's address, the factory, a Rome key); ERC-1271 with ECDSA signatures; our validator's and executor's entries as these callers; a recovery for another account, chain, executor or nonce. Controls show the same calls open to the EntryPoint and to the account itself. The authority set is read two ways and compared with the expected one: the account's state and its events (the proxy's implementation slot is the account's only storage write at onboarding; the admin and beacon slots are empty; no validator beside ours, no executor, no hook, no fallback handler; the only events are `Upgraded`, `KeyInstalled` and `AccountCreated`). With a valid ML-DSA signature the same paths pass where they should: funds, install and uninstall of an executor, an upgrade (only through the account itself, and only the account can upgrade again), key replacement. Nexus meets the invariant, so the fallback accounts (Safe and Kernel) are not needed.
+
+## Gas
+
+Measured in forge with the double (it adds a few thousand gas of its own; the check at `0x13` is not in the numbers; add its 65,762 gas for a 32-byte hash, 65,972 for the 192-byte recovery message, provisional until phase 2 makes them final):
+
+| | Gas |
+|---|---|
+| `createAccount` (the key written as code is about 400k of it) | about 576,000 |
+| One operation through `handleOps` (a transfer) | about 130,000, plus the check |
+
+## Not here
+
+- Any deploy, and the EntryPoint's code-hash check at deploy.
+- The integration level on our reth build with `0x13` active, and a real signer. The signer in Rome's pages follows the layouts above.
+- The Lean 4 model and its workflow (`lean/`, `lean.yml`): they start after the validator merges.
+- The bundler: `../bundler`.
+- An outside audit of the validator, the recovery executor and the factory wiring, before MainNet.

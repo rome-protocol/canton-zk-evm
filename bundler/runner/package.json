@@ -1,0 +1,13 @@
+{
+  "name": "ostia-bundler-runner",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Runs the drop rule next to Rundler: the front door that holds back an account in its cool-down, and the loop that finds left-out operations. Apache-2.0.",
+  "license": "Apache-2.0",
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "@noble/curves": "1.9.7",
+    "@noble/hashes": "1.8.0"
+  }
+}
