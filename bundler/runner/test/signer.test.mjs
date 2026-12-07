@@ -5,7 +5,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { keccak_256 } from '@noble/hashes/sha3'
 import { bytesToHex } from '@noble/hashes/utils'
-import { makeSigner, makeRelayerSigner, addressOf } from '../signer.mjs'
+import { makeSigner, makeRelayerSigner, withRelayer, addressOf } from '../signer.mjs'
 
 const key = (label) => bytesToHex(keccak_256(new TextEncoder().encode(label)))
 const ADDRESS = '0x47d427cc81edd9c9c9635f7782e6382602304b5c'
@@ -54,4 +54,16 @@ test('the relayer signer signs a call to the EntryPoint to the same bytes as cas
   assert.throws(() => makeRelayerSigner('ab'), /32 bytes/)
   // The bundler's sender signer still signs nothing but the self-transfer.
   await assert.rejects(makeSigner([key('Ostia bundler test key 1')]).sign({ ...tx, to: tx.to }), /no key/)
+})
+
+test('withRelayer: the rule\'s self-transfer to the relayer is signed with the relayer key, any other goes to the sender signer', async () => {
+  const relayer = makeRelayerSigner(key('Ostia bundler test key 1'))
+  const senders = makeSigner([key('Ostia bundler test key 2')])
+  const both = withRelayer(senders, relayer)
+  assert.deepEqual(both.addresses, senders.addresses)
+  const self = { type: 2, chainId: 770101, nonce: 3, to: relayer.address, value: 0n, gas: 21000n, maxFeePerGas: GWEI, maxPriorityFeePerGas: GWEI, data: '0x' }
+  assert.equal(await both.sign(self), await relayer.sign({ ...self, from: relayer.address }))
+  const mine = { ...self, to: senders.addresses[0] }
+  assert.equal(await both.sign(mine), await senders.sign(mine))
+  await assert.rejects(both.sign({ ...self, to: '0x' + 'ab'.repeat(20) }), /no key/)
 })

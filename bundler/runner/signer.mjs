@@ -85,3 +85,14 @@ export function makeRelayerSigner(privateKey) {
     },
   }
 }
+
+/**
+ * The signer the drop rule gets: its self-transfer to the relayer's address (which frees the nonce of a left-out relayed transaction) is signed by the
+ * relayer, every other one by the senders' signer. Returns { addresses (the senders'), sign(tx) }.
+ */
+export function withRelayer(senders, relayer) {
+  return {
+    addresses: senders.addresses,
+    sign: (tx) => (String(tx.to).toLowerCase() === relayer.address ? relayer.sign({ ...tx, from: relayer.address }) : senders.sign(tx)),
+  }
+}

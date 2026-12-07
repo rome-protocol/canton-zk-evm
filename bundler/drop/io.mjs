@@ -39,6 +39,8 @@ export function nodeClient(url, fetchImpl = fetch) {
     getCode: (address) => call('eth_getCode', [address, 'latest']),
     getBalance: async (address) => BigInt(await call('eth_getBalance', [address, 'latest'])),
     getTransactionCount: async (address) => Number(BigInt(await call('eth_getTransactionCount', [address, 'pending']))),
+    // The count of transactions in blocks (the relayer has none waiting when this equals the pending count above).
+    getMinedTransactionCount: async (address) => Number(BigInt(await call('eth_getTransactionCount', [address, 'latest']))),
     ethCall: (tx) => call('eth_call', [tx, 'latest']),
     estimateGas: async (tx) => BigInt(await call('eth_estimateGas', [tx])),
     /** gasPrice: what a transaction pays now; maxFeePerGas leaves room for one rise; maxPriorityFeePerGas: the tip (never above the gas price). */

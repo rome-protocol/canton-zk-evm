@@ -9,7 +9,8 @@
 //    it has a transaction already, and a second one would bundle it twice. It stays watched from what the runner saw of its bundle.
 //  - The v0.6 shape: eth_sendUserOperation and eth_estimateUserOperationGas take an operation with initCode or paymasterAndData and pass it on in the v0.7+ fields.
 //  - The first-use relay (relay.mjs): an operation with init code for an account that has no code does not go to Rundler (it cannot pass ERC-7562 simulation
-//    while it deploys). It is sent by the relay as EntryPoint.handleOps from the relayer's own key. Off when no `relay` is handed in.
+//    while it deploys). It is sent by the relay as EntryPoint.handleOps from the relayer's own key. Off when no `relay` is handed in. The loop also
+//    watches the relayer's last transaction like a bundle: one the block builder left out goes to the rule (replaced by a self-transfer, the account held back).
 //  - The ledger: the operations passed on (hash, sender, the bundle last seen), kept in a file so a restart loses none.
 // All input and output goes through ports, so no key and no address of a service is held here: the explorer, reth, the signer and the clock are handed in.
 import http from 'node:http'
@@ -28,7 +29,7 @@ const METHOD_NOT_FOUND = -32601
 
 const rpcError = (id, code, message, data) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message, ...(data === undefined ? {} : { data }) } })
 
-export function createRunner({ rundlerUrl, rundler = rundlerClient(rundlerUrl), explorer, node, sign, chainId, entryPoint, ledgerFile, relay, paymasterGas, log = () => {}, now = Date.now, ...ruleSettings }) {
+export function createRunner({ rundlerUrl, rundler = rundlerClient(rundlerUrl), explorer, node, sign, chainId, entryPoint, ledgerFile, relay, log = () => {}, now = Date.now, ...ruleSettings }) {
   if (!rundler || !explorer || !node || !sign || !chainId || !entryPoint) throw new Error('rundlerUrl (or rundler), explorer, node, sign, chainId and entryPoint are needed')
   const ledger = new Map() // operation hash -> { sender, misses, bundle: { txHash, builder } | null, retry?: { txHash, builder } }
   const restoreQueue = [] // { op, attempts }: operations Rundler refused when they were put back
@@ -107,6 +108,13 @@ export function createRunner({ rundlerUrl, rundler = rundlerClient(rundlerUrl), 
         }
       }
       save()
+      if (relay) {
+        try {
+          await relay.watch({ explorer, rule })
+        } catch (err) {
+          log(`relay watch: ${err.message} (failed; tried again on the next pass)`)
+        }
+      }
     })
   }
 
@@ -146,7 +154,7 @@ export function createRunner({ rundlerUrl, rundler = rundlerClient(rundlerUrl), 
     if (method === 'eth_sendUserOperation' || method === 'eth_estimateUserOperationGas') {
       let op
       try {
-        op = toV07(params?.[0], paymasterGas)
+        op = toV07(params?.[0])
       } catch (e) {
         if (e instanceof RpcError) return rpcError(id, e.code, e.message, e.data)
         throw e

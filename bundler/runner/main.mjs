@@ -11,12 +11,12 @@
 //   PQ_ACCOUNT_FACTORY              the one account factory the relay serves (needed)
 //   RELAY_MIN_BALANCE               the relayer's balance floor, in the chain's smallest unit (default 50000000000000000)
 //   RELAY_MAX_PER_HOUR, RELAY_SENDER_WINDOW_MS, RELAY_MAX_GAS   the relay's caps (defaults 30, 600000, 6000000)
-//   PAYMASTER_VERIFICATION_GAS_LIMIT, PAYMASTER_POST_OP_GAS_LIMIT   the gas limits given to a paymaster of a v0.6-shaped operation (default 100000 each)
+//   RELAY_STATE                     a file that keeps the relayer's last transaction, so a restart still watches it (default ./relay-state.json)
 //   COOLDOWN_BASE_MS, COOLDOWN_MAX_MS, FEE_BUMP_PERCENT   the rule's settings (its defaults: 600000, 86400000, 25)
 import { explorerClient, nodeClient } from '../drop/io.mjs'
 import { createRunner } from './runner.mjs'
 import { createRelay } from './relay.mjs'
-import { makeSigner, makeRelayerSigner } from './signer.mjs'
+import { makeSigner, makeRelayerSigner, withRelayer } from './signer.mjs'
 
 const env = (name, dflt) => {
   const v = process.env[name] ?? dflt
@@ -39,16 +39,16 @@ const relay = createRelay({
   maxPerHour: Number(env('RELAY_MAX_PER_HOUR', '30')),
   perSenderMs: Number(env('RELAY_SENDER_WINDOW_MS', '600000')),
   maxGas: BigInt(env('RELAY_MAX_GAS', '6000000')),
+  stateFile: env('RELAY_STATE', './relay-state.json'),
 })
 const runner = createRunner({
   rundlerUrl: env('RUNDLER_RPC', 'http://127.0.0.1:3001'),
   explorer: explorerClient(env('EXPLORER_URL')),
   node,
-  sign: signer.sign,
+  sign: withRelayer(signer, relayer).sign,
   chainId,
   entryPoint,
   relay,
-  paymasterGas: { verification: BigInt(env('PAYMASTER_VERIFICATION_GAS_LIMIT', '100000')), postOp: BigInt(env('PAYMASTER_POST_OP_GAS_LIMIT', '100000')) },
   ledgerFile: env('RUNNER_LEDGER', './ledger.json'),
   log: (m) => console.log(`${new Date().toISOString()} ${m}`),
   ...Object.fromEntries(

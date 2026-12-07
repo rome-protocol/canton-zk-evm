@@ -20,13 +20,14 @@ const QUANTITY = /^0x[0-9a-fA-F]{1,64}$/
 const isObject = (x) => x !== null && typeof x === 'object' && !Array.isArray(x)
 const present = (v) => v !== undefined && v !== null
 const byteLength = (h) => (h.length - 2) / 2
-const quantity = (n) => '0x' + BigInt(n).toString(16)
 
 /**
  * Translates an operation in the v0.6 shape (initCode, paymasterAndData) to the v0.7+ fields. Anything without those two fields is returned as it is.
- * A paymaster in the v0.6 shape carries no gas limits, so the two given in `paymasterGas` are used. A mixed or malformed shape throws -32602.
+ * The EntryPoint's userOpHash covers the packed paymasterAndData, so a non-empty one is split as the packed v0.9 field it is (20-byte paymaster, 16-byte
+ * verification gas limit, 16-byte post-op gas limit, the rest as data) and packs back to the very bytes given. One shorter than 52 bytes, a mixed shape
+ * or a malformed one throws -32602.
  */
-export function toV07(op, paymasterGas = { verification: 100_000n, postOp: 100_000n }) {
+export function toV07(op) {
   if (!isObject(op) || (!('initCode' in op) && !('paymasterAndData' in op))) return op
   const out = { ...op }
   if ('initCode' in op) {
@@ -46,11 +47,11 @@ export function toV07(op, paymasterGas = { verification: 100_000n, postOp: 100_0
     if (typeof pm !== 'string' || !HEX.test(pm)) throw invalid('paymasterAndData is not a hex string')
     delete out.paymasterAndData
     if (byteLength(pm) > 0) {
-      if (byteLength(pm) < 20) throw invalid('paymasterAndData is shorter than a paymaster address')
+      if (byteLength(pm) < 52) throw invalid('paymasterAndData is shorter than a paymaster address and its two gas limits (52 bytes)')
       out.paymaster = pm.slice(0, 42)
-      out.paymasterVerificationGasLimit = quantity(paymasterGas.verification)
-      out.paymasterPostOpGasLimit = quantity(paymasterGas.postOp)
-      out.paymasterData = '0x' + pm.slice(42)
+      out.paymasterVerificationGasLimit = '0x' + BigInt('0x' + pm.slice(42, 74)).toString(16)
+      out.paymasterPostOpGasLimit = '0x' + BigInt('0x' + pm.slice(74, 106)).toString(16)
+      out.paymasterData = '0x' + pm.slice(106)
     }
   }
   return out
