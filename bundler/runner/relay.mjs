@@ -41,7 +41,7 @@ export function createRelay({
   /**
    * True when the relayer has no transaction waiting. Canton has taken a transaction only when the finalized count of the relayer passes its nonce: a transaction
    * in reth's head block that the block builder may still move back (and put into the pool again) is still watched. One that is nowhere (its nonce is at or above
-   * the pending count, so neither in the pool nor in a block) for a few passes in a row is let go; a pass that sees it again starts the count over. One whose call
+   * the pending count, so neither in the pool nor in a block) for a few passes in a row frees the nonce for a new relay, but is kept and watched until a new relayed transaction takes its place; a pass that sees it again starts the count over. One whose call
    * to the rule failed (`retry`) is kept, as its first step may have replaced the transaction already.
    */
   async function settle() {
@@ -53,14 +53,14 @@ export function createRelay({
         save()
       } else if (pending <= inflight.nonce) {
         inflight.gone = (inflight.gone ?? 0) + 1
-        if (inflight.gone >= GONE_PASSES) inflight = null
         save()
       } else if (inflight.gone) {
         delete inflight.gone
         save()
       }
     }
-    return inflight === null && pending <= finalized
+    // One nowhere for the gone passes frees the nonce for a new relay but stays watched until a new one takes its place: the builder may send it again later.
+    return (inflight === null || (inflight.gone ?? 0) >= GONE_PASSES) && pending <= finalized
   }
 
   async function relayOne(op, entryPointParam) {

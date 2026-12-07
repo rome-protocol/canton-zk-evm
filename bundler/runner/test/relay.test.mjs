@@ -552,6 +552,41 @@ test('relay: a transaction in reth\'s head for a pass (taken by no finalized blo
   } finally { await s.stop(); fs.rmSync(dir, { recursive: true, force: true }) }
 })
 
+test('relay: a transaction in the head for a pass, then nowhere for more than the gone passes, then back in the pool and left out, is still replaced at its nonce', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'relay-'))
+  const stateFile = path.join(dir, 'relay.json')
+  const s = await setup({ nodeOver: { autoMine: false }, stateFile })
+  try {
+    assert.equal((await send(s, opOf(1))).result, HASH)
+    const [firstHash] = s.node.pool.keys()
+    const first = s.node.pool.get(firstHash)
+    s.leftOut.set(firstHash, 'no Canton side for this leg')
+    // In reth's head for one pass (Canton has not taken it).
+    s.node.pool.delete(firstHash)
+    s.node.head.add(firstHash)
+    s.node.minedNonce = 42
+    s.node.finalizedNonce = 41
+    await s.runner.tick()
+    // Moved back, and the resend waits for the builder's next step: nowhere for longer than the gone passes.
+    s.node.head.delete(firstHash)
+    s.node.minedNonce = 41
+    for (let i = 0; i < 4; i++) await s.runner.tick()
+    // Sent again by the builder and left out: it is still watched, and replaced at its nonce.
+    s.node.pool.set(firstHash, first)
+    await s.runner.tick()
+    assert.equal(s.node.sentRaw.length, 2, 'replaced')
+    const [selfTransfer] = s.node.pool.values()
+    assert.equal(selfTransfer.to, RELAYER)
+    assert.equal(selfTransfer.nonce, 41)
+    // The next first-use operation is relayed once the self-transfer is final.
+    s.node.mine()
+    s.node.finalizedNonce = 42
+    await s.runner.tick()
+    assert.equal((await send(s, opOf(2))).result, HASH)
+    assert.equal(s.signed.at(-1).nonce, 42)
+  } finally { await s.stop(); fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
 test('relay: a transaction in a head block that Canton has not taken is not let go however many passes see it there, and a restart still watches it', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'relay-'))
   const stateFile = path.join(dir, 'relay.json')
