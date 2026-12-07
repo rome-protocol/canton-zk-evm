@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ostia PQ Account</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <h1>Ostia post-quantum account</h1>
+  <p class="lede">A MetaMask account whose every signature is ML-DSA-65. For Ostia TestNet only. It works in MetaMask Flask 13.58.0-flask.0 (the developer build; later Flask builds cannot send from it); see <code>snap/README.md</code>.</p>
+
+  <section>
+    <h2>1. Connect and install</h2>
+    <p id="wallet" class="status">Looking for MetaMask...</p>
+    <div class="row">
+      <button id="install">Install the Snap</button>
+      <button id="addchain" class="secondary">Add Ostia TestNet to MetaMask</button>
+    </div>
+    <p id="installed" class="status"></p>
+  </section>
+
+  <section>
+    <h2>2. Your account</h2>
+    <p>A new account shows you 24 words once, inside MetaMask. They are the only way back to it: write them down. To bring an account back, import it with those words; you type them into MetaMask's own window, never into this page. The same words give the same account as the Swap's signer settings.</p>
+    <div class="row">
+      <button id="create" disabled>Create an account</button>
+      <button id="import" class="secondary" disabled>Import from 24 words</button>
+    </div>
+    <p id="message" class="status" role="status"></p>
+    <ul id="accounts" class="accounts"></ul>
+  </section>
+
+  <section>
+    <h2>3. Gas</h2>
+    <p>The account pays its own gas in tROME. It needs tROME before its first operation: send some to its address from the <a id="faucet" href="https://ostia.testnet.romeprotocol.xyz" target="_blank" rel="noopener">Ostia TestNet faucet</a>.</p>
+  </section>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,44 @@
+{
+  "name": "ostia-pq-snap",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "Ostia post-quantum account: a MetaMask keyring Snap whose one ERC-4337 account per seed signs every UserOperation with ML-DSA-65.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "mm-snap build",
+    "start": "mm-snap watch",
+    "serve": "mm-snap serve",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:snap": "scripts/test-snap.sh",
+    "live-check": "LIVE=1 vitest run --config vitest.live.config.ts",
+    "site": "node scripts/serve-site.mjs",
+    "dev": "mm-snap build && (node scripts/serve-site.mjs & mm-snap serve)"
+  },
+  "dependencies": {
+    "@metamask/keyring-api": "24.3.0",
+    "@metamask/keyring-snap-sdk": "10.0.1",
+    "@metamask/snaps-sdk": "13.1.0",
+    "@noble/post-quantum": "0.7.1",
+    "@scure/bip39": "2.4.0",
+    "viem": "2.57.2"
+  },
+  "devDependencies": {
+    "@metamask/snaps-cli": "8.4.1",
+    "@metamask/snaps-simulation": "4.3.4",
+    "@types/node": "24.19.1",
+    "typescript": "7.0.2",
+    "vite": "8.3.2",
+    "vitest": "5.0.3"
+  },
+  "main": "dist/bundle.js",
+  "files": [
+    "dist/",
+    "images/",
+    "snap.manifest.json"
+  ]
+}

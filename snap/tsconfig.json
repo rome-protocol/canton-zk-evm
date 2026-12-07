@@ -1,0 +1,26 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ES2023", "DOM"],
+    "jsx": "react-jsx",
+    "jsxImportSource": "@metamask/snaps-sdk",
+    "types": ["node"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true,
+    "paths": {
+      "@noble/post-quantum/*": ["./node_modules/@noble/post-quantum/*"],
+      "@scure/bip39": ["./node_modules/@scure/bip39/index.d.ts"],
+      "@scure/bip39/*": ["./node_modules/@scure/bip39/*"],
+      "viem": ["./node_modules/viem/_types/index.d.ts"]
+    }
+  },
+  "include": ["src", "test", "*.ts", "../shared/pq"],
+  "exclude": ["../shared/pq/*.test.ts"]
+}

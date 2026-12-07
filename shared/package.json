@@ -1,0 +1,7 @@
+{
+  "name": "ostia-pq-signer",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "The post-quantum signer: an ML-DSA-65 key from a seed, a 24-word backup phrase, an encrypted copy in the browser, and signatures over an operation hash. It has no dependencies of its own: a project that imports it (the Snap in ../snap) resolves @noble/post-quantum, @scure/bip39 and viem from its own node_modules."
+}

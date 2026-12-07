@@ -26,6 +26,7 @@ Then run the tests of the part you changed. Each folder's README has the details
 | `gateway/` | `gateway/build.sh --check`, then `gateway/tests/run.sh` (Docker, `curl`, `jq` and the Python packages in `demo/requirements.txt`) |
 | `builder/` | `python3 -m unittest discover -s builder/tests -v`, with the packages in `builder/requirements.txt` |
 | `daml/` | `daml/test.sh` (see [daml/README.md](daml/README.md)) |
+| `snap/`, `shared/pq/` | `cd snap && npm ci && npm run typecheck && npm test` (see [snap/README.md](snap/README.md)) |
 | `explorer/` | `cd explorer && npm ci && npm run typecheck && npm test` |
 | `network/`, `demo/` | the scripts named in the README; the demo rehearsal runs without a GPU |
 
