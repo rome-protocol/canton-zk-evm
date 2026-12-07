@@ -5,6 +5,8 @@ ML-DSA-65 at `0x13` ([EIP-8355](https://eips.ethereum.org/EIPS/eip-8355) layout)
 image replaces reth's own: the binary is at the same path and takes the same arguments, so `network/reth/launch.sh` starts it as it starts reth, with the same
 discovery-off flags and the same refusals (`tests/refuses_missing_flag.sh`, `network/reth/check.sh`).
 
+Ostia TestNet runs this node. The precompiles have been live there since 13:42:00 UTC on 7 December 2026; `RETH_IMAGE` in `PINS` is the image by digest. See [docs.rome.builders](https://docs.rome.builders/canton-zk-evm/quantum-safety) for the long explanation.
+
 ## What is in it
 
 | File | What |
