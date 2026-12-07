@@ -1,13 +1,13 @@
 import { readFileSync } from "node:fs";
-import { decodeFunctionData, encodeFunctionData, hashTypedData, hexToBytes, type Address, type Hex } from "viem";
+import { decodeAbiParameters, decodeFunctionData, encodeFunctionData, hashTypedData, hexToBytes, type Address, type Hex } from "viem";
 import { describe, expect, it } from "vitest";
 import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
-import { keyFromSeed, SIGNATURE_BYTES } from "../../shared/pq/signer.ts";
-import { signHash } from "../src/account.ts";
-import { ENTRY_POINT, FACTORY, CHAIN_ID } from "../src/config.ts";
-import { DUMMY_SIGNATURE, checkSignatureLayout, executeCallData, executionCalldata, initCodeFor, packUserOp, packedTuple, userOpHash, type PackedUserOp, type UserOp } from "../src/userop.ts";
+import { keyFromSeed, SIGNATURE_BYTES } from "./signer.ts";
+import { signHash } from "./account.ts";
+import { ENTRY_POINT, FACTORY, CHAIN_ID } from "./ostia.ts";
+import { DUMMY_SIGNATURE, checkSignatureLayout, executeBatchCallData, executeCallData, executeCalls, executionCalldata, initCodeFor, packUserOp, userOpHash, type PackedUserOp, type UserOp } from "./userop.ts";
 
-// The real operation of Ostia TestNet (phase 4, 2026-12-07): the bundle transaction's input as the chain holds it. test/real-op.json.
+// The real operation of Ostia TestNet (2026-12-07): the bundle transaction's input as the chain holds it. shared/pq/real-op.json.
 const fx = JSON.parse(readFileSync(new URL("./real-op.json", import.meta.url), "utf8")) as { chainId: number; entryPoint: Address; userOpHash: Hex; handleOpsInput: Hex; event: { topics: Hex[] } };
 
 const OP = { name: "PackedUserOperation", type: "tuple", components: [
@@ -55,7 +55,7 @@ describe("the real operation of Ostia TestNet (the key check)", () => {
     expect(again).toBe(fx.handleOpsInput);
   });
 
-  it("rebuilds the account's callData: execute(0, to || value || data) of the kit's run (1e12 wei to 0x...dEaD)", () => {
+  it("rebuilds the account's callData: execute(0, to || value || data) of a real run (1e12 wei to 0x...dEaD)", () => {
     expect(executeCallData("0x000000000000000000000000000000000000dEaD", 1_000_000_000_000n, "0x")).toBe(onChain.callData);
   });
 
@@ -124,9 +124,33 @@ describe("the signature", () => {
   const seed = Uint8Array.from({ length: 32 }, (_, i) => i);
   it("is ML-DSA-65 over the 32-byte userOpHash (empty context), 3,309 bytes, and verifies with the seed's public key", () => {
     const hash = userOpHash(onChain, ENTRY_POINT, CHAIN_ID);
-    const sig = signHash(seed, hash);
+    const sig = signHash(keyFromSeed(seed), hash);
     expect(hexToBytes(sig).length).toBe(3309);
     expect(ml_dsa65.verify(hexToBytes(sig), hexToBytes(hash), keyFromSeed(seed).publicKey)).toBe(true);
     expect(ml_dsa65.verify(hexToBytes(sig), hexToBytes(userOpHash(onChain, ENTRY_POINT, CHAIN_ID + 1)), keyFromSeed(seed).publicKey)).toBe(false);
+  });
+});
+
+describe("the batch execute (ERC-7579 batch mode)", () => {
+  const A = "0x00000000000000000000000000000000000000aa" as const, B = "0x00000000000000000000000000000000000000bb" as const;
+  const EXECUTE = [{ type: "function", name: "execute", stateMutability: "payable", inputs: [{ name: "mode", type: "bytes32" }, { name: "executionCalldata", type: "bytes" }], outputs: [] }] as const;
+  const EXECUTIONS = [{ type: "tuple[]", components: [{ name: "target", type: "address" }, { name: "value", type: "uint256" }, { name: "callData", type: "bytes" }] }] as const;
+  const calls = [{ to: A, value: 0n, data: "0x095ea7b3" as Hex }, { to: B, value: 7n, data: "0xdeadbeef" as Hex }];
+
+  it("is execute(mode 0x01 then zeros, abi.encode(Execution[])), the calls in order", () => {
+    const d = decodeFunctionData({ abi: EXECUTE, data: executeBatchCallData(calls) });
+    expect(d.args![0]).toBe(`0x01${"00".repeat(31)}`);
+    const [list] = decodeAbiParameters(EXECUTIONS, d.args![1] as Hex);
+    expect(list.map((e) => [e.target.toLowerCase(), e.value, e.callData])).toEqual([[A, 0n, "0x095ea7b3"], [B, 7n, "0xdeadbeef"]]);
+  });
+
+  it("executeCalls: one call is the single mode of the real operation, several are the batch, none is refused", () => {
+    expect(executeCalls([{ to: "0x000000000000000000000000000000000000dEaD", value: 1_000_000_000_000n, data: "0x" }])).toBe(onChain.callData);
+    expect(executeCalls(calls)).toBe(executeBatchCallData(calls));
+    expect(() => executeCalls([])).toThrow(/at least one/);
+  });
+
+  it("refuses a value that does not fit in 32 bytes", () => {
+    expect(() => executeBatchCallData([{ to: A, value: 1n << 256n, data: "0x" }, calls[1]!])).toThrow();
   });
 });

@@ -77,7 +77,7 @@ test("imports from the 24 words typed into the Snap's own dialog, to the same ad
   expect(bad.error).toBeDefined();
 });
 
-test("prepares the operation: execute callData, the first-use init code, the nonce, the kit's gas, the bundler", async () => {
+test("prepares the operation: execute callData, the first-use init code, the nonce, the reference gas, the bundler", async () => {
   const snap = await install();
   const created = await keyring(snap, ORIGIN, "keyring_createAccount", { options: { mode: "import" } }, (ui) => ui.ok(phraseOf(7)));
   const tx = { to: DEAD, value: "0xe8d4a51000", data: "0x" };

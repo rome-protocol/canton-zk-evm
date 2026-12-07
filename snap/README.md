@@ -4,12 +4,21 @@ A MetaMask account-management (keyring) Snap for Ostia TestNet (chain 770101). I
 
 Ostia is the EVM chain that Canton assets flow through. This Snap gives a person a post-quantum account on it. [docs.rome.builders](https://docs.rome.builders/canton-zk-evm/quantum-safety) explains the account, the precompile and what stays classical.
 
+## A developer demo for MetaMask Flask, and why
+
+This Snap is a **developer demo that runs only in MetaMask Flask**, pinned to Flask 13.58.0-flask.0. It is not the way a person is meant to hold a post-quantum account on Ostia. It is published as source so that a builder can read it, build it and learn from it. Two things stop it from being more:
+
+- **Regular MetaMask cannot install it.** In the regular extension, a Snap can manage accounts only if MetaMask has allowlisted it. In November 2026 MetaMask closed that door: it stopped accepting allowlisting requests for custom EVM account Snaps, and paused submissions of new Snaps from outside developers from 30 November 2026 ([Flask and regular MetaMask](#flask-and-regular-metamask)).
+- **MetaMask removed ERC-4337 sends from its newer builds.** It removed its `UserOperationController` (and with it the `eth_prepareUserOperation` and `eth_signUserOperation` calls this Snap answers) in v13.59.0, in November 2026. On Flask 13.59 and later you can create and import the account, but a send fails ([Which Flask](#which-flask)).
+
+**The main user path** is the post-quantum account built into Ostia's own apps, the Swap first. It uses the same signer as this Snap ([`../shared/pq`](../shared/pq)), the same 24-word phrase and the same account address, and it needs no MetaMask support at all. [`../shared/pq/README.md`](../shared/pq/README.md) shows how a dapp of your own does the same.
+
+There is no npm package: Rome has no npm organisation. The manifest's `npm` location is the format MetaMask requires; you install the Snap from `local:http://localhost:8080` as the steps below show.
+
 ## What is proven and what is not
 
-- **Proven.** The Snap's code runs in MetaMask's Snap sandbox (`npm run test:snap`). The operation hash it signs equals the hash the EntryPoint gives, for a real operation that ran on TestNet (`test/real-op.json`). The 24-word backup phrase gives the same key and the same account as the signer in `../shared/pq`.
-- **Not proven yet.** The Snap has not been run end to end inside a real MetaMask Flask: create an account, fund it, send from the Swap. Treat it as a developer tool.
-- **It works on Flask 13.58.0-flask.0 only** ([Which Flask](#which-flask)). On later Flask builds you can create and import the account, but a send fails.
-- **Regular MetaMask cannot install it** ([Flask and regular MetaMask](#flask-and-regular-metamask)).
+- **Proven.** The Snap's code runs in MetaMask's Snap sandbox (`npm run test:snap`). The operation hash it signs equals the hash the EntryPoint gives, for a real operation that ran on TestNet ([`../shared/pq/real-op.json`](../shared/pq/real-op.json)). The 24-word backup phrase gives the same key and the same account as the signer in `../shared/pq`.
+- **Not proven yet.** The Snap has not been run end to end inside a real MetaMask Flask: create an account, fund it, send from the Swap.
 
 ## Run it locally (MetaMask Flask)
 
@@ -87,19 +96,19 @@ Message signing (`personal_sign` and typed data through ERC-1271 and ERC-7739) i
 
 ```sh
 npm run typecheck    # tsc --noEmit
-npm test             # unit tests (vitest), no network; also runs the signer's tests in ../shared/pq
+npm test             # unit tests (vitest), no network; also runs the signer and operation tests in ../shared/pq
 npm run test:snap    # builds the Snap against a fake node and runs it in MetaMask's Snap sandbox
 LIVE=1 npm run live-check   # read-only, public RPC: the init-code route on the real chain
 ```
 
-- `test/userop.test.ts` is the key check. `test/real-op.json` holds the bundle transaction's input of a real operation that ran on TestNet (block 150,074). The test shows the Snap's code gives the same `userOpHash` as the chain, that its packing matches the chain byte for byte, and that the account's `callData` is rebuilt exactly. The hash is also checked against viem's independent EIP-712 hash.
-- `test/keyring.test.ts` and `test/chain.test.ts` run the keyring with fakes and the chain reads.
+- `../shared/pq/userop.test.ts` is the key check. `../shared/pq/real-op.json` holds the bundle transaction's input of a real operation that ran on TestNet (block 150,074). The test shows the code gives the same `userOpHash` as the chain, that its packing matches the chain byte for byte, and that the account's `callData` is rebuilt exactly. The hash is also checked against viem's independent EIP-712 hash. `test/shared.test.ts` shows the Snap's own import paths reach the same code.
+- `test/keyring.test.ts` runs the keyring with fakes. `../shared/pq/chain.test.ts` runs the chain reads.
 - `test/sandbox/` runs the built bundle in the Snap sandbox with `@metamask/snaps-simulation`. The simulation has no keyring controller, so `snap_manageAccounts` is answered by a mock.
 - The CLI warns that the bundle "attempted to use the Node.js Buffer global". That is a dependency's guarded check, and no path the tests run needs it.
 
 ## Files
 
-- `src/userop.ts`: packing, `userOpHash`, `execute` call data, init code and signature layout. `src/account.ts`: seed, key, address and signing (reuses `../shared/pq`). `src/chain.ts`: the three reads. `src/keyring.ts`: the keyring. `src/index.tsx`: the entry point and the dialogs. `src/config.ts`: every address and number.
+- `src/userop.ts`, `src/chain.ts` and most of `src/account.ts` re-export the shared code in [`../shared/pq`](../shared/pq) (operation packing, `userOpHash`, `execute` call data, init code, the chain reads, the signature). `src/keyring.ts`: the keyring. `src/index.tsx`: the entry point and the dialogs. `src/config.ts`: every address and number.
 - `site/`: the companion page (`npm run site`). `scripts/`: the test script and the page's static server.
 
 Licensed under the [Apache License 2.0](../LICENSE).

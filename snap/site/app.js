@@ -30,7 +30,7 @@ async function detect() {
   const flask = /flask/i.test(version);
   const removed = flask && flaskSendSupport(version) === "removed";
   w.textContent = !flask ? "This MetaMask is not Flask. A local Snap that manages accounts installs in Flask only; install it in a profile of its own."
-    : removed ? `MetaMask Flask ${version.replace(/^MetaMask\/v?/, "")} found. You can create and import the account, but this Flask cannot send from it: MetaMask removed its UserOperation support in 13.59 (metamask-extension #43871), so a send from the Swap never reaches the Snap. Use Flask ${FLASK_PINNED} (the release zip, loaded unpacked).`
+    : removed ? `MetaMask Flask ${version.replace(/^MetaMask\/v?/, "")} found. You can create and import the account, but this Flask cannot send from it: MetaMask removed its UserOperation support in 13.59 (metamask-extension #43871), so a send from a dapp never reaches the Snap. Use Flask ${FLASK_PINNED} (the release zip, loaded unpacked).`
     : "MetaMask Flask found.";
   w.className = flask && !removed ? "status" : "status warn";
   await refresh();

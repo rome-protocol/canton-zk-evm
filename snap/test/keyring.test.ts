@@ -127,7 +127,7 @@ describe("createAccount", () => {
 describe("prepareUserOperation", () => {
   const tx = { to: RECIPIENT, value: "0xe8d4a51000", data: "0x" };
 
-  it("returns the account's execute, the nonce, the kit's gas, the init code while the account has no code, the bundler URL and a dummy signature of the real size", async () => {
+  it("returns the account's execute, the nonce, the reference gas, the init code while the account has no code, the bundler URL and a dummy signature of the real size", async () => {
     const h = harness();
     const account = await h.keyring.createAccount();
     const res = await h.keyring.submitRequest(req(account.id, EthMethod.PrepareUserOperation, [tx]));
@@ -143,7 +143,7 @@ describe("prepareUserOperation", () => {
     expect(op.gasLimits).toEqual({ callGasLimit: `0x${GAS.call.toString(16)}`, verificationGasLimit: `0x${GAS.verificationCreate.toString(16)}`, preVerificationGas: `0x${GAS.preVerificationCreate.toString(16)}` });
   });
 
-  it("leaves the init code out once the account exists, and uses the kit's gas and the chain's nonce", async () => {
+  it("leaves the init code out once the account exists, and uses the reference gas and the chain's nonce", async () => {
     const h = harness({ chain: fakeChain({ deployed: true, nonce: 7n }) });
     const account = await h.keyring.createAccount();
     const op = ((await h.keyring.submitRequest(req(account.id, EthMethod.PrepareUserOperation, [tx]))) as unknown as { result: { nonce: string; initCode: string; gasLimits: Record<string, string> } }).result;
@@ -152,7 +152,7 @@ describe("prepareUserOperation", () => {
     expect(op.gasLimits).toEqual({ callGasLimit: "0x30d40", verificationGasLimit: "0x927c0", preVerificationGas: "0x249f0" });
   });
 
-  it("gives a big inner call its estimate with a margin, never less than the kit's call gas", async () => {
+  it("gives a big inner call its estimate with a margin, never less than the 200,000 call gas floor", async () => {
     const h = harness({ chain: fakeChain({ deployed: true, estimate: 400_000n }) });
     const account = await h.keyring.createAccount();
     const op = ((await h.keyring.submitRequest(req(account.id, EthMethod.PrepareUserOperation, [{ ...tx, data: "0x12345678" }]))) as unknown as { result: { gasLimits: { callGasLimit: string } } }).result;

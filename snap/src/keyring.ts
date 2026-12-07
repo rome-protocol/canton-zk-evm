@@ -118,7 +118,7 @@ export class PqKeyring implements Keyring {
     }
   }
 
-  /** callData = the account's execute for the dapp's to/value/data; the nonce and the gas of a real operation; the init code (factory + createAccount(key)) while the account has no code; the bundler's URL. */
+  /** callData = the account's execute for the dapp's to/value/data; the nonce and the gas as a real run on TestNet; the init code (factory + createAccount(key)) while the account has no code; the bundler's URL. */
   private async prepare(stored: StoredAccount, params: Json[]) {
     if (params.length !== 1) throw new Error("One transaction per operation is supported.");
     const tx = params[0] as { to?: unknown; value?: unknown; data?: unknown };
@@ -131,7 +131,7 @@ export class PqKeyring implements Keyring {
     const chain = this.deps.chain;
     const [nonce, deployed, inner] = await Promise.all([chain.nonce(account), chain.hasCode(account), chain.estimateCall(account, to, value, data as Hex)]);
     const initCode: Hex = deployed ? "0x" : initCodeFor(FACTORY, toHex(keyFromSeed(seedFromHex(stored.seed)).publicKey));
-    // 200,000 is the floor; a bigger inner call (a swap) gets its estimate with a margin and the execute overhead.
+    // The 200,000 call gas is the floor; a bigger inner call (a swap) gets its estimate with a margin and the execute overhead.
     const call = inner === null ? GAS.call : (inner * 13n) / 10n + 80_000n;
     return {
       nonce: hexNum(nonce), initCode, callData: executeCallData(to, value, data as Hex),

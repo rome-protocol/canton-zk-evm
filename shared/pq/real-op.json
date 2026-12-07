@@ -1,5 +1,5 @@
 {
- "_about": "The real UserOperation of Ostia TestNet's phase 4 run (2026-12-07), as the chain holds it: the input of the bundle transaction (EntryPoint.handleOps) and the UserOperationEvent that the EntryPoint logged for it. Public chain data, no key.",
+ "_about": "The real UserOperation of an Ostia TestNet run (2026-12-07), as the chain holds it: the input of the bundle transaction (EntryPoint.handleOps) and the UserOperationEvent that the EntryPoint logged for it. Public chain data, no key.",
  "chainId": 770101,
  "rpc": "https://ostia.testnet.romeprotocol.xyz/rpc",
  "entryPoint": "0x3727f1a34a72c573f3420713197e5df5e2cf19d2",

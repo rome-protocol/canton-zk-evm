@@ -1,7 +1,7 @@
 import { decodeFunctionData, encodeAbiParameters, getAddress, type Hex } from "viem";
 import { describe, expect, it } from "vitest";
-import { makeChain, type FetchLike } from "../src/chain.ts";
-import { ENTRY_POINT, FACTORY } from "../src/config.ts";
+import { makeChain, type FetchLike } from "./chain.ts";
+import { ENTRY_POINT, FACTORY } from "./ostia.ts";
 
 const word = (a: string): Hex => `0x${a.slice(2).toLowerCase().padStart(64, "0")}`;
 
@@ -64,3 +64,32 @@ describe("the chain reads", () => {
     await expect(down.senderCreator()).rejects.toThrow(/502/);
   });
 });
+
+describe("the deposit at the EntryPoint", () => {
+  it("reads EntryPoint.balanceOf(account) with an eth_call to the EntryPoint", async () => {
+    const account = getAddress("0x00000000000000000000000000000000000000aa");
+    const n = node((m, p) => {
+      expect(m).toBe("eth_call");
+      const call = p[0] as { to: string; data: string };
+      expect(call.to.toLowerCase()).toBe(ENTRY_POINT.toLowerCase());
+      expect(call.data.slice(0, 10)).toBe("0x70a08231");
+      expect(call.data.toLowerCase()).toContain(account.slice(2).toLowerCase());
+      return "0x" + (190_900_000_000_000_000n).toString(16).padStart(64, "0");
+    });
+    expect(await makeChain({ rpc: "http://node.test/rpc", fetch: n.fetch }).deposit(account)).toBe(190_900_000_000_000_000n);
+  });
+});
+
+describe("the gas price and the balance", () => {
+  it("reads eth_gasPrice and eth_getBalance (latest) as numbers", async () => {
+    const n = node((m, p) => {
+      if (m === "eth_gasPrice") return "0x174876e800";
+      if (m === "eth_getBalance") { expect(p[1]).toBe("latest"); return "0xde0b6b3a7640000"; }
+      throw new Error("unexpected");
+    });
+    const chain = makeChain({ rpc: "http://node.test/rpc", fetch: n.fetch });
+    expect(await chain.gasPrice()).toBe(100_000_000_000n);
+    expect(await chain.balance(getAddress("0x00000000000000000000000000000000000000aa"))).toBe(10n ** 18n);
+  });
+});
+

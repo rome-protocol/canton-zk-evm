@@ -3,7 +3,7 @@
   "description": "Ostia post-quantum account: every signature is ML-DSA-65.",
   "proposedName": "Ostia PQ Account",
   "source": {
-    "shasum": "qgSpiB+/5RLDfvAer0VZy8sUEg1uInbNRxKtIjuKmvE=",
+    "shasum": "043G0lYleSJ/rwhQSdRu+XugFT3piXQ9eEqDfEVtKaw=",
     "location": {
       "npm": {
         "filePath": "dist/bundle.js",
