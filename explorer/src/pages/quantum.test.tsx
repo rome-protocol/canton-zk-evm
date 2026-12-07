@@ -108,7 +108,15 @@ describe("the Quantum Safe page: the status", () => {
     const row = rowOf(await statusTable(), "Block proofs");
     expect(row).toHaveTextContent("hash-based proof");
     expect(row).toHaveTextContent("checked on Canton");
-    expect(row).toHaveTextContent("Plain PLONK proofs are refused from block 138,534.");
+    expect(row).toHaveTextContent("Every block from block 138,534 on is proven with a STARK");
+    expect(row).toHaveTextContent("PLONK proofs are refused from that block.");
+  });
+
+  it("says PLONK has never been accepted for a chain whose STARK range begins at block 0", async () => {
+    await open({ pins: { ...STARK_PINS, keys: [{ ...STARK_PINS.keys[1]!, fromBlock: 0 }] } });
+    const row = rowOf(await statusTable(), "Block proofs");
+    expect(row).toHaveTextContent("Every block is proven with a STARK");
+    expect(row).toHaveTextContent("PLONK proofs have never been accepted.");
   });
 
   it("says no, in plain words, for a chain that still proves with PLONK", async () => {

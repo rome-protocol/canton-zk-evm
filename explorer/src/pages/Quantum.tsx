@@ -38,7 +38,7 @@ function Status({ d }: { d: QuantumOverview }) {
         <thead><tr><th>Part</th><th>What it does</th><th>Post-quantum</th></tr></thead>
         <tbody>
           {proof === null ? null : proof.stark
-            ? <Row name="Block proofs" yes>Every block is proven with a STARK, a hash-based proof built on the Blake3 hash, and checked on Canton. {proof.since === 0 ? "Plain PLONK proofs have never been accepted." : <>Plain PLONK proofs are refused from block {count(proof.since!)}.</>}</Row>
+            ? <Row name="Block proofs" yes>{proof.since === 0 ? "Every block is proven with a STARK, a hash-based proof built on the Blake3 hash, and checked on Canton. PLONK proofs have never been accepted." : <>Every block from block {count(proof.since!)} on is proven with a STARK, a hash-based proof built on the Blake3 hash, and checked on Canton. PLONK proofs are refused from that block.</>}</Row>
             : <Row name="Block proofs" yes={false}>Blocks are proven with a wrapped PLONK proof, which rests on pairings that a large quantum computer could break.</Row>}
           {d.precompiles.map((p) => (
             <Row key={p.address} name={<>{p.name} precompile <span className="mono">{hexAddress(p.address)}</span></>} yes>
