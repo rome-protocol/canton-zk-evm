@@ -82,6 +82,15 @@ describe("the line near the top of a transaction", () => {
     expect(line()).not.toHaveTextContent("is from a Quantum Safe account");
   });
 
+  it("does not say no operation is from a Quantum Safe account for a bundle that lists only its first operations", async () => {
+    const ops = Array.from({ length: 20 }, (_, i) => operation({ index: i, quantumAccount: false, scheme: null, quantumSafe: false, signatureBytes: 65 }));
+    await open(() => reply(quantumSignature({ quantumSafe: false, bundle: { ...quantumSignature().bundle!, operationCount: 21, truncated: true, operations: ops } })));
+    await waitFor(() => expect(line()).toHaveAttribute("data-state", "read"));
+    expect(line()).toHaveTextContent("Quantum-safe signature: No");
+    expect(line()).toHaveTextContent("No operation in this bundle carries an ML-DSA-65 signature");
+    expect(line()).not.toHaveTextContent("is from a Quantum Safe account");
+  });
+
   it("says that it cannot be read when the answer fails, and does not say no", async () => {
     await open(() => reply({ error: "x" }, 502));
     await waitFor(() => expect(line()).toHaveAttribute("data-state", "failed"));

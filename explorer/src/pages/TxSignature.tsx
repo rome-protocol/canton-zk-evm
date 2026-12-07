@@ -31,7 +31,7 @@ export function SignatureLine({ q }: { q: Sig }) {
       {d ? <b><Word yes={d.quantumSafe} /></b> : q.isError ? <span className="muted">cannot be read right now</span> : <span className="muted" aria-busy="true">reading…</span>}
       {d?.quantumSafe && <span className="muted"> An operation in this transaction is signed with ML-DSA-65. The transaction itself was submitted by the bundler with an ordinary key (ECDSA). <a href="#signature">Signature</a></span>}
       {d && d.quantumSafe === null && <span className="muted"> The explorer has not counted every account in this bundle yet, so it cannot say. The transaction itself is signed with ECDSA, which a large quantum computer could break. <a href="#signature">Signature</a></span>}
-      {d && d.quantumSafe === false && <span className="muted"> {d.bundle ? `${d.bundle.operations.every((o) => o.quantumAccount === false) ? "No operation in this bundle is from a Quantum Safe account" : "No operation in this bundle carries an ML-DSA-65 signature"}. ` : ""}The transaction is signed with ECDSA, which a large quantum computer could break. <a href="#signature">Signature</a></span>}
+      {d && d.quantumSafe === false && <span className="muted"> {d.bundle ? `${!d.bundle.truncated && d.bundle.operations.every((o) => o.quantumAccount === false) ? "No operation in this bundle is from a Quantum Safe account" : "No operation in this bundle carries an ML-DSA-65 signature"}. ` : ""}The transaction is signed with ECDSA, which a large quantum computer could break. <a href="#signature">Signature</a></span>}
     </p>
   );
 }

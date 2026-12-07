@@ -284,6 +284,34 @@ describe("the Quantum Safe page: the lookup", () => {
     expect(answer.closest("p")).toHaveTextContent("No");
   });
 
+  it("says no for a contract or a standard account, by the address's own type", async () => {
+    await open({ address: (a) => reply(addressDetail({ address: a, kind: "contract", quantumSafe: false, accountType: "contract" })) });
+    const user = await ask(addr(0xc1));
+    await user.click(screen.getByRole("button", { name: "Check" }));
+    expect((await screen.findByText(/the factory did not make it/)).closest("p")).toHaveTextContent("No");
+  });
+
+  it("says neither no nor that the factory did not make it for an address whose type is not known yet, and says what is known", async () => {
+    await open({ address: (a) => reply(addressDetail({ address: a, kind: "contract", quantumSafe: false, accountType: null })) });
+    const user = await ask(addr(0xa7));
+    await user.click(screen.getByRole("button", { name: "Check" }));
+    const answer = (await screen.findByText(/not counted yet/)).closest("p")!;
+    expect(answer).toHaveTextContent("through block 21");
+    expect(answer).not.toHaveTextContent("No");
+    expect(answer).not.toHaveTextContent("did not make it");
+    expect(answer.querySelector("[data-post-quantum]")).toBeNull();
+  });
+
+  it("reads the address again while its type is not known, and gives the answer once it is", async () => {
+    let reads = 0;
+    await open({ address: (a) => reply(addressDetail({ address: a, kind: "contract", quantumSafe: ++reads > 1, accountType: reads > 1 ? "quantum-safe" : null })) });
+    const user = await ask(addr(0xa8));
+    await user.click(screen.getByRole("button", { name: "Check" }));
+    await screen.findByText(/not counted yet/);
+    expect(await screen.findByText(/the factory made it/, {}, { timeout: 8000 })).toBeInTheDocument();
+    expect(screen.queryByText(/not counted yet/)).toBeNull();
+  }, 12000);
+
   it("says an address the explorer has not seen is not one, and refuses a text that is no address", async () => {
     await open({ address: () => reply({ error: "Not found." }, 404) });
     const user = await ask("0x12");

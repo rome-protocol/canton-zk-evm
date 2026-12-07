@@ -14,6 +14,8 @@ import "./quantum.css";
 
 const ABOUT = "A quantum computer large enough could forge the ECDSA signatures that ordinary wallets use. A Quantum Safe account is moved only by an ML-DSA-65 key (FIPS 204), a signature scheme built to resist such a computer. This page lists what on Ostia is post-quantum and what is not, and counts the Quantum Safe accounts and what they have done.";
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+/** How soon an address whose type is not known yet is read again, in milliseconds. */
+const UNKNOWN_RETRY_MS = 3000;
 
 /** The answer to "is it post-quantum?" in a word; the dot only helps. */
 function Yes({ yes }: { yes: boolean }) {
@@ -136,15 +138,20 @@ function Activity({ d }: { d: QuantumOverview }) {
   );
 }
 
-/** The answer for one address: made by the factory or not, or not seen yet. */
+/** The answer for one address: made by the factory, not made by it, or not known yet (a block above the one the accounts are counted to). The address is read again while its type is not known. */
 function Answer({ address }: { address: string }) {
-  const q = useQuery({ queryKey: ["address-detail", address], queryFn: () => getAddressDetail(address), retry: false, staleTime: 30_000 });
+  const q = useQuery({
+    queryKey: ["address-detail", address], queryFn: () => getAddressDetail(address), retry: false, staleTime: 30_000,
+    refetchInterval: (query) => (query.state.data && !query.state.data.quantumSafe && query.state.data.accountType === null ? UNKNOWN_RETRY_MS : false),
+  });
+  const through = useQuantum().data?.through ?? null;
   if (q.isPending) return <p className="pq-answer muted" aria-busy="true">Reading the address…</p>;
   if (q.error instanceof ApiError && q.error.status === 404) return <p className="pq-answer" role="status">The explorer has not seen <span className="mono">{short(address, 8, 6)}</span> on the chain yet, so it is not a Quantum Safe account.</p>;
   if (q.isError) return <p className="pq-answer" role="alert">The explorer cannot read this address right now.</p>;
-  return q.data.quantumSafe
-    ? <p className="pq-answer" role="status"><span className="pq-badge"><Yes yes /></span> <Link to={`/address/${address}`}>{short(address, 8, 6)}</Link> is a Quantum Safe account: the factory made it, and only an ML-DSA-65 key moves it.</p>
-    : <p className="pq-answer" role="status"><span className="pq-badge"><Yes yes={false} /></span> <Link to={`/address/${address}`}>{short(address, 8, 6)}</Link> is not a Quantum Safe account: the factory did not make it.</p>;
+  const link = <Link to={`/address/${address}`}>{short(address, 8, 6)}</Link>;
+  if (q.data.quantumSafe) return <p className="pq-answer" role="status"><span className="pq-badge"><Yes yes /></span> {link} is a Quantum Safe account: the factory made it, and only an ML-DSA-65 key moves it.</p>;
+  if (q.data.accountType === null) return <p className="pq-answer muted" role="status" data-post-quantum="unknown">{link} is not counted yet{through === null ? "" : <>: the explorer has counted the accounts the factory made through block {count(through)}, and the factory may have made it since</>}. The explorer reads it again.</p>;
+  return <p className="pq-answer" role="status"><span className="pq-badge"><Yes yes={false} /></span> {link} is not a Quantum Safe account: the factory did not make it.</p>;
 }
 
 /** The lookup: type an address, and say whether the factory made it. */
