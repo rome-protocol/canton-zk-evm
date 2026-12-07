@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import "./VerifyPanel.css";
 import { Info } from "../components/Info.tsx";
-import { checkBlock, checkCheckpoint, fetchVerifier, parseAnswer, parseFoldAnswer, type BlockFields, type BlockPins, type CheckpointFields, type LoadedVerifier } from "./verifier.ts";
+import { checkBlock, checkCheckpoint, fetchVerifier, missingProofNote, ProofNotHeld, parseAnswer, parseFoldAnswer, type BlockFields, type BlockPins, type CheckpointFields, type LoadedVerifier } from "./verifier.ts";
 import { getCheckpoint, type CheckpointRef } from "../api.ts";
 import { STARK_MODULE_URL } from "./module-size.ts";
 
@@ -29,6 +29,10 @@ export interface VerifyPanelProps {
   now?: () => number;
   /** Fetches a STARK block's proof by its hash. The default downloads it from this explorer's `/api/proof/<sha256>`. */
   fetchProof?: (sha256: string) => Promise<Uint8Array>;
+  /** When the block became final on Canton (its record time, an ISO time), if the page knows it: it tells a block whose proof is still on its way to the archive from one the archive does not hold. */
+  finalAt?: string | null;
+  /** The wall clock in milliseconds, for that comparison. The default is `Date.now`. */
+  clock?: () => number;
   /**
    * The checkpoint that covers the block, when one does: once the block's own check has passed, the folded proof of its window is checked too. `foldRoot` is the fold key this
    * explorer's pins name for the window (null when they name none: the checkpoint is then not checked here).
@@ -50,7 +54,8 @@ type State =
   | { kind: "passed"; ms: number; txCount: number; blockHash: string; fold: Fold | null }
   | { kind: "failed"; ms: number; reason: string }
   | { kind: "otherBlock"; ms: number; provenHash: string }
-  | { kind: "error"; message: string };
+  | { kind: "error"; message: string }
+  | { kind: "noProof"; soon: boolean; text: string };
 
 const hex = (s: string) => s.replace(/^0x/i, "").toLowerCase();
 /** The page moved to another block while the check was going: it stops without a word. */
@@ -111,7 +116,7 @@ function transactions(n: number): string {
  * The "Verify this block in your browser" card. It runs the check the confirmers' sidecars run, on the record's proof, header and
  * transactions, and shows pass or fail with the check's own reason and how long it took here.
  */
-export function VerifyPanel({ block, blockHash, pins, proving, moduleUrl, starkModuleUrl = STARK_MODULE_URL, moduleSize, load, now = () => performance.now(), fetchProof, checkpoint = null, fetchCheckpoint = getCheckpoint }: VerifyPanelProps) {
+export function VerifyPanel({ block, blockHash, pins, proving, moduleUrl, starkModuleUrl = STARK_MODULE_URL, moduleSize, load, now = () => performance.now(), fetchProof, finalAt = null, clock = () => Date.now(), checkpoint = null, fetchCheckpoint = getCheckpoint }: VerifyPanelProps) {
   const [state, setState] = useState<State>({ kind: "idle" });
   // The check is downloaded once per panel. A failed download is dropped so that the next press tries again.
   const loaded = useRef<Record<"plonk" | "stark", Promise<LoadedVerifier> | null>>({ plonk: null, stark: null });
@@ -167,6 +172,7 @@ export function VerifyPanel({ block, blockHash, pins, proving, moduleUrl, starkM
       }
     } catch (e) {
       if (e instanceof Stale) return;
+      if (e instanceof ProofNotHeld) { if (run.current === mine) setState({ kind: "noProof", ...missingProofNote(finalAt, clock()) }); return; }
       if (run.current === mine) setState({ kind: "error", message: e instanceof Error ? e.message : String(e) });
     }
   }
@@ -247,6 +253,27 @@ export function VerifyPanel({ block, blockHash, pins, proving, moduleUrl, starkM
           <dt>This block is</dt><dd className="mono">0x{hex(blockHash)}</dd>
         </dl>
         <p className="small muted">{pinLine} {notChecked}</p>
+      </section>
+    );
+  }
+
+  if (state.kind === "noProof" && state.soon) {
+    // Not a fault: a proof reaches the public archive a few minutes after the block is final.
+    return (
+      <section className="card verify">
+        <div className="v-h"><h3>Verify this block in your browser</h3>{button("Try again", true)}</div>
+        <div className="v-res wait-res" role="status"><b>{state.text}</b></div>
+        <p className="small muted">The check did not run. Nothing is wrong with this block.</p>
+      </section>
+    );
+  }
+
+  if (state.kind === "noProof") {
+    return (
+      <section className="card verify v-fail">
+        <div className="v-h"><h3>Verify this block in your browser</h3>{button("Try again", false)}</div>
+        <div className="v-res bad-res" role="status"><Cross size={16} /><b>{state.text}</b></div>
+        <p>The check did not run, so nothing was found about this block's proof either way.</p>
       </section>
     );
   }

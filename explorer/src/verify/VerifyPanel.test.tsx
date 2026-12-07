@@ -7,7 +7,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { VerifyPanel, formatSize, formatTime, type VerifyPanelProps } from "./VerifyPanel.tsx";
-import type { BlockFields, Verifier } from "./verifier.ts";
+import { ProofNotHeld, type BlockFields, type Verifier } from "./verifier.ts";
 
 afterEach(cleanup);
 
@@ -535,5 +535,89 @@ describe("a block covered by a checkpoint", () => {
     expect(await screen.findByText("Passed.")).toBeInTheDocument();
     expect(screen.queryByText(/checkpoint/i)).not.toBeInTheDocument();
     expect(m.fold).not.toHaveBeenCalled();
+  });
+});
+
+describe("a STARK block whose proof the public archive does not hold yet", () => {
+  const SHA = "ab".repeat(32);
+  const PROOF = new Uint8Array([1, 2, 3, 4]);
+  const hash = nodeCreateHash("sha256").update(PROOF).digest("hex");
+  const starkBlock: BlockFields = { proofHex: "", proofSha256: hash, headerHex: "bb", txsHex: "cc" };
+  const pins = { programVK: VK, rootC: ROOT, file: "pins.txt", zisk: "1.4.0", kind: "stark" as const, keys: [{ programVK: VK, rootC: ROOT, zisk: "1.4.0", kind: "stark" as const, fromBlock: 5, untilBlock: null }] };
+  const NOW = Date.parse("2026-12-08T12:00:00.000Z");
+  const clock = () => NOW;
+  const minutesAgo = (m: number) => new Date(NOW - m * 60_000).toISOString();
+  const stark = () => {
+    const withKeys = vi.fn((_k: unknown, _p: Uint8Array | null, _l: string) => pass());
+    const verify: Verifier = Object.assign(vi.fn(() => "no the PLONK check must not run"), { withKeys });
+    return { withKeys, load: vi.fn(async () => ({ verify, bytes: 200_000 })) };
+  };
+  const SOON = "This block's proof is not in the public archive yet. Proofs reach it a few minutes after the block is final, so try again shortly.";
+
+  it("says the proof is on its way for a block that became final minutes ago, as no fault, and the check does not run", async () => {
+    const m = stark();
+    const fetchProof = vi.fn(async () => { throw new ProofNotHeld(); });
+    const { container } = panel({ block: starkBlock, pins, load: m.load, fetchProof, finalAt: minutesAgo(11), clock });
+    await userEvent.click(screen.getByRole("button", { name: "Verify" }));
+    expect(await screen.findByText(SOON)).toBeInTheDocument();
+    expect(screen.queryByText(/Could not run the check here/)).not.toBeInTheDocument();
+    expect(container.querySelector(".v-fail")).toBeNull();
+    expect(container.querySelector(".bad-res")).toBeNull();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+    expect(m.withKeys).not.toHaveBeenCalled();
+  });
+
+  it("Try again fetches the proof again, and a proof that has arrived passes", async () => {
+    const m = stark();
+    const fetchProof = vi.fn<(h: string) => Promise<Uint8Array>>()
+      .mockRejectedValueOnce(new ProofNotHeld())
+      .mockResolvedValueOnce(PROOF);
+    panel({ block: starkBlock, pins, load: m.load, fetchProof, finalAt: minutesAgo(5), clock });
+    await userEvent.click(screen.getByRole("button", { name: "Verify" }));
+    await screen.findByText(SOON);
+    expect(fetchProof).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Passed.")).toBeInTheDocument();
+    expect(fetchProof).toHaveBeenCalledTimes(2);
+    expect(fetchProof).toHaveBeenLastCalledWith(hash);
+    expect(m.load).toHaveBeenCalledTimes(1); // the module is not downloaded again
+    expect(screen.queryByText(SOON)).not.toBeInTheDocument();
+  });
+
+  it("Try again that finds the proof still missing says so again", async () => {
+    const fetchProof = vi.fn(async () => { throw new ProofNotHeld(); });
+    panel({ block: starkBlock, pins, load: stark().load, fetchProof, finalAt: minutesAgo(5), clock });
+    await userEvent.click(screen.getByRole("button", { name: "Verify" }));
+    await screen.findByText(SOON);
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(fetchProof).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText(SOON)).toBeInTheDocument();
+  });
+
+  it("keeps a clear 'the archive does not hold it' message for a block that has been final for over an hour, with no promise of a wait", async () => {
+    const m = stark();
+    const fetchProof = vi.fn(async () => { throw new ProofNotHeld(); });
+    const { container } = panel({ block: starkBlock, pins, load: m.load, fetchProof, finalAt: minutesAgo(61), clock });
+    await userEvent.click(screen.getByRole("button", { name: "Verify" }));
+    expect(await screen.findByText(/The public archive does not hold this block's proof\. This block has been final for over an hour, so this is a gap in the archive, not a delay\./)).toBeInTheDocument();
+    expect(screen.queryByText(/try again shortly/)).not.toBeInTheDocument();
+    expect(container.querySelector(".v-fail")).not.toBeNull();
+    expect(m.withKeys).not.toHaveBeenCalled();
+  });
+
+  it("does not promise a short wait when the page does not know the block's final time", async () => {
+    const fetchProof = vi.fn(async () => { throw new ProofNotHeld(); });
+    panel({ block: starkBlock, pins, load: stark().load, fetchProof, clock });
+    await userEvent.click(screen.getByRole("button", { name: "Verify" }));
+    expect(await screen.findByText(/not in the public archive yet\..*if this block is new, try again shortly/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+  });
+
+  it("leaves every other failure of the download as it was", async () => {
+    const fetchProof = vi.fn(async () => { throw new Error("The proof could not be downloaded (502)."); });
+    panel({ block: starkBlock, pins, load: stark().load, fetchProof, finalAt: minutesAgo(5), clock });
+    await userEvent.click(screen.getByRole("button", { name: "Verify" }));
+    expect(await screen.findByText(/Could not run the check here: The proof could not be downloaded \(502\)\./)).toBeInTheDocument();
+    expect(screen.queryByText(/try again shortly/)).not.toBeInTheDocument();
   });
 });

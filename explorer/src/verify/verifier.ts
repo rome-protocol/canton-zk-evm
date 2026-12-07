@@ -221,10 +221,25 @@ export async function sha256Hex(bytes: Uint8Array): Promise<string> {
   return Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** The route answered 404: the archive holds no proof for the hash (yet, or at all). Its message is the one the page always showed. */
+export class ProofNotHeld extends Error {
+  constructor() { super("The explorer does not hold this block's proof."); this.name = "ProofNotHeld"; }
+}
+
+/** How long after a block is final its proof is still taken to be on its way to the archive. Proofs reach it a few minutes after the block is final; past an hour a missing proof is a gap in the archive. */
+export const PROOF_GAP_AFTER_MS = 60 * 60 * 1000;
+/** What a page says for a proof the archive does not hold: `soon` is true when the block is recent (or its time is not known), so that trying again is worth it. `finalAt` is the time the block became final (an ISO time), `nowMs` the clock. */
+export function missingProofNote(finalAt: string | null | undefined, nowMs: number): { soon: boolean; text: string } {
+  const at = finalAt ? Date.parse(finalAt) : NaN;
+  if (Number.isNaN(at)) return { soon: true, text: "This block's proof is not in the public archive yet. Proofs reach it a few minutes after a block is final, so if this block is new, try again shortly." };
+  if (nowMs - at < PROOF_GAP_AFTER_MS) return { soon: true, text: "This block's proof is not in the public archive yet. Proofs reach it a few minutes after the block is final, so try again shortly." };
+  return { soon: false, text: "The public archive does not hold this block's proof. This block has been final for over an hour, so this is a gap in the archive, not a delay." };
+}
+
 /** Downloads a proof by its hash from this explorer's own route, up to the proof's size limit. It is not checked against the hash here: `checkBlock` does that. */
 export async function downloadProof(sha256: string, fetcher: typeof fetch = (...args) => fetch(...args)): Promise<Uint8Array> {
   const res = await fetcher(PROOF_ROUTE(sha256));
-  if (res.status === 404) throw new Error("The explorer does not hold this block's proof.");
+  if (res.status === 404) throw new ProofNotHeld();
   if (!res.ok) throw new Error(`The proof could not be downloaded (${res.status}).`);
   const declared = res.headers.get("content-length");
   if (declared !== null && /^\d+$/.test(declared) && Number(declared) > MAX_PROOF_BYTES) throw new Error("The proof is longer than a proof may be, so it was not downloaded.");
