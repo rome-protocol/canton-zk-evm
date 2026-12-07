@@ -219,7 +219,7 @@ describe("the shell", () => {
 
 describe("the header's links, folded into the menu when the row cannot hold them", () => {
   // jsdom lays nothing out: the widths the header measures (the header's room, the name, each link, the search slot) are set here, and the header's size change is signalled by hand.
-  const WIDTHS = { header: 1280, brand: 160, link: 80, slot: 210 };   // ten links of 80 px and the name and search box: 1170 px with the gaps counted as nil
+  const WIDTHS = { header: 1280, brand: 160, link: 80, slot: 210 };   // eleven links of 80 px and the name and search box: 1250 px with the gaps counted as nil
   let observed: (() => void)[] = [];
   const widths = { ...WIDTHS };
   const resize = async (header: number) => { widths.header = header; await act(async () => { observed.forEach((f) => f()); }); };
@@ -247,9 +247,9 @@ describe("the header's links, folded into the menu when the row cannot hold them
     await resize(1100);
     expect(header).toHaveClass("folded");
     // exactly as wide as the parts need: the row holds them (the check leaves a pixel of slack, so a rounding never wraps the last link)
-    await resize(1170);
+    await resize(1250);
     expect(header).toHaveClass("folded");
-    await resize(1171);
+    await resize(1251);
     expect(header).not.toHaveClass("folded");
   });
 
@@ -268,9 +268,9 @@ describe("the header's links, folded into the menu when the row cannot hold them
     fakeApi(() => ({ status: 200, body: status() }));
     renderApp("/");
     const header = screen.getByRole("banner");
-    await resize(960);   // 160 + 800 = 960, and a pixel of slack
+    await resize(1040);   // 160 + 880 = 1040, and a pixel of slack
     expect(header).toHaveClass("folded");
-    await resize(961);
+    await resize(1041);
     expect(header).not.toHaveClass("folded");
   });
 

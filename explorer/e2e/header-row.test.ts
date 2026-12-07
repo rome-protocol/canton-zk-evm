@@ -136,7 +136,7 @@ describe.skipIf(!dist)("the header's links, in a browser", () => {
     const o = await read(page);
     expect(o.drawn).toBe(true);
     expect(o.expanded).toBe("true");
-    expect(o.tops.length).toBe(10);   // a column in the open menu
+    expect(o.tops.length).toBe(11);   // a column in the open menu
     await page.keyboard.press("Tab");
     await page.click(".menu");
     expect((await read(page)).drawn).toBe(false);
@@ -204,7 +204,7 @@ describe.skipIf(!dist)("the header's links, in a browser", () => {
       const all = await links(page);
       await page.close();
       expect(o.drawn).toBe(true);
-      expect(o.tops.length).toBe(11);   // a column in the open menu
+      expect(o.tops.length).toBe(12);   // a column in the open menu
       for (const e of external) expect(all).toContainEqual(e);
       expect(o.pageScrolls).toBe(false);
     });

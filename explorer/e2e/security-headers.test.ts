@@ -15,7 +15,7 @@ const STATUS = {
   chainId: 770101, chainName: "Ostia", networkName: "DevNet", coin: { symbol: "tROME", decimals: 18 }, pins: { programVK: "0x" + "cd".repeat(32), rootC: "0x" + "cd".repeat(32), file: "session.txt" },
   ok: true, starting: false, problems: [], evm: true, canton: true, final: null, proving: null, latest: [], signers: null, faucet: { on: true }, publicRpc: true, indexHead: 1, indexLag: 0, deriveCursor: 1,
 };
-const PAGES = ["/", "/blocks", "/bridge", "/faucet", "/swaps", "/addresses", "/contracts", "/tokens", "/twins", "/legs", "/txs", "/canton", "/stats", "/about", "/docs/api", "/nothing-here"];
+const PAGES = ["/", "/blocks", "/bridge", "/faucet", "/swaps", "/addresses", "/contracts", "/tokens", "/twins", "/legs", "/txs", "/canton", "/stats", "/quantum-safe", "/about", "/docs/api", "/nothing-here"];
 
 describe.skipIf(!dist)("the security headers, in a browser", () => {
   let explorer: Server, outside: Server, browser: any, base = "", outsideBase = "";

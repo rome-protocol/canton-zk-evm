@@ -7,7 +7,7 @@ export const pick = <T extends object, K extends keyof T>(o: T, fields: readonly
 
 /** The fields of each answer, and of each object inside one. Nothing else is ever sent: the answers are built field by field, and the API field test holds every object to these lists. */
 export const FIELDS = {
-  status: ["chainId", "chainName", "networkName", "coin", "pins", "ok", "starting", "problems", "evm", "canton", "final", "proving", "latest", "signers", "faucet", "publicRpc", "proofRoute", "rpcMinTipWei", "ownTraffic", "swapUrl", "bridgeUrl", "notice", "notices", "indexHead", "indexLag", "deriveCursor", "chainInstance", "paidPath"],
+  status: ["chainId", "chainName", "networkName", "coin", "pins", "ok", "starting", "problems", "evm", "canton", "final", "proving", "latest", "signers", "faucet", "publicRpc", "proofRoute", "rpcMinTipWei", "ownTraffic", "swapUrl", "bridgeUrl", "quantumSafe", "notice", "notices", "indexHead", "indexLag", "deriveCursor", "chainInstance", "paidPath"],
   /** The paid path in /api/status, while the buy worker is on: the price and the least buy (Canton Coin, plain decimal text), the party to send to, and `open` or `sold out`. */
   paidPath: ["price", "minBuy", "party", "state"],
   coin: ["symbol", "decimals", "logo"],
@@ -95,7 +95,7 @@ export const REST_FIELDS = {
   /** `amount` is in the token's base units; `decimals` (null where the token's metadata is not held) says how to show it. */
   tokenMove: ["token", "amount", "tokenId", "standard", "decimals"],
   /** What is known of an address for showing it by name: nothing here is guessed, and an address nothing is known of has a null name and symbol. */
-  label: ["address", "name", "symbol", "kind", "standard", "decimals", "verified", "warning", "logo"],
+  label: ["address", "name", "symbol", "kind", "standard", "decimals", "verified", "warning", "logo", "accountType"],
   labels: ["items"],
   /** One transaction: what the pages already have, with the stage 2 fields (null until the block is derived), its place in its block, and the fee caps the sender signed. */
   txDetail: [...FIELDS.tx.filter((f) => f !== "logs"), "derived", "callCount", "revertReason", "index", "maxFeePerGas", "maxPriorityFeePerGas"],
@@ -126,7 +126,7 @@ export const REST_FIELDS = {
   /** The addresses list: the database's copy of the balance, as of `balanceBlock`. */
   addressItem: ["address", "kind", "balance", "balanceBlock", "txCount"],
   /** One address: the balance is reth's at the final head (`balanceBlock`); the counters, the times of the first and last block, the creation count, the funder and the kind are the database's. */
-  addressDetail: ["address", "kind", "balance", "balanceBlock", "sentCount", "receivedCount", "internalCount", "tokenTransferCount", "erc20TransferCount", "nftTransferCount", "firstSeenBlock", "firstSeenTimestamp", "lastActiveBlock", "lastActiveTimestamp", "createdCount", "createdCountCapped", "fundedBy", "token", "createdBy", "derived"],
+  addressDetail: ["address", "kind", "balance", "balanceBlock", "sentCount", "receivedCount", "internalCount", "tokenTransferCount", "erc20TransferCount", "nftTransferCount", "firstSeenBlock", "firstSeenTimestamp", "lastActiveBlock", "lastActiveTimestamp", "createdCount", "createdCountCapped", "fundedBy", "token", "createdBy", "quantumSafe", "accountType", "derived"],
   /** The first incoming transaction with value, when the index can say it funded the address. */
   funding: ["from", "txHash", "block", "timestamp", "value"],
   /** An address's internal calls: the call, and the transaction it is in. */
@@ -167,6 +167,23 @@ export const REST_FIELDS = {
   twinVault: ["address", "codeHash"],
   twinLine: ["token", "symbol", "name", "decimals", "supply", "vaultBalance", "matched", "locks", "releases", "through"],
   twinCanton: ["token", "symbol", "name", "decimals", "instrumentAdmin", "instrumentId", "custody", "custodyDecimals", "holdings", "openReceipts", "openPayouts", "supply", "supplyBlock", "matched", "ledgerOffset", "readAt"],
+  /** The Quantum Safe page: the chain's post-quantum deployment and what the indexer counted of its accounts and operations (`through` is the block they are counted to). */
+  quantum: ["through", "entryPoint", "factory", "validator", "bundlerUrl", "docsUrl", "makeUrl", "precompilesLiveSince", "precompiles", "accounts", "operations", "transactions"],
+  quantumPrecompile: ["address", "name", "baseGas", "perWordGas"],
+  quantumAccounts: ["count", "standard", "standardThrough", "quantumShare", "items"],
+  quantumAccount: ["account", "owner", "block", "timestamp", "txHash"],
+  quantumOperations: ["count", "succeeded", "last24h", "items"],
+  /** The transactions that carry an operation of a Quantum Safe account, against all of the chain's. */
+  quantumTransactions: ["withQuantum", "total", "share"],
+  quantumOperation: ["userOpHash", "sender", "success", "block", "timestamp", "txHash"],
+  /** What a transaction is signed with (`GET /api/txs/{hash}/signature`): the headline word, the transaction's own ECDSA signature, and the user operations of a `handleOps` bundle. */
+  signature: ["hash", "quantumSafe", "transaction", "bundle"],
+  signatureTransaction: ["scheme", "quantumSafe", "signer", "type", "yParity", "v", "r", "s"],
+  signatureBundle: ["entryPoint", "validator", "through", "operationCount", "truncated", "operations"],
+  signatureOperation: ["index", "sender", "quantumAccount", "createdHere", "scheme", "quantumSafe", "signatureBytes", "signature", "userOpHash", "checkedOnChain", "success"],
+  /** The precompiles the node serves (`GET /api/precompiles`). */
+  precompiles: ["items"],
+  precompile: ["address", "name", "what", "gas", "quantumSafe", "why", "status", "statusNote", "docsUrl"],
   /** The ERC-3643 view of an issuer's token (`EXPLORER_RWA`): its own state and its registries', and what their logs and calls say. Nothing here is personal data: wallets, identities and agents are public on the chain. */
   rwaView: [
     "token", "through", "kycProvider", "name", "symbol", "decimals", "totalSupply", "owner", "paused", "version", "onchainId", "identityRegistry", "claimTopics", "trustedIssuers", "compliance", "agents", "frozen", "forcedTransfers", "recoveries",

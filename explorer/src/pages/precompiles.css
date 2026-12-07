@@ -1,0 +1,9 @@
+/* the Precompiles page: the table, and the row a link points at. Colours come from the tokens in styles.css. */
+.pq-lead { margin: 0 0 16px; font-size: 15px; overflow-wrap: anywhere; }
+.pq-tbl td, .pq-tbl th { vertical-align: top; }
+.pq-tbl .pq-addr { white-space: nowrap; }
+.pq-tbl .pq-name { font-weight: 600; min-width: 150px; }
+.pq-tbl .pq-what, .pq-tbl .pq-yn { overflow-wrap: anywhere; min-width: 200px; }
+.pq-tbl .pq-gas { min-width: 140px; }
+.pq-tbl tr.pq-hit > * { background: var(--canton-tint); }
+.pq-tbl tr { scroll-margin-top: 80px; }

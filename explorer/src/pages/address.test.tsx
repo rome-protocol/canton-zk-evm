@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { screen, waitFor, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
@@ -41,6 +41,21 @@ describe("the address page: the head and the overview", () => {
     const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
     await user.click(within(screen.getByText(A).closest(".hl") as HTMLElement).getByRole("button", { name: "Copy" }));
     expect(write).toHaveBeenCalledWith(A);
+  });
+
+  it("labels the account Standard in its header, with a balloon that explains the three labels, and keeps the Account chip where the label is not known yet", async () => {
+    await open(addressDetail({ accountType: "standard" }));
+    expect(kind()).toHaveTextContent("Standard");
+    expect(kind()).toHaveAttribute("data-account-type", "standard");
+    const help = screen.getByRole("button", { name: "About the account labels" });
+    const note = document.getElementById(help.getAttribute("aria-describedby")!)!;
+    expect(note).toHaveTextContent("Quantum-safe: an account that only an ML-DSA-65 key can move");
+    expect(note).toHaveTextContent("Contract: an address that has code");
+    expect(note).toHaveTextContent("Standard: an ordinary account controlled by an ECDSA key");
+    cleanup();
+    await open(addressDetail({ accountType: null }));
+    expect(kind()).toHaveTextContent("Account");
+    expect(screen.queryByRole("button", { name: "About the account labels" })).toBeNull();
   });
 
   it("shows the balance in the chain's coin, read from reth at the final block, with every digit", async () => {

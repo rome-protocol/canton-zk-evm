@@ -9,6 +9,7 @@ import { MAX_HEAVY_PLACES } from "./rpc-heavy.ts";
 import { checkSource } from "./proof-route.ts";
 import { listLogoIds, parseTokenLogos, type TokenLogos } from "./token-logos.ts";
 import { parseRwa, RwaSettingError, type RwaConfig } from "./rwa/settings.ts";
+import { parseQuantum, QuantumSettingError, type QuantumDeployment } from "./quantum.ts";
 
 /** OWN_ADDRESSES: pairs "0x<40 hex>=name" separated by commas. A pair that is not one stops the server at start, with a message that names the setting. */
 export function ownAddresses(env: Record<string, string | undefined>): Record<string, string> {
@@ -91,6 +92,8 @@ export interface Config {
   logos: TokenLogos;
   /** The ERC-3643 view, its backing card and the ERC-3643 mark (EXPLORER_RWA, off by default) and the assets they cover (EXPLORER_RWA_ASSETS, see server/rwa/settings.ts). */
   rwa: RwaConfig;
+  /** The chain's post-quantum deployment, which the Quantum Safe page shows and the indexer counts (EXPLORER_QUANTUM, see server/quantum.ts): on where the chain has one unless it is set to 0; null when off. */
+  quantum: QuantumDeployment | null;
   /** A file with a notice for the pages (OSTIA_NOTICE_FILE, see server/notice.ts); null when not set, and then there is never a notice. */
   noticeFile: string | null;
   /** The builder's status file (PRODUCER_STATUS_FILE, see server/minimums.ts), read for the least a deposit may be; null when not set, and then there is no minimum. */
@@ -458,6 +461,16 @@ function rwaSettings(env: Env): RwaConfig {
   }
 }
 
+/** The Quantum Safe page's setting; a wrong one stops the server, naming it. */
+function quantumSettings(env: Env, chainId: number): QuantumDeployment | null {
+  try {
+    return parseQuantum(env, chainId);
+  } catch (e) {
+    if (e instanceof QuantumSettingError) throw new ConfigError(e.message);
+    throw e;
+  }
+}
+
 /** FAUCET_BLOCKED_ASNS: AS numbers of whole digits, 1 to 4294967295, separated by commas, each once. */
 function blockedAsns(env: Env): number[] {
   const raw = env.FAUCET_BLOCKED_ASNS;
@@ -538,16 +551,18 @@ export function loadConfig(env: Env = process.env, readFile: ReadFile = (p) => r
     throw new ConfigError(`RPC_HEAVY_CONCURRENCY + RPC_HEAVY_QUEUE must be at most ${MAX_HEAVY_PLACES} (they are ${heavyConcurrency + heavyQueue}): heavy calls would take the places that light calls need`);
   }
   if (!env.READER_PARTY) throw new ConfigError("READER_PARTY must be set to the Canton party id of the reader: the explorer reads Canton as that party only");
+  const chainId = whole(env, "CHAIN_ID", 770101, 1);
   return {
     host: env.EXPLORER_HOST || "127.0.0.1",
     port: whole(env, "EXPLORER_PORT", 8088, 1),
-    chainId: whole(env, "CHAIN_ID", 770101, 1),
+    chainId,
     chainName: env.CHAIN_NAME || "Ostia",
     networkName: env.NETWORK_NAME?.trim() || null,
     ownAddresses: ownAddresses(env),
     lostSince: lostSince(env),
     logos: parseTokenLogos(env.EXPLORER_TOKEN_LOGOS, console.error, logoIds(env)),
     rwa: rwaSettings(env),
+    quantum: quantumSettings(env, chainId),
     twinRegistryUrl: env.TWIN_REGISTRY_URL?.trim() ? url(env, "TWIN_REGISTRY_URL", "") : null,
     swapUrl: relatedAppUrl(env, "SWAP_URL"),
     bridgeUrl: relatedAppUrl(env, "BRIDGE_URL"),

@@ -39,6 +39,8 @@ export interface ApiStatus {
   /** The Ostia Swap site and the Ostia Bridge site, when this deployment names them (https addresses); null when it does not. Absent from a server older than this: read as null. */
   swapUrl?: string | null;
   bridgeUrl?: string | null;
+  /** True when this explorer has the Quantum Safe page (`GET /api/quantum`); the header links to it only then. Absent from a server older than this: read as false. */
+  quantumSafe?: boolean;
   /** The paid path, while the buy worker is on: what one coin costs in Canton Coin (`price`) and the least buy (`minBuy`), both plain decimal text, the party to send Canton Coin to, and whether the stock is `open` or `sold out`. Absent when the worker is off, and from a server older than this. */
   paidPath?: { price: string; minBuy: string; party: string; state: "open" | "sold out" };
   /** A message about planned work, set by the operators: its plain text and the ISO times it starts and ends. Null when there is none (or it has ended); absent from a server older than this. */
@@ -243,7 +245,11 @@ export type BlockFilter = "all" | "transactions" | "empty";
 export interface TokenMove { token: string; amount: string | null; tokenId: string | null; standard: string | null; decimals: number | null }
 export interface TokenMoves { count: number; more: boolean; first: TokenMove | null }
 /** What is known of an address for showing it by name (GET /api/labels): `kind` is null for an address the index holds nothing of; `amount`s of a token are in base units, shown with its `decimals`. */
+/** What an address is, by one rule everywhere: quantum-safe (an account only an ML-DSA key controls), else contract (it has code), else standard (an ordinary account an ECDSA key controls). */
+export type AccountType = "quantum-safe" | "contract" | "standard";
 export interface Label { address: string; name: string | null; symbol: string | null; kind: "token" | "contract" | "account" | null; standard: string | null; decimals: number | null; verified: boolean;
+  /** The address's label by the one rule; null where it is not known yet (a block above the one the Quantum Safe accounts are counted to), and then no label is shown. Absent in an older answer. */
+  accountType?: AccountType | null;
   /** A warning to show beside the name (a token that carries the symbol of one of Rome's own and is not it); null for any other address. */
   warning?: string | null;
   /** The path of the token's logo on this site; null or absent where it has none (a token with a warning never has one). */
@@ -323,6 +329,7 @@ export interface OpenApiDoc {
 }
 export const getOpenApi = async () => (await call("/api/openapi.json", [200])).body as OpenApiDoc;
 export const getTwins = async () => (await call("/api/twins", [200])).body as TwinsOverview;
+export const getQuantum = async () => (await call("/api/quantum", [200])).body as QuantumOverview;
 export const getStatsSummary = async (window: StatsWindow) => (await call(`/api/stats/summary?window=${window}`, [200])).body as StatsSummary;
 export const getStatsSeries = async (metric: StatsMetric, window: StatsWindow, step?: StatsSeries["step"]) =>
   (await call(`/api/stats/series?metric=${metric}&window=${window}${step ? `&step=${step}` : ""}`, [200])).body as StatsSeries;
@@ -475,6 +482,10 @@ export interface AddressDetail {
   /** Who sent it its first coin, null when the explorer cannot say (no such transaction held, the address was there before it, or a token transfer reached it first). */
   fundedBy: AddressFunding | null;
   token: { name: string | null; symbol: string | null; decimals: number | null } | null; createdBy: { txHash: string | null; block: number } | null; derived: boolean;
+  /** True when the post-quantum account factory made this address: its only signer is an ML-DSA-65 key. Absent from a server older than the Quantum Safe page: read as false. */
+  quantumSafe?: boolean;
+  /** The address's label by one rule everywhere (quantum-safe, contract or standard); null where it is not known yet. Absent from an older server. */
+  accountType?: AccountType | null;
 }
 export interface AddressInternalItem extends InternalCall { txHash: string; block: number; txIndex: number }
 export interface AddressTransferItem extends TokenTransfer { txHash: string; block: number; txIndex: number }
@@ -656,3 +667,56 @@ export interface RwaBacking {
 }
 export const getRwa = async (a: string) => (await call(`/api/rwa/${encodeURIComponent(a)}`, [200])).body as RwaView;
 export const getRwaBacking = async (a: string) => (await call(`/api/rwa/${encodeURIComponent(a)}/backing`, [200])).body as RwaBacking;
+
+/** A post-quantum signature check the chain has as a precompile: its gas is `baseGas` plus `perWordGas` for each 32-byte word of the message. */
+export interface QuantumPrecompile { address: string; name: string; baseGas: number; perWordGas: number }
+/** An account the post-quantum factory made, with the transaction that made it (null where the explorer has not stored it); `timestamp` is the block's time in seconds. */
+export interface QuantumAccount { account: string; owner: string; block: number; timestamp: number | null; txHash: string | null }
+/** An operation of such an account that the EntryPoint ran, with its transaction. */
+export interface QuantumOperation { userOpHash: string; sender: string; success: boolean; block: number; timestamp: number | null; txHash: string | null }
+/** The answer of `/api/quantum`: the chain's post-quantum deployment, and the accounts and operations the indexer counted up to the block `through` (null before its first pass). */
+export interface QuantumOverview {
+  through: number | null;
+  entryPoint: string; factory: string; validator: string; bundlerUrl: string; docsUrl: string; makeUrl: string;
+  precompiles: QuantumPrecompile[]; precompilesLiveSince: string;
+  /**
+   * `count` is the Quantum Safe accounts; `standard` the standard accounts (addresses that have sent at least one transaction: an ordinary account an ECDSA key controls), counted by the indexer to the block `standardThrough`
+   * and null until its first pass has reached the newest block; `quantumShare` the fraction of both together that is Quantum Safe, null where `standard` is null or both are 0.
+   */
+  accounts: { count: number; items: QuantumAccount[]; standard: number | null; standardThrough: number | null; quantumShare: number | null };
+  /** `last24h` is the operations in blocks of the last 24 hours. */
+  operations: { count: number; succeeded: number; last24h: number; items: QuantumOperation[] };
+  /** The transactions that carry at least one operation of a Quantum Safe account, against all of the chain's; `total` and `share` (a fraction) are null where the explorer cannot say the total. */
+  transactions: { withQuantum: number; total: number | null; share: number | null };
+}
+
+/** One user operation of a `handleOps` bundle, with the signature it carries. */
+export interface SignatureOperation {
+  index: number; sender: string;
+  /** True when the account factory made the sender; false when it did not; null when the index has not counted to this transaction's block yet. */
+  quantumAccount: boolean | null;
+  /** True when this very transaction made the account: its receipt holds the factory's AccountCreated event for the sender. */
+  createdHere: boolean;
+  /** `ML-DSA-65` for a Quantum Safe account whose signature has that scheme's size; null where the scheme is not known. */
+  scheme: "ML-DSA-65" | null; quantumSafe: boolean;
+  signatureBytes: number; signature: string;
+  userOpHash: string | null;
+  /** True when the EntryPoint wrote its event for the operation, which it does only after the account's validator accepted the signature. */
+  checkedOnChain: boolean;
+  /** Whether the operation's execution succeeded; null where there is no event. */
+  success: boolean | null;
+}
+/** What a transaction is signed with: its own ECDSA signature, and the operations of a bundle (null when the transaction is not a `handleOps` call on the chain's EntryPoint). */
+export interface TxSignature {
+  /** True when an operation carries an ML-DSA-65 signature from a Quantum Safe account; null (not known yet) when none does and an account is not counted yet. */
+  hash: string; quantumSafe: boolean | null;
+  transaction: { scheme: string; quantumSafe: false; signer: string; type: number; yParity: number | null; v: string; r: string; s: string };
+  bundle: { entryPoint: string; validator: string; through: number | null; operationCount: number; truncated: boolean; operations: SignatureOperation[] } | null;
+}
+export const getTxSignature = async (hash: string) => (await call(`/api/txs/${encodeURIComponent(hash)}/signature`, [200])).body as TxSignature;
+
+/** One precompile the node serves. `quantumSafe` is null for one that does no cryptography of its own. */
+export interface PrecompileRow {
+  address: string; name: string; what: string; gas: string; quantumSafe: boolean | null; why: string; status: "live" | "to be disabled"; statusNote: string | null; docsUrl: string;
+}
+export const getPrecompiles = async () => (await call("/api/precompiles", [200])).body as { items: PrecompileRow[] };

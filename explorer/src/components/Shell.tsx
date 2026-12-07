@@ -22,8 +22,8 @@ const DEFAULT_NAME = "Ostia";
  * the order is kept, and are drawn when their pages land. The API link is the page that describes the routes.
  */
 export const NAV: ReadonlyArray<readonly [path: string, label: string, built: boolean]> = [
-  ["/", "Home", true], ["/blocks", "Blocks", true], ["/txs", "Transactions", true], ["/contracts", "Contracts", true], ["/tokens", "Tokens", true],
-  ["/canton", "External calls", true], ["/stats", "Stats", true], ["/bridge", "Bridge", true], ["/faucet", "Faucet", true], ["/docs/api", "API", true],
+  ["/", "Home", true], ["/blocks", "Blocks", true], ["/txs", "Transactions", true], ["/contracts", "Contracts", true], ["/precompiles", "Precompiles", true], ["/tokens", "Tokens", true],
+  ["/canton", "External calls", true], ["/stats", "Stats", true], ["/quantum-safe", "Quantum Safe", true], ["/bridge", "Bridge", true], ["/faucet", "Faucet", true], ["/docs/api", "API", true],
 ];
 
 /** The page of the header that owns a detail route: a block is read under Blocks, a transaction under Transactions. A route no page of the header owns keeps nothing lit. */
@@ -141,7 +141,8 @@ function ShellBody({ children }: { children: ReactNode }) {
   const header = useRef<HTMLElement>(null);
   // The Swap and Bridge links are the deployment's own settings, shown only when the server names them.
   const swapUrl = status?.swapUrl ?? null, bridgeUrl = status?.bridgeUrl ?? null;
-  const folded = useFolded(header, [home, status?.chainName, status?.networkName, swapUrl, bridgeUrl]);
+  const quantum = status?.quantumSafe === true;
+  const folded = useFolded(header, [home, status?.chainName, status?.networkName, swapUrl, bridgeUrl, quantum]);
   useEffect(() => { if (!folded) setMenu(false); }, [folded]);
   // A link to a part of a page (the footer's wallet link) scrolls there once the page has drawn it, and again as the sections above it fill in
   // during the next two seconds, unless the reader has started to scroll.
@@ -174,7 +175,7 @@ function ShellBody({ children }: { children: ReactNode }) {
         </Link>
         <button type="button" className="menu" aria-label="Menu" aria-expanded={menu} aria-controls="pages" onClick={() => setMenu((m) => !m)}><Icon name={menu ? "cross" : "menu"} size={18} /></button>
         <nav id="pages" className={`nav${menu ? " open" : ""}`} aria-label="Pages">
-          {NAV.filter(([, , built]) => built).map(([to, label]) => {
+          {NAV.filter(([to, , built]) => built && (to !== "/quantum-safe" || quantum)).map(([to, label]) => {
             // The Bridge entry is the explorer's own address for the Bridge unless the build or the deployment names the site; Swap has no entry of its own and shows only when the deployment names it.
             const bridge = to === "/bridge" ? bridgeOrigin() !== null ? <BridgeLink key={to} className="navlink">{label}</BridgeLink> : bridgeUrl ? <AppLink key={to} href={bridgeUrl}>{label}</AppLink> : null : null;
             const entry = bridge ?? <Link key={to} to={to} className={`navlink${to === parent ? " active" : ""}`} aria-current={to === parent ? "page" : undefined}>{label}</Link>;

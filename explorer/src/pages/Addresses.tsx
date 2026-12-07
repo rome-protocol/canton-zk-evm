@@ -1,11 +1,13 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { getAddressList, type AddressListItem, type AddressSort } from "../api.ts";
+import { AccountTag } from "../components/AccountType.tsx";
 import { Amount } from "../components/Amount.tsx";
 import { ErrorCard, LoadingCard } from "../components/Cards.tsx";
 import { HashLink } from "../components/HashLink.tsx";
 import { Pager, usePaged } from "../components/Pager.tsx";
 import { count } from "../format.ts";
+import { useLabels, type Labels } from "../labels.ts";
 import { listPoll } from "../stats.ts";
 import { useStatus } from "../useStatus.ts";
 
@@ -13,10 +15,10 @@ const PER = 25;
 const SORTS: { id: AddressSort; label: string }[] = [{ id: "balance", label: "Balance" }, { id: "txs", label: "Transactions" }];
 const KIND = { account: "Account", contract: "Contract", token: "Token" } as const;
 
-function Row({ a, coin }: { a: AddressListItem; coin: { symbol: string; decimals: number; logo?: string | null } | undefined }) {
+function Row({ a, coin, labels }: { a: AddressListItem; coin: { symbol: string; decimals: number; logo?: string | null } | undefined; labels: Labels }) {
   return (
     <tr>
-      <td><HashLink value={a.address} to={`/${a.kind === "token" ? "token" : a.kind === "contract" ? "contract" : "address"}/${a.address}`} /></td>
+      <td><HashLink value={a.address} to={`/${a.kind === "account" ? "address" : a.kind}/${a.address}`} /><AccountTag type={labels.get(a.address)?.accountType} /></td>
       <td><span className="chip chip-kind">{KIND[a.kind]}</span></td>
       <td className="r">{a.balance === null ? <span className="muted" title="The explorer has not read this balance yet">—</span> : coin ? <Amount raw={a.balance} decimals={coin.decimals} symbol={coin.symbol} logo={coin.logo} /> : <span className="muted">…</span>}</td>
       <td>{a.balanceBlock === null ? <span className="muted">—</span> : <Link className="num" to={`/block/${a.balanceBlock}`}>block {a.balanceBlock}</Link>}</td>
@@ -31,6 +33,8 @@ export function Addresses() {
   const coin = useStatus().data?.coin;
   const p = usePaged(["addresses", sort], (before) => getAddressList(sort, before, PER), listPoll(false));
   const items = p.data?.items;
+  // One read of the labels for the whole page, never one per row.
+  const labels = useLabels(items?.map((a) => a.address) ?? []);
   return (
     <>
       <div className="ptitle">
@@ -47,7 +51,7 @@ export function Addresses() {
             <div className="scroll">
               <table className="tbl">
                 <thead><tr><th>Address</th><th>Kind</th><th className="r">Balance</th><th>As of</th><th className="r">Transactions</th></tr></thead>
-                <tbody>{items.map((a) => <Row key={a.address} a={a} coin={coin} />)}</tbody>
+                <tbody>{items.map((a) => <Row key={a.address} a={a} coin={coin} labels={labels} />)}</tbody>
               </table>
             </div>
           )}

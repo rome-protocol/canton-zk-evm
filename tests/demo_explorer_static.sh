@@ -51,6 +51,10 @@ has "$rpc" " -e RPC_RATE_PER_MINUTE=120" "the rate limit is passed on"
 has "$rpc" " -e RPC_HEAVY_CONCURRENCY=6" "the heavy-call cap is passed on"
 has "$rpc" " -e RPC_HEAVY_QUEUE=10" "the heavy-call queue is passed on"
 has "$rpc" " -e TRACKER_MAX=500" "the tracker's size is passed on"
+# The Quantum Safe page's off switch reaches both the API and the indexer, and only when it is set.
+quantum=$(EXPLORER_QUANTUM=0 dry start)
+[ "$(grep -cF -- " -e EXPLORER_QUANTUM=0" <<<"$quantum")" -ge 2 ] || fail "EXPLORER_QUANTUM is not passed to both the API and the indexer: $quantum"
+lacks "$start" "EXPLORER_QUANTUM" "no Quantum Safe switch is passed when none is set"
 # The proof route's settings reach the container when they are set, and only then.
 proof=$(PROOF_SOURCE='https://archive.example.org/leaf/{sha2}/{sha}' PROOF_ALLOW=192.0.2.1,2001:db8::1 dry start)
 has "$proof" " -e PROOF_SOURCE=https://archive.example.org/leaf/{sha2}/{sha}" "the proof source is passed on"

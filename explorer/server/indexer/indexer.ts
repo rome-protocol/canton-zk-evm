@@ -33,6 +33,9 @@ import type { ExportedRecord, RecordsHeader } from "./records.ts";
 import { REINDEX_KEY } from "./reindex.ts";
 import { registeredLegsHealth, registeredLegsOnce } from "./registered-legs.ts";
 import { twinTotalsOnce } from "./twin-totals.ts";
+import { quantumOnce } from "./quantum.ts";
+import { standardOnce } from "./standard-accounts.ts";
+import type { QuantumDeployment } from "../quantum.ts";
 import { checkLegs, legsOf, stage1, type Stage1Input } from "./stage1.ts";
 import { storeCheckpoints } from "./checkpoints.ts";
 
@@ -68,6 +71,10 @@ export interface IndexerOptions {
   auditMs?: number;
   /** How often `start` runs the stats rollups (design section 8), in milliseconds. Default 10 seconds. */
   rollupMs?: number;
+  /** The chain's post-quantum deployment (server/quantum.ts): with it, `start` counts the factory's accounts and the EntryPoint's operations for them (quantum.ts) every `quantumMs`. Left out or null, nothing is counted. */
+  quantum?: QuantumDeployment | null;
+  /** How often `start` counts the post-quantum accounts and operations, in milliseconds. Default 10 seconds. */
+  quantumMs?: number;
   /**
    * The custody read (the registered tokens and the gateway's holdings, as the gateway party sees them, at the offset of the newest indexed block, set against each token's supply at that block): a Ledger API client built for the gateway party
    * (a token of its own, with the right to read as it and nothing else). Left out, nothing is read and the table stays empty. `ms` is how often `start`
@@ -595,6 +602,23 @@ export function createIndexer(o: IndexerOptions) {
         for (let waited = 0; running && waited < rollupMs; waited += 50) await sleep(50);
       }
     };
+    // The post-quantum accounts and their operations are read from the logs stage 1 wrote, a batch of blocks at a time; a failure is logged once and the last rows stay.
+    const quantumMs = o.quantumMs ?? 10_000;
+    const quantumLoop = async () => {
+      let failing = "";
+      while (running && o.quantum) {
+        try {
+          while (running && (await quantumOnce(o.pool, o.quantum)).blocks > 0) { /* the next batch */ }
+          // The standard accounts (the Quantum Safe page's other half of the count) are counted the same way, from the first block, in batches.
+          while (running && (await standardOnce(o.pool)).blocks > 0) { /* the next batch */ }
+          failing = "";
+        } catch (e) {
+          if (failing !== (e as Error).message) log(`indexer (post-quantum accounts): ${(e as Error).message}`);
+          failing = (e as Error).message;
+        }
+        for (let waited = 0; running && waited < quantumMs; waited += 50) await sleep(50);
+      }
+    };
     // The custody is Canton's side only and never on the way of a block: a read that fails is logged, and the last rows stay with the time they were read at.
     const custodyMs = o.custody?.ms ?? 30_000;
     // Written into the custody rows, so the API holds them to the interval the indexer really runs at.
@@ -648,7 +672,7 @@ export function createIndexer(o: IndexerOptions) {
         for (let waited = 0; running && waited < custodyMs; waited += 50) await sleep(50);
       }
     };
-    const finished = Promise.all([...loops.map((l) => l()), checks(), balancesLoop(), journalLoop(), audits(), statsLoop(), custodyLoop()]);
+    const finished = Promise.all([...loops.map((l) => l()), checks(), balancesLoop(), journalLoop(), audits(), statsLoop(), quantumLoop(), custodyLoop()]);
     return async () => { stopRequested = true; running = false; await finished; };
   }
 
