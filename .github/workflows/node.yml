@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - uses: ./.github/actions/pinned-images
         with:
-          images: NODE_BUILD_IMAGE NODE_RUNTIME_IMAGE RETH_STOCK_IMAGE BUSYBOX_IMAGE
+          images: NODE_BUILD_IMAGE NODE_RUNTIME_IMAGE RETH_IMAGE RETH_STOCK_IMAGE BUSYBOX_IMAGE
       - name: The core crate's vectors are the file PINS records
         run: |
           set -a; . ./PINS; set +a
