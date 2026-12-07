@@ -1,0 +1,3 @@
+/* the account label beside an address: Quantum-safe, Contract or Standard. Colours come from the tokens in styles.css. */
+.atag { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid var(--line); border-radius: 999px; font-size: 11px; line-height: 17px; font-weight: 500; white-space: nowrap; vertical-align: baseline; color: var(--muted); background: var(--surface-2); }
+.atag-quantum-safe { color: var(--ok); background: var(--ok-tint); border-color: var(--ok-line); font-weight: 600; }

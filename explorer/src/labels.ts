@@ -81,7 +81,8 @@ export function useLabels(addresses: readonly (string | null | undefined)[]): La
       for (const l of parts.flat()) {
         const k = l.address.toLowerCase();
         // A label with a name, and an account (which has none), is kept. "The index holds nothing of it", and a contract not yet named, are true now and may not be once the block is final and indexed.
-        if (l.kind !== null && (labelName(l) !== null || l.kind === "account")) client.setQueryData(["label", k], l);
+        // A label whose account type is "not known yet" (null) is true now and may not be once the accounts are counted to its block, so it is read again; an older answer with no accountType is kept as before.
+        if (l.kind !== null && l.accountType !== null && (labelName(l) !== null || l.kind === "account")) client.setQueryData(["label", k], l);
         found.set(k, l);
       }
       return found;

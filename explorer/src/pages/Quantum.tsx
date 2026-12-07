@@ -5,6 +5,7 @@ import { ApiError, getAddressDetail, type QuantumAccount, type QuantumOperation,
 import { CardHead, ErrorCard, LoadingCard } from "../components/Cards.tsx";
 import { HashLink } from "../components/HashLink.tsx";
 import { Icon } from "../components/Icon.tsx";
+import { AccountTypeHelp } from "../components/AccountType.tsx";
 import { Info } from "../components/Info.tsx";
 import { count, dateTime, duration, short } from "../format.ts";
 import { useNow, useStatus } from "../useStatus.ts";
@@ -109,8 +110,16 @@ function Activity({ d }: { d: QuantumOverview }) {
   const share = transactions.share;
   return (
     <>
+      <div className="pq-tiles pq-tiles-3" role="group" aria-label="Accounts">
+        <div className="pq-tile"><span className="pq-k">Quantum-safe accounts</span><span className="pq-v">{count(accounts.count)}</span><span className="pq-s">made by the account factory</span></div>
+        <div className="pq-tile"><span className="pq-k">Standard accounts</span><span className="pq-v" data-standard={accounts.standard === null ? "unknown" : "known"}>{accounts.standard === null ? "—" : count(accounts.standard)}</span><span className="pq-s">{accounts.standard === null ? "the explorer has not counted them yet" : "have sent a transaction with an ECDSA key"}</span></div>
+        <div className="pq-tile"><span className="pq-k">Quantum-safe share</span><span className="pq-v" data-quantum-share={accounts.quantumShare === null ? "unknown" : "known"}>{accounts.quantumShare === null ? "—" : percent(accounts.quantumShare)}</span><span className="pq-s">{accounts.quantumShare === null ? "needs the standard accounts counted" : "of quantum-safe and standard accounts together"}</span></div>
+      </div>
+      <p className="pq-def muted small">
+        A <b>quantum-safe</b> account is one the account factory made: only an ML-DSA-65 key moves it. A <b>standard</b> account is an address that has sent at least one transaction: an ordinary account controlled by an ECDSA key (a contract, a quantum-safe account included, never sends a transaction itself).
+        {accounts.standardThrough !== null && <> Standard accounts are counted through block {count(accounts.standardThrough)}.</>} <AccountTypeHelp />
+      </p>
       <div className="pq-tiles" role="group" aria-label="Counts">
-        <div className="pq-tile"><span className="pq-k">Quantum accounts</span><span className="pq-v">{count(accounts.count)}</span><span className="pq-s">made by the account factory</span></div>
         <div className="pq-tile"><span className="pq-k">ML-DSA-signed operations</span><span className="pq-v">{count(operations.count)}</span><span className="pq-s">{count(operations.succeeded)} succeeded</span></div>
         <div className="pq-tile"><span className="pq-k">Operations, last 24 hours</span><span className="pq-v">{count(operations.last24h)}</span><span className="pq-s">by the block's time</span></div>
         <div className="pq-tile"><span className="pq-k">Share of all transactions</span><span className="pq-v" data-share={share === null ? "unknown" : "known"}>{share === null ? "—" : percent(share)}</span><span className="pq-s">{share === null ? "the explorer cannot say the total yet" : `${count(transactions.withQuantum)} of ${count(transactions.total!)} carry one`}</span></div>

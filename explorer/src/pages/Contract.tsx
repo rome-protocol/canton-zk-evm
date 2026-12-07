@@ -4,6 +4,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { ApiError, getAddressDetail, getContract, getToken, type AddressDetail, type ContractDetail } from "../api.ts";
 import { ago } from "../block-times.ts";
 import { AddressCell } from "../components/AddressCell.tsx";
+import { AccountTypeChip, AccountTypeHelp } from "../components/AccountType.tsx";
 import { ErrorCard, LoadingCard, unready } from "../components/Cards.tsx";
 import { HashLink } from "../components/HashLink.tsx";
 import { Icon } from "../components/Icon.tsx";
@@ -145,7 +146,8 @@ export function Contract({ addr: given }: { addr?: string } = {}) {
         <h1>Contract</h1>
         {c.standard && <span className="chip chip-kind">{c.standard}</span>}
         <span className={`chip ${c.verified ? "chip-final" : "chip-kind"}`}>{c.verified && <Icon name="check" size={12} />}{c.verified ? "Source code verified" : "Source code not verified"}</span>
-        {a?.quantumSafe && <Link className="chip chip-final" to="/quantum-safe" title="The post-quantum account factory made this account: only an ML-DSA-65 key moves it."><Icon name="check" size={12} />Quantum Safe account</Link>}
+        {(a?.accountType === "quantum-safe" || (a?.accountType === undefined && a?.quantumSafe)) && <AccountTypeChip type="quantum-safe" />}
+        {a?.accountType && <AccountTypeHelp />}
         {c.name && <span className="muted">{c.name}</span>}
         {tok?.warning && <Warn text={tok.warning} />}
       </div>

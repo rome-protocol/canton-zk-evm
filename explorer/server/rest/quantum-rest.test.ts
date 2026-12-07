@@ -11,7 +11,12 @@ const b = (n: number, len = 20) => Buffer.alloc(len, n);
 const hexOf = (n: number, len = 20) => "0x" + b(n, len).toString("hex");
 
 describe("the Quantum Safe counts, from the rows the indexer keeps", () => {
+  let standardRows: { key: string; value: string }[] = [{ key: "standard_accounts", value: "6" }, { key: "standard_accounts_block", value: "40" }, { key: "standard_accounts_ready", value: "1" }];
   const rows = (sql: string, values: unknown[]) => {
+    if (sql.includes("select key, value from meta")) {
+      expect(values).toEqual([["standard_accounts", "standard_accounts_block", "standard_accounts_ready"]]);
+      return standardRows;
+    }
     if (sql.includes("from meta")) return [{ value: "42" }];
     // The count of the last 24 hours is cut at the first block of that day by time, a day before `NOW`.
     if (sql.includes("from pq_ops where block_number >=")) {
@@ -38,7 +43,7 @@ describe("the Quantum Safe counts, from the rows the indexer keeps", () => {
   it("gives the block they are counted to, the counts and the newest of each with their transactions", async () => {
     expect(await rest.activity()).toEqual({
       through: 42,
-      accounts: { count: 2, items: [
+      accounts: { count: 2, standard: 6, standardThrough: 40, quantumShare: 0.25, items: [
         { account: hexOf(0xa2), owner: hexOf(0xb1), block: 40, timestamp: 1796650000, txHash: hexOf(0xf2, 32) },
         { account: hexOf(0xa1), owner: hexOf(0xb1), block: 30, timestamp: null, txHash: null },
       ] },
@@ -48,6 +53,25 @@ describe("the Quantum Safe counts, from the rows the indexer keeps", () => {
       ] },
       transactions: { withQuantum: 4, total: 100, share: 0.04 },
     });
+  });
+
+  it("gives no count of standard accounts, and no share, until its first pass has reached the newest block (a partial count is never given)", async () => {
+    standardRows = [{ key: "standard_accounts", value: "3" }, { key: "standard_accounts_block", value: "20" }];
+    const a = (await rest.activity()).accounts;
+    expect(a).toMatchObject({ count: 2, standard: null, standardThrough: null, quantumShare: null });
+    standardRows = [];
+    expect((await rest.activity()).accounts).toMatchObject({ standard: null, quantumShare: null });
+  });
+
+  it("has a share of 0 when no account is quantum-safe yet, and none where both counts are 0", async () => {
+    const make = (q: string, standard: string) => createQuantumRest(async (sql) => {
+      if (sql.includes("select key, value from meta")) return [{ key: "standard_accounts", value: standard }, { key: "standard_accounts_block", value: "9" }, { key: "standard_accounts_ready", value: "1" }];
+      if (sql.includes("from pq_accounts") && !sql.includes("order")) return [{ n: q }];
+      if (sql.includes("from meta")) return [{ value: "42" }];
+      return sql.includes("count(*)") ? [{ n: "0", ok: "0" }] : [];
+    });
+    expect((await make("0", "5").activity()).accounts).toMatchObject({ count: 0, standard: 5, quantumShare: 0 });
+    expect((await make("0", "0").activity()).accounts).toMatchObject({ count: 0, standard: 0, quantumShare: null });
   });
 
   it("says which of some addresses the factory made, and the block the accounts are counted to", async () => {
@@ -64,13 +88,13 @@ describe("the Quantum Safe counts, from the rows the indexer keeps", () => {
 
   it("says no block and no activity before the indexer has made its first pass", async () => {
     const empty = createQuantumRest(async (sql) => (sql.includes("count(*)") ? [{ n: "0", ok: "0" }] : []));
-    expect(await empty.activity()).toEqual({ through: null, accounts: { count: 0, items: [] }, operations: { count: 0, succeeded: 0, last24h: 0, items: [] }, transactions: { withQuantum: 0, total: null, share: null } });
+    expect(await empty.activity()).toEqual({ through: null, accounts: { count: 0, items: [], standard: null, standardThrough: null, quantumShare: null }, operations: { count: 0, succeeded: 0, last24h: 0, items: [] }, transactions: { withQuantum: 0, total: null, share: null } });
   });
 });
 
 describe("GET /api/quantum", () => {
   const deployment = quantumFor(770101)!;
-  const activity = { through: 42, accounts: { count: 1, items: [{ account: hexOf(0xa1), owner: hexOf(0xb1), block: 3, timestamp: 5, txHash: null }] }, operations: { count: 1, succeeded: 1, last24h: 1, items: [{ userOpHash: hexOf(7, 32), sender: hexOf(0xa1), success: true, block: 4, timestamp: 6, txHash: hexOf(0xf1, 32) }] }, transactions: { withQuantum: 1, total: 10, share: 0.1 } };
+  const activity = { through: 42, accounts: { count: 1, standard: 3, standardThrough: 40, quantumShare: 0.25, items: [{ account: hexOf(0xa1), owner: hexOf(0xb1), block: 3, timestamp: 5, txHash: null }] }, operations: { count: 1, succeeded: 1, last24h: 1, items: [{ userOpHash: hexOf(7, 32), sender: hexOf(0xa1), success: true, block: 4, timestamp: 6, txHash: hexOf(0xf1, 32) }] }, transactions: { withQuantum: 1, total: 10, share: 0.1 } };
   const routes = quantumRoutes({ quantum: { activity: async () => activity }, deployment, makeUrl: "https://swap.example/" });
   const get = async () => routes(["api", "quantum"], new URLSearchParams())!();
   const keys = (o: object) => Object.keys(o).sort();
@@ -111,7 +135,7 @@ describe("the Quantum Safe page in the API", () => {
     expect((await api("GET", "/api/status")).body).toMatchObject({ quantumSafe: true });
     const a = await api("GET", "/api/quantum");
     expect(a.status).toBe(200);
-    expect(a.body).toMatchObject({ through: null, entryPoint: quantumFor(770101)!.entryPoint, makeUrl: quantumFor(770101)!.makeUrl, accounts: { count: 0, items: [] }, operations: { last24h: 0 }, transactions: { withQuantum: 0, total: null, share: null } });
+    expect(a.body).toMatchObject({ through: null, entryPoint: quantumFor(770101)!.entryPoint, makeUrl: quantumFor(770101)!.makeUrl, accounts: { count: 0, items: [], standard: null, standardThrough: null, quantumShare: null }, operations: { last24h: 0 }, transactions: { withQuantum: 0, total: null, share: null } });
   });
 
   it("uses the Swap's own address for the button where the deployment names it", async () => {

@@ -10,6 +10,7 @@ import { createAccountRest } from "../rest/account-rest.ts";
 import { createQuantumRest } from "../rest/quantum-rest.ts";
 import { createIndexer, type Indexer } from "./indexer.ts";
 import { quantumOnce } from "./quantum.ts";
+import { standardOnce } from "./standard-accounts.ts";
 import { reindexRange } from "./reindex.ts";
 
 const FACTORY = "0x" + "f1".repeat(20), ENTRY = "0x" + "e1".repeat(20), VALIDATOR = "0x" + "c1".repeat(20);
@@ -116,6 +117,64 @@ describe.skipIf(!TEST_URL)("the post-quantum accounts and operations", () => {
       const accounts = createAccountRest(pool);
       expect((await accounts.address(A))?.quantumSafe).toBe(true);
       expect((await accounts.address(OTHER))?.quantumSafe).toBe(false);
+    });
+  });
+
+  it("counts the standard accounts (the addresses that have sent a transaction) once each, in batches from the first block, and gives a count only once it has reached the newest block", async () => {
+    await inDb(async (pool) => {
+      await setUp(pool, SHAPES);
+      const meta = async (key: string) => (await pool.query("select value from meta where key = $1", [key])).rows[0]?.value ?? null;
+      const senders = Number((await pool.query("select count(distinct from_address)::int as n from transactions")).rows[0].n);
+      expect(senders).toBeGreaterThan(0);
+      expect(await meta("standard_accounts")).toBeNull();
+      const sizes: number[] = [];
+      for (;;) {
+        const { blocks } = await standardOnce(pool, 4);
+        if (blocks === 0) break;
+        sizes.push(blocks);
+        // Not ready until the pass that reaches the newest block (the cursor starts at -1).
+        expect(await meta("standard_accounts_ready")).toBe(sizes.reduce((x, y) => x + y, -1) === 6 ? "1" : null);
+      }
+      // From the cursor -1: the first pass reads blocks 0 to 3, the next 4 to 6 (the chain's head is block 6).
+      expect(sizes.reduce((x, y) => x + y, 0)).toBe(7);
+      expect(await meta("standard_accounts")).toBe(String(senders));
+      expect(await meta("standard_accounts_block")).toBe("6");
+      // Nothing more to count, and nothing counted twice.
+      expect(await standardOnce(pool)).toEqual({ blocks: 0 });
+      expect(await meta("standard_accounts")).toBe(String(senders));
+      const asked = await createQuantumRest(query(pool)).activity();
+      expect(asked.accounts).toMatchObject({ standard: senders, standardThrough: 6 });
+    });
+  });
+
+  it("counts a sender once, in the pass of its first transaction, and adds only the new senders of a later pass", async () => {
+    await inDb(async (pool) => {
+      await setUp(pool, SHAPES);
+      const one = Buffer.from("aa".repeat(20), "hex"), two = Buffer.from("bb".repeat(20), "hex");
+      await pool.query("delete from transactions");
+      const add = (block: number, from: Buffer, idx: number) => pool.query(
+        `insert into transactions (block_number, tx_index, hash, type, from_address, nonce, value, gas_limit, effective_gas_price, gas_used, cumulative_gas_used, status, input, log_count)
+         values ($1, $2, $3, 2, $4, 0, 0, 21000, 1, 21000, 21000, 1, '\\x', 0)`,
+        [block, idx, Buffer.alloc(32, block * 16 + idx), from],
+      );
+      await add(1, one, 0); await add(2, one, 0); await add(2, two, 1); await add(4, one, 0); await add(5, two, 0);
+      await standardOnce(pool, 3);
+      expect((await pool.query("select value from meta where key = 'standard_accounts'")).rows[0].value).toBe("2");
+      await standardOnce(pool, 3);
+      expect((await pool.query("select value from meta where key = 'standard_accounts'")).rows[0].value).toBe("2");
+    });
+  });
+
+  it("forgets the standard accounts' count when a block is indexed again, and counts it again", async () => {
+    await inDb(async (pool) => {
+      const chain = await setUp(pool, SHAPES);
+      await quantumOnce(pool, DEPLOYMENT);
+      await standardOnce(pool);
+      const before = (await pool.query("select value from meta where key = 'standard_accounts'")).rows[0].value;
+      await reindexRange({ pool, reads: chain.reads, gateway: GATEWAY }, 2, 3);
+      expect((await pool.query("select key from meta where key like 'standard_accounts%'")).rows).toEqual([]);
+      await standardOnce(pool);
+      expect((await pool.query("select value from meta where key = 'standard_accounts'")).rows[0].value).toBe(before);
     });
   });
 

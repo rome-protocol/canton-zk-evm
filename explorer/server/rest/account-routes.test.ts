@@ -595,12 +595,46 @@ describe.skipIf(!TEST_URL)("the REST routes of accounts, contracts, tokens and l
     for (const l of body(a).items) same(l, F.label);
     // In the order asked, each address once.
     expect(body(a).items).toEqual([
-      { address: T1, name: "Test Token", symbol: "TT", kind: "token", standard: "ERC-20", decimals: 6, verified: false, warning: null, logo: null },
-      { address: K, name: "Vault", symbol: null, kind: "contract", standard: null, decimals: null, verified: true, warning: null, logo: null },
-      { address: T2, name: "Gadget", symbol: "GDG", kind: "token", standard: "ERC-1155", decimals: null, verified: false, warning: null, logo: null },
-      { address: nobody, name: null, symbol: null, kind: null, standard: null, decimals: null, verified: false, warning: null, logo: null },
-      { address: C, name: null, symbol: null, kind: "contract", standard: null, decimals: null, verified: false, warning: null, logo: null },
+      { address: T1, name: "Test Token", symbol: "TT", kind: "token", standard: "ERC-20", decimals: 6, verified: false, warning: null, logo: null, accountType: null },
+      { address: K, name: "Vault", symbol: null, kind: "contract", standard: null, decimals: null, verified: true, warning: null, logo: null, accountType: null },
+      { address: T2, name: "Gadget", symbol: "GDG", kind: "token", standard: "ERC-1155", decimals: null, verified: false, warning: null, logo: null, accountType: null },
+      { address: nobody, name: null, symbol: null, kind: null, standard: null, decimals: null, verified: false, warning: null, logo: null, accountType: null },
+      { address: C, name: null, symbol: null, kind: "contract", standard: null, decimals: null, verified: false, warning: null, logo: null, accountType: null },
     ]);
+  });
+
+  describe("the label of an address: quantum-safe, contract or standard", () => {
+    const through = (n: number | null) => n === null ? sql("delete from meta where key = 'quantum_block'") : sql("insert into meta (key, value) values ('quantum_block', $1) on conflict (key) do update set value = excluded.value", [String(n)]);
+    const types = async (...addresses: string[]) => (await createAccountRest(pool).labels(addresses)).map((l) => [l.address, l.accountType]);
+
+    it("has no label for an address that is not a Quantum Safe account while the accounts have not been counted at all", async () => {
+      await through(null);
+      expect(await types(B, T1, K, h(0x77))).toEqual([[B, null], [T1, null], [K, null], [h(0x77), null]]);
+    });
+
+    it("says standard for an account, contract for code, and nothing for what appeared above the counted block", async () => {
+      await through(2);
+      try {
+        // B was first seen in block 1 and has no code; T1 (a token) was made in block 2; T2 is a genesis contract; K was made in block 3, above the counted block 2; A shows a creation in block 3 too.
+        expect(await types(B, T1, T2, K, A, h(0x77))).toEqual([[B, "standard"], [T1, "contract"], [T2, "contract"], [K, null], [A, null], [h(0x77), null]]);
+        await through(3);
+        expect(await types(K, A)).toEqual([[K, "contract"], [A, "contract"]]);
+      } finally { await through(null); }
+    });
+
+    it("says quantum-safe for an account in pq_accounts, whatever else the index holds, and never for another", async () => {
+      await sql("insert into pq_accounts (account, owner, key_hash, block_number, tx_index, log_index) values ($1, $2, $3, 2, 0, 0)", [who(0xa3), who(0xa1), Buffer.alloc(32, 7)]);
+      try {
+        expect(await types(h(0xa3), B)).toEqual([[h(0xa3), "quantum-safe"], [B, null]]);
+        await through(2);
+        expect(await types(h(0xa3), B)).toEqual([[h(0xa3), "quantum-safe"], [B, "standard"]]);
+        expect(body(await get(`/api/addresses/${h(0xa3)}`))).toMatchObject({ quantumSafe: true, accountType: "quantum-safe" });
+        expect(body(await get(`/api/addresses/${B}`))).toMatchObject({ quantumSafe: false, accountType: "standard" });
+        expect(body(await get(`/api/addresses/${T1}`))).toMatchObject({ accountType: "contract" });
+        expect(body(await get(`/api/addresses/${K}`))).toMatchObject({ accountType: null });
+        same(body(await get(`/api/addresses/${B}`)), F.addressDetail);
+      } finally { await through(null); await sql("delete from pq_accounts"); }
+    });
   });
 
   it("calls an address an account only when the index holds it, and a contract a final creation names even before stage 2 derives it", async () => {

@@ -4,6 +4,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { getAddress, getBlockSummary, getTx, getTxDetail, getTxSignature, getTxTransfers, type BlockSummary, type ApiStatus, type ApiTx, type ApiTxDetail, type ApiTxSeen, type ApiTxUnseen, type TxSignature } from "../api.ts";
 import { AddressCell, addressPath } from "../components/AddressCell.tsx";
+import { AccountTag } from "../components/AccountType.tsx";
 import { Amount } from "../components/Amount.tsx";
 import { usePaged } from "../components/Pager.tsx";
 import { unready } from "../components/Cards.tsx";
@@ -174,10 +175,11 @@ function FeeFacts({ t, coin, block, detail }: { t: ApiTxSeen; coin: Coin | undef
 function Facts({ t, coin, detail, block, read, head }: { t: ApiTxSeen; coin: Coin | undefined; detail: Detail; block: BlockSummary | undefined; read: BlockRead; head: number | undefined }) {
   const waiting = t.status === "waiting";
   // A named contract or token is shown by its name with a check, and its address still in full; one the index holds no name of is the address, with the server's own word for a token.
-  const toLabel = useLabels([t.to]).get(t.to);
+  const labels = useLabels([t.from, t.to, t.created]);
+  const toLabel = labels.get(t.to);
   const to = t.to && (labelName(toLabel)
     ? <span className="to-named"><AddressCell address={t.to} label={toLabel} /> <HashLink value={t.to} to={addressPath(t.to, toLabel)} full /></span>
-    : <><HashLink value={t.to} to={precompilePath(t.to) ?? (t.toToken ? `/token/${t.to}` : `/address/${t.to}`)} full />{t.toToken && <span className="tag">{t.toToken}, a token</span>}</>);
+    : <><HashLink value={t.to} to={precompilePath(t.to) ?? (t.toToken ? `/token/${t.to}` : `/address/${t.to}`)} full />{t.toToken && <span className="tag">{t.toToken}, a token</span>}<AccountTag type={toLabel?.accountType} /></>);
   const index = detail.data?.index ?? null;
   const finalAt = block?.canton?.recordTime;
   return (
@@ -191,9 +193,9 @@ function Facts({ t, coin, detail, block, read, head }: { t: ApiTxSeen; coin: Coi
         </Item>
         <Item label="Block"><BlockItem t={t} head={t.status === "final" ? head : undefined} /></Item>
         <TimeItem t={t} block={block} read={read} />
-        <Item label="From"><HashLink value={t.from} to={`/address/${t.from}`} full /></Item>
+        <Item label="From"><HashLink value={t.from} to={`/address/${t.from}`} full /><AccountTag type={labels.get(t.from)?.accountType} /></Item>
         <Item label="To">{to || <span className="muted">none, this transaction created a contract</span>}</Item>
-        {t.created && <Item label="Created contract"><HashLink value={t.created} to={`/address/${t.created}`} full /></Item>}
+        {t.created && <Item label="Created contract"><HashLink value={t.created} to={`/address/${t.created}`} full /><AccountTag type={labels.get(t.created)?.accountType} /></Item>}
         <TransfersItem t={t} waiting={waiting} />
         <Item label="Value"><InCoin raw={t.value} coin={coin} /></Item>
         <Item label="Transaction fee">

@@ -21,7 +21,7 @@ export const quantumOverview = (over: Partial<QuantumOverview> = {}): QuantumOve
   accounts: { count: 2, items: [
     { account: addr(0xa2), owner: addr(0xb1), block: 20, timestamp: 1796650000, txHash: hash(0xf2) },
     { account: addr(0xa1), owner: addr(0xb2), block: 10, timestamp: null, txHash: null },
-  ] },
+  ], standard: 6, standardThrough: 21, quantumShare: 0.25 },
   operations: { count: 3, succeeded: 2, last24h: 2, items: [
     { userOpHash: hash(0x07), sender: addr(0xa2), success: true, block: 21, timestamp: 1796650008, txHash: hash(0xf3) },
     { userOpHash: hash(0x06), sender: addr(0xa1), success: false, block: 15, timestamp: 1796649000, txHash: hash(0xf1) },
@@ -177,13 +177,39 @@ describe("the Quantum Safe page: the activity", () => {
   it("counts the quantum accounts, the ML-DSA-signed operations (and the last 24 hours) and their share of all transactions, through the block counted to", async () => {
     await open();
     const counts = await screen.findByRole("group", { name: "Counts" });
-    expect(within(counts).getByText("Quantum accounts").nextElementSibling).toHaveTextContent("2");
     expect(within(counts).getByText("ML-DSA-signed operations").nextElementSibling).toHaveTextContent("3");
     expect(within(counts).getByText("ML-DSA-signed operations").parentElement).toHaveTextContent("2 succeeded");
     expect(within(counts).getByText("Operations, last 24 hours").nextElementSibling).toHaveTextContent("2");
     expect(within(counts).getByText("Share of all transactions").nextElementSibling).toHaveTextContent("0.25%");
     expect(within(counts).getByText("Share of all transactions").parentElement).toHaveTextContent("3 of 1,200 carry one");
     expect(screen.getByText("through block 21")).toBeInTheDocument();
+  });
+
+  it("counts the quantum-safe accounts against the standard accounts, with the share of both together, says what a standard account is, and the block it is counted to", async () => {
+    await open();
+    const accounts = await screen.findByRole("group", { name: "Accounts" });
+    expect(within(accounts).getByText("Quantum-safe accounts").nextElementSibling).toHaveTextContent("2");
+    expect(within(accounts).getByText("Standard accounts").nextElementSibling).toHaveTextContent("6");
+    expect(within(accounts).getByText("Quantum-safe share").nextElementSibling).toHaveTextContent("25.0%");
+    expect(within(accounts).getByText("Quantum-safe share").parentElement).toHaveTextContent("of quantum-safe and standard accounts together");
+    const def = document.querySelector(".pq-def")!;
+    expect(def).toHaveTextContent("A standard account is an address that has sent at least one transaction: an ordinary account controlled by an ECDSA key");
+    expect(def).toHaveTextContent("Standard accounts are counted through block 21.");
+    // the three labels are explained in a balloon that leads to the Swap's Quantum Safe page
+    const help = screen.getByRole("button", { name: "About the account labels" });
+    expect(help).toBeInTheDocument();
+    expect(document.getElementById(help.getAttribute("aria-describedby")!)).toHaveTextContent("Quantum-safe: an account that only an ML-DSA-65 key can move");
+    expect(document.getElementById(help.getAttribute("aria-describedby")!)!.querySelector("a")).toHaveAttribute("href", "https://swap.ostia.testnet.romeprotocol.xyz/quantum-safe");
+  });
+
+  it("gives no count of standard accounts and no share until the explorer has counted them, and never a partial number", async () => {
+    await open({ quantum: { accounts: { count: 2, items: [], standard: null, standardThrough: null, quantumShare: null } } });
+    const accounts = await screen.findByRole("group", { name: "Accounts" });
+    expect(within(accounts).getByText("Quantum-safe accounts").nextElementSibling).toHaveTextContent("2");
+    expect(within(accounts).getByText("Standard accounts").nextElementSibling).toHaveTextContent("—");
+    expect(within(accounts).getByText("Standard accounts").parentElement).toHaveTextContent("has not counted them yet");
+    expect(within(accounts).getByText("Quantum-safe share").nextElementSibling).toHaveTextContent("—");
+    expect(document.querySelector(".pq-def")).not.toHaveTextContent("counted through block");
   });
 
   it("gives no share where the explorer cannot say the chain's total, and a share too small to see as less than 0.01%", async () => {
@@ -221,7 +247,7 @@ describe("the Quantum Safe page: the activity", () => {
   });
 
   it("says plainly that nothing has happened yet", async () => {
-    await open({ quantum: { through: null, accounts: { count: 0, items: [] }, operations: { count: 0, succeeded: 0, last24h: 0, items: [] } } });
+    await open({ quantum: { through: null, accounts: { count: 0, items: [], standard: null, standardThrough: null, quantumShare: null }, operations: { count: 0, succeeded: 0, last24h: 0, items: [] } } });
     expect(await screen.findByText("No Quantum Safe account has been made yet.")).toBeInTheDocument();
     expect(screen.getByText("No operation of a Quantum Safe account has run yet.")).toBeInTheDocument();
     expect(screen.queryByText(/through block/)).toBeNull();
@@ -274,7 +300,9 @@ describe("the home page's summary", () => {
   it("gives the accounts, the ML-DSA-signed operations with the last 24 hours, and the share of all transactions, and links the page", async () => {
     await open({}, "/");
     const card = within(await screen.findByRole("region", { name: "Quantum Safe" }));
-    expect(card.getByText("Quantum accounts").nextElementSibling).toHaveTextContent("2");
+    expect(card.getByText("Quantum-safe accounts").nextElementSibling).toHaveTextContent("2");
+    expect(card.getByText("Standard accounts").nextElementSibling).toHaveTextContent("6");
+    expect(card.getByText("Quantum-safe share").nextElementSibling).toHaveTextContent("25.0% · of both together");
     expect(card.getByText("ML-DSA-signed operations").nextElementSibling).toHaveTextContent("3 · 2 in 24 h");
     expect(card.getByText("Share of all transactions").nextElementSibling).toHaveTextContent("0.25%");
     expect(card.getByRole("link", { name: "Details" })).toHaveAttribute("href", "/quantum-safe");

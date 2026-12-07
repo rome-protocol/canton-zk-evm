@@ -245,7 +245,11 @@ export type BlockFilter = "all" | "transactions" | "empty";
 export interface TokenMove { token: string; amount: string | null; tokenId: string | null; standard: string | null; decimals: number | null }
 export interface TokenMoves { count: number; more: boolean; first: TokenMove | null }
 /** What is known of an address for showing it by name (GET /api/labels): `kind` is null for an address the index holds nothing of; `amount`s of a token are in base units, shown with its `decimals`. */
+/** What an address is, by one rule everywhere: quantum-safe (an account only an ML-DSA key controls), else contract (it has code), else standard (an ordinary account an ECDSA key controls). */
+export type AccountType = "quantum-safe" | "contract" | "standard";
 export interface Label { address: string; name: string | null; symbol: string | null; kind: "token" | "contract" | "account" | null; standard: string | null; decimals: number | null; verified: boolean;
+  /** The address's label by the one rule; null where it is not known yet (a block above the one the Quantum Safe accounts are counted to), and then no label is shown. Absent in an older answer. */
+  accountType?: AccountType | null;
   /** A warning to show beside the name (a token that carries the symbol of one of Rome's own and is not it); null for any other address. */
   warning?: string | null;
   /** The path of the token's logo on this site; null or absent where it has none (a token with a warning never has one). */
@@ -480,6 +484,8 @@ export interface AddressDetail {
   token: { name: string | null; symbol: string | null; decimals: number | null } | null; createdBy: { txHash: string | null; block: number } | null; derived: boolean;
   /** True when the post-quantum account factory made this address: its only signer is an ML-DSA-65 key. Absent from a server older than the Quantum Safe page: read as false. */
   quantumSafe?: boolean;
+  /** The address's label by one rule everywhere (quantum-safe, contract or standard); null where it is not known yet. Absent from an older server. */
+  accountType?: AccountType | null;
 }
 export interface AddressInternalItem extends InternalCall { txHash: string; block: number; txIndex: number }
 export interface AddressTransferItem extends TokenTransfer { txHash: string; block: number; txIndex: number }
@@ -673,7 +679,11 @@ export interface QuantumOverview {
   through: number | null;
   entryPoint: string; factory: string; validator: string; bundlerUrl: string; docsUrl: string; makeUrl: string;
   precompiles: QuantumPrecompile[]; precompilesLiveSince: string;
-  accounts: { count: number; items: QuantumAccount[] };
+  /**
+   * `count` is the Quantum Safe accounts; `standard` the standard accounts (addresses that have sent at least one transaction: an ordinary account an ECDSA key controls), counted by the indexer to the block `standardThrough`
+   * and null until its first pass has reached the newest block; `quantumShare` the fraction of both together that is Quantum Safe, null where `standard` is null or both are 0.
+   */
+  accounts: { count: number; items: QuantumAccount[]; standard: number | null; standardThrough: number | null; quantumShare: number | null };
   /** `last24h` is the operations in blocks of the last 24 hours. */
   operations: { count: number; succeeded: number; last24h: number; items: QuantumOperation[] };
   /** The transactions that carry at least one operation of a Quantum Safe account, against all of the chain's; `total` and `share` (a fraction) are null where the explorer cannot say the total. */

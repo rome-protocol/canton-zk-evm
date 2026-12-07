@@ -50,6 +50,8 @@ export interface AddressDetail {
   token: { name: string | null; symbol: string | null; decimals: number | null } | null; createdBy: { txHash: string | null; block: number } | null;
   /** True when the post-quantum account factory made this address (a row of `pq_accounts`, counted by the indexer): its only signer is an ML-DSA-65 key. */
   quantumSafe: boolean;
+  /** The address's one label: quantum-safe, contract or standard; null where it is not known yet (see AccountType). */
+  accountType: AccountType | null;
 }
 export interface AddressInternalItem {
   txHash: string; block: number; txIndex: number; traceAddress: number[]; callType: string; from: string; to: string | null; value: string; gas: number | null; gasUsed: number | null;
@@ -130,8 +132,20 @@ export interface TwinSupply { supply: string; vaultBalance: string | null; locks
 export interface TokenDetail extends TokenItem { totalSupplyBlock: number | null; balanceMode: string; canton: CantonCustody | null; twin: TwinSupply | null }
 export interface HolderItem { holder: string; tokenId: string; value: string; updatedBlock: number }
 export interface LegListItem { block: number; txHash: string | null; legIndex: number; txIndex: number; logIndex: number; kind: string; gateway: string | null; twin: "lock" | "release" | null; legId: string; token: string; account: string; amount: string; party: string | null }
-/** What is known of an address for showing it by name; a null name is a name nothing holds, and `kind` is "account" for an address no contract or token row names. */
-export interface LabelItem { address: string; name: string | null; symbol: string | null; kind: "token" | "contract" | "account" | null; standard: string | null; decimals: number | null; verified: boolean; warning: string | null; logo: string | null }
+/**
+ * What an address is, by one rule everywhere: "quantum-safe" when it is in `pq_accounts` (an account only an ML-DSA key controls), else "contract" when it has code, else "standard" (an ordinary account an ECDSA key controls).
+ * Null where it is not known yet: the address, or its code, first appeared in a block above the one the post-quantum accounts are counted to (`through`; null before the first pass or where the chain has no such page),
+ * so the index cannot yet tell a Quantum Safe account from another contract. A wrong label is worse than none.
+ */
+export type AccountType = "quantum-safe" | "contract" | "standard";
+export function accountTypeOf(x: { quantumSafe: boolean; code: boolean; block: number | null; through: number | null }): AccountType | null {
+  if (x.quantumSafe) return "quantum-safe";
+  if (x.through === null || x.block === null || x.block > x.through) return null;
+  return x.code ? "contract" : "standard";
+}
+
+/** What is known of an address for showing it by name; a null name is a name nothing holds, and `kind` is "account" for an address no contract or token row names. `accountType` is the one three-way label (see AccountType). */
+export interface LabelItem { address: string; name: string | null; symbol: string | null; kind: "token" | "contract" | "account" | null; standard: string | null; decimals: number | null; verified: boolean; warning: string | null; logo: string | null; accountType: AccountType | null }
 export interface NameMatch { kind: "token" | "contract"; name: string | null; symbol: string | null; address: string; warning: string | null; logo: string | null }
 
 export type AccountRest = ReturnType<typeof createAccountRest>;
@@ -195,18 +209,31 @@ export function createAccountRest(pool: Pool, own: Readonly<Record<string, strin
   async function labels(addresses: string[]): Promise<LabelItem[]> {
     const rows = await query(
       `select q.address, tk.name as token_name, tk.symbol, tk.standard, tk.decimals, c.name as contract_name, (c.verified_source is not null) as verified, tk.address is not null as is_token, c.address is not null as is_contract,
-         ad.address is not null as is_seen, ad.is_contract as seen_contract,
-         exists (select 1 from transactions t where t.created_contract = q.address) as is_created
+         ad.address is not null as is_seen, ad.is_contract as seen_contract, c.origin, c.creation_block, ad.first_seen_block,
+         exists (select 1 from transactions t where t.created_contract = q.address) as is_created,
+         (select min(t.block_number) from transactions t where t.created_contract = q.address) as created_block,
+         exists (select 1 from pq_accounts pq where pq.account = q.address) as quantum_safe,
+         (select value from meta where key = 'quantum_block') as quantum_through
        from unnest($1::bytea[]) with ordinality as q(address, ord) left join contracts c on c.address = q.address left join tokens tk on tk.address = q.address left join addresses ad on ad.address = q.address
        order by q.ord`,
       [addresses.map(bytes)],
     );
     // A kind is only said where the database holds it: a token, a contract (derived, or named by a final creation that stage 2 has not reached), an address it has seen. Else null.
-    const items = rows.map((r): LabelItem => ({
-      address: hex(r.address), name: r.token_name ?? r.contract_name, symbol: r.symbol,
-      kind: r.is_token ? "token" : r.is_contract || r.seen_contract || r.is_created ? "contract" : r.is_seen ? "account" : null,
-      standard: r.standard, decimals: num(r.decimals), verified: r.verified === true, warning: warningOf(hex(r.address)), logo: r.is_token ? logoOf(hex(r.address)) : null,
-    }));
+    const items = rows.map((r): LabelItem => {
+      let kind: LabelItem["kind"] = null;
+      if (r.is_token) kind = "token";
+      else if (r.is_contract || r.seen_contract || r.is_created) kind = "contract";
+      else if (r.is_seen) kind = "account";
+      // The block the address's status rests on: where its code first appeared (a genesis contract: block 0), or where it was first seen.
+      const code = kind !== null && kind !== "account";
+      const block = code ? (r.origin === "genesis" ? 0 : num(r.creation_block) ?? num(r.created_block) ?? num(r.first_seen_block)) : num(r.first_seen_block);
+      const quantumSafe = r.quantum_safe === true;
+      return {
+        address: hex(r.address), name: r.token_name ?? r.contract_name, symbol: r.symbol, kind,
+        standard: r.standard, decimals: num(r.decimals), verified: r.verified === true, warning: warningOf(hex(r.address)), logo: r.is_token ? logoOf(hex(r.address)) : null,
+        accountType: kind === null && !quantumSafe ? null : accountTypeOf({ quantumSafe, code, block, through: num(r.quantum_through) }),
+      };
+    });
     // An address Rome names as its own test or load account is an account with that name, unless the index says it is a token or a contract (the index's name stays then).
     return items.map((l) => { const mine = l.kind === null || l.kind === "account" ? own[l.address] : undefined; return mine ? { ...l, name: mine, kind: "account" } : l; });
   }
@@ -225,7 +252,7 @@ export function createAccountRest(pool: Pool, own: Readonly<Record<string, strin
     // genesis balance, a call inside another transaction) was funded some other way, which this index does not hold. The times are those of the blocks of the counters.
     const [r] = await query(
       `select ad.sent_count, ad.received_count, ad.internal_count, ad.token_transfer_count, ad.first_seen_block, ad.last_active_block, ad.is_contract,
-         exists (select 1 from pq_accounts pq where pq.account = q.address) as quantum_safe, tk.address is not null as is_token, tk.name, tk.symbol, tk.decimals, c.address is not null as has_contract, c.creation_block,
+         exists (select 1 from pq_accounts pq where pq.account = q.address) as quantum_safe, (select value from meta where key = 'quantum_block') as quantum_through, c.origin, tk.address is not null as is_token, tk.name, tk.symbol, tk.decimals, c.address is not null as has_contract, c.creation_block,
          (select t.hash from transactions t where t.block_number = c.creation_block and t.tx_index = c.creation_tx_index) as creation_tx,
          (select extract(epoch from b.timestamp)::bigint from blocks b where b.number = ad.first_seen_block) as first_ts,
          (select extract(epoch from b.timestamp)::bigint from blocks b where b.number = ad.last_active_block) as last_ts,
@@ -247,6 +274,10 @@ export function createAccountRest(pool: Pool, own: Readonly<Record<string, strin
       token: r.is_token ? { name: r.name, symbol: r.symbol, decimals: num(r.decimals) } : null,
       createdBy: r.creation_block === null || r.creation_block === undefined ? null : { txHash: hexOrNull(r.creation_tx), block: Number(r.creation_block) },
       quantumSafe: r.quantum_safe === true,
+      accountType: accountTypeOf({
+        quantumSafe: r.quantum_safe === true, code: !!(r.is_token || r.is_contract || r.has_contract), through: num(r.quantum_through),
+        block: r.is_token || r.is_contract || r.has_contract ? (r.origin === "genesis" ? 0 : num(r.creation_block) ?? num(r.first_seen_block)) : num(r.first_seen_block),
+      }),
     };
   }
 

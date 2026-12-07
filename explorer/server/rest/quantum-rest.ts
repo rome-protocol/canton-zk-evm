@@ -3,6 +3,7 @@
  * the transaction it is in. Everything is read from what the indexer keeps (`pq_accounts`, `pq_ops`, counted from the logs by server/indexer/quantum.ts); no chain or ledger is read here, and nothing here writes.
  */
 import { hex, hexOrNull } from "./chain-rest.ts";
+import { STANDARD_BLOCK_KEY, STANDARD_COUNT_KEY, STANDARD_READY_KEY } from "../indexer/standard-accounts.ts";
 import { txTotal } from "./tx-total.ts";
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -16,7 +17,12 @@ export interface QuantumOperation { userOpHash: string; sender: string; success:
 export interface QuantumActivity {
   /** The block the accounts and operations are counted to; null before the first pass. */
   through: number | null;
-  accounts: { count: number; items: QuantumAccount[] };
+  /**
+   * `count` is the Quantum Safe accounts (the factory's). `standard` is the standard accounts: the addresses that have sent at least one transaction (an ordinary account an ECDSA key controls; a contract never sends one),
+   * a counter the indexer keeps from the first block (migration-free, in `meta`), counted to the block `standardThrough`; null until its first pass has reached the newest block, so a partial count is never shown.
+   * `quantumShare` is the Quantum Safe share of both together (count / (count + standard)); null where `standard` is null or both are 0.
+   */
+  accounts: { count: number; items: QuantumAccount[]; standard: number | null; standardThrough: number | null; quantumShare: number | null };
   /** `last24h` counts the operations in blocks of the last 24 hours (by the block's time). */
   operations: { count: number; succeeded: number; last24h: number; items: QuantumOperation[] };
   /** The transactions that carry at least one operation of a Quantum Safe account (`withQuantum`), and the chain's transactions (`total`, and `share` as a fraction, null where the explorer cannot say the total). */
@@ -29,7 +35,7 @@ export const DAY_MS = 86_400_000;
 export function createQuantumRest(query: Query, now: () => number = Date.now) {
   async function activity(limit = QUANTUM_LIST_MAX): Promise<QuantumActivity> {
     const since = new Date(now() - DAY_MS).toISOString();
-    const [[m], [a], [o], accounts, operations, [day], [carrying], total] = await Promise.all([
+    const [[m], [a], [o], accounts, operations, [day], [carrying], total, standardRows] = await Promise.all([
       query("select value from meta where key = 'quantum_block'"),
       query("select count(*)::text as n from pq_accounts"),
       query("select count(*)::text as n, (count(*) filter (where success))::text as ok from pq_ops"),
@@ -51,12 +57,17 @@ export function createQuantumRest(query: Query, now: () => number = Date.now) {
       query("select count(*)::text as n from pq_ops where block_number >= coalesce((select number from blocks where timestamp >= $1 order by timestamp, number limit 1), 9223372036854775807)", [since]),
       query("select count(*)::text as n from (select distinct block_number, tx_index from pq_ops) d"),
       txTotal((sql) => query(sql)).catch(() => null),
+      query("select key, value from meta where key = any($1::text[])", [[STANDARD_COUNT_KEY, STANDARD_BLOCK_KEY, STANDARD_READY_KEY]]),
     ]);
+    const kept = new Map(standardRows.map((r) => [String(r.key), String(r.value)]));
+    const standard = kept.has(STANDARD_READY_KEY) && kept.has(STANDARD_COUNT_KEY) ? Number(kept.get(STANDARD_COUNT_KEY)) : null;
+    const quantum = Number(a?.n ?? 0);
     const withQuantum = Number(carrying?.n ?? 0);
     return {
       through: m?.value == null ? null : Number(m.value),
       accounts: {
-        count: Number(a?.n ?? 0),
+        count: quantum, standard, standardThrough: standard === null || !kept.has(STANDARD_BLOCK_KEY) ? null : Number(kept.get(STANDARD_BLOCK_KEY)),
+        quantumShare: standard === null || quantum + standard === 0 ? null : quantum / (quantum + standard),
         items: accounts.map((r): QuantumAccount => ({ account: hex(r.account), owner: hex(r.owner), block: Number(r.block_number), timestamp: r.ts == null ? null : Number(r.ts), txHash: hexOrNull(r.hash ?? null) })),
       },
       operations: {

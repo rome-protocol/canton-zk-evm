@@ -95,7 +95,7 @@ export const REST_FIELDS = {
   /** `amount` is in the token's base units; `decimals` (null where the token's metadata is not held) says how to show it. */
   tokenMove: ["token", "amount", "tokenId", "standard", "decimals"],
   /** What is known of an address for showing it by name: nothing here is guessed, and an address nothing is known of has a null name and symbol. */
-  label: ["address", "name", "symbol", "kind", "standard", "decimals", "verified", "warning", "logo"],
+  label: ["address", "name", "symbol", "kind", "standard", "decimals", "verified", "warning", "logo", "accountType"],
   labels: ["items"],
   /** One transaction: what the pages already have, with the stage 2 fields (null until the block is derived), its place in its block, and the fee caps the sender signed. */
   txDetail: [...FIELDS.tx.filter((f) => f !== "logs"), "derived", "callCount", "revertReason", "index", "maxFeePerGas", "maxPriorityFeePerGas"],
@@ -126,7 +126,7 @@ export const REST_FIELDS = {
   /** The addresses list: the database's copy of the balance, as of `balanceBlock`. */
   addressItem: ["address", "kind", "balance", "balanceBlock", "txCount"],
   /** One address: the balance is reth's at the final head (`balanceBlock`); the counters, the times of the first and last block, the creation count, the funder and the kind are the database's. */
-  addressDetail: ["address", "kind", "balance", "balanceBlock", "sentCount", "receivedCount", "internalCount", "tokenTransferCount", "erc20TransferCount", "nftTransferCount", "firstSeenBlock", "firstSeenTimestamp", "lastActiveBlock", "lastActiveTimestamp", "createdCount", "createdCountCapped", "fundedBy", "token", "createdBy", "quantumSafe", "derived"],
+  addressDetail: ["address", "kind", "balance", "balanceBlock", "sentCount", "receivedCount", "internalCount", "tokenTransferCount", "erc20TransferCount", "nftTransferCount", "firstSeenBlock", "firstSeenTimestamp", "lastActiveBlock", "lastActiveTimestamp", "createdCount", "createdCountCapped", "fundedBy", "token", "createdBy", "quantumSafe", "accountType", "derived"],
   /** The first incoming transaction with value, when the index can say it funded the address. */
   funding: ["from", "txHash", "block", "timestamp", "value"],
   /** An address's internal calls: the call, and the transaction it is in. */
@@ -170,7 +170,7 @@ export const REST_FIELDS = {
   /** The Quantum Safe page: the chain's post-quantum deployment and what the indexer counted of its accounts and operations (`through` is the block they are counted to). */
   quantum: ["through", "entryPoint", "factory", "validator", "bundlerUrl", "docsUrl", "makeUrl", "precompilesLiveSince", "precompiles", "accounts", "operations", "transactions"],
   quantumPrecompile: ["address", "name", "baseGas", "perWordGas"],
-  quantumAccounts: ["count", "items"],
+  quantumAccounts: ["count", "standard", "standardThrough", "quantumShare", "items"],
   quantumAccount: ["account", "owner", "block", "timestamp", "txHash"],
   quantumOperations: ["count", "succeeded", "last24h", "items"],
   /** The transactions that carry an operation of a Quantum Safe account, against all of the chain's. */

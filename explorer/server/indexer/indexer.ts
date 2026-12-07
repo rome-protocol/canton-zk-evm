@@ -34,6 +34,7 @@ import { REINDEX_KEY } from "./reindex.ts";
 import { registeredLegsHealth, registeredLegsOnce } from "./registered-legs.ts";
 import { twinTotalsOnce } from "./twin-totals.ts";
 import { quantumOnce } from "./quantum.ts";
+import { standardOnce } from "./standard-accounts.ts";
 import type { QuantumDeployment } from "../quantum.ts";
 import { checkLegs, legsOf, stage1, type Stage1Input } from "./stage1.ts";
 import { storeCheckpoints } from "./checkpoints.ts";
@@ -608,6 +609,8 @@ export function createIndexer(o: IndexerOptions) {
       while (running && o.quantum) {
         try {
           while (running && (await quantumOnce(o.pool, o.quantum)).blocks > 0) { /* the next batch */ }
+          // The standard accounts (the Quantum Safe page's other half of the count) are counted the same way, from the first block, in batches.
+          while (running && (await standardOnce(o.pool)).blocks > 0) { /* the next batch */ }
           failing = "";
         } catch (e) {
           if (failing !== (e as Error).message) log(`indexer (post-quantum accounts): ${(e as Error).message}`);

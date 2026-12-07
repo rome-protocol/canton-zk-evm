@@ -37,15 +37,24 @@ describe("the contract page: the head and the cards", () => {
     expect(screen.getByText("Source code verified")).toBeInTheDocument();
   });
 
-  it("marks an account the post-quantum factory made with a Quantum Safe badge that links to the Quantum Safe page, and no other contract", async () => {
-    await open({ account: { quantumSafe: true } });
-    const badge = await screen.findByRole("link", { name: /Quantum Safe account/ });
+  it("marks an account the post-quantum factory made with a Quantum-safe badge that links to the Quantum Safe page, and no other contract", async () => {
+    await open({ account: { quantumSafe: true, accountType: "quantum-safe" } });
+    const badge = await screen.findByRole("link", { name: "Quantum-safe" });
     expect(badge).toHaveAttribute("href", "/quantum-safe");
     expect(badge.closest(".ptitle")).not.toBeNull();
+    expect(screen.getByRole("button", { name: "About the account labels" })).toBeInTheDocument();
     cleanup();
-    await open({ account: { quantumSafe: false } });
+    await open({ account: { quantumSafe: false, accountType: "contract" } });
     await screen.findByText("Transactions", { selector: "dt" });
-    expect(screen.queryByRole("link", { name: /Quantum Safe account/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Quantum-safe" })).toBeNull();
+    // a contract's page says so in its title; the balloon explains the three labels
+    expect(screen.getByRole("button", { name: "About the account labels" })).toBeInTheDocument();
+    cleanup();
+    // not known yet (above the counted block): no label and no balloon, never a wrong one
+    await open({ account: { quantumSafe: false, accountType: null } });
+    await screen.findByText("Transactions", { selector: "dt" });
+    expect(screen.queryByRole("link", { name: "Quantum-safe" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "About the account labels" })).toBeNull();
   });
 
   it("shows the coin balance read from reth, and the transactions the explorer counted", async () => {

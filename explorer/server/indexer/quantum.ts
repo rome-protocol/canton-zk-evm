@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from "pg";
 import { ACCOUNT_CREATED, USER_OPERATION_EVENT, type QuantumDeployment } from "../quantum.ts";
 import { REINDEX_KEY } from "./reindex.ts";
+import { STANDARD_BLOCK_KEY, STANDARD_COUNT_KEY, STANDARD_READY_KEY } from "./standard-accounts.ts";
 
 const bytea = (h: string): Buffer => Buffer.from(h.replace(/^0x/, ""), "hex");
 
@@ -64,8 +65,8 @@ export async function quantumOnce(pool: Pick<Pool, "connect" | "query">, d: Quan
   }
 }
 
-/** Forgets the accounts and operations and the block they are counted to, so that they are counted again from the factory's first event (the next pass of `quantumOnce`). */
+/** Forgets the accounts and operations, the standard accounts' count (standard-accounts.ts) and the blocks they are counted to, so that they are counted again from the factory's first event (the next pass of `quantumOnce`). */
 export async function resetQuantum(c: Pick<PoolClient, "query">): Promise<void> {
   // One statement: a reindex asks for this once for every block it writes.
-  await c.query("with a as (delete from pq_ops), b as (delete from pq_accounts) delete from meta where key = 'quantum_block'");
+  await c.query("with a as (delete from pq_ops), b as (delete from pq_accounts) delete from meta where key = any($1::text[])", [["quantum_block", STANDARD_COUNT_KEY, STANDARD_BLOCK_KEY, STANDARD_READY_KEY]]);
 }

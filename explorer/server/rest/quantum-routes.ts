@@ -24,7 +24,7 @@ export function quantumRoutes({ quantum, deployment, makeUrl }: QuantumRouteDeps
       body: pick({
         ...deployment, makeUrl, ...a,
         precompiles: deployment.precompiles.map((p) => pick(p, F.quantumPrecompile)),
-        accounts: { count: a.accounts.count, items: a.accounts.items.map((x) => pick(x, F.quantumAccount)) },
+        accounts: { count: a.accounts.count, standard: a.accounts.standard, standardThrough: a.accounts.standardThrough, quantumShare: a.accounts.quantumShare, items: a.accounts.items.map((x) => pick(x, F.quantumAccount)) },
         operations: { count: a.operations.count, succeeded: a.operations.succeeded, last24h: a.operations.last24h, items: a.operations.items.map((x) => pick(x, F.quantumOperation)) },
         transactions: pick(a.transactions, F.quantumTransactions),
       }, F.quantum),
