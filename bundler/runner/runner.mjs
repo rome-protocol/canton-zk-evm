@@ -7,12 +7,16 @@
 //    has is debug_bundler_clearMempool, which empties the pool and leaves reputations alone. So `pool.drop` reads the status of every operation the
 //    runner has passed on, clears the pool, and puts back the ones that were waiting in it. An operation already in a pending bundle is not put back:
 //    it has a transaction already, and a second one would bundle it twice. It stays watched from what the runner saw of its bundle.
+//  - The v0.6 shape: eth_sendUserOperation and eth_estimateUserOperationGas take an operation with initCode or paymasterAndData and pass it on in the v0.7+ fields.
+//  - The first-use relay (relay.mjs): an operation with init code for an account that has no code does not go to Rundler (it cannot pass ERC-7562 simulation
+//    while it deploys). It is sent by the relay as EntryPoint.handleOps from the relayer's own key. Off when no `relay` is handed in.
 //  - The ledger: the operations passed on (hash, sender, the bundle last seen), kept in a file so a restart loses none.
 // All input and output goes through ports, so no key and no address of a service is held here: the explorer, reth, the signer and the clock are handed in.
 import http from 'node:http'
 import fs from 'node:fs'
 import { makeDropRule } from '../drop/drop-rule.mjs'
 import { rundlerClient } from './io.mjs'
+import { RpcError, toV07, hasInitCode } from './userop.mjs'
 
 const ALLOWED = /^(eth|rundler|web3|net)_/
 const HASH = /^0x[0-9a-f]{64}$/
@@ -24,7 +28,7 @@ const METHOD_NOT_FOUND = -32601
 
 const rpcError = (id, code, message, data) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message, ...(data === undefined ? {} : { data }) } })
 
-export function createRunner({ rundlerUrl, rundler = rundlerClient(rundlerUrl), explorer, node, sign, chainId, entryPoint, ledgerFile, log = () => {}, now = Date.now, ...ruleSettings }) {
+export function createRunner({ rundlerUrl, rundler = rundlerClient(rundlerUrl), explorer, node, sign, chainId, entryPoint, ledgerFile, relay, paymasterGas, log = () => {}, now = Date.now, ...ruleSettings }) {
   if (!rundler || !explorer || !node || !sign || !chainId || !entryPoint) throw new Error('rundlerUrl (or rundler), explorer, node, sign, chainId and entryPoint are needed')
   const ledger = new Map() // operation hash -> { sender, misses, bundle: { txHash, builder } | null, retry?: { txHash, builder } }
   const restoreQueue = [] // { op, attempts }: operations Rundler refused when they were put back
@@ -139,13 +143,31 @@ export function createRunner({ rundlerUrl, rundler = rundlerClient(rundlerUrl), 
   async function handleOne(req) {
     const { id, method, params } = req ?? {}
     if (typeof method !== 'string' || !ALLOWED.test(method)) return rpcError(id, METHOD_NOT_FOUND, 'the method does not exist or is not available')
-    if (method === 'eth_sendUserOperation') {
-      const sender = String(params?.[0]?.sender ?? '').toLowerCase()
+    if (method === 'eth_sendUserOperation' || method === 'eth_estimateUserOperationGas') {
+      let op
+      try {
+        op = toV07(params?.[0], paymasterGas)
+      } catch (e) {
+        if (e instanceof RpcError) return rpcError(id, e.code, e.message, e.data)
+        throw e
+      }
+      // The request goes to Rundler as it came in, unless the shape was translated.
+      const forwarded = op === params?.[0] ? req : { ...req, params: [op, ...params.slice(1)] }
+      if (method === 'eth_estimateUserOperationGas') return JSON.parse(await rundler.raw(JSON.stringify(forwarded)))
+      const sender = String(op?.sender ?? '').toLowerCase()
       if (rule.isCoolingDown(sender)) {
         return rpcError(id, THROTTLED, 'the account is held back: an operation of it was left out of a block, and it takes no new operation until its cool-down ends', { sender })
       }
+      if (relay && hasInitCode(op) && (await node.getCode(sender)) === '0x') {
+        try {
+          return { jsonrpc: '2.0', id: id ?? null, result: await relay.send(op, params[1]) }
+        } catch (e) {
+          if (e instanceof RpcError) return rpcError(id, e.code, e.message, e.data)
+          throw e
+        }
+      }
       return withPool(async () => {
-        const answer = JSON.parse(await rundler.raw(JSON.stringify(req)))
+        const answer = JSON.parse(await rundler.raw(JSON.stringify(forwarded)))
         if (typeof answer.result === 'string' && HASH.test(answer.result)) {
           ledger.set(answer.result, { sender, misses: 0, bundle: null })
           save()
