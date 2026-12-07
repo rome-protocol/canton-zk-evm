@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
-import { screen, waitFor, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { act } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -35,6 +35,17 @@ describe("the contract page: the head and the cards", () => {
     expect(screen.getAllByText("TestUSD").length).toBeGreaterThan(0);
     expect(screen.getByText(A)).toBeInTheDocument();
     expect(screen.getByText("Source code verified")).toBeInTheDocument();
+  });
+
+  it("marks an account the post-quantum factory made with a Quantum Safe badge that links to the Quantum Safe page, and no other contract", async () => {
+    await open({ account: { quantumSafe: true } });
+    const badge = await screen.findByRole("link", { name: /Quantum Safe account/ });
+    expect(badge).toHaveAttribute("href", "/quantum-safe");
+    expect(badge.closest(".ptitle")).not.toBeNull();
+    cleanup();
+    await open({ account: { quantumSafe: false } });
+    await screen.findByText("Transactions", { selector: "dt" });
+    expect(screen.queryByRole("link", { name: /Quantum Safe account/ })).toBeNull();
   });
 
   it("shows the coin balance read from reth, and the transactions the explorer counted", async () => {

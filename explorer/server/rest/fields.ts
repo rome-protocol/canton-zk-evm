@@ -7,7 +7,7 @@ export const pick = <T extends object, K extends keyof T>(o: T, fields: readonly
 
 /** The fields of each answer, and of each object inside one. Nothing else is ever sent: the answers are built field by field, and the API field test holds every object to these lists. */
 export const FIELDS = {
-  status: ["chainId", "chainName", "networkName", "coin", "pins", "ok", "starting", "problems", "evm", "canton", "final", "proving", "latest", "signers", "faucet", "publicRpc", "proofRoute", "rpcMinTipWei", "ownTraffic", "swapUrl", "bridgeUrl", "notice", "notices", "indexHead", "indexLag", "deriveCursor", "chainInstance", "paidPath"],
+  status: ["chainId", "chainName", "networkName", "coin", "pins", "ok", "starting", "problems", "evm", "canton", "final", "proving", "latest", "signers", "faucet", "publicRpc", "proofRoute", "rpcMinTipWei", "ownTraffic", "swapUrl", "bridgeUrl", "quantumSafe", "notice", "notices", "indexHead", "indexLag", "deriveCursor", "chainInstance", "paidPath"],
   /** The paid path in /api/status, while the buy worker is on: the price and the least buy (Canton Coin, plain decimal text), the party to send to, and `open` or `sold out`. */
   paidPath: ["price", "minBuy", "party", "state"],
   coin: ["symbol", "decimals", "logo"],
@@ -126,7 +126,7 @@ export const REST_FIELDS = {
   /** The addresses list: the database's copy of the balance, as of `balanceBlock`. */
   addressItem: ["address", "kind", "balance", "balanceBlock", "txCount"],
   /** One address: the balance is reth's at the final head (`balanceBlock`); the counters, the times of the first and last block, the creation count, the funder and the kind are the database's. */
-  addressDetail: ["address", "kind", "balance", "balanceBlock", "sentCount", "receivedCount", "internalCount", "tokenTransferCount", "erc20TransferCount", "nftTransferCount", "firstSeenBlock", "firstSeenTimestamp", "lastActiveBlock", "lastActiveTimestamp", "createdCount", "createdCountCapped", "fundedBy", "token", "createdBy", "derived"],
+  addressDetail: ["address", "kind", "balance", "balanceBlock", "sentCount", "receivedCount", "internalCount", "tokenTransferCount", "erc20TransferCount", "nftTransferCount", "firstSeenBlock", "firstSeenTimestamp", "lastActiveBlock", "lastActiveTimestamp", "createdCount", "createdCountCapped", "fundedBy", "token", "createdBy", "quantumSafe", "derived"],
   /** The first incoming transaction with value, when the index can say it funded the address. */
   funding: ["from", "txHash", "block", "timestamp", "value"],
   /** An address's internal calls: the call, and the transaction it is in. */
@@ -167,6 +167,13 @@ export const REST_FIELDS = {
   twinVault: ["address", "codeHash"],
   twinLine: ["token", "symbol", "name", "decimals", "supply", "vaultBalance", "matched", "locks", "releases", "through"],
   twinCanton: ["token", "symbol", "name", "decimals", "instrumentAdmin", "instrumentId", "custody", "custodyDecimals", "holdings", "openReceipts", "openPayouts", "supply", "supplyBlock", "matched", "ledgerOffset", "readAt"],
+  /** The Quantum Safe page: the chain's post-quantum deployment and what the indexer counted of its accounts and operations (`through` is the block they are counted to). */
+  quantum: ["through", "entryPoint", "factory", "validator", "bundlerUrl", "docsUrl", "makeUrl", "precompilesLiveSince", "precompiles", "accounts", "operations"],
+  quantumPrecompile: ["address", "name", "baseGas", "perWordGas"],
+  quantumAccounts: ["count", "items"],
+  quantumAccount: ["account", "owner", "block", "timestamp", "txHash"],
+  quantumOperations: ["count", "succeeded", "items"],
+  quantumOperation: ["userOpHash", "sender", "success", "block", "timestamp", "txHash"],
   /** The ERC-3643 view of an issuer's token (`EXPLORER_RWA`): its own state and its registries', and what their logs and calls say. Nothing here is personal data: wallets, identities and agents are public on the chain. */
   rwaView: [
     "token", "through", "kycProvider", "name", "symbol", "decimals", "totalSupply", "owner", "paused", "version", "onchainId", "identityRegistry", "claimTopics", "trustedIssuers", "compliance", "agents", "frozen", "forcedTransfers", "recoveries",

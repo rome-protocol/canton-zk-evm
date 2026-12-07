@@ -653,6 +653,27 @@ table pool_samples
   constraint pool_samples_pkey PRIMARY KEY (at)
   CREATE UNIQUE INDEX pool_samples_pkey ON public.pool_samples USING btree (at)
 
+table pq_accounts
+  column account bytea not null
+  column owner bytea not null
+  column key_hash bytea not null
+  column block_number bigint not null
+  column tx_index integer not null
+  column log_index integer not null
+  constraint pq_accounts_pkey PRIMARY KEY (account)
+  CREATE INDEX pq_accounts_place_idx ON public.pq_accounts USING btree (block_number DESC, log_index DESC)
+  CREATE UNIQUE INDEX pq_accounts_pkey ON public.pq_accounts USING btree (account)
+
+table pq_ops
+  column block_number bigint not null
+  column log_index integer not null
+  column tx_index integer not null
+  column user_op_hash bytea not null
+  column sender bytea not null
+  column success boolean not null
+  constraint pq_ops_pkey PRIMARY KEY (block_number, log_index)
+  CREATE UNIQUE INDEX pq_ops_pkey ON public.pq_ops USING btree (block_number, log_index)
+
 table producer_runs
   column run_id uuid not null
   column started_at timestamp with time zone not null

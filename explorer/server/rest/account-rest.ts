@@ -48,6 +48,8 @@ export interface AddressDetail {
   /** Who sent it its first coin, when the index can say: null when it holds no such transaction, or the address was there before it (a genesis balance, a call inside another transaction, or a token transfer that reached it first). */
   fundedBy: Funding | null;
   token: { name: string | null; symbol: string | null; decimals: number | null } | null; createdBy: { txHash: string | null; block: number } | null;
+  /** True when the post-quantum account factory made this address (a row of `pq_accounts`, counted by the indexer): its only signer is an ML-DSA-65 key. */
+  quantumSafe: boolean;
 }
 export interface AddressInternalItem {
   txHash: string; block: number; txIndex: number; traceAddress: number[]; callType: string; from: string; to: string | null; value: string; gas: number | null; gasUsed: number | null;
@@ -223,7 +225,7 @@ export function createAccountRest(pool: Pool, own: Readonly<Record<string, strin
     // genesis balance, a call inside another transaction) was funded some other way, which this index does not hold. The times are those of the blocks of the counters.
     const [r] = await query(
       `select ad.sent_count, ad.received_count, ad.internal_count, ad.token_transfer_count, ad.first_seen_block, ad.last_active_block, ad.is_contract,
-         tk.address is not null as is_token, tk.name, tk.symbol, tk.decimals, c.address is not null as has_contract, c.creation_block,
+         exists (select 1 from pq_accounts pq where pq.account = q.address) as quantum_safe, tk.address is not null as is_token, tk.name, tk.symbol, tk.decimals, c.address is not null as has_contract, c.creation_block,
          (select t.hash from transactions t where t.block_number = c.creation_block and t.tx_index = c.creation_tx_index) as creation_tx,
          (select extract(epoch from b.timestamp)::bigint from blocks b where b.number = ad.first_seen_block) as first_ts,
          (select extract(epoch from b.timestamp)::bigint from blocks b where b.number = ad.last_active_block) as last_ts,
@@ -244,6 +246,7 @@ export function createAccountRest(pool: Pool, own: Readonly<Record<string, strin
       fundedBy: r.fund_tx === null ? null : { from: hex(r.fund_from), txHash: hex(r.fund_tx), block: Number(r.fund_block), timestamp: Number(r.fund_ts), value: r.fund_value },
       token: r.is_token ? { name: r.name, symbol: r.symbol, decimals: num(r.decimals) } : null,
       createdBy: r.creation_block === null || r.creation_block === undefined ? null : { txHash: hexOrNull(r.creation_tx), block: Number(r.creation_block) },
+      quantumSafe: r.quantum_safe === true,
     };
   }
 

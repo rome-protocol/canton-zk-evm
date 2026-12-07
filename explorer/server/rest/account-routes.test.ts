@@ -1102,7 +1102,7 @@ describe.skipIf(!TEST_URL)("the REST routes of accounts, contracts, tokens and l
     it("gives the creation count and the times of the first and the last block an address was seen in", async () => {
       const detail = body(await get(`/api/addresses/${A}`));
       same(detail, F.addressDetail);
-      expect(detail).toMatchObject({ createdCount: 3, createdCountCapped: false, firstSeenBlock: 1, firstSeenTimestamp: ts(1), lastActiveBlock: 3, lastActiveTimestamp: ts(3) });
+      expect(detail).toMatchObject({ quantumSafe: false, createdCount: 3, createdCountCapped: false, firstSeenBlock: 1, firstSeenTimestamp: ts(1), lastActiveBlock: 3, lastActiveTimestamp: ts(3) });
       expect(body(await get(`/api/addresses/${B}`))).toMatchObject({ createdCount: 0 });
       // An address nothing has touched says what it does not know: no times, no funder, and no contracts made.
       expect(body(await get(`/api/addresses/${h(0xee)}`))).toMatchObject({ createdCount: 0, createdCountCapped: false, firstSeenTimestamp: null, lastActiveTimestamp: null, fundedBy: null });

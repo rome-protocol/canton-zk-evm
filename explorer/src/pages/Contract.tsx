@@ -145,6 +145,7 @@ export function Contract({ addr: given }: { addr?: string } = {}) {
         <h1>Contract</h1>
         {c.standard && <span className="chip chip-kind">{c.standard}</span>}
         <span className={`chip ${c.verified ? "chip-final" : "chip-kind"}`}>{c.verified && <Icon name="check" size={12} />}{c.verified ? "Source code verified" : "Source code not verified"}</span>
+        {a?.quantumSafe && <Link className="chip chip-final" to="/quantum-safe" title="The post-quantum account factory made this account: only an ML-DSA-65 key moves it."><Icon name="check" size={12} />Quantum Safe account</Link>}
         {c.name && <span className="muted">{c.name}</span>}
         {tok?.warning && <Warn text={tok.warning} />}
       </div>

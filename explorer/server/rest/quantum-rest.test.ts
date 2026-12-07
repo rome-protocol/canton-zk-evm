@@ -1,0 +1,106 @@
+import { describe, expect, it, vi } from "vitest";
+import { createApi } from "../api.ts";
+import { loadConfig } from "../config.ts";
+import { CACHE_CONTROL } from "./cache.ts";
+import { REST_FIELDS as F } from "./fields.ts";
+import { createQuantumRest, QUANTUM_LIST_MAX } from "./quantum-rest.ts";
+import { quantumRoutes } from "./quantum-routes.ts";
+import { quantumFor } from "../quantum.ts";
+
+const b = (n: number, len = 20) => Buffer.alloc(len, n);
+const hexOf = (n: number, len = 20) => "0x" + b(n, len).toString("hex");
+
+describe("the Quantum Safe counts, from the rows the indexer keeps", () => {
+  const rows = (sql: string, values: unknown[]) => {
+    if (sql.includes("from meta")) return [{ value: "42" }];
+    if (sql.includes("from pq_accounts order")) {
+      expect(values).toEqual([QUANTUM_LIST_MAX]);
+      return [{ account: b(0xa2), owner: b(0xb1), block_number: "40", ts: "1796650000", hash: b(0xf2, 32) }, { account: b(0xa1), owner: b(0xb1), block_number: "30", ts: null, hash: null }];
+    }
+    if (sql.includes("from pq_accounts")) return [{ n: "2" }];
+    if (sql.includes("from (select * from pq_ops order")) {
+      expect(values).toEqual([QUANTUM_LIST_MAX]);
+      return [{ user_op_hash: b(0x07, 32), sender: b(0xa2), success: true, block_number: "41", ts: "1796650008", hash: b(0xf3, 32) }, { user_op_hash: b(0x06, 32), sender: b(0xa1), success: false, block_number: "31", ts: "1796649000", hash: b(0xf1, 32) }];
+    }
+    if (sql.includes("from pq_ops")) return [{ n: "5", ok: "4" }];
+    throw new Error(`unexpected query: ${sql}`);
+  };
+  const rest = createQuantumRest(async (sql, values) => rows(sql, values ?? []));
+
+  it("gives the block they are counted to, the counts and the newest of each with their transactions", async () => {
+    expect(await rest.activity()).toEqual({
+      through: 42,
+      accounts: { count: 2, items: [
+        { account: hexOf(0xa2), owner: hexOf(0xb1), block: 40, timestamp: 1796650000, txHash: hexOf(0xf2, 32) },
+        { account: hexOf(0xa1), owner: hexOf(0xb1), block: 30, timestamp: null, txHash: null },
+      ] },
+      operations: { count: 5, succeeded: 4, items: [
+        { userOpHash: hexOf(7, 32), sender: hexOf(0xa2), success: true, block: 41, timestamp: 1796650008, txHash: hexOf(0xf3, 32) },
+        { userOpHash: hexOf(6, 32), sender: hexOf(0xa1), success: false, block: 31, timestamp: 1796649000, txHash: hexOf(0xf1, 32) },
+      ] },
+    });
+  });
+
+  it("says no block and no activity before the indexer has made its first pass", async () => {
+    const empty = createQuantumRest(async (sql) => (sql.includes("count(*)") ? [{ n: "0", ok: "0" }] : []));
+    expect(await empty.activity()).toEqual({ through: null, accounts: { count: 0, items: [] }, operations: { count: 0, succeeded: 0, items: [] } });
+  });
+});
+
+describe("GET /api/quantum", () => {
+  const deployment = quantumFor(770101)!;
+  const activity = { through: 42, accounts: { count: 1, items: [{ account: hexOf(0xa1), owner: hexOf(0xb1), block: 3, timestamp: 5, txHash: null }] }, operations: { count: 1, succeeded: 1, items: [{ userOpHash: hexOf(7, 32), sender: hexOf(0xa1), success: true, block: 4, timestamp: 6, txHash: hexOf(0xf1, 32) }] } };
+  const routes = quantumRoutes({ quantum: { activity: async () => activity }, deployment, makeUrl: "https://swap.example/" });
+  const get = async () => routes(["api", "quantum"], new URLSearchParams())!();
+  const keys = (o: object) => Object.keys(o).sort();
+
+  it("is the one route", () => {
+    expect(routes.paths).toEqual(["/api/quantum"]);
+  });
+
+  it("answers in exactly the fields of its allowlists, cached for a few seconds, with the Swap's address where the deployment names it", async () => {
+    const a = await get();
+    expect(a.status).toBe(200);
+    expect(a.headers?.["cache-control"]).toBe(CACHE_CONTROL.composite);
+    const body = a.body as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+    expect(keys(body)).toEqual([...F.quantum].sort());
+    expect(keys(body.precompiles[0])).toEqual([...F.quantumPrecompile].sort());
+    expect(keys(body.accounts)).toEqual([...F.quantumAccounts].sort());
+    expect(keys(body.accounts.items[0])).toEqual([...F.quantumAccount].sort());
+    expect(keys(body.operations)).toEqual([...F.quantumOperations].sort());
+    expect(keys(body.operations.items[0])).toEqual([...F.quantumOperation].sort());
+    expect(body).toMatchObject({ through: 42, entryPoint: deployment.entryPoint, factory: deployment.factory, validator: deployment.validator, makeUrl: "https://swap.example/", docsUrl: deployment.docsUrl, bundlerUrl: deployment.bundlerUrl });
+  });
+});
+
+describe("the Quantum Safe page in the API", () => {
+  const pins = "programVK=0x" + "cd".repeat(32) + "\nrootC=0x" + "ef".repeat(32) + "\n";
+  const down = async () => { throw new Error("down"); };
+  const rest = createQuantumRest(async (sql) => (sql.includes("count(*)") ? [{ n: "0", ok: "0" }] : []));
+  /** An explorer whose reth, Canton and database cannot be read, which is enough for the status and for a route that reads only its own rows. */
+  const boot = (env: Record<string, string>, withRest: boolean) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const config = loadConfig({ READER_PARTY: "reader::1220" + "ab".repeat(32), PINS_FILE: "guest.txt", ...env }, () => pins);
+    return createApi({ config, reth: { block: async () => undefined } as never, ledger: { ledgerEnd: down } as never, chain: { head: down, latest: down, indexer: down, indexFacts: down } as never, ...(withRest ? { quantum: rest } : {}) });
+  };
+
+  it("has the page where the chain has a deployment and the page is on: the status says so, and the route answers", async () => {
+    const api = boot({}, true);
+    expect((await api("GET", "/api/status")).body).toMatchObject({ quantumSafe: true });
+    const a = await api("GET", "/api/quantum");
+    expect(a.status).toBe(200);
+    expect(a.body).toMatchObject({ through: null, entryPoint: quantumFor(770101)!.entryPoint, makeUrl: quantumFor(770101)!.makeUrl, accounts: { count: 0, items: [] } });
+  });
+
+  it("uses the Swap's own address for the button where the deployment names it", async () => {
+    const a = await boot({ SWAP_URL: "https://swap.example/" }, true)("GET", "/api/quantum");
+    expect(a.body).toMatchObject({ makeUrl: "https://swap.example/" });
+  });
+
+  it("has no page with the setting at 0, on a chain with no deployment, or with no database: the status says so, and the route is a 404", async () => {
+    for (const api of [boot({ EXPLORER_QUANTUM: "0" }, true), boot({ CHAIN_ID: "770102" }, true), boot({}, false)]) {
+      expect((await api("GET", "/api/status")).body).toMatchObject({ quantumSafe: false });
+      expect((await api("GET", "/api/quantum")).status).toBe(404);
+    }
+  });
+});

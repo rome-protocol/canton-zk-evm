@@ -57,6 +57,14 @@ describe("the header", () => {
     expect(nav.getByRole("link", { name: "Faucet" })).toHaveClass("active");
   });
 
+  it("links the Quantum Safe page after Stats where the server has it, and leaves it out where it does not", async () => {
+    fakeApi(route({ status: () => reply(status({ quantumSafe: true, swapUrl: "https://swap.ostia.testnet.romeprotocol.xyz/" })) }));
+    renderApp("/faucet");
+    const nav = within(screen.getByRole("navigation", { name: "Pages" }));
+    expect(await nav.findByRole("link", { name: "Quantum Safe" })).toHaveAttribute("href", "/quantum-safe");
+    expect(nav.getAllByRole("link").map((l) => l.textContent)).toEqual(["Home", "Blocks", "Transactions", "Contracts", "Tokens", "External calls", "Stats", "Quantum Safe", "Swap", "Bridge", "Faucet", "API"]);
+  });
+
   it("shows the Swap link alone when only Swap is named, and the Bridge entry stays the explorer's own route", async () => {
     fakeApi(route({ status: () => reply(status({ swapUrl: "https://swap.ostia.testnet.romeprotocol.xyz/" })) }));
     renderApp("/faucet");

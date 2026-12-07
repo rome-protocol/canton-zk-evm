@@ -19,6 +19,7 @@ import { createPublicRpc } from "./public-rpc.ts";
 import { createLegCheck } from "./leg-check.ts";
 import { createReth } from "./reth.ts";
 import { createRwaRest } from "./rest/rwa-rest.ts";
+import { createQuantumRest } from "./rest/quantum-rest.ts";
 import { remoteCaller } from "./rwa/reads.ts";
 import { createStreamHub, startStreamTimers } from "./rest/stream.ts";
 import { createStreamSource } from "./rest/stream-source.ts";
@@ -62,9 +63,19 @@ try {
       },
     })
     : undefined;
+  // The Quantum Safe page: where the chain has a post-quantum deployment (and EXPLORER_QUANTUM is not 0), read from the accounts and operations the indexer counts; otherwise the route does not exist.
+  const quantum = config.quantum && storage.pool
+    ? createQuantumRest(async (sql, values) => {
+      try {
+        return (await storage.pool!.query(sql, values)).rows;
+      } catch (e) {
+        throw new ChainDbError(`the database cannot be read: ${(e as Error).message}`);
+      }
+    })
+    : undefined;
   // The proof route (PROOF_SOURCE): a block's STARK proof by its hash, from the archive; off without a source.
   const proofs = config.proof ? createProofRoute(config.proof) : undefined;
-  const api = createApi({ config, ...(proofs ? { proofs: true } : {}), ...(rwa ? { rwa } : {}), ...(rpc ? { rpc: rpc.handler } : {}), ...(verify ? { verify } : {}), reth, ledger, chain, faucet, tracker, ...(health ? { health } : {}), ...(storage.chainRest ? { rest: storage.chainRest } : {}), ...(storage.accountRest ? { accounts: storage.accountRest } : {}), ...(storage.etherscanRest ? { etherscanRest: storage.etherscanRest } : {}), ...(storage.statsRest ? { stats: storage.statsRest } : {}), live: Boolean(storage.pool && config.database) });
+  const api = createApi({ config, ...(proofs ? { proofs: true } : {}), ...(rwa ? { rwa } : {}), ...(quantum ? { quantum } : {}), ...(rpc ? { rpc: rpc.handler } : {}), ...(verify ? { verify } : {}), reth, ledger, chain, faucet, tracker, ...(health ? { health } : {}), ...(storage.chainRest ? { rest: storage.chainRest } : {}), ...(storage.accountRest ? { accounts: storage.accountRest } : {}), ...(storage.etherscanRest ? { etherscanRest: storage.etherscanRest } : {}), ...(storage.statsRest ? { stats: storage.statsRest } : {}), live: Boolean(storage.pool && config.database) });
   // Live updates (design 6.4): the indexer's NOTIFY, heard on a connection of its own, told to the clients of GET /api/stream.
   const hub = createStreamHub();
   const source = storage.pool && config.database

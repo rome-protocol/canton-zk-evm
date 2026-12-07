@@ -39,6 +39,8 @@ export interface ApiStatus {
   /** The Ostia Swap site and the Ostia Bridge site, when this deployment names them (https addresses); null when it does not. Absent from a server older than this: read as null. */
   swapUrl?: string | null;
   bridgeUrl?: string | null;
+  /** True when this explorer has the Quantum Safe page (`GET /api/quantum`); the header links to it only then. Absent from a server older than this: read as false. */
+  quantumSafe?: boolean;
   /** The paid path, while the buy worker is on: what one coin costs in Canton Coin (`price`) and the least buy (`minBuy`), both plain decimal text, the party to send Canton Coin to, and whether the stock is `open` or `sold out`. Absent when the worker is off, and from a server older than this. */
   paidPath?: { price: string; minBuy: string; party: string; state: "open" | "sold out" };
   /** A message about planned work, set by the operators: its plain text and the ISO times it starts and ends. Null when there is none (or it has ended); absent from a server older than this. */
@@ -323,6 +325,7 @@ export interface OpenApiDoc {
 }
 export const getOpenApi = async () => (await call("/api/openapi.json", [200])).body as OpenApiDoc;
 export const getTwins = async () => (await call("/api/twins", [200])).body as TwinsOverview;
+export const getQuantum = async () => (await call("/api/quantum", [200])).body as QuantumOverview;
 export const getStatsSummary = async (window: StatsWindow) => (await call(`/api/stats/summary?window=${window}`, [200])).body as StatsSummary;
 export const getStatsSeries = async (metric: StatsMetric, window: StatsWindow, step?: StatsSeries["step"]) =>
   (await call(`/api/stats/series?metric=${metric}&window=${window}${step ? `&step=${step}` : ""}`, [200])).body as StatsSeries;
@@ -475,6 +478,8 @@ export interface AddressDetail {
   /** Who sent it its first coin, null when the explorer cannot say (no such transaction held, the address was there before it, or a token transfer reached it first). */
   fundedBy: AddressFunding | null;
   token: { name: string | null; symbol: string | null; decimals: number | null } | null; createdBy: { txHash: string | null; block: number } | null; derived: boolean;
+  /** True when the post-quantum account factory made this address: its only signer is an ML-DSA-65 key. Absent from a server older than the Quantum Safe page: read as false. */
+  quantumSafe?: boolean;
 }
 export interface AddressInternalItem extends InternalCall { txHash: string; block: number; txIndex: number }
 export interface AddressTransferItem extends TokenTransfer { txHash: string; block: number; txIndex: number }
@@ -656,3 +661,18 @@ export interface RwaBacking {
 }
 export const getRwa = async (a: string) => (await call(`/api/rwa/${encodeURIComponent(a)}`, [200])).body as RwaView;
 export const getRwaBacking = async (a: string) => (await call(`/api/rwa/${encodeURIComponent(a)}/backing`, [200])).body as RwaBacking;
+
+/** A post-quantum signature check the chain has as a precompile: its gas is `baseGas` plus `perWordGas` for each 32-byte word of the input. */
+export interface QuantumPrecompile { address: string; name: string; baseGas: number; perWordGas: number }
+/** An account the post-quantum factory made, with the transaction that made it (null where the explorer has not stored it); `timestamp` is the block's time in seconds. */
+export interface QuantumAccount { account: string; owner: string; block: number; timestamp: number | null; txHash: string | null }
+/** An operation of such an account that the EntryPoint ran, with its transaction. */
+export interface QuantumOperation { userOpHash: string; sender: string; success: boolean; block: number; timestamp: number | null; txHash: string | null }
+/** The answer of `/api/quantum`: the chain's post-quantum deployment, and the accounts and operations the indexer counted up to the block `through` (null before its first pass). */
+export interface QuantumOverview {
+  through: number | null;
+  entryPoint: string; factory: string; validator: string; bundlerUrl: string; docsUrl: string; makeUrl: string;
+  precompiles: QuantumPrecompile[]; precompilesLiveSince: string;
+  accounts: { count: number; items: QuantumAccount[] };
+  operations: { count: number; succeeded: number; items: QuantumOperation[] };
+}
