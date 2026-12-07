@@ -1,0 +1,47 @@
+name: snap-publish
+
+# Publishes snap/ to npm as ostia-pq-snap, with npm trusted publishing: GitHub's OIDC token proves which repository and workflow run it, so no npm token exists anywhere.
+# It runs only when started by hand (workflow_dispatch, on main) or by a snap-v* tag. It never runs on a pull request.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["snap-v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    # The one-time npm settings (the package's trusted publisher, and "Require two-factor authentication and disallow tokens") are in snap/README.md.
+    if: github.repository == 'rome-protocol/canton-zk-evm' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/snap-v'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Lets this job ask GitHub for the OIDC identity that npm checks (trusted publishing).
+      id-token:
+        write
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: ./.github/actions/pinned-images
+        with:
+          images: EXPLORER_NODE_IMAGE
+      - name: A tag names the version it publishes
+        run: |
+          version=$(jq -r .version snap/package.json)
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "snap-v$version" ]; then
+            echo "The tag $GITHUB_REF_NAME does not match the version $version in snap/package.json." >&2
+            exit 1
+          fi
+          test "$(jq -r .version snap/snap.manifest.json)" = "$version"
+      - name: Test, build in the pinned Node image, and check the build is the one in the repository
+        run: |
+          set -a; . ./PINS; set +a
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/repo" -w /repo/snap "$EXPLORER_NODE_IMAGE" \
+            sh -c "npm ci --ignore-scripts && npm run typecheck && npm test && npm run test:snap"
+          # What is published is what was reviewed: the build leaves the manifest (its shasum) as committed.
+          git diff --exit-code -- snap/snap.manifest.json
+      - name: Publish to npm (trusted publishing, with provenance)
+        working-directory: snap
+        run: |
+          npm install --global npm@11.6.2
+          npm publish --provenance --access public --ignore-scripts

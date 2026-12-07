@@ -110,7 +110,7 @@ Three things use the precompiles:
 - **The bundler.** A standard bundler refuses an operation whose validation calls `0x13`. Ostia's bundler is Rundler at a pinned release with one tracer change that allows `0x12` and `0x13`, and a front door that takes the v0.6 and the v0.7 and later operation shapes and relays the first operation of a new account. The relay and the bundler senders send ordinary ECDSA transactions. See [bundler/README.md](../bundler/README.md).
 - **Claims.** `PqClaimIssuer` records ML-DSA-65-signed identity claims for ERC-3643 tokens, so a transfer only reads storage. See [rwa/README.md](../rwa/README.md).
 
-The open-source signer for an account is in [shared/pq/](../shared/pq/README.md), and [snap/](../snap/README.md) is a MetaMask Snap that uses it (a developer demo for MetaMask Flask). What a user signs is post-quantum; the relay's transaction, the bundler's own transactions and the transaction that funds an account are still ECDSA. The long explanation is at <https://docs.rome.builders/canton-zk-evm/quantum-safety>.
+The open-source signer for an account is in [shared/pq/](../shared/pq/README.md), and [snap/](../snap/README.md) is a MetaMask Snap that uses it, and keeps the account inside regular MetaMask (it asks only for open permissions, so it installs from npm). What a user signs is post-quantum; the relay's transaction, the bundler's own transactions and the transaction that funds an account are still ECDSA. The long explanation is at <https://docs.rome.builders/canton-zk-evm/quantum-safety>.
 
 **BN254 notice.** The BN254 precompiles at `0x06`, `0x07` and `0x08` still answer. They will be disabled in a future upgrade, and new contracts should not use them.
 

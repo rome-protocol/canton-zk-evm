@@ -1,9 +1,14 @@
 {
-  "version": "0.1.0",
-  "description": "Ostia post-quantum account: every signature is ML-DSA-65.",
-  "proposedName": "Ostia PQ Account",
+  "version": "0.2.0",
+  "description": "A quantum-safe account in MetaMask on Ostia TestNet: every send is signed with ML-DSA-65.",
+  "proposedName": "Ostia Quantum Account",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rome-protocol/canton-zk-evm.git",
+    "directory": "snap"
+  },
   "source": {
-    "shasum": "043G0lYleSJ/rwhQSdRu+XugFT3piXQ9eEqDfEVtKaw=",
+    "shasum": "4Sbu9yfj9kf76lLNyVBptTt1Y/R2w5Kuz1FUwjXqiXY=",
     "location": {
       "npm": {
         "filePath": "dist/bundle.js",
@@ -15,14 +20,12 @@
     "locales": []
   },
   "initialPermissions": {
-    "endowment:keyring": {
-      "allowedOrigins": ["http://localhost:8000"]
-    },
-    "endowment:network-access": {},
+    "endowment:ethereum-provider": {},
+    "endowment:page-home": {},
     "snap_dialog": {},
-    "snap_manageAccounts": {},
-    "snap_manageState": {}
+    "snap_manageState": {},
+    "snap_notify": {}
   },
-  "platformVersion": "13.1.0",
+  "platformVersion": "13.0.1",
   "manifestVersion": "0.1"
 }

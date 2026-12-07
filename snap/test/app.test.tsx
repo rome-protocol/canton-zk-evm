@@ -1,0 +1,465 @@
+import { entropyToMnemonic } from "@scure/bip39";
+import { wordlist } from "@scure/bip39/wordlists/english.js";
+import { getAddress, type Address, type Hex } from "viem";
+import { privateKeyToAddress, generatePrivateKey } from "viem/accounts";
+import { beforeEach, describe, expect, it } from "vitest";
+import { accountAddress, keyFromSeed, seedFromHex, seedToPhrase } from "../src/account.ts";
+import { App, pickPositions, type Deps, type Screen, type UserInput } from "../src/app.tsx";
+import { CHAIN_ID, TOKENS, WAIT } from "../src/config.ts";
+import { makeRpc, providerFetch } from "../src/rpc.ts";
+import type { SnapState } from "../src/state.ts";
+import { makeChain } from "../../shared/pq/chain.ts";
+import { createFakeChain, type FakeChain } from "./fake-chain.ts";
+import { allText, assertInterface, find, hasButton, named } from "./helpers.ts";
+
+const TROME = 10n ** 18n;
+const CC = TOKENS.find((t) => t.symbol === "CC")!;
+const RECIPIENT = "0x2222222222222222222222222222222222222222";
+
+interface Harness {
+  app: App; fake: FakeChain; state: SnapState; screens: Screen[]; dialogs: string[]; alerts: string[]; notices: string[];
+  approve: boolean; beforeConfirm: (() => void) | null; confirmHold: Promise<void> | null; clock: { t: number };
+  click(name: string): Promise<Screen | null>;
+  submit(form: string, value: Record<string, unknown>): Promise<Screen | null>;
+  account(): Promise<Address>; gas(): Address;
+}
+
+function harness(): Harness {
+  const fake = createFakeChain();
+  const clock = { t: 1_000_000 };
+  const h = { fake, state: {} as SnapState, screens: [] as Screen[], dialogs: [] as string[], alerts: [] as string[], notices: [] as string[], approve: true, beforeConfirm: null as (() => void) | null, confirmHold: null as Promise<void> | null, clock } as Harness;
+  let n = 0;
+  const rpc = makeRpc({ request: ({ method, params }) => fake.request(method, params) });
+  const deps: Deps = {
+    store: { load: async () => structuredClone(h.state), save: async (s) => { h.state = structuredClone(s); } },
+    rpc, chain: makeChain({ fetch: providerFetch(rpc) }),
+    async confirm(content) { assertInterface(content); h.beforeConfirm?.(); h.dialogs.push(allText(content as never)); if (h.confirmHold) await h.confirmHold; return h.approve; },
+    async alert(content) { assertInterface(content); h.alerts.push(allText(content as never)); },
+    async update(screen) { assertInterface(screen.ui); h.screens.push(screen); },
+    async notify(m) { h.notices.push(m); },
+    randomBytes: (len) => Uint8Array.from({ length: len }, () => (n = (n * 31 + 7) % 251)),
+    newGasKey: () => generatePrivateKey(),
+    now: () => clock.t,
+    sleep: async (ms) => { clock.t += ms; },
+  };
+  h.app = new App(deps);
+  // every screen the Snap returns must be an interface MetaMask accepts
+  const checked = async (p: Promise<Screen | null>) => { const s = await p; if (s) assertInterface(s.ui); return s; };
+  h.click = (name) => checked(h.app.input({ type: "ButtonClickEvent", name }));
+  h.submit = (name, value) => checked(h.app.input({ type: "FormSubmitEvent", name, value }));
+  h.gas = () => privateKeyToAddress(h.state.gasKey!);
+  h.account = async () => accountAddress(deps.chain, keyFromSeed(seedFromHex(h.state.seed!)));
+  return h;
+}
+
+const text = (s: Screen | null) => allText(s!.ui as never);
+const wordsOf = (s: Screen | null) => [...text(s).matchAll(/(\d+)\. ([a-z]+)/g)].map((m) => m[2]!);
+
+/** Creates a key the way a person does: show the words, check them. Gives the 24 words. */
+async function createKey(h: Harness): Promise<string[]> {
+  const shown = await h.click("new-key");
+  const words = wordsOf(shown);
+  await h.click("words-written");
+  const check = await h.click("show-words-again").then(() => h.click("words-written"));
+  const positions = find(check!.ui as never, (e) => e.type === "Input").map((e) => Number(String(e.props.name).slice(5)));
+  const value = Object.fromEntries(positions.map((p) => [`word-${p}`, words[p - 1]]));
+  await h.submit("check-form", value);
+  return words;
+}
+
+let h: Harness;
+beforeEach(() => { h = harness(); });
+
+describe("step 1: the key", () => {
+  it("opens on the choice of a new key or the person's own 24 words, with nothing stored", async () => {
+    const s = await h.app.home();
+    expect(hasButton(s.ui, "new-key")).toBe(true);
+    expect(hasButton(s.ui, "have-words")).toBe(true);
+    expect(text(s)).toMatch(/Step 1 of 3/);
+    expect(text(s)).toMatch(/same 24 words as on the Swap/);
+    expect(h.state).toEqual({});
+  });
+
+  it("shows 24 numbered words, keeps them only as pending, and asks for 3 of them", async () => {
+    const shown = await h.click("new-key");
+    expect(wordsOf(shown)).toHaveLength(24);
+    expect(text(shown)).toMatch(/Write down your 24 words/);
+    expect(h.state.seed).toBeUndefined();
+    expect(h.state.pending?.positions).toHaveLength(3);
+    const check = await h.click("words-written");
+    const fields = find(check!.ui as never, (e) => e.type === "Input");
+    expect(fields).toHaveLength(3);
+    expect(fields.map((f) => f.props.name)).toEqual(h.state.pending!.positions.map((p) => `word-${p}`));
+  });
+
+  it("refuses a wrong word and keeps no key; accepts the right words and then keeps it, with the account on screen", async () => {
+    const words = wordsOf(await h.click("new-key"));
+    await h.click("words-written");
+    const [a, b, c] = h.state.pending!.positions as [number, number, number];
+    const bad = await h.submit("check-form", { [`word-${a}`]: words[a - 1], [`word-${b}`]: "wrong", [`word-${c}`]: "" });
+    expect(text(bad)).toContain(`That is not word ${b}`);
+    expect(text(bad)).toContain(`Type word ${c}`);
+    expect(h.state.seed).toBeUndefined();
+    const ok = await h.submit("check-form", { [`word-${a}`]: ` ${words[a - 1]!.toUpperCase()} `, [`word-${b}`]: words[b - 1], [`word-${c}`]: words[c - 1] });
+    expect(h.state.seed).toBeDefined();
+    expect(h.state.pending).toBeUndefined();
+    expect(h.state.gasKey).toMatch(/^0x[0-9a-f]{64}$/);
+    expect(seedToPhrase(seedFromHex(h.state.seed!)).split(" ")).toEqual(words);
+    expect(text(ok)).toMatch(/Your key is kept/);
+    expect(text(ok)).toContain(await h.account());
+  });
+
+  it("drops a new key whose words were never checked when the home page is opened again", async () => {
+    await h.click("new-key");
+    expect(h.state.pending).toBeDefined();
+    const s = await h.app.home();
+    expect(h.state.pending).toBeUndefined();
+    expect(hasButton(s.ui, "new-key")).toBe(true);
+  });
+
+  it("forgets a new key that was cancelled", async () => {
+    await h.click("new-key");
+    const s = await h.click("cancel-create");
+    expect(h.state.pending).toBeUndefined();
+    expect(hasButton(s!.ui, "new-key")).toBe(true);
+  });
+
+  it("restores the same account from the same 24 words, on any Snap", async () => {
+    const phrase = entropyToMnemonic(new Uint8Array(32).fill(5), wordlist);
+    await h.click("have-words");
+    const s = await h.submit("import-form", { phrase });
+    expect(text(s)).toMatch(/same account as the Swap/);
+    const direct = await accountAddress(makeChain({ fetch: providerFetch(makeRpc({ request: ({ method, params }) => h.fake.request(method, params) })) }), keyFromSeed(new Uint8Array(32).fill(5)));
+    expect(text(s)).toContain(direct);
+    const other = harness();
+    await other.submit("import-form", { phrase });
+    expect(text(await other.click("refresh"))).toContain(direct);
+  });
+
+  it("says plainly when the words are not a valid phrase, and keeps nothing", async () => {
+    const bad = await h.submit("import-form", { phrase: "one two three" });
+    expect(text(bad)).toMatch(/not 24 words of the list with a good checksum/);
+    expect(h.state.seed).toBeUndefined();
+    const swapped = entropyToMnemonic(new Uint8Array(32).fill(5), wordlist).split(" ").reverse().join(" ");
+    expect(text(await h.submit("import-form", { phrase: swapped }))).toMatch(/good checksum/);
+  });
+
+  it("does not overwrite a key it holds with another one", async () => {
+    await createKey(h);
+    const before = h.state.seed;
+    const s = await h.submit("import-form", { phrase: entropyToMnemonic(new Uint8Array(32).fill(9), wordlist) });
+    expect(text(s)).toMatch(/already holds another key/);
+    expect(h.state.seed).toBe(before);
+  });
+
+  it("picks three different places among the 24, in order", () => {
+    expect(pickPositions(Uint8Array.from([5, 11, 5, 17, 3]))).toEqual([6, 12, 18]);
+    expect(pickPositions(new Uint8Array(0))).toEqual([1, 2, 3]);
+  });
+});
+
+describe("step 2: the account and its funding", () => {
+  it("asks to switch to Ostia on another network, explains how to add it, and works after the switch", async () => {
+    await createKey(h);
+    h.fake.st.chainId = 1;
+    const s = await h.click("refresh");
+    expect(text(s)).toMatch(/Switch to Ostia TestNet/);
+    expect(text(s)).toMatch(/cannot add a network/i);
+    expect(text(s)).toContain(String(CHAIN_ID));
+    expect(find(s!.ui as never, (e) => e.type === "Button" && e.props.name === "open-send")[0]!.props.disabled).toBe(true);
+    const after = await h.click("switch-network");
+    expect(h.fake.st.calls.some((c) => c.method === "wallet_switchEthereumChain" && JSON.stringify(c.params) === '[{"chainId":"0xbc035"}]')).toBe(true);
+    expect(text(after)).toMatch(/Your quantum account/);
+    expect(text(after)).not.toMatch(/Switch to Ostia TestNet/);
+  });
+
+  it("says the network is missing when MetaMask has never heard of Ostia", async () => {
+    await createKey(h);
+    h.fake.st.chainId = 1; h.fake.st.switchResult = 4902;
+    const s = await h.click("switch-network");
+    expect(text(s)).toMatch(/not in your MetaMask yet/);
+    expect(text(s)).toMatch(/add the network by hand/);
+  });
+
+  it("shows the account, its balances, its fee deposit, the gas address and exactly what the gas address lacks", async () => {
+    await createKey(h);
+    const account = await h.account();
+    h.fake.fund(account, 25n * TROME / 10n);
+    h.fake.setToken(CC.address, account, 5n * 10n ** 10n);
+    h.fake.st.deposits.set(account.toLowerCase(), 0n);
+    const s = await h.click("refresh");
+    const t = text(s);
+    expect(t).toContain(account);
+    expect(t).toContain(h.gas());
+    expect(t).toMatch(/tROME\n2\.5/);
+    expect(t).toMatch(/CC\n5/);
+    expect(t).toMatch(/Fund the gas address first/);
+    expect(t).toMatch(/at least 0\.\d+ tROME more/);
+    expect(t).toMatch(/faucet/i);
+    expect(t).toMatch(/Step 3 of 3/);
+  });
+
+  it("is ready when the gas address holds enough", async () => {
+    await createKey(h);
+    h.fake.fund(h.gas(), TROME);
+    expect(text(await h.click("refresh"))).toMatch(/Ready to send/);
+  });
+
+  it("shows the 24 words again on request, in a window of their own, and changes nothing", async () => {
+    const words = await createKey(h);
+    const r = await h.click("reveal-words");
+    expect(r).toBeNull();
+    expect(h.alerts[0]).toContain(`1. ${words[0]}`);
+    expect(h.alerts[0]).toContain(`24. ${words[23]}`);
+  });
+
+  it("removes the key only after the person approves, and keeps the gas key", async () => {
+    await createKey(h);
+    const gas = h.state.gasKey;
+    h.approve = false;
+    expect(text(await h.click("remove-key"))).toMatch(/Key kept/);
+    expect(h.state.seed).toBeDefined();
+    h.approve = true;
+    const s = await h.click("remove-key");
+    expect(h.state.seed).toBeUndefined();
+    expect(h.state.account).toBeUndefined();
+    expect(h.state.gasKey).toBe(gas);
+    expect(hasButton(s!.ui, "new-key")).toBe(true);
+    expect(h.dialogs[0]).toMatch(/24 words bring it back/);
+  });
+});
+
+async function open(h: Harness, over: { gas?: bigint; account?: bigint; cc?: bigint } = {}) {
+  await createKey(h);
+  const account = await h.account();
+  h.fake.fund(h.gas(), over.gas ?? TROME);
+  h.fake.fund(account, over.account ?? 0n);
+  if (over.cc) h.fake.setToken(CC.address, account, over.cc);
+  return account;
+}
+const send = (h: Harness, f: Partial<{ asset: string; custom: string; to: string; amount: string }>) =>
+  h.submit("send-form", { asset: "native", custom: "", to: RECIPIENT, amount: "0.1", ...f });
+
+describe("step 3: send", () => {
+  it("opens a send form with the balances in the choices", async () => {
+    await open(h, { account: TROME, cc: 7n * 10n ** 10n });
+    const s = await h.click("open-send");
+    const t = text(s);
+    expect(t).toMatch(/tROME \(1\)/);
+    expect(t).toMatch(/CC \(7\)/);
+    expect(t).toMatch(/Other ERC-20 token/);
+    expect(t).toMatch(/Cancel there sends nothing/);
+  });
+
+  it("sends nothing at all when the person rejects the confirmation, and signs nothing before it", async () => {
+    await open(h, { account: TROME });
+    h.approve = false;
+    let sentBefore = -1;
+    h.beforeConfirm = () => { sentBefore = h.fake.st.sent.length; };
+    const s = await send(h, {});
+    expect(sentBefore).toBe(0);
+    expect(h.fake.st.sent).toHaveLength(0);
+    expect(h.fake.st.calls.some((c) => c.method === "eth_sendRawTransaction")).toBe(false);
+    expect(h.fake.st.calls.some((c) => c.method === "eth_estimateGas" && JSON.stringify(c.params).includes("765e827f"))).toBe(false);
+    expect(h.state.last).toBeUndefined();
+    expect(text(s)).toMatch(/Cancelled/);
+    expect(text(s)).toMatch(/Nothing was signed or sent/);
+    expect(h.screens).toHaveLength(0);
+  });
+
+  it("shows what a wallet shows before signing: from, to, amount, the fee, the network and the signature", async () => {
+    const account = await open(h, { account: TROME });
+    h.approve = false;
+    await send(h, { amount: "0.25" });
+    const d = h.dialogs[0]!;
+    expect(d).toContain(account);
+    expect(d).toContain(RECIPIENT);
+    expect(d).toContain("0.25 tROME");
+    expect(d).toMatch(/Network fee up to\n0\.\d+ tROME/);
+    expect(d).toMatch(/Ostia TestNet/);
+    expect(d).toContain("ML-DSA-65 (quantum-safe)");
+    expect(d).toMatch(/Reject sends nothing/);
+    expect(d).toMatch(/signed by the Snap's ordinary gas key/);
+  });
+
+  it("sends tROME the account holds: the account pays its own fee, one transaction, the op signed with ML-DSA-65", async () => {
+    const account = await open(h, { account: TROME });
+    const s = await send(h, { amount: "0.1" });
+    expect(h.fake.sentOfKind("depositTo")).toHaveLength(0);
+    const [tx] = h.fake.sentOfKind("handleOps");
+    expect(h.fake.st.sent).toHaveLength(1);
+    expect(tx!.from).toBe(h.gas());
+    expect(tx!.to.toLowerCase()).toBe("0x3727f1a34a72c573f3420713197e5df5e2cf19d2");
+    expect(h.fake.st.deployed.has(account.toLowerCase())).toBe(true);
+    expect(text(s)).toMatch(/Sent/);
+    expect(text(s)).toContain(RECIPIENT);
+    expect(text(s)).toMatch(/Network fee used\n0\.0955 tROME/);
+    expect(text(s)).toMatch(/explorer/);
+    expect(h.state.last).toMatchObject({ status: "ok", txHash: tx!.hash });
+    expect(h.notices[0]).toMatch(/^Sent 0\.1 tROME/);
+    expect(h.screens.map((x) => x.ctx.view)).toContain("busy");
+  });
+
+  it("moves the fee into the account's deposit from the gas address first, when the account holds no tROME", async () => {
+    await open(h, { account: 0n, cc: 20n * 10n ** 10n });
+    const s = await send(h, { asset: CC.address, amount: "1.5" });
+    expect(h.dialogs[0]).toMatch(/first moves 0\.\d+ tROME from the gas address into the account's fee deposit/);
+    expect(h.fake.st.sent.map((t) => t.kind)).toEqual(["depositTo", "handleOps"]);
+    expect(h.fake.sentOfKind("depositTo")[0]!.value).toBeGreaterThan(0n);
+    expect(text(s)).toMatch(/1\.5 CC/);
+    expect(h.state.last?.status).toBe("ok");
+    const { decodeHandleOps } = await import("../src/submit.ts");
+    const op = decodeHandleOps(h.fake.sentOfKind("handleOps")[0]!.data).ops[0]!;
+    expect(op.callData).toContain("a9059cbb");
+    expect(op.callData).toContain(RECIPIENT.slice(2));
+  });
+
+  it("does not send an ERC-20 the account does not hold, or more than it holds", async () => {
+    await open(h, { cc: 10n ** 10n });
+    const s = await send(h, { asset: CC.address, amount: "2" });
+    expect(text(s)).toMatch(/The account holds 1 CC/);
+    expect(h.fake.st.sent).toHaveLength(0);
+    expect(h.dialogs).toHaveLength(0);
+  });
+
+  it("sends another ERC-20 by its address, and shows its contract in the confirmation", async () => {
+    await open(h, { cc: 5n * 10n ** 10n });
+    h.approve = false;
+    await send(h, { asset: "other", custom: CC.address, amount: "1" });
+    expect(h.dialogs[0]).toContain(getAddress(CC.address));
+    expect(h.dialogs[0]).toMatch(/Token contract/);
+    h.dialogs.length = 0;
+    expect(text(await send(h, { asset: "other", custom: "0x000000000000000000000000000000000000dEaD", amount: "1" }))).toMatch(/not an ERC-20 token/);
+    expect(text(await send(h, { asset: "other", custom: "nope" }))).toMatch(/Paste the token's address/);
+  });
+
+  it("tells the person what is wrong with the address and the amount, in the fields", async () => {
+    await open(h, { account: TROME });
+    expect(text(await send(h, { to: "0x123" }))).toMatch(/Paste the address to send to/);
+    expect(text(await send(h, { to: "0x0000000000000000000000000000000000000000" }))).toMatch(/zero address/);
+    expect(text(await send(h, { amount: "" }))).toMatch(/Enter an amount/);
+    expect(text(await send(h, { amount: "abc" }))).toMatch(/must be a number/);
+    expect(text(await send(h, { amount: "5" }))).toMatch(/The account holds 1 tROME/);
+    expect(text(await send(h, { to: "0x2222222222222222222222222222222222222222".replace(/22/, "2A").slice(0, 42) }))).toMatch(/./);
+    expect(h.fake.st.sent).toHaveLength(0);
+    // what the person typed stays in the form
+    const kept = await send(h, { to: "0x123", amount: "0.5" });
+    expect(find(kept!.ui as never, (e) => e.type === "Input" && e.props.name === "amount")[0]!.props.value).toBe("0.5");
+  });
+
+  it("does not open the confirmation when the gas address lacks tROME, and says how much and where", async () => {
+    await open(h, { gas: 10n ** 16n, account: 0n, cc: 10n ** 10n });
+    const s = await send(h, { asset: CC.address, amount: "1" });
+    expect(text(s)).toMatch(/Fund the gas address first/);
+    expect(text(s)).toContain(h.gas());
+    expect(text(s)).toMatch(/at least 0\.\d+ tROME more/);
+    expect(h.dialogs).toHaveLength(0);
+    expect(h.fake.st.sent).toHaveLength(0);
+  });
+
+  it("will not send from another network", async () => {
+    await open(h, { account: TROME });
+    h.fake.st.chainId = 56;
+    const s = await send(h, {});
+    expect(text(s)).toMatch(/Switch to Ostia TestNet/);
+    expect(h.dialogs).toHaveLength(0);
+  });
+
+  it("says the public RPC's send limit in plain words", async () => {
+    await open(h, { account: TROME });
+    h.fake.st.sendError = { message: "rate limit exceeded", code: -32005 };
+    const s = await send(h, {});
+    expect(text(s)).toMatch(/60 an hour and 20 at once/);
+    expect(hasButton(s!.ui, "done")).toBe(true);
+  });
+
+  it("refuses to send blind when the network says the operation would fail, and keeps the deposit it moved", async () => {
+    await open(h, { account: 0n, cc: 10n ** 10n });
+    h.fake.st.estimateError = "execution reverted: FailedOp(0, \"AA21 didn't pay prefund\")";
+    const s = await send(h, { asset: CC.address, amount: "1" });
+    expect(h.fake.sentOfKind("handleOps")).toHaveLength(0);
+    expect(text(s)).toMatch(/Not sent/);
+    expect(text(s)).toMatch(/tROME in the account/);
+  });
+
+  it("names a call that ran and reverted, and keeps the fee honest", async () => {
+    await open(h, { account: TROME });
+    h.fake.st.opSuccess = false;
+    const s = await send(h, {});
+    expect(text(s)).toMatch(/The call failed on the chain/);
+    expect(h.state.last?.status).toBe("failed");
+    expect(h.notices[0]).toMatch(/failed/);
+  });
+
+  it("when the network is slow, says it is sent, and the next look settles it", async () => {
+    await open(h, { account: TROME });
+    h.fake.st.mineAfterPolls = 10_000;
+    const before = h.clock.t;
+    const s = await send(h, {});
+    expect(h.clock.t - before).toBeGreaterThanOrEqual(WAIT.perTxMs);
+    expect(text(s)).toMatch(/Sent, waiting for the network/);
+    expect(h.state.last?.status).toBe("pending");
+    expect(text(await h.click("refresh"))).toMatch(/Your last send is on its way/);
+    h.fake.st.mineAfterPolls = 0;
+    const later = await h.click("refresh");
+    expect(text(later)).toMatch(/Your last send went through/);
+    expect(h.state.last?.status).toBe("ok");
+  });
+
+  it("runs one send at a time: a second press while the first is waiting for the person does nothing", async () => {
+    await open(h, { account: TROME });
+    let release!: () => void;
+    h.confirmHold = new Promise<void>((r) => { release = r; });
+    const first = send(h, {});
+    await new Promise((r) => setTimeout(r, 0));
+    const second = await send(h, {});
+    expect(text(second)).toMatch(/A send is already running/);
+    expect(h.dialogs).toHaveLength(1);
+    release();
+    expect(text(await first)).toMatch(/Sent/);
+    expect(h.fake.sentOfKind("handleOps")).toHaveLength(1);
+    // and the lock is let go
+    h.confirmHold = null; h.approve = false;
+    expect(text(await send(h, {}))).toMatch(/Cancelled/);
+  });
+});
+
+describe("when things change under the person's hands", () => {
+  it("sends nothing when MetaMask is switched to another network while the confirmation is open", async () => {
+    await open(h, { account: TROME });
+    h.beforeConfirm = () => { h.fake.st.chainId = 56; };
+    const s = await send(h, {});
+    expect(h.fake.st.sent).toHaveLength(0);
+    expect(text(s)).toMatch(/Not sent/);
+    expect(text(s)).toMatch(/not on Ostia TestNet/);
+  });
+
+  it("opens the home page with a plain message when the network cannot be read", async () => {
+    await createKey(h);
+    h.fake.st.failReads = true;
+    const s = await h.app.home();
+    expect(text(s)).toMatch(/Something went wrong/);
+    expect(text(s)).toContain(h.gas());
+    expect(hasButton(s.ui, "refresh")).toBe(true);
+  });
+
+  it("holds only interfaces MetaMask accepts: the check refuses a bad one", () => {
+    const row = (label: unknown) => ({ type: "Box", props: { children: [{ type: "Row", props: { label, children: { type: "Text", props: { children: "x" }, key: null } }, key: null }] }, key: null });
+    expect(() => assertInterface(row("fine"))).not.toThrow();
+    expect(() => assertInterface(row(5))).toThrow();
+  });
+});
+
+describe("a screen never carries a secret", () => {
+  it("shows no seed, no gas key and no 24 words on the account home page", async () => {
+    const words = await createKey(h);
+    const s = await h.click("refresh");
+    const t = text(s);
+    expect(t).not.toContain(h.state.seed!);
+    expect(t).not.toContain(h.state.gasKey!);
+    expect(t).not.toContain(words[0] + " " + words[1]);
+    expect(JSON.stringify(s!.ctx)).not.toContain(h.state.seed!);
+  });
+});
+
+void ({} as UserInput); void ({} as Hex); void named;
