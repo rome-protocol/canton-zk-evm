@@ -65,6 +65,23 @@ describe("the line near the top of a transaction", () => {
     expect(line()).toHaveTextContent("No operation in this bundle is from a Quantum Safe account");
   });
 
+  it("says not known yet, never no, when an operation's account is not counted yet and none is quantum-safe", async () => {
+    await open(() => reply(quantumSignature({ quantumSafe: null, bundle: { ...quantumSignature().bundle!, operations: [operation({ quantumAccount: null, scheme: null, quantumSafe: false, signatureBytes: 65 })] } })));
+    await waitFor(() => expect(line()).toHaveAttribute("data-state", "read"));
+    expect(line()).toHaveTextContent("Quantum-safe signature: not known yet");
+    expect(line()).not.toHaveTextContent("No");
+    expect(line().querySelector("[data-quantum-safe]")).toHaveAttribute("data-quantum-safe", "unknown");
+    expect(line()).not.toHaveTextContent("No operation in this bundle is from a Quantum Safe account");
+  });
+
+  it("says no operation carries an ML-DSA-65 signature, not that no account is quantum safe, for a counted Quantum Safe account whose signature is not that size", async () => {
+    await open(() => reply(quantumSignature({ quantumSafe: false, bundle: { ...quantumSignature().bundle!, operations: [operation({ quantumAccount: true, scheme: null, quantumSafe: false, signatureBytes: 64, signature: "0x" + "22".repeat(64) })] } })));
+    await waitFor(() => expect(line()).toHaveAttribute("data-state", "read"));
+    expect(line()).toHaveTextContent("Quantum-safe signature: No");
+    expect(line()).toHaveTextContent("No operation in this bundle carries an ML-DSA-65 signature");
+    expect(line()).not.toHaveTextContent("is from a Quantum Safe account");
+  });
+
   it("says that it cannot be read when the answer fails, and does not say no", async () => {
     await open(() => reply({ error: "x" }, 502));
     await waitFor(() => expect(line()).toHaveAttribute("data-state", "failed"));

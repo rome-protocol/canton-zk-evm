@@ -4,7 +4,7 @@
  *
  * What it says, and no more: the transaction's own signature is ECDSA (secp256k1) and so not quantum-safe. A user operation whose sender is a Quantum Safe account (one the factory made, counted by the indexer,
  * or made by this very bundle's init code) is signed with ML-DSA-65; the EntryPoint wrote its `UserOperationEvent` only after the account's validator accepted that signature, so an operation with the event
- * was checked on the chain. The headline is "quantum-safe: yes" when any operation is from a Quantum Safe account; the bundle itself was sent with an ordinary key.
+ * was checked on the chain. The headline is "quantum-safe: yes" when any operation carries an ML-DSA-65 signature from a Quantum Safe account, null (not known yet) when none does and any account is not counted yet, and no otherwise; the bundle itself was sent with an ordinary key.
  */
 import type { Answer } from "../api.ts";
 import type { QuantumDeployment } from "../quantum.ts";
@@ -47,6 +47,12 @@ function eventsOf(receipt: unknown, entryPoint: string): UserOpEvent[] {
     out.push({ hash: t1!.toLowerCase(), sender: "0x" + t2.slice(26).toLowerCase(), success: BigInt("0x" + x.data.slice(66, 130)) !== 0n });
   }
   return out;
+}
+
+/** True when any operation is quantum-safe; null (not known yet, never a no) when none is and any account is not counted yet; false only when none is and every account is counted. */
+function headline(operations: { quantumSafe: boolean; quantumAccount: boolean | null }[]): boolean | null {
+  if (operations.some((o) => o.quantumSafe)) return true;
+  return operations.some((o) => o.quantumAccount === null) ? null : false;
 }
 
 export function signatureRoutes({ reth, chainId, quantum }: SignatureRouteDeps) {
@@ -105,7 +111,7 @@ export function signatureRoutes({ reth, chainId, quantum }: SignatureRouteDeps) 
       };
     });
     const body = pick({
-      hash, quantumSafe: operations.some((o) => o.quantumSafe), transaction: pick(transaction, F.signatureTransaction),
+      hash, quantumSafe: headline(operations), transaction: pick(transaction, F.signatureTransaction),
       bundle: pick({ entryPoint: deployment.entryPoint, validator: deployment.validator, through: known.through, operationCount: ops.length, truncated: ops.length > shown.length, operations: operations.map((o) => pick(o, F.signatureOperation)) }, F.signatureBundle),
     }, F.signature);
     // A transaction in a block never changes; one still waiting has no receipt and may.

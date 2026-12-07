@@ -96,12 +96,22 @@ describe("a bundle of operations of accounts that are not Quantum Safe", () => {
     expect(b.bundle.operations[0]).toMatchObject({ quantumAccount: false, createdHere: false, scheme: null, quantumSafe: false, signatureBytes: 65 });
   });
 
-  it("says not known when the index has not counted to the transaction's block yet, and not quantum-safe", async () => {
+  it("says not known (null, never no) when the index has not counted to the transaction's block yet", async () => {
     for (const through of [null, 0x25225]) {
       const b = body(await get(build(nodeWith(tx([op(0xaa)]), { logs: [] }), { through, accounts: [] })));
       expect(b.bundle.operations[0]).toMatchObject({ quantumAccount: null, scheme: null, quantumSafe: false });
-      expect(b.quantumSafe).toBe(false);
+      expect(b.quantumSafe).toBeNull();
     }
+  });
+
+  it("says not known when one operation is not counted yet and no other is quantum-safe, and yes when another is", async () => {
+    const bb = "0x" + "bb".padStart(40, "0"), counted = { through: 0x25225, accounts: [bb] };
+    const wrongSize = body(await get(build(nodeWith(tx([op(0xaa), op(0xbb, "0x" + "22".repeat(64))]), { logs: [] }), counted)));
+    expect(wrongSize.bundle.operations.map((o: { quantumAccount: boolean | null }) => o.quantumAccount)).toEqual([null, true]);
+    expect(wrongSize.quantumSafe).toBeNull();
+    const signed = body(await get(build(nodeWith(tx([op(0xaa), op(0xbb, "0x" + "22".repeat(3309))]), { logs: [] }), counted)));
+    expect(signed.bundle.operations.map((o: { quantumSafe: boolean }) => o.quantumSafe)).toEqual([false, true]);
+    expect(signed.quantumSafe).toBe(true);
   });
 
   it("names the scheme only for a quantum account whose signature has the ML-DSA-65 size", async () => {

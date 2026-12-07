@@ -698,7 +698,8 @@ export interface SignatureOperation {
 }
 /** What a transaction is signed with: its own ECDSA signature, and the operations of a bundle (null when the transaction is not a `handleOps` call on the chain's EntryPoint). */
 export interface TxSignature {
-  hash: string; quantumSafe: boolean;
+  /** True when an operation carries an ML-DSA-65 signature from a Quantum Safe account; null (not known yet) when none does and an account is not counted yet. */
+  hash: string; quantumSafe: boolean | null;
   transaction: { scheme: string; quantumSafe: false; signer: string; type: number; yParity: number | null; v: string; r: string; s: string };
   bundle: { entryPoint: string; validator: string; through: number | null; operationCount: number; truncated: boolean; operations: SignatureOperation[] } | null;
 }
