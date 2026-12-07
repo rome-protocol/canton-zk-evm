@@ -662,7 +662,7 @@ export interface RwaBacking {
 export const getRwa = async (a: string) => (await call(`/api/rwa/${encodeURIComponent(a)}`, [200])).body as RwaView;
 export const getRwaBacking = async (a: string) => (await call(`/api/rwa/${encodeURIComponent(a)}/backing`, [200])).body as RwaBacking;
 
-/** A post-quantum signature check the chain has as a precompile: its gas is `baseGas` plus `perWordGas` for each 32-byte word of the input. */
+/** A post-quantum signature check the chain has as a precompile: its gas is `baseGas` plus `perWordGas` for each 32-byte word of the message. */
 export interface QuantumPrecompile { address: string; name: string; baseGas: number; perWordGas: number }
 /** An account the post-quantum factory made, with the transaction that made it (null where the explorer has not stored it); `timestamp` is the block's time in seconds. */
 export interface QuantumAccount { account: string; owner: string; block: number; timestamp: number | null; txHash: string | null }
@@ -674,5 +674,38 @@ export interface QuantumOverview {
   entryPoint: string; factory: string; validator: string; bundlerUrl: string; docsUrl: string; makeUrl: string;
   precompiles: QuantumPrecompile[]; precompilesLiveSince: string;
   accounts: { count: number; items: QuantumAccount[] };
-  operations: { count: number; succeeded: number; items: QuantumOperation[] };
+  /** `last24h` is the operations in blocks of the last 24 hours. */
+  operations: { count: number; succeeded: number; last24h: number; items: QuantumOperation[] };
+  /** The transactions that carry at least one operation of a Quantum Safe account, against all of the chain's; `total` and `share` (a fraction) are null where the explorer cannot say the total. */
+  transactions: { withQuantum: number; total: number | null; share: number | null };
 }
+
+/** One user operation of a `handleOps` bundle, with the signature it carries. */
+export interface SignatureOperation {
+  index: number; sender: string;
+  /** True when the account factory made the sender; false when it did not; null when the index has not counted to this transaction's block yet. */
+  quantumAccount: boolean | null;
+  /** True when this very bundle makes the account (its init code is the factory's). */
+  createdHere: boolean;
+  /** `ML-DSA-65` for a Quantum Safe account whose signature has that scheme's size; null where the scheme is not known. */
+  scheme: "ML-DSA-65" | null; quantumSafe: boolean;
+  signatureBytes: number; signature: string;
+  userOpHash: string | null;
+  /** True when the EntryPoint wrote its event for the operation, which it does only after the account's validator accepted the signature. */
+  checkedOnChain: boolean;
+  /** Whether the operation's execution succeeded; null where there is no event. */
+  success: boolean | null;
+}
+/** What a transaction is signed with: its own ECDSA signature, and the operations of a bundle (null when the transaction is not a `handleOps` call on the chain's EntryPoint). */
+export interface TxSignature {
+  hash: string; quantumSafe: boolean;
+  transaction: { scheme: string; quantumSafe: false; signer: string; type: number; yParity: number | null; v: string; r: string; s: string };
+  bundle: { entryPoint: string; validator: string; through: number | null; operationCount: number; truncated: boolean; operations: SignatureOperation[] } | null;
+}
+export const getTxSignature = async (hash: string) => (await call(`/api/txs/${encodeURIComponent(hash)}/signature`, [200])).body as TxSignature;
+
+/** One precompile the node serves. `quantumSafe` is null for one that does no cryptography of its own. */
+export interface PrecompileRow {
+  address: string; name: string; what: string; gas: string; quantumSafe: boolean | null; why: string; status: "live" | "to be disabled"; statusNote: string | null; docsUrl: string;
+}
+export const getPrecompiles = async () => (await call("/api/precompiles", [200])).body as { items: PrecompileRow[] };

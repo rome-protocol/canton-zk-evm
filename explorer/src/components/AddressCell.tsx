@@ -2,13 +2,14 @@ import { Link } from "react-router-dom";
 import type { Label } from "../api.ts";
 import { short } from "../format.ts";
 import { labelName } from "../labels.ts";
+import { precompilePath } from "../precompiles.ts";
 import { Icon } from "./Icon.tsx";
 import { TokenMark } from "./TokenMark.tsx";
 import { Warn } from "./Warn.tsx";
 
-/** Where an address leads: a token to its page, a contract to its, anything else to the address. */
+/** Where an address leads: a precompile to its row on the Precompiles page, a token to its page, a contract to its, anything else to the address. */
 export const addressPath = (address: string, label?: Label | null) =>
-  label?.kind === "token" ? `/token/${address}` : label?.kind === "contract" ? `/contract/${address}` : `/address/${address}`;
+  precompilePath(address) ?? (label?.kind === "token" ? `/token/${address}` : label?.kind === "contract" ? `/contract/${address}` : `/address/${address}`);
 
 /**
  * An address in a list: a token or a contract by its name (a document icon, the name and symbol, and a check when its source is
@@ -17,7 +18,8 @@ export const addressPath = (address: string, label?: Label | null) =>
 export function AddressCell({ address, label, to }: { address: string; label?: Label | null; to?: string }) {
   const name = labelName(label);
   const href = to ?? addressPath(address, label);
-  if (!name) return <Link className="hx" to={href} title={address}><span className="mono">{short(address, 8, 4)}</span></Link>;
+  const pre = precompilePath(address) !== null;
+  if (!name) return <Link className="hx" to={href} title={pre ? `${address}, a precompile` : address}><span className="mono">{short(address, 8, 4)}</span></Link>;
   return (
     <span className={label?.warning ? "acell acell-warn" : "acell"}>
       <Link className="hx" to={href} title={address}><TokenMark logo={label?.kind === "token" ? label.logo : null} size={16} className="tmark" fallback={<Icon name="doc" size={13} />} /><span className="aname" title={name}><bdi>{name}</bdi></span></Link>

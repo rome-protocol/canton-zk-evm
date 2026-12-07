@@ -28,7 +28,7 @@ export interface QuantumDeployment {
   precompilesLiveSince: string;
   /** The page that explains it all. */
   docsUrl: string;
-  /** Where a person makes a key and an account: the Swap's Quantum Safe page (a key is kept per website, so there is one place for it). The Swap's own address (SWAP_URL) is used when the deployment sets it. */
+  /** Where a person makes a key and an account: the Swap's Quantum Safe page (a key is kept per website, so there is one place for it). The Swap's own address (SWAP_URL) is used, with that page, when the deployment sets it. */
   makeUrl: string;
 }
 
@@ -45,9 +45,12 @@ const DEPLOYMENTS: Readonly<Record<number, QuantumDeployment>> = {
     ],
     precompilesLiveSince: "2026-12-07T13:42:00Z",
     docsUrl: "https://docs.rome.builders/canton-zk-evm/quantum-safety",
-    makeUrl: "https://swap.ostia.testnet.romeprotocol.xyz",
+    makeUrl: "https://swap.ostia.testnet.romeprotocol.xyz/quantum-safe",
   },
 };
+
+/** The Swap's Quantum Safe page, for a Swap at this address (SWAP_URL). */
+export const makeUrlFor = (swapUrl: string): string => new URL("quantum-safe", swapUrl.endsWith("/") ? swapUrl : `${swapUrl}/`).href;
 
 /** The post-quantum deployment of a chain, or null when none is known for it. */
 export const quantumFor = (chainId: number): QuantumDeployment | null => DEPLOYMENTS[chainId] ?? null;

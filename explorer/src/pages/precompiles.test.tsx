@@ -1,0 +1,127 @@
+// @vitest-environment jsdom
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import type { PrecompileRow } from "../api.ts";
+import { REST_FIELDS } from "../../server/rest/fields.ts";
+import { PRECOMPILE_DOCS, precompilesFor } from "../../server/precompiles.ts";
+import { quantumFor } from "../../server/quantum.ts";
+import { addr, addressDetail, fakeApi, labelsOf, renderApp, reply, route, status, tx, type Reply } from "../test-utils.tsx";
+import { quantumSignature } from "./signature.test.tsx";
+
+/** The answer of /api/precompiles as Ostia TestNet's node gives it: the server's own list, with the docs link. */
+export const precompileRows = (): PrecompileRow[] => precompilesFor(quantumFor(770101)).map((p) => ({ ...p, docsUrl: PRECOMPILE_DOCS }));
+const ML65 = "0x0000000000000000000000000000000000000013";
+
+async function open(path = "/precompiles", answer: () => Reply = () => reply({ items: precompileRows() })) {
+  const calls = fakeApi(route({ status: () => reply(status({ quantumSafe: true })), precompiles: answer }));
+  renderApp(path);
+  return calls;
+}
+const table = async () => within(await screen.findByRole("region", { name: "Precompiles" })).getByRole("table", { name: "Precompiles" });
+const rowOf = (t: HTMLElement, name: string) => within(t).getAllByRole("row").find((r) => within(r).queryByRole("rowheader", { name }))!;
+
+describe("the Precompiles page", () => {
+  it("holds the fields the server's answer names", () => {
+    expect(Object.keys(precompileRows()[0]!).sort()).toEqual([...REST_FIELDS.precompile].sort());
+  });
+
+  it("is in the header, after Contracts", async () => {
+    await open("/stats");
+    const link = await screen.findByRole("link", { name: "Precompiles" });
+    expect(link).toHaveAttribute("href", "/precompiles");
+    const names = within(screen.getByRole("navigation", { name: "Pages" })).getAllByRole("link").map((l) => l.textContent);
+    expect(names.indexOf("Precompiles")).toBe(names.indexOf("Contracts") + 1);
+  });
+
+  it("lists every precompile the node serves, one row each, in address order, with its address, what it does and its gas", async () => {
+    await open();
+    const t = await table();
+    const rows = within(t).getAllByRole("row").slice(1);
+    expect(rows).toHaveLength(20);
+    expect(rows.map((r) => r.id)).toEqual(precompileRows().map((p) => p.address));
+    const ecrecover = rowOf(t, "ecrecover");
+    expect(ecrecover).toHaveTextContent("0x01");
+    expect(ecrecover).toHaveTextContent("Recovers the address that signed");
+    expect(ecrecover).toHaveTextContent("3,000");
+    expect(screen.getByText("20 served by the node")).toBeInTheDocument();
+  });
+
+  it("answers quantum-safe yes for the hashes and ML-DSA, no for ecrecover, BN254, BLS12-381, KZG and P-256, and not applicable for identity and modexp", async () => {
+    await open();
+    const t = await table();
+    const answer = (name: string) => within(rowOf(t, name)).getByText(/^(Yes|No|Not applicable)$/).closest("[data-quantum-safe]")!.getAttribute("data-quantum-safe");
+    for (const name of ["SHA-256", "RIPEMD-160", "BLAKE2 compression", "ML-DSA-44", "ML-DSA-65"]) expect(answer(name), name).toBe("yes");
+    for (const name of ["ecrecover", "BN254 add", "BN254 multiply", "BN254 pairing", "KZG point evaluation", "BLS12-381 G1 add", "BLS12-381 pairing", "P256VERIFY"]) expect(answer(name), name).toBe("no");
+    for (const name of ["identity", "modexp"]) expect(answer(name), name).toBe("n/a");
+    expect(rowOf(t, "ecrecover")).toHaveTextContent("Shor's algorithm");
+  });
+
+  it("says live, and for BN254 that it will be disabled in a future upgrade", async () => {
+    await open();
+    const t = await table();
+    expect(within(rowOf(t, "SHA-256")).getByText("Live").closest("[data-status]")).toHaveAttribute("data-status", "live");
+    for (const name of ["BN254 add", "BN254 multiply", "BN254 pairing"]) {
+      const r = rowOf(t, name);
+      expect(within(r).getByText("To be disabled").closest("[data-status]")).toHaveAttribute("data-status", "to be disabled");
+      expect(r).toHaveTextContent("a future upgrade will disable it");
+    }
+    expect(rowOf(t, "ML-DSA-65")).toHaveTextContent("Live since");
+    expect(rowOf(t, "ML-DSA-65")).toHaveTextContent("65,720 + 42 per 32-byte word of the message");
+  });
+
+  it("links the docs page", async () => {
+    await open();
+    expect(await screen.findByRole("link", { name: /How quantum safety works/ })).toHaveAttribute("href", "https://docs.rome.builders/canton-zk-evm/quantum-safety");
+  });
+
+  it("lights the row a link points at, and scrolls to it", async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    await open(`/precompiles#${ML65}`);
+    const t = await table();
+    await waitFor(() => expect(scroll).toHaveBeenCalled());
+    expect(rowOf(t, "ML-DSA-65")).toHaveAttribute("aria-current", "true");
+    expect(rowOf(t, "ML-DSA-44")).not.toHaveAttribute("aria-current");
+  });
+
+  it("says it cannot read the list when the answer fails", async () => {
+    await open("/precompiles", () => reply({ error: "The explorer cannot read the node right now." }, 502));
+    expect(await screen.findByText(/cannot read the node right now/)).toBeInTheDocument();
+  });
+});
+
+describe("a precompile's address elsewhere on the explorer", () => {
+  it("leads from a transaction's To to its row", async () => {
+    const t = tx({ to: ML65, toToken: null, transfer: null, input: "0x" });
+    fakeApi(route({ tx: () => reply(t), txSignature: () => reply(quantumSignature({ quantumSafe: false, bundle: null })) }));
+    renderApp(`/tx/${t.hash}`);
+    const dt = (await screen.findAllByText("To", { selector: "dt" }))[0]!;
+    expect(within(dt.nextElementSibling as HTMLElement).getByRole("link", { name: ML65 })).toHaveAttribute("href", `/precompiles#${ML65}`);
+  });
+
+  it("leads from the internal calls of a transaction, and from its call tree, to its row", async () => {
+    const t = tx();
+    const detail = { derived: true, callCount: 1, index: 0, revertReason: null, maxFeePerGas: null, maxPriorityFeePerGas: null };
+    const call = { traceAddress: [0], callType: "staticcall", from: addr(0xcb), to: ML65, value: "0", gas: 1000, gasUsed: 100, selector: null, inputSize: 0, error: null };
+    const frame = (traceAddress: number[], to: string) => ({ traceAddress, type: "call", callType: "call", from: addr(0x5b), to, created: null, value: "0", input: "0x", inputSize: 0, gasUsed: 1, error: null });
+    fakeApi(route({
+      tx: () => reply(t), txDetail: () => reply(detail), txSignature: () => reply(plainOnly()),
+      txInternal: () => reply({ derived: true, items: [call], next: null }),
+      txTrace: () => reply({ truncated: false, frames: [frame([], addr(0xcb)), frame([0], ML65)] }),
+    }));
+    const into = (id: string) => screen.findAllByRole("link").then((ls) => ls.filter((l) => l.getAttribute("href") === `/precompiles#${ML65}` && l.closest(id)));
+    renderApp(`/tx/${t.hash}?tab=internal`);
+    await waitFor(async () => expect(await into('[role="tabpanel"]')).toHaveLength(1));
+    cleanup();
+    renderApp(`/tx/${t.hash}?tab=tree`);
+    await waitFor(async () => expect(await into(".tree")).toHaveLength(1));
+  });
+
+  it("marks the address page of a precompile, with a link to its row", async () => {
+    fakeApi(route({ addresses: (a, sub) => (sub === "" ? reply(addressDetail({ address: ML65 })) : reply({ items: [], next: null, derived: true })), labels: labelsOf([]) }));
+    renderApp(`/address/${ML65}`);
+    expect(await screen.findByRole("link", { name: "Precompile" })).toHaveAttribute("href", `/precompiles#${ML65}`);
+  });
+});
+
+const plainOnly = () => quantumSignature({ quantumSafe: false, bundle: null });

@@ -8,7 +8,7 @@ import { Icon } from "../components/Icon.tsx";
 import { Info } from "../components/Info.tsx";
 import { count, dateTime, duration, short } from "../format.ts";
 import { useNow, useStatus } from "../useStatus.ts";
-import { proofFacts, useQuantum } from "./QuantumParts.tsx";
+import { percent, proofFacts, useQuantum } from "./QuantumParts.tsx";
 import "./quantum.css";
 
 const ABOUT = "A quantum computer large enough could forge the ECDSA signatures that ordinary wallets use. A Quantum Safe account is moved only by an ML-DSA-65 key (FIPS 204), a signature scheme built to resist such a computer. This page lists what on Ostia is post-quantum and what is not, and counts the Quantum Safe accounts and what they have done.";
@@ -19,7 +19,7 @@ function Yes({ yes }: { yes: boolean }) {
   return <span className={`sd ${yes ? "ok" : "warn"}`} data-post-quantum={yes ? "yes" : "no"}><i />{yes ? "Yes" : "No"}</span>;
 }
 
-const gas = (p: { baseGas: number; perWordGas: number }) => `${count(p.baseGas)} gas + ${p.perWordGas} per 32-byte word`;
+const gas = (p: { baseGas: number; perWordGas: number }) => `${count(p.baseGas)} gas + ${p.perWordGas} per 32-byte word of the message`;
 const hexAddress = (a: string) => `0x${a.slice(-2).replace(/^0+/, "") || "0"}`;
 const liveSince = (iso: string) => dateTime(iso);
 
@@ -33,7 +33,7 @@ function Status({ d }: { d: QuantumOverview }) {
   const proof = proofFacts(useStatus().data?.pins);
   return (
     <section className="card" aria-label="Status">
-      <CardHead as="h2" title="What is post-quantum on Ostia" sub="each part, and the plain answer" info="Yes means that what the part does for you rests on post-quantum cryptography: hash-based proofs and the ML-DSA signature scheme. No means a large quantum computer could break it." />
+      <CardHead as="h2" title="What is post-quantum on Ostia" sub={<>each part, and the plain answer · <Link to="/precompiles">all precompiles</Link></>} info="Yes means that what the part does for you rests on post-quantum cryptography: hash-based proofs and the ML-DSA signature scheme. No means a large quantum computer could break it." />
       <div className="scroll"><table className="tbl pq-tbl" aria-label="Post-quantum status">
         <thead><tr><th>Part</th><th>What it does</th><th>Post-quantum</th></tr></thead>
         <tbody>
@@ -41,7 +41,7 @@ function Status({ d }: { d: QuantumOverview }) {
             ? <Row name="Block proofs" yes>{proof.since === 0 ? "Every block is proven with a STARK, a hash-based proof built on the Blake3 hash, and checked on Canton. PLONK proofs have never been accepted." : <>Every block from block {count(proof.since!)} on is proven with a STARK, a hash-based proof built on the Blake3 hash, and checked on Canton. PLONK proofs are refused from that block.</>}</Row>
             : <Row name="Block proofs" yes={false}>Blocks are proven with a wrapped PLONK proof, which rests on pairings that a large quantum computer could break.</Row>}
           {d.precompiles.map((p) => (
-            <Row key={p.address} name={<>{p.name} precompile <span className="mono">{hexAddress(p.address)}</span></>} yes>
+            <Row key={p.address} name={<>{p.name} precompile <Link className="mono" to={`/precompiles#${p.address}`} title="Its row on the Precompiles page">{hexAddress(p.address)}</Link></>} yes>
               Checks an {p.name} signature: {gas(p)}. Answers 1 for a valid signature and 0 for an invalid one. Live since {liveSince(d.precompilesLiveSince)}.
             </Row>
           ))}
@@ -105,13 +105,15 @@ function Operations({ rows, now }: { rows: QuantumOperation[]; now: number }) {
 /** What the indexer counted: the accounts the factory made and the operations they ran, and the newest of each. */
 function Activity({ d }: { d: QuantumOverview }) {
   const now = useNow();
-  const { accounts, operations } = d;
+  const { accounts, operations, transactions } = d;
+  const share = transactions.share;
   return (
     <>
       <div className="pq-tiles" role="group" aria-label="Counts">
-        <div className="pq-tile"><span className="pq-k">Accounts made</span><span className="pq-v">{count(accounts.count)}</span></div>
-        <div className="pq-tile"><span className="pq-k">Operations run</span><span className="pq-v">{count(operations.count)}</span></div>
-        <div className="pq-tile"><span className="pq-k">Operations that succeeded</span><span className="pq-v">{count(operations.succeeded)}</span></div>
+        <div className="pq-tile"><span className="pq-k">Quantum accounts</span><span className="pq-v">{count(accounts.count)}</span><span className="pq-s">made by the account factory</span></div>
+        <div className="pq-tile"><span className="pq-k">ML-DSA-signed operations</span><span className="pq-v">{count(operations.count)}</span><span className="pq-s">{count(operations.succeeded)} succeeded</span></div>
+        <div className="pq-tile"><span className="pq-k">Operations, last 24 hours</span><span className="pq-v">{count(operations.last24h)}</span><span className="pq-s">by the block's time</span></div>
+        <div className="pq-tile"><span className="pq-k">Share of all transactions</span><span className="pq-v" data-share={share === null ? "unknown" : "known"}>{share === null ? "—" : percent(share)}</span><span className="pq-s">{share === null ? "the explorer cannot say the total yet" : `${count(transactions.withQuantum)} of ${count(transactions.total!)} carry one`}</span></div>
       </div>
       <section className="card" aria-label="Newest accounts">
         <CardHead as="h2" title="Accounts made" sub="newest first" info="One row for each account the factory made. The factory writes an AccountCreated event when it makes one." />

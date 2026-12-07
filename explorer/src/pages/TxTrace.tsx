@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { getTxReceipt, getTxTrace, type TraceFrame } from "../api.ts";
 import { Amount } from "../components/Amount.tsx";
+import { addressPath } from "../components/AddressCell.tsx";
 import { HashLink } from "../components/HashLink.tsx";
 import { count } from "../format.ts";
 
@@ -13,9 +14,9 @@ function Frame({ f, coin }: { f: TraceFrame; coin: Coin | undefined }) {
     <li className="tree-row" style={{ paddingLeft: depth * 20 }} data-depth={depth}>
       <span className="mono muted">{depth === 0 ? "top" : f.traceAddress.join("-")}</span>
       <b>{f.type === "call" ? f.callType : f.type}</b>
-      <HashLink value={f.from} to={`/address/${f.from}`} />
+      <HashLink value={f.from} to={addressPath(f.from)} />
       <span className="muted">to</span>
-      {to ? <HashLink value={to} to={`/address/${to}`} /> : <span className="muted">none</span>}
+      {to ? <HashLink value={to} to={addressPath(to)} /> : <span className="muted">none</span>}
       {f.inputSize >= 4 && f.input.length >= 10 && <span className="mono">{f.input.slice(0, 10)}</span>}
       {f.value !== "0" && coin && <Amount raw={f.value} decimals={coin.decimals} symbol={coin.symbol} logo={coin.logo} />}
       {f.gasUsed !== null && <span className="muted">{count(f.gasUsed)} gas</span>}

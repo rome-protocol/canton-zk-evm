@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { CoinSymbol } from "../components/TokenMark.tsx";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
-import { getAddress, getBlockSummary, getTx, getTxDetail, getTxTransfers, type BlockSummary, type ApiStatus, type ApiTx, type ApiTxDetail, type ApiTxSeen, type ApiTxUnseen } from "../api.ts";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { getAddress, getBlockSummary, getTx, getTxDetail, getTxSignature, getTxTransfers, type BlockSummary, type ApiStatus, type ApiTx, type ApiTxDetail, type ApiTxSeen, type ApiTxUnseen, type TxSignature } from "../api.ts";
 import { AddressCell, addressPath } from "../components/AddressCell.tsx";
 import { Amount } from "../components/Amount.tsx";
 import { usePaged } from "../components/Pager.tsx";
@@ -15,7 +15,9 @@ import { ago } from "../block-times.ts";
 import { count, dateTime, exact, feeOf, gwei, short } from "../format.ts";
 import { labelName, useLabels } from "../labels.ts";
 import { useFollowing, useStatus } from "../useStatus.ts";
+import { precompilePath } from "../precompiles.ts";
 import { InputData } from "./TxDecoded.tsx";
+import { SignatureCard, SignatureLine } from "./TxSignature.tsx";
 import { TxFinal, type BlockRead } from "./TxFinal.tsx";
 import { CantonRecord, ProofSide } from "./TxSides.tsx";
 import { LogsTab } from "./TxLogs.tsx";
@@ -175,7 +177,7 @@ function Facts({ t, coin, detail, block, read, head }: { t: ApiTxSeen; coin: Coi
   const toLabel = useLabels([t.to]).get(t.to);
   const to = t.to && (labelName(toLabel)
     ? <span className="to-named"><AddressCell address={t.to} label={toLabel} /> <HashLink value={t.to} to={addressPath(t.to, toLabel)} full /></span>
-    : <><HashLink value={t.to} to={`/${t.toToken ? "token" : "address"}/${t.to}`} full />{t.toToken && <span className="tag">{t.toToken}, a token</span>}</>);
+    : <><HashLink value={t.to} to={precompilePath(t.to) ?? (t.toToken ? `/token/${t.to}` : `/address/${t.to}`)} full />{t.toToken && <span className="tag">{t.toToken}, a token</span>}</>);
   const index = detail.data?.index ?? null;
   const finalAt = block?.canton?.recordTime;
   return (
@@ -280,6 +282,8 @@ export function Tx() {
   // The block holds the times, the proof and the record's facts; a transaction in no block has none to read.
   const blockQ = useQuery({ queryKey: ["block-summary", String(n)], queryFn: () => getBlockSummary(String(n)), enabled: n !== undefined, retry: false, staleTime: 5_000, refetchInterval: t && t.status !== "final" && n !== undefined ? 2000 : false });
   const detailQ = useQuery({ queryKey: ["tx-detail", hash], queryFn: () => getTxDetail(hash), enabled: t?.status === "final", retry: false, staleTime: 10_000 });
+  // What it is signed with is read from the node when the page asks, for every transaction the explorer has seen.
+  const sig = useQuery({ queryKey: ["tx-signature", hash], queryFn: () => getTxSignature(hash), enabled: t !== undefined && t.value !== null, retry: false, staleTime: 30_000 });
   const wait = unready(q, "Reading the transaction…");
   if (wait || !t) return wait;
   const read: BlockRead = n === undefined ? "none" : blockQ.isError ? "failed" : blockQ.data ? "read" : "reading";
@@ -290,10 +294,11 @@ export function Tx() {
       <div className="ptitle"><h1>Transaction</h1><Chip status={t.status} label={t.status === "final" ? "Final on Canton" : undefined} /><Result t={t} /></div>
       <div className="bighash"><HashLink value={t.hash} full /></div>
       <Stage t={t} />
+      {t.value !== null && <SignatureLine q={sig} />}
       {t.value === null && <Unseen t={t} />}
       {t.value !== null && t.status !== "final" && <NotFinal t={t} />}
       {t.value !== null && <TxFinal t={t} block={blockQ.data} read={read} index={detail.data?.index ?? null} />}
-      {t.value !== null && <Body t={t} coin={coin} detail={detail} block={blockQ.data} read={read} st={st} />}
+      {t.value !== null && <Body t={t} coin={coin} detail={detail} block={blockQ.data} read={read} st={st} sig={sig} />}
     </>
   );
 }
@@ -301,7 +306,7 @@ export function Tx() {
 const TAB_IDS: TabId[] = ["overview", "logs", "internal", "tree", "raw"];
 
 /** The facts, and for a transaction in a block the tabs: the overview, the logs, the internal calls, the call tree and the raw receipt. The tab is in the address. */
-function Body({ t, coin, detail, block, read, st }: { t: ApiTxSeen; coin: Coin | undefined; detail: { data: ApiTxDetail | undefined; failed: boolean }; block: BlockSummary | undefined; read: BlockRead; st: ApiStatus | undefined }) {
+function Body({ t, coin, detail, block, read, st, sig }: { sig: UseQueryResult<TxSignature>; t: ApiTxSeen; coin: Coin | undefined; detail: { data: ApiTxDetail | undefined; failed: boolean }; block: BlockSummary | undefined; read: BlockRead; st: ApiStatus | undefined }) {
   const [params, setParams] = useSearchParams();
   const final = t.status === "final";
   const tabs: TabSpec[] = t.status === "waiting" ? [] : [
@@ -327,6 +332,7 @@ function Body({ t, coin, detail, block, read, st }: { t: ApiTxSeen; coin: Coin |
     <>
       <LegsPanel title="Canton side" info="The gateway legs this transaction caused, on the gateway or on a registered gateway. A payment that settled a swap shows both sides of the swap; a lock or a release shows the twin." legs={t.legs} total={t.legs.length} payer={t.from} txBlock={t.block?.number} />
       {final && <TransfersCard hash={t.hash} />}
+      <SignatureCard q={sig} />
       {t.status !== "waiting" && <InputCard t={t} />}
     </>
   );

@@ -10,7 +10,7 @@ import type { QuantumRest } from "./quantum-rest.ts";
 import { router } from "./router.ts";
 
 export interface QuantumRouteDeps {
-  quantum: QuantumRest;
+  quantum: Pick<QuantumRest, "activity">;
   deployment: QuantumDeployment;
   /** Where a person makes a key and an account: the Swap's address when the deployment names it (SWAP_URL), else the deployment's own. */
   makeUrl: string;
@@ -25,7 +25,8 @@ export function quantumRoutes({ quantum, deployment, makeUrl }: QuantumRouteDeps
         ...deployment, makeUrl, ...a,
         precompiles: deployment.precompiles.map((p) => pick(p, F.quantumPrecompile)),
         accounts: { count: a.accounts.count, items: a.accounts.items.map((x) => pick(x, F.quantumAccount)) },
-        operations: { count: a.operations.count, succeeded: a.operations.succeeded, items: a.operations.items.map((x) => pick(x, F.quantumOperation)) },
+        operations: { count: a.operations.count, succeeded: a.operations.succeeded, last24h: a.operations.last24h, items: a.operations.items.map((x) => pick(x, F.quantumOperation)) },
+        transactions: pick(a.transactions, F.quantumTransactions),
       }, F.quantum),
     }, "composite");
   }

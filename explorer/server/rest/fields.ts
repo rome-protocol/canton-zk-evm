@@ -168,12 +168,22 @@ export const REST_FIELDS = {
   twinLine: ["token", "symbol", "name", "decimals", "supply", "vaultBalance", "matched", "locks", "releases", "through"],
   twinCanton: ["token", "symbol", "name", "decimals", "instrumentAdmin", "instrumentId", "custody", "custodyDecimals", "holdings", "openReceipts", "openPayouts", "supply", "supplyBlock", "matched", "ledgerOffset", "readAt"],
   /** The Quantum Safe page: the chain's post-quantum deployment and what the indexer counted of its accounts and operations (`through` is the block they are counted to). */
-  quantum: ["through", "entryPoint", "factory", "validator", "bundlerUrl", "docsUrl", "makeUrl", "precompilesLiveSince", "precompiles", "accounts", "operations"],
+  quantum: ["through", "entryPoint", "factory", "validator", "bundlerUrl", "docsUrl", "makeUrl", "precompilesLiveSince", "precompiles", "accounts", "operations", "transactions"],
   quantumPrecompile: ["address", "name", "baseGas", "perWordGas"],
   quantumAccounts: ["count", "items"],
   quantumAccount: ["account", "owner", "block", "timestamp", "txHash"],
-  quantumOperations: ["count", "succeeded", "items"],
+  quantumOperations: ["count", "succeeded", "last24h", "items"],
+  /** The transactions that carry an operation of a Quantum Safe account, against all of the chain's. */
+  quantumTransactions: ["withQuantum", "total", "share"],
   quantumOperation: ["userOpHash", "sender", "success", "block", "timestamp", "txHash"],
+  /** What a transaction is signed with (`GET /api/txs/{hash}/signature`): the headline word, the transaction's own ECDSA signature, and the user operations of a `handleOps` bundle. */
+  signature: ["hash", "quantumSafe", "transaction", "bundle"],
+  signatureTransaction: ["scheme", "quantumSafe", "signer", "type", "yParity", "v", "r", "s"],
+  signatureBundle: ["entryPoint", "validator", "through", "operationCount", "truncated", "operations"],
+  signatureOperation: ["index", "sender", "quantumAccount", "createdHere", "scheme", "quantumSafe", "signatureBytes", "signature", "userOpHash", "checkedOnChain", "success"],
+  /** The precompiles the node serves (`GET /api/precompiles`). */
+  precompiles: ["items"],
+  precompile: ["address", "name", "what", "gas", "quantumSafe", "why", "status", "statusNote", "docsUrl"],
   /** The ERC-3643 view of an issuer's token (`EXPLORER_RWA`): its own state and its registries', and what their logs and calls say. Nothing here is personal data: wallets, identities and agents are public on the chain. */
   rwaView: [
     "token", "through", "kycProvider", "name", "symbol", "decimals", "totalSupply", "owner", "paused", "version", "onchainId", "identityRegistry", "claimTopics", "trustedIssuers", "compliance", "agents", "frozen", "forcedTransfers", "recoveries",

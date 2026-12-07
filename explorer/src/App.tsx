@@ -39,6 +39,7 @@ const Search = page(() => import("./pages/Search.tsx"), "Search");
 const ApiDocs = page(() => import("./pages/ApiDocs.tsx"), "ApiDocs");
 const Stats = page(() => import("./pages/Stats.tsx"), "Stats");
 const Quantum = page(() => import("./pages/Quantum.tsx"), "Quantum");
+const Precompiles = page(() => import("./pages/Precompiles.tsx"), "Precompiles");
 const Rwa = page(() => import("./pages/Rwa.tsx"), "Rwa");
 const Token = page(() => import("./pages/Token.tsx"), "Token");
 const Tokens = page(() => import("./pages/Tokens.tsx"), "Tokens");
@@ -76,6 +77,7 @@ export function App() {
           <Route path="/txs" element={<Txs />} />
           <Route path="/tx/:hash" element={<Tx />} />
           <Route path="/quantum-safe" element={<Quantum />} />
+          <Route path="/precompiles" element={<Precompiles />} />
           <Route path="/search" element={<Search />} />
           <Route path="/stats" element={<Stats />} />
           <Route path="/about" element={<About />} />

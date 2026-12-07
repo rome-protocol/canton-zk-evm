@@ -131,7 +131,7 @@ export function route(h: {
   blocks?: (path: string) => Reply; txs?: (path: string) => Reply; inFlight?: () => Reply; stats?: (path: string) => Reply; openapi?: () => Reply;
   txDetail?: (hash: string) => Reply; txLogs?: (hash: string, path: string) => Reply; txInternal?: (hash: string, path: string) => Reply; txTransfers?: (hash: string, path: string) => Reply; txTrace?: (hash: string, path: string) => Reply; blockRecord?: (id: string) => Reply; txRaw?: (hash: string) => Reply;
   addresses?: (arg: string, sub: string, path: string) => Reply; tokens?: (arg: string) => Reply; tokenPages?: (arg: string, sub: string, path: string) => Reply; contracts?: (arg: string, sub: string, path: string) => Reply;
-  labels?: (path: string) => Reply; quantum?: () => Reply;
+  labels?: (path: string) => Reply; quantum?: () => Reply; txSignature?: (hash: string) => Reply; precompiles?: () => Reply;
   swaps?: (payId: string, path: string) => Reply; legs?: (id: string, path: string) => Reply; blockTxs?: (id: string, path: string) => Reply; blockLegs?: (id: string, path: string) => Reply; blockDetail?: (id: string) => Reply; faucet?: () => Reply; health?: () => Reply; twins?: () => Reply; rwa?: (arg: string, sub: string) => Reply; updates?: (path: string) => Reply; cantonStats?: (path: string) => Reply; update?: (id: string) => Reply; around?: (id: string) => Reply; updateTxs?: (id: string, path: string) => Reply;
 }) {
   const answer = (path: string): Reply => {
@@ -156,12 +156,13 @@ export function route(h: {
     if (kind === "rwa") return h.rwa ? h.rwa(decodeURIComponent(arg), sub) : gone();
     if (kind === "twins") return h.twins ? h.twins() : gone();
     if (kind === "quantum") return h.quantum ? h.quantum() : gone();
+    if (kind === "precompiles") return h.precompiles ? h.precompiles() : gone();
     if (kind === "faucet") return h.faucet ? h.faucet() : gone();
     if (kind === "health") return h.health ? h.health() : gone();
     if (kind === "txs" && arg) {
       const [x, p] = [decodeURIComponent(arg), path];
       if (p.includes("raw=1")) return h.txRaw ? h.txRaw(x) : gone();
-      const pick = { "": h.txDetail && (() => h.txDetail!(x)), logs: h.txLogs && (() => h.txLogs!(x, p)), internal: h.txInternal && (() => h.txInternal!(x, p)), "token-transfers": h.txTransfers && (() => h.txTransfers!(x, p)), trace: h.txTrace && (() => h.txTrace!(x, p)) }[sub];
+      const pick = { "": h.txDetail && (() => h.txDetail!(x)), logs: h.txLogs && (() => h.txLogs!(x, p)), internal: h.txInternal && (() => h.txInternal!(x, p)), "token-transfers": h.txTransfers && (() => h.txTransfers!(x, p)), trace: h.txTrace && (() => h.txTrace!(x, p)), signature: h.txSignature && (() => h.txSignature!(x)) }[sub];
       return pick ? pick() : gone();
     }
     if (kind === "txs") return h.txs ? h.txs(path) : reply(page([txItem(3), txItem(2)]));

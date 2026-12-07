@@ -11,6 +11,7 @@ import { useLiveState } from "../useLive.ts";
 import { checksWord, stripItems } from "../strip.ts";
 import { useHealth, useNow, useStatus } from "../useStatus.ts";
 import "./home.css";
+import { QuantumHome } from "./QuantumParts.tsx";
 import { type Details, Hero, LatestBlocks, LatestTxs, LockBanner, Stats } from "./HomeParts.tsx";
 
 function Strip({ status: s, health }: { status: ApiStatus; health: ApiHealth | undefined }) {
@@ -74,6 +75,7 @@ export function Home() {
       <Hero tries={tries} />
       <Strip status={data} health={health.data} />
       <Stats summary={summarize(data, flightRead === "ok" ? flight.data! : null)} flight={flightRead} {...homeStats} />
+      {data.quantumSafe === true && <QuantumHome enabled={painted} />}
       <InFlightPanel attempts={flight.data?.attempts ?? []} waiting={flight.data?.pending.count ?? null} stream={stream} read={flightRead} usual={usualProof(blocks.data?.items ?? [])} later={pending} />
       <div className="cols home-cols">
         <LatestBlocks blocks={blocks.data?.items} error={blocks.isError ? NO_LIST : undefined} />

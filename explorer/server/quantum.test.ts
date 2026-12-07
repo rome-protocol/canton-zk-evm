@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { ACCOUNT_CREATED, parseQuantum, quantumFor, QuantumSettingError, USER_OPERATION_EVENT } from "./quantum.ts";
+import { ACCOUNT_CREATED, makeUrlFor, parseQuantum, quantumFor, QuantumSettingError, USER_OPERATION_EVENT } from "./quantum.ts";
 import { ConfigError, loadConfig } from "./config.ts";
 
 describe("the events the page counts", () => {
@@ -23,7 +23,7 @@ describe("the deployment of Ostia TestNet", () => {
     ]);
     expect(d.precompilesLiveSince).toBe("2026-12-07T13:42:00Z");
     expect(d.docsUrl).toBe("https://docs.rome.builders/canton-zk-evm/quantum-safety");
-    expect(d.makeUrl).toBe("https://swap.ostia.testnet.romeprotocol.xyz");
+    expect(d.makeUrl).toBe("https://swap.ostia.testnet.romeprotocol.xyz/quantum-safe");
   });
 
   it("is the one the published signer reads (shared/pq/ostia.ts), so the two cannot drift", () => {
@@ -33,6 +33,12 @@ describe("the deployment of Ostia TestNet", () => {
     for (const [name, value] of [["ENTRY_POINT", d.entryPoint], ["FACTORY", d.factory], ["VALIDATOR", d.validator], ["BUNDLER_URL", d.bundlerUrl]] as const) {
       expect(text, name).toMatch(new RegExp(`${name}[^=]*=\\s*"${value}"`));
     }
+  });
+
+  it("sends a Swap named by SWAP_URL to its Quantum Safe page, with or without a trailing slash or a path", () => {
+    expect(makeUrlFor("https://swap.example/")).toBe("https://swap.example/quantum-safe");
+    expect(makeUrlFor("https://swap.example")).toBe("https://swap.example/quantum-safe");
+    expect(makeUrlFor("https://swap.example/app")).toBe("https://swap.example/app/quantum-safe");
   });
 
   it("is known for no other chain", () => {

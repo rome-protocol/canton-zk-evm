@@ -8,14 +8,23 @@
 .pq-tbl .pq-what { overflow-wrap: anywhere; }
 .pq-tbl .pq-links { display: grid; gap: 4px; margin-top: 6px; }
 .pq-tbl .pq-yn { white-space: nowrap; }
-.pq-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-bottom: 14px; }
+.pq-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 14px; }
 .pq-tile { background: var(--surface); border: 1px solid var(--line-2); border-radius: 20px; box-shadow: var(--shadow); padding: 14px 18px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .pq-tile .pq-k { font-size: 13px; color: var(--muted); }
 .pq-tile .pq-v { font-size: 28px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.2; }
+.pq-tile .pq-s { font-size: 12.5px; color: var(--muted); }
 .pq-find { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .pq-find .pq-in { flex: 1 1 320px; min-width: 0; box-sizing: border-box; border: 1px solid var(--line); background: var(--bg); color: var(--ink); border-radius: 9px; padding: 8px 12px; font-size: 13.5px; }
 .pq-find .pq-ask { border: 1px solid var(--line); border-radius: 8px; padding: 8px 16px; font: inherit; font-size: 13.5px; font-weight: 600; color: var(--ink); background: var(--surface); cursor: pointer; }
 .pq-find .pq-ask:disabled { cursor: default; color: var(--muted); }
 .pq-answer { margin: 12px 0 0; overflow-wrap: anywhere; }
 .pq-badge { display: inline-flex; align-items: center; gap: 5px; }
-@media (max-width: 720px) { .pq-tiles { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 1000px) { .pq-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .pq-tiles { grid-template-columns: minmax(0, 1fr); } }
+.pq-home { padding-top: 12px; padding-bottom: 12px; }
+.pq-home-h { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.pq-home-h h2 { margin: 0; font-size: 15px; }
+.pq-home-h a { margin-left: auto; font-size: 13px; font-weight: 600; }
+.pq-home-k { display: flex; flex-wrap: wrap; gap: 8px 32px; margin: 0; }
+.pq-home-k dt { font-size: 12.5px; color: var(--muted); }
+.pq-home-k dd { margin: 0; font-size: 18px; font-weight: 600; }
