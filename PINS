@@ -12,8 +12,11 @@ RETH_VERSION=2.11.0
 # The action requires an image loaded from the Actions cache to have exactly that ID before it
 # gives it the pinned name, so no cache entry, whoever wrote it, can make a job run anything but the pinned image. To move an image pin, change both
 # lines (the ID is in the registry's manifest for that digest); tests/static.sh checks that every *_IMAGE has its *_IMAGE_ID.
-RETH_IMAGE=ghcr.io/paradigmxyz/reth@sha256:b3925840bbaaa63e58832deacf6bd05e080a47a3ded27e40d255de8f54a04b04
-RETH_IMAGE_ID=sha256:92a28f95f976f9010d7cce0e22ee43c4530cf2c0de60942e04c4e747c467547f
+# RETH_IMAGE is the Ostia node (node/, built from the commit fe7b46443b8c): reth with the ML-DSA precompiles, published by digest. RETH_STOCK_IMAGE is reth's own image, which the node's chain test uses as its control.
+RETH_IMAGE=ghcr.io/rome-protocol/ostia-node@sha256:f4bfea8f9fb129419fd8eaba77b103aab049d585a1a3c4baf5f687785c86159d
+RETH_IMAGE_ID=sha256:7673dfce1d6d780b88f4f86b76d30ed2686272bfa2619c09624d2fd01261ba05
+RETH_STOCK_IMAGE=ghcr.io/paradigmxyz/reth@sha256:b3925840bbaaa63e58832deacf6bd05e080a47a3ded27e40d255de8f54a04b04
+RETH_STOCK_IMAGE_ID=sha256:92a28f95f976f9010d7cce0e22ee43c4530cf2c0de60942e04c4e747c467547f
 BUSYBOX_IMAGE=public.ecr.aws/docker/library/busybox@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e
 BUSYBOX_IMAGE_ID=sha256:30ecbe1509090b38ef3260f3609d64d8261230464eaa4d235901db496e9647fb
 # The image the verifier's compiles run in: it has glibc's shared libraries, which the official linux-amd64 solc builds need (libdl.so.2 and the others; busybox has none). Debian bookworm-slim, by its index digest.

@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - uses: ./.github/actions/pinned-images
         with:
-          images: NODE_BUILD_IMAGE NODE_RUNTIME_IMAGE RETH_IMAGE BUSYBOX_IMAGE
+          images: NODE_BUILD_IMAGE NODE_RUNTIME_IMAGE RETH_IMAGE RETH_STOCK_IMAGE BUSYBOX_IMAGE
       - name: The core crate's vectors are the file PINS records
         run: |
           set -a; . ./PINS; set +a
@@ -58,7 +58,7 @@ jobs:
       - name: The chain test must fail on reth's own image (the control), at the vectors
         run: |
           set -a; . ./PINS; set +a
-          if PYTHON="$RUNNER_TEMP/venv/bin/python" OSTIA_NODE_IMAGE="$RETH_IMAGE" node/tests/chain.sh > "$RUNNER_TEMP/control.log" 2>&1; then
+          if PYTHON="$RUNNER_TEMP/venv/bin/python" OSTIA_NODE_IMAGE="$RETH_STOCK_IMAGE" node/tests/chain.sh > "$RUNNER_TEMP/control.log" 2>&1; then
             echo "the chain test passed on reth's own image: it does not test the node" >&2; exit 1
           fi
           grep -a -- '--- 3\. a block at T-1' "$RUNNER_TEMP/control.log" > /dev/null || { tail -30 "$RUNNER_TEMP/control.log" >&2; echo "the control failed before step 3, for another reason" >&2; exit 1; }

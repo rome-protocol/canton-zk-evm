@@ -7,7 +7,7 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 [ $# -eq 2 ] || { echo "usage: $0 <folder> <image>" >&2; exit 2; }
 # shellcheck disable=SC1091
 . "$ROOT/PINS"
-[ "$2" != "$RETH_IMAGE" ] || { echo "FAIL: $2 is reth's own image, not the node image" >&2; exit 1; }
+[ "$2" != "$RETH_STOCK_IMAGE" ] || { echo "FAIL: $2 is reth's own image, not the node image" >&2; exit 1; }
 mkdir -p "$1"
 cp -R "$ROOT/network" "$ROOT/gateway" "$1/"
 rm -rf "$1/gateway/tests"
