@@ -1,0 +1,28 @@
+{
+  "version": "0.1.0",
+  "description": "Ostia post-quantum account: every signature is ML-DSA-65.",
+  "proposedName": "Ostia PQ Account",
+  "source": {
+    "shasum": "043G0lYleSJ/rwhQSdRu+XugFT3piXQ9eEqDfEVtKaw=",
+    "location": {
+      "npm": {
+        "filePath": "dist/bundle.js",
+        "packageName": "ostia-pq-snap",
+        "registry": "https://registry.npmjs.org/",
+        "iconPath": "images/icon.svg"
+      }
+    },
+    "locales": []
+  },
+  "initialPermissions": {
+    "endowment:keyring": {
+      "allowedOrigins": ["http://localhost:8000"]
+    },
+    "endowment:network-access": {},
+    "snap_dialog": {},
+    "snap_manageAccounts": {},
+    "snap_manageState": {}
+  },
+  "platformVersion": "13.1.0",
+  "manifestVersion": "0.1"
+}

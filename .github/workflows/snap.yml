@@ -1,0 +1,26 @@
+name: snap
+
+on:
+  pull_request:
+    paths: [".github/actions/pinned-images/**", "snap/**", "shared/**", "PINS", ".github/workflows/snap.yml"]
+  push:
+    branches: [main]
+    paths: [".github/actions/pinned-images/**", "snap/**", "shared/**", "PINS", ".github/workflows/snap.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  # No network and no chain: the signer's and the Snap's unit tests, and the type check, from the lock file, in the pinned Node image.
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: ./.github/actions/pinned-images
+        with:
+          images: EXPLORER_NODE_IMAGE
+      - name: Type-check and run the tests
+        run: |
+          set -a; . ./PINS; set +a
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/repo" -w /repo/snap "$EXPLORER_NODE_IMAGE" \
+            sh -c "npm ci --ignore-scripts && npm run typecheck && npm test"
