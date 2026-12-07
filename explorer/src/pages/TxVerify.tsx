@@ -22,9 +22,10 @@ const hex = (s: string) => s.replace(/^0x/i, "").toLowerCase();
  * "Verify block N in your browser", on a transaction's page. The block's record is read when the button is pressed and not before: the page itself holds none of it: it reads the block's summary, which has no record hex.
  * The check is the one the confirmers run; a pass must commit to this block's own hash.
  */
-export function TxVerify({ number, blockHash, pins, final, unindexed = false, proofBytes, load, finalAt = null, clock = () => Date.now() }: {
+export function TxVerify({ number, blockHash, pins, final, unindexed = false, proofBytes, load, finalAt = null, clock = () => Date.now(), proofRoute = false }: {
   number: number; blockHash: string; pins: ApiStatus["pins"]; final: boolean; /** Final on Canton, and the explorer has not read the record yet. */ unindexed?: boolean; proofBytes: number | null; load?: (module: "plonk" | "stark") => Promise<LoadedVerifier>;
   /** When the block became final (its record time, an ISO time), if the page knows it: it tells a proof on its way to the archive from one the archive does not hold. */ finalAt?: string | null; clock?: () => number;
+  /** `proofRoute` of /api/status: a missing proof is the archive's delay or gap only when this explorer serves proofs. */ proofRoute?: boolean;
 }) {
   const [state, setState] = useState<State>({ kind: "idle" });
   const run = useRef(0);
@@ -53,7 +54,7 @@ export function TxVerify({ number, blockHash, pins, final, unindexed = false, pr
       else if (hex(answer.blockHash) !== hex(blockHash)) setState({ kind: "otherBlock", provenHash: answer.blockHash });
       else setState({ kind: "passed", ms });
     } catch (e) {
-      if (e instanceof ProofNotHeld) { if (run.current === mine) setState({ kind: "noProof", ...missingProofNote(finalAt, clock()) }); return; }
+      if (e instanceof ProofNotHeld && proofRoute) { if (run.current === mine) setState({ kind: "noProof", ...missingProofNote(finalAt, clock()) }); return; }
       if (run.current === mine) setState({ kind: "error", message: e instanceof Error ? e.message : String(e) });
     }
   }

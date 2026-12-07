@@ -122,11 +122,11 @@ describe("Verify on a transaction's page when the archive does not hold the proo
   const stark = { programVK: CC, rootC: CC, file: "p.txt", keys: [{ fromBlock: 0, programVK: CC, rootC: CC, zisk: "1.4.0", kind: "stark" as const }] };
   const NOW = Date.parse("2026-12-08T12:00:00.000Z");
   const clock = () => NOW;
-  const run = async (finalAt: string | null) => {
+  const run = async (finalAt: string | null, proofRoute = true) => {
     const verify = Object.assign(vi.fn<Verifier>(() => "no x"), { withKeys: vi.fn(() => "no x") });
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ error: "No proof is held for that hash." }), { status: 404 }));
     vi.stubGlobal("fetch", fetchMock);
-    render(<TxVerify number={7777} blockHash="0x00" pins={stark} final proofBytes={null} load={async () => ({ verify, bytes: 1 })} finalAt={finalAt} clock={clock} />);
+    render(<TxVerify number={7777} blockHash="0x00" pins={stark} final proofBytes={null} load={async () => ({ verify, bytes: 1 })} finalAt={finalAt} clock={clock} proofRoute={proofRoute} />);
     await userEvent.click(screen.getByRole("button", { name: /Verify block 7777/ }));
     return { fetchMock, verify };
   };
@@ -144,6 +144,13 @@ describe("Verify on a transaction's page when the archive does not hold the proo
   it("says the archive does not hold it for a block that has been final for over an hour", async () => {
     await run(new Date(NOW - 2 * 3_600_000).toISOString());
     expect(await screen.findByText(/The public archive does not hold this block's proof\./)).toBeInTheDocument();
+    expect(screen.queryByText(/try again shortly/)).not.toBeInTheDocument();
+  });
+
+  it("on an explorer that does not serve proofs, a 404 is the plain failure and not an archive delay or gap", async () => {
+    await run(new Date(NOW - 4 * 60_000).toISOString(), false);
+    expect(await screen.findByText(/The explorer does not hold this block's proof\./)).toBeInTheDocument();
+    expect(screen.queryByText(/public archive/)).not.toBeInTheDocument();
     expect(screen.queryByText(/try again shortly/)).not.toBeInTheDocument();
   });
 });

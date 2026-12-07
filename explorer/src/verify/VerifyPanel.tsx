@@ -33,6 +33,8 @@ export interface VerifyPanelProps {
   finalAt?: string | null;
   /** The wall clock in milliseconds, for that comparison. The default is `Date.now`. */
   clock?: () => number;
+  /** `proofRoute` of /api/status: the explorer serves proofs from the public archive. Only then is a 404 for the proof the archive's delay or gap; on an explorer that does not serve proofs, the 404 stays the plain "does not hold this block's proof" failure. */
+  proofRoute?: boolean;
   /**
    * The checkpoint that covers the block, when one does: once the block's own check has passed, the folded proof of its window is checked too. `foldRoot` is the fold key this
    * explorer's pins name for the window (null when they name none: the checkpoint is then not checked here).
@@ -116,7 +118,7 @@ function transactions(n: number): string {
  * The "Verify this block in your browser" card. It runs the check the confirmers' sidecars run, on the record's proof, header and
  * transactions, and shows pass or fail with the check's own reason and how long it took here.
  */
-export function VerifyPanel({ block, blockHash, pins, proving, moduleUrl, starkModuleUrl = STARK_MODULE_URL, moduleSize, load, now = () => performance.now(), fetchProof, finalAt = null, clock = () => Date.now(), checkpoint = null, fetchCheckpoint = getCheckpoint }: VerifyPanelProps) {
+export function VerifyPanel({ block, blockHash, pins, proving, moduleUrl, starkModuleUrl = STARK_MODULE_URL, moduleSize, load, now = () => performance.now(), fetchProof, finalAt = null, clock = () => Date.now(), proofRoute = false, checkpoint = null, fetchCheckpoint = getCheckpoint }: VerifyPanelProps) {
   const [state, setState] = useState<State>({ kind: "idle" });
   // The check is downloaded once per panel. A failed download is dropped so that the next press tries again.
   const loaded = useRef<Record<"plonk" | "stark", Promise<LoadedVerifier> | null>>({ plonk: null, stark: null });
@@ -172,7 +174,7 @@ export function VerifyPanel({ block, blockHash, pins, proving, moduleUrl, starkM
       }
     } catch (e) {
       if (e instanceof Stale) return;
-      if (e instanceof ProofNotHeld) { if (run.current === mine) setState({ kind: "noProof", ...missingProofNote(finalAt, clock()) }); return; }
+      if (e instanceof ProofNotHeld && proofRoute) { if (run.current === mine) setState({ kind: "noProof", ...missingProofNote(finalAt, clock()) }); return; }
       if (run.current === mine) setState({ kind: "error", message: e instanceof Error ? e.message : String(e) });
     }
   }

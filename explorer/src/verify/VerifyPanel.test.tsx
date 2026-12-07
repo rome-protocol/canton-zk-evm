@@ -557,7 +557,7 @@ describe("a STARK block whose proof the public archive does not hold yet", () =>
   it("says the proof is on its way for a block that became final minutes ago, as no fault, and the check does not run", async () => {
     const m = stark();
     const fetchProof = vi.fn(async () => { throw new ProofNotHeld(); });
-    const { container } = panel({ block: starkBlock, pins, load: m.load, fetchProof, finalAt: minutesAgo(11), clock });
+    const { container } = panel({ block: starkBlock, pins, load: m.load, fetchProof, finalAt: minutesAgo(11), clock, proofRoute: true });
     await userEvent.click(screen.getByRole("button", { name: "Verify" }));
     expect(await screen.findByText(SOON)).toBeInTheDocument();
     expect(screen.queryByText(/Could not run the check here/)).not.toBeInTheDocument();
@@ -572,7 +572,7 @@ describe("a STARK block whose proof the public archive does not hold yet", () =>
     const fetchProof = vi.fn<(h: string) => Promise<Uint8Array>>()
       .mockRejectedValueOnce(new ProofNotHeld())
       .mockResolvedValueOnce(PROOF);
-    panel({ block: starkBlock, pins, load: m.load, fetchProof, finalAt: minutesAgo(5), clock });
+    panel({ block: starkBlock, pins, load: m.load, fetchProof, finalAt: minutesAgo(5), clock, proofRoute: true });
     await userEvent.click(screen.getByRole("button", { name: "Verify" }));
     await screen.findByText(SOON);
     expect(fetchProof).toHaveBeenCalledTimes(1);
@@ -586,7 +586,7 @@ describe("a STARK block whose proof the public archive does not hold yet", () =>
 
   it("Try again that finds the proof still missing says so again", async () => {
     const fetchProof = vi.fn(async () => { throw new ProofNotHeld(); });
-    panel({ block: starkBlock, pins, load: stark().load, fetchProof, finalAt: minutesAgo(5), clock });
+    panel({ block: starkBlock, pins, load: stark().load, fetchProof, finalAt: minutesAgo(5), clock, proofRoute: true });
     await userEvent.click(screen.getByRole("button", { name: "Verify" }));
     await screen.findByText(SOON);
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
@@ -597,7 +597,7 @@ describe("a STARK block whose proof the public archive does not hold yet", () =>
   it("keeps a clear 'the archive does not hold it' message for a block that has been final for over an hour, with no promise of a wait", async () => {
     const m = stark();
     const fetchProof = vi.fn(async () => { throw new ProofNotHeld(); });
-    const { container } = panel({ block: starkBlock, pins, load: m.load, fetchProof, finalAt: minutesAgo(61), clock });
+    const { container } = panel({ block: starkBlock, pins, load: m.load, fetchProof, finalAt: minutesAgo(61), clock, proofRoute: true });
     await userEvent.click(screen.getByRole("button", { name: "Verify" }));
     expect(await screen.findByText(/The public archive does not hold this block's proof\. This block has been final for over an hour, so this is a gap in the archive, not a delay\./)).toBeInTheDocument();
     expect(screen.queryByText(/try again shortly/)).not.toBeInTheDocument();
@@ -607,15 +607,30 @@ describe("a STARK block whose proof the public archive does not hold yet", () =>
 
   it("does not promise a short wait when the page does not know the block's final time", async () => {
     const fetchProof = vi.fn(async () => { throw new ProofNotHeld(); });
-    panel({ block: starkBlock, pins, load: stark().load, fetchProof, clock });
+    panel({ block: starkBlock, pins, load: stark().load, fetchProof, clock, proofRoute: true });
     await userEvent.click(screen.getByRole("button", { name: "Verify" }));
     expect(await screen.findByText(/not in the public archive yet\..*if this block is new, try again shortly/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
   });
 
+  it("on an explorer that does not serve proofs, a 404 is the plain failure and not an archive delay or gap", async () => {
+    for (const minutes of [5, 120]) {
+      cleanup();
+      const m = stark();
+      const fetchProof = vi.fn(async () => { throw new ProofNotHeld(); });
+      const { container } = panel({ block: starkBlock, pins, load: m.load, fetchProof, finalAt: minutesAgo(minutes), clock, proofRoute: false });
+      await userEvent.click(screen.getByRole("button", { name: "Verify" }));
+      expect(await screen.findByText(/Could not run the check here: The explorer does not hold this block's proof\./)).toBeInTheDocument();
+      expect(screen.queryByText(/public archive/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/try again shortly/)).not.toBeInTheDocument();
+      expect(container.textContent).not.toMatch(/Nothing is wrong/);
+      expect(m.withKeys).not.toHaveBeenCalled();
+    }
+  });
+
   it("leaves every other failure of the download as it was", async () => {
     const fetchProof = vi.fn(async () => { throw new Error("The proof could not be downloaded (502)."); });
-    panel({ block: starkBlock, pins, load: stark().load, fetchProof, finalAt: minutesAgo(5), clock });
+    panel({ block: starkBlock, pins, load: stark().load, fetchProof, finalAt: minutesAgo(5), clock, proofRoute: true });
     await userEvent.click(screen.getByRole("button", { name: "Verify" }));
     expect(await screen.findByText(/Could not run the check here: The proof could not be downloaded \(502\)\./)).toBeInTheDocument();
     expect(screen.queryByText(/try again shortly/)).not.toBeInTheDocument();
