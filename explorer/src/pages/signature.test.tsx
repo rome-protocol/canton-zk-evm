@@ -121,6 +121,22 @@ describe("the Signature section", () => {
     expect(value("Result")).toHaveTextContent("Succeeded");
   });
 
+  it("says not known yet, never No, in the scheme row of an operation whose account is not counted yet", async () => {
+    await open(() => reply(quantumSignature({ quantumSafe: null, bundle: { ...quantumSignature().bundle!, operations: [operation({ quantumAccount: null, scheme: null, quantumSafe: false })] } })));
+    const op = within(await screen.findByRole("group", { name: "Operation 1 of 1" }));
+    const row = op.getByText("Signature scheme", { selector: "dt" }).nextElementSibling as HTMLElement;
+    expect(row.querySelector("[data-quantum-safe]")).toHaveAttribute("data-quantum-safe", "unknown");
+    expect(row).not.toHaveTextContent(/\bNo\b/);
+    expect(row).toHaveTextContent("not known yet");
+  });
+
+  it("says No in the scheme row of an operation of an account counted as not Quantum Safe", async () => {
+    await open(() => reply(quantumSignature({ quantumSafe: false, bundle: { ...quantumSignature().bundle!, operations: [operation({ quantumAccount: false, scheme: null, quantumSafe: false, signatureBytes: 65 })] } })));
+    const op = within(await screen.findByRole("group", { name: "Operation 1 of 1" }));
+    const row = op.getByText("Signature scheme", { selector: "dt" }).nextElementSibling as HTMLElement;
+    expect(row.querySelector("[data-quantum-safe]")).toHaveAttribute("data-quantum-safe", "no");
+  });
+
   it("cuts the signature, shows it all on request and copies the whole of it", async () => {
     const user = userEvent.setup();
     await open(() => reply(quantumSignature()));

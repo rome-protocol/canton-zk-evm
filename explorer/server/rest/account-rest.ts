@@ -133,15 +133,18 @@ export interface TokenDetail extends TokenItem { totalSupplyBlock: number | null
 export interface HolderItem { holder: string; tokenId: string; value: string; updatedBlock: number }
 export interface LegListItem { block: number; txHash: string | null; legIndex: number; txIndex: number; logIndex: number; kind: string; gateway: string | null; twin: "lock" | "release" | null; legId: string; token: string; account: string; amount: string; party: string | null }
 /**
- * What an address is, by one rule everywhere: "quantum-safe" when it is in `pq_accounts` (an account only an ML-DSA key controls), else "contract" when it has code, else "standard" (an ordinary account an ECDSA key controls).
+ * What an address is, by one rule everywhere: "quantum-safe" when it is in `pq_accounts` (an account only an ML-DSA key controls), else "contract" when it has code, else "standard" (an ordinary account an ECDSA key controls) when it has sent a transaction.
+ * An address with no code that has sent nothing (receive-only, burn, a precompile, an account funded before the factory makes it) gets null: nothing shows it has an ECDSA key.
  * Null where it is not known yet: the address, or its code, first appeared in a block above the one the post-quantum accounts are counted to (`through`; null before the first pass or where the chain has no such page),
  * so the index cannot yet tell a Quantum Safe account from another contract. A wrong label is worse than none.
  */
 export type AccountType = "quantum-safe" | "contract" | "standard";
-export function accountTypeOf(x: { quantumSafe: boolean; code: boolean; block: number | null; through: number | null }): AccountType | null {
+export function accountTypeOf(x: { quantumSafe: boolean; code: boolean; sent: boolean; block: number | null; through: number | null }): AccountType | null {
   if (x.quantumSafe) return "quantum-safe";
   if (x.through === null || x.block === null || x.block > x.through) return null;
-  return x.code ? "contract" : "standard";
+  if (x.code) return "contract";
+  // An address with no code is "standard" only once it has sent a transaction (that is what the count of standard accounts counts). One that has only received value, or has sent nothing yet, may be a Quantum Safe account funded before its factory makes it: no label.
+  return x.sent ? "standard" : null;
 }
 
 /** What is known of an address for showing it by name; a null name is a name nothing holds, and `kind` is "account" for an address no contract or token row names. `accountType` is the one three-way label (see AccountType). */
@@ -209,7 +212,7 @@ export function createAccountRest(pool: Pool, own: Readonly<Record<string, strin
   async function labels(addresses: string[]): Promise<LabelItem[]> {
     const rows = await query(
       `select q.address, tk.name as token_name, tk.symbol, tk.standard, tk.decimals, c.name as contract_name, (c.verified_source is not null) as verified, tk.address is not null as is_token, c.address is not null as is_contract,
-         ad.address is not null as is_seen, ad.is_contract as seen_contract, c.origin, c.creation_block, ad.first_seen_block,
+         ad.address is not null as is_seen, ad.is_contract as seen_contract, ad.sent_count, c.origin, c.creation_block, ad.first_seen_block,
          exists (select 1 from transactions t where t.created_contract = q.address) as is_created,
          (select min(t.block_number) from transactions t where t.created_contract = q.address) as created_block,
          exists (select 1 from pq_accounts pq where pq.account = q.address) as quantum_safe,
@@ -231,7 +234,7 @@ export function createAccountRest(pool: Pool, own: Readonly<Record<string, strin
       return {
         address: hex(r.address), name: r.token_name ?? r.contract_name, symbol: r.symbol, kind,
         standard: r.standard, decimals: num(r.decimals), verified: r.verified === true, warning: warningOf(hex(r.address)), logo: r.is_token ? logoOf(hex(r.address)) : null,
-        accountType: kind === null && !quantumSafe ? null : accountTypeOf({ quantumSafe, code, block, through: num(r.quantum_through) }),
+        accountType: kind === null && !quantumSafe ? null : accountTypeOf({ quantumSafe, code, sent: Number(r.sent_count ?? 0) > 0, block, through: num(r.quantum_through) }),
       };
     });
     // An address Rome names as its own test or load account is an account with that name, unless the index says it is a token or a contract (the index's name stays then).
@@ -275,7 +278,7 @@ export function createAccountRest(pool: Pool, own: Readonly<Record<string, strin
       createdBy: r.creation_block === null || r.creation_block === undefined ? null : { txHash: hexOrNull(r.creation_tx), block: Number(r.creation_block) },
       quantumSafe: r.quantum_safe === true,
       accountType: accountTypeOf({
-        quantumSafe: r.quantum_safe === true, code: !!(r.is_token || r.is_contract || r.has_contract), through: num(r.quantum_through),
+        quantumSafe: r.quantum_safe === true, code: !!(r.is_token || r.is_contract || r.has_contract), sent: Number(r.sent_count ?? 0) > 0, through: num(r.quantum_through),
         block: r.is_token || r.is_contract || r.has_contract ? (r.origin === "genesis" ? 0 : num(r.creation_block) ?? num(r.first_seen_block)) : num(r.first_seen_block),
       }),
     };

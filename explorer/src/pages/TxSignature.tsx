@@ -74,7 +74,7 @@ function Operation({ o, of, validator }: { o: SignatureOperation; of: number; va
         <Item label="Sender"><HashLink value={o.sender} to={`/address/${o.sender}`} full /></Item>
         <Item label="Quantum Safe account"><Account o={o} /></Item>
         <Item label="Signature scheme">
-          {o.scheme ? <><b>{o.scheme}</b> <span className="muted">(FIPS 204)</span> <Word yes /></> : <><span className="muted">not known: the account's own scheme</span> <Word yes={false} /></>}
+          {o.scheme ? <><b>{o.scheme}</b> <span className="muted">(FIPS 204)</span> <Word yes /></> : <><span className="muted">not known: the account's own scheme</span> <Word yes={o.quantumAccount === null ? null : false} /></>}
         </Item>
         <Item label="Signature size"><span className="num">{count(o.signatureBytes)}</span> bytes</Item>
         <Item label="Signature"><Hex value={o.signature} label="signature" /></Item>

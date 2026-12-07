@@ -622,6 +622,18 @@ describe.skipIf(!TEST_URL)("the REST routes of accounts, contracts, tokens and l
       } finally { await through(null); }
     });
 
+    it("gives no label to an address with no code that has sent nothing, even when it was first seen at or below the counted block: it may be a Quantum Safe account funded before its factory makes it", async () => {
+      const funded = who(0xd1);
+      await sql("insert into addresses (address, first_seen_block, last_active_block, sent_count, received_count, is_contract) values ($1, 1, 1, 0, 1, false)", [funded]);
+      await through(2);
+      try {
+        expect(await types(h(0xd1), B)).toEqual([[h(0xd1), null], [B, "standard"]]);
+        expect(body(await get(`/api/labels?addresses=${h(0xd1)},${B}`)).items.map((l: { address: string; kind: string | null; accountType: string | null }) => [l.address, l.kind, l.accountType])).toEqual([[h(0xd1), "account", null], [B, "account", "standard"]]);
+        expect(body(await get(`/api/addresses/${h(0xd1)}`))).toMatchObject({ kind: "account", sentCount: 0, receivedCount: 1, quantumSafe: false, accountType: null });
+        expect(body(await get(`/api/addresses/${B}`))).toMatchObject({ accountType: "standard" });
+      } finally { await through(null); await sql("delete from addresses where address = $1", [funded]); }
+    });
+
     it("says quantum-safe for an account in pq_accounts, whatever else the index holds, and never for another", async () => {
       await sql("insert into pq_accounts (account, owner, key_hash, block_number, tx_index, log_index) values ($1, $2, $3, 2, 0, 0)", [who(0xa3), who(0xa1), Buffer.alloc(32, 7)]);
       try {
