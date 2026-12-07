@@ -8,7 +8,7 @@ export function parseAmount(text: string, decimals: number): ParsedAmount {
   const t = text.trim();
   if (t === "") return { ok: false, error: "Enter an amount." };
   if (t.includes(",")) return { ok: false, error: "Use a point for the decimals, for example 1.5." };
-  if (!/^(\d+\.?\d*|\.\d+)$/.test(t)) return { ok: false, error: "The amount must be a number, for example 1.5." };
+  if (!/^(\d+(\.\d*)?|\.\d+)$/.test(t)) return { ok: false, error: "The amount must be a number, for example 1.5." };
   const places = (t.split(".")[1] ?? "").length;
   if (places > decimals) return { ok: false, error: `This token has ${decimals} decimals. Use at most ${decimals} after the point.` };
   const value = parseUnits(t.startsWith(".") ? `0${t}` : t, decimals);

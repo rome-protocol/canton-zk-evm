@@ -1,11 +1,9 @@
 name: snap-publish
 
 # Publishes snap/ to npm as ostia-pq-snap, with npm trusted publishing: GitHub's OIDC token proves which repository and workflow run it, so no npm token exists anywhere.
-# It runs only when started by hand (workflow_dispatch, on main) or by a snap-v* tag. It never runs on a pull request.
+# It runs only when started by hand (workflow_dispatch) on main. It never runs on a push, a tag or a pull request.
 on:
   workflow_dispatch:
-  push:
-    tags: ["snap-v*"]
 
 permissions:
   contents: read
@@ -13,8 +11,10 @@ permissions:
 jobs:
   publish:
     # The one-time npm settings (the package's trusted publisher, and "Require two-factor authentication and disallow tokens") are in snap/README.md.
-    if: github.repository == 'rome-protocol/canton-zk-evm' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/snap-v'))
+    if: github.repository == 'rome-protocol/canton-zk-evm' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    # npm's trusted publisher names this environment, and the environment allows deployments from main only (a branch's edited copy of this file cannot get the identity). Settings are in snap/README.md.
+    environment: npm-publish
     permissions:
       contents: read
       # Lets this job ask GitHub for the OIDC identity that npm checks (trusted publishing).
@@ -25,13 +25,9 @@ jobs:
       - uses: ./.github/actions/pinned-images
         with:
           images: EXPLORER_NODE_IMAGE
-      - name: A tag names the version it publishes
+      - name: The manifest names the version it publishes
         run: |
           version=$(jq -r .version snap/package.json)
-          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "snap-v$version" ]; then
-            echo "The tag $GITHUB_REF_NAME does not match the version $version in snap/package.json." >&2
-            exit 1
-          fi
           test "$(jq -r .version snap/snap.manifest.json)" = "$version"
       - name: Test, build in the pinned Node image, and check the build is the one in the repository
         run: |

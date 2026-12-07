@@ -109,15 +109,15 @@ To try a local build, MetaMask Flask is needed (regular MetaMask installs a Snap
 
 ## Publishing to npm
 
-The package is `ostia-pq-snap`. [`.github/workflows/snap-publish.yml`](../.github/workflows/snap-publish.yml) publishes it with npm **trusted publishing**: GitHub gives the run a short-lived OIDC token, npm checks which repository and workflow it came from, and `npm publish --provenance --access public` publishes with a provenance statement. **No npm token exists** anywhere. The workflow runs only when started by hand (Actions, snap-publish, Run workflow, on `main`) or by pushing a tag `snap-v<version>` (for example `snap-v0.2.0`; the tag must match the version in `package.json`). It never runs on a pull request. Before it publishes, it runs the tests and the sandbox tests in the pinned Node image, builds, and stops if the build changes `snap.manifest.json` (what is published is what was reviewed).
+The package is `ostia-pq-snap`. [`.github/workflows/snap-publish.yml`](../.github/workflows/snap-publish.yml) publishes it with npm **trusted publishing**: GitHub gives the run a short-lived OIDC token, npm checks which repository and workflow it came from, and `npm publish --provenance --access public` publishes with a provenance statement. **No npm token exists** anywhere. The workflow runs only when started by hand (Actions, snap-publish, Run workflow, on `main`). It never runs on a push, a tag or a pull request. Its job runs in the GitHub environment `npm-publish`, which npm's trusted publisher names and which allows deployments from `main` only: npm checks the repository, the workflow filename and the environment, so an edited copy of the workflow on another branch cannot get a token that publishes. Before it publishes, it runs the tests and the sandbox tests in the pinned Node image, builds, and stops if the build changes `snap.manifest.json` (what is published is what was reviewed).
 
-**One-time npm settings**, made by the owner of the npm user account that holds the package (no npm organisation is needed):
+**One-time settings.** First, a repository admin creates the GitHub environment (Settings, Environments, New environment, name `npm-publish`) before the first run, with **Deployment branches and tags** set to selected branches only, `main` the one rule (add no tag rule). Then the owner of the npm user account that holds the package (no npm organisation is needed) sets:
 
-1. In the package's settings on npmjs.com, under **Trusted Publisher**, choose **GitHub Actions** and enter: Organization or user `rome-protocol`, Repository `canton-zk-evm`, Workflow filename `snap-publish.yml`, Environment name empty.
+1. In the package's settings on npmjs.com, under **Trusted Publisher**, choose **GitHub Actions** and enter: Organization or user `rome-protocol`, Repository `canton-zk-evm`, Workflow filename `snap-publish.yml`, Environment name `npm-publish`.
 2. Under **Publishing access**, choose **Require two-factor authentication and disallow tokens**. Then no token can publish the package, only the trusted publisher.
 3. If npm does not accept a trusted publisher for a package that does not exist yet, publish the first version once by hand from that account (`npm publish --access public`, signing in with two-factor authentication, which creates no token), then make the settings above. Every later release goes through the workflow.
 
-To release: raise `version` in `package.json` and `snap.manifest.json` together (`npm run build` rewrites the manifest's shasum), merge, then push the tag.
+To release: raise `version` in `package.json` and `snap.manifest.json` together (`npm run build` rewrites the manifest's shasum), merge, then run the workflow on `main`.
 
 ## Files
 
