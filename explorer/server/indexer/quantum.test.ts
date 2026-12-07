@@ -1,5 +1,5 @@
 /** The post-quantum accounts and operations, counted from the logs the indexer wrote. On the pinned PostgreSQL. */
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { encodeAbiParameters } from "viem";
 import type { Pool } from "pg";
 import { TEST_URL, checkRequired, withDatabase } from "../db/testing.ts";
@@ -24,8 +24,10 @@ const op = (sender: string, success: boolean, n: number) => ({
   data: encodeAbiParameters([{ type: "uint256" }, { type: "bool" }, { type: "uint256" }, { type: "uint256" }], [BigInt(n), success, 1000n, 90000n]),
 });
 const opened: Indexer[] = [];
-afterEach(async () => { for (const i of opened.splice(0)) await i.close().catch(() => undefined); });
-const inDb = (fn: (pool: Pool) => Promise<void>) => withDatabase(async (pool) => { await fn(pool); });
+// The indexer holds a connection of the pool: it is closed before the database is dropped.
+const inDb = (fn: (pool: Pool) => Promise<void>) => withDatabase(async (pool) => {
+  try { await fn(pool); } finally { for (const i of opened.splice(0)) await i.close().catch(() => undefined); }
+});
 
 async function setUp(pool: Pool, shapes: BlockShape[]) {
   await migrate(pool);
