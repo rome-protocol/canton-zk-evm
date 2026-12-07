@@ -126,12 +126,13 @@ test('revert data is read as a reason where it carries one', () => {
 function fakeNode(over = {}) {
   let seq = 0
   const node = {
-    code: new Map(), balance: 10n ** 18n, calls: [], sentRaw: [], revert: null, estimate: 400_000n, gasPrice: 2n * GWEI, minedNonce: 41, autoMine: true,
-    pool: new Map(), mined: new Set(),
+    code: new Map(), balance: 10n ** 18n, calls: [], sentRaw: [], revert: null, estimate: 400_000n, gasPrice: 2n * GWEI, minedNonce: 41, finalizedNonce: null, autoMine: true,
+    pool: new Map(), mined: new Set(), head: new Set(),
     async getCode(a) { return node.code.get(a.toLowerCase()) ?? '0x' },
     async getBalance() { return node.balance },
     async getTransactionCount() { return node.minedNonce + node.pool.size },
-    async getMinedTransactionCount() { return node.minedNonce },
+    // What Canton has taken (the 'finalized' count): it follows the head unless a test holds it back with `finalizedNonce`.
+    async getMinedTransactionCount() { return node.finalizedNonce ?? node.minedNonce },
     async getTransaction(hash) { return node.pool.get(hash) ?? null },
     async fees() { return { gasPrice: node.gasPrice, maxFeePerGas: node.gasPrice * 2n, maxPriorityFeePerGas: GWEI } },
     async ethCall(tx) {
@@ -206,6 +207,8 @@ async function setup({ relayOn = true, nodeOver, relaySettings = {}, stateFile }
   const explorer = {
     async tx(hash) {
       if (node.mined.has(hash)) return { hash, from: RELAYER, state: 'final', reason: null, lifecycle: { state: 'final', leftOutReason: null } }
+      // In reth's head block that Canton has not taken: the explorer still gives the builder's reason.
+      if (node.head.has(hash)) return { hash, from: RELAYER, nonce: 41, state: 'pending', reason: null, lifecycle: { state: 'pending', leftOutReason: leftOut.get(hash) ?? null } }
       const t = node.pool.get(hash)
       if (!t) return null
       return { hash, from: t.from, nonce: t.nonce, state: 'pending', reason: null, lifecycle: { state: 'pending', leftOutReason: leftOut.get(hash) ?? null } }
@@ -495,7 +498,76 @@ test('relay: a relayed transaction that vanished from the pool without a block f
     assert.equal(JSON.parse(fs.readFileSync(stateFile, 'utf8')).handled, true, 'the replacement is now the watched transaction')
     // The pool loses it (evicted, with no block): the nonce is free, and the relayer is let go.
     s.node.pool.clear()
+    // Two looks that find it nowhere do not let it go (the builder may be moving a block back); the third does.
+    assert.equal((await send(s, opOf(3))).error.code, -32504)
+    await s.runner.tick()
     assert.equal((await send(s, opOf(3))).result, HASH)
     assert.equal(s.signed.at(-1).nonce, 41)
+  } finally { await s.stop(); fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('relay: a transaction in reth\'s head for a pass (taken by no finalized block), then moved back and left out, is still replaced at its nonce and the next first-use operation waits for the self-transfer to be final', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'relay-'))
+  const stateFile = path.join(dir, 'relay.json')
+  const s = await setup({ nodeOver: { autoMine: false }, stateFile })
+  try {
+    assert.equal((await send(s, opOf(1))).result, HASH)
+    const [firstHash] = s.node.pool.keys()
+    const first = s.node.pool.get(firstHash)
+    s.leftOut.set(firstHash, 'no Canton side for this leg')
+    // The block builder makes the block reth's head before it checks the legs: latest is 42, the transaction is out of the pool, finalized is still 41.
+    s.node.pool.delete(firstHash)
+    s.node.head.add(firstHash)
+    s.node.minedNonce = 42
+    s.node.finalizedNonce = 41
+    await s.runner.tick() // the rule finds nothing in the pool to replace; this must not end the watch
+    await s.runner.tick()
+    assert.equal(JSON.parse(fs.readFileSync(stateFile, 'utf8')).nonce, 41, 'still watched')
+    assert.equal((await send(s, opOf(2))).error.code, -32504)
+    assert.equal(s.node.sentRaw.length, 1)
+    // It is moved back and put into the pool again, and left out.
+    s.node.minedNonce = 41
+    s.node.head.delete(firstHash)
+    s.node.pool.set(firstHash, first)
+    await s.runner.tick()
+    assert.equal(s.node.sentRaw.length, 2, 'replaced')
+    assert.equal(s.node.pool.size, 1)
+    const [selfTransfer] = s.node.pool.values()
+    assert.equal(selfTransfer.to, RELAYER)
+    assert.equal(selfTransfer.nonce, 41)
+    assert.ok(!s.node.pool.has(firstHash))
+    assert.equal(s.runner.isCoolingDown(opOf(1).sender), true)
+    // The self-transfer is in the head, but Canton has not taken it: nothing is relayed yet.
+    s.node.mine()
+    s.node.finalizedNonce = 41
+    await s.runner.tick()
+    assert.equal((await send(s, opOf(2))).error.code, -32504)
+    assert.equal(s.node.sentRaw.length, 2)
+    // Final: the next first-use operation is relayed once, at the freed nonce.
+    s.node.finalizedNonce = 42
+    await s.runner.tick()
+    assert.equal((await send(s, opOf(2))).result, HASH)
+    assert.equal(s.signed.at(-1).nonce, 42)
+    assert.equal(s.node.sentRaw.length, 3)
+  } finally { await s.stop(); fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('relay: a transaction in a head block that Canton has not taken is not let go however many passes see it there, and a restart still watches it', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'relay-'))
+  const stateFile = path.join(dir, 'relay.json')
+  const s = await setup({ nodeOver: { autoMine: false }, stateFile })
+  try {
+    assert.equal((await send(s, opOf(1))).result, HASH)
+    const [hash] = s.node.pool.keys()
+    s.node.pool.delete(hash)
+    s.node.minedNonce = 42
+    s.node.finalizedNonce = 41
+    for (let i = 0; i < 6; i++) await s.runner.tick()
+    assert.equal((await send(s, opOf(2))).error.code, -32504)
+    assert.equal(JSON.parse(fs.readFileSync(stateFile, 'utf8')).txHash, hash)
+    s.node.finalizedNonce = 42 // Canton takes the block
+    await s.runner.tick()
+    assert.equal((await send(s, opOf(2))).result, HASH)
+    assert.equal(s.signed.at(-1).nonce, 42)
   } finally { await s.stop(); fs.rmSync(dir, { recursive: true, force: true }) }
 })

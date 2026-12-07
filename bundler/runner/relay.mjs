@@ -4,7 +4,7 @@
 // operation per account per window, a cap per hour, a balance floor. Ports: the node, the clock, the relayer's signer. Nothing here holds a key.
 // The relayer is one sender with one nonce sequence, and its transactions go straight to reth, where the public RPC's leg check never sees them. A relayed
 // transaction the block builder leaves out would hold every later one behind it, so no new operation is relayed while the relayer has a transaction not yet
-// in a block, and the runner's loop calls `watch`: a transaction left out goes to the drop rule (replaced by a self-transfer at the same nonce and a higher
+// in a block Canton has taken (the finalized count passes its nonce), and the runner's loop calls `watch`: a transaction left out goes to the drop rule (replaced by a self-transfer at the same nonce and a higher
 // fee, and the account held back).
 import fs from 'node:fs'
 import { RpcError, INVALID_PARAMS, pack, encodeHandleOps, encodeGetUserOpHash, revertReason } from './userop.mjs'
@@ -12,6 +12,7 @@ import { RpcError, INVALID_PARAMS, pack, encodeHandleOps, encodeGetUserOpHash, r
 const REJECTED = -32500 // ERC-4337: rejected by the EntryPoint's simulation
 const THROTTLED = -32504 // ERC-4337: throttled
 const UNAVAILABLE = -32000
+const GONE_PASSES = 3 // passes in a row that find a relayed transaction neither in reth's pool nor in a block before it is let go
 
 /**
  * node: { getCode, getBalance, getTransactionCount, getMinedTransactionCount, getTransaction, ethCall, estimateGas, fees, sendRaw } (drop/io.mjs nodeClient); relayer: { address, sign }
@@ -27,7 +28,7 @@ export function createRelay({
   const lastBySender = new Map() // sender -> time of its last relayed operation
   const sent = [] // times of the relayed operations in the last hour
   let chain = Promise.resolve() // one at a time: the relayer's nonce and the caps are read and written in order
-  // The relayer's last transaction while it is not in a block: { txHash, nonce, sender, userOpHash, retry?, handled? }. Kept in `stateFile`, so a restart watches it.
+  // The relayer's last transaction while it is not in a block: { txHash, nonce, sender, userOpHash, retry?, handled?, gone? }. Kept in `stateFile`, so a restart watches it.
   let inflight = null
   if (stateFile && fs.existsSync(stateFile)) inflight = JSON.parse(fs.readFileSync(stateFile, 'utf8'))
   function save() {
@@ -38,16 +39,28 @@ export function createRelay({
   }
 
   /**
-   * True when the relayer has no transaction waiting. A transaction that is in a block, or is gone from reth's pool (so its nonce is free), is let go;
-   * one whose call to the rule failed (`retry`) is kept, as its first step may have replaced the transaction already.
+   * True when the relayer has no transaction waiting. Canton has taken a transaction only when the finalized count of the relayer passes its nonce: a transaction
+   * in reth's head block that the block builder may still move back (and put into the pool again) is still watched. One that is nowhere (its nonce is at or above
+   * the pending count, so neither in the pool nor in a block) for a few passes in a row is let go; a pass that sees it again starts the count over. One whose call
+   * to the rule failed (`retry`) is kept, as its first step may have replaced the transaction already.
    */
   async function settle() {
-    const mined = await node.getMinedTransactionCount(relayer.address)
-    if (inflight && !inflight.retry && (mined > inflight.nonce || !(await node.getTransaction(inflight.txHash)))) {
-      inflight = null
-      save()
+    const finalized = await node.getMinedTransactionCount(relayer.address)
+    const pending = await node.getTransactionCount(relayer.address)
+    if (inflight && !inflight.retry) {
+      if (finalized > inflight.nonce) {
+        inflight = null
+        save()
+      } else if (pending <= inflight.nonce) {
+        inflight.gone = (inflight.gone ?? 0) + 1
+        if (inflight.gone >= GONE_PASSES) inflight = null
+        save()
+      } else if (inflight.gone) {
+        delete inflight.gone
+        save()
+      }
     }
-    return inflight === null && (await node.getTransactionCount(relayer.address)) <= mined
+    return inflight === null && pending <= finalized
   }
 
   async function relayOne(op, entryPointParam) {
@@ -107,7 +120,12 @@ export function createRelay({
     const result = await rule.handle({ op: { hash: inflight.userOpHash, sender: inflight.sender }, builder: relayer.address, txHash: inflight.txHash })
     log(`relayed transaction ${inflight.txHash} of ${inflight.sender}: ${result.outcome}${result.reason ? ` (${result.reason})` : ''}`)
     delete inflight.retry
-    if (result.outcome === 'dropped') inflight = result.replacedWith ? { ...inflight, txHash: result.replacedWith, handled: true } : null
+    // The watch ends only on what Canton has taken. A result with no replacement (reth did not hold the transaction in this pass: it may be in a head block the
+    // builder moves back) keeps the watch while the finalized count is at or below the nonce; the next pass asks again, and the rule retries the replacement.
+    if (result.outcome === 'dropped') {
+      if (result.replacedWith) inflight = { ...inflight, txHash: result.replacedWith, handled: true }
+      else if ((await node.getMinedTransactionCount(relayer.address)) > inflight.nonce) inflight = null
+    }
     save()
   }
 
