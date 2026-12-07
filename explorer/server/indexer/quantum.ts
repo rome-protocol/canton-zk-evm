@@ -66,7 +66,6 @@ export async function quantumOnce(pool: Pick<Pool, "connect" | "query">, d: Quan
 
 /** Forgets the accounts and operations and the block they are counted to, so that they are counted again from the factory's first event (the next pass of `quantumOnce`). */
 export async function resetQuantum(c: Pick<PoolClient, "query">): Promise<void> {
-  await c.query("delete from pq_ops");
-  await c.query("delete from pq_accounts");
-  await c.query("delete from meta where key = 'quantum_block'");
+  // One statement: a reindex asks for this once for every block it writes.
+  await c.query("with a as (delete from pq_ops), b as (delete from pq_accounts) delete from meta where key = 'quantum_block'");
 }
