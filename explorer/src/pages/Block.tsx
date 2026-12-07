@@ -88,7 +88,7 @@ function Verify({ b, st, checkpoint }: { b: ApiBlock; st: ApiStatus | undefined;
   const moduleSize = useModuleSize(moduleUrlFor(st ? pinsAt(st.pins, b.number).kind : undefined));
   if (!st) return null;
   const record = b.canton && { proofHex: b.canton.proofHex, proofSha256: b.canton.proofSha256 ?? null, headerHex: b.canton.headerHex, txsHex: b.canton.txsHex };
-  return <VerifyPanel block={record} blockHash={b.hash} pins={{ ...pinsAt(st.pins, b.number), keys: keysAround(st.pins, b.number) }} proving={b.status === "proving"} moduleUrl={VERIFY_MODULE_URL} starkModuleUrl={STARK_MODULE_URL} moduleSize={moduleSize} checkpoint={checkpoint ? { ref: checkpoint, foldRoot: foldKeyAt(st.pins, checkpoint.first) } : null} />;
+  return <VerifyPanel block={record} blockHash={b.hash} pins={{ ...pinsAt(st.pins, b.number), keys: keysAround(st.pins, b.number) }} proving={b.status === "proving"} moduleUrl={VERIFY_MODULE_URL} starkModuleUrl={STARK_MODULE_URL} moduleSize={moduleSize} finalAt={b.canton?.recordTime ?? null} proofRoute={st.proofRoute === true} checkpoint={checkpoint ? { ref: checkpoint, foldRoot: foldKeyAt(st.pins, checkpoint.first) } : null} />;
 }
 
 export function Block() {

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import type { KeyRangePin } from "../pins.ts";
 import {
-  checkBlock, downloadProof, HASH_MISMATCH, keyBytes, KEY_BYTES, MAX_PROOF_BYTES, PLAIN_IN_PLONK, PLONK_IN_STARK, PROOF_ROUTE, sha256Hex, type BlockFields, type BlockPins, type Verifier,
+  checkBlock, downloadProof, HASH_MISMATCH, keyBytes, KEY_BYTES, MAX_PROOF_BYTES, missingProofNote, PROOF_GAP_AFTER_MS, ProofNotHeld, PLAIN_IN_PLONK, PLONK_IN_STARK, PROOF_ROUTE, sha256Hex, type BlockFields, type BlockPins, type Verifier,
 } from "./verifier.ts";
 
 const VK = "0x" + "a1".repeat(32), ROOT = "0x" + "b2".repeat(32);
@@ -124,6 +124,7 @@ describe("downloadProof", () => {
 
   it("says so when the explorer does not hold the proof, or cannot read it", async () => {
     await expect(downloadProof(SHA, answer(404))).rejects.toThrow("does not hold this block's proof");
+    await expect(downloadProof(SHA, answer(404))).rejects.toBeInstanceOf(ProofNotHeld);
     await expect(downloadProof(SHA, answer(502))).rejects.toThrow("could not be downloaded (502)");
     await expect(downloadProof(SHA, answer(429))).rejects.toThrow("could not be downloaded (429)");
   });
@@ -172,5 +173,35 @@ describe("keyBytes", () => {
     expect(() => keyBytes([{ ...plonkRange, zisk: "1.2.0" }])).toThrow("not a release this check knows");
     expect(() => keyBytes([{ ...plonkRange, programVK: "0x12" }])).toThrow("64 hex digits");
     expect(() => keyBytes([{ ...plonkRange, rootC: "zz".repeat(32) }])).toThrow("64 hex digits");
+  });
+});
+
+describe("missingProofNote", () => {
+  const now = Date.parse("2026-12-08T12:00:00.000Z");
+  const ago = (ms: number) => new Date(now - ms).toISOString();
+
+  it("says the proof is on its way for a block that became final a few minutes ago, and for one whose time is in the future (a clock apart)", () => {
+    for (const at of [ago(11 * 60_000), ago(0), ago(-30_000), ago(PROOF_GAP_AFTER_MS - 1)]) {
+      const n = missingProofNote(at, now);
+      expect(n.soon).toBe(true);
+      expect(n.text).toBe("This block's proof is not in the public archive yet. Proofs reach it a few minutes after the block is final, so try again shortly.");
+    }
+  });
+
+  it("calls it a gap in the archive for a block that has been final for an hour or more", () => {
+    expect(PROOF_GAP_AFTER_MS).toBe(3_600_000);
+    for (const at of [ago(PROOF_GAP_AFTER_MS), ago(3 * 24 * 3_600_000)]) {
+      const n = missingProofNote(at, now);
+      expect(n.soon).toBe(false);
+      expect(n.text).toMatch(/^The public archive does not hold this block's proof\./);
+    }
+  });
+
+  it("does not promise a short wait when it does not know when the block became final", () => {
+    for (const at of [null, undefined, "", "not a time"]) {
+      const n = missingProofNote(at, now);
+      expect(n.soon).toBe(true);
+      expect(n.text).toContain("if this block is new, try again shortly");
+    }
   });
 });

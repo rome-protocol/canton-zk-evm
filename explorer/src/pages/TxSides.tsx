@@ -70,7 +70,7 @@ export function ProofSide({ t, block, st, read }: { t: ApiTx; block: BlockSummar
   }
   return (
     <ProofCard c={c} pins={st?.pins} block={n} compactFor={n} proofRoute={st?.proofRoute === true}>
-      {st && <TxVerify number={n} blockHash={block.hash} pins={st.pins} final proofBytes={c.proofBytes} />}
+      {st && <TxVerify number={n} blockHash={block.hash} pins={st.pins} final proofBytes={c.proofBytes} finalAt={c.recordTime} proofRoute={st.proofRoute === true} />}
     </ProofCard>
   );
 }

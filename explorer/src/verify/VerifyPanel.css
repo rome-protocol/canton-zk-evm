@@ -21,6 +21,7 @@
 .verify .v-facts dd { margin: 0; overflow-wrap: anywhere; font-size: 12.5px; }
 .verify .ok-res { background: var(--ok-tint); color: var(--ok); border: 1px solid var(--ok-line); }
 .verify .bad-res { background: var(--bad-tint); color: var(--bad); border: 1px solid var(--bad-line); }
+.verify .wait-res { background: var(--surface); color: var(--ink); border: 1px solid var(--line); }
 .verify.v-pass { border-color: var(--ok-line); }
 .verify.v-fail { border-color: var(--bad-line); }
 .verify .v-list { list-style: none; padding: 0; margin: 8px 0 10px; display: flex; flex-direction: column; gap: 5px; }
