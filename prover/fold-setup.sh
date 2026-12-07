@@ -138,8 +138,9 @@ setup_once() {
     { tail -n 30 "$d/setup.log" >&2; fail "the setup failed in $d (log $d/setup.log)"; }
 }
 
-# The files the recurser's prover and verifier use, in a run's artifacts folder.
-KEY_FILES="recurser_aggregator.const recurser_aggregator.verkey.json recurser_aggregator.verkey.bin recurser_aggregator.exec recurser_aggregator.dat recurser.manifest.json"
+# The files the recurser's prover and verifier use, in a run's artifacts folder. recurser_aggregator.so is
+# the witness library its registration loads (without it: "Rust lib dynamic library not found").
+KEY_FILES="recurser_aggregator.const recurser_aggregator.verkey.json recurser_aggregator.verkey.bin recurser_aggregator.exec recurser_aggregator.dat recurser_aggregator.so recurser.manifest.json"
 
 for k in 1 2; do
   echo "setup run $k"

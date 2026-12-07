@@ -60,8 +60,9 @@ elf=$agg/../target/elf/riscv64ima-zisk-zkvm-elf/release/zec-reth
 id=$(cat "$3" "$agg"/circuits/*.circom "$elf" "$ZISK_HOME/provingKey/zisk/vadcop_final/vadcop_final.verkey.json" | sha256sum | cut -d' ' -f1)
 d=$ZISK_HOME/recurser/provingKey/recurser/$id
 mkdir -p "$d" "$ZISK_HOME/recurser/circom"
-for f in const exec dat verkey.bin; do echo "$f of $id" > "$d/recurser_aggregator.$f"; done
+for f in const exec dat verkey.bin so; do echo "$f of $id" > "$d/recurser_aggregator.$f"; done
 [ -z "${STUB_RANDOM:-}" ] || head -c 16 /dev/urandom >> "$d/recurser_aggregator.exec"
+[ -z "${STUB_RANDOM_SO:-}" ] || head -c 16 /dev/urandom >> "$d/recurser_aggregator.so"
 echo '[1, 2, 18446744069414584320, 4]' > "$d/recurser_aggregator.verkey.json"
 pvk=${STUB_PVK:-370857447299442985,8242914788735805591,17048545573118486147,18343014878869722409}
 root=$(tr -d '[] \n' < "$ZISK_HOME/provingKey/zisk/vadcop_final/vadcop_final.verkey.json")
@@ -100,9 +101,13 @@ refused() {
 
 # --print gives the lines for fold/PINS; with them in fold/PINS the check passes.
 lines=$(setup --print | grep '^FOLD_')
-[ "$(echo "$lines" | wc -l)" = 8 ] || fail "--print gave: $lines"
+[ "$(echo "$lines" | wc -l)" = 9 ] || fail "--print gave: $lines"
+# The recurser's witness library is a key file: without it the registration fails, so it is pinned and compared.
+grep -q '^FOLD_SO_SHA256=[0-9a-f]\{64\}$' <<< "$lines" || fail "--print gave no FOLD_SO_SHA256: $lines"
+grep -q '^  *KEY_FILES=.*recurser_aggregator\.so\b\|^KEY_FILES=.*recurser_aggregator\.so\b' "$HERE/prover/fold-setup.sh" || fail "KEY_FILES has no recurser_aggregator.so"
 grep -q '^FOLD_ROOT=0x00000000000000010000000000000002ffffffff000000000000000000000004$' <<< "$lines" || fail "the fold root is not the verkey's four words, big-endian"
-while IFS='=' read -r k v; do sed -i "s/^$k=.*/$k=$v/" "$T/fold/PINS"; done <<< "$lines"
+# fold/PINS has no .so digest (the default key's setup has not been run with it), so a line is added when absent.
+while IFS='=' read -r k v; do sed -i "/^$k=/d" "$T/fold/PINS"; echo "$k=$v" >> "$T/fold/PINS"; done <<< "$lines"
 setup | grep -q "the setup is the one the pins pin" || fail "the pinned setup was not accepted"
 echo "accepted: the setup fold/PINS pins"
 # The default key written into the copy gives the source's text, so the fold root of fold/PINS stays what it was.
@@ -112,8 +117,11 @@ echo "the default key leaves the circuit's text as it is"
 cp "$T/fold/PINS" "$W/PINS.good"
 sed 's/^FOLD_EXEC_SHA256=.*/FOLD_EXEC_SHA256=00/' "$W/PINS.good" > "$W/PINS.bad"
 refused "a pin the setup does not give" "is not the one the pins pin" FOLD_PINS="$W/PINS.bad"
+sed 's/^FOLD_SO_SHA256=.*/FOLD_SO_SHA256=00/' "$W/PINS.good" > "$W/PINS.bad"
+refused "a witness library the pins do not pin" "the setup gave" FOLD_PINS="$W/PINS.bad"
 refused "another ZisK" "is not ZisK" STUB_COMMIT=1234567
 refused "two runs that differ" "the two runs gave different recurser_aggregator.exec" STUB_RANDOM=1
+refused "two runs whose witness library differs" "the two runs gave different recurser_aggregator.so" STUB_RANDOM_SO=1
 refused "a verifier that can be switched off" "does not fix enabled to 1" STUB_ENABLE=1
 refused "another Node tool" "are not FOLD_NODE_TREE_SHA256" STUB_NPM_OTHER=1
 refused "an allow-list the ELF does not give" "derived another program key" STUB_PVK=1,2,3,4
@@ -143,7 +151,7 @@ K=$T/fold/keys/01234567.PINS
 printf '# a chain key\nFOLD_PROGRAM_VK=%s\nFOLD_ELF_SHA256=%s\n' "$chain_vk" "$(sha "$W/chain.elf")" > "$K"
 keyed() { env FOLD_KEY_PINS="$K" STUB_PVK="$chain_words" bash "$T/prover/fold-setup.sh" "$@" "$W/chain.elf" "$W/key" "$W/out-chain"; }
 chain_lines=$(keyed --print | grep '^FOLD_')
-[ "$(echo "$chain_lines" | wc -l)" = 8 ] || fail "--print for a chain key gave: $chain_lines"
+[ "$(echo "$chain_lines" | wc -l)" = 9 ] || fail "--print for a chain key gave: $chain_lines"
 grep -q '^    var PROGRAM_VK\[4\] = \[81985529216486895, 81985529216486895, 18364758544493064720, 18364758544493064720\];$' "$W/out-chain/circuits/normalize.circom" || fail "the chain key is not in the copy of the circuit"
 [ "$(grep -c 'var PROGRAM_VK' "$W/out-chain/circuits/normalize.circom")" = 1 ] || fail "the copy does not hold exactly one PROGRAM_VK"
 grep -q '^    var PROGRAM_VK\[4\] = \[370857447299442985,' "$T/fold/circuits/normalize.circom" || fail "the source circuit was changed"
