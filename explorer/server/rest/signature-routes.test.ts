@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { encodeFunctionData } from "viem";
 import { RethError } from "../reth.ts";
-import { quantumFor, USER_OPERATION_EVENT } from "../quantum.ts";
+import { ACCOUNT_CREATED, quantumFor, USER_OPERATION_EVENT } from "../quantum.ts";
 import { REAL } from "../signature.test.ts";
 import { CACHE_CONTROL } from "./cache.ts";
 import { REST_FIELDS as F } from "./fields.ts";
@@ -71,9 +71,29 @@ describe("GET /api/txs/{hash}/signature on the real handleOps transaction", () =
     const b = body(await get(build(nodeWith(REAL.transaction, { ...REAL.receipt, logs: [] }))));
     expect(b.bundle.operations[0]).toMatchObject({ checkedOnChain: false, success: null, userOpHash: "0x43dda84afe31fe2061c52a2be2e8cfdb4cba4fe6441c3efe71b7e51979ca76c3" });
     // A transaction still waiting has no receipt at all.
-    const waiting = body(await get(build(nodeWith(REAL.transaction, null))));
-    expect(waiting.bundle.operations[0]).toMatchObject({ checkedOnChain: false, success: null });
-    expect(waiting.quantumSafe).toBe(true);
+    const waiting = body(await get(build(nodeWith({ ...REAL.transaction, blockNumber: null }, null))));
+    expect(waiting.bundle.operations[0]).toMatchObject({ checkedOnChain: false, success: null, createdHere: false, quantumAccount: null, scheme: null, quantumSafe: false });
+    // The init code alone makes no account: nothing is known until the block is counted.
+    expect(waiting.quantumSafe).toBeNull();
+  });
+
+  it("does not take a reverted transaction's init code for an account made: no AccountCreated in the receipt, so no Quantum Safe account and no ML-DSA-65 signature", async () => {
+    const reverted = { ...REAL.receipt, status: "0x0", logs: [] };
+    const counted = body(await get(build(nodeWith(REAL.transaction, reverted), { through: 153000, accounts: [] })));
+    expect(counted.quantumSafe).toBe(false);
+    expect(counted.bundle.operations[0]).toMatchObject({ createdHere: false, quantumAccount: false, scheme: null, quantumSafe: false, signatureBytes: 3309, checkedOnChain: false });
+    const uncounted = body(await get(build(nodeWith(REAL.transaction, reverted), { through: 0x25225, accounts: [] })));
+    expect(uncounted.quantumSafe).toBeNull();
+    expect(uncounted.bundle.operations[0]).toMatchObject({ createdHere: false, quantumAccount: null, scheme: null });
+  });
+
+  it("takes an account as made here only from the factory's own AccountCreated for that sender", async () => {
+    const own = (l: { address: string; topics: string[] }) => l.topics[0] === ACCOUNT_CREATED;
+    expect(REAL.receipt.logs.some(own)).toBe(true);
+    const fromOther = { ...REAL.receipt, logs: REAL.receipt.logs.map((l) => (own(l) ? { ...l, address: "0x" + "dd".repeat(20) } : l)) };
+    expect(body(await get(build(nodeWith(REAL.transaction, fromOther), { through: 153000, accounts: [] }))).bundle.operations[0]).toMatchObject({ createdHere: false, quantumAccount: false });
+    const forOther = { ...REAL.receipt, logs: REAL.receipt.logs.map((l) => (own(l) ? { ...l, topics: [l.topics[0]!, "0x" + "00".repeat(12) + "ab".repeat(20)] } : l)) };
+    expect(body(await get(build(nodeWith(REAL.transaction, forOther), { through: 153000, accounts: [] }))).bundle.operations[0]).toMatchObject({ createdHere: false, quantumAccount: false });
   });
 
   it("reports an operation that ran and failed as checked and failed", async () => {
@@ -125,6 +145,26 @@ describe("a bundle of operations of accounts that are not Quantum Safe", () => {
     const b = body(await get(build(nodeWith(tx(many), { logs: [] }), { through: 0x25226, accounts: [] })));
     expect(b.bundle).toMatchObject({ operationCount: SIGNATURE_OPS_MAX + 3, truncated: true });
     expect(b.bundle.operations).toHaveLength(SIGNATURE_OPS_MAX);
+  });
+
+  it("works the headline out over every operation of the call, not only the listed ones: the 21st, a counted account with an ML-DSA-65 signature, makes it quantum-safe", async () => {
+    const many = [...Array.from({ length: SIGNATURE_OPS_MAX }, (_, i) => op(0x100 + i)), op(0xfff, "0x" + "33".repeat(3309))];
+    const asked: string[][] = [];
+    const routes = signatureRoutes({ reth: { rpc: nodeWith(tx(many), { logs: [] }) } as never, chainId: 770101, quantum: { deployment: d, rest: { accountsAmong: async (a) => (asked.push(a), { through: 0x25226, accounts: new Set(["0x" + "fff".padStart(40, "0")]) }) } } });
+    const b = body(await get(routes));
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toHaveLength(SIGNATURE_OPS_MAX + 1);
+    expect(b.bundle).toMatchObject({ operationCount: SIGNATURE_OPS_MAX + 1, truncated: true });
+    expect(b.bundle.operations).toHaveLength(SIGNATURE_OPS_MAX);
+    expect(b.bundle.operations.every((o: { quantumSafe: boolean }) => !o.quantumSafe)).toBe(true);
+    expect(b.quantumSafe).toBe(true);
+  });
+
+  it("says not known over every operation too: an uncounted 21st operation keeps the headline null", async () => {
+    const many = Array.from({ length: SIGNATURE_OPS_MAX + 1 }, (_, i) => op(0x100 + i));
+    // Counted past the block for the listed senders is not a thing: the index's block is one number, so all are no, or all are not known.
+    const b = body(await get(build(nodeWith(tx(many), { logs: [] }), { through: 0x25225, accounts: [] })));
+    expect(b.quantumSafe).toBeNull();
   });
 
   it("matches each event to its own operation by sender when the operations share events out of order", async () => {

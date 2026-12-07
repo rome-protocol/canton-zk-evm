@@ -136,13 +136,13 @@ describe("the Signature section", () => {
     expect(write).toHaveBeenCalledWith(SIGNATURE);
   });
 
-  it("says an account made by the bundle's own init code, an operation that failed, and one that left no event", async () => {
+  it("says an account made by the transaction itself, an operation that failed, and one that left no event", async () => {
     await open(() => reply(quantumSignature({ bundle: { ...quantumSignature().bundle!, operationCount: 2, operations: [
       operation({ createdHere: true, success: false }),
       operation({ index: 1, sender: addr(0xa2), checkedOnChain: false, success: null, userOpHash: null }),
     ] } })));
     const first = within(await screen.findByRole("group", { name: "Operation 1 of 2" })), second = within(screen.getByRole("group", { name: "Operation 2 of 2" }));
-    expect(first.getByText("Quantum Safe account", { selector: "dt" }).nextElementSibling).toHaveTextContent("made by this bundle's init code");
+    expect(first.getByText("Quantum Safe account", { selector: "dt" }).nextElementSibling).toHaveTextContent("made by this transaction");
     expect(first.getByText("Result", { selector: "dt" }).nextElementSibling).toHaveTextContent("Failed");
     expect(second.getByText("Checked on chain", { selector: "dt" }).nextElementSibling).toHaveTextContent("No. The EntryPoint wrote no event");
     expect(second.getByText("Result", { selector: "dt" }).nextElementSibling).toHaveTextContent("not known");
@@ -159,6 +159,17 @@ describe("the Signature section", () => {
     expect(second.getByText("Quantum Safe account", { selector: "dt" }).nextElementSibling).toHaveTextContent("No");
     expect(second.getByText("Signature scheme", { selector: "dt" }).nextElementSibling).toHaveTextContent("not known");
     expect(second.getByText("Checked on chain", { selector: "dt" }).nextElementSibling).toHaveTextContent("the account's own validation");
+  });
+
+  it("says the validator checked with the ML-DSA-65 precompile only for an ML-DSA-65 signature: an account's operation with another signature size was accepted by another validator", async () => {
+    await open(() => reply(quantumSignature({ quantumSafe: false, bundle: { ...quantumSignature().bundle!, operations: [
+      operation({ scheme: null, quantumSafe: false, signatureBytes: 65, signature: "0x" + "11".repeat(65), checkedOnChain: true }),
+    ] } })));
+    const op = within(await screen.findByRole("group", { name: "Operation 1 of 1" }));
+    const checked = op.getByText("Checked on chain", { selector: "dt" }).nextElementSibling as HTMLElement;
+    expect(checked).toHaveTextContent("the account's own validation has accepted its signature");
+    expect(checked).not.toHaveTextContent("ML-DSA-65 precompile");
+    expect(within(checked).queryByRole("link", { name: "0x13" })).toBeNull();
   });
 
   it("says how many operations there are when it lists only the first ones", async () => {

@@ -685,7 +685,7 @@ export interface SignatureOperation {
   index: number; sender: string;
   /** True when the account factory made the sender; false when it did not; null when the index has not counted to this transaction's block yet. */
   quantumAccount: boolean | null;
-  /** True when this very bundle makes the account (its init code is the factory's). */
+  /** True when this very transaction made the account: its receipt holds the factory's AccountCreated event for the sender. */
   createdHere: boolean;
   /** `ML-DSA-65` for a Quantum Safe account whose signature has that scheme's size; null where the scheme is not known. */
   scheme: "ML-DSA-65" | null; quantumSafe: boolean;
