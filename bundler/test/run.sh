@@ -64,6 +64,6 @@ docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$W:/w" -v "$HERE:/t:
   mkdir /tmp/b && cp -r /b/drop /b/runner /tmp/b/ && rm -rf /tmp/b/runner/node_modules
   cd /tmp/b/runner
   npm ci --ignore-scripts --no-audit --no-fund
-  node --test test/signer.test.mjs test/runner.test.mjs
+  node --test test/signer.test.mjs test/runner.test.mjs test/relay.test.mjs
 '
 echo "bundler tests: PASS"

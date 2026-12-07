@@ -67,7 +67,15 @@ export function makeDropRule({ explorer, node, sign, pool, chainId, now = Date.n
       const sender = String(op.sender).toLowerCase()
       // The same operation left out of the same transaction is charged once; sent again and left out of a new transaction, it is handled again.
       const key = `${op.hash}:${txHash}`
-      if (handled.has(key)) return handled.get(key)
+      if (handled.has(key)) {
+        const done = handled.get(key)
+        // A waiting transaction that reth did not hold at that pass (it may be in a head block the builder moves back) is replaced when reth holds it again; charged once.
+        if (done.state === 'pending' && done.replacedWith === null) {
+          const again = await replaceWaiting(txHash, builder, done.nonce)
+          if (again) handled.set(key, { ...done, replacedWith: again })
+        }
+        return handled.get(key)
+      }
 
       const t = await explorer.tx(txHash)
       // Nothing is done on what could not be read.
@@ -77,7 +85,7 @@ export function makeDropRule({ explorer, node, sign, pool, chainId, now = Date.n
       // The replacement goes first: it is the only step that may fail after the reads, and a retry then starts again with the same state.
       const replacedWith = t.state === 'pending' ? await replaceWaiting(txHash, builder, t.nonce) : null
       await pool.drop(op)
-      const result = { outcome: 'dropped', state: t.state, reason: reasonOf(t), replacedWith, ...chargeAccount(sender) }
+      const result = { outcome: 'dropped', state: t.state, reason: reasonOf(t), replacedWith, nonce: t.nonce, ...chargeAccount(sender) }
       handled.set(key, result)
       return result
     },

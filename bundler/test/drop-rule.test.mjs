@@ -143,6 +143,24 @@ test('a waiting transaction that reth no longer holds is not replaced either', a
   assert.deepEqual(pool.dropped, [h(1)])
 })
 
+test('a waiting transaction reth did not hold in one pass is replaced in a later pass, and charged once', async () => {
+  const { node, txHash, pool, rule } = setup()
+  const tx = node.pool.get(txHash)
+  node.pool.delete(txHash) // in a head block the builder has not settled
+  const first = await rule.handle({ op: op(1), builder: BUILDER, txHash })
+  assert.equal(first.replacedWith, null)
+  assert.equal(node.sent.length, 0)
+  assert.deepEqual(await rule.handle({ op: op(1), builder: BUILDER, txHash }), first, 'still not held: the same answer')
+  node.pool.set(txHash, tx) // moved back
+  const later = await rule.handle({ op: op(1), builder: BUILDER, txHash })
+  assert.equal(later.replacedWith, [...node.pool.keys()][0])
+  assert.equal(node.sent.length, 1)
+  assert.equal(later.cooldownMs, 600_000)
+  assert.deepEqual(pool.dropped, [h(1)], 'dropped once')
+  assert.deepEqual(await rule.handle({ op: op(1), builder: BUILDER, txHash }), later, 'and not replaced again')
+  assert.equal(node.sent.length, 1)
+})
+
 test('what the explorer does not know is left alone: no drop, no replacement, no cool-down', async () => {
   const node = fakeNode(); const pool = fakePool()
   const rule = makeDropRule({ explorer: explorerFor({}), node, sign: signAs(BUILDER), pool, chainId: CHAIN_ID })

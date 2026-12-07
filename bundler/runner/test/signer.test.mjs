@@ -5,7 +5,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { keccak_256 } from '@noble/hashes/sha3'
 import { bytesToHex } from '@noble/hashes/utils'
-import { makeSigner, addressOf } from '../signer.mjs'
+import { makeSigner, makeRelayerSigner, withRelayer, addressOf } from '../signer.mjs'
 
 const key = (label) => bytesToHex(keccak_256(new TextEncoder().encode(label)))
 const ADDRESS = '0x47d427cc81edd9c9c9635f7782e6382602304b5c'
@@ -36,4 +36,34 @@ test('it signs only for a sender it has a key for, and only type-2 transactions'
   await assert.rejects(s.sign(tx), /no key/)
   await assert.rejects(s.sign({ ...tx, to: ADDRESS, type: 0 }), /type-2/)
   assert.throws(() => makeSigner(['ab']), /32 bytes/)
+})
+
+test('the relayer signer signs a call to the EntryPoint to the same bytes as cast mktx, and only from its own address', async () => {
+  const r = makeRelayerSigner(key('Ostia bundler test key 1'))
+  assert.equal(r.address, ADDRESS)
+  const tx = {
+    type: 2, chainId: 770101, from: ADDRESS, nonce: 9, to: '0x3727f1a34a72c573f3420713197e5df5e2cf19d2', value: 0n, gas: 300000n,
+    maxFeePerGas: 5n * GWEI, maxPriorityFeePerGas: 1_250_000_000n, data: '0x765e827fdeadbeef',
+  }
+  assert.equal(
+    await r.sign(tx),
+    '0x02f877830bc03509844a817c8085012a05f200830493e0943727f1a34a72c573f3420713197e5df5e2cf19d28088765e827fdeadbeefc001a057296546a85650b35abd45c11bfb5dd1020e23602ac88fe25b888711a63f490ba0340981219f03a1852d701922e548eead48bc413e76a5902efdf831db3643bf95',
+  )
+  await assert.rejects(r.sign({ ...tx, from: '0x' + 'ab'.repeat(20) }), /only its own/)
+  await assert.rejects(r.sign({ ...tx, type: 0 }), /type-2/)
+  assert.throws(() => makeRelayerSigner('ab'), /32 bytes/)
+  // The bundler's sender signer still signs nothing but the self-transfer.
+  await assert.rejects(makeSigner([key('Ostia bundler test key 1')]).sign({ ...tx, to: tx.to }), /no key/)
+})
+
+test('withRelayer: the rule\'s self-transfer to the relayer is signed with the relayer key, any other goes to the sender signer', async () => {
+  const relayer = makeRelayerSigner(key('Ostia bundler test key 1'))
+  const senders = makeSigner([key('Ostia bundler test key 2')])
+  const both = withRelayer(senders, relayer)
+  assert.deepEqual(both.addresses, senders.addresses)
+  const self = { type: 2, chainId: 770101, nonce: 3, to: relayer.address, value: 0n, gas: 21000n, maxFeePerGas: GWEI, maxPriorityFeePerGas: GWEI, data: '0x' }
+  assert.equal(await both.sign(self), await relayer.sign({ ...self, from: relayer.address }))
+  const mine = { ...self, to: senders.addresses[0] }
+  assert.equal(await both.sign(mine), await senders.sign(mine))
+  await assert.rejects(both.sign({ ...self, to: '0x' + 'ab'.repeat(20) }), /no key/)
 })

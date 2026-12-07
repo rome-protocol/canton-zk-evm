@@ -37,6 +37,14 @@ export function addressOf(privateKey) {
   return hex(keccak_256(pub).slice(12))
 }
 
+function signType2(tx, key) {
+  const fields = [int(tx.chainId), int(tx.nonce), int(tx.maxPriorityFeePerGas), int(tx.maxFeePerGas), int(tx.gas), bytes(tx.to), int(tx.value), bytes(tx.data ?? '0x'), []]
+  const digest = keccak_256(Uint8Array.from([2, ...rlp(fields)]))
+  const sig = secp256k1.sign(digest, key, { lowS: true })
+  const signed = [...fields, int(sig.recovery), int(sig.r), int(sig.s)]
+  return hex(Uint8Array.from([2, ...rlp(signed)]))
+}
+
 /**
  * keys: 32-byte private keys, hex. Returns { addresses, sign(tx) } where sign takes the transaction the rule builds
  * ({ type: 2, chainId, nonce, to, value, gas, maxFeePerGas, maxPriorityFeePerGas, data }) and returns the signed raw transaction, hex.
@@ -55,11 +63,36 @@ export function makeSigner(keys) {
       if (tx.type !== 2) throw new Error('only type-2 transactions are signed')
       const key = byAddress.get(String(tx.to).toLowerCase())
       if (!key) throw new Error('no key for the sender of this self-transfer')
-      const fields = [int(tx.chainId), int(tx.nonce), int(tx.maxPriorityFeePerGas), int(tx.maxFeePerGas), int(tx.gas), bytes(tx.to), int(tx.value), bytes(tx.data ?? '0x'), []]
-      const digest = keccak_256(Uint8Array.from([2, ...rlp(fields)]))
-      const sig = secp256k1.sign(digest, key, { lowS: true })
-      const signed = [...fields, int(sig.recovery), int(sig.r), int(sig.s)]
-      return hex(Uint8Array.from([2, ...rlp(signed)]))
+      return signType2(tx, key)
     },
+  }
+}
+
+/**
+ * The relayer's signer: one key of its own, never one of the bundler's senders (Rundler manages their nonces). It signs a type-2 transaction
+ * whose `from` is its own address, to any `to`: the relay's handleOps call. Returns { address, sign(tx) }.
+ */
+export function makeRelayerSigner(privateKey) {
+  const key = bytes(privateKey)
+  if (key.length !== 32) throw new Error('the relayer key is not 32 bytes')
+  const address = addressOf(key)
+  return {
+    address,
+    async sign(tx) {
+      if (tx.type !== 2) throw new Error('only type-2 transactions are signed')
+      if (String(tx.from).toLowerCase() !== address) throw new Error('the relayer signs only its own transactions')
+      return signType2(tx, key)
+    },
+  }
+}
+
+/**
+ * The signer the drop rule gets: its self-transfer to the relayer's address (which frees the nonce of a left-out relayed transaction) is signed by the
+ * relayer, every other one by the senders' signer. Returns { addresses (the senders'), sign(tx) }.
+ */
+export function withRelayer(senders, relayer) {
+  return {
+    addresses: senders.addresses,
+    sign: (tx) => (String(tx.to).toLowerCase() === relayer.address ? relayer.sign({ ...tx, from: relayer.address }) : senders.sign(tx)),
   }
 }
