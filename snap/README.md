@@ -18,7 +18,7 @@ There is no npm package: Rome has no npm organisation. The manifest's `npm` loca
 ## What is proven and what is not
 
 - **Proven.** The Snap's code runs in MetaMask's Snap sandbox (`npm run test:snap`). The operation hash it signs equals the hash the EntryPoint gives, for a real operation that ran on TestNet ([`../shared/pq/real-op.json`](../shared/pq/real-op.json)). The 24-word backup phrase gives the same key and the same account as the signer in `../shared/pq`.
-- **Not proven yet.** The Snap has not been run end to end inside a real MetaMask Flask: create an account, fund it, send from the Swap.
+- **Not proven yet.** The Snap has not been run end to end inside a real MetaMask Flask: create an account, fund it, send from the Swap. **A send from the Snap is refused by Ostia's bundler today:** Flask 13.58 names the v0.6 EntryPoint address in `eth_sendUserOperation`, and the bundler serves the v0.9 EntryPoint only (see "The bundler front must" below).
 
 ## Run it locally (MetaMask Flask)
 
@@ -39,7 +39,7 @@ There is no npm package: Rome has no npm organisation. The manifest's `npm` loca
    - **Create an account.** MetaMask shows 24 words once. Write them down, then approve. Or **Import from 24 words**, typed in MetaMask's own window.
    - The page shows the account's address and its tROME balance.
 4. **Fund the account first.** It pays its own gas in tROME and has no paymaster. Send tROME to its address from the faucet at <https://ostia.testnet.romeprotocol.xyz>. Until it holds tROME its first operation cannot pay for itself, and the bundler refuses it.
-5. **Use it on the Swap.** In Flask 13.58.0-flask.0 choose the account, open the Swap, connect and send as usual. Each send is one UserOperation: MetaMask asks the Snap to prepare it, the Snap signs it with ML-DSA-65, and MetaMask sends it to the bundler. **This step fails on Flask 13.59 or later.**
+5. **Use it on the Swap.** In Flask 13.58.0-flask.0 choose the account, open the Swap, connect and send as usual. Each send is one UserOperation: MetaMask asks the Snap to prepare it, the Snap signs it with ML-DSA-65, and MetaMask sends it to the bundler. **Today the bundler refuses that send**, because MetaMask names the v0.6 EntryPoint address and the bundler serves v0.9 only (see "The bundler front must" below). **This step also fails on Flask 13.59 or later.**
 
 Run `npm run build` again after any change under `src/`. The Snap at port 8080 is the built bundle.
 
@@ -88,7 +88,7 @@ MetaMask removes the account from its own list even when the Snap's `keyring_del
 
 ## The bundler front must
 
-MetaMask sends the operation in the EntryPoint v0.6 shape (`initCode`, `paymasterAndData`, unpacked gas limits) and names the v0.6 EntryPoint address `0x5FF137D4b0FDCD49DcA30c7CF57E578a026d2789` in `eth_sendUserOperation`. It never calls `eth_supportedEntryPoints`, and it skips `eth_estimateUserOperationGas` when the Snap returns gas limits, which this Snap does. The bundler serves EntryPoint v0.9 only, and the Snap's signature is over the v0.9 hash. So Ostia's bundler front accepts that shape, translates it, checks and sends it against the v0.9 EntryPoint, and relays a first operation as described above. Another bundler would need the same.
+MetaMask sends the operation in the EntryPoint v0.6 shape (`initCode`, `paymasterAndData`, unpacked gas limits) and names the v0.6 EntryPoint address `0x5FF137D4b0FDCD49DcA30c7CF57E578a026d2789` in `eth_sendUserOperation`. It never calls `eth_supportedEntryPoints`, and it skips `eth_estimateUserOperationGas` when the Snap returns gas limits, which this Snap does. The bundler serves EntryPoint v0.9 only, and the Snap's signature is over the v0.9 hash. **Ostia's bundler front does not map the v0.6 address to the v0.9 one, so it refuses a send from the Snap today.** The first-use relay (`bundler/runner/relay.mjs`) refuses any entry point except the configured v0.9 one with `this entry point is not served` (tested in `bundler/runner/test/relay.test.mjs`). A later operation goes to Rundler with the address as sent, and Rundler serves v0.9 only. For a send from this Snap to work, a bundler front would have to accept the v0.6 shape and address MetaMask sends, translate them, and check and send the operation against the v0.9 EntryPoint, and relay a first operation as described above. Ostia's front does not do this yet.
 
 Message signing (`personal_sign` and typed data through ERC-1271 and ERC-7739) is not offered by the Snap yet. The signer in `../shared/pq/erc7739.ts` can make those signatures.
 
