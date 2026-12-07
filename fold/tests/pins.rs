@@ -150,7 +150,7 @@ fn lines(text: &str) -> Vec<(&str, &str)> {
 /// What a key pins file may hold: the chain's program key and guest ELF, and what the setup gives for
 /// them. Everything else (the release, the proving key, the Node tool) is fold/PINS' and is not
 /// repeated, so a key file cannot change it.
-const KEY_FILE_PINS: [&str; 10] = [
+const KEY_FILE_PINS: [&str; 11] = [
     "FOLD_PROGRAM_VK",
     "FOLD_ELF_SHA256",
     "FOLD_RECURSER_ID",
@@ -161,6 +161,7 @@ const KEY_FILE_PINS: [&str; 10] = [
     "FOLD_EXEC_SHA256",
     "FOLD_DAT_SHA256",
     "FOLD_MANIFEST_SHA256",
+    "FOLD_SO_SHA256",
 ];
 
 fn is_hex(v: &str, n: usize) -> bool {
