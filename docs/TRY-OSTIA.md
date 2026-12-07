@@ -1,10 +1,10 @@
 # Try Ostia
 
-Ostia is an EVM chain on Canton TestNet. Ordinary Ethereum tools work on it: wallets, Foundry, Hardhat, ethers, viem. What is different is what happens after a block is made: a zero-knowledge proof of the block is made, and the block's record, with the proof, is written to Canton. This guide connects an existing Foundry or Hardhat project to Ostia. Before you start, have Foundry or Hardhat installed, a contract (and, for Hardhat, a deploy script), and a key to sign with. The guide shows how to fund that key from the faucet, deploy, verify, and see where your transaction becomes final on Canton.
+Ostia is the EVM that Canton assets flow through. It runs on Canton TestNet, and it settles on Canton and composes with Canton. Ordinary Ethereum tools work on it: wallets, Foundry, Hardhat, ethers, viem. What is different is what happens after a block is made: a zero-knowledge proof of the block is made, and the block's record, with the proof, is written to Canton. This guide connects an existing Foundry or Hardhat project to Ostia. Before you start, have Foundry or Hardhat installed, a contract (and, for Hardhat, a deploy script), and a key to sign with. The guide shows how to fund that key from the faucet, deploy, verify, and see where your transaction becomes final on Canton.
 
 Ostia is a TestNet. Its coin, tROME, has no value, and the chain can be reset. It ran on Canton DevNet from 22 October to 21 November 2026; the sections below that name DevNet describe that period.
 
-Today Rome runs the prover and the only confirming participant; Rome's participant holds the Canton Coin custody and the twin admin; the code and the ZisK prover (alpha) are unaudited; test networks only. What the proof covers, and what it does not: [the trust model](https://docs.rome.builders/canton-zk-evm/trust-model).
+Today Rome runs the prover, the bundler's relay of a first operation and the only confirming participant; Rome's participant holds the Canton Coin custody and the twin admin; the code and the ZisK prover (alpha) are unaudited; test networks only. What the proof covers, and what it does not: [the trust model](https://docs.rome.builders/canton-zk-evm/trust-model).
 
 ## The network
 
@@ -32,7 +32,7 @@ export RPC=https://ostia.testnet.romeprotocol.xyz/rpc
 forge create src/Counter.sol:Counter --rpc-url $RPC --private-key $PRIVATE_KEY --evm-version london --broadcast
 ```
 
-What has run on Ostia so far: the kit in `load/mixed/` (solc 0.8.17, built for `london`), Uniswap V2 (solc 0.5.16 and 0.6.6, `istanbul`) and TACEO's Merces contracts (solc 0.8.37, `osaka`; their deposit and transfer transactions go through and the on-chain verifier accepts the proofs, but no MPC network runs, so nothing settles privately). DevNet ran Osaka from 12:00 UTC on 28 October 2026 (its genesis sets `osakaTime` to 1793188800). Rome checked it at 12:01 and 12:03 UTC: a transaction of more than 2^24 gas was refused, and a contract that uses `CLZ` and `P256VERIFY` was deployed in block 23389 and was final on Canton. Any target up to `osaka` is accepted, and `london` is still a safe choice. A new local chain started from `network/genesis.json` runs Osaka from its first block.
+What has run on Ostia so far: the kit in `load/mixed/` (solc 0.8.17, built for `london`), Uniswap V2 (solc 0.5.16 and 0.6.6, `istanbul`) and TACEO's Merces contracts (solc 0.8.37, `osaka`; their deposit and transfer transactions go through and the on-chain verifier accepts the proofs, but no MPC network runs, so nothing settles privately). DevNet ran Osaka from 12:00 UTC on 28 October 2026 (its genesis sets `osakaTime` to 1793188800). Rome checked it at 12:01 and 12:03 UTC: a transaction of more than 2^24 gas was refused, and a contract that uses `CLZ` and `P256VERIFY` was deployed in block 23389 and was final on Canton. Any target up to `osaka` is accepted, and `london` is still a safe choice. One notice: the BN254 precompiles at `0x06`, `0x07` and `0x08` (curve addition, multiplication and pairing, which many on-chain proof verifiers use) still answer, and will be disabled in a future upgrade. Do not build new contracts on them. A new local chain started from `network/genesis.json` runs Osaka from its first block.
 
 Verify the source on the explorer. It speaks the Etherscan API, so `forge verify-contract` works with the Etherscan verifier and any API key text:
 
@@ -77,16 +77,36 @@ A receipt only comes back once the block is final (next section), so a deploy wa
 
 1. You send a transaction to the RPC. If the RPC accepts it, it enters the transaction pool. The builder chooses transactions for the blocks it makes next, so acceptance does not guarantee a place in the very next block.
 2. The block is made. On 24 and 25 October a block was made about every 17 seconds at the median while there were transactions (23 seconds at the 95th percentile, over the 24 hours to 2026-10-25 11:54 UTC; full blocks took 20 to 23 seconds), with one block in flight. From 26 to 28 October DevNet ran three blocks in flight on two GPU provers: under a burst at the 60,000,000 gas cap (27 October) a full block was cut about every 14 seconds, its proof took 18 to 22 seconds, and a burst of 9,000 plain transfers reached its last final block 79 seconds after the first send. From 19:27 UTC on 28 October DevNet ran two blocks in flight on one GPU prover; on 29 October at 11:00 UTC, with a light load, proving and committing one block took 12.3 seconds at the median and 14.8 seconds at the 95th percentile (the last 1,286 blocks). A block takes as many transactions as fit under the gas cap of 60,000,000, counting the gas they use, and under a cap on their raw bytes (393,216 on DevNet; 30,000,000 gas and 196,608 bytes until 27 October). DevNet also ran the builder's pre-check, which cut a block short when its predicted proof time is over the budget, so a block could hold fewer transactions than these two caps allow. When no transaction waits, the builder makes an empty block once every five minutes (its heartbeat is 300 seconds), so the newest final block on a healthy chain can be a few minutes old. If a transaction the RPC accepted stays pending, check the status strip on the explorer's home page (or `/api/health`).
-3. A zero-knowledge proof of the block is made. In the one-hour mixed load of 2026-10-24, the median proof time was 9.03 seconds across 223 blocks of 11 to 100 transactions.
+3. A zero-knowledge proof of the block is made. Since block 138,534 it is a Blake3 STARK, which Canton's confirmers check; a PLONK proof is refused from that block. Before it, the proof was a 1,344-byte PLONK proof. In the one-hour mixed load of 2026-10-24 on DevNet (PLONK), the median proof time was 9.03 seconds across 223 blocks of 11 to 100 transactions.
 4. The block's record, with its proof, is written to Canton TestNet. That write is what makes the block final. In the same run, a block was final about 9 to 12 seconds after it was made (about 9 seconds for a small block, about 11 seconds, at most 13, with 70 transactions in a block).
 
 The public RPC only shows final blocks. A transaction you have just sent does not show up in `eth_getTransactionReceipt` until its block is final, so a receipt takes roughly 10 to 30 seconds to appear. Tools that wait for a receipt just wait a little longer than on other chains.
 
-On the explorer, open your transaction (`/tx/<hash>`) and then its block (`/block/<number>`). The block page shows the Canton update that holds the block's record, the time Canton recorded it, and the proof. Its Verify button checks the proof in your browser, with no server involved. The same data is in the API, for example `GET /api/blocks/<number>` and `GET /api/canton/updates/<update id>`.
+On the explorer, open your transaction (`/tx/<hash>`) and then its block (`/block/<number>`). The block page shows the Canton update that holds the block's record, the time Canton recorded it, and the proof. For a STARK block the record holds the proof's SHA-256, and the explorer fetches the proof by that hash. The Verify button checks the proof in your browser, with no server involved. The same data is in the API, for example `GET /api/blocks/<number>` and `GET /api/canton/updates/<update id>`.
 
 ## Move tokens with the Bridge
 
 Tokens move between Ostia and Canton, and between Ostia and other chains, on the Bridge site, https://bridge.ostia.testnet.romeprotocol.xyz. It is not part of this repository. The explorer links to it, and `/bridge` on the explorer sends a visitor there.
+
+## Quantum safety
+
+Ostia has post-quantum signatures built in. The ML-DSA precompiles have been live since 13:42:00 UTC on 7 December 2026: ML-DSA-44 at `0x12` (39,168 gas plus 42 for each 32-byte word of the message) and ML-DSA-65 at `0x13` (65,720 gas plus 42 for each word), in the EIP-8355 layout (public key, then signature, then message; the answer is one 32-byte word, 1 for a valid signature). The chain's proof covers them, under a new program key. A contract can call them like any precompile.
+
+**A quantum account on the Swap.** Open `https://swap.ostia.testnet.romeprotocol.xyz`, go to the Quantum Safe page and make an ML-DSA key. The page shows 24 words once: they are the key, so write them down. It then shows the address of your account, an ERC-4337 account that only that key can move or change. The account pays its own gas in tROME and has no paymaster, so send tROME from the faucet to its address first, then swap from it. You sign no ECDSA message or transaction from the account.
+
+**The bundler.** Operations go to `https://ostia.testnet.romeprotocol.xyz/bundler`. It takes the v0.7 and later shape and the v0.6 shape. The first operation of a new account creates the account, and Rome relays that one; later operations go through the bundler as usual.
+
+| What | Address on Ostia |
+|---|---|
+| EntryPoint v0.9.0 | `0x3727f1a34a72c573f3420713197e5df5e2cf19d2` |
+| `PqAccountFactory` | `0xb7773d6f5bef02e3bf84c5e406f6561368c0558d` |
+| `PqValidator` | `0x650732b07cdb78ecb0fc10c9040a0dd594a6f15b` |
+
+**For a dapp of your own.** [`shared/pq/`](../shared/pq/README.md) is the open-source signer, operation builder and bundler client (TypeScript, no npm package: copy the files). [`snap/`](../snap/README.md) is a MetaMask Snap that keeps such an account. It is a developer demo for MetaMask Flask only, because regular MetaMask cannot install account Snaps today.
+
+**A post-quantum claim issuer.** It is live for ERC-3643 tokens: it takes the KYC provider's ML-DSA-65 signature once and records the claim, and a transfer then only reads storage ([`rwa/`](../rwa/README.md)).
+
+The explanations are on the docs site: <https://docs.rome.builders/canton-zk-evm/quantum-safety>, and for the Canton assets, <https://docs.rome.builders/canton-zk-evm/move-canton-assets> and <https://docs.rome.builders/canton-zk-evm/issue-canton-assets>. Coming: checkpoints, and the explorer's Quantum Safe page and signature view.
 
 ## Deposit by memo
 

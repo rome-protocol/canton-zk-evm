@@ -1,5 +1,7 @@
 # The fold client
 
+Checkpoints, the folded proofs this folder builds, are coming and are not live on Ostia TestNet yet.
+
 `prover/fold-one.sh` folds two proofs on the prover and gives the result to the builder. It is the command side of the builder's `--fold-cmd`
 contract: the caller runs `<cmd> --free-a <w,x,y,z> --free-b <w,x,y,z> <out> <a> <b>`, each operand is `leaf:<sha256>` or `fold:<sha256>` (the left operand of a left chain is the
 accumulator, a `fold:`), and `<out>` is a path on the builder's machine. The command exits 0 only after `<out>` holds the fold proof, and prints

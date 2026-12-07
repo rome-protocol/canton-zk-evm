@@ -1,5 +1,7 @@
 # zk-verifier
 
+This crate checks the wrapped PLONK proof, the proof of a block before the chain moved to the STARK proof (block 138,534 on Ostia TestNet). A STARK proof is checked by the sidecar with ZisK's own verifier (`sidecar/README.md`, "Kinds of key").
+
 Checks the wrapped ZisK proof, a PLONK proof over BN254, in plain Rust. It takes the 1,344-byte form (proof 768 bytes, programVK 32, rootC 32, publicValues 512) and answers yes or no:
 
 ```rust

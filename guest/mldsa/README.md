@@ -2,7 +2,7 @@
 
 The ML-DSA precompile rules that the node and the guest must agree on, in one small crate: the [EIP-8355](https://eips.ethereum.org/EIPS/eip-8355) input layout, the gas, the signature check and the activation rule. Both call `run` and nothing else, so they cannot drift. No revm, no alloc, no unsafe; the check is libcrux-ml-dsa 0.0.12, unmodified, portable path only.
 
-It is its own workspace, like `../rules/`: `cd guest/mldsa && cargo test --locked`.
+The precompiles are live on Ostia TestNet since 13:42:00 UTC on 7 December 2026. It is its own workspace, like `../rules/`: `cd guest/mldsa && cargo test --locked`.
 
 ## What it does
 

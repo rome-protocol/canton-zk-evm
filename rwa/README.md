@@ -17,7 +17,7 @@ The per-route verification pre-check is a proxy: it reads only this chain's iden
 
 ## The post-quantum claim issuer
 
-`PqClaimIssuer` answers ONCHAINID's `isClaimValid(address,uint256,bytes,bytes)` (selector `0xc0969a6e`), so T-REX and ONCHAINID work with it unmodified. It declares its own interface (`src/interfaces/IPqClaimIssuer.sol`) and imports no GPL file. It needs the ML-DSA-65 precompile at `0x13` (EIP-8355 layout, as on Ostia); the constructor reverts where the precompile does not pass a known-answer check.
+The post-quantum claim issuer is live on Ostia TestNet, where the ML-DSA-65 precompile has been live since 13:42:00 UTC on 7 December 2026. `PqClaimIssuer` answers ONCHAINID's `isClaimValid(address,uint256,bytes,bytes)` (selector `0xc0969a6e`), so T-REX and ONCHAINID work with it unmodified. It declares its own interface (`src/interfaces/IPqClaimIssuer.sol`) and imports no GPL file. It needs the ML-DSA-65 precompile at `0x13` (EIP-8355 layout, as on Ostia); the constructor reverts where the precompile does not pass a known-answer check.
 
 - **`attest(identity, topic, data, keyId, signature)`.** Anyone submits the provider's 3,309-byte signature. The issuer builds the claim message, checks it once through `0x13` and records it. A check passes only if the call succeeds, returns exactly 32 bytes and the word is 1.
 - **The claim.** `Identity.addClaim(topic, 3, issuer, abi.encode(keyId), data, uri)`: scheme 3, and a signature field of 32 bytes, the key id. `isClaimValid` then only reads storage; a transfer makes no ML-DSA call.
@@ -27,7 +27,7 @@ The per-route verification pre-check is a proxy: it reads only this chain's iden
 - **Signer tool and vectors.** `guest/mldsa/src/bin/pq-claim-signer.rs` builds both messages, signs them and prints the call inputs and the claim form (see `guest/mldsa/README.md`). `guest/mldsa/vectors/claims.json` holds signed vectors it made from fixed public seeds.
 - **Deploy.** `script/DeployPqClaimIssuer.s.sol` (`PQ_MANAGEMENT_KEYS`, a comma-separated list of public keys).
 
-Until 0x13 exists on the chain a test runs on, the tests use a double: `vm.mockCall` answers only the exact inputs of `guest/mldsa/vectors/mldsa.json` and `claims.json`; any other input gets success and no data, which is the missing-precompile case. The double can only repeat those files, and CI makes both again from the signer and fails on any difference. `src/PqKnownAnswer.sol` is made from entries 25 and 32 of `mldsa.json` by `gen-known-answer.py`.
+The Foundry tests use a double of `0x13`, because forge has no ML-DSA precompile: `vm.mockCall` answers only the exact inputs of `guest/mldsa/vectors/mldsa.json` and `claims.json`; any other input gets success and no data, which is the missing-precompile case. The double can only repeat those files, and CI makes both again from the signer and fails on any difference. `src/PqKnownAnswer.sol` is made from entries 25 and 32 of `mldsa.json` by `gen-known-answer.py`.
 
 ## Tests
 
