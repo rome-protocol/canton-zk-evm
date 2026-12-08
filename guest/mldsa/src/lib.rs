@@ -75,8 +75,13 @@ pub fn active(s: Option<&Settings>, block_timestamp: u64) -> bool {
 
 /// Whether 0x14 exists at this block time: the settings carry ML-DSA-87 and the time is at least its time.
 pub fn active87(s: Option<&Settings>, block_timestamp: u64) -> bool {
-    let _ = (s, block_timestamp);
-    false
+    match s {
+        Some(s) => match s.l87 {
+            Some(l) => block_timestamp >= l.time87,
+            None => false,
+        },
+        None => false,
+    }
 }
 
 /// The adapters' one question per address: 0x12 and 0x13 by `active`, 0x14 by `active87`, any other address no.
@@ -84,6 +89,8 @@ pub fn active87(s: Option<&Settings>, block_timestamp: u64) -> bool {
 pub fn serves(addr: u8, s: Option<&Settings>, block_timestamp: u64) -> bool {
     if addr == ADDR_MLDSA44 || addr == ADDR_MLDSA65 {
         active(s, block_timestamp)
+    } else if addr == ADDR_MLDSA87 {
+        active87(s, block_timestamp)
     } else {
         false
     }
@@ -94,6 +101,7 @@ pub const fn sizes(addr: u8) -> Option<(usize, usize)> {
     match addr {
         ADDR_MLDSA44 => Some((PK44, SIG44)),
         ADDR_MLDSA65 => Some((PK65, SIG65)),
+        ADDR_MLDSA87 => Some((PK87, SIG87)),
         _ => None,
     }
 }

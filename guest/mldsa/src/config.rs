@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
 //! Reads the settings from the chain config: `"ostiaMlDsa": {"time": T, "base44": 39168,
-//! "base65": 65720, "perWord": 42}`. All four keys or the whole object absent; anything else
-//! (a missing key, an unknown key, a value that is not an unsigned 64-bit integer) is an error,
-//! so that the node and the guest stop alike.
+//! "base65": 65720, "perWord": 42}`, and `"time87"` and `"base87"` for ML-DSA-87, together or neither.
+//! The four keys or the whole object absent; anything else (a missing key, an unknown key, a value
+//! that is not an unsigned 64-bit integer, a `time87` below `time`) is an error, so that the node
+//! and the guest stop alike.
 
-use crate::Settings;
+use crate::{Level87, Settings};
 use serde_json::Value;
 
 /// The key in the chain config.
@@ -17,9 +18,9 @@ pub enum ConfigError {
     NotAConfig,
     /// `ostiaMlDsa` is not an object.
     NotAnObject,
-    /// One of the four keys is missing.
+    /// One of the four keys is missing, or one of `time87` and `base87` is there without the other.
     MissingKey(&'static str),
-    /// A key other than the four.
+    /// A key other than the four, `time87` and `base87`.
     UnknownKey,
     /// A value that is not an unsigned 64-bit integer.
     BadValue(&'static str),
@@ -39,7 +40,7 @@ pub fn settings_from_config(config: &Value) -> Result<Option<Settings>, ConfigEr
         return Ok(None);
     };
     let object = object.as_object().ok_or(ConfigError::NotAnObject)?;
-    const KEYS: [&str; 4] = ["time", "base44", "base65", "perWord"];
+    const KEYS: [&str; 6] = ["time", "base44", "base65", "perWord", "time87", "base87"];
     if object.keys().any(|k| !KEYS.contains(&k.as_str())) {
         return Err(ConfigError::UnknownKey);
     }
@@ -50,11 +51,28 @@ pub fn settings_from_config(config: &Value) -> Result<Option<Settings>, ConfigEr
             .as_u64()
             .ok_or(ConfigError::BadValue(k))
     };
+    let time = get("time")?;
+    let base44 = get("base44")?;
+    let base65 = get("base65")?;
+    let per_word = get("perWord")?;
+    let l87 = match (object.contains_key("time87"), object.contains_key("base87")) {
+        (false, false) => None,
+        (true, false) => return Err(ConfigError::MissingKey("base87")),
+        (false, true) => return Err(ConfigError::MissingKey("time87")),
+        (true, true) => {
+            let time87 = get("time87")?;
+            let base87 = get("base87")?;
+            if time87 < time {
+                return Err(ConfigError::Time87BeforeTime);
+            }
+            Some(Level87 { time87, base87 })
+        }
+    };
     Ok(Some(Settings {
-        time: get("time")?,
-        base44: get("base44")?,
-        base65: get("base65")?,
-        per_word: get("perWord")?,
-        l87: None,
+        time,
+        base44,
+        base65,
+        per_word,
+        l87,
     }))
 }
