@@ -387,8 +387,8 @@ A reviewer reads the statements and what they use, never the proofs. What a revi
   - a translation that names another file than the proved one: every `Source:` comment in `Types.lean` and `Funs.lean` of a target that is about the crate
     itself must name `src/lib.rs` (`OstiaMldsa`) or `src/../../../sidecar/src/select.rs` (`OstiaSelect`), and the others only the Rust standard library
     (`/rustc/library/...`) and `libcrux-ml-dsa` 0.0.12; each `SOURCE` file must name `guest/mldsa/src/lib.rs` or `sidecar/src/select.rs`. So a crate wrapper
-    that points at a frozen copy of the file (or a `Cargo.toml` that names another library path or turns on a feature) shows in the comments, even where a
-    translation was made again from it and `TRUSTED` with it.
+    that points at a frozen copy of the file shows in the comments, even where a translation was made again from it and `TRUSTED` with it. The comments do not show a
+    `Cargo.toml` that names a build script or turns on a feature: those are kept out by `translate.sh`, which copies each crate's `Cargo.toml` only if it is the file `TRUSTED` pins (below).
 
   `tests/guard.sh` requires each way round it to be refused, by `guard.sh` and by both parts of `check.sh`, before anything is fetched
   (fixtures in `tests/attacks/repo/`), and requires a change of any file of the translation that `TRUSTED` pins to be refused as a changed trusted file.
@@ -446,7 +446,7 @@ its `Cargo.toml` names), the build scripts and procedural macros of its dependen
   the pinned one and is refused. The `src/bin` and `benches` files that `guest/mldsa/Cargo.toml` names, which cargo wants to see, are empty stand-ins made by `translate.sh`.
 - **Each crate has a `CARGO_HOME` and a target folder of its own**, new and empty; nothing is shared between the crates or with the user's `~/.cargo`. `cargo fetch --locked` runs
   outside a sandbox, in the copy: it reads `Cargo.toml` and `Cargo.lock`, downloads the locked packages (by version and checksum) and runs no code of any package.
-- **Charon runs in a sandbox of its own** (`sandbox.sh`, built as the sandbox of `lake comparator` is: the root read-only, `/home`, `/root`, `/tmp`, `/run` and `/var` covered with an empty
+- **Charon runs in a sandbox of its own** (`sandbox.sh`, built like the sandbox of `lake comparator`, which covers `/home`, `/root`, `/tmp` and `/run/user`, and covering `/run` and `/var` as well: the root read-only, `/home`, `/root`, `/tmp`, `/run` and `/var` covered with an empty
   tmpfs, so the Docker socket in `/var/run` and the user's session bus in `/run/user` are not there; every namespace unshared, so no network and no process of the machine is seen; a new
   session; a cleared environment; it dies with its parent). It reads the copy, the Aeneas bundle, the Rust toolchain and the folder of `cargo`, all read-only, and writes its crate's
   `CARGO_HOME`, target folder and temporary folder, and one folder for its LLBC file. It does not see the output folder, the repository, the pinned tools or the other crate's folders.

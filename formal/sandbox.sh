@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The sandboxes of the translation, sourced by formal/translate.sh and by formal/tests/sandbox.sh (which tries them). Not run on its own.
-# Every sandbox is a bubblewrap (`bwrap`, or COMPARATOR_BWRAP) built the way `lake comparator` builds its own: the root is bound read-only and /home, /root, /tmp, /run and /var are
+# Every sandbox is a bubblewrap (`bwrap`, or COMPARATOR_BWRAP) built like the one `lake comparator` builds its own in (which covers /home, /root, /tmp and /run/user), and covering /run and /var
+# as well: the root is bound read-only and /home, /root, /tmp, /run and /var are
 # covered with an empty tmpfs (so the user's files, the machine's Unix sockets -- the Docker daemon in /var/run, the session bus in /run/user -- and every other user's temporary
 # files are gone), then only what the program reads is bound back read-only and only what it writes is bound writable; every namespace is unshared (no network, no process of the
 # machine is seen, no shared memory or IPC), a new session (no terminal), a cleared environment, and the sandbox dies with its parent.

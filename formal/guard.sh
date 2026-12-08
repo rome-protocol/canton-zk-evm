@@ -38,15 +38,18 @@ extra=$(comm -23 <(echo "$tracked") <(echo "$listed"))
 missing=$(comm -13 <(echo "$tracked") <(echo "$listed"))
 [ -z "$missing" ] || fail "$(echo "$missing" | sed -n 1p) is in formal/FILES but git does not track it"
 
-# A cargo configuration file in a folder of either translated crate, or above it up to the repository root: cargo reads it when Charon runs cargo (it can name a linker,
-# a rustc wrapper or a runner, or replace the registry), and the files cargo fetches with are the ones it chooses. None is allowed (formal/translate.sh checks again).
+# A cargo configuration file in a folder of either translated crate, or above it up to the repository root: cargo would read it if it ran there (it can name a linker,
+# a rustc wrapper or a runner, or replace the registry). None is allowed. formal/translate.sh does not rely on this: it translates a fresh copy of each crate made of its
+# pinned files only, so no such file is in the copy.
 for d in guest/mldsa guest formal/select-crate formal .; do
   hit=$(git -c core.quotepath=off ls-files -- "$d/.cargo/config.toml" "$d/.cargo/config" | sed -n 1p)
   [ -z "$hit" ] || fail "$hit is a cargo configuration file in or above a translated crate: cargo reads it, and it can run a program of its own"
 done
 # The translations name the file they translate: every Source: comment of Types.lean and Funs.lean that is about the crate itself names the proved file, and no other
-# (a crate whose lib.rs points at a copy of the file, or whose Cargo.toml names another lib path or feature, would name that copy or that file). The comments that are not about
-# the crate are the Rust standard library (/rustc/library/...) and libcrux-ml-dsa 0.0.12 (its types, which TypesExternal.lean models).
+# (a crate whose lib.rs points at a copy of the file would name that copy). This is a check on the committed translation, and one more reason to see a changed wrapper; what keeps
+# the translation to the pinned files is formal/translate.sh, which copies only files that formal/TRUSTED and the SOURCE files pin (the Cargo.toml of each crate, which chooses
+# its build script, features and targets, among them). The comments that are not about the crate are the Rust standard library (/rustc/library/...) and libcrux-ml-dsa 0.0.12
+# (its types, which TypesExternal.lean models).
 [ "$(sed 's/^[0-9a-f]*  //' formal/OstiaMldsa/SOURCE)" = guest/mldsa/src/lib.rs ] || fail "formal/OstiaMldsa/SOURCE must name guest/mldsa/src/lib.rs"
 [ "$(sed 's/^[0-9a-f]*  //' formal/OstiaSelect/SOURCE)" = sidecar/src/select.rs ] || fail "formal/OstiaSelect/SOURCE must name sidecar/src/select.rs"
 for pair in OstiaMldsa:src/lib.rs OstiaSelect:src/../../../sidecar/src/select.rs; do
