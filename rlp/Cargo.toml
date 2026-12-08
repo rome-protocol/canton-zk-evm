@@ -1,0 +1,12 @@
+[package]
+name = "zk-rlp"
+description = "RLP, the block header check and the transactions root, as a crate of their own for Lean to prove (formal/README.md). The sidecar depends on it. Keccak is left to the caller."
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+# No build script, whatever is in the folder: Charon runs cargo on this crate, and cargo runs a build script (formal/README.md).
+build = false
+
+# Its own workspace, like guest/mldsa, so that Charon reads this crate alone.
+[workspace]

@@ -1,5 +1,5 @@
 name = "formal"
-defaultTargets = ["OstiaMldsa", "OstiaSelect", "OstiaValidator", "OstiaChain"]
+defaultTargets = ["OstiaMldsa", "OstiaSelect", "OstiaValidator", "OstiaChain", "OstiaRlp", "ZkRlp"]
 
 # The Aeneas Lean library, at the commit whose Charon pin extracts guest/mldsa and sidecar/src/select.rs (see README.md).
 # Its own manifest pins Mathlib; this project adds no other dependency.
@@ -30,6 +30,16 @@ name = "OstiaChain"
 # Every file under OstiaChain/: the model of the Daml chain, the pinned statements (Challenge.lean), the proofs and the vector tool. No Rust is translated for this one (the
 # model is of Daml code), and it needs nothing but Lean's own library.
 globs = ["OstiaChain.+"]
+
+[[lean_lib]]
+name = "OstiaRlp"
+# Every file under OstiaRlp/: RLP as plain definitions over lists of numbers (Defs.lean) and the theorems about them (Lemmas.lean). Lean's own library and Mathlib only; the MPT proof reuses it.
+globs = ["OstiaRlp.+"]
+
+[[lean_lib]]
+name = "ZkRlp"
+# Every file under ZkRlp/: the translation of rlp/ (the crate zk-rlp), the spec, the pinned statements (Challenge.lean), the proofs and the vector tool.
+globs = ["ZkRlp.+"]
 
 [[lean_lib]]
 name = "Challenge"

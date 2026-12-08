@@ -39,6 +39,15 @@ pub(crate) fn keccak(b: &[u8]) -> [u8; 32] {
     Keccak256::digest(b).into()
 }
 
+/// Keccak-256 as `zk-rlp` asks for it.
+pub(crate) struct Sha3;
+
+impl zk_rlp::Keccak for Sha3 {
+    fn keccak(data: &[u8]) -> [u8; 32] {
+        keccak(data)
+    }
+}
+
 /// Lowercase hex to bytes; `None` for anything else (an odd length, a capital letter).
 pub fn unhex(s: &str) -> Option<Vec<u8>> {
     let digit = |c: u8| match c {
