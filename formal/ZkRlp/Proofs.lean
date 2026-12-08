@@ -462,4 +462,51 @@ theorem with_length_spec (short : Std.U8) (payload : Slice Std.U8) (hs : short.v
     trace_state
     sorry
 
+
+/-! ## Reading an item -/
+
+theorem hdl_zero (q : List Nat) : hdl q 0 = none := by
+  cases q <;> simp [hdl]
+
+theorem hdl_le {q : List Nat} {avail : Nat} {l : Bool} {hl n : Nat} (h : hdl q avail = some (l, hl, n)) : hl ≤ avail := by
+  cases q with
+  | nil => simp [hdl] at h
+  | cons f r =>
+    simp only [hdl] at h
+    split_ifs at h <;> simp only [Option.some.injEq, Prod.mk.injEq, reduceCtorEq] at h <;> (try obtain ⟨rfl, rfl, rfl⟩ := h) <;> omega
+
+theorem hdl_pos {q : List Nat} {avail : Nat} {l : Bool} {hl n : Nat} (h : hdl q avail = some (l, hl, n)) :
+    0 < hl + n ∧ (hl = 0 → n = 1) := by
+  cases q with
+  | nil => simp [hdl] at h
+  | cons f r =>
+    simp only [hdl] at h
+    split_ifs at h <;> simp only [Option.some.injEq, Prod.mk.injEq, reduceCtorEq] at h <;> (try obtain ⟨rfl, rfl, rfl⟩ := h) <;> omega
+
+theorem hdl_enc_hdr {c n : Nat} (hc : c = 128 ∨ c = 192) (h64 : n < 2 ^ 64) (rest : List Nat) (avail : Nat)
+    (hav : (lenHeader c n).length ≤ avail) :
+    hdl (lenHeader c n ++ rest) avail = some (decide (c = 192), (lenHeader c n).length, n) := by
+  by_cases h56 : n < 56
+  · rw [lenHeader_short h56]
+    simp only [List.singleton_append, List.length_singleton] at hav ⊢
+    rcases hc with rfl | rfl
+    · simp [hdl, show ¬ avail = 0 by omega, show ¬ 128 + n < 128 by omega, show 128 + n ≤ 183 by omega]
+    · simp [hdl, show ¬ avail = 0 by omega, show ¬ 192 + n < 128 by omega, show ¬ 192 + n ≤ 183 by omega,
+        show ¬ 192 + n ≤ 191 by omega, show ¬ 248 ≤ 192 + n by omega]
+      omega
+  · rw [lenHeader_long h56] at hav ⊢
+    have h1 := be_length_ge_one h56
+    have h2 := be_length_le h64
+    have hv := val_be n
+    simp only [List.cons_append, List.length_cons] at hav ⊢
+    rcases hc with rfl | rfl
+    · simp [hdl, show ¬ avail = 0 by omega, show ¬ 128 + 55 + (be n).length < 128 by omega,
+        show ¬ 128 + 55 + (be n).length ≤ 183 by omega, show 128 + 55 + (be n).length ≤ 191 by omega,
+        show 128 + 55 + (be n).length - 183 = (be n).length by omega, show ¬ 8 < (be n).length by omega,
+        show ¬ avail < 1 + (be n).length by omega, hv]
+    · simp [hdl, show ¬ avail = 0 by omega, show ¬ 192 + 55 + (be n).length < 128 by omega,
+        show ¬ 192 + 55 + (be n).length ≤ 183 by omega, show ¬ 192 + 55 + (be n).length ≤ 191 by omega,
+        show 248 ≤ 192 + 55 + (be n).length by omega, show 192 + 55 + (be n).length - 247 = (be n).length by omega,
+        show ¬ 8 < (be n).length by omega, show ¬ avail < 1 + (be n).length by omega, hv]
+
 end zk_rlp.Proof
