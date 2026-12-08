@@ -231,13 +231,13 @@ theorem hd_header {b : List Nat} (hb : Bytes b) {l : Bool} {hl n : Nat} (h : hd 
       have : f - 128 < 56 := by omega
       simp [lenHeader_short this]; omega
     · obtain ⟨hl1, hl2, hk, hn, h56, hbe⟩ := hdLong_facts hr h
-      subst hl1; subst hl2
       right
+      rw [hl1, hl2]
       refine ⟨by omega, ?_⟩
       have h56' : ¬ n < 56 := by omega
       simp only [Bool.false_eq_true, if_false]
       rw [lenHeader_long h56', hbe]
-      simp only [List.take_succ_cons, List.length_take]
+      rw [Nat.add_comm 1 (f - 183), List.take_succ_cons, List.length_take]
       have : min (f - 183) r.length = f - 183 := by omega
       rw [this]
       have : 128 + 55 + (f - 183) = f := by omega
@@ -249,13 +249,13 @@ theorem hd_header {b : List Nat} (hb : Bytes b) {l : Bool} {hl n : Nat} (h : hd 
       have : f - 192 < 56 := by omega
       simp [lenHeader_short this]; omega
     · obtain ⟨hl1, hl2, hk, hn, h56, hbe⟩ := hdLong_facts hr h
-      subst hl1; subst hl2
       right
+      rw [hl1, hl2]
       refine ⟨by omega, ?_⟩
       have h56' : ¬ n < 56 := by omega
       simp only [if_true]
       rw [lenHeader_long h56', hbe]
-      simp only [List.take_succ_cons, List.length_take]
+      rw [Nat.add_comm 1 (f - 247), List.take_succ_cons, List.length_take]
       have : min (f - 247) r.length = f - 247 := by omega
       rw [this]
       have : 192 + 55 + (f - 247) = f := by omega
