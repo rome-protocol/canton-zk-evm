@@ -4,6 +4,7 @@
 -- ethereum.org; the theorems about them are stated in ZkRlp/Challenge.lean and proved in OstiaRlp/Lemmas.lean. The MPT proof reuses this file.
 
 module
+import Mathlib.Tactic.SplitIfs
 @[expose] public section
 
 namespace OstiaRlp
@@ -113,9 +114,9 @@ decreasing_by
     have h1 := hd_pos h
     have h2 : 0 < b.length := List.length_pos_iff.mpr (by rintro rfl; simp [hd] at h)
     simp only [List.length_take, List.length_drop]
-    rcases Bool.eq_false_or_eq_true isList with hT | hF
-    · have := h1.2 hT; omega
-    · omega
+    first
+    | (have h3 := h1.2 (by assumption); omega)
+    | omega
 
 /-- Decodes `b` as exactly one item, in its canonical form. -/
 def dec (b : List Nat) : Option Item :=
