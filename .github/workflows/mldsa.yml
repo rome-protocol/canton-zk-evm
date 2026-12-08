@@ -49,10 +49,13 @@ jobs:
           want=$(sed -n 's/^| tests\/data\/acvp-sigver.json | `\([0-9a-f]\{64\}\)` |.*/\1/p' README.md)
           have=$(sha256sum tests/data/acvp-sigver.json | cut -d' ' -f1)
           [ -n "$want" ] && [ "$want" = "$have" ] || { echo "README hash '$want', file '$have'"; exit 1; }
-      - name: Every direct dependency is pinned to one exact version
+      - name: Every direct dependency is pinned to one exact version, and serde_json to its range
         run: |
-          grep -cE '^(libcrux-ml-dsa|serde_json|fips204|sha3) *= *\{ *version = "=' Cargo.toml
-          ! grep -E '^(libcrux-ml-dsa|serde_json|fips204|sha3) *=' Cargo.toml | grep -v 'version = "='
+          grep -cE '^(libcrux-ml-dsa|fips204|sha3) *= *\{ *version = "=' Cargo.toml
+          if grep -E '^(libcrux-ml-dsa|fips204|sha3) *=' Cargo.toml | grep -v 'version = "='; then exit 1; fi
+          # serde_json is a range so that the node's lock can hold a fixed release while the guest's locks keep theirs (README, "Pins").
+          [ "$(grep -cE '^serde_json *= *\{ *version = ">=1\.0\.154, <2"' Cargo.toml)" = 2 ]
+          if grep -E '^serde_json *=' Cargo.toml | grep -v 'version = ">=1.0.154, <2"'; then exit 1; fi
 
   shellcheck:
     runs-on: ubuntu-latest
