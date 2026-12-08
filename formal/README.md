@@ -3,8 +3,10 @@
 Machine-checked proofs, in [Lean 4](https://lean-lang.org), about Rust code of this repository, for every input. Rust stays the language
 the code is written in; the proofs are about that code as it is, translated by [Charon](https://github.com/AeneasVerif/charon) and
 [Aeneas](https://github.com/AeneasVerif/aeneas). The ML-DSA proof changed no line of the Rust. The sidecar proof needed the choice of a key
-moved into a file of its own first (`sidecar/src/select.rs`), with the same behaviour (`sidecar/tests/select_equiv.rs` checks that).
-The third part is of a different kind: Lean cannot read Daml, so the hash chain and the ratchet of the Daml chain (`daml/src/Zk/Chain.daml`) are
+moved into a file of its own first (`sidecar/src/select.rs`), with the same behaviour (`sidecar/tests/select_equiv.rs` checks that). The account
+validator is Solidity, which the tools cannot translate: its proof is about a model written by hand and held to the contract by test vectors
+(see "What is proven: the account validator's key control").
+The fourth part is of a different kind again: Lean cannot read Daml, so the hash chain and the ratchet of the Daml chain (`daml/src/Zk/Chain.daml`) are
 proven on a model of it written in Lean, and a vector file that the model writes is replayed against the real Daml templates.
 
 ## What is proven: the ML-DSA precompile core
@@ -243,6 +245,81 @@ What the model does not say, and what it assumes:
 - Detection of a wrapped proof (`stark::is_wrapped`), which reads bytes and text.
 - That the Rust compiler the sidecar is built with behaves as the pinned one Charon reads, as for the ML-DSA core.
 
+## What is proven: the account validator's key control
+
+`accounts/src/PqValidator.sol` (SHA-256 in `OstiaValidator/SOURCE`) is one singleton for every account; its only state is `_keys`, a map from
+the calling account (`msg.sender`) to that account's key. `OstiaValidator/Spec.lean` is a model of that state (for each account, whether a
+key is installed and which) with one `Call` for each entry point that can change it: `onInstall`, `onUninstall`, `replaceKey` and
+`replaceKeyFromPointer`. `step` does for each what the contract does, with the same checks in the same order, and `OstiaValidator/Proofs.lean`
+proves, for every state, every caller and every call (names as in the file; `Installed σ a` is `∃ k, σ a = some k`):
+
+```lean
+theorem step_frame (σ : State) (caller : Addr) (c : Call) (a : Addr) (h : a ≠ caller) :
+    (step σ caller c).2 a = σ a
+theorem change_is_ok_and_callers (σ : State) (caller : Addr) (c : Call) (a : Addr)
+    (h : (step σ caller c).2 a ≠ σ a) : (step σ caller c).1 = .ok ∧ a = caller
+theorem failure_keeps_state (σ : State) (caller : Addr) (c : Call) (h : (step σ caller c).1 ≠ .ok) :
+    (step σ caller c).2 = σ
+theorem uninstall_reverts (σ : State) (caller : Addr) :
+    step σ caller .onUninstall = (.reverted .cannotUninstall, σ)
+theorem installed_stays (σ : State) (caller : Addr) (c : Call) (a : Addr) (h : Installed σ a) :
+    Installed (step σ caller c).2 a
+theorem install_ok_iff (σ : State) (caller : Addr) (n : Nat) (k : KeyId) :
+    (step σ caller (.onInstall n k)).1 = .ok ↔ σ caller = none ∧ n = keyLength
+theorem replace_ok_iff (σ : State) (caller : Addr) (n : Nat) (k : KeyId) :
+    (step σ caller (.replaceKey n k)).1 = .ok ↔ Installed σ caller ∧ n = keyLength
+theorem replace_pointer_ok_iff (σ : State) (caller : Addr) (p : Option KeyId) (h : KeyId) :
+    (step σ caller (.replaceKeyFromPointer p h)).1 = .ok ↔ Installed σ caller ∧ p = some h
+theorem ok_sets_callers_entry (σ : State) (caller : Addr) (c : Call) (h : (step σ caller c).1 = .ok) :
+    ∃ k, (step σ caller c).2 caller = some k ∧
+      (c = .onInstall keyLength k ∨ c = .replaceKey keyLength k ∨ ∃ p, c = .replaceKeyFromPointer p k)
+theorem run_untouched (a : Addr) (cs : List (Addr × Call)) (σ : State) (h : ∀ x ∈ cs, x.1 ≠ a) :
+    run σ cs a = σ a
+theorem run_installed_stays (a : Addr) (cs : List (Addr × Call)) (σ : State) (h : Installed σ a) :
+    Installed (run σ cs) a
+theorem run_own_calls_only (a : Addr) (cs : List (Addr × Call)) (σ : State) :
+    run σ cs a = run σ (cs.filter (fun x => decide (x.1 = a))) a
+```
+
+In words:
+
+1. **Only the caller's own entry changes.** Whatever is called, by whoever, in whatever state, every other account's entry is as it was
+   (`step_frame`); an entry that changes is the caller's and the call succeeded (`change_is_ok_and_callers`); a call that does not succeed
+   changes nothing (`failure_keeps_state`).
+2. **Only the account itself can install or replace its key.** `onInstall` succeeds exactly when the caller has no key and the data is 1,952
+   bytes; `replaceKey` exactly when it has one and the data is 1,952 bytes; `replaceKeyFromPointer` exactly when it has one and the pointer
+   is a contract holding the STOP byte and the key whose hash is given. A success sets the caller's entry to that key and nothing else
+   (`install_ok_iff`, `replace_ok_iff`, `replace_pointer_ok_iff`, `ok_sets_callers_entry`).
+3. **No uninstall.** `onUninstall` reverts with `CannotUninstall` for every state and every caller (`uninstall_reverts`), and an account
+   that has a key keeps one through any call and any sequence of calls (`installed_stays`, `run_installed_stays`).
+4. **Over any sequence.** An account whose address makes none of the calls keeps its entry (`run_untouched`), and its entry after a
+   sequence is what its own calls alone give (`run_own_calls_only`).
+
+What ties the model to the contract: the contract has no other function that is not `view` or `pure`, and no `fallback` or `receive` (`test_theOnlyStateChangingEntryPointsAreTheModelsThree`
+reads the compiled ABI), `onUninstall` is `pure`, and the vectors. `OstiaValidator/Vectors.lean` writes `accounts/test/vectors/validator-authority.json`
+from `step`: 621 call sequences by three accounts (15 by hand, one call and every pair of calls from the empty state by two accounts, and 100
+runs of 7 calls drawn by a fixed generator over every call shape, including keys of the wrong length and pointers of five shapes). `accounts/test/Authority.t.sol` replays
+every sequence against the compiled `PqValidator`, each call from its caller, and checks after each call the outcome (success or the selector
+of the error), the key of each of the three accounts (installed or not, its hash, and the code of its pointer), and from the state diff of the call that
+every storage write is in the two slots of the caller's own `_keys` entry and that a revert wrote nothing that stayed. Changing the contract so
+that a call changes another account's key, skips a check, or removes a key fails that replay (checked on eight changes of the contract). A new
+function that is not `view` or `pure`, or a `fallback` or a `receive`, fails the ABI test.
+
+The model's one assumption beyond the contract: two keys are the same exactly when their keccak256 hashes are.
+
+The "succeeds exactly when" theorems (`install_ok_iff`, `replace_ok_iff`, `replace_pointer_ok_iff`) assume the call has enough gas. The model has no outcome for
+`MlDsa65.WriteFailed` (the contract's write of a key to a new contract failing) or for a call that runs out of gas; both revert, so they leave the state unchanged,
+but the theorems do not say when they happen.
+
+What is **not** proven: which key an account's first `onInstall` sets, and that only the account's own creation makes that call. The validator refuses a
+second install, so that first `onInstall` sets the account's key for good; which key it is, and that only the creation of the account makes that call, are the
+job of `PqAccountFactory`, `PqAccountProxy` (which clears Nexus's transient init flag) and Nexus's bootstrap, and none of the three is modelled here. Also not
+proven: the code of `PqValidator.sol` itself (there is no extraction of Solidity: the model is held to it by the vectors,
+which are a finite set); that the account's own checks (who may call `replaceKey` on the account: its ML-DSA signature or the recovery executor)
+are right; ML-DSA verification (the validator's `validateUserOp` and `isValidSignatureWithSender` are `view` and cannot write); and that a pointer's
+code is immutable after it is written (true under EIP-6780, on which the chain runs, where `SELFDESTRUCT` removes code only in the
+transaction that created it).
+
 ## What is trusted, and what is not proven
 
 - **libcrux-ml-dsa 0.0.12.** `verify` is not proven: `FunsExternal.lean` models `ml_dsa_44::verify` and `ml_dsa_65::verify` as two
@@ -254,7 +331,7 @@ What the model does not say, and what it assumes:
   `TryFrom<&[u8]>` for arrays, the integer casts, `Option::ok_or`, `?`), the **translation** by Charon and Aeneas, and the **Lean kernel**.
   Charon reads the crate as its own pinned nightly rustc sees it, not as the node's or the guest's compiler does; the vector files below,
   replayed by the crate's tests, tie the two together. The width of `usize` is left open (32 or 64 bits); every theorem holds for both.
-- **Cryptography.** Nothing here proves ML-DSA secure.
+- **Cryptography.** Nothing here proves ML-DSA secure or keccak256 free of collisions.
 - **Not covered yet:** the adapters in the node (`node/`) and the guest that call `run` (they replay the vectors), the settings parser
   (`src/config.rs`, feature `config`), and the tools in `src/bin/`.
 
@@ -264,6 +341,9 @@ against the two standard test messages at every run, and the traces); `OstiaChai
 `OstiaMldsa/axioms.txt` lists the axioms each theorem depends on: only Lean's three standard axioms (`propext`, `Classical.choice`,
 `Quot.sound`); no `sorry` and no added axiom. The files a reviewer reads are `Spec.lean`, `TypesExternal.lean` and `FunsExternal.lean`;
 `Proofs.lean` is checked by the kernel. `Types.lean` and `Funs.lean` are the translation and are never edited by hand.
+
+For the validator proof the trusted file is `OstiaValidator/Spec.lean` (the model and `step`: a reviewer reads it against `PqValidator.sol`), and the vectors
+are what holds it to the contract. `OstiaValidator/axioms.txt` lists the axioms of each theorem: Lean's standard ones only, no `sorry`.
 
 For the sidecar proof the trusted files are `OstiaSelect/Spec.lean` and `OstiaSelect/FunsExternal.lean`, which models two functions of the
 Rust standard library that the derived `PartialEq` and `Debug` of `Key` call for its `Option<u64>` field and that Aeneas's library does not
@@ -288,6 +368,8 @@ model (no decision of `select.rs` calls either). `OstiaSelect/axioms.txt` lists 
   `fold_gate`. `sidecar/tests/select_equiv.rs` keeps the key-list rules, the choice of a key and the fold choice as they were written
   before they moved into `select.rs`, and requires 600,000 generated lists and pins to give the same answers and the same refusal texts.
 
+- `OstiaValidator/Vectors.lean` writes `accounts/test/vectors/validator-authority.json` from `Spec.lean` (see the validator section above);
+  `accounts/test/Authority.t.sol` replays it with `forge test`, and its SHA-256 is `VALIDATOR_AUTHORITY_VECTORS_SHA256` in `PINS`, which `tests/static.sh` checks.
 - `OstiaChain/Vectors.lean` writes `daml/vectors/zk-chain-v1.json` from `Spec.lean`, with the real hash (SHA-256 of the ASCII text, as `T.sha256`): 31 traces and 340 steps, 204 taken and 136 refused
   (23 traces written by hand to keep and break each rule, and 8 from a fixed pseudo-random generator that chooses among what the model says is possible), each a fresh
   chain of the Daml test fixture and a list of choices (blocks with and without a proof hash and blocks the chain refuses, among them blocks whose hash is not 64 lowercase hex digits,
@@ -304,17 +386,20 @@ model (no decision of `select.rs` calls either). `OstiaSelect/axioms.txt` lists 
 
 1. installs the tools pinned in `PINS` (`FORMAL_*`), each checked by its SHA-256 or commit: Lean 4.36.0, the Aeneas release
    `nightly-2026.12.07-7d2dc39` (Aeneas `7d2dc39`, bundling Charon 0.1.336 `e24d723`), and the Rust `nightly-2026-11-25` Charon runs on;
-2. checks that `guest/mldsa/src/lib.rs` and `sidecar/src/select.rs` are the files in `OstiaMldsa/SOURCE` and `OstiaSelect/SOURCE`;
+2. checks that `guest/mldsa/src/lib.rs`, `sidecar/src/select.rs` and `accounts/src/PqValidator.sol` are the files in `OstiaMldsa/SOURCE`, `OstiaSelect/SOURCE` and `OstiaValidator/SOURCE`;
 3. translates both again (`formal/extract.sh`) and requires each `Types.lean` and `Funs.lean` byte for byte, and requires that the
    externals Aeneas asks for are exactly the ones each target's external files model;
 4. fetches Mathlib's build cache (the Mathlib commit is the one Aeneas's Lean library pins, in `lake-manifest.json`) and runs `lake build`;
-5. requires `#print axioms` of every theorem to be `OstiaMldsa/axioms.txt`, `OstiaSelect/axioms.txt` and `OstiaChain/axioms.txt`;
-6. runs `OstiaMldsa/Vectors.lean check` and writes the edges file, `sidecar/vectors/select.json`, `daml/vectors/zk-chain-v1.json` and
-   `daml/test/src/Zk/ChainModelVectors.daml` again, each of which must be the committed one, and checks `daml/vectors/hash-chain-v1.json` against the model.
+5. requires `#print axioms` of every theorem to be `OstiaMldsa/axioms.txt`, `OstiaSelect/axioms.txt`, `OstiaValidator/axioms.txt` and `OstiaChain/axioms.txt`;
+6. runs `OstiaMldsa/Vectors.lean check` and writes the edges file, `sidecar/vectors/select.json`, `accounts/test/vectors/validator-authority.json`,
+   `daml/vectors/zk-chain-v1.json` and `daml/test/src/Zk/ChainModelVectors.daml` again, each of which must be the committed one, and checks
+   `daml/vectors/hash-chain-v1.json` against the model.
 
-`tests/static.sh` checks the pins, both `SOURCE` files, the hash chain vector file and its Daml data and the content of the lines of `Chain.daml` that the model reads, without any tool, so a change to `src/lib.rs` or to `select.rs` fails the
-light CI too. After a change to either: run `formal/extract.sh <aeneas bundle>`, fix the proofs, update `SOURCE`. A change to
-`select.rs` that changes what it decides breaks a proof (checked on a changed `covers`: `lake build` fails). After a change to the hash chain model or its traces:
+`tests/static.sh` checks the pins, the three `SOURCE` files, the hash of the validator vectors, the hash chain vector file and its Daml data and the content of
+the lines of `Chain.daml` that the model reads, without any tool, so a change to `src/lib.rs`, to `select.rs`, to `PqValidator.sol` or to a pinned line of
+`Chain.daml` fails the light CI too (for `PqValidator.sol`: read the model again, then update `SOURCE`). After a change to `src/lib.rs` or `select.rs`: run
+`formal/extract.sh <aeneas bundle>`, fix the proofs, update `SOURCE`. A change to `select.rs` that changes what it decides breaks a proof (checked on a changed
+`covers`: `lake build` fails). After a change to the hash chain model or its traces:
 `lake env lean --run OstiaChain/Vectors.lean json > ../daml/vectors/zk-chain-v1.json`, the same with `daml > ../daml/test/src/Zk/ChainModelVectors.daml`, and the file's
 SHA-256 into `ZK_CHAIN_VECTORS_SHA256` in `PINS`. Checked on changes: `lake build` fails when `Checkpoint` stops checking the record's link, when `Advance` stops checking the block's hash,
 or when `SetChangeDelay` is always taken; the Daml replay fails when `Advance` loses its hash check, when `withLog` stops refusing a call that names no log or names one before block N, and when `AddFoldKey`
@@ -336,6 +421,11 @@ Sidecar choice of a key: against 321 lines of Rust code in `sidecar/src/select.r
 (`Vectors.lean`, whose 169 lines with comments hold the lists), the axiom print-out 14. The translation (`Types.lean`, `Funs.lean`) is
 1,805 lines, made by the tools (most of it the derived `Clone`, `PartialEq` and `Debug` of the types). The translation takes 2 s and
 `lake build` of the proofs a few seconds once Mathlib's cache is in place.
+
+Account validator key control: against about 30 lines of Solidity in `accounts/src/PqValidator.sol` that write a key (`onInstall`, `onUninstall`, `replaceKey`,
+`replaceKeyFromPointer` and `_set`; comments and blank lines left out; the rest of the contract checks signatures and cannot write): spec 40 lines
+(`Spec.lean`), no trusted model beyond it, proofs 81 (`Proofs.lean`), vector tool 96 (`Vectors.lean`, with the lists), the axiom print-out 13. Nothing is translated.
+The proofs need neither Mathlib nor Aeneas: they build with Lean alone in a few seconds.
 
 Hash chain model of the Daml chain: against about 2,400 lines of Daml in `daml/src/Zk/Chain.daml` (of which the model reads the choices that set the head, the
 keys, the hash chain, the seats and the log, about 300), spec 170 lines of Lean (`Spec.lean`, 260 with comments), proofs 620 (`Proofs.lean`, 720 with comments),

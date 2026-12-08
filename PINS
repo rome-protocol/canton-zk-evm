@@ -45,6 +45,9 @@ FORMAL_AENEAS_COMMIT=7d2dc3990a5947c7769da8ef5e16c028fc49b592
 FORMAL_AENEAS_LINUX_AMD64_SHA256=29b36e7105413024152b041050c3d9e5e0e6059ff0ca617513bca770c394e36f
 FORMAL_CHARON_COMMIT=e24d723784bbaf54f33165d3b50ef1fe056de168
 FORMAL_CHARON_RUST_TOOLCHAIN=nightly-2026-11-25
+# The call vectors of the account validator's key control: accounts/test/vectors/validator-authority.json, which formal/OstiaValidator/Vectors.lean writes from the Lean model
+# and accounts/test/Authority.t.sol replays against PqValidator. formal/check.sh writes it again and requires the committed file; tests/static.sh checks this hash.
+VALIDATOR_AUTHORITY_VECTORS_SHA256=da93383c608568073728695c2edea46eda8fc7c92fcba01259c387b8b6eed8c5
 ZISK_VERSION=1.4.0-alpha
 ZISK_COMMIT=64a1f1664184e76053686745d50c6b9aaa51b034
 ZISK_ETH_CLIENT_VERSION=0.14.0
@@ -173,3 +176,12 @@ PACKAGE_ID_V0_5_0=191b0f83dec1a72187ba273f31404c2b65360c69531543be3c6899fbf7319d
 # vets), so a new seat commit moves both lines together and the chain package is rebuilt.
 SEAT_SOURCE=765e847f35fbb9b0ff6bd97538ed2ba17800ea91
 PACKAGE_ID_SEAT=9a556d36e5800353941af6b95f85300ccda840c7fa4ccfb95dbdf7bc086cf3a2
+# Static checks on the Daml source (.github/workflows/daml-checks.yml). The tools only run in CI; none of their code is in this repository.
+# daml-lint (github.com/OpenZeppelin/daml-lint, licence AGPL-3.0, as its LICENSE file says; its Cargo.toml says Apache-2.0): no release or crates.io package, so
+# the source at this commit, as the archive whose SHA-256 is below, built with --locked from its Cargo.lock. (The crate named daml-lint on crates.io is another project.)
+DAML_LINT_COMMIT=cba698832991f640f0e0d8a9e2bfb683717c6024
+DAML_LINT_SRC_SHA256=ab88fda76b33ed03305a75968bb5298dee140304bd5a98bb331638014f9b98ce
+# daml-analyzer (Certora/daml-analyzer, licence Apache-2.0): the release's jar (needs Java 21), by the SHA-256 of the asset and the commit of the tag.
+DAML_ANALYZER_VERSION=0.1.4
+DAML_ANALYZER_TAG_COMMIT=ff34173f6e60ee40ebf45389fe28069bb21ab423
+DAML_ANALYZER_JAR_SHA256=7c0607785ed563889917144c1a147d304ffcdf8374e6b2a6fff8969b15b33726
