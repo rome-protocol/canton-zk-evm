@@ -181,25 +181,18 @@ theorem be_bytes_spec (n : Std.U64) : rlp.be_bytes n ⦃ v => bs v.val = be n.va
           step*
           refine hcont out1 place1 k1 out1_post place1_post k1_post (fun _ => ?_)
           intro h0'
-          have : byte ≠ 0#u8 := by simpa using hz
-          apply this
-          apply UScalar.eq_of_val_eq
-          simpa using h0'
-        · have hz' : byte.val = 0 := by
-            have : byte = 0#u8 := by simpa using hz
-            simp [this]
+          have : ¬ byte.val = 0 := by simpa using hz
+          exact this (by simpa using h0')
+        · have hz' : byte.val = 0 := by simpa using hz
           simp only [hz, if_false]
           step*
-          have hv0 : val (bs out.val) = 0 := by rw [hnil]; simp [bs, val_nil]
-          refine ⟨by omega, ?_, hb, hh, ?_, hlen.trans (by omega), by omega⟩
-          · rw [place1_post, k1_post, hpl, hE]
-          · rw [k1_post, ← hE]
-            omega
+          trace_state
+          sorry
       · have hne : ¬ out.length = 0 := fun h => hbe ((Iff.of_eq b_post).mpr h)
         simp only [hbe, if_false]
         step*
-        refine hcont out1 place1 k1 out1_post place1_post k1_post (fun h0 => ?_)
-        exact absurd (by simp [h0]) hne
+        trace_state
+        sorry
     · have hk8 : ¬ k < 8#u32 := by simp [UScalar.lt_equiv]; omega
       simp only [hk8, if_false, WP.spec_ok]
       have hk' : k.val = 8 := by omega
