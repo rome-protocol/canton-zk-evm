@@ -3,7 +3,11 @@
 Machine-checked proofs, in [Lean 4](https://lean-lang.org), about Rust code of this repository, for every input. Rust stays the language
 the code is written in; the proofs are about that code as it is, translated by [Charon](https://github.com/AeneasVerif/charon) and
 [Aeneas](https://github.com/AeneasVerif/aeneas). The ML-DSA proof changed no line of the Rust. The sidecar proof needed the choice of a key
-moved into a file of its own first (`sidecar/src/select.rs`), with the same behaviour (`sidecar/tests/select_equiv.rs` checks that).
+moved into a file of its own first (`sidecar/src/select.rs`), with the same behaviour (`sidecar/tests/select_equiv.rs` checks that). The account
+validator is Solidity, which the tools cannot translate: its proof is about a model written by hand and held to the contract by test vectors
+(see "What is proven: the account validator's key control").
+The fourth part is of a different kind again: Lean cannot read Daml, so the hash chain and the ratchet of the Daml chain (`daml/src/Zk/Chain.daml`) are
+proven on a model of it written in Lean, and a vector file that the model writes is replayed against the real Daml templates.
 
 ## What is proven: the ML-DSA precompile core
 
@@ -131,6 +135,108 @@ What is **not** required by the code, found by the proof and left as it is (noth
   each valid for every block, and a proof is then accepted under the one whose pins it carries. That is the start-up list of a chain
   that has not yet switched.
 
+## What is proven: the hash chain and the ratchet of the Daml chain
+
+`OstiaChain/Spec.lean` is a model of the state machine of `ZkChain` and its checkpoint log (`daml/src/Zk/Chain.daml`): the head, the keys a block is proven
+under, the hash chain (`hashChain`), the seat list, the party set, the checkpoint log (the first block of the chain, the last block a checkpoint covered and
+the link over it) and the `BlockRecord`s, with the choices `Advance`, `AddSeat`, `RemoveSeat`, `SetParties`, `SetProgram`, `SetChangeDelay`, `AddFoldKey` and `Checkpoint`, each a function
+that refuses or gives the next state (`SetChangeDelay` and `AddFoldKey` archive the log and make it again, so each has its own rule and leaves the log's first block,
+last block and last link as they were). Every other choice (`SetGasCap`, `AddContract`, `AddTwin`, `AddPin`, `ChangePin`, `PauseLegs`,
+`UnpauseLegs`, `RenewPause`, `SetLegLimits`, the proposals) sets none of these fields and is the model's `other`, which always succeeds (more than
+the code does, which is safe for what is proven). What the model leaves to checks outside it (the legs, the gas cap, the quota, the pause, each seat's check, the
+sidecar's answer, the fold key's coverage and keys, the range of a change delay) is one flag, `rest`, or is left out. Text is a list of characters and the hash `H` is an unspecified function of text.
+
+```lean
+theorem ratchet (hc : s.hashChain.isSome = true) (h : advance H s a = some s') : a.proofHash.isSome = true
+theorem advance_keeps_chain (hc : s.hashChain.isSome = true) (h : advance H s a = some s') : s'.hashChain.isSome = true
+theorem never_unset (h : step H s c = some s') (hc : s.hashChain.isSome = true) : s'.hashChain.isSome = true
+theorem never_unset_steps (h : Steps H s s') (hc : s.hashChain.isSome = true) : s'.hashChain.isSome = true
+theorem addSeat_needs_chain (h : addSeat s seat named = some s') : s.hashChain.isSome = true
+theorem seats_after_chain (hr : Reachable H s) (hs : s.seats ≠ none) : s.hashChain.isSome = true
+theorem log_iff_chain (hr : Reachable H s) : s.log.isSome = true ↔ s.hashChain.isSome = true
+theorem setChangeDelay_keeps_log (h : setChangeDelay s named = some s') :
+    s'.log = s.log ∧ (s.hashChain.isSome = true → named = true ∧ s.log.isSome = true)
+theorem setChangeDelay_before_n (h : setChangeDelay s named = some s') (hn : s.hashChain = none) : named = false
+theorem addFoldKey_keeps_log (h : addFoldKey s fromBlock = some s') :
+    s'.log = s.log ∧ ∃ lg, s.log = some lg ∧ lg.lastNumber < fromBlock
+theorem link_recurrence (seed : Txt) (hs : List Txt) (h : Txt) :
+    chain H seed (hs ++ [h]) = link H (chain H seed hs) h
+theorem chain_links (hr : Reachable H s) (hc : s.hashChain = some l) :
+    ∃ r0 rest, chainRecs s = r0 :: rest ∧ Walk H (seedOf H s.chainId r0.parentHash) r0.number (r0 :: rest) ∧
+      (∀ r ∈ r0 :: rest, hex64 r.blockHash = true) ∧ l = chain H (seedOf H s.chainId r0.parentHash) (hashesOf (r0 :: rest))
+theorem chain_inj (hF : HashIsHex H) :
+    ∀ (n : Nat) (xs ys : List Txt) (ia ib : Txt), xs.length ≤ n → (∀ x ∈ xs, hex64 x = true) → (∀ y ∈ ys, hex64 y = true) →
+      ia.head? = some 'o' → ib.head? = some 'o' → chain H (H ia) xs = chain H (H ib) ys →
+      (xs = ys ∧ ia = ib) ∨ CollisionIn H (hashed H ia xs) (hashed H ib ys)
+theorem histories_agree (hF : HashIsHex H) (h1 : Reachable H s1) (h2 : Reachable H s2) (hc1 : s1.hashChain = some l) (hc2 : s2.hashChain = some l) :
+    ∃ r1 rest1 r2 rest2, chainRecs s1 = r1 :: rest1 ∧ chainRecs s2 = r2 :: rest2 ∧
+      ((hashesOf (r1 :: rest1) = hashesOf (r2 :: rest2) ∧ seedInput s1.chainId r1.parentHash = seedInput s2.chainId r2.parentHash) ∨
+        CollisionIn H (hashed H (seedInput s1.chainId r1.parentHash) (hashesOf (r1 :: rest1)))
+          (hashed H (seedInput s2.chainId r2.parentHash) (hashesOf (r2 :: rest2))))
+theorem checkpoint_iff (hl : s.log = some lg) :
+    checkpoint H s count hashes record rest = some s' ↔
+      ((2 ≤ count ∧ count = hashes.length ∧ (∀ x ∈ hashes, hex64 x = true) ∧ rest = true ∧ record ∈ s.records ∧
+          record.number = lg.lastNumber + count ∧ record.link = some (chain H lg.lastLink hashes)) ∧
+        s' = { s with log := some { lg with lastNumber := lg.lastNumber + count, lastLink := chain H lg.lastLink hashes } })
+theorem checkpoint_binds (hF : HashIsHex H) (hr : Reachable H s) (h : checkpoint H s count hashes record rest = some s') :
+    ∃ r0 rest0 lg k, chainRecs s = r0 :: rest0 ∧ s.log = some lg ∧ record ∈ r0 :: rest0 ∧ record.number = r0.number + k ∧
+      (hashes = ((hashesOf (r0 :: rest0)).take (k + 1)).drop (lg.lastNumber + 1 - r0.number) ∨
+        CollisionIn H (hashed H (seedInput s.chainId r0.parentHash) ((hashesOf (r0 :: rest0)).take (lg.lastNumber + 1 - r0.number) ++ hashes))
+          (hashed H (seedInput s.chainId r0.parentHash) ((hashesOf (r0 :: rest0)).take (k + 1))))
+theorem window_complete (hr : Reachable H s) (hl : s.log = some lg) (hP : chainRecs s = r0 :: rest0)
+    (hk : (r0 :: rest0)[k]? = some record) (hjk : lg.lastNumber + 1 - r0.number ≤ k + 1) :
+    windowAccepts H lg.lastLink (((hashesOf (r0 :: rest0)).take (k + 1)).drop (lg.lastNumber + 1 - r0.number)) record.link = true
+```
+
+In words, for every state a chain can be in (`Reachable`: the state `ChainProposal.Accept` makes, and what any choice does to a state it can be in):
+
+1. **The ratchet.** Where `hashChain` is set, `Advance` succeeds only for a block that carries a proof hash (`ratchet`; it holds in every state, so in the
+   reachable ones). The block that does carry one extends the chain (`advance_keeps_chain`).
+2. **Nothing unsets the hash chain.** After any choice that succeeds, or any run of them, a chain whose `hashChain` is set has it set (`never_unset`,
+   `never_unset_steps`).
+3. **Seats come after the chain.** `AddSeat` succeeds only after `hashChain` is set (`addSeat_needs_chain`); a state with a seat list has it set
+   (`seats_after_chain`); the checkpoint log exists exactly when it is set (`log_iff_chain`, a statement about the model's states, not about the ledger: see the
+   assumptions below). `SetChangeDelay` and `AddFoldKey` each archive the log and make it again: both leave its first block, last block and last link as they were
+   (`setChangeDelay_keeps_log`, `addFoldKey_keeps_log`); `SetChangeDelay` from block N succeeds only when the call names the log, and before block N only when it names none
+   (`setChangeDelay_before_n`); `AddFoldKey` succeeds only for a block above the log's last (`addFoldKey_keeps_log`).
+4. **The chain.** The link over a block is the hash of the previous link and the block's hash, one text after the other (`link_recurrence`); the first is over
+   the seed, which is over the tag, the chain id and the hash of block N-1. In every reachable state with `hashChain` set to `l`, the records that carry a link
+   are block N and every block after it, each one's link is that over its hash after the one before it, all hashes are 64 hex digits, and `l` is the last link
+   (`chain_links`, whose `Walk` is that statement for the records).
+5. **Two histories.** Two reachable states with the same final link have the same blocks in the same order (and the same seed text), or the hash maps two different
+   texts to one value (`histories_agree`, from `chain_inj`). Collision resistance is not an axiom, and it is not stated as "the hash has a collision": that
+   statement (two different texts, any texts, with one hash) is always true of a hash with 256-bit outputs, so `... ∨ Collision` would prove nothing. The theorems end in
+   `CollisionIn H A B` instead: some text of `A` and a different text of `B` have the same hash, where `A` and `B` are the texts the two chains actually hash, `hashed H input hashes`
+   (the seed input, then for each block the previous link and the block's hash, one text after the other). For two chains over the real SHA-256 such a pair is a
+   SHA-256 collision that can be named and checked, and `chain_inj_of_no_collision` shows the other side: if no two different texts of the two chains share a hash, the chains are equal. (An injective hash cannot be assumed: a hash with 64-hex outputs is never injective.) `HashIsHex H` (the hash is 64
+   lowercase hex digits, as `T.sha256` is) is a hypothesis of those theorems; the Daml test checks it for the hashes it makes.
+6. **The window check.** With the log `lg`, `Checkpoint` succeeds if and only if the other conditions hold (at least two blocks, as many as hashes, each 64 hex digits, the
+   rest, the record is one of the chain's, at the window's last number) and the record's stored link is the link recomputed over the supplied hashes from the log's
+   last link, and then the new log ends at the window's last block with that link (`checkpoint_iff`); a record whose link is not that one is refused
+   (`checkpoint_needs_link`). The window it takes is exactly the committed blocks between the log's last block and the record's, in order, or the hash maps two different texts of
+   the two chains to one value (`checkpoint_binds`); and the real hashes of such a window always pass (`window_complete`). The log's last link is always the link over the blocks
+   it has checkpointed (`inv_reachable`, the invariant every theorem above is proved from; it holds after every choice). (`window_iff` only restates the definition of the
+   window check; the claims are the two before it.)
+
+What the model does not say, and what it assumes:
+
+- **The link is over the block hash, not the proof hash.** `chainLink` takes the previous link and `b.blockHash`; the proof hash (`proofSha256`) must be
+  present (the ratchet) and 64 hex digits, and names the proof the sidecar reads, and it is not part of any link. The theorems are about the sequence of
+  block hashes.
+- **Records: a trust assumption.** The model takes a `BlockRecord` that `Checkpoint` fetches to be one that `Advance` of this same chain made. `Checkpoint` matches the
+  record only by chain id, operator and confirmer, and the templates `BlockRecord`, `CheckpointLog` and `CheckpointRecord` can each be created by their two
+  signatories, the operator and the confirmer, outside the choices. The theorems hold while those two parties (who sign the checkpoint log and the checkpoint record, and
+  the block record) make no `BlockRecord`, `CheckpointLog` or `CheckpointRecord` outside the choices, do not archive the log, and run no second chain with the same chain id and the same two
+  parties: if they did, with the same seed, the builder could checkpoint one chain's records on the other's log. So `log_iff_chain` and the other theorems are statements
+  about the model's states, not about the ledger; the ledger's states are the model's only under this assumption.
+- **Daml code as written.** The proofs are about the model. The vector file below ties the model to the real templates, for the traces it holds. The lines of
+  `Chain.daml` that the model reads (the chain's creation, `chainSeed` and `chainLink`, the ratchet, the hash chain block of `Advance`, `SetChangeDelay`, the window lines of
+  `Checkpoint`, `AddFoldKey`, `withLog`) are pinned by their content (`ZK_CHAIN_SOURCE_SHA256` in `PINS`): a change to what any of them says, a comment included, fails
+  `tests/static.sh`, and so does a new line that makes a `ZkChain` or sets `hashChain`, so the model is looked at. The block's hash check of `Advance` (64 lowercase hex digits, which the
+  injectivity proofs need; the sidecar's answer is not checked for it) has traces of its own: with a proof hash a block with an upper-case or a 63-digit hash is refused,
+  before block N it is taken.
+- **Cryptography.** SHA-256 is not proven; it is the function the vectors are made with.
+
 ## What is not proven in the sidecar
 
 - The STARK and fold checks themselves (`zisk-verifier`), and the PLONK check: the sidecar calls them and takes their answer.
@@ -138,6 +244,81 @@ What is **not** required by the code, found by the proof and left as it is (noth
   (`committed_hash`); they stay in `sidecar/src/lib.rs`. `range_check` is proven for PLONK keys too.
 - Detection of a wrapped proof (`stark::is_wrapped`), which reads bytes and text.
 - That the Rust compiler the sidecar is built with behaves as the pinned one Charon reads, as for the ML-DSA core.
+
+## What is proven: the account validator's key control
+
+`accounts/src/PqValidator.sol` (SHA-256 in `OstiaValidator/SOURCE`) is one singleton for every account; its only state is `_keys`, a map from
+the calling account (`msg.sender`) to that account's key. `OstiaValidator/Spec.lean` is a model of that state (for each account, whether a
+key is installed and which) with one `Call` for each entry point that can change it: `onInstall`, `onUninstall`, `replaceKey` and
+`replaceKeyFromPointer`. `step` does for each what the contract does, with the same checks in the same order, and `OstiaValidator/Proofs.lean`
+proves, for every state, every caller and every call (names as in the file; `Installed σ a` is `∃ k, σ a = some k`):
+
+```lean
+theorem step_frame (σ : State) (caller : Addr) (c : Call) (a : Addr) (h : a ≠ caller) :
+    (step σ caller c).2 a = σ a
+theorem change_is_ok_and_callers (σ : State) (caller : Addr) (c : Call) (a : Addr)
+    (h : (step σ caller c).2 a ≠ σ a) : (step σ caller c).1 = .ok ∧ a = caller
+theorem failure_keeps_state (σ : State) (caller : Addr) (c : Call) (h : (step σ caller c).1 ≠ .ok) :
+    (step σ caller c).2 = σ
+theorem uninstall_reverts (σ : State) (caller : Addr) :
+    step σ caller .onUninstall = (.reverted .cannotUninstall, σ)
+theorem installed_stays (σ : State) (caller : Addr) (c : Call) (a : Addr) (h : Installed σ a) :
+    Installed (step σ caller c).2 a
+theorem install_ok_iff (σ : State) (caller : Addr) (n : Nat) (k : KeyId) :
+    (step σ caller (.onInstall n k)).1 = .ok ↔ σ caller = none ∧ n = keyLength
+theorem replace_ok_iff (σ : State) (caller : Addr) (n : Nat) (k : KeyId) :
+    (step σ caller (.replaceKey n k)).1 = .ok ↔ Installed σ caller ∧ n = keyLength
+theorem replace_pointer_ok_iff (σ : State) (caller : Addr) (p : Option KeyId) (h : KeyId) :
+    (step σ caller (.replaceKeyFromPointer p h)).1 = .ok ↔ Installed σ caller ∧ p = some h
+theorem ok_sets_callers_entry (σ : State) (caller : Addr) (c : Call) (h : (step σ caller c).1 = .ok) :
+    ∃ k, (step σ caller c).2 caller = some k ∧
+      (c = .onInstall keyLength k ∨ c = .replaceKey keyLength k ∨ ∃ p, c = .replaceKeyFromPointer p k)
+theorem run_untouched (a : Addr) (cs : List (Addr × Call)) (σ : State) (h : ∀ x ∈ cs, x.1 ≠ a) :
+    run σ cs a = σ a
+theorem run_installed_stays (a : Addr) (cs : List (Addr × Call)) (σ : State) (h : Installed σ a) :
+    Installed (run σ cs) a
+theorem run_own_calls_only (a : Addr) (cs : List (Addr × Call)) (σ : State) :
+    run σ cs a = run σ (cs.filter (fun x => decide (x.1 = a))) a
+```
+
+In words:
+
+1. **Only the caller's own entry changes.** Whatever is called, by whoever, in whatever state, every other account's entry is as it was
+   (`step_frame`); an entry that changes is the caller's and the call succeeded (`change_is_ok_and_callers`); a call that does not succeed
+   changes nothing (`failure_keeps_state`).
+2. **Only the account itself can install or replace its key.** `onInstall` succeeds exactly when the caller has no key and the data is 1,952
+   bytes; `replaceKey` exactly when it has one and the data is 1,952 bytes; `replaceKeyFromPointer` exactly when it has one and the pointer
+   is a contract holding the STOP byte and the key whose hash is given. A success sets the caller's entry to that key and nothing else
+   (`install_ok_iff`, `replace_ok_iff`, `replace_pointer_ok_iff`, `ok_sets_callers_entry`).
+3. **No uninstall.** `onUninstall` reverts with `CannotUninstall` for every state and every caller (`uninstall_reverts`), and an account
+   that has a key keeps one through any call and any sequence of calls (`installed_stays`, `run_installed_stays`).
+4. **Over any sequence.** An account whose address makes none of the calls keeps its entry (`run_untouched`), and its entry after a
+   sequence is what its own calls alone give (`run_own_calls_only`).
+
+What ties the model to the contract: the contract has no other function that is not `view` or `pure`, and no `fallback` or `receive` (`test_theOnlyStateChangingEntryPointsAreTheModelsThree`
+reads the compiled ABI), `onUninstall` is `pure`, and the vectors. `OstiaValidator/Vectors.lean` writes `accounts/test/vectors/validator-authority.json`
+from `step`: 621 call sequences by three accounts (15 by hand, one call and every pair of calls from the empty state by two accounts, and 100
+runs of 7 calls drawn by a fixed generator over every call shape, including keys of the wrong length and pointers of five shapes). `accounts/test/Authority.t.sol` replays
+every sequence against the compiled `PqValidator`, each call from its caller, and checks after each call the outcome (success or the selector
+of the error), the key of each of the three accounts (installed or not, its hash, and the code of its pointer), and from the state diff of the call that
+every storage write is in the two slots of the caller's own `_keys` entry and that a revert wrote nothing that stayed. Changing the contract so
+that a call changes another account's key, skips a check, or removes a key fails that replay (checked on eight changes of the contract). A new
+function that is not `view` or `pure`, or a `fallback` or a `receive`, fails the ABI test.
+
+The model's one assumption beyond the contract: two keys are the same exactly when their keccak256 hashes are.
+
+The "succeeds exactly when" theorems (`install_ok_iff`, `replace_ok_iff`, `replace_pointer_ok_iff`) assume the call has enough gas. The model has no outcome for
+`MlDsa65.WriteFailed` (the contract's write of a key to a new contract failing) or for a call that runs out of gas; both revert, so they leave the state unchanged,
+but the theorems do not say when they happen.
+
+What is **not** proven: which key an account's first `onInstall` sets, and that only the account's own creation makes that call. The validator refuses a
+second install, so that first `onInstall` sets the account's key for good; which key it is, and that only the creation of the account makes that call, are the
+job of `PqAccountFactory`, `PqAccountProxy` (which clears Nexus's transient init flag) and Nexus's bootstrap, and none of the three is modelled here. Also not
+proven: the code of `PqValidator.sol` itself (there is no extraction of Solidity: the model is held to it by the vectors,
+which are a finite set); that the account's own checks (who may call `replaceKey` on the account: its ML-DSA signature or the recovery executor)
+are right; ML-DSA verification (the validator's `validateUserOp` and `isValidSignatureWithSender` are `view` and cannot write); and that a pointer's
+code is immutable after it is written (true under EIP-6780, on which the chain runs, where `SELFDESTRUCT` removes code only in the
+transaction that created it).
 
 ## What is trusted, and what is not proven
 
@@ -150,7 +331,7 @@ What is **not** required by the code, found by the proof and left as it is (noth
   `TryFrom<&[u8]>` for arrays, the integer casts, `Option::ok_or`, `?`), the **translation** by Charon and Aeneas, and the **Lean kernel**.
   Charon reads the crate as its own pinned nightly rustc sees it, not as the node's or the guest's compiler does; the vector files below,
   replayed by the crate's tests, tie the two together. The width of `usize` is left open (32 or 64 bits); every theorem holds for both.
-- **Cryptography.** Nothing here proves ML-DSA secure.
+- **Cryptography.** Nothing here proves ML-DSA secure or keccak256 free of collisions.
 - **Not proven:** the adapters in the node (`node/src/evm.rs`) and the guest (`guest/crates/clients/reth/guest/src/mldsa.rs`) that call `run`: they are tied
   to the spec by replaying the vector files below, not by a proof. Also the settings parser (`src/config.rs`, feature `config`) and the tools in `src/bin/`.
 
@@ -158,34 +339,39 @@ The sidecar proof trusts `OstiaSelect/FunsExternal.lean`, which models two funct
 `PartialEq` and `Debug` of `Key` call for its `Option<u64>` field and that Aeneas's library does not model (no decision of `select.rs`
 calls either). `Types.lean` and `Funs.lean` of each target are the translation and are never edited by hand.
 
+The hash chain model's trusted files are `OstiaChain/Spec.lean` (the model: a reviewer reads it against `Chain.daml`) and `OstiaChain/Challenge.lean` (its theorems), and
+`OstiaChain/Vectors.lean` ties the model to the templates (its SHA-256, which is computed from the first primes and checked against the two standard test messages at every run,
+and the traces); the validator proof trusts `OstiaValidator/Spec.lean` (the model and `step`: a reviewer reads it against `PqValidator.sol`) and `OstiaValidator/Challenge.lean`, and the vectors
+are what holds it to the contract. Neither has a translation or an `axioms.txt`: the comparator below judges every theorem of all four targets, and permits Lean's three standard axioms only.
+
 ## How the statements are checked
 
 A reviewer reads the statements and what they use, never the proofs. What a reviewer reads is pinned:
 
-- `OstiaMldsa/Challenge.lean` and `OstiaSelect/Challenge.lean` state the theorems above (5 and 13), each under the name it has in its
-  `Proofs.lean`, with `sorry` as the proof, and `OstiaSelect/Challenge.lean` defines `mapNat`, which `select_fold_spec` uses. Each imports
+- `OstiaMldsa/Challenge.lean`, `OstiaSelect/Challenge.lean`, `OstiaValidator/Challenge.lean` and `OstiaChain/Challenge.lean` state the theorems above (5, 13, 12 and 20), each under
+  the name it has in its `Proofs.lean`, with `sorry` as the proof, and `OstiaSelect/Challenge.lean` defines `mapNat`, which `select_fold_spec` uses. Each imports
   only its `Spec.lean` (which imports the translation and the models), so nothing of a `Proofs.lean` is loaded while a statement is read.
-  `Challenge.lean` imports the two.
+  `Challenge.lean` imports the four. (`inv_reachable` of the chain model, the invariant its other theorems are proved from, is not one of the twenty: it is how the proofs are made.)
 - `formal/TRUSTED` holds the SHA-256 of those files and of the rest of what decides the verdict or tests the checker:
   - the toolchain and the Lake configuration: `lean-toolchain`, `lakefile.toml`, `lake-manifest.json`, `comparator.json`, `Challenge.lean`;
   - the list of the files of `formal/` (`FILES`, below) and the scripts and the workflow that decide the verdict and test the checker:
-    `guard.sh`, `check.sh`, `translate.sh`, `extract.sh`, `tests/guard.sh`, `tests/attacks.sh`, `tests/sandbox.sh` and `.github/workflows/formal.yml`;
+    `guard.sh`, `check.sh`, `translate.sh`, `sandbox.sh`, `tests/guard.sh`, `tests/attacks.sh`, `tests/sandbox.sh` and `.github/workflows/formal.yml`;
   - what the translation is made from and by: `TRANSLATOR` (the translator's pins: the Aeneas release, the SHA-256 of its bundle, the Charon commit and the
     Rust nightly Charon runs on), the select crate's `Cargo.toml`, `Cargo.lock` and `src/lib.rs` (the file that points at `sidecar/src/select.rs`),
-    and `guest/mldsa/Cargo.lock` (the packages `guest/mldsa` is translated with, by version and checksum);
+    and `guest/mldsa/Cargo.toml` and `guest/mldsa/Cargo.lock` (the crate's manifest, which names its build script, features and targets, and the packages it is translated with, by version
+    and checksum). These are the only files of the two crates, with `guest/mldsa/src/lib.rs` and `sidecar/src/select.rs` (the `SOURCE` files), that `translate.sh` copies; `translate.sh` checks the copies against these hashes before it fetches or runs anything;
   - everything under `tests/attacks/` (the samples and the fixtures of the three tests);
-  - each `Spec.lean` and the models (`OstiaMldsa/TypesExternal.lean`, `OstiaMldsa/FunsExternal.lean`, `OstiaSelect/FunsExternal.lean`).
+  - each `Spec.lean` (the four of them) and the models (`OstiaMldsa/TypesExternal.lean`, `OstiaMldsa/FunsExternal.lean`, `OstiaSelect/FunsExternal.lean`).
 
   `tests/static.sh` and `check.sh` check it without any Lean tool, so a change to any of them is a change to `TRUSTED` in the same diff.
   What is **not** pinned is what the proofs and the vectors are made of: `Proofs.lean`, `Solution.lean`, `Vectors.lean`, the `SOURCE` files
   (checked against the Rust instead), `Types.lean` and `Funs.lean` (the translation: checked byte for byte against a fresh translation, made in a
-  sandbox, before anything is built, and checked to name the proved file in every `Source:` comment, below), `guest/mldsa/Cargo.toml` (kept
-  to the pinned `Cargo.lock` by `--locked`, and to the proved file by the `Source:` comments), this file and `tests/static.sh`. A pull request runs the scripts it carries, so the pin does not stop a change to them: it
+  sandbox, from files that are the pinned ones, before anything is built, and checked to name the proved file in every `Source:` comment, below), this file and `tests/static.sh`. A pull request runs the scripts it carries, so the pin does not stop a change to them: it
   makes the change visible in `TRUSTED`, where the reviewer reads it. After reading the change, update the list and then `TRUSTED` with
   `git ls-files formal | LC_ALL=C sort > formal/FILES` and
   `sha256sum $(sed 's/^[0-9a-f]*  //' formal/TRUSTED) > formal/TRUSTED.new && mv formal/TRUSTED.new formal/TRUSTED` (from the repository root;
   `tests/static.sh` requires the list and its order). `tests/static.sh` also requires `comparator.json` to name exactly the theorems the
-  two challenge files state and to permit only the three axioms below, and the challenge files to import only their `Spec.lean`.
+  four challenge files state and to permit only the three axioms below, and the challenge files to import only their `Spec.lean`.
 - `formal/FILES` is the allowlist of the files in `formal/`: exactly what git tracks there. `formal/guard.sh` checks it before the first Lake
   call, because Lake builds what it finds in `formal/`, and two kinds of file change the verdict without changing a pinned file:
   a **`lakefile.lean`** (when both are present Lake reads it in place of the pinned `lakefile.toml`, so it can point `lean_lib Challenge` at
@@ -196,8 +382,8 @@ A reviewer reads the statements and what they use, never the proofs. What a revi
   it also refuses any file, directory or link present in `formal/` that git does not track, and any `formal/.lake` (a fresh checkout has none; run
   `FORMAL_CLEAN=1 formal/check.sh` again after an earlier run, which removes `formal/.lake` and `formal/select-crate/target` first).
   `guard.sh` also refuses, in both modes:
-  - a **`.cargo/config.toml`** (or `.cargo/config`) in `guest/mldsa`, `guest`, `formal/select-crate`, `formal` or the repository root, the folders cargo reads
-    it from when Charon runs it for either crate (it can name a rustc wrapper, a linker or a runner, or replace the registry);
+  - a **`.cargo/config.toml`** (or `.cargo/config`) in `guest/mldsa`, `guest`, `formal/select-crate`, `formal` or the repository root, the folders cargo would read
+    it from if it ran in them (it can name a rustc wrapper, a linker or a runner, or replace the registry); `translate.sh` does not copy one, so none reaches cargo either way;
   - a translation that names another file than the proved one: every `Source:` comment in `Types.lean` and `Funs.lean` of a target that is about the crate
     itself must name `src/lib.rs` (`OstiaMldsa`) or `src/../../../sidecar/src/select.rs` (`OstiaSelect`), and the others only the Rust standard library
     (`/rustc/library/...`) and `libcrux-ml-dsa` 0.0.12; each `SOURCE` file must name `guest/mldsa/src/lib.rs` or `sidecar/src/select.rs`. So a crate wrapper
@@ -211,11 +397,11 @@ The checker is `lake comparator`, part of the pinned Lean release (4.36.0, commi
 the release's SHA-256 in `PINS`), which the Lean developers made to judge an untrusted proof against a trusted statement. With
 `comparator.json` it:
 
-1. builds `Challenge` in a sandbox (`bwrap`: the project read-only except `.lake`, no network, the home directory hidden), then
-   `Solution` (`Solution.lean` imports both `Proofs.lean`) in a second one, and exports each with the release's `leanexport`, as plain
+1. builds `Challenge` in a sandbox (`bwrap`: the root read-only and `/home`, `/root`, `/tmp` and `/run/user` covered with an empty tmpfs, the project read-only except `.lake`, no
+   network, every namespace unshared), then `Solution` (`Solution.lean` imports the four `Proofs.lean`) in a second one, and exports each with the release's `leanexport`, as plain
    kernel terms. Its own process never loads an `.olean` built from the project. In CI no `Proofs.lean` has been built when
    `Challenge` is, so none of its instances, notations, elaborators, attributes or code is in scope there;
-2. for each of the 18 theorems, requires the constant in the solution to be a theorem with the challenge's name, universe parameters and
+2. for each of the 50 theorems, requires the constant in the solution to be a theorem with the challenge's name, universe parameters and
    type, compared as kernel terms (no elaboration), and every constant that type uses (the spec, the translation, Aeneas's library,
    Mathlib, down to the kernel's built-in constants) to be the same declaration in both exports, definitions included (so `mapNat` in
    `Proofs.lean` must be the one in `OstiaSelect/Challenge.lean`);
@@ -223,8 +409,7 @@ the release's SHA-256 in `PINS`), which the Lean developers made to judge an unt
    `Classical.choice` and `Quot.sound` (`sorry` is the axiom `sorryAx`);
 4. replays the solution's export through Lean's kernel (`leanchecker`) and, with `--paranoid`, through the five other checkers the
    release bundles (`leanchecker-paranoid`, `lean4lean`, `nanoda`, `con-leche`, `con-ron`); each theorem and every declaration it depends
-   on is checked again (lean4lean reports 5,925 declarations; con-leche and con-ron report 5,924, plus one inductive block they model in-process; Lean's
-   two kernels print no count), and every checker must accept. So a declaration that entered the environment without the
+   on is checked again, and every checker must accept. So a declaration that entered the environment without the
    kernel's check is refused, and a bug in one kernel is not enough to pass.
 
 So a `Proofs.lean` may declare instances, notations, elaborators or attributes, or run code while it builds: none of it changes the
@@ -244,36 +429,46 @@ byte for byte), `leanexport` and the kernels (all six must accept), the sandbox,
 1. `guard.sh` requires `formal/` to hold the files of `FILES` and nothing else, no cargo configuration file, and translations that name the proved
    files, before any tool is installed or Lake is called;
 2. `TRUSTED` and the `SOURCE` files are checked, then the pinned tools are installed;
-3. both crates are translated again (`translate.sh`, below) and the committed `Types.lean` and `Funs.lean` of each target are required byte for byte, so the
+3. both crates are translated again (`translate.sh`, below: from a fresh copy of each, made of its pinned files only) and the committed `Types.lean` and `Funs.lean` of each target are required byte for byte, so the
    files the build of `Challenge` compiles are what the pinned tools make of the pinned Rust. Nothing has been built by Lake yet;
 4. `lake exe cache get` fetches Mathlib's build cache (the one Lake call outside the sandbox, with no `.lake` and no `lakefile.lean` present);
 5. `lake comparator` builds `Challenge`, then `Solution`, each in the sandbox: the verdict. Of the files built before it, none is outside `TRUSTED`
    except the translation of step 3 and Mathlib's cache; no `Proofs.lean` is built or loaded;
-6. `tests/guard.sh`, `tests/attacks.sh` and `tests/sandbox.sh` test the guard, the checker and the translation's sandbox.
+6. `tests/guard.sh`, `tests/attacks.sh` and `tests/sandbox.sh` test the guard, the checker, and the translation: that no file a pull request controls reaches cargo, and the sandboxes.
 
-**What runs before the verdict, and where.** Charon runs `cargo` on `guest/mldsa` and `formal/select-crate`, and cargo runs the build scripts and procedural macros of
-the crate and of its dependencies (`libcrux-macros` and the build scripts of the others), and reads `.cargo/config.toml`: code the repository controls, and the
-dependencies' own. So `translate.sh` runs it only in a sandbox:
+**What runs before the verdict, and where.** Charon runs `cargo` on each crate, and cargo runs code: the crate's own build script (`build.rs`, or the file a `build = "..."` in
+its `Cargo.toml` names), the build scripts and procedural macros of its dependencies (`libcrux-macros` and the build scripts of the others), and the programs a
+`.cargo/config.toml` names. So `translate.sh` lets no file a pull request controls reach cargo, and runs what does run in a sandbox:
 
-- outside the sandbox: `cargo fetch --locked` for each crate, which reads `Cargo.toml` and the pinned `Cargo.lock` and downloads the locked packages (by
-  version and checksum) into a `CARGO_HOME` of its own, and runs no code of any package; the install of the pinned tools (Lean, the Aeneas bundle and the Rust
-  nightly, each checked by SHA-256 or commit); the scripts of the repository that `TRUSTED` pins; `lake exe cache get` (Mathlib's pinned cache). A
-  `.cargo/config.toml` in or above either crate is refused first, and `Cargo.lock` of both crates is pinned in `TRUSTED`.
-- inside `bwrap` (`--unshare-all`, so no network; a new session; the sandbox dies with its parent): `formal/extract.sh`, which runs Charon, so cargo (offline, with the
-  fetched packages), the build scripts and the macros, and then Aeneas. The whole filesystem is read-only in it (the repository, the pinned tools, `HOME`,
-  `~/.cargo` and `~/.rustup`); only a fresh temporary folder (the target folder, the `CARGO_HOME` copy, `TMPDIR`) and the output folder are writable, and the
-  environment is cleared except `PATH`, `HOME` and the variables the build needs.
-- `extract.sh` writes only into the output folder, and `check.sh` compares what is there with the committed `Types.lean` and `Funs.lean` (regular files only) and copies nothing
-  into `formal/`. So code that runs in the translation cannot change the repository, the tools (the `lake` of the pinned release), a `lakefile.lean` or the
-  translation that is compared, and what it makes of the output is compared byte for byte.
+- **Only pinned files reach cargo.** Each crate is translated from a fresh copy made of its `Cargo.toml` and `Cargo.lock` (SHA-256 in `TRUSTED`), its `src/lib.rs` and, for the select crate,
+  `sidecar/src/select.rs` (SHA-256 in the `SOURCE` files). The copy is checked against those hashes before anything is fetched or run. A `build.rs`, a `.cargo/config.toml`, a
+  `rust-toolchain` file or any other file of the crate's folder is not in the copy, and a changed `Cargo.toml` (one that names a build script, or another source, or a feature) is not
+  the pinned one and is refused. The `src/bin` and `benches` files that `guest/mldsa/Cargo.toml` names, which cargo wants to see, are empty stand-ins made by `translate.sh`.
+- **Each crate has a `CARGO_HOME` and a target folder of its own**, new and empty; nothing is shared between the crates or with the user's `~/.cargo`. `cargo fetch --locked` runs
+  outside a sandbox, in the copy: it reads `Cargo.toml` and `Cargo.lock`, downloads the locked packages (by version and checksum) and runs no code of any package.
+- **Charon runs in a sandbox of its own** (`sandbox.sh`, built as the sandbox of `lake comparator` is: the root read-only, `/home`, `/root`, `/tmp`, `/run` and `/var` covered with an empty
+  tmpfs, so the Docker socket in `/var/run` and the user's session bus in `/run/user` are not there; every namespace unshared, so no network and no process of the machine is seen; a new
+  session; a cleared environment; it dies with its parent). It reads the copy, the Aeneas bundle, the Rust toolchain and the folder of `cargo`, all read-only, and writes its crate's
+  `CARGO_HOME`, target folder and temporary folder, and one folder for its LLBC file. It does not see the output folder, the repository, the pinned tools or the other crate's folders.
+- **Aeneas runs alone in a second sandbox of the same shape**: it reads the LLBC file, writes a folder of its own, and sees nothing else. `translate.sh` then checks the
+  externals Aeneas asks for and copies `Types.lean` and `Funs.lean` (regular files) into the output folder, and `check.sh` compares those with the committed ones and copies
+  nothing into `formal/`.
 
-`tests/sandbox.sh` puts a build script of that kind into `guest/mldsa` in a throwaway copy of the repository (the fixture `tests/attacks/repo/MldsaBuildScript.txt`): it
-tries to write `formal/lakefile.lean`, `formal/Challenge.lean` and `guest/mldsa/src/lib.rs`, to replace a `lake` on `PATH`, to write `HOME`, `~/.cargo` and `~/.rustup`,
-and to reach the network. The test requires the build script to have run, every attempt but the write to its own `OUT_DIR` to be refused, the repository, the tools and
-`HOME` to be unchanged, and the translation to be the committed one.
+What still runs in Charon's sandbox is the build scripts and procedural macros of the dependencies that the pinned `Cargo.lock` locks, and Charon with its Rust toolchain: that is the part
+of the translation that is trusted, as the pinned tools are. A program there can write its own crate's `CARGO_HOME`, target folder and LLBC file, and so can change the LLBC file
+Aeneas reads; it cannot reach the repository, the pinned tools, the output folder, another crate's folders, `HOME` or any socket of the machine.
+
+`tests/sandbox.sh` tests both. Its first part puts the fixture `tests/attacks/repo/MldsaBuildScript.txt`, a program that tries every attempt below, where a pull request could put code that
+cargo runs, in a throwaway copy of the repository: as a `build.rs` in `guest/mldsa`, as a build script that a changed `Cargo.toml` names with `build = "..."`, and as a build script with a changed
+`src/lib.rs` (and its `SOURCE` made again) and a background process that rewrites the translation with the committed files. The fixture must never run, the `build =` copy must be refused
+as a `Cargo.toml` that is not the pinned one, and the translation of the changed file must be what the changed file makes, not the committed one. The second part builds the fixture as a
+program and runs it in the sandbox of Charon and in the sandbox of Aeneas: it tries to write `formal/lakefile.lean`, `formal/Challenge.lean` and `guest/mldsa/src/lib.rs` of the throwaway
+copy, a `lake` of a throwaway tools folder, the output folder (with a background writer), a `config.toml` in the `CARGO_HOME` of the other crate, `HOME`, `~/.cargo` and `~/.rustup`; to reach the
+network, the Docker daemon, the user's session bus and sockets that the test makes itself in `/var/tmp` and `/run/lock`; and it writes its own folder, which must work. Every attempt but that
+one must be refused, nothing may change outside the sandbox, and the sandbox must show no process of the machine.
 
 The vectors run in a job of their own on another machine and give no verdict on the proofs: `check.sh vectors` runs `guard.sh`, checks `TRUSTED` and the `SOURCE` files,
-and builds the two specs and the translation (outside `TRUSTED`) and runs `Vectors.lean`, none of it in a sandbox. That job catches only an honest mistake (a vector file
+and builds the four specs (outside `TRUSTED`) and runs the `Vectors.lean` files, none of it in a sandbox. That job catches only an honest mistake (a vector file
 that no longer matches the spec); it is not a check against a change made on purpose, and it is not a verdict. Building a `Proofs.lean` runs its code, so a local
 `lake build` should run only on proofs one trusts; CI builds them only in the sandbox. A tools folder that already exists (`FORMAL_TOOLS`) is used as it is: it was
 checked when it was fetched, so a machine that keeps one between runs should keep it out of reach of the code of a pull request.
@@ -358,34 +553,54 @@ test above covers them) and 24 have inputs over 1 MiB (lengths up to `u64::MAX`)
 `vectors/mldsa.json` and `vectors/mldsa-edges.json` are each pinned by SHA-256 in `PINS` (`MLDSA_VECTORS_SHA256`, `MLDSA_EDGES_SHA256`); `tests/static.sh`,
 the node and guest workflows and the guest's test check them, so no test replays a file that is not the pinned one.
 
+- `OstiaValidator/Vectors.lean` writes `accounts/test/vectors/validator-authority.json` from `Spec.lean` (see the validator section above);
+  `accounts/test/Authority.t.sol` replays it with `forge test`, and its SHA-256 is `VALIDATOR_AUTHORITY_VECTORS_SHA256` in `PINS`, which `tests/static.sh` checks.
+- `OstiaChain/Vectors.lean` writes `daml/vectors/zk-chain-v1.json` from `Spec.lean`, with the real hash (SHA-256 of the ASCII text, as `T.sha256`): 31 traces and 340 steps, 204 taken and 136 refused
+  (23 traces written by hand to keep and break each rule, and 8 from a fixed pseudo-random generator that chooses among what the model says is possible), each a fresh
+  chain of the Daml test fixture and a list of choices (blocks with and without a proof hash and blocks the chain refuses, among them blocks whose hash is not 64 lowercase hex digits,
+  seats up to the ninth, program keys, party changes, change delays and fold keys, each directly and through the proposal the confirmer accepts, with the log named and not named,
+  before and after block N, checkpoints of right and tampered windows, pauses), with, for each, whether the chain takes it and what the chain holds after it (head, hash
+  chain, log, seats). The same traces are written as Daml data (`daml/test/src/Zk/ChainModelVectors.daml`, which names the file's SHA-256), and
+`daml/test/src/Zk/ChainModelTest.daml` replays every step against the real `ZkChain` and `CheckpointLog` (`daml/test.sh`; CI runs it): the chain must take or
+  refuse each step as the model says and hold what it says afterwards. The file's SHA-256 is `ZK_CHAIN_VECTORS_SHA256` in `PINS`, which `tests/static.sh`
+  checks (with the Daml data). `OstiaChain/Vectors.lean check` also checks `daml/vectors/hash-chain-v1.json` (a seed and three links) against the model.
+
 ## How to check it
 
 `formal/check.sh` (Linux x86_64, with curl, zstd, git and rustup) does it all, in two parts; CI runs each in a job of its own, on a fresh
 machine (`.github/workflows/formal.yml`). The jobs `proof` and `vectors` run on every pull request and every push to main; a first job
-decides whether the change touches `formal/`, `guest/mldsa/`, `sidecar/src/select.rs`, `sidecar/vectors/`, `PINS` or the workflow, and if
+decides whether the change touches `formal/`, `guest/mldsa/`, `sidecar/src/select.rs`, `sidecar/vectors/`, `daml/vectors/`, `daml/test/src/Zk/ChainModelVectors.daml`, `accounts/src/PqValidator.sol`, `accounts/test/vectors/`, `PINS` or the workflow, and if
 not both are skipped, which counts as passed, so both can be required checks.
 
 `formal/check.sh proof` (needs `bwrap`, from the package `bubblewrap`, with user namespaces allowed):
 
 1. requires `formal/` to be the files of `FILES` and nothing else, and the rest `guard.sh clean` requires (above);
-2. checks `TRUSTED`, and that `guest/mldsa/src/lib.rs` and `sidecar/src/select.rs` are the files in `OstiaMldsa/SOURCE` and `OstiaSelect/SOURCE`;
+2. checks `TRUSTED`, and that `guest/mldsa/src/lib.rs`, `sidecar/src/select.rs` and `accounts/src/PqValidator.sol` are the files in `OstiaMldsa/SOURCE`, `OstiaSelect/SOURCE` and `OstiaValidator/SOURCE`;
 3. installs Lean 4.36.0, checked by the SHA-256 and the commit in `PINS`;
 4. installs the Aeneas release `nightly-2026.12.07-7d2dc39` (Aeneas `7d2dc39`, the commit `lakefile.toml` requires, bundling Charon 0.1.336 `e24d723`) and the Rust
-   `nightly-2026-11-25` Charon runs on, each checked against `formal/TRANSLATOR` (the bundle by its SHA-256), translates both crates again (`formal/translate.sh`, which runs
-   `formal/extract.sh` in a sandbox) and requires each `Types.lean` and `Funs.lean` byte for byte, and that the externals Aeneas asks for are exactly the ones each
-   target's external files model;
+   `nightly-2026-11-25` Charon runs on, each checked against `formal/TRANSLATOR` (the bundle by its SHA-256), translates both crates again (`formal/translate.sh`: a fresh
+   copy of each made of its pinned files only, the locked packages fetched, then Charon and Aeneas each in a sandbox of its own) and requires each `Types.lean` and
+   `Funs.lean` byte for byte, and that the externals Aeneas asks for are exactly the ones each target's external files model;
 5. fetches Mathlib's build cache (the Mathlib commit is the one Aeneas's Lean library pins, in `lake-manifest.json`);
-6. runs `lake comparator --paranoid --config comparator.json` (above): the verdict;
+6. runs `lake comparator --paranoid --config comparator.json` (above): the verdict, on the four targets;
 7. runs `formal/tests/guard.sh`, `formal/tests/attacks.sh` and `formal/tests/sandbox.sh`: every attack on the files Lake reads is refused, every sample in
-   `tests/attacks/` is rejected for its reason, and a build script that runs during the translation changes nothing.
+   `tests/attacks/` is rejected for its reason, no file a pull request controls reaches cargo, and a program in the sandboxes of Charon and Aeneas cannot reach the
+   repository, the tools, the output folder, another crate's `CARGO_HOME`, the network, or the Docker socket and the session bus of the machine.
 
-`formal/check.sh vectors` requires the same files, checks `TRUSTED` and the `SOURCE` files, installs Lean, builds the two specs (no proof) and runs
-`OstiaMldsa/Vectors.lean check`, then writes the edges file and `sidecar/vectors/select.json` again, each of which must be the committed one.
+`formal/check.sh vectors` requires the same files, checks `TRUSTED` and the three `SOURCE` files, installs Lean, builds the four specs (no proof) and runs
+`OstiaMldsa/Vectors.lean check`, then writes the edges file, `sidecar/vectors/select.json`, `accounts/test/vectors/validator-authority.json`, `daml/vectors/zk-chain-v1.json`
+and `daml/test/src/Zk/ChainModelVectors.daml` again, each of which must be the committed one, and checks `daml/vectors/hash-chain-v1.json` against the model.
 
-`tests/static.sh` checks the pins and both `SOURCE` files without any tool, so a change to `src/lib.rs` or to `select.rs` fails the
-light CI too. After a change to either: make the translations again with `OUT=$(mktemp -d); formal/translate.sh <aeneas bundle> "$OUT" && cp -r "$OUT"/Ostia* formal/`
-(`extract.sh` runs Charon and so cargo, which runs build scripts: run it by hand only through `translate.sh`), fix the proofs, update `SOURCE`. A change to
-`select.rs` that changes what it decides breaks a proof (checked on a changed `covers`: `lake build` fails).
+`tests/static.sh` checks the pins, the three `SOURCE` files, the hash of the validator vectors, the hash chain vector file and its Daml data and the content of
+the lines of `Chain.daml` that the model reads, without any tool, so a change to `src/lib.rs`, to `select.rs`, to `PqValidator.sol` or to a pinned line of
+`Chain.daml` fails the light CI too (for `PqValidator.sol`: read the model again, then update `SOURCE`). After a change to `src/lib.rs` or `select.rs`: make the translations
+again with `OUT=$(mktemp -d); formal/translate.sh <aeneas bundle> "$OUT" && cp -r "$OUT"/Ostia* formal/` (it runs Charon and so cargo only in its sandboxes, from the pinned files),
+fix the proofs, update `SOURCE`. A change to `select.rs` that changes what it decides breaks a proof (checked on a changed `covers`: the proof no longer builds). After a change to the hash chain model or its traces:
+`lake env lean --run OstiaChain/Vectors.lean json > ../daml/vectors/zk-chain-v1.json`, the same with `daml > ../daml/test/src/Zk/ChainModelVectors.daml`, and the file's
+SHA-256 into `ZK_CHAIN_VECTORS_SHA256` in `PINS`. Checked on changes: the proof no longer builds when `Checkpoint` stops checking the record's link, when `Advance` stops checking the block's hash,
+or when `SetChangeDelay` is always taken; the Daml replay fails when `Advance` loses its hash check, when `withLog` stops refusing a call that names no log or names one before block N, and when `AddFoldKey`
+stops checking the key's block (`hexOfLength 64 b.blockHash` deleted, the old traces still pass); `tests/static.sh` fails when one pinned line of `Chain.daml` is changed in what it says (the old count check did not). After a change to a pinned line of `Chain.daml`: read the model against the change first, and then put the SHA-256 of the lines
+(`chain_model_lines` in `tests/static.sh`) into `ZK_CHAIN_SOURCE_SHA256`.
 
 ## Mirror of the tools
 
@@ -417,3 +632,14 @@ Sidecar choice of a key: against 321 lines of Rust code in `sidecar/src/select.r
 (`Vectors.lean`, whose 169 lines with comments hold the lists), pinned statements 73 (`Challenge.lean`). The translation (`Types.lean`, `Funs.lean`) is
 1,805 lines, made by the tools (most of it the derived `Clone`, `PartialEq` and `Debug` of the types). The translation takes 2 s and
 `lake build` of the proofs a few seconds once Mathlib's cache is in place.
+
+Account validator key control: against about 30 lines of Solidity in `accounts/src/PqValidator.sol` that write a key (`onInstall`, `onUninstall`, `replaceKey`,
+`replaceKeyFromPointer` and `_set`; comments and blank lines left out; the rest of the contract checks signatures and cannot write): spec 40 lines
+(`Spec.lean`), no trusted model beyond it, proofs 81 (`Proofs.lean`), vector tool 96 (`Vectors.lean`, with the lists), the axiom print-out 13. Nothing is translated.
+The proofs need neither Mathlib nor Aeneas: they build with Lean alone in a few seconds.
+
+Hash chain model of the Daml chain: against about 2,400 lines of Daml in `daml/src/Zk/Chain.daml` (of which the model reads the choices that set the head, the
+keys, the hash chain, the seats and the log, about 300), spec 170 lines of Lean (`Spec.lean`, 260 with comments), proofs 620 (`Proofs.lean`, 720 with comments),
+vector tool 380 (`Vectors.lean`, 459 with comments, of which the SHA-256 is 70), the axiom print-out 21. Daml test 210 lines (`ChainModelTest.daml`) and the generated
+data. No tool translation is involved: `lake build` of the model and the proofs takes under 10 s on a 16-core machine (nothing here uses Mathlib), and the vector tool
+about 2 s, and the Daml test about 2.5 minutes with the rest of the Daml tests.

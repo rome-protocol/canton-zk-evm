@@ -187,9 +187,10 @@ else
     # process that it starts has time to do what it does.
     if [ "$which" = charon ]; then own=$D/target; else own=$D/aeneas; fi
     rc=0
-    "sb_$which" "$A" "$D" -- /bin/sh -c '"$@"; sleep 2' sh /usr/bin/env "OUT_DIR=$own" "$at" "${args[@]}" > "$scratch/probe-$which.log" 2>&1 || rc=$?
+    "sb_$which" "$A" "$D" -- /bin/sh -c '"$@"; sleep 2' sh /usr/bin/env "PATH=$scratch/p/tools/lean/bin:/usr/bin:/bin" "OUT_DIR=$own" "$at" "${args[@]}" > "$scratch/probe-$which.log" 2>&1 || rc=$?
     [ "$rc" = 0 ] || { bad "the fixture in the sandbox of $which: exit $rc"; tail -n 20 "$scratch/probe-$which.log" >&2; }
     attempts_refused "the sandbox of $which" "$scratch/probe-$which.log"
+    grep -qF "build.rs found a lake on PATH: false" "$scratch/probe-$which.log" || bad "the sandbox of $which shows the folder of the pinned tools: the fixture found a lake on PATH"
     for p in "${pids[@]+"${pids[@]}"}"; do kill -0 "$p" 2> /dev/null || bad "the socket of this test is gone: the test proves nothing about sockets"; done
     # No process of the machine is seen from inside.
     n=$("sb_$which" "$A" "$D" -- /bin/sh -c 'ls /proc | grep -c "^[0-9][0-9]*$"')

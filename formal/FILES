@@ -1,5 +1,10 @@
 formal/Challenge.lean
 formal/FILES
+formal/OstiaChain.lean
+formal/OstiaChain/Challenge.lean
+formal/OstiaChain/Proofs.lean
+formal/OstiaChain/Spec.lean
+formal/OstiaChain/Vectors.lean
 formal/OstiaMldsa.lean
 formal/OstiaMldsa/Challenge.lean
 formal/OstiaMldsa/Funs.lean
@@ -19,6 +24,12 @@ formal/OstiaSelect/SOURCE
 formal/OstiaSelect/Spec.lean
 formal/OstiaSelect/Types.lean
 formal/OstiaSelect/Vectors.lean
+formal/OstiaValidator.lean
+formal/OstiaValidator/Challenge.lean
+formal/OstiaValidator/Proofs.lean
+formal/OstiaValidator/SOURCE
+formal/OstiaValidator/Spec.lean
+formal/OstiaValidator/Vectors.lean
 formal/README.md
 formal/Solution.lean
 formal/TRANSLATOR

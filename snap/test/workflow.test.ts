@@ -22,7 +22,7 @@ describe("the publish workflow", () => {
   });
   it("publishes with trusted publishing: id-token write, provenance, public access", () => {
     expect(w).toMatch(/id-token[:]\s+write\b/);
-    expect(w).toMatch(/npm publish --provenance --access public/);
+    expect(w).toMatch(/npm@11\.\d+\.\d+ publish --provenance --access public/);
   });
   it("gives the identity permission to the publish job only, and the workflow read access", () => {
     expect(w.match(/id-token[:]\s+write\b/g)).toHaveLength(1);
@@ -38,15 +38,17 @@ describe("the publish workflow", () => {
     expect(w).not.toMatch(/refs\/tags/);
   });
   it("tests and builds first, and refuses a build that differs from the committed manifest", () => {
-    expect(w.indexOf("npm test")).toBeLessThan(w.indexOf("npm publish"));
+    expect(w.indexOf("npm test")).toBeLessThan(w.indexOf(" publish --provenance"));
     expect(w).toMatch(/git diff --exit-code -- snap\/snap\.manifest\.json/);
   });
   it("checks the manifest names the version it publishes", () => {
     expect(w).toMatch(/snap\.manifest\.json/);
     expect(w).not.toMatch(/snap-v/);
   });
-  it("uses an npm that supports trusted publishing, at a fixed version", () => {
-    expect(w).toMatch(/npm install --global npm@11\.\d+\.\d+/);
+  it("uses an npm that supports trusted publishing, at a fixed version, without a global install", () => {
+    // The runner's global npm folder is not writable, so a global install fails (EACCES).
+    expect(w).toMatch(/npx --yes npm@11\.\d+\.\d+ publish --provenance/);
+    expect(w).not.toMatch(/npm install --global/);
   });
   it("pins the checkout action by commit, as the other workflows do", () => {
     expect(w).toMatch(/actions\/checkout@[0-9a-f]{40}/);

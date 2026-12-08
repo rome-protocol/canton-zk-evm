@@ -138,6 +138,7 @@ Run `forge build` first: the tests deploy the EntryPoint and Nexus from the arti
 | `Validator.t.sol` | the deploy-time check on all three contracts; install and replace; user operations through the real EntryPoint (valid, wrong, short and long signatures, another account's, no precompile); the 3,309-byte signature reaching the validator unchanged; ERC-1271 through Nexus (PersonalSign, TypedDataSign, replay on another account or chain, the bare hash) |
 | `Recovery.t.sol` | start, wait and finish; the delay; a signature for another chain, executor, account, nonce or new key refused; cancel by the account only and the old signature dead; the cold key signing nothing else; uninstall |
 | `Factory.t.sol` | the address bound to the EOA and the key; the wiring checks; gas |
+| `Authority.t.sol` | replays `test/vectors/validator-authority.json`, which the Lean model of the validator's key control writes (`../formal/`, SHA-256 in `../PINS`): 621 call sequences by three accounts, and after each call the outcome, every account's key and the storage the call wrote (only the caller's own entry, nothing on a revert); and that the three entry points that are not `view` or `pure` are the model's and the contract has no `fallback` or `receive` |
 | `Invariant.t.sol` | the account's invariant, below |
 | `Sizes.t.sol` | every contract the deploy places is within 24,576 bytes of runtime code and 49,152 bytes of init code (EIP-170, EIP-3860) |
 

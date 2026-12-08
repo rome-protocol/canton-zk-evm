@@ -30,6 +30,10 @@ NODE_RUNTIME_IMAGE_ID=sha256:cf7c9dcedc058a74762f2e1f01f6254e2376f3752452ddb347c
 # The ML-DSA core crate (guest/mldsa: the library code of tag MLDSA_CRATE_TAG, merged in 90702bc9, plus the claim-signer tool of #350) and the SHA-256 of its test vectors (vectors/mldsa.json). The node's chain test and the guest adapter's test replay that file, and each checks it against this value first.
 MLDSA_CRATE_TAG=ostia-mldsa-v0.1.0
 MLDSA_VECTORS_SHA256=fdb1749d904402cd239a538d37768151774d4a2c079109453ec0303c65ef6954
+# The test traces of the model of the Daml chain (formal/OstiaChain; daml/vectors/zk-chain-v1.json): the Daml test replays them against the real templates (daml/test/src/Zk/ChainModelTest.daml), and tests/static.sh checks the file and the Daml data made from it against this value.
+ZK_CHAIN_VECTORS_SHA256=a425e9344069a1f9ac17944d37f0668cc8f9671466bd54fe374eab5e9730bab1
+# The lines of daml/src/Zk/Chain.daml that the model reads (the chain's creation, the tag, the seed and the link, the ratchet and the proof hash checks, the hash chain block of Advance and its records, SetChangeDelay, the window lines of Checkpoint, AddFoldKey, withLog): the SHA-256 of those lines as tests/static.sh's `chain_model_lines` prints them. A change to any of them fails tests/static.sh, so the model, its traces and its proofs are looked at (formal/README.md).
+ZK_CHAIN_SOURCE_SHA256=e01cd649cc6e4a6c9ef203f57496e78a09de4da4b9f711afdf6dfba21e0860ec
 # The edge vectors (guest/mldsa/vectors/mldsa-edges.json), which formal/OstiaMldsa/Vectors.lean writes from the Lean spec: the gas at edge lengths and settings, unknown addresses, gas limits one short, exact and u64::MAX. The crate's tests, the node's tests and the guest adapter's tests replay it, and each checks it against this value (the node's by the node.yml step, as it does for MLDSA_VECTORS_SHA256).
 MLDSA_EDGES_SHA256=e727bc916c4297c2618797b6c003e955031e90f7f053d21584f2ad24cf1ce9ac
 # The tools of the Lean proofs (formal/, see formal/README.md): Lean, by the SHA-256 of its Linux release and its commit, which `lean --version` prints;
@@ -41,6 +45,9 @@ FORMAL_LEAN_VERSION=4.36.0
 FORMAL_LEAN_LINUX_AMD64_SHA256=2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb
 FORMAL_LEAN_COMMIT=611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9
 FORMAL_AENEAS_COMMIT=7d2dc3990a5947c7769da8ef5e16c028fc49b592
+# The call vectors of the account validator's key control: accounts/test/vectors/validator-authority.json, which formal/OstiaValidator/Vectors.lean writes from the Lean model
+# and accounts/test/Authority.t.sol replays against PqValidator. formal/check.sh writes it again and requires the committed file; tests/static.sh checks this hash.
+VALIDATOR_AUTHORITY_VECTORS_SHA256=da93383c608568073728695c2edea46eda8fc7c92fcba01259c387b8b6eed8c5
 ZISK_VERSION=1.4.0-alpha
 ZISK_COMMIT=64a1f1664184e76053686745d50c6b9aaa51b034
 ZISK_ETH_CLIENT_VERSION=0.14.0
@@ -169,3 +176,12 @@ PACKAGE_ID_V0_5_0=191b0f83dec1a72187ba273f31404c2b65360c69531543be3c6899fbf7319d
 # vets), so a new seat commit moves both lines together and the chain package is rebuilt.
 SEAT_SOURCE=765e847f35fbb9b0ff6bd97538ed2ba17800ea91
 PACKAGE_ID_SEAT=9a556d36e5800353941af6b95f85300ccda840c7fa4ccfb95dbdf7bc086cf3a2
+# Static checks on the Daml source (.github/workflows/daml-checks.yml). The tools only run in CI; none of their code is in this repository.
+# daml-lint (github.com/OpenZeppelin/daml-lint, licence AGPL-3.0, as its LICENSE file says; its Cargo.toml says Apache-2.0): no release or crates.io package, so
+# the source at this commit, as the archive whose SHA-256 is below, built with --locked from its Cargo.lock. (The crate named daml-lint on crates.io is another project.)
+DAML_LINT_COMMIT=cba698832991f640f0e0d8a9e2bfb683717c6024
+DAML_LINT_SRC_SHA256=ab88fda76b33ed03305a75968bb5298dee140304bd5a98bb331638014f9b98ce
+# daml-analyzer (Certora/daml-analyzer, licence Apache-2.0): the release's jar (needs Java 21), by the SHA-256 of the asset and the commit of the tag.
+DAML_ANALYZER_VERSION=0.1.4
+DAML_ANALYZER_TAG_COMMIT=ff34173f6e60ee40ebf45389fe28069bb21ab423
+DAML_ANALYZER_JAR_SHA256=7c0607785ed563889917144c1a147d304ffcdf8374e6b2a6fff8969b15b33726

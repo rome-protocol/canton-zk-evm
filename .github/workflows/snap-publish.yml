@@ -38,6 +38,8 @@ jobs:
           git diff --exit-code -- snap/snap.manifest.json
       - name: Publish to npm (trusted publishing, with provenance)
         working-directory: snap
+        # Trusted publishing needs npm 11.5.1 or newer. The runner's global npm folder is not writable (npm install --global fails
+        # with EACCES), so npx runs the pinned npm without installing it.
         run: |
-          npm install --global npm@11.6.2
-          npm publish --provenance --access public --ignore-scripts
+          npx --yes npm@11.6.2 --version
+          npx --yes npm@11.6.2 publish --provenance --access public --ignore-scripts

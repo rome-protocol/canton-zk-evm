@@ -1,21 +1,23 @@
 #!/usr/bin/env bash
 # The check of formal/, in two parts that CI runs in two jobs, each on a fresh machine (.github/workflows/formal.yml). Both start the same way, before
 # anything is installed and before the first Lake call: guard.sh requires formal/ to hold the files of formal/FILES and nothing else (no lakefile.lean, no
-# .lake, no symbolic link, no .cargo/config.toml, translations that name the proved source), then TRUSTED and both SOURCE files are checked, then the pinned
+# .lake, no symbolic link, no .cargo/config.toml, translations that name the proved source), then TRUSTED and the three SOURCE files are checked, then the pinned
 # tools are installed.
-#   formal/check.sh proof    translates guest/mldsa and sidecar/src/select.rs again (formal/translate.sh: the locked packages are fetched, then Charon and Aeneas
-#                            run in a sandbox, because cargo runs the build scripts and procedural macros of the crates and their dependencies) and requires the
-#                            committed translations (Types.lean and Funs.lean of both targets) byte for byte, so that what the build of Challenge compiles
-#                            is the translation of the pinned Rust; then fetches
+#   formal/check.sh proof    translates guest/mldsa and sidecar/src/select.rs again (formal/translate.sh: a fresh copy of each crate made of its pinned files only, the
+#                            locked packages fetched, then Charon and Aeneas each in a sandbox of its own, because cargo runs the build scripts and procedural macros
+#                            of the crate's dependencies) and requires the committed translations (Types.lean and Funs.lean of both targets) byte for byte, so that
+#                            what the build of Challenge compiles is the translation of the pinned Rust; then fetches
 #                            Mathlib's build cache and judges the proofs with `lake comparator` (comparator.json: every theorem of Challenge.lean is proven
-#                            in Solution.lean with the same statement as a kernel term, on no axiom but propext, Classical.choice and Quot.sound, and accepted
+#                            in Solution.lean (the four targets: the ML-DSA core, the key choice, the validator model, the Daml chain model) with the same statement as a kernel term, on no axiom but propext, Classical.choice and Quot.sound, and accepted
 #                            by Lean's kernel and the five other checkers the release bundles: --paranoid). Nothing of Proofs.lean is built or loaded
 #                            before that verdict, and then only inside the comparator's sandbox. After it: runs the checkers' tests (tests/guard.sh,
 #                            tests/attacks.sh, tests/sandbox.sh). Needs bwrap (bubblewrap) on PATH or in COMPARATOR_BWRAP, with user namespaces allowed.
-#   formal/check.sh vectors  builds the two specs (no proof), checks guest/mldsa/vectors/mldsa.json against the spec and writes
-#                            guest/mldsa/vectors/mldsa-edges.json and sidecar/vectors/select.json again, which must be the committed ones. It builds and runs
-#                            files outside TRUSTED (the translation, Vectors.lean) and gives no verdict on the proofs.
-# This script, guard.sh, translate.sh, extract.sh, TRANSLATOR, the crate files of the translation, tests/attacks.sh, tests/guard.sh, tests/sandbox.sh and
+#   formal/check.sh vectors  builds the four specs (no proof), checks guest/mldsa/vectors/mldsa.json against the spec and writes
+#                            guest/mldsa/vectors/mldsa-edges.json, sidecar/vectors/select.json, accounts/test/vectors/validator-authority.json,
+#                            daml/vectors/zk-chain-v1.json and daml/test/src/Zk/ChainModelVectors.daml again, which must be the committed ones, and checks
+#                            daml/vectors/hash-chain-v1.json against the chain model. It builds and runs files outside TRUSTED (the translation, Vectors.lean)
+#                            and gives no verdict on the proofs.
+# This script, guard.sh, translate.sh, sandbox.sh, TRANSLATOR, the crate files of the translation, tests/attacks.sh, tests/guard.sh, tests/sandbox.sh and
 # formal.yml decide the verdict, and TRUSTED pins them: a change to any of them is a visible change to TRUSTED. FORMAL_CLEAN=1 removes formal/.lake and formal/select-crate/target (output of an earlier run) before the guard.
 # Linux x86_64; needs curl, zstd, git and rustup. FORMAL_TOOLS sets where the tools go (default ~/.cache/ostia-formal).
 # FORMAL_MIRROR (optional) names a mirror of the two archives, see fetch below.
@@ -38,6 +40,7 @@ tpin() { sed -n "s/^$1=//p" "$ROOT/formal/TRANSLATOR"; }
   sha256sum -c --quiet formal/TRUSTED || { echo "FAIL: a trusted file changed: read it, then update formal/TRUSTED (formal/README.md)" >&2; exit 1; }
   sha256sum -c --quiet formal/OstiaMldsa/SOURCE || { echo "FAIL: guest/mldsa/src/lib.rs is not the source the proof is about (formal/OstiaMldsa/SOURCE)" >&2; exit 1; }
   sha256sum -c --quiet formal/OstiaSelect/SOURCE || { echo "FAIL: sidecar/src/select.rs is not the source the proof is about (formal/OstiaSelect/SOURCE)" >&2; exit 1; }
+  sha256sum -c --quiet formal/OstiaValidator/SOURCE || { echo "FAIL: accounts/src/PqValidator.sol is not the file the model was written from (formal/OstiaValidator/SOURCE)" >&2; exit 1; }
 )
 UA='Rome Protocol rome@romeprotocol.com'
 TOOLS=${FORMAL_TOOLS:-$HOME/.cache/ostia-formal}
@@ -94,13 +97,17 @@ echo "== fetch Mathlib's build cache"
 lake exe cache get
 
 if [ "$PART" = vectors ]; then
-  echo "== build the two specs (no proof)"
-  lake build OstiaMldsa.Spec OstiaSelect.Spec
+  echo "== build the four specs (no proof)"
+  lake build OstiaMldsa.Spec OstiaSelect.Spec OstiaValidator.Spec OstiaChain.Spec
   echo "== vectors"
   lake env lean --run OstiaMldsa/Vectors.lean check "$ROOT/guest/mldsa/vectors/mldsa.json"
   lake env lean --run OstiaMldsa/Vectors.lean edges | cmp - "$ROOT/guest/mldsa/vectors/mldsa-edges.json" || { echo "FAIL: vectors/mldsa-edges.json is not what the spec makes" >&2; exit 1; }
   lake env lean --run OstiaSelect/Vectors.lean | cmp - "$ROOT/sidecar/vectors/select.json" || { echo "FAIL: sidecar/vectors/select.json is not what the spec makes" >&2; exit 1; }
-  echo "formal: the vector files are what the specs make"
+  lake env lean --run OstiaValidator/Vectors.lean | cmp - "$ROOT/accounts/test/vectors/validator-authority.json" || { echo "FAIL: accounts/test/vectors/validator-authority.json is not what the model makes" >&2; exit 1; }
+  lake env lean --run OstiaChain/Vectors.lean json | cmp - "$ROOT/daml/vectors/zk-chain-v1.json" || { echo "FAIL: daml/vectors/zk-chain-v1.json is not what the model makes" >&2; exit 1; }
+  lake env lean --run OstiaChain/Vectors.lean daml | cmp - "$ROOT/daml/test/src/Zk/ChainModelVectors.daml" || { echo "FAIL: daml/test/src/Zk/ChainModelVectors.daml is not what the model makes" >&2; exit 1; }
+  lake env lean --run OstiaChain/Vectors.lean check "$ROOT/daml/vectors/hash-chain-v1.json"
+  echo "formal: the vector files are what the specs and models make"
   exit 0
 fi
 
@@ -113,6 +120,6 @@ echo "== the guard's test: every attack on the files Lake reads is refused befor
 tests/guard.sh
 echo "== the checker's test: every sample in tests/attacks/ is rejected"
 tests/attacks.sh
-echo "== the sandbox's test: a build script that runs during the translation changes nothing"
+echo "== the sandbox's test: no file a pull request controls reaches cargo, and the sandboxes of Charon and Aeneas refuse what a program in them tries"
 tests/sandbox.sh "$AREL_DIR"
 echo "formal: all checks passed"

@@ -91,7 +91,7 @@ Not quantum-safe, and said plainly:
 - Before sending, the Snap estimates the transaction with `eth_estimateGas` and does not send one the network says would fail.
 - Permissions: `endowment:ethereum-provider`, `endowment:page-home`, `snap_dialog`, `snap_manageState`, `snap_notify`. All are allowed on regular MetaMask without allowlisting. The Snap asks for none of the protected ones (`endowment:keyring`, `endowment:rpc`, `endowment:network-access`, `snap_manageAccounts`, `snap_getEntropy`), and the manifest test checks that.
 - The operation arithmetic, the signer and the chain reads are the shared code in [`../shared/pq`](../shared/pq), the same signer as Ostia's Swap, so the same 24 words give the same account.
-- The Snap is built for Snaps platform 13.0.1, the version the latest MetaMask release supports.
+- The Snap is built for Snaps platform 13.0.0, which MetaMask 13.59.0 and later support. Older MetaMask cannot install it.
 
 ## Run and test it yourself
 

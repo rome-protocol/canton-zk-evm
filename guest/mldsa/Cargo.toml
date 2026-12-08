@@ -23,12 +23,14 @@ acvp = ["libcrux-ml-dsa/acvp"]
 
 [dependencies]
 libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa44", "mldsa65"] }
-serde_json = { version = "=1.0.154", default-features = false, features = ["alloc"], optional = true }
+# A range, not an exact pin: each lock holds one exact serde_json. The node's holds 1.0.157 (RUSTSEC-2026-0649 and -0650);
+# the guest's locks keep 1.0.154 until the guest is next rebuilt, so the proven program does not change here.
+serde_json = { version = ">=1.0.154, <2", default-features = false, features = ["alloc"], optional = true }
 sha3 = { version = "=0.10.9", default-features = false, optional = true }
 
 [dev-dependencies]
 fips204 = { version = "=0.5.0", default-features = false, features = ["ml-dsa-44", "ml-dsa-65"] }
-serde_json = { version = "=1.0.154", features = ["std"] }
+serde_json = { version = ">=1.0.154, <2", features = ["std"] }
 
 [[bin]]
 name = "mldsa-vectors"

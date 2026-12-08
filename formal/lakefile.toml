@@ -1,5 +1,5 @@
 name = "formal"
-defaultTargets = ["OstiaMldsa", "OstiaSelect"]
+defaultTargets = ["OstiaMldsa", "OstiaSelect", "OstiaValidator", "OstiaChain"]
 
 # The Aeneas Lean library, at the commit whose Charon pin extracts guest/mldsa and sidecar/src/select.rs (see README.md).
 # Its own manifest pins Mathlib; this project adds no other dependency.
@@ -20,13 +20,25 @@ name = "OstiaSelect"
 globs = ["OstiaSelect.+"]
 
 [[lean_lib]]
+name = "OstiaValidator"
+# Every file under OstiaValidator/: the model, the pinned statements (Challenge.lean), the proofs and the vector tool. No Rust is translated: the model is written by hand
+# and held to accounts/src/PqValidator.sol by the vectors (see README.md).
+globs = ["OstiaValidator.+"]
+
+[[lean_lib]]
+name = "OstiaChain"
+# Every file under OstiaChain/: the model of the Daml chain, the pinned statements (Challenge.lean), the proofs and the vector tool. No Rust is translated for this one (the
+# model is of Daml code), and it needs nothing but Lean's own library.
+globs = ["OstiaChain.+"]
+
+[[lean_lib]]
 name = "Challenge"
-# Challenge.lean: the pinned statements of both targets (OstiaMldsa/Challenge.lean, OstiaSelect/Challenge.lean). `lake comparator` builds it on its own,
+# Challenge.lean: the pinned statements of the four targets (OstiaMldsa/Challenge.lean, OstiaSelect/Challenge.lean, OstiaValidator/Challenge.lean, OstiaChain/Challenge.lean). `lake comparator` builds it on its own,
 # before any proof, and judges Solution against it (comparator.json).
 
 [[lean_lib]]
 name = "Solution"
-# Solution.lean: imports both Proofs.lean. Built only inside the comparator's sandbox.
+# Solution.lean: imports the four Proofs.lean. Built only inside the comparator's sandbox.
 
 [[lean_lib]]
 name = "Attack"

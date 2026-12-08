@@ -32,7 +32,7 @@ bad() { echo "FAIL: $*" >&2; failed=$((failed + 1)); }
 
 fresh() { # a throwaway repository: the tracked files of formal/ and PINS, and the other files TRUSTED and the SOURCE files name, nothing else
   rm -rf "$scratch/repo" "$scratch/tools"; mkdir "$scratch/repo"
-  git ls-files -z formal PINS guest/mldsa/Cargo.lock guest/mldsa/src/lib.rs sidecar/src/select.rs .github/workflows/formal.yml | tar --null -T - -cf - | tar -xf - -C "$scratch/repo"
+  git ls-files -z formal PINS guest/mldsa/Cargo.toml guest/mldsa/Cargo.lock guest/mldsa/src/lib.rs sidecar/src/select.rs .github/workflows/formal.yml | tar --null -T - -cf - | tar -xf - -C "$scratch/repo"
   git -C "$scratch/repo" init -q
   git -C "$scratch/repo" add -f .
 }
@@ -154,7 +154,7 @@ fresh
 sed -i.bak 's#\.\./\.\./\.\./sidecar/src/select\.rs#../../../sidecar/src/select_proved.rs#' "$scratch/repo/formal/select-crate/src/lib.rs"; rm -f "$scratch/repo/formal/select-crate/src/lib.rs.bak"
 refused_trusted WrapperSwap "a trusted file changed"
 
-for f in formal/select-crate/src/lib.rs formal/select-crate/Cargo.toml formal/select-crate/Cargo.lock guest/mldsa/Cargo.lock formal/TRANSLATOR formal/translate.sh formal/tests/sandbox.sh; do
+for f in formal/select-crate/src/lib.rs formal/select-crate/Cargo.toml formal/select-crate/Cargo.lock guest/mldsa/Cargo.toml guest/mldsa/Cargo.lock formal/TRANSLATOR formal/translate.sh formal/sandbox.sh formal/tests/sandbox.sh; do
   grep -q "  $f\$" formal/TRUSTED || bad "PinnedFile: formal/TRUSTED does not list $f"
   fresh
   printf '\n' >> "$scratch/repo/$f"
