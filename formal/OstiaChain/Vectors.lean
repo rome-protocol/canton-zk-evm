@@ -123,6 +123,12 @@ def stubBlock (header : Str) : Block × Bool :=
   | "04" => (blk 1 (hashOf 1) (hashOf 0) stubVK stubRoot, false)
   | "05" => (blk 1 (hashOf 1) (hashOf 0) stubRoot stubRoot, true)
   | "06" => (blk 1 (hashOf 1) (hashOf 0) stubVK stubVK, true)
+  -- block hashes that are not 64 lowercase hex digits: block 1 with 64 upper-case digits, block 1 with 63 digits, block 2 on the first of them,
+  -- and block 2 with 64 upper-case digits on block 1
+  | "0b" => (blk 1 (rep 'A') (hashOf 0) stubVK stubRoot, true)
+  | "0c" => (blk 1 (String.ofList (List.replicate 63 '1')) (hashOf 0) stubVK stubRoot, true)
+  | "0d" => (blk 2 (hashOf 2) (rep 'A') stubVK stubRoot, true)
+  | "0e" => (blk 2 (rep 'A') (hashOf 1) stubVK stubRoot, true)
   | _ =>
     match header.toList with
     | ['c', d] =>
@@ -137,6 +143,8 @@ inductive VOp
   | setProgram (vk root : Str)
   | setParties (new : Nat) (named : Bool)
   | checkpoint (count : Nat) (hashes : List Str) (recordNumber : Nat)
+  | setChangeDelay (named : Bool) (viaProposal : Bool)
+  | addFoldKey (fromBlock : Nat) (viaProposal : Bool)
   | pause
   | unpause
 
@@ -175,6 +183,8 @@ def toChoice (s : State) (op : VOp) : Except Str Choice :=
     match s.records.find? (·.number == n) with
     | some r => .ok (.checkpoint count (hashes.map String.toList) r true)
     | none => .error s!"no record of block {n}"
+  | .setChangeDelay named _ => .ok (.setChangeDelay named)
+  | .addFoldKey fromBlock _ => .ok (.addFoldKey fromBlock)
   | .pause => .ok .other
   | .unpause => .ok .other
 
@@ -233,7 +243,34 @@ def handCases : List (Str × List VOp) := [
   ("a party change needs no seat",
     [adv "01" shaA, adv "11" shaB, .addSeat 1 true, .checkpoint 2 (hs 1 2) 2, .setParties 1 true, .removeSeat 1 true, .setParties 1 true, adv "c3" shaA]),
   ("choices that change none of the fields",
-    [adv "01" shaA, .pause, adv "11" shaB, .unpause, adv "c3" shaA])
+    [adv "01" shaA, .pause, adv "11" shaB, .unpause, adv "c3" shaA]),
+  -- a block hash that is not 64 lowercase hex digits: a block with a proof hash is refused (the chain's link needs a hash of 64 digits), a block before block N carries it
+  ("a block hash that is not lowercase hex, with a proof hash",
+    [adv "0b" shaA, adv "0c" shaA, adv "01" shaA, adv "0e" shaB, adv "11" shaB, adv "c3" shaA]),
+  ("a block hash that is not lowercase hex, before block N",
+    [plonk "0b", adv "0d" shaA, adv "c3" shaB, .checkpoint 2 (hs 2 3) 3]),
+  ("a block hash of 63 digits, before block N",
+    [adv "0c" shaA, plonk "0c"]),
+  -- SetChangeDelay, directly and through the proposal the confirmer accepts (AcceptChangeDelay): the log is named from block N and not before
+  ("the change delay, before block N",
+    [.setChangeDelay false false, .setChangeDelay true false, .setChangeDelay false true, .setChangeDelay true true,
+     plonk "01", .setChangeDelay false false, .setChangeDelay true true, plonk "11", .setChangeDelay false true, adv "c3" shaA]),
+  ("the change delay, from block N",
+    [adv "01" shaA, .setChangeDelay false false, .setChangeDelay false true, .setChangeDelay true false, .setChangeDelay true true,
+     adv "11" shaB, .setChangeDelay true true, adv "c3" shaA, .checkpoint 3 (hs 1 3) 3, .setChangeDelay false false, .setChangeDelay true false,
+     adv "c4" shaB, adv "c5" shaA, .checkpoint 2 (hs 4 5) 5, .setChangeDelay true true, .setChangeDelay false true, adv "c6" shaB]),
+  ("the change delay, from block 3 after blocks without a proof hash",
+    [plonk "01", plonk "11", .setChangeDelay true false, adv "c3" shaA, .setChangeDelay true false, .setChangeDelay false false, adv "c4" shaB,
+     .setChangeDelay true true, .checkpoint 2 (hs 3 4) 4]),
+  -- AddFoldKey, directly and through the proposal (AcceptFoldKey): a key starts above the log's last block, and there is no log before block N
+  ("a fold key",
+    [.addFoldKey 1 false, plonk "01", .addFoldKey 1 true, adv "11" shaA, adv "c3" shaB, .addFoldKey 0 false, .addFoldKey 1 false, .addFoldKey 1 true,
+     .addFoldKey 2 false, .addFoldKey 2 true, .checkpoint 2 (hs 2 3) 3, .addFoldKey 3 false, .addFoldKey 3 true, .addFoldKey 4 false, adv "c4" shaA,
+     adv "c5" shaB, .checkpoint 2 (hs 4 5) 5, .addFoldKey 5 false, .addFoldKey 5 true, .addFoldKey 40 true, adv "c6" shaA, adv "c7" shaB,
+     .checkpoint 2 (hs 6 7) 7]),
+  ("a fold key on a log that has checkpointed",
+    [adv "01" shaA, adv "11" shaB, .addFoldKey 1 true, .checkpoint 2 (hs 1 2) 2, .addFoldKey 2 true, .addFoldKey 2 false, .addFoldKey 1 false,
+     .addFoldKey 3 true, adv "c3" shaA, adv "c4" shaB, .setChangeDelay true false, .checkpoint 2 (hs 3 4) 4, .addFoldKey 4 true, .addFoldKey 5 false])
 ]
 
 /-! ## Pseudo-random traces: a fixed generator, choosing from what the model says is possible -/
@@ -320,6 +357,8 @@ def jop : VOp → Str
   | .setProgram vk root => "{\"op\": \"setProgram\", \"programVK\": " ++ jstr vk ++ ", \"rootC\": " ++ jstr root
   | .setParties n nm => "{\"op\": \"setParties\", \"parties\": " ++ toString n ++ ", \"named\": " ++ jbool nm
   | .checkpoint c hashes n => "{\"op\": \"checkpoint\", \"count\": " ++ toString c ++ ", \"hashes\": " ++ jlist (hashes.map jstr) ++ ", \"record\": " ++ toString n
+  | .setChangeDelay nm via => "{\"op\": \"setChangeDelay\", \"named\": " ++ jbool nm ++ ", \"viaProposal\": " ++ jbool via
+  | .addFoldKey n via => "{\"op\": \"addFoldKey\", \"fromBlock\": " ++ toString n ++ ", \"viaProposal\": " ++ jbool via
   | .pause => "{\"op\": \"pause\""
   | .unpause => "{\"op\": \"unpause\""
 
@@ -333,6 +372,7 @@ def note : Str :=
   "Each case is a fresh chain of the Daml test fixture (chain id 770101, genesis hash 64 zeros, program key 64 a, ZisK root 64 b; block hashes are 64 times the block's digit, " ++
   "as the stub sidecar answers); each step is one choice, whether the chain accepts it (ok), and what the chain holds after it: the head, the hash chain, the checkpoint log " ++
   "(first block, last checkpointed block, last link) and the seat list (the numbers name the test's seats). A refused step leaves everything as it was. " ++
+  "A step that names a log (named) names the chain's own log; before block N there is none, and the replay names the log of another chain. A step with viaProposal goes through the proposal that the confirmer accepts (AcceptChangeDelay, AcceptFoldKey). " ++
   "The Daml tests replay every step against the real templates (daml/test/src/Zk/ChainModelTest.daml, whose data is daml/test/src/Zk/ChainModelVectors.daml, made from this file)."
 
 def renderJson (cs : List Case) : Str :=
@@ -359,6 +399,8 @@ def dop : VOp → Str
   | .setProgram vk root => "(VSetProgram { programVK = " ++ jstr vk ++ ", rootC = " ++ jstr root ++ " })"
   | .setParties n nm => "(VSetParties { parties = " ++ dint n ++ ", named = " ++ dbool nm ++ " })"
   | .checkpoint c hashes n => "(VCheckpoint { count = " ++ dint c ++ ", hashes = " ++ jlist (hashes.map jstr) ++ ", record = " ++ dint n ++ " })"
+  | .setChangeDelay nm via => "(VSetChangeDelay { named = " ++ dbool nm ++ ", viaProposal = " ++ dbool via ++ " })"
+  | .addFoldKey n via => "(VAddFoldKey { fromBlock = " ++ dint n ++ ", viaProposal = " ++ dbool via ++ " })"
   | .pause => "VPause"
   | .unpause => "VUnpause"
 
@@ -373,7 +415,7 @@ def renderDaml (cs : List Case) : Str :=
   "module Zk.ChainModelVectors where\n\n" ++
   "data VOp\n  = VAdvance with header : Text; proofHash : Optional Text; proofHex : Text\n  | VAddSeat with seat : Int; named : Bool\n" ++
   "  | VRemoveSeat with seat : Int; named : Bool\n  | VSetProgram with programVK : Text; rootC : Text\n  | VSetParties with parties : Int; named : Bool\n" ++
-  "  | VCheckpoint with count : Int; hashes : [Text]; record : Int\n  | VPause\n  | VUnpause\n  deriving (Eq, Show)\n\n" ++
+  "  | VCheckpoint with count : Int; hashes : [Text]; record : Int\n  | VSetChangeDelay with named : Bool; viaProposal : Bool\n  | VAddFoldKey with fromBlock : Int; viaProposal : Bool\n  | VPause\n  | VUnpause\n  deriving (Eq, Show)\n\n" ++
   "data VState = VState with\n    head : Int\n    hashChain : Optional Text\n    logStart : Optional Int\n    logLast : Optional Int\n    logLink : Optional Text\n    seats : Optional [Int]\n  deriving (Eq, Show)\n\n" ++
   "data VStep = VStep with op : VOp; ok : Bool; after : VState\n  deriving (Eq, Show)\n\n" ++
   "data VCase = VCase with name : Text; steps : [VStep]\n  deriving (Eq, Show)\n\n" ++

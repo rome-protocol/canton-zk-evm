@@ -13,6 +13,36 @@ theorem chain_append (a : Txt) (xs ys : List Txt) : chain H a (xs ++ ys) = chain
 theorem chain_snoc (a : Txt) (xs : List Txt) (x : Txt) : chain H a (xs ++ [x]) = link H (chain H a xs) x := by
   simp [chain, List.foldl_append]
 
+theorem chainInputs_snoc (s : Txt) (xs : List Txt) (x : Txt) :
+    chainInputs H s (xs ++ [x]) = chainInputs H s xs ++ [chain H s xs ++ x] := by
+  induction xs generalizing s with
+  | nil => simp [chainInputs, chain]
+  | cons y ys ih => simp [chainInputs, chain_cons, ih]
+
+theorem hashed_snoc (i : Txt) (xs : List Txt) (x : Txt) :
+    hashed H i (xs ++ [x]) = hashed H i xs ++ [chain H (H i) xs ++ x] := by
+  simp [hashed, chainInputs_snoc]
+
+theorem hashed_nil (i : Txt) : hashed H i [] = [i] := by simp [hashed, chainInputs]
+
+theorem hashed_mono (i : Txt) (xs : List Txt) (x : Txt) : ∀ a ∈ hashed H i xs, a ∈ hashed H i (xs ++ [x]) := by
+  intro a ha
+  rw [hashed_snoc]
+  exact List.mem_append_left _ ha
+
+theorem hashed_last_mem (i : Txt) (xs : List Txt) (x : Txt) : chain H (H i) xs ++ x ∈ hashed H i (xs ++ [x]) := by
+  rw [hashed_snoc]
+  simp
+
+theorem CollisionIn.symm {A B : List Txt} (h : CollisionIn H A B) : CollisionIn H B A := by
+  obtain ⟨a, ha, b, hb, hne, he⟩ := h
+  exact ⟨b, hb, a, ha, fun e => hne e.symm, he.symm⟩
+
+theorem CollisionIn.mono {A A' B B' : List Txt} (hA : ∀ a ∈ A, a ∈ A') (hB : ∀ b ∈ B, b ∈ B') (h : CollisionIn H A B) :
+    CollisionIn H A' B' := by
+  obtain ⟨a, ha, b, hb, hne, he⟩ := h
+  exact ⟨a, hA a ha, b, hB b hb, hne, he⟩
+
 theorem hex64_length {c : Txt} (h : hex64 c = true) : c.length = 64 := by
   simp only [hex64, hexOfLength, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at h
   exact h.1
@@ -40,23 +70,25 @@ theorem seedInput_head (c : Nat) (p : Txt) : (seedInput c p).head? = some 'o' :=
 
 /-- A seed (the hash of a text that starts with the tag) against any chain over it. -/
 theorem nil_vs (hF : HashIsHex H) {ia ib : Txt} (hia : ia.head? = some 'o') {ys : List Txt}
-    (h : H ia = chain H (H ib) ys) : ([] = ys ∧ ia = ib) ∨ Collision H := by
+    (h : H ia = chain H (H ib) ys) : ([] = ys ∧ ia = ib) ∨ CollisionIn H (hashed H ia []) (hashed H ib ys) := by
   rcases List.eq_nil_or_concat ys with rfl | ⟨L, y, rfl⟩
   · by_cases e : ia = ib
     · exact Or.inl ⟨rfl, e⟩
-    · exact Or.inr ⟨ia, ib, e, h⟩
+    · exact Or.inr ⟨ia, by simp [hashed_nil], ib, by simp [hashed_nil], e, h⟩
   · rw [List.concat_eq_append, chain_snoc] at h
+    simp only [List.concat_eq_append]
     by_cases e : ia = chain H (H ib) L ++ y
     · exfalso
       exact hex_append_head y (chain_hex hF L (H ib) (hF ib)) (e ▸ hia)
-    · exact Or.inr ⟨ia, _, e, h⟩
+    · exact Or.inr ⟨ia, by simp [hashed_nil], _, hashed_last_mem ib L y, e, h⟩
 
-/-- Two chains over seeds with the same final link are the same chain, or the hash has a collision. -/
+/-- Two chains over seeds with the same final link are the same chain, or the hash maps two different texts that the two chains hash to one value: the two seed
+inputs, and for each chain the previous link and block hash of each of its blocks. -/
 theorem chain_inj (hF : HashIsHex H) :
     ∀ (n : Nat) (xs ys : List Txt) (ia ib : Txt), xs.length ≤ n →
       (∀ x ∈ xs, hex64 x = true) → (∀ y ∈ ys, hex64 y = true) →
       ia.head? = some 'o' → ib.head? = some 'o' →
-      chain H (H ia) xs = chain H (H ib) ys → (xs = ys ∧ ia = ib) ∨ Collision H := by
+      chain H (H ia) xs = chain H (H ib) ys → (xs = ys ∧ ia = ib) ∨ CollisionIn H (hashed H ia xs) (hashed H ib ys) := by
   intro n
   induction n with
   | zero =>
@@ -71,7 +103,7 @@ theorem chain_inj (hF : HashIsHex H) :
     · rcases List.eq_nil_or_concat ys with rfl | ⟨M, y, rfl⟩
       · rcases nil_vs hF hib h.symm with ⟨h1, _⟩ | hc
         · exact absurd h1.symm (by simp)
-        · exact Or.inr hc
+        · exact Or.inr hc.symm
       · simp only [List.concat_eq_append] at h hx hy hlen ⊢
         rw [chain_snoc, chain_snoc] at h
         unfold link at h
@@ -82,13 +114,21 @@ theorem chain_inj (hF : HashIsHex H) :
           rcases ih L M ia ib (by simp at hlen; omega) (fun z hz => hx z (by simp [hz]))
               (fun z hz => hy z (by simp [hz])) hia hib e1 with ⟨h1, h2⟩ | hc
           · exact Or.inl ⟨by rw [h1, e2], h2⟩
-          · exact Or.inr hc
-        · exact Or.inr ⟨_, _, e, h⟩
+          · exact Or.inr (hc.mono (hashed_mono ia L x) (hashed_mono ib M y))
+        · exact Or.inr ⟨_, hashed_last_mem ia L x, _, hashed_last_mem ib M y, e, h⟩
 
-/-- Same seed: the same final link means the same blocks, or a collision. -/
+/-- If the hash is injective, two chains with the same final link are the same chain. (The theorem above says which texts have to collide otherwise.) -/
+theorem chain_inj_of_injective (hF : HashIsHex H) (hinj : Function.Injective H) {xs ys : List Txt} {ia ib : Txt}
+    (hx : ∀ x ∈ xs, hex64 x = true) (hy : ∀ y ∈ ys, hex64 y = true) (hia : ia.head? = some 'o') (hib : ib.head? = some 'o')
+    (h : chain H (H ia) xs = chain H (H ib) ys) : xs = ys ∧ ia = ib := by
+  rcases chain_inj hF xs.length xs ys ia ib (Nat.le_refl _) hx hy hia hib h with h1 | ⟨a, _, b, _, hne, he⟩
+  · exact h1
+  · exact absurd (hinj he) hne
+
+/-- Same seed: the same final link means the same blocks, or two different texts that the two chains hash have one hash. -/
 theorem chain_cancel (hF : HashIsHex H) {ia : Txt} (hia : ia.head? = some 'o') {xs ys : List Txt}
     (hx : ∀ x ∈ xs, hex64 x = true) (hy : ∀ y ∈ ys, hex64 y = true)
-    (h : chain H (H ia) xs = chain H (H ia) ys) : xs = ys ∨ Collision H := by
+    (h : chain H (H ia) xs = chain H (H ia) ys) : xs = ys ∨ CollisionIn H (hashed H ia xs) (hashed H ia ys) := by
   rcases chain_inj hF xs.length xs ys ia ia (Nat.le_refl _) hx hy hia hia h with ⟨h1, _⟩ | hc
   · exact Or.inl h1
   · exact Or.inr hc
@@ -265,7 +305,7 @@ theorem inv_advance (hI : Inv H s) (h : advance H s a = some s') : Inv H s' := b
 
 
 theorem checkpoint_some (h : checkpoint H s count hashes record rest = some s') :
-    ∃ lg, s.log = some lg ∧ 2 ≤ count ∧ count = hashes.length ∧ (∀ x ∈ hashes, hex64 x = true) ∧ record ∈ s.records ∧
+    ∃ lg, s.log = some lg ∧ 2 ≤ count ∧ count = hashes.length ∧ (∀ x ∈ hashes, hex64 x = true) ∧ rest = true ∧ record ∈ s.records ∧
       record.number = lg.lastNumber + count ∧ record.link = some (chain H lg.lastLink hashes) ∧
       s' = { s with log := some { lg with lastNumber := lg.lastNumber + count, lastLink := chain H lg.lastLink hashes } } := by
   unfold checkpoint at h
@@ -276,12 +316,61 @@ theorem checkpoint_some (h : checkpoint H s count hashes record rest = some s') 
     split at h
     · rename_i hc
       simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true, windowAccepts] at hc
-      obtain ⟨h1, h2, h3, _, h5, h6, h7⟩ := hc
-      exact ⟨lg, rfl, h1, h2, h3, h5, h6, h7, (Option.some.inj h).symm⟩
+      obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := hc
+      exact ⟨lg, rfl, h1, h2, h3, h4, h5, h6, h7, (Option.some.inj h).symm⟩
+    · simp at h
+
+/-- D2, what `Checkpoint` accepts, for the log `lg`: it succeeds if and only if the other conditions hold and the record's stored link is the link recomputed over the
+supplied hashes from the log's last link; and then the new log ends at the window's last block, with that link. -/
+theorem checkpoint_iff (hl : s.log = some lg) :
+    checkpoint H s count hashes record rest = some s' ↔
+      ((2 ≤ count ∧ count = hashes.length ∧ (∀ x ∈ hashes, hex64 x = true) ∧ rest = true ∧ record ∈ s.records ∧
+          record.number = lg.lastNumber + count ∧ record.link = some (chain H lg.lastLink hashes)) ∧
+        s' = { s with log := some { lg with lastNumber := lg.lastNumber + count, lastLink := chain H lg.lastLink hashes } }) := by
+  constructor
+  · intro h
+    obtain ⟨lg', hl', h1, h2, h3, h4, h5, h6, h7, e⟩ := checkpoint_some h
+    rw [hl] at hl'
+    obtain rfl := Option.some.inj hl'
+    exact ⟨⟨h1, h2, h3, h4, h5, h6, h7⟩, e⟩
+  · rintro ⟨⟨h1, h2, h3, h4, h5, h6, h7⟩, rfl⟩
+    unfold checkpoint
+    simp only [hl]
+    split
+    · rfl
+    · rename_i hc
+      exfalso
+      apply hc
+      simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true, windowAccepts]
+      exact ⟨h1, h2, h3, h4, h5, h6, h7⟩
+
+/-- D2, a window whose record's stored link is not the link recomputed over its hashes is refused. -/
+theorem checkpoint_needs_link (hl : s.log = some lg) (h : record.link ≠ some (chain H lg.lastLink hashes)) :
+    checkpoint H s count hashes record rest = none := by
+  cases hc : checkpoint H s count hashes record rest with
+  | none => rfl
+  | some s' => exact absurd ((checkpoint_iff hl).mp hc).1.2.2.2.2.2.2 h
+
+theorem setChangeDelay_some (h : setChangeDelay s named = some s') : s' = s ∧ logNamed s named = true := by
+  unfold setChangeDelay at h
+  split at h
+  · rename_i hc
+    exact ⟨(Option.some.inj h).symm, hc⟩
+  · simp at h
+
+theorem addFoldKey_some (h : addFoldKey s fromBlock = some s') : s' = s ∧ ∃ lg, s.log = some lg ∧ lg.lastNumber < fromBlock := by
+  unfold addFoldKey at h
+  cases hl : s.log with
+  | none => simp [hl] at h
+  | some lg =>
+    simp only [hl] at h
+    split at h
+    · rename_i hc
+      exact ⟨(Option.some.inj h).symm, lg, rfl, of_decide_eq_true hc⟩
     · simp at h
 
 theorem inv_checkpoint (hI : Inv H s) (h : checkpoint H s count hashes record rest = some s') : Inv H s' := by
-  obtain ⟨lg, hl, h1, _, _, h5, h6, h7, rfl⟩ := checkpoint_some h
+  obtain ⟨lg, hl, h1, _, _, _, h5, h6, h7, rfl⟩ := checkpoint_some h
   refine ⟨fun hn => absurd (hI.pre hn).1 (by simp [hl]), fun l hl' => ?_⟩
   obtain ⟨r0, rest0, lg', g1, g2, g3, g4, g5, g6, g7, g8, g9, g10⟩ := hI.post l hl'
   rw [hl] at g6
@@ -337,6 +426,12 @@ theorem inv_step (hI : Inv H s) (h : step H s c = some s') : Inv H s' := by
       exact hI.program _ _
     · simp at h
   | checkpoint count hashes record rest => exact inv_checkpoint hI h
+  | setChangeDelay named =>
+    obtain ⟨rfl, _⟩ := setChangeDelay_some h
+    exact hI
+  | addFoldKey fromBlock =>
+    obtain ⟨rfl, _⟩ := addFoldKey_some h
+    exact hI
   | other =>
     simp only [step] at h
     obtain rfl := Option.some.inj h
@@ -410,7 +505,13 @@ theorem never_unset (h : step H s c = some s') (hc : s.hashChain.isSome = true) 
     · obtain rfl := Option.some.inj h; exact hc
     · simp at h
   | checkpoint count hashes record rest =>
-    obtain ⟨lg, _, _, _, _, _, _, _, rfl⟩ := checkpoint_some h
+    obtain ⟨lg, _, _, _, _, _, _, _, _, rfl⟩ := checkpoint_some h
+    exact hc
+  | setChangeDelay named =>
+    obtain ⟨rfl, _⟩ := setChangeDelay_some h
+    exact hc
+  | addFoldKey fromBlock =>
+    obtain ⟨rfl, _⟩ := addFoldKey_some h
     exact hc
   | other =>
     simp only [step] at h
@@ -453,6 +554,29 @@ theorem log_iff_chain (hr : Reachable H s) : s.log.isSome = true ↔ s.hashChain
       obtain ⟨r0, rest, lg, _, _, _, _, _, g6, _⟩ := hI.post l hh
       simp [g6]
 
+/-- `SetChangeDelay` keeps the log's first block, last block and last link, and from block N it succeeds only when the call names the log. -/
+theorem setChangeDelay_keeps_log (h : setChangeDelay s named = some s') :
+    s'.log = s.log ∧ (s.hashChain.isSome = true → named = true ∧ s.log.isSome = true) := by
+  obtain ⟨hs, hc⟩ := setChangeDelay_some h
+  refine ⟨by rw [hs], fun hh => ?_⟩
+  unfold logNamed at hc
+  cases hch : s.hashChain with
+  | none => simp [hch] at hh
+  | some l =>
+    cases named <;> cases hlg : s.log <;> simp [hch, hlg] at hc ⊢
+
+/-- `SetChangeDelay` before block N succeeds only when the call names no log. -/
+theorem setChangeDelay_before_n (h : setChangeDelay s named = some s') (hn : s.hashChain = none) : named = false := by
+  obtain ⟨_, hc⟩ := setChangeDelay_some h
+  unfold logNamed at hc
+  cases named <;> cases hlg : s.log <;> simp [hn, hlg] at hc ⊢
+
+/-- `AddFoldKey` keeps the log's first block, last block and last link, and succeeds only for a block above the log's last. -/
+theorem addFoldKey_keeps_log (h : addFoldKey s fromBlock = some s') :
+    s'.log = s.log ∧ ∃ lg, s.log = some lg ∧ lg.lastNumber < fromBlock := by
+  obtain ⟨hs, hlg⟩ := addFoldKey_some h
+  exact ⟨by rw [hs], hlg⟩
+
 end Ratchet
 
 /-! ## D2: the chain -/
@@ -471,10 +595,13 @@ theorem chain_links (hr : Reachable H s) (hc : s.hashChain = some l) :
   obtain ⟨r0, rest, lg, g1, g2, g3, g4, _⟩ := (inv_reachable hr).post l hc
   exact ⟨r0, rest, g1, g2, g3, g4⟩
 
-/-- D2, two accepted histories with the same final link have the same blocks in the same order (and the same seed text), or the hash has a collision. -/
+/-- D2, two accepted histories with the same final link have the same blocks in the same order (and the same seed text), or the hash maps two different texts that
+the two histories hash to one value: the two seed inputs, and for each history the previous link and block hash of each of its blocks. -/
 theorem histories_agree (hF : HashIsHex H) (h1 : Reachable H s1) (h2 : Reachable H s2) (hc1 : s1.hashChain = some l) (hc2 : s2.hashChain = some l) :
     ∃ r1 rest1 r2 rest2, chainRecs s1 = r1 :: rest1 ∧ chainRecs s2 = r2 :: rest2 ∧
-      ((hashesOf (r1 :: rest1) = hashesOf (r2 :: rest2) ∧ seedInput s1.chainId r1.parentHash = seedInput s2.chainId r2.parentHash) ∨ Collision H) := by
+      ((hashesOf (r1 :: rest1) = hashesOf (r2 :: rest2) ∧ seedInput s1.chainId r1.parentHash = seedInput s2.chainId r2.parentHash) ∨
+        CollisionIn H (hashed H (seedInput s1.chainId r1.parentHash) (hashesOf (r1 :: rest1)))
+          (hashed H (seedInput s2.chainId r2.parentHash) (hashesOf (r2 :: rest2)))) := by
   obtain ⟨r1, rest1, g1, _, g3, g4⟩ := chain_links h1 hc1
   obtain ⟨r2, rest2, f1, _, f3, f4⟩ := chain_links h2 hc2
   refine ⟨r1, rest1, r2, rest2, g1, f1, ?_⟩
@@ -486,11 +613,14 @@ theorem histories_agree (hF : HashIsHex H) (h1 : Reachable H s1) (h2 : Reachable
     obtain ⟨r, hr, rfl⟩ := hx; exact f3 r hr
   exact chain_inj hF _ _ _ _ _ (Nat.le_refl _) hx hy (seedInput_head _ _) (seedInput_head _ _) (g4.symm.trans f4)
 
-/-- D2, the same for one chain: the same chain id and the same final link give the same hash of block N-1 and the same blocks, or a collision. -/
+/-- D2, the same for one chain: the same chain id and the same final link give the same hash of block N-1 and the same blocks, or a collision among the texts the
+two histories hash. -/
 theorem histories_agree_same_chain (hF : HashIsHex H) (h1 : Reachable H s1) (h2 : Reachable H s2) (hid : s1.chainId = s2.chainId)
     (hc1 : s1.hashChain = some l) (hc2 : s2.hashChain = some l) :
     ∃ r1 rest1 r2 rest2, chainRecs s1 = r1 :: rest1 ∧ chainRecs s2 = r2 :: rest2 ∧
-      ((hashesOf (r1 :: rest1) = hashesOf (r2 :: rest2) ∧ r1.parentHash = r2.parentHash) ∨ Collision H) := by
+      ((hashesOf (r1 :: rest1) = hashesOf (r2 :: rest2) ∧ r1.parentHash = r2.parentHash) ∨
+        CollisionIn H (hashed H (seedInput s1.chainId r1.parentHash) (hashesOf (r1 :: rest1)))
+          (hashed H (seedInput s2.chainId r2.parentHash) (hashesOf (r2 :: rest2)))) := by
   obtain ⟨r1, rest1, r2, rest2, e1, e2, h⟩ := histories_agree hF h1 h2 hc1 hc2
   refine ⟨r1, rest1, r2, rest2, e1, e2, ?_⟩
   rcases h with ⟨ha, hb⟩ | hc
@@ -507,12 +637,16 @@ theorem window_iff (last : Txt) (hashes : List Txt) (stored : Option Txt) :
   simp [windowAccepts]
 
 /-- D2, a checkpoint that the chain accepts has exactly the hashes of the committed blocks it covers: the blocks after the log's last one, up to the
-window's last record, in order; or the hash has a collision. -/
+window's last record, in order; or the hash maps two different texts to one value, among the texts that the check and the committed chain hash: the seed input,
+then the previous link and block hash of each block, for the log's blocks followed by the window's hashes (what `Checkpoint` hashes, from the log's last link)
+against the committed blocks up to the record. -/
 theorem checkpoint_binds (hF : HashIsHex H) (hr : Reachable H s) (h : checkpoint H s count hashes record rest = some s') :
     ∃ r0 rest0 lg k, chainRecs s = r0 :: rest0 ∧ s.log = some lg ∧ record ∈ r0 :: rest0 ∧ record.number = r0.number + k ∧
-      (hashes = ((hashesOf (r0 :: rest0)).take (k + 1)).drop (lg.lastNumber + 1 - r0.number) ∨ Collision H) := by
+      (hashes = ((hashesOf (r0 :: rest0)).take (k + 1)).drop (lg.lastNumber + 1 - r0.number) ∨
+        CollisionIn H (hashed H (seedInput s.chainId r0.parentHash) ((hashesOf (r0 :: rest0)).take (lg.lastNumber + 1 - r0.number) ++ hashes))
+          (hashed H (seedInput s.chainId r0.parentHash) ((hashesOf (r0 :: rest0)).take (k + 1)))) := by
   have hI := inv_reachable hr
-  obtain ⟨lg, hl, h1, h2, h3, h5, h6, h7, -⟩ := checkpoint_some h
+  obtain ⟨lg, hl, h1, h2, h3, _, h5, h6, h7, -⟩ := checkpoint_some h
   cases hc : s.hashChain with
   | none => exact absurd (hl.symm.trans (hI.pre hc).1) (by simp)
   | some l =>

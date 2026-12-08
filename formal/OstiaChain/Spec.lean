@@ -1,5 +1,5 @@
 -- TRUSTED. A model of the chain's state machine in daml/src/Zk/Chain.daml (the template `ZkChain` and its checkpoint log), written to be read:
--- what `Advance`, `AddSeat`, `RemoveSeat`, `SetParties`, `SetProgram` and `Checkpoint` do to the fields that decide the hash chain, as a function that
+-- what `Advance`, `AddSeat`, `RemoveSeat`, `SetParties`, `SetProgram`, `SetChangeDelay`, `AddFoldKey` and `Checkpoint` do to the fields that decide the hash chain, as a function that
 -- either refuses (`none`) or gives the next state. Text is a list of characters, numbers are natural numbers, and the hash is an abstract function.
 -- The Daml tests replay the vector file this model writes (OstiaChain/Vectors.lean) against the real templates.
 namespace OstiaChain
@@ -36,9 +36,19 @@ def chain (seed : Txt) (hashes : List Txt) : Txt := hashes.foldl (link H) seed
 def windowAccepts (last : Txt) (hashes : List Txt) (stored : Option Txt) : Bool :=
   decide (stored = some (chain H last hashes))
 
-/-- The hypothesis "H is collision resistant", in the form that can be stated for a function on all text: it fails when two different texts have
-the same hash. A theorem that ends in `∨ Collision H` says a break of the hash is the only way to its other outcome. -/
-def Collision : Prop := ∃ a b : Txt, a ≠ b ∧ H a = H b
+/-- The texts a chain over `seed` hashes, one per block: the previous link and the block's hash, one text after the other (`link`). -/
+def chainInputs (seed : Txt) : List Txt → List Txt
+  | [] => []
+  | x :: xs => (seed ++ x) :: chainInputs (link H seed x) xs
+
+/-- Every text hashed to get the link over `hashes` from the seed that is the hash of `input`: `input` itself, then one text per block. -/
+def hashed (input : Txt) (hashes : List Txt) : List Txt := input :: chainInputs H (H input) hashes
+
+/-- The hypothesis "H is collision resistant", in the form that can be stated for the two sets of texts a theorem is about: it holds when two different texts, one
+from each set, have the same hash. (A collision among all texts, `∃ a b, a ≠ b ∧ H a = H b`, is no hypothesis at all: there are 2^256 outputs and infinitely many
+texts, so it always holds, and a theorem that ended in it would prove nothing.) A theorem that ends in `∨ CollisionIn H A B` says: unless the hash maps two
+different texts of `A` and `B`, the ones the two chains it is about actually hash, to one value, the result holds. -/
+def CollisionIn (A B : List Txt) : Prop := ∃ a ∈ A, ∃ b ∈ B, a ≠ b ∧ H a = H b
 
 /-- What `T.sha256` gives: 64 lowercase hex digits. -/
 def HashIsHex : Prop := ∀ t : Txt, hex64 (H t) = true
@@ -185,9 +195,23 @@ def checkpoint (s : State) (count : Nat) (hashes : List Txt) (record : Rec) (res
       some { s with log := some { lg with lastNumber := lg.lastNumber + count, lastLink := chain H lg.lastLink hashes } }
     else none
 
+/-- `SetChangeDelay` (also through `AcceptChangeDelay`, which exercises it): the delay is set on the chain and on the log in one transaction, so the log is
+archived and made again with its first block, its last block and its last link as they were (`withLog`). The log is named as `logNamed` says. The range of the
+delay (`delayInRange`) is outside the model, which accepts more than the code does. -/
+def setChangeDelay (s : State) (named : Bool) : Option State :=
+  if logNamed s named then some s else none
+
+/-- `AddFoldKey` (also through `AcceptFoldKey`, which exercises it): it is a choice of the log itself, so there must be a log, and the entry starts above the log's
+last block; the log is made again with its first block, its last block and its last link as they were. That the entry's three keys are 64 hex digits
+(`foldKeyOk`) is outside the model, which accepts more than the code does. The fold keys themselves are not modelled: `Checkpoint` reads them in its `rest`. -/
+def addFoldKey (s : State) (fromBlock : Nat) : Option State :=
+  match s.log with
+  | none => none
+  | some lg => if decide (lg.lastNumber < fromBlock) then some s else none
+
 /-- Every choice of `ZkChain` and `CheckpointLog` that is not above sets none of the modelled fields: `SetGasCap`, `AddContract`, `AddTwin`, `AddPin`,
-`ChangePin`, `SetChangeDelay`, `PauseLegs`, `UnpauseLegs`, `RenewPause`, `SetLegLimits` and the proposals, and `AddFoldKey` on the log. The model lets
-`other` always succeed, which only gives more behaviours than the code has. -/
+`ChangePin`, `PauseLegs`, `UnpauseLegs`, `RenewPause`, `SetLegLimits` and the proposals. The model lets `other` always succeed, which only gives more behaviours
+than the code has. (`SetChangeDelay` and `AddFoldKey` archive and make the log again, so each has a choice of its own.) -/
 inductive Choice
   | advance (a : AdvanceArgs)
   | addSeat (seat : Nat) (named : Bool)
@@ -195,6 +219,8 @@ inductive Choice
   | setParties (new : Nat) (named rest : Bool)
   | setProgram (vk root : Txt)
   | checkpoint (count : Nat) (hashes : List Txt) (record : Rec) (rest : Bool)
+  | setChangeDelay (named : Bool)
+  | addFoldKey (fromBlock : Nat)
   | other
 
 def step (s : State) : Choice → Option State
@@ -204,6 +230,8 @@ def step (s : State) : Choice → Option State
   | .setParties new named rest => setParties s new named rest
   | .setProgram vk root => setProgram s vk root
   | .checkpoint count hashes record rest => checkpoint H s count hashes record rest
+  | .setChangeDelay named => setChangeDelay s named
+  | .addFoldKey fromBlock => addFoldKey s fromBlock
   | .other => some s
 
 /-- The states a chain can be in: the one `ChainProposal.Accept` makes, and what any choice does to a state it can be in. -/

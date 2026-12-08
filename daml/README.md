@@ -387,7 +387,7 @@ cd daml
 ./check-vectors.sh     # the hash chain's vector file and its Daml test agree
 ```
 
-`test.sh` also replays `vectors/zk-chain-v1.json` against the real `ZkChain` and `CheckpointLog` (`test/src/Zk/ChainModelTest.daml`): 23 traces of choices (blocks with and without a proof hash, seats, program keys, party changes, checkpoints, pauses) that a Lean model of the chain (`../formal/OstiaChain`) makes, each step with whether the chain takes it and what it holds afterwards. The data of the test (`test/src/Zk/ChainModelVectors.daml`) is made from the file by the same model, and the file's SHA-256 is `ZK_CHAIN_VECTORS_SHA256` in `PINS` ([`../formal/README.md`](../formal/README.md)).
+`test.sh` also replays `vectors/zk-chain-v1.json` against the real `ZkChain` and `CheckpointLog` (`test/src/Zk/ChainModelTest.daml`): 31 traces of choices (blocks with and without a proof hash, among them blocks whose hash is not lowercase hex, seats, program keys, party changes, change delays, fold keys, checkpoints, pauses) that a Lean model of the chain (`../formal/OstiaChain`) makes, each step with whether the chain takes it and what it holds afterwards. The data of the test (`test/src/Zk/ChainModelVectors.daml`) is made from the file by the same model, and the file's SHA-256 is `ZK_CHAIN_VECTORS_SHA256` in `PINS` ([`../formal/README.md`](../formal/README.md)).
 
 CI (`.github/workflows/daml.yml`) does both on a GitHub runner. It downloads the release bundle for the SDK version in `daml.yaml`, checks it against the publisher's SHA256 for that file (pinned in the workflow, so a new SDK version needs a new hash), unpacks it and installs it with `dpm bootstrap`.
 
