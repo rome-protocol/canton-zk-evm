@@ -480,7 +480,7 @@ class Checkpointer:
         w["busy" if busy else "fails"] = w.get("busy" if busy else "fails", 0) + 1
         w["next_try"] = self.clock() + min(RETRY_START * 2 ** (w["fails"] + w.get("busy", 0) - 1), RETRY_MAX)
         print(f"checkpoint: window {w['first']} {'waits for the prover' if busy else 'failed'} ({w['busy'] if busy else w['fails']}): {why[:300]}", file=sys.stderr, flush=True)
-        if w["fails"] >= ALARM_FAILS:
+        if not busy and w["fails"] >= ALARM_FAILS:   # a capacity refusal never rewrites the reason of a real failure
             self.alarm(f"window-{w['first']}", why[:300])
 
     def done(self, w: dict) -> None:
@@ -525,7 +525,7 @@ class Checkpointer:
         if setup:   # the fold setup of the window's key; the zisk bin dir goes first on PATH
             env.update(setup)
             if "PATH" in setup:
-                env["PATH"] = setup["PATH"] + os.pathsep + os.environ.get("PATH", "")
+                env["PATH"] = os.pathsep.join(x for x in (setup["PATH"], os.environ.get("PATH", "")) if x)
         if self.lock:   # a leaf that waits for the lock goes first: a fold starts only when none does
             waited = 0.0
             while ProverLock.leaf_waiting(self.lock) and waited < GATE_WAIT:
@@ -618,7 +618,7 @@ class Checkpointer:
     def wait_for_commit(self, last: int, limit: "float | None" = None) -> bool:
         """After an answer that says nothing, the command may still commit: read the log, in short sleeps up to `limit` (default `unknown_wait`), until it covers block `last`."""
         limit = self.unknown_wait if limit is None else limit
-        waited = 0.0
+        waited, deadline = 0.0, self.clock() + limit   # slow log reads count too: the wait ends by the clock, not only by the sleeps
         while True:
             try:
                 again = self.canton.log()
@@ -626,7 +626,7 @@ class Checkpointer:
                 again = None   # the ledger is slow too: keep waiting
             if again is not None and again["lastNumber"] >= last:
                 return True
-            if waited >= limit:
+            if waited >= limit or self.clock() >= deadline:
                 return False
             self.sleep(UNKNOWN_POLL)
             waited += UNKNOWN_POLL
@@ -664,7 +664,7 @@ class Checkpointer:
         try:
             self.canton.submit(log["cid"], argument, f"ostia-cp-{log['chainId']}-{first}-{len(window)}")
         except Refused as e:
-            if "CONTRACT_NOT_FOUND" not in str(e) or not self.wait_for_commit(last, 0):   # that answer after a late commit: the window is in
+            if not self.wait_for_commit(last, 0):   # a log that covers the window means it committed, whatever the refusal said
                 self.fail(w, f"Canton refused the checkpoint: {e}")
                 return
         except Unknown as e:

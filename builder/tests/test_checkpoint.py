@@ -733,6 +733,37 @@ class LateCommit(Case):
         self.assertGreaterEqual(sum(slept), cp.UNKNOWN_WAIT - cp.UNKNOWN_POLL)
         self.assertLessEqual(sum(slept), cp.UNKNOWN_WAIT + cp.UNKNOWN_POLL)
 
+    def test_slow_log_reads_count_against_the_wait(self):
+        c = self.ready()
+        self.canton.late_unknown = 10 ** 6
+        orig = self.canton.log
+        reads = []
+        def log():
+            reads.append(1)
+            self.clock.t += 10   # each read of the log takes 10 seconds
+            return orig()
+        self.canton.log = log
+        t0 = self.clock.t
+        self.run_grow(c)
+        self.assertEqual(c.state["windows"][0]["fails"], 1)
+        self.assertLess(self.clock.t - t0, cp.UNKNOWN_WAIT + 60, "the wait ran past its bound")
+        self.assertLess(len(reads), 30)
+
+    def test_a_refusal_of_any_kind_that_meets_a_covering_log_is_a_commit(self):
+        c = self.ready()
+        self.canton.refuse = ["HTTP 409: DUPLICATE_COMMAND"]
+        orig = self.canton.submit
+        def submit(*a):
+            try:
+                orig(*a)
+            except cp.Refused:
+                self.canton.commit(N, 12)   # the first command finished meanwhile
+                raise
+        self.canton.submit = submit
+        err = self.run_grow(c)
+        self.assertEqual(c.state["windows"][0]["first"], N + 12)
+        self.assertIn(f"blocks {N}..{N + 11} covered", err)
+
     def test_the_wait_is_a_setting(self):
         slept = []
         c = self.ready(sleep=slept.append, unknown_wait=10)
@@ -774,6 +805,19 @@ class LateCommit(Case):
         self.assertEqual(self.canton.submits, [], "a Checkpoint was sent for a window the log already covers")
         self.assertIn(f"blocks {N}..{N + 11} covered", err)
         self.assertEqual([w["first"] for w in c.state["windows"]], [N + 12])
+
+    def test_a_log_that_is_not_where_the_window_starts_sends_nothing_and_fails_nothing(self):
+        c = self.ready()
+        orig = self.fold.run
+        def run(argv, env, timeout):
+            out = orig(argv, env, timeout)
+            if len(self.fold.calls) == 11:
+                self.canton.last = N - 3   # the log is behind the window
+            return out
+        c.run = run
+        self.run_grow(c)
+        self.assertEqual(self.canton.submits, [])
+        self.assertEqual(c.state["windows"][0]["fails"], 0)
 
     def test_the_log_read_before_the_submit_names_the_contract(self):
         c = self.ready()
@@ -868,6 +912,21 @@ class CapacityRefusal(Case):
         self.assertEqual(c.state["alarms"], {})
         self.assertFalse(any("ALARM" in a for a in self.alarms))
 
+    def test_a_capacity_refusal_keeps_the_text_of_a_real_failure_alarm(self):
+        c = self.started()
+        self.fold.fail, self.fold.fail_text = 2, "the fold command failed: cuda error"
+        self.grow(c)
+        self.clock.t += 61
+        self.grow(c)
+        name = f"window-{c.state['windows'][0]['first']}"
+        self.assertIn("cuda error", c.state["alarms"][name])
+        self.fold.fail, self.fold.fail_text = 99, self.TEXT
+        self.clock.t += 200
+        self.grow(c)
+        self.assertEqual(c.state["windows"][0]["fails"], 2)
+        self.assertIn("cuda error", c.state["alarms"][name])
+        self.assertNotIn("capacity", c.state["alarms"][name])
+
     def test_after_a_capacity_refusal_the_fold_goes_through_and_the_counters_reset(self):
         c = self.started()
         self.fold.fail, self.fold.fail_text = 2, self.TEXT
@@ -955,6 +1014,41 @@ class FoldSetups(Case):
         setups = cp.parse_fold_setups({"3d62a222": {"zisk_dir": "/short"}, "3d62a222" + "00" * 28: {"zisk_dir": "/full"}})
         self.assertEqual(cp.setup_for(setups, self.K2)["ZISK_DIR"], "/full")
         self.assertIsNone(cp.setup_for(setups, {**self.K2, "programVK": "44" * 32}))
+
+    def run_main(self, argv, setups=None, **env):
+        e = {"CZE_LEDGER_USER": "u", "CZE_BUILDER_PARTY": "builder::1220" + "ab" * 32, **env}
+        saved = dict(os.environ)
+        os.environ.pop("CZE_FOLD_SETUPS", None)
+        os.environ.update(e)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(saved)))
+        made = {}
+        class Fake:
+            def __init__(me, *a, **k):
+                made.update(k)
+            def pass_(me):
+                pass
+        orig = cp.Checkpointer
+        cp.Checkpointer = Fake
+        try:
+            with redirect_stderr(io.StringIO()):
+                code = cp.main(["once", "--fold-cmd", "x", "--archive-put-cmd", "y", "--work-dir", str(self.dir / "w"), *argv])
+        finally:
+            cp.Checkpointer = orig
+        return code, made
+
+    def test_main_hands_the_setups_and_the_wait_to_the_checkpointer(self):
+        f = self.dir / "setups.json"
+        f.write_text(json.dumps(self.SETUPS))
+        code, made = self.run_main(["--unknown-wait", "7"], CZE_FOLD_SETUPS=str(f))
+        self.assertEqual(code, 0)
+        self.assertEqual(made["unknown_wait"], 7)
+        self.assertEqual(made["fold_setups"], cp.parse_fold_setups(self.SETUPS))
+        code, made = self.run_main([])
+        self.assertEqual((made["unknown_wait"], made["fold_setups"]), (cp.UNKNOWN_WAIT, {}))
+
+    def test_a_negative_wait_stops_the_start(self):
+        code, made = self.run_main(["--unknown-wait", "-1"])
+        self.assertEqual((code, made), (1, {}))
 
     def test_a_bad_setup_file_stops_the_start(self):
         f = self.dir / "bad.json"
