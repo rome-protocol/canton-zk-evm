@@ -480,7 +480,7 @@ theorem with_length_spec (short : Std.U8) (payload : Slice Std.U8) (hs : short.v
     step*
     all_goals first
       | (rcases hs with hs | hs <;> scalar_tac)
-      | (have := congrArg List.length hsz1; simpa [bs] using this)
+      | (have := congrArg List.length hsz1; simpa [bs, Slice.length] using this)
       | (simp_all [bs, lenHeader_long h56, alloc.vec.Vec.deref]; try omega)
 
 /-! ## Reading an item -/
@@ -575,9 +575,8 @@ theorem string_spec (b : Slice Std.U8) (h : b.length + 9 ≤ Std.Usize.max) :
     by_cases hx : x.val < 128
     · have : x < 128#u8 := by simpa [UScalar.lt_equiv] using hx
       simp only [this, if_true]
-      refine WP.spec_bind (alloc.vec.Vec.push_spec (alloc.vec.Vec.new Std.U8) x (by simp; scalar_tac)) ?_
+      refine WP.spec_mono (alloc.vec.Vec.push_spec (alloc.vec.Vec.new Std.U8) x (by simp; scalar_tac)) ?_
       intro v hv
-      simp only [WP.spec_ok]
       simp [hv, bs, ha, encStr, hx]
     · have : ¬ x < 128#u8 := by simpa [UScalar.lt_equiv] using hx
       simp only [this, if_false]
