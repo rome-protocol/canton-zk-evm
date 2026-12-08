@@ -39,3 +39,10 @@ description = "Two crate names in the dependency list of libcrux-ml-dsa in the l
 condition = "AND"
 paths = ['''(guest/mldsa|guest/rules|guest/bin/guests/stateless-validator-reth|node)/Cargo\.lock''']
 regexes = ['''libcrux-sha3''']
+
+[[allowlists]]
+description = "Crate names in Cargo lockfiles: the keyword is the dependency libcrux-secrets and the match is the next crate's name, not a secret"
+condition = "AND"
+paths = ['''(^|/)Cargo\.lock$''']
+regexTarget = "match"
+regexes = ['''^libcrux-secrets",\s+"libcrux-[a-z0-9-]+"$''']
