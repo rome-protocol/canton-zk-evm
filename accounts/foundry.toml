@@ -43,7 +43,7 @@ compilation_restrictions = [
   { paths = "lib/nexus/contracts/lib/NonceLib.sol", via_ir = true, evm_version = "prague", min_optimizer_runs = 777, max_optimizer_runs = 777 },
   { paths = "lib/nexus/contracts/lib/local/LocalCallDataParserLib.sol", via_ir = true, evm_version = "prague", min_optimizer_runs = 777, max_optimizer_runs = 777 },
 ]
-fs_permissions = [{ access = "read", path = "../guest/mldsa/vectors" }, { access = "read", path = "out" }, { access = "read", path = "PINS" }]
+fs_permissions = [{ access = "read", path = "../guest/mldsa/vectors" }, { access = "read", path = "test/vectors" }, { access = "read", path = "out" }, { access = "read", path = "PINS" }]
 
 [fuzz]
 runs = 256

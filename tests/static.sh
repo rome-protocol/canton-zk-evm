@@ -34,6 +34,9 @@ for k in FORMAL_LEAN_LINUX_AMD64_SHA256 FORMAL_AENEAS_LINUX_AMD64_SHA256; do [[ 
 grep -qF "rev = \"$FORMAL_AENEAS_COMMIT\"" "$ROOT/formal/lakefile.toml" || fail "formal/lakefile.toml does not require Aeneas at FORMAL_AENEAS_COMMIT"
 (cd "$ROOT" && sha256sum -c --quiet formal/OstiaMldsa/SOURCE) || fail "guest/mldsa/src/lib.rs changed: translate it again and redo the proof (formal/README.md)"
 (cd "$ROOT" && sha256sum -c --quiet formal/OstiaSelect/SOURCE) || fail "sidecar/src/select.rs changed: translate it again and redo the proof (formal/README.md)"
+(cd "$ROOT" && sha256sum -c --quiet formal/OstiaValidator/SOURCE) || fail "accounts/src/PqValidator.sol changed: read the model again, and redo the proof and the vectors (formal/README.md)"
+[[ ${VALIDATOR_AUTHORITY_VECTORS_SHA256:-} =~ ^[0-9a-f]{64}$ ]] || fail "VALIDATOR_AUTHORITY_VECTORS_SHA256 is missing from PINS or is not a SHA-256"
+[ "$(sha256sum "$ROOT/accounts/test/vectors/validator-authority.json" | cut -d' ' -f1)" = "$VALIDATOR_AUTHORITY_VECTORS_SHA256" ] || fail "accounts/test/vectors/validator-authority.json is not the pinned VALIDATOR_AUTHORITY_VECTORS_SHA256 (formal/OstiaValidator/Vectors.lean writes it)"
 # What prover/install.sh installs is pinned by content: the installer, the toolchain, the release binaries and the proving key by SHA-256,
 # every file the key unpacks to by a list, our PLONK key by the SHA-256 of its five files, the Node packages it is built with
 # by a tree digest, and the ptau it is built on by its published blake2b-512 and a SHA-256.
