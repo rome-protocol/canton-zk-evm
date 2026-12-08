@@ -1,9 +1,9 @@
 name: formal
 
-# The Lean proof of the ML-DSA core (formal/README.md): translate guest/mldsa again with the pinned Charon and Aeneas and require the
-# committed translation, build every proof, require the axiom list, check the vector files against the spec.
-# The job runs on every pull request and every push to main, and decides inside whether the change touches what the proof is about
-# (formal/, guest/mldsa/, PINS, this file): a skipped proof is a passing job, so `proof` can be a required check.
+# The Lean proofs of the ML-DSA core and of the sidecar's choice of a key (formal/README.md): translate guest/mldsa and
+# sidecar/src/select.rs again with the pinned Charon and Aeneas and require the committed translations, build every proof, require the axiom lists,
+# check the vector files against the spec. The job runs on every pull request and every push to main, and decides inside whether the change
+# touches what the proofs are about: a skipped proof is a passing job, so `proof` can be a required check.
 on:
   pull_request:
   push:
@@ -26,7 +26,7 @@ jobs:
           # Without a usable base (a new branch, a base that cannot be fetched) the proof runs.
           run=true
           if [[ $BASE =~ ^[0-9a-f]{40}$ && ! $BASE =~ ^0+$ ]] && git fetch --no-tags --depth=1 origin "$BASE"; then
-            if git diff --name-only "$BASE" HEAD | grep -qE '^(formal/|guest/mldsa/|PINS$|\.github/workflows/formal\.yml$)'; then
+            if git diff --name-only "$BASE" HEAD | grep -qE '^(formal/|guest/mldsa/|sidecar/src/select\.rs$|sidecar/vectors/|PINS$|\.github/workflows/formal\.yml$)'; then
               echo "the change touches the proof"
             else
               echo "the change does not touch the proof: skipped"

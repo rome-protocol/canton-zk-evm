@@ -1,0 +1,10 @@
+[package]
+name = "ostia-select"
+description = "sidecar/src/select.rs as a crate of its own, for Charon to read (formal/README.md). It has no code of its own."
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+# Its own workspace, like guest/mldsa, so that Charon reads this crate alone.
+[workspace]

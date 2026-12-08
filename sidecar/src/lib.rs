@@ -19,6 +19,7 @@ pub mod http;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod put;
 pub mod rlp;
+pub mod select;
 pub mod source;
 pub mod stark;
 #[cfg(not(target_arch = "wasm32"))]
@@ -26,9 +27,11 @@ pub mod store;
 pub mod trie;
 
 pub use fold::verify_fold;
+pub use select::{Class, Key, Kind, Release, MAX_KEYS};
 pub use source::{MemorySource, NoSource, ProofSource};
 pub use stark::StarkFacts;
 
+use select::{KeysError, RangeVerdict};
 use sha2::Sha256;
 use sha3::{Digest, Keccak256};
 
@@ -52,16 +55,6 @@ pub fn unhex(s: &str) -> Option<Vec<u8>> {
 
 pub fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
-}
-
-/// The ZisK release a chain's proofs were made with. It picks the verifying key the proof is
-/// checked under. There is no default: a deployment names its release (a missing release is an
-/// error, not a guess).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Release {
-    V1_3_1,
-    V1_3_2,
-    V1_4_0,
 }
 
 impl Release {
@@ -118,47 +111,6 @@ type StarkCheck = fn(&[u8]) -> Result<StarkFacts, &'static str>;
 /// A proof check for a fold: the 64 outputs a fold states under the fold root, or the reason it is refused.
 type FoldCheck = fn(&[u8], &[u8; 32]) -> Result<zk_fold::Outputs, &'static str>;
 
-/// The most keys one sidecar lists: a PLONK range, a STARK range and a fold range for each of the
-/// program switches a chain goes through, with room to spare.
-pub const MAX_KEYS: usize = 8;
-
-/// What a key's proofs are: a block proved with the wrapped PLONK proof, a block proved with a
-/// STARK, or a window of blocks proved by a folded STARK. The first two are the leaf kinds.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Kind {
-    /// The wrapped PLONK proof, checked by `verify` and `verify2`.
-    Plonk,
-    /// A STARK of one block, checked by `verify3`.
-    Stark,
-    /// A folded STARK of a window of blocks, under the fold circuit's root.
-    Fold {
-        /// The verifying key of the fold circuit.
-        fold_root: [u8; 32],
-    },
-}
-
-/// One program the sidecar accepts proofs of: its key, the root of the ZisK release's final
-/// circuit, the release, and the blocks it is valid for. The release picks the PLONK key the proof
-/// is checked under; the program key and root are the pins the proof must carry. A key valid for
-/// all blocks (the default) is accepted whatever the block's number; one with a range is accepted
-/// only for the blocks in it, so a program switch at block N lists the old key `..N` and the new
-/// one `N..`, and a block proven under the key that does not belong to its number is refused.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Key {
-    /// The key of the program whose proofs are accepted.
-    pub program_vk: [u8; 32],
-    /// The root of the ZisK release's final circuit.
-    pub root_c: [u8; 32],
-    /// The ZisK release the proofs are made with.
-    pub release: Release,
-    /// What the proofs are: PLONK (the default), STARK or a fold.
-    pub kind: Kind,
-    /// The first block number the key is valid for.
-    pub first_block: u64,
-    /// The block number the key is no longer valid from (exclusive); none means it has no end.
-    pub until_block: Option<u64>,
-}
-
 impl Key {
     /// A PLONK key valid for every block.
     pub fn new(program_vk: [u8; 32], root_c: [u8; 32], release: Release) -> Key {
@@ -189,16 +141,6 @@ impl Key {
         }
     }
 
-    /// Whether the key names a block range.
-    pub fn has_range(&self) -> bool {
-        self.first_block != 0 || self.until_block.is_some()
-    }
-
-    /// Whether the key is a leaf kind (PLONK or STARK).
-    pub fn is_leaf(&self) -> bool {
-        !matches!(self.kind, Kind::Fold { .. })
-    }
-
     /// The same key, valid from block `first` on.
     pub fn from_block(self, first: u64) -> Key {
         Key {
@@ -213,11 +155,6 @@ impl Key {
             until_block: Some(until),
             ..self
         }
-    }
-
-    /// Whether the key is valid for block `number`.
-    pub fn covers(&self, number: u64) -> bool {
-        number >= self.first_block && self.until_block.is_none_or(|u| number < u)
     }
 
     /// A key from `<programVK>:<rootC>:<release>[@<from>..<until>]`: 64 lowercase hex digits each
@@ -318,6 +255,35 @@ pub struct Config {
     fold_override: Option<FoldCheck>,
 }
 
+/// The refusal text for what `select::check_keys` found wrong with `keys`.
+fn keys_error(keys: &[Key], error: KeysError) -> String {
+    let vk = |i: usize| hex(&keys[i].program_vk);
+    match error {
+        KeysError::Empty => "no key given".to_string(),
+        KeysError::TooMany => format!("{} keys given, at most {MAX_KEYS}", keys.len()),
+        KeysError::NotStarkRelease(i) => format!(
+            "program key {} has a STARK or fold kind under ZisK {}, and only 1.4.0 has a STARK check",
+            vk(i),
+            keys[i].release.name()
+        ),
+        KeysError::Duplicate(i) => format!("program key {} is listed twice", vk(i)),
+        KeysError::NoRange(i) => format!(
+            "program key {} has no block range, and a list of more than one kind of key (or with a fold key) gives every key one",
+            vk(i)
+        ),
+        KeysError::Overlap(i, j) => format!(
+            "the block ranges of {} {} and {} overlap",
+            if keys[j].is_leaf() { "program keys" } else { "fold keys" },
+            vk(i),
+            vk(j)
+        ),
+        KeysError::FoldOutside(i) => format!(
+            "the block range of the fold key of program key {} is not inside one STARK range with the same program key and root",
+            vk(i)
+        ),
+    }
+}
+
 impl Config {
     /// The pins of a chain whose proofs are made with `release`.
     pub fn for_release(program_vk: [u8; 32], root_c: [u8; 32], release: Release) -> Config {
@@ -342,84 +308,7 @@ impl Config {
     ///    block, which is how a sidecar is started before a switch. A list that mixes kinds gives
     ///    every entry a range.
     pub fn with_keys(keys: Vec<Key>) -> Result<Config, String> {
-        if keys.is_empty() {
-            return Err("no key given".to_string());
-        }
-        if keys.len() > MAX_KEYS {
-            return Err(format!("{} keys given, at most {MAX_KEYS}", keys.len()));
-        }
-        for (i, k) in keys.iter().enumerate() {
-            if k.kind != Kind::Plonk && k.release != Release::V1_4_0 {
-                return Err(format!(
-                    "program key {} has a STARK or fold kind under ZisK {}, and only 1.4.0 has a STARK check",
-                    hex(&k.program_vk),
-                    k.release.name()
-                ));
-            }
-            if keys[..i]
-                .iter()
-                .any(|o| o.program_vk == k.program_vk && o.kind == k.kind)
-            {
-                return Err(format!(
-                    "program key {} is listed twice",
-                    hex(&k.program_vk)
-                ));
-            }
-        }
-        let has = |f: fn(&Key) -> bool| keys.iter().any(f);
-        let (plonk, stark, fold) = (
-            has(|k| k.kind == Kind::Plonk),
-            has(|k| k.kind == Kind::Stark),
-            has(|k| matches!(k.kind, Kind::Fold { .. })),
-        );
-        if usize::from(plonk) + usize::from(stark) + usize::from(fold) > 1 || fold {
-            if let Some(k) = keys.iter().find(|k| !k.has_range()) {
-                return Err(format!(
-                    "program key {} has no block range, and a list of more than one kind of key (or with a fold key) gives every key one",
-                    hex(&k.program_vk)
-                ));
-            }
-        }
-        // Half-open ranges [first, until), an open end being infinite.
-        let end = |k: &Key| k.until_block.map_or(u128::MAX, u128::from);
-        let overlap = |a: &Key, b: &Key| {
-            u128::from(a.first_block) < end(b) && u128::from(b.first_block) < end(a)
-        };
-        let overlapping = |what: &str, group: Vec<&Key>| -> Result<(), String> {
-            if !group.iter().any(|k| k.has_range()) {
-                return Ok(());
-            }
-            for (i, k) in group.iter().enumerate() {
-                if let Some(o) = group[..i].iter().find(|o| overlap(o, k)) {
-                    return Err(format!(
-                        "the block ranges of {what} {} and {} overlap",
-                        hex(&o.program_vk),
-                        hex(&k.program_vk)
-                    ));
-                }
-            }
-            Ok(())
-        };
-        overlapping(
-            "program keys",
-            keys.iter().filter(|k| k.is_leaf()).collect(),
-        )?;
-        overlapping("fold keys", keys.iter().filter(|k| !k.is_leaf()).collect())?;
-        for f in keys.iter().filter(|k| !k.is_leaf()) {
-            let inside = keys.iter().any(|s| {
-                s.kind == Kind::Stark
-                    && s.program_vk == f.program_vk
-                    && s.root_c == f.root_c
-                    && s.first_block <= f.first_block
-                    && end(f) <= end(s)
-            });
-            if !inside {
-                return Err(format!(
-                    "the block range of the fold key of program key {} is not inside one STARK range with the same program key and root",
-                    hex(&f.program_vk)
-                ));
-            }
-        }
+        select::check_keys(&keys).map_err(|error| keys_error(&keys, error))?;
         Ok(Config {
             keys,
             check_override: None,
@@ -442,8 +331,8 @@ impl Config {
     }
 
     /// Whether a listed key of `kind` covers block `number`.
-    fn covered_by(&self, kind: Kind, number: u64) -> bool {
-        self.keys_of(kind).any(|k| k.covers(number))
+    fn covered_by(&self, class: Class, number: u64) -> bool {
+        select::covered_by(&self.keys, class, number)
     }
 
     fn check(&self, release: Release, abi: &[u8]) -> Result<bool, zk_verifier::Error> {
@@ -576,12 +465,11 @@ pub fn stark_block(cfg: &Config, bytes: &[u8]) -> Result<(Key, [u8; 32]), &'stat
         return Err(stark::WRAPPED);
     }
     let facts = cfg.check_stark(bytes)?;
-    let key = cfg
-        .keys_of(Kind::Stark)
-        .find(|k| facts.program_vk == k.program_vk && facts.root_c == k.root_c)
+    let at = select::pinned(&cfg.keys, Class::Stark, &facts.program_vk, &facts.root_c)
         .ok_or(OTHER_PROGRAM)?;
     let hash = committed_hash(&facts.public_values).ok_or(NO_BLOCK_HASH)?;
-    Ok((*key, hash))
+    // `pinned` returns a place in the list (`pinned_spec` in formal/OstiaSelect/Proofs.lean).
+    Ok((cfg.keys[at], hash))
 }
 
 /// What a proof file states, for `proof-facts`: `ok <programVK> <rootC> <blockHash>`, or
@@ -641,7 +529,7 @@ fn check_fields(
                 .get(832..)
                 .and_then(committed_hash)
                 .and_then(|hash| block::check(&hash, &header, &txs).ok())
-                .is_some_and(|b| cfg.covered_by(Kind::Stark, b.number));
+                .is_some_and(|b| cfg.covered_by(Class::Stark, b.number));
             return Err(if in_stark { PLONK_IN_STARK } else { reason });
         }
         Err(reason) => return Err(reason),
@@ -649,12 +537,10 @@ fn check_fields(
     let b = block::check(&hash, &header, &txs)?;
     // The key must be the one that belongs to this block: the header's number is committed by the
     // proof (the proof fixes the block hash, and the header hashes to it).
-    if !key.covers(b.number) {
-        return Err(if cfg.covered_by(Kind::Stark, b.number) {
-            PLONK_IN_STARK
-        } else {
-            KEY_NOT_VALID
-        });
+    match select::range_check(&cfg.keys, &key, Class::Stark, b.number) {
+        RangeVerdict::Covered => {}
+        RangeVerdict::InOther => return Err(PLONK_IN_STARK),
+        RangeVerdict::NotValid => return Err(KEY_NOT_VALID),
     }
     Ok(answer(&key, &hash, &b))
 }
@@ -749,12 +635,10 @@ fn verify3_line(
         .ok_or("the proof does not match its hash")?;
     let (key, hash) = stark_block(cfg, &proof)?;
     let b = block::check(&hash, &header, &txs)?;
-    if !key.covers(b.number) {
-        return Err(if cfg.covered_by(Kind::Plonk, b.number) {
-            PLAIN_IN_PLONK
-        } else {
-            KEY_NOT_VALID
-        });
+    match select::range_check(&cfg.keys, &key, Class::Plonk, b.number) {
+        RangeVerdict::Covered => {}
+        RangeVerdict::InOther => return Err(PLAIN_IN_PLONK),
+        RangeVerdict::NotValid => return Err(KEY_NOT_VALID),
     }
     Ok(answer(&key, &hash, &b))
 }
