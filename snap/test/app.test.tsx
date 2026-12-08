@@ -73,7 +73,7 @@ function harness(): Harness {
           const run = h.app.input({ type: "ButtonClickEvent", name: "approve-send" }, id);
           if (h.closeDuringSend) { alive.delete(id); } // the person closes the dialog by hand: its interface is gone
           await run;
-          if (alive.has(id)) await h.app.input({ type: "ButtonClickEvent", name: "close-dialog" }, id);
+          if (alive.has(id)) { const r = alive.get(id)!; alive.delete(id); r(); } // the person presses MetaMask's Close: the dialog resolves and its interface is deleted
           else return;
         } else if (who === "reject") await h.app.input({ type: "ButtonClickEvent", name: "reject-send" }, id);
         else { alive.delete(id); return; }
@@ -364,7 +364,7 @@ describe("step 3: send", () => {
     expect(hasButton(confirm!.ui, "approve-send")).toBe(true);
     expect(hasButton(confirm!.ui, "reject-send")).toBe(true);
     expect(rest.map((x) => x.ctx.view)).toEqual(["busy", "busy", "done"]);
-    expect(hasButton(rest[rest.length - 1]!.ui, "close-dialog")).toBe(true);
+    expect(find(rest[rest.length - 1]!.ui as never, (e) => e.type === "Button")).toHaveLength(0); // MetaMask's own Close is the only button
     expect(text(rest[rest.length - 1]!)).toMatch(/Sent/);
   });
 
@@ -549,7 +549,7 @@ describe("step 3: send", () => {
     h.fake.st.sendError = { message: "rate limit exceeded", code: -32005 };
     const s = await send(h, {});
     expect(text(s)).toMatch(/60 an hour and 20 at once/);
-    expect(hasButton(s!.ui, "close-dialog")).toBe(true);
+    expect(find(s!.ui as never, (e) => e.type === "Button")).toHaveLength(0);
   });
 
   it("does not call a limit met while reading the send limit: a failed read says the network could not be read", async () => {

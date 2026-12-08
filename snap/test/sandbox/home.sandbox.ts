@@ -51,7 +51,7 @@ async function press(ui: Ui, name: string): Promise<Ui> {
   return latest ?? ui;
 }
 
-/** Presses Review and send and plays the person in the send dialog: the Snap opens it as a dialog of its own, the person presses Approve or Reject, and (after Approve) Done. Gives the dialog's screens as they were shown. */
+/** Presses Review and send and plays the person in the send dialog: the Snap opens it as a dialog of its own, the person presses Approve or Reject, and (after Approve) Close. Gives the dialog's screens as they were shown. */
 async function reviewInDialog(snap: Awaited<ReturnType<typeof install>>, form: Ui, person: "approve" | "reject") {
   // The simulation hands out a dialog opened by a button press only through its own saga: it waits for the next dialog the Snap shows, as snap.request(...).getInterface() does for an RPC request.
   const sim = snap as unknown as { runSaga: (saga: unknown, ...args: unknown[]) => { toPromise(): Promise<unknown> }; snapId: string; controllerMessenger: unknown };
@@ -64,7 +64,13 @@ async function reviewInDialog(snap: Awaited<ReturnType<typeof install>>, form: U
   let stop = false;
   void (async () => { let cur = dialog; while (!stop) { const n = (await cur.waitForUpdate()) as typeof dialog; latest = n; shown.push(content(n)); cur = n; } })();
   await dialog.clickElement(person === "approve" ? "approve-send" : "reject-send");
-  if (person === "approve") await latest.clickElement("close-dialog");
+  if (person === "approve") {
+    // The result has no Footer, so MetaMask adds its own Close (the simulation: ok() and cancel() of a default dialog). Fetch the dialog as it is now, and press that.
+    const result = (await sim.runSaga(getInterface, sim.runSaga, sim.snapId, sim.controllerMessenger, getOptions({})).toPromise()) as { content: unknown; ok?: () => Promise<void> };
+    expect(allText(result.content as never)).not.toMatch(/Approve|Reject/);
+    expect(find(result.content as never, (e) => e.type === "Button")).toHaveLength(0);
+    await result.ok!();
+  }
   await pressed;
   await new Promise((r) => setTimeout(r, 20));
   stop = true;

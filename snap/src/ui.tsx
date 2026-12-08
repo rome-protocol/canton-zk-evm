@@ -254,7 +254,7 @@ export const Busy = ({ steps, current }: { steps: readonly string[]; current: nu
 
 export interface DoneView { ok: boolean; pending?: boolean; title: string; text: string; txHash?: Hex; amount?: string; to?: Addr; feeUsed?: string }
 export const Done = ({ d }: { d: DoneView }): JSXElement => (
-  // One button only. A Footer with a single button makes MetaMask add a Cancel of its own, and a finished send has nothing to cancel: the button is in the body, with no Footer.
+  // No button and no Footer of our own: MetaMask adds one Close button to a dialog without a footer, and Close ends the dialog the same way the person would end it by hand. A button of ours would make two.
   <Container>
     <Box>
       <Heading>{d.ok ? "Done" : d.pending ? "Sent" : "Not sent"}</Heading>
@@ -266,7 +266,6 @@ export const Done = ({ d }: { d: DoneView }): JSXElement => (
       {d.txHash ? <Link href={txUrl(d.txHash)}>See it on the explorer</Link> : null}
       {d.txHash ? <Text color="muted" size="sm">If the link does not open, copy it into your browser:</Text> : null}
       {d.txHash ? <Copyable value={txUrl(d.txHash)} /> : null}
-      <Button name="close-dialog" variant="primary">{d.ok || d.pending ? "Done" : "Close"}</Button>
     </Box>
   </Container>
 );

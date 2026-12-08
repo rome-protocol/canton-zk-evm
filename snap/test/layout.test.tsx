@@ -74,11 +74,10 @@ describe("every screen fits 360 px, with the longest values", () => {
 describe("the result of a send", () => {
   const variants: [string, DoneView][] = [["sent", done()], ["pending", done({ ok: false, pending: true })], ["not sent", { ok: false, title: "Not sent", text: "Nothing was sent." }]];
   for (const [name, d] of variants) {
-    it(`has one button and no footer: ${name}`, () => {
+    it(`has no button and no footer of its own, so MetaMask shows its one Close: ${name}`, () => {
       const ui = <Done d={d} />;
-      expect(find(ui as never, (e) => e.type === "Button")).toHaveLength(1);
-      expect(find(ui as never, (e) => e.type === "Footer")).toHaveLength(0); // a Footer with a single button makes MetaMask add a Cancel
-      expect(find(ui as never, (e) => e.type === "Button")[0]!.props.name).toBe("close-dialog");
+      expect(find(ui as never, (e) => e.type === "Button")).toHaveLength(0);
+      expect(find(ui as never, (e) => e.type === "Footer")).toHaveLength(0); // MetaMask adds its own Close to a dialog with no footer
     });
   }
   it("the confirmation keeps its two buttons, Reject and Approve", () => {

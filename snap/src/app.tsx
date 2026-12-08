@@ -53,7 +53,7 @@ const WORDS = 24;
 const short = (a: string): string => `${a.slice(0, 8)}...${a.slice(-6)}`;
 const normalize = (w: unknown): string => (typeof w === "string" ? w.normalize("NFKD").trim().toLowerCase() : "");
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
-const DIALOG_EVENTS = new Set(["approve-send", "reject-send", "close-dialog"]);
+const DIALOG_EVENTS = new Set(["approve-send", "reject-send"]);
 /** The refusal of the node to take the send itself (eth_sendRawTransaction), as against any read before or after it. */
 class SendRefused extends Error { readonly reason: unknown; constructor(reason: unknown) { super("send refused"); this.reason = reason; } }
 type Report = (screen: Screen) => Promise<void>;
@@ -406,7 +406,7 @@ export class App {
   private async dialogInput(id: string, ev: UserInput): Promise<void> {
     const open = App.dialogs.get(id);
     const report = this.reporter(id);
-    if (ev.name === "close-dialog" || ev.name === "reject-send") {
+    if (ev.name === "reject-send") {
       if (open && open.state === "open") open.state = "finished";
       await this.closeDialog(id);
       return;

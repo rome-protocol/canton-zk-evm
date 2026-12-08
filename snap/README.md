@@ -38,7 +38,7 @@ The key lives only in the Snap's state, which MetaMask encrypts with your passwo
 
 Fund the **gas address** with tROME, from the faucet at <https://ostia.testnet.romeprotocol.xyz/faucet> or from any wallet. That is the one address you must fund. The page says how much the next send needs and how much the gas address holds. Your tokens (CC, WtROME, tROME you want to send) go to the **account address**.
 
-**Step 3, send.** Choose tROME, WtROME, CC or **Other ERC-20 token** (paste its address), the recipient and the amount. **Review and send** opens the confirmation in MetaMask (a dialog the Snap shows, with **Approve and send** and **Reject**), with:
+**Step 3, send.** Choose tROME, WtROME, CC or **Other ERC-20 token** (paste its address), the recipient and the amount. **Review and send** opens the confirmation in MetaMask (a dialog the Snap shows, with **Approve** and **Reject**), with:
 
 | Row | Meaning |
 |---|---|
@@ -48,9 +48,9 @@ Fund the **gas address** with tROME, from the faucet at <https://ostia.testnet.r
 | Network | Ostia TestNet. |
 | Signature | **ML-DSA-65 (quantum-safe).** |
 
-**Reject** sends nothing: nothing is signed before you approve. **Approve and send** signs the operation with ML-DSA-65 and sends it, and the same dialog shows the progress and then the result, with a link to the explorer and a **Done** button. If the network is slow, it says "Sent, waiting for the network" and the next **Refresh** settles it. Every outcome, sent or not, is also saved and shown as a notification and on the Snap's home page, so closing the dialog early loses nothing.
+**Reject** sends nothing: nothing is signed before you approve. **Approve** signs the operation with ML-DSA-65 and sends it, and the same dialog shows the progress and then the result, with a link to the explorer and MetaMask's **Close** button. If the network is slow, it says "Sent, waiting for the network" and the next **Refresh** settles it. Every outcome, sent or not, is also saved and shown as a notification and on the Snap's home page, so closing the dialog early loses nothing.
 
-MetaMask replaces the home page with the dialog while it is open, so after **Done**, **Reject** or **Remove my key** you are back on MetaMask's own page, not on the Snap's home page: open the Snap again to see the account.
+MetaMask replaces the home page with the dialog while it is open, so after **Close**, **Reject** or **Remove my key** you are back on MetaMask's own page, not on the Snap's home page: open the Snap again to see the account.
 
 Errors are in plain words: the network could not be read (press **Refresh**), the public RPC's send limit (only when the network refuses the send itself), not enough tROME on the gas address or in the account, a wrong network, a call that reverted.
 
