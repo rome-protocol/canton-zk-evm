@@ -34,7 +34,7 @@ run() { (cd "$scratch/repo" && PATH="$scratch/bin:$PATH" FORMAL_TOOLS="$scratch/
 # refused NAME TRACKED REASON: guard.sh clean, check.sh proof and check.sh vectors must each exit 1 and say REASON, the last two before anything is fetched, and
 # guard.sh tracked must refuse too when TRACKED is yes (what git tracks is wrong), and accept when it is no (only what is present is wrong)
 refused() { # name tracked-mode-refuses(yes|no) reason
-  local name=$1 tracked=$2 want=$3 rc part
+  local name=$1 tracked=$2 want=$3 rc part before=$failed
   rc=0; run formal/guard.sh clean || rc=$?
   if [ "$rc" = 1 ] && grep -qF "$want" "$scratch/out"; then :; else bad "$name: guard.sh clean: exit $rc, and the output does not say \"$want\": $(tail -n 3 "$scratch/out")"; fi
   rc=0; run formal/guard.sh tracked || rc=$?
@@ -49,7 +49,7 @@ refused() { # name tracked-mode-refuses(yes|no) reason
       bad "$name: check.sh $part: exit $rc, and the output does not say \"$want\" before anything is fetched: $(tail -n 3 "$scratch/out")"
     fi
   done
-  echo "refused, as it must be: $name ($want)"
+  [ "$failed" != "$before" ] || echo "refused, as it must be: $name ($want)"
 }
 
 # The control: the files git tracks pass, in both modes.

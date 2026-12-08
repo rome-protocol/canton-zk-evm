@@ -1,10 +1,12 @@
 name: formal
 
 # The Lean proofs of the ML-DSA core and of the sidecar's choice of a key (formal/README.md). Two jobs, each on a fresh machine:
-#   proof    judges the proofs against the pinned statements with `lake comparator` (the proofs are built only in its sandbox), then
-#            translates guest/mldsa and sidecar/src/select.rs again and requires the committed translations, then tests the checker
-#            on the samples in formal/tests/attacks/ (formal/check.sh proof);
-#   vectors  builds the two specs, no proof, and checks the vector files against them (formal/check.sh vectors).
+#   proof    requires formal/ to hold the files of formal/FILES and nothing else (formal/guard.sh), translates guest/mldsa and
+#            sidecar/src/select.rs again and requires the committed translations, then judges the proofs against the pinned statements
+#            with `lake comparator` (the proofs are built only in its sandbox), then tests the guard and the checker on the samples in
+#            formal/tests/ (formal/check.sh proof);
+#   vectors  requires the same files, builds the two specs, no proof, and checks the vector files against them (formal/check.sh vectors).
+# This file, formal/check.sh, formal/guard.sh, formal/extract.sh and the two tests decide the verdict, and formal/TRUSTED pins them.
 # Both run on every pull request and every push to main. The job scope decides whether the change touches what the proofs are about; if
 # not, both are skipped, and a skipped job counts as passed, so `proof` and `vectors` can be required checks.
 on:
@@ -47,7 +49,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-      - run: shellcheck formal/extract.sh formal/check.sh formal/tests/attacks.sh
+      - run: shellcheck formal/extract.sh formal/check.sh formal/guard.sh formal/tests/attacks.sh formal/tests/guard.sh
       - name: The sandbox lake comparator builds the proofs in (bubblewrap)
         run: |
           sudo apt-get update -qq
@@ -55,7 +57,7 @@ jobs:
           # Ubuntu 24.04 lets only programs with an AppArmor profile create user namespaces, and bwrap needs them.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           bwrap --ro-bind / / --unshare-all true
-      - name: Judge the proofs against the pinned statements, translate again, test the checker
+      - name: Check the files, translate again, judge the proofs against the pinned statements, test the checker
         run: formal/check.sh proof
 
   vectors:

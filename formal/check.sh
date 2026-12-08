@@ -1,20 +1,29 @@
 #!/usr/bin/env bash
-# The check of formal/, in two parts that CI runs in two jobs, each on a fresh machine (.github/workflows/formal.yml):
-#   formal/check.sh proof    installs the pinned tools, checks TRUSTED and both SOURCE files, then judges the proofs with `lake comparator`
-#                            (comparator.json: every theorem of Challenge.lean is proven in Solution.lean with the same statement as a kernel term,
-#                            on no axiom but propext, Classical.choice and Quot.sound, and accepted by Lean's kernel and the five other checkers the release
-#                            bundles: --paranoid). Nothing of Proofs.lean is built
-#                            or loaded before that verdict, and then only inside the comparator's sandbox. After it: translates guest/mldsa and
-#                            sidecar/src/select.rs again and requires the committed translations byte for byte, and runs the checker's test
-#                            (tests/attacks.sh). Needs bwrap (bubblewrap) on PATH or in COMPARATOR_BWRAP, with user namespaces allowed.
-#   formal/check.sh vectors  installs the pinned tools, builds the two specs (no proof), checks guest/mldsa/vectors/mldsa.json against the spec
-#                            and writes guest/mldsa/vectors/mldsa-edges.json and sidecar/vectors/select.json again, which must be the committed ones.
+# The check of formal/, in two parts that CI runs in two jobs, each on a fresh machine (.github/workflows/formal.yml). Both start the same way, before
+# the first Lake call: guard.sh requires formal/ to hold the files of formal/FILES and nothing else (no lakefile.lean, no .lake, no symbolic link),
+# then the pinned tools are installed and TRUSTED and both SOURCE files are checked.
+#   formal/check.sh proof    translates guest/mldsa and sidecar/src/select.rs again and requires the committed translations (Types.lean and Funs.lean of both
+#                            targets) byte for byte, so that what the build of Challenge compiles is the translation of the pinned Rust; then fetches
+#                            Mathlib's build cache and judges the proofs with `lake comparator` (comparator.json: every theorem of Challenge.lean is proven
+#                            in Solution.lean with the same statement as a kernel term, on no axiom but propext, Classical.choice and Quot.sound, and accepted
+#                            by Lean's kernel and the five other checkers the release bundles: --paranoid). Nothing of Proofs.lean is built or loaded
+#                            before that verdict, and then only inside the comparator's sandbox. After it: runs the checkers' tests (tests/guard.sh,
+#                            tests/attacks.sh). Needs bwrap (bubblewrap) on PATH or in COMPARATOR_BWRAP, with user namespaces allowed.
+#   formal/check.sh vectors  builds the two specs (no proof), checks guest/mldsa/vectors/mldsa.json against the spec and writes
+#                            guest/mldsa/vectors/mldsa-edges.json and sidecar/vectors/select.json again, which must be the committed ones. It builds and runs
+#                            files outside TRUSTED (the translation, Vectors.lean) and gives no verdict on the proofs.
+# This script, guard.sh, extract.sh, tests/attacks.sh, tests/guard.sh and formal.yml decide the verdict, and TRUSTED pins them: a change to any of them is
+# a visible change to TRUSTED. FORMAL_CLEAN=1 removes formal/.lake and formal/select-crate/target (output of an earlier run) before the guard.
 # Linux x86_64; needs curl, zstd, git and rustup. FORMAL_TOOLS sets where the tools go (default ~/.cache/ostia-formal).
 # FORMAL_MIRROR (optional) names a mirror of the two archives, see fetch below.
 set -euo pipefail
 PART=${1:-}
 case $PART in proof | vectors) ;; *) echo "usage: formal/check.sh proof|vectors" >&2; exit 64 ;; esac
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+# Before anything else, and before the first Lake call: Lake reads a lakefile.lean in place of the pinned lakefile.toml and trusts build output under
+# formal/.lake, and neither is pinned. formal/guard.sh requires the files of formal/FILES and nothing else (formal/README.md).
+if [ "${FORMAL_CLEAN:-}" = 1 ]; then rm -rf "$ROOT/formal/.lake" "$ROOT/formal/select-crate/target"; fi
+"$ROOT/formal/guard.sh" clean
 pin() { sed -n "s/^$1=//p" "$ROOT/PINS"; }
 UA='Rome Protocol rome@romeprotocol.com'
 TOOLS=${FORMAL_TOOLS:-$HOME/.cache/ostia-formal}
@@ -47,6 +56,28 @@ sha256sum -c --quiet formal/TRUSTED || { echo "FAIL: a trusted file changed: rea
 sha256sum -c --quiet formal/OstiaMldsa/SOURCE || { echo "FAIL: guest/mldsa/src/lib.rs is not the source the proof is about (formal/OstiaMldsa/SOURCE)" >&2; exit 1; }
 sha256sum -c --quiet formal/OstiaSelect/SOURCE || { echo "FAIL: sidecar/src/select.rs is not the source the proof is about (formal/OstiaSelect/SOURCE)" >&2; exit 1; }
 cd formal
+if [ "$PART" = proof ]; then
+  echo "== translate guest/mldsa and sidecar/src/select.rs again, and require the committed translations (before any build)"
+  AREL_DIR=$TOOLS/aeneas-$AREL
+  if [ ! -x "$AREL_DIR/aeneas" ]; then
+    fetch "https://github.com/AeneasVerif/aeneas/releases/download/$AREL/aeneas-linux-x86_64.tar.gz" "$(pin FORMAL_AENEAS_LINUX_AMD64_SHA256)" "$TOOLS/aeneas.tar.gz"
+    mkdir -p "$AREL_DIR" && tar -xzf "$TOOLS/aeneas.tar.gz" -C "$AREL_DIR" && rm "$TOOLS/aeneas.tar.gz"
+  fi
+  grep -q "^$(pin FORMAL_CHARON_COMMIT)\$" <("$AREL_DIR/charon" version | sed -n 's/.*(\([0-9a-f]*\)).*/\1/p') || { echo "FAIL: the bundled Charon is not FORMAL_CHARON_COMMIT" >&2; exit 1; }
+  TC=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$AREL_DIR/rust-toolchain")
+  [ "$TC" = "$(pin FORMAL_CHARON_RUST_TOOLCHAIN)" ] || { echo "FAIL: Charon wants $TC, PINS says $(pin FORMAL_CHARON_RUST_TOOLCHAIN)" >&2; exit 1; }
+  rustup toolchain install "$TC" --profile minimal -c rustc-dev,llvm-tools,rust-src >/dev/null
+  KEEP=$(mktemp -d)
+  for t in OstiaMldsa OstiaSelect; do mkdir "$KEEP/$t"; cp "$t/Types.lean" "$t/Funs.lean" "$KEEP/$t/"; done
+  ./extract.sh "$AREL_DIR"
+  for t in OstiaMldsa OstiaSelect; do
+    for f in Types Funs; do
+      diff -u "$KEEP/$t/$f.lean" "$t/$f.lean" || { echo "FAIL: the committed $t/$f.lean is not what the pinned tools make" >&2; exit 1; }
+    done
+  done
+  rm -rf "$KEEP"
+fi
+[ ! -e .lake ] || { echo "FAIL: formal/.lake exists before the first Lake call" >&2; exit 1; }
 echo "== fetch Mathlib's build cache"
 lake exe cache get
 
@@ -61,29 +92,13 @@ if [ "$PART" = vectors ]; then
   exit 0
 fi
 
-# The verdict comes first: the build of Challenge, then of Solution (both Proofs.lean), each in the sandbox, and the comparison of the two exports
-# outside it. Nothing before this point builds or runs a file that is not pinned.
+# The verdict: the build of Challenge, then of Solution (both Proofs.lean), each in the sandbox, and the comparison of the two exports outside it.
+# Before this point the only files built are the pinned ones and the translations (Types.lean and Funs.lean, which the step above required to be what the
+# pinned tools make of the pinned Rust); no Proofs.lean is built or loaded.
 echo "== lake comparator: the proofs against the pinned statements (comparator.json), replayed by every kernel the release bundles"
 lake comparator --paranoid --config comparator.json
-echo "== translate guest/mldsa and sidecar/src/select.rs again"
-AREL_DIR=$TOOLS/aeneas-$AREL
-if [ ! -x "$AREL_DIR/aeneas" ]; then
-  fetch "https://github.com/AeneasVerif/aeneas/releases/download/$AREL/aeneas-linux-x86_64.tar.gz" "$(pin FORMAL_AENEAS_LINUX_AMD64_SHA256)" "$TOOLS/aeneas.tar.gz"
-  mkdir -p "$AREL_DIR" && tar -xzf "$TOOLS/aeneas.tar.gz" -C "$AREL_DIR" && rm "$TOOLS/aeneas.tar.gz"
-fi
-grep -q "^$(pin FORMAL_CHARON_COMMIT)\$" <("$AREL_DIR/charon" version | sed -n 's/.*(\([0-9a-f]*\)).*/\1/p') || { echo "FAIL: the bundled Charon is not FORMAL_CHARON_COMMIT" >&2; exit 1; }
-TC=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$AREL_DIR/rust-toolchain")
-[ "$TC" = "$(pin FORMAL_CHARON_RUST_TOOLCHAIN)" ] || { echo "FAIL: Charon wants $TC, PINS says $(pin FORMAL_CHARON_RUST_TOOLCHAIN)" >&2; exit 1; }
-rustup toolchain install "$TC" --profile minimal -c rustc-dev,llvm-tools,rust-src >/dev/null
-KEEP=$(mktemp -d)
-for t in OstiaMldsa OstiaSelect; do mkdir "$KEEP/$t"; cp "$t/Types.lean" "$t/Funs.lean" "$KEEP/$t/"; done
-./extract.sh "$AREL_DIR"
-for t in OstiaMldsa OstiaSelect; do
-  for f in Types Funs; do
-    diff -u "$KEEP/$t/$f.lean" "$t/$f.lean" || { echo "FAIL: the committed $t/$f.lean is not what the pinned tools make" >&2; exit 1; }
-  done
-done
-rm -rf "$KEEP"
+echo "== the guard's test: every attack on the files Lake reads is refused before the first Lake call"
+tests/guard.sh
 echo "== the checker's test: every sample in tests/attacks/ is rejected"
 tests/attacks.sh
 echo "formal: all checks passed"

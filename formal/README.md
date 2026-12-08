@@ -166,13 +166,33 @@ A reviewer reads the statements and what they use, never the proofs. What a revi
   `Proofs.lean`, with `sorry` as the proof, and `OstiaSelect/Challenge.lean` defines `mapNat`, which `select_fold_spec` uses. Each imports
   only its `Spec.lean` (which imports the translation and the models), so nothing of a `Proofs.lean` is loaded while a statement is read.
   `Challenge.lean` imports the two.
-- `formal/TRUSTED` holds the SHA-256 of those files and of the rest of what decides the verdict: `lean-toolchain`, `lakefile.toml`,
-  `lake-manifest.json`, `comparator.json`, `Challenge.lean`, each `Spec.lean`, and the models (`OstiaMldsa/TypesExternal.lean`,
-  `OstiaMldsa/FunsExternal.lean`, `OstiaSelect/FunsExternal.lean`). `tests/static.sh` and `check.sh` check it without any Lean tool, so a
-  change to any of them is a change to `TRUSTED` in the same diff. After reading the change, update it with
+- `formal/TRUSTED` holds the SHA-256 of those files and of the rest of what decides the verdict or tests the checker:
+  - the toolchain and the Lake configuration: `lean-toolchain`, `lakefile.toml`, `lake-manifest.json`, `comparator.json`, `Challenge.lean`;
+  - the list of the files of `formal/` (`FILES`, below) and the scripts and the workflow that decide the verdict and test the checker:
+    `guard.sh`, `check.sh`, `extract.sh`, `tests/guard.sh`, `tests/attacks.sh` and `.github/workflows/formal.yml`;
+  - everything under `tests/attacks/` (the samples and the fixtures of the two tests);
+  - each `Spec.lean` and the models (`OstiaMldsa/TypesExternal.lean`, `OstiaMldsa/FunsExternal.lean`, `OstiaSelect/FunsExternal.lean`).
+
+  `tests/static.sh` and `check.sh` check it without any Lean tool, so a change to any of them is a change to `TRUSTED` in the same diff.
+  What is **not** pinned is what the proofs and the vectors are made of: `Proofs.lean`, `Solution.lean`, `Vectors.lean`, the `SOURCE` files
+  (checked against the Rust instead), `Types.lean` and `Funs.lean` (the translation: checked byte for byte against a fresh translation before
+  anything is built), this file and `tests/static.sh`. A pull request runs the scripts it carries, so the pin does not stop a change to them: it
+  makes the change visible in `TRUSTED`, where the reviewer reads it. After reading the change, update the list and then `TRUSTED` with
+  `git ls-files formal | LC_ALL=C sort > formal/FILES` and
   `sha256sum $(sed 's/^[0-9a-f]*  //' formal/TRUSTED) > formal/TRUSTED.new && mv formal/TRUSTED.new formal/TRUSTED` (from the repository root;
   `tests/static.sh` requires the list and its order). `tests/static.sh` also requires `comparator.json` to name exactly the theorems the
   two challenge files state and to permit only the three axioms below, and the challenge files to import only their `Spec.lean`.
+- `formal/FILES` is the allowlist of the files in `formal/`: exactly what git tracks there. `formal/guard.sh` checks it before the first Lake
+  call, because Lake builds what it finds in `formal/`, and two kinds of file change the verdict without changing a pinned file:
+  a **`lakefile.lean`** (when both are present Lake reads it in place of the pinned `lakefile.toml`, so it can point `lean_lib Challenge` at
+  statements of its own, and Lake runs it, also under `lake exe cache get`, outside the sandbox), and **build output under `.lake`**
+  (committed with `git add -f`: Lake takes an `.olean` as built when its `.trace` and `.hash` files match, so a `Challenge.olean` with
+  weaker statements is used and `Challenge.lean` is never built). `guard.sh` refuses a tracked file that is not in `FILES`, a listed file that is
+  not tracked, a `lakefile.lean`, anything under a `.lake` directory, a symbolic link and a submodule; in the state `check.sh` requires (`clean`)
+  it also refuses any file, directory or link present in `formal/` that git does not track, and any `formal/.lake` (a fresh checkout has none; run
+  `FORMAL_CLEAN=1 formal/check.sh` again after an earlier run, which removes `formal/.lake` and `formal/select-crate/target` first).
+  `tests/guard.sh` requires each way round it to be refused, by `guard.sh` and by both parts of `check.sh`, before anything is fetched
+  (fixtures in `tests/attacks/repo/`).
 
 The checker is `lake comparator`, part of the pinned Lean release (4.36.0, commit `611c117b`, `FORMAL_LEAN_VERSION`, `FORMAL_LEAN_COMMIT` and
 the release's SHA-256 in `PINS`), which the Lean developers made to judge an untrusted proof against a trusted statement. With
@@ -190,7 +210,8 @@ the release's SHA-256 in `PINS`), which the Lean developers made to judge an unt
    `Classical.choice` and `Quot.sound` (`sorry` is the axiom `sorryAx`);
 4. replays the solution's export through Lean's kernel (`leanchecker`) and, with `--paranoid`, through the five other checkers the
    release bundles (`leanchecker-paranoid`, `lean4lean`, `nanoda`, `con-leche`, `con-ron`); each theorem and every declaration it depends
-   on (5,925 declarations) is checked again, and every checker must accept. So a declaration that entered the environment without the
+   on is checked again (lean4lean reports 5,925 declarations; con-leche and con-ron report 5,924, plus one inductive block they model in-process; Lean's
+   two kernels print no count), and every checker must accept. So a declaration that entered the environment without the
    kernel's check is refused, and a bug in one kernel is not enough to pass.
 
 So a `Proofs.lean` may declare instances, notations, elaborators or attributes, or run code while it builds: none of it changes the
@@ -198,14 +219,29 @@ statement a theorem is judged against, and what it builds reaches the checker on
 small stand-in for a `Proofs.lean` per way found in review to pass a statement that is not proven, and `formal/tests/attacks.sh` requires
 `lake comparator` to reject each for its reason: an `instance` that makes `≤` on `Nat` always true; the same instance as a `def` added
 by `run_meta`; an elaborator for `#print axioms` that prints nothing, with a `sorry`; an elaborator for `binrel%` that reads `a ≤ b` as
-`a = a ∧ b = b`; a `notation3` that turns `≤` into `True`; a plain `sorry`; an added hypothesis; the theorem as an `axiom`; and a sidecar
-theorem stated as `True`. Each is rejected (the statement does not match, the axiom `sorryAx`, or the kind of constant).
+`a = a ∧ b = b`; a `notation3` that turns `≤` into `True`; a plain `sorry`; an added hypothesis; the theorem as an `axiom`; a sidecar
+theorem stated as `True`; a declaration with the exact statement and the proof `True.intro`, added by code run while the file builds with the
+kernel's check of declarations switched off (`debug.skipKernelTC`); a file that imports the translation instead of the spec and defines its own
+`Spec.gas`; and an `@[implemented_by]` function with `native_decide`, used to prove `False`. Each is rejected (the statement does not match, the
+axiom `sorryAx` or the one `native_decide` adds, a constant that is not the spec's, the kind of constant, or the kernels' refusal of the declaration).
 
 What the verdict rests on: the pinned files above (which a reviewer reads), the translation (made again by the pinned tools and compared
-byte for byte), `leanexport` and the kernels (all six must accept), the sandbox, and the order of the CI job: `formal/check.sh proof` builds and runs no
-file outside `TRUSTED` before the verdict (only the pinned tools, the `SOURCE` and `TRUSTED` checks and Mathlib's cache tool), and the
-vectors run in a job of their own on another machine. Building a `Proofs.lean` runs its code, so a local `lake build` should run only on
-proofs one trusts; CI builds them only in the sandbox.
+byte for byte), `leanexport` and the kernels (all six must accept), the sandbox, and the order of `formal/check.sh proof`:
+
+1. `guard.sh` requires `formal/` to hold the files of `FILES` and nothing else, before any tool is installed or Lake is called;
+2. the pinned tools are installed and `TRUSTED` and the `SOURCE` files are checked;
+3. both crates are translated again and the committed `Types.lean` and `Funs.lean` of each target are required byte for byte, so the
+   files the build of `Challenge` compiles are what the pinned tools make of the pinned Rust. Nothing has been built by Lake yet;
+4. `lake exe cache get` fetches Mathlib's build cache (the one Lake call outside the sandbox, with no `.lake` and no `lakefile.lean` present);
+5. `lake comparator` builds `Challenge`, then `Solution`, each in the sandbox: the verdict. Of the files built before it, none is outside `TRUSTED`
+   except the translation of step 3 and Mathlib's cache; no `Proofs.lean` is built or loaded;
+6. `tests/guard.sh` and `tests/attacks.sh` test the guard and the checker.
+
+The translation step runs `cargo` (through Charon) on `guest/mldsa` and `formal/select-crate` outside the sandbox, so a build script of either crate,
+or of a dependency not locked by `Cargo.lock`, would run there; neither has one, and a change to them is a change a reviewer reads in the diff of the
+pull request, not a pinned file. The vectors run in a job of their own on another machine and give no verdict on the proofs: `check.sh vectors` runs
+`guard.sh` and builds the two specs and the translation (outside `TRUSTED`), and runs `Vectors.lean`. Building a `Proofs.lean` runs its code, so a local
+`lake build` should run only on proofs one trusts; CI builds them only in the sandbox.
 
 ## What libcrux's own proofs cover for `verify`
 
@@ -293,16 +329,18 @@ not both are skipped, which counts as passed, so both can be required checks.
 
 `formal/check.sh proof` (needs `bwrap`, from the package `bubblewrap`, with user namespaces allowed):
 
-1. installs Lean 4.36.0, checked by the SHA-256 and the commit in `PINS`;
-2. checks `TRUSTED`, and that `guest/mldsa/src/lib.rs` and `sidecar/src/select.rs` are the files in `OstiaMldsa/SOURCE` and `OstiaSelect/SOURCE`;
-3. fetches Mathlib's build cache (the Mathlib commit is the one Aeneas's Lean library pins, in `lake-manifest.json`);
-4. runs `lake comparator --paranoid --config comparator.json` (above): the verdict;
-5. installs the Aeneas release `nightly-2026.12.07-7d2dc39` (Aeneas `7d2dc39`, bundling Charon 0.1.336 `e24d723`) and the Rust
+1. requires `formal/` to be the files of `FILES` and nothing else (`guard.sh clean`);
+2. installs Lean 4.36.0, checked by the SHA-256 and the commit in `PINS`;
+3. checks `TRUSTED`, and that `guest/mldsa/src/lib.rs` and `sidecar/src/select.rs` are the files in `OstiaMldsa/SOURCE` and `OstiaSelect/SOURCE`;
+4. installs the Aeneas release `nightly-2026.12.07-7d2dc39` (Aeneas `7d2dc39`, bundling Charon 0.1.336 `e24d723`) and the Rust
    `nightly-2026-11-25` Charon runs on, each checked against `PINS`, translates both crates again (`formal/extract.sh`) and requires each
    `Types.lean` and `Funs.lean` byte for byte, and that the externals Aeneas asks for are exactly the ones each target's external files model;
-6. runs `formal/tests/attacks.sh`: every sample in `tests/attacks/` is rejected for its reason.
+5. fetches Mathlib's build cache (the Mathlib commit is the one Aeneas's Lean library pins, in `lake-manifest.json`);
+6. runs `lake comparator --paranoid --config comparator.json` (above): the verdict;
+7. runs `formal/tests/guard.sh` and `formal/tests/attacks.sh`: every attack on the files Lake reads is refused, and every sample in
+   `tests/attacks/` is rejected for its reason.
 
-`formal/check.sh vectors` installs Lean, checks `TRUSTED` and the `SOURCE` files, builds the two specs (no proof) and runs
+`formal/check.sh vectors` requires the same files, installs Lean, checks `TRUSTED` and the `SOURCE` files, builds the two specs (no proof) and runs
 `OstiaMldsa/Vectors.lean check`, then writes the edges file and `sidecar/vectors/select.json` again, each of which must be the committed one.
 
 `tests/static.sh` checks the pins and both `SOURCE` files without any tool, so a change to `src/lib.rs` or to `select.rs` fails the
