@@ -84,6 +84,16 @@ describe("one Canton update", () => {
     expect(t.getAllByRole("row")).toHaveLength(3);
   });
 
+  it("calls the To cell of a frame transaction in an update its frames, never a creation", async () => {
+    await open({ updateTxs: () => reply(page([txItem(3, { type: 6, to: null, created: null }), txItem(4, { type: 2, to: null, created: null })])) });
+    const t = within(await screen.findByRole("region", { name: "EVM transactions in this update" }));
+    await t.findAllByRole("link", { name: /^0x/ });
+    const cells = t.getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell")[4]!);
+    expect(cells[0]).toHaveTextContent("in its frames");
+    expect(cells[0]).not.toHaveTextContent("creates a contract");
+    expect(cells[1]).toHaveTextContent("creates a contract");
+  });
+
   it("says the update carries no block, without asking for transactions or suggesting an outage", async () => {
     const calls = await open({ update: () => reply(detail({ block: null, txCount: null })), updateTxs: () => ({ status: 404, body: {} }) });
     expect(await screen.findByText("This update carries no block.")).toBeInTheDocument();

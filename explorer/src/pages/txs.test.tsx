@@ -373,6 +373,15 @@ describe("the rows, with names, token chips and the screen's cuts", () => {
     expect(rows[0]).toHaveTextContent("Frame transaction");
     expect(rows[0]).not.toHaveTextContent("Create contract");
     expect(rows[0]).not.toHaveTextContent("Create:");
+    const to = within(rows[0]!).getAllByRole("cell")[6]!;
+    expect(to).toHaveTextContent("in its frames");
+    expect(to).not.toHaveTextContent("creates a contract");
+  });
+
+  it("still says a row of another type with no recipient and no created address creates a contract", async () => {
+    labelled([txItem(3, { type: 2, to: null, created: null, value: "0" })]);
+    const rows = (await screen.findAllByRole("row")).slice(1);
+    expect(within(rows[0]!).getAllByRole("cell")[6]).toHaveTextContent("creates a contract");
   });
 
   it("says Create: and what the transaction made, and shows a plain send as the coin", async () => {
