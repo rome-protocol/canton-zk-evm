@@ -287,4 +287,29 @@ theorem header_at_loop1_spec (b : Slice Std.U8) (p size : Std.Usize) (hsz : size
       rw [hv, this]
   · simp
 
+
+theorem drop_cons_of_lt (l : List Nat) (p : Nat) (h : p < l.length) : l.drop p = l[p] :: l.drop (p + 1) := by
+  rw [List.drop_eq_getElem_cons h]
+
+theorem header_at_spec (b : Slice Std.U8) (p limit : Std.Usize) (hl : limit.val ≤ b.length) :
+    rlp.header_at b p limit ⦃ r =>
+      r.map (fun t => (t.1, t.2.1.val, t.2.2.val)) = hdl ((bs b.val).drop p.val) (limit.val - p.val) ⦄ := by
+  unfold rlp.header_at
+  by_cases hpl : p ≥ limit
+  · have hge : p.val ≥ limit.val := by simpa [UScalar.le_equiv] using hpl
+    simp only [hpl, if_true, WP.spec_ok]
+    have : limit.val - p.val = 0 := by omega
+    rw [this]
+    cases (bs b.val).drop p.val <;> simp [hdl]
+  · have hlt : p.val < limit.val := by
+      have : ¬ p.val ≥ limit.val := by simpa [UScalar.le_equiv] using hpl
+      omega
+    simp only [hpl, if_false]
+    have hpb : p.val < b.length := by omega
+    have hbs : (bs b.val).length = b.length := by simp [bs]
+    have hdrop := drop_cons_of_lt (bs b.val) p.val (by omega)
+    have e1 := Slice.index_usize_spec b p hpb
+    step*
+    sorry
+
 end zk_rlp.Proof
