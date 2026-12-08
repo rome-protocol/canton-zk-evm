@@ -1,6 +1,6 @@
 // The built Snap in MetaMask's Snap sandbox (@metamask/snaps-simulation, the engine of snaps-jest), against a fake Ostia node answering through MetaMask's provider.
-// Every step is what the person does in MetaMask: open the Snap's home page, press buttons, type in fields, approve or reject the confirmation window. `npm run test:snap` builds the bundle first.
-import { installSnap } from "@metamask/snaps-simulation";
+// Every step is what the person does in MetaMask: open the Snap's home page, press buttons, type in fields, approve or reject in the send dialog. `npm run test:snap` builds the bundle first.
+import { getInterface, getOptions, installSnap } from "@metamask/snaps-simulation";
 import { entropyToMnemonic } from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
@@ -28,9 +28,10 @@ async function install(answer = true) {
   const snap = await installSnap(server.id as never);
   installed.push(snap);
   dialogs.length = 0;
-  // The provider is MetaMask's: the simulation answers its eth_ calls from the fake node, and the confirmation window from `answer`.
+  // The provider is MetaMask's: the simulation answers its eth_ calls from the fake node, and the plain confirmation (remove key) from `answer`.
   snap.mockJsonRpc((request) => {
-    if (request.method === "snap_dialog") { dialogs.push({ content: allText((request.params as { content: never }).content), answer }); return answer; }
+    // A plain confirmation (the Snap's remove-key and its fallback) is answered here; the send's own interactive dialog (a dialog of an interface of the Snap, `id`) is the simulation's, and the test plays the person.
+    if (request.method === "snap_dialog" && (request.params as { content?: unknown }).content !== undefined) { dialogs.push({ content: allText((request.params as { content: never }).content), answer }); return answer; }
     if (request.method.startsWith("eth_") || request.method === "wallet_switchEthereumChain") return fake.request(request.method, (request.params as unknown[]) ?? []) as never;
     return undefined;
   });
@@ -48,6 +49,26 @@ async function press(ui: Ui, name: string): Promise<Ui> {
   await new Promise((r) => setTimeout(r, 20));
   stop = true;
   return latest ?? ui;
+}
+
+/** Presses Review and send and plays the person in the send dialog: the Snap opens it as a dialog of its own, the person presses Approve or Reject, and (after Approve) Done. Gives the dialog's screens as they were shown. */
+async function reviewInDialog(snap: Awaited<ReturnType<typeof install>>, form: Ui, person: "approve" | "reject") {
+  // The simulation hands out a dialog opened by a button press only through its own saga: it waits for the next dialog the Snap shows, as snap.request(...).getInterface() does for an RPC request.
+  const sim = snap as unknown as { runSaga: (saga: unknown, ...args: unknown[]) => { toPromise(): Promise<unknown> }; snapId: string; controllerMessenger: unknown };
+  const opened = sim.runSaga(getInterface, sim.runSaga, sim.snapId, sim.controllerMessenger, getOptions({})).toPromise() as Promise<Ui>;
+  const pressed = form.clickElement("send-submit"); // it stays pending while the dialog is open
+  const dialog = await opened;
+  const shown = [content(dialog)];
+  dialogs.push({ content: shown[0]!, answer: person === "approve" });
+  let latest: typeof dialog = dialog;
+  let stop = false;
+  void (async () => { let cur = dialog; while (!stop) { const n = (await cur.waitForUpdate()) as typeof dialog; latest = n; shown.push(content(n)); cur = n; } })();
+  await dialog.clickElement(person === "approve" ? "approve-send" : "reject-send");
+  if (person === "approve") await latest.clickElement("close-dialog");
+  await pressed;
+  await new Promise((r) => setTimeout(r, 20));
+  stop = true;
+  return shown;
 }
 
 async function createKey(snap: Awaited<ReturnType<typeof install>>) {
@@ -97,14 +118,18 @@ test("creates a key with the 3-word check, shows the account, and sends from it 
   await ui.selectInDropdown("asset", "native");
   await ui.typeInField("to", RECIPIENT);
   await ui.typeInField("amount", "0.1");
-  const final = await press(ui, "send-submit");
+  const shown = await reviewInDialog(snap, ui, "approve");
+  const final = [...shown].reverse().find((s) => s.length > 0)!; // after Done the interface is gone
   expect(dialogs).toHaveLength(1);
   expect(dialogs[0]!.content).toContain("ML-DSA-65 (quantum-safe)");
   expect(dialogs[0]!.content).toContain(RECIPIENT);
   const [tx] = fake.sentOfKind("handleOps");
   expect(tx).toBeDefined(); // the fake verified the 3,309-byte signature against the key in the init code
   expect(fake.st.deployed.has(expected.toLowerCase())).toBe(true);
-  expect(content(final)).toMatch(/Sent/);
+  expect(final).toMatch(/Sent/);
+  expect(shown.some((s) => /Sending/.test(s))).toBe(true); // the progress was shown in the dialog itself
+  // MetaMask deleted the home interface when the dialog opened; the Snap did not crash, and the next home page shows the result
+  expect(content((await snap.onHomePage()).getInterface())).toMatch(/Your last send went through/);
 }, 120000);
 
 test("rejecting the confirmation sends nothing", async () => {
@@ -117,8 +142,7 @@ test("rejecting the confirmation sends nothing", async () => {
   ui = await press(ui, "open-send");
   await ui.typeInField("to", RECIPIENT);
   await ui.typeInField("amount", "0.1");
-  const after = await press(ui, "send-submit");
-  expect(content(after)).toMatch(/Cancelled/);
+  await reviewInDialog(snap, ui, "reject");
   expect(dialogs).toHaveLength(1);
   expect(fake.st.sent).toHaveLength(0);
   expect(fake.st.calls.some((c) => c.method === "eth_sendRawTransaction")).toBe(false);
@@ -156,3 +180,13 @@ test("on another network it asks to switch, and switches", async () => {
   expect(content(ui)).toMatch(/Your quantum account/);
   expect(content(ui)).not.toMatch(/Switch to Ostia TestNet/);
 });
+
+test("removing the key asks in a plain confirmation, shows nothing on the home page after it, and the next home page offers a new key", async () => {
+  const snap = await install(true);
+  const { ui: home } = await createKey(snap);
+  const before = dialogs.length;
+  await home.clickElement("remove-key"); // the Snap must not touch the interface the confirmation opened over
+  expect(dialogs).toHaveLength(before + 1);
+  expect(dialogs[before]!.content).toMatch(/24 words bring it back/);
+  expect(content((await snap.onHomePage()).getInterface())).toMatch(/Create a new quantum key/);
+}, 60000);

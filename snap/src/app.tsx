@@ -11,24 +11,35 @@ import { CHAIN_ID, CHAIN_ID_HEX, ENTRY_POINT, TOKENS, WAIT, type Token } from ".
 import { planFunding, type Funding } from "./funding.ts";
 import type { Rpc } from "./rpc.ts";
 import type { LastSend, SnapState, Store } from "./state.ts";
-import { encodeDepositTo, encodeHandleOps, operationResult, plainSendError, signTransaction, type ReceiptLike } from "./submit.ts";
+import { encodeDepositTo, encodeHandleOps, operationResult, plainReadError, plainSendError, Plain, signTransaction, type ReceiptLike } from "./submit.ts";
 import { encodeTransfer, readToken, tokenBalance } from "./tokens.ts";
 import { AccountHome, Busy, CheckWords, ConfirmSend, Done, ImportWords, KeyChoice, RemoveKey, SendScreen, ShowWords, Words, type AccountView, type ConfirmView, type Notice, type SendForm, type SendOption } from "./ui.tsx";
 import { packUserOp, userOpHash, type Execution, type UserOp } from "./userop.ts";
 
-export type View = "key" | "show" | "check" | "import" | "account" | "send" | "busy" | "done";
+export type View = "key" | "show" | "check" | "import" | "account" | "send" | "confirm" | "busy" | "done";
 export interface Ctx { view: View }
 export interface Screen { ui: JSXElement; ctx: Ctx }
+
+/**
+ * The send's own dialog: an interface of its own that MetaMask shows as a dialog. Opening any dialog unmounts the home page and MetaMask deletes the home interface,
+ * so nothing after a dialog may touch the interface the request came from. This dialog's interface is alive until it is closed.
+ */
+export interface DialogDeps {
+  create(screen: Screen): Promise<string>;
+  /** Resolves when the dialog is closed (by the person, or by close). */
+  show(id: string): Promise<void>;
+  update(id: string, screen: Screen): Promise<void>;
+  close(id: string): Promise<void>;
+}
 
 export interface Deps {
   store: Store;
   rpc: Rpc;
   chain: SendChain;
-  /** A MetaMask confirmation window: true when the person approves, false when they reject. */
+  /** A plain MetaMask confirmation: true when the person approves, false when they reject. It shows no interface of ours. */
   confirm(content: JSXElement): Promise<boolean>;
   alert(content: JSXElement): Promise<void>;
-  /** Shows a screen now, while a handler is still working (the progress of a send). */
-  update(screen: Screen): Promise<void>;
+  dialog: DialogDeps;
   notify(message: string): Promise<void>;
   randomBytes(n: number): Uint8Array;
   newGasKey(): Hex;
@@ -39,10 +50,14 @@ export interface Deps {
 export interface UserInput { type: string; name?: string; value?: Record<string, unknown> }
 
 const WORDS = 24;
-const first = (e: unknown): string => { const m = e instanceof Error ? e.message : String(e); const l = m.split("\n")[0]!.trim(); return l.length > 200 ? `${l.slice(0, 197)}...` : l; };
 const short = (a: string): string => `${a.slice(0, 8)}...${a.slice(-6)}`;
 const normalize = (w: unknown): string => (typeof w === "string" ? w.normalize("NFKD").trim().toLowerCase() : "");
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
+const DIALOG_EVENTS = new Set(["approve-send", "reject-send", "close-dialog"]);
+/** The refusal of the node to take the send itself (eth_sendRawTransaction), as against any read before or after it. */
+class SendRefused extends Error { readonly reason: unknown; constructor(reason: unknown) { super("send refused"); this.reason = reason; } }
+type Report = (screen: Screen) => Promise<void>;
+interface OpenDialog { plan: Plan; state: "open" | "running" | "finished" }
 
 /** Three different places among the 24 words, in order, from random bytes. */
 export function pickPositions(bytes: Uint8Array): number[] {
@@ -61,6 +76,8 @@ export class App {
   private readonly d: Deps;
   /** One send at a time: a second press while one runs does nothing (shared by every handler call of the Snap). */
   private static sending = false;
+  /** The send dialogs that are open, by interface id. */
+  private static readonly dialogs = new Map<string, OpenDialog>();
   constructor(deps: Deps) { this.d = deps; }
 
   // ---- entry points
@@ -72,9 +89,16 @@ export class App {
     return this.accountOrKey(undefined, true);
   }
 
-  async input(event: UserInput): Promise<Screen | null> {
-    try { return await this.dispatch(event); }
-    catch (e) { return this.accountOrKey({ severity: "danger", title: "Something went wrong", text: plainSendError(e) }, true); }
+  /** `id` is the interface the event came from. A screen is returned only for that interface when it is the home page, and never after a dialog was shown in this request. */
+  async input(event: UserInput, id?: string): Promise<Screen | null> {
+    const inDialog = id !== undefined && (App.dialogs.has(id) || DIALOG_EVENTS.has(event.name ?? ""));
+    try {
+      if (inDialog) { await this.dialogInput(id, event); return null; }
+      return await this.dispatch(event);
+    } catch (e) {
+      if (inDialog) { await this.reporter(id)(this.fail("Something went wrong", plainReadError(e))); return null; }
+      return this.accountOrKey({ severity: "danger", title: "Something went wrong", text: plainReadError(e) }, true);
+    }
   }
 
   // ---- dispatch
@@ -96,7 +120,7 @@ export class App {
       case "import-back": case "cancel-create": return this.cancelCreate();
       case "words-written": return this.showCheck();
       case "show-words-again": return this.showWords();
-      case "refresh": case "done": return this.accountOrKey();
+      case "refresh": return this.accountOrKey();
       case "switch-network": return this.switchNetwork();
       case "open-send": return this.sendScreen();
       case "send-back": return this.accountOrKey();
@@ -116,7 +140,7 @@ export class App {
     try { return await this.accountScreen(s, notice); }
     catch (e) {
       if (!keepWhenFails) throw e;
-      return { ui: <AccountHome v={{ network: "unreadable", gasAddress: await this.gasAddress(s), notice: notice ?? { severity: "danger", title: "Something went wrong", text: first(e) } }} />, ctx: { view: "account" } };
+      return { ui: <AccountHome v={{ network: "unreadable", gasAddress: await this.gasAddress(s), notice: notice ?? { severity: "danger", title: "Something went wrong", text: plainReadError(e) } }} />, ctx: { view: "account" } };
     }
   }
 
@@ -135,7 +159,7 @@ export class App {
 
   private async requireOstia(): Promise<void> {
     const n = await this.network();
-    if (n.status !== "ok") throw new Error("MetaMask is not on Ostia TestNet. Switch to it, then try again.");
+    if (n.status !== "ok") throw new Plain("MetaMask is not on Ostia TestNet. Switch to it, then try again.");
   }
 
   private async accountScreen(s: SnapState, notice?: Notice): Promise<Screen> {
@@ -161,7 +185,7 @@ export class App {
       gasLine: f.gasMissing === 0n
         ? { enough: true, text: `The gas address holds enough for your next send (about ${troMe(f.gasNeeds)}, most of which comes back).` }
         : { enough: false, text: `Your next send needs about ${troMe(f.gasNeeds)} on the gas address, and it holds ${troMe(gasBalance)}. Send it at least ${troMe(f.gasMissing)} more. ${f.topUp > 0n ? "That includes the first fee deposit for the account, which stays yours. " : ""}Most of it comes back after the send.` },
-      last: s.last ? { status: s.last.status, summary: s.last.summary, txHash: s.last.txHash, ...(s.last.reason ? { reason: s.last.reason } : {}) } : undefined,
+      last: s.last ? { status: s.last.status, summary: s.last.summary, ...(s.last.txHash ? { txHash: s.last.txHash } : {}), ...(s.last.reason ? { reason: s.last.reason } : {}) } : undefined,
       notice,
     };
     return { ui: <AccountHome v={view} />, ctx: { view: "account" } };
@@ -178,7 +202,7 @@ export class App {
   /** A send still pending at the last look: is its transaction in a block now? */
   private async settleLast(s: SnapState): Promise<void> {
     const last = s.last;
-    if (!last || last.status !== "pending") return;
+    if (!last || last.status !== "pending" || !last.txHash || !last.opHash) return;
     const r = await this.d.rpc.request<ReceiptLike | null>("eth_getTransactionReceipt", [last.txHash]).catch(() => null);
     if (!r) return;
     const res = operationResult(r, last.opHash);
@@ -264,12 +288,14 @@ export class App {
     return null;
   }
 
-  private async removeKey(): Promise<Screen> {
+  /** The confirmation unmounts the home page, so nothing is shown on it afterwards: the outcome is a notification, and the next home page shows the key choice. */
+  private async removeKey(): Promise<null> {
     const s = await this.d.store.load();
-    if (!(await this.d.confirm(<RemoveKey account={s.account} />))) return this.accountOrKey({ severity: "info", title: "Key kept", text: "Nothing was removed." });
+    if (!(await this.d.confirm(<RemoveKey account={s.account} />))) return null;
     delete s.seed; delete s.account; delete s.pending; delete s.last;
     await this.d.store.save(s);
-    return this.keyScreen({ severity: "info", title: "Key removed", text: "Your 24 words bring the account back." });
+    await this.d.notify("Key removed from this Snap.").catch(() => undefined);
+    return null;
   }
 
   // ---- step 3: send
@@ -292,13 +318,12 @@ export class App {
     return { ui: <SendScreen options={await this.options(account)} form={form} errors={errors} notice={notice} />, ctx: { view: "send" } };
   }
 
-  private async submitSend(v: Record<string, unknown>): Promise<Screen> {
+  private async submitSend(v: Record<string, unknown>): Promise<Screen | null> {
     if (App.sending) return this.sendScreen(undefined, undefined, { severity: "info", title: "A send is already running", text: "Wait for it to finish." });
-    App.sending = true;
-    try { return await this.reviewAndSend(v); } finally { App.sending = false; }
+    return this.reviewAndSend(v);
   }
 
-  private async reviewAndSend(v: Record<string, unknown>): Promise<Screen> {
+  private async reviewAndSend(v: Record<string, unknown>): Promise<Screen | null> {
     const form: SendForm = { asset: str(v.asset) || "native", custom: str(v.custom).trim(), to: str(v.to).trim(), amount: str(v.amount).trim() };
     const s = await this.d.store.load();
     if (!s.seed) return this.keyScreen();
@@ -352,63 +377,133 @@ export class App {
       paidByText: funding.paidBy === "deposit" ? "The account's fee deposit" : funding.paidBy === "account" ? "The account's tROME" : "The gas address, into the account's fee deposit",
       ...(funding.topUp > 0n ? { topUpText: `The Snap first moves ${troMe(funding.topUp)} from the gas address into the account's fee deposit, a second small transaction.` } : {}),
     };
-    if (!(await this.d.confirm(<ConfirmSend c={confirmView} />))) {
-      return this.sendScreen(form, undefined, { severity: "info", title: "Cancelled", text: "Nothing was signed or sent." });
-    }
-
-    // 4. sign and send
-    return this.execute(s, plan);
+    return this.review(plan, confirmView);
   }
 
-  private async progress(steps: readonly string[], current: number): Promise<void> {
-    await this.d.update({ ui: <Busy steps={steps} current={current} />, ctx: { view: "busy" } });
-  }
+  // ---- the send's dialog
 
-  private async execute(s: SnapState, plan: Plan): Promise<Screen> {
+  /**
+   * The confirmation is an interactive dialog of its own: Approve sends and shows the progress and the result in that same dialog, Reject closes it.
+   * The dialog unmounts the home page, so this request shows nothing on the home interface afterwards (it gives null).
+   * If MetaMask cannot open such a dialog, a plain confirmation is used instead and the send runs in this request, touching no interface; its result is saved, notified and shown on the next home page.
+   */
+  private async review(plan: Plan, c: ConfirmView): Promise<null> {
     const { d } = this;
-    const gasKey = s.gasKey!;
-    const gasAddress = privateKeyToAddress(gasKey);
+    let id: string | undefined;
+    try { id = await d.dialog.create({ ui: <ConfirmSend c={c} interactive />, ctx: { view: "confirm" } }); } catch { id = undefined; }
+    if (id !== undefined) {
+      const open: OpenDialog = { plan, state: "open" };
+      App.dialogs.set(id, open);
+      let shown = true;
+      try { await d.dialog.show(id); } catch { shown = open.state !== "open"; }
+      App.dialogs.delete(id);
+      if (shown) return null;
+    }
+    if (await d.confirm(<ConfirmSend c={c} />)) await this.runSend(plan, async () => undefined);
+    return null;
+  }
+
+  private async dialogInput(id: string, ev: UserInput): Promise<void> {
+    const open = App.dialogs.get(id);
+    const report = this.reporter(id);
+    if (ev.name === "close-dialog" || ev.name === "reject-send") {
+      if (open && open.state === "open") open.state = "finished";
+      await this.closeDialog(id);
+      return;
+    }
+    if (ev.name !== "approve-send") return;
+    if (!open) { await report(this.fail("This confirmation has expired", "Nothing was signed or sent. Close this window, open the Snap and send again.")); return; }
+    if (open.state !== "open") return; // a second press of Approve does nothing
+    open.state = "running";
+    try { await this.runSend(open.plan, report); } finally { open.state = "finished"; }
+  }
+
+  /** Shows a screen in the dialog. A dialog the person has closed is gone, and that must never stop a send: the failure is dropped. */
+  private reporter(id: string | undefined): Report {
+    return async (screen) => { if (id !== undefined) await this.d.dialog.update(id, screen).catch(() => undefined); };
+  }
+
+  private async closeDialog(id: string): Promise<void> { await this.d.dialog.close(id).catch(() => undefined); }
+
+  private fail(title: string, text: string, txHash?: Hex): Screen {
+    return { ui: <Done d={{ ok: false, title, text, ...(txHash ? { txHash } : {}) }} />, ctx: { view: "done" } };
+  }
+
+  private async runSend(plan: Plan, report: Report): Promise<void> {
+    if (App.sending) { await report(this.fail("A send is already running", "Nothing was signed or sent. Wait for it to finish, then send again.")); return; }
+    App.sending = true;
+    try { await this.execute(plan, report); } finally { App.sending = false; }
+  }
+
+  /** Signs and sends. However it ends, the outcome is saved and notified before it is shown, so a closed dialog loses nothing. */
+  private async execute(plan: Plan, report: Report): Promise<void> {
+    const { d } = this;
     const steps = [...(plan.funding.topUp > 0n ? ["Move the fee into the account's deposit"] : []), "Sign with ML-DSA-65", "Send and wait for the network"];
-    const summary = `Sent ${plan.amountText} ${plan.symbol} to ${short(plan.to)}.`;
-    const fail = (title: string, text: string, txHash?: Hex): Screen => ({ ui: <Done d={{ ok: false, title, text, ...(txHash ? { txHash } : {}) }} />, ctx: { view: "done" } });
+    const sentSummary = `Sent ${plan.amountText} ${plan.symbol} to ${short(plan.to)}.`;
+    const heldSummary = `${plan.amountText} ${plan.symbol} to ${short(plan.to)} was not sent.`;
+    let sentSoFar: LastSend | undefined;
+    /** The outcome goes into the state as it is now (never over a state this send could not read), then is notified, then shown. */
+    const remember = async (last: LastSend): Promise<void> => {
+      sentSoFar = last;
+      const cur = await d.store.load().catch(() => undefined);
+      if (cur) { cur.last = last; await d.store.save(cur).catch(() => undefined); }
+    };
+    const conclude = async (screen: Screen, last: LastSend, message: string): Promise<void> => {
+      await remember(last);
+      await d.notify(message).catch(() => undefined);
+      await report(screen);
+    };
+    const notSent = (title: string, text: string, txHash?: Hex) =>
+      conclude(this.fail(title, text, txHash), { summary: heldSummary, status: "failed", reason: text, ...(txHash ? { txHash } : {}) }, "Your Ostia send did not go through.");
     let step = 0;
     let toppedUp = false;
     try {
-      await this.progress(steps, step);
+      const s = await d.store.load();
+      if (!s.seed || !s.gasKey) return await notSent("Not sent", "This Snap holds no key. Nothing was signed or sent.");
+      const seed = seedFromHex(s.seed);
+      const gasKey = s.gasKey;
+      const gasAddress = privateKeyToAddress(gasKey);
+      await report({ ui: <Busy steps={steps} current={step} />, ctx: { view: "busy" } });
       await this.requireOstia();
       const gasPrice = await d.chain.gasPrice();
       const maxFee = (gasPrice * 13n) / 10n;
+      const send = (to: Address, data: Hex, value: bigint): Promise<Hex> => this.sendFromGasKey(gasKey, gasAddress, to, data, value, maxFee, gasPrice);
 
       if (plan.funding.topUp > 0n) {
-        const hash = await this.sendFromGasKey(gasKey, gasAddress, ENTRY_POINT, encodeDepositTo(plan.account), plan.funding.topUp, maxFee, gasPrice);
+        const hash = await send(ENTRY_POINT, encodeDepositTo(plan.account), plan.funding.topUp);
         const r = await this.waitFor(hash, WAIT.perTxMs);
-        if (!r) return fail("The fee deposit is not confirmed yet", "The first transaction is not in a block yet. Nothing was signed with your key. Wait a minute, refresh, and send again.", hash);
-        if (BigInt(r.status ?? "0x1") === 0n) return fail("The fee deposit failed", "The network did not accept the transaction that moves the fee into the account. Nothing was signed with your key.", hash);
+        if (!r) return await notSent("The fee deposit is not confirmed yet", "The first transaction is not in a block yet. Nothing was signed with your key. Wait a minute, refresh, and send again.", hash);
+        if (BigInt(r.status ?? "0x1") === 0n) return await notSent("The fee deposit failed", "The network did not accept the transaction that moves the fee into the account. Nothing was signed with your key.", hash);
         toppedUp = true;
-        step++; await this.progress(steps, step);
+        step++; await report({ ui: <Busy steps={steps} current={step} />, ctx: { view: "busy" } });
       }
 
       // The deposit is in: the operation's fee is covered. Sign it now (ML-DSA-65) and wrap it in handleOps.
-      const seed = seedFromHex(s.seed!);
       const hash = userOpHash(packUserOp({ ...plan.op, signature: "0x" }), ENTRY_POINT, CHAIN_ID);
       const signed: UserOp = { ...plan.op, signature: signHash(seed, hash) };
-      step++; await this.progress(steps, step);
+      step++; await report({ ui: <Busy steps={steps} current={step} />, ctx: { view: "busy" } });
       const data = encodeHandleOps(packUserOp(signed), gasAddress);
-      const txHash = await this.sendFromGasKey(gasKey, gasAddress, ENTRY_POINT, data, 0n, maxFee, gasPrice);
-      s.last = { txHash, opHash: hash, summary, status: "pending" } satisfies LastSend;
-      await d.store.save(s);
+      const txHash = await send(ENTRY_POINT, data, 0n);
+      const pending: LastSend = { txHash, opHash: hash, summary: sentSummary, status: "pending" };
+      await remember(pending);
       const r = await this.waitFor(txHash, WAIT.perTxMs);
       if (!r) {
-        return { ui: <Done d={{ ok: false, pending: true, title: "Sent, waiting for the network", text: "The transaction is sent but not in a block yet. Press Done, then Refresh in a minute to see it.", txHash, amount: `${plan.amountText} ${plan.symbol}`, to: plan.to }} />, ctx: { view: "done" } };
+        return await conclude(
+          { ui: <Done d={{ ok: false, pending: true, title: "Sent, waiting for the network", text: "The transaction is sent but not in a block yet. Close this window, then press Refresh on the Snap's home page in a minute to see it.", txHash, amount: `${plan.amountText} ${plan.symbol}`, to: plan.to }} />, ctx: { view: "done" } },
+          pending, "Your Ostia send is waiting for the network.");
       }
       const res = operationResult(r, hash);
-      s.last = { txHash, opHash: hash, summary, status: res.ok ? "ok" : "failed", ...(res.ok ? {} : { reason: res.reason }) };
-      await d.store.save(s);
-      if (!res.ok) { await d.notify("Your Ostia send failed. Open the Snap for details.").catch(() => undefined); return fail("The send failed", res.reason, txHash); }
-      await d.notify(`${summary}`).catch(() => undefined);
-      return { ui: <Done d={{ ok: true, title: "Sent", text: `${plan.amountText} ${plan.symbol} is on its way to ${short(plan.to)} and in a block.`, txHash, amount: `${plan.amountText} ${plan.symbol}`, to: plan.to, feeUsed: res.fee !== undefined ? `${formatAmount(res.fee, 18)} tROME` : undefined }} />, ctx: { view: "done" } };
+      const last: LastSend = { txHash, opHash: hash, summary: sentSummary, status: res.ok ? "ok" : "failed", ...(res.ok ? {} : { reason: res.reason }) };
+      if (!res.ok) return await conclude(this.fail("The send failed", res.reason, txHash), last, "Your Ostia send failed.");
+      return await conclude(
+        { ui: <Done d={{ ok: true, title: "Sent", text: `${plan.amountText} ${plan.symbol} is on its way to ${short(plan.to)} and in a block.`, txHash, amount: `${plan.amountText} ${plan.symbol}`, to: plan.to, feeUsed: res.fee !== undefined ? `${formatAmount(res.fee, 18)} tROME` : undefined }} />, ctx: { view: "done" } },
+        last, sentSummary);
     } catch (e) {
-      return fail("Not sent", `${plainSendError(e)}${toppedUp ? " The fee already moved into your account's deposit stays yours." : ""}`);
+      const own = e instanceof SendRefused;
+      const text = `${e instanceof Plain ? e.message : plainSendError(own ? e.reason : e, own)}${toppedUp ? " The fee already moved into your account's deposit stays yours." : ""}`;
+      const pendingTx = sentSoFar?.status === "pending" && sentSoFar.txHash ? sentSoFar : undefined;
+      if (pendingTx && pendingTx.txHash) return conclude(this.fail("Sent, but not confirmed", `${text} Press Refresh on the Snap's home page to see where it stands.`, pendingTx.txHash), pendingTx, "Your Ostia send needs a look.");
+      return notSent("Not sent", text);
     }
   }
 
@@ -421,13 +516,15 @@ export class App {
     if (balance < gas * maxFee + value) throw new Error("insufficient funds for gas * price + value");
     const nonce = Number(BigInt(await rpc.request<string>("eth_getTransactionCount", [from, "pending"])));
     const raw = await signTransaction(key, { nonce, to, data, value, gas, maxFeePerGas: maxFee, maxPriorityFeePerGas: gasPrice });
-    return rpc.request<Hex>("eth_sendRawTransaction", [raw]);
+    try { return await rpc.request<Hex>("eth_sendRawTransaction", [raw]); }
+    catch (e) { throw new SendRefused(e); }
   }
 
+  /** The receipt, polled until the end of the time. A read that fails now is looked at again: the transaction is sent, and the outcome is not lost to a bad poll. */
   private async waitFor(hash: Hex, ms: number): Promise<ReceiptLike | null> {
     const end = this.d.now() + ms;
     for (;;) {
-      const r = await this.d.rpc.request<ReceiptLike | null>("eth_getTransactionReceipt", [hash]);
+      const r = await this.d.rpc.request<ReceiptLike | null>("eth_getTransactionReceipt", [hash]).catch(() => null);
       if (r) return r;
       if (this.d.now() >= end) return null;
       await this.d.sleep(WAIT.pollMs);

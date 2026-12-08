@@ -60,13 +60,31 @@ export function operationResult(receipt: ReceiptLike, opHash: Hex): OperationRes
 
 const first = (s: string): string => { const l = s.split("\n")[0]!.trim(); return l.length > 160 ? `${l.slice(0, 157)}...` : l; };
 
-/** An error of a send in plain words: MetaMask's refusal, the public RPC's send limit, no tROME in the gas address or the account, a transaction still pending. */
-export function plainSendError(e: unknown): string {
+/** An error whose message is already in plain words for the person. */
+export class Plain extends Error {}
+
+export const READ_FAILED = "The network could not be read. Check your connection, then press Refresh.";
+export const SEND_LIMIT = "The public Ostia RPC limits sends to 60 an hour and 20 at once for each network address. Wait a few minutes and try again.";
+const isLimit = (code: number | undefined, message: string): boolean => code === -32005 || /rate.?limit|too many|429|send limit|throttl/i.test(message);
+
+/** An error of a read (a balance, a screen) in plain words: the network could not be read. The send limit is never the reason of a read. */
+export function plainReadError(e: unknown): string {
+  if (e instanceof Plain) return e.message;
+  const code = (e as { code?: unknown } | null)?.code;
+  if (code === 4001) return "Cancelled in MetaMask. Nothing was sent.";
+  return READ_FAILED;
+}
+
+/**
+ * An error of a send in plain words: MetaMask's refusal, the public RPC's send limit, no tROME in the gas address or the account, a transaction still pending.
+ * `refusedSend` is true only for the node's refusal of the send itself (eth_sendRawTransaction): only that gets the send-limit message; a limit met while reading says the network could not be read.
+ */
+export function plainSendError(e: unknown, refusedSend = true): string {
   const o = e as { message?: unknown; code?: unknown };
   const message = typeof o?.message === "string" ? o.message : String(e);
   const code = typeof o?.code === "number" ? o.code : undefined;
   if (code === 4001 || /user rejected|user denied/i.test(message)) return "Cancelled in MetaMask. Nothing was sent.";
-  if (code === -32005 || /rate.?limit|too many|429|send limit|throttl/i.test(message)) return "The public Ostia RPC limits sends to 60 an hour and 20 at once for each network address. Wait a few minutes and try again.";
+  if (isLimit(code, message)) return refusedSend ? SEND_LIMIT : READ_FAILED;
   if (/AA21|prefund/i.test(message)) return "Not enough tROME in the account for the network fee. Add tROME to the account, or to the gas address, and try again.";
   if (/insufficient funds|exceeds balance|insufficient balance/i.test(message)) return "The gas address does not hold enough tROME to send. Add tROME to the gas address and try again.";
   if (/nonce too low|already known|replacement|underpriced|AA25/i.test(message)) return "Another transaction of the gas address is still being processed. Wait a few seconds, then try again.";

@@ -21,10 +21,19 @@ const store = {
   },
 };
 
-const makeApp = (update: Deps["update"]): App => new App({
-  store, rpc, chain, update,
+const ui = (screen: Screen) => ({ ui: screen.ui, context: { ...screen.ctx } });
+
+const makeApp = (): App => new App({
+  store, rpc, chain,
   async confirm(content: JSXElement) { return (await snap.request({ method: "snap_dialog", params: { type: DialogType.Confirmation, content } })) === true; },
   async alert(content: JSXElement) { await snap.request({ method: "snap_dialog", params: { type: DialogType.Alert, content } }); },
+  dialog: {
+    create: async (screen) => (await snap.request({ method: "snap_createInterface", params: ui(screen) })) as string,
+    // The dialog of an interface of the Snap's own: it stays until it is resolved (close) or the person closes it.
+    show: async (id) => { await snap.request({ method: "snap_dialog", params: { id } }); },
+    update: async (id, screen) => { await snap.request({ method: "snap_updateInterface", params: { id, ...ui(screen) } }); },
+    close: async (id) => { await snap.request({ method: "snap_resolveInterface", params: { id, value: null } }); },
+  },
   async notify(message: string) { await snap.request({ method: "snap_notify", params: { type: "inApp", message: message.slice(0, 48) } }); },
   randomBytes: (n) => crypto.getRandomValues(new Uint8Array(n)),
   newGasKey: () => generatePrivateKey(),
@@ -32,16 +41,21 @@ const makeApp = (update: Deps["update"]): App => new App({
   sleep: (ms) => new Promise<void>((r) => setTimeout(r, ms)),
 });
 
-const show = (id: string, screen: Screen) => snap.request({ method: "snap_updateInterface", params: { id, ui: screen.ui, context: { ...screen.ctx } } });
+/**
+ * Shows a screen on the interface a request came from. MetaMask deletes the home interface when a dialog opens over it (the home view unmounts),
+ * so an update of an interface that is gone is dropped: it must never crash the Snap.
+ */
+const show = async (id: string, screen: Screen): Promise<void> => {
+  try { await snap.request({ method: "snap_updateInterface", params: { id, ...ui(screen) } }); } catch { /* the interface is gone */ }
+};
 
 export const onHomePage: OnHomePageHandler = async () => {
-  const screen = await makeApp(async () => undefined).home();
-  const id = await snap.request({ method: "snap_createInterface", params: { ui: screen.ui, context: { ...screen.ctx } } });
+  const screen = await makeApp().home();
+  const id = await snap.request({ method: "snap_createInterface", params: ui(screen) });
   return { id };
 };
 
 export const onUserInput: OnUserInputHandler = async ({ id, event }) => {
-  const app = makeApp((screen) => show(id, screen).then(() => undefined));
-  const screen = await app.input(event as unknown as UserInput);
+  const screen = await makeApp().input(event as unknown as UserInput, id);
   if (screen) await show(id, screen);
 };

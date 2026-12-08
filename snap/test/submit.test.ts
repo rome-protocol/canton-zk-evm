@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { getAddress, parseTransaction, recoverTransactionAddress, type Address, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAddress } from "viem/accounts";
 import { ENTRY_POINT, CHAIN_ID } from "../src/config.ts";
-import { decodeHandleOps, encodeDepositTo, encodeHandleOps, operationResult, plainSendError, signTransaction, USER_OP_EVENT } from "../src/submit.ts";
+import { decodeHandleOps, encodeDepositTo, encodeHandleOps, operationResult, Plain, plainReadError, plainSendError, READ_FAILED, signTransaction, USER_OP_EVENT } from "../src/submit.ts";
 import { userOpHash } from "../src/userop.ts";
 
 // The first run of this route on Ostia TestNet (block 154,053): a random key sent handleOps([op], itself) and the op ran, success = 1.
@@ -106,5 +106,23 @@ describe("the words of a failed send", () => {
   it("names a refusal in MetaMask and the first line of anything else", () => {
     expect(plainSendError(Object.assign(new Error("User rejected the request."), { code: 4001 }))).toMatch(/cancelled|rejected/i);
     expect(plainSendError(new Error("boom\nsecond line"))).toBe("boom");
+  });
+});
+
+describe("the words of a failed read", () => {
+  it("says the network could not be read, whatever the node said, and never names the send limit", () => {
+    for (const m of ["rate limit exceeded", "429 Too Many Requests", "network down", "Failed to fetch"]) expect(plainReadError(new Error(m))).toBe(READ_FAILED);
+    expect(READ_FAILED).toMatch(/could not be read/);
+    expect(READ_FAILED).toMatch(/Refresh/);
+    expect(plainReadError(Object.assign(new Error("x"), { code: -32005 }))).toBe(READ_FAILED);
+  });
+  it("keeps a message that is already in plain words", () => {
+    expect(plainReadError(new Plain("MetaMask is not on Ostia TestNet. Switch to it, then try again."))).toMatch(/not on Ostia TestNet/);
+  });
+  it("gives the send-limit message only to the refusal of the send itself", () => {
+    const limit = Object.assign(new Error("429 rate limit"), { code: -32005 });
+    expect(plainSendError(limit, true)).toMatch(/60 .* hour.*20/s);
+    expect(plainSendError(limit, false)).toBe(READ_FAILED);
+    expect(plainSendError(new Error("insufficient funds for gas"), false)).toMatch(/gas address/);
   });
 });

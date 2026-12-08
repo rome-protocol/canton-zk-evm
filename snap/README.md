@@ -20,7 +20,7 @@ You need MetaMask in a browser, and Ostia TestNet in it. A Snap cannot add a net
    | Currency symbol | `tROME` |
    | Block explorer URL | `https://ostia.testnet.romeprotocol.xyz` |
 
-2. **Install the Snap from npm**: `npm:ostia-pq-snap`. The install page has an **Install the Snap** button; any page can do the same with `wallet_requestSnaps({ "npm:ostia-pq-snap": {} })`. MetaMask lists the permissions before it installs.
+2. **Install the Snap from npm**: `npm:ostia-pq-snap`. The install page has an **Install the Snap** button; any page can do the same with `wallet_requestSnaps({ "npm:ostia-pq-snap": {} })`. MetaMask lists the permissions before it installs, and then shows a **Third-party software notice**: scroll to the end of it, then press **Accept**. Until you accept, the install does not finish.
 3. **Open it.** In MetaMask open the menu, choose **Snaps**, then **Ostia Quantum Account**. Its home page opens.
 
 ## Use it: three steps
@@ -32,13 +32,13 @@ The home page says which step you are on.
 - **Create a new quantum key.** The Snap shows 24 words once. Write them down, in order, on paper. It then asks for 3 of them by place (for example word 4, word 11 and word 19) and keeps the key only when you type them right. Until then it is not your key: opening the Snap again starts over.
 - **I already have my 24 words.** Type them (the field hides them). The same 24 words as on the Swap's Quantum Safe page give the same key and the same account here.
 
-The key lives only in the Snap's state, which MetaMask encrypts with your password. **Show my 24 words** (under More) shows them again in a window of its own. **Remove my key from this Snap** forgets the key after a confirmation; the 24 words bring the account back.
+The key lives only in the Snap's state, which MetaMask encrypts with your password. **Show my 24 words** (under More) shows them again in a MetaMask dialog of its own. **Remove my key from this Snap** forgets the key after a confirmation; the 24 words bring the account back.
 
 **Step 2, your account.** The page shows the account address (copy it), the balances (tROME, WtROME and CC), the account's fee deposit, and the **gas address**. It checks that MetaMask is on Ostia. If not, **Switch to Ostia TestNet** switches it; if Ostia is not in your MetaMask, the page shows the values to add it by hand.
 
 Fund the **gas address** with tROME, from the faucet at <https://ostia.testnet.romeprotocol.xyz/faucet> or from any wallet. That is the one address you must fund. The page says how much the next send needs and how much the gas address holds. Your tokens (CC, WtROME, tROME you want to send) go to the **account address**.
 
-**Step 3, send.** Choose tROME, WtROME, CC or **Other ERC-20 token** (paste its address), the recipient and the amount. **Review and send** opens a MetaMask confirmation window with:
+**Step 3, send.** Choose tROME, WtROME, CC or **Other ERC-20 token** (paste its address), the recipient and the amount. **Review and send** opens the confirmation in MetaMask (a dialog the Snap shows, with **Approve and send** and **Reject**), with:
 
 | Row | Meaning |
 |---|---|
@@ -48,9 +48,11 @@ Fund the **gas address** with tROME, from the faucet at <https://ostia.testnet.r
 | Network | Ostia TestNet. |
 | Signature | **ML-DSA-65 (quantum-safe).** |
 
-**Reject** sends nothing: nothing is signed before you approve. **Approve** signs the operation with ML-DSA-65, sends it, and shows the result with a link to the explorer and a **Done** button. If the network is slow, the page says "Sent, waiting for the network" and the next **Refresh** settles it.
+**Reject** sends nothing: nothing is signed before you approve. **Approve and send** signs the operation with ML-DSA-65 and sends it, and the same dialog shows the progress and then the result, with a link to the explorer and a **Done** button. If the network is slow, it says "Sent, waiting for the network" and the next **Refresh** settles it. Every outcome, sent or not, is also saved and shown as a notification and on the Snap's home page, so closing the dialog early loses nothing.
 
-Errors are in plain words: the public RPC's send limit, not enough tROME on the gas address or in the account, a wrong network, a call that reverted.
+MetaMask replaces the home page with the dialog while it is open, so after **Done**, **Reject** or **Remove my key** you are back on MetaMask's own page, not on the Snap's home page: open the Snap again to see the account.
+
+Errors are in plain words: the network could not be read (press **Refresh**), the public RPC's send limit (only when the network refuses the send itself), not enough tROME on the gas address or in the account, a wrong network, a call that reverted.
 
 ## How much tROME
 
@@ -121,7 +123,7 @@ To release: raise `version` in `package.json` and `snap.manifest.json` together 
 
 ## Files
 
-- `src/index.tsx`: the entry points (`onHomePage`, `onUserInput`) and the wiring to MetaMask. `src/app.tsx`: what each button and form does. `src/ui.tsx`: the screens and the confirmation window. `src/submit.ts`: `handleOps` and the gas key's transactions. `src/funding.ts`: who pays what. `src/rpc.ts`: the provider. `src/tokens.ts`, `src/amount.ts`, `src/state.ts`, `src/config.ts`. `src/account.ts`, `src/chain.ts`, `src/userop.ts` re-export the shared signer code.
+- `src/index.tsx`: the entry points (`onHomePage`, `onUserInput`) and the wiring to MetaMask. `src/app.tsx`: what each button and form does. `src/ui.tsx`: the screens and the send dialog. `src/submit.ts`: `handleOps` and the gas key's transactions. `src/funding.ts`: who pays what. `src/rpc.ts`: the provider. `src/tokens.ts`, `src/amount.ts`, `src/state.ts`, `src/config.ts`. `src/account.ts`, `src/chain.ts`, `src/userop.ts` re-export the shared signer code.
 - `site/`: the install page. `scripts/`: the sandbox test script and the page's static server for development.
 - `test/`: unit tests (`*.test.ts`, `*.test.tsx`), the fake node (`fake-chain.ts`), the real transaction (`fixtures/`), the sandbox tests (`sandbox/`).
 

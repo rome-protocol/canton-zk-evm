@@ -1,5 +1,5 @@
 // What the person sees: the Snap's home page in MetaMask, and the confirmation of a send. Plain data in, interface out; nothing here reads the network or touches a key.
-import { Address, Banner, Box, Button, CollapsibleSection, Copyable, Divider, Dropdown, Field, Form, Heading, Input, Link, Option, Row, Spinner, Text, Bold } from "@metamask/snaps-sdk/jsx";
+import { Address, Banner, Box, Button, CollapsibleSection, Container, Copyable, Divider, Dropdown, Field, Footer, Form, Heading, Input, Link, Option, Row, Spinner, Text, Bold } from "@metamask/snaps-sdk/jsx";
 import type { JSXElement } from "@metamask/snaps-sdk/jsx";
 import type { Address as Addr, Hex } from "viem";
 import { CHAIN_ID, EXPLORER, FAUCET_URL, NETWORK, RPC_URL, addressUrl, txUrl } from "./config.ts";
@@ -92,7 +92,7 @@ export interface AccountView {
   /** "needs about X tROME for your next send, holds Y" and whether it is enough. */
   gasLine?: { text: string; enough: boolean };
   feeDepositText?: string;
-  last?: { status: "pending" | "ok" | "failed"; summary: string; txHash: Hex; reason?: string };
+  last?: { status: "pending" | "ok" | "failed"; summary: string; txHash?: Hex; reason?: string };
   notice?: Notice;
 }
 
@@ -118,7 +118,7 @@ const NetworkHelp = ({ wrong, chainText }: { wrong: boolean; chainText?: string 
 const LastSend = ({ last }: { last: NonNullable<AccountView["last"]> }): JSXElement => (
   <Banner title={last.status === "pending" ? "Your last send is on its way" : last.status === "ok" ? "Your last send went through" : "Your last send failed"} severity={last.status === "ok" ? "success" : last.status === "pending" ? "info" : "danger"}>
     <Text>{`${last.summary}${last.reason ? ` ${last.reason}` : ""}`}</Text>
-    <Link href={txUrl(last.txHash)}>See it on the explorer</Link>
+    {last.txHash ? <Link href={txUrl(last.txHash)}>See it on the explorer</Link> : null}
   </Banner>
 );
 
@@ -181,7 +181,7 @@ export const SendScreen = ({ options, form, errors, notice }: { options: readonl
       </Field>
       <Button type="submit" name="send-submit" variant="primary">Review and send</Button>
     </Form>
-    <Text color="muted" size="sm">You review the send in a MetaMask window before anything is signed. Cancel there sends nothing.</Text>
+    <Text color="muted" size="sm">You review the send in MetaMask before anything is signed. Reject there sends nothing.</Text>
     <Button name="send-back">Back</Button>
   </Box>
 );
@@ -191,22 +191,34 @@ export interface ConfirmView {
   feeText: string; paidByText: string; topUpText?: string;
 }
 
-/** The window MetaMask shows before anything is signed: Approve signs with ML-DSA-65 and sends; Reject sends nothing. */
-export const ConfirmSend = ({ c }: { c: ConfirmView }): JSXElement => (
-  <Box>
-    <Heading>Confirm send</Heading>
-    <Row label="From"><Address address={c.from} truncate={false} displayName={false} /></Row>
-    <Row label="To"><Address address={c.to} truncate={false} displayName={false} /></Row>
-    <Row label="Amount"><Text>{`${c.amount} ${c.symbol}`}</Text></Row>
-    {c.contract ? <Row label="Token contract"><Address address={c.contract} truncate={false} displayName={false} /></Row> : null}
-    <Row label="Network fee up to" tooltip="The most the account sets aside. What the send does not use stays in the account's fee deposit."><Text>{c.feeText}</Text></Row>
-    <Row label="Fee paid from"><Text>{c.paidByText}</Text></Row>
-    {c.topUpText ? <Row label="Before sending"><Text>{c.topUpText}</Text></Row> : null}
-    <Row label="Network"><Text>Ostia TestNet</Text></Row>
-    <Row label="Signature"><Text>ML-DSA-65 (quantum-safe)</Text></Row>
-    <Text color="muted" size="sm">Approve signs this send with your quantum key and sends it. The outer transaction is signed by the Snap's ordinary gas key; the account itself only moves with the ML-DSA-65 signature. Reject sends nothing.</Text>
-  </Box>
-);
+/** What MetaMask shows before anything is signed: Approve signs with ML-DSA-65 and sends; Reject sends nothing. `interactive` adds the two buttons (the dialog's own); otherwise MetaMask's own buttons are used. */
+export const ConfirmSend = ({ c, interactive }: { c: ConfirmView; interactive?: boolean }): JSXElement => {
+  const body = (
+    <Box>
+      <Heading>Confirm send</Heading>
+      <Row label="From"><Address address={c.from} truncate={false} displayName={false} /></Row>
+      <Row label="To"><Address address={c.to} truncate={false} displayName={false} /></Row>
+      <Row label="Amount"><Text>{`${c.amount} ${c.symbol}`}</Text></Row>
+      {c.contract ? <Row label="Token contract"><Address address={c.contract} truncate={false} displayName={false} /></Row> : null}
+      <Row label="Network fee up to" tooltip="The most the account sets aside. What the send does not use stays in the account's fee deposit."><Text>{c.feeText}</Text></Row>
+      <Row label="Fee paid from"><Text>{c.paidByText}</Text></Row>
+      {c.topUpText ? <Row label="Before sending"><Text>{c.topUpText}</Text></Row> : null}
+      <Row label="Network"><Text>Ostia TestNet</Text></Row>
+      <Row label="Signature"><Text>ML-DSA-65 (quantum-safe)</Text></Row>
+      <Text color="muted" size="sm">Approve signs this send with your quantum key and sends it. The outer transaction is signed by the Snap's ordinary gas key; the account itself only moves with the ML-DSA-65 signature. Reject sends nothing.</Text>
+    </Box>
+  );
+  // The dialog's own footer with two buttons: MetaMask then leaves the approval to the Snap and adds no buttons of its own.
+  return interactive ? (
+    <Container>
+      {body}
+      <Footer>
+        <Button name="reject-send">Reject</Button>
+        <Button name="approve-send" variant="primary">Approve and send</Button>
+      </Footer>
+    </Container>
+  ) : body;
+};
 
 export const Busy = ({ steps, current }: { steps: readonly string[]; current: number }): JSXElement => (
   <Box>
@@ -214,28 +226,30 @@ export const Busy = ({ steps, current }: { steps: readonly string[]; current: nu
     <Step n={3} />
     <Spinner />
     {steps.map((s, i) => <Text color={i < current ? "success" : i === current ? "default" : "muted"}>{`${i < current ? "Done" : i === current ? "Now" : "Next"}: ${s}`}</Text>)}
-    <Text color="muted" size="sm">Keep MetaMask open. This takes about half a minute.</Text>
+    <Text color="muted" size="sm">This takes about half a minute. If you close this window, the send still finishes: open the Snap's home page afterwards to see the result.</Text>
   </Box>
 );
 
 export interface DoneView { ok: boolean; pending?: boolean; title: string; text: string; txHash?: Hex; amount?: string; to?: Addr; feeUsed?: string }
 export const Done = ({ d }: { d: DoneView }): JSXElement => (
-  <Box>
-    <Heading>{d.ok ? "Done" : "Not sent"}</Heading>
-    <Step n={3} />
-    <Banner title={d.title} severity={d.ok ? "success" : d.pending ? "info" : "danger"}><Text>{d.text}</Text></Banner>
-    {d.amount ? <Row label="Amount"><Text>{d.amount}</Text></Row> : null}
-    {d.to ? <Row label="To"><Address address={d.to} truncate={false} displayName={false} /></Row> : null}
-    {d.feeUsed ? <Row label="Network fee used"><Text>{d.feeUsed}</Text></Row> : null}
-    {d.txHash ? <Link href={txUrl(d.txHash)}>See it on the explorer</Link> : null}
-    <Button name="done" variant="primary">{d.ok || d.pending ? "Done" : "Back"}</Button>
-  </Box>
+  <Container>
+    <Box>
+      <Heading>{d.ok ? "Done" : d.pending ? "Sent" : "Not sent"}</Heading>
+      <Step n={3} />
+      <Banner title={d.title} severity={d.ok ? "success" : d.pending ? "info" : "danger"}><Text>{d.text}</Text></Banner>
+      {d.amount ? <Row label="Amount"><Text>{d.amount}</Text></Row> : null}
+      {d.to ? <Row label="To"><Address address={d.to} truncate={false} displayName={false} /></Row> : null}
+      {d.feeUsed ? <Row label="Network fee used"><Text>{d.feeUsed}</Text></Row> : null}
+      {d.txHash ? <Link href={txUrl(d.txHash)}>See it on the explorer</Link> : null}
+    </Box>
+    <Footer><Button name="close-dialog" variant="primary">{d.ok || d.pending ? "Done" : "Close"}</Button></Footer>
+  </Container>
 );
 
 export const Words = ({ words }: { words: readonly string[] }): JSXElement => (
   <Box>
     <Heading>Your 24 words</Heading>
-    <Banner title="Anyone with these words can use your account" severity="warning"><Text>Keep them offline. Close this window when you have them.</Text></Banner>
+    <Banner title="Anyone with these words can use your account" severity="warning"><Text>Keep them offline. Close this when you have them.</Text></Banner>
     <Box>{rows(words).map((r) => <Text>{r}</Text>)}</Box>
   </Box>
 );

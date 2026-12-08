@@ -2,8 +2,9 @@
 import type { Address, Hex } from "viem";
 
 export interface LastSend {
-  txHash: Hex;
-  opHash: Hex;
+  /** Absent when nothing was sent. */
+  txHash?: Hex;
+  opHash?: Hex;
   /** One line for the screen: "Sent 1.5 CC to 0xabc...". */
   summary: string;
   status: "pending" | "ok" | "failed";

@@ -19,23 +19,74 @@ const RECIPIENT = "0x2222222222222222222222222222222222222222";
 interface Harness {
   app: App; fake: FakeChain; state: SnapState; screens: Screen[]; dialogs: string[]; alerts: string[]; notices: string[];
   approve: boolean; beforeConfirm: (() => void) | null; confirmHold: Promise<void> | null; clock: { t: number };
+  /** MetaMask deletes the home interface when a dialog opens over it. */
+  homeDeleted: boolean;
+  /** What the person does in the send dialog once it is shown: press Approve (then Done), press Reject, or close it by hand. */
+  person: "approve" | "reject" | "close";
+  /** The latest screen of the send dialog, and the one the person was shown first. */
+  lastDialog: Screen | null;
+  /** Runs when the dialog shows a screen (the progress of a send). */
+  onDialogUpdate: ((s: Screen, id: string) => Promise<void> | void) | null;
+  /** The dialog cannot be opened at all (a MetaMask that has no such dialog). */
+  noDialog: boolean;
+  /** The dialog is closed by the person while the send runs. */
+  closeDuringSend: boolean;
+  confirms: number;
   click(name: string): Promise<Screen | null>;
   submit(form: string, value: Record<string, unknown>): Promise<Screen | null>;
   account(): Promise<Address>; gas(): Address;
 }
 
+let dialogCounter = 0;
 function harness(): Harness {
   const fake = createFakeChain();
   const clock = { t: 1_000_000 };
-  const h = { fake, state: {} as SnapState, screens: [] as Screen[], dialogs: [] as string[], alerts: [] as string[], notices: [] as string[], approve: true, beforeConfirm: null as (() => void) | null, confirmHold: null as Promise<void> | null, clock } as Harness;
+  const h = { fake, state: {} as SnapState, screens: [] as Screen[], dialogs: [] as string[], alerts: [] as string[], notices: [] as string[], approve: true, beforeConfirm: null as (() => void) | null, confirmHold: null as Promise<void> | null, clock,
+    homeDeleted: false, person: "approve", lastDialog: null, onDialogUpdate: null, noDialog: false, closeDuringSend: false, confirms: 0 } as Harness;
   let n = 0;
   const rpc = makeRpc({ request: ({ method, params }) => fake.request(method, params) });
+  const alive = new Map<string, () => void>();
   const deps: Deps = {
     store: { load: async () => structuredClone(h.state), save: async (s) => { h.state = structuredClone(s); } },
     rpc, chain: makeChain({ fetch: providerFetch(rpc) }),
-    async confirm(content) { assertInterface(content); h.beforeConfirm?.(); h.dialogs.push(allText(content as never)); if (h.confirmHold) await h.confirmHold; return h.approve; },
-    async alert(content) { assertInterface(content); h.alerts.push(allText(content as never)); },
-    async update(screen) { assertInterface(screen.ui); h.screens.push(screen); },
+    // MetaMask's plain confirmation, with its own buttons
+    async confirm(content) { assertInterface(content); h.confirms++; h.homeDeleted = true; h.beforeConfirm?.(); h.dialogs.push(allText(content as never)); if (h.confirmHold) await h.confirmHold; return h.approve; },
+    async alert(content) { assertInterface(content); h.homeDeleted = true; h.alerts.push(allText(content as never)); },
+    dialog: {
+      async create(screen) {
+        if (h.noDialog) throw new Error("snap_createInterface is not available");
+        assertInterface(screen.ui);
+        const id = `dialog-${++dialogCounter}`;
+        h.lastDialog = screen;
+        alive.set(id, () => undefined);
+        h.screens.push(screen);
+        return id;
+      },
+      async show(id) {
+        h.homeDeleted = true; // the home view unmounts and MetaMask deletes its interface
+        h.beforeConfirm?.();
+        h.dialogs.push(allText(h.lastDialog!.ui as never));
+        const closed = new Promise<void>((r) => { alive.set(id, r); });
+        if (h.confirmHold) await h.confirmHold;
+        const who = h.person === "approve" && !h.approve ? "reject" : h.person;
+        if (who === "approve") {
+          const run = h.app.input({ type: "ButtonClickEvent", name: "approve-send" }, id);
+          if (h.closeDuringSend) { alive.delete(id); } // the person closes the dialog by hand: its interface is gone
+          await run;
+          if (alive.has(id)) await h.app.input({ type: "ButtonClickEvent", name: "close-dialog" }, id);
+          else return;
+        } else if (who === "reject") await h.app.input({ type: "ButtonClickEvent", name: "reject-send" }, id);
+        else { alive.delete(id); return; }
+        await closed;
+      },
+      async update(id, screen) {
+        if (!alive.has(id)) throw new Error(`Interface with id '${id}' not found`);
+        assertInterface(screen.ui);
+        h.screens.push(screen); h.lastDialog = screen;
+        await h.onDialogUpdate?.(screen, id);
+      },
+      async close(id) { const r = alive.get(id); if (!r) throw new Error(`Interface with id '${id}' not found`); alive.delete(id); r(); },
+    },
     async notify(m) { h.notices.push(m); },
     randomBytes: (len) => Uint8Array.from({ length: len }, () => (n = (n * 31 + 7) % 251)),
     newGasKey: () => generatePrivateKey(),
@@ -44,9 +95,15 @@ function harness(): Harness {
   };
   h.app = new App(deps);
   // every screen the Snap returns must be an interface MetaMask accepts
-  const checked = async (p: Promise<Screen | null>) => { const s = await p; if (s) assertInterface(s.ui); return s; };
-  h.click = (name) => checked(h.app.input({ type: "ButtonClickEvent", name }));
-  h.submit = (name, value) => checked(h.app.input({ type: "FormSubmitEvent", name, value }));
+  // and a screen handed back for the home interface after a dialog opened would be an update of an interface MetaMask deleted
+  const checked = async (p: Promise<Screen | null>) => {
+    h.homeDeleted = false;
+    const s = await p;
+    if (s) { assertInterface(s.ui); if (h.homeDeleted) throw new Error("Interface with id 'home' not found"); }
+    return s;
+  };
+  h.click = (name) => checked(h.app.input({ type: "ButtonClickEvent", name }, "home"));
+  h.submit = (name, value) => checked(h.app.input({ type: "FormSubmitEvent", name, value }, "home"));
   h.gas = () => privateKeyToAddress(h.state.gasKey!);
   h.account = async () => accountAddress(deps.chain, keyFromSeed(seedFromHex(h.state.seed!)));
   return h;
@@ -213,19 +270,23 @@ describe("step 2: the account and its funding", () => {
     expect(h.alerts[0]).toContain(`24. ${words[23]}`);
   });
 
-  it("removes the key only after the person approves, and keeps the gas key", async () => {
+  it("removes the key only after the person approves, and keeps the gas key; the confirmation opens over the home page, so nothing is shown on it afterwards", async () => {
     await createKey(h);
     const gas = h.state.gasKey;
     h.approve = false;
-    expect(text(await h.click("remove-key"))).toMatch(/Key kept/);
+    expect(await h.click("remove-key")).toBeNull();
     expect(h.state.seed).toBeDefined();
+    expect(h.notices).toHaveLength(0);
     h.approve = true;
-    const s = await h.click("remove-key");
+    expect(await h.click("remove-key")).toBeNull();
+    expect(h.homeDeleted).toBe(true);
     expect(h.state.seed).toBeUndefined();
     expect(h.state.account).toBeUndefined();
     expect(h.state.gasKey).toBe(gas);
-    expect(hasButton(s!.ui, "new-key")).toBe(true);
+    expect(h.notices).toEqual(["Key removed from this Snap."]);
     expect(h.dialogs[0]).toMatch(/24 words bring it back/);
+    // the next home page shows the choice of a key
+    expect(hasButton((await h.app.home()).ui, "new-key")).toBe(true);
   });
 });
 
@@ -237,8 +298,12 @@ async function open(h: Harness, over: { gas?: bigint; account?: bigint; cc?: big
   if (over.cc) h.fake.setToken(CC.address, account, over.cc);
   return account;
 }
-const send = (h: Harness, f: Partial<{ asset: string; custom: string; to: string; amount: string }>) =>
-  h.submit("send-form", { asset: "native", custom: "", to: RECIPIENT, amount: "0.1", ...f });
+/** Presses Review and send. Gives the screen the person is left with: the home page's (a form error) or the send dialog's latest. */
+const send = async (h: Harness, f: Partial<{ asset: string; custom: string; to: string; amount: string }> = {}) => {
+  h.lastDialog = null;
+  const s = await h.submit("send-form", { asset: "native", custom: "", to: RECIPIENT, amount: "0.1", ...f });
+  return s ?? h.lastDialog;
+};
 
 describe("step 3: send", () => {
   it("opens a send form with the balances in the choices", async () => {
@@ -248,7 +313,7 @@ describe("step 3: send", () => {
     expect(t).toMatch(/tROME \(1\)/);
     expect(t).toMatch(/CC \(7\)/);
     expect(t).toMatch(/Other ERC-20 token/);
-    expect(t).toMatch(/Cancel there sends nothing/);
+    expect(t).toMatch(/Reject there sends nothing/);
   });
 
   it("sends nothing at all when the person rejects the confirmation, and signs nothing before it", async () => {
@@ -256,15 +321,107 @@ describe("step 3: send", () => {
     h.approve = false;
     let sentBefore = -1;
     h.beforeConfirm = () => { sentBefore = h.fake.st.sent.length; };
-    const s = await send(h, {});
+    const r = await h.submit("send-form", { asset: "native", custom: "", to: RECIPIENT, amount: "0.1" });
+    expect(r).toBeNull();
     expect(sentBefore).toBe(0);
     expect(h.fake.st.sent).toHaveLength(0);
     expect(h.fake.st.calls.some((c) => c.method === "eth_sendRawTransaction")).toBe(false);
     expect(h.fake.st.calls.some((c) => c.method === "eth_estimateGas" && JSON.stringify(c.params).includes("765e827f"))).toBe(false);
     expect(h.state.last).toBeUndefined();
-    expect(text(s)).toMatch(/Cancelled/);
-    expect(text(s)).toMatch(/Nothing was signed or sent/);
+    expect(h.notices).toHaveLength(0);
+    expect(h.screens.map((x) => x.ctx.view)).toEqual(["confirm"]); // the dialog was shown and closed; no progress, no result
+    expect(h.dialogs[0]).toMatch(/Reject sends nothing/);
+    // and the lock is let go: the next send goes through
+    h.approve = true;
+    expect(text(await send(h))).toMatch(/Sent/);
+  });
+
+  it("opens the confirmation as an interactive dialog with Approve and Reject, and shows the progress and the result in that dialog", async () => {
+    await open(h, { account: TROME });
+    await send(h);
+    const [confirm, ...rest] = h.screens;
+    expect(hasButton(confirm!.ui, "approve-send")).toBe(true);
+    expect(hasButton(confirm!.ui, "reject-send")).toBe(true);
+    expect(rest.map((x) => x.ctx.view)).toEqual(["busy", "busy", "done"]);
+    expect(hasButton(rest[rest.length - 1]!.ui, "close-dialog")).toBe(true);
+    expect(text(rest[rest.length - 1]!)).toMatch(/Sent/);
+  });
+
+  it("MetaMask deletes the home interface when the dialog opens: Approve still sends exactly once, and the request shows nothing on the dead interface", async () => {
+    await open(h, { account: TROME });
+    const r = await h.submit("send-form", { asset: "native", custom: "", to: RECIPIENT, amount: "0.1" });
+    expect(h.homeDeleted).toBe(true);
+    expect(r).toBeNull();
+    expect(h.fake.sentOfKind("handleOps")).toHaveLength(1);
+    expect(h.fake.st.sent).toHaveLength(1);
+    expect(h.state.last).toMatchObject({ status: "ok" });
+    expect(h.notices[0]).toMatch(/^Sent 0\.1 tROME/);
+    // the next home page shows what happened
+    expect(text(await h.app.home())).toMatch(/Your last send went through/);
+  });
+
+  it("a second press of Approve, and a second send while one runs, do nothing", async () => {
+    await open(h, { account: TROME });
+    const extra: string[] = [];
+    let once = true;
+    h.onDialogUpdate = async (_s, id) => {
+      if (!once) return;
+      once = false;
+      await h.app.input({ type: "ButtonClickEvent", name: "approve-send" }, id);
+      const again = await h.app.input({ type: "FormSubmitEvent", name: "send-form", value: { asset: "native", custom: "", to: RECIPIENT, amount: "0.1" } }, "home");
+      extra.push(text(again));
+    };
+    expect(text(await send(h))).toMatch(/Sent/);
+    expect(extra[0]).toMatch(/A send is already running/);
+    expect(h.fake.sentOfKind("handleOps")).toHaveLength(1);
+  });
+
+  it("a dialog the person closes while the send runs loses nothing: no update of it can crash the send, and the outcome is saved and notified", async () => {
+    await open(h, { account: TROME });
+    h.closeDuringSend = true;
+    const r = await h.submit("send-form", { asset: "native", custom: "", to: RECIPIENT, amount: "0.1" });
+    expect(r).toBeNull();
+    expect(h.fake.sentOfKind("handleOps")).toHaveLength(1);
+    expect(h.state.last).toMatchObject({ status: "ok" });
+    expect(h.notices[0]).toMatch(/^Sent 0\.1 tROME/);
+  });
+
+  it("a send that is not sent is saved and notified too, with no transaction to show", async () => {
+    await open(h, { account: TROME });
+    h.closeDuringSend = true;
+    h.beforeConfirm = () => { h.fake.st.chainId = 56; };
+    await h.submit("send-form", { asset: "native", custom: "", to: RECIPIENT, amount: "0.1" });
+    expect(h.fake.st.sent).toHaveLength(0);
+    expect(h.state.last).toMatchObject({ status: "failed" });
+    expect(h.state.last?.txHash).toBeUndefined();
+    expect(h.notices).toHaveLength(1);
+    h.fake.st.chainId = CHAIN_ID;
+    const home = await h.app.home();
+    expect(text(home)).toMatch(/Your last send failed/);
+    expect(text(home)).toMatch(/not on Ostia TestNet/);
+  });
+
+  it("when MetaMask cannot open the interactive dialog, a plain confirmation is used and the send runs in the same request, touching no interface", async () => {
+    await open(h, { account: TROME });
+    h.noDialog = true;
+    const r = await h.submit("send-form", { asset: "native", custom: "", to: RECIPIENT, amount: "0.1" });
+    expect(r).toBeNull();
+    expect(h.confirms).toBe(1);
     expect(h.screens).toHaveLength(0);
+    expect(h.fake.sentOfKind("handleOps")).toHaveLength(1);
+    expect(h.state.last).toMatchObject({ status: "ok" });
+    expect(h.notices[0]).toMatch(/^Sent 0\.1 tROME/);
+    expect(text(await h.app.home())).toMatch(/Your last send went through/);
+    // and a Reject there sends nothing
+    h.approve = false;
+    expect(await h.submit("send-form", { asset: "native", custom: "", to: RECIPIENT, amount: "0.1" })).toBeNull();
+    expect(h.fake.sentOfKind("handleOps")).toHaveLength(1);
+  });
+
+  it("does not send on an Approve for a dialog this run does not know (the Snap was restarted while it stayed open)", async () => {
+    await open(h, { account: TROME });
+    await expect(h.app.input({ type: "ButtonClickEvent", name: "approve-send" }, "dialog-from-before")).resolves.toBeNull();
+    expect(h.fake.st.sent).toHaveLength(0);
   });
 
   it("shows what a wallet shows before signing: from, to, amount, the fee, the network and the signature", async () => {
@@ -370,7 +527,17 @@ describe("step 3: send", () => {
     h.fake.st.sendError = { message: "rate limit exceeded", code: -32005 };
     const s = await send(h, {});
     expect(text(s)).toMatch(/60 an hour and 20 at once/);
-    expect(hasButton(s!.ui, "done")).toBe(true);
+    expect(hasButton(s!.ui, "close-dialog")).toBe(true);
+  });
+
+  it("does not call a limit met while reading the send limit: a failed read says the network could not be read", async () => {
+    await open(h, { account: TROME });
+    h.fake.st.estimateError = "429 Too Many Requests: rate limit exceeded";
+    const s = await send(h);
+    expect(h.fake.st.sent).toHaveLength(0);
+    expect(text(s)).toMatch(/The network could not be read/);
+    expect(text(s)).toMatch(/Refresh/);
+    expect(text(s)).not.toMatch(/60 an hour/);
   });
 
   it("refuses to send blind when the network says the operation would fail, and keeps the deposit it moved", async () => {
@@ -404,23 +571,6 @@ describe("step 3: send", () => {
     const later = await h.click("refresh");
     expect(text(later)).toMatch(/Your last send went through/);
     expect(h.state.last?.status).toBe("ok");
-  });
-
-  it("runs one send at a time: a second press while the first is waiting for the person does nothing", async () => {
-    await open(h, { account: TROME });
-    let release!: () => void;
-    h.confirmHold = new Promise<void>((r) => { release = r; });
-    const first = send(h, {});
-    await new Promise((r) => setTimeout(r, 0));
-    const second = await send(h, {});
-    expect(text(second)).toMatch(/A send is already running/);
-    expect(h.dialogs).toHaveLength(1);
-    release();
-    expect(text(await first)).toMatch(/Sent/);
-    expect(h.fake.sentOfKind("handleOps")).toHaveLength(1);
-    // and the lock is let go
-    h.confirmHold = null; h.approve = false;
-    expect(text(await send(h, {}))).toMatch(/Cancelled/);
   });
 });
 
