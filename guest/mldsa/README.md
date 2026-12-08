@@ -89,12 +89,12 @@ A seed file holds the 32-byte seed as 64 hex characters and must be mode 600 (th
 
 ## Pins
 
-Direct dependencies are pinned with `=`; `Cargo.lock` holds the checksums of all of them.
+Direct dependencies are pinned with `=`, except serde_json: it is a range, so that the node's lock can hold a fixed release (1.0.157, for RUSTSEC-2026-0649 and -0650) while the guest's locks keep 1.0.154 until the guest is next rebuilt. Each `Cargo.lock` holds one exact version and the checksums of all of them; the table gives this crate's.
 
 | Crate | Version | Checksum in `Cargo.lock` | Use |
 |---|---|---|---|
 | libcrux-ml-dsa | =0.0.12, `default-features = false`, features `mldsa44`, `mldsa65` | `dd80cac96e7f4a231afcb3369332c3f0718dfba76cf03312506f4388c9de91fa` | the check |
-| serde_json | =1.0.154 (feature `config`, `alloc` only) | `e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6` | reading the chain config |
+| serde_json | >=1.0.154, <2 (feature `config`, `alloc` only); 1.0.157 in this crate's lock | `debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc` | reading the chain config |
 | fips204 | =0.5.0 (dev only) | `a823e139c2d539b1b735d31cdce8b0b356671585eac3d54dec79d1d15052093b` | the second implementation |
 
 EIP-8355 was read as the file `EIPS/eip-8355.md` of `ethereum/EIPs` at commit `54e1f09368557d380f08e44c3db6155355a4771c` (SHA-256 of the file `01207bab5558e0692ba295b81a64e1d349f634a3b6dc127433fc3f4d31aed714`). It is a Draft; the layout and the two addresses here do not move with it.
