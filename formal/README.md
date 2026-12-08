@@ -42,19 +42,62 @@ In words, for every address byte, every four settings values, every input of any
 - **libcrux-ml-dsa 0.0.12.** `verify` is not proven: `FunsExternal.lean` models `ml_dsa_44::verify` and `ml_dsa_65::verify` as two
   unspecified functions of their four inputs (`Libcrux.verify44`, `Libcrux.verify65`). That says they return for every input and depend
   only on their inputs; nothing about what they compute is assumed. The key and signature types and their `new` are modelled as the
-  wrappers of `[u8; SIZE]` they are (`TypesExternal.lean`). The crate's ACVP and differential tests cover `verify` itself.
+  wrappers of `[u8; SIZE]` they are (`TypesExternal.lean`). The crate's ACVP and differential tests and the fuzz run below cover `verify` itself, libcrux's own proofs do not (see below).
 - **`u64::saturating_mul`**, which Aeneas's library does not model, is modelled in `FunsExternal.lean` as Aeneas models `saturating_add`.
 - **The models of the Rust standard library in Aeneas's Lean library** (`saturating_add`, `saturating_sub`, `div_ceil`, `split_at`,
   `TryFrom<&[u8]>` for arrays, the integer casts, `Option::ok_or`, `?`), the **translation** by Charon and Aeneas, and the **Lean kernel**.
   Charon reads the crate as its own pinned nightly rustc sees it, not as the node's or the guest's compiler does; the vector files below,
   replayed by the crate's tests, tie the two together. The width of `usize` is left open (32 or 64 bits); every theorem holds for both.
 - **Cryptography.** Nothing here proves ML-DSA secure.
-- **Not covered yet:** the adapters in the node (`node/`) and the guest that call `run` (they replay the vectors), the settings parser
-  (`src/config.rs`, feature `config`), and the tools in `src/bin/`.
+- **Not proven:** the adapters in the node (`node/src/evm.rs`) and the guest (`guest/crates/clients/reth/guest/src/mldsa.rs`) that call `run`: they are tied
+  to the spec by replaying the vector files below, not by a proof. Also the settings parser (`src/config.rs`, feature `config`) and the tools in `src/bin/`.
 
 `OstiaMldsa/axioms.txt` lists the axioms each theorem depends on: only Lean's three standard axioms (`propext`, `Classical.choice`,
 `Quot.sound`); no `sorry` and no added axiom. The files a reviewer reads are `Spec.lean`, `TypesExternal.lean` and `FunsExternal.lean`;
 `Proofs.lean` is checked by the kernel. `Types.lean` and `Funs.lean` are the translation and are never edited by hand.
+`OstiaMldsa/TRUSTED` holds the SHA-256 of `Spec.lean`, `TypesExternal.lean`, `FunsExternal.lean` and `axioms.txt`; `tests/static.sh` checks it without any tool,
+so a change to what a reviewer must read is a change to that file in the same diff. After the reviewer has read the change, update it with
+`sha256sum formal/OstiaMldsa/{Spec.lean,TypesExternal.lean,FunsExternal.lean,axioms.txt} > formal/OstiaMldsa/TRUSTED` (run from the repository root, with the paths in that order).
+
+## What libcrux's own proofs cover for `verify`
+
+Read on 2026-12-08, for `libcrux-ml-dsa` 0.0.12 (crate source and upstream commit `24330863b3d1d4179e4bcea8cef6bf6fa313057e`, the one in the crate's
+`.cargo_vcs_info.json`, 2026-11 releases):
+
+- The crate's README says: "The portable and AVX2 code for field arithmetic, NTT polynomial arithmetic, and serialization is formally verified using hax and F*."
+- The hax annotations (`requires`, `ensures`, `opaque`, `fstar!`) in the crate's source are only in `arithmetic.rs`, `polynomial.rs`, `constants.rs`, `hash_functions.rs` (all
+  `opaque`) and in `simd/` (`traits`, `portable/`, `avx2/`: arithmetic, NTT and inverse NTT, sampling, the encodings of commitment, error, gamma1, t0, t1). None are in
+  `ml_dsa_generic.rs` (where `verify` and `verify_internal` are), `ml_dsa_44.rs`, `ml_dsa_65.rs`, `encoding/` (`signature`, `verification_key`), `sample.rs`, `matrix.rs` or `ntt.rs`.
+- Upstream, `libcrux-ml-dsa/proofs/fstar/extraction/Makefile` lists `VERIFIED_MODULES`: `Simd.Portable.*` and `Simd.Avx2.*` (the modules above), `Simd.Traits*`,
+  `Constants`, `Types`, `Arithmetic`, `Polynomial`. Every other extracted module is in `ADMIT_MODULES`: F* is told to admit it, so its code is not checked.
+  CI there (`mldsa-hax.yml`) extracts and checks these modules.
+
+So **panic freedom of `verify` on arbitrary bytes is not covered by libcrux's proofs.** The functions that read the attacker's bytes and decide the control flow
+(the key and signature deserialization with the hint decoding, `verify_internal`, the challenge and matrix sampling) are outside the verified modules, and the
+verified ones are proven under preconditions that those callers have to meet. What covers `verify` for us is the crate's ACVP and differential tests
+(`guest/mldsa/tests/`) and the fuzz run below. The Lean proof here treats `verify` as an unspecified function that returns, which is exactly what the fuzz run tests.
+
+## Fuzzing `verify`
+
+`guest/mldsa/fuzz/` is a cargo-fuzz (libFuzzer) target, `verify`: the first byte picks ML-DSA-44 (0x12) or ML-DSA-65 (0x13), then key, signature and message of any
+bytes (a short key or signature is zero-padded, so every input reaches libcrux's `verify`). It runs `ostia_mldsa::run` and requires no panic, the gas the crate
+computes, an answer of word 0 or 1, and out of gas one gas short. It is built with debug assertions and overflow checks on, which the deployed builds do not have: a
+finding there that only overflows would be a note, not a panic of the precompile.
+
+```
+cargo install cargo-fuzz --locked --version 0.13.2
+cd guest/mldsa
+fuzz/seed.sh /tmp/corpus            # the 46 vectors of vectors/mldsa.json as seeds (needs jq and xxd)
+LIBCRUX_DISABLE_SIMD128=1 LIBCRUX_DISABLE_SIMD256=1 cargo +nightly-2026-11-25 fuzz run verify --debug-assertions /tmp/corpus -- -max_total_time=1200 -max_len=16384
+```
+
+Record of the runs (2026-12-08, on a 16-core Linux build machine, Rust `nightly-2026-11-25`, cargo-fuzz 0.13.2, libfuzzer-sys 0.4.13, libcrux 0.0.12 with the same
+`libcrux-*` versions and checksums as `guest/mldsa/Cargo.lock`, the target at commit `9c93e6c`, 46 seeds, `-max_len=16384`):
+
+- Run 1: one worker, 1,201 s, 2,108,655 executions (1,755 per second), 340 units added to the corpus, peak 445 MB. No crash, no timeout, no out-of-memory.
+- RUN2_RECORD
+
+This is evidence, not a proof: it shows that these inputs, and the mutations libFuzzer found from the valid vectors, do not panic `verify`.
 
 ## Vectors
 
@@ -66,9 +109,25 @@ In words, for every address byte, every four settings values, every input of any
   under the live settings, all-zero settings and settings next to `u64::MAX`, at `0x00`, `0x11`, `0x12`, `0x13`, `0x14` and `0xff`; and
   `run` at those addresses and settings with gas limits one short, exact and `u64::MAX`. `guest/mldsa/tests/edges.rs` replays it with `cargo test`.
 
+Three builds replay these files, each with a test that fails if the build disagrees with the spec:
+
+- the crate (`guest/mldsa/tests/edges.rs`), through `gas` and `run`;
+- the node (`node/src/evm.rs`, tests `every_edge_run_row_is_served_as_the_spec_says` and `every_edge_gas_row_is_charged_as_the_spec_says`), through the
+  provider the node's EVM holds, with the row's settings: gas spent, word, out of gas (all the gas spent), and that the addresses the rows call unknown
+  (`0x00`, `0x11`, `0x14`, `0xff`) are the stock set's;
+- the guest (`guest/crates/clients/reth/guest/src/mldsa.rs`, the same two test names), through the call the precompile makes, and through the factory's EVM
+  for the unknown addresses.
+
+The `gas` rows are replayed through the adapters for the 78 rows whose input (at most 1 MiB of zeros) fits in memory: exactly the spec's gas passes and one
+less is out of gas. The rest (lengths up to `u64::MAX`) are checked on `gas` itself, in the crate.
+`vectors/mldsa.json` and `vectors/mldsa-edges.json` are each pinned by SHA-256 in `PINS` (`MLDSA_VECTORS_SHA256`, `MLDSA_EDGES_SHA256`); `tests/static.sh`,
+the node and guest workflows and the guest's test check them, so no test replays a file that is not the pinned one.
+
 ## How to check it
 
-`formal/check.sh` (Linux x86_64, with curl, zstd, git and rustup) does it all; CI runs it (`.github/workflows/formal.yml`):
+`formal/check.sh` (Linux x86_64, with curl, zstd, git and rustup) does it all; CI runs it (`.github/workflows/formal.yml`). The workflow's job `proof`
+runs on every pull request and every push to main, and decides inside it whether the change touches `formal/`, `guest/mldsa/`, `PINS` or the workflow:
+if not, the job passes without running the proof, so it can be a required check. The script:
 
 1. installs the tools pinned in `PINS` (`FORMAL_*`), each checked by its SHA-256 or commit: Lean 4.36.0, the Aeneas release
    `nightly-2026.12.07-7d2dc39` (Aeneas `7d2dc39`, bundling Charon 0.1.336 `e24d723`), and the Rust `nightly-2026-11-25` Charon runs on;
@@ -85,6 +144,24 @@ change to `src/lib.rs`: run `formal/extract.sh <aeneas bundle>`, fix the proofs,
 Measured on a 16-core Linux machine: the translation takes about 7 s and `lake build` of the proofs about 30 s once
 Mathlib's cache is in place. A whole `check.sh` run in a fresh checkout took about 2.5 minutes with Mathlib's cache already downloaded
 (a first download of the cache took about 100 s more). The tools take about 3.7 GB and `formal/.lake` about 8 GB, nearly all Mathlib.
+
+## Mirror of the tools
+
+`formal/check.sh` downloads two archives from GitHub releases, each checked by the SHA-256 in `PINS`: Lean (`FORMAL_LEAN_LINUX_AMD64_SHA256`) and the Aeneas bundle
+(`FORMAL_AENEAS_LINUX_AMD64_SHA256`: `aeneas`, `charon`, `charon-driver` and `rust-toolchain`). The Aeneas release is a pre-release ("nightly"), and a release that is
+deleted or replaced would stop the proof, so the pinned files can be kept in a place of ours. The repository has no mirror of its own for downloads (it pins each
+one by SHA-256 at its upstream URL), so this one is for the repository owner to place:
+
+| File | Upstream URL | Bytes | SHA-256 |
+|---|---|---|---|
+| Aeneas bundle | `https://github.com/AeneasVerif/aeneas/releases/download/nightly-2026.12.07-7d2dc39/aeneas-linux-x86_64.tar.gz` | 160,180,986 | `29b36e7105413024152b041050c3d9e5e0e6059ff0ca617513bca770c394e36f` |
+| Lean 4.36.0 | `https://github.com/leanprover/lean4/releases/download/v4.36.0/lean-4.36.0-linux.tar.zst` | 607,649,028 | `2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb` |
+
+To use a mirror: copy each file under the path of its upstream URL without `https://github.com/` (for the first,
+`AeneasVerif/aeneas/releases/download/nightly-2026.12.07-7d2dc39/aeneas-linux-x86_64.tar.gz`) below one base URL, and set `FORMAL_MIRROR` to that base URL for
+`formal/check.sh` (in `formal.yml`, an `env:` line on the proof step). The script tries the mirror first, drops a file that is not the pinned one and falls back
+to GitHub, so a mirror needs no trust and cannot stop the proof. The Rust nightly Charon runs on (`FORMAL_CHARON_RUST_TOOLCHAIN`, from rust-lang's servers) and
+Mathlib's build cache (`lake exe cache get`) are not mirrored.
 
 ## Size
 

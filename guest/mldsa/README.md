@@ -83,7 +83,8 @@ A seed file holds the 32-byte seed as 64 hex characters and must be mode 600 (th
 - `tests/random.rs`: random and awkward inputs never panic, the answer is always a 32-byte word of 0 or 1, gas never falls as the input grows.
 - `tests/differential.rs`: the answers match a second implementation, fips204 0.5.0, on every file vector and on mutated copies of the valid ones.
 - `tests/config.rs`: the settings parser.
-- `tests/edges.rs`: replays `vectors/mldsa-edges.json`, which the Lean spec writes (`../../formal/`): gas at edge lengths and settings up to `u64::MAX`, unknown addresses, and `run` with gas limits one short, exact and `u64::MAX`.
+- `tests/edges.rs`: replays `vectors/mldsa-edges.json`, which the Lean spec writes (`../../formal/`): gas at edge lengths and settings up to `u64::MAX`, unknown addresses, and `run` with gas limits one short, exact and `u64::MAX`. The node's and the guest's tests replay it too, and `PINS` records its SHA-256 (`MLDSA_EDGES_SHA256`).
+- `fuzz/`: a cargo-fuzz target over key, signature and message of any bytes for both levels, never a panic (`../../formal/README.md`, "Fuzzing `verify`", has the command and the record of a run). Not part of `cargo test`.
 - `../../formal/`: a Lean proof, for every input, that `run`, `gas` and `active` never fail and return exactly what the spec says (`formal/README.md`).
 - `benches/native.rs`: `cargo bench --bench native` times `run` on valid inputs at 0 B, 32 B, 1 KB and 100 KB of message for both levels.
 

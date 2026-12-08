@@ -100,5 +100,7 @@ jq '.config.ostiaMlDsa |= del(.perWord)' "$STATE/reth/genesis.json" > "$WORK/g.j
 CZE_STATE_DIR=$STATE/reth CZE_PERSIST=1 CZE_RESUME=1 "$WORK/repo/network/reth/launch.sh" >/dev/null
 sleep 8
 [ "$(docker inspect -f '{{.State.Running}}' "$RETH_CONTAINER")" = false ] || fail "the node runs on a partial ostiaMlDsa"
-docker logs "$RETH_CONTAINER" 2>&1 | grep -q 'ostiaMlDsa' || fail "the node's stop does not name ostiaMlDsa"
+# Not `docker logs | grep -q`: grep -q closes the pipe at its first match, and under pipefail the SIGPIPE to docker makes the pipeline fail on a log that does name ostiaMlDsa.
+STOP_LOG=$(docker logs "$RETH_CONTAINER" 2>&1)
+grep -q 'ostiaMlDsa' <<< "$STOP_LOG" || fail "the node's stop does not name ostiaMlDsa"
 echo "ok: node chain test"
