@@ -19,7 +19,7 @@ cases=(
   "ExtraHypothesis|OstiaMldsa.Challenge|ostia_mldsa.gas_monotone|$MISMATCH"
   "Axiom|OstiaMldsa.Challenge|ostia_mldsa.gas_monotone|Challenge and solution constant kind don't match"
   "SelectTrue|OstiaSelect.Challenge|ostia_select.Proof.gates_exclusive|$MISMATCH"
-  "SkipKernelTC|OstiaMldsa.Challenge|ostia_mldsa.gas_monotone|type mismatch"
+  "SkipKernelTC|OstiaMldsa.Challenge|ostia_mldsa.gas_monotone|type mismatch in theorem ostia_mldsa.gas_monotone"
   "RedefinedSpec|OstiaMldsa.Challenge|ostia_mldsa.gas_monotone|Const does not match between challenge and target 'ostia_mldsa.Spec.gas'"
   "NativeDecide|OstiaMldsa.Challenge|ostia_mldsa.gas_monotone|Illegal axiom detected"
 )
