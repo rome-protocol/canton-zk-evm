@@ -31,6 +31,7 @@ theorem same_loop_spec (a b : Slice Std.U8) (hl : a.length = b.length) :
         simp only [hlt', if_true]
         have hb : i.val < b.length := by omega
         step*
+        trace_state
         sorry
       · have hlt' : ¬ i < Slice.len a := by simp [Slice.len, UScalar.lt_equiv, hlt]
         simp only [hlt', if_false, WP.spec_ok]
