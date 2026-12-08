@@ -102,6 +102,22 @@ class Gate(unittest.TestCase):
         for bad in (0, -1, 1.5, "2", True):
             self.assertEqual(run([H], [S("unguarded-division", "a.daml", "function 'f'", count=bad)])[0], 1, bad)
 
+    def test_a_field_added_to_a_template_with_a_reviewed_field_list_is_not_covered(self):
+        tail = " with no ensure clause bounding their length."
+        was = finding("unbounded-fields", "MEDIUM", "a.daml", "Template 'T' has unbounded fields 'a', 'b'" + tail)
+        grown = finding("unbounded-fields", "MEDIUM", "a.daml", "Template 'T' has unbounded fields 'a', 'b', 'c'" + tail)
+        entry = [S("unbounded-fields", "a.daml", "Template 'T' has unbounded fields 'a', 'b' with no ensure clause")]
+        self.assertEqual(run([was], entry)[0], 0)
+        rc, out, sarif = run([grown], entry)
+        self.assertEqual(rc, 1)
+        self.assertIn("matches no finding", out)
+        self.assertEqual(len(sarif["runs"][0]["results"]), 1)
+
+    def test_every_unbounded_fields_entry_ends_after_the_field_list(self):
+        for e in json.load(open(os.path.join(HERE, "suppressions.json"))):
+            if e["rule"] == "unbounded-fields":
+                self.assertTrue(e["message_contains"].endswith(" with no ensure clause"), e["message_contains"])
+
     def test_a_parse_error_fails(self):
         with tempfile.TemporaryDirectory() as d:
             f = os.path.join(d, "f.json"); s = os.path.join(d, "s.json")

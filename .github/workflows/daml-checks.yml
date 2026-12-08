@@ -84,7 +84,7 @@ jobs:
         run: |
           version=$(sed -n 's/^sdk-version: *//p' daml/daml.yaml)
           bundle="dpm-${version}-linux-amd64.tar.gz"
-          curl -SLf --retry 3 -o "$RUNNER_TEMP/$bundle" "https://artifactregistry.googleapis.com/download/v1/projects/da-images/locations/europe/repositories/public-generic/files/dpm-sdk:${version}:${bundle}:download?alt=media"
+          curl -SLf --retry 3 -A "Rome Protocol rome@romeprotocol.com" -o "$RUNNER_TEMP/$bundle" "https://artifactregistry.googleapis.com/download/v1/projects/da-images/locations/europe/repositories/public-generic/files/dpm-sdk:${version}:${bundle}:download?alt=media"
           echo "$SDK_SHA256  $RUNNER_TEMP/$bundle" | sha256sum -c -
           mkdir "$RUNNER_TEMP/sdk"
           tar xzf "$RUNNER_TEMP/$bundle" -C "$RUNNER_TEMP/sdk" --strip-components 1
@@ -131,7 +131,7 @@ jobs:
         run: |
           version=$(sed -n 's/^sdk-version: *//p' daml/daml.yaml)
           bundle="dpm-${version}-linux-amd64.tar.gz"
-          curl -SLf --retry 3 -o "$RUNNER_TEMP/$bundle" "https://artifactregistry.googleapis.com/download/v1/projects/da-images/locations/europe/repositories/public-generic/files/dpm-sdk:${version}:${bundle}:download?alt=media"
+          curl -SLf --retry 3 -A "Rome Protocol rome@romeprotocol.com" -o "$RUNNER_TEMP/$bundle" "https://artifactregistry.googleapis.com/download/v1/projects/da-images/locations/europe/repositories/public-generic/files/dpm-sdk:${version}:${bundle}:download?alt=media"
           echo "$SDK_SHA256  $RUNNER_TEMP/$bundle" | sha256sum -c -
           mkdir "$RUNNER_TEMP/sdk"
           tar xzf "$RUNNER_TEMP/$bundle" -C "$RUNNER_TEMP/sdk" --strip-components 1
