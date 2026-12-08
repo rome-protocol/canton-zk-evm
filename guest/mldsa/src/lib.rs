@@ -99,6 +99,8 @@ pub const fn sizes(addr: u8) -> Option<(usize, usize)> {
 }
 
 /// The base gas at this address. `None` for an address that is not served: not 0x12, 0x13 or 0x14, or 0x14 with no ML-DSA-87 settings.
+/// The inner `match` stays a `match`: the proof of this file reads it as the translation of plain Rust.
+#[allow(clippy::manual_map)]
 fn base(addr: u8, s: &Settings) -> Option<u64> {
     match addr {
         ADDR_MLDSA44 => Some(s.base44),
