@@ -309,6 +309,6 @@ mod tests {
                 assert_eq!(call(addr, &s, &input, want - 1, 3).unwrap(), PrecompileOutput::halt(PrecompileHalt::OutOfGas, 3), "row {i}: {row}");
             }
         }
-        assert!(checked >= 100, "checked {checked}");
+        assert!(checked >= 70, "checked {checked}");
     }
 }

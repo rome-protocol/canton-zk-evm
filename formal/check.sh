@@ -2,14 +2,21 @@
 # The whole check of formal/: installs the pinned tools, translates guest/mldsa again and requires the committed translation
 # byte for byte, builds every proof, requires the axiom list in OstiaMldsa/axioms.txt, checks vectors/mldsa.json against the
 # spec and writes vectors/mldsa-edges.json again, which must be the committed one. Linux x86_64; needs curl, zstd, git and rustup.
-# FORMAL_TOOLS sets where the tools go (default ~/.cache/ostia-formal).
+# FORMAL_TOOLS sets where the tools go (default ~/.cache/ostia-formal). FORMAL_MIRROR (optional) names a mirror of the two archives, see fetch below.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 pin() { sed -n "s/^$1=//p" "$ROOT/PINS"; }
 UA='Rome Protocol rome@romeprotocol.com'
 TOOLS=${FORMAL_TOOLS:-$HOME/.cache/ostia-formal}
 mkdir -p "$TOOLS"
+# FORMAL_MIRROR (optional) is a base URL that holds the same archives under the path of their GitHub URL without "https://github.com/", e.g.
+# $FORMAL_MIRROR/AeneasVerif/aeneas/releases/download/<release>/aeneas-linux-x86_64.tar.gz (formal/README.md, "Mirror"). It is tried first; a file that is not
+# the pinned one is dropped and the GitHub URL is used. The SHA-256 below is the check either way, so a mirror needs no trust.
 fetch() { # url sha256 file
+  if [ ! -f "$3" ] && [ -n "${FORMAL_MIRROR:-}" ]; then
+    if curl -fsSL -A "$UA" -o "$3.part" "${FORMAL_MIRROR%/}/${1#https://github.com/}" && echo "$2  $3.part" | sha256sum -c --quiet -; then mv "$3.part" "$3"
+    else rm -f "$3.part"; echo "note: the mirror has no pinned $(basename "$3"): using GitHub" >&2; fi
+  fi
   if [ ! -f "$3" ]; then curl -fsSL -A "$UA" -o "$3.part" "$1"; mv "$3.part" "$3"; fi
   echo "$2  $3" | sha256sum -c --quiet - || { rm -f "$3"; echo "FAIL: $3 is not the pinned file" >&2; exit 1; }
 }

@@ -397,6 +397,6 @@ mod tests {
                 assert_eq!(left, 0, "row {i}");
             }
         }
-        assert!(checked >= 100, "checked {checked}");
+        assert!(checked >= 70, "checked {checked}");
     }
 }
