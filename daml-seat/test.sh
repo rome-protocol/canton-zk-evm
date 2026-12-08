@@ -14,4 +14,5 @@ if [ -n "${SDK_VERSION:-}" ]; then
   sed -i.bak "s|^sdk-version:.*|sdk-version: $SDK_VERSION|; s|--target=2.1|--target=${TARGET:-2.4}|" "$t/daml.yaml"
   rm -f "$t/daml.yaml.bak"
 fi
-(cd "$t" && dpm test)
+# shellcheck disable=SC2086  # DAML_TEST_ARGS is a list of flags, e.g. --show-coverage (daml/coverage/README.md)
+(cd "$t" && dpm test ${DAML_TEST_ARGS:-})

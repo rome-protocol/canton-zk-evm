@@ -1,0 +1,188 @@
+[
+ {
+  "rule": "missing-positive-amount",
+  "file": "apps/twin/src/Twin/Twin.daml",
+  "message_contains": "Choice 'Burn'",
+  "reason": "the empty list is refused: consume (called first) asserts at least one input holding, and the amount is asserted positive"
+ },
+ {
+  "rule": "unguarded-division",
+  "file": "daml/src/Zk/Chain.daml",
+  "message_contains": "function 'tallyExpiry'",
+  "reason": "the divisor is max 1000000 (windowUs / 24), so it is at least 1000000"
+ },
+ {
+  "rule": "unguarded-division",
+  "file": "daml/src/Zk/Chain.daml",
+  "message_contains": "function 'amountDigits'",
+  "reason": "the divisor is the constant 16"
+ },
+ {
+  "rule": "missing-positive-amount",
+  "file": "daml/src/Zk/Chain.daml",
+  "message_contains": "Choice 'Receive'",
+  "reason": "the amount is asserted positive; an empty input list cannot cover it, and the registry's transfer factory refuses that"
+ },
+ {
+  "rule": "missing-ensure-decimal",
+  "file": "daml/src/Zk/Chain.daml",
+  "message_contains": "Template 'FundedClaim'",
+  "reason": "made only by VenueTrade.SettleTrade, which asserts the allocation's amount is positive before it creates the claim"
+ },
+ {
+  "rule": "missing-positive-amount",
+  "file": "daml-seat/caller/src/Ostia/SeatCaller.daml",
+  "message_contains": "Choice 'CallCheck'",
+  "reason": "test-only stand-in caller, never uploaded to a network; the Seat's Check asserts a non-empty legs input"
+ },
+ {
+  "rule": "missing-positive-amount",
+  "file": "daml-seat/caller/src/Ostia/SeatCaller.daml",
+  "message_contains": "Choice 'CallCheckAfterOwnCall'",
+  "reason": "test-only stand-in caller, never uploaded to a network; the Seat's Check asserts a non-empty legs input"
+ },
+ {
+  "rule": "unbounded-fields",
+  "file": "apps/otc/src/Otc/Otc.daml",
+  "message_contains": "Template 'TradeOffer'",
+  "reason": "the free-text field is chosen by the signing party and is only hashed or compared; its size is bounded by the synchronizer's request limit and the builder's byte limits, and its creator pays the traffic; the token, payee, recipient and amount are bounded by evmSideOk in the ensure clause"
+ },
+ {
+  "rule": "unbounded-fields",
+  "file": "apps/otc/src/Otc/Otc.daml",
+  "message_contains": "Template 'Trade'",
+  "reason": "the free-text field is chosen by the signing party and is only hashed or compared; its size is bounded by the synchronizer's request limit and the builder's byte limits, and its creator pays the traffic; the token, payee, recipient and amount are bounded by evmSideOk in the ensure clause"
+ },
+ {
+  "rule": "unbounded-fields",
+  "file": "apps/twin/src/Twin/Twin.daml",
+  "message_contains": "Template 'TwinHolding'",
+  "reason": "the token is exactly 40 hex digits (hexOfLength in the ensure clause); only the admin signs"
+ },
+ {
+  "rule": "unbounded-fields",
+  "file": "apps/twin/src/Twin/Twin.daml",
+  "message_contains": "Template 'TwinAllocation'",
+  "reason": "made only by the chain's own signatories (operator, confirmer, gateway), never by a user; no user supplies these fields"
+ },
+ {
+  "rule": "unbounded-fields",
+  "file": "apps/twin/src/Twin/Twin.daml",
+  "message_contains": "Template 'TwinRules'",
+  "reason": "made only by the chain's own signatories (operator, confirmer, gateway), never by a user; no user supplies these fields; the token is exactly 40 hex digits in the ensure clause"
+ },
+ {
+  "rule": "unbounded-fields",
+  "file": "daml/src/Zk/Chain.daml",
+  "message_contains": "Template 'ChainProposal'",
+  "reason": "made only by the chain's own signatories (operator, confirmer, gateway), never by a user; no user supplies these fields"
+ },
+ {
+  "rule": "unbounded-fields",
+  "file": "daml/src/Zk/Chain.daml",
+  "message_contains": "Template 'ZkChain'",
+  "reason": "made only by the chain's own signatories (operator, confirmer, gateway), never by a user; no user supplies these fields"
+ },
+ {
+  "rule": "unbounded-fields",
+  "file": "daml/src/Zk/Chain.daml",
+  "message_contains": "Template 'ProgramProposal'",
+  "reason": "made only by the chain's own signatories (operator, confirmer, gateway), never by a user; no user supplies these fields"
+ },
+ {
+  "rule": "unbounded-fields",
+  "file": "daml/src/Zk/Chain.daml",
+  "message_contains": "Template 'BlockRecord'",
+  "reason": "made only by the chain's own signatories (operator, confirmer, gateway), never by a user; no user supplies these fields"
+ },
+ {
+  "rule": "unbounded-fields",
+  "file": "daml/src/Zk/Chain.daml",
+  "message_contains": "Template 'Payout'",
+  "reason": "made only by the chain's own signatories (operator, confirmer, gateway), never by a user; no user supplies these fields"
+ },
+ {
+  "rule": "unbounded-fields",
+  "file": "daml/src/Zk/Chain.daml",
+  "message_contains": "Template 'CheckpointLog'",
+  "reason": "made only by the chain's own signatories (operator, confirmer, gateway), never by a user; no user supplies these fields"
+ },
+ {
+  "rule": "unbounded-fields",
+  "file": "daml/src/Zk/Chain.daml",
+  "message_contains": "Template 'CheckpointRecord'",
+  "reason": "made only by the chain's own signatories (operator, confirmer, gateway), never by a user; no user supplies these fields"
+ },
+ {
+  "rule": "unbounded-fields",
+  "file": "daml/src/Zk/Chain.daml",
+  "message_contains": "Template 'PartyChangeRecord'",
+  "reason": "made only by the chain's own signatories (operator, confirmer, gateway), never by a user; no user supplies these fields"
+ },
+ {
+  "rule": "unbounded-fields",
+  "file": "daml/src/Zk/Chain.daml",
+  "message_contains": "Template 'GatewayTokenProposal'",
+  "reason": "bounded elsewhere: the Text fields are fixed to an exact length by hexOfLength (or by a hash) in the ensure clause, through a helper the rule does not follow"
+ },
+ {
+  "rule": "unbounded-fields",
+  "file": "daml/src/Zk/Chain.daml",
+  "message_contains": "Template 'GatewayToken'",
+  "reason": "bounded elsewhere: the Text fields are fixed to an exact length by hexOfLength (or by a hash) in the ensure clause, through a helper the rule does not follow"
+ },
+ {
+  "rule": "unbounded-fields",
+  "file": "daml/src/Zk/Chain.daml",
+  "message_contains": "Template 'PartyChangeProposal'",
+  "reason": "the list holds only parties the ensure clause checks against the fixed set of acceptors, so it cannot grow past it"
+ },
+ {
+  "rule": "unbounded-fields",
+  "file": "daml/src/Zk/Chain.daml",
+  "message_contains": "Template 'PinChangeProposal'",
+  "reason": "the list holds only parties the ensure clause checks against the fixed set of acceptors, so it cannot grow past it"
+ },
+ {
+  "rule": "unbounded-fields",
+  "file": "daml/src/Zk/Chain.daml",
+  "message_contains": "Template 'DepositRequest'",
+  "reason": "the free-text field is chosen by the signing party and is only hashed or compared; its size is bounded by the synchronizer's request limit and the builder's byte limits, and its creator pays the traffic; the other fields are exactly-sized hex or derived hashes"
+ },
+ {
+  "rule": "unbounded-fields",
+  "file": "daml/src/Zk/Chain.daml",
+  "message_contains": "Template 'Receipt'",
+  "reason": "the free-text field is chosen by the signing party and is only hashed or compared; its size is bounded by the synchronizer's request limit and the builder's byte limits, and its creator pays the traffic; the other fields are exactly-sized hex or derived hashes"
+ },
+ {
+  "rule": "unbounded-fields",
+  "file": "daml/src/Zk/Chain.daml",
+  "message_contains": "Template 'HeldDeposit'",
+  "reason": "the free-text field is chosen by the signing party and is only hashed or compared; its size is bounded by the synchronizer's request limit and the builder's byte limits, and its creator pays the traffic; the other fields are exactly-sized hex or derived hashes"
+ },
+ {
+  "rule": "unbounded-fields",
+  "file": "daml/src/Zk/Chain.daml",
+  "message_contains": "Template 'DvpTerms'",
+  "reason": "the free-text field is chosen by the signing party and is only hashed or compared; its size is bounded by the synchronizer's request limit and the builder's byte limits, and its creator pays the traffic; the other fields are exactly-sized hex or derived hashes"
+ },
+ {
+  "rule": "unbounded-fields",
+  "file": "daml/src/Zk/Chain.daml",
+  "message_contains": "Template 'VenueTrade'",
+  "reason": "the free-text field is chosen by the signing party and is only hashed or compared; its size is bounded by the synchronizer's request limit and the builder's byte limits, and its creator pays the traffic; the other fields are exactly-sized hex or derived hashes"
+ },
+ {
+  "rule": "unbounded-fields",
+  "file": "daml/src/Zk/Chain.daml",
+  "message_contains": "Template 'RedeemRequest'",
+  "reason": "the free-text field is chosen by the signing party and is only hashed or compared; its size is bounded by the synchronizer's request limit and the builder's byte limits, and its creator pays the traffic; the other fields are exactly-sized hex or derived hashes"
+ },
+ {
+  "rule": "unbounded-fields",
+  "file": "daml/src/Zk/Chain.daml",
+  "message_contains": "Template 'FundedClaim'",
+  "reason": "the claim id is a derived hash and the recipient is checked as 40 hex digits on the trade that makes it; made only by SettleTrade (all three chain signatories)"
+ }
+]

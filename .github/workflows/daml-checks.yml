@@ -1,0 +1,119 @@
+name: daml-checks
+
+# Three checks on the Daml packages, beside the tests of the daml, twin and daml-seat workflows:
+#   lint      daml-lint over the deployed Daml source; SARIF goes to code scanning; a high finding that is not in the reviewed suppression file fails the job
+#   coverage  the template and choice coverage of the Daml Script tests (dpm test --show-coverage), per package; fails only when a choice that has tests today loses them
+#   analyzer  the Certora daml-analyzer over the built DARs: the cross-package interactions; informational, it never fails the job
+# The tools are pinned in PINS and checked by hash. See daml/README.md ("Static checks").
+
+on:
+  pull_request:
+    paths: ["daml/**", "daml-seat/**", "apps/otc/**", "apps/twin/**", "PINS", ".github/workflows/daml-checks.yml"]
+  push:
+    branches: [main]
+    paths: ["daml/**", "daml-seat/**", "apps/otc/**", "apps/twin/**", "PINS", ".github/workflows/daml-checks.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - name: The gate's own tests
+        run: python3 -I daml/lint/gate_test.py
+      - name: Shellcheck the lint script
+        run: shellcheck daml/lint/run.sh
+      - name: Build the pinned daml-lint from its crate file
+        run: |
+          . ./PINS
+          # Outside the checkout, so that rust-toolchain.toml of this repository does not pick the toolchain.
+          cd "$RUNNER_TEMP"
+          curl -SLf --retry 3 -A "Under the Ticker rome@romeprotocol.com" -o daml-lint.crate "https://static.crates.io/crates/daml-lint/daml-lint-${DAML_LINT_VERSION}.crate"
+          echo "$DAML_LINT_CRATE_SHA256  daml-lint.crate" | sha256sum -c -
+          mkdir daml-lint-src
+          tar xzf daml-lint.crate -C daml-lint-src --strip-components 1
+          cargo install --locked --path daml-lint-src --root "$RUNNER_TEMP/daml-lint"
+          "$RUNNER_TEMP/daml-lint/bin/daml-lint" --version
+      - name: daml-lint over the deployed Daml source
+        id: lint
+        continue-on-error: true
+        env:
+          DAML_LINT: ${{ runner.temp }}/daml-lint/bin/daml-lint
+        run: daml/lint/run.sh "$RUNNER_TEMP/lint"
+      # The SARIF is uploaded whatever the gate said, so code scanning shows the findings (the reviewed ones as closed). A pull request from a fork has no write token.
+      - name: Upload the SARIF to code scanning
+        if: always() && hashFiles(format('{0}/lint/daml-lint.sarif', runner.temp)) != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: ${{ runner.temp }}/lint/daml-lint.sarif
+          category: daml-lint
+      - name: Keep the findings
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: daml-lint
+          path: ${{ runner.temp }}/lint
+      - name: The gate
+        if: steps.lint.outcome == 'failure'
+        run: |
+          echo "daml-lint found a high or critical finding that is not in daml/lint/suppressions.json (or a suppression there is stale); the job log above has it" >&2
+          exit 1
+
+  dar-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install dpm and the pinned Daml SDK
+        env:
+          # SDK 3.5.12 (the sdk-version in daml.yaml): the publisher's SHA256 for dpm-3.5.12-linux-amd64.tar.gz, as its package registry lists it.
+          SDK_SHA256: af3cb2f3e3a2f99e8733f618383f7f7c2bf58fa63417911c7f73c34fe69b7b63
+        run: |
+          version=$(sed -n 's/^sdk-version: *//p' daml/daml.yaml)
+          bundle="dpm-${version}-linux-amd64.tar.gz"
+          curl -SLf --retry 3 -o "$RUNNER_TEMP/$bundle" "https://artifactregistry.googleapis.com/download/v1/projects/da-images/locations/europe/repositories/public-generic/files/dpm-sdk:${version}:${bundle}:download?alt=media"
+          echo "$SDK_SHA256  $RUNNER_TEMP/$bundle" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/sdk"
+          tar xzf "$RUNNER_TEMP/$bundle" -C "$RUNNER_TEMP/sdk" --strip-components 1
+          "$RUNNER_TEMP/sdk/bin/dpm" bootstrap "$RUNNER_TEMP/sdk"
+          echo "$HOME/.dpm/bin" >> "$GITHUB_PATH"
+      - name: Build each package and run its Daml Script tests with coverage
+        env:
+          DAML_TEST_ARGS: --show-coverage
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/coverage"
+          daml/test.sh 2>&1 | tee "$RUNNER_TEMP/coverage/canton-zk-evm.txt"
+          apps/twin/test.sh 2>&1 | tee "$RUNNER_TEMP/coverage/ostia-twin.txt"
+          apps/otc/test.sh 2>&1 | tee "$RUNNER_TEMP/coverage/otc-venue.txt"
+          daml-seat/test.sh 2>&1 | tee "$RUNNER_TEMP/coverage/ostia-seat.txt"
+      - name: Keep the coverage output
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: daml-coverage
+          path: ${{ runner.temp }}/coverage
+      - name: The Certora daml-analyzer over the built DARs (informational)
+        continue-on-error: true
+        shell: bash
+        run: |
+          . ./PINS
+          curl -SLf --retry 3 -A "Under the Ticker rome@romeprotocol.com" -o "$RUNNER_TEMP/daml-analyzer.jar" "https://github.com/Certora/daml-analyzer/releases/download/v${DAML_ANALYZER_VERSION}/daml-analyzer-${DAML_ANALYZER_VERSION}.jar"
+          echo "$DAML_ANALYZER_JAR_SHA256  $RUNNER_TEMP/daml-analyzer.jar" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/analyzer"
+          ls -l daml/dist apps/twin/dist apps/otc/dist daml-seat/dist
+          java -Xss4m -jar "$RUNNER_TEMP/daml-analyzer.jar" daml/dist/*.dar apps/twin/dist/*.dar apps/otc/dist/*.dar daml-seat/dist/*.dar daml/dars/*.dar -o "$RUNNER_TEMP/analyzer" 2>&1 | tee "$RUNNER_TEMP/analyzer/run.log"
+      - name: Keep the analyzer's JSON and HTML report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: daml-analyzer
+          path: ${{ runner.temp }}/analyzer
