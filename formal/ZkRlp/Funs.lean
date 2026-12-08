@@ -48,10 +48,10 @@ def header.number_loop0.body
   := do
   if i1 < i
   then
-    let i2 ← n <<< 8#i32
+    let i2 ← n * 256#u64
     let i3 ← Slice.index_usize b i1
     let i4 ← lift (UScalar.cast .U64 i3)
-    let n1 ← lift (i2 ||| i4)
+    let n1 ← i2 + i4
     let i5 ← i1 + 1#usize
     ok (cont (n1, i5))
   else ok (done n)
@@ -76,10 +76,10 @@ def header.number_loop1.body
   := do
   if i1 < i
   then
-    let i2 ← n <<< 8#i32
+    let i2 ← n * 256#u64
     let i3 ← Slice.index_usize b i1
     let i4 ← lift (UScalar.cast .U64 i3)
-    let n1 ← lift (i2 ||| i4)
+    let n1 ← i2 + i4
     let i5 ← i1 + 1#usize
     ok (cont (n1, i5))
   else ok (done n)
@@ -152,21 +152,19 @@ def trie.nibble_of
   alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) v d
 
 /-- [zk_rlp::rlp::be_bytes]: loop body 0:
-    Source: 'src/rlp.rs', lines 55:4-61:5
+    Source: 'src/rlp.rs', lines 57:4-64:5
     Visibility: public -/
 @[rust_loop_body]
 def rlp.be_bytes_loop.body
-  (n : Std.U64) (out : alloc.vec.Vec Std.U8) (k : Std.U32) :
-  Result (ControlFlow ((alloc.vec.Vec Std.U8) × Std.U32) (alloc.vec.Vec
-    Std.U8))
+  (n : Std.U64) (out : alloc.vec.Vec Std.U8) (place : Std.U64) (k : Std.U32) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U8) × Std.U64 × Std.U32)
+    (alloc.vec.Vec Std.U8))
   := do
   if k < 8#u32
   then
-    let i ← 7#u32 - k
-    let i1 ← i * 8#u32
-    let i2 ← n >>> i1
-    let i3 ← lift (i2 &&& 255#u64)
-    let byte ← lift (UScalar.cast .U8 i3)
+    let i ← n / place
+    let i1 ← i % 256#u64
+    let byte ← lift (UScalar.cast .U8 i1)
     let b ← alloc.vec.Vec.is_empty out
     let out1 ←
       if b
@@ -174,31 +172,32 @@ def rlp.be_bytes_loop.body
            then alloc.vec.Vec.push out byte
            else ok out
       else alloc.vec.Vec.push out byte
+    let place1 ← place / 256#u64
     let k1 ← k + 1#u32
-    ok (cont (out1, k1))
+    ok (cont (out1, place1, k1))
   else ok (done out)
 
 /-- [zk_rlp::rlp::be_bytes]: loop 0:
-    Source: 'src/rlp.rs', lines 55:4-61:5
+    Source: 'src/rlp.rs', lines 57:4-64:5
     Visibility: public -/
 @[rust_loop]
 def rlp.be_bytes_loop
-  (n : Std.U64) (out : alloc.vec.Vec Std.U8) (k : Std.U32) :
+  (n : Std.U64) (out : alloc.vec.Vec Std.U8) (place : Std.U64) (k : Std.U32) :
   Result (alloc.vec.Vec Std.U8)
   := do
   loop
-    (fun (out1, k1) => rlp.be_bytes_loop.body n out1 k1)
-    (out, k)
+    (fun (out1, place1, k1) => rlp.be_bytes_loop.body n out1 place1 k1)
+    (out, place, k)
 
 /-- [zk_rlp::rlp::be_bytes]:
-    Source: 'src/rlp.rs', lines 52:0-63:1
+    Source: 'src/rlp.rs', lines 52:0-66:1
     Visibility: public -/
 @[reducible]
 def rlp.be_bytes (n : Std.U64) : Result (alloc.vec.Vec Std.U8) := do
-  rlp.be_bytes_loop n (alloc.vec.Vec.new Std.U8) 0#u32
+  rlp.be_bytes_loop n (alloc.vec.Vec.new Std.U8) 72057594037927936#u64 0#u32
 
 /-- [zk_rlp::rlp::with_length]:
-    Source: 'src/rlp.rs', lines 185:0-196:1 -/
+    Source: 'src/rlp.rs', lines 190:0-201:1 -/
 def rlp.with_length
   (short : Std.U8) (payload : Slice Std.U8) :
   Result (alloc.vec.Vec Std.U8)
@@ -227,7 +226,7 @@ def rlp.with_length
   alloc.vec.Vec.extend_from_slice core.clone.CloneU8 out payload
 
 /-- [zk_rlp::rlp::string]:
-    Source: 'src/rlp.rs', lines 199:0-207:1
+    Source: 'src/rlp.rs', lines 204:0-212:1
     Visibility: public -/
 def rlp.string (b : Slice Std.U8) : Result (alloc.vec.Vec Std.U8) := do
   let i := Slice.len b
@@ -267,9 +266,9 @@ def trie.hex_prefix_loop.body
   if i1 < i2
   then
     let i3 ← Slice.index_usize path i
-    let i4 ← i3 <<< 4#i32
+    let i4 ← i3 * 16#u8
     let i5 ← Slice.index_usize path i1
-    let i6 ← lift (i4 ||| i5)
+    let i6 ← i4 + i5
     let out1 ← alloc.vec.Vec.push out i6
     let i7 ← i + 2#usize
     ok (cont (out1, i7))
@@ -299,21 +298,21 @@ def trie.hex_prefix
     if i1 = 1#usize
     then
       do
-      let i3 ← lift (flag ||| 1#u8)
-      let i4 ← i3 <<< 4#i32
+      let i3 ← flag + 1#u8
+      let i4 ← i3 * 16#u8
       let i5 ← Slice.index_usize path 0#usize
-      let i6 ← lift (i4 ||| i5)
+      let i6 ← i4 + i5
       let out1 ← alloc.vec.Vec.push (alloc.vec.Vec.new Std.U8) i6
       ok (out1, 1#usize)
     else
       do
-      let i3 ← flag <<< 4#i32
+      let i3 ← flag * 16#u8
       let out1 ← alloc.vec.Vec.push (alloc.vec.Vec.new Std.U8) i3
       ok (out1, 0#usize)
   trie.hex_prefix_loop path out i2
 
 /-- [zk_rlp::rlp::list_of]:
-    Source: 'src/rlp.rs', lines 210:0-212:1
+    Source: 'src/rlp.rs', lines 215:0-217:1
     Visibility: public -/
 def rlp.list_of (items : Slice Std.U8) : Result (alloc.vec.Vec Std.U8) := do
   rlp.with_length 192#u8 items
@@ -574,9 +573,9 @@ def trie.nibbles_loop.body
   if i < i1
   then
     let i2 ← Slice.index_usize bytes i
-    let i3 ← i2 >>> 4#i32
+    let i3 ← i2 / 16#u8
     let out1 ← alloc.vec.Vec.push out i3
-    let i4 ← lift (i2 &&& 15#u8)
+    let i4 ← i2 % 16#u8
     let out2 ← alloc.vec.Vec.push out1 i4
     let i5 ← i + 1#usize
     ok (cont (out2, i5))
@@ -662,84 +661,84 @@ def trie.ordered_root
     KeccakInst.keccak s
 
 /-- [zk_rlp::rlp::header_at]: loop body 0:
-    Source: 'src/rlp.rs', lines 86:8-89:9 -/
+    Source: 'src/rlp.rs', lines 89:8-92:9 -/
 @[rust_loop_body]
 def rlp.header_at_loop0.body
-  (b : Slice Std.U8) (p : Std.Usize) (size : Std.Usize) (len : Std.Usize)
+  (b : Slice Std.U8) (p : Std.Usize) (size : Std.Usize) (len : Std.U64)
   (i : Std.Usize) :
-  Result (ControlFlow (Std.Usize × Std.Usize) Std.Usize)
+  Result (ControlFlow (Std.U64 × Std.Usize) Std.U64)
   := do
   if i <= size
   then
-    let i1 ← len <<< 8#i32
+    let i1 ← len * 256#u64
     let i2 ← p + i
     let i3 ← Slice.index_usize b i2
-    let i4 ← lift (UScalar.cast .Usize i3)
-    let len1 ← lift (i1 ||| i4)
+    let i4 ← lift (UScalar.cast .U64 i3)
+    let len1 ← i1 + i4
     let i5 ← i + 1#usize
     ok (cont (len1, i5))
   else ok (done len)
 
 /-- [zk_rlp::rlp::header_at]: loop 0:
-    Source: 'src/rlp.rs', lines 86:8-89:9 -/
+    Source: 'src/rlp.rs', lines 89:8-92:9 -/
 @[rust_loop]
 def rlp.header_at_loop0
-  (b : Slice Std.U8) (p : Std.Usize) (size : Std.Usize) (len : Std.Usize)
+  (b : Slice Std.U8) (p : Std.Usize) (size : Std.Usize) (len : Std.U64)
   (i : Std.Usize) :
-  Result Std.Usize
+  Result Std.U64
   := do
   loop
     (fun (len1, i1) => rlp.header_at_loop0.body b p size len1 i1)
     (len, i)
 
 /-- [zk_rlp::rlp::header_at]: loop body 1:
-    Source: 'src/rlp.rs', lines 86:8-89:9 -/
+    Source: 'src/rlp.rs', lines 89:8-92:9 -/
 @[rust_loop_body]
 def rlp.header_at_loop1.body
-  (b : Slice Std.U8) (p : Std.Usize) (size : Std.Usize) (len : Std.Usize)
+  (b : Slice Std.U8) (p : Std.Usize) (size : Std.Usize) (len : Std.U64)
   (i : Std.Usize) :
-  Result (ControlFlow (Std.Usize × Std.Usize) Std.Usize)
+  Result (ControlFlow (Std.U64 × Std.Usize) Std.U64)
   := do
   if i <= size
   then
-    let i1 ← len <<< 8#i32
+    let i1 ← len * 256#u64
     let i2 ← p + i
     let i3 ← Slice.index_usize b i2
-    let i4 ← lift (UScalar.cast .Usize i3)
-    let len1 ← lift (i1 ||| i4)
+    let i4 ← lift (UScalar.cast .U64 i3)
+    let len1 ← i1 + i4
     let i5 ← i + 1#usize
     ok (cont (len1, i5))
   else ok (done len)
 
 /-- [zk_rlp::rlp::header_at]: loop 1:
-    Source: 'src/rlp.rs', lines 86:8-89:9 -/
+    Source: 'src/rlp.rs', lines 89:8-92:9 -/
 @[rust_loop]
 def rlp.header_at_loop1
-  (b : Slice Std.U8) (p : Std.Usize) (size : Std.Usize) (len : Std.Usize)
+  (b : Slice Std.U8) (p : Std.Usize) (size : Std.Usize) (len : Std.U64)
   (i : Std.Usize) :
-  Result Std.Usize
+  Result Std.U64
   := do
   loop
     (fun (len1, i1) => rlp.header_at_loop1.body b p size len1 i1)
     (len, i)
 
 /-- [zk_rlp::rlp::header_at]:
-    Source: 'src/rlp.rs', lines 69:0-94:1 -/
+    Source: 'src/rlp.rs', lines 72:0-97:1 -/
 def rlp.header_at
   (b : Slice Std.U8) (p : Std.Usize) (limit : Std.Usize) :
-  Result (Option (Bool × Std.Usize × Std.Usize))
+  Result (Option (Bool × Std.Usize × Std.U64))
   := do
   if p >= limit
   then ok none
   else
     let first ← Slice.index_usize b p
     if first < 128#u8
-    then ok (some (false, 0#usize, 1#usize))
+    then ok (some (false, 0#usize, 1#u64))
     else
       if first <= 183#u8
       then
         let i ← first - 128#u8
-        let i1 ← lift (UScalar.cast .Usize i)
+        let i1 ← lift (UScalar.cast .U64 i)
         ok (some (false, 1#usize, i1))
       else
         if first <= 191#u8
@@ -757,7 +756,7 @@ def rlp.header_at
             if i1 < i2
             then ok none
             else
-              let len ← rlp.header_at_loop0 b p size 0#usize 1#usize
+              let len ← rlp.header_at_loop0 b p size 0#u64 1#usize
               let i3 ← 1#usize + size
               ok (some (first > 191#u8, i3, len))
         else
@@ -776,16 +775,16 @@ def rlp.header_at
               if i1 < i2
               then ok none
               else
-                let len ← rlp.header_at_loop1 b p size 0#usize 1#usize
+                let len ← rlp.header_at_loop1 b p size 0#u64 1#usize
                 let i3 ← 1#usize + size
                 ok (some (first > 191#u8, i3, len))
           else
             let i ← first - 192#u8
-            let i1 ← lift (UScalar.cast .Usize i)
+            let i1 ← lift (UScalar.cast .U64 i)
             ok (some (true, 1#usize, i1))
 
 /-- [zk_rlp::rlp::read_at]:
-    Source: 'src/rlp.rs', lines 97:0-113:1
+    Source: 'src/rlp.rs', lines 100:0-118:1
     Visibility: public -/
 def rlp.read_at
   (b : Slice Std.U8) (p : Std.Usize) (limit : Std.Usize) :
@@ -798,12 +797,14 @@ def rlp.read_at
     let (is_list, head, len) := t
     let i ← limit - p
     let i1 ← i - head
-    if len > i1
+    let i2 ← lift (UScalar.cast .U64 i1)
+    if len > i2
     then ok none
     else
-      let i2 ← p + head
-      let i3 ← i2 + len
-      ok (some { is_list, start := p, head := i2, «end» := i3 })
+      let len1 ← lift (UScalar.cast .Usize len)
+      let i3 ← p + head
+      let i4 ← i3 + len1
+      ok (some { is_list, start := p, head := i3, «end» := i4 })
 
 /-- [zk_rlp::rlp::same]: loop body 0:
     Source: 'src/rlp.rs', lines 42:4-47:5
@@ -853,7 +854,7 @@ def rlp.same (a : Slice Std.U8) (b : Slice Std.U8) : Result Bool := do
 mutual
 
 /-- [zk_rlp::rlp::canonical_item]: loop 0:
-    Source: 'src/rlp.rs', lines 159:4-171:5 -/
+    Source: 'src/rlp.rs', lines 164:4-176:5 -/
 @[rust_loop]
 def rlp.canonical_item_loop
   (b : Slice Std.U8) (i : Std.Usize) (depth : Std.Usize) (ok1 : Bool)
@@ -866,7 +867,7 @@ def rlp.canonical_item_loop
 partial_fixpoint
 
 /-- [zk_rlp::rlp::canonical_item]: loop body 0:
-    Source: 'src/rlp.rs', lines 159:4-171:5 -/
+    Source: 'src/rlp.rs', lines 164:4-176:5 -/
 @[rust_loop_body]
 def rlp.canonical_item_loop.body
   (b : Slice Std.U8) (i : Std.Usize) (depth : Std.Usize) (ok1 : Bool)
@@ -894,7 +895,7 @@ def rlp.canonical_item_loop.body
 partial_fixpoint
 
 /-- [zk_rlp::rlp::canonical_item]:
-    Source: 'src/rlp.rs', lines 153:0-173:1 -/
+    Source: 'src/rlp.rs', lines 158:0-178:1 -/
 def rlp.canonical_item
   (b : Slice Std.U8) (item : rlp.Item) (depth : Std.Usize) : Result Bool := do
   if item.is_list
@@ -929,7 +930,7 @@ partial_fixpoint
 end
 
 /-- [zk_rlp::rlp::read]:
-    Source: 'src/rlp.rs', lines 116:0-118:1
+    Source: 'src/rlp.rs', lines 121:0-123:1
     Visibility: public -/
 def rlp.read (b : Slice Std.U8) : Result (Option rlp.Item) := do
   let i := Slice.len b
@@ -941,7 +942,7 @@ def rlp.read (b : Slice Std.U8) : Result (Option rlp.Item) := do
 @[global_simps, irreducible] def rlp.MAX_DEPTH : Std.Usize := 8#usize
 
 /-- [zk_rlp::rlp::is_canonical]:
-    Source: 'src/rlp.rs', lines 178:0-183:1
+    Source: 'src/rlp.rs', lines 183:0-188:1
     Visibility: public -/
 def rlp.is_canonical (b : Slice Std.U8) : Result Bool := do
   let o ← rlp.read b
@@ -954,7 +955,7 @@ def rlp.is_canonical (b : Slice Std.U8) : Result Bool := do
     else ok false
 
 /-- [zk_rlp::rlp::list]: loop body 0:
-    Source: 'src/rlp.rs', lines 131:12-141:13
+    Source: 'src/rlp.rs', lines 136:12-146:13
     Visibility: public -/
 @[rust_loop_body]
 def rlp.list_loop.body
@@ -977,7 +978,7 @@ def rlp.list_loop.body
   else ok (done (items, ok1))
 
 /-- [zk_rlp::rlp::list]: loop 0:
-    Source: 'src/rlp.rs', lines 131:12-141:13
+    Source: 'src/rlp.rs', lines 136:12-146:13
     Visibility: public -/
 @[rust_loop]
 def rlp.list_loop
@@ -990,7 +991,7 @@ def rlp.list_loop
     (items, p, ok1)
 
 /-- [zk_rlp::rlp::list]:
-    Source: 'src/rlp.rs', lines 121:0-149:1
+    Source: 'src/rlp.rs', lines 126:0-154:1
     Visibility: public -/
 def rlp.list
   (b : Slice Std.U8) : Result (Option (alloc.vec.Vec rlp.Item)) := do

@@ -53,7 +53,7 @@ pub fn be_bytes(n: u64) -> Vec<u8> {
     let mut out = Vec::new();
     // the place value of byte `k` of eight, from 2^56 down to 1
     let mut place: u64 = 72_057_594_037_927_936;
-    let mut k = 0;
+    let mut k: u32 = 0;
     while k < 8 {
         let byte = ((n / place) % 256) as u8;
         if !out.is_empty() || byte != 0 {
