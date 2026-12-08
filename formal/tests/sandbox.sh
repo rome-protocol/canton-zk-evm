@@ -72,7 +72,7 @@ done
 # A throwaway copy of what the translation reads.
 mkrepo() { # folder
   mkdir -p "$1"
-  (cd "$ROOT" && git ls-files -z formal guest/mldsa sidecar/src/select.rs PINS | tar --null -T - -cf - | tar -xf - -C "$1")
+  (cd "$ROOT" && git ls-files -z formal guest/mldsa rlp sidecar/src/select.rs PINS | tar --null -T - -cf - | tar -xf - -C "$1")
 }
 conf() { # file out: the settings of the fixture as a build script
   { echo "out=$2"; for c in "${canaries[@]+"${canaries[@]}"}"; do echo "canary=$c"; done; } > "$1"
@@ -109,7 +109,7 @@ unchanged() { # name repo before: the throwaway repository is as it was (nothing
 }
 committed() { # name out: the translation is the committed one
   local t f
-  for t in OstiaMldsa OstiaSelect; do
+  for t in OstiaMldsa OstiaSelect ZkRlp; do
     for f in Types Funs; do
       if [ -f "$2/$t/$f.lean" ] && [ ! -L "$2/$t/$f.lean" ]; then
         cmp -s "$2/$t/$f.lean" "$ROOT/formal/$t/$f.lean" || bad "$1: the translation $t/$f.lean is not the committed one"
@@ -146,6 +146,30 @@ grep -qF "build.rs ran" "$scratch/b.log" && bad "build =: the build script a Car
 no_success "build =" "$scratch/b.log"
 grep -qF "guest/mldsa/Cargo.toml" "$scratch/b.log" || bad "build =: the refusal does not name guest/mldsa/Cargo.toml: $(tail -n 3 "$scratch/b.log")"
 unchanged "build =" "$scratch/b/repo" "$scratch/b.before"
+
+# 1b2. the crate rlp: a build script next to its Cargo.toml, and one that a changed Cargo.toml names (its `build = false` is the pinned file's)
+mkrepo "$scratch/r/repo"
+cp "$FIXTURE" "$scratch/r/repo/rlp/build.rs"
+conf "$scratch/r/repo/rlp/fixture.conf" "$scratch/r/out"
+sed -i 's/^build = false$/build = "build.rs"/' "$scratch/r/repo/rlp/Cargo.toml"
+grep -qF 'build = "build.rs"' "$scratch/r/repo/rlp/Cargo.toml" || bad "the test could not name the fixture as the build script of rlp/Cargo.toml"
+tree "$scratch/r/repo" > "$scratch/r.before"
+translate r "$scratch/r/repo" "$scratch/r/out" rlp
+[ "$rc" != 0 ] || bad "rlp build =: translate.sh accepted a Cargo.toml that names a build script"
+grep -qF "build.rs ran" "$scratch/r.log" && bad "rlp build =: the build script a Cargo.toml names ran during the translation"
+no_success "rlp build =" "$scratch/r.log"
+grep -qF "rlp/Cargo.toml" "$scratch/r.log" || bad "rlp build =: the refusal does not name rlp/Cargo.toml: $(tail -n 3 "$scratch/r.log")"
+unchanged "rlp build =" "$scratch/r/repo" "$scratch/r.before"
+mkrepo "$scratch/s/repo"
+cp "$FIXTURE" "$scratch/s/repo/rlp/build.rs"
+conf "$scratch/s/repo/rlp/fixture.conf" "$scratch/s/out"
+tree "$scratch/s/repo" > "$scratch/s.before"
+translate s "$scratch/s/repo" "$scratch/s/out" rlp
+[ "$rc" = 0 ] || { bad "rlp build.rs: translate.sh exit $rc"; tail -n 20 "$scratch/s.log" >&2; }
+grep -qF "build.rs ran" "$scratch/s.log" && bad "rlp build.rs: the build script of rlp ran during the translation"
+no_success "rlp build.rs" "$scratch/s.log"
+unchanged "rlp build.rs" "$scratch/s/repo" "$scratch/s.before"
+cmp -s "$scratch/s/out/ZkRlp/Funs.lean" "$ROOT/formal/ZkRlp/Funs.lean" || bad "rlp build.rs: the translation ZkRlp/Funs.lean is not the committed one"
 
 # 1c. overwrite: the proved file changed, SOURCE made again, and a build script that rewrites the translation with the committed files
 mkrepo "$scratch/c/repo"
