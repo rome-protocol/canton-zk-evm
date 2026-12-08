@@ -7,8 +7,8 @@ FINDINGS.json is daml-lint's own JSON output. SUPPRESSIONS.json is a list of rev
 
 Exit 1 when a finding of high or critical severity is not covered, when a file could not be parsed, when an entry has no reason, or when an
 entry covers no finding (a stale entry is removed, so the file only ever holds what is still true). Findings of lower severity never fail.
-With --sarif-in and --sarif-out the covered results of the SARIF file get a SARIF `suppressions` entry with the reason, which GitHub code
-scanning shows as a closed alert.
+With --sarif-in and --sarif-out the SARIF file is written again without the covered results: what goes to code scanning is what no one has reviewed yet
+(GitHub does not close an alert for a SARIF `suppressions` entry on a pull request, so a reviewed finding is left out instead of shown as open).
 """
 import argparse
 import json
@@ -66,12 +66,8 @@ def main(argv):
     if sarif_in:
         sarif = json.load(open(sarif_in))
         for run in sarif["runs"]:
-            for r in run["results"]:
-                uri = r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
-                for e in entries:
-                    if covers(e, r["ruleId"], uri, r["message"]["text"]):
-                        r["suppressions"] = [{"kind": "external", "status": "accepted", "justification": e["reason"]}]
-                        break
+            run["results"] = [r for r in run["results"] if not any(
+                covers(e, r["ruleId"], r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"], r["message"]["text"]) for e in entries)]
         json.dump(sarif, open(sarif_out, "w"), indent=1)
 
     total = len(report["findings"])

@@ -45,7 +45,7 @@ jobs:
         env:
           DAML_LINT: ${{ runner.temp }}/daml-lint/bin/daml-lint
         run: daml/lint/run.sh "$RUNNER_TEMP/lint"
-      # The SARIF is uploaded whatever the gate said, so code scanning shows the findings (the reviewed ones as closed). A pull request from a fork has no write token.
+      # The SARIF is uploaded whatever the gate said, so code scanning shows the findings that are not yet in the suppression file. A pull request from a fork has no write token.
       - name: Upload the SARIF to code scanning
         if: always() && steps.lint.outcome != 'skipped' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5

@@ -42,12 +42,11 @@ class Gate(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("a.daml:1", out)
 
-    def test_suppressed_high_passes_and_is_marked_in_sarif(self):
-        rc, _, sarif = run([H], [S("unguarded-division", "a.daml", "function 'f'", "n is never zero")])
+    def test_suppressed_high_passes_and_is_left_out_of_the_sarif(self):
+        other = finding("unbounded-fields", "MEDIUM", "a.daml", "Template 'T' has unbounded fields.")
+        rc, _, sarif = run([H, other], [S("unguarded-division", "a.daml", "function 'f'", "n is never zero")])
         self.assertEqual(rc, 0)
-        sup = sarif["runs"][0]["results"][0]["suppressions"]
-        self.assertEqual(sup[0]["kind"], "external")
-        self.assertEqual(sup[0]["justification"], "n is never zero")
+        self.assertEqual([r["ruleId"] for r in sarif["runs"][0]["results"]], ["unbounded-fields"])
 
     def test_a_suppression_for_another_file_or_function_does_not_apply(self):
         self.assertEqual(run([H], [S("unguarded-division", "b.daml", "function 'f'")])[0], 1)
@@ -58,7 +57,7 @@ class Gate(unittest.TestCase):
         m = finding("unbounded-fields", "MEDIUM", "a.daml", "Template 'T' has unbounded fields.")
         rc, _, sarif = run([m], [])
         self.assertEqual(rc, 0)
-        self.assertNotIn("suppressions", sarif["runs"][0]["results"][0])
+        self.assertEqual(len(sarif["runs"][0]["results"]), 1)
 
     def test_critical_fails(self):
         self.assertEqual(run([finding("x", "CRITICAL", "a.daml", "m")], [])[0], 1)
