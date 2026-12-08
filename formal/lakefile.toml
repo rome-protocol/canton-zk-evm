@@ -11,5 +11,5 @@ subDir = "backends/lean"
 
 [[lean_lib]]
 name = "OstiaMldsa"
-# Every file under OstiaMldsa/: the translation, the models, the spec, the proofs, the axiom print-out and the vector tool.
+# Every file under OstiaMldsa/: the translation, the models, the spec, the proofs, the pinned statements with their axiom print-out and the vector tool.
 globs = ["OstiaMldsa.+"]

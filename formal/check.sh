@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The whole check of formal/: installs the pinned tools, translates guest/mldsa again and requires the committed translation
-# byte for byte, builds every proof, requires the axiom list in OstiaMldsa/axioms.txt, checks vectors/mldsa.json against the
+# byte for byte, builds every proof, requires the output of OstiaMldsa/Statements.lean (its #print axioms lines) to be OstiaMldsa/axioms.txt, checks vectors/mldsa.json against the
 # spec and writes vectors/mldsa-edges.json again, which must be the committed one. Linux x86_64; needs curl, zstd, git and rustup.
 # FORMAL_TOOLS sets where the tools go (default ~/.cache/ostia-formal). FORMAL_MIRROR (optional) names a mirror of the two archives, see fetch below.
 set -euo pipefail
@@ -52,10 +52,8 @@ cd formal
 echo "== fetch Mathlib's build cache and build every proof"
 lake exe cache get
 lake build
-echo "== axioms"
-lake env lean OstiaMldsa/Axioms.lean > "${TMPDIR:-/tmp}/axioms.$$"
-diff -u OstiaMldsa/axioms.txt "${TMPDIR:-/tmp}/axioms.$$" || { echo "FAIL: a theorem depends on an axiom outside OstiaMldsa/axioms.txt" >&2; exit 1; }
-rm -f "${TMPDIR:-/tmp}/axioms.$$"
+echo "== axioms (printed by the pinned Statements.lean)"
+lake env lean OstiaMldsa/Statements.lean | ./axioms-diff.sh OstiaMldsa/axioms.txt
 echo "== vectors"
 lake env lean --run OstiaMldsa/Vectors.lean check "$ROOT/guest/mldsa/vectors/mldsa.json"
 lake env lean --run OstiaMldsa/Vectors.lean edges | cmp - "$ROOT/guest/mldsa/vectors/mldsa-edges.json" || { echo "FAIL: vectors/mldsa-edges.json is not what the spec makes" >&2; exit 1; }

@@ -23,3 +23,11 @@ example : ∀ (addr : Nat) (s : ostia_mldsa.Settings) {n n' : Nat}, n ≤ n' →
 example : ∀ (s : Option ostia_mldsa.Settings) (t : Aeneas.Std.U64),
     ostia_mldsa.active s t ⦃ b => (b = true ↔ ostia_mldsa.Spec.Active s t) ⦄ :=
   @ostia_mldsa.active_correct
+
+-- The axioms of each theorem. check.sh compares the output of `lake env lean OstiaMldsa/Statements.lean` with axioms.txt, so these lines are
+-- pinned too: nothing outside this file prints them.
+#print axioms ostia_mldsa.run_correct
+#print axioms ostia_mldsa.run_returns
+#print axioms ostia_mldsa.gas_correct
+#print axioms ostia_mldsa.gas_monotone
+#print axioms ostia_mldsa.active_correct

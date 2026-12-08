@@ -1,5 +1,6 @@
--- Checked by the Lean kernel; no line here needs review. What is proven is stated in Spec.lean and in the
--- four theorems at the end of this file.
+-- Checked by the Lean kernel; no line here needs review. What is proven is stated in Spec.lean and in the five top theorems
+-- (run_correct, run_returns, gas_correct, gas_monotone, active_correct), which Statements.lean restates in full and pins. This file declares
+-- nothing that would change how Statements.lean reads, and runs nothing at build time: tests/static.sh fails if it does (the commands are listed there).
 import OstiaMldsa.Spec
 open Aeneas Aeneas.Std Result
 
