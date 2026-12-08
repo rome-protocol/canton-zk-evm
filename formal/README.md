@@ -376,7 +376,7 @@ are what holds it to the contract. Neither has a translation or an `axioms.txt`:
 
 A reviewer reads the statements and what they use, never the proofs. What a reviewer reads is pinned:
 
-- `OstiaMldsa/Challenge.lean`, `OstiaSelect/Challenge.lean`, `OstiaValidator/Challenge.lean` and `OstiaChain/Challenge.lean` state the theorems above (5, 13, 12 and 20), each under
+- `OstiaMldsa/Challenge.lean`, `OstiaSelect/Challenge.lean`, `OstiaValidator/Challenge.lean` and `OstiaChain/Challenge.lean` state the theorems above (12, 13, 12 and 20), each under
   the name it has in its `Proofs.lean`, with `sorry` as the proof, and `OstiaSelect/Challenge.lean` defines `mapNat`, which `select_fold_spec` uses. Each imports
   only its `Spec.lean` (which imports the translation and the models), so nothing of a `Proofs.lean` is loaded while a statement is read.
   `Challenge.lean` imports the four. (`inv_reachable` of the chain model, the invariant its other theorems are proved from, is not one of the twenty: it is how the proofs are made.)
@@ -429,7 +429,7 @@ the release's SHA-256 in `PINS`), which the Lean developers made to judge an unt
    network, every namespace unshared), then `Solution` (`Solution.lean` imports the four `Proofs.lean`) in a second one, and exports each with the release's `leanexport`, as plain
    kernel terms. Its own process never loads an `.olean` built from the project. In CI no `Proofs.lean` has been built when
    `Challenge` is, so none of its instances, notations, elaborators, attributes or code is in scope there;
-2. for each of the 50 theorems, requires the constant in the solution to be a theorem with the challenge's name, universe parameters and
+2. for each of the 57 theorems, requires the constant in the solution to be a theorem with the challenge's name, universe parameters and
    type, compared as kernel terms (no elaboration), and every constant that type uses (the spec, the translation, Aeneas's library,
    Mathlib, down to the kernel's built-in constants) to be the same declaration in both exports, definitions included (so `mapNat` in
    `Proofs.lean` must be the one in `OstiaSelect/Challenge.lean`);
@@ -532,7 +532,7 @@ Read on 2026-12-08, for `libcrux-ml-dsa` 0.0.12 (crate source and upstream commi
 - The crate's README says: "The portable and AVX2 code for field arithmetic, NTT polynomial arithmetic, and serialization is formally verified using hax and F*."
 - The hax annotations (`requires`, `ensures`, `opaque`, `fstar!`) in the crate's source are only in `arithmetic.rs`, `polynomial.rs`, `constants.rs`, `hash_functions.rs` (all
   `opaque`) and in `simd/` (`traits`, `portable/`, `avx2/`: arithmetic, NTT and inverse NTT, sampling, the encodings of commitment, error, gamma1, t0, t1). None are in
-  `ml_dsa_generic.rs` (where `verify` and `verify_internal` are), `ml_dsa_44.rs`, `ml_dsa_65.rs`, `encoding/` (`signature`, `verification_key`), `matrix.rs` or `ntt.rs`;
+  `ml_dsa_generic.rs` (where `verify` and `verify_internal` are), `ml_dsa_44.rs`, `ml_dsa_65.rs`, `ml_dsa_87.rs` (read the same way on 2026-12-09), `encoding/` (`signature`, `verification_key`), `matrix.rs` or `ntt.rs`;
   `sample.rs` has one, a `hax_lib::loop_invariant!` in `inside_out_shuffle` (line 448), a function of the challenge sampling.
 - Upstream, `libcrux-ml-dsa/proofs/fstar/extraction/Makefile` lists `VERIFIED_MODULES`: `Simd.Portable.*` and `Simd.Avx2.*` (the modules above), `Simd.Traits*`,
   `Constants`, `Types`, `Arithmetic`, `Polynomial`. Every other extracted module is in `ADMIT_MODULES`: F* is told to admit it, so it is lax-checked (read and
@@ -547,7 +547,7 @@ modules listed as verified are, where proven, proven under preconditions that th
 
 ## Fuzzing `verify`
 
-`guest/mldsa/fuzz/` is a cargo-fuzz (libFuzzer) target, `verify`: the first byte picks ML-DSA-44 (0x12) or ML-DSA-65 (0x13), then key, signature and message of any
+`guest/mldsa/fuzz/` is a cargo-fuzz (libFuzzer) target, `verify`: the first byte, modulo 3, picks ML-DSA-44 (0x12), ML-DSA-65 (0x13) or ML-DSA-87 (0x14), then key, signature and message of any
 bytes (a short key or signature is zero-padded, so every input reaches libcrux's `verify`). It runs `ostia_mldsa::run` and requires no panic, the gas the crate
 computes, an answer of word 0 or 1, and out of gas one gas short. It is built with debug assertions and overflow checks on, which the deployed builds do not have: a
 finding there that only overflows would be a note, not a panic of the precompile.
@@ -555,11 +555,11 @@ finding there that only overflows would be a note, not a panic of the precompile
 ```
 cargo install cargo-fuzz --locked --version 0.13.2
 cd guest/mldsa
-fuzz/seed.sh /tmp/corpus            # the 46 vectors of vectors/mldsa.json as seeds (needs jq and xxd)
+fuzz/seed.sh /tmp/corpus            # the 72 vectors of vectors/mldsa.json as seeds (needs jq and xxd)
 LIBCRUX_DISABLE_SIMD128=1 LIBCRUX_DISABLE_SIMD256=1 cargo +nightly-2026-11-25 fuzz run verify --debug-assertions /tmp/corpus -- -max_total_time=1200 -max_len=16384
 ```
 
-Record of the runs (2026-12-08, on a 16-core Linux build machine, Rust `nightly-2026-11-25`, cargo-fuzz 0.13.2, libfuzzer-sys 0.4.13, libcrux 0.0.12 with the same
+Record of the runs, made before ML-DSA-87 was added, when the target covered the first two levels (2026-12-08, on a 16-core Linux build machine, Rust `nightly-2026-11-25`, cargo-fuzz 0.13.2, libfuzzer-sys 0.4.13, libcrux 0.0.12 with the same
 `libcrux-*` versions and checksums as `guest/mldsa/Cargo.lock`, the target at commit `9c93e6c`, 46 seeds, `-max_len=16384`):
 
 - Run 1: one worker, 1,201 s, 2,108,655 executions (1,755 per second), 340 units added to the corpus, peak 445 MB. No crash, no timeout, no out-of-memory.
@@ -591,13 +591,13 @@ The ML-DSA files are replayed by three builds, each with a test that fails if th
 - the crate (`guest/mldsa/tests/edges.rs`), through `gas` and `run`;
 - the node (`node/src/evm.rs`, tests `every_edge_run_row_is_served_as_the_spec_says` and `every_edge_gas_row_is_charged_as_the_spec_says`), through the
   provider the node's EVM holds, with the row's settings: gas spent, word, out of gas (all the gas spent), and that the addresses the rows call unknown
-  (`0x00`, `0x11`, `0x14`, `0xff`) are the stock set's;
+  (`0x00`, `0x11`, `0x15`, `0xff`, and `0x14` where the settings carry no ML-DSA-87) are the stock set's;
 - the guest (`guest/crates/clients/reth/guest/src/mldsa.rs`, the same two test names), through the call the precompile makes, and through the factory's EVM
   for the unknown addresses.
 
-The `gas` rows are replayed through the adapters for the 78 rows whose input (at most 1 MiB of zeros) fits in memory: exactly the spec's gas passes and one
-less is out of gas. The other 156 rows are not replayed through the adapters: 132 are at unknown addresses (the adapters never charge those; the unknown-address
-test above covers them) and 24 have inputs over 1 MiB (lengths up to `u64::MAX`); the crate checks all of them on `gas` itself.
+The `gas` rows are replayed through the adapters for the 143 rows whose input (at most 1 MiB of zeros) fits in memory: exactly the spec's gas passes and one
+less is out of gas. The other 237 rows are not replayed through the adapters: 193 are at unknown addresses (the adapters never charge those; the unknown-address
+test above covers them) and 44 have inputs over 1 MiB (lengths up to `u64::MAX`); the crate checks all of them on `gas` itself.
 `vectors/mldsa.json` and `vectors/mldsa-edges.json` are each pinned by SHA-256 in `PINS` (`MLDSA_VECTORS_SHA256`, `MLDSA_EDGES_SHA256`); `tests/static.sh`,
 the node and guest workflows and the guest's test check them, so no test replays a file that is not the pinned one.
 
@@ -672,7 +672,7 @@ Charon runs on (`FORMAL_CHARON_RUST_TOOLCHAIN` in `formal/TRANSLATOR`, from rust
 ## Size
 
 ML-DSA core: against 147 lines of Rust code in `src/lib.rs` (comments, blank lines and unit tests left out; 95 before ML-DSA-87): spec 91 lines
-(`Spec.lean`), trusted models 92 (`TypesExternal.lean`, `FunsExternal.lean`), pinned statements XXCH (`Challenge.lean`), proofs 657 (`Proofs.lean`), vector tool 123 (`Vectors.lean`). The
+(`Spec.lean`), trusted models 92 (`TypesExternal.lean`, `FunsExternal.lean`), pinned statements 48 (`Challenge.lean`), proofs 659 (`Proofs.lean`), vector tool 123 (`Vectors.lean`). The
 translation (`Types.lean`, `Funs.lean`) is 581 lines, made by the tools.
 
 Sidecar choice of a key: against 321 lines of Rust code in `sidecar/src/select.rs` (comments and blank lines left out; `lib.rs`, `fold.rs` and
