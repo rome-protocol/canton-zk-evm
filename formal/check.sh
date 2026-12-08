@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # The whole check of formal/: installs the pinned tools, translates guest/mldsa and sidecar/src/select.rs again and requires the
 # committed translations byte for byte, builds every proof, requires the axiom lists in OstiaMldsa/axioms.txt and
-# OstiaSelect/axioms.txt and OstiaValidator/axioms.txt, checks guest/mldsa/vectors/mldsa.json against the spec and writes guest/mldsa/vectors/mldsa-edges.json
-# and sidecar/vectors/select.json again, which must be the committed ones. Linux x86_64; needs curl, zstd, git and rustup.
+# OstiaSelect/axioms.txt, OstiaValidator/axioms.txt and OstiaChain/axioms.txt, checks guest/mldsa/vectors/mldsa.json against the spec and writes
+# guest/mldsa/vectors/mldsa-edges.json, sidecar/vectors/select.json, accounts/test/vectors/validator-authority.json, daml/vectors/zk-chain-v1.json and
+# daml/test/src/Zk/ChainModelVectors.daml again, which must be the committed ones, and checks daml/vectors/hash-chain-v1.json against the model.
+# Linux x86_64; needs curl, zstd, git and rustup.
 # FORMAL_TOOLS sets where the tools go (default ~/.cache/ostia-formal).
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -52,7 +54,7 @@ echo "== fetch Mathlib's build cache and build every proof"
 lake exe cache get
 lake build
 echo "== axioms"
-for t in OstiaMldsa OstiaSelect OstiaValidator; do
+for t in OstiaMldsa OstiaSelect OstiaValidator OstiaChain; do
   lake env lean "$t/Axioms.lean" > "${TMPDIR:-/tmp}/axioms.$$"
   diff -u "$t/axioms.txt" "${TMPDIR:-/tmp}/axioms.$$" || { echo "FAIL: a theorem depends on an axiom outside $t/axioms.txt" >&2; exit 1; }
   rm -f "${TMPDIR:-/tmp}/axioms.$$"
@@ -62,4 +64,7 @@ lake env lean --run OstiaMldsa/Vectors.lean check "$ROOT/guest/mldsa/vectors/mld
 lake env lean --run OstiaMldsa/Vectors.lean edges | cmp - "$ROOT/guest/mldsa/vectors/mldsa-edges.json" || { echo "FAIL: vectors/mldsa-edges.json is not what the spec makes" >&2; exit 1; }
 lake env lean --run OstiaSelect/Vectors.lean | cmp - "$ROOT/sidecar/vectors/select.json" || { echo "FAIL: sidecar/vectors/select.json is not what the spec makes" >&2; exit 1; }
 lake env lean --run OstiaValidator/Vectors.lean | cmp - "$ROOT/accounts/test/vectors/validator-authority.json" || { echo "FAIL: accounts/test/vectors/validator-authority.json is not what the model makes" >&2; exit 1; }
+lake env lean --run OstiaChain/Vectors.lean json | cmp - "$ROOT/daml/vectors/zk-chain-v1.json" || { echo "FAIL: daml/vectors/zk-chain-v1.json is not what the model makes" >&2; exit 1; }
+lake env lean --run OstiaChain/Vectors.lean daml | cmp - "$ROOT/daml/test/src/Zk/ChainModelVectors.daml" || { echo "FAIL: daml/test/src/Zk/ChainModelVectors.daml is not what the model makes" >&2; exit 1; }
+lake env lean --run OstiaChain/Vectors.lean check "$ROOT/daml/vectors/hash-chain-v1.json"
 echo "formal: all checks passed"

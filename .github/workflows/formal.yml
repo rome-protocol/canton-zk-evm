@@ -2,12 +2,13 @@ name: formal
 
 # The Lean proofs of the ML-DSA core, of the sidecar's choice of a key and of the account validator's key control (formal/README.md): translate guest/mldsa and
 # sidecar/src/select.rs again with the pinned Charon and Aeneas and require the committed translations, build every proof, require the axiom list, check the vector files against the spec.
+# Also the model of the Daml chain's hash chain (formal/OstiaChain): its proofs, and the vector file and Daml data it makes.
 on:
   pull_request:
-    paths: ["formal/**", "guest/mldsa/**", "sidecar/src/select.rs", "sidecar/vectors/**", "accounts/src/PqValidator.sol", "accounts/test/vectors/**", "PINS", ".github/workflows/formal.yml"]
+    paths: ["formal/**", "guest/mldsa/**", "sidecar/src/select.rs", "sidecar/vectors/**", "daml/vectors/**", "daml/test/src/Zk/ChainModelVectors.daml", "accounts/src/PqValidator.sol", "accounts/test/vectors/**", "PINS", ".github/workflows/formal.yml"]
   push:
     branches: [main]
-    paths: ["formal/**", "guest/mldsa/**", "sidecar/src/select.rs", "sidecar/vectors/**", "accounts/src/PqValidator.sol", "accounts/test/vectors/**", "PINS", ".github/workflows/formal.yml"]
+    paths: ["formal/**", "guest/mldsa/**", "sidecar/src/select.rs", "sidecar/vectors/**", "daml/vectors/**", "daml/test/src/Zk/ChainModelVectors.daml", "accounts/src/PqValidator.sol", "accounts/test/vectors/**", "PINS", ".github/workflows/formal.yml"]
 
 permissions:
   contents: read

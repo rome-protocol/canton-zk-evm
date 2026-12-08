@@ -37,6 +37,41 @@ grep -qF "rev = \"$FORMAL_AENEAS_COMMIT\"" "$ROOT/formal/lakefile.toml" || fail 
 (cd "$ROOT" && sha256sum -c --quiet formal/OstiaValidator/SOURCE) || fail "accounts/src/PqValidator.sol changed: read the model again, and redo the proof and the vectors (formal/README.md)"
 [[ ${VALIDATOR_AUTHORITY_VECTORS_SHA256:-} =~ ^[0-9a-f]{64}$ ]] || fail "VALIDATOR_AUTHORITY_VECTORS_SHA256 is missing from PINS or is not a SHA-256"
 [ "$(sha256sum "$ROOT/accounts/test/vectors/validator-authority.json" | cut -d' ' -f1)" = "$VALIDATOR_AUTHORITY_VECTORS_SHA256" ] || fail "accounts/test/vectors/validator-authority.json is not the pinned VALIDATOR_AUTHORITY_VECTORS_SHA256 (formal/OstiaValidator/Vectors.lean writes it)"
+# The model of the Daml chain's hash chain (formal/OstiaChain, not translated from code) writes daml/vectors/zk-chain-v1.json, and the Daml test holds the same traces as data
+# (daml/test/src/Zk/ChainModelVectors.daml, which names the file's SHA-256); each is the one PINS records.
+[[ ${ZK_CHAIN_VECTORS_SHA256:-} =~ ^[0-9a-f]{64}$ ]] || fail "ZK_CHAIN_VECTORS_SHA256 is missing from PINS or is not a SHA-256"
+[ "$(sha256sum "$ROOT/daml/vectors/zk-chain-v1.json" | cut -d' ' -f1)" = "$ZK_CHAIN_VECTORS_SHA256" ] || fail "daml/vectors/zk-chain-v1.json is not the pinned ZK_CHAIN_VECTORS_SHA256: make it again with formal/OstiaChain/Vectors.lean (formal/README.md)"
+grep -qxF "vectorsSha256 = \"$ZK_CHAIN_VECTORS_SHA256\"" "$ROOT/daml/test/src/Zk/ChainModelVectors.daml" || fail "daml/test/src/Zk/ChainModelVectors.daml is not made from the pinned daml/vectors/zk-chain-v1.json"
+# The model reads these lines of daml/src/Zk/Chain.daml, and what they say is pinned (ZK_CHAIN_SOURCE_SHA256), so a change to what one of them does needs the model looked at:
+# the chain's creation, the tag, the seed and the link, the ratchet and the proof hash checks, the hash chain block of `Advance` and the records it makes, `SetChangeDelay` and its
+# accept, the window lines of `Checkpoint`, `AddFoldKey` and its accept, and `withLog` with its callers. A block runs from the first line that begins with START through the next
+# that begins with END (the indentation is part of START and END). The count checks keep a new place that makes a `ZkChain` or sets `hashChain` from going unnoticed.
+chain_lines() {
+  local out
+  out=$(START="$1" END_LINE="$2" awk 'index($0, ENVIRON["START"]) == 1 && !done { p = 1 } p { print } p && index($0, ENVIRON["END_LINE"]) == 1 { p = 0; done = 1 } END { if (p) exit 3 }' "$ROOT/daml/src/Zk/Chain.daml") \
+    || fail "daml/src/Zk/Chain.daml has no block that ends with: $2"
+  [ -n "$out" ] || fail "daml/src/Zk/Chain.daml has no block that starts with: $1"
+  printf '%s\n' "$out"
+}
+chain_model_lines() {
+  chain_lines '        create ZkChain with' '          contracts = None; twins = None; pins = None; hashChain = None; seats = None; ..'
+  chain_lines 'hashChainTag : Text' 'chainLink previous blockHash = T.sha256 (previous <> blockHash)'
+  chain_lines '        -- The ratchet: a chain whose hash chain is set' '          assertMsg "a block that carries its proof'"'"'s hash carries no proofHex" (proofHex == "")'
+  chain_lines '        newHashChain <- case (hashChain, proofSha256) of' '                pure (Some (chainLink seed b.blockHash))'
+  chain_lines '        record <- create BlockRecord with' '        next <- create this with headNumber = b.number; headHash = b.blockHash; headStateRoot = b.stateRoot; withdrawn = tallies; hashChain = newHashChain'
+  chain_lines '    choice SetChangeDelay : ContractId ZkChain' '        create this with changeDelay = newDelay'
+  chain_lines '        exercise chain SetChangeDelay with newDelay; log' '        exercise chain SetChangeDelay with newDelay; log'
+  chain_lines '        assertMsg "a checkpoint holds at least 2 blocks" (count >= 2)' '        assertMsg "every hash of the window must be 64 lowercase hex digits" (all (hexOfLength 64) hashes)'
+  chain_lines '        let firstBlock = lastNumber + 1' '        let lastBlock = lastNumber + count'
+  chain_lines '        r <- fetch lastRecord' '        assertMsg "the window'"'"'s hashes are not the ones the chain committed" (r.hashChain == Some end)'
+  chain_lines '        next <- create this with lastNumber = lastBlock; lastHashChain = end' '        next <- create this with lastNumber = lastBlock; lastHashChain = end'
+  chain_lines '    choice AddFoldKey : ContractId CheckpointLog' '        create this with foldKeys = filter (\k -> k.fromBlock < entry.fromBlock) foldKeys ++ [entry]'
+  chain_lines '        exercise log AddFoldKey with entry' '        exercise log AddFoldKey with entry'
+  chain_lines 'withLog : ZkChain' 'setLogDelay chain log delay = withLog chain log (\lg -> lg with changeDelay = delay)'
+}
+[[ ${ZK_CHAIN_SOURCE_SHA256:-} =~ ^[0-9a-f]{64}$ ]] || fail "ZK_CHAIN_SOURCE_SHA256 is missing from PINS or is not a SHA-256"
+[ "$(chain_model_lines | sha256sum | cut -d' ' -f1)" = "$ZK_CHAIN_SOURCE_SHA256" ] || fail "a line of daml/src/Zk/Chain.daml that formal/OstiaChain/Spec.lean models changed: check the model, the vectors and the proofs against the change, then set ZK_CHAIN_SOURCE_SHA256 in PINS to the SHA-256 of 'chain_model_lines' (formal/README.md)"
+[ "$(grep -cE 'hashChain[[:space:]]*=([^=]|$)' "$ROOT/daml/src/Zk/Chain.daml")" = 3 ] && [ "$(grep -cE 'ZkChain[[:space:]]+with' "$ROOT/daml/src/Zk/Chain.daml")" = 1 ] || fail "a new line of daml/src/Zk/Chain.daml makes a ZkChain or sets hashChain: check formal/OstiaChain/Spec.lean against the change (formal/README.md)"
 # What prover/install.sh installs is pinned by content: the installer, the toolchain, the release binaries and the proving key by SHA-256,
 # every file the key unpacks to by a list, our PLONK key by the SHA-256 of its five files, the Node packages it is built with
 # by a tree digest, and the ptau it is built on by its published blake2b-512 and a SHA-256.

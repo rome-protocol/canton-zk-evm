@@ -6,6 +6,8 @@ the code is written in; the proofs are about that code as it is, translated by [
 moved into a file of its own first (`sidecar/src/select.rs`), with the same behaviour (`sidecar/tests/select_equiv.rs` checks that). The account
 validator is Solidity, which the tools cannot translate: its proof is about a model written by hand and held to the contract by test vectors
 (see "What is proven: the account validator's key control").
+The fourth part is of a different kind again: Lean cannot read Daml, so the hash chain and the ratchet of the Daml chain (`daml/src/Zk/Chain.daml`) are
+proven on a model of it written in Lean, and a vector file that the model writes is replayed against the real Daml templates.
 
 ## What is proven: the ML-DSA precompile core
 
@@ -133,6 +135,108 @@ What is **not** required by the code, found by the proof and left as it is (noth
   each valid for every block, and a proof is then accepted under the one whose pins it carries. That is the start-up list of a chain
   that has not yet switched.
 
+## What is proven: the hash chain and the ratchet of the Daml chain
+
+`OstiaChain/Spec.lean` is a model of the state machine of `ZkChain` and its checkpoint log (`daml/src/Zk/Chain.daml`): the head, the keys a block is proven
+under, the hash chain (`hashChain`), the seat list, the party set, the checkpoint log (the first block of the chain, the last block a checkpoint covered and
+the link over it) and the `BlockRecord`s, with the choices `Advance`, `AddSeat`, `RemoveSeat`, `SetParties`, `SetProgram`, `SetChangeDelay`, `AddFoldKey` and `Checkpoint`, each a function
+that refuses or gives the next state (`SetChangeDelay` and `AddFoldKey` archive the log and make it again, so each has its own rule and leaves the log's first block,
+last block and last link as they were). Every other choice (`SetGasCap`, `AddContract`, `AddTwin`, `AddPin`, `ChangePin`, `PauseLegs`,
+`UnpauseLegs`, `RenewPause`, `SetLegLimits`, the proposals) sets none of these fields and is the model's `other`, which always succeeds (more than
+the code does, which is safe for what is proven). What the model leaves to checks outside it (the legs, the gas cap, the quota, the pause, each seat's check, the
+sidecar's answer, the fold key's coverage and keys, the range of a change delay) is one flag, `rest`, or is left out. Text is a list of characters and the hash `H` is an unspecified function of text.
+
+```lean
+theorem ratchet (hc : s.hashChain.isSome = true) (h : advance H s a = some s') : a.proofHash.isSome = true
+theorem advance_keeps_chain (hc : s.hashChain.isSome = true) (h : advance H s a = some s') : s'.hashChain.isSome = true
+theorem never_unset (h : step H s c = some s') (hc : s.hashChain.isSome = true) : s'.hashChain.isSome = true
+theorem never_unset_steps (h : Steps H s s') (hc : s.hashChain.isSome = true) : s'.hashChain.isSome = true
+theorem addSeat_needs_chain (h : addSeat s seat named = some s') : s.hashChain.isSome = true
+theorem seats_after_chain (hr : Reachable H s) (hs : s.seats ≠ none) : s.hashChain.isSome = true
+theorem log_iff_chain (hr : Reachable H s) : s.log.isSome = true ↔ s.hashChain.isSome = true
+theorem setChangeDelay_keeps_log (h : setChangeDelay s named = some s') :
+    s'.log = s.log ∧ (s.hashChain.isSome = true → named = true ∧ s.log.isSome = true)
+theorem setChangeDelay_before_n (h : setChangeDelay s named = some s') (hn : s.hashChain = none) : named = false
+theorem addFoldKey_keeps_log (h : addFoldKey s fromBlock = some s') :
+    s'.log = s.log ∧ ∃ lg, s.log = some lg ∧ lg.lastNumber < fromBlock
+theorem link_recurrence (seed : Txt) (hs : List Txt) (h : Txt) :
+    chain H seed (hs ++ [h]) = link H (chain H seed hs) h
+theorem chain_links (hr : Reachable H s) (hc : s.hashChain = some l) :
+    ∃ r0 rest, chainRecs s = r0 :: rest ∧ Walk H (seedOf H s.chainId r0.parentHash) r0.number (r0 :: rest) ∧
+      (∀ r ∈ r0 :: rest, hex64 r.blockHash = true) ∧ l = chain H (seedOf H s.chainId r0.parentHash) (hashesOf (r0 :: rest))
+theorem chain_inj (hF : HashIsHex H) :
+    ∀ (n : Nat) (xs ys : List Txt) (ia ib : Txt), xs.length ≤ n → (∀ x ∈ xs, hex64 x = true) → (∀ y ∈ ys, hex64 y = true) →
+      ia.head? = some 'o' → ib.head? = some 'o' → chain H (H ia) xs = chain H (H ib) ys →
+      (xs = ys ∧ ia = ib) ∨ CollisionIn H (hashed H ia xs) (hashed H ib ys)
+theorem histories_agree (hF : HashIsHex H) (h1 : Reachable H s1) (h2 : Reachable H s2) (hc1 : s1.hashChain = some l) (hc2 : s2.hashChain = some l) :
+    ∃ r1 rest1 r2 rest2, chainRecs s1 = r1 :: rest1 ∧ chainRecs s2 = r2 :: rest2 ∧
+      ((hashesOf (r1 :: rest1) = hashesOf (r2 :: rest2) ∧ seedInput s1.chainId r1.parentHash = seedInput s2.chainId r2.parentHash) ∨
+        CollisionIn H (hashed H (seedInput s1.chainId r1.parentHash) (hashesOf (r1 :: rest1)))
+          (hashed H (seedInput s2.chainId r2.parentHash) (hashesOf (r2 :: rest2))))
+theorem checkpoint_iff (hl : s.log = some lg) :
+    checkpoint H s count hashes record rest = some s' ↔
+      ((2 ≤ count ∧ count = hashes.length ∧ (∀ x ∈ hashes, hex64 x = true) ∧ rest = true ∧ record ∈ s.records ∧
+          record.number = lg.lastNumber + count ∧ record.link = some (chain H lg.lastLink hashes)) ∧
+        s' = { s with log := some { lg with lastNumber := lg.lastNumber + count, lastLink := chain H lg.lastLink hashes } })
+theorem checkpoint_binds (hF : HashIsHex H) (hr : Reachable H s) (h : checkpoint H s count hashes record rest = some s') :
+    ∃ r0 rest0 lg k, chainRecs s = r0 :: rest0 ∧ s.log = some lg ∧ record ∈ r0 :: rest0 ∧ record.number = r0.number + k ∧
+      (hashes = ((hashesOf (r0 :: rest0)).take (k + 1)).drop (lg.lastNumber + 1 - r0.number) ∨
+        CollisionIn H (hashed H (seedInput s.chainId r0.parentHash) ((hashesOf (r0 :: rest0)).take (lg.lastNumber + 1 - r0.number) ++ hashes))
+          (hashed H (seedInput s.chainId r0.parentHash) ((hashesOf (r0 :: rest0)).take (k + 1))))
+theorem window_complete (hr : Reachable H s) (hl : s.log = some lg) (hP : chainRecs s = r0 :: rest0)
+    (hk : (r0 :: rest0)[k]? = some record) (hjk : lg.lastNumber + 1 - r0.number ≤ k + 1) :
+    windowAccepts H lg.lastLink (((hashesOf (r0 :: rest0)).take (k + 1)).drop (lg.lastNumber + 1 - r0.number)) record.link = true
+```
+
+In words, for every state a chain can be in (`Reachable`: the state `ChainProposal.Accept` makes, and what any choice does to a state it can be in):
+
+1. **The ratchet.** Where `hashChain` is set, `Advance` succeeds only for a block that carries a proof hash (`ratchet`; it holds in every state, so in the
+   reachable ones). The block that does carry one extends the chain (`advance_keeps_chain`).
+2. **Nothing unsets the hash chain.** After any choice that succeeds, or any run of them, a chain whose `hashChain` is set has it set (`never_unset`,
+   `never_unset_steps`).
+3. **Seats come after the chain.** `AddSeat` succeeds only after `hashChain` is set (`addSeat_needs_chain`); a state with a seat list has it set
+   (`seats_after_chain`); the checkpoint log exists exactly when it is set (`log_iff_chain`, a statement about the model's states, not about the ledger: see the
+   assumptions below). `SetChangeDelay` and `AddFoldKey` each archive the log and make it again: both leave its first block, last block and last link as they were
+   (`setChangeDelay_keeps_log`, `addFoldKey_keeps_log`); `SetChangeDelay` from block N succeeds only when the call names the log, and before block N only when it names none
+   (`setChangeDelay_before_n`); `AddFoldKey` succeeds only for a block above the log's last (`addFoldKey_keeps_log`).
+4. **The chain.** The link over a block is the hash of the previous link and the block's hash, one text after the other (`link_recurrence`); the first is over
+   the seed, which is over the tag, the chain id and the hash of block N-1. In every reachable state with `hashChain` set to `l`, the records that carry a link
+   are block N and every block after it, each one's link is that over its hash after the one before it, all hashes are 64 hex digits, and `l` is the last link
+   (`chain_links`, whose `Walk` is that statement for the records).
+5. **Two histories.** Two reachable states with the same final link have the same blocks in the same order (and the same seed text), or the hash maps two different
+   texts to one value (`histories_agree`, from `chain_inj`). Collision resistance is not an axiom, and it is not stated as "the hash has a collision": that
+   statement (two different texts, any texts, with one hash) is always true of a hash with 256-bit outputs, so `... ∨ Collision` would prove nothing. The theorems end in
+   `CollisionIn H A B` instead: some text of `A` and a different text of `B` have the same hash, where `A` and `B` are the texts the two chains actually hash, `hashed H input hashes`
+   (the seed input, then for each block the previous link and the block's hash, one text after the other). For two chains over the real SHA-256 such a pair is a
+   SHA-256 collision that can be named and checked, and `chain_inj_of_no_collision` shows the other side: if no two different texts of the two chains share a hash, the chains are equal. (An injective hash cannot be assumed: a hash with 64-hex outputs is never injective.) `HashIsHex H` (the hash is 64
+   lowercase hex digits, as `T.sha256` is) is a hypothesis of those theorems; the Daml test checks it for the hashes it makes.
+6. **The window check.** With the log `lg`, `Checkpoint` succeeds if and only if the other conditions hold (at least two blocks, as many as hashes, each 64 hex digits, the
+   rest, the record is one of the chain's, at the window's last number) and the record's stored link is the link recomputed over the supplied hashes from the log's
+   last link, and then the new log ends at the window's last block with that link (`checkpoint_iff`); a record whose link is not that one is refused
+   (`checkpoint_needs_link`). The window it takes is exactly the committed blocks between the log's last block and the record's, in order, or the hash maps two different texts of
+   the two chains to one value (`checkpoint_binds`); and the real hashes of such a window always pass (`window_complete`). The log's last link is always the link over the blocks
+   it has checkpointed (`inv_reachable`, the invariant every theorem above is proved from; it holds after every choice). (`window_iff` only restates the definition of the
+   window check; the claims are the two before it.)
+
+What the model does not say, and what it assumes:
+
+- **The link is over the block hash, not the proof hash.** `chainLink` takes the previous link and `b.blockHash`; the proof hash (`proofSha256`) must be
+  present (the ratchet) and 64 hex digits, and names the proof the sidecar reads, and it is not part of any link. The theorems are about the sequence of
+  block hashes.
+- **Records: a trust assumption.** The model takes a `BlockRecord` that `Checkpoint` fetches to be one that `Advance` of this same chain made. `Checkpoint` matches the
+  record only by chain id, operator and confirmer, and the templates `BlockRecord`, `CheckpointLog` and `CheckpointRecord` can each be created by their two
+  signatories, the operator and the confirmer, outside the choices. The theorems hold while those two parties (who sign the checkpoint log and the checkpoint record, and
+  the block record) make no `BlockRecord`, `CheckpointLog` or `CheckpointRecord` outside the choices, do not archive the log, and run no second chain with the same chain id and the same two
+  parties: if they did, with the same seed, the builder could checkpoint one chain's records on the other's log. So `log_iff_chain` and the other theorems are statements
+  about the model's states, not about the ledger; the ledger's states are the model's only under this assumption.
+- **Daml code as written.** The proofs are about the model. The vector file below ties the model to the real templates, for the traces it holds. The lines of
+  `Chain.daml` that the model reads (the chain's creation, `chainSeed` and `chainLink`, the ratchet, the hash chain block of `Advance`, `SetChangeDelay`, the window lines of
+  `Checkpoint`, `AddFoldKey`, `withLog`) are pinned by their content (`ZK_CHAIN_SOURCE_SHA256` in `PINS`): a change to what any of them says, a comment included, fails
+  `tests/static.sh`, and so does a new line that makes a `ZkChain` or sets `hashChain`, so the model is looked at. The block's hash check of `Advance` (64 lowercase hex digits, which the
+  injectivity proofs need; the sidecar's answer is not checked for it) has traces of its own: with a proof hash a block with an upper-case or a 63-digit hash is refused,
+  before block N it is taken.
+- **Cryptography.** SHA-256 is not proven; it is the function the vectors are made with.
+
 ## What is not proven in the sidecar
 
 - The STARK and fold checks themselves (`zisk-verifier`), and the PLONK check: the sidecar calls them and takes their answer.
@@ -231,6 +335,9 @@ transaction that created it).
 - **Not covered yet:** the adapters in the node (`node/`) and the guest that call `run` (they replay the vectors), the settings parser
   (`src/config.rs`, feature `config`), and the tools in `src/bin/`.
 
+The hash chain model's trusted files are `OstiaChain/Spec.lean` and `OstiaChain/Vectors.lean` (its SHA-256, which is computed from the first primes and checked
+against the two standard test messages at every run, and the traces); `OstiaChain/axioms.txt` lists the axioms of each theorem: Lean's standard ones only.
+
 `OstiaMldsa/axioms.txt` lists the axioms each theorem depends on: only Lean's three standard axioms (`propext`, `Classical.choice`,
 `Quot.sound`); no `sorry` and no added axiom. The files a reviewer reads are `Spec.lean`, `TypesExternal.lean` and `FunsExternal.lean`;
 `Proofs.lean` is checked by the kernel. `Types.lean` and `Funs.lean` are the translation and are never edited by hand.
@@ -263,6 +370,15 @@ model (no decision of `select.rs` calls either). `OstiaSelect/axioms.txt` lists 
 
 - `OstiaValidator/Vectors.lean` writes `accounts/test/vectors/validator-authority.json` from `Spec.lean` (see the validator section above);
   `accounts/test/Authority.t.sol` replays it with `forge test`, and its SHA-256 is `VALIDATOR_AUTHORITY_VECTORS_SHA256` in `PINS`, which `tests/static.sh` checks.
+- `OstiaChain/Vectors.lean` writes `daml/vectors/zk-chain-v1.json` from `Spec.lean`, with the real hash (SHA-256 of the ASCII text, as `T.sha256`): 31 traces and 340 steps, 204 taken and 136 refused
+  (23 traces written by hand to keep and break each rule, and 8 from a fixed pseudo-random generator that chooses among what the model says is possible), each a fresh
+  chain of the Daml test fixture and a list of choices (blocks with and without a proof hash and blocks the chain refuses, among them blocks whose hash is not 64 lowercase hex digits,
+  seats up to the ninth, program keys, party changes, change delays and fold keys, each directly and through the proposal the confirmer accepts, with the log named and not named,
+  before and after block N, checkpoints of right and tampered windows, pauses), with, for each, whether the chain takes it and what the chain holds after it (head, hash
+  chain, log, seats). The same traces are written as Daml data (`daml/test/src/Zk/ChainModelVectors.daml`, which names the file's SHA-256), and
+`daml/test/src/Zk/ChainModelTest.daml` replays every step against the real `ZkChain` and `CheckpointLog` (`daml/test.sh`; CI runs it): the chain must take or
+  refuse each step as the model says and hold what it says afterwards. The file's SHA-256 is `ZK_CHAIN_VECTORS_SHA256` in `PINS`, which `tests/static.sh`
+  checks (with the Daml data). `OstiaChain/Vectors.lean check` also checks `daml/vectors/hash-chain-v1.json` (a seed and three links) against the model.
 
 ## How to check it
 
@@ -274,13 +390,21 @@ model (no decision of `select.rs` calls either). `OstiaSelect/axioms.txt` lists 
 3. translates both again (`formal/extract.sh`) and requires each `Types.lean` and `Funs.lean` byte for byte, and requires that the
    externals Aeneas asks for are exactly the ones each target's external files model;
 4. fetches Mathlib's build cache (the Mathlib commit is the one Aeneas's Lean library pins, in `lake-manifest.json`) and runs `lake build`;
-5. requires `#print axioms` of every theorem to be `OstiaMldsa/axioms.txt`, `OstiaSelect/axioms.txt` and `OstiaValidator/axioms.txt`;
-6. runs `OstiaMldsa/Vectors.lean check` and writes the edges file, `sidecar/vectors/select.json` and `accounts/test/vectors/validator-authority.json`
-   again, each of which must be the committed one.
+5. requires `#print axioms` of every theorem to be `OstiaMldsa/axioms.txt`, `OstiaSelect/axioms.txt`, `OstiaValidator/axioms.txt` and `OstiaChain/axioms.txt`;
+6. runs `OstiaMldsa/Vectors.lean check` and writes the edges file, `sidecar/vectors/select.json`, `accounts/test/vectors/validator-authority.json`,
+   `daml/vectors/zk-chain-v1.json` and `daml/test/src/Zk/ChainModelVectors.daml` again, each of which must be the committed one, and checks
+   `daml/vectors/hash-chain-v1.json` against the model.
 
-`tests/static.sh` checks the pins, the three `SOURCE` files and the hash of the validator vectors without any tool, so a change to `src/lib.rs`, to
-`select.rs` or to `PqValidator.sol` fails the light CI too (for `PqValidator.sol`: read the model again, then update `SOURCE`). After a change to either: run `formal/extract.sh <aeneas bundle>`, fix the proofs, update `SOURCE`. A change to
-`select.rs` that changes what it decides breaks a proof (checked on a changed `covers`: `lake build` fails).
+`tests/static.sh` checks the pins, the three `SOURCE` files, the hash of the validator vectors, the hash chain vector file and its Daml data and the content of
+the lines of `Chain.daml` that the model reads, without any tool, so a change to `src/lib.rs`, to `select.rs`, to `PqValidator.sol` or to a pinned line of
+`Chain.daml` fails the light CI too (for `PqValidator.sol`: read the model again, then update `SOURCE`). After a change to `src/lib.rs` or `select.rs`: run
+`formal/extract.sh <aeneas bundle>`, fix the proofs, update `SOURCE`. A change to `select.rs` that changes what it decides breaks a proof (checked on a changed
+`covers`: `lake build` fails). After a change to the hash chain model or its traces:
+`lake env lean --run OstiaChain/Vectors.lean json > ../daml/vectors/zk-chain-v1.json`, the same with `daml > ../daml/test/src/Zk/ChainModelVectors.daml`, and the file's
+SHA-256 into `ZK_CHAIN_VECTORS_SHA256` in `PINS`. Checked on changes: `lake build` fails when `Checkpoint` stops checking the record's link, when `Advance` stops checking the block's hash,
+or when `SetChangeDelay` is always taken; the Daml replay fails when `Advance` loses its hash check, when `withLog` stops refusing a call that names no log or names one before block N, and when `AddFoldKey`
+stops checking the key's block (`hexOfLength 64 b.blockHash` deleted, the old traces still pass); `tests/static.sh` fails when one pinned line of `Chain.daml` is changed in what it says (the old count check did not). After a change to a pinned line of `Chain.daml`: read the model against the change first, and then put the SHA-256 of the lines
+(`chain_model_lines` in `tests/static.sh`) into `ZK_CHAIN_SOURCE_SHA256`.
 
 Measured on a 16-core Linux machine: the translation takes about 7 s and `lake build` of the proofs about 30 s once
 Mathlib's cache is in place. A whole `check.sh` run in a fresh checkout took about 2.5 minutes with Mathlib's cache already downloaded
@@ -302,3 +426,9 @@ Account validator key control: against about 30 lines of Solidity in `accounts/s
 `replaceKeyFromPointer` and `_set`; comments and blank lines left out; the rest of the contract checks signatures and cannot write): spec 40 lines
 (`Spec.lean`), no trusted model beyond it, proofs 81 (`Proofs.lean`), vector tool 96 (`Vectors.lean`, with the lists), the axiom print-out 13. Nothing is translated.
 The proofs need neither Mathlib nor Aeneas: they build with Lean alone in a few seconds.
+
+Hash chain model of the Daml chain: against about 2,400 lines of Daml in `daml/src/Zk/Chain.daml` (of which the model reads the choices that set the head, the
+keys, the hash chain, the seats and the log, about 300), spec 170 lines of Lean (`Spec.lean`, 260 with comments), proofs 620 (`Proofs.lean`, 720 with comments),
+vector tool 380 (`Vectors.lean`, 459 with comments, of which the SHA-256 is 70), the axiom print-out 21. Daml test 210 lines (`ChainModelTest.daml`) and the generated
+data. No tool translation is involved: `lake build` of the model and the proofs takes under 10 s on a 16-core machine (nothing here uses Mathlib), and the vector tool
+about 2 s, and the Daml test about 2.5 minutes with the rest of the Daml tests.

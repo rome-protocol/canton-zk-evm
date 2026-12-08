@@ -1,5 +1,5 @@
 name = "formal"
-defaultTargets = ["OstiaMldsa", "OstiaSelect", "OstiaValidator"]
+defaultTargets = ["OstiaMldsa", "OstiaSelect", "OstiaValidator", "OstiaChain"]
 
 # The Aeneas Lean library, at the commit whose Charon pin extracts guest/mldsa and sidecar/src/select.rs (see README.md).
 # Its own manifest pins Mathlib; this project adds no other dependency.
@@ -24,3 +24,9 @@ name = "OstiaValidator"
 # Every file under OstiaValidator/: the model, the proofs, the axiom print-out and the vector tool. No Rust is translated: the model is written by hand
 # and held to accounts/src/PqValidator.sol by the vectors (see README.md).
 globs = ["OstiaValidator.+"]
+
+[[lean_lib]]
+name = "OstiaChain"
+# Every file under OstiaChain/: the model of the Daml chain, the proofs, the axiom print-out and the vector tool. No Rust is translated for this one (the model is of Daml code),
+# and it needs nothing but Lean's own library.
+globs = ["OstiaChain.+"]
