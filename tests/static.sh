@@ -33,9 +33,9 @@ for k in FORMAL_LEAN_LINUX_AMD64_SHA256 FORMAL_AENEAS_LINUX_AMD64_SHA256; do [[ 
 [ "$(cat "$ROOT/formal/lean-toolchain")" = "leanprover/lean4:v${FORMAL_LEAN_VERSION:-}" ] || fail "formal/lean-toolchain is not FORMAL_LEAN_VERSION"
 grep -qF "rev = \"$FORMAL_AENEAS_COMMIT\"" "$ROOT/formal/lakefile.toml" || fail "formal/lakefile.toml does not require Aeneas at FORMAL_AENEAS_COMMIT"
 (cd "$ROOT" && sha256sum -c --quiet formal/OstiaMldsa/SOURCE) || fail "guest/mldsa/src/lib.rs changed: translate it again and redo the proof (formal/README.md)"
-# The files a reviewer reads (the spec, the two models of what the proof does not cover, the allowed axioms) are pinned by SHA-256, so a change to any of them is a visible change to formal/OstiaMldsa/TRUSTED.
+# The files a reviewer reads (the spec, the two models of what the proof does not cover, the five top statements, the allowed axioms) are pinned by SHA-256, so a change to any of them is a visible change to formal/OstiaMldsa/TRUSTED.
 (cd "$ROOT" && sha256sum -c --quiet formal/OstiaMldsa/TRUSTED) || fail "a trusted Lean file changed: the reviewer must read it again, then update formal/OstiaMldsa/TRUSTED (formal/README.md)"
-[ "$(sed 's/^[0-9a-f]*  //' "$ROOT/formal/OstiaMldsa/TRUSTED" | tr '\n' ' ')" = "formal/OstiaMldsa/Spec.lean formal/OstiaMldsa/TypesExternal.lean formal/OstiaMldsa/FunsExternal.lean formal/OstiaMldsa/axioms.txt " ] || fail "formal/OstiaMldsa/TRUSTED must list exactly Spec.lean, TypesExternal.lean, FunsExternal.lean and axioms.txt"
+[ "$(sed 's/^[0-9a-f]*  //' "$ROOT/formal/OstiaMldsa/TRUSTED" | tr '\n' ' ')" = "formal/OstiaMldsa/Spec.lean formal/OstiaMldsa/TypesExternal.lean formal/OstiaMldsa/FunsExternal.lean formal/OstiaMldsa/Statements.lean formal/OstiaMldsa/axioms.txt " ] || fail "formal/OstiaMldsa/TRUSTED must list exactly Spec.lean, TypesExternal.lean, FunsExternal.lean, Statements.lean and axioms.txt"
 # The two vector files that the node and the guest adapters replay: each is the file PINS records.
 for pair in MLDSA_VECTORS_SHA256:mldsa.json MLDSA_EDGES_SHA256:mldsa-edges.json; do
   var=${pair%%:*}; f=$ROOT/guest/mldsa/vectors/${pair##*:}

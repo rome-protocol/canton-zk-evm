@@ -9,12 +9,12 @@ pin() { sed -n "s/^$1=//p" "$ROOT/PINS"; }
 UA='Rome Protocol rome@romeprotocol.com'
 TOOLS=${FORMAL_TOOLS:-$HOME/.cache/ostia-formal}
 mkdir -p "$TOOLS"
-# FORMAL_MIRROR (optional) is a base URL that holds the same archives under the path of their GitHub URL without "https://github.com/", e.g.
-# $FORMAL_MIRROR/AeneasVerif/aeneas/releases/download/<release>/aeneas-linux-x86_64.tar.gz (formal/README.md, "Mirror"). It is tried first; a file that is not
-# the pinned one is dropped and the GitHub URL is used. The SHA-256 below is the check either way, so a mirror needs no trust.
+# FORMAL_MIRROR (optional) is a base URL that holds the same archives under their upstream file names (the last part of the GitHub URL, e.g.
+# $FORMAL_MIRROR/aeneas-linux-x86_64.tar.gz), such as a release of this repository: an asset name cannot hold a "/" (formal/README.md, "Mirror"). It is tried
+# first; a file that is not the pinned one, or a missing one, is dropped and the GitHub URL is used. The SHA-256 below is the check either way, so a mirror needs no trust.
 fetch() { # url sha256 file
   if [ ! -f "$3" ] && [ -n "${FORMAL_MIRROR:-}" ]; then
-    if curl -fsSL -A "$UA" -o "$3.part" "${FORMAL_MIRROR%/}/${1#https://github.com/}" && echo "$2  $3.part" | sha256sum -c --quiet -; then mv "$3.part" "$3"
+    if curl -fsSL -A "$UA" -o "$3.part" "${FORMAL_MIRROR%/}/${1##*/}" && echo "$2  $3.part" | sha256sum -c --quiet -; then mv "$3.part" "$3"
     else rm -f "$3.part"; echo "note: the mirror has no pinned $(basename "$3"): using GitHub" >&2; fi
   fi
   if [ ! -f "$3" ]; then curl -fsSL -A "$UA" -o "$3.part" "$1"; mv "$3.part" "$3"; fi

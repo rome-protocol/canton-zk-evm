@@ -53,11 +53,15 @@ In words, for every address byte, every four settings values, every input of any
   to the spec by replaying the vector files below, not by a proof. Also the settings parser (`src/config.rs`, feature `config`) and the tools in `src/bin/`.
 
 `OstiaMldsa/axioms.txt` lists the axioms each theorem depends on: only Lean's three standard axioms (`propext`, `Classical.choice`,
-`Quot.sound`); no `sorry` and no added axiom. The files a reviewer reads are `Spec.lean`, `TypesExternal.lean` and `FunsExternal.lean`;
-`Proofs.lean` is checked by the kernel. `Types.lean` and `Funs.lean` are the translation and are never edited by hand.
-`OstiaMldsa/TRUSTED` holds the SHA-256 of `Spec.lean`, `TypesExternal.lean`, `FunsExternal.lean` and `axioms.txt`; `tests/static.sh` checks it without any tool,
+`Quot.sound`); no `sorry` and no added axiom. The files a reviewer reads are `Spec.lean`, `TypesExternal.lean`, `FunsExternal.lean` and `Statements.lean`.
+`Statements.lean` restates the five theorems above in full, with fully qualified names, as `example : ∀ …, … := @ostia_mldsa.run_correct` and so on: it builds
+only if each theorem in `Proofs.lean` has exactly that type, so a weakened statement (an added hypothesis, a narrower argument, a changed conclusion) fails
+the build instead of passing with an unchanged axiom list (the axiom list records names and axioms, not statements). The proofs in `Proofs.lean` are checked
+by the kernel and need no reading, but a reviewer must read the statements, which are in `Statements.lean` (and in this file, as above). `Types.lean` and
+`Funs.lean` are the translation and are never edited by hand.
+`OstiaMldsa/TRUSTED` holds the SHA-256 of `Spec.lean`, `TypesExternal.lean`, `FunsExternal.lean`, `Statements.lean` and `axioms.txt`; `tests/static.sh` checks it without any tool,
 so a change to what a reviewer must read is a change to that file in the same diff. After the reviewer has read the change, update it with
-`sha256sum formal/OstiaMldsa/{Spec.lean,TypesExternal.lean,FunsExternal.lean,axioms.txt} > formal/OstiaMldsa/TRUSTED` (run from the repository root, with the paths in that order).
+`sha256sum formal/OstiaMldsa/{Spec.lean,TypesExternal.lean,FunsExternal.lean,Statements.lean,axioms.txt} > formal/OstiaMldsa/TRUSTED` (run from the repository root, with the paths in that order).
 
 ## What libcrux's own proofs cover for `verify`
 
@@ -67,14 +71,17 @@ Read on 2026-12-08, for `libcrux-ml-dsa` 0.0.12 (crate source and upstream commi
 - The crate's README says: "The portable and AVX2 code for field arithmetic, NTT polynomial arithmetic, and serialization is formally verified using hax and F*."
 - The hax annotations (`requires`, `ensures`, `opaque`, `fstar!`) in the crate's source are only in `arithmetic.rs`, `polynomial.rs`, `constants.rs`, `hash_functions.rs` (all
   `opaque`) and in `simd/` (`traits`, `portable/`, `avx2/`: arithmetic, NTT and inverse NTT, sampling, the encodings of commitment, error, gamma1, t0, t1). None are in
-  `ml_dsa_generic.rs` (where `verify` and `verify_internal` are), `ml_dsa_44.rs`, `ml_dsa_65.rs`, `encoding/` (`signature`, `verification_key`), `sample.rs`, `matrix.rs` or `ntt.rs`.
+  `ml_dsa_generic.rs` (where `verify` and `verify_internal` are), `ml_dsa_44.rs`, `ml_dsa_65.rs`, `encoding/` (`signature`, `verification_key`), `matrix.rs` or `ntt.rs`;
+  `sample.rs` has one, a `hax_lib::loop_invariant!` in `inside_out_shuffle` (line 447), a function of the challenge sampling.
 - Upstream, `libcrux-ml-dsa/proofs/fstar/extraction/Makefile` lists `VERIFIED_MODULES`: `Simd.Portable.*` and `Simd.Avx2.*` (the modules above), `Simd.Traits*`,
-  `Constants`, `Types`, `Arithmetic`, `Polynomial`. Every other extracted module is in `ADMIT_MODULES`: F* is told to admit it, so its code is not checked.
-  CI there (`mldsa-hax.yml`) extracts and checks these modules.
+  `Constants`, `Types`, `Arithmetic`, `Polynomial`. Every other extracted module is in `ADMIT_MODULES`: F* is told to admit it, so it is lax-checked (read and
+  type-checked, its proof obligations admitted), not proven. Even `Polynomial` admits `barrett_reduce` (`src/polynomial.rs:28`, `hax_lib::fstar!("admit ()")`).
+- CI there (`mldsa-hax.yml` at that commit) extracts the code, and its only checking job, `lax`, runs `./hax.sh prove --admit` (`OTHERFLAGS=--admit_smt_queries true`),
+  which admits every proof obligation, those of the `VERIFIED_MODULES` too. The job `prove` that would run `./hax.sh prove` in full is commented out.
 
 So **panic freedom of `verify` on arbitrary bytes is not covered by libcrux's proofs.** The functions that read the attacker's bytes and decide the control flow
 (the key and signature deserialization with the hint decoding, `verify_internal`, the challenge and matrix sampling) are outside the verified modules, and the
-verified ones are proven under preconditions that those callers have to meet. What covers `verify` for us is the crate's ACVP and differential tests
+modules listed as verified are, where proven, proven under preconditions that those callers have to meet, and upstream CI only lax-checks them (above). What covers `verify` for us is the crate's ACVP and differential tests
 (`guest/mldsa/tests/`) and the fuzz run below. The Lean proof here treats `verify` as an unspecified function that returns, which is exactly what the fuzz run tests.
 
 ## Fuzzing `verify`
@@ -149,22 +156,21 @@ Mathlib's cache is in place. A whole `check.sh` run in a fresh checkout took abo
 
 `formal/check.sh` downloads two archives from GitHub releases, each checked by the SHA-256 in `PINS`: Lean (`FORMAL_LEAN_LINUX_AMD64_SHA256`) and the Aeneas bundle
 (`FORMAL_AENEAS_LINUX_AMD64_SHA256`: `aeneas`, `charon`, `charon-driver` and `rust-toolchain`). The Aeneas release is a pre-release ("nightly"), and a release that is
-deleted or replaced would stop the proof, so the pinned files can be kept in a place of ours. The repository has no mirror of its own for downloads (it pins each
-one by SHA-256 at its upstream URL), so this one is for the repository owner to place:
+deleted or replaced would stop the proof, so the pinned files are kept in a release of this repository, `formal-tools-1`, as two assets with the upstream file
+names (an asset name cannot hold a `/`, so the GitHub path of the upstream URL cannot be kept):
 
-| File | Upstream URL | Bytes | SHA-256 |
+| Asset | Upstream URL | Bytes | SHA-256 |
 |---|---|---|---|
-| Aeneas bundle | `https://github.com/AeneasVerif/aeneas/releases/download/nightly-2026.12.07-7d2dc39/aeneas-linux-x86_64.tar.gz` | 160,180,986 | `29b36e7105413024152b041050c3d9e5e0e6059ff0ca617513bca770c394e36f` |
-| Lean 4.36.0 | `https://github.com/leanprover/lean4/releases/download/v4.36.0/lean-4.36.0-linux.tar.zst` | 607,649,028 | `2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb` |
+| `aeneas-linux-x86_64.tar.gz` | `https://github.com/AeneasVerif/aeneas/releases/download/nightly-2026.12.07-7d2dc39/aeneas-linux-x86_64.tar.gz` | 160,180,986 | `29b36e7105413024152b041050c3d9e5e0e6059ff0ca617513bca770c394e36f` |
+| `lean-4.36.0-linux.tar.zst` | `https://github.com/leanprover/lean4/releases/download/v4.36.0/lean-4.36.0-linux.tar.zst` | 607,649,028 | `2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb` |
 
-To use a mirror: copy each file under the path of its upstream URL without `https://github.com/` (for the first,
-`AeneasVerif/aeneas/releases/download/nightly-2026.12.07-7d2dc39/aeneas-linux-x86_64.tar.gz`) below one base URL, and set `FORMAL_MIRROR` to that base URL for
-`formal/check.sh` (in `formal.yml`, an `env:` line on the proof step). The script tries the mirror first, drops a file that is not the pinned one and falls back
-to GitHub, so a mirror needs no trust and cannot stop the proof. The Rust nightly Charon runs on (`FORMAL_CHARON_RUST_TOOLCHAIN`, from rust-lang's servers) and
-Mathlib's build cache (`lake exe cache get`) are not mirrored.
+`formal.yml` sets `FORMAL_MIRROR` on the proof step to `https://github.com/rome-protocol/canton-zk-evm/releases/download/formal-tools-1`; `formal/check.sh` fetches
+`${FORMAL_MIRROR%/}/<upstream file name>` first, drops a file that is not the pinned one (or is missing) and falls back to GitHub, so a mirror needs no trust and cannot
+stop the proof. To use another mirror, put the two files under their upstream names below one base URL and set `FORMAL_MIRROR` to it. The Rust nightly Charon runs on
+(`FORMAL_CHARON_RUST_TOOLCHAIN`, from rust-lang's servers) and Mathlib's build cache (`lake exe cache get`) are not mirrored.
 
 ## Size
 
 Against 95 lines of Rust code in `src/lib.rs` (comments, blank lines and unit tests left out): spec 69 lines (`Spec.lean`), trusted models 67 (`TypesExternal.lean`,
-`FunsExternal.lean`), proofs 404 (`Proofs.lean`), vector tool 113 (`Vectors.lean`), scripts 73. The translation (`Types.lean`,
+`FunsExternal.lean`), trusted statements 25 (`Statements.lean`), proofs 404 (`Proofs.lean`), vector tool 113 (`Vectors.lean`), scripts 80. The translation (`Types.lean`,
 `Funs.lean`) is 398 lines, made by the tools.

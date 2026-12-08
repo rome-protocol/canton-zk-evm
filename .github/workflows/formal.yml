@@ -38,4 +38,7 @@ jobs:
         run: shellcheck formal/extract.sh formal/check.sh
       - name: Translate, build every proof, check the axioms and the vectors
         if: steps.scope.outputs.run == 'true'
+        env:
+          # A release of this repository holding the pinned Lean and Aeneas archives under their upstream file names; a missing asset falls back to GitHub.
+          FORMAL_MIRROR: https://github.com/rome-protocol/canton-zk-evm/releases/download/formal-tools-1
         run: formal/check.sh
