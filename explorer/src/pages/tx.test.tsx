@@ -759,6 +759,8 @@ describe("the transaction page, for a type 0x06 (frame) transaction", () => {
     await open(frame());
     expect(row("Type")).toHaveTextContent("6 (EIP-8141 frame)");
     expect(row("From")).toHaveTextContent(addr(0x11));
+    expect(row("To")).toHaveTextContent("none, a frame transaction has no recipient of its own");
+    expect(row("To")).not.toHaveTextContent("created a contract");
     expect(row("Nonce and position")).toHaveTextContent("1");
     expect(row("Status")).toHaveTextContent("Success");
   });

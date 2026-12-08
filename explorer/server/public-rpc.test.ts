@@ -9,7 +9,7 @@ import { createTracker } from "./tracker.ts";
 import type { LegCheck } from "./leg-check.ts";
 import { startFakeReth, type FakeReth } from "../test/fake-reth.ts";
 import { readFileSync } from "node:fs";
-import { decodeFrameTx, txHash as frameTxHash } from "./frame-tx.ts";
+import { decodeFrameTx, encodeFrameTx, txHash as frameTxHash } from "./frame-tx.ts";
 
 const CHAIN = 770101, FINAL = 5, HEAD = 6;
 const ACCOUNT = privateKeyToAccount(generatePrivateKey());
@@ -32,7 +32,7 @@ type Seen = Record<string, unknown[][]>;
 
 interface Setup { rpc: PublicRpc; seen: Seen; tracked: unknown[][]; clock: { now: number }; call: (method: string, ...params: unknown[]) => Promise<{ result?: unknown; error?: { code: number; message: string } }> }
 
-async function boot(over: Record<string, unknown> = {}, opts: { rate?: number; sends?: { sendsPerHour?: number; sendBurst?: number }; ttl?: number; timeoutMs?: number; maxInFlight?: number; admit?: () => string | null; trackThrows?: boolean; order?: string[]; pub?: { minTipWei?: bigint; maxNonceAhead?: number; maxQueued?: number; maxQueuedBytes?: number; maxQueuedPerClient?: number; sweepSendersPerTick?: number; queueTtlMs?: number; legCheck?: LegCheck }; tracker?: { admit: (raw: string, hash: string, from: string) => string | null; track: (...a: never[]) => unknown } } = {}): Promise<Setup> {
+async function boot(over: Record<string, unknown> = {}, opts: { rate?: number; sends?: { sendsPerHour?: number; sendBurst?: number }; ttl?: number; timeoutMs?: number; maxInFlight?: number; admit?: () => string | null; trackThrows?: boolean; order?: string[]; pub?: { minTipWei?: bigint; maxNonceAhead?: number; maxQueued?: number; maxQueuedBytes?: number; maxQueuedPerClient?: number; sweepSendersPerTick?: number; queueTtlMs?: number; legCheck?: LegCheck; legCheckDeadlineMs?: number }; tracker?: { admit: (raw: string, hash: string, from: string) => string | null; track: (...a: never[]) => unknown } } = {}): Promise<Setup> {
   const seen: Seen = {};
   const rec = (m: string, f: unknown) => (p: unknown[]) => { (seen[m] ??= []).push(p); opts.order?.push(m); return typeof f === "function" ? (f as (p: unknown[]) => unknown)(p) : f; };
   const handlers: Record<string, unknown> = {
@@ -1356,21 +1356,27 @@ describe("a type 0x06 (frame) transaction sent through the public RPC", () => {
 
   describe("the leg check", () => {
     const WHY = "its deposit leg has no Canton side: no deposit request of this chain for this id and recipient";
-    const RAW = pick(vectors.static, "c26-value-cost-explicit-target");
+    const ENTRY = "0x" + "00".repeat(19) + "aa", T3 = "0x" + "33".repeat(20);
+    const call = (c: { from: string; to: string; value: string; gas: string; data: string }) => c;
 
-    it("asks about the call of each default and sender frame, from the entry point and from the sender, and refuses on a no", async () => {
+    it("asks about a default frame from the entry point, with its own target or, when it has none, the sender, and refuses on a no", async () => {
+      // c13-state-limit-1-in-default has a default frame to a set target (gas 1000), then a sender frame to the same target (gas 100000).
       const asked: unknown[] = [];
-      const { call, seen } = await boot({ ...withBase("0x7"), ...NONCE5 }, { pub: { legCheck: async (c) => { asked.push(c); return c.from === SENDER ? WHY : null; } } });
-      const tx = decodeFrameTx(Buffer.from(RAW.slice(2), "hex"));
-      const expected = tx.frames.filter((f) => f.mode === 0 || f.mode === 2).map((f) => ({
-        from: f.mode === 2 ? SENDER : "0x" + "00".repeat(19) + "aa", to: f.target ?? SENDER, data: "0x" + Buffer.from(f.data).toString("hex"), value: "0x" + f.value.toString(16), gas: "0x" + f.execLimit.toString(16),
-      }));
-      expect(expected.length).toBeGreaterThan(0);
-      const answer = await call("eth_sendRawTransaction", RAW);
+      const withTarget = await boot({ ...withBase("0x7"), ...NONCE5 }, { pub: { legCheck: async (c) => { asked.push(c); return c.from === SENDER ? WHY : null; } } });
+      const answer = await withTarget.call("eth_sendRawTransaction", pick(vectors.static, "c13-state-limit-1-in-default"));
+      expect(asked).toEqual([
+        call({ from: ENTRY, to: T3, data: "0x", value: "0x0", gas: "0x3e8" }),
+        call({ from: SENDER, to: T3, data: "0x01020304", value: "0x0", gas: "0x186a0" }),
+      ]);
       expect(answer.error).toMatchObject({ code: -32000, message: expect.stringContaining(WHY) });
-      expect(seen.eth_sendRawTransaction).toBeUndefined();
-      expect(asked).toEqual(expected.slice(0, asked.length));
-      expect(asked.some((c) => (c as { from: string }).from === SENDER)).toBe(true);
+      expect(withTarget.seen.eth_sendRawTransaction).toBeUndefined();
+      // c8-value-in-default has a default frame with no target and 1 wei: the call goes to the sender.
+      const none: unknown[] = [];
+      const noTarget = await boot({ ...withBase("0x7"), ...NONCE5 }, { pub: { legCheck: async (c) => { none.push(c); return null; } } });
+      expect((await noTarget.call("eth_sendRawTransaction", pick(vectors.static, "c8-value-in-default"))).result).toBeDefined();
+      expect(none[0]).toEqual(call({ from: ENTRY, to: SENDER, data: "0x", value: "0x1", gas: "0x3e8" }));
+      expect(none[1]).toEqual(call({ from: SENDER, to: T3, data: "0x01020304", value: "0x0", gas: "0x186a0" }));
+      expect(none).toHaveLength(2);
     });
 
     it("asks nothing about a verify frame or a proof frame, and lets a send with no objection go on", async () => {
@@ -1381,19 +1387,70 @@ describe("a type 0x06 (frame) transaction sent through the public RPC", () => {
       expect(asked).toHaveLength(tx.frames.filter((f) => f.mode === 0 || f.mode === 2).length);
       expect(seen.eth_sendRawTransaction).toHaveLength(1);
     });
+
+    describe("one transaction's checks", () => {
+      /** The core crate's good send with 64 default frames to one target, as `sender` names. */
+      const many = (sender: string, nonce: bigint): Hex => {
+        const tx = decodeFrameTx(Buffer.from(SEND.tx.slice(2), "hex"));
+        const frame = { mode: 0, flags: 0, target: T3, execLimit: 1000n, stateLimit: 0n, value: 0n, data: new Uint8Array() };
+        return ("0x" + Buffer.from(encodeFrameTx({ ...tx, sender, nonce, frames: Array.from({ length: 64 }, () => frame) })).toString("hex")) as Hex;
+      };
+
+      it("stop at one deadline: a transaction of 64 frames with a slow check does not hold its sender's lane for 64 checks, and goes on unchecked", async () => {
+        let asked = 0;
+        const slow: LegCheck = async (c) => { if (c.from === ENTRY) { asked++; await new Promise((ok) => setTimeout(ok, 50)); } return null; };
+        const { call, seen } = await boot({ ...withBase("0x7"), eth_getTransactionCount: "0x5" }, { pub: { legCheck: slow, legCheckDeadlineMs: 150 } });
+        const forged = call("eth_sendRawTransaction", many(ACCOUNT.address.toLowerCase(), 5n));
+        await vi.waitFor(() => expect(asked).toBeGreaterThan(0));
+        const started = Date.now();
+        const own = await call("eth_sendRawTransaction", await signed({ nonce: 5 }));
+        const waited = Date.now() - started;
+        expect(own.result).toBeDefined();
+        expect(waited).toBeLessThan(1000); // 64 checks of 50 ms would hold it for 3 s
+        expect((await forged).result).toBeDefined(); // past the deadline it goes on, unchecked
+        expect(asked).toBeLessThan(10);
+        expect(seen.eth_sendRawTransaction).toHaveLength(2);
+      }, 15000);
+
+      it("still refuses on a no that comes inside the deadline", async () => {
+        const { call, seen } = await boot({ ...withBase("0x7"), eth_getTransactionCount: "0x5" }, { pub: { legCheck: async () => WHY, legCheckDeadlineMs: 150 } });
+        expect((await call("eth_sendRawTransaction", many(SENDER, 5n))).error?.message).toContain(WHY);
+        expect(seen.eth_sendRawTransaction).toBeUndefined();
+      });
+    });
   });
 
   describe("the nonce", () => {
-    it("is held, as any send is, while the sender's next nonce is behind it, when the sender can pay for it", async () => {
-      const { call, seen, tracked } = await boot({ ...withBase("0x7"), eth_getTransactionCount: "0x3" });
-      expect((await call("eth_sendRawTransaction", SEND.tx)).result).toBe(SEND.txHash);
+    const next = (n: number) => ({ eth_getTransactionCount: "0x" + n.toString(16) });
+
+    it("is never held: one above the sender's next nonce is refused with the reason, and neither the tracker nor reth sees it", async () => {
+      const { call, seen, tracked } = await boot({ ...withBase("0x7"), ...next(3) });
+      const answer = await call("eth_sendRawTransaction", SEND.tx); // nonce 5, the chain expects 3
+      expect(answer.error).toMatchObject({ code: -32000, message: expect.stringMatching(/nonce too high.*nonce 5.*expects 3 next.*next nonce/) });
       expect(seen.eth_sendRawTransaction).toBeUndefined();
+      expect(seen.eth_getBalance).toBeUndefined(); // no funding check either: nothing is held
       expect(tracked).toEqual([]);
     });
 
-    it("is refused, as any held send is, when the sender cannot pay for its value and its max fee", async () => {
-      const { call } = await boot({ ...withBase("0x7"), eth_getTransactionCount: "0x3", eth_getBalance: "0x64" });
-      expect((await call("eth_sendRawTransaction", SEND.tx)).error?.message).toContain("insufficient funds");
+    it("never displaces a held transaction of the account it names: a forged frame transaction with the sender and the nonce of a held signed one leaves it, and reth gets the signed one", async () => {
+      let count = 3;
+      const { call, seen } = await boot({ ...withBase("0x7"), eth_getTransactionCount: () => "0x" + count.toString(16) });
+      const heldRaw = await signed({ nonce: 4 }), first = await signed({ nonce: 3 });
+      expect((await call("eth_sendRawTransaction", heldRaw)).result).toBe(keccak256(heldRaw)); // held for nonce 3
+      const tx = decodeFrameTx(Buffer.from(SEND.tx.slice(2), "hex"));
+      const forged = ("0x" + Buffer.from(encodeFrameTx({ ...tx, sender: ACCOUNT.address.toLowerCase(), nonce: 4n })).toString("hex")) as Hex;
+      expect((await call("eth_sendRawTransaction", forged)).error).toMatchObject({ code: -32000, message: expect.stringContaining("nonce too high") });
+      expect(seen.eth_sendRawTransaction).toBeUndefined();
+      expect((await call("eth_sendRawTransaction", first)).result).toBe(keccak256(first));
+      expect(seen.eth_sendRawTransaction).toEqual([[first], [heldRaw]]); // the signed transaction was released, not the forged one
+    });
+
+    it("at the sender's next nonce goes to reth as it is, and one with a nonce already used is reth's to answer", async () => {
+      const ok = await boot({ ...withBase("0x7"), ...NONCE5 });
+      expect((await ok.call("eth_sendRawTransaction", SEND.tx)).result).toBe(SEND.txHash);
+      await reth!.close();
+      const used = await boot({ ...withBase("0x7"), eth_getTransactionCount: "0x9", eth_sendRawTransaction: () => { throw "nonce too low"; } });
+      expect((await used.call("eth_sendRawTransaction", SEND.tx)).error?.message).toContain("nonce too low");
     });
   });
 });

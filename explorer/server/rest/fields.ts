@@ -53,7 +53,7 @@ export const FIELDS = {
   /** The proof's three facts, each of which is a {value, ok} pair. */
   proof: ["programVK", "rootC", "blockHash"],
   fact: ["value", "ok"],
-  blockTx: ["hash", "from", "to", "success", "transfer"],
+  blockTx: ["hash", "from", "to", "type", "success", "transfer"],
   transfer: ["symbol", "decimals", "to", "value"],
   txBlock: ["number", "hash", "updateId"],
   log: ["address", "topics", "data"],

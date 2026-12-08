@@ -10,7 +10,8 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 import builder as b
 import frames
-from fakes import Raw, rlp
+import test_builder as tb
+from fakes import HEAD_HASH, raw_of, tx
 
 VECTORS = HERE.parent.parent / "explorer" / "test" / "fixtures" / "frames"
 CORE = json.loads((VECTORS / "frames.json").read_text())
@@ -105,6 +106,62 @@ class PendingFrameTransactions(unittest.TestCase):
         with self.assertRaises(b.BuilderError) as e:
             b.with_frame_sender({"from": BOB}, raw[:-4])
         self.assertIn("Rlp(Truncated)", str(e.exception))
+
+
+class BuildWithFrameTransactions(tb.Case):
+    """A block built through the fake reth with a pending type 0x06 transaction whose JSON `from` is not its sender field and that has no gas of its own."""
+    RAW = EIP[0]["rawTransaction"]   # its sender field is SENDER (0x1111...)
+
+    def frame(self) -> dict:
+        return {**json_frame_tx(sender=BOB), "_raw": self.RAW, "_used": 21000}   # the pool says BOB; the bytes say SENDER
+
+    def build(self, s, known=None, exclude=()):
+        """build_and_import, as the producer calls it; returns (payload, the (transaction, raw) pairs in the block)."""
+        with b.connect(s.cfg.ws_url, max_size=None) as ws:
+            reth = b.Reth(s.cfg, ws)
+            chain = b.Ledger(s.cfg).head()
+            head = "0x" + chain["headHash"]
+            reth.forkchoice(head, head, head)
+            return b.build_and_import(s.cfg, reth, chain, head, set(exclude), known=known)
+
+    def test_offers_a_pool_transaction_with_no_gas_and_a_json_from_that_is_not_its_field_as_its_field_says(self):
+        frame = self.frame()
+        rich = tx(ALICE, 0, price=10**12)
+        s = self.setup({ALICE: [rich], BOB: [frame]})
+        payload, pairs = self.build(s)
+        self.assertEqual([raw for _, raw in pairs], [raw_of(rich), self.RAW])
+        self.assertEqual([t["from"] for t, _ in pairs], [ALICE, SENDER])   # the field, not the pool's BOB
+        self.assertEqual(s.builds()[0], [raw_of(rich), self.RAW])
+
+    def test_a_frame_transaction_left_out_for_the_size_of_the_block_stops_the_sender_the_field_names_and_not_the_one_the_pool_names(self):
+        frame = self.frame()
+        first, behind = tx(ALICE, 0, price=10**12), tx(SENDER, 1, price=1)
+        later_bob = tx(BOB, 1, price=1)
+        s = self.setup({ALICE: [first], BOB: [frame, later_bob], SENDER: [behind]})
+        size = (len(raw_of(first)) - 2) // 2 + (len(self.RAW) - 2) // 2
+        s.cfg = b.dataclasses.replace(s.cfg, max_block_tx_bytes=size - 1)   # the frame transaction does not fit after the first
+        payload, pairs = self.build(s)
+        # SENDER (the field) is stopped: its later transaction is not offered; BOB (the pool's word) is not: its later transaction is.
+        self.assertEqual(s.builds()[0], [raw_of(first), raw_of(later_bob)])
+        self.assertNotIn(raw_of(behind), s.builds()[0])
+        self.assertEqual([t["hash"] for t, _ in pairs], [first["hash"], later_bob["hash"]])
+
+    def test_a_known_transaction_is_kept_and_excluded_by_the_sender_the_field_names(self):
+        frame = self.frame()
+        behind = tx(SENDER, 1, price=1)
+        alice = tx(ALICE, 0)
+        s = self.setup({ALICE: [alice]})
+        s.reth.mined[behind["hash"]] = behind   # known to reth: the raw bytes are in hand, in the pool or not
+        s.reth.mined[frame["hash"]] = frame
+        # the frame transaction is excluded: its sender (the field) has its turn ended, and the one behind it is not taken
+        payload, pairs = self.build(s, known=[(frame, self.RAW), (behind, raw_of(behind))], exclude={frame["hash"]})
+        self.assertEqual(s.builds()[0], [raw_of(alice)])
+        # not excluded: it is a candidate as the sender's own, under the sender's name
+        s2 = self.setup({ALICE: [tx(ALICE, 0)]})
+        s2.reth.mined[frame["hash"]] = frame
+        payload, pairs = self.build(s2, known=[(frame, self.RAW)])
+        self.assertIn(self.RAW, s2.builds()[0])
+        self.assertEqual([t["from"] for t, raw in pairs if raw == self.RAW], [SENDER])
 
 
 if __name__ == "__main__":

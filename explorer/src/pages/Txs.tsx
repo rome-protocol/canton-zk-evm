@@ -76,7 +76,7 @@ function NotFinalRow({ f, t, c, nonce = false }: { f: InFlightTx; t: ApiTx | und
   return (
     <tr className="row-proving">
       <td className="c-hash"><HashLink value={f.hash} to={`/tx/${f.hash}`} plain />{t?.success === false && <span className="fact-bad" role="img" aria-label="Failed (reverted)" title="Failed (reverted)"><Icon name="cross" size={13} /></span>}</td>
-      <td>{seen ? <span className="tag method">{methodOf({ methodId: seen.input.length >= 10 ? seen.input.slice(0, 10) : null, to: seen.to, created: seen.created, value: seen.value })}</span> : <Dash />}</td>
+      <td>{seen ? <span className="tag method">{methodOf({ methodId: seen.input.length >= 10 ? seen.input.slice(0, 10) : null, to: seen.to, created: seen.created, value: seen.value, type: seen.type })}</span> : <Dash />}</td>
       {nonce && <td className="c-nonce"><span className="k-label">Nonce </span>{t ? <span className="num">{t.nonce}</span> : <Dash />}</td>}
       <td>{t?.block ? <Link className="num" to={`/block/${t.block.number}`}>{t.block.number}</Link> : <span className="muted">pool</span>}</td>
       <td title={f.at}>{duration(c.now - Date.parse(f.at))} ago</td>

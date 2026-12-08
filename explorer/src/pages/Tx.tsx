@@ -194,7 +194,7 @@ function Facts({ t, coin, detail, block, read, head }: { t: ApiTxSeen; coin: Coi
         <Item label="Block"><BlockItem t={t} head={t.status === "final" ? head : undefined} /></Item>
         <TimeItem t={t} block={block} read={read} />
         <Item label="From"><HashLink value={t.from} to={`/address/${t.from}`} full /><AccountTag type={labels.get(t.from)?.accountType} /></Item>
-        <Item label="To">{to || <span className="muted">none, this transaction created a contract</span>}</Item>
+        <Item label="To">{to || <span className="muted">{t.type === 6 ? "none, a frame transaction has no recipient of its own" : "none, this transaction created a contract"}</span>}</Item>
         {t.created && <Item label="Created contract"><HashLink value={t.created} to={`/address/${t.created}`} full /><AccountTag type={labels.get(t.created)?.accountType} /></Item>}
         <TransfersItem t={t} waiting={waiting} />
         <Item label="Value"><InCoin raw={t.value} coin={coin} /></Item>

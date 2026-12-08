@@ -367,6 +367,14 @@ describe("the rows, with names, token chips and the screen's cuts", () => {
     });
   });
 
+  it("calls a frame transaction (type 6, no recipient) a frame transaction, never a creation", async () => {
+    labelled([txItem(3, { type: 6, to: null, created: null, value: "0" }), txItem(2)]);
+    const rows = (await screen.findAllByRole("row")).slice(1);
+    expect(rows[0]).toHaveTextContent("Frame transaction");
+    expect(rows[0]).not.toHaveTextContent("Create contract");
+    expect(rows[0]).not.toHaveTextContent("Create:");
+  });
+
   it("says Create: and what the transaction made, and shows a plain send as the coin", async () => {
     labelled([txItem(3, { to: null, created: addr(0xd1), value: "0" }), txItem(2)]);
     const rows = (await screen.findAllByRole("row")).slice(1);

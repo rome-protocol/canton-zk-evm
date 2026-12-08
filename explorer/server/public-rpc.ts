@@ -9,7 +9,7 @@ import { anchors, decodeFrameTx, feeTerms, FRAME_TX_TYPE, txHash as frameTxHash,
 const ENTRY_POINT = "0x" + "00".repeat(19) + "aa";
 
 /** What the send path needs of a transaction, whatever its type: its hash, nonce, the calls the leg check is asked about, and what its sender must be able to pay. */
-interface Sendable { hash: string; nonce: number; calls: CheckedCall[]; need: bigint }
+interface Sendable { hash: string; nonce: number; calls: CheckedCall[]; need: bigint; /** A type 0x06 transaction: its sender is a field nobody has checked, so it is never held. */ frame: boolean }
 
 /**
  * The public RPC: what a wallet or a script sees of the chain. It forwards to reth, but it shows only what is final on Canton.
@@ -89,6 +89,8 @@ export interface PublicRpcOptions {
   sweepSendersPerTick?: number;
   /** How long a transaction waits for its missing nonce. */
   queueTtlMs?: number;
+  /** The longest all the leg checks of one transaction may take together; past it the rest go unasked and the send goes on. Default: the check's own timeout today (3 s). */
+  legCheckDeadlineMs?: number;
 }
 
 interface RpcError { code: number; message: string; data?: unknown }
@@ -132,7 +134,7 @@ export function clientKey(ip: string): string {
 export function createPublicRpc(o: PublicRpcOptions): PublicRpc {
   const { rethUrl, timeoutMs, chainId, tracker, now = Date.now, finalizedTtlMs = 500, maxInFlight = MAX_IN_FLIGHT, heavyConcurrency = 8, heavyQueue = 16 } = o;
   const { maxNonceAhead = MAX_NONCE_AHEAD, maxQueued = MAX_QUEUED, maxQueuedBytes = MAX_QUEUED_BYTES, queueTtlMs = QUEUE_TTL_MS } = o;
-  const { maxQueuedPerClient = MAX_QUEUED_PER_CLIENT, sweepSendersPerTick = SWEEP_SENDERS_PER_TICK } = o;
+  const { maxQueuedPerClient = MAX_QUEUED_PER_CLIENT, sweepSendersPerTick = SWEEP_SENDERS_PER_TICK, legCheckDeadlineMs = 3000 } = o;
   const { minTipWei: minTip = 0n } = o;
   const heavy = createHeavyLimiter(heavyConcurrency, heavyQueue);
   let inFlight = 0;
@@ -417,7 +419,7 @@ export function createPublicRpc(o: PublicRpcOptions): PublicRpc {
     // second transaction of a batch (or of two overlapping requests) has to read it after the first is in the pool.
     const call: CheckedCall[] = tx.to ? [{ from, to: tx.to, data: tx.data ?? "0x", value: "0x" + (tx.value ?? 0n).toString(16), gas: "0x" + (tx.gas ?? 0n).toString(16) }] : []; // a creation records no leg
     const fee = "maxFeePerGas" in tx && tx.maxFeePerGas !== undefined ? tx.maxFeePerGas : "gasPrice" in tx ? (tx.gasPrice ?? 0n) : 0n;
-    const send: Sendable = { hash: keccak256(raw as Hex), nonce: tx.nonce ?? 0, calls: call, need: (tx.value ?? 0n) + (tx.gas ?? 0n) * fee };
+    const send: Sendable = { hash: keccak256(raw as Hex), nonce: tx.nonce ?? 0, calls: call, need: (tx.value ?? 0n) + (tx.gas ?? 0n) * fee, frame: false };
     return inLane(from, () => sendLocked(raw, send, from, client));
   }
 
@@ -456,7 +458,7 @@ export function createPublicRpc(o: PublicRpcOptions): PublicRpc {
     const calls: CheckedCall[] = tx.frames.filter((f) => f.mode === 0 || f.mode === 2).map((f) => ({
       from: f.mode === 2 ? sender : ENTRY_POINT, to: f.target ?? sender, data: "0x" + Buffer.from(f.data).toString("hex"), value: "0x" + f.value.toString(16), gas: "0x" + f.execLimit.toString(16),
     }));
-    const send: Sendable = { hash, nonce: Number(tx.nonce), calls, need: tx.frames.reduce((s, f) => s + f.value, 0n) + tx.maxFee };
+    const send: Sendable = { hash, nonce: Number(tx.nonce), calls, need: tx.frames.reduce((s, f) => s + f.value, 0n) + tx.maxFee, frame: true };
     return inLane(sender, () => sendLocked(raw, send, sender, client));
   }
 
@@ -472,11 +474,14 @@ export function createPublicRpc(o: PublicRpcOptions): PublicRpc {
     // A call that would record a Canton leg with no Canton side is never mined and holds up the sender's later transactions: it is refused here, with the reason,
     // before it takes a nonce. A creation records no leg. The check says nothing when it cannot tell, and then the send goes on. It runs inside the sender's lane and
     // only for a nonce that is not used yet (a held one too): a transaction that is already in the pool or mined gets reth's own answer ("already known", "nonce too low").
+    // A type 0x06 transaction is never held: its sender is a field nobody has signed for, so holding it would let anyone fill an account's held list or replace one of its
+    // held transactions, and the pool keeps one pending frame transaction for each sender, so a held one would be sent while the one before it is still pending.
+    if (tx.frame && nonce > next) {
+      return err(-32000, `nonce too high: this transaction has nonce ${nonce}, and the chain expects ${next} next. A frame transaction is sent only at the sender's next nonce: send it when the transactions before it are in.`);
+    }
     if (o.legCheck && nonce >= next) {
-      for (const call of tx.calls) {
-        const reason = await o.legCheck(call);
-        if (reason) return err(-32000, `This transaction would ask Canton for a leg that has no Canton side now, so no block would take it and it would hold up your later transactions. Make its Canton side first, then send it again. ${reason}`);
-      }
+      const reason = await checkLegs(o.legCheck, tx.calls);
+      if (reason) return err(-32000, `This transaction would ask Canton for a leg that has no Canton side now, so no block would take it and it would hold up your later transactions. Make its Canton side first, then send it again. ${reason}`);
     }
     if (nonce > next) {
       // Only an account that can pay for the transaction has it held: a key with no funds is refused here, as reth refuses it, so that keys made for the purpose cannot fill the list.
@@ -490,6 +495,31 @@ export function createPublicRpc(o: PublicRpcOptions): PublicRpc {
     // The nonce it took may be the one the waiting transactions of the sender wait for.
     if ("result" in sent || ("error" in sent && REFUSED_ANSWER.test(sent.error.message))) await release(from, nonce + 1).catch((e) => console.error(`rpc: cannot send on the waiting transactions of ${from}: ${(e as Error).message}`));
     return sent;
+  }
+
+  /**
+   * Asks the leg check about each call in turn, for at most `legCheckDeadlineMs` in all: a transaction of many frames, with a sender nobody has signed for, cannot hold
+   * the sender's lane for longer than one check may take. Past the deadline the calls not asked are left unchecked, as when the service is not there.
+   */
+  async function checkLegs(check: LegCheck, calls: CheckedCall[]): Promise<string | null> {
+    if (calls.length === 0) return null;
+    let over = false, timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((ok) => { timer = setTimeout(() => { over = true; ok(null); }, legCheckDeadlineMs); });
+    const run = (async (): Promise<string | null> => {
+      for (const call of calls) {
+        if (over) return null;
+        const reason = await check(call);
+        if (reason && !over) return reason;
+      }
+      return null;
+    })();
+    run.catch(() => undefined); // an answer that comes after the deadline is not read
+    try {
+      return await Promise.race([run, late]);
+    } finally {
+      clearTimeout(timer);
+      over = true;
+    }
   }
 
   /**

@@ -430,6 +430,15 @@ describe("the block page, for a final block", () => {
     expect(rows[2]).toHaveTextContent("Created a contract");
   });
 
+  it("does not call a frame transaction (type 6, no recipient) a creation", async () => {
+    const t = block().transactions[0]!;
+    await open(block({ status: "proving", canton: null, txCount: 2, transactions: [{ ...t, hash: hash(0xa3), to: null, transfer: null, type: 6 }, { ...t, hash: hash(0xa4), to: null, transfer: null, type: 2 }] }));
+    const rows = within(screen.getByRole("region", { name: "Transactions" })).getAllByRole("row").slice(1);
+    expect(rows[0]).toHaveTextContent("Frame transaction");
+    expect(rows[0]).not.toHaveTextContent("Created a contract");
+    expect(rows[1]).toHaveTextContent("Created a contract");
+  });
+
   it("asks the server for the block by the name in the address, a number or a hash", async () => {
     const calls = await open(block(), status(), hash(3));
     expect(calls).toContain(`/api/block/${hash(3)}`);
