@@ -9,12 +9,8 @@ h2 { font-size: 1.1rem; margin: 0 0 8px; }
 section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-top: 16px; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; }
 button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-fg); cursor: pointer; }
-button.secondary { background: transparent; color: var(--accent); }
 button:disabled { opacity: .45; cursor: not-allowed; }
 .status { color: var(--muted); margin: 8px 0 0; }
 .status.warn { color: var(--warn); }
-.accounts { list-style: none; padding: 0; margin: 12px 0 0; display: grid; gap: 10px; }
-.accounts li { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
-.addr { font: 0.9rem ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
 a { color: var(--accent); }
 code { font: 0.9em ui-monospace, Menlo, monospace; }

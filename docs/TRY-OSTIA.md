@@ -102,7 +102,7 @@ Ostia has post-quantum signatures built in. The ML-DSA precompiles have been liv
 | `PqAccountFactory` | `0xb7773d6f5bef02e3bf84c5e406f6561368c0558d` |
 | `PqValidator` | `0x650732b07cdb78ecb0fc10c9040a0dd594a6f15b` |
 
-**For a dapp of your own.** [`shared/pq/`](../shared/pq/README.md) is the open-source signer, operation builder and bundler client (TypeScript, no npm package: copy the files). [`snap/`](../snap/README.md) is a MetaMask Snap that keeps such an account. It is a developer demo for MetaMask Flask only, because regular MetaMask cannot install account Snaps today.
+**For a dapp of your own.** [`shared/pq/`](../shared/pq/README.md) is the open-source signer, operation builder and bundler client (TypeScript, no npm package: copy the files). [`snap/`](../snap/README.md) is a MetaMask Snap that keeps such an account inside regular MetaMask: it asks only for open permissions, so it installs from npm (`npm:ostia-pq-snap`) with no allowlisting, and its home page takes a person through a key, the account and a send.
 
 **A post-quantum claim issuer.** It is live for ERC-3643 tokens: it takes the KYC provider's ML-DSA-65 signature once and records the claim, and a transfer then only reads storage ([`rwa/`](../rwa/README.md)).
 

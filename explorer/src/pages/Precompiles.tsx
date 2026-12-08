@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { getPrecompiles, type PrecompileRow } from "../api.ts";
@@ -8,7 +8,7 @@ import { Icon } from "../components/Icon.tsx";
 import { Info } from "../components/Info.tsx";
 import "./precompiles.css";
 
-const ABOUT = "A precompile is a function the node itself runs at a fixed address, so that a contract can call it like any other contract and pay far less gas than the same work would cost in EVM code. This page lists every precompile the node serves, what it does, what a call costs, and whether it rests on cryptography that a large quantum computer could break.";
+const ABOUT = "A precompile is a function the node itself runs at a fixed address, so that a contract can call it like any other contract and pay far less gas than the same work would cost in EVM code. This list shows every precompile the node serves, what it does, what a call costs, and whether it rests on cryptography that a large quantum computer could break.";
 
 /** The plain answer to "is it quantum-safe?": yes, no, or not applicable for a function that does no cryptography of its own. */
 function Safe({ p }: { p: PrecompileRow }) {
@@ -38,8 +38,8 @@ function Row({ p, hit }: { p: PrecompileRow; hit: boolean }) {
   );
 }
 
-/** Every precompile the node serves. A link to `#<address>` (from a transaction's calls) lights the row and scrolls to it. */
-export function Precompiles() {
+/** Every precompile the node serves, as the "Precompiles" view of the Contracts page; `lead` is the view switch. A link to `#<address>` (from a transaction's calls) lights the row and scrolls to it. */
+export function PrecompilesList({ lead }: { lead: ReactNode }) {
   const q = useQuery({ queryKey: ["precompiles"], queryFn: getPrecompiles, staleTime: 5 * 60_000 });
   const hash = useLocation().hash.slice(1).toLowerCase();
   const items = q.data?.items;
@@ -49,8 +49,11 @@ export function Precompiles() {
   const docs = items?.[0]?.docsUrl;
   return (
     <>
-      <div className="list-h">
-        <div><h1>Precompiles</h1> <span className="muted stats-sub">{items ? `${items.length} served by the node` : ""}</span><Info about="Precompiles">{ABOUT}</Info></div>
+      <div className="ptitle">
+        <h1>Contracts</h1>
+        <span className="muted">{items ? `${items.length} precompiles served by the node` : ""}</span><Info about="Precompiles">{ABOUT}</Info>
+        <span className="grow" />
+        {lead}
       </div>
       {q.isError && !items ? <ErrorCard message={(q.error as Error).message} retrying /> : !items ? <LoadingCard>Reading the precompiles…</LoadingCard> : (
         <>

@@ -62,7 +62,7 @@ function Account({ o }: { o: SignatureOperation }) {
 function Checked({ o, validator }: { o: SignatureOperation; validator: string }) {
   if (!o.checkedOnChain) return <span className="muted">No. The EntryPoint wrote no event for this operation: the transaction is not in a block yet, or it failed and the operation did not run.</span>;
   return o.quantumAccount === true && o.scheme === "ML-DSA-65"
-    ? <>Yes. The account's validator <HashLink value={validator} to={`/address/${validator}`} /> checks the signature with the ML-DSA-65 precompile <Link className="mono" to="/precompiles#0x0000000000000000000000000000000000000013">0x13</Link>, and the EntryPoint writes its event for an operation only after the validator has accepted it.</>
+    ? <>Yes. The account's validator <HashLink value={validator} to={`/address/${validator}`} /> checks the signature with the ML-DSA-65 precompile <Link className="mono" to="/contracts?view=precompiles#0x0000000000000000000000000000000000000013">0x13</Link>, and the EntryPoint writes its event for an operation only after the validator has accepted it.</>
     : <>Yes. The EntryPoint writes its event for an operation only after the account's own validation has accepted its signature.</>;
 }
 
