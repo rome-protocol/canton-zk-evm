@@ -23,6 +23,8 @@ pub enum ConfigError {
     UnknownKey,
     /// A value that is not an unsigned 64-bit integer.
     BadValue(&'static str),
+    /// `time87` is below `time`: 0x14 would start before the other two.
+    Time87BeforeTime,
 }
 
 /// The settings in a genesis file's `config`: `Ok(None)` when it has no `ostiaMlDsa`.
