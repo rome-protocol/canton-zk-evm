@@ -1,7 +1,7 @@
 # Golden record of the producer at depth 1
 
 One file for each scenario of `../test_golden.py`: `commit`, `refusal`, `not_taken`, `unknown_then_committed`,
-`unknown_then_not_committed_by_the_window`, `prover_failure`, `skipped`, `restart_with_a_kept_file`, `restart_with_a_record`.
+`unknown_then_not_committed_by_the_window`, `prover_failure`, `skipped`, `restart_with_a_kept_file`, `restart_with_a_record`. `depth2_live_shape.json` is the record of `../test_golden_depth_two.py`, the live shape at two blocks in flight on one prover.
 
 Each file holds three lists, all from the builder as it is on main when the file is written:
 
@@ -33,6 +33,7 @@ These files pin what the one-block producer does today. A later change to the bu
 - When the build, prove and submit stages are split, `eth_getProof` is read before the prover instead of after it. An attempt whose proof then fails has also read `eth_getProof` (`prover_failure`: one extra read, in the first attempt).
 - When two blocks can be prepared at once, the input tool and the prove command get a folder of their own for each attempt, and the kept
   entries carry the block `number`.
+- The `cut` and `submitted` lines carry `head_read_s` (volatile, shown as `<head_read_s>`) and `head_source` (`search` in these files), which say how Canton's head was read.
 - Support for several provers changes nothing in these files, which run with one prover.
 - A payment with no `DvpTerms` (or a deposit with no `DepositRequest`) reads the venue trades (or the funded claims) before it is left out, so `skipped` has one more read of `VenueTrade`.
 - Every list read of Canton's contracts is a page of at most 200 (`maxPageSize`); a list of up to 200 is one request, so each `active-contracts` call in these files only gained `"maxPageSize": 200`.

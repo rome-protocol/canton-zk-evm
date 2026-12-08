@@ -41,6 +41,9 @@ ALARM_WINDOWS = 2       # the alarm `uncovered`: this many windows whose retries
 PROGRESS_EVERY = 600.0  # seconds between two back-fill progress lines on stderr
 RATE_BLOCKS = 120       # the back-fill's finish time is estimated from the block rate over this many of the newest blocks
 GATE_WAIT = 60.0        # the most a fold waits for a leaf that is waiting for the lock
+UNKNOWN_WAIT = 120.0    # after a submit with no usable answer, the log is polled this long for the late commit (--unknown-wait)
+UNKNOWN_POLL = 3.0      # seconds between two reads of the log in that wait
+BUSY_TEXT = "insufficient ready capacity"   # the prover coordinator's refusal while its worker is busy: a retry, never a window alarm
 HEX64 = "0123456789abcdef"
 
 
@@ -96,6 +99,45 @@ def next_switch(keys: list, number: int) -> "int | None":
     """The first fold-key start above the entry that covers `number`: no window may reach it."""
     later = [k["fromBlock"] for k in keys if k["fromBlock"] > number]
     return min(later) if later else None
+
+
+def parse_fold_setups(raw) -> dict:
+    """{program key (lowercase hex, at least 8 digits: a full key or its start): the environment its folds run with}. ValueError names what is wrong."""
+    if not isinstance(raw, dict):
+        raise ValueError("the setups must be a JSON object keyed by program key")
+    fields = {"zisk_dir": "ZISK_DIR", "zisk_home": "ZISK_HOME", "agg_toml": "CZE_FOLD_AGG_TOML", "bin_dir": "PATH"}
+    out = {}
+    for key, setup in raw.items():
+        k = str(key).lower().removeprefix("0x")
+        if not 8 <= len(k) <= 64 or k.strip("0123456789abcdef"):
+            raise ValueError(f"{key!r} is not a program key (8 to 64 hex digits)")
+        if not isinstance(setup, dict) or not setup or set(setup) - set(fields) or not all(isinstance(v, str) and v for v in setup.values()):
+            raise ValueError(f"the setup of {key!r} must be an object with some of {', '.join(fields)}, each a non-empty string")
+        env = {fields[f]: v for f, v in setup.items()}
+        if "ZISK_DIR" in env:
+            env.setdefault("ZISK_HOME", env["ZISK_DIR"])
+        out[k] = env
+    return out
+
+
+def load_fold_setups(path: str) -> dict:
+    if not path:
+        return {}
+    try:
+        return parse_fold_setups(json.loads(Path(path).read_text()))
+    except OSError as e:
+        raise ValueError(f"cannot read {path}: {e}") from None
+    except ValueError as e:
+        raise ValueError(f"{path}: {e}") from None
+
+
+def setup_for(setups: dict, key: "dict | None") -> "dict | None":
+    """The fold setup of a fold-key entry: the longest setup key that is the start of its programVK; None when none is."""
+    vk = str((key or {}).get("programVK", "")).lower().removeprefix("0x")
+    for k in sorted(setups, key=len, reverse=True):
+        if vk.startswith(k):
+            return setups[k]
+    return None
 
 
 def sha_of(path: Path) -> str:
@@ -277,12 +319,14 @@ def run_process(argv: list, env: dict, timeout: float) -> tuple:
 class Checkpointer:
     def __init__(self, canton, work: "str | Path", fold_cmd: str, archive: Archive, lock: "str | Path | None" = None, every: float = EVERY, cap: int = MAX_LEAVES,
                  backfill: int = BACKFILL_K, reserve_seconds: float = RESERVE_SECONDS, assumed_bps: float = ASSUMED_BPS, rate=None, reprove=None,
-                 after_offset: int = 0, clock=time.time, run=run_process, sleep=time.sleep, alarm=None, free=None, free_cmd: str = "zk-fold"):
+                 after_offset: int = 0, clock=time.time, run=run_process, sleep=time.sleep, alarm=None, free=None, free_cmd: str = "zk-fold",
+                 unknown_wait: float = UNKNOWN_WAIT, fold_setups: "dict | None" = None):
         self.canton, self.work, self.fold_cmd, self.archive, self.lock = canton, Path(work), fold_cmd, archive, str(lock) if lock else None
         self.every, self.cap, self.k, self.reserve_seconds, self.assumed_bps = every, cap, backfill, reserve_seconds, assumed_bps
         self.rate, self.reprove, self.clock, self.run, self.sleep = rate or (lambda now: None), reprove, clock, run, sleep
         self.alarm_out = alarm or (lambda line: print(line, file=sys.stderr, flush=True))
         self.free = free or FreeInputs(shlex.split(free_cmd))
+        self.unknown_wait, self.fold_setups = unknown_wait, fold_setups or {}
         self.work.mkdir(parents=True, exist_ok=True)
         self.state_path, self.status_path, self.blocks_path = self.work / "state.json", self.work / "status.json", self.work / "blocks.jsonl"
         self.state = {"offset": after_offset, "seen": None, "live": 0, "bf": 0, "windows": [], "reproved": {}, "alarms": {}}
@@ -432,14 +476,15 @@ class Checkpointer:
         return "leaf:" + (sha or "none")
 
     def fail(self, w: dict, why: str) -> None:
-        w["fails"] += 1
-        w["next_try"] = self.clock() + min(RETRY_START * 2 ** (w["fails"] - 1), RETRY_MAX)
-        print(f"checkpoint: window {w['first']} failed ({w['fails']}): {why[:300]}", file=sys.stderr, flush=True)
-        if w["fails"] >= ALARM_FAILS:
+        busy = BUSY_TEXT in why   # a busy prover is a retry: it backs off like a failure but never counts toward the alarm
+        w["busy" if busy else "fails"] = w.get("busy" if busy else "fails", 0) + 1
+        w["next_try"] = self.clock() + min(RETRY_START * 2 ** (w["fails"] + w.get("busy", 0) - 1), RETRY_MAX)
+        print(f"checkpoint: window {w['first']} {'waits for the prover' if busy else 'failed'} ({w['busy'] if busy else w['fails']}): {why[:300]}", file=sys.stderr, flush=True)
+        if not busy and w["fails"] >= ALARM_FAILS:   # a capacity refusal never rewrites the reason of a real failure
             self.alarm(f"window-{w['first']}", why[:300])
 
     def done(self, w: dict) -> None:
-        w["fails"], w["next_try"] = 0, 0
+        w["fails"], w["busy"], w["next_try"] = 0, 0, 0
         self.alarm(f"window-{w['first']}", None)
 
     def fold_file(self, sha: str) -> Path:
@@ -460,7 +505,7 @@ class Checkpointer:
         out = self.work / f"fold-{w['first']}.tmp"
         try:
             free = self.free([self.blocks[n].hash for n in range(w["first"], upto + 1)])
-            sha = self.run_fold(a, c, out, *free)
+            sha = self.run_fold(a, c, out, *free, setup_for(self.fold_setups, covering_key(keys, w["first"])))
             final = self.fold_file(sha)
             os.replace(out, final)
             self.archive.put(final, "fold", sha, lambda: False, max_tries=3)
@@ -475,8 +520,12 @@ class Checkpointer:
         self.done(w)
         return True
 
-    def run_fold(self, a: str, c: str, out: Path, free_a: str, free_b: str) -> str:
+    def run_fold(self, a: str, c: str, out: Path, free_a: str, free_b: str, setup: "dict | None" = None) -> str:
         env = {"CZE_PROVER_LOCK": self.lock} if self.lock else {}
+        if setup:   # the fold setup of the window's key; the zisk bin dir goes first on PATH
+            env.update(setup)
+            if "PATH" in setup:
+                env["PATH"] = os.pathsep.join(x for x in (setup["PATH"], os.environ.get("PATH", "")) if x)
         if self.lock:   # a leaf that waits for the lock goes first: a fold starts only when none does
             waited = 0.0
             while ProverLock.leaf_waiting(self.lock) and waited < GATE_WAIT:
@@ -525,6 +574,7 @@ class Checkpointer:
         self.state["live"] = min(self.state["live"] + credit, MAX_NEW)
         self.state["bf"] = min(self.state["bf"] + credit * self.k, MAX_NEW * self.k)
         keys = log["foldKeys"]
+        self.clear_covered(last)
         self.state["windows"] = [w for w in self.state["windows"] if w["last"] is None or w["last"] > last]
         if self.state["windows"] and self.state["windows"][0]["first"] != last + 1:
             self.state["windows"] = []
@@ -554,6 +604,33 @@ class Checkpointer:
         self.save()
         return self.write_status(log)
 
+    def clear_covered(self, last: int) -> None:
+        """A window alarm at or below the log's last block belongs to a window the log covers: it is over, whoever committed it."""
+        for name in [n for n in self.state["alarms"] if n.startswith("window-") and n[7:].isdigit() and int(n[7:]) <= last]:
+            self.alarm(name, None)
+
+    def covered(self, w: dict, proof_file: Path) -> None:
+        self.state["windows"].remove(w)
+        proof_file.unlink(missing_ok=True)
+        self.alarm(f"window-{w['first']}", None)
+        print(f"checkpoint: blocks {w['first']}..{w['last']} covered", file=sys.stderr, flush=True)
+
+    def wait_for_commit(self, last: int, limit: "float | None" = None) -> bool:
+        """After an answer that says nothing, the command may still commit: read the log, in short sleeps up to `limit` (default `unknown_wait`), until it covers block `last`."""
+        limit = self.unknown_wait if limit is None else limit
+        waited, deadline = 0.0, self.clock() + limit   # slow log reads count too: the wait ends by the clock, not only by the sleeps
+        while True:
+            try:
+                again = self.canton.log()
+            except (OSError, ValueError, KeyError, Refused, b.BuilderError, http.client.HTTPException):
+                again = None   # the ledger is slow too: keep waiting
+            if again is not None and again["lastNumber"] >= last:
+                return True
+            if waited >= limit or self.clock() >= deadline:
+                return False
+            self.sleep(UNKNOWN_POLL)
+            waited += UNKNOWN_POLL
+
     def submit(self, log: dict, w: dict, now: float) -> None:
         first, last = w["first"], w["last"]
         if w["through"] < last or not (w["acc"] or "").startswith("fold:") or self.clock() < w["next_try"]:
@@ -563,6 +640,14 @@ class Checkpointer:
         if not proof_file.is_file():   # the file is gone: fold the window again
             w["acc"], w["through"] = None, first - 1
             return
+        log = self.canton.log()   # the pass folded for minutes since it read the log: a late commit may have archived that contract
+        if log is None:
+            return
+        if log["lastNumber"] >= last:
+            self.covered(w, proof_file)
+            return
+        if log["lastNumber"] + 1 != first:
+            return   # the log is not where the window starts: the next pass plans again
         end = log["lastHashChain"]
         for x in window:
             end = chain_link(end, x.hash)
@@ -579,17 +664,14 @@ class Checkpointer:
         try:
             self.canton.submit(log["cid"], argument, f"ostia-cp-{log['chainId']}-{first}-{len(window)}")
         except Refused as e:
-            self.fail(w, f"Canton refused the checkpoint: {e}")
-            return
+            if not self.wait_for_commit(last, 0):   # a log that covers the window means it committed, whatever the refusal said
+                self.fail(w, f"Canton refused the checkpoint: {e}")
+                return
         except Unknown as e:
-            again = self.canton.log()   # the command may have committed: the log says
-            if again is None or again["lastNumber"] < last:
+            if not self.wait_for_commit(last):
                 self.fail(w, f"no answer for the checkpoint: {e}")
                 return
-        self.state["windows"].remove(w)
-        proof_file.unlink(missing_ok=True)
-        self.alarm(f"window-{first}", None)
-        print(f"checkpoint: blocks {first}..{last} covered", file=sys.stderr, flush=True)
+        self.covered(w, proof_file)
 
     def traffic_refusal(self, cost: int, now: float) -> "str | None":
         """Why the traffic does not cover the checkpoint and a reserve for the blocks, or None. With no balance source configured (`traffic_source` is "") the gate is open."""
@@ -722,6 +804,10 @@ def main(argv=None) -> int:
     ap.add_argument("--traffic-domain-id", default=e.get("CZE_TRAFFIC_DOMAIN_ID", ""), help="the synchronizer's id for the Scan (also CZE_TRAFFIC_DOMAIN_ID); not set: the one synchronizer the ledger says the participant is connected to")
     ap.add_argument("--journal-dir", default=e.get("CZE_JOURNAL_DIR", ""), help="the builder's journal folder, read for the blocks' traffic rate (default: journal beside the work folder)")
     ap.add_argument("--after-offset", type=int, default=env_number("CZE_CHECKPOINT_AFTER_OFFSET", 0, int), help="the ledger offset before block N: where the first read of block records starts")
+    ap.add_argument("--unknown-wait", type=float, default=env_number("CZE_CHECKPOINT_UNKNOWN_WAIT", UNKNOWN_WAIT),
+                    help=f"seconds the log is polled for a Checkpoint that answered 503 or nothing and may commit late, before the window counts a failure (default {UNKNOWN_WAIT:g}; also CZE_CHECKPOINT_UNKNOWN_WAIT)")
+    ap.add_argument("--fold-setups", default=e.get("CZE_FOLD_SETUPS", ""),
+                    help="a JSON file {program key: {zisk_dir, zisk_home, agg_toml, bin_dir}}: a window folds with the setup of the fold key that covers its first block (also CZE_FOLD_SETUPS); a key with no entry folds as the plain command")
     ap.add_argument("--package-id", default=e.get("CZE_PACKAGE_ID", ""))
     ap.add_argument("--idle-seconds", type=float, default=2.0)
     ap.add_argument("--reprove-state-dir", default=e.get("CZE_REPROVE_STATE_DIR", ""), help="the scratch reth's state folder for re-proving a lost leaf (also CZE_REPROVE_STATE_DIR); not set: no re-prove")
@@ -734,6 +820,14 @@ def main(argv=None) -> int:
     if args.checkpoint_every <= 0 or not MIN_LEAVES <= args.checkpoint_max_leaves or args.backfill_folds_per_interval < 0:
         print("bad arguments: --checkpoint-every must be positive, --checkpoint-max-leaves at least 2, --backfill-folds-per-interval not negative", file=sys.stderr)
         return 1
+    if args.unknown_wait < 0:
+        print("bad arguments: --unknown-wait must not be negative", file=sys.stderr)
+        return 1
+    try:
+        setups = load_fold_setups(args.fold_setups)
+    except ValueError as err:
+        print(f"bad arguments: --fold-setups: {err}", file=sys.stderr)
+        return 1
     try:
         user, party = e["CZE_LEDGER_USER"], e["CZE_BUILDER_PARTY"]
     except KeyError as err:
@@ -744,6 +838,8 @@ def main(argv=None) -> int:
         return 1
     canton = Canton(e.get("CZE_LEDGER_URL", "http://127.0.0.1:7575"), user, party, e.get("CZE_LEDGER_TOKEN", ""), e.get("CZE_LEDGER_TOKEN_FILE", ""), args.package_id, args.traffic_url,
                     args.traffic_scan_url, args.traffic_member_id, args.traffic_domain_id)
+    if setups:
+        print(f"checkpoint: fold setups for {len(setups)} program key(s): {', '.join(k[:8] for k in sorted(setups))}", file=sys.stderr, flush=True)
     print(f"checkpoint: traffic gate: {canton.traffic_source or 'off (no --traffic-scan-url and no --traffic-url)'}", file=sys.stderr, flush=True)
     journal_dir = args.journal_dir or str(Path(args.work_dir).parent / "journal")
     archive = Archive(args.archive_put_cmd.strip())
@@ -756,7 +852,8 @@ def main(argv=None) -> int:
                            e.get("CZE_GENESIS", str(ROOT / "network/genesis.json")), e.get("CZE_PROOF_CHECK_CMD", "zk-sidecar proof-facts"), archive, args.prover, lock,
                            Path(args.work_dir), log["chainId"] if log else 0, connect=connect)
     cp = Checkpointer(canton, args.work_dir, args.fold_cmd, archive, args.prover_lock or None, args.checkpoint_every, args.checkpoint_max_leaves, args.backfill_folds_per_interval,
-                      args.block_reserve_seconds, rate=lambda now: block_rate(journal_dir, now), reprove=reprove, after_offset=args.after_offset, free_cmd=args.free_cmd)
+                      args.block_reserve_seconds, rate=lambda now: block_rate(journal_dir, now), reprove=reprove, after_offset=args.after_offset, free_cmd=args.free_cmd,
+                      unknown_wait=args.unknown_wait, fold_setups=setups)
     while True:
         try:
             cp.pass_()

@@ -465,6 +465,16 @@ class FakeLedger:
         self.cids = ["chain-cid"] if chains == 1 else [f"chain-cid-{i}" for i in range(chains)]
         self.consumed: list = []
         self.commit_count = 0
+        self.ids = ("u1", 43)   # (updateId, completionOffset) the last commit answers with
+        self.distinct_commits = False   # each commit answers with an update id and offset of its own (u<n>, 100+n); else every commit answers u1 and 43
+        self.commits: dict = {}   # offset -> the transaction of the commit at that offset: its update id and the ZkChain it created
+        self.commit_read_failure = None   # an HTTP status that a read of a commit's transaction answers
+        self.commit_tamper: dict = {}   # fields of the created ZkChain that a read of a commit's transaction shows differently (builder, headNumber, headHash)
+        self.commit_twice = False   # a read of a commit's transaction shows two created ZkChain contracts
+        self.replace_on_commit_read = False   # as a read of a commit's transaction is answered, an admin choice replaces the ZkChain it created (a new id, the same fields)
+        self.chain_event_reads: list = []   # the contract id of each read of a ZkChain contract's events
+        self.commit_reads: list = []   # (path, body) of each read of a commit's transaction
+        self.calls: list = []   # the path of each request it gets, in order (GETs and POSTs)
         self.submitted: list = []
         self.queries: list = []
         self.gets: list = []   # the path of each GET it answers (ledger-end, traffic, ...)
@@ -538,7 +548,10 @@ class FakeLedger:
         self.head = {"headNumber": str(int(self.head["headNumber"]) + 1), "headHash": keccak256(header).hex()}
         self.commit_count += 1
         self.consumed.append(cid)
-        self.cids[self.cids.index(cid)] = f"{cid.split('@')[0]}@{self.commit_count}"
+        made = f"{cid.split('@')[0]}@{self.commit_count}"
+        self.cids[self.cids.index(cid)] = made
+        self.ids = (f"u{self.commit_count}", 100 + self.commit_count) if self.distinct_commits else ("u1", 43)
+        self.commits[self.ids[1]] = {"updateId": self.ids[0], "cid": made, "old": cid, "args": self.chain_args()}
 
     def refusal(self, header: bytes, cid: str):
         """What Canton says to an Advance that cannot run (Chain.daml:137-138, 151), as (HTTP status, error code, cause); None when it can."""
@@ -649,6 +662,7 @@ class FakeLedger:
 
             def do_GET(self):
                 self._auth()
+                ledger.calls.append(self.path.split("?")[0])
                 ledger.gets.append(self.path)
                 if self.path == "/traffic":
                     state = ledger.traffic.pop(0) if ledger.traffic else None   # one answer for each read
@@ -673,6 +687,7 @@ class FakeLedger:
             def do_POST(self):
                 self._auth()
                 body = self._body()
+                ledger.calls.append(self.path.split("?")[0])
                 if self.path in ("/v2/state/active-contracts", "/v2/state/active-contracts-page"):
                     paged = self.path.endswith("-page")
                     ledger.queries.append(body)
@@ -737,6 +752,30 @@ class FakeLedger:
                     if any(p in ledger.unknown_parties for r in body["packageVettingRequirements"] for p in r["parties"]):
                         return self._reply(404, {"code": "UNKNOWN_INFORMEES", "cause": "UNKNOWN_INFORMEES(11,0): the party is not known"})
                     return self._reply(200, {"packageReferences": [], "synchronizerId": "sync::1"})
+                chain_cids = [c["cid"] for c in ledger.commits.values()] + [c["old"] for c in ledger.commits.values()] + ledger.cids + ledger.consumed
+                if self.path == "/v2/events/events-by-contract-id" and body["contractId"] in chain_cids:   # a ZkChain contract: its created event, and an archived one once an Advance has used it
+                    ledger.chain_event_reads.append(body["contractId"])
+                    out = {"created": {"createdEvent": {"contractId": body["contractId"], "templateId": "pkg:Zk.Chain:ZkChain", "createArgument": ledger.chain_args()}, "synchronizerId": "sync::1"}}
+                    if body["contractId"] in ledger.consumed:
+                        out["archived"] = {"archivedEvent": {"offset": 90, "nodeId": 0, "contractId": body["contractId"], "templateId": "pkg:Zk.Chain:ZkChain"}, "synchronizerId": "sync::1"}
+                    return self._reply(200, out)
+                if self.path in ("/v2/updates/update-by-offset", "/v2/updates/update-by-id") and \
+                        body["updateFormat"]["includeTransactions"]["transactionShape"] == "TRANSACTION_SHAPE_ACS_DELTA":   # the transaction of a commit, as far as its ZkChain contracts go
+                    ledger.commit_reads.append((self.path, body))
+                    if ledger.commit_read_failure:
+                        return self._reply(ledger.commit_read_failure, {"code": "FAILURE"})
+                    found = next((c for off, c in ledger.commits.items() if body.get("offset") == off or body.get("updateId") == c["updateId"]), None)
+                    if found is None:
+                        return self._reply(404, {"code": "NOT_FOUND"})
+                    off = next(o for o, c in ledger.commits.items() if c is found)
+                    events = [{"ArchivedEvent": {"offset": off, "nodeId": 0, "contractId": found["old"], "templateId": "pkg:Zk.Chain:ZkChain"}},
+                              {"CreatedEvent": {"offset": off, "nodeId": 1, "contractId": found["cid"], "templateId": "pkg:Zk.Chain:ZkChain", "createArgument": {**found["args"], **ledger.commit_tamper}}}]
+                    if ledger.commit_twice:
+                        events.append({"CreatedEvent": {"offset": off, "nodeId": 2, "contractId": found["cid"] + "-2", "templateId": "pkg:Zk.Chain:ZkChain", "createArgument": found["args"]}})
+                    if ledger.replace_on_commit_read and found["cid"] in ledger.cids:
+                        ledger.cids[ledger.cids.index(found["cid"])] = "admin-" + found["cid"]
+                        ledger.consumed.append(found["cid"])
+                    return self._reply(200, {"update": {"Transaction": {"value": {"updateId": found["updateId"], "offset": off, "events": events}}}})
                 if self.path == "/v2/events/events-by-contract-id" and body["contractId"] not in ledger.ended and body["contractId"] in [c for c, _ in ledger.transfers] + [c for c, _ in ledger.held]:
                     ledger.ended_reads.append(body["contractId"])   # a contract that is still active: its created event, and no archived one
                     return self._reply(200, {"created": {"createdEvent": {"contractId": body["contractId"], "templateId": "pkg:Some.Token:TransferInstruction", "createArgument": {}}, "synchronizerId": "sync::1"}})
@@ -838,7 +877,7 @@ class FakeLedger:
                         return self._reply(*(ledger.late_reply or (503, {"code": "REQUEST_TIME_OUT", "cause": "The server was not able to produce a timely response"})))
                     if ledger.commit:
                         ledger.advance(header, exercise["contractId"])
-                    ledger.outcomes[command_id] = {"commandId": command_id, "offset": 43, "updateId": "u1", "status": {}} if ledger.commit else failed
+                    ledger.outcomes[command_id] = {"commandId": command_id, "offset": ledger.ids[1], "updateId": ledger.ids[0], "status": {}} if ledger.commit else failed
                     if ledger.garbage_reply:
                         self.close_connection = True
                         return self.wfile.write(b"this is not http\r\n\r\n")
@@ -848,6 +887,6 @@ class FakeLedger:
                     if ledger.fail_but_commit:
                         return self._reply(503, {"cause": "timed out"})
                     ledger.answer_time = time.time()
-                    return self._reply(200, {"updateId": "u1", "completionOffset": 43})
+                    return self._reply(200, {"updateId": ledger.ids[0], "completionOffset": ledger.ids[1]})
                 self._reply(404, {})
         return H

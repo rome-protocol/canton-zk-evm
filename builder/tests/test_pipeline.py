@@ -149,6 +149,7 @@ class HeadCheck(Depth):
     def two_blocks(self, k):
         """k blocks in flight: the first is slow, so the others are proven and wait. Returns the setup, the producer and the head as the first block's cut read it."""
         s = self.setup({})
+        s.cfg.head_from_commit = False   # these are the search's checks: the head the search reads is the one that is compared
         self.script(A, "sleep 1")
         p = self.pipeline(s, k)
         self.stale = {}
@@ -587,6 +588,7 @@ class Failures(Depth):
     # a head that lags
     def test_a_head_below_the_last_committed_block_moves_nothing(self):
         s = self.setup({ALICE: [tx(ALICE, 0)]})
+        s.cfg.head_from_commit = False   # the search's check of a head below the last commit
         p = self.pipeline(s, 2)
         self.drive(p, lambda: self.committed())
         s.reth.pool[BOB] = [tx(BOB, 0)]
