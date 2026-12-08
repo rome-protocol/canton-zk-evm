@@ -212,20 +212,53 @@ contract FrameAccountTest is Test {
         _assertStraightLine(_deployNoClaim());
     }
 
-    /// The checker itself: it refuses a branch, a revert path, a stop, a state write and a self-destruct, which no EELS price would match.
+    /// A valid tail: three pushes and APPROVE, once, last. Each bad code below is its named opcode followed by this tail, so nothing but that opcode can make the checker refuse it.
+    bytes internal constant TAIL = hex"5f5f5faa";
+
+    /// The checker itself: it refuses a branch, a revert path, a stop, a state write and a self-destruct, which no EELS price would match. The tail alone passes, so each refusal below is the named opcode's.
     function test_straightLineCheckerRefusesTheRest() public view {
-        bytes[7] memory bad = [
-            bytes(hex"6001565b00"), // JUMP, JUMPDEST, STOP
-            hex"60016001575f5faa", // JUMPI
+        this.straight(TAIL);
+        bytes[11] memory bad = [
+            bytes(hex"600256"), // JUMP
+            hex"6001600257", // JUMPI
+            hex"5b", // JUMPDEST
             hex"5f5ffd", // REVERT
             hex"5f5ff3", // RETURN
             hex"5f5f55", // SSTORE
+            hex"5f54", // SLOAD
             hex"5fff", // SELFDESTRUCT
-            hex"5f5faa00" // a byte after APPROVE
+            hex"00", // STOP
+            hex"5f5f5f5f5f5f5ff1", // CALL
+            hex"5f5ffe" // INVALID
         ];
         for (uint256 i; i < bad.length; ++i) {
-            try this.straight(bad[i]) {
+            try this.straight(abi.encodePacked(bad[i], TAIL)) {
                 revert("the checker accepted bad code");
+            } catch {}
+        }
+        // Not an opcode check: a byte after APPROVE, a second APPROVE, no APPROVE, and a push that runs past the end.
+        try this.straight(abi.encodePacked(TAIL, hex"5f")) {
+            revert("a byte after APPROVE was accepted");
+        } catch {}
+        try this.straight(abi.encodePacked(TAIL, TAIL)) {
+            revert("two APPROVEs were accepted");
+        } catch {}
+        try this.straight(hex"5f5f5f") {
+            revert("code with no APPROVE was accepted");
+        } catch {}
+        try this.straight(hex"7f00") {
+            revert("a push past the end was accepted");
+        } catch {}
+    }
+
+    /// Every opcode byte that is not a push, PUSH0, MUL or one of the four frame opcodes is refused in front of a valid tail: the checker accepts exactly that set, so a mutant that lets one more opcode through fails here.
+    function test_straightLineCheckerAcceptsOnlyTheAllowedOpcodes() public view {
+        for (uint256 op; op < 256; ++op) {
+            bool allowed = op == 0x5f || op == 0x02 || op == TXPARAM || op == FRAMEPARAM || op == HASCLAIM || (op >= 0x60 && op <= 0x7f);
+            if (op == APPROVE) continue; // the tail's own opcode: a second one is refused as a byte after APPROVE, above
+            if (allowed) continue;
+            try this.straight(abi.encodePacked(bytes1(uint8(op)), TAIL)) {
+                revert(string.concat("opcode accepted: ", vm.toString(op)));
             } catch {}
         }
     }
@@ -472,5 +505,170 @@ contract FrameAccountTest is Test {
 
     function run(bytes memory code, Ctx memory c) external pure returns (Out memory) {
         return _run(code, c);
+    }
+
+    // ---- the EELS Op form ----
+
+    /// How EELS (execution-specs at fe2dd431, vm/opcodes.py `_stack_argument_to_bytecode`) renders a stack argument of an `Op` expression: an int as a push of its minimal width, and the int 0 as PUSH1 0x00, not PUSH0.
+    function _eelsInt(uint256 v) internal pure returns (bytes memory) {
+        if (v == 0) return hex"6000";
+        uint256 n;
+        for (uint256 t = v; t != 0; t >>= 8) ++n;
+        bytes memory out = new bytes(n + 1);
+        out[0] = bytes1(uint8(0x5f + n));
+        for (uint256 i; i < n; ++i) {
+            out[n - i] = bytes1(uint8(v >> (8 * i)));
+        }
+        return out;
+    }
+
+    /// `Op.PUSH0` and `Op.PUSH32[KEY]` as EELS renders them: PUSH0 as that opcode, PUSH32 at full width whatever the key's first bytes.
+    function _push0() internal pure returns (bytes memory) {
+        return hex"5f";
+    }
+
+    function _eelsPush32(bytes32 key) internal pure returns (bytes memory) {
+        return abi.encodePacked(hex"7f", key);
+    }
+
+    /// Op.APPROVE(a, b, Op.MUL(Op.FRAMEPARAM(Op.TXPARAM(0x0a), 0x06), Op.HASCLAIM(V, KEY, Op.TXPARAM(0x08)))): each call pushes its arguments last first, so the first argument ends on top, then the opcode.
+    function _eelsClaim(bytes memory a, bytes memory b, bytes memory key, uint256 verifier) internal pure returns (bytes memory) {
+        bytes memory hasClaim = abi.encodePacked(_eelsInt(0x08), hex"b0", key, _eelsInt(verifier), hex"b4");
+        bytes memory frameParam = abi.encodePacked(_eelsInt(0x06), _eelsInt(0x0a), hex"b0", hex"b3");
+        bytes memory mul = abi.encodePacked(hasClaim, frameParam, hex"02");
+        return abi.encodePacked(mul, b, a, hex"aa");
+    }
+
+    function _eelsNoClaim(bytes memory a, bytes memory b) internal pure returns (bytes memory) {
+        return abi.encodePacked(_eelsInt(0x06), _eelsInt(0x0a), hex"b0", hex"b3", b, a, hex"aa");
+    }
+
+    /// The Op form the README gives, `Op.APPROVE(Op.PUSH0, Op.PUSH0, ..., Op.HASCLAIM(V, Op.PUSH32[KEY], ...))`, renders to exactly the reference bytes and prices at 33 and 14.
+    function test_eelsOpFormRendersToTheReferenceBytes() public pure {
+        bytes memory ref65 = _claimRuntime(VERIFIER_65, KEY_A);
+        bytes memory ref87 = _claimRuntime(VERIFIER_87, KEY_B);
+        assertEq(_eelsClaim(_push0(), _push0(), _eelsPush32(KEY_A), VERIFIER_65), ref65);
+        assertEq(_eelsClaim(_push0(), _push0(), _eelsPush32(KEY_B), VERIFIER_87), ref87);
+        assertEq(_eelsNoClaim(_push0(), _push0()), _noClaimRuntime());
+        assertEq(_staticGas(_eelsClaim(_push0(), _push0(), _eelsPush32(KEY_A), VERIFIER_65)), 33);
+        assertEq(_staticGas(_eelsNoClaim(_push0(), _push0())), 14);
+    }
+
+    /// The forms that differ, and why the README does not use them: literal 0 for the APPROVE arguments is PUSH1 0x00 (35 and 16 gas, 52 and 11 bytes), and a key hash given as an int loses a leading zero byte (PUSH31).
+    function test_eelsOtherFormsDoNotRenderToTheReferenceBytes() public pure {
+        bytes memory zeros = _eelsClaim(_eelsInt(0), _eelsInt(0), _eelsPush32(KEY_A), VERIFIER_65);
+        assertTrue(keccak256(zeros) != keccak256(_claimRuntime(VERIFIER_65, KEY_A)));
+        assertEq(_staticGas(zeros), 35);
+        assertEq(zeros.length, 52);
+        bytes memory zerosNoClaim = _eelsNoClaim(_eelsInt(0), _eelsInt(0));
+        assertEq(_staticGas(zerosNoClaim), 16);
+        assertEq(zerosNoClaim.length, 11);
+        bytes32 leadingZero = bytes32(uint256(KEY_A) >> 8);
+        bytes memory asInt = _eelsClaim(_push0(), _push0(), _eelsInt(uint256(leadingZero)), VERIFIER_65);
+        assertEq(asInt.length, 49);
+        assertEq(uint8(asInt[3]), 0x7e, "PUSH31");
+        assertEq(_eelsClaim(_push0(), _push0(), _eelsPush32(leadingZero), VERIFIER_65).length, 50);
+    }
+
+    function _has(string memory hay, string memory needle) internal pure returns (bool) {
+        bytes memory h = bytes(hay);
+        bytes memory n = bytes(needle);
+        if (n.length > h.length) return false;
+        for (uint256 i; i + n.length <= h.length; ++i) {
+            uint256 j;
+            while (j < n.length && h[i + j] == n[j]) ++j;
+            if (j == n.length) return true;
+        }
+        return false;
+    }
+
+    /// The README carries the two Op forms word for word, the rule on funding and the deploy frame's measured gas.
+    function test_readmeStatesTheOpFormsTheFundingRuleAndTheDeployGas() public view {
+        string memory readme = vm.readFile("README.md");
+        assertTrue(
+            _has(readme, "Op.APPROVE(Op.PUSH0, Op.PUSH0, Op.MUL(Op.FRAMEPARAM(Op.TXPARAM(0x0a), 0x06), Op.HASCLAIM(V, Op.PUSH32[KEY], Op.TXPARAM(0x08))))"),
+            "claim Op form"
+        );
+        assertTrue(_has(readme, "Op.APPROVE(Op.PUSH0, Op.PUSH0, Op.FRAMEPARAM(Op.TXPARAM(0x0a), 0x06))"), "no-claim Op form");
+        assertTrue(_has(readme, "funded at its address before it is deployed"), "funding rule");
+        assertTrue(_has(readme, "42,124"), "claim creation gas");
+        assertTrue(_has(readme, "33,852"), "no-claim creation gas");
+    }
+
+    // ---- the deploy frame: what CREATE2 of the account costs, measured in forge ----
+
+    Create2Meter internal meter;
+
+    /// The CREATE2 instruction's own gas. The meter's GAS reads and argument moves add a constant, found by a CREATE2 of empty initcode, which costs exactly 32,000.
+    function _create2Gas(bytes memory init, bytes32 salt) internal returns (uint256 used, address a) {
+        (used, a) = meter.meter(init, salt);
+    }
+
+    function _overhead() internal returns (uint256) {
+        (uint256 used,) = _create2Gas("", keccak256("calibration"));
+        assertTrue(used >= 32_000 && used < 32_100, "the calibration is off");
+        return used - 32_000;
+    }
+
+    /// The part of the creation that does not depend on the factory: CREATE2 32,000, hashing 6 per word of the initcode, EIP-3860's 2 per word, the constructor run, and the code deposit 200 per byte of runtime code.
+    function _counted(uint256 initLen, uint256 ctor, uint256 runtimeLen) internal pure returns (uint256) {
+        uint256 words = (initLen + 31) / 32;
+        return 32_000 + 6 * words + 2 * words + ctor + 200 * runtimeLen;
+    }
+
+    /// The claim account's constructor, opcode by opcode: PUSH1 3, PUSH1 3, ADD 3, CODESIZE 2, EQ 3, PUSH1 3, JUMPI 10, JUMPDEST 1; PUSH1 3, PUSH1 3, PUSH0 2, CODECOPY (3 + 6 for two words + 6 for memory to 50 bytes); PUSH1 3, PUSH1 3, PUSH1 3, CODECOPY (3 + 3 for one word + 9 for memory from 2 words to 5); PUSH1 3, MLOAD 3, PUSH1 3, MSTORE 3; PUSH1 3, PUSH0 2, RETURN 0.
+    uint256 internal constant CTOR_CLAIM = (3 + 3 + 3 + 2 + 3 + 3 + 10 + 1) + (3 + 3 + 2 + (3 + 6 + 6)) + (3 + 3 + 3 + (3 + 3 + 9)) + (3 + 3 + 3 + 3) + (3 + 2 + 0);
+
+    /// The no-claim account's: PUSH1 3, CODESIZE 2, EQ 3, PUSH1 3, JUMPI 10, JUMPDEST 1; PUSH1 3, PUSH1 3, PUSH0 2, CODECOPY (3 + 3 for one word + 3 for memory to 9 bytes); PUSH1 3, PUSH0 2, RETURN 0.
+    uint256 internal constant CTOR_NOCLAIM = (3 + 2 + 3 + 3 + 10 + 1) + (3 + 3 + 2 + (3 + 3 + 3)) + (3 + 2 + 0);
+
+    function test_createGasOfTheClaimAccountsIsMeasuredAndCounted() public {
+        meter = new Create2Meter();
+        uint256 overhead = _overhead();
+        bytes memory init65 = abi.encodePacked(_initcode("mldsa65"), KEY_A);
+        bytes memory init87 = abi.encodePacked(_initcode("mldsa87"), KEY_B);
+        assertEq(init65.length, 120);
+        uint256 counted = _counted(120, CTOR_CLAIM, 50);
+        assertEq(CTOR_CLAIM, 92);
+        assertEq(counted, 42_124);
+        (uint256 used65, address a65) = _create2Gas(init65, keccak256("65"));
+        (uint256 used87, address a87) = _create2Gas(init87, keccak256("87"));
+        assertEq(a65.code, _claimRuntime(VERIFIER_65, KEY_A), "the creation did not deploy the account");
+        assertEq(a87.code, _claimRuntime(VERIFIER_87, KEY_B));
+        assertEq(used65 - overhead, counted, "measured, level 65");
+        assertEq(used87 - overhead, counted, "measured, level 87");
+    }
+
+    function test_createGasOfTheNoClaimAccountIsMeasuredAndCounted() public {
+        meter = new Create2Meter();
+        uint256 overhead = _overhead();
+        bytes memory init = _initcode("noclaim");
+        assertEq(init.length, 31);
+        uint256 counted = _counted(31, CTOR_NOCLAIM, 9);
+        assertEq(CTOR_NOCLAIM, 44);
+        assertEq(counted, 33_852);
+        (uint256 used, address a) = _create2Gas(init, keccak256("no claim"));
+        assertEq(a.code, _noClaimRuntime());
+        assertEq(used - overhead, counted, "measured, no claim");
+    }
+
+    /// The deploy frame's creation gas against D's estimate of about 100,000 for the whole frame: the measured part is under half of it, so the rest (the factory's code, the frame's entry access, the data) is the factory's to measure.
+    function test_createGasIsUnderTheDesignsDeployFrameEstimate() public pure {
+        assertLt(_counted(120, CTOR_CLAIM, 50), 100_000 / 2);
+    }
+}
+
+/// A harness for the creation's gas: a CREATE2 between two GAS reads.
+contract Create2Meter {
+    function meter(bytes calldata init, bytes32 salt) external returns (uint256 used, address a) {
+        assembly {
+            let p := mload(0x40)
+            calldatacopy(p, init.offset, init.length)
+            let n := init.length
+            let g0 := gas()
+            a := create2(0, p, n, salt)
+            let g1 := gas()
+            used := sub(g0, g1)
+        }
     }
 }
