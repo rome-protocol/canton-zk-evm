@@ -325,6 +325,12 @@ theorem header_at_loop1_spec (b : Slice Std.U8) (p size : Std.Usize) (hsz : size
 theorem drop_cons_of_lt (l : List Nat) (p : Nat) (h : p < l.length) : l.drop p = l[p] :: l.drop (p + 1) := by
   rw [List.drop_eq_getElem_cons h]
 
+theorem cast_usize_small (i : Std.U8) : (UScalar.cast .Usize i).val = i.val := by
+  rw [UScalar.cast_val_eq]
+  apply Nat.mod_eq_of_lt
+  have hi : i.val < 256 := by have := UScalar.hBounds i; simpa using this
+  rcases System.Platform.numBits_eq with h | h <;> simp [UScalarTy.numBits, h] <;> omega
+
 theorem header_at_spec (b : Slice Std.U8) (p limit : Std.Usize) (hl : limit.val ≤ b.length) :
     rlp.header_at b p limit ⦃ r =>
       r.map (fun t => (t.1, t.2.1.val, t.2.2.val)) = hdl ((bs b.val).drop p.val) (limit.val - p.val) ⦄ := by
@@ -365,17 +371,15 @@ theorem header_at_spec (b : Slice Std.U8) (p limit : Std.Usize) (hl : limit.val 
           simp only [h3, if_true]
           step*
           have hf256 : first.val < 256 := by have := UScalar.hBounds first; simpa using this
-          have hsizev : size.val = first.val - 183 := by
-            rw [size_post, UScalar.cast_val_eq, i_post]
-            apply Nat.mod_eq_of_lt
-            rcases System.Platform.numBits_eq with h | h <;> simp [UScalarTy.numBits, h] <;> omega
           case h1 =>
+            have hsizev : size.val = first.val - 183 := by rw [size_post, cast_usize_small, i_post]
             have hsz8 : size.val ≤ 8 := by omega
             have hlt2 : i1 < i2 := by assumption
             have hlt2' : i1.val < i2.val := by simpa [UScalar.lt_equiv] using hlt2
             simp [hdl, hA, hB, hC, hav, hsizev]
             omega
           case h2 =>
+            have hsizev : size.val = first.val - 183 := by rw [size_post, cast_usize_small, i_post]
             have hsz8 : size.val ≤ 8 := by omega
             have hnlt : ¬ i1 < i2 := by assumption
             have hnlt' : ¬ i1.val < i2.val := by simpa [UScalar.lt_equiv] using hnlt
@@ -393,17 +397,15 @@ theorem header_at_spec (b : Slice Std.U8) (p limit : Std.Usize) (hl : limit.val 
             simp only [h4, if_true]
             step*
             have hf256 : first.val < 256 := by have := UScalar.hBounds first; simpa using this
-            have hsizev : size.val = first.val - 247 := by
-              rw [size_post, UScalar.cast_val_eq, i_post]
-              apply Nat.mod_eq_of_lt
-              rcases System.Platform.numBits_eq with h | h <;> simp [UScalarTy.numBits, h] <;> omega
             case h1 =>
+              have hsizev : size.val = first.val - 247 := by rw [size_post, cast_usize_small, i_post]
               have hsz8 : size.val ≤ 8 := by omega
               have hlt2 : i1 < i2 := by assumption
               have hlt2' : i1.val < i2.val := by simpa [UScalar.lt_equiv] using hlt2
               simp [hdl, hA, hB, hC, hD, hav, hsizev]
               omega
             case h2 =>
+              have hsizev : size.val = first.val - 247 := by rw [size_post, cast_usize_small, i_post]
               have hsz8 : size.val ≤ 8 := by omega
               have hnlt : ¬ i1 < i2 := by assumption
               have hnlt' : ¬ i1.val < i2.val := by simpa [UScalar.lt_equiv] using hnlt
@@ -452,6 +454,9 @@ theorem with_length_spec (short : Std.U8) (payload : Slice Std.U8) (hs : short.v
       simp only [Slice.len_val, UScalarTy.U8_numBits_eq]
       exact Nat.mod_eq_of_lt (by omega)
     step*
+    all_goals first
+      | (rcases hs with hs | hs <;> scalar_tac)
+      | (simp_all [bs]; try omega)
     trace_state
     sorry
   · have h1 : ¬ Slice.len payload < 56#usize := by simp [Slice.len, UScalar.lt_equiv, h56]
@@ -487,26 +492,28 @@ theorem hdl_enc_hdr {c n : Nat} (hc : c = 128 ∨ c = 192) (h64 : n < 2 ^ 64) (r
     (hav : (lenHeader c n).length ≤ avail) :
     hdl (lenHeader c n ++ rest) avail = some (decide (c = 192), (lenHeader c n).length, n) := by
   by_cases h56 : n < 56
-  · rw [lenHeader_short h56]
-    simp only [List.singleton_append, List.length_singleton] at hav ⊢
+  · rw [lenHeader_short h56] at hav ⊢
+    have hav1 : 1 ≤ avail := by simpa using hav
+    have ha : avail ≠ 0 := by omega
     rcases hc with rfl | rfl
-    · simp [hdl, show ¬ avail = 0 by omega, show ¬ 128 + n < 128 by omega, show 128 + n ≤ 183 by omega]
-    · simp [hdl, show ¬ avail = 0 by omega, show ¬ 192 + n < 128 by omega, show ¬ 192 + n ≤ 183 by omega,
-        show ¬ 192 + n ≤ 191 by omega, show ¬ 248 ≤ 192 + n by omega]
-      omega
+    · simp [hdl, ha, show ¬ 128 + n < 128 by omega, show 128 + n ≤ 183 by omega]
+    · simp [hdl, ha, show ¬ 192 + n < 128 by omega, show ¬ 192 + n ≤ 183 by omega, show ¬ 192 + n ≤ 191 by omega,
+        show ¬ 248 ≤ 192 + n by omega]
   · rw [lenHeader_long h56] at hav ⊢
     have h1 := be_length_ge_one h56
     have h2 := be_length_le h64
     have hv := val_be n
-    simp only [List.cons_append, List.length_cons] at hav ⊢
+    have ht : (be n ++ rest).take (be n).length = be n := by simp
+    have hav1 : (be n).length + 1 ≤ avail := by simpa using hav
+    have ha : avail ≠ 0 := by omega
     rcases hc with rfl | rfl
-    · simp [hdl, show ¬ avail = 0 by omega, show ¬ 128 + 55 + (be n).length < 128 by omega,
+    · simp [hdl, ha, show ¬ 128 + 55 + (be n).length < 128 by omega,
         show ¬ 128 + 55 + (be n).length ≤ 183 by omega, show 128 + 55 + (be n).length ≤ 191 by omega,
         show 128 + 55 + (be n).length - 183 = (be n).length by omega, show ¬ 8 < (be n).length by omega,
-        show ¬ avail < 1 + (be n).length by omega, hv]
-    · simp [hdl, show ¬ avail = 0 by omega, show ¬ 192 + 55 + (be n).length < 128 by omega,
+        show ¬ avail < 1 + (be n).length by omega, hv, ht] <;> omega
+    · simp [hdl, ha, show ¬ 192 + 55 + (be n).length < 128 by omega,
         show ¬ 192 + 55 + (be n).length ≤ 183 by omega, show ¬ 192 + 55 + (be n).length ≤ 191 by omega,
         show 248 ≤ 192 + 55 + (be n).length by omega, show 192 + 55 + (be n).length - 247 = (be n).length by omega,
-        show ¬ 8 < (be n).length by omega, show ¬ avail < 1 + (be n).length by omega, hv]
+        show ¬ 8 < (be n).length by omega, show ¬ avail < 1 + (be n).length by omega, hv, ht] <;> omega
 
 end zk_rlp.Proof
