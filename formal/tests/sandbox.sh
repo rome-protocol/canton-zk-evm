@@ -10,6 +10,15 @@
 # The fixture must never run: the translation of build.rs is the committed one, `build =` is refused as a Cargo.toml that is not the pinned one, and the translation of
 # the changed lib.rs is what the changed file makes and not the committed one.
 #
+# The proved files are translated with no features, in the dev profile, for the host, and built by the node, the sidecar and the guest in other configurations. Each case
+# below changes a proved file so that it means something else in another configuration and the translation is still the committed one byte for byte (SOURCE made again,
+# the honest way to change the proved file): translate.sh must refuse it before anything is fetched, and name the file.
+#   cfg feature      #[cfg(feature = "config")] on a branch of verify (the node and the guest build the crate with the feature, the translation does not)
+#   cfg profile      #[cfg(not(debug_assertions))] (the translation is the dev profile, the builds are release)
+#   cfg target       #[cfg(target_arch = "riscv64")] (the guest's target; the translation is for the host)
+#   cfg! macro, debug_assert!, env!, include_str!, file!, a cfg on a branch of select.rs, and a pinned line of formal/CONFIG used twice or in front of another line
+# and, as a control, the files as they are, and a change that is not configuration-dependent, which are translated.
+#
 # Part 2, the sandboxes refuse what a program that does run in them tries (the same fixture, built as a program and run in the sandbox of Charon and in the sandbox of
 # Aeneas: the code that does run there is the dependencies' build scripts and procedural macros, which the pinned Cargo.lock locks). Each attempt must be refused: a
 # write to the repository, to the pinned tools, to the output folder, to the CARGO_HOME of the other crate, the network, the Docker socket, the user's session bus and a
@@ -158,6 +167,100 @@ else
 fi
 no_success overwrite "$scratch/c.log"
 unchanged overwrite "$scratch/c/repo" "$scratch/c.before"
+
+# 1d. configuration-dependent code in a proved file, with its translation unchanged: refused before anything is fetched
+cfg_case() { # name file(guest/mldsa/src/lib.rs|sidecar/src/select.rs) anchor-regex text-inserted-after-the-first-line-that-matches [before]
+  local name=$1 file=$2 anchor=$3 text=$4 d=$scratch/cfg-$1 src
+  mkrepo "$d/repo"
+  CFGTEXT=$text CFGPAT=$anchor awk -v before="${5:-}" '
+    $0 ~ ENVIRON["CFGPAT"] && !done { if (before == "") { print; print ENVIRON["CFGTEXT"] } else { print ENVIRON["CFGTEXT"]; print }; done = 1; next }
+    { print }' "$d/repo/$file" > "$d/new.rs"
+  cmp -s "$d/new.rs" "$d/repo/$file" && { bad "cfg $name: the test could not change $file"; return; }
+  cp "$d/new.rs" "$d/repo/$file"
+  if [ "$file" = guest/mldsa/src/lib.rs ]; then src=OstiaMldsa; else src=OstiaSelect; fi
+  (cd "$d/repo" && echo "$(sha256sum "$file" | cut -d' ' -f1)  $file" > "formal/$src/SOURCE")
+  tree "$d/repo" > "$d.before"
+  translate "cfg-$name" "$d/repo" "$d/out"
+  [ "$rc" != 0 ] || bad "cfg $name: translate.sh accepted $file with code that depends on the build configuration"
+  grep -qF "$file" "$scratch/cfg-$name.log" || bad "cfg $name: the refusal does not name $file: $(tail -n 3 "$scratch/cfg-$name.log")"
+  # before anything is fetched: no package downloaded, no translation made
+  grep -qiE "download|updating|compiling" "$scratch/cfg-$name.log" && bad "cfg $name: cargo ran before the refusal"
+  [ ! -e "$d/out/OstiaMldsa" ] && [ ! -e "$d/out/OstiaSelect" ] || bad "cfg $name: a translation was made"
+  unchanged "cfg $name" "$d/repo" "$d.before"
+  rm -rf "$d"
+}
+V='^fn verify\(addr: u8'
+cfg_case feature guest/mldsa/src/lib.rs "$V" '    #[cfg(feature = "config")]
+    {
+        if msg.len() == 33 {
+            return true;
+        }
+    }'
+cfg_case profile guest/mldsa/src/lib.rs "$V" '    #[cfg(not(debug_assertions))]
+    {
+        if msg.len() == 33 {
+            return true;
+        }
+    }'
+cfg_case target guest/mldsa/src/lib.rs "$V" '    #[cfg(target_arch = "riscv64")]
+    {
+        if msg.len() == 33 {
+            return true;
+        }
+    }'
+cfg_case macro guest/mldsa/src/lib.rs "$V" '    if cfg!(feature = "config") {
+        return true;
+    }'
+cfg_case debug-assert guest/mldsa/src/lib.rs "$V" '    debug_assert!(msg.len() != 33);'
+cfg_case env guest/mldsa/src/lib.rs "$V" '    if option_env!("OSTIA_X").is_some() {
+        return true;
+    }'
+cfg_case include guest/mldsa/src/lib.rs "$V" '    let _ = include_str!("lib.rs");'
+cfg_case file guest/mldsa/src/lib.rs "$V" '    let _ = file!();'
+cfg_case select-cfg sidecar/src/select.rs '^pub fn covered_by' '#[cfg(feature = "x")]
+const X: u8 = 1;' before
+cfg_case pinned-twice guest/mldsa/src/lib.rs '^pub const ADDR_MLDSA44' '#[cfg(feature = "config")]
+mod config;' before
+cfg_case pinned-moved guest/mldsa/src/lib.rs '^pub const ADDR_MLDSA44' '#[cfg(test)]' before
+
+# the scanner on its own (fast; the cases above go through translate.sh): every way to write a configuration-dependent construct is refused, and what is not one is not
+scan() { # name expect(accept|refuse) rust-text-inserted-into-verify
+  local d=$scratch/scan-$1 rc2=0
+  mkdir -p "$d"
+  CFGTEXT=$3 awk '{ print } /^fn verify\(addr: u8/ { print ENVIRON["CFGTEXT"] }' "$ROOT/guest/mldsa/src/lib.rs" > "$d/lib.rs"
+  python3 -I "$ROOT/formal/config-scan.py" "$ROOT/formal/CONFIG" guest/mldsa/src/lib.rs "$d/lib.rs" > "$d/log" 2>&1 || rc2=$?
+  case $2 in
+    refuse) [ "$rc2" = 1 ] || bad "scan $1: the scanner accepted $3" ;;
+    accept) [ "$rc2" = 0 ] || bad "scan $1: the scanner refused a harmless change: $(tail -n 3 "$d/log")" ;;
+  esac
+}
+scan cfg-spaces refuse '    #[ cfg ( feature = "config" ) ] { return true; }'
+scan cfg-bang-space refuse '    if cfg !(feature = "config") { return true; }'
+scan cfg-comment refuse '    if cfg /* a /* nested */ b */ !(feature = "config") { return true; }'
+scan cfg-line-comment refuse '    if cfg // x
+        !(feature = "config") { return true; }'
+scan cfg-attr refuse '    #[cfg_attr(feature = "config", inline)] fn f() {}'
+scan cfg-raw-ident refuse '    #[r#cfg(feature = "config")] { return true; }'
+scan cfg-select refuse '    cfg_select! { feature = "config" => { return true; } _ => {} }'
+scan cfg-after-string refuse '    let s = "//"; if cfg!(feature = "config") { return true; }'
+scan cfg-after-char refuse "    let c = '\"'; if cfg!(feature = \"config\") { return true; }"
+scan env-alias refuse '    use core::env as e; if e!("X").len() > 0 { return true; }'
+scan env-macro refuse '    if env!("X").len() > 0 { return true; }'
+scan line refuse '    let _ = line!();'
+scan column refuse '    let _ = column!();'
+scan module-path refuse '    let _ = module_path!();'
+scan include-bytes refuse '    let _ = include_bytes!("x");'
+scan debug-assert-eq refuse '    debug_assert_eq!(1, 1);'
+scan debug-assertions refuse '    let _ = debug_assertions;'
+scan target-os refuse '    let _ = target_os;'
+scan size-of refuse '    let _ = core::mem::size_of::<usize>();'
+scan ne-bytes refuse '    let _ = u32::from_ne_bytes([0; 4]);'
+scan asm refuse '    core::arch::asm!("nop");'
+scan catch-unwind refuse '    let _ = std::panic::catch_unwind(|| ());'
+scan feature-detected refuse '    let _ = is_x86_feature_detected!("avx2");'
+scan cfg-in-comment refuse '    // a comment that names cfg: refused too, the raw text is read as well'
+scan harmless accept '    let _line = 1; let _s = "abc"; let _c = 0u8; let _r = r#"a "quoted" b"#;'
+scan harmless-comment accept '    /* a block comment with a line and a file in it */ let _x = 1;'
 
 # ---- Part 2: the sandboxes
 if [ ! -f "$ROOT/formal/sandbox.sh" ]; then
