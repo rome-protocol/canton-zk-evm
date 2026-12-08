@@ -88,7 +88,7 @@ describe("one Canton update", () => {
     await open({ updateTxs: () => reply(page([txItem(3, { type: 6, to: null, created: null }), txItem(4, { type: 2, to: null, created: null })])) });
     const t = within(await screen.findByRole("region", { name: "EVM transactions in this update" }));
     await t.findAllByRole("link", { name: /^0x/ });
-    const cells = t.getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell")[4]!);
+    const cells = t.getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell", { hidden: true })[4]!);
     expect(cells[0]).toHaveTextContent("in its frames");
     expect(cells[0]).not.toHaveTextContent("creates a contract");
     expect(cells[1]).toHaveTextContent("creates a contract");
