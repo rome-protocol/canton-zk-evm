@@ -2,10 +2,10 @@ name: sidecar
 
 on:
   pull_request:
-    paths: [".github/actions/pinned-images/**", "gateway/**", "sidecar/**", "verifier/**", "mpt/**", "fold/**", "prover/make-block.py", "prover/fixtures/**", "network/**", "PINS", ".github/workflows/sidecar.yml"]
+    paths: [".github/actions/pinned-images/**", "gateway/**", "sidecar/**", "verifier/**", "mpt/**", "rlp/**", "fold/**", "prover/make-block.py", "prover/fixtures/**", "network/**", "PINS", ".github/workflows/sidecar.yml"]
   push:
     branches: [main]
-    paths: [".github/actions/pinned-images/**", "gateway/**", "sidecar/**", "verifier/**", "mpt/**", "fold/**", "prover/make-block.py", "prover/fixtures/**", "network/**", "PINS", ".github/workflows/sidecar.yml"]
+    paths: [".github/actions/pinned-images/**", "gateway/**", "sidecar/**", "verifier/**", "mpt/**", "rlp/**", "fold/**", "prover/make-block.py", "prover/fixtures/**", "network/**", "PINS", ".github/workflows/sidecar.yml"]
 
 permissions:
   contents: read

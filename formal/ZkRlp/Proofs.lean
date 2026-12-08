@@ -477,10 +477,12 @@ theorem with_length_spec (short : Std.U8) (payload : Slice Std.U8) (hs : short.v
     step as ⟨size, hsz1, hsz2⟩
     have hn : n64.val = payload.length := by rw [hn64]; simp [Slice.len_val]
     rw [hn] at hsz1
+    have hszl : (size.val).length = (be payload.length).length := by
+      have := congrArg List.length hsz1; simpa [bs] using this
     step*
     all_goals first
       | (rcases hs with hs | hs <;> scalar_tac)
-      | (have := congrArg List.length hsz1; simpa [bs, Slice.length] using this)
+      | (simpa [Slice.length] using hszl)
       | (simp_all [bs, lenHeader_long h56, alloc.vec.Vec.deref]; try omega)
 
 /-! ## Reading an item -/
