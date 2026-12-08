@@ -32,17 +32,25 @@ inductive libcrux_ml_dsa.types.VerificationError where
 | CommitmentHashesDontMatchError : libcrux_ml_dsa.types.VerificationError
 | VerificationContextTooLongError : libcrux_ml_dsa.types.VerificationError
 
+/-- [ostia_mldsa::Level87]
+    Source: 'src/lib.rs', lines 41:0-46:1
+    Visibility: public -/
+structure Level87 where
+  time87 : Std.U64
+  base87 : Std.U64
+
 /-- [ostia_mldsa::Settings]
-    Source: 'src/lib.rs', lines 35:0-44:1
+    Source: 'src/lib.rs', lines 50:0-61:1
     Visibility: public -/
 structure Settings where
   time : Std.U64
   base44 : Std.U64
   base65 : Std.U64
   per_word : Std.U64
+  l87 : Option Level87
 
 /-- [ostia_mldsa::Error]
-    Source: 'src/lib.rs', lines 47:0-52:1
+    Source: 'src/lib.rs', lines 64:0-69:1
     Visibility: public -/
 @[discriminant isize]
 inductive Error where

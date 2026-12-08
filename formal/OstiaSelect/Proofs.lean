@@ -1,4 +1,7 @@
--- Checked by the Lean kernel; no line here needs review. What is proven is stated in Spec.lean and in the theorems at the end of this file.
+-- Needs no review: what is proven is stated in Challenge.lean, which is pinned. `lake comparator` (formal/comparator.json) builds this file
+-- only in its sandbox, and accepts it only if each of the thirteen theorems named there has exactly the statement it has in Challenge.lean
+-- (as a kernel term), rests on no axiom but propext, Classical.choice and Quot.sound, and passes the kernel, and `mapNat` below is the one
+-- defined there (formal/README.md, "How the statements are checked"). Nothing declared here changes how Challenge.lean reads.
 import OstiaSelect.Spec
 open Aeneas Aeneas.Std Result ControlFlow
 set_option linter.unusedSimpArgs false

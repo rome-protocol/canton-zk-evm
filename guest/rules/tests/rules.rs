@@ -2,7 +2,7 @@
 // Copyright 2026 Rome Protocol
 use alloy_genesis::ChainConfig;
 use cze_rules::{canonical_encoding, chain_config, check, mldsa_settings, rules_hash, CHAIN_ID};
-use ostia_mldsa::Settings;
+use ostia_mldsa::{Level87, Settings};
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
 
@@ -129,8 +129,50 @@ fn the_settings_are_read_from_ostia_mldsa() {
     let s = mldsa_settings(&with_mldsa(settings_json())).unwrap().unwrap();
     assert_eq!(
         s,
-        Settings { time: 1_800_000_000, base44: 39168, base65: 65720, per_word: 42 }
+        Settings { time: 1_800_000_000, base44: 39168, base65: 65720, per_word: 42, l87: None }
     );
+}
+
+fn settings87_json() -> serde_json::Value {
+    let mut v = settings_json();
+    v["time87"] = serde_json::json!(1_800_003_600u64);
+    v["base87"] = serde_json::json!(112_000);
+    v
+}
+
+#[test]
+fn time87_and_base87_are_read_and_are_in_the_rules_hash() {
+    let with = with_mldsa(settings87_json());
+    assert_eq!(
+        mldsa_settings(&with).unwrap().unwrap(),
+        Settings {
+            time: 1_800_000_000,
+            base44: 39168,
+            base65: 65720,
+            per_word: 42,
+            l87: Some(Level87 { time87: 1_800_003_600, base87: 112_000 })
+        }
+    );
+    assert_ne!(rules_hash(&with), rules_hash(&with_mldsa(settings_json())));
+    let enc = String::from_utf8(canonical_encoding(&with)).unwrap();
+    assert!(enc.contains(r#""ostiaMlDsa":{"base44":39168,"base65":65720,"base87":112000,"perWord":42,"time":1800000000,"time87":1800003600}"#));
+    for key in ["time87", "base87"] {
+        let mut v = settings87_json();
+        v[key] = serde_json::json!(v[key].as_u64().unwrap() + 1);
+        assert_ne!(rules_hash(&with_mldsa(v)), rules_hash(&with), "{key}");
+    }
+}
+
+#[test]
+fn a_level_alone_or_starting_before_the_time_is_refused() {
+    for key in ["time87", "base87"] {
+        let mut v = settings87_json();
+        v.as_object_mut().unwrap().remove(key);
+        assert!(mldsa_settings(&with_mldsa(v)).is_err(), "{key} alone");
+    }
+    let mut v = settings87_json();
+    v["time87"] = serde_json::json!(1_799_999_999u64);
+    assert!(mldsa_settings(&with_mldsa(v)).is_err(), "time87 below time");
 }
 
 #[test]
@@ -213,6 +255,7 @@ fn the_guest_reads_the_field_with_the_crates_parser() {
     let crate_reads = |v: &serde_json::Value| ostia_mldsa::settings_from_config(&serde_json::json!({ "ostiaMlDsa": v }));
     let mut cases = bad_cases();
     cases.push(settings_json());
+    cases.push(settings87_json());
     let mut max = settings_json();
     max["time"] = serde_json::json!(u64::MAX);
     cases.push(max);

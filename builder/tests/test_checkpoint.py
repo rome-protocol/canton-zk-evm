@@ -38,6 +38,10 @@ class FakeCanton:
         self.chain_id, self.last, self.last_hash, self.keys = 7, N - 1, SEED, keys if keys is not None else [KEY]
         self.blocks, self.links, self.submits, self.refuse, self.unknown = [], {}, [], [], False
         self.traffic_source, self.bal, self.reads = "", None, 0
+        self.late = None      # (log reads left, first, count): a commit that shows in the log only after that many reads
+        self.race = False     # the next Checkpoint answers CONTRACT_NOT_FOUND and its window commits all the same
+        self.errors = 0       # log reads that fail before they answer
+        self.late_unknown = None   # the next Checkpoint answers 503 and shows in the log after that many reads
         self._link = SEED
         self.hash_of = lambda n: sha(f"block{n}")
 
@@ -50,8 +54,22 @@ class FakeCanton:
             self._link = cp.chain_link(self._link, h)
             self.blocks.append(cp.Block(n, h, t, sha(f"leaf{n}"), f"cid{n}", self._link))
 
+    def commit(self, first: int, count: int) -> None:
+        end = self.last_hash
+        for h in [x.hash for x in self.blocks if first <= x.number < first + count]:
+            end = cp.chain_link(end, h)
+        self.last, self.last_hash = first + count - 1, end
+
     def log(self):
         self.reads += 1
+        if self.errors:
+            self.errors -= 1
+            raise OSError("the ledger did not answer")
+        if self.late:
+            left, first, count = self.late
+            self.late = (left - 1, first, count) if left > 1 else None
+            if left <= 1:
+                self.commit(first, count)
         return {"cid": f"log{self.last}", "chainId": self.chain_id, "startNumber": N, "lastNumber": self.last, "lastHashChain": self.last_hash, "foldKeys": list(self.keys)}
 
     def records(self, offset, chain_id):
@@ -61,7 +79,9 @@ class FakeCanton:
         if self.refuse:
             raise cp.Refused(self.refuse.pop(0))
         count, hashes = int(argument["count"]), argument["hashes"]
-        assert count == len(hashes) and count >= 2 and cid == f"log{self.last}"
+        if cid != f"log{self.last}":   # the contract was archived by a commit that came late
+            raise cp.Refused("HTTP 404: CONTRACT_NOT_FOUND(11,0): Contract could not be found with id " + cid)
+        assert count == len(hashes) and count >= 2
         first = self.last + 1
         window = [x for x in self.blocks if first <= x.number < first + count]
         assert [x.hash for x in window] == hashes and argument["lastRecord"] == window[-1].cid
@@ -70,6 +90,13 @@ class FakeCanton:
             end = cp.chain_link(end, h)
         assert end == window[-1].link
         self.submits.append({**argument, "first": first, "commandId": command_id})
+        if self.race:
+            self.race = False
+            self.commit(first, count)
+            raise cp.Refused("HTTP 404: CONTRACT_NOT_FOUND(11,0): Contract could not be found with id " + cid)
+        if self.late_unknown is not None:
+            self.late, self.late_unknown = (self.late_unknown, first, count), None
+            raise cp.Unknown("HTTP 503: the ledger API is not able to produce a timely response")
         if self.unknown:
             self.unknown = False
             self.last, self.last_hash = first + count - 1, end   # committed, but the answer was lost
@@ -82,7 +109,7 @@ class FakeCanton:
 
 class FakeFold:
     def __init__(self):
-        self.calls, self.missing, self.fail, self.free = [], None, 0, []
+        self.calls, self.missing, self.fail, self.free, self.fail_text = [], None, 0, [], "the prover is down"
 
     def run(self, argv, env, timeout):
         out, a, c = argv[-3:]
@@ -95,7 +122,7 @@ class FakeFold:
             return cp.MISSING, f"missing {self.missing}\n", ""
         if self.fail:
             self.fail -= 1
-            return 1, "", "the prover is down"
+            return 1, "", self.fail_text
         data = f"FOLD {a} {c}".encode()
         Path(out).write_bytes(data)
         return 0, hashlib.sha256(data).hexdigest() + "\n", ""
@@ -664,6 +691,376 @@ class Alarms(Case):
         self.grow(c, 3)
         with pv.ProverLock(lock, wait_max=0.2).hold():   # a leaf takes it at once
             pass
+
+
+class LateCommit(Case):
+    """The submit-and-wait answers 503 yet the command commits a little later: the log is polled for it, and read again before every submit."""
+
+    def ready(self, **k):
+        self.canton.add(14)
+        c = self.make(backfill=20, **k)
+        c.pass_()
+        return c
+
+    def run_grow(self, c):
+        err = io.StringIO()
+        with redirect_stderr(err):
+            self.grow(c)
+        return err.getvalue()
+
+    def test_a_503_that_commits_late_is_a_commit(self):
+        slept = []
+        c = self.ready(sleep=slept.append)
+        c.state["alarms"][f"window-{N}"] = "old alarm"
+        self.canton.late_unknown = 5   # the log shows the commit at its fifth read
+        err = self.run_grow(c)
+        self.assertEqual((self.canton.last, len(self.canton.submits)), (N + 11, 1))
+        self.assertEqual([w["first"] for w in c.state["windows"]], [N + 12], "the window was not removed")
+        self.assertIn(f"blocks {N}..{N + 11} covered", err)
+        self.assertNotIn("failed", err)
+        self.assertNotIn(f"window-{N}", c.state["alarms"])
+        self.assertIn(f"RESOLVED window-{N}", self.alarms)
+        self.assertTrue(slept and sum(slept) < cp.UNKNOWN_WAIT, "it did not wait in short sleeps, or waited past the bound")
+
+    def test_a_commit_that_never_shows_is_a_failure_after_the_wait(self):
+        slept = []
+        c = self.ready(sleep=slept.append)
+        self.canton.late_unknown = 10 ** 6
+        err = self.run_grow(c)
+        w = c.state["windows"][0]
+        self.assertEqual((w["fails"], len(self.canton.submits)), (1, 1))
+        self.assertIn("no answer for the checkpoint", err)
+        self.assertGreaterEqual(sum(slept), cp.UNKNOWN_WAIT - cp.UNKNOWN_POLL)
+        self.assertLessEqual(sum(slept), cp.UNKNOWN_WAIT + cp.UNKNOWN_POLL)
+
+    def test_slow_log_reads_count_against_the_wait(self):
+        c = self.ready()
+        self.canton.late_unknown = 10 ** 6
+        orig = self.canton.log
+        reads = []
+        def log():
+            reads.append(1)
+            self.clock.t += 10   # each read of the log takes 10 seconds
+            return orig()
+        self.canton.log = log
+        t0 = self.clock.t
+        self.run_grow(c)
+        self.assertEqual(c.state["windows"][0]["fails"], 1)
+        self.assertLess(self.clock.t - t0, cp.UNKNOWN_WAIT + 60, "the wait ran past its bound")
+        self.assertLess(len(reads), 30)
+
+    def test_a_refusal_of_any_kind_that_meets_a_covering_log_is_a_commit(self):
+        c = self.ready()
+        self.canton.refuse = ["HTTP 409: DUPLICATE_COMMAND"]
+        orig = self.canton.submit
+        def submit(*a):
+            try:
+                orig(*a)
+            except cp.Refused:
+                self.canton.commit(N, 12)   # the first command finished meanwhile
+                raise
+        self.canton.submit = submit
+        err = self.run_grow(c)
+        self.assertEqual(c.state["windows"][0]["first"], N + 12)
+        self.assertIn(f"blocks {N}..{N + 11} covered", err)
+
+    def test_the_wait_is_a_setting(self):
+        slept = []
+        c = self.ready(sleep=slept.append, unknown_wait=10)
+        self.canton.late_unknown = 10 ** 6
+        self.run_grow(c)
+        self.assertEqual(c.state["windows"][0]["fails"], 1)
+        self.assertLessEqual(sum(slept), 10 + cp.UNKNOWN_POLL)
+        slept.clear()
+        c.clock.t += 61
+        c.unknown_wait = 0   # no wait: the log is read once, as before
+        self.canton.late_unknown = 10 ** 6
+        self.run_grow(c)
+        self.assertEqual(sum(slept), 0)
+
+    def test_a_log_read_that_fails_while_waiting_is_read_again(self):
+        c = self.ready()
+        self.canton.late_unknown = 3
+        orig = self.canton.submit
+        def submit(*a):
+            try:
+                orig(*a)
+            finally:
+                self.canton.errors = 2   # the ledger does not answer the first two reads after the 503
+        self.canton.submit = submit
+        self.run_grow(c)
+        self.assertEqual(self.canton.last, N + 11)
+        self.assertEqual(c.state["windows"][0]["fails"], 0)
+
+    def test_a_commit_that_lands_during_the_folding_is_found_before_the_submit(self):
+        c = self.ready()
+        orig = self.fold.run
+        def run(argv, env, timeout):
+            out = orig(argv, env, timeout)
+            if len(self.fold.calls) == 11:   # the window's last fold: the late commit of an earlier try lands now
+                self.canton.commit(N, 12)
+            return out
+        c.run = run
+        err = self.run_grow(c)
+        self.assertEqual(self.canton.submits, [], "a Checkpoint was sent for a window the log already covers")
+        self.assertIn(f"blocks {N}..{N + 11} covered", err)
+        self.assertEqual([w["first"] for w in c.state["windows"]], [N + 12])
+
+    def test_a_log_that_is_not_where_the_window_starts_sends_nothing_and_fails_nothing(self):
+        c = self.ready()
+        orig = self.fold.run
+        def run(argv, env, timeout):
+            out = orig(argv, env, timeout)
+            if len(self.fold.calls) == 11:
+                self.canton.last = N - 3   # the log is behind the window
+            return out
+        c.run = run
+        self.run_grow(c)
+        self.assertEqual(self.canton.submits, [])
+        self.assertEqual(c.state["windows"][0]["fails"], 0)
+
+    def test_the_log_read_before_the_submit_names_the_contract(self):
+        c = self.ready()
+        reads = []
+        orig = self.canton.log
+        def log():
+            reads.append(self.fold.calls[:])
+            return orig()
+        self.canton.log = log
+        self.grow(c)
+        self.assertEqual(reads[0], [], "the pass reads the log before it folds")
+        self.assertEqual(len(reads[-1]), len(self.fold.calls), "the log was not read again after the pass's folding")
+        self.assertEqual(self.canton.submits[0]["first"], N)
+
+    def test_contract_not_found_after_a_late_commit_is_a_commit(self):
+        c = self.ready()
+        c.state["alarms"][f"window-{N}"] = "old alarm"
+        self.canton.race = True
+        err = self.run_grow(c)
+        self.assertEqual(self.canton.last, N + 11)
+        self.assertEqual([w["first"] for w in c.state["windows"]], [N + 12])
+        self.assertNotIn(f"window-{N}", c.state["alarms"])
+        self.assertIn(f"blocks {N}..{N + 11} covered", err)
+
+    def test_contract_not_found_with_nothing_committed_is_a_failure(self):
+        c = self.ready()
+        self.canton.refuse = ["HTTP 404: CONTRACT_NOT_FOUND(11,0): Contract could not be found"]
+        err = self.run_grow(c)
+        self.assertEqual((c.state["windows"][0]["fails"], self.canton.last), (1, N - 1))
+        self.assertIn("Canton refused the checkpoint", err)
+
+
+class StaleAlarms(Case):
+    def test_a_window_alarm_at_or_below_the_log_is_cleared_at_start(self):
+        self.canton.add(14)
+        self.canton.commit(N, 12)
+        c = self.make()
+        c.state["alarms"].update({f"window-{N}": "stale", f"window-{N + 12}": "live", "uncovered": "x"})
+        c.pass_()
+        self.assertNotIn(f"window-{N}", c.state["alarms"])
+        self.assertIn(f"window-{N + 12}", c.state["alarms"], "a window above the log keeps its alarm")
+        self.assertIn(f"RESOLVED window-{N}", self.alarms)
+        status = json.loads((self.dir / "cp" / "status.json").read_text())
+        self.assertNotIn(f"window-{N}", status["alarms"])
+
+    def test_a_window_the_log_covers_is_dropped_with_its_alarm(self):
+        self.canton.add(30)
+        self.fold.fail = 10 ** 6
+        c = self.make(backfill=2)
+        c.pass_()
+        for _ in range(2):
+            self.canton.add(1)
+            self.clock.t += 100
+            c.pass_()
+        self.assertIn(f"window-{N}", c.state["alarms"])
+        self.canton.commit(N, 12)   # a late commit covers the first window while the job was failing
+        self.canton.add(1)
+        self.clock.t += 100
+        c.pass_()
+        self.assertEqual(c.state["windows"][0]["first"], N + 12)
+        self.assertNotIn(f"window-{N}", c.state["alarms"])
+        self.assertIn(f"RESOLVED window-{N}", self.alarms)
+
+
+class CapacityRefusal(Case):
+    TEXT = "the fold command failed (exit 1): coordinator refused the job: insufficient ready capacity"
+
+    def started(self):
+        self.canton.add(6)
+        self.clock.t = TS0 + 10
+        c = self.make()
+        c.pass_()
+        return c
+
+    def test_a_capacity_refusal_is_retried_with_the_backoff_and_raises_no_alarm(self):
+        c = self.started()
+        self.fold.fail, self.fold.fail_text = 99, self.TEXT
+        self.grow(c)
+        w = c.state["windows"][0]
+        self.assertEqual((len(self.fold.calls), w["fails"]), (1, 0))
+        self.assertEqual(w["next_try"] - self.clock.t, 60)
+        self.grow(c)   # inside the minute: no new try
+        self.assertEqual(len(self.fold.calls), 1)
+        for expect in (120, 240, 480):
+            self.clock.t += w["next_try"] - self.clock.t + 1
+            self.grow(c)
+            self.assertEqual((w["fails"], w["next_try"] - self.clock.t), (0, expect))
+        for _ in range(6):
+            self.clock.t += 2000
+            self.grow(c)
+        self.assertEqual(w["next_try"] - self.clock.t, cp.RETRY_MAX)
+        self.assertEqual(c.state["alarms"], {})
+        self.assertFalse(any("ALARM" in a for a in self.alarms))
+
+    def test_a_capacity_refusal_keeps_the_text_of_a_real_failure_alarm(self):
+        c = self.started()
+        self.fold.fail, self.fold.fail_text = 2, "the fold command failed: cuda error"
+        self.grow(c)
+        self.clock.t += 61
+        self.grow(c)
+        name = f"window-{c.state['windows'][0]['first']}"
+        self.assertIn("cuda error", c.state["alarms"][name])
+        self.fold.fail, self.fold.fail_text = 99, self.TEXT
+        self.clock.t += 200
+        self.grow(c)
+        self.assertEqual(c.state["windows"][0]["fails"], 2)
+        self.assertIn("cuda error", c.state["alarms"][name])
+        self.assertNotIn("capacity", c.state["alarms"][name])
+
+    def test_after_a_capacity_refusal_the_fold_goes_through_and_the_counters_reset(self):
+        c = self.started()
+        self.fold.fail, self.fold.fail_text = 2, self.TEXT
+        self.grow(c)
+        self.clock.t += 61
+        self.grow(c)
+        self.clock.t += 200
+        self.grow(c)
+        w = c.state["windows"][0]
+        self.assertEqual((w["fails"], w.get("busy", 0)), (0, 0))
+        self.assertGreater(w["through"], w["first"])
+
+    def test_any_other_fold_failure_still_counts(self):
+        c = self.started()
+        self.fold.fail, self.fold.fail_text = 99, "the fold command failed: cuda error"
+        self.grow(c)
+        self.clock.t += 61
+        self.grow(c)
+        self.assertEqual(c.state["windows"][0]["fails"], 2)
+        self.assertTrue(any("ALARM window-" in a for a in self.alarms))
+
+
+class FoldSetups(Case):
+    SETUPS = {"3d62a222": {"zisk_dir": "/z/fold-3d62a222", "zisk_home": "/z/home-3d62a222", "agg_toml": "/z/agg.toml", "bin_dir": "/z/fold-3d62a222/bin"}}
+    K2 = {**KEY, "fromBlock": N + 5, "programVK": "3d62a222" + "00" * 28}
+
+    def folded(self, setups):
+        self.canton.keys = [KEY, self.K2]
+        self.canton.add(12, step=1)
+        self.clock.t = TS0 + 10
+        c = self.make(backfill=20, fold_setups=cp.parse_fold_setups(setups) if setups is not None else None)
+        c.pass_()
+        self.grow(c, 2)
+        return {call[:2]: call[2] for call in self.fold.calls}
+
+    def test_a_window_folds_with_the_setup_of_the_key_that_covers_its_first_block(self):
+        calls = self.folded(self.SETUPS)
+        old, new = calls[(self.leaf(N), self.leaf(N + 1))], calls[(self.leaf(N + 5), self.leaf(N + 6))]
+        self.assertEqual(old, {}, "a window of the old key, which has no setup, must run as before")
+        self.assertEqual({k: new[k] for k in ("ZISK_DIR", "ZISK_HOME", "CZE_FOLD_AGG_TOML")}, {"ZISK_DIR": "/z/fold-3d62a222", "ZISK_HOME": "/z/home-3d62a222", "CZE_FOLD_AGG_TOML": "/z/agg.toml"})
+        self.assertTrue(new["PATH"].startswith("/z/fold-3d62a222/bin" + os.pathsep))
+        later = [env for (a, c), env in calls.items() if a.startswith("fold:") and env]
+        self.assertTrue(later, "the later folds of the window do not carry the setup")
+
+    def test_every_fold_of_a_window_has_one_setup(self):
+        self.folded(self.SETUPS)
+        window2 = [call for call in self.fold.calls if call[1] in {self.leaf(N + i) for i in range(6, 12)} or call[0] == self.leaf(N + 5)]
+        self.assertTrue(window2 and all(call[2].get("ZISK_DIR") == "/z/fold-3d62a222" for call in window2))
+        window1 = [call for call in self.fold.calls if call not in window2]
+        self.assertTrue(window1 and all("ZISK_DIR" not in call[2] for call in window1))
+
+    def test_with_no_mapping_the_fold_command_runs_as_today(self):
+        for setups in (None, {}, {"ffff0000": self.SETUPS["3d62a222"]}):
+            self.fold.calls.clear()
+            self.canton = FakeCanton()
+            calls = self.folded(setups)
+            self.assertTrue(calls and all(env == {} for env in calls.values()), (setups, calls))
+
+    def test_the_lock_and_the_setup_go_together(self):
+        self.canton.keys = [KEY, self.K2]
+        self.canton.add(12, step=1)
+        self.clock.t = TS0 + 10
+        c = self.make(backfill=20, fold_setups=cp.parse_fold_setups(self.SETUPS), lock=self.dir / "prover.lock")
+        c.pass_()
+        self.grow(c, 2)
+        env = [e for _, _, e in self.fold.calls if "ZISK_DIR" in e][0]
+        self.assertEqual(env["CZE_PROVER_LOCK"], str(self.dir / "prover.lock"))
+
+    def test_the_setup_file(self):
+        f = self.dir / "setups.json"
+        f.write_text(json.dumps({"0x3D62A222": {"zisk_dir": "/z/a", "agg_toml": "/z/agg.toml"}, "ab" * 32: {"bin_dir": "/b"}}))
+        got = cp.load_fold_setups(str(f))
+        self.assertEqual(got["3d62a222"], {"ZISK_DIR": "/z/a", "ZISK_HOME": "/z/a", "CZE_FOLD_AGG_TOML": "/z/agg.toml"}, "the home defaults to the zisk dir")
+        self.assertEqual(got["ab" * 32], {"PATH": "/b"})
+        self.assertEqual(cp.load_fold_setups(""), {})
+        for text in ("not json", "[]", json.dumps({"3d62": {"zisk_dir": "/a"}}), json.dumps({"3d62a222": {}}), json.dumps({"3d62a222": {"zisk_dir": "/a", "other": "x"}}),
+                     json.dumps({"3d62a222": {"zisk_dir": 5}}), json.dumps({"zzzzzzzz": {"zisk_dir": "/a"}})):
+            f.write_text(text)
+            with self.assertRaises(ValueError, msg=text):
+                cp.load_fold_setups(str(f))
+        with self.assertRaises(ValueError):
+            cp.load_fold_setups(str(self.dir / "missing.json"))
+
+    def test_a_longer_key_wins_over_a_prefix(self):
+        setups = cp.parse_fold_setups({"3d62a222": {"zisk_dir": "/short"}, "3d62a222" + "00" * 28: {"zisk_dir": "/full"}})
+        self.assertEqual(cp.setup_for(setups, self.K2)["ZISK_DIR"], "/full")
+        self.assertIsNone(cp.setup_for(setups, {**self.K2, "programVK": "44" * 32}))
+
+    def run_main(self, argv, setups=None, **env):
+        e = {"CZE_LEDGER_USER": "u", "CZE_BUILDER_PARTY": "builder::1220" + "ab" * 32, **env}
+        saved = dict(os.environ)
+        os.environ.pop("CZE_FOLD_SETUPS", None)
+        os.environ.update(e)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(saved)))
+        made = {}
+        class Fake:
+            def __init__(me, *a, **k):
+                made.update(k)
+            def pass_(me):
+                pass
+        orig = cp.Checkpointer
+        cp.Checkpointer = Fake
+        try:
+            with redirect_stderr(io.StringIO()):
+                code = cp.main(["once", "--fold-cmd", "x", "--archive-put-cmd", "y", "--work-dir", str(self.dir / "w"), *argv])
+        finally:
+            cp.Checkpointer = orig
+        return code, made
+
+    def test_main_hands_the_setups_and_the_wait_to_the_checkpointer(self):
+        f = self.dir / "setups.json"
+        f.write_text(json.dumps(self.SETUPS))
+        code, made = self.run_main(["--unknown-wait", "7"], CZE_FOLD_SETUPS=str(f))
+        self.assertEqual(code, 0)
+        self.assertEqual(made["unknown_wait"], 7)
+        self.assertEqual(made["fold_setups"], cp.parse_fold_setups(self.SETUPS))
+        code, made = self.run_main([])
+        self.assertEqual((made["unknown_wait"], made["fold_setups"]), (cp.UNKNOWN_WAIT, {}))
+
+    def test_a_negative_wait_stops_the_start(self):
+        code, made = self.run_main(["--unknown-wait", "-1"])
+        self.assertEqual((code, made), (1, {}))
+
+    def test_a_bad_setup_file_stops_the_start(self):
+        f = self.dir / "bad.json"
+        f.write_text("{")
+        saved = dict(os.environ)
+        os.environ.update({"CZE_LEDGER_USER": "u", "CZE_BUILDER_PARTY": "builder::1220" + "ab" * 32})
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(saved)))
+        err = io.StringIO()
+        with redirect_stderr(err):
+            code = cp.main(["once", "--fold-cmd", "x", "--archive-put-cmd", "y", "--fold-setups", str(f), "--work-dir", str(self.dir / "w")])
+        self.assertEqual(code, 1)
+        self.assertIn("--fold-setups", err.getvalue())
 
 
 VECTORS = json.loads((HERE.parents[1] / "fold/vectors/acc-v1.json").read_text())

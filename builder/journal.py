@@ -72,6 +72,7 @@ class Attempt:
         self.cut_written = self.closed = False   # closed: the attempt has its last line (answered, skipped or failed)
         self.stage = "cut"
         self.number: int | None = None   # the block's number, once the cut has it
+        self.head_read: tuple | None = None   # (seconds, "commit" or "search"): how the chain contract the Advance names was read, and how long it took
 
     def now(self) -> float:
         """The journal's clock now: what a fact is stamped with when it is written down later (`event(..., at=)`)."""
@@ -84,12 +85,16 @@ class Attempt:
         if self.journal is not None:
             self.journal.event(name, at=at, attempt=self.seq, **fields)
 
+    def head_fields(self) -> dict:
+        """`head_read_s` and `head_source` of the `cut` and `submitted` lines: none while no head has been read (a block cut on a block in flight reads none at its cut)."""
+        return {} if self.head_read is None else {"head_read_s": self.head_read[0], "head_source": self.head_read[1]}
+
     def cut(self, number: int | None) -> None:
         """The decision to build, written once the number is known (it is Canton's head plus one)."""
         self.number = number if number is not None else self.number
         if not self.cut_written:
             self.cut_written = True
-            self.event("cut", number=number, **self.fields)
+            self.event("cut", number=number, **self.fields, **self.head_fields())
 
     def failed(self, reason: str, error: BaseException | None = None) -> None:
         """The attempt ended before Canton was asked, or the answer could not be used: reth, the ledger or the prover failed it. `error` is the exception, when it

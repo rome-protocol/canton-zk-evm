@@ -29,10 +29,11 @@ jobs:
       - uses: ./.github/actions/pinned-images
         with:
           images: NODE_BUILD_IMAGE NODE_RUNTIME_IMAGE RETH_IMAGE RETH_STOCK_IMAGE BUSYBOX_IMAGE
-      - name: The core crate's vectors are the file PINS records
+      - name: The core crate's vectors and edge vectors are the files PINS records
         run: |
           set -a; . ./PINS; set +a
           echo "$MLDSA_VECTORS_SHA256  guest/mldsa/vectors/mldsa.json" | sha256sum -c -
+          echo "$MLDSA_EDGES_SHA256  guest/mldsa/vectors/mldsa-edges.json" | sha256sum -c -
       - name: The libcrux check fails where a build script turns SIMD code on
         run: tests/libcrux_portable.sh
       - name: The lock files hold the real core crate, with the crate's own libcrux versions
