@@ -22,6 +22,20 @@ def libcrux_ml_dsa.types.MLDSASignature.new {SIZE : Std.Usize} (value : Array St
     Result (libcrux_ml_dsa.types.MLDSASignature SIZE) :=
   ok ⟨value⟩
 
+/-- `<Option<T> as PartialEq>::eq` (core/src/option.rs line 2441): two `None`, or two `Some` whose contents are equal by `T`'s `eq`.
+    Reached only through the derived `PartialEq` of `Settings`, which no theorem is about. -/
+def core.option.Option.Insts.CoreCmpPartialEqOption.eq {T : Type _} (cmpPartialEqInst : core.cmp.PartialEq T T) :
+    Option T → Option T → Result Bool
+  | none, none => ok true
+  | some a, some b => cmpPartialEqInst.eq a b
+  | _, _ => ok false
+
+/-- `<Option<T> as Debug>::fmt` (core/src/option.rs line 592): formatting only. Modelled as Aeneas's library models its own `Debug`
+    helpers (`Aeneas/Std/Core/Fmt.lean`): it returns `Ok` and the formatter. Reached only through the derived `Debug` of `Settings`. -/
+def core.option.Option.Insts.CoreFmtDebug.fmt {T : Type _} (fmtDebugInst : core.fmt.Debug T) :
+    Option T → core.fmt.Formatter → Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter) :=
+  fun _ f => ok (core.result.Result.Ok (), f)
+
 namespace Libcrux
 
 instance : Inhabited (core.result.Result Unit libcrux_ml_dsa.types.VerificationError) := ⟨.Ok ()⟩
@@ -34,6 +48,10 @@ opaque verify44 : Array Std.U8 1312#usize → Slice Std.U8 → Slice Std.U8 → 
 
 /-- ML-DSA-65 `Verify(pk, message, context, signature)` of libcrux-ml-dsa 0.0.12 (src/ml_dsa_65.rs line 279). Same terms as `verify44`. -/
 opaque verify65 : Array Std.U8 1952#usize → Slice Std.U8 → Slice Std.U8 → Array Std.U8 3309#usize →
+  core.result.Result Unit libcrux_ml_dsa.types.VerificationError
+
+/-- ML-DSA-87 `Verify(pk, message, context, signature)` of libcrux-ml-dsa 0.0.12 (src/ml_dsa_87.rs line 279). Same terms as `verify44`. -/
+opaque verify87 : Array Std.U8 2592#usize → Slice Std.U8 → Slice Std.U8 → Array Std.U8 4627#usize →
   core.result.Result Unit libcrux_ml_dsa.types.VerificationError
 
 end Libcrux
@@ -51,3 +69,10 @@ def libcrux_ml_dsa.ml_dsa_65.verify
     (sig : libcrux_ml_dsa.types.MLDSASignature 3309#usize) :
     Result (core.result.Result Unit libcrux_ml_dsa.types.VerificationError) :=
   ok (Libcrux.verify65 vk.value message context sig.value)
+
+/-- `libcrux_ml_dsa::ml_dsa_87::verify`: as `ml_dsa_44::verify`, for ML-DSA-87. -/
+def libcrux_ml_dsa.ml_dsa_87.verify
+    (vk : libcrux_ml_dsa.types.MLDSAVerificationKey 2592#usize) (message context : Slice Std.U8)
+    (sig : libcrux_ml_dsa.types.MLDSASignature 4627#usize) :
+    Result (core.result.Result Unit libcrux_ml_dsa.types.VerificationError) :=
+  ok (Libcrux.verify87 vk.value message context sig.value)
