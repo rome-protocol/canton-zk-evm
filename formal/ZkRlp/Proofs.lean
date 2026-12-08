@@ -256,7 +256,7 @@ theorem header_at_loop0_spec (b : Slice Std.U8) (p size : Std.Usize) (hsz : size
       simp only [hle', if_false, WP.spec_ok]
       have : i.val - 1 = size.val := by omega
       rw [hv, this]
-  · simp
+  · simp <;> rfl
 
 set_option maxRecDepth 100000 in
 theorem header_at_loop1_spec (b : Slice Std.U8) (p size : Std.Usize) (hsz : size.val ≤ 8)
@@ -285,7 +285,7 @@ theorem header_at_loop1_spec (b : Slice Std.U8) (p size : Std.Usize) (hsz : size
       simp only [hle', if_false, WP.spec_ok]
       have : i.val - 1 = size.val := by omega
       rw [hv, this]
-  · simp
+  · simp <;> rfl
 
 
 theorem drop_cons_of_lt (l : List Nat) (p : Nat) (h : p < l.length) : l.drop p = l[p] :: l.drop (p + 1) := by
@@ -322,6 +322,7 @@ theorem header_at_spec (b : Slice Std.U8) (p limit : Std.Usize) (hl : limit.val 
       · have h2 : first ≤ 183#u8 := by simpa [UScalar.le_equiv] using hB
         simp only [h2, if_true]
         step*
+        trace_state
         simp [hdl, hA, hB, hav]
         omega
       · have h2 : ¬ first ≤ 183#u8 := by simpa [UScalar.le_equiv] using hB
@@ -330,14 +331,38 @@ theorem header_at_spec (b : Slice Std.U8) (p limit : Std.Usize) (hl : limit.val 
         · have h3 : first ≤ 191#u8 := by simpa [UScalar.le_equiv] using hC
           simp only [h3, if_true]
           step*
+          have hsizev : size.val = first.val - 183 := by
+            rw [size_post]; simp [UScalar.cast_val_eq, long_post]; scalar_tac
+          have hsz8 : size.val ≤ 8 := by omega
+          rename_i hnlt
+          have hnlt' : ¬ i1.val < i2.val := by simpa [UScalar.lt_equiv] using hnlt
+          have hp' : p.val + 1 + size.val ≤ b.length := by omega
+          refine WP.spec_bind (header_at_loop0_spec b p size hsz8 hp') ?_
+          intro len hlen
+          step*
+          have hgt : first > 191#u8 ↔ 191 < first.val := by simp [UScalar.lt_equiv]
+          simp [hdl, hA, hB, hC, hav, hsizev, hlen, hgt]
           sorry
+
         · have h3 : ¬ first ≤ 191#u8 := by simpa [UScalar.le_equiv] using hC
           simp only [h3, if_false]
           by_cases hD : first.val ≥ 248
           · have h4 : first ≥ 248#u8 := by simpa [UScalar.le_equiv] using hD
             simp only [h4, if_true]
             step*
+            have hsizev : size.val = first.val - 247 := by
+              rw [size_post]; simp [UScalar.cast_val_eq, long_post]; scalar_tac
+            have hsz8 : size.val ≤ 8 := by omega
+            rename_i hnlt
+            have hnlt' : ¬ i1.val < i2.val := by simpa [UScalar.lt_equiv] using hnlt
+            have hp' : p.val + 1 + size.val ≤ b.length := by omega
+            refine WP.spec_bind (header_at_loop1_spec b p size hsz8 hp') ?_
+            intro len hlen
+            step*
+            have hgt : first > 191#u8 ↔ 191 < first.val := by simp [UScalar.lt_equiv]
+            simp [hdl, hA, hB, hC, hD, hav, hsizev, hlen, hgt]
             sorry
+
           · have h4 : ¬ first ≥ 248#u8 := by simpa [UScalar.le_equiv] using hD
             simp only [h4, if_false]
             step*
