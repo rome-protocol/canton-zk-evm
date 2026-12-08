@@ -595,4 +595,82 @@ theorem list_of_spec (items : Slice Std.U8) (h : items.length + 9 ≤ Std.Usize.
   unfold rlp.list_of
   exact with_length_spec 192#u8 items (Or.inr rfl) h
 
+
+/-! ## What reading an encoding gives -/
+
+open zk_rlp.Spec (isList payload hdrLen IsView)
+
+theorem payload_length_lt {x : Item} (hf : Fits x) : (payload x).length < 2 ^ 64 := by
+  cases x with
+  | str s => exact hf
+  | list xs => exact hf.1
+
+/-- How an item is written: a byte below 0x80 as itself, anything else as a header and its payload. -/
+theorem enc_cases (x : Item) :
+    (∃ c, x = .str [c] ∧ c < 128 ∧ enc x = [c]) ∨
+    (enc x = lenHeader (if isList x then 192 else 128) (payload x).length ++ payload x) := by
+  cases x with
+  | str s =>
+    by_cases hs : ∃ c, s = [c] ∧ c < 128
+    · obtain ⟨c, rfl, hc⟩ := hs
+      left; exact ⟨c, rfl, hc, by simp [enc, encStr, hc]⟩
+    · right
+      have : ∀ c, s = [c] → 128 ≤ c := by
+        intro c hc; by_contra h; exact hs ⟨c, hc, by omega⟩
+      simp [enc, encStr_eq this, isList, payload]
+  | list xs =>
+    right
+    simp [enc, isList, payload]
+
+theorem hdl_enc (x : Item) (hf : Fits x) (rest : List Nat) (avail : Nat) (hav : (enc x).length ≤ avail) :
+    hdl (enc x ++ rest) avail = some (isList x, hdrLen x, (payload x).length) := by
+  have h64 := payload_length_lt hf
+  rcases enc_cases x with ⟨c, rfl, hc, he⟩ | he
+  · rw [he] at hav ⊢
+    simp only [List.singleton_append, List.length_singleton] at hav ⊢
+    have : hdrLen (.str [c]) = 0 := by simp [hdrLen, he, payload]
+    rw [this]
+    simp [hdl, show avail ≠ 0 by omega, hc, isList, payload]
+  · have hhd : hdrLen x = (lenHeader (if isList x then 192 else 128) (payload x).length).length := by
+      simp only [hdrLen]; rw [he]; simp
+    have hav' : (lenHeader (if isList x then 192 else 128) (payload x).length).length ≤ avail := by
+      have := congrArg List.length he
+      simp at this
+      omega
+    rw [he, List.append_assoc, hdl_enc_hdr (by cases isList x <;> simp) h64 _ avail hav', hhd]
+    cases isList x <;> simp
+
+theorem hdl_trunc (x : Item) (hl : (enc x).length < 2 ^ 64) {k : Nat} (hk : k < (enc x).length) :
+    hdl ((enc x).take k) k = none ∨
+    (∃ n, hdl ((enc x).take k) k = some (isList x, hdrLen x, (payload x).length) ∧ k < hdrLen x + (payload x).length) := by
+  sorry
+
+theorem read_enc (x : Item) (hf : Fits x) (b : Slice Std.U8) (rest : List Nat) (hb : bs b.val = enc x ++ rest) :
+    rlp.read b ⦃ r => ∃ it, r = some it ∧ IsView it x 0 ⦄ := by
+  unfold rlp.read
+  step as ⟨len, len_post⟩
+  have hlen : len.val = b.length := by simp [len_post]
+  refine WP.spec_mono (read_at_spec b 0#usize len (by simp [hlen])) ?_
+  intro r hr
+  have hbl : (bs b.val).length = b.length := by simp [bs]
+  have hlt : (enc x).length ≤ b.length := by rw [← hbl, hb]; simp
+  have hh := hdl_enc x hf rest (len.val - 0) (by simp [hlen]; omega)
+  have hlen' : (enc x).length = hdrLen x + (payload x).length := by
+    have : (payload x).length ≤ (enc x).length := by
+      rcases enc_cases x with ⟨c, rfl, hc, he⟩ | he
+      · simp [he, payload]
+      · rw [he]; simp
+    simp [hdrLen]; omega
+  simp only [readL, show (0#usize).val = 0 from rfl, Nat.zero_add, Nat.sub_zero] at hr
+  rw [show (bs b.val).drop 0 = enc x ++ rest by simp [hb]] at hr
+  rw [hlen] at hr
+  rw [hh] at hr
+  simp only [] at hr
+  rw [if_pos (by omega)] at hr
+  obtain ⟨it, hit, hv⟩ := Option.map_eq_some_iff.mp hr
+  refine ⟨it, hit, ?_⟩
+  simp only [viewOf, Prod.mk.injEq] at hv
+  obtain ⟨h1, h2, h3, h4⟩ := hv
+  refine ⟨h1, by simpa using h2, by simpa using h3, by simp at h4 ⊢; omega⟩
+
 end zk_rlp.Proof
