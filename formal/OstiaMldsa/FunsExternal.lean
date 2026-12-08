@@ -22,6 +22,10 @@ def libcrux_ml_dsa.types.MLDSASignature.new {SIZE : Std.Usize} (value : Array St
     Result (libcrux_ml_dsa.types.MLDSASignature SIZE) :=
   ok ⟨value⟩
 
+-- The two models below are in the namespace of the crate: the sidecar's translation asks for the same two functions, and the pinned statements of both
+-- targets are loaded together (`Challenge.lean`), where one root name cannot be declared twice. The translation resolves the names inside `namespace ostia_mldsa`.
+namespace ostia_mldsa
+
 /-- `<Option<T> as PartialEq>::eq` (core/src/option.rs line 2441): two `None`, or two `Some` whose contents are equal by `T`'s `eq`.
     Reached only through the derived `PartialEq` of `Settings`, which no theorem is about. -/
 def core.option.Option.Insts.CoreCmpPartialEqOption.eq {T : Type _} (cmpPartialEqInst : core.cmp.PartialEq T T) :
@@ -35,6 +39,8 @@ def core.option.Option.Insts.CoreCmpPartialEqOption.eq {T : Type _} (cmpPartialE
 def core.option.Option.Insts.CoreFmtDebug.fmt {T : Type _} (fmtDebugInst : core.fmt.Debug T) :
     Option T → core.fmt.Formatter → Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter) :=
   fun _ f => ok (core.result.Result.Ok (), f)
+
+end ostia_mldsa
 
 namespace Libcrux
 

@@ -351,7 +351,8 @@ transaction that created it).
   wrappers of `[u8; SIZE]` they are (`TypesExternal.lean`). The crate's ACVP and differential tests and the fuzz run below cover `verify` itself, libcrux's own proofs do not (see below).
 - **`u64::saturating_mul`**, which Aeneas's library does not model, is modelled in `FunsExternal.lean` as Aeneas models `saturating_add`.
 - **`Option<T>`'s `PartialEq::eq` and `Debug::fmt`**, which the derived traits of `Settings` call for its `Option<Level87>` field, are modelled in
-  `FunsExternal.lean` (equal contents, and no output, as Aeneas models its own `Debug` helpers). No decision of the crate calls either.
+  `FunsExternal.lean` (equal contents, and no output, as Aeneas models its own `Debug` helpers), in the namespace `ostia_mldsa` because the sidecar's translation asks for the same two
+  functions and `Challenge.lean` loads both targets, where one name cannot be declared twice. No decision of the crate calls either.
 - **The models of the Rust standard library in Aeneas's Lean library** (`saturating_add`, `saturating_sub`, `div_ceil`, `split_at`,
   `TryFrom<&[u8]>` for arrays, the integer casts, `Option::ok_or`, `?`), the **translation** by Charon and Aeneas, and the **Lean kernel**.
   Charon reads each proved file as its own pinned nightly rustc sees it in one configuration (no features, the dev profile, for the host), not as the node's, the sidecar's, the guest's or the
