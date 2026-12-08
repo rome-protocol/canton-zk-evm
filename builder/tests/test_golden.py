@@ -22,6 +22,7 @@ REGENERATE = os.environ.get("GOLDEN_REGENERATE") == "1"
 # record and its value becomes "<key>": the record still shows that the field was there. Nothing else is ignored.
 VOLATILE_KEYS = {
     "seconds",           # how long a step took (journal lines)
+    "head_read_s",       # how long the read of Canton's head took (the `cut` and `submitted` lines)
     "proveSeconds", "advanceSeconds",   # how long the prover and Advance took (reports)
 }
 VOLATILE_PATTERNS = [   # text that differs from run to run, inside any string

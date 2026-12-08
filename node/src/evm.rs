@@ -377,4 +377,118 @@ mod tests {
             assert_eq!(tracker.remaining(), 0, "vector {i}: an out-of-gas call spends all its gas");
         }
     }
+
+    const EDGES: &str = include_str!("../../guest/mldsa/vectors/mldsa-edges.json");
+
+    fn num(v: &serde_json::Value) -> u64 {
+        v.as_str().unwrap().parse().unwrap()
+    }
+
+    /// The provider of the node's EVM (`configure_evm`'s), with the row's settings, at a block time when every level the settings carry is served:
+    /// the way the node runs it.
+    fn provider(row: &serde_json::Value) -> MlDsaPrecompiles {
+        let st = &row["settings"];
+        let settings = Settings {
+            time: T,
+            base44: num(&st["base44"]),
+            base65: num(&st["base65"]),
+            per_word: num(&st["perWord"]),
+            // "base87": null is a setting with no ML-DSA-87
+            l87: st["base87"].as_str().map(|b| Level87 { time87: T87, base87: b.parse().unwrap() }),
+        };
+        MlDsaPrecompiles {
+            inner: CachedPrecompileProvider::new(Precompiles::base(SPEC), PrecompileCacheMap::default(), SPEC, PrecompileCachePolicy::All, false),
+            served: served_at(&settings, T87),
+            settings,
+        }
+    }
+
+    fn evm() -> Evm<'static, BaseEvmTypes> {
+        Evm::<BaseEvmTypes>::new(SPEC, BlockEnv::<BaseEvmTypes>::default(), TxRegistry::new(), InMemoryDB::default(), NoPrecompiles::default())
+    }
+
+    fn row_address(row: &serde_json::Value) -> (u8, Address) {
+        let addr = u8::from_str_radix(row["addr"].as_str().unwrap().trim_start_matches("0x"), 16).unwrap();
+        (addr, Address::with_last_byte(addr))
+    }
+
+    /// One call through the provider's `execute`: its answer and the gas left.
+    fn call(provider: &mut MlDsaPrecompiles, address: Address, input: Vec<u8>, gas: u64) -> (Option<Result<PrecompileOutput, PrecompileError>>, u64) {
+        let mut tracker = GasTracker::new(gas);
+        let got = provider.execute(&mut evm(), &message(address, input, gas), &mut tracker);
+        (got, tracker.remaining())
+    }
+
+    // vectors/mldsa-edges.json is written by the Lean spec (formal/): the answer of every `run` row, through the node's provider.
+    #[test]
+    fn every_edge_run_row_is_served_as_the_spec_says() {
+        let doc: serde_json::Value = serde_json::from_str(EDGES).unwrap();
+        let rows = doc["run"].as_array().unwrap();
+        assert!(rows.len() >= 100);
+        let (mut served, mut unknown) = (0, 0);
+        for (i, row) in rows.iter().enumerate() {
+            let (addr, address) = row_address(row);
+            let mut p = provider(row);
+            let (len, limit) = (num(&row["len"]) as usize, num(&row["gasLimit"]));
+            match row["result"].as_str().unwrap() {
+                "UnknownAddress" => {
+                    // Not ours: the stock provider's call. The stock set has 0x11 (and nothing at 0x00, 0x14, 0x15 and 0xff), and the node adds nothing there,
+                    // 0x14 with no ML-DSA-87 in the settings included.
+                    unknown += 1;
+                    assert!(!p.ours(&address), "row {i}");
+                    assert_eq!(p.contains(&address), p.inner.contains(&address), "row {i}");
+                    if !p.inner.contains(&address) {
+                        assert!(call(&mut p, address, vec![0; len], limit).0.is_none(), "row {i}: {row}");
+                    }
+                }
+                "OutOfGas" => {
+                    served += 1;
+                    let (got, left) = call(&mut p, address, vec![0; len], limit);
+                    assert!(matches!(got.expect("served"), Err(PrecompileError::Halt(PrecompileHalt::OutOfGas))), "row {i}: {row}");
+                    assert_eq!(left, 0, "row {i}: an out-of-gas call spends all its gas");
+                }
+                "ok" => {
+                    served += 1;
+                    let (got, left) = call(&mut p, address, vec![0; len], limit);
+                    let out = got.expect("served").unwrap_or_else(|e| panic!("row {i}: {e:?} {row}"));
+                    assert_eq!(left, limit - num(&row["gas"]), "row {i}: gas, addr {addr:#x}");
+                    match row["output"].as_str().unwrap() {
+                        "word0or1" => assert!(out.bytes()[..31] == [0; 31] && out.bytes()[31] <= 1 && out.bytes().len() == 32, "row {i}: {row}"),
+                        w => assert_eq!(out.bytes().iter().map(|b| format!("{b:02x}")).collect::<String>(), w, "row {i}: {row}"),
+                    }
+                }
+                r => panic!("row {i}: unknown result {r}"),
+            }
+        }
+        assert!(served >= 40 && unknown >= 40, "served {served}, unknown {unknown}");
+    }
+
+    // The `gas` rows too, as far as an input fits in memory: exactly the spec's gas passes and spends exactly it, one less is out of gas.
+    #[test]
+    fn every_edge_gas_row_is_charged_as_the_spec_says() {
+        let doc: serde_json::Value = serde_json::from_str(EDGES).unwrap();
+        let rows = doc["gas"].as_array().unwrap();
+        assert!(rows.len() >= 200);
+        let mut checked = 0;
+        for (i, row) in rows.iter().enumerate() {
+            let (_, address) = row_address(row);
+            let len = num(&row["len"]);
+            let mut p = provider(row);
+            if !p.ours(&address) || len > 1 << 20 {
+                continue;
+            }
+            checked += 1;
+            let want = num(&row["gas"]);
+            let (got, left) = call(&mut p, address, vec![0; len as usize], want);
+            let out = got.expect("served").unwrap_or_else(|e| panic!("row {i}: {e:?} {row}"));
+            assert_eq!(out.bytes().len(), 32, "row {i}");
+            assert_eq!(left, 0, "row {i}: the gas is exactly the spec's");
+            if want > 0 {
+                let (got, left) = call(&mut p, address, vec![0; len as usize], want - 1);
+                assert!(matches!(got.expect("served"), Err(PrecompileError::Halt(PrecompileHalt::OutOfGas))), "row {i}: {row}");
+                assert_eq!(left, 0, "row {i}");
+            }
+        }
+        assert!(checked >= 70, "checked {checked}");
+    }
 }

@@ -269,4 +269,99 @@ mod tests {
         }
         assert!(valid > 10, "the file holds valid signatures: the check is not a stand-in");
     }
+
+    const EDGES: &str = include_str!("../../../../../mldsa/vectors/mldsa-edges.json");
+
+    fn num(v: &serde_json::Value) -> u64 {
+        v.as_str().unwrap().parse().unwrap()
+    }
+
+    fn row_settings(row: &serde_json::Value) -> Settings {
+        let st = &row["settings"];
+        Settings {
+            time: T,
+            base44: num(&st["base44"]),
+            base65: num(&st["base65"]),
+            per_word: num(&st["perWord"]),
+            // "base87": null is a setting with no ML-DSA-87
+            l87: st["base87"].as_str().map(|b| Level87 { time87: T87, base87: b.parse().unwrap() }),
+        }
+    }
+
+    fn row_addr(row: &serde_json::Value) -> u8 {
+        u8::from_str_radix(row["addr"].as_str().unwrap().trim_start_matches("0x"), 16).unwrap()
+    }
+
+    fn edges() -> serde_json::Value {
+        use sha2::{Digest, Sha256};
+        let sha: String = Sha256::digest(EDGES).iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(sha, pinned("MLDSA_EDGES_SHA256"), "the edge vectors file is not the one PINS records");
+        serde_json::from_str(EDGES).unwrap()
+    }
+
+    // vectors/mldsa-edges.json is written by the Lean spec (formal/): every `run` row through the call the precompile makes, and, for the
+    // addresses the factory does not serve, through the factory's EVM.
+    #[test]
+    fn every_edge_run_row_is_served_as_the_spec_says() {
+        let doc = edges();
+        let rows = doc["run"].as_array().unwrap();
+        assert!(rows.len() >= 100);
+        let (mut served, mut unknown) = (0, 0);
+        for (i, row) in rows.iter().enumerate() {
+            let (addr, s, len, limit) = (row_addr(row), row_settings(row), num(&row["len"]) as usize, num(&row["gasLimit"]));
+            let input = vec![0u8; len];
+            let got = call(addr, &s, &input, limit, 3);
+            match row["result"].as_str().unwrap() {
+                "UnknownAddress" => {
+                    unknown += 1;
+                    assert!(got.is_err(), "row {i}: {row}");
+                    // The factory adds nothing at this address, at a time when every level the settings carry is served: the EVM has what the stock one has.
+                    let stock = EthEvmFactory::default().create_evm(EmptyDB::default(), env_at(U256::from(T87)));
+                    let ours = OstiaGuestFactory::new(Some(s)).create_evm(EmptyDB::default(), env_at(U256::from(T87)));
+                    let a = Address::with_last_byte(addr);
+                    assert_eq!(stock.precompiles().get(&a).is_some(), ours.precompiles().get(&a).is_some(), "row {i}: {row}");
+                }
+                "OutOfGas" => {
+                    served += 1;
+                    assert_eq!(got.unwrap(), PrecompileOutput::halt(PrecompileHalt::OutOfGas, 3), "row {i}: {row}");
+                }
+                "ok" => {
+                    served += 1;
+                    let ok = got.unwrap_or_else(|e| panic!("row {i}: {e:?} {row}"));
+                    let want_gas = num(&row["gas"]);
+                    match row["output"].as_str().unwrap() {
+                        "word0or1" => assert!(ok.bytes.len() == 32 && ok.bytes[..31] == [0; 31] && ok.bytes[31] <= 1, "row {i}: {row}"),
+                        w => assert_eq!(alloy_primitives::hex::encode(&ok.bytes), w, "row {i}: {row}"),
+                    }
+                    assert_eq!(ok, PrecompileOutput::new(want_gas, ok.bytes.clone(), 3), "row {i}: {row}");
+                }
+                r => panic!("row {i}: unknown result {r}"),
+            }
+        }
+        assert!(served >= 40 && unknown >= 40, "served {served}, unknown {unknown}");
+    }
+
+    // The `gas` rows too, as far as an input fits in memory: exactly the spec's gas passes, one less halts out of gas.
+    #[test]
+    fn every_edge_gas_row_is_charged_as_the_spec_says() {
+        let doc = edges();
+        let rows = doc["gas"].as_array().unwrap();
+        assert!(rows.len() >= 200);
+        let mut checked = 0;
+        for (i, row) in rows.iter().enumerate() {
+            let (addr, s, len) = (row_addr(row), row_settings(row), num(&row["len"]));
+            if !ostia_mldsa::serves(addr, Some(&s), T87) || len > 1 << 20 {
+                continue;
+            }
+            checked += 1;
+            let (want, input) = (num(&row["gas"]), vec![0u8; len as usize]);
+            let ok = call(addr, &s, &input, want, 3).unwrap_or_else(|e| panic!("row {i}: {e:?} {row}"));
+            assert_eq!(ok, PrecompileOutput::new(want, ok.bytes.clone(), 3), "row {i}: {row}");
+            assert_eq!(ok.bytes.len(), 32, "row {i}");
+            if want > 0 {
+                assert_eq!(call(addr, &s, &input, want - 1, 3).unwrap(), PrecompileOutput::halt(PrecompileHalt::OutOfGas, 3), "row {i}: {row}");
+            }
+        }
+        assert!(checked >= 70, "checked {checked}");
+    }
 }

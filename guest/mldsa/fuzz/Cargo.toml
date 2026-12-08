@@ -1,0 +1,27 @@
+[package]
+name = "ostia-mldsa-fuzz"
+description = "Fuzz target of the ML-DSA precompile core: key, signature and message of any bytes, for the three parameter sets, never a panic."
+version = "0.0.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# Its own workspace, like the crate it fuzzes: cargo-fuzz builds it with a nightly toolchain, the crate does not need one.
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "=0.4.13"
+ostia-mldsa = { path = ".." }
+
+[[bin]]
+name = "verify"
+path = "fuzz_targets/verify.rs"
+test = false
+doc = false
+bench = false
+
+[profile.release]
+debug = 1
