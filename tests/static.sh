@@ -33,6 +33,15 @@ for k in FORMAL_LEAN_LINUX_AMD64_SHA256 FORMAL_AENEAS_LINUX_AMD64_SHA256; do [[ 
 [ "$(cat "$ROOT/formal/lean-toolchain")" = "leanprover/lean4:v${FORMAL_LEAN_VERSION:-}" ] || fail "formal/lean-toolchain is not FORMAL_LEAN_VERSION"
 grep -qF "rev = \"$FORMAL_AENEAS_COMMIT\"" "$ROOT/formal/lakefile.toml" || fail "formal/lakefile.toml does not require Aeneas at FORMAL_AENEAS_COMMIT"
 (cd "$ROOT" && sha256sum -c --quiet formal/OstiaMldsa/SOURCE) || fail "guest/mldsa/src/lib.rs changed: translate it again and redo the proof (formal/README.md)"
+# The files a reviewer reads (the spec, the two models of what the proof does not cover, the allowed axioms) are pinned by SHA-256, so a change to any of them is a visible change to formal/OstiaMldsa/TRUSTED.
+(cd "$ROOT" && sha256sum -c --quiet formal/OstiaMldsa/TRUSTED) || fail "a trusted Lean file changed: the reviewer must read it again, then update formal/OstiaMldsa/TRUSTED (formal/README.md)"
+[ "$(sed 's/^[0-9a-f]*  //' "$ROOT/formal/OstiaMldsa/TRUSTED" | tr '\n' ' ')" = "formal/OstiaMldsa/Spec.lean formal/OstiaMldsa/TypesExternal.lean formal/OstiaMldsa/FunsExternal.lean formal/OstiaMldsa/axioms.txt " ] || fail "formal/OstiaMldsa/TRUSTED must list exactly Spec.lean, TypesExternal.lean, FunsExternal.lean and axioms.txt"
+# The two vector files that the node and the guest adapters replay: each is the file PINS records.
+for pair in MLDSA_VECTORS_SHA256:mldsa.json MLDSA_EDGES_SHA256:mldsa-edges.json; do
+  var=${pair%%:*}; f=$ROOT/guest/mldsa/vectors/${pair##*:}
+  [[ ${!var:-} =~ ^[0-9a-f]{64}$ ]] || fail "$var is missing from PINS or is not a SHA-256"
+  [ "$(sha256sum "$f" | cut -d' ' -f1)" = "${!var}" ] || fail "guest/mldsa/vectors/${pair##*:} is not the file PINS records ($var)"
+done
 # What prover/install.sh installs is pinned by content: the installer, the toolchain, the release binaries and the proving key by SHA-256,
 # every file the key unpacks to by a list, our PLONK key by the SHA-256 of its five files, the Node packages it is built with
 # by a tree digest, and the ptau it is built on by its published blake2b-512 and a SHA-256.
