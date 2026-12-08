@@ -42,7 +42,7 @@ FORMAL_AENEAS_LINUX_AMD64_SHA256=29b36e7105413024152b041050c3d9e5e0e6059ff0ca617
 FORMAL_CHARON_COMMIT=e24d723784bbaf54f33165d3b50ef1fe056de168
 FORMAL_CHARON_RUST_TOOLCHAIN=nightly-2026-11-25
 # The call vectors of the account validator's key control: accounts/test/vectors/validator-authority.json, which formal/OstiaValidator/Vectors.lean writes from the Lean model
-# and accounts/test/Authority.t.sol replays against PqValidator. formal/check.sh writes it again and requires the committed file; tests/static.sh and accounts/check-pins.sh check this hash.
+# and accounts/test/Authority.t.sol replays against PqValidator. formal/check.sh writes it again and requires the committed file; tests/static.sh checks this hash.
 VALIDATOR_AUTHORITY_VECTORS_SHA256=da93383c608568073728695c2edea46eda8fc7c92fcba01259c387b8b6eed8c5
 ZISK_VERSION=1.4.0-alpha
 ZISK_COMMIT=64a1f1664184e76053686745d50c6b9aaa51b034

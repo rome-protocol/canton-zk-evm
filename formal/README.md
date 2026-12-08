@@ -191,7 +191,7 @@ In words:
 4. **Over any sequence.** An account whose address makes none of the calls keeps its entry (`run_untouched`), and its entry after a
    sequence is what its own calls alone give (`run_own_calls_only`).
 
-What ties the model to the contract: the contract has no other function that is not `view` or `pure` (`test_theOnlyStateChangingEntryPointsAreTheModelsThree`
+What ties the model to the contract: the contract has no other function that is not `view` or `pure`, and no `fallback` or `receive` (`test_theOnlyStateChangingEntryPointsAreTheModelsThree`
 reads the compiled ABI), `onUninstall` is `pure`, and the vectors. `OstiaValidator/Vectors.lean` writes `accounts/test/vectors/validator-authority.json`
 from `step`: 621 call sequences by three accounts (15 by hand, one call and every pair of calls from the empty state by two accounts, and 100
 runs of 7 calls drawn by a fixed generator over every call shape, including keys of the wrong length and pointers of five shapes). `accounts/test/Authority.t.sol` replays
@@ -199,11 +199,18 @@ every sequence against the compiled `PqValidator`, each call from its caller, an
 of the error), the key of each of the three accounts (installed or not, its hash, and the code of its pointer), and from the state diff of the call that
 every storage write is in the two slots of the caller's own `_keys` entry and that a revert wrote nothing that stayed. Changing the contract so
 that a call changes another account's key, skips a check, or removes a key fails that replay (checked on eight changes of the contract). A new
-function that writes fails the ABI test.
+function that is not `view` or `pure`, or a `fallback` or a `receive`, fails the ABI test.
 
 The model's one assumption beyond the contract: two keys are the same exactly when their keccak256 hashes are.
 
-What is **not** proven: the code of `PqValidator.sol` itself (there is no extraction of Solidity: the model is held to it by the vectors,
+The "succeeds exactly when" theorems (`install_ok_iff`, `replace_ok_iff`, `replace_pointer_ok_iff`) assume the call has enough gas. The model has no outcome for
+`MlDsa65.WriteFailed` (the contract's write of a key to a new contract failing) or for a call that runs out of gas; both revert, so they leave the state unchanged,
+but the theorems do not say when they happen.
+
+What is **not** proven: which key an account's first `onInstall` sets, and that only the account's own creation makes that call. The validator refuses a
+second install, so that first `onInstall` sets the account's key for good; which key it is, and that only the creation of the account makes that call, are the
+job of `PqAccountFactory`, `PqAccountProxy` (which clears Nexus's transient init flag) and Nexus's bootstrap, and none of the three is modelled here. Also not
+proven: the code of `PqValidator.sol` itself (there is no extraction of Solidity: the model is held to it by the vectors,
 which are a finite set); that the account's own checks (who may call `replaceKey` on the account: its ML-DSA signature or the recovery executor)
 are right; ML-DSA verification (the validator's `validateUserOp` and `isValidSignatureWithSender` are `view` and cannot write); and that a pointer's
 code is immutable after it is written (true under EIP-6780, on which the chain runs, where `SELFDESTRUCT` removes code only in the
