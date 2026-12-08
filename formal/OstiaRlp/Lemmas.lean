@@ -439,4 +439,140 @@ theorem enc_inj {x y : Item} (hx : Fits x) (hy : Fits y) (h : enc x = enc y) : x
   rw [h, dec_enc hy] at this
   exact (Option.some.inj this).symm
 
+
+/-! ## What is refused -/
+
+theorem dec_none_of_decs_none {b : List Nat} (h : decs b = none) : dec b = none := by simp [dec, h]
+
+theorem decs_none_of_hd_none {b : List Nat} (h : hd b = none) (hne : b ≠ []) : decs b = none := by
+  rw [decs_hd_none h, if_neg hne]
+
+theorem hd_long_none {c k : Nat} (hc : c = 183 ∨ c = 247) (hk : 1 ≤ k) (hk8 : k ≤ 8) (r : List Nat)
+    (hbad : r.length < k ∨ (r.take k).head? = some 0 ∨ val (r.take k) < 56) :
+    hd ((c + k) :: r) = none := by
+  rw [hd_cons]
+  rcases hc with rfl | rfl
+  · rw [if_neg (by omega), if_neg (by omega), if_pos (by omega)]
+    have : 183 + k - 183 = k := by omega
+    rw [this]
+    unfold hd.hdLong
+    rcases hbad with h | h | h
+    · rw [if_pos h]
+    · by_cases h1 : r.length < k
+      · rw [if_pos h1]
+      · rw [if_neg h1, if_pos h]
+    · by_cases h1 : r.length < k
+      · rw [if_pos h1]
+      · by_cases h2 : (r.take k).head? = some 0
+        · rw [if_neg h1, if_pos h2]
+        · rw [if_neg h1, if_neg h2, if_pos h]
+  · rw [if_neg (by omega), if_neg (by omega), if_neg (by omega), if_neg (by omega)]
+    have : 247 + k - 247 = k := by omega
+    rw [this]
+    unfold hd.hdLong
+    rcases hbad with h | h | h
+    · rw [if_pos h]
+    · by_cases h1 : r.length < k
+      · rw [if_pos h1]
+      · rw [if_neg h1, if_pos h]
+    · by_cases h1 : r.length < k
+      · rw [if_pos h1]
+      · by_cases h2 : (r.take k).head? = some 0
+        · rw [if_neg h1, if_pos h2]
+        · rw [if_neg h1, if_neg h2, if_pos h]
+
+theorem dec_rejects_leading_zero {c k : Nat} (hc : c = 183 ∨ c = 247) (hk : 1 ≤ k) (hk8 : k ≤ 8) (r : List Nat) :
+    dec ((c + k) :: 0 :: r) = none := by
+  apply dec_none_of_decs_none
+  apply decs_none_of_hd_none _ (by simp)
+  apply hd_long_none hc hk hk8
+  by_cases h : (0 :: r).length < k
+  · exact Or.inl h
+  · right; left
+    obtain ⟨j, rfl⟩ : ∃ j, k = j + 1 := ⟨k - 1, by omega⟩
+    simp
+
+theorem dec_rejects_nonminimal {c k : Nat} (hc : c = 183 ∨ c = 247) (hk : 1 ≤ k) (hk8 : k ≤ 8) (lb r : List Nat)
+    (hlb : lb.length = k) (h56 : val lb < 56) : dec ((c + k) :: (lb ++ r)) = none := by
+  apply dec_none_of_decs_none
+  apply decs_none_of_hd_none _ (by simp)
+  apply hd_long_none hc hk hk8
+  right; right
+  rw [← hlb]; simpa using h56
+
+theorem dec_rejects_single_byte_header {x : Nat} (hx : x < 128) (r : List Nat) : dec (129 :: x :: r) = none := by
+  apply dec_none_of_decs_none
+  have hh : hd (129 :: x :: r) = some (false, 1, 1) := by simp [hd]
+  rw [decs_hd_some hh]
+  have hlt : ¬ (129 :: x :: r).length < 1 + 1 := by simp
+  rw [if_neg hlt, if_neg (by simp)]
+  have : badSingle 1 (((129 :: x :: r).drop 1).take 1) = true := by simp [badSingle, hx]
+  rw [if_pos this]
+
+mutual
+theorem fits_of_enc_length : ∀ (x : Item), (enc x).length < 2 ^ 64 → Fits x
+  | .str s, h => by
+    show s.length < 2 ^ 64
+    have : s.length ≤ (enc (.str s)).length := by
+      unfold enc; unfold encStr
+      match s with
+      | [] => simp [lenHeader]; split <;> simp
+      | [x] => split <;> simp [lenHeader]
+      | a :: b :: t => simp
+    omega
+  | .list xs, h => by
+    have h1 : (encs xs).length < 2 ^ 64 := by
+      have : (encs xs).length ≤ (enc (.list xs)).length := by simp [enc]
+      omega
+    exact ⟨h1, fitsAll_of_encs_length xs h1⟩
+theorem fitsAll_of_encs_length : ∀ (xs : List Item), (encs xs).length < 2 ^ 64 → FitsAll xs
+  | [], _ => trivial
+  | x :: xs, h => by
+    rw [encs, List.length_append] at h
+    exact ⟨fits_of_enc_length x (by omega), fitsAll_of_encs_length xs (by omega)⟩
+end
+
+theorem dec_rejects_truncated {x : Item} (hf : Fits x) (hb : Bytes (enc x)) {k : Nat} (hk : k < (enc x).length) :
+    dec ((enc x).take k) = none := by
+  cases hd' : dec ((enc x).take k) with
+  | none => rfl
+  | some y =>
+    exfalso
+    have hbp : Bytes ((enc x).take k) := fun d hd'' => hb d (List.mem_of_mem_take hd'')
+    have hy := enc_of_dec hbp hd'
+    have hfy : Fits y := fits_of_enc_length y (by rw [hy]; simp; omega)
+    have h1 := decs_enc y hfy ((enc x).drop k)
+    rw [hy, List.take_append_drop] at h1
+    have h2 := decs_enc x hf []
+    rw [List.append_nil, decs_nil] at h2
+    rw [h2] at h1
+    cases hq : decs ((enc x).drop k) with
+    | none => rw [hq] at h1; simp at h1
+    | some zs =>
+      rw [hq] at h1
+      simp only [Option.map_some, Option.some.injEq, Option.map_some] at h1
+      have hbq : Bytes ((enc x).drop k) := fun d hd'' => hb d (List.mem_of_mem_drop hd'')
+      have h3 := encs_of_decs _ _ le_rfl hbq zs hq
+      have : zs = [] := by
+        injection h1 with _ h4
+        exact h4.symm
+      rw [this] at h3
+      have : ((enc x).drop k).length = 0 := by rw [← h3]; simp [encs]
+      simp at this; omega
+
+theorem dec_rejects_trailing {x : Item} (hf : Fits x) {b : List Nat} (hb : Bytes b) (hne : b ≠ []) :
+    dec (enc x ++ b) = none := by
+  cases hd' : decs b with
+  | none =>
+    have h1 := decs_enc x hf b
+    rw [hd'] at h1
+    simp [dec, h1]
+  | some zs =>
+    have h1 := decs_enc x hf b
+    rw [hd'] at h1
+    have h3 := encs_of_decs _ _ le_rfl hb zs hd'
+    cases zs with
+    | nil => exact absurd (by simpa [encs] using h3.symm) hne
+    | cons z zt => simp [dec, h1]
+
 end OstiaRlp
