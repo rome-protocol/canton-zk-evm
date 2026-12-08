@@ -14,7 +14,7 @@ import OstiaChain.Proofs
 #print axioms OstiaChain.link_recurrence
 #print axioms OstiaChain.chain_links
 #print axioms OstiaChain.chain_inj
-#print axioms OstiaChain.chain_inj_of_injective
+#print axioms OstiaChain.chain_inj_of_no_collision
 #print axioms OstiaChain.histories_agree
 #print axioms OstiaChain.histories_agree_same_chain
 #print axioms OstiaChain.window_iff

@@ -117,13 +117,15 @@ theorem chain_inj (hF : HashIsHex H) :
           · exact Or.inr (hc.mono (hashed_mono ia L x) (hashed_mono ib M y))
         · exact Or.inr ⟨_, hashed_last_mem ia L x, _, hashed_last_mem ib M y, e, h⟩
 
-/-- If the hash is injective, two chains with the same final link are the same chain. (The theorem above says which texts have to collide otherwise.) -/
-theorem chain_inj_of_injective (hF : HashIsHex H) (hinj : Function.Injective H) {xs ys : List Txt} {ia ib : Txt}
+/-- If no two different texts that the two chains hash share a hash, two chains with the same final link are the same chain. (An injective hash cannot be
+assumed: with 64-hex outputs, HashIsHex rules it out. This hypothesis can hold, and holds for SHA-256 unless a SHA-256 collision is found among these texts.) -/
+theorem chain_inj_of_no_collision (hF : HashIsHex H) {xs ys : List Txt} {ia ib : Txt}
     (hx : ∀ x ∈ xs, hex64 x = true) (hy : ∀ y ∈ ys, hex64 y = true) (hia : ia.head? = some 'o') (hib : ib.head? = some 'o')
+    (hnc : ¬ CollisionIn H (hashed H ia xs) (hashed H ib ys))
     (h : chain H (H ia) xs = chain H (H ib) ys) : xs = ys ∧ ia = ib := by
-  rcases chain_inj hF xs.length xs ys ia ib (Nat.le_refl _) hx hy hia hib h with h1 | ⟨a, _, b, _, hne, he⟩
+  rcases chain_inj hF xs.length xs ys ia ib (Nat.le_refl _) hx hy hia hib h with h1 | hc
   · exact h1
-  · exact absurd (hinj he) hne
+  · exact absurd hc hnc
 
 /-- Same seed: the same final link means the same blocks, or two different texts that the two chains hash have one hash. -/
 theorem chain_cancel (hF : HashIsHex H) {ia : Txt} (hia : ia.head? = some 'o') {xs ys : List Txt}

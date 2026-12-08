@@ -68,7 +68,7 @@ chain_model_lines() {
 }
 [[ ${ZK_CHAIN_SOURCE_SHA256:-} =~ ^[0-9a-f]{64}$ ]] || fail "ZK_CHAIN_SOURCE_SHA256 is missing from PINS or is not a SHA-256"
 [ "$(chain_model_lines | sha256sum | cut -d' ' -f1)" = "$ZK_CHAIN_SOURCE_SHA256" ] || fail "a line of daml/src/Zk/Chain.daml that formal/OstiaChain/Spec.lean models changed: check the model, the vectors and the proofs against the change, then set ZK_CHAIN_SOURCE_SHA256 in PINS to the SHA-256 of 'chain_model_lines' (formal/README.md)"
-[ "$(grep -c 'hashChain = ' "$ROOT/daml/src/Zk/Chain.daml")" = 3 ] && [ "$(grep -c 'ZkChain with' "$ROOT/daml/src/Zk/Chain.daml")" = 1 ] || fail "a new line of daml/src/Zk/Chain.daml makes a ZkChain or sets hashChain: check formal/OstiaChain/Spec.lean against the change (formal/README.md)"
+[ "$(grep -cE 'hashChain[[:space:]]*=([^=]|$)' "$ROOT/daml/src/Zk/Chain.daml")" = 3 ] && [ "$(grep -cE 'ZkChain[[:space:]]+with' "$ROOT/daml/src/Zk/Chain.daml")" = 1 ] || fail "a new line of daml/src/Zk/Chain.daml makes a ZkChain or sets hashChain: check formal/OstiaChain/Spec.lean against the change (formal/README.md)"
 # What prover/install.sh installs is pinned by content: the installer, the toolchain, the release binaries and the proving key by SHA-256,
 # every file the key unpacks to by a list, our PLONK key by the SHA-256 of its five files, the Node packages it is built with
 # by a tree digest, and the ptau it is built on by its published blake2b-512 and a SHA-256.

@@ -206,7 +206,7 @@ In words, for every state a chain can be in (`Reachable`: the state `ChainPropos
    statement (two different texts, any texts, with one hash) is always true of a hash with 256-bit outputs, so `... ∨ Collision` would prove nothing. The theorems end in
    `CollisionIn H A B` instead: some text of `A` and a different text of `B` have the same hash, where `A` and `B` are the texts the two chains actually hash, `hashed H input hashes`
    (the seed input, then for each block the previous link and the block's hash, one text after the other). For two chains over the real SHA-256 such a pair is a
-   SHA-256 collision that can be named and checked, and `chain_inj_of_injective` shows the other side: with an injective hash, the chains are equal. `HashIsHex H` (the hash is 64
+   SHA-256 collision that can be named and checked, and `chain_inj_of_no_collision` shows the other side: if no two different texts of the two chains share a hash, the chains are equal. (An injective hash cannot be assumed: a hash with 64-hex outputs is never injective.) `HashIsHex H` (the hash is 64
    lowercase hex digits, as `T.sha256` is) is a hypothesis of those theorems; the Daml test checks it for the hashes it makes.
 6. **The window check.** With the log `lg`, `Checkpoint` succeeds if and only if the other conditions hold (at least two blocks, as many as hashes, each 64 hex digits, the
    rest, the record is one of the chain's, at the window's last number) and the record's stored link is the link recomputed over the supplied hashes from the log's
