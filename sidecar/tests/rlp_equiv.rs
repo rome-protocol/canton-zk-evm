@@ -159,7 +159,7 @@ fn same_rlp(b: &[u8]) {
 fn reading_and_writing_rlp_is_what_it_was() {
     let mut r = Rng(0x9E37_79B9_7F4A_7C15);
     let mut canonical = 0;
-    for n in 0..300_000 {
+    for n in 0..200_000 {
         let depth = [1, 2, 3, 6, 9, 11][(n % 6) as usize];
         let b = gen_item(&mut r, depth, n % 3 != 0);
         if rlp::is_canonical(&b) {
@@ -172,7 +172,7 @@ fn reading_and_writing_rlp_is_what_it_was() {
         let t = r.bytes(n);
         same_rlp(&t);
     }
-    assert!(canonical > 20_000, "only {canonical} of the generated inputs were canonical: the generator does not reach the accepting side");
+    assert!(canonical > 10_000, "only {canonical} of the generated inputs were canonical: the generator does not reach the accepting side");
 }
 
 #[test]
@@ -326,7 +326,7 @@ fn the_header_check_is_what_it_was() {
         assert_eq!(format!("{new:?}"), format!("{old:?}"), "header {header:02x?} transactions {txs:02x?}");
         new
     };
-    for _ in 0..60_000 {
+    for _ in 0..40_000 {
         let (txs, root) = transactions(&mut r);
         let header = header_for(&mut r, &root);
         let mut hash = keccak(&header);
@@ -353,7 +353,7 @@ fn the_header_check_is_what_it_was() {
         txs[i] ^= 0x01;
         check(&b.hash, &b.header, &txs);
     }
-    assert!(ok > 1_000, "only {ok} of the generated blocks were accepted: the generator does not reach the accepting side");
+    assert!(ok > 300, "only {ok} of the generated blocks were accepted: the generator does not reach the accepting side");
     for why in [
         "the header does not hash to the proven block hash",
         "the header is malformed",

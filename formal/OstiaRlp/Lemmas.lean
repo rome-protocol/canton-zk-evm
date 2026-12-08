@@ -43,13 +43,10 @@ theorem be_head {n : Nat} (h : n ≠ 0) : (be n).head? ≠ some 0 := by
     rw [be_pos h]
     by_cases h2 : n / 256 = 0
     · rw [h2, be_zero]; simp; omega
-    · rw [List.head?_append]
-      have := ih (n / 256) (Nat.div_lt_self (Nat.pos_of_ne_zero h) (by decide)) h2
-      intro e
-      apply this
-      cases hh : (be (n / 256)).head? with
-      | none => rw [hh] at e; simp at e
-      | some a => rw [hh] at e; simpa using e
+    · have := ih (n / 256) (Nat.div_lt_self (Nat.pos_of_ne_zero h) (by decide)) h2
+      cases hL : be (n / 256) with
+      | nil => exact absurd hL (by rw [be_pos h2]; simp)
+      | cons a t => rw [hL] at this; simpa using this
 
 theorem be_ne_nil {n : Nat} (h : n ≠ 0) : be n ≠ [] := by
   rw [be_pos h]; simp
@@ -80,11 +77,10 @@ theorem be_val {l : List Nat} (hl : ∀ d ∈ l, d < 256) (hh : l.head? ≠ some
     by_cases hnil : l = []
     · subst hnil
       simp at hh ⊢
-      rw [val_append, val_nil]
-      have : d ≠ 0 := by simpa using hh
-      rw [be_pos (by omega)]
-      simp [be_zero]
-      omega
+      have hd0 : d ≠ 0 := by simpa using hh
+      have hv : val [d] = d := by simp [val]
+      rw [hv, be_pos hd0, Nat.div_eq_of_lt hd, be_zero, Nat.mod_eq_of_lt hd]
+      simp
     · have hh' : l.head? ≠ some 0 := by
         intro e; apply hh
         cases l with
@@ -142,7 +138,7 @@ theorem hd_lenHeader_str {n : Nat} (h64 : n < 2 ^ 64) (r : List Nat) :
     rw [if_neg (by omega), if_neg (by omega), if_pos (by omega)]
     have : 128 + 55 + (be n).length - 183 = (be n).length := by omega
     rw [this, hdLong_enc false h56 h64]
-    simp
+    simp <;> omega
 
 theorem hd_lenHeader_list {n : Nat} (h64 : n < 2 ^ 64) (r : List Nat) :
     hd (lenHeader 192 n ++ r) = some (true, (lenHeader 192 n).length, n) := by
@@ -210,6 +206,12 @@ theorem hdLong_facts {isList : Bool} {k : Nat} {r : List Nat} (hr : Bytes r) {l 
   refine ⟨rfl, rfl, by omega, rfl, by omega, ?_⟩
   exact be_val (fun d hd' => hr d (List.mem_of_mem_take hd')) (by simpa using h2)
 
+theorem hd_cons (f : Nat) (r : List Nat) : hd (f :: r) =
+    (if f < 128 then some (false, 0, 1) else if f ≤ 183 then some (false, 1, f - 128)
+      else if f ≤ 191 then hd.hdLong false (f - 183) r else if f ≤ 247 then some (true, 1, f - 192)
+      else hd.hdLong true (f - 247) r) := by
+  rw [hd]
+
 theorem hd_header {b : List Nat} (hb : Bytes b) {l : Bool} {hl n : Nat} (h : hd b = some (l, hl, n)) :
     (hl = 0 ∧ l = false ∧ n = 1 ∧ ∃ x, b.head? = some x ∧ x < 128) ∨
     (1 ≤ hl ∧ b.take hl = lenHeader (if l then 192 else 128) n) := by
@@ -217,7 +219,7 @@ theorem hd_header {b : List Nat} (hb : Bytes b) {l : Bool} {hl n : Nat} (h : hd 
   | nil => simp [hd] at h
   | cons f r =>
     have hr : Bytes r := fun d hd' => hb d (by simp [hd'])
-    simp only [hd] at h
+    rw [hd_cons] at h
     split_ifs at h with h1 h2 h3 h4
     · simp only [Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl, rfl⟩ := h
@@ -325,7 +327,6 @@ theorem decs_enc : ∀ (x : Item), Fits x → ∀ b : List Nat, decs (enc x ++ b
     rw [List.append_nil, decs_nil] at this
     simp only [Option.map_some, List.append_nil] at this
     rw [this]
-    simp
 theorem decs_encs : ∀ (xs : List Item), FitsAll xs → ∀ b : List Nat, decs (encs xs ++ b) = (decs b).map (fun ys => xs ++ ys)
   | [], _, b => by simp [encs]
   | x :: xs, hf, b => by
@@ -364,7 +365,8 @@ theorem encs_of_decs : ∀ (m : Nat) (b : List Nat), b.length ≤ m → Bytes b 
       · rw [if_neg htr] at hx
         have key : b = b.take hl ++ ((b.drop hl).take n ++ b.drop (hl + n)) := by
           conv_lhs => rw [← List.take_append_drop hl b, ← List.take_append_drop n (b.drop hl)]
-          rw [List.drop_drop]; simp [List.append_assoc]
+          rw [List.drop_drop]
+          try simp [List.append_assoc]
         have hpl : ((b.drop hl).take n).length = n := by simp; omega
         have hbP : Bytes ((b.drop hl).take n) := fun d hd' => hb d (List.mem_of_mem_drop (List.mem_of_mem_take hd'))
         have hbR : Bytes (b.drop (hl + n)) := fun d hd' => hb d (List.mem_of_mem_drop hd')
@@ -387,8 +389,8 @@ theorem encs_of_decs : ∀ (m : Nat) (b : List Nat), b.length ≤ m → Bytes b 
                 rcases hhead with ⟨_, h2, _⟩ | ⟨_, h2⟩
                 · exfalso; simp [hL] at h2
                 · simpa [hL] using h2
-              rw [encs, enc, ih1, ih2, hpl, ← hh]
-              conv_rhs => rw [key]
+              rw [encs, enc, ih1, ih2, hpl, ← hh, List.append_assoc]
+              exact key.symm
         · have hF : l = false := by simpa using hL
           rw [if_neg hL] at hx
           by_cases hbad : badSingle hl ((b.drop hl).take n) = true
@@ -415,9 +417,8 @@ theorem encs_of_decs : ∀ (m : Nat) (b : List Nat), b.length ≤ m → Bytes b 
                   apply hbad
                   rw [badSingle_iff]
                   exact ⟨by omega, x, hx', by omega⟩
-                rw [encStr_eq hs', hpl, ← (by simpa [hF] using h2 : b.take hl = lenHeader 128 n)]
-                conv_rhs => rw [key]
-                simp
+                rw [encStr_eq hs', hpl, ← (by simpa [hF] using h2 : b.take hl = lenHeader 128 n), List.append_assoc]
+                exact key.symm
 
 theorem enc_of_dec {b : List Nat} (hb : Bytes b) {x : Item} (h : dec b = some x) : enc x = b := by
   unfold dec at h
