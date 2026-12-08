@@ -1,0 +1,44 @@
+[package]
+name = "ostia-frames"
+description = "The frame transaction rules (EIP-8141 as pinned, with Ostia's profile) that the node and the guest must agree on."
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+# Its own workspace, like mldsa/ and rules/, so that it builds and tests on its own, without the guest's
+# dependencies. The node build and the guest use it as a path dependency.
+[workspace]
+
+[features]
+default = []
+# Reads the rule-set settings from the chain config of a genesis file (needs an allocator).
+config = ["dep:serde_json"]
+# The tool that writes the files in vectors/ (needs std).
+vectors = ["dep:sha3", "dep:libcrux-ml-dsa", "config"]
+
+[dependencies]
+ostia-mldsa = { path = "../mldsa", default-features = false }
+# A range, not an exact pin, as in ostia-mldsa: each lock holds one exact serde_json.
+serde_json = { version = ">=1.0.154, <2", default-features = false, features = ["alloc"], optional = true }
+sha3 = { version = "=0.10.9", default-features = false, optional = true }
+libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa65"], optional = true }
+
+[dev-dependencies]
+sha3 = { version = "=0.10.9", default-features = false }
+libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa65"] }
+serde_json = { version = ">=1.0.154, <2", features = ["std"] }
+
+[[bin]]
+name = "frames-vectors"
+path = "src/bin/frames-vectors.rs"
+required-features = ["vectors"]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+
+# The tests verify real lattice signatures; unoptimised that is slow.
+[profile.test]
+opt-level = 3
