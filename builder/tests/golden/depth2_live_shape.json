@@ -1,0 +1,136 @@
+{
+ "advances": [
+  {
+   "command": "ostia-770101-5",
+   "contract": "chain-cid"
+  },
+  {
+   "command": "ostia-770101-6",
+   "contract": "chain-cid@1"
+  }
+ ],
+ "commit_reads": [
+  {
+   "key": {
+    "offset": 101
+   },
+   "path": "/v2/updates/update-by-offset"
+  }
+ ],
+ "journal": [
+  [
+   null,
+   "pool",
+   null,
+   null
+  ],
+  [
+   1,
+   "cut",
+   null,
+   "search"
+  ],
+  [
+   1,
+   "built",
+   null,
+   null
+  ],
+  [
+   1,
+   "proof_queued",
+   null,
+   null
+  ],
+  [
+   1,
+   "proof_started",
+   null,
+   null
+  ],
+  [
+   1,
+   "proof_ended",
+   "ok",
+   null
+  ],
+  [
+   1,
+   "submitted",
+   null,
+   "search"
+  ],
+  [
+   2,
+   "cut",
+   null,
+   null
+  ],
+  [
+   2,
+   "built",
+   null,
+   null
+  ],
+  [
+   2,
+   "proof_queued",
+   null,
+   null
+  ],
+  [
+   2,
+   "proof_started",
+   null,
+   null
+  ],
+  [
+   1,
+   "answered",
+   "committed",
+   null
+  ],
+  [
+   1,
+   "final_seen",
+   null,
+   null
+  ],
+  [
+   2,
+   "proof_ended",
+   "ok",
+   null
+  ],
+  [
+   2,
+   "submitted",
+   null,
+   "commit"
+  ],
+  [
+   2,
+   "answered",
+   "committed",
+   null
+  ],
+  [
+   2,
+   "final_seen",
+   null,
+   null
+  ]
+ ],
+ "ledger_calls": [
+  "/v2/state/ledger-end",
+  "/v2/state/active-contracts-page",
+  "/v2/state/ledger-end",
+  "/v2/commands/submit-and-wait",
+  "/v2/commands/completions",
+  "/v2/updates/update-by-offset",
+  "/v2/events/events-by-contract-id",
+  "/v2/state/ledger-end",
+  "/v2/commands/submit-and-wait",
+  "/v2/commands/completions"
+ ]
+}
