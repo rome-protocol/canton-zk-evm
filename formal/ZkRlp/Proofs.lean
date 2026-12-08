@@ -42,34 +42,67 @@ theorem same_loop_spec (a b : Slice Std.U8) (hl : a.length = b.length) :
       · have hlt' : i < Slice.len a := by simp [Slice.len, UScalar.lt_equiv, hlt]
         simp only [hlt', if_true]
         have hb : i.val < b.length := by omega
-        have e1 := Slice.index_usize_spec a i hlt
-        have e2 := Slice.index_usize_spec b i hb
-        have hi1 : (i + 1#usize : Result Std.Usize) = ok ⟨i.val + 1, by scalar_tac⟩ := by
-          sorry
-        sorry
+        step*
+        by_cases h23 : i2 = i3
+        · have h' : (i2 != i3) = false := by simp [h23]
+          simp only [h', Bool.false_eq_true, if_false]
+          step*
+          refine ⟨by omega, ?_, by omega⟩
+          simp only [i4_post, true_iff]
+          rw [take_succ_eq_iff _ _ _ hlt hb]
+          refine ⟨(by simpa [heq] using he), ?_⟩
+          rw [← i2_post, ← i3_post, h23]
+        · have h' : (i2 != i3) = true := by simp [h23]
+          simp only [h', if_true]
+          step*
+          refine ⟨by omega, ?_, by omega⟩
+          simp only [i4_post, Bool.false_eq_true, false_iff]
+          rw [take_succ_eq_iff _ _ _ hlt hb]
+          rintro ⟨_, h⟩
+          apply h23
+          rw [i2_post, i3_post]; exact h
       · have hlt' : ¬ i < Slice.len a := by simp [Slice.len, UScalar.lt_equiv, hlt]
         simp only [hlt', if_false, WP.spec_ok]
         have : i.val = a.length := by omega
         rw [this] at he
-        simp at he
-        simp [heq, he]
+        have hta : a.val.take a.length = a.val := by simp
+        have htb : b.val.take a.length = b.val := by rw [hl]; simp
+        rw [hta, htb] at he
+        exact he
     · have hf : eq = false := by simpa using heq
-      simp only [hf, WP.spec_ok]
-      simp only [hf] at he
+      simp only [hf, Bool.false_eq_true, if_false, WP.spec_ok] at he ⊢
       constructor
       · intro h; cases h
-      · intro h; apply absurd _ (Ne.symm (by simpa using he.not))
-        sorry
+      · intro hab
+        exfalso
+        have := he.mpr (by rw [hab])
+        cases this
   · simp
+
+theorem same_spec (a b : Slice Std.U8) : rlp.same a b ⦃ r => r = true ↔ a.val = b.val ⦄ := by
+  unfold rlp.same
+  by_cases hl : a.length = b.length
+  · have hne : ¬ (Slice.len a != Slice.len b) = true := by
+      simp [Slice.len, UScalar.eq_equiv, hl]
+    simp only [hne, if_false]
+    exact same_loop_spec a b hl
+  · have hne : (Slice.len a != Slice.len b) = true := by
+      simp [Slice.len, UScalar.eq_equiv, hl]
+    simp only [hne, if_true, WP.spec_ok]
+    constructor
+    · intro h; cases h
+    · intro hab; exfalso; apply hl; rw [Slice.length, Slice.length, hab]
 
 /-! ## Vectors of bytes -/
 
 theorem extend_u8_spec (v : alloc.vec.Vec Std.U8) (s : Slice Std.U8) (h : v.length + s.length ≤ Std.Usize.max) :
     alloc.vec.Vec.extend_from_slice core.clone.CloneU8 v s ⦃ r => r.val = v.val ++ s.val ⦄ := by
   unfold alloc.vec.Vec.extend_from_slice
-  simp [h]
-  trace_state
-  sorry
+  rw [dif_pos h]
+  refine WP.spec_bind (List.clone_spec (clone := liftFun1 core.clone.impls.CloneU8.clone) (l := s.val) ?_) ?_
+  · intro x _; simp [liftFun1, core.clone.impls.CloneU8.clone]
+  · intro l' hl'
+    simp [WP.spec_ok, hl'.1]
 
 /-! ## The big-endian digits of a number -/
 
@@ -98,7 +131,16 @@ theorem be_bytes_spec (n : Std.U64) : rlp.be_bytes n ⦃ v => bs v.val = be n.va
         rw [hF, pow_succ, Nat.add_sub_cancel, Nat.mul_div_cancel _ (by decide)]
       have hpos : 0 < place.val := by rw [hpl]; positivity
       step*
-      trace_state
+      have hbyte : byte.val = n.val / 256 ^ (8 - k.val - 1) % 256 := by
+        simp [byte_post, i1_post, i_post, hpl, UScalarTy.U8_numBits_eq]
+      have hstep := be_step n.val (8 - k.val) (by omega)
+      have hE : 8 - k.val - 1 = 8 - (k.val + 1) := by omega
+      have hout : out.val.length = 0 → out.val = [] := List.eq_nil_of_length_eq_zero
+      have hnew : ∀ (out1 : alloc.vec.Vec Std.U8), out1.val = out.val ++ [byte] → val (bs out1.val) = n.val / 256 ^ (8 - (k.val + 1)) := by
+        intro out1 h1
+        rw [h1, bs_append, val_append, hv, ← hE]
+        simp [bs]
+        omega
       sorry
     · have hk8 : ¬ k < 8#u32 := by simp [UScalar.lt_equiv]; omega
       simp only [hk8, if_false, WP.spec_ok]
@@ -107,9 +149,7 @@ theorem be_bytes_spec (n : Std.U64) : rlp.be_bytes n ⦃ v => bs v.val = be n.va
       simp at hv
       have h1 := be_val hb hh
       rw [hv] at h1
-      refine ⟨h1.symm, ?_⟩
-      have h2 := be_length_le hn
-      sorry
+      exact ⟨h1.symm, by omega⟩
   · simp
     sorry
 
