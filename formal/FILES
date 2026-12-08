@@ -21,6 +21,7 @@ formal/OstiaSelect/Types.lean
 formal/OstiaSelect/Vectors.lean
 formal/README.md
 formal/Solution.lean
+formal/TRANSLATOR
 formal/TRUSTED
 formal/check.sh
 formal/comparator.json
@@ -45,6 +46,9 @@ formal/tests/attacks/Attack/RedefinedSpec.lean
 formal/tests/attacks/Attack/SelectTrue.lean
 formal/tests/attacks/Attack/SkipKernelTC.lean
 formal/tests/attacks/Attack/Sorry.lean
+formal/tests/attacks/repo/MldsaBuildScript.txt
 formal/tests/attacks/repo/ShadowChallenge.txt
 formal/tests/attacks/repo/ShadowLakefile.txt
 formal/tests/guard.sh
+formal/tests/sandbox.sh
+formal/translate.sh

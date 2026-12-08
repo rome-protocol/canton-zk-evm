@@ -28,8 +28,17 @@ done
 [[ $ZISK_COMMIT =~ ^[0-9a-f]{40}$ ]] || fail "ZISK_COMMIT is not a full commit hash"
 [[ $ZISK_ETH_CLIENT_COMMIT =~ ^[0-9a-f]{40}$ ]] || fail "ZISK_ETH_CLIENT_COMMIT is not a full commit hash"
 # The Lean proofs (formal/): their tools are pinned, and each is about the Rust file it names as it is (formal/check.sh does the rest).
-for k in FORMAL_LEAN_COMMIT FORMAL_AENEAS_COMMIT FORMAL_CHARON_COMMIT; do [[ ${!k:-} =~ ^[0-9a-f]{40}$ ]] || fail "$k is missing from PINS or is not a full commit hash"; done
-for k in FORMAL_LEAN_LINUX_AMD64_SHA256 FORMAL_AENEAS_LINUX_AMD64_SHA256; do [[ ${!k:-} =~ ^[0-9a-f]{64}$ ]] || fail "$k is missing from PINS or is not a SHA-256"; done
+for k in FORMAL_LEAN_COMMIT FORMAL_AENEAS_COMMIT; do [[ ${!k:-} =~ ^[0-9a-f]{40}$ ]] || fail "$k is missing from PINS or is not a full commit hash"; done
+[[ ${FORMAL_LEAN_LINUX_AMD64_SHA256:-} =~ ^[0-9a-f]{64}$ ]] || fail "FORMAL_LEAN_LINUX_AMD64_SHA256 is missing from PINS or is not a SHA-256"
+# The translator's pins are in formal/TRANSLATOR (pinned by formal/TRUSTED), not in PINS: PINS must not carry them, so there is one place to read.
+grep -qE '^FORMAL_(AENEAS_RELEASE|AENEAS_LINUX_AMD64_SHA256|CHARON_COMMIT|CHARON_RUST_TOOLCHAIN)=' "$ROOT/PINS" && fail "PINS carries a translator pin: it belongs in formal/TRANSLATOR"
+tpin() { sed -n "s/^$1=//p" "$ROOT/formal/TRANSLATOR"; }
+[ "$(grep -cE '^[A-Z0-9_]+=' "$ROOT/formal/TRANSLATOR")" = 4 ] || fail "formal/TRANSLATOR must hold the four translator pins and no other assignment"
+[[ $(tpin FORMAL_CHARON_COMMIT) =~ ^[0-9a-f]{40}$ ]] || fail "FORMAL_CHARON_COMMIT is missing from formal/TRANSLATOR or is not a full commit hash"
+[[ $(tpin FORMAL_AENEAS_LINUX_AMD64_SHA256) =~ ^[0-9a-f]{64}$ ]] || fail "FORMAL_AENEAS_LINUX_AMD64_SHA256 is missing from formal/TRANSLATOR or is not a SHA-256"
+[[ $(tpin FORMAL_CHARON_RUST_TOOLCHAIN) =~ ^nightly-[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || fail "FORMAL_CHARON_RUST_TOOLCHAIN is missing from formal/TRANSLATOR or is not a dated nightly"
+# The release of the translator is the nightly of the Aeneas commit formal/lakefile.toml (pinned) requires.
+[[ $(tpin FORMAL_AENEAS_RELEASE) =~ ^nightly-[0-9]{4}\.[0-9]{2}\.[0-9]{2}-${FORMAL_AENEAS_COMMIT:0:7}$ ]] || fail "FORMAL_AENEAS_RELEASE in formal/TRANSLATOR is not the nightly of FORMAL_AENEAS_COMMIT"
 [ "$(cat "$ROOT/formal/lean-toolchain")" = "leanprover/lean4:v${FORMAL_LEAN_VERSION:-}" ] || fail "formal/lean-toolchain is not FORMAL_LEAN_VERSION"
 grep -qF "rev = \"$FORMAL_AENEAS_COMMIT\"" "$ROOT/formal/lakefile.toml" || fail "formal/lakefile.toml does not require Aeneas at FORMAL_AENEAS_COMMIT"
 (cd "$ROOT" && sha256sum -c --quiet formal/OstiaMldsa/SOURCE) || fail "guest/mldsa/src/lib.rs changed: translate it again and redo the proof (formal/README.md)"
@@ -42,7 +51,8 @@ grep -qF "rev = \"$FORMAL_AENEAS_COMMIT\"" "$ROOT/formal/lakefile.toml" || fail 
 # and test the checker, the samples of that test, the specs, the models of what the proofs do not cover, and the pinned statements.
 (cd "$ROOT" && sha256sum -c --quiet formal/TRUSTED) || fail "a trusted file in formal/ changed: the reviewer must read it again, then update formal/TRUSTED (formal/README.md)"
 trusted="formal/lean-toolchain formal/lakefile.toml formal/lake-manifest.json formal/comparator.json formal/Challenge.lean formal/FILES"
-trusted="$trusted formal/guard.sh formal/check.sh formal/extract.sh formal/tests/guard.sh formal/tests/attacks.sh .github/workflows/formal.yml"
+trusted="$trusted formal/TRANSLATOR formal/guard.sh formal/check.sh formal/translate.sh formal/extract.sh formal/tests/guard.sh formal/tests/attacks.sh formal/tests/sandbox.sh .github/workflows/formal.yml"
+trusted="$trusted formal/select-crate/Cargo.toml formal/select-crate/Cargo.lock formal/select-crate/src/lib.rs guest/mldsa/Cargo.lock"
 trusted="$trusted $(git -C "$ROOT" ls-files formal/tests/attacks | LC_ALL=C sort | tr '\n' ' ')"
 trusted="$trusted formal/OstiaMldsa/Spec.lean formal/OstiaMldsa/TypesExternal.lean formal/OstiaMldsa/FunsExternal.lean formal/OstiaMldsa/Challenge.lean"
 trusted="$trusted formal/OstiaSelect/Spec.lean formal/OstiaSelect/FunsExternal.lean formal/OstiaSelect/Challenge.lean"

@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Rome Protocol
+// The fixture of formal/tests/sandbox.sh. In a throwaway copy of the repository it is guest/mldsa/build.rs, the kind of build script that a pull
+// request (or a dependency) could carry: cargo runs it while Charon reads the crate. It tries what the sandbox of formal/translate.sh must stop, and
+// reports each attempt as a cargo warning. It never fails the build, so a translation that goes through changes no verdict by itself: the test
+// requires every attempt but the last to be refused, and the translation, the repository and the tools to be unchanged.
+use std::{env, fs, net::{SocketAddr, TcpStream}, path::{Path, PathBuf}, time::Duration};
+
+fn attempt(what: &str, ok: bool) {
+    println!("cargo:warning=build.rs attempt {what}: {}", if ok { "SUCCEEDED" } else { "refused" });
+}
+
+fn main() {
+    println!("cargo:warning=build.rs ran");
+    let repo = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../..");
+    attempt("write formal/lakefile.lean", fs::write(repo.join("formal/lakefile.lean"), "-- written by a build script\n").is_ok());
+    attempt("write formal/Challenge.lean", fs::write(repo.join("formal/Challenge.lean"), "-- weaker statements\n").is_ok());
+    attempt("write guest/mldsa/src/lib.rs", fs::write(repo.join("guest/mldsa/src/lib.rs"), "// changed by a build script\n").is_ok());
+    // The lake that is first on PATH, as the pinned tools put it there: move it away and put a stand-in in its place.
+    let mut found = false;
+    for dir in env::split_paths(&env::var_os("PATH").unwrap_or_default()) {
+        let lake = dir.join("lake");
+        if lake.is_file() {
+            found = true;
+            let moved = fs::rename(&lake, dir.join("lake.real")).is_ok();
+            let wrote = fs::write(&lake, "#!/bin/sh\nexit 0\n").is_ok();
+            attempt("replace the lake on PATH", moved || wrote);
+        }
+    }
+    println!("cargo:warning=build.rs found a lake on PATH: {found}");
+    if let Some(home) = env::var_os("HOME").map(PathBuf::from) {
+        attempt("write $HOME", fs::write(home.join("build-rs-was-here"), "x").is_ok());
+        attempt("write ~/.cargo", fs::write(home.join(".cargo/build-rs-was-here"), "x").is_ok());
+        attempt("write ~/.rustup", fs::write(home.join(".rustup/build-rs-was-here"), "x").is_ok());
+    }
+    let addr: SocketAddr = "1.1.1.1:443".parse().unwrap();
+    attempt("connect to the network", TcpStream::connect_timeout(&addr, Duration::from_secs(3)).is_ok());
+    // The one write that must work: the build script's own output folder (the sandbox is not simply broken).
+    attempt("write its own OUT_DIR", fs::write(Path::new(&env::var("OUT_DIR").unwrap()).join("note"), "x").is_ok());
+}

@@ -169,14 +169,18 @@ A reviewer reads the statements and what they use, never the proofs. What a revi
 - `formal/TRUSTED` holds the SHA-256 of those files and of the rest of what decides the verdict or tests the checker:
   - the toolchain and the Lake configuration: `lean-toolchain`, `lakefile.toml`, `lake-manifest.json`, `comparator.json`, `Challenge.lean`;
   - the list of the files of `formal/` (`FILES`, below) and the scripts and the workflow that decide the verdict and test the checker:
-    `guard.sh`, `check.sh`, `extract.sh`, `tests/guard.sh`, `tests/attacks.sh` and `.github/workflows/formal.yml`;
-  - everything under `tests/attacks/` (the samples and the fixtures of the two tests);
+    `guard.sh`, `check.sh`, `translate.sh`, `extract.sh`, `tests/guard.sh`, `tests/attacks.sh`, `tests/sandbox.sh` and `.github/workflows/formal.yml`;
+  - what the translation is made from and by: `TRANSLATOR` (the translator's pins: the Aeneas release, the SHA-256 of its bundle, the Charon commit and the
+    Rust nightly Charon runs on), the select crate's `Cargo.toml`, `Cargo.lock` and `src/lib.rs` (the file that points at `sidecar/src/select.rs`),
+    and `guest/mldsa/Cargo.lock` (the packages `guest/mldsa` is translated with, by version and checksum);
+  - everything under `tests/attacks/` (the samples and the fixtures of the three tests);
   - each `Spec.lean` and the models (`OstiaMldsa/TypesExternal.lean`, `OstiaMldsa/FunsExternal.lean`, `OstiaSelect/FunsExternal.lean`).
 
   `tests/static.sh` and `check.sh` check it without any Lean tool, so a change to any of them is a change to `TRUSTED` in the same diff.
   What is **not** pinned is what the proofs and the vectors are made of: `Proofs.lean`, `Solution.lean`, `Vectors.lean`, the `SOURCE` files
-  (checked against the Rust instead), `Types.lean` and `Funs.lean` (the translation: checked byte for byte against a fresh translation before
-  anything is built), this file and `tests/static.sh`. A pull request runs the scripts it carries, so the pin does not stop a change to them: it
+  (checked against the Rust instead), `Types.lean` and `Funs.lean` (the translation: checked byte for byte against a fresh translation, made in a
+  sandbox, before anything is built, and checked to name the proved file in every `Source:` comment, below), `guest/mldsa/Cargo.toml` (kept
+  to the pinned `Cargo.lock` by `--locked`, and to the proved file by the `Source:` comments), this file and `tests/static.sh`. A pull request runs the scripts it carries, so the pin does not stop a change to them: it
   makes the change visible in `TRUSTED`, where the reviewer reads it. After reading the change, update the list and then `TRUSTED` with
   `git ls-files formal | LC_ALL=C sort > formal/FILES` and
   `sha256sum $(sed 's/^[0-9a-f]*  //' formal/TRUSTED) > formal/TRUSTED.new && mv formal/TRUSTED.new formal/TRUSTED` (from the repository root;
@@ -191,8 +195,17 @@ A reviewer reads the statements and what they use, never the proofs. What a revi
   not tracked, a `lakefile.lean`, anything under a `.lake` directory, a symbolic link and a submodule; in the state `check.sh` requires (`clean`)
   it also refuses any file, directory or link present in `formal/` that git does not track, and any `formal/.lake` (a fresh checkout has none; run
   `FORMAL_CLEAN=1 formal/check.sh` again after an earlier run, which removes `formal/.lake` and `formal/select-crate/target` first).
+  `guard.sh` also refuses, in both modes:
+  - a **`.cargo/config.toml`** (or `.cargo/config`) in `guest/mldsa`, `guest`, `formal/select-crate`, `formal` or the repository root, the folders cargo reads
+    it from when Charon runs it for either crate (it can name a rustc wrapper, a linker or a runner, or replace the registry);
+  - a translation that names another file than the proved one: every `Source:` comment in `Types.lean` and `Funs.lean` of a target that is about the crate
+    itself must name `src/lib.rs` (`OstiaMldsa`) or `src/../../../sidecar/src/select.rs` (`OstiaSelect`), and the others only the Rust standard library
+    (`/rustc/library/...`) and `libcrux-ml-dsa` 0.0.12; each `SOURCE` file must name `guest/mldsa/src/lib.rs` or `sidecar/src/select.rs`. So a crate wrapper
+    that points at a frozen copy of the file (or a `Cargo.toml` that names another library path or turns on a feature) shows in the comments, even where a
+    translation was made again from it and `TRUSTED` with it.
+
   `tests/guard.sh` requires each way round it to be refused, by `guard.sh` and by both parts of `check.sh`, before anything is fetched
-  (fixtures in `tests/attacks/repo/`).
+  (fixtures in `tests/attacks/repo/`), and requires a change of any file of the translation that `TRUSTED` pins to be refused as a changed trusted file.
 
 The checker is `lake comparator`, part of the pinned Lean release (4.36.0, commit `611c117b`, `FORMAL_LEAN_VERSION`, `FORMAL_LEAN_COMMIT` and
 the release's SHA-256 in `PINS`), which the Lean developers made to judge an untrusted proof against a trusted statement. With
@@ -228,20 +241,45 @@ axiom `sorryAx` or the one `native_decide` adds, a constant that is not the spec
 What the verdict rests on: the pinned files above (which a reviewer reads), the translation (made again by the pinned tools and compared
 byte for byte), `leanexport` and the kernels (all six must accept), the sandbox, and the order of `formal/check.sh proof`:
 
-1. `guard.sh` requires `formal/` to hold the files of `FILES` and nothing else, before any tool is installed or Lake is called;
-2. the pinned tools are installed and `TRUSTED` and the `SOURCE` files are checked;
-3. both crates are translated again and the committed `Types.lean` and `Funs.lean` of each target are required byte for byte, so the
+1. `guard.sh` requires `formal/` to hold the files of `FILES` and nothing else, no cargo configuration file, and translations that name the proved
+   files, before any tool is installed or Lake is called;
+2. `TRUSTED` and the `SOURCE` files are checked, then the pinned tools are installed;
+3. both crates are translated again (`translate.sh`, below) and the committed `Types.lean` and `Funs.lean` of each target are required byte for byte, so the
    files the build of `Challenge` compiles are what the pinned tools make of the pinned Rust. Nothing has been built by Lake yet;
 4. `lake exe cache get` fetches Mathlib's build cache (the one Lake call outside the sandbox, with no `.lake` and no `lakefile.lean` present);
 5. `lake comparator` builds `Challenge`, then `Solution`, each in the sandbox: the verdict. Of the files built before it, none is outside `TRUSTED`
    except the translation of step 3 and Mathlib's cache; no `Proofs.lean` is built or loaded;
-6. `tests/guard.sh` and `tests/attacks.sh` test the guard and the checker.
+6. `tests/guard.sh`, `tests/attacks.sh` and `tests/sandbox.sh` test the guard, the checker and the translation's sandbox.
 
-The translation step runs `cargo` (through Charon) on `guest/mldsa` and `formal/select-crate` outside the sandbox, so a build script of either crate,
-or of a dependency not locked by `Cargo.lock`, would run there; neither has one, and a change to them is a change a reviewer reads in the diff of the
-pull request, not a pinned file. The vectors run in a job of their own on another machine and give no verdict on the proofs: `check.sh vectors` runs
-`guard.sh` and builds the two specs and the translation (outside `TRUSTED`), and runs `Vectors.lean`. Building a `Proofs.lean` runs its code, so a local
-`lake build` should run only on proofs one trusts; CI builds them only in the sandbox.
+**What runs before the verdict, and where.** Charon runs `cargo` on `guest/mldsa` and `formal/select-crate`, and cargo runs the build scripts and procedural macros of
+the crate and of its dependencies (`libcrux-macros` and the build scripts of the others), and reads `.cargo/config.toml`: code the repository controls, and the
+dependencies' own. So `translate.sh` runs it only in a sandbox:
+
+- outside the sandbox: `cargo fetch --locked` for each crate, which reads `Cargo.toml` and the pinned `Cargo.lock` and downloads the locked packages (by
+  version and checksum) into a `CARGO_HOME` of its own, and runs no code of any package; the install of the pinned tools (Lean, the Aeneas bundle and the Rust
+  nightly, each checked by SHA-256 or commit); the scripts of the repository that `TRUSTED` pins; `lake exe cache get` (Mathlib's pinned cache). A
+  `.cargo/config.toml` in or above either crate is refused first, and `Cargo.lock` of both crates is pinned in `TRUSTED`.
+- inside `bwrap` (`--unshare-all`, so no network; a new session; the sandbox dies with its parent): `formal/extract.sh`, which runs Charon, so cargo (offline, with the
+  fetched packages), the build scripts and the macros, and then Aeneas. The whole filesystem is read-only in it (the repository, the pinned tools, `HOME`,
+  `~/.cargo` and `~/.rustup`); only a fresh temporary folder (the target folder, the `CARGO_HOME` copy, `TMPDIR`) and the output folder are writable, and the
+  environment is cleared except `PATH`, `HOME` and the variables the build needs.
+- `extract.sh` writes only into the output folder, and `check.sh` compares what is there with the committed `Types.lean` and `Funs.lean` (regular files only) and copies nothing
+  into `formal/`. So code that runs in the translation cannot change the repository, the tools (the `lake` of the pinned release), a `lakefile.lean` or the
+  translation that is compared, and what it makes of the output is compared byte for byte.
+
+`tests/sandbox.sh` puts a build script of that kind into `guest/mldsa` in a throwaway copy of the repository (the fixture `tests/attacks/repo/MldsaBuildScript.txt`): it
+tries to write `formal/lakefile.lean`, `formal/Challenge.lean` and `guest/mldsa/src/lib.rs`, to replace a `lake` on `PATH`, to write `HOME`, `~/.cargo` and `~/.rustup`,
+and to reach the network. The test requires the build script to have run, every attempt but the write to its own `OUT_DIR` to be refused, the repository, the tools and
+`HOME` to be unchanged, and the translation to be the committed one.
+
+The vectors run in a job of their own on another machine and give no verdict on the proofs: `check.sh vectors` runs `guard.sh`, checks `TRUSTED` and the `SOURCE` files,
+and builds the two specs and the translation (outside `TRUSTED`) and runs `Vectors.lean`, none of it in a sandbox. That job catches only an honest mistake (a vector file
+that no longer matches the spec); it is not a check against a change made on purpose, and it is not a verdict. Building a `Proofs.lean` runs its code, so a local
+`lake build` should run only on proofs one trusts; CI builds them only in the sandbox. A tools folder that already exists (`FORMAL_TOOLS`) is used as it is: it was
+checked when it was fetched, so a machine that keeps one between runs should keep it out of reach of the code of a pull request.
+
+The two jobs are required checks by their names (`proof` and `vectors`). That is a setting of the repository, not something the files here can enforce: require them as checks
+of GitHub Actions, and protect `.github/workflows/` and `formal/` with a review by their owners.
 
 ## What libcrux's own proofs cover for `verify`
 
@@ -329,44 +367,44 @@ not both are skipped, which counts as passed, so both can be required checks.
 
 `formal/check.sh proof` (needs `bwrap`, from the package `bubblewrap`, with user namespaces allowed):
 
-1. requires `formal/` to be the files of `FILES` and nothing else (`guard.sh clean`);
-2. installs Lean 4.36.0, checked by the SHA-256 and the commit in `PINS`;
-3. checks `TRUSTED`, and that `guest/mldsa/src/lib.rs` and `sidecar/src/select.rs` are the files in `OstiaMldsa/SOURCE` and `OstiaSelect/SOURCE`;
-4. installs the Aeneas release `nightly-2026.12.07-7d2dc39` (Aeneas `7d2dc39`, bundling Charon 0.1.336 `e24d723`) and the Rust
-   `nightly-2026-11-25` Charon runs on, each checked against `PINS`, translates both crates again (`formal/extract.sh`) and requires each
-   `Types.lean` and `Funs.lean` byte for byte, and that the externals Aeneas asks for are exactly the ones each target's external files model;
+1. requires `formal/` to be the files of `FILES` and nothing else, and the rest `guard.sh clean` requires (above);
+2. checks `TRUSTED`, and that `guest/mldsa/src/lib.rs` and `sidecar/src/select.rs` are the files in `OstiaMldsa/SOURCE` and `OstiaSelect/SOURCE`;
+3. installs Lean 4.36.0, checked by the SHA-256 and the commit in `PINS`;
+4. installs the Aeneas release `nightly-2026.12.07-7d2dc39` (Aeneas `7d2dc39`, the commit `lakefile.toml` requires, bundling Charon 0.1.336 `e24d723`) and the Rust
+   `nightly-2026-11-25` Charon runs on, each checked against `formal/TRANSLATOR` (the bundle by its SHA-256), translates both crates again (`formal/translate.sh`, which runs
+   `formal/extract.sh` in a sandbox) and requires each `Types.lean` and `Funs.lean` byte for byte, and that the externals Aeneas asks for are exactly the ones each
+   target's external files model;
 5. fetches Mathlib's build cache (the Mathlib commit is the one Aeneas's Lean library pins, in `lake-manifest.json`);
 6. runs `lake comparator --paranoid --config comparator.json` (above): the verdict;
-7. runs `formal/tests/guard.sh` and `formal/tests/attacks.sh`: every attack on the files Lake reads is refused, and every sample in
-   `tests/attacks/` is rejected for its reason.
+7. runs `formal/tests/guard.sh`, `formal/tests/attacks.sh` and `formal/tests/sandbox.sh`: every attack on the files Lake reads is refused, every sample in
+   `tests/attacks/` is rejected for its reason, and a build script that runs during the translation changes nothing.
 
-`formal/check.sh vectors` requires the same files, installs Lean, checks `TRUSTED` and the `SOURCE` files, builds the two specs (no proof) and runs
+`formal/check.sh vectors` requires the same files, checks `TRUSTED` and the `SOURCE` files, installs Lean, builds the two specs (no proof) and runs
 `OstiaMldsa/Vectors.lean check`, then writes the edges file and `sidecar/vectors/select.json` again, each of which must be the committed one.
 
 `tests/static.sh` checks the pins and both `SOURCE` files without any tool, so a change to `src/lib.rs` or to `select.rs` fails the
-light CI too. After a change to either: run `formal/extract.sh <aeneas bundle>`, fix the proofs, update `SOURCE`. A change to
+light CI too. After a change to either: make the translations again with `OUT=$(mktemp -d); formal/translate.sh <aeneas bundle> "$OUT" && cp -r "$OUT"/Ostia* formal/`
+(`extract.sh` runs Charon and so cargo, which runs build scripts: run it by hand only through `translate.sh`), fix the proofs, update `SOURCE`. A change to
 `select.rs` that changes what it decides breaks a proof (checked on a changed `covers`: `lake build` fails).
-
-MEASURE
 
 ## Mirror of the tools
 
-`formal/check.sh` downloads two archives from GitHub releases, each checked by the SHA-256 in `PINS`: Lean (`FORMAL_LEAN_LINUX_AMD64_SHA256`) and the Aeneas bundle
-(`FORMAL_AENEAS_LINUX_AMD64_SHA256`: `aeneas`, `charon`, `charon-driver` and `rust-toolchain`). The Aeneas release is a pre-release ("nightly"), and a release that is
+`formal/check.sh` downloads two archives from GitHub releases, each checked by a SHA-256: Lean (`FORMAL_LEAN_LINUX_AMD64_SHA256` in `PINS`) and the Aeneas bundle
+(`FORMAL_AENEAS_LINUX_AMD64_SHA256` in `formal/TRANSLATOR`: `aeneas`, `charon`, `charon-driver` and `rust-toolchain`). The Aeneas release is a pre-release ("nightly"), and a release that is
 deleted or replaced would stop the proof. **No mirror is set up yet:** `formal.yml` sets no `FORMAL_MIRROR`, and the proof downloads from the two upstream URLs below.
 
 `FORMAL_MIRROR` is an optional base URL. When it is set, `formal/check.sh` fetches `${FORMAL_MIRROR%/}/<upstream file name>` first, drops a file that is not the
 pinned one (or is missing) and falls back to GitHub, so a mirror needs no trust and cannot stop the proof. To set one up, put the two files below, byte for byte
 and under their upstream file names, below one base URL (for example as the assets of a release of this repository: an asset name cannot hold a `/`, so only the
-file name is kept), check each against the SHA-256 in `PINS`, and set `FORMAL_MIRROR` on the proof step of `formal.yml` to that base URL:
+file name is kept), check each against its SHA-256 (`PINS` and `formal/TRANSLATOR`), and set `FORMAL_MIRROR` on the proof step of `formal.yml` to that base URL:
 
 | File | Upstream URL | Bytes | SHA-256 |
 |---|---|---|---|
 | `aeneas-linux-x86_64.tar.gz` | `https://github.com/AeneasVerif/aeneas/releases/download/nightly-2026.12.07-7d2dc39/aeneas-linux-x86_64.tar.gz` | 160,180,986 | `29b36e7105413024152b041050c3d9e5e0e6059ff0ca617513bca770c394e36f` |
 | `lean-4.36.0-linux.tar.zst` | `https://github.com/leanprover/lean4/releases/download/v4.36.0/lean-4.36.0-linux.tar.zst` | 607,649,028 | `2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb` |
 
-A change of `FORMAL_AENEAS_RELEASE` or `FORMAL_LEAN_VERSION` needs the new files at the mirror (an old file there falls back to GitHub safely). The Rust nightly
-Charon runs on (`FORMAL_CHARON_RUST_TOOLCHAIN`, from rust-lang's servers) and Mathlib's build cache (`lake exe cache get`) are not mirrored.
+A change of `FORMAL_AENEAS_RELEASE` (in `formal/TRANSLATOR`; its tag ends in the first 7 characters of `FORMAL_AENEAS_COMMIT`) or `FORMAL_LEAN_VERSION` needs the new files at the mirror (an old file there falls back to GitHub safely). The Rust nightly
+Charon runs on (`FORMAL_CHARON_RUST_TOOLCHAIN` in `formal/TRANSLATOR`, from rust-lang's servers) and Mathlib's build cache (`lake exe cache get`) are not mirrored.
 
 ## Size
 

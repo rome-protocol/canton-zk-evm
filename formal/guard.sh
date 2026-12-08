@@ -3,7 +3,8 @@
 # pinned lakefile.toml (and runs, also under `lake exe cache get`, outside the sandbox), and build output under formal/.lake is taken as built when
 # its .trace and .hash files match. So the files in formal/ are an allowlist, formal/FILES (itself pinned in formal/TRUSTED), and nothing else may be there.
 #   formal/guard.sh tracked   what git tracks under formal/ is exactly formal/FILES: no other file, none missing, no symbolic link or submodule, no
-#                             lakefile.lean, nothing under a .lake directory. Needs git only (tests/static.sh runs this).
+#                             lakefile.lean, nothing under a .lake directory; no .cargo/config.toml in or above a translated crate; and the translations name the proved
+#                             source file in every Source: comment about the crate. Needs git only (tests/static.sh runs this).
 #   formal/guard.sh clean     the same, and what is present in formal/ is exactly the tracked files too, with no formal/.lake: the state of a fresh
 #                             checkout, which is what formal/check.sh requires before it makes a Lake call.
 # Exit 1 and the reason on stderr when the check fails. After a change of the files in formal/: git ls-files formal | LC_ALL=C sort > formal/FILES
@@ -37,12 +38,46 @@ extra=$(comm -23 <(echo "$tracked") <(echo "$listed"))
 missing=$(comm -13 <(echo "$tracked") <(echo "$listed"))
 [ -z "$missing" ] || fail "$(echo "$missing" | sed -n 1p) is in formal/FILES but git does not track it"
 
+# A cargo configuration file in a folder of either translated crate, or above it up to the repository root: cargo reads it when Charon runs cargo (it can name a linker,
+# a rustc wrapper or a runner, or replace the registry), and the files cargo fetches with are the ones it chooses. None is allowed (formal/translate.sh checks again).
+for d in guest/mldsa guest formal/select-crate formal .; do
+  hit=$(git -c core.quotepath=off ls-files -- "$d/.cargo/config.toml" "$d/.cargo/config" | sed -n 1p)
+  [ -z "$hit" ] || fail "$hit is a cargo configuration file in or above a translated crate: cargo reads it, and it can run a program of its own"
+done
+# The translations name the file they translate: every Source: comment of Types.lean and Funs.lean that is about the crate itself names the proved file, and no other
+# (a crate whose lib.rs points at a copy of the file, or whose Cargo.toml names another lib path or feature, would name that copy or that file). The comments that are not about
+# the crate are the Rust standard library (/rustc/library/...) and libcrux-ml-dsa 0.0.12 (its types, which TypesExternal.lean models).
+[ "$(sed 's/^[0-9a-f]*  //' formal/OstiaMldsa/SOURCE)" = guest/mldsa/src/lib.rs ] || fail "formal/OstiaMldsa/SOURCE must name guest/mldsa/src/lib.rs"
+[ "$(sed 's/^[0-9a-f]*  //' formal/OstiaSelect/SOURCE)" = sidecar/src/select.rs ] || fail "formal/OstiaSelect/SOURCE must name sidecar/src/select.rs"
+for pair in OstiaMldsa:src/lib.rs OstiaSelect:src/../../../sidecar/src/select.rs; do
+  for f in Types Funs; do
+    file=formal/${pair%%:*}/$f.lean
+    [ -f "$file" ] || continue
+    while IFS= read -r line; do
+      src=${line#*Source: \'}
+      src=${src%%\'*}
+      case $src in
+        "${pair#*:}") ;;
+        /rustc/library/*) ;;
+        /cargo/registry/src/*/libcrux-ml-dsa-0.0.12/src/*) ;;
+        *) fail "$file has a Source: comment that names $src, not the proved file ${pair#*:}" ;;
+      esac
+    done < <(grep -F "Source:" "$file")
+    if grep -F "Source:" "$file" | grep -qvF "Source: '"; then fail "$file has a Source: comment of a form this check does not read"; fi
+  done
+done
+
 [ "$MODE" = clean ] || exit 0
 # What is present: no formal/.lake before the first Lake call (an earlier run's output, or a restored cache, would be trusted), no lakefile.lean, no
 # symbolic link, and no file or directory that is not a tracked one.
 if [ -e formal/.lake ] || [ -L formal/.lake ]; then fail "formal/.lake exists before the first Lake call: Lake would take what is in it as built (a fresh checkout has none; remove it, or run formal/check.sh with FORMAL_CLEAN=1)"; fi
 present_other=$(find formal -name lakefile.lean | sorted | sed -n 1p)
 [ -z "$present_other" ] || fail "formal/ holds a lakefile.lean: Lake reads it in place of the pinned lakefile.toml: $present_other"
+for d in guest/mldsa guest formal/select-crate formal .; do
+  for f in "$d/.cargo/config.toml" "$d/.cargo/config"; do
+    if [ -e "$f" ] || [ -L "$f" ]; then fail "$f is a cargo configuration file in or above a translated crate: cargo reads it, and it can run a program of its own"; fi
+  done
+done
 link=$(find formal -type l | sorted | sed -n 1p)
 [ -z "$link" ] || fail "$link is a symbolic link: formal/ may hold regular files only"
 present=$(find formal ! -type d | sorted)
