@@ -480,8 +480,8 @@ theorem with_length_spec (short : Std.U8) (payload : Slice Std.U8) (hs : short.v
     step*
     all_goals first
       | (rcases hs with hs | hs <;> scalar_tac)
-      | (simp_all [bs, lenHeader_long h56, alloc.vec.Vec.deref]; try omega)
       | (have := congrArg List.length hsz1; simpa [bs] using this)
+      | (simp_all [bs, lenHeader_long h56, alloc.vec.Vec.deref]; try omega)
 
 /-! ## Reading an item -/
 
@@ -575,8 +575,10 @@ theorem string_spec (b : Slice Std.U8) (h : b.length + 9 ≤ Std.Usize.max) :
     by_cases hx : x.val < 128
     · have : x < 128#u8 := by simpa [UScalar.lt_equiv] using hx
       simp only [this, if_true]
-      step*
-      simp_all [bs, encStr]
+      refine WP.spec_bind (alloc.vec.Vec.push_spec (alloc.vec.Vec.new Std.U8) x (by simp)) ?_
+      intro v hv
+      simp only [WP.spec_ok]
+      simp [hv, bs, ha, encStr, hx]
     · have : ¬ x < 128#u8 := by simpa [UScalar.lt_equiv] using hx
       simp only [this, if_false]
       refine WP.spec_mono (with_length_spec 128#u8 b (Or.inl rfl) h) ?_
@@ -640,10 +642,53 @@ theorem hdl_enc (x : Item) (hf : Fits x) (rest : List Nat) (avail : Nat) (hav : 
     rw [he, List.append_assoc, hdl_enc_hdr (by cases isList x <;> simp) h64 _ avail hav', hhd]
     cases isList x <;> simp
 
-theorem hdl_trunc (x : Item) (hl : (enc x).length < 2 ^ 64) {k : Nat} (hk : k < (enc x).length) :
+theorem hdl_trunc_hdr {c n : Nat} (hc : c = 128 ∨ c = 192) (h64 : n < 2 ^ 64) {k : Nat} (hk : k < (lenHeader c n).length) :
+    hdl ((lenHeader c n).take k) k = none := by
+  by_cases h56 : n < 56
+  · rw [lenHeader_short h56] at hk ⊢
+    have : k = 0 := by simpa using hk
+    subst this; simp [hdl]
+  · rw [lenHeader_long h56] at hk ⊢
+    have h1 := be_length_ge_one h56
+    have h2 := be_length_le h64
+    rcases Nat.eq_zero_or_pos k with rfl | hkpos
+    · simp [hdl]
+    · obtain ⟨j, rfl⟩ : ∃ j, k = j + 1 := ⟨k - 1, by omega⟩
+      simp only [List.take_succ_cons]
+      simp only [List.length_cons] at hk
+      rcases hc with rfl | rfl
+      · simp [hdl, show ¬ 128 + 55 + (be n).length < 128 by omega, show ¬ 128 + 55 + (be n).length ≤ 183 by omega,
+          show 128 + 55 + (be n).length ≤ 191 by omega, show 128 + 55 + (be n).length - 183 = (be n).length by omega]
+        omega
+      · simp [hdl, show ¬ 192 + 55 + (be n).length < 128 by omega, show ¬ 192 + 55 + (be n).length ≤ 183 by omega,
+          show ¬ 192 + 55 + (be n).length ≤ 191 by omega, show 248 ≤ 192 + 55 + (be n).length by omega,
+          show 192 + 55 + (be n).length - 247 = (be n).length by omega]
+        omega
+
+theorem hdl_trunc (x : Item) (hf : Fits x) {k : Nat} (hk : k < (enc x).length) :
     hdl ((enc x).take k) k = none ∨
-    (∃ n, hdl ((enc x).take k) k = some (isList x, hdrLen x, (payload x).length) ∧ k < hdrLen x + (payload x).length) := by
-  sorry
+    (hdl ((enc x).take k) k = some (isList x, hdrLen x, (payload x).length) ∧ k < hdrLen x + (payload x).length) := by
+  have h64 := payload_length_lt hf
+  rcases enc_cases x with ⟨c, rfl, hc, he⟩ | he
+  · left
+    rw [he] at hk ⊢
+    have : k = 0 := by simpa using hk
+    subst this; simp [hdl]
+  · have hhd : hdrLen x = (lenHeader (if isList x then 192 else 128) (payload x).length).length := by
+      simp only [hdrLen]; rw [he]; simp
+    have hc : (if isList x then 192 else 128) = 128 ∨ (if isList x then 192 else 128) = 192 := by cases isList x <;> simp
+    by_cases hkh : k < hdrLen x
+    · left
+      rw [he, List.take_append_of_le_length (by omega), ← hhd] 
+      rw [hhd] at hkh
+      exact hdl_trunc_hdr hc h64 hkh
+    · right
+      have hkh' : (lenHeader (if isList x then 192 else 128) (payload x).length).length ≤ k := by rw [← hhd]; omega
+      have hlen := congrArg List.length he
+      simp at hlen
+      refine ⟨?_, by omega⟩
+      rw [he, List.take_append, List.take_of_length_le hkh', hdl_enc_hdr hc h64 _ k hkh', ← hhd]
+      cases isList x <;> simp
 
 theorem read_enc (x : Item) (hf : Fits x) (b : Slice Std.U8) (rest : List Nat) (hb : bs b.val = enc x ++ rest) :
     rlp.read b ⦃ r => ∃ it, r = some it ∧ IsView it x 0 ⦄ := by
@@ -672,5 +717,52 @@ theorem read_enc (x : Item) (hf : Fits x) (b : Slice Std.U8) (rest : List Nat) (
   simp only [viewOf, Prod.mk.injEq] at hv
   obtain ⟨h1, h2, h3, h4⟩ := hv
   refine ⟨h1, by simpa using h2, by simpa using h3, by simp at h4 ⊢; omega⟩
+
+
+theorem read_truncated (x : Item) (hf : Fits x) (hl : (enc x).length < 2 ^ 64) {k : Nat} (hk : k < (enc x).length)
+    (b : Slice Std.U8) (hb : bs b.val = (enc x).take k) : rlp.read b ⦃ r => r = none ⦄ := by
+  unfold rlp.read
+  step as ⟨len, len_post⟩
+  have hlen : len.val = b.length := by simp [len_post]
+  refine WP.spec_mono (read_at_spec b 0#usize len (by simp [hlen])) ?_
+  intro r hr
+  have hbl : (bs b.val).length = b.length := by simp [bs]
+  have hkb : b.length = k := by
+    rw [← hbl, hb]; simp; omega
+  simp only [readL, show (0#usize).val = 0 from rfl, Nat.zero_add, Nat.sub_zero] at hr
+  rw [show (bs b.val).drop 0 = (enc x).take k by simp [hb], hlen, hkb] at hr
+  rcases hdl_trunc x hf hk with h | ⟨h, hlt⟩
+  · rw [h] at hr
+    simpa using hr
+  · rw [h] at hr
+    simp only [] at hr
+    rw [if_neg (by omega)] at hr
+    simpa using hr
+
+theorem read_inside (b : Slice Std.U8) :
+    rlp.read b ⦃ r => ∀ it, r = some it →
+      it.start.val = 0 ∧ 0 < it.«end».val ∧ it.head.val ≤ it.«end».val ∧ it.«end».val ≤ b.length ⦄ := by
+  unfold rlp.read
+  step as ⟨len, len_post⟩
+  have hlen : len.val = b.length := by simp [len_post]
+  refine WP.spec_mono (read_at_spec b 0#usize len (by simp [hlen])) ?_
+  intro r hr it hit
+  subst hit
+  simp only [readL, show (0#usize).val = 0 from rfl, Nat.zero_add, Nat.sub_zero] at hr
+  rw [hlen] at hr
+  cases hh : hdl ((bs b.val).drop 0) b.length with
+  | none => rw [hh] at hr; simp at hr
+  | some t =>
+    obtain ⟨l, hl, n⟩ := t
+    rw [hh] at hr
+    simp only [] at hr
+    have hle := hdl_le hh
+    have hpos := hdl_pos hh
+    by_cases hn : n ≤ b.length - hl
+    · rw [if_pos hn] at hr
+      simp only [Option.map_some, viewOf, Option.some.injEq, Prod.mk.injEq] at hr
+      obtain ⟨_, h2, h3, h4⟩ := hr
+      omega
+    · rw [if_neg hn] at hr; simp at hr
 
 end zk_rlp.Proof
