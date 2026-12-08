@@ -1,0 +1,23 @@
+name: formal
+
+# The Lean proof of the ML-DSA core (formal/README.md): translate guest/mldsa again with the pinned Charon and Aeneas and require the
+# committed translation, build every proof, require the axiom list, check the vector files against the spec.
+on:
+  pull_request:
+    paths: ["formal/**", "guest/mldsa/**", "PINS", ".github/workflows/formal.yml"]
+  push:
+    branches: [main]
+    paths: ["formal/**", "guest/mldsa/**", "PINS", ".github/workflows/formal.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - run: shellcheck formal/extract.sh formal/check.sh
+      - name: Translate, build every proof, check the axioms and the vectors
+        run: formal/check.sh

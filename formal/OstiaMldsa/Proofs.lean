@@ -1,0 +1,404 @@
+-- Checked by the Lean kernel; no line here needs review. What is proven is stated in Spec.lean and in the
+-- four theorems at the end of this file.
+import OstiaMldsa.Spec
+open Aeneas Aeneas.Std Result
+
+namespace ostia_mldsa.Proof
+
+theorem sizes_a (addr : Std.U8) :
+    (addr.val = 18 ∧ sizes addr = ok (some (PK44, SIG44))) ∨
+    (addr.val = 19 ∧ sizes addr = ok (some (PK65, SIG65))) ∨
+    (addr.val ≠ 18 ∧ addr.val ≠ 19 ∧ sizes addr = ok none) := by
+  unfold sizes
+  split
+  · left; exact ⟨rfl, rfl⟩
+  · right; left; exact ⟨rfl, rfl⟩
+  · rename_i h1 h2
+    right; right
+    refine ⟨?_, ?_, rfl⟩
+    · intro h; apply h1
+      rw [UScalar.eq_equiv, h]; rfl
+    · intro h; apply h2
+      rw [UScalar.eq_equiv, h]; rfl
+
+theorem u64max : UScalar.max UScalarTy.U64 = 2 ^ 64 - 1 := by
+  simp [UScalar.max_def]
+
+theorem sat_add_val (x y : Std.U64) :
+    (core.num.U64.saturating_add x y).val = min (2 ^ 64 - 1) (x.val + y.val) := by
+  simp only [core.num.U64.saturating_add, UScalar.saturating_add, u64max]
+  show (BitVec.ofNat _ (min (2^64-1) (x.val + y.val))).toNat = _
+  rw [BitVec.toNat_ofNat]; apply Nat.mod_eq_of_lt; simp only [UScalarTy.U64_numBits_eq]; omega
+
+@[step]
+theorem sat_mul_val (x y : Std.U64) :
+    core.num.U64.saturating_mul x y ⦃ z => z.val = min (2 ^ 64 - 1) (x.val * y.val) ⦄ := by
+  simp only [core.num.U64.saturating_mul, u64max, WP.spec_ok]
+  show (BitVec.ofNat _ (min (2^64-1) (x.val * y.val))).toNat = _
+  rw [BitVec.toNat_ofNat]; apply Nat.mod_eq_of_lt; simp only [UScalarTy.U64_numBits_eq]; omega
+
+theorem sat_sub_val (x y : Std.Usize) :
+    (core.num.Usize.saturating_sub x y).val = x.val - y.val := by
+  simp only [core.num.Usize.saturating_sub, UScalar.saturating_sub]
+  show (BitVec.ofNat _ (max 0 (x.val - y.val))).toNat = _
+  rw [BitVec.toNat_ofNat]; apply Nat.mod_eq_of_lt
+  have := x.hBounds
+  omega
+
+theorem cast_val (x : Std.Usize) : (UScalar.cast .U64 x).val = x.val := by
+  apply UScalar.cast_val_mod_pow_greater_numBits_eq
+  cases System.Platform.numBits_eq <;> simp_all
+
+
+/-- The code's capped sum equals the spec's single cap. -/
+theorem cap_eq (b p : Nat) (hb : b ≤ 2 ^ 64 - 1) :
+    min 18446744073709551615 (b + min 18446744073709551615 p) = min 18446744073709551615 (b + p) := by
+  omega
+
+theorem gas_unknown (addr : Std.U8) (s : Settings) (n : Std.Usize) (h1 : addr.val ≠ 18) (h2 : addr.val ≠ 19)
+    (hs : sizes addr = ok none) :
+    gas addr s n ⦃ g => g.val = Spec.gas addr.val s n.val ⦄ := by
+  unfold gas
+  simp [hs, Spec.gas, Spec.Served, h1, h2, Spec.u64Max]
+  rfl
+
+theorem gas_44 (addr : Std.U8) (s : Settings) (n : Std.Usize) (h : addr.val = 18)
+    (hs : sizes addr = ok (some (PK44, SIG44))) :
+    gas addr s n ⦃ g => g.val = Spec.gas addr.val s n.val ⦄ := by
+  unfold gas
+  simp [hs, ADDR_MLDSA44, UScalar.eq_equiv, h, PK44, SIG44, lift]
+  step*
+  rw [sat_add_val, i2_post, words_post, cast_val, sat_sub_val, i_post, Nat.ceilDiv_eq_add_pred_div]
+  have hb : s.base44.val ≤ 2 ^ 64 - 1 := by scalar_tac
+  simp only [Spec.gas, Spec.Served, Spec.base, Spec.fixedLen, Spec.pkLen, Spec.sigLen, Spec.u64Max]
+  simp
+  exact cap_eq _ _ hb
+
+set_option maxRecDepth 100000 in
+theorem gas_65 (addr : Std.U8) (s : Settings) (n : Std.Usize) (h : addr.val = 19)
+    (hs : sizes addr = ok (some (PK65, SIG65))) :
+    gas addr s n ⦃ g => g.val = Spec.gas addr.val s n.val ⦄ := by
+  unfold gas
+  have h' : ¬ (addr = ADDR_MLDSA44) := by simp [ADDR_MLDSA44, h]
+  simp [hs, h', PK65, SIG65, lift]
+  step*
+  rw [sat_add_val, i2_post, words_post, cast_val, sat_sub_val, i_post, Nat.ceilDiv_eq_add_pred_div]
+  have hb : s.base65.val ≤ 2 ^ 64 - 1 := by scalar_tac
+  simp only [Spec.gas, Spec.Served, Spec.base, Spec.fixedLen, Spec.pkLen, Spec.sigLen, Spec.u64Max]
+  simp [h]
+  exact cap_eq _ _ hb
+
+theorem gas_spec (addr : Std.U8) (s : Settings) (n : Std.Usize) :
+    gas addr s n ⦃ g => g.val = Spec.gas addr.val s n.val ⦄ := by
+  rcases sizes_a addr with ⟨h, hs⟩ | ⟨h, hs⟩ | ⟨h1, h2, hs⟩
+  · exact gas_44 addr s n h hs
+  · exact gas_65 addr s n h hs
+  · exact gas_unknown addr s n h1 h2 hs
+
+
+theorem parse_none (pk_len sig_len : Std.Usize) (input : Slice Std.U8)
+    (hsum : pk_len.val + sig_len.val ≤ Usize.max) (hlt : input.length < pk_len.val + sig_len.val) :
+    parse pk_len sig_len input ⦃ o => o = none ⦄ := by
+  unfold parse
+  step*
+
+theorem parse_some (pk_len sig_len : Std.Usize) (input : Slice Std.U8)
+    (hsum : pk_len.val + sig_len.val ≤ Usize.max) (hle : pk_len.val + sig_len.val ≤ input.length) :
+    parse pk_len sig_len input ⦃ o => ∃ pk sig msg, o = some (pk, sig, msg) ∧
+      pk.val = input.val.take pk_len.val ∧ sig.val = (input.val.drop pk_len.val).take sig_len.val ∧
+      msg.val = (input.val.drop pk_len.val).drop sig_len.val ⦄ := by
+  unfold parse
+  step*
+
+theorem verify_44 (addr : Std.U8) (h : addr.val = 18) (pk sig msg : Slice Std.U8)
+    (hpk : pk.length = 1312) (hsig : sig.length = 2420) :
+    verify addr pk sig msg ⦃ b => ∃ (pka : Std.Array Std.U8 1312#usize) (siga : Std.Array Std.U8 2420#usize)
+      (ctx : Slice Std.U8), pka.val = pk.val ∧ siga.val = sig.val ∧ ctx.val = [] ∧
+      (b = true ↔ Libcrux.verify44 pka msg ctx siga = core.result.Result.Ok ()) ⦄ := by
+  unfold verify
+  simp [ADDR_MLDSA44, UScalar.eq_equiv, h]
+  step*
+  rename_i hr hr1
+  subst hr hr1
+  simp only at r_post r1_post
+  simp only [libcrux_ml_dsa.types.MLDSAVerificationKey.new, libcrux_ml_dsa.types.MLDSASignature.new,
+    libcrux_ml_dsa.ml_dsa_44.verify, lift]
+  step*
+  refine ⟨pk1, r_post.1, sig1, r1_post.1, (Std.Array.empty Std.U8).to_slice, ?_, ?_⟩
+  · rfl
+  · rw [b_post]
+    cases Libcrux.verify44 pk1 msg (Std.Array.empty Std.U8).to_slice sig1 <;> simp [core.result.Result.ok?]
+
+theorem verify_65 (addr : Std.U8) (h : addr.val = 19) (pk sig msg : Slice Std.U8)
+    (hpk : pk.length = 1952) (hsig : sig.length = 3309) :
+    verify addr pk sig msg ⦃ b => ∃ (pka : Std.Array Std.U8 1952#usize) (siga : Std.Array Std.U8 3309#usize)
+      (ctx : Slice Std.U8), pka.val = pk.val ∧ siga.val = sig.val ∧ ctx.val = [] ∧
+      (b = true ↔ Libcrux.verify65 pka msg ctx siga = core.result.Result.Ok ()) ⦄ := by
+  unfold verify
+  have h' : ¬ (addr = ADDR_MLDSA44) := by simp [ADDR_MLDSA44, h]
+  simp [h']
+  step*
+  rename_i hr hr1
+  subst hr hr1
+  simp only at r_post r1_post
+  simp only [libcrux_ml_dsa.types.MLDSAVerificationKey.new, libcrux_ml_dsa.types.MLDSASignature.new,
+    libcrux_ml_dsa.ml_dsa_65.verify, lift]
+  step*
+  refine ⟨pk1, r_post.1, sig1, r1_post.1, (Std.Array.empty Std.U8).to_slice, ?_, ?_⟩
+  · rfl
+  · rw [b_post]
+    cases Libcrux.verify65 pk1 msg (Std.Array.empty Std.U8).to_slice sig1 <;> simp [core.result.Result.ok?]
+
+theorem out0 : (Std.Array.repeat 32#usize (0#u8)).val = Spec.word 0#u8 := by
+  rfl
+
+theorem out1v : ((Std.Array.repeat 32#usize (0#u8)).set 31#usize 1#u8).val = Spec.word 1#u8 := by
+  rfl
+
+theorem word01 : Spec.word 0#u8 ≠ Spec.word 1#u8 := by
+  decide
+
+
+theorem dec_unique {a1 a2 b1 b2 c1 c2 : List Std.U8} (h : a1 ++ b1 ++ c1 = a2 ++ b2 ++ c2)
+    (ha : a1.length = a2.length) (hb : b1.length = b2.length) : a1 = a2 ∧ b1 = b2 ∧ c1 = c2 := by
+  have h1 := List.append_inj h (by simp [ha, hb])
+  have h2 := List.append_inj h1.1 ha
+  exact ⟨h2.1, h2.2, h1.2⟩
+
+theorem accepts44 (input : Slice Std.U8) (pka : Std.Array Std.U8 1312#usize) (siga : Std.Array Std.U8 2420#usize)
+    (msg ctx : Slice Std.U8) (hdec : input.val = pka.val ++ siga.val ++ msg.val) (hctx : ctx.val = []) :
+    Spec.Accepts 18 input ↔ Libcrux.verify44 pka msg ctx siga = core.result.Result.Ok () := by
+  simp only [Spec.Accepts, ite_true]
+  constructor
+  · rintro ⟨pk', sig', msg', ctx', h', hc', hv⟩
+    obtain ⟨e1, e2, e3⟩ := dec_unique (h'.symm.trans hdec) (by simp)
+      (by simp)
+    have q1 : pk' = pka := Std.Array.ext _ _ e1
+    have q2 : sig' = siga := Std.Array.ext _ _ e2
+    have q3 : msg' = msg := Slice.ext _ _ e3
+    have q4 : ctx' = ctx := Slice.ext _ _ (hc'.trans hctx.symm)
+    subst q1 q2 q3 q4
+    exact hv
+  · intro hv
+    exact ⟨pka, siga, msg, ctx, hdec, hctx, hv⟩
+
+theorem accepts65 (input : Slice Std.U8) (pka : Std.Array Std.U8 1952#usize) (siga : Std.Array Std.U8 3309#usize)
+    (msg ctx : Slice Std.U8) (hdec : input.val = pka.val ++ siga.val ++ msg.val) (hctx : ctx.val = []) :
+    Spec.Accepts 19 input ↔ Libcrux.verify65 pka msg ctx siga = core.result.Result.Ok () := by
+  simp only [Spec.Accepts, show ¬ ((19 : Nat) = 0x12) from by decide, ite_false]
+  constructor
+  · rintro ⟨pk', sig', msg', ctx', h', hc', hv⟩
+    obtain ⟨e1, e2, e3⟩ := dec_unique (h'.symm.trans hdec) (by simp)
+      (by simp)
+    have q1 : pk' = pka := Std.Array.ext _ _ e1
+    have q2 : sig' = siga := Std.Array.ext _ _ e2
+    have q3 : msg' = msg := Slice.ext _ _ e3
+    have q4 : ctx' = ctx := Slice.ext _ _ (hc'.trans hctx.symm)
+    subst q1 q2 q3 q4
+    exact hv
+  · intro hv
+    exact ⟨pka, siga, msg, ctx, hdec, hctx, hv⟩
+
+attribute [local step] gas_spec
+
+theorem run_unknown (addr : Std.U8) (s : Settings) (input : Slice Std.U8) (gl : Std.U64)
+    (h1 : addr.val ≠ 18) (h2 : addr.val ≠ 19) (hs : sizes addr = ok none) :
+    run addr s input gl ⦃ r => Spec.Run addr s input gl r ⦄ := by
+  unfold run
+  simp [hs, Spec.Run, Spec.Served, h1, h2]
+  step*
+
+theorem run_44 (addr : Std.U8) (s : Settings) (input : Slice Std.U8) (gl : Std.U64)
+    (h : addr.val = 18) (hs : sizes addr = ok (some (PK44, SIG44))) :
+    run addr s input gl ⦃ r => Spec.Run addr s input gl r ⦄ := by
+  unfold run
+  simp [hs]
+  step as ⟨cf, hcf⟩
+  subst hcf
+  simp only
+  step as ⟨used, hused⟩
+  rw [Slice.len_val] at hused
+  have hS : Spec.Served addr.val := by simp [Spec.Served, h]
+  split
+  · rename_i hlt
+    simp [Spec.Run, hS, ← hused, hlt]
+  · rename_i hge
+    have hg : ¬ gl.val < Spec.gas addr.val s input.length := by rw [← hused]; exact hge
+    by_cases hlen : input.length < 3732
+    · step with parse_none
+      · simp [PK44, SIG44]; scalar_tac
+      · simp [PK44, SIG44]; scalar_tac
+      · subst o1_post
+        simp only [WP.spec_ok, Spec.Run, hS, hg, ite_false, not_true_eq_false]
+        refine ⟨used, _, rfl, hused, Or.inl out0, ?_⟩
+        rw [out0]
+        constructor
+        · intro hw; exact absurd hw word01
+        · rintro ⟨hf, _⟩
+          simp [Spec.fixedLen, Spec.pkLen, Spec.sigLen, h] at hf
+          scalar_tac
+    · step with parse_some as ⟨o, pk, sig, msg, ho, hpk, hsig, hmsg⟩
+      · simp [PK44, SIG44]; scalar_tac
+      · simp [PK44, SIG44]; scalar_tac
+      · subst ho
+        simp only [PK44, SIG44] at hpk hsig hmsg
+        have lpk : pk.length = 1312 := by
+          simp only [Slice.length, hpk, List.length_take]; scalar_tac
+        have lsig : sig.length = 2420 := by
+          simp only [Slice.length, hsig, List.length_take, List.length_drop]; scalar_tac
+        have hdec : input.val = pk.val ++ sig.val ++ msg.val := by
+          rw [hpk, hsig, hmsg, List.append_assoc, List.take_append_drop, List.take_append_drop]
+        step with verify_44 as ⟨b, pka, siga, ctx, hpa, hsa, hctx, hb⟩
+        have hacc := accepts44 input pka siga msg ctx (by rw [hpa, hsa]; exact hdec) hctx
+        have hfix : Spec.fixedLen 18 ≤ input.length := by
+          have e : Spec.fixedLen 18 = 3732 := rfl
+          rw [e]; omega
+        split
+        · rename_i hbt
+          step as ⟨out1, hout1⟩
+          subst hout1
+          simp only [Spec.Run, hS, hg, ite_false, not_true_eq_false]
+          refine ⟨used, _, rfl, hused, Or.inr out1v, ?_⟩
+          rw [out1v, h, hacc]
+          simp only [true_iff]
+          exact ⟨hfix, hb.mp hbt⟩
+        · rename_i hbf
+          simp only [WP.spec_ok, Spec.Run, hS, hg, ite_false, not_true_eq_false]
+          refine ⟨used, _, rfl, hused, Or.inl out0, ?_⟩
+          rw [out0, h, hacc]
+          constructor
+          · intro hw; exact absurd hw word01
+          · rintro ⟨_, hv⟩; exact absurd (hb.mpr hv) hbf
+
+theorem run_65 (addr : Std.U8) (s : Settings) (input : Slice Std.U8) (gl : Std.U64)
+    (h : addr.val = 19) (hs : sizes addr = ok (some (PK65, SIG65))) :
+    run addr s input gl ⦃ r => Spec.Run addr s input gl r ⦄ := by
+  unfold run
+  simp [hs]
+  step as ⟨cf, hcf⟩
+  subst hcf
+  simp only
+  step as ⟨used, hused⟩
+  rw [Slice.len_val] at hused
+  have hS : Spec.Served addr.val := by simp [Spec.Served, h]
+  split
+  · rename_i hlt
+    simp [Spec.Run, hS, ← hused, hlt]
+  · rename_i hge
+    have hg : ¬ gl.val < Spec.gas addr.val s input.length := by rw [← hused]; exact hge
+    by_cases hlen : input.length < 5261
+    · step with parse_none
+      · simp [PK65, SIG65]; scalar_tac
+      · simp [PK65, SIG65]; scalar_tac
+      · subst o1_post
+        simp only [WP.spec_ok, Spec.Run, hS, hg, ite_false, not_true_eq_false]
+        refine ⟨used, _, rfl, hused, Or.inl out0, ?_⟩
+        rw [out0]
+        constructor
+        · intro hw; exact absurd hw word01
+        · rintro ⟨hf, _⟩
+          simp [Spec.fixedLen, Spec.pkLen, Spec.sigLen, h] at hf
+          scalar_tac
+    · step with parse_some as ⟨o, pk, sig, msg, ho, hpk, hsig, hmsg⟩
+      · simp [PK65, SIG65]; scalar_tac
+      · simp [PK65, SIG65]; scalar_tac
+      · subst ho
+        simp only [PK65, SIG65] at hpk hsig hmsg
+        have lpk : pk.length = 1952 := by
+          simp only [Slice.length, hpk, List.length_take]; scalar_tac
+        have lsig : sig.length = 3309 := by
+          simp only [Slice.length, hsig, List.length_take, List.length_drop]; scalar_tac
+        have hdec : input.val = pk.val ++ sig.val ++ msg.val := by
+          rw [hpk, hsig, hmsg, List.append_assoc, List.take_append_drop, List.take_append_drop]
+        step with verify_65 as ⟨b, pka, siga, ctx, hpa, hsa, hctx, hb⟩
+        have hacc := accepts65 input pka siga msg ctx (by rw [hpa, hsa]; exact hdec) hctx
+        have hfix : Spec.fixedLen 19 ≤ input.length := by
+          have e : Spec.fixedLen 19 = 5261 := rfl
+          rw [e]; omega
+        split
+        · rename_i hbt
+          step as ⟨out1, hout1⟩
+          subst hout1
+          simp only [Spec.Run, hS, hg, ite_false, not_true_eq_false]
+          refine ⟨used, _, rfl, hused, Or.inr out1v, ?_⟩
+          rw [out1v, h, hacc]
+          simp only [true_iff]
+          exact ⟨hfix, hb.mp hbt⟩
+        · rename_i hbf
+          simp only [WP.spec_ok, Spec.Run, hS, hg, ite_false, not_true_eq_false]
+          refine ⟨used, _, rfl, hused, Or.inl out0, ?_⟩
+          rw [out0, h, hacc]
+          constructor
+          · intro hw; exact absurd hw word01
+          · rintro ⟨_, hv⟩; exact absurd (hb.mpr hv) hbf
+
+
+theorem exists_of_spec {α : Type} {m : Result α} {P : α → Prop} (h : m ⦃ x => P x ⦄) :
+    ∃ x, m = ok x ∧ P x := by
+  cases m with
+  | ret x => exact ⟨x, rfl, (WP.spec_ok x).mp h⟩
+  | vis e k => exact ((WP.spec_vis e k).mp h).elim
+  | div => exact (WP.spec_div.mp h).elim
+
+theorem active_spec' (s : Option Settings) (t : Std.U64) :
+    active s t ⦃ b => (b = true ↔ Spec.Active s t) ⦄ := by
+  unfold active
+  cases s with
+  | none => simp [Spec.Active]
+  | some s' =>
+    simp only [Spec.Active]
+    split <;> simp_all
+
+theorem gas_mono' (addr : Nat) (s : Settings) {n n' : Nat} (h : n ≤ n') :
+    Spec.gas addr s n ≤ Spec.gas addr s n' := by
+  unfold Spec.gas
+  split
+  · have h1 : (n - Spec.fixedLen addr + 31) / 32 ≤ (n' - Spec.fixedLen addr + 31) / 32 :=
+      Nat.div_le_div_right (by omega)
+    have h2 := Nat.mul_le_mul_left s.per_word.val h1
+    omega
+  · exact le_refl _
+
+
+end ostia_mldsa.Proof
+
+namespace ostia_mldsa
+open Proof
+
+/-! ## What is proven
+
+`f ⦃ r => P r ⦄` (Aeneas's total-correctness triple) says: `f` returns `ok r` (it does not panic, overflow,
+index out of bounds or fail to terminate) and `P r` holds. Every theorem below is for every value of every argument. -/
+
+/-- `run` returns for every address, settings, input and gas limit, and its result is exactly `Spec.Run`:
+    `UnknownAddress` off 0x12/0x13, `OutOfGas` below the gas, otherwise the gas and word 1 iff the input holds the
+    fixed part and ML-DSA.Verify accepts it (word 0 in every other case). -/
+theorem run_correct (addr : Std.U8) (s : Settings) (input : Slice Std.U8) (gasLimit : Std.U64) :
+    run addr s input gasLimit ⦃ r => Spec.Run addr s input gasLimit r ⦄ := by
+  rcases sizes_a addr with ⟨h, hs⟩ | ⟨h, hs⟩ | ⟨h1, h2, hs⟩
+  · exact run_44 addr s input gasLimit h hs
+  · exact run_65 addr s input gasLimit h hs
+  · exact run_unknown addr s input gasLimit h1 h2 hs
+
+/-- The same, spelt out: `run` always returns `ok r`, and `r` satisfies `Spec.Run`. -/
+theorem run_returns (addr : Std.U8) (s : Settings) (input : Slice Std.U8) (gasLimit : Std.U64) :
+    ∃ r, run addr s input gasLimit = ok r ∧ Spec.Run addr s input gasLimit r :=
+  exists_of_spec (run_correct addr s input gasLimit)
+
+/-- `gas` returns for every input, and its value is `Spec.gas` (computed over unbounded naturals, capped at
+    `u64::MAX`; `u64::MAX` off 0x12/0x13). So the code's saturating arithmetic never wraps. -/
+theorem gas_correct (addr : Std.U8) (s : Settings) (n : Std.Usize) :
+    gas addr s n ⦃ g => g.val = Spec.gas addr.val s n.val ⦄ :=
+  gas_spec addr s n
+
+/-- The gas never falls as the input grows. -/
+theorem gas_monotone (addr : Nat) (s : Settings) {n n' : Nat} (h : n ≤ n') :
+    Spec.gas addr s n ≤ Spec.gas addr s n' :=
+  gas_mono' addr s h
+
+/-- `active` returns for every input, and is true exactly when there are settings and `t ≥ time`. -/
+theorem active_correct (s : Option Settings) (t : Std.U64) :
+    active s t ⦃ b => (b = true ↔ Spec.Active s t) ⦄ :=
+  active_spec' s t
+
+end ostia_mldsa
