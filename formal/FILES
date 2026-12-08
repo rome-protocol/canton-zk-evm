@@ -1,3 +1,4 @@
+formal/CONFIG
 formal/Challenge.lean
 formal/FILES
 formal/OstiaChain.lean
@@ -36,6 +37,7 @@ formal/TRANSLATOR
 formal/TRUSTED
 formal/check.sh
 formal/comparator.json
+formal/config-scan.py
 formal/guard.sh
 formal/lake-manifest.json
 formal/lakefile.toml

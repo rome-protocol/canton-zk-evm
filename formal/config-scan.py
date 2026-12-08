@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rome Protocol
+"""Refuses configuration-dependent Rust in a file the proof is about (formal/README.md, "What the translation is of").
+
+formal/translate.sh translates guest/mldsa/src/lib.rs and sidecar/src/select.rs with no features, in the dev profile, for the host. The node, the sidecar and the
+guest build the same files with other features (ostia-mldsa with `config`), in the release profile, and the guest for riscv64. Rust that means one thing in one of
+those configurations and another in the next would make the proof about code that does not run, so the proved files must hold none: no conditional compilation
+(cfg, cfg_attr, cfg!, cfg_select!), nothing that reads the profile (debug_assertions, debug_assert*), the target (target_*, size_of, align_of, native byte order,
+inline assembly, feature detection), the build environment (env!, option_env!, file!, line!, column!, module_path!) or another file (include*!), and no catching of
+a panic (the node unwinds, the guest does not).
+
+Usage: config-scan.py <pinned list: formal/CONFIG> <name of the file in the repository> <the file to read>
+The scan reads Rust tokens, with comments, strings and character literals skipped, as the compiler reads them. A token that is a name of the list below, anywhere, is
+refused, so that `use core::env as e` is refused as well as `env!("X")`. The only lines excused are the exact attribute lines of the pinned list, each with the exact
+line after it, on the top level of the file, each at most as many times as the list has it. A second `#[cfg(feature = "config")]` is refused, and so is the pinned one
+in front of another line. The raw text of the file is scanned as well, for the same names, so that a token the scan above does not read as the compiler does is still
+seen. Exit 0 and one line when the file is clean; exit 1 and the reason on stderr otherwise.
+"""
+import re
+import sys
+
+PREFIXES = ("cfg", "target_", "debug_assert")
+CONTAINS = ("feature_detected", "overflow_checks", "debug_assertions")
+EXACT = {
+    "env", "option_env", "file", "line", "column", "module_path", "include", "include_str", "include_bytes", "compile_error",
+    "asm", "global_asm", "naked_asm", "llvm_asm", "size_of", "size_of_val", "align_of", "align_of_val", "to_ne_bytes", "from_ne_bytes",
+    "catch_unwind", "resume_unwind", "panic_any", "set_hook", "take_hook",
+}
+
+
+def forbidden(name):
+    return name in EXACT or name.startswith(PREFIXES) or any(c in name for c in CONTAINS)
+
+
+# For the raw text: the same names, but only the ones that no comment or string of an honest file needs (file, line, column and env are common words).
+RAW = re.compile(
+    r"(?<![A-Za-z0-9_])(cfg[A-Za-z0-9_]*|target_[A-Za-z0-9_]*|debug_assert[A-Za-z0-9_]*|[A-Za-z0-9_]*feature_detected[A-Za-z0-9_]*|"
+    r"[A-Za-z0-9_]*overflow_checks[A-Za-z0-9_]*|option_env|module_path|include_str|include_bytes|compile_error|global_asm|naked_asm|llvm_asm|"
+    r"size_of[A-Za-z0-9_]*|align_of[A-Za-z0-9_]*|[a-z]*_ne_bytes|catch_unwind|resume_unwind|panic_any)(?![A-Za-z0-9_])"
+)
+
+
+class Refuse(Exception):
+    pass
+
+
+def lex(src):
+    """Yields (name or punctuation, line, depth) for every token that is not a comment, string or character literal."""
+    i, n, line, depth = 0, len(src), 1, 0
+    out = []
+
+    def is_start(c):
+        return c == "_" or c.isalpha()
+
+    def is_cont(c):
+        return c == "_" or c.isalnum()
+
+    def raw_string(j):  # src[j] == 'r' (after any b or c): returns the index after the raw string, or -1
+        k = j + 1
+        hashes = 0
+        while k < n and src[k] == "#":
+            hashes += 1
+            k += 1
+        if k < n and src[k] == '"':
+            end = src.find('"' + "#" * hashes, k + 1)
+            if end < 0:
+                raise Refuse(f"line {line}: an unterminated raw string")
+            return end + 1 + hashes
+        return -1
+
+    while i < n:
+        c = src[i]
+        if c == "\n":
+            line += 1
+            i += 1
+        elif c.isspace():
+            i += 1
+        elif src.startswith("//", i):
+            while i < n and src[i] != "\n":
+                i += 1
+        elif src.startswith("/*", i):
+            level = 0
+            while i < n:
+                if src.startswith("/*", i):
+                    level += 1
+                    i += 2
+                elif src.startswith("*/", i):
+                    level -= 1
+                    i += 2
+                    if level == 0:
+                        break
+                else:
+                    if src[i] == "\n":
+                        line += 1
+                    i += 1
+            if level != 0:
+                raise Refuse(f"line {line}: an unterminated block comment")
+        elif c == '"':
+            i += 1
+            while i < n and src[i] != '"':
+                if src[i] == "\\":
+                    i += 1
+                if i < n and src[i] == "\n":
+                    line += 1
+                i += 1
+            if i >= n:
+                raise Refuse(f"line {line}: an unterminated string")
+            i += 1
+        elif c == "'":
+            if i + 1 < n and src[i + 1] == "\\":
+                i += 3  # the quote, the backslash and the escaped character (which may be a quote)
+                while i < n and src[i] != "'":
+                    i += 1
+                if i >= n:
+                    raise Refuse(f"line {line}: an unterminated character literal")
+                i += 1
+            elif i + 2 < n and src[i + 2] == "'" and src[i + 1] != "\n":
+                i += 3
+            else:  # a lifetime or a label: the quote, then a name that is read as one
+                i += 1
+        elif is_start(c):
+            j = i
+            while j < n and is_cont(src[j]):
+                j += 1
+            word = src[i:j]
+            if word in ("r", "br", "cr"):
+                end = raw_string(j - 1)
+                if end >= 0:
+                    line += src.count("\n", i, end)
+                    i = end
+                    continue
+            if word in ("b", "c") and j < n and src[j] == '"':
+                i = j  # the string is read on the next round
+                continue
+            if word == "r" and j < n and src[j] == "#" and j + 1 < n and is_start(src[j + 1]):  # r#name: a raw identifier
+                k = j + 1
+                while k < n and is_cont(src[k]):
+                    k += 1
+                out.append((src[j + 1:k], line, depth))
+                i = k
+                continue
+            out.append((word, line, depth))
+            i = j
+        elif c.isdigit():
+            j = i
+            while j < n and (is_cont(src[j])):
+                j += 1
+            i = j
+        else:
+            if c in "([{":
+                depth += 1
+            elif c in ")]}":
+                depth -= 1
+            out.append((c, line, depth))
+            i += 1
+    return out
+
+
+def main():
+    if len(sys.argv) != 4:
+        print("usage: config-scan.py <formal/CONFIG> <repository path of the file> <the file>", file=sys.stderr)
+        return 64
+    pinned_file, name, path = sys.argv[1:]
+    pins = []
+    with open(pinned_file, encoding="utf-8") as f:
+        for raw in f.read().split("\n"):
+            if raw == "" or raw.startswith("# "):
+                continue
+            parts = raw.split("\t")
+            if len(parts) != 3 or not all(parts):
+                print(f"FAIL: {pinned_file} has a line that is not <file>, <attribute line> and <next line>, separated by tabs: {raw}", file=sys.stderr)
+                return 1
+            if parts[0] == name:
+                pins.append((parts[1], parts[2]))
+    with open(path, "rb") as f:
+        data = f.read()
+    try:
+        src = data.decode("utf-8")
+    except UnicodeDecodeError:
+        print(f"FAIL: {name} is not UTF-8", file=sys.stderr)
+        return 1
+    if "\r" in src or "\x00" in src:
+        print(f"FAIL: {name} has a carriage return or a NUL byte", file=sys.stderr)
+        return 1
+    lines = src.split("\n")
+    try:
+        toks = lex(src)
+    except Refuse as e:
+        print(f"FAIL: {name}: {e}", file=sys.stderr)
+        return 1
+    top = {}  # line -> True when the first token of the line is at depth 0 before it (the "#" is read at depth 0)
+    for tok, ln, depth in toks:
+        if ln not in top:
+            top[ln] = (tok == "#" and depth == 0)
+    # the excused lines: an exact attribute line of the list, with the exact next non-blank line, on the top level, each entry once
+    left = list(pins)
+    excused = set()
+    for idx, text in enumerate(lines):
+        s = text.strip()
+        for e in left:
+            if s != e[0]:
+                continue
+            nxt = next((l.strip() for l in lines[idx + 1:] if l.strip() != ""), None)
+            if nxt == e[1] and top.get(idx + 1) is True and text == s:
+                left.remove(e)
+                excused.add(idx + 1)
+                break
+    bad = []
+    for tok, ln, _ in toks:
+        if ln in excused:
+            continue
+        if forbidden(tok):
+            bad.append(f"{name}:{ln}: `{tok}` depends on the configuration (features, profile or target) the file is built in")
+    for idx, text in enumerate(lines):
+        if idx + 1 in excused:
+            continue
+        m = RAW.search(text)
+        if m:
+            bad.append(f"{name}:{idx + 1}: the text `{m.group(1)}` depends on the configuration (features, profile or target) the file is built in")
+    if bad:
+        print("FAIL: " + name + " holds code that means one thing in one build configuration and another in the next, and the translation is made in one only "
+              "(formal/README.md, \"What the translation is of\"); a line of formal/CONFIG excuses the exact lines it lists, once each:", file=sys.stderr)
+        for b in bad[:20]:
+            print("  " + b, file=sys.stderr)
+        return 1
+    print(f"formal/config-scan.py: {name} holds no configuration-dependent code ({len(excused)} pinned lines excused)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -51,7 +51,7 @@ grep -qF "rev = \"$FORMAL_AENEAS_COMMIT\"" "$ROOT/formal/lakefile.toml" || fail 
 # and test the checker, the samples of that test, the specs, the models of what the proofs do not cover, and the pinned statements.
 (cd "$ROOT" && sha256sum -c --quiet formal/TRUSTED) || fail "a trusted file in formal/ changed: the reviewer must read it again, then update formal/TRUSTED (formal/README.md)"
 trusted="formal/lean-toolchain formal/lakefile.toml formal/lake-manifest.json formal/comparator.json formal/Challenge.lean formal/FILES"
-trusted="$trusted formal/TRANSLATOR formal/guard.sh formal/check.sh formal/translate.sh formal/sandbox.sh formal/tests/guard.sh formal/tests/attacks.sh formal/tests/sandbox.sh .github/workflows/formal.yml"
+trusted="$trusted formal/TRANSLATOR formal/guard.sh formal/check.sh formal/translate.sh formal/sandbox.sh formal/config-scan.py formal/CONFIG formal/tests/guard.sh formal/tests/attacks.sh formal/tests/sandbox.sh .github/workflows/formal.yml"
 trusted="$trusted formal/select-crate/Cargo.toml formal/select-crate/Cargo.lock formal/select-crate/src/lib.rs guest/mldsa/Cargo.toml guest/mldsa/Cargo.lock"
 trusted="$trusted $(git -C "$ROOT" ls-files formal/tests/attacks | LC_ALL=C sort | tr '\n' ' ')"
 trusted="$trusted formal/OstiaMldsa/Spec.lean formal/OstiaMldsa/TypesExternal.lean formal/OstiaMldsa/FunsExternal.lean formal/OstiaMldsa/Challenge.lean"

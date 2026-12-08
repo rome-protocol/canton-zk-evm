@@ -3,6 +3,10 @@
 #   formal/translate.sh <folder of the Aeneas release bundle (aeneas, charon, charon-driver, rust-toolchain)> <existing folder for the output> [mldsa|select ...]
 # The output is <folder>/OstiaMldsa/{Types,Funs}.lean and <folder>/OstiaSelect/{Types,Funs}.lean; nothing is written under the repository. After a change of the Rust, make
 # the translations again and copy them: `OUT=$(mktemp -d); formal/translate.sh <bundle> "$OUT" && cp -r "$OUT"/Ostia* formal/` (only Types.lean and Funs.lean are in it).
+# What is translated is one configuration of the proved files: no features, the dev profile, the host target. The node, the sidecar and the guest build them in others (ostia-mldsa
+# with the feature `config`, the release profile, the guest for riscv64), so before anything is fetched formal/config-scan.py refuses code in the two proved files that means
+# something else in another configuration (cfg, cfg_attr, cfg!, debug_assert*, env!, option_env!, include*!, file!, module_path!, target-dependent names, catching a panic), except the
+# pinned lines of formal/CONFIG; both are in formal/TRUSTED. What the translation is of, and what keeps the builds to it: formal/README.md, "What the translation is of".
 # Charon runs cargo, and cargo runs code: the build script of the crate (build.rs, or the file a `build = "..."` of Cargo.toml names), the build scripts and procedural macros of
 # the crate's dependencies, a program named in .cargo/config.toml. Code that a pull request controls must not run, so no file of the pull request reaches cargo but the pinned ones:
 #   1. each crate is translated from a fresh copy made of its pinned files only: its Cargo.toml and Cargo.lock (SHA-256 in formal/TRUSTED), its src/lib.rs, and, for the select
@@ -11,7 +15,7 @@
 #      that Cargo.toml names are empty stand-ins (cargo wants to see them; no target of the translation uses them);
 #   2. each crate has a CARGO_HOME and a target folder of its own, new and empty, and nothing is shared between the crates or with the user's ~/.cargo. `cargo fetch --locked`
 #      downloads the locked packages into that CARGO_HOME, outside a sandbox; it reads only Cargo.toml and Cargo.lock and runs no code of any package;
-#   3. Charon runs in a sandbox of its own (formal/sandbox.sh, built like the one of `lake comparator`: /home, /root, /tmp, /run and /var covered with an empty tmpfs so the
+#   3. Charon runs in a sandbox of its own (formal/sandbox.sh, built like the one of `lake comparator`, whose build, export and kernel steps cover /home, /root, /tmp, /run and /var; here they are covered with an empty tmpfs so the
 #      Docker socket and the user's session bus are gone, every namespace unshared so there is no network and no other process, a new session, a cleared environment): it reads
 #      the copy, the bundle and the Rust toolchain, writes its crate's CARGO_HOME, target folder and a folder for its LLBC file, and nothing else. It does not see the output folder;
 #   4. Aeneas runs alone in a second sandbox of the same shape: it reads the LLBC file and writes a folder of its own. This script then checks the externals Aeneas asks for, and
@@ -34,6 +38,7 @@ TC=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$A/rust-toolchain")
 [ -n "$TC" ] || fail "$A/rust-toolchain names no channel"
 command -v "${COMPARATOR_BWRAP:-bwrap}" > /dev/null || fail "bwrap (bubblewrap) is needed: the translation runs the build scripts of the crates' dependencies, and runs them in a sandbox"
 command -v cargo > /dev/null || fail "cargo is needed"
+command -v python3 > /dev/null || fail "python3 is needed: formal/config-scan.py reads the two proved files before anything is fetched"
 for t in "$@"; do case $t in mldsa | select) ;; *) echo "unknown target $t" >&2; exit 64 ;; esac; done
 
 W=$(mktemp -d)
@@ -57,6 +62,15 @@ source_of() { # SOURCE file, copy of the file it names: the copy is the file the
   [ "$(sha "$3")" = "$(sed 's/  .*//' "$f")" ] || fail "$2 is not the source the proof is about (formal/$1/SOURCE)"
 }
 
+# The proved files are read in one configuration only (no features, the dev profile, the host), and the node, the sidecar and the guest build them in others. So before anything is
+# fetched or run, formal/config-scan.py refuses code in them that means something else in another configuration (formal/README.md, "What the translation is of"); the only lines it
+# excuses are the pinned ones of formal/CONFIG. The scanner and the list are pinned in formal/TRUSTED, and the scan reads the copy that the SOURCE hash has just been checked on.
+config_free() { # repo-relative-path copy: the copy of a proved file holds no configuration-dependent code
+  pinned formal/config-scan.py "$ROOT/formal/config-scan.py"
+  pinned formal/CONFIG "$ROOT/formal/CONFIG"
+  python3 -I "$ROOT/formal/config-scan.py" "$ROOT/formal/CONFIG" "$1" "$2" || fail "$1 holds code that depends on the build configuration"
+}
+
 # 1. a fresh copy of each crate, of its pinned files only (checked against their hashes before anything is fetched or run)
 for t in "$@"; do
   D=$W/$t
@@ -68,6 +82,7 @@ for t in "$@"; do
       pinned guest/mldsa/Cargo.toml "$C/Cargo.toml"
       pinned guest/mldsa/Cargo.lock "$C/Cargo.lock"
       source_of OstiaMldsa guest/mldsa/src/lib.rs "$C/src/lib.rs"
+      config_free guest/mldsa/src/lib.rs "$C/src/lib.rs"
       # the targets Cargo.toml names, which cargo wants to find though none is built (their features are off)
       while IFS= read -r p; do mkdir -p "$C/$(dirname "$p")"; echo 'fn main() {}' > "$C/$p"; done < <(sed -n 's/^path = "\(.*\)"$/\1/p' "$C/Cargo.toml"; echo benches/native.rs)
       ;;
@@ -76,6 +91,7 @@ for t in "$@"; do
       for f in Cargo.toml Cargo.lock src/lib.rs; do take "formal/select-crate/$f" "$C/$f"; pinned "formal/select-crate/$f" "$C/$f"; done
       take sidecar/src/select.rs "$D/crate/sidecar/src/select.rs"
       source_of OstiaSelect sidecar/src/select.rs "$D/crate/sidecar/src/select.rs"
+      config_free sidecar/src/select.rs "$D/crate/sidecar/src/select.rs"
       ;;
   esac
 done

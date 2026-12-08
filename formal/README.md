@@ -1,8 +1,9 @@
 # formal
 
 Machine-checked proofs, in [Lean 4](https://lean-lang.org), about Rust code of this repository, for every input. Rust stays the language
-the code is written in; the proofs are about that code as it is, translated by [Charon](https://github.com/AeneasVerif/charon) and
-[Aeneas](https://github.com/AeneasVerif/aeneas). The ML-DSA proof changed no line of the Rust. The sidecar proof needed the choice of a key
+the code is written in; the proofs are about that code, translated by [Charon](https://github.com/AeneasVerif/charon) and
+[Aeneas](https://github.com/AeneasVerif/aeneas) in one build configuration (no features, the dev profile, for the host), with the files held to code that means the same in
+every configuration they are built in (see "What the translation is of"). The ML-DSA proof changed no line of the Rust. The sidecar proof needed the choice of a key
 moved into a file of its own first (`sidecar/src/select.rs`), with the same behaviour (`sidecar/tests/select_equiv.rs` checks that). The account
 validator is Solidity, which the tools cannot translate: its proof is about a model written by hand and held to the contract by test vectors
 (see "What is proven: the account validator's key control").
@@ -329,8 +330,10 @@ transaction that created it).
 - **`u64::saturating_mul`**, which Aeneas's library does not model, is modelled in `FunsExternal.lean` as Aeneas models `saturating_add`.
 - **The models of the Rust standard library in Aeneas's Lean library** (`saturating_add`, `saturating_sub`, `div_ceil`, `split_at`,
   `TryFrom<&[u8]>` for arrays, the integer casts, `Option::ok_or`, `?`), the **translation** by Charon and Aeneas, and the **Lean kernel**.
-  Charon reads the crate as its own pinned nightly rustc sees it, not as the node's or the guest's compiler does; the vector files below,
-  replayed by the crate's tests, tie the two together. The width of `usize` is left open (32 or 64 bits); every theorem holds for both.
+  Charon reads each proved file as its own pinned nightly rustc sees it in one configuration (no features, the dev profile, for the host), not as the node's, the sidecar's or the guest's
+  compiler does in theirs (`ostia-mldsa` with the feature `config`, the release profile, the guest for riscv64). What keeps their builds to the translated code is `config-scan.py` (see "What the translation is of"),
+  which refuses code in the two proved files that means something else in another configuration; it does not read the other files of the crate or the dependencies. The vector files below, replayed by the
+  crate's tests, are a test of the builds against the spec, not a link between the translation and the builds. The width of `usize` is left open (32 or 64 bits); every theorem holds for both.
 - **Cryptography.** Nothing here proves ML-DSA secure or keccak256 free of collisions.
 - **Not proven:** the adapters in the node (`node/src/evm.rs`) and the guest (`guest/crates/clients/reth/guest/src/mldsa.rs`) that call `run`: they are tied
   to the spec by replaying the vector files below, not by a proof. Also the settings parser (`src/config.rs`, feature `config`) and the tools in `src/bin/`.
@@ -355,7 +358,7 @@ A reviewer reads the statements and what they use, never the proofs. What a revi
 - `formal/TRUSTED` holds the SHA-256 of those files and of the rest of what decides the verdict or tests the checker:
   - the toolchain and the Lake configuration: `lean-toolchain`, `lakefile.toml`, `lake-manifest.json`, `comparator.json`, `Challenge.lean`;
   - the list of the files of `formal/` (`FILES`, below) and the scripts and the workflow that decide the verdict and test the checker:
-    `guard.sh`, `check.sh`, `translate.sh`, `sandbox.sh`, `tests/guard.sh`, `tests/attacks.sh`, `tests/sandbox.sh` and `.github/workflows/formal.yml`;
+    `guard.sh`, `check.sh`, `translate.sh`, `sandbox.sh`, `config-scan.py`, `CONFIG` (the lines of the proved files that `config-scan.py` excuses), `tests/guard.sh`, `tests/attacks.sh`, `tests/sandbox.sh` and `.github/workflows/formal.yml`;
   - what the translation is made from and by: `TRANSLATOR` (the translator's pins: the Aeneas release, the SHA-256 of its bundle, the Charon commit and the
     Rust nightly Charon runs on), the select crate's `Cargo.toml`, `Cargo.lock` and `src/lib.rs` (the file that points at `sidecar/src/select.rs`),
     and `guest/mldsa/Cargo.toml` and `guest/mldsa/Cargo.lock` (the crate's manifest, which names its build script, features and targets, and the packages it is translated with, by version
@@ -397,7 +400,7 @@ The checker is `lake comparator`, part of the pinned Lean release (4.36.0, commi
 the release's SHA-256 in `PINS`), which the Lean developers made to judge an untrusted proof against a trusted statement. With
 `comparator.json` it:
 
-1. builds `Challenge` in a sandbox (`bwrap`: the root read-only and `/home`, `/root`, `/tmp` and `/run/user` covered with an empty tmpfs, the project read-only except `.lake`, no
+1. builds `Challenge` in a sandbox (`bwrap`: the root read-only and `/home`, `/root`, `/tmp`, `/run` and `/var` covered with an empty tmpfs, the project read-only except `.lake`, no
    network, every namespace unshared), then `Solution` (`Solution.lean` imports the four `Proofs.lean`) in a second one, and exports each with the release's `leanexport`, as plain
    kernel terms. Its own process never loads an `.olean` built from the project. In CI no `Proofs.lean` has been built when
    `Challenge` is, so none of its instances, notations, elaborators, attributes or code is in scope there;
@@ -429,12 +432,27 @@ byte for byte), `leanexport` and the kernels (all six must accept), the sandbox,
 1. `guard.sh` requires `formal/` to hold the files of `FILES` and nothing else, no cargo configuration file, and translations that name the proved
    files, before any tool is installed or Lake is called;
 2. `TRUSTED` and the `SOURCE` files are checked, then the pinned tools are installed;
-3. both crates are translated again (`translate.sh`, below: from a fresh copy of each, made of its pinned files only) and the committed `Types.lean` and `Funs.lean` of each target are required byte for byte, so the
+3. both crates are translated again (`translate.sh`, below: from a fresh copy of each, made of its pinned files only, after `config-scan.py` has read the two proved files) and the committed `Types.lean` and `Funs.lean` of each target are required byte for byte, so the
    files the build of `Challenge` compiles are what the pinned tools make of the pinned Rust. Nothing has been built by Lake yet;
 4. `lake exe cache get` fetches Mathlib's build cache (the one Lake call outside the sandbox, with no `.lake` and no `lakefile.lean` present);
 5. `lake comparator` builds `Challenge`, then `Solution`, each in the sandbox: the verdict. Of the files built before it, none is outside `TRUSTED`
    except the translation of step 3 and Mathlib's cache; no `Proofs.lean` is built or loaded;
 6. `tests/guard.sh`, `tests/attacks.sh` and `tests/sandbox.sh` test the guard, the checker, and the translation: that no file a pull request controls reaches cargo, and the sandboxes.
+
+**What the translation is of.** One configuration: `translate.sh` has Charon build each crate with no features, in the dev profile, for the host. The builds that run the code are others:
+the node and the guest build `ostia-mldsa` with the feature `config`, in the release profile, and the guest for riscv64; the sidecar builds `select.rs` in the release profile with its own
+features. A `#[cfg(feature = "config")]` branch in `verify`, a `#[cfg(not(debug_assertions))]` or a `#[cfg(target_arch = "riscv64")]` one, a `cfg!`, a `debug_assert!`, an `env!` or an `include_str!` is invisible
+to the translation and yet changes what the builds do, and the committed translation would still match byte for byte. So before anything is fetched or run, `translate.sh` runs `config-scan.py` (pinned in `TRUSTED`) on the copy of
+`guest/mldsa/src/lib.rs` and of `sidecar/src/select.rs` and refuses code that means something else in another configuration: the conditional compilation attributes and macros (`cfg`, `cfg_attr`, `cfg!`, `cfg_select!`), the
+profile (`debug_assertions`, `debug_assert*!`, overflow checks), the target (`target_*`, `size_of`, `align_of`, native byte order, inline assembly, feature detection), the build environment (`env!`, `option_env!`, `file!`,
+`line!`, `column!`, `module_path!`), other files (`include*!`), and catching a panic (the node unwinds, the guest does not). It reads Rust tokens, as the compiler does (comments, strings and character literals are skipped, raw
+identifiers are read as the names they spell), refuses the names wherever they stand (so `use core::env as e` is refused as well as `env!`), and also reads the raw text for the same names. The only lines it excuses are the ones
+`CONFIG` lists, each with the exact line after it: `#[cfg(feature = "config")]` on `mod config;` and on the re-export of its three names (the settings parser, which is not proven, see "What is trusted"), and `#[cfg(test)]` on `mod tests {`;
+each only on the top level of the file and at most as often as `CONFIG` has it. With the feature `config` on, the file `src/config.rs` is added to the crate; it is not translated, and it can add the three names but cannot change
+a function of `lib.rs`. What is left to the pinned `Cargo.toml` and `Cargo.lock`: the features of the dependencies (libcrux is modelled as external functions, so its own configuration is not covered; see "What is trusted").
+Integer overflow is a failure in the translation and wraps in a release build; the theorems say that no input overflows (the `⦃ ⦄` form above), so a release build never takes the path where the two differ. So
+what the build of `Challenge` compiles is the translation of the pinned Rust in that one configuration, and the Rust of the proved files means the same in the configurations the node, the sidecar and the guest build.
+`tests/sandbox.sh` tries each construct above in each of the two files (a throwaway copy, with `SOURCE` made again, where the committed translation would still match), and the scanner's own cases.
 
 **What runs before the verdict, and where.** Charon runs `cargo` on each crate, and cargo runs code: the crate's own build script (`build.rs`, or the file a `build = "..."` in
 its `Cargo.toml` names), the build scripts and procedural macros of its dependencies (`libcrux-macros` and the build scripts of the others), and the programs a
@@ -446,7 +464,7 @@ its `Cargo.toml` names), the build scripts and procedural macros of its dependen
   the pinned one and is refused. The `src/bin` and `benches` files that `guest/mldsa/Cargo.toml` names, which cargo wants to see, are empty stand-ins made by `translate.sh`.
 - **Each crate has a `CARGO_HOME` and a target folder of its own**, new and empty; nothing is shared between the crates or with the user's `~/.cargo`. `cargo fetch --locked` runs
   outside a sandbox, in the copy: it reads `Cargo.toml` and `Cargo.lock`, downloads the locked packages (by version and checksum) and runs no code of any package.
-- **Charon runs in a sandbox of its own** (`sandbox.sh`, built like the sandbox of `lake comparator`, which covers `/home`, `/root`, `/tmp` and `/run/user`, and covering `/run` and `/var` as well: the root read-only, `/home`, `/root`, `/tmp`, `/run` and `/var` covered with an empty
+- **Charon runs in a sandbox of its own** (`sandbox.sh`, built like the sandbox of `lake comparator`, whose build, export and kernel steps cover `/home`, `/root`, `/tmp`, `/run` and `/var` (`forbiddenPaths` in `Lake/CLI/Check.lean`; only its dependency resolution, which has the network, is not in a sandbox): the root read-only, `/home`, `/root`, `/tmp`, `/run` and `/var` covered with an empty
   tmpfs, so the Docker socket in `/var/run` and the user's session bus in `/run/user` are not there; every namespace unshared, so no network and no process of the machine is seen; a new
   session; a cleared environment; it dies with its parent). It reads the copy, the Aeneas bundle, the Rust toolchain and the folder of `cargo`, all read-only, and writes its crate's
   `CARGO_HOME`, target folder and temporary folder, and one folder for its LLBC file. It does not see the output folder, the repository, the pinned tools or the other crate's folders.

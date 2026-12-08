@@ -3,7 +3,8 @@
 # anything is installed and before the first Lake call: guard.sh requires formal/ to hold the files of formal/FILES and nothing else (no lakefile.lean, no
 # .lake, no symbolic link, no .cargo/config.toml, translations that name the proved source), then TRUSTED and the three SOURCE files are checked, then the pinned
 # tools are installed.
-#   formal/check.sh proof    translates guest/mldsa and sidecar/src/select.rs again (formal/translate.sh: a fresh copy of each crate made of its pinned files only, the
+#   formal/check.sh proof    translates guest/mldsa and sidecar/src/select.rs again (formal/translate.sh: formal/config-scan.py refuses code in the two proved files that means
+#                            something else in a build configuration other than the one translated, then a fresh copy of each crate made of its pinned files only, the
 #                            locked packages fetched, then Charon and Aeneas each in a sandbox of its own, because cargo runs the build scripts and procedural macros
 #                            of the crate's dependencies) and requires the committed translations (Types.lean and Funs.lean of both targets) byte for byte, so that
 #                            what the build of Challenge compiles is the translation of the pinned Rust; then fetches
@@ -17,7 +18,7 @@
 #                            daml/vectors/zk-chain-v1.json and daml/test/src/Zk/ChainModelVectors.daml again, which must be the committed ones, and checks
 #                            daml/vectors/hash-chain-v1.json against the chain model. It builds and runs files outside TRUSTED (the translation, Vectors.lean)
 #                            and gives no verdict on the proofs.
-# This script, guard.sh, translate.sh, sandbox.sh, TRANSLATOR, the crate files of the translation, tests/attacks.sh, tests/guard.sh, tests/sandbox.sh and
+# This script, guard.sh, translate.sh, sandbox.sh, config-scan.py, CONFIG, TRANSLATOR, the crate files of the translation, tests/attacks.sh, tests/guard.sh, tests/sandbox.sh and
 # formal.yml decide the verdict, and TRUSTED pins them: a change to any of them is a visible change to TRUSTED. FORMAL_CLEAN=1 removes formal/.lake and formal/select-crate/target (output of an earlier run) before the guard.
 # Linux x86_64; needs curl, zstd, git and rustup. FORMAL_TOOLS sets where the tools go (default ~/.cache/ostia-formal).
 # FORMAL_MIRROR (optional) names a mirror of the two archives, see fetch below.
