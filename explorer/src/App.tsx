@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState, type ComponentType } from "react";
-import { Route, Routes, useLocation } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { ErrorBoundary } from "./components/ErrorBoundary.tsx";
 import { LoadingCard, NoPage } from "./components/Cards.tsx";
 import { Shell } from "./components/Shell.tsx";
@@ -23,7 +23,6 @@ export const loadPages = () => Promise.all(loads.map((get) => get()));
 
 const About = page(() => import("./pages/About.tsx"), "About");
 const Address = page(() => import("./pages/Address.tsx"), "Address");
-const Addresses = page(() => import("./pages/Addresses.tsx"), "Addresses");
 const Contract = page(() => import("./pages/Contract.tsx"), "Contract");
 const Contracts = page(() => import("./pages/Contracts.tsx"), "Contracts");
 const Blocks = page(() => import("./pages/Blocks.tsx"), "Blocks");
@@ -39,13 +38,18 @@ const Search = page(() => import("./pages/Search.tsx"), "Search");
 const ApiDocs = page(() => import("./pages/ApiDocs.tsx"), "ApiDocs");
 const Stats = page(() => import("./pages/Stats.tsx"), "Stats");
 const Quantum = page(() => import("./pages/Quantum.tsx"), "Quantum");
-const Precompiles = page(() => import("./pages/Precompiles.tsx"), "Precompiles");
 const Rwa = page(() => import("./pages/Rwa.tsx"), "Rwa");
 const Token = page(() => import("./pages/Token.tsx"), "Token");
 const Tokens = page(() => import("./pages/Tokens.tsx"), "Tokens");
 const Twins = page(() => import("./pages/Twins.tsx"), "Twins");
 const Tx = page(() => import("./pages/Tx.tsx"), "Tx");
 const Txs = page(() => import("./pages/Txs.tsx"), "Txs");
+
+/** An old address of a list that is now a view of the Contracts page: it goes there, and a `#<address>` stays, so a link to a precompile's row still lights it. */
+function ToContracts({ view }: { view: string }) {
+  const { hash } = useLocation();
+  return <Navigate to={{ pathname: "/contracts", search: `?view=${view}`, hash }} replace />;
+}
 
 /** Every route the pages have. A page that does not exist gets its own plain answer, and a page that fails is forgotten as soon as the visitor goes somewhere else. */
 export function App() {
@@ -64,7 +68,7 @@ export function App() {
           <Route path="/swap/:id" element={<SwapPage />} />
           <Route path="/bridge" element={<BridgeMoved />} />
           <Route path="/faucet" element={<Faucet />} />
-          <Route path="/addresses" element={<Addresses />} />
+          <Route path="/addresses" element={<ToContracts view="addresses" />} />
           <Route path="/contracts" element={<Contracts />} />
           <Route path="/contract/:addr" element={<Contract />} />
           <Route path="/address/:addr" element={<Address />} />
@@ -77,7 +81,7 @@ export function App() {
           <Route path="/txs" element={<Txs />} />
           <Route path="/tx/:hash" element={<Tx />} />
           <Route path="/quantum-safe" element={<Quantum />} />
-          <Route path="/precompiles" element={<Precompiles />} />
+          <Route path="/precompiles" element={<ToContracts view="precompiles" />} />
           <Route path="/search" element={<Search />} />
           <Route path="/stats" element={<Stats />} />
           <Route path="/about" element={<About />} />

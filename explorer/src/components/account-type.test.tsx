@@ -70,7 +70,7 @@ describe("the account label beside an address: Quantum-safe, Contract or Standar
       addresses: () => reply({ ...page([{ address: A, kind: "account", balance: "1", balanceBlock: 1, txCount: 2 }, { address: B, kind: "account", balance: "1", balanceBlock: 1, txCount: 1 }]), derived: true }),
       labels: (p) => known(p),
     }));
-    renderApp("/addresses");
+    renderApp("/contracts?view=addresses");
     const table = await screen.findByRole("table");
     await within(table).findByText("Standard");
     const rows = within(table).getAllByRole("row").slice(1);

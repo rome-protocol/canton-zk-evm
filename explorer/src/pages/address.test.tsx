@@ -37,7 +37,7 @@ describe("the address page: the head and the overview", () => {
     const user = userEvent.setup();
     await open();
     expect(kind()).toHaveTextContent("Account");
-    expect(screen.getByRole("link", { name: "Addresses" })).toHaveAttribute("href", "/addresses");
+    expect(screen.getByRole("link", { name: "Addresses" })).toHaveAttribute("href", "/contracts?view=addresses");
     const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
     await user.click(within(screen.getByText(A).closest(".hl") as HTMLElement).getByRole("button", { name: "Copy" }));
     expect(write).toHaveBeenCalledWith(A);

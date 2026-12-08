@@ -1,4 +1,4 @@
-// Serves snap/site at http://localhost:8000 (the origin the Snap's manifest allows). No dependencies. Not for production.
+// Serves snap/site at http://localhost:8000. No dependencies. Not for production: host the folder anywhere that serves static files.
 import { createServer } from "node:http";
 import { readFileSync, existsSync } from "node:fs";
 import { extname, join, normalize } from "node:path";

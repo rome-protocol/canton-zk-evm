@@ -1,9 +1,20 @@
 {
   "name": "ostia-pq-snap",
-  "version": "0.1.0",
-  "private": true,
+  "version": "0.2.0",
   "license": "Apache-2.0",
-  "description": "Ostia post-quantum account: a MetaMask keyring Snap whose one ERC-4337 account per seed signs every UserOperation with ML-DSA-65.",
+  "description": "Ostia quantum account in MetaMask: a Snap that keeps an ML-DSA-65 key and sends from its ERC-4337 account on Ostia TestNet. Every send is signed with ML-DSA-65.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rome-protocol/canton-zk-evm.git",
+    "directory": "snap"
+  },
+  "homepage": "https://github.com/rome-protocol/canton-zk-evm/tree/main/snap#readme",
+  "keywords": [
+    "metamask-snap",
+    "post-quantum",
+    "ml-dsa",
+    "erc-4337"
+  ],
   "type": "module",
   "engines": {
     "node": ">=22.18"
@@ -16,13 +27,10 @@
     "test": "vitest run",
     "test:snap": "scripts/test-snap.sh",
     "live-check": "LIVE=1 vitest run --config vitest.live.config.ts",
-    "site": "node scripts/serve-site.mjs",
-    "dev": "mm-snap build && (node scripts/serve-site.mjs & mm-snap serve)"
+    "site": "node scripts/serve-site.mjs"
   },
   "dependencies": {
-    "@metamask/keyring-api": "24.3.0",
-    "@metamask/keyring-snap-sdk": "10.0.1",
-    "@metamask/snaps-sdk": "13.1.0",
+    "@metamask/snaps-sdk": "13.0.1",
     "@noble/post-quantum": "0.7.1",
     "@scure/bip39": "2.4.0",
     "viem": "2.57.2"
@@ -40,5 +48,8 @@
     "dist/",
     "images/",
     "snap.manifest.json"
-  ]
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
 }

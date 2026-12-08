@@ -85,6 +85,9 @@ h3 { font-family: "Literata", Georgia, "Times New Roman", serif; font-size: 16px
    there too, so they stay laid out (at no size) and the same width when the menu is closed, and in a column of the same padding when it is open. */
 @media (min-width: 721px) {
   .top { gap: 16px; }
+  /* The compact search box is narrower here, so that the twelve links of a chain with its Swap and Quantum Safe pages (and the name, the pill and the box) still share one row at 1280 px and wider; it opens to 380 px on focus, over its own slot. */
+  .top .search-slot, .top .search-slot .search { width: 160px; }
+  .top .search-slot .search:focus-within { margin-left: -220px; }
   .top .search { padding: 8px 16px; }
   .nav { gap: 2px; }
   .nav .navlink { padding: 6px 9px; font-size: 14px; line-height: 1.45; }

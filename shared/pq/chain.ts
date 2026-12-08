@@ -30,8 +30,10 @@ const EP_ABI = [
 ] as const;
 const FACTORY_ABI = [{ type: "function", name: "computeAddress", stateMutability: "view", inputs: [{ name: "owner", type: "address" }, { name: "publicKey", type: "bytes" }], outputs: [{ type: "address" }] }] as const;
 
-export function makeChain(opts: { rpc?: string; fetch?: FetchLike } = {}): SendChain {
+export function makeChain(opts: { rpc?: string; fetch?: FetchLike; blockTag?: "latest" | "pending" } = {}): SendChain {
   const url = opts.rpc ?? NETWORK.rpc;
+  /** The block the reads ask for. A wallet's own provider answers "latest" from the block its tracker last saw, which can be many seconds old; "pending" is never rewritten to an older block. */
+  const tag = opts.blockTag ?? "latest";
   const doFetch = opts.fetch ?? (globalThis.fetch as unknown as FetchLike);
   let id = 0;
   async function rpc<T>(method: string, params: unknown[]): Promise<T> {
@@ -41,7 +43,7 @@ export function makeChain(opts: { rpc?: string; fetch?: FetchLike } = {}): SendC
     if (body.error) throw new Error(`The Ostia RPC refused ${method}: ${body.error.message ?? "no reason given"}.`);
     return body.result as T;
   }
-  const call = (to: Address, data: Hex) => rpc<Hex>("eth_call", [{ to, data }, "latest"]);
+  const call = (to: Address, data: Hex) => rpc<Hex>("eth_call", [{ to, data }, tag]);
   return {
     async senderCreator() {
       const out = await call(ENTRY_POINT, encodeFunctionData({ abi: EP_ABI, functionName: "senderCreator" }));
@@ -56,11 +58,11 @@ export function makeChain(opts: { rpc?: string; fetch?: FetchLike } = {}): SendC
       return decodeFunctionResult({ abi: EP_ABI, functionName: "getNonce", data: await call(ENTRY_POINT, data) });
     },
     async hasCode(address) {
-      const code = await rpc<Hex>("eth_getCode", [address, "latest"]);
+      const code = await rpc<Hex>("eth_getCode", [address, tag]);
       return code !== "0x" && code.length > 2;
     },
     async gasPrice() { return BigInt(await rpc<Hex>("eth_gasPrice", [])); },
-    async balance(address) { return BigInt(await rpc<Hex>("eth_getBalance", [address, "latest"])); },
+    async balance(address) { return BigInt(await rpc<Hex>("eth_getBalance", [address, tag])); },
     async deposit(address) {
       const data = encodeFunctionData({ abi: EP_ABI, functionName: "balanceOf", args: [address] });
       return decodeFunctionResult({ abi: EP_ABI, functionName: "balanceOf", data: await call(ENTRY_POINT, data) });

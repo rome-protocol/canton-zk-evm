@@ -8,14 +8,14 @@ import { addr, fakeApi, page, renderApp, reply, route } from "../test-utils.tsx"
 const item = (n: number, over: Partial<AddressListItem> = {}): AddressListItem => ({ address: addr(n), kind: "account", balance: "1500000000000000000", balanceBlock: 20, txCount: n, ...over });
 async function open(answer: (path: string) => ReturnType<typeof reply> = () => reply({ ...page([item(0x11), item(0x22, { kind: "contract", balance: null, balanceBlock: null })]), derived: true })) {
   const calls = fakeApi(route({ addresses: (_a, _s, path) => answer(path) }));
-  renderApp("/addresses");
-  await screen.findByRole("heading", { name: "Addresses" });
+  renderApp("/contracts?view=addresses");
+  await screen.findByRole("button", { name: "Balance" });
   await screen.findByRole("table");
   return calls;
 }
 const rows = () => within(screen.getByRole("table")).getAllByRole("row").slice(1);
 
-describe("the addresses page", () => {
+describe("the Addresses view of the Contracts page", () => {
   it("lists addresses by balance first, each linking to its own page, with its balance and its transactions", async () => {
     const calls = await open();
     expect(calls).toContain("/api/addresses?sort=balance&limit=25");
@@ -73,13 +73,13 @@ describe("the addresses page", () => {
 
   it("says so when there are no addresses", async () => {
     fakeApi(route({ addresses: () => reply({ ...page([]), derived: true }) }));
-    renderApp("/addresses");
+    renderApp("/contracts?view=addresses");
     expect(await screen.findByText("No addresses yet.")).toBeInTheDocument();
   });
 
   it("never calls the list empty while the explorer has not read every block", async () => {
     fakeApi(route({ addresses: () => reply({ ...page([]), derived: false }) }));
-    renderApp("/addresses");
+    renderApp("/contracts?view=addresses");
     expect(await screen.findByText(/still reading blocks/)).toBeInTheDocument();
     expect(screen.queryByText("No addresses yet.")).toBeNull();
   });

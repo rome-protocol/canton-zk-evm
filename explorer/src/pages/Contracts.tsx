@@ -1,16 +1,19 @@
-import { useState } from "react";
-import { Link } from "react-router-dom";
+import { useState, type ReactNode } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import type { ContractListItem, ContractListPage, ContractSort } from "../api.ts";
 import { ago } from "../block-times.ts";
 import { ErrorCard, LoadingCard } from "../components/Cards.tsx";
 import { HashLink } from "../components/HashLink.tsx";
 import { Icon } from "../components/Icon.tsx";
 import { NumberedPager } from "../components/Numbered.tsx";
+import { Seg } from "../components/Seg.tsx";
 import { count, exact, plural, units } from "../format.ts";
 import { listPoll } from "../stats.ts";
 import { systemContract } from "../system-contracts.ts";
 import { useNow, useStatus } from "../useStatus.ts";
 import { compilerLine, MatchChip, PARTIAL_MATCH_NOTE, useContractList } from "./ContractParts.tsx";
+import { AddressesList } from "./Addresses.tsx";
+import { PrecompilesList } from "./Precompiles.tsx";
 import "./contract.css";
 
 const PER = 25;
@@ -67,8 +70,21 @@ function listLabel(shown: number, from: number, d: ContractListPage | undefined)
   return `Showing ${count(from + 1)}–${count(from + shown)} of ${count(d.total)} contracts`;
 }
 
-/** Every contract the explorer holds code for, by interactions or by when it was made, all or only the verified (or not), a page at a time. */
+/** The views of the page, each with its own address (`?view=`): the contracts are what the page opens on, so they have none. */
+const VIEWS = [{ id: "contracts", text: "Contracts" }, { id: "precompiles", text: "Precompiles" }, { id: "addresses", text: "Addresses" }] as const;
+type View = (typeof VIEWS)[number]["id"];
+
+/** The Contracts page: its three views (the contracts, the precompiles the node serves, and every address), switched by `?view=`. A view the address does not name is the contracts. */
 export function Contracts() {
+  const [params, setParams] = useSearchParams();
+  const asked = params.get("view");
+  const view: View = VIEWS.find((v) => v.id === asked)?.id ?? "contracts";
+  const lead = <Seg label="Show" value={view} options={VIEWS.map((v) => ({ id: v.id, text: v.text }))} onPick={(id) => setParams(id === "contracts" ? {} : { view: id })} />;
+  return view === "precompiles" ? <PrecompilesList lead={lead} /> : view === "addresses" ? <AddressesList lead={lead} /> : <ContractList lead={lead} />;
+}
+
+/** Every contract the explorer holds code for, by interactions or by when it was made, all or only the verified (or not), a page at a time. */
+function ContractList({ lead }: { lead: ReactNode }) {
   const [sort, setSort] = useState<ContractSort>("interactions");
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>(FILTERS[0]!);
   const p = useContractList({ sort, verified: filter.value }, PER, listPoll(false));
@@ -82,6 +98,7 @@ export function Contracts() {
         <h1>Contracts</h1>
         {counts && <span className="muted">{plural(counts.all, "contract")} · {count(counts.verified)} with verified source</span>}
         <span className="grow" />
+        {lead}
         <div className="seg" role="group" aria-label="Which contracts">
           {FILTERS.map((f) => {
             const n = counts ? (f.id === "all" ? counts.all : f.id === "yes" ? counts.verified : counts.notVerified) : null;
