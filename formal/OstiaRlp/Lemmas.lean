@@ -161,8 +161,6 @@ theorem lenHeader_length_pos (c n : Nat) : 0 < (lenHeader c n).length := by
 
 /-! ## Unfolding the decoder -/
 
-abbrev Bytes (b : List Nat) : Prop := ∀ d ∈ b, d < 256
-
 theorem badSingle_iff {hl : Nat} {p : List Nat} : badSingle hl p = true ↔ hl ≠ 0 ∧ ∃ x, p = [x] ∧ x < 128 := by
   match p with
   | [] => simp [badSingle]

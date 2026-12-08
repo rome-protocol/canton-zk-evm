@@ -14,6 +14,9 @@ inductive Item where
   | str : List Nat → Item
   | list : List Item → Item
 
+/-- A list of bytes: every number in it is below 256. -/
+abbrev Bytes (b : List Nat) : Prop := ∀ d ∈ b, d < 256
+
 /-- The big-endian digits of `n` in base 256, no leading zero (none for 0). -/
 def be (n : Nat) : List Nat :=
   if h : n = 0 then [] else be (n / 256) ++ [n % 256]

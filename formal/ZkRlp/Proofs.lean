@@ -37,7 +37,6 @@ theorem same_loop_spec (a b : Slice Std.U8) (hl : a.length = b.length) :
         have : i.val = a.length := by omega
         rw [this] at he
         simp at he
-        simp [heq, he]
         sorry
     · have hf : eq = false := by simpa using heq
       simp only [hf, WP.spec_ok]
