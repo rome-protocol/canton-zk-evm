@@ -308,8 +308,40 @@ theorem header_at_spec (b : Slice Std.U8) (p limit : Std.Usize) (hl : limit.val 
     have hpb : p.val < b.length := by omega
     have hbs : (bs b.val).length = b.length := by simp [bs]
     have hdrop := drop_cons_of_lt (bs b.val) p.val (by omega)
-    have e1 := Slice.index_usize_spec b p hpb
-    step*
-    sorry
+    step as ⟨first, first_post⟩
+    have hfv : (bs b.val)[p.val]'(by omega) = first.val := by simp [bs, first_post]
+    have hav : limit.val - p.val ≠ 0 := by omega
+    rw [hdrop, hfv]
+    by_cases hA : first.val < 128
+    · have h1 : first < 128#u8 := by simpa [UScalar.lt_equiv] using hA
+      simp only [h1, if_true, WP.spec_ok]
+      simp [hdl, hA, hav]
+    · have h1 : ¬ first < 128#u8 := by simpa [UScalar.lt_equiv] using hA
+      simp only [h1, if_false]
+      by_cases hB : first.val ≤ 183
+      · have h2 : first ≤ 183#u8 := by simpa [UScalar.le_equiv] using hB
+        simp only [h2, if_true]
+        step*
+        simp [hdl, hA, hB, hav]
+        omega
+      · have h2 : ¬ first ≤ 183#u8 := by simpa [UScalar.le_equiv] using hB
+        simp only [h2, if_false]
+        by_cases hC : first.val ≤ 191
+        · have h3 : first ≤ 191#u8 := by simpa [UScalar.le_equiv] using hC
+          simp only [h3, if_true]
+          step*
+          sorry
+        · have h3 : ¬ first ≤ 191#u8 := by simpa [UScalar.le_equiv] using hC
+          simp only [h3, if_false]
+          by_cases hD : first.val ≥ 248
+          · have h4 : first ≥ 248#u8 := by simpa [UScalar.le_equiv] using hD
+            simp only [h4, if_true]
+            step*
+            sorry
+          · have h4 : ¬ first ≥ 248#u8 := by simpa [UScalar.le_equiv] using hD
+            simp only [h4, if_false]
+            step*
+            simp [hdl, hA, hB, hC, hD, hav]
+            omega
 
 end zk_rlp.Proof
