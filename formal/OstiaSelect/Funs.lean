@@ -493,7 +493,7 @@ def select.same_kind (a : select.Kind) (b : select.Kind) : Result Bool := do
     | select.Kind.Fold y => select.same32 x y
 
 /-- [ostia_select::select::in_class]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 115:0-120:1 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 115:0-122:1 -/
 def select.in_class
   (k : select.Key) («class» : select.Class) : Result Bool := do
   match k.kind with
@@ -514,7 +514,7 @@ def select.in_class
     | select.Class.Fold => ok true
 
 /-- [ostia_select::select::covered_by]: loop body 0:
-    Source: 'src/../../../sidecar/src/select.rs', lines 129:4-131:5
+    Source: 'src/../../../sidecar/src/select.rs', lines 131:4-133:5
     Visibility: public -/
 @[rust_loop_body]
 def select.covered_by_loop.body
@@ -539,7 +539,7 @@ def select.covered_by_loop.body
   else ok (done i)
 
 /-- [ostia_select::select::covered_by]: loop 0:
-    Source: 'src/../../../sidecar/src/select.rs', lines 129:4-131:5
+    Source: 'src/../../../sidecar/src/select.rs', lines 131:4-133:5
     Visibility: public -/
 @[rust_loop]
 def select.covered_by_loop
@@ -552,7 +552,7 @@ def select.covered_by_loop
     i
 
 /-- [ostia_select::select::covered_by]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 127:0-133:1
+    Source: 'src/../../../sidecar/src/select.rs', lines 129:0-135:1
     Visibility: public -/
 def select.covered_by
   (keys : Slice select.Key) («class» : select.Class) (number : Std.U64) :
@@ -563,7 +563,7 @@ def select.covered_by
   ok (i < i1)
 
 /-- [ostia_select::select::carries]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 136:0-138:1 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 138:0-140:1 -/
 def select.carries
   (k : select.Key) («class» : select.Class) (vk : Array Std.U8 32#usize)
   (root : Array Std.U8 32#usize) :
@@ -579,7 +579,7 @@ def select.carries
   else ok false
 
 /-- [ostia_select::select::pinned]: loop body 0:
-    Source: 'src/../../../sidecar/src/select.rs', lines 145:4-147:5
+    Source: 'src/../../../sidecar/src/select.rs', lines 147:4-149:5
     Visibility: public -/
 @[rust_loop_body]
 def select.pinned_loop.body
@@ -599,7 +599,7 @@ def select.pinned_loop.body
   else ok (done i)
 
 /-- [ostia_select::select::pinned]: loop 0:
-    Source: 'src/../../../sidecar/src/select.rs', lines 145:4-147:5
+    Source: 'src/../../../sidecar/src/select.rs', lines 147:4-149:5
     Visibility: public -/
 @[rust_loop]
 def select.pinned_loop
@@ -612,7 +612,7 @@ def select.pinned_loop
     i
 
 /-- [ostia_select::select::pinned]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 143:0-153:1
+    Source: 'src/../../../sidecar/src/select.rs', lines 145:0-155:1
     Visibility: public -/
 def select.pinned
   (keys : Slice select.Key) («class» : select.Class)
@@ -626,14 +626,14 @@ def select.pinned
   else ok none
 
 /-- [ostia_select::select::{impl core::clone::Clone for ostia_select::select::RangeVerdict}::clone]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 156:9-156:14
+    Source: 'src/../../../sidecar/src/select.rs', lines 158:9-158:14
     Visibility: public -/
 def select.RangeVerdict.Insts.CoreCloneClone.clone
   (self : select.RangeVerdict) : Result select.RangeVerdict := do
   ok self
 
 /-- Trait implementation: [ostia_select::select::{impl core::clone::Clone for ostia_select::select::RangeVerdict}]
-    Source: 'src/../../../sidecar/src/select.rs', lines 156:9-156:14 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 158:9-158:14 -/
 @[reducible]
 def select.RangeVerdict.Insts.CoreCloneClone : core.clone.Clone
   select.RangeVerdict := {
@@ -641,7 +641,7 @@ def select.RangeVerdict.Insts.CoreCloneClone : core.clone.Clone
 }
 
 /-- Trait implementation: [ostia_select::select::{impl core::marker::Copy for ostia_select::select::RangeVerdict}]
-    Source: 'src/../../../sidecar/src/select.rs', lines 156:16-156:20 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 158:16-158:20 -/
 @[reducible]
 def select.RangeVerdict.Insts.CoreMarkerCopy : core.marker.Copy
   select.RangeVerdict := {
@@ -649,7 +649,7 @@ def select.RangeVerdict.Insts.CoreMarkerCopy : core.marker.Copy
 }
 
 /-- [ostia_select::select::{impl core::cmp::PartialEq<ostia_select::select::RangeVerdict> for ostia_select::select::RangeVerdict}::eq]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 156:22-156:31
+    Source: 'src/../../../sidecar/src/select.rs', lines 158:22-158:31
     Visibility: public -/
 def select.RangeVerdict.Insts.CoreCmpPartialEqRangeVerdict.eq
   (self : select.RangeVerdict) (other : select.RangeVerdict) :
@@ -660,7 +660,7 @@ def select.RangeVerdict.Insts.CoreCmpPartialEqRangeVerdict.eq
   ok (self1 = other1)
 
 /-- Trait implementation: [ostia_select::select::{impl core::cmp::PartialEq<ostia_select::select::RangeVerdict> for ostia_select::select::RangeVerdict}]
-    Source: 'src/../../../sidecar/src/select.rs', lines 156:22-156:31 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 158:22-158:31 -/
 @[reducible]
 def select.RangeVerdict.Insts.CoreCmpPartialEqRangeVerdict : core.cmp.PartialEq
   select.RangeVerdict select.RangeVerdict := {
@@ -668,14 +668,14 @@ def select.RangeVerdict.Insts.CoreCmpPartialEqRangeVerdict : core.cmp.PartialEq
 }
 
 /-- Trait implementation: [ostia_select::select::{impl core::marker::StructuralPartialEq for ostia_select::select::RangeVerdict}]
-    Source: 'src/../../../sidecar/src/select.rs', lines 156:22-156:31 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 158:22-158:31 -/
 @[reducible]
 def select.RangeVerdict.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq select.RangeVerdict := {
 }
 
 /-- Trait implementation: [ostia_select::select::{impl core::cmp::Eq for ostia_select::select::RangeVerdict}]
-    Source: 'src/../../../sidecar/src/select.rs', lines 156:33-156:35 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 158:33-158:35 -/
 @[reducible]
 impl_def select.RangeVerdict.Insts.CoreCmpEq : core.cmp.Eq select.RangeVerdict
   := {
@@ -685,7 +685,7 @@ impl_def select.RangeVerdict.Insts.CoreCmpEq : core.cmp.Eq select.RangeVerdict
 }
 
 /-- [ostia_select::select::{impl core::fmt::Debug for ostia_select::select::RangeVerdict}::fmt]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 156:37-156:42
+    Source: 'src/../../../sidecar/src/select.rs', lines 158:37-158:42
     Visibility: public -/
 def select.RangeVerdict.Insts.CoreFmtDebug.fmt
   (self : select.RangeVerdict) (f : core.fmt.Formatter) :
@@ -700,7 +700,7 @@ def select.RangeVerdict.Insts.CoreFmtDebug.fmt
     core.fmt.Formatter.write_str f (toStr "NotValid")
 
 /-- Trait implementation: [ostia_select::select::{impl core::fmt::Debug for ostia_select::select::RangeVerdict}]
-    Source: 'src/../../../sidecar/src/select.rs', lines 156:37-156:42 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 158:37-158:42 -/
 @[reducible]
 def select.RangeVerdict.Insts.CoreFmtDebug : core.fmt.Debug select.RangeVerdict
   := {
@@ -708,7 +708,7 @@ def select.RangeVerdict.Insts.CoreFmtDebug : core.fmt.Debug select.RangeVerdict
 }
 
 /-- [ostia_select::select::range_check]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 169:0-177:1
+    Source: 'src/../../../sidecar/src/select.rs', lines 171:0-179:1
     Visibility: public -/
 def select.range_check
   (keys : Slice select.Key) (key : select.Key) (other : select.Class)
@@ -725,14 +725,14 @@ def select.range_check
     else ok select.RangeVerdict.NotValid
 
 /-- [ostia_select::select::{impl core::clone::Clone for ostia_select::select::FoldRefusal}::clone]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 180:9-180:14
+    Source: 'src/../../../sidecar/src/select.rs', lines 182:9-182:14
     Visibility: public -/
 def select.FoldRefusal.Insts.CoreCloneClone.clone
   (self : select.FoldRefusal) : Result select.FoldRefusal := do
   ok self
 
 /-- Trait implementation: [ostia_select::select::{impl core::clone::Clone for ostia_select::select::FoldRefusal}]
-    Source: 'src/../../../sidecar/src/select.rs', lines 180:9-180:14 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 182:9-182:14 -/
 @[reducible]
 def select.FoldRefusal.Insts.CoreCloneClone : core.clone.Clone
   select.FoldRefusal := {
@@ -740,7 +740,7 @@ def select.FoldRefusal.Insts.CoreCloneClone : core.clone.Clone
 }
 
 /-- Trait implementation: [ostia_select::select::{impl core::marker::Copy for ostia_select::select::FoldRefusal}]
-    Source: 'src/../../../sidecar/src/select.rs', lines 180:16-180:20 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 182:16-182:20 -/
 @[reducible]
 def select.FoldRefusal.Insts.CoreMarkerCopy : core.marker.Copy
   select.FoldRefusal := {
@@ -748,7 +748,7 @@ def select.FoldRefusal.Insts.CoreMarkerCopy : core.marker.Copy
 }
 
 /-- [ostia_select::select::{impl core::cmp::PartialEq<ostia_select::select::FoldRefusal> for ostia_select::select::FoldRefusal}::eq]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 180:22-180:31
+    Source: 'src/../../../sidecar/src/select.rs', lines 182:22-182:31
     Visibility: public -/
 def select.FoldRefusal.Insts.CoreCmpPartialEqFoldRefusal.eq
   (self : select.FoldRefusal) (other : select.FoldRefusal) : Result Bool := do
@@ -757,7 +757,7 @@ def select.FoldRefusal.Insts.CoreCmpPartialEqFoldRefusal.eq
   ok (self1 = other1)
 
 /-- Trait implementation: [ostia_select::select::{impl core::cmp::PartialEq<ostia_select::select::FoldRefusal> for ostia_select::select::FoldRefusal}]
-    Source: 'src/../../../sidecar/src/select.rs', lines 180:22-180:31 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 182:22-182:31 -/
 @[reducible]
 def select.FoldRefusal.Insts.CoreCmpPartialEqFoldRefusal : core.cmp.PartialEq
   select.FoldRefusal select.FoldRefusal := {
@@ -765,14 +765,14 @@ def select.FoldRefusal.Insts.CoreCmpPartialEqFoldRefusal : core.cmp.PartialEq
 }
 
 /-- Trait implementation: [ostia_select::select::{impl core::marker::StructuralPartialEq for ostia_select::select::FoldRefusal}]
-    Source: 'src/../../../sidecar/src/select.rs', lines 180:22-180:31 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 182:22-182:31 -/
 @[reducible]
 def select.FoldRefusal.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq select.FoldRefusal := {
 }
 
 /-- Trait implementation: [ostia_select::select::{impl core::cmp::Eq for ostia_select::select::FoldRefusal}]
-    Source: 'src/../../../sidecar/src/select.rs', lines 180:33-180:35 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 182:33-182:35 -/
 @[reducible]
 impl_def select.FoldRefusal.Insts.CoreCmpEq : core.cmp.Eq select.FoldRefusal
   := {
@@ -782,7 +782,7 @@ impl_def select.FoldRefusal.Insts.CoreCmpEq : core.cmp.Eq select.FoldRefusal
 }
 
 /-- [ostia_select::select::{impl core::fmt::Debug for ostia_select::select::FoldRefusal}::fmt]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 180:37-180:42
+    Source: 'src/../../../sidecar/src/select.rs', lines 182:37-182:42
     Visibility: public -/
 def select.FoldRefusal.Insts.CoreFmtDebug.fmt
   (self : select.FoldRefusal) (f : core.fmt.Formatter) :
@@ -794,7 +794,7 @@ def select.FoldRefusal.Insts.CoreFmtDebug.fmt
     core.fmt.Formatter.write_str f (toStr "CrossesSwitch")
 
 /-- Trait implementation: [ostia_select::select::{impl core::fmt::Debug for ostia_select::select::FoldRefusal}]
-    Source: 'src/../../../sidecar/src/select.rs', lines 180:37-180:42 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 182:37-182:42 -/
 @[reducible]
 def select.FoldRefusal.Insts.CoreFmtDebug : core.fmt.Debug select.FoldRefusal
   := {
@@ -802,7 +802,7 @@ def select.FoldRefusal.Insts.CoreFmtDebug : core.fmt.Debug select.FoldRefusal
 }
 
 /-- [ostia_select::select::takes_fold]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 189:0-195:1 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 191:0-197:1 -/
 def select.takes_fold
   (k : select.Key) (fold_root : Array Std.U8 32#usize)
   (vk : Array Std.U8 32#usize) (root : Array Std.U8 32#usize) :
@@ -822,7 +822,7 @@ def select.takes_fold
   else ok false
 
 /-- [ostia_select::select::select_fold]: loop body 0:
-    Source: 'src/../../../sidecar/src/select.rs', lines 209:4-211:5
+    Source: 'src/../../../sidecar/src/select.rs', lines 211:4-213:5
     Visibility: public -/
 @[rust_loop_body]
 def select.select_fold_loop.body
@@ -848,7 +848,7 @@ def select.select_fold_loop.body
   else ok (done i)
 
 /-- [ostia_select::select::select_fold]: loop 0:
-    Source: 'src/../../../sidecar/src/select.rs', lines 209:4-211:5
+    Source: 'src/../../../sidecar/src/select.rs', lines 211:4-213:5
     Visibility: public -/
 @[rust_loop]
 def select.select_fold_loop
@@ -862,7 +862,7 @@ def select.select_fold_loop
     i
 
 /-- [ostia_select::select::select_fold]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 200:0-219:1
+    Source: 'src/../../../sidecar/src/select.rs', lines 202:0-221:1
     Visibility: public -/
 def select.select_fold
   (keys : Slice select.Key) (fold_root : Array Std.U8 32#usize)
@@ -882,14 +882,14 @@ def select.select_fold
     else ok (core.result.Result.Err select.FoldRefusal.CrossesSwitch)
 
 /-- [ostia_select::select::{impl core::clone::Clone for ostia_select::select::KeysError}::clone]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 223:9-223:14
+    Source: 'src/../../../sidecar/src/select.rs', lines 225:9-225:14
     Visibility: public -/
 def select.KeysError.Insts.CoreCloneClone.clone
   (self : select.KeysError) : Result select.KeysError := do
   ok self
 
 /-- Trait implementation: [ostia_select::select::{impl core::clone::Clone for ostia_select::select::KeysError}]
-    Source: 'src/../../../sidecar/src/select.rs', lines 223:9-223:14 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 225:9-225:14 -/
 @[reducible]
 def select.KeysError.Insts.CoreCloneClone : core.clone.Clone select.KeysError
   := {
@@ -897,7 +897,7 @@ def select.KeysError.Insts.CoreCloneClone : core.clone.Clone select.KeysError
 }
 
 /-- Trait implementation: [ostia_select::select::{impl core::marker::Copy for ostia_select::select::KeysError}]
-    Source: 'src/../../../sidecar/src/select.rs', lines 223:16-223:20 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 225:16-225:20 -/
 @[reducible]
 def select.KeysError.Insts.CoreMarkerCopy : core.marker.Copy select.KeysError
   := {
@@ -905,7 +905,7 @@ def select.KeysError.Insts.CoreMarkerCopy : core.marker.Copy select.KeysError
 }
 
 /-- [ostia_select::select::{impl core::cmp::PartialEq<ostia_select::select::KeysError> for ostia_select::select::KeysError}::eq]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 223:22-223:31
+    Source: 'src/../../../sidecar/src/select.rs', lines 225:22-225:31
     Visibility: public -/
 def select.KeysError.Insts.CoreCmpPartialEqKeysError.eq
   (self : select.KeysError) (other : select.KeysError) : Result Bool := do
@@ -972,7 +972,7 @@ def select.KeysError.Insts.CoreCmpPartialEqKeysError.eq
   else ok false
 
 /-- Trait implementation: [ostia_select::select::{impl core::cmp::PartialEq<ostia_select::select::KeysError> for ostia_select::select::KeysError}]
-    Source: 'src/../../../sidecar/src/select.rs', lines 223:22-223:31 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 225:22-225:31 -/
 @[reducible]
 def select.KeysError.Insts.CoreCmpPartialEqKeysError : core.cmp.PartialEq
   select.KeysError select.KeysError := {
@@ -980,21 +980,21 @@ def select.KeysError.Insts.CoreCmpPartialEqKeysError : core.cmp.PartialEq
 }
 
 /-- Trait implementation: [ostia_select::select::{impl core::marker::StructuralPartialEq for ostia_select::select::KeysError}]
-    Source: 'src/../../../sidecar/src/select.rs', lines 223:22-223:31 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 225:22-225:31 -/
 @[reducible]
 def select.KeysError.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq select.KeysError := {
 }
 
 /-- [ostia_select::select::{impl core::cmp::Eq for ostia_select::select::KeysError}::assert_fields_are_eq]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 223:33-223:35
+    Source: 'src/../../../sidecar/src/select.rs', lines 225:33-225:35
     Visibility: public -/
 def select.KeysError.Insts.CoreCmpEq.assert_fields_are_eq
   (self : select.KeysError) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [ostia_select::select::{impl core::cmp::Eq for ostia_select::select::KeysError}]
-    Source: 'src/../../../sidecar/src/select.rs', lines 223:33-223:35 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 225:33-225:35 -/
 @[reducible]
 def select.KeysError.Insts.CoreCmpEq : core.cmp.Eq select.KeysError := {
   partialEqInst := select.KeysError.Insts.CoreCmpPartialEqKeysError
@@ -1002,7 +1002,7 @@ def select.KeysError.Insts.CoreCmpEq : core.cmp.Eq select.KeysError := {
 }
 
 /-- [ostia_select::select::{impl core::fmt::Debug for ostia_select::select::KeysError}::fmt]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 223:37-223:42
+    Source: 'src/../../../sidecar/src/select.rs', lines 225:37-225:42
     Visibility: public -/
 def select.KeysError.Insts.CoreFmtDebug.fmt
   (self : select.KeysError) (f : core.fmt.Formatter) :
@@ -1039,14 +1039,14 @@ def select.KeysError.Insts.CoreFmtDebug.fmt
       __self_01
 
 /-- Trait implementation: [ostia_select::select::{impl core::fmt::Debug for ostia_select::select::KeysError}]
-    Source: 'src/../../../sidecar/src/select.rs', lines 223:37-223:42 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 225:37-225:42 -/
 @[reducible]
 def select.KeysError.Insts.CoreFmtDebug : core.fmt.Debug select.KeysError := {
   fmt := select.KeysError.Insts.CoreFmtDebug.fmt
 }
 
 /-- [ostia_select::select::before_end]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 242:0-247:1 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 244:0-249:1 -/
 def select.before_end
   (first : Std.U64) («until» : Option Std.U64) : Result Bool := do
   match «until» with
@@ -1054,7 +1054,7 @@ def select.before_end
   | some u => ok (first < u)
 
 /-- [ostia_select::select::overlap]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 252:0-254:1 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 254:0-256:1 -/
 def select.overlap (a : select.Key) (b : select.Key) : Result Bool := do
   let b1 ← select.before_end a.first_block b.until_block
   if b1
@@ -1062,7 +1062,7 @@ def select.overlap (a : select.Key) (b : select.Key) : Result Bool := do
   else ok false
 
 /-- [ostia_select::select::ends_within]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 257:0-263:1 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 259:0-265:1 -/
 def select.ends_within
   (f : Option Std.U64) (s : Option Std.U64) : Result Bool := do
   match s with
@@ -1072,7 +1072,7 @@ def select.ends_within
               | some a => ok (a <= b)
 
 /-- [ostia_select::select::has_earlier_twin]: loop body 0:
-    Source: 'src/../../../sidecar/src/select.rs', lines 268:4-270:5 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 270:4-275:5 -/
 @[rust_loop_body]
 def select.has_earlier_twin_loop.body
   (keys : Slice select.Key) (i : Std.Usize) (j : Std.Usize) :
@@ -1095,7 +1095,7 @@ def select.has_earlier_twin_loop.body
   else ok (done j)
 
 /-- [ostia_select::select::has_earlier_twin]: loop 0:
-    Source: 'src/../../../sidecar/src/select.rs', lines 268:4-270:5 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 270:4-275:5 -/
 @[rust_loop]
 def select.has_earlier_twin_loop
   (keys : Slice select.Key) (i : Std.Usize) (j : Std.Usize) :
@@ -1106,14 +1106,14 @@ def select.has_earlier_twin_loop
     j
 
 /-- [ostia_select::select::has_earlier_twin]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 266:0-272:1 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 268:0-277:1 -/
 def select.has_earlier_twin
   (keys : Slice select.Key) (i : Std.Usize) : Result Bool := do
   let j ← select.has_earlier_twin_loop keys i 0#usize
   ok (j < i)
 
 /-- [ostia_select::select::entry_error]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 276:0-284:1 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 281:0-289:1 -/
 def select.entry_error
   (keys : Slice select.Key) (i : Std.Usize) :
   Result (Option select.KeysError)
@@ -1145,7 +1145,7 @@ def select.entry_error
     else ok (some (select.KeysError.NotStarkRelease i))
 
 /-- [ostia_select::select::check_entries]: loop body 0:
-    Source: 'src/../../../sidecar/src/select.rs', lines 290:4-292:5 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 295:4-297:5 -/
 @[rust_loop_body]
 def select.check_entries_loop.body
   (keys : Slice select.Key) (i : Std.Usize) :
@@ -1163,7 +1163,7 @@ def select.check_entries_loop.body
   else ok (done i)
 
 /-- [ostia_select::select::check_entries]: loop 0:
-    Source: 'src/../../../sidecar/src/select.rs', lines 290:4-292:5 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 295:4-297:5 -/
 @[rust_loop]
 def select.check_entries_loop
   (keys : Slice select.Key) (i : Std.Usize) : Result Std.Usize := do
@@ -1172,7 +1172,7 @@ def select.check_entries_loop
     i
 
 /-- [ostia_select::select::check_entries]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 288:0-299:1 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 293:0-304:1 -/
 def select.check_entries
   (keys : Slice select.Key) :
   Result (core.result.Result Unit select.KeysError)
@@ -1188,7 +1188,7 @@ def select.check_entries
   else ok (core.result.Result.Ok ())
 
 /-- [ostia_select::select::any_in_class]: loop body 0:
-    Source: 'src/../../../sidecar/src/select.rs', lines 304:4-306:5 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 309:4-311:5 -/
 @[rust_loop_body]
 def select.any_in_class_loop.body
   (keys : Slice select.Key) («class» : select.Class) (i : Std.Usize) :
@@ -1206,7 +1206,7 @@ def select.any_in_class_loop.body
   else ok (done i)
 
 /-- [ostia_select::select::any_in_class]: loop 0:
-    Source: 'src/../../../sidecar/src/select.rs', lines 304:4-306:5 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 309:4-311:5 -/
 @[rust_loop]
 def select.any_in_class_loop
   (keys : Slice select.Key) («class» : select.Class) (i : Std.Usize) :
@@ -1217,7 +1217,7 @@ def select.any_in_class_loop
     i
 
 /-- [ostia_select::select::any_in_class]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 302:0-308:1 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 307:0-313:1 -/
 def select.any_in_class
   (keys : Slice select.Key) («class» : select.Class) : Result Bool := do
   let i ← select.any_in_class_loop keys «class» 0#usize
@@ -1225,7 +1225,7 @@ def select.any_in_class
   ok (i < i1)
 
 /-- [ostia_select::select::first_unranged]: loop body 0:
-    Source: 'src/../../../sidecar/src/select.rs', lines 313:4-315:5 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 318:4-320:5 -/
 @[rust_loop_body]
 def select.first_unranged_loop.body
   (keys : Slice select.Key) (i : Std.Usize) :
@@ -1243,7 +1243,7 @@ def select.first_unranged_loop.body
   else ok (done i)
 
 /-- [ostia_select::select::first_unranged]: loop 0:
-    Source: 'src/../../../sidecar/src/select.rs', lines 313:4-315:5 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 318:4-320:5 -/
 @[rust_loop]
 def select.first_unranged_loop
   (keys : Slice select.Key) (i : Std.Usize) : Result Std.Usize := do
@@ -1252,13 +1252,13 @@ def select.first_unranged_loop
     i
 
 /-- [ostia_select::select::first_unranged]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 311:0-317:1 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 316:0-322:1 -/
 @[reducible]
 def select.first_unranged (keys : Slice select.Key) : Result Std.Usize := do
   select.first_unranged_loop keys 0#usize
 
 /-- [ostia_select::select::check_ranges]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 320:0-331:1 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 325:0-336:1 -/
 def select.check_ranges
   (keys : Slice select.Key) :
   Result (core.result.Result Unit select.KeysError)
@@ -1276,7 +1276,7 @@ def select.check_ranges
   else ok (core.result.Result.Ok ())
 
 /-- [ostia_select::select::any_ranged_in_group]: loop body 0:
-    Source: 'src/../../../sidecar/src/select.rs', lines 336:4-338:5 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 341:4-343:5 -/
 @[rust_loop_body]
 def select.any_ranged_in_group_loop.body
   (keys : Slice select.Key) (leaf : Bool) (i : Std.Usize) :
@@ -1299,7 +1299,7 @@ def select.any_ranged_in_group_loop.body
   else ok (done i)
 
 /-- [ostia_select::select::any_ranged_in_group]: loop 0:
-    Source: 'src/../../../sidecar/src/select.rs', lines 336:4-338:5 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 341:4-343:5 -/
 @[rust_loop]
 def select.any_ranged_in_group_loop
   (keys : Slice select.Key) (leaf : Bool) (i : Std.Usize) :
@@ -1310,7 +1310,7 @@ def select.any_ranged_in_group_loop
     i
 
 /-- [ostia_select::select::any_ranged_in_group]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 334:0-340:1 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 339:0-345:1 -/
 def select.any_ranged_in_group
   (keys : Slice select.Key) (leaf : Bool) : Result Bool := do
   let i ← select.any_ranged_in_group_loop keys leaf 0#usize
@@ -1318,7 +1318,7 @@ def select.any_ranged_in_group
   ok (i < i1)
 
 /-- [ostia_select::select::first_overlap_before]: loop body 0:
-    Source: 'src/../../../sidecar/src/select.rs', lines 346:4-348:5 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 351:4-353:5 -/
 @[rust_loop_body]
 def select.first_overlap_before_loop.body
   (keys : Slice select.Key) (j : Std.Usize) (i : Std.Usize) :
@@ -1342,7 +1342,7 @@ def select.first_overlap_before_loop.body
   else ok (done i)
 
 /-- [ostia_select::select::first_overlap_before]: loop 0:
-    Source: 'src/../../../sidecar/src/select.rs', lines 346:4-348:5 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 351:4-353:5 -/
 @[rust_loop]
 def select.first_overlap_before_loop
   (keys : Slice select.Key) (j : Std.Usize) (i : Std.Usize) :
@@ -1353,14 +1353,14 @@ def select.first_overlap_before_loop
     i
 
 /-- [ostia_select::select::first_overlap_before]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 344:0-350:1 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 349:0-355:1 -/
 @[reducible]
 def select.first_overlap_before
   (keys : Slice select.Key) (j : Std.Usize) : Result Std.Usize := do
   select.first_overlap_before_loop keys j 0#usize
 
 /-- [ostia_select::select::check_overlap]: loop body 0:
-    Source: 'src/../../../sidecar/src/select.rs', lines 360:4-362:5 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 365:4-367:5 -/
 @[rust_loop_body]
 def select.check_overlap_loop.body
   (keys : Slice select.Key) (leaf : Bool) (j : Std.Usize) :
@@ -1383,7 +1383,7 @@ def select.check_overlap_loop.body
   else ok (done j)
 
 /-- [ostia_select::select::check_overlap]: loop 0:
-    Source: 'src/../../../sidecar/src/select.rs', lines 360:4-362:5 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 365:4-367:5 -/
 @[rust_loop]
 def select.check_overlap_loop
   (keys : Slice select.Key) (leaf : Bool) (j : Std.Usize) :
@@ -1394,7 +1394,7 @@ def select.check_overlap_loop
     j
 
 /-- [ostia_select::select::check_overlap]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 355:0-367:1 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 360:0-372:1 -/
 def select.check_overlap
   (keys : Slice select.Key) (leaf : Bool) :
   Result (core.result.Result Unit select.KeysError)
@@ -1412,7 +1412,7 @@ def select.check_overlap
   else ok (core.result.Result.Ok ())
 
 /-- [ostia_select::select::holds_fold]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 371:0-377:1 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 376:0-382:1 -/
 def select.holds_fold (s : select.Key) (f : select.Key) : Result Bool := do
   let b ←
     match s.kind with
@@ -1435,7 +1435,7 @@ def select.holds_fold (s : select.Key) (f : select.Key) : Result Bool := do
   else ok false
 
 /-- [ostia_select::select::is_held]: loop body 0:
-    Source: 'src/../../../sidecar/src/select.rs', lines 382:4-384:5 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 387:4-389:5 -/
 @[rust_loop_body]
 def select.is_held_loop.body
   (keys : Slice select.Key) (f : select.Key) (i : Std.Usize) :
@@ -1453,7 +1453,7 @@ def select.is_held_loop.body
   else ok (done i)
 
 /-- [ostia_select::select::is_held]: loop 0:
-    Source: 'src/../../../sidecar/src/select.rs', lines 382:4-384:5 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 387:4-389:5 -/
 @[rust_loop]
 def select.is_held_loop
   (keys : Slice select.Key) (f : select.Key) (i : Std.Usize) :
@@ -1464,7 +1464,7 @@ def select.is_held_loop
     i
 
 /-- [ostia_select::select::is_held]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 380:0-386:1 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 385:0-391:1 -/
 def select.is_held
   (keys : Slice select.Key) (f : select.Key) : Result Bool := do
   let i ← select.is_held_loop keys f 0#usize
@@ -1472,7 +1472,7 @@ def select.is_held
   ok (i < i1)
 
 /-- [ostia_select::select::check_fold_inside]: loop body 0:
-    Source: 'src/../../../sidecar/src/select.rs', lines 392:4-394:5 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 397:4-399:5 -/
 @[rust_loop_body]
 def select.check_fold_inside_loop.body
   (keys : Slice select.Key) (j : Std.Usize) :
@@ -1495,7 +1495,7 @@ def select.check_fold_inside_loop.body
   else ok (done j)
 
 /-- [ostia_select::select::check_fold_inside]: loop 0:
-    Source: 'src/../../../sidecar/src/select.rs', lines 392:4-394:5 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 397:4-399:5 -/
 @[rust_loop]
 def select.check_fold_inside_loop
   (keys : Slice select.Key) (j : Std.Usize) : Result Std.Usize := do
@@ -1504,7 +1504,7 @@ def select.check_fold_inside_loop
     j
 
 /-- [ostia_select::select::check_fold_inside]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 390:0-399:1 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 395:0-404:1 -/
 def select.check_fold_inside
   (keys : Slice select.Key) :
   Result (core.result.Result Unit select.KeysError)
@@ -1516,7 +1516,7 @@ def select.check_fold_inside
   else ok (core.result.Result.Ok ())
 
 /-- [ostia_select::select::check_keys]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 413:0-439:1
+    Source: 'src/../../../sidecar/src/select.rs', lines 418:0-444:1
     Visibility: public -/
 def select.check_keys
   (keys : Slice select.Key) :
@@ -1548,28 +1548,28 @@ def select.check_keys
       | core.result.Result.Err _ => ok r
 
 /-- [ostia_select::select::{impl core::clone::Clone for ostia_select::select::Gate}::clone]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 443:9-443:14
+    Source: 'src/../../../sidecar/src/select.rs', lines 448:9-448:14
     Visibility: public -/
 def select.Gate.Insts.CoreCloneClone.clone
   (self : select.Gate) : Result select.Gate := do
   ok self
 
 /-- Trait implementation: [ostia_select::select::{impl core::clone::Clone for ostia_select::select::Gate}]
-    Source: 'src/../../../sidecar/src/select.rs', lines 443:9-443:14 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 448:9-448:14 -/
 @[reducible]
 def select.Gate.Insts.CoreCloneClone : core.clone.Clone select.Gate := {
   clone := select.Gate.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [ostia_select::select::{impl core::marker::Copy for ostia_select::select::Gate}]
-    Source: 'src/../../../sidecar/src/select.rs', lines 443:16-443:20 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 448:16-448:20 -/
 @[reducible]
 def select.Gate.Insts.CoreMarkerCopy : core.marker.Copy select.Gate := {
   cloneInst := select.Gate.Insts.CoreCloneClone
 }
 
 /-- [ostia_select::select::{impl core::cmp::PartialEq<ostia_select::select::Gate> for ostia_select::select::Gate}::eq]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 443:22-443:31
+    Source: 'src/../../../sidecar/src/select.rs', lines 448:22-448:31
     Visibility: public -/
 def select.Gate.Insts.CoreCmpPartialEqGate.eq
   (self : select.Gate) (other : select.Gate) : Result Bool := do
@@ -1578,7 +1578,7 @@ def select.Gate.Insts.CoreCmpPartialEqGate.eq
   ok (self1 = other1)
 
 /-- Trait implementation: [ostia_select::select::{impl core::cmp::PartialEq<ostia_select::select::Gate> for ostia_select::select::Gate}]
-    Source: 'src/../../../sidecar/src/select.rs', lines 443:22-443:31 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 448:22-448:31 -/
 @[reducible]
 def select.Gate.Insts.CoreCmpPartialEqGate : core.cmp.PartialEq select.Gate
   select.Gate := {
@@ -1586,14 +1586,14 @@ def select.Gate.Insts.CoreCmpPartialEqGate : core.cmp.PartialEq select.Gate
 }
 
 /-- Trait implementation: [ostia_select::select::{impl core::marker::StructuralPartialEq for ostia_select::select::Gate}]
-    Source: 'src/../../../sidecar/src/select.rs', lines 443:22-443:31 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 448:22-448:31 -/
 @[reducible]
 def select.Gate.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq select.Gate := {
 }
 
 /-- Trait implementation: [ostia_select::select::{impl core::cmp::Eq for ostia_select::select::Gate}]
-    Source: 'src/../../../sidecar/src/select.rs', lines 443:33-443:35 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 448:33-448:35 -/
 @[reducible]
 impl_def select.Gate.Insts.CoreCmpEq : core.cmp.Eq select.Gate := {
   partialEqInst := select.Gate.Insts.CoreCmpPartialEqGate
@@ -1602,7 +1602,7 @@ impl_def select.Gate.Insts.CoreCmpEq : core.cmp.Eq select.Gate := {
 }
 
 /-- [ostia_select::select::{impl core::fmt::Debug for ostia_select::select::Gate}::fmt]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 443:37-443:42
+    Source: 'src/../../../sidecar/src/select.rs', lines 448:37-448:42
     Visibility: public -/
 def select.Gate.Insts.CoreFmtDebug.fmt
   (self : select.Gate) (f : core.fmt.Formatter) :
@@ -1615,14 +1615,14 @@ def select.Gate.Insts.CoreFmtDebug.fmt
     core.fmt.Formatter.write_str f (toStr "NotVerified")
 
 /-- Trait implementation: [ostia_select::select::{impl core::fmt::Debug for ostia_select::select::Gate}]
-    Source: 'src/../../../sidecar/src/select.rs', lines 443:37-443:42 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 448:37-448:42 -/
 @[reducible]
 def select.Gate.Insts.CoreFmtDebug : core.fmt.Debug select.Gate := {
   fmt := select.Gate.Insts.CoreFmtDebug.fmt
 }
 
 /-- [ostia_select::select::first_is]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 454:0-456:1 -/
+    Source: 'src/../../../sidecar/src/select.rs', lines 459:0-461:1 -/
 def select.first_is (first : Option Std.U64) (v : Std.U64) : Result Bool := do
   match first with
   | none => ok false
@@ -1631,7 +1631,7 @@ def select.first_is (first : Option Std.U64) (v : Std.U64) : Result Bool := do
               else ok false
 
 /-- [ostia_select::select::leaf_gate]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 461:0-469:1
+    Source: 'src/../../../sidecar/src/select.rs', lines 466:0-474:1
     Visibility: public -/
 def select.leaf_gate
   (compressed : Bool) (family_ok : Bool) (first : Option Std.U64)
@@ -1667,7 +1667,7 @@ def select.leaf_gate
         else ok select.Gate.NotVerified
 
 /-- [ostia_select::select::fold_gate]:
-    Source: 'src/../../../sidecar/src/select.rs', lines 472:0-480:1
+    Source: 'src/../../../sidecar/src/select.rs', lines 477:0-485:1
     Visibility: public -/
 def select.fold_gate
   (compressed : Bool) (family_ok : Bool) (first : Option Std.U64)

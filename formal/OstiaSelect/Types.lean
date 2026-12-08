@@ -59,7 +59,7 @@ structure select.Key where
   until_block : Option Std.U64
 
 /-- [ostia_select::select::RangeVerdict]
-    Source: 'src/../../../sidecar/src/select.rs', lines 157:0-165:1
+    Source: 'src/../../../sidecar/src/select.rs', lines 159:0-167:1
     Visibility: public -/
 @[discriminant isize]
 inductive select.RangeVerdict where
@@ -68,7 +68,7 @@ inductive select.RangeVerdict where
 | NotValid : select.RangeVerdict
 
 /-- [ostia_select::select::FoldRefusal]
-    Source: 'src/../../../sidecar/src/select.rs', lines 181:0-186:1
+    Source: 'src/../../../sidecar/src/select.rs', lines 183:0-188:1
     Visibility: public -/
 @[discriminant isize]
 inductive select.FoldRefusal where
@@ -76,7 +76,7 @@ inductive select.FoldRefusal where
 | CrossesSwitch : select.FoldRefusal
 
 /-- [ostia_select::select::KeysError]
-    Source: 'src/../../../sidecar/src/select.rs', lines 224:0-239:1
+    Source: 'src/../../../sidecar/src/select.rs', lines 226:0-241:1
     Visibility: public -/
 @[discriminant isize]
 inductive select.KeysError where
@@ -89,7 +89,7 @@ inductive select.KeysError where
 | FoldOutside : Std.Usize → select.KeysError
 
 /-- [ostia_select::select::Gate]
-    Source: 'src/../../../sidecar/src/select.rs', lines 444:0-451:1
+    Source: 'src/../../../sidecar/src/select.rs', lines 449:0-456:1
     Visibility: public -/
 @[discriminant isize]
 inductive select.Gate where
