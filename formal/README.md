@@ -3,7 +3,7 @@
 Machine-checked proofs, in [Lean 4](https://lean-lang.org), about Rust code of this repository, for every input. Rust stays the language
 the code is written in; the proofs are about that code, translated by [Charon](https://github.com/AeneasVerif/charon) and
 [Aeneas](https://github.com/AeneasVerif/aeneas) from two files in one build configuration (no features, the dev profile, for the host); what that covers, and what the builds
-that run the code add to it, is under "What the translation is of". The ML-DSA proof changed no line of the Rust. The sidecar proof needed the choice of a key
+that run the code add to it, is under "What the translation is of". The ML-DSA proof changed no line of the Rust when it was written; the extension to `0x14` is the change to the Rust that ML-DSA-87 is. The sidecar proof needed the choice of a key
 moved into a file of its own first (`sidecar/src/select.rs`), with the same behaviour (`sidecar/tests/select_equiv.rs` checks that). The account
 validator is Solidity, which the tools cannot translate: its proof is about a model written by hand and held to the contract by test vectors
 (see "What is proven: the account validator's key control").
@@ -12,8 +12,8 @@ proven on a model of it written in Lean, and a vector file that the model writes
 
 ## What is proven: the ML-DSA precompile core
 
-The crate `guest/mldsa` (`ostia-mldsa` 0.1.0, tag `ostia-mldsa-v0.1.0`), whose `src/lib.rs` (SHA-256 in `OstiaMldsa/SOURCE`,
-the same file at the tag and at commit `f0e9185`) the node and the guest both call for the precompiles at `0x12` and `0x13`.
+The crate `guest/mldsa` (`ostia-mldsa` 0.1.0), whose `src/lib.rs` (SHA-256 in `OstiaMldsa/SOURCE`) the node and the guest both call for the
+precompiles at `0x12`, `0x13` and `0x14` (ML-DSA-87, which is served only when the settings carry it and from its own time).
 `OstiaMldsa/Spec.lean` states the property in plain definitions over unbounded natural numbers; `OstiaMldsa/Proofs.lean` proves it.
 `f ⦃ r => P r ⦄` means `f` returns `ok r` (no panic, no overflow, no index out of bounds, no failed unwrap) and `P r` holds.
 
@@ -28,20 +28,42 @@ theorem gas_monotone (addr : Nat) (s : Settings) {n n' : Nat} (h : n ≤ n') :
     Spec.gas addr s n ≤ Spec.gas addr s n'
 theorem active_correct (s : Option Settings) (t : Std.U64) :
     active s t ⦃ b => (b = true ↔ Spec.Active s t) ⦄
+theorem active87_correct (s : Option Settings) (t : Std.U64) :
+    active87 s t ⦃ b => (b = true ↔ Spec.Active87 s t) ⦄
+theorem serves_correct (addr : Std.U8) (s : Option Settings) (t : Std.U64) :
+    serves addr s t ⦃ b => (b = true ↔ Spec.Serves addr.val s t) ⦄
+theorem serves_0x14 (s : Option Settings) (t : Std.U64) : Spec.Serves 0x14 s t ↔ Spec.Active87 s t
+theorem serves_only_three (addr : Nat) (s : Option Settings) (t : Std.U64)
+    (h1 : addr ≠ 0x12) (h2 : addr ≠ 0x13) (h3 : addr ≠ 0x14) : ¬ Spec.Serves addr s t
+theorem run_unknown_address (addr : Std.U8) (s : Settings) (input : Slice Std.U8) (gasLimit : Std.U64)
+    (h1 : addr.val ≠ 18) (h2 : addr.val ≠ 19) (h3 : addr.val ≠ 20) :
+    run addr s input gasLimit = ok (core.result.Result.Err Error.UnknownAddress)
+theorem run_0x14_without_level (addr : Std.U8) (s : Settings) (input : Slice Std.U8) (gasLimit : Std.U64)
+    (h : addr.val = 20) (hl : s.l87 = none) :
+    run addr s input gasLimit = ok (core.result.Result.Err Error.UnknownAddress)
+theorem gas_0x14 (addr : Std.U8) (s : Settings) (l : Level87) (n : Std.Usize) (h : addr.val = 20) (hl : s.l87 = some l) :
+    gas addr s n ⦃ g => g.val = min Spec.u64Max (l.base87.val + s.per_word.val * ((n.val - 7219 + 31) / 32)) ⦄
 ```
 
-In words, for every address byte, every four settings values, every input of any length and every gas limit:
+In words, for every address byte, every settings value (the four of ML-DSA-44 and ML-DSA-65, and ML-DSA-87's two or none), every input of any
+length and every gas limit:
 
-1. **Never fails.** `run`, `gas` and `active` always return (and so do `sizes`, `parse` and `verify`, which `run` calls).
-2. **Only two addresses.** Any address other than `0x12` and `0x13` gives `Err(UnknownAddress)`, and its gas is `u64::MAX`.
-3. **Gas.** At `0x12` and `0x13` the gas is `min(u64::MAX, base + per_word * ceil(max(0, len - fixed) / 32))`, computed over unbounded
-   numbers, with `base` = `base44` or `base65` and `fixed` = 3,732 or 5,261. So the saturating arithmetic never wraps, the gas never
-   falls as the input grows (`gas_monotone`), and it does not depend on the input bytes.
+1. **Never fails.** `run`, `gas`, `active`, `active87` and `serves` always return (and so do `sizes`, `base`, `parse` and `verify`, which `run` calls).
+2. **Only three addresses.** Any address other than `0x12`, `0x13` and `0x14` gives `Err(UnknownAddress)`, and its gas is `u64::MAX`
+   (`run_unknown_address`). `0x14` with no ML-DSA-87 in the settings (`l87 = None`) is the same, whatever the gas limit
+   (`run_0x14_without_level`), so a chain whose settings have no `time87` and `base87` serves nothing at `0x14`.
+3. **Gas.** At `0x12`, `0x13` and `0x14` the gas is `min(u64::MAX, base + per_word * ceil(max(0, len - fixed) / 32))`, computed over
+   unbounded numbers, with `base` = `base44`, `base65` or `base87` and `fixed` = 3,732, 5,261 or 7,219 (the key and the signature of FIPS 204:
+   1,312 and 2,420, 1,952 and 3,309, 2,592 and 4,627). The per-word price is the same at every level. So the saturating arithmetic never wraps,
+   the gas never falls as the input grows (`gas_monotone`), and it does not depend on the input bytes (`gas_0x14` spells it for `0x14`).
 4. **Charge first.** A gas limit below the gas gives `Err(OutOfGas)`, whatever ML-DSA.Verify would say.
 5. **Exact answer.** Otherwise `Ok((g, out))` with `g` exactly the gas, `out` word 0 or word 1, and `out` word 1 exactly when the input
-   holds at least the fixed part and libcrux's ML-DSA-44 (at `0x12`) or ML-DSA-65 (at `0x13`) `verify`, with the empty context, accepts
-   `key = input[0, pk)`, `signature = input[pk, pk + sig)`, `message = the rest` (`Spec.Accepts`).
-6. **Activation.** `active(s, t)` is true exactly when there are settings and `t ≥ s.time`.
+   holds at least the fixed part and libcrux's ML-DSA-44 (at `0x12`), ML-DSA-65 (at `0x13`) or ML-DSA-87 (at `0x14`) `verify`, with the empty
+   context, accepts `key = input[0, pk)`, `signature = input[pk, pk + sig)`, `message = the rest` (`Spec.Accepts`).
+6. **Activation.** `active(s, t)`, which is `0x12` and `0x13`, is true exactly when there are settings and `t ≥ s.time`. `active87(s, t)`, which is
+   `0x14`, is true exactly when there are settings that carry ML-DSA-87 and `t ≥ time87`. `serves(addr, s, t)`, the one question both adapters ask
+   per address, is `active` for `0x12` and `0x13`, `active87` for `0x14` and false for every other address (`serves_correct`, `serves_0x14`,
+   `serves_only_three`). `run` itself does not look at the time.
 
 ## What is proven: the sidecar's choice of a key
 
@@ -323,11 +345,14 @@ transaction that created it).
 
 ## What is trusted, and what is not proven
 
-- **libcrux-ml-dsa 0.0.12.** `verify` is not proven: `FunsExternal.lean` models `ml_dsa_44::verify` and `ml_dsa_65::verify` as two
-  unspecified functions of their four inputs (`Libcrux.verify44`, `Libcrux.verify65`). That says they return for every input and depend
+- **libcrux-ml-dsa 0.0.12.** `verify` is not proven: `FunsExternal.lean` models `ml_dsa_44::verify`, `ml_dsa_65::verify` and `ml_dsa_87::verify` as three
+  unspecified functions of their four inputs (`Libcrux.verify44`, `Libcrux.verify65`, `Libcrux.verify87`). That says they return for every input and depend
   only on their inputs; nothing about what they compute is assumed. The key and signature types and their `new` are modelled as the
   wrappers of `[u8; SIZE]` they are (`TypesExternal.lean`). The crate's ACVP and differential tests and the fuzz run below cover `verify` itself, libcrux's own proofs do not (see below).
 - **`u64::saturating_mul`**, which Aeneas's library does not model, is modelled in `FunsExternal.lean` as Aeneas models `saturating_add`.
+- **`Option<T>`'s `PartialEq::eq` and `Debug::fmt`**, which the derived traits of `Settings` call for its `Option<Level87>` field, are modelled in
+  `FunsExternal.lean` (equal contents, and no output, as Aeneas models its own `Debug` helpers), in the namespace `ostia_mldsa` because the sidecar's translation asks for the same two
+  functions and `Challenge.lean` loads both targets, where one name cannot be declared twice. No decision of the crate calls either.
 - **The models of the Rust standard library in Aeneas's Lean library** (`saturating_add`, `saturating_sub`, `div_ceil`, `split_at`,
   `TryFrom<&[u8]>` for arrays, the integer casts, `Option::ok_or`, `?`), the **translation** by Charon and Aeneas, and the **Lean kernel**.
   Charon reads each proved file as its own pinned nightly rustc sees it in one configuration (no features, the dev profile, for the host), not as the node's, the sidecar's, the guest's or the
@@ -352,7 +377,7 @@ are what holds it to the contract. Neither has a translation or an `axioms.txt`:
 
 A reviewer reads the statements and what they use, never the proofs. What a reviewer reads is pinned:
 
-- `OstiaMldsa/Challenge.lean`, `OstiaSelect/Challenge.lean`, `OstiaValidator/Challenge.lean` and `OstiaChain/Challenge.lean` state the theorems above (5, 13, 12 and 20), each under
+- `OstiaMldsa/Challenge.lean`, `OstiaSelect/Challenge.lean`, `OstiaValidator/Challenge.lean` and `OstiaChain/Challenge.lean` state the theorems above (12, 13, 12 and 20), each under
   the name it has in its `Proofs.lean`, with `sorry` as the proof, and `OstiaSelect/Challenge.lean` defines `mapNat`, which `select_fold_spec` uses. Each imports
   only its `Spec.lean` (which imports the translation and the models), so nothing of a `Proofs.lean` is loaded while a statement is read.
   `Challenge.lean` imports the four. (`inv_reachable` of the chain model, the invariant its other theorems are proved from, is not one of the twenty: it is how the proofs are made.)
@@ -405,7 +430,7 @@ the release's SHA-256 in `PINS`), which the Lean developers made to judge an unt
    network, every namespace unshared), then `Solution` (`Solution.lean` imports the four `Proofs.lean`) in a second one, and exports each with the release's `leanexport`, as plain
    kernel terms. Its own process never loads an `.olean` built from the project. In CI no `Proofs.lean` has been built when
    `Challenge` is, so none of its instances, notations, elaborators, attributes or code is in scope there;
-2. for each of the 50 theorems, requires the constant in the solution to be a theorem with the challenge's name, universe parameters and
+2. for each of the 57 theorems, requires the constant in the solution to be a theorem with the challenge's name, universe parameters and
    type, compared as kernel terms (no elaboration), and every constant that type uses (the spec, the translation, Aeneas's library,
    Mathlib, down to the kernel's built-in constants) to be the same declaration in both exports, definitions included (so `mapNat` in
    `Proofs.lean` must be the one in `OstiaSelect/Challenge.lean`);
@@ -508,7 +533,7 @@ Read on 2026-12-08, for `libcrux-ml-dsa` 0.0.12 (crate source and upstream commi
 - The crate's README says: "The portable and AVX2 code for field arithmetic, NTT polynomial arithmetic, and serialization is formally verified using hax and F*."
 - The hax annotations (`requires`, `ensures`, `opaque`, `fstar!`) in the crate's source are only in `arithmetic.rs`, `polynomial.rs`, `constants.rs`, `hash_functions.rs` (all
   `opaque`) and in `simd/` (`traits`, `portable/`, `avx2/`: arithmetic, NTT and inverse NTT, sampling, the encodings of commitment, error, gamma1, t0, t1). None are in
-  `ml_dsa_generic.rs` (where `verify` and `verify_internal` are), `ml_dsa_44.rs`, `ml_dsa_65.rs`, `encoding/` (`signature`, `verification_key`), `matrix.rs` or `ntt.rs`;
+  `ml_dsa_generic.rs` (where `verify` and `verify_internal` are), `ml_dsa_44.rs`, `ml_dsa_65.rs`, `ml_dsa_87.rs` (read the same way on 2026-12-09), `encoding/` (`signature`, `verification_key`), `matrix.rs` or `ntt.rs`;
   `sample.rs` has one, a `hax_lib::loop_invariant!` in `inside_out_shuffle` (line 448), a function of the challenge sampling.
 - Upstream, `libcrux-ml-dsa/proofs/fstar/extraction/Makefile` lists `VERIFIED_MODULES`: `Simd.Portable.*` and `Simd.Avx2.*` (the modules above), `Simd.Traits*`,
   `Constants`, `Types`, `Arithmetic`, `Polynomial`. Every other extracted module is in `ADMIT_MODULES`: F* is told to admit it, so it is lax-checked (read and
@@ -523,7 +548,7 @@ modules listed as verified are, where proven, proven under preconditions that th
 
 ## Fuzzing `verify`
 
-`guest/mldsa/fuzz/` is a cargo-fuzz (libFuzzer) target, `verify`: the first byte picks ML-DSA-44 (0x12) or ML-DSA-65 (0x13), then key, signature and message of any
+`guest/mldsa/fuzz/` is a cargo-fuzz (libFuzzer) target, `verify`: the first byte, modulo 3, picks ML-DSA-44 (0x12), ML-DSA-65 (0x13) or ML-DSA-87 (0x14), then key, signature and message of any
 bytes (a short key or signature is zero-padded, so every input reaches libcrux's `verify`). It runs `ostia_mldsa::run` and requires no panic, the gas the crate
 computes, an answer of word 0 or 1, and out of gas one gas short. It is built with debug assertions and overflow checks on, which the deployed builds do not have: a
 finding there that only overflows would be a note, not a panic of the precompile.
@@ -531,11 +556,11 @@ finding there that only overflows would be a note, not a panic of the precompile
 ```
 cargo install cargo-fuzz --locked --version 0.13.2
 cd guest/mldsa
-fuzz/seed.sh /tmp/corpus            # the 46 vectors of vectors/mldsa.json as seeds (needs jq and xxd)
+fuzz/seed.sh /tmp/corpus            # the 72 vectors of vectors/mldsa.json as seeds (needs jq and xxd)
 LIBCRUX_DISABLE_SIMD128=1 LIBCRUX_DISABLE_SIMD256=1 cargo +nightly-2026-11-25 fuzz run verify --debug-assertions /tmp/corpus -- -max_total_time=1200 -max_len=16384
 ```
 
-Record of the runs (2026-12-08, on a 16-core Linux build machine, Rust `nightly-2026-11-25`, cargo-fuzz 0.13.2, libfuzzer-sys 0.4.13, libcrux 0.0.12 with the same
+Record of the runs, made before ML-DSA-87 was added, when the target covered the first two levels (2026-12-08, on a 16-core Linux build machine, Rust `nightly-2026-11-25`, cargo-fuzz 0.13.2, libfuzzer-sys 0.4.13, libcrux 0.0.12 with the same
 `libcrux-*` versions and checksums as `guest/mldsa/Cargo.lock`, the target at commit `9c93e6c`, 46 seeds, `-max_len=16384`):
 
 - Run 1: one worker, 1,201 s, 2,108,655 executions (1,755 per second), 340 units added to the corpus, peak 445 MB. No crash, no timeout, no out-of-memory.
@@ -547,10 +572,10 @@ This is evidence, not a proof: it shows that these inputs, and the mutations lib
 
 `OstiaMldsa/Vectors.lean` takes every expected value from `Spec.lean`:
 
-- `check` reads `guest/mldsa/vectors/mldsa.json` (the 46 vectors the node and the guest replay) and checks each entry's gas against the
+- `check` reads `guest/mldsa/vectors/mldsa.json` (the 72 vectors the node and the guest replay) and checks each entry's gas against the
   spec, that its answer is word 0 or word 1, and that it is word 0 when the input is shorter than the fixed part.
 - `edges` writes `guest/mldsa/vectors/mldsa-edges.json`: the gas at edge lengths (0, around the fixed part and a word, up to `u64::MAX`)
-  under the live settings, all-zero settings and settings next to `u64::MAX`, at `0x00`, `0x11`, `0x12`, `0x13`, `0x14` and `0xff`; and
+  under the live settings with and without ML-DSA-87, all-zero settings and settings next to `u64::MAX`, at `0x00`, `0x11`, `0x12`, `0x13`, `0x14`, `0x15` and `0xff`; and
   `run` at those addresses and settings with gas limits one short, exact and `u64::MAX`. `guest/mldsa/tests/edges.rs` replays it with `cargo test`.
 
 `OstiaSelect/Vectors.lean` writes `sidecar/vectors/select.json` from `Spec.lean`: 125 key lists (25 written by hand to break and to keep
@@ -567,13 +592,13 @@ The ML-DSA files are replayed by three builds, each with a test that fails if th
 - the crate (`guest/mldsa/tests/edges.rs`), through `gas` and `run`;
 - the node (`node/src/evm.rs`, tests `every_edge_run_row_is_served_as_the_spec_says` and `every_edge_gas_row_is_charged_as_the_spec_says`), through the
   provider the node's EVM holds, with the row's settings: gas spent, word, out of gas (all the gas spent), and that the addresses the rows call unknown
-  (`0x00`, `0x11`, `0x14`, `0xff`) are the stock set's;
+  (`0x00`, `0x11`, `0x15`, `0xff`, and `0x14` where the settings carry no ML-DSA-87) are the stock set's;
 - the guest (`guest/crates/clients/reth/guest/src/mldsa.rs`, the same two test names), through the call the precompile makes, and through the factory's EVM
   for the unknown addresses.
 
-The `gas` rows are replayed through the adapters for the 78 rows whose input (at most 1 MiB of zeros) fits in memory: exactly the spec's gas passes and one
-less is out of gas. The other 156 rows are not replayed through the adapters: 132 are at unknown addresses (the adapters never charge those; the unknown-address
-test above covers them) and 24 have inputs over 1 MiB (lengths up to `u64::MAX`); the crate checks all of them on `gas` itself.
+The `gas` rows are replayed through the adapters for the 143 rows whose input (at most 1 MiB of zeros) fits in memory: exactly the spec's gas passes and one
+less is out of gas. The other 237 rows are not replayed through the adapters: 193 are at unknown addresses (the adapters never charge those; the unknown-address
+test above covers them) and 44 have inputs over 1 MiB (lengths up to `u64::MAX`); the crate checks all of them on `gas` itself.
 `vectors/mldsa.json` and `vectors/mldsa-edges.json` are each pinned by SHA-256 in `PINS` (`MLDSA_VECTORS_SHA256`, `MLDSA_EDGES_SHA256`); `tests/static.sh`,
 the node and guest workflows and the guest's test check them, so no test replays a file that is not the pinned one.
 
@@ -647,9 +672,9 @@ Charon runs on (`FORMAL_CHARON_RUST_TOOLCHAIN` in `formal/TRANSLATOR`, from rust
 
 ## Size
 
-ML-DSA core: against 95 lines of Rust code in `src/lib.rs` (comments, blank lines and unit tests left out): spec 69 lines (`Spec.lean`),
-trusted models 67 (`TypesExternal.lean`, `FunsExternal.lean`), pinned statements 25 (`Challenge.lean`), proofs 404 (`Proofs.lean`), vector tool 113 (`Vectors.lean`). The
-translation (`Types.lean`, `Funs.lean`) is 398 lines, made by the tools.
+ML-DSA core: against 147 lines of Rust code in `src/lib.rs` (comments, blank lines and unit tests left out; 95 before ML-DSA-87): spec 91 lines
+(`Spec.lean`), trusted models 92 (`TypesExternal.lean`, `FunsExternal.lean`), pinned statements 48 (`Challenge.lean`), proofs 659 (`Proofs.lean`), vector tool 123 (`Vectors.lean`). The
+translation (`Types.lean`, `Funs.lean`) is 581 lines, made by the tools.
 
 Sidecar choice of a key: against 321 lines of Rust code in `sidecar/src/select.rs` (comments and blank lines left out; `lib.rs`, `fold.rs` and
 `stark.rs` are 115 lines shorter for it), written in loops without early exit because Aeneas does not translate one: spec 110 lines (`Spec.lean`), trusted model 17 (`FunsExternal.lean`), proofs 792 (`Proofs.lean`), vector tool 138

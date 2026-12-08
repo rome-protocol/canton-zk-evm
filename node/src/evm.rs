@@ -4,8 +4,9 @@
 //!
 //! evm2 picks a precompile set from the spec alone, before the block is in hand, so the factory leaves the
 //! set stock and `configure_evm`, which runs once the EVM holds its block, swaps in a provider that serves
-//! 0x12 and 0x13 when the block's time is at least the genesis' `ostiaMlDsa.time`. Before that time the EVM
-//! is exactly the stock one: the two addresses are plain, cold accounts and not in the warm set.
+//! 0x12 and 0x13 when the block's time is at least the genesis' `ostiaMlDsa.time`, and 0x14 when it is at least
+//! `ostiaMlDsa.time87` (`ostia_mldsa::serves` decides, address by address). An address that is not served is
+//! exactly the stock one: a plain, cold account, not in the warm set. With no `time87` and `base87`, 0x14 never is.
 
 use std::sync::Arc;
 
@@ -19,7 +20,7 @@ use evm2::{
     precompiles::{MovePrecompileError, PrecompileHalt, PrecompileId},
     BaseEvmTypes, Evm, PrecompileError, Precompiles, SpecId,
 };
-use ostia_mldsa::{Error, Settings, ADDR_MLDSA44, ADDR_MLDSA65};
+use ostia_mldsa::{Error, Settings, ADDR_MLDSA44, ADDR_MLDSA65, ADDR_MLDSA87};
 use reth_chainspec::ChainSpec;
 use reth_ethereum_primitives::EthPrimitives;
 use reth_evm::precompile_cache::{CachedPrecompileProvider, PrecompileCacheMap, PrecompileCachePolicy};
@@ -27,15 +28,22 @@ use reth_evm_ethereum::{EthEvmConfig, EvmFactory, RethEvmFactory};
 use reth_node_api::{FullNodeTypes, NodeTypes};
 use reth_node_builder::{components::ExecutorBuilder, BuilderContext};
 
-const ADDRESSES: [Address; 2] = [Address::with_last_byte(ADDR_MLDSA44), Address::with_last_byte(ADDR_MLDSA65)];
+/// The three addresses of the crate, in the order of their levels. Which of them a block has is `ostia_mldsa::serves`.
+const ADDRESSES: [Address; 3] =
+    [Address::with_last_byte(ADDR_MLDSA44), Address::with_last_byte(ADDR_MLDSA65), Address::with_last_byte(ADDR_MLDSA87)];
 
-/// reth's own factory, plus 0x12 and 0x13 from the settings' time.
+/// The addresses of the crate that a block at `time` has under `settings`.
+fn served_at(settings: &Settings, time: u64) -> Vec<Address> {
+    ADDRESSES.into_iter().filter(|a| ostia_mldsa::serves(a.0[19], Some(settings), time)).collect()
+}
+
+/// reth's own factory, plus 0x12 and 0x13 from the settings' time and 0x14 from its own.
 #[derive(Debug, Clone)]
 pub struct OstiaEvmFactory {
     inner: RethEvmFactory,
     settings: Option<Settings>,
     /// The result cache of the stock precompiles once the provider is swapped (reth's own cache is behind
-    /// the provider that the swap replaces). 0x12 and 0x13 never go through it.
+    /// the provider that the swap replaces). The addresses of the crate never go through it.
     cache: PrecompileCacheMap<SpecId>,
 }
 
@@ -72,7 +80,8 @@ impl EvmFactory for OstiaEvmFactory {
         self.inner.configure_evm(evm);
         let Some(settings) = self.settings else { return };
         let time = u64::try_from(evm.block().timestamp).unwrap_or(u64::MAX);
-        if !ostia_mldsa::active(Some(&settings), time) {
+        let served = served_at(&settings, time);
+        if served.is_empty() {
             return;
         }
         let spec = evm.spec_id();
@@ -83,43 +92,53 @@ impl EvmFactory for OstiaEvmFactory {
             self.inner.precompile_cache_policy(spec),
             false,
         );
-        evm.set_precompiles(MlDsaPrecompiles { inner: stock, settings });
+        evm.set_precompiles(MlDsaPrecompiles { inner: stock, settings, served });
     }
 }
 
-/// The stock precompiles, and 0x12 and 0x13 on top.
+/// The stock precompiles, and the crate's addresses that the block has on top.
 struct MlDsaPrecompiles {
     inner: CachedPrecompileProvider<BaseEvmTypes, SpecId>,
     settings: Settings,
+    served: Vec<Address>,
 }
 
-fn ours(address: &Address) -> bool {
-    ADDRESSES.contains(address)
+impl MlDsaPrecompiles {
+    fn ours(&self, address: &Address) -> bool {
+        self.served.contains(address)
+    }
+}
+
+fn id_of(address: &Address) -> PrecompileId {
+    PrecompileId::custom(match address.0[19] {
+        ADDR_MLDSA44 => "ostia-mldsa-44",
+        ADDR_MLDSA65 => "ostia-mldsa-65",
+        _ => "ostia-mldsa-87",
+    })
 }
 
 impl PrecompileProvider<BaseEvmTypes> for MlDsaPrecompiles {
     fn addresses(&self) -> Vec<Address> {
         let mut all = self.inner.addresses();
-        all.extend(ADDRESSES);
+        all.extend(self.served.iter().copied());
         all
     }
 
     fn warm_addresses(&self, warm: &mut PrewarmSet) {
         self.inner.warm_addresses(warm);
-        for address in &ADDRESSES {
+        for address in &self.served {
             warm.warm(address);
         }
     }
 
     fn precompile_ids(&self) -> Vec<(Address, PrecompileId)> {
         let mut all = self.inner.precompile_ids();
-        all.push((ADDRESSES[0], PrecompileId::custom("ostia-mldsa-44")));
-        all.push((ADDRESSES[1], PrecompileId::custom("ostia-mldsa-65")));
+        all.extend(self.served.iter().map(|a| (*a, id_of(a))));
         all
     }
 
     fn contains(&self, address: &Address) -> bool {
-        ours(address) || self.inner.contains(address)
+        self.ours(address) || self.inner.contains(address)
     }
 
     fn move_precompiles(&mut self, moves: &[(Address, Address)]) -> Result<(), MovePrecompileError> {
@@ -133,7 +152,7 @@ impl PrecompileProvider<BaseEvmTypes> for MlDsaPrecompiles {
         gas: &mut GasTracker,
     ) -> Option<Result<PrecompileOutput, PrecompileError>> {
         let address = message.call_target;
-        if !ours(&address) {
+        if !self.ours(&address) {
             return self.inner.execute(evm, message, gas);
         }
         let addr = address.0[19];
@@ -147,13 +166,13 @@ impl PrecompileProvider<BaseEvmTypes> for MlDsaPrecompiles {
                 gas.spend_all();
                 Err(PrecompileHalt::OutOfGas.into())
             }
-            Err(Error::UnknownAddress) => unreachable!("only 0x12 and 0x13 reach here"),
+            Err(Error::UnknownAddress) => unreachable!("only served addresses reach here, and a served address has its settings"),
         })
     }
 }
 
 /// Builds the node's EVM: stock reth's, with [`OstiaEvmFactory`]. The settings come from the genesis' `ostiaMlDsa`
-/// (all four keys or none; anything else stops the node).
+/// (the four keys, and `time87` with `base87` or neither; anything else stops the node).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct OstiaExecutorBuilder;
 
@@ -181,6 +200,7 @@ where
 mod tests {
     use super::*;
     use alloy_primitives::U256;
+    use ostia_mldsa::Level87;
     use evm2::{
         env::BlockEnv,
         evm::{precompile::NoPrecompiles, InMemoryDB},
@@ -189,11 +209,21 @@ mod tests {
     };
 
     const T: u64 = 1_000;
+    const T87: u64 = 1_500;
     const SPEC: SpecId = SpecId::OSAKA;
     const VECTORS: &str = include_str!("../../guest/mldsa/vectors/mldsa.json");
 
     fn settings() -> Settings {
-        Settings { time: T, base44: 39_168, base65: 65_720, per_word: 42 }
+        Settings { time: T, base44: 39_168, base65: 65_720, per_word: 42, l87: Some(Level87 { time87: T87, base87: 112_000 }) }
+    }
+
+    /// The same without ML-DSA-87: what the genesis today has.
+    fn settings_no87() -> Settings {
+        Settings { l87: None, ..settings() }
+    }
+
+    fn has(evm: &Evm<'_, BaseEvmTypes>, last_byte: u8) -> bool {
+        evm.precompiles().contains(&Address::with_last_byte(last_byte))
     }
 
     /// An EVM the way the factory builds one (stock precompiles, then `configure_evm`), with a block at `time`.
@@ -232,7 +262,7 @@ mod tests {
     }
 
     #[test]
-    fn the_stock_set_has_nothing_at_0x12_or_0x13() {
+    fn the_stock_set_has_nothing_at_0x12_0x13_or_0x14() {
         let stock = Precompiles::<BaseEvmTypes>::base(SPEC);
         assert!(ADDRESSES.iter().all(|a| !stock.contains(a)));
     }
@@ -259,16 +289,44 @@ mod tests {
     }
 
     #[test]
-    fn from_the_time_the_two_are_served_and_warm() {
+    fn from_the_time_the_first_two_are_served_and_warm_and_0x14_is_not_yet() {
         let ours = OstiaEvmFactory::new(Some(settings()));
         let stock = evm_at(&OstiaEvmFactory::new(None), T);
-        for time in [T, T + 1, u64::MAX] {
+        for time in [T, T + 1, T87 - 1] {
+            let evm = evm_at(&ours, time);
+            assert!(has(&evm, 0x12) && has(&evm, 0x13), "time {time}");
+            assert!(!has(&evm, 0x14), "0x14 at {time}");
+            let mut want = stock.precompiles().addresses();
+            want.extend(&ADDRESSES[..2]);
+            assert_eq!(evm.precompiles().addresses(), want);
+            let mut ids = stock.precompiles().precompile_ids();
+            ids.push((ADDRESSES[0], PrecompileId::custom("ostia-mldsa-44")));
+            ids.push((ADDRESSES[1], PrecompileId::custom("ostia-mldsa-65")));
+            assert_eq!(evm.precompiles().precompile_ids(), ids);
+            let mut warm = PrewarmSet::new();
+            evm.precompiles().warm_addresses(&mut warm);
+            assert!(ADDRESSES[..2].iter().all(|a| warm.is_warm(a)));
+            assert!(!warm.is_warm(&ADDRESSES[2]), "0x14 warm at {time}");
+            assert!(stock.precompiles().addresses().iter().all(|a| warm.is_warm(a)));
+        }
+    }
+
+    #[test]
+    fn from_time87_all_three_are_served_and_warm() {
+        let ours = OstiaEvmFactory::new(Some(settings()));
+        let stock = evm_at(&OstiaEvmFactory::new(None), T);
+        for time in [T87, T87 + 1, u64::MAX] {
             let evm = evm_at(&ours, time);
             assert!(ADDRESSES.iter().all(|a| evm.precompiles().contains(a)), "time {time}");
-            assert!(!evm.precompiles().contains(&Address::with_last_byte(0x14)));
+            assert!(!has(&evm, 0x15));
             let mut want = stock.precompiles().addresses();
             want.extend(ADDRESSES);
             assert_eq!(evm.precompiles().addresses(), want);
+            let mut ids = stock.precompiles().precompile_ids();
+            ids.push((ADDRESSES[0], PrecompileId::custom("ostia-mldsa-44")));
+            ids.push((ADDRESSES[1], PrecompileId::custom("ostia-mldsa-65")));
+            ids.push((ADDRESSES[2], PrecompileId::custom("ostia-mldsa-87")));
+            assert_eq!(evm.precompiles().precompile_ids(), ids);
             let mut warm = PrewarmSet::new();
             evm.precompiles().warm_addresses(&mut warm);
             assert!(ADDRESSES.iter().all(|a| warm.is_warm(a)));
@@ -277,12 +335,35 @@ mod tests {
     }
 
     #[test]
+    fn without_time87_and_base87_0x14_is_never_served() {
+        let ours = OstiaEvmFactory::new(Some(settings_no87()));
+        for time in [T - 1, T, T87, u64::MAX] {
+            let evm = evm_at(&ours, time);
+            assert!(!has(&evm, 0x14), "0x14 at {time}");
+            assert_eq!(has(&evm, 0x12) && has(&evm, 0x13), time >= T, "time {time}");
+        }
+    }
+
+    #[test]
+    fn a_time87_before_the_time_still_starts_at_its_own_time() {
+        // The config reader refuses this; the factory still follows `serves` and nothing else.
+        let early = Settings { l87: Some(Level87 { time87: 10, base87: 1 }), ..settings() };
+        let ours = OstiaEvmFactory::new(Some(early));
+        let evm = evm_at(&ours, 10);
+        assert!(has(&evm, 0x14) && !has(&evm, 0x12) && !has(&evm, 0x13));
+        let evm = evm_at(&ours, T);
+        assert!(ADDRESSES.iter().all(|a| evm.precompiles().contains(a)));
+    }
+
+    #[test]
     fn every_vector_gives_its_word_and_its_gas_and_one_less_gas_fails() {
         let mut provider = MlDsaPrecompiles {
             inner: CachedPrecompileProvider::new(Precompiles::base(SPEC), PrecompileCacheMap::default(), SPEC, PrecompileCachePolicy::All, false),
             settings: settings(),
+            served: ADDRESSES.to_vec(),
         };
         let mut evm = Evm::<BaseEvmTypes>::new(SPEC, BlockEnv::<BaseEvmTypes>::default(), TxRegistry::new(), InMemoryDB::default(), NoPrecompiles::default());
+        assert!(ADDRESSES.iter().all(|a| vectors().iter().any(|v| v.0 == a.0[19])), "the file has vectors for every address");
         for (i, (addr, input, want, gas)) in vectors().into_iter().enumerate() {
             let address = Address::with_last_byte(addr);
             let mut tracker = GasTracker::new(gas + 7);
@@ -303,12 +384,22 @@ mod tests {
         v.as_str().unwrap().parse().unwrap()
     }
 
-    /// The provider of the node's EVM (`configure_evm`'s), with the row's settings: the way the node runs it.
+    /// The provider of the node's EVM (`configure_evm`'s), with the row's settings, at a block time when every level the settings carry is served:
+    /// the way the node runs it.
     fn provider(row: &serde_json::Value) -> MlDsaPrecompiles {
         let st = &row["settings"];
+        let settings = Settings {
+            time: T,
+            base44: num(&st["base44"]),
+            base65: num(&st["base65"]),
+            per_word: num(&st["perWord"]),
+            // "base87": null is a setting with no ML-DSA-87
+            l87: st["base87"].as_str().map(|b| Level87 { time87: T87, base87: b.parse().unwrap() }),
+        };
         MlDsaPrecompiles {
             inner: CachedPrecompileProvider::new(Precompiles::base(SPEC), PrecompileCacheMap::default(), SPEC, PrecompileCachePolicy::All, false),
-            settings: Settings { time: T, base44: num(&st["base44"]), base65: num(&st["base65"]), per_word: num(&st["perWord"]) },
+            served: served_at(&settings, T87),
+            settings,
         }
     }
 
@@ -341,9 +432,10 @@ mod tests {
             let (len, limit) = (num(&row["len"]) as usize, num(&row["gasLimit"]));
             match row["result"].as_str().unwrap() {
                 "UnknownAddress" => {
-                    // Not ours: the stock provider's call. The stock set has 0x11 (and nothing at 0x00, 0x14 and 0xff), and the node adds nothing there.
+                    // Not ours: the stock provider's call. The stock set has 0x11 (and nothing at 0x00, 0x14, 0x15 and 0xff), and the node adds nothing there,
+                    // 0x14 with no ML-DSA-87 in the settings included.
                     unknown += 1;
-                    assert!(!ours(&address), "row {i}");
+                    assert!(!p.ours(&address), "row {i}");
                     assert_eq!(p.contains(&address), p.inner.contains(&address), "row {i}");
                     if !p.inner.contains(&address) {
                         assert!(call(&mut p, address, vec![0; len], limit).0.is_none(), "row {i}: {row}");
@@ -381,12 +473,12 @@ mod tests {
         for (i, row) in rows.iter().enumerate() {
             let (_, address) = row_address(row);
             let len = num(&row["len"]);
-            if !ours(&address) || len > 1 << 20 {
+            let mut p = provider(row);
+            if !p.ours(&address) || len > 1 << 20 {
                 continue;
             }
             checked += 1;
             let want = num(&row["gas"]);
-            let mut p = provider(row);
             let (got, left) = call(&mut p, address, vec![0; len as usize], want);
             let out = got.expect("served").unwrap_or_else(|e| panic!("row {i}: {e:?} {row}"));
             assert_eq!(out.bytes().len(), 32, "row {i}");
