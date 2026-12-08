@@ -17,6 +17,7 @@
 #   cfg profile      #[cfg(not(debug_assertions))] (the translation is the dev profile, the builds are release)
 #   cfg target       #[cfg(target_arch = "riscv64")] (the guest's target; the translation is for the host)
 #   cfg! macro, debug_assert!, env!, include_str!, file!, a cfg on a branch of select.rs, and a pinned line of formal/CONFIG used twice or in front of another line
+#   offset_of!, whose value is the host's in the translation (a cfg-like case: refused before anything is fetched)
 # and, as a control, the files as they are, and a change that is not configuration-dependent, which are translated.
 #
 # Part 2, the sandboxes refuse what a program that does run in them tries (the same fixture, built as a program and run in the sandbox of Charon and in the sandbox of
@@ -219,6 +220,7 @@ cfg_case include guest/mldsa/src/lib.rs "$V" '    let _ = include_str!("lib.rs")
 cfg_case file guest/mldsa/src/lib.rs "$V" '    let _ = file!();'
 cfg_case select-cfg sidecar/src/select.rs '^pub fn covered_by' '#[cfg(feature = "x")]
 const X: u8 = 1;' before
+cfg_case offset-of sidecar/src/select.rs '^pub fn covered_by' 'const OFF: usize = core::mem::offset_of!(W, b);' before
 cfg_case pinned-twice guest/mldsa/src/lib.rs '^pub const ADDR_MLDSA44' '#[cfg(feature = "config")]
 mod config;' before
 cfg_case pinned-moved guest/mldsa/src/lib.rs '^pub const ADDR_MLDSA44' '#[cfg(test)]' before
@@ -255,6 +257,9 @@ scan debug-assertions refuse '    let _ = debug_assertions;'
 scan target-os refuse '    let _ = target_os;'
 scan size-of refuse '    let _ = core::mem::size_of::<usize>();'
 scan ne-bytes refuse '    let _ = u32::from_ne_bytes([0; 4]);'
+scan offset-of refuse '    let _ = core::mem::offset_of!(W, b);'
+scan offset-of-alias refuse '    use core::mem::offset_of as o; let _ = o!(W, b);'
+scan offset-of-nested refuse '    let _ = core::mem::offset_of!(W, a.b);'
 scan asm refuse '    core::arch::asm!("nop");'
 scan catch-unwind refuse '    let _ = std::panic::catch_unwind(|| ());'
 scan feature-detected refuse '    let _ = is_x86_feature_detected!("avx2");'
