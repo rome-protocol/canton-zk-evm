@@ -51,7 +51,7 @@ fn number(b: &[u8], item: Item) -> Option<u64> {
     let mut n: u64 = 0;
     let mut i = item.head;
     while i < item.end {
-        n = (n << 8) | (b[i] as u64);
+        n = n * 256 + (b[i] as u64);
         i += 1;
     }
     Some(n)

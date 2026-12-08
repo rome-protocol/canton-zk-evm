@@ -51,12 +51,15 @@ pub fn same(a: &[u8], b: &[u8]) -> bool {
 /// The big-endian bytes of `n`, without a leading zero (none for 0).
 pub fn be_bytes(n: u64) -> Vec<u8> {
     let mut out = Vec::new();
-    let mut k: u32 = 0;
+    // the place value of byte `k` of eight, from 2^56 down to 1
+    let mut place: u64 = 72_057_594_037_927_936;
+    let mut k = 0;
     while k < 8 {
-        let byte = ((n >> ((7 - k) * 8)) & 0xff) as u8;
+        let byte = ((n / place) % 256) as u8;
         if !out.is_empty() || byte != 0 {
             out.push(byte);
         }
+        place /= 256;
         k += 1;
     }
     out
@@ -81,13 +84,17 @@ fn header_at(b: &[u8], p: usize, limit: usize) -> Option<(bool, usize, usize)> {
         if size > 8 || limit - p < 1 + size {
             return None;
         }
-        let mut len: usize = 0;
+        let mut len: u64 = 0;
         let mut i = 1;
         while i <= size {
-            len = (len << 8) | (b[p + i] as usize);
+            len = len * 256 + (b[p + i] as u64);
             i += 1;
         }
-        Some((first > 0xbf, 1 + size, len))
+        // a length the address space cannot hold is no item
+        match usize::try_from(len) {
+            Ok(len) => Some((first > 0xbf, 1 + size, len)),
+            Err(_) => None,
+        }
     } else {
         Some((true, 1, (first - 0xc0) as usize))
     }

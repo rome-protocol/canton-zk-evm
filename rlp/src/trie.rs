@@ -27,8 +27,8 @@ fn nibbles(bytes: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < bytes.len() {
-        out.push(bytes[i] >> 4);
-        out.push(bytes[i] & 15);
+        out.push(bytes[i] / 16);
+        out.push(bytes[i] % 16);
         i += 1;
     }
     out
@@ -40,13 +40,13 @@ fn hex_prefix(path: &[u8], leaf: bool) -> Vec<u8> {
     let mut out = Vec::new();
     let mut i = 0;
     if path.len() % 2 == 1 {
-        out.push(((flag | 1) << 4) | path[0]);
+        out.push((flag + 1) * 16 + path[0]);
         i = 1;
     } else {
-        out.push(flag << 4);
+        out.push(flag * 16);
     }
     while i + 1 < path.len() {
-        out.push((path[i] << 4) | path[i + 1]);
+        out.push(path[i] * 16 + path[i + 1]);
         i += 2;
     }
     out
