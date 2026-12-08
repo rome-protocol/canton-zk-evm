@@ -213,7 +213,7 @@ contract FrameAccountTest is Test {
     }
 
     /// The checker itself: it refuses a branch, a revert path, a stop, a state write and a self-destruct, which no EELS price would match.
-    function test_straightLineCheckerRefusesTheRest() public {
+    function test_straightLineCheckerRefusesTheRest() public view {
         bytes[7] memory bad = [
             bytes(hex"6001565b00"), // JUMP, JUMPDEST, STOP
             hex"60016001575f5faa", // JUMPI
@@ -454,7 +454,7 @@ contract FrameAccountTest is Test {
     }
 
     /// The interpreter itself: it refuses a code that reads a parameter the account must not read, so the tests above cannot pass by running the wrong code.
-    function test_interpreterRefusesOtherParameters() public {
+    function test_interpreterRefusesOtherParameters() public view {
         Ctx memory c = _ctx(3);
         try this.run(hex"6001b05f5faa", c) {
             revert("TXPARAM 1 ran");
@@ -465,7 +465,7 @@ contract FrameAccountTest is Test {
         try this.run(hex"6006600fb0b35f5faa", c) {
             revert("TXPARAM 0x0f ran");
         } catch {}
-        try this.run(hex"6006610004b05f5faa", c) {
+        try this.run(hex"60066009b35f5faa", c) {
             revert("a frame index out of range ran");
         } catch {}
     }

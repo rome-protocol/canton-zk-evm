@@ -118,12 +118,43 @@ The cold key signs six 32-byte words (192 bytes, empty context), the ABI encodin
 
 **Deploy order and wiring.** The Nexus implementation and Nexus's `NexusBootstrap` are each deployed with our validator as their default validator and a key nobody holds (a pseudo-random 1,952 bytes, not derived from any secret), which Nexus's constructors install in the validator for themselves, the way Nexus blocks its own implementation. The factory's constructor refuses to deploy unless both have a key in the validator, unless `INexus(implementation).isInitialized()`, and unless the known-answer check passes. Order: EntryPoint, validator, implementation, bootstrap, factory, executor.
 
+## Frame-transaction test account
+
+Test code, not a user account and not audited: the sender of an EIP-8141 frame transaction in the tests of Ostia's frame-transaction support (`frames/`, never deployed for users). It approves a VERIFY frame on an ML-DSA claim: one instance per level, key = `keccak256(public key)`, held in its code. The opcodes (`APPROVE` `0xaa`, `TXPARAM` `0xb0`, `FRAMEPARAM` `0xb3`, `HASCLAIM` `0xb4`) are the numbers of EIP-8141 at `d44d2fd4`; solc has no names for them, so the Yul sources carry them with `verbatim`.
+
+| Account | Source | Verifier | Creation argument |
+|---|---|---|---|
+| ML-DSA-65 | `frames/FrameAccount65.yul` | `0x7713` | the 32-byte key hash |
+| ML-DSA-87 | `frames/FrameAccount87.yul` | `0x7714` | the 32-byte key hash |
+| no claim (test-only) | `frames/FrameAccountNoClaim.yul` | none | none |
+
+The code is one straight line (no jump, no revert path, no stop, no state or call opcode), because the EELS test framework prices `code=` as the static sum of its opcodes. It runs `APPROVE(0, 0, FRAMEPARAM(TXPARAM(0x0a), 0x06) * HASCLAIM(verifier, keyHash, TXPARAM(0x08)))`: the scope the frame allows, times 1 if the transaction proves this account's ML-DSA claim over its signature hash. With no such claim the scope is 0 and `APPROVE` reverts, so a wrong key hash, another message, a short proof or the other level's proof approve nothing. The no-claim account runs `APPROVE(0, 0, FRAMEPARAM(TXPARAM(0x0a), 0x06))`. Outside a VERIFY frame the code still runs `APPROVE`, which reverts when the frame allows no scope (a SENDER frame to the account itself, for example): the account is not callable.
+
+Runtime code (50 bytes for a claim account, `V` = `7713` or `7714`; 9 bytes for the no-claim account):
+
+```
+6008 b0              PUSH1 0x08, TXPARAM         msg = the signature hash
+7f <key hash>        PUSH32                      key (byte 4 to 35)
+61 V                 PUSH2                       verifier
+b4                   HASCLAIM                    0 or 1
+6006 600a b0 b3      PUSH1 6, PUSH1 0x0a, TXPARAM, FRAMEPARAM   the frame's allowed scope
+02                   MUL
+5f 5f aa             PUSH0, PUSH0, APPROVE
+```
+
+No-claim: `6006 600a b0 b3 5f 5f aa` = `0x6006600ab0b35f5faa`. As an EELS `Op` expression the claim account is `Op.APPROVE(0, 0, Op.MUL(Op.FRAMEPARAM(Op.TXPARAM(0x0a), 0x06), Op.HASCLAIM(V, KEY, Op.TXPARAM(0x08))))`; the bytes above are the reference, since the framework may choose other push forms (the price differs with them). The creation code of each account is in `test/vectors/frame-account.json`, built from the Yul by `check-frame-account.sh` (solc 0.8.28, no optimizer, cancun; the optimizer adds a `DUP1` and a `STOP`). Creation code followed by the 32-byte key hash makes the claim account; a creation with any other argument length reverts.
+
+**Gas, by counting** (`FrameAccount.t.sol` counts it from the bytes): the VERIFY frame's code costs 33 for a claim account (PUSH1 3, TXPARAM 2, PUSH32 3, PUSH2 3, HASCLAIM 3, PUSH1 3, PUSH1 3, TXPARAM 2, FRAMEPARAM 2, MUL 5, PUSH0 2, PUSH0 2, APPROVE 0) and 14 for the no-claim account. Add the frame's entry access to the account: 100 when it is `tx.sender` (warm at the start of the transaction), 2,600 when it is another account, such as a paymaster. So a VERIFY frame uses 133 (sender, claim), 114 (sender, no claim), 2,633 (other account, claim) and 2,614 (other account, no claim), before the per-frame cost the transaction itself charges. The ML-DSA check is not in these: it is the proof frame's.
+
+`FrameAccount.t.sol` also runs the real bytes in a small interpreter of the four frame opcodes, with EIP-8141's stack orders, and checks what reaches `APPROVE` for every allowed scope and for a claim that holds, a wrong key hash, another message, the other level's verifier and a verifier word with upper bits.
+
 ## Tests
 
 ```
 accounts/deps.sh                 # clone the pinned dependencies into accounts/lib
 accounts/check-licence.sh        # sources are Apache-2.0 and import no GPL file
 accounts/check-pins.sh           # the ERC text, the vector file, the known-answer file
+accounts/check-frame-account.sh  # the frame test account's Yul compiles to its vector file (solc 0.8.28)
 cd accounts && forge build && forge test
 ```
 
@@ -140,6 +171,7 @@ Run `forge build` first: the tests deploy the EntryPoint and Nexus from the arti
 | `Factory.t.sol` | the address bound to the EOA and the key; the wiring checks; gas |
 | `Authority.t.sol` | replays `test/vectors/validator-authority.json`, which the Lean model of the validator's key control writes (`../formal/`, SHA-256 in `../PINS`): 621 call sequences by three accounts, and after each call the outcome, every account's key and the storage the call wrote (only the caller's own entry, nothing on a revert); and that the three entry points that are not `view` or `pure` are the model's and the contract has no `fallback` or `receive` |
 | `Invariant.t.sol` | the account's invariant, below |
+| `FrameAccount.t.sol` | the frame test account: its bytes, gas by counting, straight-line shape, creation argument, and what it hands to `APPROVE` |
 | `Sizes.t.sol` | every contract the deploy places is within 24,576 bytes of runtime code and 49,152 bytes of init code (EIP-170, EIP-3860) |
 
 **The invariant test.** Holding the user's former ECDSA key (its EOA), and again as the factory, the deployer and a Rome key, it tries: every direct entry of Nexus (`execute`, `executeFromExecutor`, `executeUserOp`, `executeComposable`, `validateUserOp`, `installModule` and `uninstallModule` of every module type, `upgradeToAndCall`, `initializeAccount`, `setRegistry`, `emergencyUninstallHook`, the fallback with owner and upgrade selectors), each of which must fail with the error that closes that path (not a wrong encoding); a user operation signed with ECDSA, and one with a 3,309-byte signature `0x13` does not accept, under every validation mode (validate, module enable, PREP, an undefined one) and every nonce key (validator `address(0)`, our validator, an ECDSA validator, the former key's address, the factory, a Rome key); ERC-1271 with ECDSA signatures; our validator's and executor's entries as these callers; a recovery for another account, chain, executor or nonce. Controls show the same calls open to the EntryPoint and to the account itself. The authority set is read two ways and compared with the expected one: the account's state and its events (the proxy's implementation slot is the account's only storage write at onboarding; the admin and beacon slots are empty; no validator beside ours, no executor, no hook, no fallback handler; the only events are `Upgraded`, `KeyInstalled` and `AccountCreated`). With a valid ML-DSA signature the same paths pass where they should: funds, install and uninstall of an executor, an upgrade (only through the account itself, and only the account can upgrade again), key replacement. Nexus meets the invariant, so the fallback accounts (Safe and Kernel) are not needed.
