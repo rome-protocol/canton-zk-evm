@@ -164,6 +164,12 @@ theorem lenHeader_length_pos (c n : Nat) : 0 < (lenHeader c n).length := by
 
 abbrev Bytes (b : List Nat) : Prop := ∀ d ∈ b, d < 256
 
+theorem badSingle_iff {hl : Nat} {p : List Nat} : badSingle hl p = true ↔ hl ≠ 0 ∧ ∃ x, p = [x] ∧ x < 128 := by
+  match p with
+  | [] => simp [badSingle]
+  | [x] => simp [badSingle]
+  | a :: b :: t => simp [badSingle]
+
 theorem decs_nil : decs [] = some [] := by rw [decs]; simp [hd]
 
 theorem decs_hd_none {b : List Nat} (h : hd b = none) : decs b = if b = [] then some [] else none := by
@@ -177,7 +183,7 @@ theorem decs_hd_some {b : List Nat} {l : Bool} {hl n : Nat} (h : hd b = some (l,
       (match decs ((b.drop hl).take n) with
         | none => none
         | some xs => (decs (b.drop (hl + n))).map (fun ys => Item.list xs :: ys))
-      else if hl ≠ 0 ∧ (∃ x, (b.drop hl).take n = [x] ∧ x < 128) then none
+      else if badSingle hl ((b.drop hl).take n) then none
       else (decs (b.drop (hl + n))).map (fun ys => Item.str ((b.drop hl).take n) :: ys)) := by
   conv_lhs => rw [decs]
   split
@@ -186,7 +192,7 @@ theorem decs_hd_some {b : List Nat} {l : Bool} {hl n : Nat} (h : hd b = some (l,
     rw [h] at heq
     simp only [Option.some.injEq, Prod.mk.injEq] at heq
     obtain ⟨rfl, rfl, rfl⟩ := heq
-    simp only [dite_eq_ite]
+    simp only [dite_eq_ite, decide_eq_true_eq]
 
 /-! ## What a canonical header says -/
 
@@ -232,9 +238,12 @@ theorem decs_enc : ∀ (x : Item), Fits x → ∀ b : List Nat, decs (enc x ++ b
       have h4 : (lenHeader 128 s.length ++ (s ++ b)).drop ((lenHeader 128 s.length).length + s.length) = b := by
         rw [Nat.add_comm, ← List.drop_drop]; simp
       rw [h4, h2]
-      split_ifs with hc
-      · exfalso; exact hs (by obtain ⟨_, x, hx, hx2⟩ := hc; exact ⟨x, by rw [h2] at hx; exact hx, hx2⟩)
-      · rfl
+      have hbs : badSingle (lenHeader 128 s.length).length s = false := by
+        by_contra hc
+        have hc' : badSingle (lenHeader 128 s.length).length s = true := by simpa using hc
+        obtain ⟨_, x, hx, hx2⟩ := badSingle_iff.mp hc'
+        exact hs ⟨x, hx, hx2⟩
+      simp [hbs]
   | .list xs, hf, b => by
     have h64 : (encs xs).length < 2 ^ 64 := hf.1
     have hfa : FitsAll xs := hf.2

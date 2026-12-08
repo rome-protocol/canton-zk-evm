@@ -40,7 +40,7 @@ def encs : List Item → List Nat
   | x :: xs => enc x ++ encs xs
 end
 
-/-- Every payload is shorter than 2^64 bytes, so every length fits in the eight digits a header can give it. -/
+-- Every payload is shorter than 2^64 bytes, so every length fits in the eight digits a header can give it.
 mutual
 def Fits : Item → Prop
   | .str s => s.length < 2 ^ 64
@@ -50,7 +50,7 @@ def FitsAll : List Item → Prop
   | x :: xs => Fits x ∧ FitsAll xs
 end
 
-/-- A list nested more than `d` deep is refused (a list with no items is never too deep). -/
+-- A list nested more than `d` deep is refused (a list with no items is never too deep).
 mutual
 def depthOk (d : Nat) : Item → Bool
   | .str _ => true
@@ -79,22 +79,17 @@ where
     else some (isList, 1 + k, val (r.take k))
 
 theorem hd_pos {b : List Nat} {l : Bool} {hl n : Nat} (h : hd b = some (l, hl, n)) : 0 < hl + n ∧ (l = true → 0 < hl) := by
-  unfold hd at h
-  split at h
-  · simp at h
-  · split at h
-    · simp at h; omega
-    · split at h
-      · simp at h; omega
-      · split at h
-        · unfold hd.hdLong at h
-          split_ifs at h
-          simp at h; omega
-        · split at h
-          · simp at h; omega
-          · unfold hd.hdLong at h
-            split_ifs at h
-            simp at h; omega
+  cases b with
+  | nil => simp [hd] at h
+  | cons f r =>
+    simp only [hd, hd.hdLong] at h
+    split_ifs at h <;> simp at h <;> (try obtain ⟨rfl, rfl, rfl⟩ := h) <;> simp <;> omega
+
+/-- A string header on a single byte below 0x80 (which is its own encoding). -/
+def badSingle (hl : Nat) (p : List Nat) : Bool :=
+  match p with
+  | [x] => hl != 0 && decide (x < 128)
+  | _ => false
 
 /-- Decodes `b` as a sequence of items, each in its canonical form: none if a header is not canonical, a payload is cut short, a
     single byte below 0x80 carries a string header, or anything is left over. -/
@@ -107,14 +102,17 @@ def decs (b : List Nat) : Option (List Item) :=
       match decs ((b.drop hl).take n) with
       | none => none
       | some xs => (decs (b.drop (hl + n))).map (fun ys => Item.list xs :: ys)
-    else if hl ≠ 0 ∧ (∃ x, (b.drop hl).take n = [x] ∧ x < 128) then none
+    else if badSingle hl ((b.drop hl).take n) then none
     else (decs (b.drop (hl + n))).map (fun ys => Item.str ((b.drop hl).take n) :: ys)
 termination_by b.length
 decreasing_by
   all_goals
-    have := hd_pos h
+    have h1 := hd_pos h
+    have h2 : 0 < b.length := List.length_pos_iff.mpr (by rintro rfl; simp [hd] at h)
     simp only [List.length_take, List.length_drop]
-    omega
+    rcases Bool.eq_false_or_eq_true isList with hT | hF
+    · have := h1.2 hT; omega
+    · omega
 
 /-- Decodes `b` as exactly one item, in its canonical form. -/
 def dec (b : List Nat) : Option Item :=
