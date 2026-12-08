@@ -441,32 +441,37 @@ theorem cast_u64_usize (x : Std.Usize) : (UScalar.cast .U64 x).val = x.val := by
   rw [UScalar.cast_val_eq]
   exact Nat.mod_eq_of_lt (by simpa [UScalarTy.U64_numBits_eq] using usize_lt x)
 
+@[step] theorem cast_u8_step (x : Std.Usize) (h : x.val < 256) : lift (UScalar.cast .U8 x) ⦃ y => y.val = x.val ⦄ := by
+  simp only [lift, WP.spec_ok]
+  rw [UScalar.cast_val_eq]
+  exact Nat.mod_eq_of_lt (by simpa [UScalarTy.U8_numBits_eq] using h)
+
+@[step] theorem cast_u64_step (x : Std.Usize) : lift (UScalar.cast .U64 x) ⦃ y => y.val = x.val ⦄ := by
+  simp only [lift, WP.spec_ok]
+  exact cast_u64_usize x
+
 theorem with_length_spec (short : Std.U8) (payload : Slice Std.U8) (hs : short.val = 128 ∨ short.val = 192)
     (hlen : payload.length + 9 ≤ Std.Usize.max) :
     rlp.with_length short payload ⦃ v => bs v.val = lenHeader short.val payload.length ++ bs payload.val ⦄ := by
   unfold rlp.with_length
+  have hU8 : Std.U8.max = 255 := by decide
   by_cases h56 : payload.length < 56
   · have h1 : Slice.len payload < 56#usize := by simp [Slice.len, UScalar.lt_equiv, h56]
     simp only [h1, if_true]
-    step as ⟨x, x_post⟩
-    have hx : x.val = payload.length := by
-      rw [x_post, UScalar.cast_val_eq]
-      simp only [Slice.len_val, UScalarTy.U8_numBits_eq]
-      exact Nat.mod_eq_of_lt (by omega)
     step*
     all_goals first
       | (rcases hs with hs | hs <;> scalar_tac)
-      | (simp_all [bs]; try omega)
+      | (simp_all [bs, lenHeader_short h56]; try omega)
     trace_state
     sorry
   · have h1 : ¬ Slice.len payload < 56#usize := by simp [Slice.len, UScalar.lt_equiv, h56]
     simp only [h1, if_false]
-    step as ⟨n64, n64_post⟩
-    have hn64 : n64.val = payload.length := by rw [n64_post, cast_u64_usize]; simp [Slice.len_val]
     step*
+    all_goals first
+      | (rcases hs with hs | hs <;> scalar_tac)
+      | (simp_all [bs, lenHeader_long h56]; try omega)
     trace_state
     sorry
-
 
 /-! ## Reading an item -/
 
