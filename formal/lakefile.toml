@@ -1,0 +1,15 @@
+name = "formal"
+defaultTargets = ["OstiaMldsa"]
+
+# The Aeneas Lean library, at the commit whose Charon pin extracts guest/mldsa (see README.md).
+# Its own manifest pins Mathlib; this project adds no other dependency.
+[[require]]
+name = "aeneas"
+git = "https://github.com/AeneasVerif/aeneas"
+rev = "7d2dc3990a5947c7769da8ef5e16c028fc49b592"
+subDir = "backends/lean"
+
+[[lean_lib]]
+name = "OstiaMldsa"
+# Every file under OstiaMldsa/: the translation, the models, the spec, the proofs, the axiom print-out and the vector tool.
+globs = ["OstiaMldsa.+"]

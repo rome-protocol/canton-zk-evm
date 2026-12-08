@@ -19,3 +19,4 @@ apps/otc/build/
 apps/otc/dist/
 apps/twin/build/
 apps/twin/dist/
+formal/.lake/

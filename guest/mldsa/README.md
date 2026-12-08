@@ -83,6 +83,8 @@ A seed file holds the 32-byte seed as 64 hex characters and must be mode 600 (th
 - `tests/random.rs`: random and awkward inputs never panic, the answer is always a 32-byte word of 0 or 1, gas never falls as the input grows.
 - `tests/differential.rs`: the answers match a second implementation, fips204 0.5.0, on every file vector and on mutated copies of the valid ones.
 - `tests/config.rs`: the settings parser.
+- `tests/edges.rs`: replays `vectors/mldsa-edges.json`, which the Lean spec writes (`../../formal/`): gas at edge lengths and settings up to `u64::MAX`, unknown addresses, and `run` with gas limits one short, exact and `u64::MAX`.
+- `../../formal/`: a Lean proof, for every input, that `run`, `gas` and `active` never fail and return exactly what the spec says (`formal/README.md`).
 - `benches/native.rs`: `cargo bench --bench native` times `run` on valid inputs at 0 B, 32 B, 1 KB and 100 KB of message for both levels.
 
 ## Pins
