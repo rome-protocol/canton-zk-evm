@@ -71,20 +71,20 @@ fn number_or(b: &[u8], item: Item) -> Result<u64, Refusal> {
     }
 }
 
-/// Checks that `header` hashes to `hash`, has no ommers and no withdrawals, and that `txs` is the
+/// Checks that `hdr` (the header) hashes to `hash`, has no ommers and no withdrawals, and that `txs` is the
 /// block's transaction list (the list as it sits in the block's own encoding, or nothing for no
 /// transactions) whose root is the header's. The header and the transaction list must both be
 /// written in canonical RLP; otherwise they are refused.
-pub fn check<K: Keccak>(hash: &[u8; 32], header: &[u8], txs: &[u8]) -> Result<Block, Refusal> {
-    if !rlp::same(&K::keccak(header), hash) {
+pub fn check<K: Keccak>(hash: &[u8; 32], hdr: &[u8], txs: &[u8]) -> Result<Block, Refusal> {
+    if !rlp::same(&K::keccak(hdr), hash) {
         return Err(Refusal::NotTheHash);
     }
     // The header must be written in the one canonical way: read again and written again, it has
     // to come out as the same bytes.
-    if !rlp::is_canonical(header) {
+    if !rlp::is_canonical(hdr) {
         return Err(Refusal::Malformed);
     }
-    let items = match rlp::list(header) {
+    let items = match rlp::list(hdr) {
         None => return Err(Refusal::Malformed),
         Some(items) => items,
     };
@@ -93,23 +93,23 @@ pub fn check<K: Keccak>(hash: &[u8; 32], header: &[u8], txs: &[u8]) -> Result<Bl
     }
     // parent, ommers, coinbase, state root, transactions root, receipts root, bloom, difficulty,
     // number, gas limit, gas used, timestamp, ... and from Shanghai on, the withdrawals root at 16
-    let ommers = word_or(header, items[1])?;
-    let tx_root = word_or(header, items[4])?;
+    let ommers = word_or(hdr, items[1])?;
+    let tx_root = word_or(hdr, items[4])?;
     if !rlp::same(&ommers, &K::keccak(&[0xc0])) {
         return Err(Refusal::Ommers);
     }
     if items.len() > 16 {
-        let withdrawals = word_or(header, items[16])?;
+        let withdrawals = word_or(hdr, items[16])?;
         if !rlp::same(&withdrawals, &K::keccak(&[0x80])) {
             return Err(Refusal::Withdrawals);
         }
     }
-    let parent = word_or(header, items[0])?;
-    let state_root = word_or(header, items[3])?;
-    let number = number_or(header, items[8])?;
-    let gas_limit = number_or(header, items[9])?;
-    let gas_used = number_or(header, items[10])?;
-    let timestamp = number_or(header, items[11])?;
+    let parent = word_or(hdr, items[0])?;
+    let state_root = word_or(hdr, items[3])?;
+    let number = number_or(hdr, items[8])?;
+    let gas_limit = number_or(hdr, items[9])?;
+    let gas_used = number_or(hdr, items[10])?;
+    let timestamp = number_or(hdr, items[11])?;
     // The input is empty for a block with no transactions, and otherwise the list as it sits in the
     // block's own encoding. The list is read again and written again in the one canonical way,
     // and must come out as the same bytes; so there is one input for each block, not several.

@@ -153,37 +153,68 @@ pub fn list(b: &[u8]) -> Option<Vec<Item>> {
     }
 }
 
-/// Whether `item`, read from `b`, is written in the one canonical way throughout. A list nested
-/// more than `depth` deep is refused.
-fn canonical_item(b: &[u8], item: Item, depth: usize) -> bool {
-    if !item.is_list {
-        return same(&string(&b[item.head..item.end]), &b[item.start..item.end]);
+/// Whether the header of `item`, read from `b`, is the shortest there is for its payload: a single
+/// byte below 0x80 is its own encoding (no string header on it), a length under 56 is written in the
+/// first byte, and a longer one in as many bytes as it needs, with no leading zero.
+fn strict(b: &[u8], item: Item) -> bool {
+    let head = item.head - item.start;
+    let len = item.end - item.head;
+    if head == 0 {
+        true
+    } else if head == 1 {
+        item.is_list || len != 1 || b[item.head] >= 0x80
+    } else {
+        len >= 56 && b[item.start + 1] != 0
     }
-    let mut ok = true;
-    let mut p = item.head;
-    while ok && p < item.end {
-        match read_at(b, p, item.end) {
-            None => {
-                ok = false;
-            }
-            Some(child) => {
-                if depth == 0 || !canonical_item(b, child, depth - 1) {
-                    ok = false;
-                }
-                p = child.end;
-            }
-        }
-    }
-    ok && same(&list_of(&b[item.head..item.end]), &b[item.start..item.end])
 }
 
 /// Whether `b` is exactly one item and is written in the one canonical way throughout: the shortest
-/// form of every length, no leading zero in a length, and a single byte below 0x80 as itself.
-/// Items are read again and written again, and the result must equal the input.
+/// form of every length, no leading zero in a length, and a single byte below 0x80 as itself. The
+/// items are read in turn, with the ends of the lists being read kept on a stack that is at most
+/// `MAX_DEPTH + 1` deep, so that the check cannot be used to exhaust the stack.
 pub fn is_canonical(b: &[u8]) -> bool {
     match read(b) {
         None => false,
-        Some(item) => item.end == b.len() && canonical_item(b, item, MAX_DEPTH),
+        Some(top) => {
+            if top.end != b.len() {
+                return false;
+            }
+            // the ends of the stretches being read, the innermost last; the first is the input
+            let mut ends: [usize; 9] = [0; 9];
+            ends[0] = b.len();
+            let mut depth: usize = 1;
+            let mut p: usize = 0;
+            let mut ok = true;
+            while ok && depth > 0 {
+                let e = ends[depth - 1];
+                if p == e {
+                    depth -= 1;
+                } else {
+                    match read_at(b, p, e) {
+                        None => {
+                            ok = false;
+                        }
+                        Some(item) => {
+                            if !strict(b, item) {
+                                ok = false;
+                            } else if item.is_list && item.end > item.head {
+                                // a list with items: they are read next, if it is not too deep
+                                if depth > MAX_DEPTH {
+                                    ok = false;
+                                } else {
+                                    ends[depth] = item.end;
+                                    depth += 1;
+                                    p = item.head;
+                                }
+                            } else {
+                                p = item.end;
+                            }
+                        }
+                    }
+                }
+            }
+            ok
+        }
     }
 }
 

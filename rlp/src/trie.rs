@@ -96,24 +96,44 @@ fn node<K: Keccak>(keys: &Vec<Vec<u8>>, data: &[u8], spans: &Vec<Span>, idxs: &V
         ext.extend_from_slice(&child);
         return list_of(&ext);
     }
-    let mut slots = Vec::new();
-    let mut nibble: u8 = 0;
-    while nibble < 16 {
-        let mut group = Vec::new();
-        let mut j = 0;
-        while j < idxs.len() {
-            if nibble_of(keys, idxs[j], depth) == nibble {
-                group.push(idxs[j]);
-            }
-            j += 1;
-        }
-        if group.is_empty() {
-            slots.push(0x80);
-        } else {
-            slots.extend_from_slice(&reference::<K>(node::<K>(keys, data, spans, &group, depth + 1)));
-        }
-        nibble += 1;
-    }
+    let mut slots = branch_slots::<K>(keys, data, spans, idxs, depth, 0, Vec::new());
     slots.push(0x80);
     list_of(&slots)
+}
+
+/// The items of `idxs` whose key has the nibble `nibble` at `depth`.
+fn group_of(keys: &Vec<Vec<u8>>, idxs: &Vec<usize>, depth: usize, nibble: u8) -> Vec<usize> {
+    let mut group = Vec::new();
+    let mut j = 0;
+    while j < idxs.len() {
+        if nibble_of(keys, idxs[j], depth) == nibble {
+            group.push(idxs[j]);
+        }
+        j += 1;
+    }
+    group
+}
+
+/// The slots of a branch node from the slot `nibble` on, after `slots` (one slot for each nibble
+/// below it): the reference to the node of the items with that nibble, or an empty slot.
+fn branch_slots<K: Keccak>(
+    keys: &Vec<Vec<u8>>,
+    data: &[u8],
+    spans: &Vec<Span>,
+    idxs: &Vec<usize>,
+    depth: usize,
+    nibble: u8,
+    slots: Vec<u8>,
+) -> Vec<u8> {
+    if nibble >= 16 {
+        return slots;
+    }
+    let group = group_of(keys, idxs, depth, nibble);
+    let mut slots = slots;
+    if group.is_empty() {
+        slots.push(0x80);
+    } else {
+        slots.extend_from_slice(&reference::<K>(node::<K>(keys, data, spans, &group, depth + 1)));
+    }
+    branch_slots::<K>(keys, data, spans, idxs, depth, nibble + 1, slots)
 }
