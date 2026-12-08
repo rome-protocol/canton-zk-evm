@@ -509,16 +509,17 @@ theorem dec_rejects_single_byte_header {x : Nat} (hx : x < 128) (r : List Nat) :
   have : badSingle 1 (((129 :: x :: r).drop 1).take 1) = true := by simp [badSingle, hx]
   rw [if_pos this]
 
+theorem encStr_length_ge (s : List Nat) : s.length ≤ (encStr s).length := by
+  match s with
+  | [] => simp
+  | [x] => by_cases hx : x < 128 <;> simp [encStr, hx]
+  | a :: b :: t => simp [encStr]
+
 mutual
 theorem fits_of_enc_length : ∀ (x : Item), (enc x).length < 2 ^ 64 → Fits x
   | .str s, h => by
     show s.length < 2 ^ 64
-    have : s.length ≤ (enc (.str s)).length := by
-      unfold enc; unfold encStr
-      match s with
-      | [] => simp [lenHeader]; split <;> simp
-      | [x] => split <;> simp [lenHeader]
-      | a :: b :: t => simp
+    have : s.length ≤ (enc (.str s)).length := encStr_length_ge s
     omega
   | .list xs, h => by
     have h1 : (encs xs).length < 2 ^ 64 := by
@@ -532,8 +533,9 @@ theorem fitsAll_of_encs_length : ∀ (xs : List Item), (encs xs).length < 2 ^ 64
     exact ⟨fits_of_enc_length x (by omega), fitsAll_of_encs_length xs (by omega)⟩
 end
 
-theorem dec_rejects_truncated {x : Item} (hf : Fits x) (hb : Bytes (enc x)) {k : Nat} (hk : k < (enc x).length) :
+theorem dec_rejects_truncated {x : Item} (hl : (enc x).length < 2 ^ 64) (hb : Bytes (enc x)) {k : Nat} (hk : k < (enc x).length) :
     dec ((enc x).take k) = none := by
+  have hf : Fits x := fits_of_enc_length x hl
   cases hd' : dec ((enc x).take k) with
   | none => rfl
   | some y =>
