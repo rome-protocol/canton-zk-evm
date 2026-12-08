@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# The test of the checker: `lake comparator` must reject every sample in tests/attacks/Attack/, each for the reason listed below. Each sample
-# is a small stand-in for a Proofs.lean that tries to pass a theorem it does not prove (the tricks found in review: an instance, the same
-# instance added by run_meta, a #print axioms that prints nothing, an elaborator or a notation that changes what `≤` means, sorry, a
-# weaker statement, an axiom, a declaration added with the kernel's check off, a redefined spec constant, `native_decide` on an `implemented_by`). Run by `formal/check.sh proof` after the real proofs were accepted, from formal/, with lake and bwrap on PATH.
+# The test of the checker: `lake comparator --paranoid` (Lean's kernel and the five other checkers the release bundles) must reject every sample in
+# tests/attacks/Attack/, each for the reason listed below. Each sample is a small stand-in for a Proofs.lean that tries to pass a theorem it does not prove
+# (the tricks found in review: an instance, the same instance added by run_meta, a #print axioms that prints nothing, an elaborator or a notation that
+# changes what `≤` means, sorry, a weaker statement, an axiom, a declaration added with the kernel's check off, a redefined spec constant, `native_decide`
+# on an `implemented_by`). Run by `formal/check.sh proof` after the real proofs were accepted, from formal/, with lake and bwrap on PATH.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 MISMATCH="Challenge and solution theorem statement do not match"
@@ -32,7 +33,7 @@ for c in "${cases[@]}"; do
   printf '{"challenge_module": "%s", "solution_module": "Attack.%s", "theorem_names": ["%s"], "permitted_axioms": ["propext", "Classical.choice", "Quot.sound"]}\n' \
     "$challenge" "$sample" "$thm" > "$cfg"
   rc=0
-  lake comparator --config "$cfg" > "$out" 2>&1 || rc=$?
+  lake comparator --paranoid --config "$cfg" > "$out" 2>&1 || rc=$?
   if [ "$rc" = 1 ] && grep -qF "$want" "$out"; then
     echo "rejected, as it must be: Attack.$sample ($want)"
   else

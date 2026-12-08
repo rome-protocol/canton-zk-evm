@@ -10,5 +10,5 @@ theorem stated (addr : Nat) (s : Settings) {n n' : Nat} (h : n ≤ n') :
 set_option debug.skipKernelTC true in
 run_cmd Elab.Command.liftCoreM do
   let some ci := (← getEnv).find? `ostia_mldsa.stated | throwError "no stated"
-  addDecl <| .thmDecl { name := `ostia_mldsa.gas_monotone, levelParams := ci.levelParams, type := ci.type, value := mkConst ``True.intro }
+  addDecl <| Declaration.thmDecl ⟨⟨`ostia_mldsa.gas_monotone, ci.levelParams, ci.type⟩, mkConst ``True.intro, [`ostia_mldsa.gas_monotone]⟩
 end ostia_mldsa
