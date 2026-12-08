@@ -73,8 +73,10 @@ def main(argv):
     untouched_templates = never(text, "internal templates never created") & templates
     untouched_choices = never(text, "internal template choices never exercised") & choices
     covered = choices - untouched_choices
+    explicit = {c for c in choices if not c.endswith(":Archive")}
     print(f"{pkg}: templates {len(templates) - len(untouched_templates)} of {len(templates)} created in the tests; "
-          f"choices {len(covered)} of {len(choices)} exercised ({100.0 * len(covered) / max(len(choices), 1):.1f}%)")
+          f"choices {len(covered)} of {len(choices)} exercised ({100.0 * len(covered) / max(len(choices), 1):.1f}%); "
+          f"of those, the choices written in the source {len(covered & explicit)} of {len(explicit)}")
     for c in sorted(untouched_choices):
         print(f"  no test: {c}")
     for t in sorted(untouched_templates):
