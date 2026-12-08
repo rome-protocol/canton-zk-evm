@@ -481,8 +481,7 @@ theorem with_length_spec (short : Std.U8) (payload : Slice Std.U8) (hs : short.v
     all_goals first
       | (rcases hs with hs | hs <;> scalar_tac)
       | (simp_all [bs, lenHeader_long h56, alloc.vec.Vec.deref]; try omega)
-    trace_state
-    sorry
+      | (have := congrArg List.length hsz1; simpa [bs] using this)
 
 /-! ## Reading an item -/
 
@@ -560,7 +559,40 @@ theorem read_at_spec (b : Slice Std.U8) (p limit : Std.Usize) (hl : limit.val �
     have hpl : p.val < limit.val := by omega
     step*
     all_goals (simp_all [readL, viewOf, UScalar.lt_equiv]; try omega)
-    trace_state
-    sorry
+
+
+theorem string_spec (b : Slice Std.U8) (h : b.length + 9 ≤ Std.Usize.max) :
+    rlp.string b ⦃ v => bs v.val = encStr (bs b.val) ⦄ := by
+  unfold rlp.string
+  by_cases h1 : b.length = 1
+  · have e : Slice.len b = 1#usize := by simp [Slice.len, UScalar.eq_equiv, h1]
+    simp only [e, if_true]
+    have hb : 0 < b.length := by omega
+    step as ⟨x, x_post⟩
+    obtain ⟨a, ha⟩ : ∃ a, b.val = [a] := List.length_eq_one_iff.mp h1
+    have hx : x = a := by rw [x_post]; simp [ha]
+    subst hx
+    by_cases hx : x.val < 128
+    · have : x < 128#u8 := by simpa [UScalar.lt_equiv] using hx
+      simp only [this, if_true]
+      step*
+      simp_all [bs, encStr]
+    · have : ¬ x < 128#u8 := by simpa [UScalar.lt_equiv] using hx
+      simp only [this, if_false]
+      refine WP.spec_mono (with_length_spec 128#u8 b (Or.inl rfl) h) ?_
+      intro v hv
+      rw [hv]
+      simp [ha, bs, encStr, hx, lenHeader_short]
+  · have e : ¬ Slice.len b = 1#usize := by simp [Slice.len, UScalar.eq_equiv, h1]
+    simp only [e, if_false]
+    refine WP.spec_mono (with_length_spec 128#u8 b (Or.inl rfl) h) ?_
+    intro v hv
+    rw [hv, encStr_nonsingle _ (by simpa [bs] using h1)]
+    simp [bs]
+
+theorem list_of_spec (items : Slice Std.U8) (h : items.length + 9 ≤ Std.Usize.max) :
+    rlp.list_of items ⦃ v => bs v.val = lenHeader 192 items.length ++ bs items.val ⦄ := by
+  unfold rlp.list_of
+  exact with_length_spec 192#u8 items (Or.inr rfl) h
 
 end zk_rlp.Proof
