@@ -160,31 +160,113 @@ theorem hd_lenHeader_list {n : Nat} (h64 : n < 2 ^ 64) (r : List Nat) :
 theorem lenHeader_length_pos (c n : Nat) : 0 < (lenHeader c n).length := by
   unfold lenHeader; split <;> simp
 
-/-! ## Decoding what was encoded -/
+/-! ## Unfolding the decoder -/
+
+abbrev Bytes (b : List Nat) : Prop := ∀ d ∈ b, d < 256
 
 theorem decs_nil : decs [] = some [] := by rw [decs]; simp [hd]
 
-theorem fits_str {s : List Nat} (h : Fits (.str s)) : s.length < 2 ^ 64 := h
+theorem decs_hd_none {b : List Nat} (h : hd b = none) : decs b = if b = [] then some [] else none := by
+  rw [decs]
+  split
+  · rfl
+  · rename_i heq; rw [h] at heq; cases heq
+
+theorem decs_hd_some {b : List Nat} {l : Bool} {hl n : Nat} (h : hd b = some (l, hl, n)) :
+    decs b = (if b.length < hl + n then none else if l = true then
+      (match decs ((b.drop hl).take n) with
+        | none => none
+        | some xs => (decs (b.drop (hl + n))).map (fun ys => Item.list xs :: ys))
+      else if hl ≠ 0 ∧ (∃ x, (b.drop hl).take n = [x] ∧ x < 128) then none
+      else (decs (b.drop (hl + n))).map (fun ys => Item.str ((b.drop hl).take n) :: ys)) := by
+  conv_lhs => rw [decs]
+  split
+  · rename_i heq; rw [h] at heq; cases heq
+  · rename_i l' hl' n' heq
+    rw [h] at heq
+    simp only [Option.some.injEq, Prod.mk.injEq] at heq
+    obtain ⟨rfl, rfl, rfl⟩ := heq
+    simp only [dite_eq_ite]
+
+/-! ## What a canonical header says -/
+
+theorem hd_header {b : List Nat} (hb : Bytes b) {l : Bool} {hl n : Nat} (h : hd b = some (l, hl, n)) :
+    (hl = 0 ∧ l = false ∧ n = 1 ∧ ∃ x, b.head? = some x ∧ x < 128) ∨
+    (1 ≤ hl ∧ b.take hl = lenHeader (if l then 192 else 128) n ∧ (l = false → hl + n ≠ 0)) := by
+  sorry
+
+/-! ## Decoding what was encoded -/
+
+theorem encStr_eq {s : List Nat} (h : ∀ x, s = [x] → 128 ≤ x) : encStr s = lenHeader 128 s.length ++ s := by
+  match s, h with
+  | [], _ => simp [encStr]
+  | [x], h => simp [encStr, Nat.not_lt.mpr (h x rfl)]
+  | a :: b :: t, _ => simp [encStr]
 
 mutual
 theorem decs_enc : ∀ (x : Item), Fits x → ∀ b : List Nat, decs (enc x ++ b) = (decs b).map (fun ys => x :: ys)
   | .str s, hf, b => by
     have h64 : s.length < 2 ^ 64 := hf
-    unfold enc
-    cases s with
-    | nil =>
-      have := hd_lenHeader_str (n := 0) (by omega) b
-      rw [decs]
-      simp only [encStr, List.length_nil] at this ⊢
-      simp only [List.append_nil, this]
-      sorry
-    | cons a t => sorry
-  | .list xs, hf, b => sorry
+    by_cases hs : ∃ x, s = [x] ∧ x < 128
+    · obtain ⟨x, rfl, hx⟩ := hs
+      have e : enc (.str [x]) = [x] := by simp [enc, encStr, hx]
+      rw [e]
+      have hh : hd ([x] ++ b) = some (false, 0, 1) := by simp [hd, hx]
+      rw [decs_hd_some hh]
+      simp
+    · have hs' : ∀ x, s = [x] → 128 ≤ x := by
+        intro x hx; by_contra hc; exact hs ⟨x, hx, by omega⟩
+      have e : enc (.str s) = lenHeader 128 s.length ++ s := by simp [enc, encStr_eq hs']
+      rw [e, List.append_assoc]
+      have hh := hd_lenHeader_str h64 (s ++ b)
+      rw [decs_hd_some hh]
+      have hl := lenHeader_length_pos 128 s.length
+      have hlt : ¬ ((lenHeader 128 s.length ++ (s ++ b)).length < (lenHeader 128 s.length).length + s.length) := by
+        simp
+      rw [if_neg hlt, if_neg (by simp)]
+      have h1 : ((lenHeader 128 s.length ++ (s ++ b)).drop (lenHeader 128 s.length).length) = s ++ b := by
+        simp
+      rw [h1]
+      have h2 : (s ++ b).take s.length = s := by simp
+      have h3 : (s ++ b).drop s.length = b := by simp
+      have h4 : (lenHeader 128 s.length ++ (s ++ b)).drop ((lenHeader 128 s.length).length + s.length) = b := by
+        rw [Nat.add_comm, ← List.drop_drop]; simp
+      rw [h4, h2]
+      split_ifs with hc
+      · exfalso; exact hs (by obtain ⟨_, x, hx, hx2⟩ := hc; exact ⟨x, by rw [h2] at hx; exact hx, hx2⟩)
+      · rfl
+  | .list xs, hf, b => by
+    have h64 : (encs xs).length < 2 ^ 64 := hf.1
+    have hfa : FitsAll xs := hf.2
+    have e : enc (.list xs) = lenHeader 192 (encs xs).length ++ encs xs := by simp [enc]
+    rw [e, List.append_assoc]
+    have hh := hd_lenHeader_list h64 (encs xs ++ b)
+    rw [decs_hd_some hh]
+    have hl := lenHeader_length_pos 192 (encs xs).length
+    have hlt : ¬ ((lenHeader 192 (encs xs).length ++ (encs xs ++ b)).length < (lenHeader 192 (encs xs).length).length + (encs xs).length) := by
+      simp
+    rw [if_neg hlt, if_pos rfl]
+    have h1 : ((lenHeader 192 (encs xs).length ++ (encs xs ++ b)).drop (lenHeader 192 (encs xs).length).length) = encs xs ++ b := by
+      simp
+    have h4 : (lenHeader 192 (encs xs).length ++ (encs xs ++ b)).drop ((lenHeader 192 (encs xs).length).length + (encs xs).length) = b := by
+      rw [Nat.add_comm, ← List.drop_drop]; simp
+    rw [h1, h4]
+    have h2 : (encs xs ++ b).take (encs xs).length = encs xs := by simp
+    rw [h2]
+    have := decs_encs xs hfa []
+    simp only [List.append_nil, List.map_nil] at this
+    rw [this]
+    simp
 theorem decs_encs : ∀ (xs : List Item), FitsAll xs → ∀ b : List Nat, decs (encs xs ++ b) = (decs b).map (fun ys => xs ++ ys)
   | [], _, b => by simp [encs]
   | x :: xs, hf, b => by
     rw [encs, List.append_assoc, decs_enc x hf.1, decs_encs xs hf.2]
     cases decs b <;> simp
 end
+
+theorem dec_enc {x : Item} (hf : Fits x) : dec (enc x) = some x := by
+  have := decs_enc x hf []
+  rw [List.append_nil, decs_nil] at this
+  simp [dec, this]
 
 end OstiaRlp
