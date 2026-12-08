@@ -251,7 +251,22 @@ theorem header_at_loop0_spec (b : Slice Std.U8) (p size : Std.Usize) (hsz : size
         scalar_tac
       have hlenb : i.val + p.val < b.length := by omega
       step*
-      sorry
+      have hj1 : i.val - 1 = j := by omega
+      rw [hj1] at hv hlt
+      have hi3 : i3.val < 256 := by have := UScalar.hBounds i3; simpa using this
+      have hi5 : i5.val - 1 = j + 1 := by omega
+      refine ⟨by omega, by omega, ?_, ?_, by omega⟩
+      · have hx : ((bs b.val).drop (p.val + 1))[j]? = some i3.val := by
+          rw [List.getElem?_drop]
+          have e : p.val + 1 + j = i2.val := by omega
+          rw [e]
+          simp [bs, i3_post]
+        rw [hi5, List.take_succ, hx]
+        simp only [Option.toList_some, val_append]
+        rw [len1_post, i1_post, i4_post, hv]
+      · rw [hi5, pow_succ]
+        have : len.val + 1 ≤ 256 ^ j := hlt
+        nlinarith [len1_post, i1_post, i4_post]
     · have hle' : ¬ i ≤ size := by simpa [UScalar.le_equiv] using hle
       simp only [hle', if_false, WP.spec_ok]
       have : i.val - 1 = size.val := by omega
@@ -280,7 +295,22 @@ theorem header_at_loop1_spec (b : Slice Std.U8) (p size : Std.Usize) (hsz : size
         scalar_tac
       have hlenb : i.val + p.val < b.length := by omega
       step*
-      sorry
+      have hj1 : i.val - 1 = j := by omega
+      rw [hj1] at hv hlt
+      have hi3 : i3.val < 256 := by have := UScalar.hBounds i3; simpa using this
+      have hi5 : i5.val - 1 = j + 1 := by omega
+      refine ⟨by omega, by omega, ?_, ?_, by omega⟩
+      · have hx : ((bs b.val).drop (p.val + 1))[j]? = some i3.val := by
+          rw [List.getElem?_drop]
+          have e : p.val + 1 + j = i2.val := by omega
+          rw [e]
+          simp [bs, i3_post]
+        rw [hi5, List.take_succ, hx]
+        simp only [Option.toList_some, val_append]
+        rw [len1_post, i1_post, i4_post, hv]
+      · rw [hi5, pow_succ]
+        have : len.val + 1 ≤ 256 ^ j := hlt
+        nlinarith [len1_post, i1_post, i4_post]
     · have hle' : ¬ i ≤ size := by simpa [UScalar.le_equiv] using hle
       simp only [hle', if_false, WP.spec_ok]
       have : i.val - 1 = size.val := by omega
