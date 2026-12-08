@@ -603,6 +603,16 @@ contract FrameAccountTest is Test {
         assertTrue(_has(readme, "44,790"), "claim deploy frame gas");
         assertTrue(_has(readme, "36,500"), "no-claim deploy frame gas");
         assertTrue(_has(readme, "frame_data_cost"), "the frame's data is charged in the intrinsic cost");
+        assertTrue(_has(readme, "44,940"), "claim deploy frame minimum limit");
+        assertTrue(_has(readme, "36,519"), "no-claim deploy frame minimum limit");
+        assertTrue(_has(readme, "EIP-150"), "the reason for the minimum limit");
+        assertTrue(_has(readme, "limits.execution"), "the limit the minimum is for");
+        assertTrue(_has(readme, "returns 0 and the deploy frame still succeeds"), "what a limit below the minimum does");
+        assertFalse(_has(readme, "a short proof or the other level's proof approve nothing"), "a short proof fails its own proof frame");
+        assertTrue(_has(readme, "a short proof fails its own proof frame, so the transaction is invalid before the account runs"), "short proof");
+        assertFalse(_has(readme, "or a call from another contract, where `ADDRESS` is not the resolved target) reverts, because `APPROVE` is given scope 0"), "the old reason for a call from another contract");
+        assertTrue(_has(readme, "the code reads the allowed scope of the transaction frame that runs it, and that scope can be nonzero"), "a call from another contract: the scope can be nonzero");
+        assertTrue(_has(readme, "`APPROVE` reverts there because `ADDRESS` is not the resolved target"), "a call from another contract: why it reverts");
         assertFalse(_has(readme, "estimate"), "an estimate cited");
         assertFalse(_has(readme, "58,000"), "an unmeasured remainder");
         assertFalse(_has(readme, "100 or 2,600"), "the factory is always cold");
@@ -845,6 +855,136 @@ contract FrameAccountTest is Test {
         assertEq(u65, claim, "measured, level 65");
         assertEq(u87, claim, "measured, level 87");
         assertEq(uNo, noClaim, "measured, no claim");
+    }
+
+    // ---- the deploy frame's minimum limit: CREATE2 passes on all but 1/64 of the gas left (EIP-150) ----
+
+    /// The deploy frame's limits.execution has to be at least the gas the frame uses plus the 1/64 that CREATE2 keeps back from the constructor and the code deposit: 44,940 (claim) and 36,519 (no claim). The factory runs with the limit less its entry access (2,600).
+    uint256 internal constant MIN_LIMIT_CLAIM = 44_940;
+    uint256 internal constant MIN_LIMIT_NOCLAIM = 36_519;
+
+    function _callWithGas(address f, bytes memory data, uint256 g) internal returns (address a, bool ok) {
+        bytes memory ret;
+        (ok, ret) = f.call{gas: g}(data);
+        a = ok && ret.length == 32 ? abi.decode(ret, (address)) : address(0);
+    }
+
+    function _minimumLimit(bytes memory init, bytes memory runtime, uint256 limit, uint256 factoryIdx) internal {
+        bytes32 salt = keccak256("minimum limit");
+        bytes memory data = abi.encodePacked(salt, init);
+        uint256 g = limit - COLD_ACCESS;
+        // The limit itself: the account is deployed at its CREATE2 address.
+        (address a, bool ok) = _callWithGas(factories[factoryIdx], data, g);
+        assertTrue(ok, "the factory call failed at the minimum limit");
+        assertEq(a, _create2Address(factories[factoryIdx], salt, init), "no account at the minimum limit");
+        assertEq(a.code, runtime, "the account's code at the minimum limit");
+        // One gas less: the creation fails, the factory returns address 0 and does not revert, nothing is deployed.
+        address f2 = _create(_initcode("factory"));
+        (address b, bool ok2) = _callWithGas(f2, data, g - 1);
+        assertTrue(ok2, "the factory reverted below the minimum limit");
+        assertEq(b, address(0), "an account was created one gas below the minimum limit");
+        assertEq(_create2Address(f2, salt, init).code.length, 0, "code at the address one gas below the minimum limit");
+    }
+
+    function test_deployFrameMinimumLimitOfTheClaimAccount() public {
+        assertEq(MIN_LIMIT_CLAIM - COLD_ACCESS, 42_340);
+        _minimumLimit(abi.encodePacked(_initcode("mldsa65"), KEY_A), _claimRuntime(VERIFIER_65, KEY_A), MIN_LIMIT_CLAIM, 0);
+    }
+
+    function test_deployFrameMinimumLimitOfTheNoClaimAccount() public {
+        assertEq(MIN_LIMIT_NOCLAIM - COLD_ACCESS, 33_919);
+        _minimumLimit(_initcode("noclaim"), _noClaimRuntime(), MIN_LIMIT_NOCLAIM, 2);
+    }
+
+    /// The gas the frame uses is not a limit that works: with 44,790 and 36,500 the creation fails with address 0 and the factory does not revert (the deploy frame succeeds with no code at the address).
+    function test_theGasUsedIsNotAWorkingLimit() public {
+        bytes memory init65 = abi.encodePacked(_initcode("mldsa65"), KEY_A);
+        (address a, bool ok) = _callWithGas(factories[1], abi.encodePacked(keccak256("used"), init65), 44_790 - COLD_ACCESS);
+        assertTrue(ok);
+        assertEq(a, address(0), "claim: created at the gas used");
+        (address b, bool ok2) = _callWithGas(factories[2], abi.encodePacked(keccak256("used"), _initcode("noclaim")), 36_500 - COLD_ACCESS);
+        assertTrue(ok2);
+        assertEq(b, address(0), "no claim: created at the gas used");
+    }
+
+    // ---- the account's constructor runs in the deploy frame too: its executed path has no banned opcode ----
+
+    /// Follows the constructor from byte 0: a push sets the jump target, a JUMPI is taken (the creation argument has the right length), RETURN ends it. Bytes never reached (the INVALID after RETURN, the REVERT on the refusing branch) are not on the path.
+    function _executedPath(bytes memory code) internal pure returns (uint8[] memory path) {
+        uint8[] memory tmp = new uint8[](code.length);
+        uint256 n;
+        uint256 pc;
+        uint256 target;
+        while (true) {
+            require(pc < code.length, "the path runs off the end");
+            uint8 op = uint8(code[pc]);
+            tmp[n++] = op;
+            require(n <= code.length, "a loop");
+            if (op >= 0x60 && op <= 0x7f) {
+                uint256 len = op - 0x5f;
+                target = 0;
+                for (uint256 i; i < len; ++i) target = (target << 8) | uint8(code[pc + 1 + i]);
+                pc += 1 + len;
+            } else if (op == 0x57) {
+                pc = target;
+                require(uint8(code[pc]) == 0x5b, "a jump to a byte that is not a JUMPDEST");
+            } else if (op == 0xf3) {
+                break;
+            } else {
+                ++pc;
+            }
+        }
+        path = new uint8[](n);
+        for (uint256 i; i < n; ++i) path[i] = tmp[i];
+    }
+
+    function _isBannedInDeployFrame(uint8 op) internal pure returns (bool) {
+        // EIP-8141's banned list, GAS, the storage opcodes, the account reads, creation, calls, INVALID, REVERT and SELFDESTRUCT.
+        uint8[27] memory banned = [
+            0x3a, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x48, 0x4a, 0x4b, 0x5a, 0xf0, 0xf5, 0xf6, 0xfe, 0xff, 0x31,
+            0x47, 0x55, 0x54, 0xf1, 0xf2, 0xf4, 0xfa, 0xfd, 0x3b, 0x3f
+        ];
+        for (uint256 i; i < banned.length; ++i) {
+            if (banned[i] == op) return true;
+        }
+        return false;
+    }
+
+    function test_constructorsExecutedPathHasNoBannedOpcode() public view {
+        bytes[3] memory inits = [_initcode("mldsa65"), _initcode("mldsa87"), _initcode("noclaim")];
+        uint256[3] memory runtimeLens = [uint256(50), 50, 9];
+        for (uint256 k; k < 3; ++k) {
+            // The creation code in the vector file is the constructor, then the runtime code; the claim accounts take the key hash after it.
+            bytes memory ctorAndRuntime = inits[k];
+            uint8[] memory path = _executedPath(ctorAndRuntime);
+            assertEq(path[path.length - 1], 0xf3, "the path does not end in RETURN");
+            bool jumped;
+            for (uint256 i; i < path.length; ++i) {
+                assertFalse(_isBannedInDeployFrame(path[i]), string.concat("a banned opcode on the executed path: ", vm.toString(uint256(path[i]))));
+                if (path[i] == 0x57) jumped = true;
+            }
+            assertTrue(jumped, "the length check's jump is on the path");
+            // The INVALID byte after RETURN is not on the path, and nothing but the runtime code follows it.
+            uint256 ret = ctorAndRuntime.length - runtimeLens[k] - 1;
+            assertEq(uint8(ctorAndRuntime[ret]), 0xfe, "the byte before the runtime code");
+            assertEq(uint8(ctorAndRuntime[ret - 1]), 0xf3, "RETURN before it");
+        }
+    }
+
+    /// The check sees a banned opcode that is on the path: a GAS read placed right after the no-claim constructor's JUMPDEST (byte 10).
+    function test_constructorPathCheckSeesABannedOpcode() public view {
+        bytes memory init = _initcode("noclaim");
+        assertEq(uint8(init[10]), 0x5b, "the JUMPDEST");
+        bytes memory bad = new bytes(init.length + 1);
+        for (uint256 i; i < bad.length; ++i) {
+            bad[i] = i <= 10 ? init[i] : (i == 11 ? bytes1(0x5a) : init[i - 1]);
+        }
+        uint8[] memory path = _executedPath(bad);
+        bool found;
+        for (uint256 i; i < path.length; ++i) {
+            if (_isBannedInDeployFrame(path[i])) found = true;
+        }
+        assertTrue(found, "the check did not see GAS");
     }
 }
 
