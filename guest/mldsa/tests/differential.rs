@@ -4,7 +4,7 @@
 mod common;
 use common::*;
 use fips204::traits::{SerDes, Verifier};
-use ostia_mldsa::{run, Settings, ADDR_MLDSA44};
+use ostia_mldsa::{run, Settings, ADDR_MLDSA44, ADDR_MLDSA65};
 
 /// fips204's answer for the EIP-8355 input (empty context); false for anything shorter than the fixed part.
 fn second(addr: u8, input: &[u8]) -> bool {
@@ -19,8 +19,16 @@ fn second(addr: u8, input: &[u8]) -> bool {
         PublicKey::try_from_bytes(pk)
             .map(|k| k.verify(&input[fixed..], &sig, b""))
             .unwrap_or(false)
-    } else {
+    } else if addr == ADDR_MLDSA65 {
         use fips204::ml_dsa_65::{PublicKey, PK_LEN, SIG_LEN};
+        let pk: [u8; PK_LEN] = input[..PK_LEN].try_into().unwrap();
+        let sig: [u8; SIG_LEN] = input[PK_LEN..PK_LEN + SIG_LEN].try_into().unwrap();
+        PublicKey::try_from_bytes(pk)
+            .map(|k| k.verify(&input[fixed..], &sig, b""))
+            .unwrap_or(false)
+    } else {
+        use fips204::ml_dsa_87::{PublicKey, PK_LEN, SIG_LEN};
+        assert_eq!((PK_LEN, SIG_LEN), (2592, 4627));
         let pk: [u8; PK_LEN] = input[..PK_LEN].try_into().unwrap();
         let sig: [u8; SIG_LEN] = input[PK_LEN..PK_LEN + SIG_LEN].try_into().unwrap();
         PublicKey::try_from_bytes(pk)
@@ -73,7 +81,7 @@ fn both_implementations_agree_on_the_vector_file_and_on_mutations() {
         }
     }
     assert!(
-        valid_seen >= 20 && mutated >= 100,
+        valid_seen >= 30 && mutated >= 150,
         "{valid_seen} valid, {mutated} mutated"
     );
 }

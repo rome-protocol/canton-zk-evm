@@ -53,5 +53,6 @@ pub fn settings_from_config(config: &Value) -> Result<Option<Settings>, ConfigEr
         base44: get("base44")?,
         base65: get("base65")?,
         per_word: get("perWord")?,
+        l87: None,
     }))
 }

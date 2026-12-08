@@ -6,9 +6,15 @@
 #      hash are the same;
 #   3. a block at T-1: the three addresses are still plain accounts, in a call and in a transaction, and every vector's call costs what a call to 0x15 costs
 #      (all cold, nothing warm);
-#   4. a block at T (the block time is the switch): every vector of the core crate's file gives its word, its gas is the least that passes (one less fails the call)
-#      and the call costs exactly its gas plus the warm access, 0x14 is not served, and a transaction in that block gets the same answer;
-#   5. a genesis with a partial ostiaMlDsa stops the node at its start.
+#   4. a block at T (the block time is the switch): every vector of 0x12 and 0x13 in the core crate's file gives its word, its gas is the least that passes
+#      (one less fails the call) and the call costs exactly its gas plus the warm access, 0x14 is not served (its vectors meet a plain account), and a transaction
+#      in that block gets the same answer;
+#   5. time87 and base87 are added (T87 above T) and the node restarts on the old data: the head and the genesis hash are the same, and 0x14 is still a plain
+#      account at the head and in a block at T87-1, in a call and in a transaction;
+#   6. a block at T87: every vector of all three addresses gives its word and its gas, and a transaction in that block gets the answer of a valid -87 signature;
+#      the same after a restart;
+#   7. a genesis with a partial ostiaMlDsa, with time87 and no base87, with base87 and no time87, or with time87 below time stops the node at its start.
+# Every start goes through launch.sh and network/reth/check.sh, which fails unless the node runs with peer discovery off and no peers (the flags of the hard rule).
 # Needs Docker, curl, jq and Python 3 with the packages in demo/requirements.txt (eth-account, websockets): PYTHON names that Python.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -28,6 +34,7 @@ VECTORS=${VECTORS:-$HERE/../../guest/mldsa/vectors/mldsa.json}
 have=$(sha256sum "$VECTORS" | cut -d' ' -f1)
 [ "$have" = "$MLDSA_VECTORS_SHA256" ] || { echo "FAIL: $VECTORS is not the file PINS records (MLDSA_VECTORS_SHA256): $have" >&2; exit 1; }
 T=2000
+T87=3000
 
 cleanup() {
   local status=$?
@@ -93,14 +100,60 @@ chain vectors "$VECTORS" active
 CZE_STATE_DIR=$STATE/reth "$WORK/repo/network/reth/stop.sh" --keep-data
 launch CZE_RESUME=1
 chain vectors "$VECTORS" active
+HEAD2=$(rpc eth_getBlockByNumber '"latest",false' | jq -r '.number + " " + .hash')
 
-echo "--- 5. a partial ostiaMlDsa stops the node"
+echo "--- 5. time87 and base87 are added and the node restarts on the old data"
 CZE_STATE_DIR=$STATE/reth "$WORK/repo/network/reth/stop.sh" --keep-data
-jq '.config.ostiaMlDsa |= del(.perWord)' "$STATE/reth/genesis.json" > "$WORK/g.json" && cp "$WORK/g.json" "$STATE/reth/genesis.json"
-CZE_STATE_DIR=$STATE/reth CZE_PERSIST=1 CZE_RESUME=1 "$WORK/repo/network/reth/launch.sh" >/dev/null
-sleep 8
-[ "$(docker inspect -f '{{.State.Running}}' "$RETH_CONTAINER")" = false ] || fail "the node runs on a partial ostiaMlDsa"
-# Read the logs first: under pipefail, `docker logs | grep -q` fails when grep stops at its first match and docker logs is cut off.
-STOP_LOGS=$(docker logs "$RETH_CONTAINER" 2>&1) || true
-grep -q 'ostiaMlDsa' <<<"$STOP_LOGS" || fail "the node's stop does not name ostiaMlDsa"
+chain add-level87 "$STATE/reth/genesis.json" "$T87"
+launch CZE_RESUME=1
+[ "$(rpc eth_getBlockByNumber '"0x0",false' | jq -r .hash)" = "$GEN" ] || fail "the genesis hash changed with time87"
+[ "$(rpc eth_getBlockByNumber '"latest",false' | jq -r '.number + " " + .hash')" = "$HEAD2" ] || fail "the head changed with time87"
+chain vectors "$VECTORS" active
+D14=$("$PY" -c 'import sys; sys.path.insert(0, sys.argv[1]); import probe; print(probe.calldata(0x14, 10_000_000, bytes(8000)).hex())' "$HERE")
+chain build "$STATE" $((T87 - 1)) "$D14" | tee "$WORK/b3.txt"
+grep -qE 'slots \(success, return size, word, gas\) \[1, 0, 0, [0-9]+\]' "$WORK/b3.txt" || fail "0x14 was not a plain account in a transaction at T87-1"
+chain vectors "$VECTORS" active
+
+echo "--- 6. a block at T87: 0x14 is served"
+# A valid -87 vector of 32 bytes goes in as a transaction in the block at T87.
+TX87=$("$PY" - "$VECTORS" "$HERE" <<'PY'
+import json, sys
+sys.path.insert(0, sys.argv[2]); import probe
+doc = json.load(open(sys.argv[1]))
+v = next(v for v in doc["vectors"] if v["addr"] == "0x14" and v["output"].endswith("1") and len(v["input"]) // 2 == 7219 + 32)
+print(probe.calldata(0x14, 1_000_000, bytes.fromhex(v["input"])).hex())
+PY
+)
+chain build "$STATE" "$T87" "$TX87" | tee "$WORK/b4.txt"
+grep -qE 'slots \(success, return size, word, gas\) \[1, 32, 1, [0-9]+\]' "$WORK/b4.txt" || fail "0x14 did not answer a valid signature in a transaction at T87"
+chain vectors "$VECTORS" active87
+CZE_STATE_DIR=$STATE/reth "$WORK/repo/network/reth/stop.sh" --keep-data
+launch CZE_RESUME=1
+chain vectors "$VECTORS" active87
+
+# A genesis the node must refuse at its start: the file is edited, the node is started on it and must stop, naming ostiaMlDsa.
+refused() { # what the genesis has
+  CZE_STATE_DIR=$STATE/reth CZE_PERSIST=1 CZE_RESUME=1 "$WORK/repo/network/reth/launch.sh" >/dev/null
+  sleep 8
+  [ "$(docker inspect -f '{{.State.Running}}' "$RETH_CONTAINER")" = false ] || fail "the node runs on $1"
+  # Read the logs first: under pipefail, `docker logs | grep -q` fails when grep stops at its first match and docker logs is cut off.
+  STOP_LOGS=$(docker logs "$RETH_CONTAINER" 2>&1) || true
+  grep -q 'ostiaMlDsa' <<<"$STOP_LOGS" || fail "the node's stop on $1 does not name ostiaMlDsa"
+  CZE_STATE_DIR=$STATE/reth "$WORK/repo/network/reth/stop.sh" --keep-data
+}
+cp "$STATE/reth/genesis.json" "$WORK/genesis.good.json"
+
+echo "--- 7. a partial ostiaMlDsa, a level alone, or a level before the time stops the node"
+CZE_STATE_DIR=$STATE/reth "$WORK/repo/network/reth/stop.sh" --keep-data
+chain drop-key "$STATE/reth/genesis.json" perWord
+refused "an ostiaMlDsa without perWord"
+cp "$WORK/genesis.good.json" "$STATE/reth/genesis.json"
+chain drop-key "$STATE/reth/genesis.json" base87
+refused "a time87 without base87"
+cp "$WORK/genesis.good.json" "$STATE/reth/genesis.json"
+chain drop-key "$STATE/reth/genesis.json" time87
+refused "a base87 without time87"
+cp "$WORK/genesis.good.json" "$STATE/reth/genesis.json"
+chain add-level87 "$STATE/reth/genesis.json" $((T - 1))
+refused "a time87 below time"
 echo "ok: node chain test"

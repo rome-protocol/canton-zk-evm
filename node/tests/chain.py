@@ -4,12 +4,16 @@
   genesis <state>                 the chain's genesis (network/genesis.json) plus a funded key ($state/funding.key, never printed) and the probe contract
                                   (tests/probe.py) at PROBE. Written to $state/genesis.json.
   add-field <genesis> <time>      adds the chain config's ostiaMlDsa to a genesis file in place (the node reads it at its start).
+  add-level87 <genesis> <time87> [base87]
+                                  adds time87 and base87 (the file's own, unless given) to the ostiaMlDsa that is there, which is how 0x14 is switched on.
+  drop-key <genesis> <key>        takes one key out of ostiaMlDsa (for the node's refusal tests).
   build <state> <time> [call]     one block at exactly that time (testing_buildBlockV1, engine_newPayloadV4, engine_forkchoiceUpdatedV3): empty, or holding one
                                   transaction of the funded key to the probe with this calldata (hex). Prints the probe's four storage slots after it.
   call <block> <calldata-hex>     eth_call of the probe at a block ('latest' or a number); prints the four words as hex, one per line.
-  vectors <file> active|inactive  replays a vectors file (the core crate's) through the probe at the latest block. active: every vector gives its word, its gas is
-                                  the least that passes (one less fails the call), and 0x14 is not served. inactive: 0x12, 0x13 and 0x14 are plain accounts
-                                  (the call succeeds and returns nothing).
+  vectors <file> active|active87|inactive
+                                  replays a vectors file (the core crate's) through the probe at the latest block. active: every vector of 0x12 and 0x13 gives its
+                                  word, its gas is the least that passes (one less fails the call), and 0x14 is not served (a plain account). active87: the same
+                                  for all three. inactive: 0x12, 0x13 and 0x14 are plain accounts (the call succeeds and returns nothing).
 Needs eth-account and websockets (demo/requirements.txt).
 """
 import importlib.util, json, os, secrets, sys
@@ -35,6 +39,7 @@ mb = load(ROOT / "prover" / "make-block.py", "make_block")
 HTTP, ENGINE = mb.HTTP, mb.ENGINE
 PROBE = "0x00000000000000000000000000000000000a11ce"
 SETTINGS = {"base44": 39168, "base65": 65720, "perWord": 42}   # the provisional gas of the design; the vectors file holds the same
+BASE87 = 112000                                                 # ML-DSA-87's, which comes with time87 and only then
 
 
 def key_of(state: Path) -> str:
@@ -61,6 +66,20 @@ def add_field(path: Path, time: int) -> None:
     g["config"]["ostiaMlDsa"] = {"time": time, **SETTINGS}
     path.write_text(json.dumps(g, indent=2))
     print(f"ostiaMlDsa.time = {time} in {path}")
+
+
+def add_level87(path: Path, time87: int, base87: int) -> None:
+    g = json.loads(path.read_text())
+    g["config"]["ostiaMlDsa"].update({"time87": time87, "base87": base87})
+    path.write_text(json.dumps(g, indent=2))
+    print(f"ostiaMlDsa.time87 = {time87}, base87 = {base87} in {path}")
+
+
+def drop_key(path: Path, key: str) -> None:
+    g = json.loads(path.read_text())
+    del g["config"]["ostiaMlDsa"][key]
+    path.write_text(json.dumps(g, indent=2))
+    print(f"ostiaMlDsa.{key} taken out of {path}")
 
 
 def build(state: Path, time: int, calldata: str | None) -> None:
@@ -109,6 +128,7 @@ COLD, WARM = 2600, 100   # EIP-2929: the call's access cost to an account that i
 def vectors(path: Path, mode: str) -> None:
     """The probe's gas reading is a constant plus the call's cost. A call to 0x15 (a plain, cold account) gives the constant plus COLD, so a precompile that
     is served costs (its gas + WARM - COLD) more than that, and one that is not served costs the same."""
+    assert mode in ("active", "active87", "inactive"), mode
     doc = json.loads(path.read_text())
     n = 0
     for i, v in enumerate(doc["vectors"]):
@@ -116,7 +136,8 @@ def vectors(path: Path, mode: str) -> None:
         label = f"vector {i} (0x{addr:x}, {len(data)} bytes)"
         ok, size, spent, word = probe_call(addr, 10_000_000, data)
         plain = int(probe_call(0x15, 10_000_000, data)[2], 16)
-        if mode == "inactive":
+        served = mode == "active87" or (mode == "active" and addr != 0x14)
+        if not served:
             assert (int(ok, 16), int(size, 16), int(word, 16)) == (1, 0, 0), f"{label}: not a plain account: {ok} {size} {word}"
             assert int(spent, 16) == plain, f"{label}: costs {int(spent, 16)}, a plain account costs {plain}: the address is not a plain cold account"
         else:
@@ -126,7 +147,9 @@ def vectors(path: Path, mode: str) -> None:
             assert probe_call(addr, gas - 1, data)[0] == "0" * 64, f"{label}: the call with {gas - 1} gas passes"
         n += 1
     for addr in (0x14, 0x15):
-        ok, size, spent, word = probe_call(addr, 1_000_000, b"\x01" * 5300)
+        if addr == 0x14 and mode == "active87":
+            continue
+        ok, size, spent, word = probe_call(addr, 1_000_000, b"\x01" * 7300)
         assert (int(ok, 16), int(size, 16), int(word, 16)) == (1, 0, 0), f"0x{addr:x} is not a plain account"
     print(f"ok: {n} vectors, {mode}")
 
@@ -137,6 +160,10 @@ if __name__ == "__main__":
         genesis(Path(a[1]))
     elif a[:1] == ["add-field"]:
         add_field(Path(a[1]), int(a[2]))
+    elif a[:1] == ["add-level87"]:
+        add_level87(Path(a[1]), int(a[2]), int(a[3]) if len(a) > 3 else BASE87)
+    elif a[:1] == ["drop-key"]:
+        drop_key(Path(a[1]), a[2])
     elif a[:1] == ["build"]:
         build(Path(a[1]), int(a[2]), a[3] if len(a) > 3 else None)
     elif a[:1] == ["call"]:
