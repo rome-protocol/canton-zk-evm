@@ -369,13 +369,14 @@ theorem header_at_spec (b : Slice Std.U8) (p limit : Std.Usize) (hl : limit.val 
             rw [size_post, UScalar.cast_val_eq, i_post]
             apply Nat.mod_eq_of_lt
             rcases System.Platform.numBits_eq with h | h <;> simp [UScalarTy.numBits, h] <;> omega
-          have hsz8 : size.val ≤ 8 := by omega
           case h1 =>
+            have hsz8 : size.val ≤ 8 := by omega
             have hlt2 : i1 < i2 := by assumption
             have hlt2' : i1.val < i2.val := by simpa [UScalar.lt_equiv] using hlt2
             simp [hdl, hA, hB, hC, hav, hsizev]
             omega
           case h2 =>
+            have hsz8 : size.val ≤ 8 := by omega
             have hnlt : ¬ i1 < i2 := by assumption
             have hnlt' : ¬ i1.val < i2.val := by simpa [UScalar.lt_equiv] using hnlt
             have hp' : p.val + 1 + size.val ≤ b.length := by omega
@@ -384,8 +385,7 @@ theorem header_at_spec (b : Slice Std.U8) (p limit : Std.Usize) (hl : limit.val 
             step*
             have hgt : first > 191#u8 ↔ 191 < first.val := by simp [UScalar.lt_equiv]
             simp [hdl, hA, hB, hC, hav, hsizev, hlen, hgt]
-            trace_state
-            sorry
+            refine ⟨by omega, by omega, by rw [hsizev]⟩
         · have h3 : ¬ first ≤ 191#u8 := by simpa [UScalar.le_equiv] using hC
           simp only [h3, if_false]
           by_cases hD : first.val ≥ 248
@@ -397,13 +397,14 @@ theorem header_at_spec (b : Slice Std.U8) (p limit : Std.Usize) (hl : limit.val 
               rw [size_post, UScalar.cast_val_eq, i_post]
               apply Nat.mod_eq_of_lt
               rcases System.Platform.numBits_eq with h | h <;> simp [UScalarTy.numBits, h] <;> omega
-            have hsz8 : size.val ≤ 8 := by omega
             case h1 =>
+              have hsz8 : size.val ≤ 8 := by omega
               have hlt2 : i1 < i2 := by assumption
               have hlt2' : i1.val < i2.val := by simpa [UScalar.lt_equiv] using hlt2
               simp [hdl, hA, hB, hC, hD, hav, hsizev]
               omega
             case h2 =>
+              have hsz8 : size.val ≤ 8 := by omega
               have hnlt : ¬ i1 < i2 := by assumption
               have hnlt' : ¬ i1.val < i2.val := by simpa [UScalar.lt_equiv] using hnlt
               have hp' : p.val + 1 + size.val ≤ b.length := by omega
@@ -412,8 +413,7 @@ theorem header_at_spec (b : Slice Std.U8) (p limit : Std.Usize) (hl : limit.val 
               step*
               have hgt : first > 191#u8 ↔ 191 < first.val := by simp [UScalar.lt_equiv]
               simp [hdl, hA, hB, hC, hD, hav, hsizev, hlen, hgt]
-              trace_state
-              sorry
+              refine ⟨by omega, by omega, by omega, by rw [hsizev]⟩
           · have h4 : ¬ first ≥ 248#u8 := by simpa [UScalar.le_equiv] using hD
             simp only [h4, if_false]
             step*
@@ -431,6 +431,14 @@ theorem encStr_nonsingle (s : List Nat) (h : s.length ≠ 1) : encStr s = lenHea
   | [x] => exact absurd rfl h
   | a :: b :: t => simp [encStr]
 
+theorem usize_lt (x : Std.Usize) : x.val < 2 ^ 64 := by
+  have := x.hBounds
+  rcases System.Platform.numBits_eq with h | h <;> simp [UScalarTy.numBits, h] at this ⊢ <;> omega
+
+theorem cast_u64_usize (x : Std.Usize) : (UScalar.cast .U64 x).val = x.val := by
+  rw [UScalar.cast_val_eq]
+  exact Nat.mod_eq_of_lt (by simpa [UScalarTy.U64_numBits_eq] using usize_lt x)
+
 theorem with_length_spec (short : Std.U8) (payload : Slice Std.U8) (hs : short.val = 128 ∨ short.val = 192)
     (hlen : payload.length + 9 ≤ Std.Usize.max) :
     rlp.with_length short payload ⦃ v => bs v.val = lenHeader short.val payload.length ++ bs payload.val ⦄ := by
@@ -438,11 +446,18 @@ theorem with_length_spec (short : Std.U8) (payload : Slice Std.U8) (hs : short.v
   by_cases h56 : payload.length < 56
   · have h1 : Slice.len payload < 56#usize := by simp [Slice.len, UScalar.lt_equiv, h56]
     simp only [h1, if_true]
+    step as ⟨x, x_post⟩
+    have hx : x.val = payload.length := by
+      rw [x_post, UScalar.cast_val_eq]
+      simp only [Slice.len_val, UScalarTy.U8_numBits_eq]
+      exact Nat.mod_eq_of_lt (by omega)
     step*
     trace_state
     sorry
   · have h1 : ¬ Slice.len payload < 56#usize := by simp [Slice.len, UScalar.lt_equiv, h56]
     simp only [h1, if_false]
+    step as ⟨n64, n64_post⟩
+    have hn64 : n64.val = payload.length := by rw [n64_post, cast_u64_usize]; simp [Slice.len_val]
     step*
     trace_state
     sorry
