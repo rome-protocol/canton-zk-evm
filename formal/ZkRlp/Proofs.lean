@@ -68,7 +68,7 @@ theorem same_loop_spec (a b : Slice Std.U8) (hl : a.length = b.length) :
         have hta : a.val.take a.length = a.val := by simp
         have htb : b.val.take a.length = b.val := by rw [hl]; simp
         rw [hta, htb] at he
-        exact he
+        simpa [heq] using he
     · have hf : eq = false := by simpa using heq
       simp only [hf, Bool.false_eq_true, if_false, WP.spec_ok] at he ⊢
       constructor
@@ -135,13 +135,50 @@ theorem be_bytes_spec (n : Std.U64) : rlp.be_bytes n ⦃ v => bs v.val = be n.va
         simp [byte_post, i1_post, i_post, hpl, UScalarTy.U8_numBits_eq]
       have hstep := be_step n.val (8 - k.val) (by omega)
       have hE : 8 - k.val - 1 = 8 - (k.val + 1) := by omega
-      have hout : out.val.length = 0 → out.val = [] := List.eq_nil_of_length_eq_zero
-      have hnew : ∀ (out1 : alloc.vec.Vec Std.U8), out1.val = out.val ++ [byte] → val (bs out1.val) = n.val / 256 ^ (8 - (k.val + 1)) := by
+      have hb256 : byte.val < 256 := by have := UScalar.hBounds byte; simpa using this
+      have hnew : ∀ (out1 : alloc.vec.Vec Std.U8), out1.val = out.val ++ [byte] →
+          val (bs out1.val) = n.val / 256 ^ (8 - (k.val + 1)) := by
         intro out1 h1
-        rw [h1, bs_append, val_append, hv, ← hE]
-        simp [bs]
-        omega
-      sorry
+        have e : bs [byte] = [byte.val] := rfl
+        rw [h1, bs_append, e, val_append, hv, hbyte, ← hE]
+        exact hstep.symm
+      have hfin : ∀ (out1 : alloc.vec.Vec Std.U8) (place1 : Std.U64) (k1 : Std.U32), out1.val = out.val ++ [byte] →
+          place1.val = place.val / 256 → k1.val = k.val + 1 → (out.val = [] → byte.val ≠ 0) →
+          (k1.val ≤ 8 ∧ place1.val = 256 ^ (8 - k1.val) / 256 ∧ Bytes (bs out1.val) ∧ (bs out1.val).head? ≠ some 0 ∧
+            val (bs out1.val) = n.val / 256 ^ (8 - k1.val) ∧ out1.length ≤ k1.val) := by
+        intro out1 place1 k1 h1 hp1 hk1 hz
+        refine ⟨by omega, ?_, ?_, ?_, ?_, ?_⟩
+        · rw [hp1, hk1, hpl, hE]
+        · rw [h1, bs_append]
+          intro d hd
+          simp only [List.mem_append, bs, List.mem_map] at hd
+          rcases hd with ⟨x, hx, rfl⟩ | hd
+          · exact hb _ (by simp only [bs, List.mem_map]; exact ⟨x, hx, rfl⟩)
+          · simp at hd; omega
+        · rw [h1, bs_append]
+          by_cases hn0 : out.val = []
+          · simp [hn0, bs]; exact hz hn0
+          · rw [List.head?_append_of_ne_nil]
+            · exact hh
+            · simpa [bs] using hn0
+        · rw [hk1]; exact hnew out1 h1
+        · rw [h1, hk1]; simp [Slice.length, alloc.vec.Vec.length] at hlen ⊢; omega
+      by_cases hbe : b = true
+      · have h0 : out.length = 0 := (Iff.of_eq b_post).mp hbe
+        have hnil : out.val = [] := List.eq_nil_of_length_eq_zero h0
+        simp only [hbe, if_true]
+        by_cases hz : (byte != 0#u8) = true
+        · simp only [hz, if_true]
+          step*
+          refine ⟨hfin out1 place1 k1 out1_post place1_post k1_post (fun _ => ?_), by omega⟩
+          intro h; apply (by simpa using hz : ¬ byte = 0#u8); sorry
+        · have hz' : byte = 0#u8 := by simpa using hz
+          simp only [hz, if_false]
+          step*
+          sorry
+      · simp only [hbe, if_false]
+        step*
+        sorry
     · have hk8 : ¬ k < 8#u32 := by simp [UScalar.lt_equiv]; omega
       simp only [hk8, if_false, WP.spec_ok]
       have hk' : k.val = 8 := by omega
