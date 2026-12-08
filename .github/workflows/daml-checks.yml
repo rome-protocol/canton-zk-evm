@@ -28,15 +28,15 @@ jobs:
         run: python3 -I -W ignore daml/lint/gate_test.py
       - name: Shellcheck the lint script
         run: shellcheck daml/lint/run.sh
-      - name: Build the pinned daml-lint from its crate file
+      - name: Build the pinned daml-lint from its source archive
         run: |
           . ./PINS
           # Outside the checkout, so that rust-toolchain.toml of this repository does not pick the toolchain.
           cd "$RUNNER_TEMP"
-          curl -SLf --retry 3 -A "Under the Ticker rome@romeprotocol.com" -o daml-lint.crate "https://static.crates.io/crates/daml-lint/daml-lint-${DAML_LINT_VERSION}.crate"
-          echo "$DAML_LINT_CRATE_SHA256  daml-lint.crate" | sha256sum -c -
+          curl -SLf --retry 3 -A "Rome Protocol rome@romeprotocol.com" -o daml-lint.tar.gz "https://github.com/OpenZeppelin/daml-lint/archive/${DAML_LINT_COMMIT}.tar.gz"
+          echo "$DAML_LINT_SRC_SHA256  daml-lint.tar.gz" | sha256sum -c -
           mkdir daml-lint-src
-          tar xzf daml-lint.crate -C daml-lint-src --strip-components 1
+          tar xzf daml-lint.tar.gz -C daml-lint-src --strip-components 1
           cargo install --locked --path daml-lint-src --root "$RUNNER_TEMP/daml-lint"
           "$RUNNER_TEMP/daml-lint/bin/daml-lint" --version
       - name: daml-lint over the deployed Daml source
@@ -149,7 +149,7 @@ jobs:
         shell: bash
         run: |
           . ./PINS
-          curl -SLf --retry 3 -A "Under the Ticker rome@romeprotocol.com" -o "$RUNNER_TEMP/daml-analyzer.jar" "https://github.com/Certora/daml-analyzer/releases/download/v${DAML_ANALYZER_VERSION}/daml-analyzer-${DAML_ANALYZER_VERSION}.jar"
+          curl -SLf --retry 3 -A "Rome Protocol rome@romeprotocol.com" -o "$RUNNER_TEMP/daml-analyzer.jar" "https://github.com/Certora/daml-analyzer/releases/download/v${DAML_ANALYZER_VERSION}/daml-analyzer-${DAML_ANALYZER_VERSION}.jar"
           echo "$DAML_ANALYZER_JAR_SHA256  $RUNNER_TEMP/daml-analyzer.jar" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/analyzer"
           if java -Xss4m -jar "$RUNNER_TEMP/daml-analyzer.jar" daml/dist/canton-zk-evm-stub.dar daml-seat/dist/ostia-seat-stub.dar apps/twin/dist/ostia-twin-0.1.0.dar apps/twin/dist/ostia-twin-0.2.0.dar apps/otc/dist/otc-venue.dar -o "$RUNNER_TEMP/analyzer" > "$RUNNER_TEMP/analyzer/run.log" 2>&1; then

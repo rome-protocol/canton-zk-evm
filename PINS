@@ -170,10 +170,10 @@ PACKAGE_ID_V0_5_0=191b0f83dec1a72187ba273f31404c2b65360c69531543be3c6899fbf7319d
 SEAT_SOURCE=765e847f35fbb9b0ff6bd97538ed2ba17800ea91
 PACKAGE_ID_SEAT=9a556d36e5800353941af6b95f85300ccda840c7fa4ccfb95dbdf7bc086cf3a2
 # Static checks on the Daml source (.github/workflows/daml-checks.yml). The tools only run in CI; none of their code is in this repository.
-# daml-lint (OpenZeppelin/daml-lint, licence AGPL-3.0-only): the crate at this exact version, built with --locked from the .crate file whose SHA-256 is below
-# (crates.io lists the same checksum). 0.9.4 is the latest release; it finds the same as 0.9.3 on this source.
-DAML_LINT_VERSION=0.9.4
-DAML_LINT_CRATE_SHA256=580617b6e9aa4f8ba0f974f9bed2051f1b2cb8794663074ae9b3c1838e05cbf1
+# daml-lint (github.com/OpenZeppelin/daml-lint, licence AGPL-3.0, as its LICENSE file says; its Cargo.toml says Apache-2.0): no release or crates.io package, so
+# the source at this commit, as the archive whose SHA-256 is below, built with --locked from its Cargo.lock. (The crate named daml-lint on crates.io is another project.)
+DAML_LINT_COMMIT=cba698832991f640f0e0d8a9e2bfb683717c6024
+DAML_LINT_SRC_SHA256=ab88fda76b33ed03305a75968bb5298dee140304bd5a98bb331638014f9b98ce
 # daml-analyzer (Certora/daml-analyzer, licence Apache-2.0): the release's jar (needs Java 21), by the SHA-256 of the asset and the commit of the tag.
 DAML_ANALYZER_VERSION=0.1.4
 DAML_ANALYZER_TAG_COMMIT=ff34173f6e60ee40ebf45389fe28069bb21ab423
