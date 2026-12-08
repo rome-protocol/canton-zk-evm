@@ -186,13 +186,17 @@ theorem be_bytes_spec (n : Std.U64) : rlp.be_bytes n ⦃ v => bs v.val = be n.va
         · have hz' : byte.val = 0 := by simpa using hz
           simp only [hz, Bool.false_eq_true, if_false]
           step*
-          trace_state
-          sorry
+          have hv0 : val (bs out.val) = 0 := by rw [hnil]; simp only [bs, List.map_nil]; exact val_nil
+          refine ⟨by omega, ?_, hb, hh, ?_, by omega, by omega⟩
+          · rw [place1_post, k1_post, hpl, hE]
+          · rw [k1_post, ← hE]
+            omega
       · have hne : ¬ out.length = 0 := fun h => hbe ((Iff.of_eq b_post).mpr h)
         simp only [hbe, Bool.false_eq_true, if_false]
         step*
-        trace_state
-        sorry
+        refine hcont out1 place1 k1 out1_post place1_post k1_post (fun h0 => ?_)
+        exact absurd (by have : out.val.length = 0 := by simp [h0]
+                         exact this) hne
     · have hk8 : ¬ k < 8#u32 := by simp [UScalar.lt_equiv]; omega
       simp only [hk8, if_false, WP.spec_ok]
       have hk' : k.val = 8 := by omega
@@ -201,8 +205,13 @@ theorem be_bytes_spec (n : Std.U64) : rlp.be_bytes n ⦃ v => bs v.val = be n.va
       have h1 := be_val hb hh
       rw [hv] at h1
       exact ⟨h1.symm, by omega⟩
-  · simp
-    sorry
+  · dsimp only
+    refine ⟨by simp, by norm_num, ?_, by simp [bs], ?_, by simp⟩
+    · intro d hd; simp [bs] at hd
+    · simp only [bs, List.map_nil, val_nil]
+      symm
+      apply Nat.div_eq_of_lt
+      simpa using hn
 
 /-! ## The header of an item -/
 
@@ -220,6 +229,7 @@ def hdl (q : List Nat) (avail : Nat) : Option (Bool × Nat × Nat) :=
       else some (decide (191 < f), 1 + (if f ≤ 191 then f - 183 else f - 247), val (r.take (if f ≤ 191 then f - 183 else f - 247)))
     else some (true, 1, f - 192)
 
+set_option maxRecDepth 100000 in
 theorem header_at_loop0_spec (b : Slice Std.U8) (p size : Std.Usize) (hsz : size.val ≤ 8)
     (hp : p.val + 1 + size.val ≤ b.length) :
     rlp.header_at_loop0 b p size 0#u64 1#usize ⦃ len => len.val = val (((bs b.val).drop (p.val + 1)).take size.val) ⦄ := by
@@ -248,6 +258,7 @@ theorem header_at_loop0_spec (b : Slice Std.U8) (p size : Std.Usize) (hsz : size
       rw [hv, this]
   · simp
 
+set_option maxRecDepth 100000 in
 theorem header_at_loop1_spec (b : Slice Std.U8) (p size : Std.Usize) (hsz : size.val ≤ 8)
     (hp : p.val + 1 + size.val ≤ b.length) :
     rlp.header_at_loop1 b p size 0#u64 1#usize ⦃ len => len.val = val (((bs b.val).drop (p.val + 1)).take size.val) ⦄ := by
