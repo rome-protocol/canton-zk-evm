@@ -1,6 +1,9 @@
 -- Needs no review: the theorems about OstiaRlp/Defs.lean that ZkRlp/Challenge.lean states are proved from these. `lake comparator` builds
 -- this file only in its sandbox. Shared by the RLP proof and the MPT proof.
-import OstiaRlp.Defs
+module
+public import OstiaRlp.Defs
+public import Aeneas
+@[expose] public section
 
 namespace OstiaRlp
 
@@ -196,10 +199,62 @@ theorem decs_hd_some {b : List Nat} {l : Bool} {hl n : Nat} (h : hd b = some (l,
 
 /-! ## What a canonical header says -/
 
+theorem hdLong_facts {isList : Bool} {k : Nat} {r : List Nat} (hr : Bytes r) {l : Bool} {hl n : Nat}
+    (h : hd.hdLong isList k r = some (l, hl, n)) :
+    l = isList ∧ hl = 1 + k ∧ k ≤ r.length ∧ n = val (r.take k) ∧ 56 ≤ n ∧ be n = r.take k := by
+  unfold hd.hdLong at h
+  split_ifs at h with h1 h2 h3
+  simp only [Option.some.injEq, Prod.mk.injEq] at h
+  obtain ⟨rfl, rfl, rfl⟩ := h
+  refine ⟨rfl, rfl, by omega, rfl, by omega, ?_⟩
+  exact be_val (fun d hd' => hr d (List.mem_of_mem_take hd')) (by simpa using h2)
+
 theorem hd_header {b : List Nat} (hb : Bytes b) {l : Bool} {hl n : Nat} (h : hd b = some (l, hl, n)) :
     (hl = 0 ∧ l = false ∧ n = 1 ∧ ∃ x, b.head? = some x ∧ x < 128) ∨
-    (1 ≤ hl ∧ b.take hl = lenHeader (if l then 192 else 128) n ∧ (l = false → hl + n ≠ 0)) := by
-  sorry
+    (1 ≤ hl ∧ b.take hl = lenHeader (if l then 192 else 128) n) := by
+  cases b with
+  | nil => simp [hd] at h
+  | cons f r =>
+    have hr : Bytes r := fun d hd' => hb d (by simp [hd'])
+    simp only [hd] at h
+    split_ifs at h with h1 h2 h3 h4
+    · simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl, rfl⟩ := h
+      left; exact ⟨rfl, rfl, rfl, f, rfl, h1⟩
+    · simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl, rfl⟩ := h
+      right
+      refine ⟨le_refl _, ?_⟩
+      have : f - 128 < 56 := by omega
+      simp [lenHeader_short this]; omega
+    · obtain ⟨rfl, rfl, hk, hn, h56, hbe⟩ := hdLong_facts hr h
+      right
+      refine ⟨by omega, ?_⟩
+      have h56' : ¬ n < 56 := by omega
+      simp only [Bool.false_eq_true, if_false]
+      rw [lenHeader_long h56', hbe]
+      simp only [List.take_succ_cons, List.length_take]
+      have : min (f - 183) r.length = f - 183 := by omega
+      rw [this]
+      have : 128 + 55 + (f - 183) = f := by omega
+      rw [this]
+    · simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl, rfl⟩ := h
+      right
+      refine ⟨le_refl _, ?_⟩
+      have : f - 192 < 56 := by omega
+      simp [lenHeader_short this]; omega
+    · obtain ⟨rfl, rfl, hk, hn, h56, hbe⟩ := hdLong_facts hr h
+      right
+      refine ⟨by omega, ?_⟩
+      have h56' : ¬ n < 56 := by omega
+      simp only [if_true]
+      rw [lenHeader_long h56', hbe]
+      simp only [List.take_succ_cons, List.length_take]
+      have : min (f - 247) r.length = f - 247 := by omega
+      rw [this]
+      have : 192 + 55 + (f - 247) = f := by omega
+      rw [this]
 
 /-! ## Decoding what was encoded -/
 
@@ -277,5 +332,49 @@ theorem dec_enc {x : Item} (hf : Fits x) : dec (enc x) = some x := by
   have := decs_enc x hf []
   rw [List.append_nil, decs_nil] at this
   simp [dec, this]
+
+
+/-! ## What decodes is what was encoded -/
+
+theorem encs_of_decs : ∀ (m : Nat) (b : List Nat), b.length ≤ m → Bytes b → ∀ xs, decs b = some xs → encs xs = b := by
+  intro m
+  induction m using Nat.strong_induction_on with
+  | _ m ih =>
+    intro b hbm hb xs hx
+    cases hhd : hd b with
+    | none =>
+      rw [decs_hd_none hhd] at hx
+      split_ifs at hx with hnil
+      · simp only [Option.some.injEq] at hx; subst hx; subst hnil; simp [encs]
+    | some t =>
+      obtain ⟨l, hl, n⟩ := t
+      have hpos := hd_pos hhd
+      have hhead := hd_header hb hhd
+      have hb0 : 0 < b.length := List.length_pos_iff.mpr (by rintro rfl; simp [hd] at hhd)
+      rw [decs_hd_some hhd] at hx
+      split_ifs at hx with htr hL hbad
+      · -- a list
+        sorry
+      · sorry
+      · sorry
+
+theorem enc_of_dec {b : List Nat} (hb : Bytes b) {x : Item} (h : dec b = some x) : enc x = b := by
+  unfold dec at h
+  split at h
+  · rename_i y hy
+    simp only [Option.some.injEq] at h; subst h
+    have := encs_of_decs b.length b le_rfl hb _ hy
+    simpa [encs] using this
+  · simp at h
+
+theorem dec_some_iff {b : List Nat} (hb : Bytes b) {x : Item} (hf : Fits x) : dec b = some x ↔ enc x = b := by
+  constructor
+  · exact enc_of_dec hb
+  · rintro rfl; exact dec_enc hf
+
+theorem enc_inj {x y : Item} (hx : Fits x) (hy : Fits y) (h : enc x = enc y) : x = y := by
+  have := dec_enc hx
+  rw [h, dec_enc hy] at this
+  exact (Option.some.inj this).symm
 
 end OstiaRlp

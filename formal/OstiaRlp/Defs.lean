@@ -3,6 +3,9 @@
 -- and no Rust here. A reviewer reads these definitions against the Ethereum yellow paper's RLP (appendix B) and the RLP page of
 -- ethereum.org; the theorems about them are stated in ZkRlp/Challenge.lean and proved in OstiaRlp/Lemmas.lean. The MPT proof reuses this file.
 
+module
+@[expose] public section
+
 namespace OstiaRlp
 
 /-- An RLP item: a byte string, or a list of items. -/
