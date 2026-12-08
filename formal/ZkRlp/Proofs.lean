@@ -204,4 +204,80 @@ theorem be_bytes_spec (n : Std.U64) : rlp.be_bytes n ⦃ v => bs v.val = be n.va
   · simp
     sorry
 
+/-! ## The header of an item -/
+
+/-- The header at the front of `q`, as `rlp::header_at` reads it, over lists of numbers: `avail` is how many bytes may be read. A length is read in
+    whatever form it is written. -/
+def hdl (q : List Nat) (avail : Nat) : Option (Bool × Nat × Nat) :=
+  match q with
+  | [] => none
+  | f :: r =>
+    if avail = 0 then none
+    else if f < 128 then some (false, 0, 1)
+    else if f ≤ 183 then some (false, 1, f - 128)
+    else if f ≤ 191 ∨ 248 ≤ f then
+      if 8 < (if f ≤ 191 then f - 183 else f - 247) ∨ avail < 1 + (if f ≤ 191 then f - 183 else f - 247) then none
+      else some (decide (191 < f), 1 + (if f ≤ 191 then f - 183 else f - 247), val (r.take (if f ≤ 191 then f - 183 else f - 247)))
+    else some (true, 1, f - 192)
+
+theorem header_at_loop0_spec (b : Slice Std.U8) (p size : Std.Usize) (hsz : size.val ≤ 8)
+    (hp : p.val + 1 + size.val ≤ b.length) :
+    rlp.header_at_loop0 b p size 0#u64 1#usize ⦃ len => len.val = val (((bs b.val).drop (p.val + 1)).take size.val) ⦄ := by
+  unfold rlp.header_at_loop0
+  apply loop.spec_decr_nat (fun x : Std.U64 × Std.Usize => size.val + 1 - x.2.val)
+    (fun x => 1 ≤ x.2.val ∧ x.2.val ≤ size.val + 1 ∧
+      x.1.val = val (((bs b.val).drop (p.val + 1)).take (x.2.val - 1)) ∧ x.1.val < 256 ^ (x.2.val - 1))
+  · rintro ⟨len, i⟩ ⟨hi1, hi2, hv, hlt⟩
+    simp only at hi1 hi2 hv hlt
+    unfold rlp.header_at_loop0.body
+    by_cases hle : i.val ≤ size.val
+    · have hle' : i ≤ size := by simpa [UScalar.le_equiv] using hle
+      simp only [hle', if_true]
+      obtain ⟨j, hj⟩ : ∃ j, i.val = j + 1 := ⟨i.val - 1, by omega⟩
+      have h7 : 256 ^ (i.val - 1) ≤ 256 ^ 7 := Nat.pow_le_pow_right (by norm_num) (by omega)
+      have hmul : len.val * 256 + 255 ≤ Std.U64.max := by
+        have : len.val * 256 + 255 < 256 ^ 8 := by
+          have : (256 ^ 7 : Nat) * 256 = 256 ^ 8 := by norm_num
+          nlinarith
+        have h64 : (256 ^ 8 : Nat) = 2 ^ 64 := by norm_num
+        simp [Std.U64.max]; omega
+      have hlenb : i.val + p.val < b.length := by omega
+      step*
+      sorry
+    · have hle' : ¬ i ≤ size := by simpa [UScalar.le_equiv] using hle
+      simp only [hle', if_false, WP.spec_ok]
+      have : i.val - 1 = size.val := by omega
+      rw [hv, this]
+  · simp
+
+theorem header_at_loop1_spec (b : Slice Std.U8) (p size : Std.Usize) (hsz : size.val ≤ 8)
+    (hp : p.val + 1 + size.val ≤ b.length) :
+    rlp.header_at_loop1 b p size 0#u64 1#usize ⦃ len => len.val = val (((bs b.val).drop (p.val + 1)).take size.val) ⦄ := by
+  unfold rlp.header_at_loop1
+  apply loop.spec_decr_nat (fun x : Std.U64 × Std.Usize => size.val + 1 - x.2.val)
+    (fun x => 1 ≤ x.2.val ∧ x.2.val ≤ size.val + 1 ∧
+      x.1.val = val (((bs b.val).drop (p.val + 1)).take (x.2.val - 1)) ∧ x.1.val < 256 ^ (x.2.val - 1))
+  · rintro ⟨len, i⟩ ⟨hi1, hi2, hv, hlt⟩
+    simp only at hi1 hi2 hv hlt
+    unfold rlp.header_at_loop1.body
+    by_cases hle : i.val ≤ size.val
+    · have hle' : i ≤ size := by simpa [UScalar.le_equiv] using hle
+      simp only [hle', if_true]
+      obtain ⟨j, hj⟩ : ∃ j, i.val = j + 1 := ⟨i.val - 1, by omega⟩
+      have h7 : 256 ^ (i.val - 1) ≤ 256 ^ 7 := Nat.pow_le_pow_right (by norm_num) (by omega)
+      have hmul : len.val * 256 + 255 ≤ Std.U64.max := by
+        have : len.val * 256 + 255 < 256 ^ 8 := by
+          have : (256 ^ 7 : Nat) * 256 = 256 ^ 8 := by norm_num
+          nlinarith
+        have h64 : (256 ^ 8 : Nat) = 2 ^ 64 := by norm_num
+        simp [Std.U64.max]; omega
+      have hlenb : i.val + p.val < b.length := by omega
+      step*
+      sorry
+    · have hle' : ¬ i ≤ size := by simpa [UScalar.le_equiv] using hle
+      simp only [hle', if_false, WP.spec_ok]
+      have : i.val - 1 = size.val := by omega
+      rw [hv, this]
+  · simp
+
 end zk_rlp.Proof
