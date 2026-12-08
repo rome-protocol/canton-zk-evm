@@ -25,7 +25,7 @@ As checked on 7 December 2026.
 - **Post-quantum accounts.** An ERC-4337 account that only an ML-DSA-65 key can move or change: EntryPoint v0.9.0 at `0x3727f1a34a72c573f3420713197e5df5e2cf19d2`, `PqAccountFactory` at `0xb7773d6f5bef02e3bf84c5e406f6561368c0558d` and `PqValidator` at `0x650732b07cdb78ecb0fc10c9040a0dd594a6f15b`. See [`accounts/`](accounts/README.md).
 - **A public bundler** at `https://ostia.testnet.romeprotocol.xyz/bundler`. It takes the v0.7 and later operation shape and the v0.6 shape, and Rome relays a new account's first operation. See [`bundler/`](bundler/README.md).
 - **The Swap's Quantum Safe page** (`https://swap.ostia.testnet.romeprotocol.xyz`). A person makes an ML-DSA key there and swaps from a quantum account.
-- **An open-source signer** in [`shared/pq/`](shared/pq/README.md), so a dapp of your own can do the same, and a MetaMask Snap in [`snap/`](snap/README.md). The Snap is a developer demo for MetaMask Flask only: regular MetaMask cannot install account Snaps today. There is no npm package.
+- **An open-source signer** in [`shared/pq/`](shared/pq/README.md), so a dapp of your own can do the same, and a MetaMask Snap in [`snap/`](snap/README.md) that keeps the account inside MetaMask. The Snap installs from npm (`npm:ostia-pq-snap`) on regular MetaMask, because it asks only for open permissions; its home page takes a person through a key, the account and a send. The signer itself is not an npm package.
 
 To try it, get tROME from the faucet, deploy with Foundry or Hardhat, and open the Swap's Quantum Safe page: [docs/TRY-OSTIA.md](docs/TRY-OSTIA.md) has the steps. The long explanations are on the docs site: [quantum safety](https://docs.rome.builders/canton-zk-evm/quantum-safety), [moving Canton assets](https://docs.rome.builders/canton-zk-evm/move-canton-assets) and [issuing Canton assets](https://docs.rome.builders/canton-zk-evm/issue-canton-assets).
 
@@ -100,7 +100,7 @@ The demo passed all its checks on the same machine, with one NVIDIA RTX PRO 6000
 | `bundler/` | The public bundler for those accounts: a pinned Rundler with one tracer change, and a front door that takes the v0.6 operation shape and relays a first operation (see [bundler/README.md](bundler/README.md)) |
 | `rwa/` | Contracts for an issuer's ERC-3643 asset locked on Canton and issued on EVM chains, and the post-quantum claim issuer (see [rwa/README.md](rwa/README.md)) |
 | `shared/pq/` | The open-source post-quantum signer, the ERC-4337 operation builder and the bundler client, in TypeScript (see [shared/pq/README.md](shared/pq/README.md)) |
-| `snap/` | A MetaMask Snap that keeps a post-quantum account, a developer demo for MetaMask Flask (see [snap/README.md](snap/README.md)) |
+| `snap/` | A MetaMask Snap that keeps a post-quantum account and sends from it, installable from npm on regular MetaMask (see [snap/README.md](snap/README.md)) |
 | `demo/` | A deposit, a payment, a withdrawal, a payment whose allocation is taken back, and a tampered proof (run on a GPU on 2026-10-05; `results/` holds the runs and the smoke test), and `twin.py` and `cc.py`, which show each step of the Canton twins and of Canton Coin on DevNet |
 
 `PINS` lists the exact versions and image digests everything is built against.
