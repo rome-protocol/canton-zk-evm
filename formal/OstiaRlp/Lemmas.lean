@@ -158,7 +158,7 @@ theorem hd_lenHeader_list {n : Nat} (h64 : n < 2 ^ 64) (r : List Nat) :
     rw [if_neg (by omega), if_neg (by omega), if_neg (by omega), if_neg (by omega)]
     have : 192 + 55 + (be n).length - 247 = (be n).length := by omega
     rw [this, hdLong_enc true h56 h64]
-    simp
+    simp <;> omega
 
 theorem lenHeader_length_pos (c n : Nat) : 0 < (lenHeader c n).length := by
   unfold lenHeader; split <;> simp
@@ -195,7 +195,8 @@ theorem decs_hd_some {b : List Nat} {l : Bool} {hl n : Nat} (h : hd b = some (l,
     rw [h] at heq
     simp only [Option.some.injEq, Prod.mk.injEq] at heq
     obtain ⟨rfl, rfl, rfl⟩ := heq
-    simp only [dite_eq_ite, decide_eq_true_eq]
+    simp only [dite_eq_ite]
+    rfl
 
 /-! ## What a canonical header says -/
 
@@ -227,7 +228,8 @@ theorem hd_header {b : List Nat} (hb : Bytes b) {l : Bool} {hl n : Nat} (h : hd 
       refine ⟨le_refl _, ?_⟩
       have : f - 128 < 56 := by omega
       simp [lenHeader_short this]; omega
-    · obtain ⟨rfl, rfl, hk, hn, h56, hbe⟩ := hdLong_facts hr h
+    · obtain ⟨hl1, hl2, hk, hn, h56, hbe⟩ := hdLong_facts hr h
+      subst hl1; subst hl2
       right
       refine ⟨by omega, ?_⟩
       have h56' : ¬ n < 56 := by omega
@@ -244,7 +246,8 @@ theorem hd_header {b : List Nat} (hb : Bytes b) {l : Bool} {hl n : Nat} (h : hd 
       refine ⟨le_refl _, ?_⟩
       have : f - 192 < 56 := by omega
       simp [lenHeader_short this]; omega
-    · obtain ⟨rfl, rfl, hk, hn, h56, hbe⟩ := hdLong_facts hr h
+    · obtain ⟨hl1, hl2, hk, hn, h56, hbe⟩ := hdLong_facts hr h
+      subst hl1; subst hl2
       right
       refine ⟨by omega, ?_⟩
       have h56' : ¬ n < 56 := by omega
@@ -274,7 +277,8 @@ theorem decs_enc : ∀ (x : Item), Fits x → ∀ b : List Nat, decs (enc x ++ b
       rw [e]
       have hh : hd ([x] ++ b) = some (false, 0, 1) := by simp [hd, hx]
       rw [decs_hd_some hh]
-      simp
+      have hbs : badSingle 0 [x] = false := by simp [badSingle]
+      simp [hbs]
     · have hs' : ∀ x, s = [x] → 128 ≤ x := by
         intro x hx; by_contra hc; exact hs ⟨x, hx, by omega⟩
       have e : enc (.str s) = lenHeader 128 s.length ++ s := by simp [enc, encStr_eq hs']
@@ -291,7 +295,7 @@ theorem decs_enc : ∀ (x : Item), Fits x → ∀ b : List Nat, decs (enc x ++ b
       have h2 : (s ++ b).take s.length = s := by simp
       have h3 : (s ++ b).drop s.length = b := by simp
       have h4 : (lenHeader 128 s.length ++ (s ++ b)).drop ((lenHeader 128 s.length).length + s.length) = b := by
-        rw [Nat.add_comm, ← List.drop_drop]; simp
+        rw [← List.drop_drop, h1]; simp
       rw [h4, h2]
       have hbs : badSingle (lenHeader 128 s.length).length s = false := by
         by_contra hc
@@ -313,12 +317,13 @@ theorem decs_enc : ∀ (x : Item), Fits x → ∀ b : List Nat, decs (enc x ++ b
     have h1 : ((lenHeader 192 (encs xs).length ++ (encs xs ++ b)).drop (lenHeader 192 (encs xs).length).length) = encs xs ++ b := by
       simp
     have h4 : (lenHeader 192 (encs xs).length ++ (encs xs ++ b)).drop ((lenHeader 192 (encs xs).length).length + (encs xs).length) = b := by
-      rw [Nat.add_comm, ← List.drop_drop]; simp
+      rw [← List.drop_drop, h1]; simp
     rw [h1, h4]
     have h2 : (encs xs ++ b).take (encs xs).length = encs xs := by simp
     rw [h2]
     have := decs_encs xs hfa []
-    simp only [List.append_nil, List.map_nil] at this
+    rw [List.append_nil, decs_nil] at this
+    simp only [Option.map_some, List.append_nil] at this
     rw [this]
     simp
 theorem decs_encs : ∀ (xs : List Item), FitsAll xs → ∀ b : List Nat, decs (encs xs ++ b) = (decs b).map (fun ys => xs ++ ys)
@@ -344,19 +349,75 @@ theorem encs_of_decs : ∀ (m : Nat) (b : List Nat), b.length ≤ m → Bytes b 
     cases hhd : hd b with
     | none =>
       rw [decs_hd_none hhd] at hx
-      split_ifs at hx with hnil
-      · simp only [Option.some.injEq] at hx; subst hx; subst hnil; simp [encs]
+      by_cases hnil : b = []
+      · rw [if_pos hnil] at hx
+        simp only [Option.some.injEq] at hx; subst hx; subst hnil; simp [encs]
+      · rw [if_neg hnil] at hx; simp at hx
     | some t =>
       obtain ⟨l, hl, n⟩ := t
       have hpos := hd_pos hhd
       have hhead := hd_header hb hhd
       have hb0 : 0 < b.length := List.length_pos_iff.mpr (by rintro rfl; simp [hd] at hhd)
       rw [decs_hd_some hhd] at hx
-      split_ifs at hx with htr hL hbad
-      · -- a list
-        sorry
-      · sorry
-      · sorry
+      by_cases htr : b.length < hl + n
+      · rw [if_pos htr] at hx; simp at hx
+      · rw [if_neg htr] at hx
+        have key : b = b.take hl ++ ((b.drop hl).take n ++ b.drop (hl + n)) := by
+          conv_lhs => rw [← List.take_append_drop hl b, ← List.take_append_drop n (b.drop hl)]
+          rw [List.drop_drop]; simp [List.append_assoc]
+        have hpl : ((b.drop hl).take n).length = n := by simp; omega
+        have hbP : Bytes ((b.drop hl).take n) := fun d hd' => hb d (List.mem_of_mem_drop (List.mem_of_mem_take hd'))
+        have hbR : Bytes (b.drop (hl + n)) := fun d hd' => hb d (List.mem_of_mem_drop hd')
+        by_cases hL : l = true
+        · rw [if_pos hL] at hx
+          have hl1 : 0 < hl := hpos.2 hL
+          cases hp : decs ((b.drop hl).take n) with
+          | none => rw [hp] at hx; simp at hx
+          | some ys =>
+            rw [hp] at hx
+            cases hr' : decs (b.drop (hl + n)) with
+            | none => rw [hr'] at hx; simp at hx
+            | some zs =>
+              rw [hr'] at hx
+              simp only [Option.map_some, Option.some.injEq] at hx
+              subst hx
+              have ih1 := ih ((b.drop hl).take n).length (by simp; omega) ((b.drop hl).take n) le_rfl hbP ys hp
+              have ih2 := ih (b.drop (hl + n)).length (by simp; omega) (b.drop (hl + n)) le_rfl hbR zs hr'
+              have hh : b.take hl = lenHeader 192 n := by
+                rcases hhead with ⟨_, h2, _⟩ | ⟨_, h2⟩
+                · exfalso; simp [hL] at h2
+                · simpa [hL] using h2
+              rw [encs, enc, ih1, ih2, hpl, ← hh]
+              conv_rhs => rw [key]
+        · have hF : l = false := by simpa using hL
+          rw [if_neg hL] at hx
+          by_cases hbad : badSingle hl ((b.drop hl).take n) = true
+          · rw [if_pos hbad] at hx; simp at hx
+          · rw [if_neg hbad] at hx
+            cases hr' : decs (b.drop (hl + n)) with
+            | none => rw [hr'] at hx; simp at hx
+            | some zs =>
+              rw [hr'] at hx
+              simp only [Option.map_some, Option.some.injEq] at hx
+              subst hx
+              have ih2 := ih (b.drop (hl + n)).length (by simp; omega) (b.drop (hl + n)) le_rfl hbR zs hr'
+              rw [encs, enc, ih2]
+              rcases hhead with ⟨h0, _, h1, x, hx1, hx2⟩ | ⟨h1, h2⟩
+              · subst h0; subst h1
+                cases b with
+                | nil => simp at hx1
+                | cons y t =>
+                  simp at hx1; subst hx1
+                  simp [encStr, hx2]
+              · have hs' : ∀ x, (b.drop hl).take n = [x] → 128 ≤ x := by
+                  intro x hx'
+                  by_contra hc
+                  apply hbad
+                  rw [badSingle_iff]
+                  exact ⟨by omega, x, hx', by omega⟩
+                rw [encStr_eq hs', hpl, ← (by simpa [hF] using h2 : b.take hl = lenHeader 128 n)]
+                conv_rhs => rw [key]
+                simp
 
 theorem enc_of_dec {b : List Nat} (hb : Bytes b) {x : Item} (h : dec b = some x) : enc x = b := by
   unfold dec at h
