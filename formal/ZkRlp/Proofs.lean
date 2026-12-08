@@ -450,6 +450,12 @@ theorem cast_u64_usize (x : Std.Usize) : (UScalar.cast .U64 x).val = x.val := by
   rw [UScalar.cast_val_eq]
   exact Nat.mod_eq_of_lt (by simpa [UScalarTy.U8_numBits_eq] using h)
 
+@[step] theorem cast_usize_step (x : Std.U64) (h : x.val ≤ Std.Usize.max) : lift (UScalar.cast .Usize x) ⦃ y => y.val = x.val ⦄ := by
+  simp only [lift, WP.spec_ok]
+  rw [UScalar.cast_val_eq]
+  apply Nat.mod_eq_of_lt
+  scalar_tac
+
 @[step] theorem cast_u64_step (x : Std.Usize) : lift (UScalar.cast .U64 x) ⦃ y => y.val = x.val ⦄ := by
   simp only [lift, WP.spec_ok]
   exact cast_u64_usize x
@@ -465,10 +471,12 @@ theorem with_length_spec (short : Std.U8) (payload : Slice Std.U8) (hs : short.v
     all_goals first
       | (rcases hs with hs | hs <;> scalar_tac)
       | (simp_all [bs, lenHeader_short h56]; try omega)
-    trace_state
-    sorry
   · have h1 : ¬ Slice.len payload < 56#usize := by simp [Slice.len, UScalar.lt_equiv, h56]
     simp only [h1, if_false]
+    step as ⟨n64, hn64⟩
+    step as ⟨size, hsz1, hsz2⟩
+    have hn : n64.val = payload.length := by rw [hn64]; simp [Slice.len_val]
+    rw [hn] at hsz1
     step*
     all_goals first
       | (rcases hs with hs | hs <;> scalar_tac)
