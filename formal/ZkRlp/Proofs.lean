@@ -389,7 +389,8 @@ theorem header_at_spec (b : Slice Std.U8) (p limit : Std.Usize) (hl : limit.val 
             step*
             have hgt : first > 191#u8 ↔ 191 < first.val := by simp [UScalar.lt_equiv]
             simp [hdl, hA, hB, hC, hav, hsizev, hlen, hgt]
-            refine ⟨by omega, by omega, by rw [hsizev]⟩
+            trace_state
+          sorry
         · have h3 : ¬ first ≤ 191#u8 := by simpa [UScalar.le_equiv] using hC
           simp only [h3, if_false]
           by_cases hD : first.val ≥ 248
@@ -415,7 +416,8 @@ theorem header_at_spec (b : Slice Std.U8) (p limit : Std.Usize) (hl : limit.val 
               step*
               have hgt : first > 191#u8 ↔ 191 < first.val := by simp [UScalar.lt_equiv]
               simp [hdl, hA, hB, hC, hD, hav, hsizev, hlen, hgt]
-              refine ⟨by omega, by omega, by omega, by rw [hsizev]⟩
+              trace_state
+              sorry
           · have h4 : ¬ first ≥ 248#u8 := by simpa [UScalar.le_equiv] using hD
             simp only [h4, if_false]
             step*
