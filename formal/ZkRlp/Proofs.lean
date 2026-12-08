@@ -44,4 +44,48 @@ theorem same_loop_spec (a b : Slice Std.U8) (hl : a.length = b.length) :
       sorry
   · simp
 
+/-! ## Vectors of bytes -/
+
+theorem extend_u8_spec (v : alloc.vec.Vec Std.U8) (s : Slice Std.U8) (h : v.length + s.length ≤ Std.Usize.max) :
+    alloc.vec.Vec.extend_from_slice core.clone.CloneU8 v s ⦃ r => r.val = v.val ++ s.val ⦄ := by
+  unfold alloc.vec.Vec.extend_from_slice
+  simp [h]
+  sorry
+
+/-! ## The big-endian digits of a number -/
+
+theorem be_step (n E : Nat) (hE : 1 ≤ E) :
+    n / 256 ^ (E - 1) = (n / 256 ^ E) * 256 + (n / 256 ^ (E - 1)) % 256 := by
+  obtain ⟨F, rfl⟩ : ∃ F, E = F + 1 := ⟨E - 1, by omega⟩
+  simp only [Nat.add_sub_cancel, pow_succ]
+  rw [← Nat.div_div_eq_div_mul]
+  omega
+
+theorem be_bytes_spec (n : Std.U64) : rlp.be_bytes n ⦃ v => bs v.val = be n.val ∧ v.length ≤ 8 ⦄ := by
+  unfold rlp.be_bytes rlp.be_bytes_loop
+  have hn : n.val < 2 ^ 64 := by have := n.hBounds; simpa using this
+  apply loop.spec_decr_nat (fun x : (alloc.vec.Vec Std.U8) × Std.U64 × Std.U32 => 8 - x.2.2.val)
+    (fun x => x.2.2.val ≤ 8 ∧ x.2.1.val = 256 ^ (8 - x.2.2.val) / 256 ∧ Bytes (bs x.1.val) ∧
+      (bs x.1.val).head? ≠ some 0 ∧ val (bs x.1.val) = n.val / 256 ^ (8 - x.2.2.val) ∧ x.1.length ≤ x.2.2.val)
+  · rintro ⟨out, place, k⟩ ⟨hk, hp, hb, hh, hv, hlen⟩
+    unfold rlp.be_bytes_loop.body
+    by_cases hlt : k.val < 8
+    · have hk8 : k < 8#u32 := by simp [UScalar.lt_equiv]; omega
+      simp only [hk8, if_true]
+      trace_state
+      sorry
+    · have hk8 : ¬ k < 8#u32 := by simp [UScalar.lt_equiv]; omega
+      simp only [hk8, if_false, WP.spec_ok]
+      have hk' : k.val = 8 := by omega
+      rw [hk'] at hv
+      simp at hv
+      have := be_val hb hh
+      rw [hv] at this
+      refine ⟨this, ?_⟩
+      have := be_length_le hn
+      rw [← this]
+      sorry
+  · simp
+    sorry
+
 end zk_rlp.Proof
