@@ -1,5 +1,5 @@
 {
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "A quantum-safe account in MetaMask on Ostia TestNet: every send is signed with ML-DSA-65.",
   "proposedName": "Ostia Quantum Account",
   "repository": {
@@ -8,7 +8,7 @@
     "directory": "snap"
   },
   "source": {
-    "shasum": "/zyNg43cZ6preo079CfYq47/OURkKJDAGwLbA80k2bU=",
+    "shasum": "bhULDGvNHBV5fAUevMjlr1n0oiwzXyJg4ShPv26k0oU=",
     "location": {
       "npm": {
         "filePath": "dist/bundle.js",
@@ -26,6 +26,6 @@
     "snap_manageState": {},
     "snap_notify": {}
   },
-  "platformVersion": "13.0.1",
+  "platformVersion": "13.0.0",
   "manifestVersion": "0.1"
 }

@@ -1,6 +1,6 @@
 {
   "name": "ostia-pq-snap",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "Apache-2.0",
   "description": "Ostia quantum account in MetaMask: a Snap that keeps an ML-DSA-65 key and sends from its ERC-4337 account on Ostia TestNet. Every send is signed with ML-DSA-65.",
   "repository": {
@@ -30,14 +30,14 @@
     "site": "node scripts/serve-site.mjs"
   },
   "dependencies": {
-    "@metamask/snaps-sdk": "13.0.1",
+    "@metamask/snaps-sdk": "13.0.0",
     "@noble/post-quantum": "0.7.1",
     "@scure/bip39": "2.4.0",
     "viem": "2.57.2"
   },
   "devDependencies": {
     "@metamask/snaps-cli": "8.4.1",
-    "@metamask/snaps-simulation": "4.3.4",
+    "@metamask/snaps-simulation": "4.3.3",
     "@types/node": "24.19.1",
     "typescript": "7.0.2",
     "vite": "8.3.2",
