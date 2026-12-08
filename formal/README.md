@@ -95,7 +95,7 @@ Record of the runs (2026-12-08, on a 16-core Linux build machine, Rust `nightly-
 `libcrux-*` versions and checksums as `guest/mldsa/Cargo.lock`, the target at commit `9c93e6c`, 46 seeds, `-max_len=16384`):
 
 - Run 1: one worker, 1,201 s, 2,108,655 executions (1,755 per second), 340 units added to the corpus, peak 445 MB. No crash, no timeout, no out-of-memory.
-- RUN2_RECORD
+- Run 2: eight workers (`-jobs=8 -workers=8`) from the corpus of run 1, 1,201 s each, 22,562,791 executions in all, the corpus at 721 files. No crash, no timeout, no out-of-memory, no panic or error in any of the eight logs.
 
 This is evidence, not a proof: it shows that these inputs, and the mutations libFuzzer found from the valid vectors, do not panic `verify`.
 
