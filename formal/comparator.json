@@ -51,7 +51,22 @@
     "OstiaChain.checkpoint_iff",
     "OstiaChain.checkpoint_needs_link",
     "OstiaChain.checkpoint_binds",
-    "OstiaChain.window_complete"
+    "OstiaChain.window_complete",
+    "OstiaRlp.dec_enc",
+    "OstiaRlp.enc_inj",
+    "OstiaRlp.dec_some_iff",
+    "OstiaRlp.dec_rejects_leading_zero",
+    "OstiaRlp.dec_rejects_nonminimal",
+    "OstiaRlp.dec_rejects_single_byte_header",
+    "OstiaRlp.dec_rejects_truncated",
+    "OstiaRlp.dec_rejects_trailing",
+    "zk_rlp.Proof.same_spec",
+    "zk_rlp.Proof.be_bytes_spec",
+    "zk_rlp.Proof.string_spec",
+    "zk_rlp.Proof.list_of_spec",
+    "zk_rlp.Proof.read_enc",
+    "zk_rlp.Proof.read_truncated",
+    "zk_rlp.Proof.read_inside"
   ],
   "permitted_axioms": ["propext", "Classical.choice", "Quot.sound"]
 }

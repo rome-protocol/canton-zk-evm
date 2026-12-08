@@ -575,7 +575,7 @@ theorem string_spec (b : Slice Std.U8) (h : b.length + 9 ≤ Std.Usize.max) :
     by_cases hx : x.val < 128
     · have : x < 128#u8 := by simpa [UScalar.lt_equiv] using hx
       simp only [this, if_true]
-      refine WP.spec_bind (alloc.vec.Vec.push_spec (alloc.vec.Vec.new Std.U8) x (by simp)) ?_
+      refine WP.spec_bind (alloc.vec.Vec.push_spec (alloc.vec.Vec.new Std.U8) x (by simp; scalar_tac)) ?_
       intro v hv
       simp only [WP.spec_ok]
       simp [hv, bs, ha, encStr, hx]
@@ -679,7 +679,7 @@ theorem hdl_trunc (x : Item) (hf : Fits x) {k : Nat} (hk : k < (enc x).length) :
     have hc : (if isList x then 192 else 128) = 128 ∨ (if isList x then 192 else 128) = 192 := by cases isList x <;> simp
     by_cases hkh : k < hdrLen x
     · left
-      rw [he, List.take_append_of_le_length (by omega), ← hhd] 
+      rw [he, List.take_append_of_le_length (by omega)]
       rw [hhd] at hkh
       exact hdl_trunc_hdr hc h64 hkh
     · right
