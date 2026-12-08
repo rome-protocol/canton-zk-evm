@@ -28,12 +28,53 @@ done
 [[ $ZISK_COMMIT =~ ^[0-9a-f]{40}$ ]] || fail "ZISK_COMMIT is not a full commit hash"
 [[ $ZISK_ETH_CLIENT_COMMIT =~ ^[0-9a-f]{40}$ ]] || fail "ZISK_ETH_CLIENT_COMMIT is not a full commit hash"
 # The Lean proofs (formal/): their tools are pinned, and each is about the Rust file it names as it is (formal/check.sh does the rest).
-for k in FORMAL_AENEAS_COMMIT FORMAL_CHARON_COMMIT; do [[ ${!k:-} =~ ^[0-9a-f]{40}$ ]] || fail "$k is missing from PINS or is not a full commit hash"; done
-for k in FORMAL_LEAN_LINUX_AMD64_SHA256 FORMAL_AENEAS_LINUX_AMD64_SHA256; do [[ ${!k:-} =~ ^[0-9a-f]{64}$ ]] || fail "$k is missing from PINS or is not a SHA-256"; done
+for k in FORMAL_LEAN_COMMIT FORMAL_AENEAS_COMMIT; do [[ ${!k:-} =~ ^[0-9a-f]{40}$ ]] || fail "$k is missing from PINS or is not a full commit hash"; done
+[[ ${FORMAL_LEAN_LINUX_AMD64_SHA256:-} =~ ^[0-9a-f]{64}$ ]] || fail "FORMAL_LEAN_LINUX_AMD64_SHA256 is missing from PINS or is not a SHA-256"
+# The translator's pins are in formal/TRANSLATOR (pinned by formal/TRUSTED), not in PINS: PINS must not carry them, so there is one place to read.
+grep -qE '^FORMAL_(AENEAS_RELEASE|AENEAS_LINUX_AMD64_SHA256|CHARON_COMMIT|CHARON_RUST_TOOLCHAIN)=' "$ROOT/PINS" && fail "PINS carries a translator pin: it belongs in formal/TRANSLATOR"
+tpin() { sed -n "s/^$1=//p" "$ROOT/formal/TRANSLATOR"; }
+[ "$(grep -cE '^[A-Z0-9_]+=' "$ROOT/formal/TRANSLATOR")" = 4 ] || fail "formal/TRANSLATOR must hold the four translator pins and no other assignment"
+[[ $(tpin FORMAL_CHARON_COMMIT) =~ ^[0-9a-f]{40}$ ]] || fail "FORMAL_CHARON_COMMIT is missing from formal/TRANSLATOR or is not a full commit hash"
+[[ $(tpin FORMAL_AENEAS_LINUX_AMD64_SHA256) =~ ^[0-9a-f]{64}$ ]] || fail "FORMAL_AENEAS_LINUX_AMD64_SHA256 is missing from formal/TRANSLATOR or is not a SHA-256"
+[[ $(tpin FORMAL_CHARON_RUST_TOOLCHAIN) =~ ^nightly-[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || fail "FORMAL_CHARON_RUST_TOOLCHAIN is missing from formal/TRANSLATOR or is not a dated nightly"
+# The release of the translator is the nightly of the Aeneas commit formal/lakefile.toml (pinned) requires.
+[[ $(tpin FORMAL_AENEAS_RELEASE) =~ ^nightly-[0-9]{4}\.[0-9]{2}\.[0-9]{2}-${FORMAL_AENEAS_COMMIT:0:7}$ ]] || fail "FORMAL_AENEAS_RELEASE in formal/TRANSLATOR is not the nightly of FORMAL_AENEAS_COMMIT"
 [ "$(cat "$ROOT/formal/lean-toolchain")" = "leanprover/lean4:v${FORMAL_LEAN_VERSION:-}" ] || fail "formal/lean-toolchain is not FORMAL_LEAN_VERSION"
 grep -qF "rev = \"$FORMAL_AENEAS_COMMIT\"" "$ROOT/formal/lakefile.toml" || fail "formal/lakefile.toml does not require Aeneas at FORMAL_AENEAS_COMMIT"
 (cd "$ROOT" && sha256sum -c --quiet formal/OstiaMldsa/SOURCE) || fail "guest/mldsa/src/lib.rs changed: translate it again and redo the proof (formal/README.md)"
 (cd "$ROOT" && sha256sum -c --quiet formal/OstiaSelect/SOURCE) || fail "sidecar/src/select.rs changed: translate it again and redo the proof (formal/README.md)"
+# The files Lake reads are the ones in formal/FILES and no others (no lakefile.lean, no .lake, no symbolic link), and the test of that check refuses each way round it.
+"$ROOT/formal/guard.sh" tracked
+"$ROOT/formal/tests/guard.sh"
+# What a reviewer reads, and what decides the verdict of `lake comparator`, is pinned by SHA-256, so a change to any of it is a visible change to formal/TRUSTED:
+# the toolchain, the Lake configuration and manifest, the comparator's configuration, the list of files, the scripts and the workflow that decide the verdict
+# and test the checker, the samples of that test, the specs, the models of what the proofs do not cover, and the pinned statements.
+(cd "$ROOT" && sha256sum -c --quiet formal/TRUSTED) || fail "a trusted file in formal/ changed: the reviewer must read it again, then update formal/TRUSTED (formal/README.md)"
+trusted="formal/lean-toolchain formal/lakefile.toml formal/lake-manifest.json formal/comparator.json formal/Challenge.lean formal/FILES"
+trusted="$trusted formal/TRANSLATOR formal/guard.sh formal/check.sh formal/translate.sh formal/sandbox.sh formal/config-scan.py formal/CONFIG formal/tests/guard.sh formal/tests/attacks.sh formal/tests/sandbox.sh .github/workflows/formal.yml"
+trusted="$trusted formal/select-crate/Cargo.toml formal/select-crate/Cargo.lock formal/select-crate/src/lib.rs guest/mldsa/Cargo.toml guest/mldsa/Cargo.lock"
+trusted="$trusted $(git -C "$ROOT" ls-files formal/tests/attacks | LC_ALL=C sort | tr '\n' ' ')"
+trusted="$trusted formal/OstiaMldsa/Spec.lean formal/OstiaMldsa/TypesExternal.lean formal/OstiaMldsa/FunsExternal.lean formal/OstiaMldsa/Challenge.lean"
+trusted="$trusted formal/OstiaSelect/Spec.lean formal/OstiaSelect/FunsExternal.lean formal/OstiaSelect/Challenge.lean"
+trusted="$trusted formal/OstiaValidator/Spec.lean formal/OstiaValidator/Challenge.lean formal/OstiaChain/Spec.lean formal/OstiaChain/Challenge.lean"
+[ "$(sed 's/^[0-9a-f]*  //' "$ROOT/formal/TRUSTED" | tr '\n' ' ' | tr -s ' ')" = "$(echo "$trusted " | tr -s ' ')" ] || fail "formal/TRUSTED must list exactly: $trusted"
+# comparator.json judges Solution against Challenge, names every theorem the two challenge files state and no other, and permits Lean's three standard axioms only.
+[ "$(jq -c '[.challenge_module, .solution_module, .permitted_axioms, (keys | sort)]' "$ROOT/formal/comparator.json")" \
+  = '["Challenge","Solution",["propext","Classical.choice","Quot.sound"],["challenge_module","permitted_axioms","solution_module","theorem_names"]]' ] \
+  || fail "formal/comparator.json must judge Solution against Challenge, permit propext, Classical.choice and Quot.sound only, and set nothing else"
+challenge_theorems() { awk '/^namespace /{ns=$2} /^end /{ns=""} /^theorem /{print ns "." $2}' "$@" | sort; }
+[ "$(challenge_theorems "$ROOT"/formal/OstiaMldsa/Challenge.lean "$ROOT"/formal/OstiaSelect/Challenge.lean "$ROOT"/formal/OstiaValidator/Challenge.lean "$ROOT"/formal/OstiaChain/Challenge.lean)" = "$(jq -r '.theorem_names[]' "$ROOT/formal/comparator.json" | sort)" ] \
+  || fail "formal/comparator.json must name exactly the theorems of the four formal/*/Challenge.lean files"
+[ "$(grep -E '^(public |private )?import ' "$ROOT/formal/Challenge.lean")" = "$(printf 'import OstiaMldsa.Challenge\nimport OstiaSelect.Challenge\nimport OstiaValidator.Challenge\nimport OstiaChain.Challenge')" ] || fail "formal/Challenge.lean must import the four challenge files only"
+for t in OstiaMldsa OstiaSelect OstiaValidator OstiaChain; do
+  [ "$(grep -E '^(public |private )?import ' "$ROOT/formal/$t/Challenge.lean")" = "import $t.Spec" ] || fail "formal/$t/Challenge.lean must import its Spec.lean only"
+done
+# The two vector files that the node and the guest adapters replay: each is the file PINS records.
+for pair in MLDSA_VECTORS_SHA256:mldsa.json MLDSA_EDGES_SHA256:mldsa-edges.json; do
+  var=${pair%%:*}; f=$ROOT/guest/mldsa/vectors/${pair##*:}
+  [[ ${!var:-} =~ ^[0-9a-f]{64}$ ]] || fail "$var is missing from PINS or is not a SHA-256"
+  [ "$(sha256sum "$f" | cut -d' ' -f1)" = "${!var}" ] || fail "guest/mldsa/vectors/${pair##*:} is not the file PINS records ($var)"
+done
 (cd "$ROOT" && sha256sum -c --quiet formal/OstiaValidator/SOURCE) || fail "accounts/src/PqValidator.sol changed: read the model again, and redo the proof and the vectors (formal/README.md)"
 [[ ${VALIDATOR_AUTHORITY_VECTORS_SHA256:-} =~ ^[0-9a-f]{64}$ ]] || fail "VALIDATOR_AUTHORITY_VECTORS_SHA256 is missing from PINS or is not a SHA-256"
 [ "$(sha256sum "$ROOT/accounts/test/vectors/validator-authority.json" | cut -d' ' -f1)" = "$VALIDATOR_AUTHORITY_VECTORS_SHA256" ] || fail "accounts/test/vectors/validator-authority.json is not the pinned VALIDATOR_AUTHORITY_VECTORS_SHA256 (formal/OstiaValidator/Vectors.lean writes it)"

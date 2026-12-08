@@ -1,0 +1,5 @@
+# The proved files whose configuration-dependent lines are excused: the exact attribute line and the exact line after it (formal/config-scan.py).
+# <file>	<attribute line>	<line after it>
+guest/mldsa/src/lib.rs	#[cfg(feature = "config")]	mod config;
+guest/mldsa/src/lib.rs	#[cfg(feature = "config")]	pub use config::{settings_from_config, settings_from_genesis, ConfigError};
+guest/mldsa/src/lib.rs	#[cfg(test)]	mod tests {
