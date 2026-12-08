@@ -30,7 +30,8 @@ fresh() { # a throwaway repository: the tracked files of formal/ and PINS, nothi
   git -C "$scratch/repo" add -f formal PINS
 }
 # run CMD...: runs a command in the throwaway repository, prints its output to $scratch/out, returns its exit code
-run() { (cd "$scratch/repo" && PATH="$scratch/bin:$PATH" FORMAL_TOOLS="$scratch/tools" "$@") > "$scratch/out" 2>&1; }
+# FORMAL_CLEAN is unset: a developer who runs check.sh with it set would otherwise have the throwaway repository cleaned, and the test would not see the refusal
+run() { (cd "$scratch/repo" && env -u FORMAL_CLEAN PATH="$scratch/bin:$PATH" FORMAL_TOOLS="$scratch/tools" "$@") > "$scratch/out" 2>&1; }
 # refused NAME TRACKED REASON: guard.sh clean, check.sh proof and check.sh vectors must each exit 1 and say REASON, the last two before anything is fetched, and
 # guard.sh tracked must refuse too when TRACKED is yes (what git tracks is wrong), and accept when it is no (only what is present is wrong)
 refused() { # name tracked-mode-refuses(yes|no) reason
