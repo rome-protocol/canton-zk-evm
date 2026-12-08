@@ -2,7 +2,14 @@ import { keccak256, parseTransaction, recoverTransactionAddress, type Hex } from
 import type { Tracker } from "./tracker.ts";
 import { isHexBytes } from "./hex.ts";
 import { createHeavyLimiter, isHeavy, MAX_IN_FLIGHT } from "./rpc-heavy.ts";
-import type { LegCheck } from "./leg-check.ts";
+import type { CheckedCall, LegCheck } from "./leg-check.ts";
+import { anchors, decodeFrameTx, feeTerms, FRAME_TX_TYPE, txHash as frameTxHash, type FrameTx } from "./frame-tx.ts";
+
+/** The caller of a default frame: the EIP's entry point. */
+const ENTRY_POINT = "0x" + "00".repeat(19) + "aa";
+
+/** What the send path needs of a transaction, whatever its type: its hash, nonce, the calls the leg check is asked about, and what its sender must be able to pay. */
+interface Sendable { hash: string; nonce: number; calls: CheckedCall[]; need: bigint }
 
 /**
  * The public RPC: what a wallet or a script sees of the chain. It forwards to reth, but it shows only what is final on Canton.
@@ -381,6 +388,7 @@ export function createPublicRpc(o: PublicRpcOptions): PublicRpc {
   async function sendRaw(params: unknown[], client: string): Promise<Up> {
     const raw = params[0];
     if (params.length !== 1 || typeof raw !== "string" || !isHexBytes(raw, { upper: true, empty: false })) return err(-32602, "Send the signed transaction as one 0x hex string.");
+    if (raw.slice(0, 4).toLowerCase() === "0x" + FRAME_TX_TYPE.toString(16).padStart(2, "0")) return sendFrame(raw, client);
     let tx: ReturnType<typeof parseTransaction>, from: string;
     try {
       tx = parseTransaction(raw as Hex);
@@ -407,14 +415,56 @@ export function createPublicRpc(o: PublicRpcOptions): PublicRpc {
     }
     // One sender's sends go through reth one after another, in the order they arrive: the nonce check below reads reth's pool, so the
     // second transaction of a batch (or of two overlapping requests) has to read it after the first is in the pool.
-    return inLane(from, () => sendLocked(raw, tx, from, client));
+    const call: CheckedCall[] = tx.to ? [{ from, to: tx.to, data: tx.data ?? "0x", value: "0x" + (tx.value ?? 0n).toString(16), gas: "0x" + (tx.gas ?? 0n).toString(16) }] : []; // a creation records no leg
+    const fee = "maxFeePerGas" in tx && tx.maxFeePerGas !== undefined ? tx.maxFeePerGas : "gasPrice" in tx ? (tx.gasPrice ?? 0n) : 0n;
+    const send: Sendable = { hash: keccak256(raw as Hex), nonce: tx.nonce ?? 0, calls: call, need: (tx.value ?? 0n) + (tx.gas ?? 0n) * fee };
+    return inLane(from, () => sendLocked(raw, send, from, client));
   }
 
-  async function sendLocked(raw: string, tx: ReturnType<typeof parseTransaction>, from: string, client: string): Promise<Up> {
-    const hash = keccak256(raw as Hex), lower = raw.toLowerCase();
+  /**
+   * A type 0x06 (frame) transaction. Its sender is its own field (it has no signature to recover), its hash is the EIP's (the node answers with the same), and its max fee is a
+   * total for the gas it may use: it is checked against what the base fee needs for that gas, and its tip is what it pays above the base fee for each unit of it. The static
+   * rules, the profile and the pool's rules are the node's to apply; this refuses only what it cannot read or hash and what the checks above say.
+   */
+  async function sendFrame(raw: string, client: string): Promise<Up> {
+    let tx: FrameTx, hash: string, a: ReturnType<typeof anchors>;
+    try {
+      tx = decodeFrameTx(Buffer.from(raw.slice(2), "hex"));
+    } catch {
+      return err(-32602, "That is not a signed transaction this chain can read.");
+    }
+    if (tx.nonceKeysLen !== 0) return err(-32000, "This chain does not take nonce keys. Send the transaction with an empty list of nonce keys.");
+    if (tx.chainId !== BigInt(chainId)) return err(-32000, `This transaction is signed for chain ${tx.chainId}. This chain is ${chainId}.`);
+    try {
+      hash = frameTxHash(tx);
+      a = anchors(tx);
+    } catch {
+      return err(-32602, "That is not a signed transaction this chain can read.");
+    }
+    const base = await baseFee();
+    let terms: ReturnType<typeof feeTerms>;
+    try {
+      terms = feeTerms(tx, a.maxGas, base ?? 0n);
+    } catch {
+      const needs = a.maxGas * (base ?? 0n);
+      return err(-32000, `max fee is below what the current base fee needs: this transaction offers at most ${tx.maxFee} wei in all, and the base fee of ${base} wei for the ${a.maxGas} gas it may use needs ${needs} wei. Sign it again with a higher max fee.`);
+    }
+    if (minTip > 0n && terms.tipPerGas < minTip) {
+      return err(-32000, `transaction underpriced: this transaction pays a tip of ${terms.tipPerGas} wei per gas, and this RPC takes at least ${minTip} wei per gas. Sign it again with a max priority fee per gas of at least ${minTip} wei, and a max fee that leaves room for it above what the base fee needs for the gas it may use.`);
+    }
+    const sender = tx.sender;
+    const calls: CheckedCall[] = tx.frames.filter((f) => f.mode === 0 || f.mode === 2).map((f) => ({
+      from: f.mode === 2 ? sender : ENTRY_POINT, to: f.target ?? sender, data: "0x" + Buffer.from(f.data).toString("hex"), value: "0x" + f.value.toString(16), gas: "0x" + f.execLimit.toString(16),
+    }));
+    const send: Sendable = { hash, nonce: Number(tx.nonce), calls, need: tx.frames.reduce((s, f) => s + f.value, 0n) + tx.maxFee };
+    return inLane(sender, () => sendLocked(raw, send, sender, client));
+  }
+
+  async function sendLocked(raw: string, tx: Sendable, from: string, client: string): Promise<Up> {
+    const { hash } = tx, lower = raw.toLowerCase();
     // A transaction ahead of the sender's next nonce cannot go into a block yet. Following it would fill the tracker's list with
     // entries that wait for something the sender may never send, so it is not sent to reth or followed: it waits here, within bounds, for the nonce before it.
-    const nonce = tx.nonce ?? 0;
+    const nonce = tx.nonce;
     const pool = await up("eth_getTransactionCount", [from, "pending"]);
     if ("error" in pool) return pool;
     const next = quantity(pool.result);
@@ -422,14 +472,16 @@ export function createPublicRpc(o: PublicRpcOptions): PublicRpc {
     // A call that would record a Canton leg with no Canton side is never mined and holds up the sender's later transactions: it is refused here, with the reason,
     // before it takes a nonce. A creation records no leg. The check says nothing when it cannot tell, and then the send goes on. It runs inside the sender's lane and
     // only for a nonce that is not used yet (a held one too): a transaction that is already in the pool or mined gets reth's own answer ("already known", "nonce too low").
-    if (o.legCheck && tx.to && nonce >= next) {
-      const reason = await o.legCheck({ from, to: tx.to, data: tx.data ?? "0x", value: "0x" + (tx.value ?? 0n).toString(16), gas: "0x" + (tx.gas ?? 0n).toString(16) });
-      if (reason) return err(-32000, `This transaction would ask Canton for a leg that has no Canton side now, so no block would take it and it would hold up your later transactions. Make its Canton side first, then send it again. ${reason}`);
+    if (o.legCheck && nonce >= next) {
+      for (const call of tx.calls) {
+        const reason = await o.legCheck(call);
+        if (reason) return err(-32000, `This transaction would ask Canton for a leg that has no Canton side now, so no block would take it and it would hold up your later transactions. Make its Canton side first, then send it again. ${reason}`);
+      }
     }
     if (nonce > next) {
       // Only an account that can pay for the transaction has it held: a key with no funds is refused here, as reth refuses it, so that keys made for the purpose cannot fill the list.
       if (nonce - next <= maxNonceAhead) {
-        const poor = await unfunded(tx, from);
+        const poor = await unfunded(tx.need, from);
         if (poor) return poor;
       }
       return hold(lower, hash, from, nonce, next, client);
@@ -444,13 +496,11 @@ export function createPublicRpc(o: PublicRpcOptions): PublicRpc {
    * An error when the sender's balance (reth's pending state) is empty or cannot pay for the transaction's value and its gas at its fee cap, as reth's own check says it;
    * null when it can. A transaction that is not held is checked by reth itself.
    */
-  async function unfunded(tx: ReturnType<typeof parseTransaction>, from: string): Promise<Up | null> {
+  async function unfunded(need: bigint, from: string): Promise<Up | null> {
     const got = await up("eth_getBalance", [from, "pending"]);
     if ("error" in got) return got;
     if (typeof got.result !== "string" || !QUANTITY.test(got.result)) throw new Unreachable("eth_getBalance: not a quantity");
     const have = BigInt(got.result);
-    const fee = "maxFeePerGas" in tx && tx.maxFeePerGas !== undefined ? tx.maxFeePerGas : "gasPrice" in tx ? (tx.gasPrice ?? 0n) : 0n;
-    const need = (tx.value ?? 0n) + (tx.gas ?? 0n) * fee;
     if (have === 0n || have < need) {
       return err(-32000, `insufficient funds for gas * price + value: the account ${from} has ${have} and this transaction needs ${need}. A transaction ahead of the account's next nonce waits only when the account can pay for it.`);
     }

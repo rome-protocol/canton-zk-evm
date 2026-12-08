@@ -1,6 +1,6 @@
 import { decodeAbiParameters } from "viem";
 import { isHexBytes } from "./hex.ts";
-
+import { frameReceiptFacts, otherTxFields } from "./frame-tx.ts";
 /**
  * The explorer's whole view of reth: its HTTP RPC, and only the methods below. reth's HTTP port serves the eth, net and
  * web3 methods, so the pool (txpool) is out of reach; the explorer never touches the builder's WebSocket or Engine ports.
@@ -120,6 +120,17 @@ const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : bad("list"));
 
 function tx(v: unknown): Tx {
   const t = obj(v);
+  const kind = num(t.type ?? "0x0");
+  if (kind > 4) {
+    // A frame transaction, or a type the explorer does not know yet: read from the sender and the fields it has, never a reason to fail.
+    let f: ReturnType<typeof otherTxFields>;
+    try {
+      f = otherTxFields(t, kind);
+    } catch (e) {
+      throw new RethError(`reth sent a transaction that cannot be read: ${(e as Error).message}`);
+    }
+    return { hash: hash(t.hash), blockNumber: orNull(t.blockNumber, num), blockHash: orNull(t.blockHash, hash), index: orNull(t.transactionIndex, num), from: f.from, to: f.to, value: f.value, nonce: f.nonce, type: kind, gas: f.gas, input: f.input };
+  }
   return {
     hash: hash(t.hash), blockNumber: orNull(t.blockNumber, num), blockHash: orNull(t.blockHash, hash), index: orNull(t.transactionIndex, num),
     from: address(t.from), to: orNull(t.to, address), value: big(t.value), nonce: num(t.nonce), type: num(t.type), gas: num(t.gas), input: data(t.input),
@@ -128,8 +139,14 @@ function tx(v: unknown): Tx {
 
 function receipt(v: unknown): Receipt {
   const r = obj(v);
+  let frames: ReturnType<typeof frameReceiptFacts>;
+  try {
+    frames = frameReceiptFacts(r);
+  } catch (e) {
+    throw new RethError(`reth sent a receipt that cannot be read: ${(e as Error).message}`);
+  }
   return {
-    transactionHash: hash(r.transactionHash), success: num(r.status) === 1, gasUsed: num(r.gasUsed), effectiveGasPrice: big(r.effectiveGasPrice),
+    transactionHash: hash(r.transactionHash), success: (r.status === undefined && frames.status !== null ? frames.status : num(r.status)) === 1, gasUsed: num(r.gasUsed), effectiveGasPrice: big(r.effectiveGasPrice),
     contractAddress: orNull(r.contractAddress, address),
     logs: list(r.logs).map((l) => ({ address: address(obj(l).address), topics: list(obj(l).topics).map(hash), data: data(obj(l).data) })),
   };

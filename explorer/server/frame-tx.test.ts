@@ -1,0 +1,139 @@
+import { describe, expect, it } from "vitest";
+import { existsSync, readFileSync } from "node:fs";
+import { keccak256, type Hex } from "viem";
+import { anchors, decodeFrameTx, feeTerms, FrameTxError, frameTxFromJson, sigHash, txHash, txHashFromDigests } from "./frame-tx.ts";
+
+const FIXTURES = new URL("../test/fixtures/frames/", import.meta.url);
+const read = (name: string) => JSON.parse(readFileSync(new URL(name, FIXTURES), "utf8")) as never;
+
+interface EipVector { name: string; rawTransaction: Hex; sigHash: Hex; proofDigests: Hex[]; witnessHash: Hex; txHash: Hex; partial?: { signingPreimage: Hex } }
+const eip: EipVector[] = read("eip8141-transaction-hash-vectors.json");
+const core = read("frames.json") as {
+  chainId: number;
+  hash: { name: string; tx: Hex; sigHash: Hex; proofDigests: Hex[]; witnessHash: Hex; txHash: Hex }[];
+  decode: { name: string; tx: Hex; error: string | null }[];
+  static: { name: string; tx: Hex; expect: { error?: string; anchors?: { intrinsic: number; floor: number; standard: number; maxGas: number } } }[];
+  fees: { name: string; tx: Hex; baseFee: Hex; expect: { error?: string; requiredMaxFee?: Hex; maxPriorityFee?: Hex; gasPrice?: Hex } }[];
+};
+const bytes = (h: string) => Uint8Array.from(Buffer.from(h.slice(2), "hex"));
+const code = (f: () => unknown): string | null => { try { f(); return null; } catch (e) { if (e instanceof FrameTxError) return e.code; throw e; } };
+
+describe("the EIP's hash vectors, read with this reader's own RLP", () => {
+  for (const v of eip) {
+    it(`${v.name}: the signature hash, the witness hash and the transaction hash`, () => {
+      const tx = decodeFrameTx(bytes(v.rawTransaction));
+      expect(sigHash(tx)).toBe(v.sigHash);
+      const digests = tx.frames.filter((f) => f.mode === 3).map((f) => keccak256(f.data.subarray(64)));
+      expect(digests).toEqual(v.proofDigests);
+      expect(txHash(tx)).toBe(v.txHash);
+      // A stripped transaction (its signature hash and the digests of its proofs) keeps its hash.
+      expect(txHashFromDigests(v.sigHash, v.proofDigests)).toBe(v.txHash);
+    });
+  }
+});
+
+describe("the core crate's vector file", () => {
+  it("is the file of the core crate, byte for byte, when the checkout has the crate", () => {
+    for (const name of ["eip8141-transaction-hash-vectors.json", "frames.json"]) {
+      const original = new URL(`../../guest/frames/vectors/${name}`, import.meta.url);
+      if (existsSync(original)) expect(readFileSync(new URL(name, FIXTURES)).equals(readFileSync(original))).toBe(true);
+    }
+  });
+
+  it("gives the same hashes as the core crate for its eight cases", () => {
+    expect(core.hash.length).toBeGreaterThanOrEqual(8);
+    for (const v of core.hash) {
+      const tx = decodeFrameTx(bytes(v.tx));
+      expect([v.name, sigHash(tx)]).toEqual([v.name, v.sigHash]);
+      expect([v.name, txHash(tx)]).toEqual([v.name, v.txHash]);
+    }
+  });
+
+  it("refuses what the core crate's decoder refuses, with the same reason, and reads what it reads", () => {
+    expect(core.decode.length).toBeGreaterThanOrEqual(45);
+    for (const v of core.decode) expect([v.name, code(() => decodeFrameTx(bytes(v.tx)))]).toEqual([v.name, v.error]);
+  });
+
+  it("works out the same gas anchors as the core crate for every transaction whose static rules pass", () => {
+    const withAnchors = core.static.filter((v) => v.expect.anchors);
+    expect(withAnchors.length).toBeGreaterThanOrEqual(18);
+    for (const v of withAnchors) {
+      const a = anchors(decodeFrameTx(bytes(v.tx)));
+      expect([v.name, Number(a.intrinsic), Number(a.floor), Number(a.standard), Number(a.maxGas)])
+        .toEqual([v.name, v.expect.anchors!.intrinsic, v.expect.anchors!.floor, v.expect.anchors!.standard, v.expect.anchors!.maxGas]);
+    }
+  });
+
+  it("works out the same fee terms as the core crate, and refuses a max fee below the base fee's need", () => {
+    expect(core.fees.length).toBeGreaterThanOrEqual(9);
+    for (const v of core.fees) {
+      const tx = decodeFrameTx(bytes(v.tx));
+      const base = BigInt(v.baseFee);
+      if (v.expect.error) {
+        expect([v.name, code(() => feeTerms(tx, anchors(tx).maxGas, base))]).toEqual([v.name, v.expect.error]);
+        continue;
+      }
+      const f = feeTerms(tx, anchors(tx).maxGas, base);
+      expect([v.name, f.requiredMaxFee, f.maxPriorityFee, base + f.tipPerGas]).toEqual([v.name, BigInt(v.expect.requiredMaxFee!), BigInt(v.expect.maxPriorityFee!), BigInt(v.expect.gasPrice!)]);
+    }
+  });
+});
+
+describe("where this reader differs from the core crate", () => {
+  const good = core.decode.find((v) => v.name === "decodes-a-good-send")!;
+  it("reads the sender from the field and recovers nothing", () => {
+    const tx = decodeFrameTx(bytes(good.tx));
+    expect(tx.sender).toBe("0x" + "11".repeat(20));
+    expect(tx.chainId).toBe(BigInt(core.chainId));
+  });
+
+  it("does not apply the static rules or the profile: a transaction with no frame, or with a state limit, is read", () => {
+    const none = core.static.find((v) => v.name === "c5-frames-0")!;
+    expect(decodeFrameTx(bytes(none.tx)).frames).toHaveLength(0);
+    const state = core.static.find((v) => v.name === "c13-state-limit-1-in-default")!;
+    expect(decodeFrameTx(bytes(state.tx)).frames.some((f) => f.stateLimit > 0n)).toBe(true);
+  });
+
+  it("will not hash a transaction with nonce keys, as the core crate will not", () => {
+    const keyed = core.static.find((v) => v.name === "c6-nonce-keys-nonempty")!;
+    const tx = decodeFrameTx(bytes(keyed.tx));
+    expect(tx.nonceKeysLen).toBeGreaterThan(0);
+    expect(code(() => sigHash(tx))).toBe("NonceKeysNotEmpty");
+  });
+
+  it("does not read a transaction of another type", () => {
+    expect(code(() => decodeFrameTx(bytes("0x02c0")))).toBe("WrongType");
+  });
+});
+
+describe("a type 0x06 transaction as the node's JSON-RPC gives it", () => {
+  const tx = {
+    type: "0x6", chainId: "0x1", nonce: "0x0", from: "0x1111111111111111111111111111111111111111",
+    frames: [
+      { mode: "0x3", flags: "0x0", target: "0x0000000000000000000000000000000000007713", executionGas: "0x10000", stateGas: "0x0", value: "0x0", data: "0x" + "01".repeat(64) + "ab".repeat(100) },
+      { mode: "0x1", flags: "0x3", target: null, executionGas: "0x10000", stateGas: "0x0", value: "0x0", data: "0x" },
+      { mode: "0x2", flags: "0x0", target: "0x2222222222222222222222222222222222222222", executionGas: "0x5208", stateGas: "0x0", value: "0x5", data: "0x1234" },
+    ],
+    maxPriorityFeePerGas: "0x1", maxFee: "0x2540be400", blobVersionedHashes: [],
+  };
+
+  it("gives the sender from the field, the gas the transaction may use, and the value its frames move", () => {
+    const v = frameTxFromJson(tx);
+    expect(v.from).toBe("0x1111111111111111111111111111111111111111");
+    expect(v.nonce).toBe(0);
+    expect(v.value).toBe(5n);
+    // 12,000 + 3 * 475 + 6,000 (a value to another account) + 4 tokens per byte (the claim's 64 bytes, then every proof byte counts 4) + 3 frames' execution limits
+    const expected = 12_000 + 3 * 475 + 6_000 + 4 * (64 * 4 + 100 * 4 + 1 * 4 * 0 + 2 * 4) + 0x10000 + 0x10000 + 0x5208;
+    expect(v.gas).toBe(expected);
+  });
+
+  it("takes `sender` for the field when the node names it so, and refuses a JSON with no sender at all", () => {
+    const { from, ...rest } = tx;
+    expect(frameTxFromJson({ ...rest, sender: from }).from).toBe(from);
+    expect(() => frameTxFromJson(rest)).toThrow(/sender/);
+  });
+
+  it("uses the node's own `gas` when it gives one", () => {
+    expect(frameTxFromJson({ ...tx, gas: "0x1234" }).gas).toBe(0x1234);
+  });
+});

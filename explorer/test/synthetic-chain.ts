@@ -9,6 +9,8 @@ import type { Pins } from "../server/config.ts";
 import type { BlockRecord, CheckpointRecord, Ledger } from "../server/ledger.ts";
 import { LEG_TOPIC } from "../server/indexer/legs.ts";
 import { RethError } from "../server/reth.ts";
+import { readFileSync } from "node:fs";
+import { anchors, decodeFrameTx, encodeFrameTx, frameTxFromJson, txHash as frameTxHash } from "../server/frame-tx.ts";
 import { answerOfCall, type FinalBlock, type FinalReads, type FinalReceipt, type FinalTx, type TraceFrame, type TxTrace } from "../server/indexer/reads.ts";
 
 export const GATEWAY = "0x" + "9a".repeat(20);
@@ -46,6 +48,8 @@ export interface BlockShape {
   gasUsed?: number;
   /** When the block's record became readable, as an ISO time. Fixed by the block's number when absent; a load test gives the time of the writing. */
   at?: string;
+  /** This many type 0x06 (frame) transactions after the others: the EIP's first hash vector with this block's number as its nonce (a hash of its own in every block), a sender of 0x1111…, no `to`, no input. Each has a receipt with a payer and one status per frame. */
+  frameTxs?: number;
   /** The block is proven with the STARK: its record names the proof by the SHA-256 that this block's number makes, and holds no proof bytes. */
   stark?: boolean;
 }
@@ -143,6 +147,20 @@ export function makeBlock(number: number, parentHash: string, shape: BlockShape,
     // A transaction of kind 3 makes three calls that move no value, so none is stored as an internal call.
     const subs: TraceFrame[] = kind === 3 ? [0, 1, 2].map((i) => ({ traceAddress: [i], type: "call", callType: "staticcall", from: to as string, to: hex(0xe000 + i), value: 0n, gas: 5000, gasUsed: 100, input: "0x", error: null, created: null })) : [];
     traces.push({ transactionHash: hash, output: failed ? reason : "0x", calls: 1 + subs.length, error: failed ? "Reverted" : null, frames: [top, ...subs] });
+  }
+  const frameBase = shape.frameTxs ? decodeFrameTx(Buffer.from((JSON.parse(readFileSync(new URL("./fixtures/frames/eip8141-transaction-hash-vectors.json", import.meta.url), "utf8")) as { rawTransaction: string }[])[0]!.rawTransaction.slice(2), "hex")) : null;
+  for (let f = 0; f < (shape.frameTxs ?? 0); f++) {
+    const frameTx = { ...frameBase!, nonce: BigInt(number * 100 + f) };
+    const raw = "0x" + Buffer.from(encodeFrameTx(frameTx)).toString("hex");
+    const hash = frameTxHash(frameTx);
+    serialized.push(raw);
+    const gas = Number(anchors(frameTx).maxGas), used = 21000;
+    cumulative += used;
+    const view = frameTxFromJson({ from: frameTx.sender, nonce: "0x" + frameTx.nonce.toString(16), frames: frameTx.frames.map((x) => ({ mode: "0x" + x.mode.toString(16), flags: "0x" + x.flags.toString(16), target: x.target, executionGas: "0x" + x.execLimit.toString(16), value: "0x" + x.value.toString(16), data: "0x" + Buffer.from(x.data).toString("hex") })) });
+    txs.push({ hash, type: 6, from: view.from, to: null, nonce: view.nonce, value: view.value, gas, gasPrice: null, maxFeePerGas: null, maxPriorityFeePerGas: frameTx.maxPriorityFeePerGas, input: "0x", accessList: null, authorizationList: null });
+    receipts.push({ transactionHash: hash, status: 1, gasUsed: used, cumulativeGasUsed: cumulative, effectiveGasPrice: 8n, contractAddress: null, logs: [], payer: view.from, frameStatuses: frameTx.frames.map(() => 1) });
+    const target = frameTx.frames.find((x) => x.target !== null)?.target ?? view.from;
+    traces.push({ transactionHash: hash, output: "0x", calls: 1, error: null, frames: [{ traceAddress: [], type: "call", callType: "call", from: view.from, to: target, value: 0n, gas, gasUsed: used, input: "0x", error: null, created: null }] });
   }
   const legsHash = shape.leg ? expectedLegHash(shape.leg, shape.legId ?? "0x" + "01".repeat(32), shape.legToken ?? hex(0xd000), shape.legAccount ?? hex(0xa11ce), shape.legAmount ?? 42n, "alice::1220" + "ab".repeat(32)) : null;
   const headerHex = number.toString(16).padStart(8, "0") + instance.toString(16).padStart(2, "0") + "f9".repeat(39);

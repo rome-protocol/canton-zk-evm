@@ -67,6 +67,21 @@ describe.skipIf(!TEST_URL)("the indexer's write path, on the pinned PostgreSQL",
     });
   });
 
+  it("indexes a block that holds type 0x06 (frame) transactions: the EIP's hash for each, the sender from the field, no `to` and no input, and the checks say ok", async () => {
+    await inDb(async (pool) => {
+      const { chain, indexer } = await setup(pool, [{ txs: 2, frameTxs: 1 }, { txs: 0, frameTxs: 2 }]);
+      expect(await indexer.runOnce()).toEqual({ state: "caught-up", indexed: 2 });
+      expect(await counts(pool)).toMatchObject({ blocks: 2, block_records: 2, transactions: 5, tx_hashes: 5, tx_lifecycle: 5 });
+      const frame = chain.blocks[0]!.block.transactions[2]!;
+      const row = (await pool.query("select type, encode(from_address, 'hex') as sender, to_address, nonce, encode(input, 'hex') as input, status, gas_limit from transactions where block_number = 1 and tx_index = 2")).rows[0];
+      expect(row).toMatchObject({ type: 6, sender: "11".repeat(20), to_address: null, nonce: "100", input: "", status: 1 });
+      expect(Number(row.gas_limit)).toBe(frame.gas);
+      expect((await pool.query("select block_number, tx_index from tx_hashes where hash = $1", [Buffer.from(frame.hash.slice(2), "hex")])).rows[0]).toEqual({ block_number: "1", tx_index: 2 });
+      for (const id of ["C1", "C2", "C3", "C7"]) expect((await health(pool, id)).status).toBe("ok");
+      await indexer.close();
+    });
+  });
+
   it("keeps the checkpoint records Canton holds, one row each, with no change to the blocks or the cursor, and a record read again adds nothing", async () => {
     await inDb(async (pool) => {
       const { chain, indexer } = await setup(pool, [{ txs: 1 }, { txs: 1 }, { txs: 1 }, { txs: 1 }]);
