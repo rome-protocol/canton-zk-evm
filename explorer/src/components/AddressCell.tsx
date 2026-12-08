@@ -8,7 +8,7 @@ import { Icon } from "./Icon.tsx";
 import { TokenMark } from "./TokenMark.tsx";
 import { Warn } from "./Warn.tsx";
 
-/** Where an address leads: a precompile to its row on the Precompiles page, a token to its page, a contract to its, anything else to the address. */
+/** Where an address leads: a precompile to its row in the list of precompiles, a token to its page, a contract to its, anything else to the address. */
 export const addressPath = (address: string, label?: Label | null) =>
   precompilePath(address) ?? (label?.kind === "token" ? `/token/${address}` : label?.kind === "contract" ? `/contract/${address}` : `/address/${address}`);
 

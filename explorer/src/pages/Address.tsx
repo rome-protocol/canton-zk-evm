@@ -71,7 +71,7 @@ export function Address() {
   const pick = (id: TabId) => setParams((p) => { const n = new URLSearchParams(p); if (id === "transactions") n.delete("tab"); else n.set("tab", id); return n; }, { replace: true });
   return (
     <>
-      <nav className="small muted" aria-label="Breadcrumb"><Link to="/addresses">Addresses</Link> / <span className="mono">{a.address.slice(0, 6)}…{a.address.slice(-4)}</span></nav>
+      <nav className="small muted" aria-label="Breadcrumb"><Link to="/contracts?view=addresses">Addresses</Link> / <span className="mono">{a.address.slice(0, 6)}…{a.address.slice(-4)}</span></nav>
       <Title a={a} />
       <div className="bighash"><HashLink value={a.address} full /></div>
       <div className="addr-cards">

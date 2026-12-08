@@ -9,7 +9,7 @@ describe("the header", () => {
     renderApp("/faucet");
     const nav = within(screen.getByRole("navigation", { name: "Pages" }));
     expect(nav.getAllByRole("link").map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
-      ["Home", "/"], ["Blocks", "/blocks"], ["Transactions", "/txs"], ["Contracts", "/contracts"], ["Precompiles", "/precompiles"], ["Tokens", "/tokens"], ["External calls", "/canton"], ["Stats", "/stats"], ["Bridge", "/bridge"], ["Faucet", "/faucet"], ["API", "/docs/api"],
+      ["Home", "/"], ["Blocks", "/blocks"], ["Transactions", "/txs"], ["Contracts", "/contracts"], ["Tokens", "/tokens"], ["External calls", "/canton"], ["Stats", "/stats"], ["Bridge", "/bridge"], ["Faucet", "/faucet"], ["API", "/docs/api"],
     ]);
     expect(nav.getByRole("link", { name: "Faucet" })).toHaveClass("active");
     expect(nav.getByRole("link", { name: "Home" })).not.toHaveClass("active");
@@ -52,7 +52,7 @@ describe("the header", () => {
     expect(bridge).toHaveAttribute("href", "https://bridge.ostia.testnet.romeprotocol.xyz/");
     expect(bridge).toHaveAttribute("target", "_blank");
     expect(bridge).toHaveClass("navlink", "out");
-    expect(nav.getAllByRole("link").map((l) => l.textContent)).toEqual(["Home", "Blocks", "Transactions", "Contracts", "Precompiles", "Tokens", "External calls", "Stats", "Swap", "Bridge", "Faucet", "API"]);
+    expect(nav.getAllByRole("link").map((l) => l.textContent)).toEqual(["Home", "Blocks", "Transactions", "Contracts", "Tokens", "External calls", "Stats", "Swap", "Bridge", "Faucet", "API"]);
     expect(nav.getByRole("link", { name: "Faucet" })).not.toHaveAttribute("target");
     expect(nav.getByRole("link", { name: "Faucet" })).toHaveClass("active");
   });
@@ -62,7 +62,18 @@ describe("the header", () => {
     renderApp("/faucet");
     const nav = within(screen.getByRole("navigation", { name: "Pages" }));
     expect(await nav.findByRole("link", { name: "Quantum Safe" })).toHaveAttribute("href", "/quantum-safe");
-    expect(nav.getAllByRole("link").map((l) => l.textContent)).toEqual(["Home", "Blocks", "Transactions", "Contracts", "Precompiles", "Tokens", "External calls", "Stats", "Quantum Safe", "Swap", "Bridge", "Faucet", "API"]);
+    expect(nav.getAllByRole("link").map((l) => l.textContent)).toEqual(["Home", "Blocks", "Transactions", "Contracts", "Tokens", "External calls", "Stats", "Quantum Safe", "Swap", "Bridge", "Faucet", "API"]);
+  });
+
+  it("has no Precompiles or Addresses link of its own: they are views of the Contracts page; with the Quantum Safe link the header holds the ten pages and it", async () => {
+    fakeApi(route({ status: () => reply(status({ quantumSafe: true })) }));
+    renderApp("/blocks");
+    const nav = within(screen.getByRole("navigation", { name: "Pages" }));
+    await nav.findByRole("link", { name: "Quantum Safe" });
+    expect(nav.getAllByRole("link")).toHaveLength(11);
+    expect(nav.queryByRole("link", { name: "Precompiles" })).toBeNull();
+    expect(nav.queryByRole("link", { name: "Addresses" })).toBeNull();
+    expect(nav.getAllByRole("link").some((l) => /^\/(precompiles|addresses)/.test(l.getAttribute("href") ?? ""))).toBe(false);
   });
 
   it("shows the Swap link alone when only Swap is named, and the Bridge entry stays the explorer's own route", async () => {

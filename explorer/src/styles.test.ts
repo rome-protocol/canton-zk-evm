@@ -309,10 +309,19 @@ describe("the finish of small controls and notes", () => {
     expect(Math.max(min, Math.min(max, (vw / 100) * 768))).toBeLessThan(29);
     expect(css).toMatch(/\n\.cell \.stat-v \{[^}]*clamp\(/);
   });
+  it("keeps a page's own `.out` rule (the output of a contract call) off the header's outside links: they keep the same width on every page, so the links never fold on the pages that load that sheet", () => {
+    const page = readFileSync(join(root, "src/pages/contract.css"), "utf8");
+    expect(page).not.toMatch(/(^|\n)\.out \{/);
+    expect(page).toMatch(/\ndiv\.out \{/);
+  });
   it("keeps the header on one row: the links never wrap, the search box is a compact field that opens on focus over its own slot, and the links fold into the menu button when the row cannot hold them", () => {
     expect(/\n\.nav \{([^}]*)\}/.exec(css)?.[1]).toMatch(/flex-wrap:\s*nowrap/);
     expect(/\n\.top \.search-slot \{([^}]*)\}/.exec(css)?.[1]).toMatch(/width:\s*210px/);
     expect(/\n\.top \.search-slot \.search:focus-within \{([^}]*)\}/.exec(css)?.[1]).toMatch(/width:\s*380px[^}]*margin-left:\s*-170px/);   // 380 - 170 = the slot's 210: the row does not change
+    // above a phone the compact box is 160 px, so that twelve links, the name and the box fit one row at 1280 px (see the nav fit proof in the pull request)
+    const wide = /@media \(min-width: 721px\) \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
+    expect(/\.top \.search-slot, \.top \.search-slot \.search \{([^}]*)\}/.exec(wide)?.[1]).toMatch(/width:\s*160px/);
+    expect(/\.top \.search-slot \.search:focus-within \{([^}]*)\}/.exec(wide)?.[1]).toMatch(/margin-left:\s*-220px/);   // 380 - 220 = the slot's 160: the row does not change
     expect(css).toMatch(/\.top\.folded \.menu \{[^}]*display:\s*inline-flex/);
     expect(css).toMatch(/\.top\.folded \.nav \{[^}]*visibility:\s*hidden/);
     expect(/\n\.nav \.navlink \{[^}]*line-height:\s*1\.45/.test(css) || /min-width: 721px\) \{[^@]*?\.nav \.navlink \{[^}]*line-height:\s*1\.45/.test(css)).toBe(true);
