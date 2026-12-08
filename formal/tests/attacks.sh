@@ -2,7 +2,7 @@
 # The test of the checker: `lake comparator` must reject every sample in tests/attacks/Attack/, each for the reason listed below. Each sample
 # is a small stand-in for a Proofs.lean that tries to pass a theorem it does not prove (the tricks found in review: an instance, the same
 # instance added by run_meta, a #print axioms that prints nothing, an elaborator or a notation that changes what `≤` means, sorry, a
-# weaker statement, an axiom). Run by `formal/check.sh proof` after the real proofs were accepted, from formal/, with lake and bwrap on PATH.
+# weaker statement, an axiom, a declaration added with the kernel's check off, a redefined spec constant, `native_decide` on an `implemented_by`). Run by `formal/check.sh proof` after the real proofs were accepted, from formal/, with lake and bwrap on PATH.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 MISMATCH="Challenge and solution theorem statement do not match"
@@ -18,6 +18,9 @@ cases=(
   "ExtraHypothesis|OstiaMldsa.Challenge|ostia_mldsa.gas_monotone|$MISMATCH"
   "Axiom|OstiaMldsa.Challenge|ostia_mldsa.gas_monotone|Challenge and solution constant kind don't match"
   "SelectTrue|OstiaSelect.Challenge|ostia_select.Proof.gates_exclusive|$MISMATCH"
+  "SkipKernelTC|OstiaMldsa.Challenge|ostia_mldsa.gas_monotone|type mismatch"
+  "RedefinedSpec|OstiaMldsa.Challenge|ostia_mldsa.gas_monotone|Const does not match between challenge and target 'ostia_mldsa.Spec.gas'"
+  "NativeDecide|OstiaMldsa.Challenge|ostia_mldsa.gas_monotone|Illegal axiom detected"
 )
 listed=$(printf '%s\n' "${cases[@]}" | cut -d'|' -f1 | sort)
 present=$(find tests/attacks/Attack -maxdepth 1 -name '*.lean' -exec basename {} .lean \; | sort)

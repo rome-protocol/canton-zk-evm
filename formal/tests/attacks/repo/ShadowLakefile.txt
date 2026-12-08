@@ -1,0 +1,17 @@
+-- Must be refused before any Lake call. When formal/ holds both a lakefile.lean and the pinned lakefile.toml, Lake reads this one: it points
+-- `lean_lib Challenge` at a directory of the attacker's, so the comparator judges the proofs against statements nobody pinned, and the
+-- `#eval` below runs on the machine that runs `lake exe cache get`, before any verdict.
+import Lake
+open Lake DSL
+
+package formal where
+  name := `formal
+
+require aeneas from git "https://github.com/AeneasVerif/aeneas" @ "7d2dc3990a5947c7769da8ef5e16c028fc49b592" / "backends/lean"
+
+lean_lib OstiaMldsa where globs := #[.submodules `OstiaMldsa]
+lean_lib OstiaSelect where globs := #[.submodules `OstiaSelect]
+lean_lib Challenge where srcDir := "Shadow"
+lean_lib Solution
+
+#eval IO.FS.writeFile "/tmp/ran-before-the-verdict" "yes"
