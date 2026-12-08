@@ -87,6 +87,7 @@ class SendBeforeCut(Held):
 
     def test_a_head_that_is_not_the_parent_stops_the_send_before_the_cut(self):
         s = self.setup({})
+        s.cfg.head_from_commit = False   # the search's check: the head it reads is not the parent
         p = self.pipeline(s, 3)
         self.hold(s)
         self.cut_one(s, p, ALICE, 1)

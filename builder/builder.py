@@ -4,7 +4,7 @@
   builder.py once [--exclude <tx hash>]... [--read-as <party>]... [--venue <party>]... [--disclosed <file>] [--package-id <id>]
   builder.py run [--read-as <party>]... [--venue <party>]... [--disclosed <file>] [--package-id <id>] [--idle-ms 500] [--strategy on_demand] [--gather-ms 0]
                  [--heartbeat-seconds 0] [--test] [--status-file <path>] [--exclude-cooldown-seconds 600] [--timeout-no-blame-limit 3]
-                 [--stark-from N] [--archive-put-cmd CMD] [--proof-push-url URL]... [--proof-push-token-file FILE] [--proof-check-cmd CMD] [--pause-at N]
+                 [--stark-from N] [--archive-put-cmd CMD] [--proof-push-url URL]... [--proof-push-token-file FILE] [--proof-check-cmd CMD] [--pause-at N] [--no-head-from-commit]
                  [--receipts] [--held-deposits] [--payout-offers] [--expiring-instrument <admin>]... [--custody-floor-days 30] [--custody-due-days 7] [--custody-alert-days 3] [--max-transfer-inputs 50]
   builder.py custody-clear dry-run|run
 
@@ -54,6 +54,7 @@ TRANSFER_INSTRUCTION = "#splice-api-token-transfer-instruction-v1:Splice.Api.Tok
 WITHDRAW_CHOICE = "TransferInstruction_Withdraw"   # the choice by which a sender takes a pending transfer back
 REDEEM = "#canton-zk-evm:Zk.Chain:RedeemRequest"
 TWIN_RULES = "#ostia-twin:Twin.Twin:TwinRules"
+COMMIT_READ_TIMEOUT = 5   # seconds the read of a block's own commit may take: a slower one is the search's to replace
 ACCEPTANCE_TIMEOUT = 10   # seconds the one read of a lock's TwinAcceptance may take
 LIST_PAGE = 200        # contracts in one page of a list read from Canton (the JSON API refuses a list longer than its limit, 200 by default, with HTTP 413)
 LIST_MAX_PAGES = 500   # pages one list read follows at most (100,000 contracts): a longer list leaves out the legs that need it
@@ -162,6 +163,7 @@ class Config:
     max_transfer_inputs: int = 50     # --max-transfer-inputs: the most inputs one transfer takes (the open round's maxNumInputs is the other limit)
     held_deposits: bool = False       # --held-deposits: a deposit may be settled by a HeldLeg, which accepts the transfer to the gateway that the gateway noted (`HeldDeposit`: package 0.8.0) inside the Advance. Off: the builder never reads a HeldDeposit or a transfer
     receipts: bool = False            # --receipts: a deposit may be settled by a Receipt (a transfer to the gateway that it accepted: package 0.6.0), and the status file counts the open receipts and payouts. Off: the builder never reads a Receipt
+    head_from_commit: bool = True     # --head-from-commit / --no-head-from-commit, CZE_HEAD_FROM_COMMIT=0 turns it off: the next block's chain contract is read from the previous block's own commit (`Ledger.chain_of_commit`), not by a search of the active contracts
     recheck_legs: bool = True         # CZE_RECHECK_LEGS=0 turns it off: the block's legs are matched against Canton again just before the Advance is sent (`recheck_legs`). The demo's run 4 turns it off to show Canton's own refusal
     payout_offers: bool = False       # --payout-offers: a withdrawal is a PayoutLeg (Rome pays it after the block, as a transfer offer): it needs no acceptance, no holdings and no choice context. Off: the WithdrawalLeg of 0.5.0
     stark_from: int | None = None     # --stark-from N: a block numbered N or above is proven as a STARK (the proof's SHA-256 goes to Canton, the proof to the archive); also any block once the chain record has `hashChain`. None: PLONK until the record says otherwise
@@ -201,6 +203,7 @@ class Config:
             traffic_url=e.get("CZE_TRAFFIC_URL", ""), twin_registry_url=e.get("CZE_TWIN_REGISTRY_URL", ""),
             ledger_user=need("CZE_LEDGER_USER"), ledger_token=e.get("CZE_LEDGER_TOKEN", ""), ledger_token_file=e.get("CZE_LEDGER_TOKEN_FILE", ""),
             party=need("CZE_BUILDER_PARTY"), fee_recipient=need("CZE_FEE_RECIPIENT"), recheck_legs=e.get("CZE_RECHECK_LEGS", "1") != "0",
+            head_from_commit=e.get("CZE_HEAD_FROM_COMMIT", "1") != "0",
             genesis=e.get("CZE_GENESIS", str(ROOT / "network" / "genesis.json")),
             work_dir=e.get("CZE_WORK_DIR", str(state / "builder")),
             make_input_cmd=e.get("CZE_MAKE_INPUT_CMD", str(ROOT / "prover" / "make-input.sh")),
@@ -1248,6 +1251,45 @@ class Ledger:
         """The token standard's holdings that the builder can see (as of `offset`, the ledger end by default): each one's contract id and view (owner,
         instrument, amount, lock, meta)."""
         return [{"contractId": cid, **view} for cid, view in self.interface_views(HOLDING, offset) if view]
+
+    def chain_of_commit(self, number: int, head_hash: str, offset: int | None, update_id: str | None) -> dict | None:
+        """The ZkChain contract that the commit of block `number` created, read from that commit's own transaction (at its completion offset, else by its
+        update id), as `head()` gives it. It is returned only when the transaction created exactly one ZkChain, built by the builder, at block `number`
+        with head `head_hash`, and that contract is still active (read by its id). None for anything else, a read that fails included: the caller then
+        searches the active contracts."""
+        flt = {self.cfg.party: {"cumulative": [{"identifierFilter": {"TemplateFilter": {"value": {"templateId": CHAIN, "includeCreatedEventBlob": False}}}}]}}
+        shape = {"updateFormat": {"includeTransactions": {"eventFormat": {"filtersByParty": flt, "verbose": False}, "transactionShape": "TRANSACTION_SHAPE_ACS_DELTA"}}}
+        if type(offset) is int:
+            path, key = "/v2/updates/update-by-offset", {"offset": offset}
+        elif isinstance(update_id, str):
+            path, key = "/v2/updates/update-by-id", {"updateId": update_id}
+        else:
+            return None
+        try:
+            update = post_json(self.cfg.ledger_url + path, {**key, **shape}, self.auth, timeout=COMMIT_READ_TIMEOUT)
+            tx = update["update"]["Transaction"]["value"]
+            if isinstance(update_id, str) and tx.get("updateId") != update_id:
+                return None
+            made = []
+            for event in tx["events"]:
+                created = event.get("CreatedEvent") if isinstance(event, dict) else None
+                created = created.get("value", created) if isinstance(created, dict) else None
+                if isinstance(created, dict) and str(created.get("templateId", "")).endswith(":Zk.Chain:ZkChain"):
+                    made.append(created)
+            if len(made) != 1:
+                return None
+            args = made[0]["createArgument"]
+            if args.get("builder") != self.cfg.party or int(args["headNumber"]) != number or str(args["headHash"]).lower().removeprefix("0x") != head_hash.lower().removeprefix("0x"):
+                return None
+            chain = {"contractId": made[0]["contractId"], **args}
+            if self.cfg.twin_registry_url and chain.get("gateway") not in self.readers():   # `head()` says why
+                return None
+        except urllib.error.HTTPError as e:
+            e.close()
+            return None
+        except (OSError, ValueError, RecursionError, KeyError, TypeError, AttributeError, http.client.HTTPException):
+            return None
+        return chain if self.archived_by(self.cfg.party, chain["contractId"])[0] is False else None
 
     def head(self) -> dict:
         # Parties given with --read-as may let the builder see other builders' chains; only the ones it builds count.
@@ -3642,7 +3684,9 @@ def build_block(cfg: Config, exclude: set = frozenset(), prove_empty: bool = Tru
     attempt = journal or Attempt(None, 1)
     with connect(cfg.ws_url, max_size=None) as ws:
         reth = Reth(cfg, ws)
+        started = time.monotonic()
         chain = Ledger(cfg).head()
+        attempt.head_read = (round(time.monotonic() - started, 3), "search")
         head = "0x" + chain["headHash"]
         attempt.cut(int(chain["headNumber"]) + 1)
         # reth's head, safe and finalized are Canton's head before anything is built (also after a crash).
@@ -4447,7 +4491,7 @@ def prepare_submit(cfg: Config, reth: Reth, built: Built, proven: Proven, attemp
                **({"legParties": built.leg_parties} if built.leg_parties else {}), **({"heldLegs": held_legs_json(built)} if built.held_legs else {})}
     ref = {"run": attempt.journal.run_id, "attempt": attempt.seq} if attempt.journal is not None else {}   # as save_kept: an empty block has no kept file to say whose it is
     save_unresolved(cfg, {**resolve, **ref})
-    attempt.event("submitted", command_id=command_id, argument_bytes=len(argument_text.encode()), **pinned(cfg))
+    attempt.event("submitted", command_id=command_id, argument_bytes=len(argument_text.encode()), **attempt.head_fields(), **pinned(cfg))
     # The participant's traffic is read around the Advance only for a block that is alone in flight: with another one, whose bytes are whose is not known.
     watch = attempt.journal is not None and attempt.in_flight == 0
     return Submission(n, built, proven, attempt, argument, command_id, report, resolve, begin, watch, read_traffic(cfg) if watch else None)
@@ -5842,6 +5886,7 @@ class Pipeline(Producer):
         self.k = self.settings["max_in_flight"]
         self.flight: list = []   # the blocks built and not final, oldest first
         self.last = None
+        self.commit_seen: "tuple | None" = None   # the last commit this process saw: (number, hash, completion offset, update id); the next chain contract is read from it
         self.head_fault: str | None = None   # why the last head check failed: nothing is cut or submitted until one passes
         self.unwind_pending = False   # reth could not be taken back to `last`, or its transactions could not be sent again: the next step does both first
         self.leg_wait = False   # a block built on a block in flight left a leg out for it: nothing is cut until nothing is in flight, and then the leg goes in on Canton's head
@@ -6149,7 +6194,7 @@ class Pipeline(Producer):
                 base = tip.hash
             else:
                 self.leg_wait = False   # on Canton's head the leg that waited goes in, with today's checks
-                chain = Ledger(self.cfg).head()
+                chain = self.read_head(attempt)
                 if self.last and int(chain["headNumber"]) < self.last[0]:   # a read that lags this process's own last commit: reth never goes below it
                     raise HeadMismatch(f"Canton's head is block {chain['headNumber']}, below block {self.last[0]}, the last block this producer saw committed")
                 base = "0x" + chain["headHash"]
@@ -6246,7 +6291,15 @@ class Pipeline(Producer):
         A head that is a block reth does not have ends the producer."""
         if not entry.on_tip:   # cut with nothing in flight: its head was read at its cut
             return
+        started = time.monotonic()
+        chain = self.chain_after_commit(entry.number - 1, entry.built.head)
+        if chain is not None:   # N's own ZkChain, its head the parent and still active: nothing to search
+            entry.attempt.head_read = (round(time.monotonic() - started, 3), "commit")
+            self.head_fault = None
+            entry.built = dataclasses.replace(entry.built, chain=chain)
+            return
         chain = Ledger(self.cfg).head()
+        entry.attempt.head_read = (round(time.monotonic() - started, 3), "search")
         got, want = chain["headHash"].lower().removeprefix("0x"), entry.built.head.lower().removeprefix("0x")
         if got != want:
             self.refuse_foreign(got)
@@ -6254,6 +6307,31 @@ class Pipeline(Producer):
             raise HeadMismatch(self.head_fault)
         self.head_fault = None
         entry.built = dataclasses.replace(entry.built, chain=chain)
+
+    def chain_after_commit(self, number: int, head_hash: str) -> dict | None:
+        """The chain contract that the commit of block `number` (hash `head_hash`) created, when this process saw that commit and the contract is
+        still the active one (`Ledger.chain_of_commit`); None otherwise, and then the head is read by the search."""
+        seen = self.commit_seen
+        if not self.cfg.head_from_commit or seen is None or seen[0] != number or seen[1].lower().removeprefix("0x") != head_hash.lower().removeprefix("0x"):
+            return None
+        try:
+            return Ledger(self.cfg).chain_of_commit(number, head_hash, seen[2], seen[3])
+        except Exception:   # whatever goes wrong here is the search's to answer
+            return None
+
+    def read_head(self, attempt: "Attempt") -> dict:
+        """Canton's head for a block cut with nothing in flight: from the last commit this process saw when that contract is still the active one, else by the search."""
+        started = time.monotonic()
+        chain = self.chain_after_commit(*self.commit_seen[:2]) if self.commit_seen is not None else None
+        source = "commit"
+        if chain is None:
+            chain, source = Ledger(self.cfg).head(), "search"
+        attempt.head_read = (round(time.monotonic() - started, 3), source)
+        return chain
+
+    def note_commit(self, entry: "InFlight", report: dict) -> None:
+        """A commit this process has seen: the next chain contract is read from its own transaction."""
+        self.commit_seen = (entry.number, entry.hash, report.get("completionOffset"), report.get("updateId"))
 
     def wait_send(self, now: float, full: bool) -> None:
         """The Advance of the oldest block is in its thread. With every slot taken nothing else can be done, so the step waits for the answer (a
@@ -6301,7 +6379,7 @@ class Pipeline(Producer):
                 # Only a block that is proven and next in line gives a commit something to start before the paid traffic is read.
                 follows = len(self.flight) > 1 and self.flight[1].state == PROVEN and not self.stop.is_set()
                 result = settle_reply(self.cfg, reth, sending.sub, sending.reply, pairs, tip=self.flight[-1].hash,
-                                      after_commit=(lambda reth: self.after_commit(entry, reth)) if follows else None)
+                                      after_commit=(lambda reth: self.after_commit(entry, reth, sending.sub.report)) if follows else None)
         except BaseException as e:
             self.unwind(e, entry, sent=True)
             raise
@@ -6309,6 +6387,7 @@ class Pipeline(Producer):
             self.flight.remove(entry)
             if result["committed"]:
                 self.last = (entry.number, entry.hash)
+                self.note_commit(entry, result)
         if result["committed"] is False:   # refused or not taken: reth is back at the block's parent, and the blocks above it are cancelled
             self.cancel_later(entry, result)
         self.settle_result(result, pairs, now)
@@ -6316,11 +6395,12 @@ class Pipeline(Producer):
             fault, self.send_fault = self.send_fault, None
             raise fault
 
-    def after_commit(self, entry: "InFlight", reth: Reth) -> None:
+    def after_commit(self, entry: "InFlight", reth: Reth, report: dict) -> None:
         """A commit is booked in reth and its record is gone: the block leaves the flight, and the next one is submitted if it is proven and Canton's
         head is its parent. Nothing here may fail the commit: a block that cannot go now goes at the next step, which says why."""
         self.flight.remove(entry)
         self.last = (entry.number, entry.hash)
+        self.note_commit(entry, report)
         if self.stop.is_set() or self.unresolved is not None or self.back_pending or self.unwind_pending or not self.flight:
             return
         nxt = self.flight[0]
@@ -6600,6 +6680,9 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument("--settle-margin-seconds", type=float, default=float(os.environ.get("CZE_SETTLE_MARGIN_SECONDS", SETTLE_MARGIN.total_seconds())), metavar="SECONDS",
                     help=f"leave a deposit out when its allocation's settle-before time is less than this far away (default {SETTLE_MARGIN.total_seconds():g}, 5 minutes, well above the time to prove and commit a block; also CZE_SETTLE_MARGIN_SECONDS)")
     ap.add_argument("--package-id", metavar="ID", help="submit every Advance with packageIdSelectionPreference [ID], so that it runs under that Daml package version whatever else is vetted (default: Canton picks by package name)")
+    ap.add_argument("--head-from-commit", action=argparse.BooleanOptionalAction, default=os.environ.get("CZE_HEAD_FROM_COMMIT", "1") != "0",
+                    help="run: take the next block's chain contract from the previous block's own commit (read by its completion offset, and checked to be still active by its id) instead of a search of the active contracts; "
+                         "anything that does not fit takes the search (default on; also CZE_HEAD_FROM_COMMIT=0 to turn it off)")
     ap.add_argument("--test", action="store_true", help="run: mark this run in the journal as a flood or another test, so that the explorer's statistics can leave it out")
     ap.add_argument("--status-file", metavar="PATH", help="run: where to write the status (default: status.json in the work folder)")
     ap.add_argument("--exclude-cooldown-seconds", type=float, default=600, help="run: how long a transaction in two refused blocks in a row is left out")
@@ -6780,6 +6863,7 @@ def main() -> int:
         if args.prover_input_dir:
             cfg.prover_input_dir = Path(args.prover_input_dir)
         cfg.max_block_tx_bytes = args.max_block_tx_bytes
+        cfg.head_from_commit = args.head_from_commit
         if args.precheck:
             cfg.precheck = precheck_setup(args)
         cfg.target_gas_limit = args.target_gas_limit or 0
