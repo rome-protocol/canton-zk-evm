@@ -191,9 +191,15 @@ contract AuthorityTest is MldsaDouble {
 
     /// The model has four entry points. Three can change state, and the contract has exactly these three that are not `view` or `pure` (the compiler stops a
     /// `view` or `pure` function from writing), so a new state-changing function fails here until the model and its vectors have it too. The fourth, `onUninstall`,
-    /// is `pure`: it cannot write, and the vectors check that it always reverts.
+    /// is `pure`: it cannot write, and the vectors check that it always reverts. The contract also has no `fallback` and no `receive`: both are entry points
+    /// that the list of functions does not show, and either can write.
     function test_theOnlyStateChangingEntryPointsAreTheModelsThree() public {
         string memory abi_ = vm.readFile("out/PqValidator.sol/PqValidator.json");
+        string[] memory kinds = abi.decode(vm.parseJson(abi_, ".abi[*].type"), (string[]));
+        for (uint256 i; i < kinds.length; ++i) {
+            assertFalse(_same(kinds[i], "fallback"), "the contract has a fallback, an entry point the model does not have");
+            assertFalse(_same(kinds[i], "receive"), "the contract has a receive, an entry point the model does not have");
+        }
         string[] memory names = abi.decode(
             vm.parseJson(abi_, ".abi[?(@.type=='function' && @.stateMutability!='view' && @.stateMutability!='pure')].name"), (string[])
         );
