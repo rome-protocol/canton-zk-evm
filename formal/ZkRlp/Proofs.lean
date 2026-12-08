@@ -694,8 +694,8 @@ theorem hdl_trunc (x : Item) (hf : Fits x) {k : Nat} (hk : k < (enc x).length) :
 theorem read_enc (x : Item) (hf : Fits x) (b : Slice Std.U8) (rest : List Nat) (hb : bs b.val = enc x ++ rest) :
     rlp.read b ⦃ r => ∃ it, r = some it ∧ IsView it x 0 ⦄ := by
   unfold rlp.read
-  step as ⟨len, len_post⟩
-  have hlen : len.val = b.length := by simp [len_post]
+  generalize hlen_def : Slice.len b = len
+  have hlen : len.val = b.length := by rw [← hlen_def]; exact Slice.len_val b
   refine WP.spec_mono (read_at_spec b 0#usize len (by simp [hlen])) ?_
   intro r hr
   have hbl : (bs b.val).length = b.length := by simp [bs]
@@ -723,8 +723,8 @@ theorem read_enc (x : Item) (hf : Fits x) (b : Slice Std.U8) (rest : List Nat) (
 theorem read_truncated (x : Item) (hf : Fits x) (hl : (enc x).length < 2 ^ 64) {k : Nat} (hk : k < (enc x).length)
     (b : Slice Std.U8) (hb : bs b.val = (enc x).take k) : rlp.read b ⦃ r => r = none ⦄ := by
   unfold rlp.read
-  step as ⟨len, len_post⟩
-  have hlen : len.val = b.length := by simp [len_post]
+  generalize hlen_def : Slice.len b = len
+  have hlen : len.val = b.length := by rw [← hlen_def]; exact Slice.len_val b
   refine WP.spec_mono (read_at_spec b 0#usize len (by simp [hlen])) ?_
   intro r hr
   have hbl : (bs b.val).length = b.length := by simp [bs]
@@ -744,8 +744,8 @@ theorem read_inside (b : Slice Std.U8) :
     rlp.read b ⦃ r => ∀ it, r = some it →
       it.start.val = 0 ∧ 0 < it.«end».val ∧ it.head.val ≤ it.«end».val ∧ it.«end».val ≤ b.length ⦄ := by
   unfold rlp.read
-  step as ⟨len, len_post⟩
-  have hlen : len.val = b.length := by simp [len_post]
+  generalize hlen_def : Slice.len b = len
+  have hlen : len.val = b.length := by rw [← hlen_def]; exact Slice.len_val b
   refine WP.spec_mono (read_at_spec b 0#usize len (by simp [hlen])) ?_
   intro r hr it hit
   subst hit

@@ -9,6 +9,8 @@ validator is Solidity, which the tools cannot translate: its proof is about a mo
 (see "What is proven: the account validator's key control").
 The fourth part is of a different kind again: Lean cannot read Daml, so the hash chain and the ratchet of the Daml chain (`daml/src/Zk/Chain.daml`) are
 proven on a model of it written in Lean, and a vector file that the model writes is replayed against the real Daml templates.
+The fifth part is RLP, the one encoding of Ethereum's blocks: a Lean library of RLP (`OstiaRlp`, which the proof of Merkle-Patricia proofs reuses) and the proof of the crate
+`rlp/` (`zk-rlp`), which holds the RLP code, the check of a block's header and the root of its transactions, and which the sidecar depends on.
 
 ## What is proven: the ML-DSA precompile core
 
@@ -238,6 +240,70 @@ What the model does not say, and what it assumes:
   before block N it is taken.
 - **Cryptography.** SHA-256 is not proven; it is the function the vectors are made with.
 
+## What is proven: RLP and the crate `zk-rlp`
+
+**The library.** `OstiaRlp/Defs.lean` defines RLP over lists of numbers (a byte is a number below 256): the items (`Item`: a byte string, or a list of items), their one
+canonical encoding (`enc`; a single byte below 0x80 is itself, a length under 56 goes in the first byte, a longer one in as many bytes as it needs, `lenHeader`), and the
+decoder that accepts only that encoding (`decs`, `dec`: it refuses a length that is not in its shortest form, a leading zero in a length, a string header on a single byte
+below 0x80, input cut short and anything left over). `OstiaRlp/Challenge.lean` states, `OstiaRlp/Lemmas.lean` proves (`Fits x`: every payload is shorter than 2^64 bytes;
+`Bytes b`: every number is a byte):
+
+```lean
+theorem dec_enc {x : Item} (hf : Fits x) : dec (enc x) = some x
+theorem enc_inj {x y : Item} (hx : Fits x) (hy : Fits y) (h : enc x = enc y) : x = y
+theorem dec_some_iff {b : List Nat} (hb : Bytes b) {x : Item} (hf : Fits x) : dec b = some x ↔ enc x = b
+theorem dec_rejects_leading_zero {c k : Nat} (hc : c = 183 ∨ c = 247) (hk : 1 ≤ k) (hk8 : k ≤ 8) (r : List Nat) : dec ((c + k) :: 0 :: r) = none
+theorem dec_rejects_nonminimal {c k : Nat} (hc : c = 183 ∨ c = 247) (hk : 1 ≤ k) (hk8 : k ≤ 8) (lb r : List Nat) (hlb : lb.length = k) (h56 : val lb < 56) :
+    dec ((c + k) :: (lb ++ r)) = none
+theorem dec_rejects_single_byte_header {x : Nat} (hx : x < 128) (r : List Nat) : dec (129 :: x :: r) = none
+theorem dec_rejects_truncated {x : Item} (hl : (enc x).length < 2 ^ 64) (hb : Bytes (enc x)) {k : Nat} (hk : k < (enc x).length) : dec ((enc x).take k) = none
+theorem dec_rejects_trailing {x : Item} (hf : Fits x) {b : List Nat} (hb : Bytes b) (hne : b ≠ []) : dec (enc x ++ b) = none
+```
+
+In words: decoding what was encoded gives the item back (`dec_enc`); two items with one encoding are one item (`enc_inj`); a list of bytes decodes to `x` exactly when it is the encoding of
+`x` (`dec_some_iff`); a long-form length with a leading zero (for a string, first byte 0xb8 to 0xbf, and for a list, 0xf8 to 0xff), a long-form length under 56, and a string header
+on a byte below 0x80 are each refused; every proper prefix of an encoding is refused (truncated input), and so is an encoding followed by anything. (`dec` is total: it is a function
+of every list.) The numbers 2^64 are the limit of the eight digits a header can give a length; no input in memory comes near it.
+
+**The code.** `rlp/` is a crate of its own that holds only the proved files, as the README asks of new proved Rust: `rlp/src/lib.rs` (the trait `Keccak`, whose one function is the caller's Keccak-256), `rlp/src/rlp.rs`
+(reading and writing RLP), `rlp/src/trie.rs` (the root of the ordered trie of a block's transactions) and `rlp/src/header.rs` (the check of a header and a transaction list against a hash). It has
+no feature, no build script (`build = false` in its pinned `Cargo.toml`), no dependency, no macro, array lengths only as literals, and edition 2021, and the sidecar's `src/rlp.rs`, `src/trie.rs` and
+`src/block.rs` are thin wrappers that give the same functions and the same refusal texts as before (`sidecar/tests/rlp_equiv.rs` keeps the three files as they were, in `sidecar/tests/rlp_old/`,
+and requires 200,000 generated encodings, 900 tries of up to 513 values and 40,000 generated headers with their transaction lists to give the same answers). Aeneas does not translate a loop that holds a
+recursive call, a slice that a loop carries from one turn to the next, or a loop that leaves early, so the code is written in plain loops over places in the input (an `Item` is the places of an item in the
+buffer it was read from, not a slice of it), `is_canonical` keeps the ends of the lists it is reading on a stack of at most nine places (instead of recursing: a list of any length cannot exhaust the stack), and
+the recursion of the trie is over its depth and the sixteen branches only. The keccak function is not a dependency: the proofs hold for any function that returns.
+
+The theorems about the code (`ZkRlp/Challenge.lean`, proved in `ZkRlp/Proofs.lean`; `f ⦃ r => P r ⦄` means `f` returns `ok r`, that is no panic, no overflow, no index out of bounds, and `P r` holds):
+
+```lean
+theorem same_spec (a b : Slice Std.U8) : rlp.same a b ⦃ r => r = true ↔ a.val = b.val ⦄
+theorem be_bytes_spec (n : Std.U64) : rlp.be_bytes n ⦃ v => bs v.val = be n.val ∧ v.length ≤ 8 ⦄
+theorem string_spec (b : Slice Std.U8) (h : b.length + 9 ≤ Std.Usize.max) : rlp.string b ⦃ v => bs v.val = encStr (bs b.val) ⦄
+theorem list_of_spec (items : Slice Std.U8) (h : items.length + 9 ≤ Std.Usize.max) : rlp.list_of items ⦃ v => bs v.val = lenHeader 192 items.length ++ bs items.val ⦄
+theorem read_enc (x : Item) (hf : Fits x) (b : Slice Std.U8) (rest : List Nat) (hb : bs b.val = enc x ++ rest) :
+    rlp.read b ⦃ r => ∃ it, r = some it ∧ IsView it x 0 ⦄
+theorem read_truncated (x : Item) (hf : Fits x) (hl : (enc x).length < 2 ^ 64) {k : Nat} (hk : k < (enc x).length) (b : Slice Std.U8) (hb : bs b.val = (enc x).take k) :
+    rlp.read b ⦃ r => r = none ⦄
+theorem read_inside (b : Slice Std.U8) : rlp.read b ⦃ r => ∀ it, r = some it → it.start.val = 0 ∧ 0 < it.end.val ∧ it.head.val ≤ it.end.val ∧ it.end.val ≤ b.length ⦄
+```
+
+In words, for every input: `read`, `string`, `list_of`, `be_bytes` and `same` never fail (the hypotheses of the two writers say only that the output fits in memory: a Rust `Vec` holds at most `usize::MAX` bytes and
+a payload of the length of the address space cannot be written). `string` and `list_of` write exactly what `enc` says (`string_spec`, `list_of_spec`), with the big-endian digits the library defines (`be_bytes_spec`).
+`read` gives, for the encoding of any item (followed by anything), that item: its kind, the place its encoding starts, the place its payload starts and the place it ends (`read_enc`; `IsView it x off` in
+`ZkRlp/Spec.lean`), refuses every proper prefix of an encoding (`read_truncated`, with the hypothesis that the whole encoding fits in memory, because a length that does not fit is read as the length it says
+and refused, never wrapped), and reports only items that lie inside the input, at its front, and are not empty (`read_inside`).
+
+**What is not proven yet** (the code is translated and checked byte for byte with the rest, and the equivalence tests above cover it; there is no theorem about it): `is_canonical` (the stack machine that
+reads a whole item and refuses anything the library's `dec` refuses), `rlp::list`, the ordered trie (`trie::ordered_root` against an ordered-trie definition written in Lean) and the check of a header and its
+transactions (`header::check`). Until they are, the guarantee for a header is the equivalence test and the code's own comments, not a proof. The statements to prove are written in the scope plan
+for the next part (the header check accepts only a canonical list of at least 15 items whose ommers hash is keccak(0xc0), whose withdrawals root is the empty root, whose number fields fit in `u64` with no leading
+zero, and re-encoding the body gives exactly the input bytes; the transactions hash to the transactions root under a Lean ordered-trie definition).
+
+**Assumptions.** Keccak-256 is the caller's function (`Keccak`), taken as it is. The theorems about `read` hold on every width of `usize` the translation allows (32 or 64 bits): `rlp::read` takes a length
+that its header gives in 64 bits and compares it with what the rest of the input can hold, as a 64-bit number, before it is a `usize`. What the check does not cover, as for the other crates: the other files that are
+compiled together with the proved ones in the builds that run them, and targets other than the host (see "What the translation is of"); the crate has no other file and no feature, so the first is empty for it.
+
 ## What is not proven in the sidecar
 
 - The STARK and fold checks themselves (`zisk-verifier`), and the PLONK check: the sidecar calls them and takes their answer.
@@ -352,10 +418,10 @@ are what holds it to the contract. Neither has a translation or an `axioms.txt`:
 
 A reviewer reads the statements and what they use, never the proofs. What a reviewer reads is pinned:
 
-- `OstiaMldsa/Challenge.lean`, `OstiaSelect/Challenge.lean`, `OstiaValidator/Challenge.lean` and `OstiaChain/Challenge.lean` state the theorems above (5, 13, 12 and 20), each under
+- `OstiaMldsa/Challenge.lean`, `OstiaSelect/Challenge.lean`, `OstiaValidator/Challenge.lean`, `OstiaChain/Challenge.lean`, `OstiaRlp/Challenge.lean` and `ZkRlp/Challenge.lean` state the theorems above (5, 13, 12, 20, 8 and 7), each under
   the name it has in its `Proofs.lean`, with `sorry` as the proof, and `OstiaSelect/Challenge.lean` defines `mapNat`, which `select_fold_spec` uses. Each imports
   only its `Spec.lean` (which imports the translation and the models), so nothing of a `Proofs.lean` is loaded while a statement is read.
-  `Challenge.lean` imports the four. (`inv_reachable` of the chain model, the invariant its other theorems are proved from, is not one of the twenty: it is how the proofs are made.)
+  `Challenge.lean` imports the six. (`inv_reachable` of the chain model, the invariant its other theorems are proved from, is not one of the twenty: it is how the proofs are made.)
 - `formal/TRUSTED` holds the SHA-256 of those files and of the rest of what decides the verdict or tests the checker:
   - the toolchain and the Lake configuration: `lean-toolchain`, `lakefile.toml`, `lake-manifest.json`, `comparator.json`, `Challenge.lean`;
   - the list of the files of `formal/` (`FILES`, below) and the scripts and the workflow that decide the verdict and test the checker:
@@ -365,7 +431,7 @@ A reviewer reads the statements and what they use, never the proofs. What a revi
     and `guest/mldsa/Cargo.toml` and `guest/mldsa/Cargo.lock` (the crate's manifest, which names its build script, features and targets, and the packages it is translated with, by version
     and checksum). These are the only files of the two crates, with `guest/mldsa/src/lib.rs` and `sidecar/src/select.rs` (the `SOURCE` files), that `translate.sh` copies; `translate.sh` checks the copies against these hashes before it fetches or runs anything;
   - everything under `tests/attacks/` (the samples and the fixtures of the three tests);
-  - each `Spec.lean` (the four of them) and the models (`OstiaMldsa/TypesExternal.lean`, `OstiaMldsa/FunsExternal.lean`, `OstiaSelect/FunsExternal.lean`).
+  - each `Spec.lean` (the five of them), `OstiaRlp/Defs.lean` (the RLP definitions) and the models (`OstiaMldsa/TypesExternal.lean`, `OstiaMldsa/FunsExternal.lean`, `OstiaSelect/FunsExternal.lean`).
 
   `tests/static.sh` and `check.sh` check it without any Lean tool, so a change to any of them is a change to `TRUSTED` in the same diff.
   What is **not** pinned is what the proofs and the vectors are made of: `Proofs.lean`, `Solution.lean`, `Vectors.lean`, the `SOURCE` files
@@ -375,7 +441,7 @@ A reviewer reads the statements and what they use, never the proofs. What a revi
   `git ls-files formal | LC_ALL=C sort > formal/FILES` and
   `sha256sum $(sed 's/^[0-9a-f]*  //' formal/TRUSTED) > formal/TRUSTED.new && mv formal/TRUSTED.new formal/TRUSTED` (from the repository root;
   `tests/static.sh` requires the list and its order). `tests/static.sh` also requires `comparator.json` to name exactly the theorems the
-  four challenge files state and to permit only the three axioms below, and the challenge files to import only their `Spec.lean`.
+  six challenge files state and to permit only the three axioms below, and the challenge files to import only their `Spec.lean` (`OstiaRlp/Challenge.lean`: `Defs.lean`).
 - `formal/FILES` is the allowlist of the files in `formal/`: exactly what git tracks there. `formal/guard.sh` checks it before the first Lake
   call, because Lake builds what it finds in `formal/`, and two kinds of file change the verdict without changing a pinned file:
   a **`lakefile.lean`** (when both are present Lake reads it in place of the pinned `lakefile.toml`, so it can point `lean_lib Challenge` at
@@ -405,7 +471,7 @@ the release's SHA-256 in `PINS`), which the Lean developers made to judge an unt
    network, every namespace unshared), then `Solution` (`Solution.lean` imports the four `Proofs.lean`) in a second one, and exports each with the release's `leanexport`, as plain
    kernel terms. Its own process never loads an `.olean` built from the project. In CI no `Proofs.lean` has been built when
    `Challenge` is, so none of its instances, notations, elaborators, attributes or code is in scope there;
-2. for each of the 50 theorems, requires the constant in the solution to be a theorem with the challenge's name, universe parameters and
+2. for each of the 65 theorems, requires the constant in the solution to be a theorem with the challenge's name, universe parameters and
    type, compared as kernel terms (no elaboration), and every constant that type uses (the spec, the translation, Aeneas's library,
    Mathlib, down to the kernel's built-in constants) to be the same declaration in both exports, definitions included (so `mapNat` in
    `Proofs.lean` must be the one in `OstiaSelect/Challenge.lean`);
