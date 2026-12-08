@@ -364,40 +364,56 @@ theorem header_at_spec (b : Slice Std.U8) (p limit : Std.Usize) (hl : limit.val 
         · have h3 : first ≤ 191#u8 := by simpa [UScalar.le_equiv] using hC
           simp only [h3, if_true]
           step*
-          trace_state
-          sorry
+          have hf256 : first.val < 256 := by have := UScalar.hBounds first; simpa using this
           have hsizev : size.val = first.val - 183 := by
-            rw [size_post]; simp [UScalar.cast_val_eq, long_post]; scalar_tac
+            rw [size_post, UScalar.cast_val_eq, i_post]
+            apply Nat.mod_eq_of_lt
+            rcases System.Platform.numBits_eq with h | h <;> simp [UScalarTy.numBits, h] <;> omega
           have hsz8 : size.val ≤ 8 := by omega
-          rename_i hnlt
-          have hnlt' : ¬ i1.val < i2.val := by simpa [UScalar.lt_equiv] using hnlt
-          have hp' : p.val + 1 + size.val ≤ b.length := by omega
-          refine WP.spec_bind (header_at_loop0_spec b p size hsz8 hp') ?_
-          intro len hlen
-          step*
-          have hgt : first > 191#u8 ↔ 191 < first.val := by simp [UScalar.lt_equiv]
-          simp [hdl, hA, hB, hC, hav, hsizev, hlen, hgt]
-          sorry
-
+          case h1 =>
+            have hlt2 : i1 < i2 := by assumption
+            have hlt2' : i1.val < i2.val := by simpa [UScalar.lt_equiv] using hlt2
+            simp [hdl, hA, hB, hC, hav, hsizev]
+            omega
+          case h2 =>
+            have hnlt : ¬ i1 < i2 := by assumption
+            have hnlt' : ¬ i1.val < i2.val := by simpa [UScalar.lt_equiv] using hnlt
+            have hp' : p.val + 1 + size.val ≤ b.length := by omega
+            refine WP.spec_bind (header_at_loop0_spec b p size hsz8 hp') ?_
+            intro len hlen
+            step*
+            have hgt : first > 191#u8 ↔ 191 < first.val := by simp [UScalar.lt_equiv]
+            simp [hdl, hA, hB, hC, hav, hsizev, hlen, hgt]
+            trace_state
+            sorry
         · have h3 : ¬ first ≤ 191#u8 := by simpa [UScalar.le_equiv] using hC
           simp only [h3, if_false]
           by_cases hD : first.val ≥ 248
           · have h4 : first ≥ 248#u8 := by simpa [UScalar.le_equiv] using hD
             simp only [h4, if_true]
             step*
+            have hf256 : first.val < 256 := by have := UScalar.hBounds first; simpa using this
             have hsizev : size.val = first.val - 247 := by
-              rw [size_post]; simp [UScalar.cast_val_eq, long_post]; scalar_tac
+              rw [size_post, UScalar.cast_val_eq, i_post]
+              apply Nat.mod_eq_of_lt
+              rcases System.Platform.numBits_eq with h | h <;> simp [UScalarTy.numBits, h] <;> omega
             have hsz8 : size.val ≤ 8 := by omega
-            rename_i hnlt
-            have hnlt' : ¬ i1.val < i2.val := by simpa [UScalar.lt_equiv] using hnlt
-            have hp' : p.val + 1 + size.val ≤ b.length := by omega
-            refine WP.spec_bind (header_at_loop1_spec b p size hsz8 hp') ?_
-            intro len hlen
-            step*
-            have hgt : first > 191#u8 ↔ 191 < first.val := by simp [UScalar.lt_equiv]
-            simp [hdl, hA, hB, hC, hD, hav, hsizev, hlen, hgt]
-            sorry
-
+            case h1 =>
+              have hlt2 : i1 < i2 := by assumption
+              have hlt2' : i1.val < i2.val := by simpa [UScalar.lt_equiv] using hlt2
+              simp [hdl, hA, hB, hC, hD, hav, hsizev]
+              omega
+            case h2 =>
+              have hnlt : ¬ i1 < i2 := by assumption
+              have hnlt' : ¬ i1.val < i2.val := by simpa [UScalar.lt_equiv] using hnlt
+              have hp' : p.val + 1 + size.val ≤ b.length := by omega
+              refine WP.spec_bind (header_at_loop1_spec b p size hsz8 hp') ?_
+              intro len hlen
+              step*
+              have hgt : first > 191#u8 ↔ 191 < first.val := by simp [UScalar.lt_equiv]
+              simp [hdl, hA, hB, hC, hD, hav, hsizev, hlen, hgt]
+              trace_state
+              sorry
           · have h4 : ¬ first ≥ 248#u8 := by simpa [UScalar.le_equiv] using hD
             simp only [h4, if_false]
             step*
