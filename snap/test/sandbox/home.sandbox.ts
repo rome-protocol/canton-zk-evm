@@ -121,7 +121,7 @@ test("creates a key with the 3-word check, shows the account, and sends from it 
   const shown = await reviewInDialog(snap, ui, "approve");
   const final = [...shown].reverse().find((s) => s.length > 0)!; // after Done the interface is gone
   expect(dialogs).toHaveLength(1);
-  expect(dialogs[0]!.content).toContain("ML-DSA-65 (quantum-safe)");
+  expect(dialogs[0]!.content).toContain("ML-DSA-65");
   expect(dialogs[0]!.content).toContain(RECIPIENT);
   const [tx] = fake.sentOfKind("handleOps");
   expect(tx).toBeDefined(); // the fake verified the 3,309-byte signature against the key in the init code

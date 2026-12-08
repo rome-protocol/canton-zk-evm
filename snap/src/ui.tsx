@@ -7,8 +7,30 @@ import { CHAIN_ID, EXPLORER, FAUCET_URL, NETWORK, RPC_URL, addressUrl, txUrl } f
 export const STEP_NAMES = ["Your key", "Your account", "Send"] as const;
 const Step = ({ n }: { n: 1 | 2 | 3 }) => <Text color="muted" size="sm">{`Step ${n} of 3 · ${STEP_NAMES[n - 1]}`}</Text>;
 
-export interface Notice { severity: "info" | "success" | "warning" | "danger"; title: string; text: string }
-const noticeEl = (n?: Notice): JSXElement | null => (n ? <Banner title={n.title} severity={n.severity}><Text>{n.text}</Text></Banner> : null);
+/** `copy` is a long value the text speaks of (an address): it is shown in full under the notice, where it wraps and can be copied. */
+export interface Notice { severity: "info" | "success" | "warning" | "danger"; title: string; text: string; copy?: string }
+const noticeEl = (n?: Notice): JSXElement | null => (n ? (
+  <Box>
+    <Banner title={n.title} severity={n.severity}><Text>{n.text}</Text></Banner>
+    {n.copy ? <Copyable value={n.copy} /> : null}
+  </Box>
+) : null);
+
+/**
+ * The width budget of MetaMask's popup, 360 px. A Row puts its label on the left and its value on the right, so a value that is long runs into the label: a value of more than ROW_VALUE_MAX characters goes under its label instead.
+ * Long strings with no space (an address) are never put in a Text: they are an Address (shortened) or a Copyable (wraps, and can be copied).
+ */
+export const ROW_VALUE_MAX = 22;
+export const ROW_LABEL_MAX = 22;
+const Line = ({ label, value, tooltip }: { label: string; value: string; tooltip?: string }): JSXElement => (
+  value.length <= ROW_VALUE_MAX
+    ? <Row label={label} tooltip={tooltip}><Text>{value}</Text></Row>
+    : <Box><Text color="muted" size="sm">{label}</Text><Text>{value}</Text></Box>
+);
+/** A full address under its label: it wraps within the width and can be copied. */
+const FullAddress = ({ label, address }: { label: string; address: Addr }): JSXElement => (
+  <Box><Text color="muted" size="sm">{label}</Text><Copyable value={address} /></Box>
+);
 
 // ---- Step 1: the key
 
@@ -28,7 +50,7 @@ export const KeyChoice = ({ notice }: { notice?: Notice }): JSXElement => (
 
 const rows = (words: readonly string[]): string[] => {
   const out: string[] = [];
-  for (let i = 0; i < words.length; i += 4) out.push(words.slice(i, i + 4).map((w, j) => `${i + j + 1}. ${w}`).join("    "));
+  for (let i = 0; i < words.length; i += 2) out.push(words.slice(i, i + 2).map((w, j) => `${i + j + 1}. ${w}`).join("    "));
   return out;
 };
 
@@ -134,8 +156,8 @@ export const AccountHome = ({ v }: { v: AccountView }): JSXElement => (
         <Text><Bold>Your quantum account</Bold></Text>
         <Copyable value={v.account} />
         <Text color="muted" size="sm">Your tokens live here. Only your ML-DSA-65 key can move them. {v.deployed === false ? "It is created on the chain by its first send." : null}</Text>
-        {v.balances ? <Box>{v.balances.map((b) => <Row label={b.symbol}><Text>{b.text}</Text></Row>)}</Box> : null}
-        {v.feeDepositText ? <Row label="Fee deposit" tooltip="tROME the account keeps at the EntryPoint to pay network fees. What a send does not use stays there."><Text>{v.feeDepositText}</Text></Row> : null}
+        {v.balances ? <Box>{v.balances.map((b) => <Line label={b.symbol} value={b.text} />)}</Box> : null}
+        {v.feeDepositText ? <Line label="Fee deposit" value={v.feeDepositText} tooltip="tROME the account keeps at the EntryPoint to pay network fees. What a send does not use stays there." /> : null}
         <Link href={addressUrl(v.account)}>Open the account on the explorer</Link>
       </Box>
     ) : null}
@@ -143,7 +165,7 @@ export const AccountHome = ({ v }: { v: AccountView }): JSXElement => (
     <Text><Bold>Fund the gas address</Bold></Text>
     <Text color="muted" size="sm">The account pays its network fees, and the Snap's gas address sends the transaction: an ordinary address the Snap created, which the account refunds after each send. Put tROME on it from the faucet, and nothing on the account is needed for fees.</Text>
     <Copyable value={v.gasAddress} />
-    {v.gasBalanceText ? <Row label="Gas address holds"><Text>{v.gasBalanceText}</Text></Row> : null}
+    {v.gasBalanceText ? <Line label="Gas address holds" value={v.gasBalanceText} /> : null}
     {v.gasLine ? <Banner title={v.gasLine.enough ? "Ready to send" : "Fund the gas address first"} severity={v.gasLine.enough ? "success" : "warning"}><Text>{v.gasLine.text}</Text></Banner> : null}
     <Link href={FAUCET_URL}>Open the faucet</Link>
     <Divider />
@@ -196,16 +218,16 @@ export const ConfirmSend = ({ c, interactive }: { c: ConfirmView; interactive?: 
   const body = (
     <Box>
       <Heading>Confirm send</Heading>
-      <Row label="From"><Address address={c.from} truncate={false} displayName={false} /></Row>
-      <Row label="To"><Address address={c.to} truncate={false} displayName={false} /></Row>
-      <Row label="Amount"><Text>{`${c.amount} ${c.symbol}`}</Text></Row>
-      {c.contract ? <Row label="Token contract"><Address address={c.contract} truncate={false} displayName={false} /></Row> : null}
-      <Row label="Network fee up to" tooltip="The most the account sets aside. What the send does not use stays in the account's fee deposit."><Text>{c.feeText}</Text></Row>
-      <Row label="Fee paid from"><Text>{c.paidByText}</Text></Row>
-      {c.topUpText ? <Row label="Before sending"><Text>{c.topUpText}</Text></Row> : null}
-      <Row label="Network"><Text>Ostia TestNet</Text></Row>
-      <Row label="Signature"><Text>ML-DSA-65 (quantum-safe)</Text></Row>
-      <Text color="muted" size="sm">Approve signs this send with your quantum key and sends it. The outer transaction is signed by the Snap's ordinary gas key; the account itself only moves with the ML-DSA-65 signature. Reject sends nothing.</Text>
+      <Row label="From"><Address address={c.from} displayName={false} /></Row>
+      <FullAddress label="To" address={c.to} />
+      <Line label="Amount" value={`${c.amount} ${c.symbol}`} />
+      {c.contract ? <FullAddress label="Token contract" address={c.contract} /> : null}
+      <Line label="Network fee up to" value={c.feeText} tooltip="The most the account sets aside. What the send does not use stays in the account's fee deposit." />
+      <Line label="Fee paid from" value={c.paidByText} />
+      {c.topUpText ? <Box><Text color="muted" size="sm">Before sending</Text><Text>{c.topUpText}</Text></Box> : null}
+      <Line label="Network" value="Ostia TestNet" />
+      <Line label="Signature" value="ML-DSA-65" />
+      <Text color="muted" size="sm">Approve signs this send with your quantum-safe ML-DSA-65 key and sends it. The outer transaction is signed by the Snap's ordinary gas key; the account itself only moves with the ML-DSA-65 signature. Reject sends nothing.</Text>
     </Box>
   );
   // The dialog's own footer with two buttons: MetaMask then leaves the approval to the Snap and adds no buttons of its own.
@@ -214,7 +236,7 @@ export const ConfirmSend = ({ c, interactive }: { c: ConfirmView; interactive?: 
       {body}
       <Footer>
         <Button name="reject-send">Reject</Button>
-        <Button name="approve-send" variant="primary">Approve and send</Button>
+        <Button name="approve-send" variant="primary">Approve</Button>
       </Footer>
     </Container>
   ) : body;
@@ -232,17 +254,20 @@ export const Busy = ({ steps, current }: { steps: readonly string[]; current: nu
 
 export interface DoneView { ok: boolean; pending?: boolean; title: string; text: string; txHash?: Hex; amount?: string; to?: Addr; feeUsed?: string }
 export const Done = ({ d }: { d: DoneView }): JSXElement => (
+  // One button only. A Footer with a single button makes MetaMask add a Cancel of its own, and a finished send has nothing to cancel: the button is in the body, with no Footer.
   <Container>
     <Box>
       <Heading>{d.ok ? "Done" : d.pending ? "Sent" : "Not sent"}</Heading>
       <Step n={3} />
       <Banner title={d.title} severity={d.ok ? "success" : d.pending ? "info" : "danger"}><Text>{d.text}</Text></Banner>
-      {d.amount ? <Row label="Amount"><Text>{d.amount}</Text></Row> : null}
-      {d.to ? <Row label="To"><Address address={d.to} truncate={false} displayName={false} /></Row> : null}
-      {d.feeUsed ? <Row label="Network fee used"><Text>{d.feeUsed}</Text></Row> : null}
+      {d.amount ? <Line label="Amount" value={d.amount} /> : null}
+      {d.to ? <FullAddress label="To" address={d.to} /> : null}
+      {d.feeUsed ? <Line label="Network fee used" value={d.feeUsed} /> : null}
       {d.txHash ? <Link href={txUrl(d.txHash)}>See it on the explorer</Link> : null}
+      {d.txHash ? <Text color="muted" size="sm">If the link does not open, copy it into your browser:</Text> : null}
+      {d.txHash ? <Copyable value={txUrl(d.txHash)} /> : null}
+      <Button name="close-dialog" variant="primary">{d.ok || d.pending ? "Done" : "Close"}</Button>
     </Box>
-    <Footer><Button name="close-dialog" variant="primary">{d.ok || d.pending ? "Done" : "Close"}</Button></Footer>
   </Container>
 );
 
@@ -257,7 +282,7 @@ export const Words = ({ words }: { words: readonly string[] }): JSXElement => (
 export const RemoveKey = ({ account }: { account?: Addr }): JSXElement => (
   <Box>
     <Heading>Remove your key from this Snap?</Heading>
-    {account ? <Text>{account}</Text> : null}
+    {account ? <Copyable value={account} /> : null}
     <Text>The Snap forgets the key. The account stays on the chain, and your 24 words bring it back. Without the words it cannot be used again. Anything the gas address holds stays in this Snap.</Text>
   </Box>
 );

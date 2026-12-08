@@ -7,7 +7,7 @@ import { formatAmount, parseAmount } from "./amount.ts";
 import type { SendChain } from "../../shared/pq/chain.ts";
 import { buildOperation, callGasLimit, requiredPrefund } from "../../shared/pq/operation.ts";
 import { prepareOperation, troMe } from "../../shared/pq/send.ts";
-import { CHAIN_ID, CHAIN_ID_HEX, ENTRY_POINT, TOKENS, WAIT, type Token } from "./config.ts";
+import { CHAIN_ID, CHAIN_ID_HEX, ENTRY_POINT, READ_TAG, TOKENS, WAIT, type Token } from "./config.ts";
 import { planFunding, type Funding } from "./funding.ts";
 import type { Rpc } from "./rpc.ts";
 import type { LastSend, SnapState, Store } from "./state.ts";
@@ -362,7 +362,7 @@ export class App {
     const funding = planFunding({ prefund: prep.prefund, deposit: prep.deposit, accountBalance: prep.balance, value: prep.value, gasBalance, maxFee: (gasPrice * 13n) / 10n });
     if (funding.valueMissing > 0n) return this.sendScreen(form, { amount: `The account holds ${formatAmount(prep.balance, 18)} tROME. Send less, or add more tROME to the account first.` });
     if (funding.gasMissing > 0n) {
-      return this.sendScreen(form, undefined, { severity: "warning", title: "Fund the gas address first", text: `This send needs about ${troMe(funding.gasNeeds)} on the gas address (${gasAddress}), and it holds ${troMe(gasBalance)}. Send it at least ${troMe(funding.gasMissing)} more, from the faucet or any wallet, then press Review and send again.` });
+      return this.sendScreen(form, undefined, { severity: "warning", title: "Fund the gas address first", copy: gasAddress, text: `This send needs about ${troMe(funding.gasNeeds)} on the gas address (${short(gasAddress)}), and it holds ${troMe(gasBalance)}. Send it at least ${troMe(funding.gasMissing)} more, from the faucet or any wallet, then press Review and send again.` });
     }
     const plan: Plan = {
       account, to, symbol: coin ? coin.symbol : "tROME", contract: coin?.address, amountText: formatAmount(amount.value, decimals), calls,
@@ -374,7 +374,7 @@ export class App {
     const confirmView: ConfirmView = {
       from: account, to, amount: plan.amountText, symbol: plan.symbol, ...(coin && !listed ? { contract: coin.address } : {}),
       feeText: `${troMe(prep.prefund)}`,
-      paidByText: funding.paidBy === "deposit" ? "The account's fee deposit" : funding.paidBy === "account" ? "The account's tROME" : "The gas address, into the account's fee deposit",
+      paidByText: funding.paidBy === "deposit" ? "Fee deposit" : funding.paidBy === "account" ? "Account balance" : "Gas address",
       ...(funding.topUp > 0n ? { topUpText: `The Snap first moves ${troMe(funding.topUp)} from the gas address into the account's fee deposit, a second small transaction.` } : {}),
     };
     return this.review(plan, confirmView);
@@ -512,7 +512,7 @@ export class App {
     const { rpc } = this.d;
     const est = BigInt(await rpc.request<string>("eth_estimateGas", [{ from, to, data, value: `0x${value.toString(16)}` }]));
     const gas = (est * 13n) / 10n;
-    const balance = BigInt(await rpc.request<string>("eth_getBalance", [from, "latest"]));
+    const balance = BigInt(await rpc.request<string>("eth_getBalance", [from, READ_TAG]));
     if (balance < gas * maxFee + value) throw new Error("insufficient funds for gas * price + value");
     const nonce = Number(BigInt(await rpc.request<string>("eth_getTransactionCount", [from, "pending"])));
     const raw = await signTransaction(key, { nonce, to, data, value, gas, maxFeePerGas: maxFee, maxPriorityFeePerGas: gasPrice });

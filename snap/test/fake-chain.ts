@@ -24,6 +24,8 @@ export function createFakeChain() {
     deployed: new Set<string>(),
     keys: new Map<string, Uint8Array>(),    // account -> ML-DSA public key, learned from init code
     erc20s: new Map<string, Map<string, bigint>>(),
+    /** A wallet's provider answers "latest" from the block its tracker saw some seconds ago: a coin balance read at "latest" gives this older value (the address is absent: 0). A read at another tag is fresh. */
+    staleLatest: null as Map<string, bigint> | null,
     estimateError: null as string | null,
     /** Every eth_get* read fails: the node is down. */
     failReads: false,
@@ -49,7 +51,7 @@ export function createFakeChain() {
         st.chainId = CHAIN_ID; return null;
       }
       case "eth_gasPrice": return toHex(GAS_PRICE);
-      case "eth_getBalance": return toHex(bal(params[0] as string));
+      case "eth_getBalance": return toHex(params[1] === "latest" && st.staleLatest ? st.staleLatest.get((params[0] as string).toLowerCase()) ?? 0n : bal(params[0] as string));
       case "eth_getCode": return st.deployed.has((params[0] as string).toLowerCase()) ? "0x6080" : "0x";
       case "eth_getTransactionCount": return toHex(st.txNonces.get((params[0] as string).toLowerCase()) ?? 0);
       case "eth_call": {

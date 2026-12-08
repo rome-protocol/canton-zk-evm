@@ -28,3 +28,9 @@ export const TX_GAS = { handleOps: 1_400_000n, deposit: 100_000n } as const;
 
 /** How long one send waits for each of its transactions (a Snap request is bounded), and how often it looks. */
 export const WAIT = { perTxMs: 20_000, pollMs: 2_000 } as const;
+
+/**
+ * The block every read of the Snap asks for. MetaMask answers "latest" from the block its tracker last saw (it looks about every 20 seconds), so a balance that has just changed
+ * showed the old value on the first Refresh. "pending" is passed on to the node as it is: the Refresh shows what the chain holds now.
+ */
+export const READ_TAG = "pending" as const;

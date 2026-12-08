@@ -5,10 +5,10 @@ import { privateKeyToAddress, generatePrivateKey } from "viem/accounts";
 import { beforeEach, describe, expect, it } from "vitest";
 import { accountAddress, keyFromSeed, seedFromHex, seedToPhrase } from "../src/account.ts";
 import { App, pickPositions, type Deps, type Screen, type UserInput } from "../src/app.tsx";
-import { CHAIN_ID, TOKENS, WAIT } from "../src/config.ts";
+import { CHAIN_ID, READ_TAG, TOKENS, WAIT } from "../src/config.ts";
 import { makeRpc, providerFetch } from "../src/rpc.ts";
 import type { SnapState } from "../src/state.ts";
-import { makeChain } from "../../shared/pq/chain.ts";
+import { makeChain } from "../src/chain.ts";
 import { createFakeChain, type FakeChain } from "./fake-chain.ts";
 import { allText, assertInterface, find, hasButton, named } from "./helpers.ts";
 
@@ -262,6 +262,27 @@ describe("step 2: the account and its funding", () => {
     expect(text(await h.click("refresh"))).toMatch(/Ready to send/);
   });
 
+  it("a Refresh right after the gas address was funded shows the funds, though the wallet's provider still answers \"latest\" from an older block", async () => {
+    await createKey(h);
+    const before = await h.click("refresh");
+    expect(text(before)).toMatch(/Fund the gas address first/);
+    h.fake.st.staleLatest = new Map(); // the provider's tracker has not seen the new block yet
+    h.fake.fund(h.gas(), TROME);
+    const after = text(await h.click("refresh"));
+    expect(after).toMatch(/Gas address holds\n1 tROME/);
+    expect(after).toMatch(/Ready to send/);
+    expect(after).not.toMatch(/Fund the gas address first/);
+  });
+
+  it("every balance and contract read of the Snap asks for the block the Snap reads, never \"latest\"", async () => {
+    await createKey(h);
+    h.fake.st.calls.length = 0;
+    await h.click("refresh");
+    const reads = h.fake.st.calls.filter((c) => c.method === "eth_getBalance" || c.method === "eth_getCode" || c.method === "eth_call");
+    expect(reads.length).toBeGreaterThan(5);
+    for (const r of reads) expect(r.params[r.params.length - 1], `${r.method} ${JSON.stringify(r.params[0])}`).toBe(READ_TAG);
+  });
+
   it("shows the 24 words again on request, in a window of their own, and changes nothing", async () => {
     const words = await createKey(h);
     const r = await h.click("reveal-words");
@@ -434,7 +455,8 @@ describe("step 3: send", () => {
     expect(d).toContain("0.25 tROME");
     expect(d).toMatch(/Network fee up to\n0\.\d+ tROME/);
     expect(d).toMatch(/Ostia TestNet/);
-    expect(d).toContain("ML-DSA-65 (quantum-safe)");
+    expect(d).toMatch(/Signature\nML-DSA-65\n/);
+    expect(d).toMatch(/quantum-safe ML-DSA-65 key/);
     expect(d).toMatch(/Reject sends nothing/);
     expect(d).toMatch(/signed by the Snap's ordinary gas key/);
   });

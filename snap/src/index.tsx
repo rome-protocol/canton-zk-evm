@@ -2,7 +2,7 @@ import type { OnHomePageHandler, OnUserInputHandler } from "@metamask/snaps-sdk"
 import { DialogType } from "@metamask/snaps-sdk";
 import type { JSXElement } from "@metamask/snaps-sdk/jsx";
 import { generatePrivateKey } from "viem/accounts";
-import { makeChain } from "../../shared/pq/chain.ts";
+import { makeChain } from "./chain.ts";
 import { App, type Deps, type Screen, type UserInput } from "./app.tsx";
 import { makeRpc, providerFetch, type Eip1193 } from "./rpc.ts";
 import type { SnapState } from "./state.ts";

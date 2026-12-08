@@ -1,6 +1,6 @@
 // The ERC-20 reads and the transfer call the Snap needs.
 import { decodeAbiParameters, encodeFunctionData, getAddress, hexToString, type Address, type Hex } from "viem";
-import type { Token } from "./config.ts";
+import { READ_TAG, type Token } from "./config.ts";
 import type { Rpc } from "./rpc.ts";
 
 const ABI = [
@@ -8,10 +8,10 @@ const ABI = [
   { type: "function", name: "transfer", stateMutability: "nonpayable", inputs: [{ name: "to", type: "address" }, { name: "amount", type: "uint256" }], outputs: [{ type: "bool" }] },
 ] as const;
 
-const call = (rpc: Rpc, to: Address, data: Hex) => rpc.request<Hex>("eth_call", [{ to, data }, "latest"]);
+const call = (rpc: Rpc, to: Address, data: Hex, tag: string = "latest") => rpc.request<Hex>("eth_call", [{ to, data }, tag]);
 
 export async function tokenBalance(rpc: Rpc, contract: Address, holder: Address): Promise<bigint> {
-  const out = await call(rpc, contract, encodeFunctionData({ abi: ABI, functionName: "balanceOf", args: [holder] }));
+  const out = await call(rpc, contract, encodeFunctionData({ abi: ABI, functionName: "balanceOf", args: [holder] }), READ_TAG);
   return BigInt(out);
 }
 
