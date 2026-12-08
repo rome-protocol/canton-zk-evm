@@ -16,8 +16,9 @@ use zisk_verifier::{decode_saved, verify, IS_VADCOP_FINAL_PROOF};
 use zk_fold::family::FIXED;
 use zk_fold::{check_window, key_words, Outputs, Refusal};
 
+use crate::select::{self, FoldRefusal, Gate};
 use crate::{
-    fixed, hex, length_prefixed, stark, unhex, Config, Kind, HASH_LEN, MALFORMED, MAX_PROOF_BYTES,
+    fixed, hex, length_prefixed, stark, unhex, Config, HASH_LEN, MALFORMED, MAX_PROOF_BYTES,
 };
 
 /// The reason a block's proof is refused where a fold is wanted.
@@ -41,15 +42,16 @@ pub fn check_fold(bytes: &[u8], fold_root: &[u8; 32]) -> Result<Outputs, &'stati
     }
     let saved = decode_saved(bytes).map_err(|_| NOT_VERIFIED)?;
     let proof = &saved.proof;
-    if !proof.compressed && proof.public_values.first() == Some(&IS_VADCOP_FINAL_PROOF) {
-        return Err(BLOCK_AS_FOLD);
-    }
     // A fold's first public is 0, the flag that tells it from a leaf.
-    if proof.compressed
-        || proof.hash != stark::STARK_FAMILY
-        || proof.public_values.first() != Some(&0)
-    {
-        return Err(NOT_VERIFIED);
+    match select::fold_gate(
+        proof.compressed,
+        proof.hash == stark::STARK_FAMILY,
+        proof.public_values.first().copied(),
+        IS_VADCOP_FINAL_PROOF,
+    ) {
+        Gate::Go => {}
+        Gate::WrongKind => return Err(BLOCK_AS_FOLD),
+        Gate::NotVerified => return Err(NOT_VERIFIED),
     }
     let root = key_words(fold_root).ok_or(NOT_VERIFIED)?;
     let verified = verify(proof, &root).map_err(|_| NOT_VERIFIED)?;
@@ -96,18 +98,12 @@ fn fold_line(cfg: &Config, line: &str) -> Result<String, String> {
         return Err(Refusal::TooFewLeaves.to_string());
     }
     let last = first + count - 1;
-    let key = cfg
-        .keys_of(Kind::Fold { fold_root })
-        .find(|k| {
-            k.kind == Kind::Fold { fold_root }
-                && k.program_vk == program_vk
-                && k.root_c == root_c
-                && k.covers(first)
-        })
-        .ok_or(NO_FOLD_KEY)?;
-    if !key.covers(last) {
-        return Err(CROSSES_SWITCH.to_string());
-    }
+    select::select_fold(cfg.keys(), &fold_root, &program_vk, &root_c, first, last).map_err(
+        |refusal| match refusal {
+            FoldRefusal::NoKey => NO_FOLD_KEY,
+            FoldRefusal::CrossesSwitch => CROSSES_SWITCH,
+        },
+    )?;
     let proof = unhex(proof_hex).ok_or(MALFORMED)?;
     (proof.len() <= MAX_PROOF_BYTES)
         .then_some(())

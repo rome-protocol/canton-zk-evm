@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# The whole check of formal/: installs the pinned tools, translates guest/mldsa again and requires the committed translation
-# byte for byte, builds every proof, requires the axiom list in OstiaMldsa/axioms.txt, checks vectors/mldsa.json against the
-# spec and writes vectors/mldsa-edges.json again, which must be the committed one. Linux x86_64; needs curl, zstd, git and rustup.
+# The whole check of formal/: installs the pinned tools, translates guest/mldsa and sidecar/src/select.rs again and requires the
+# committed translations byte for byte, builds every proof, requires the axiom lists in OstiaMldsa/axioms.txt and
+# OstiaSelect/axioms.txt, checks guest/mldsa/vectors/mldsa.json against the spec and writes guest/mldsa/vectors/mldsa-edges.json
+# and sidecar/vectors/select.json again, which must be the committed ones. Linux x86_64; needs curl, zstd, git and rustup.
 # FORMAL_TOOLS sets where the tools go (default ~/.cache/ostia-formal).
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -32,13 +33,17 @@ TC=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$A/rust-toolchain")
 rustup toolchain install "$TC" --profile minimal -c rustc-dev,llvm-tools,rust-src >/dev/null
 
 cd "$ROOT"
-sha256sum -c --quiet formal/OstiaMldsa/SOURCE || { echo "FAIL: guest/mldsa/src/lib.rs is not the source the proof is about (formal/OstiaMldsa/SOURCE)" >&2; exit 1; }
-echo "== translate guest/mldsa again"
+for t in OstiaMldsa OstiaSelect; do
+  sha256sum -c --quiet "formal/$t/SOURCE" || { echo "FAIL: the Rust source is not the one the proof is about (formal/$t/SOURCE)" >&2; exit 1; }
+done
+echo "== translate guest/mldsa and sidecar/src/select.rs again"
 KEEP=$(mktemp -d)
-cp formal/OstiaMldsa/Types.lean formal/OstiaMldsa/Funs.lean "$KEEP/"
+for t in OstiaMldsa OstiaSelect; do mkdir "$KEEP/$t"; cp "formal/$t/Types.lean" "formal/$t/Funs.lean" "$KEEP/$t/"; done
 formal/extract.sh "$A"
-for f in Types Funs; do
-  diff -u "$KEEP/$f.lean" "formal/OstiaMldsa/$f.lean" || { echo "FAIL: the committed $f.lean is not what the pinned tools make" >&2; exit 1; }
+for t in OstiaMldsa OstiaSelect; do
+  for f in Types Funs; do
+    diff -u "$KEEP/$t/$f.lean" "formal/$t/$f.lean" || { echo "FAIL: the committed $t/$f.lean is not what the pinned tools make" >&2; exit 1; }
+  done
 done
 rm -rf "$KEEP"
 cd formal
@@ -46,10 +51,13 @@ echo "== fetch Mathlib's build cache and build every proof"
 lake exe cache get
 lake build
 echo "== axioms"
-lake env lean OstiaMldsa/Axioms.lean > "${TMPDIR:-/tmp}/axioms.$$"
-diff -u OstiaMldsa/axioms.txt "${TMPDIR:-/tmp}/axioms.$$" || { echo "FAIL: a theorem depends on an axiom outside OstiaMldsa/axioms.txt" >&2; exit 1; }
-rm -f "${TMPDIR:-/tmp}/axioms.$$"
+for t in OstiaMldsa OstiaSelect; do
+  lake env lean "$t/Axioms.lean" > "${TMPDIR:-/tmp}/axioms.$$"
+  diff -u "$t/axioms.txt" "${TMPDIR:-/tmp}/axioms.$$" || { echo "FAIL: a theorem depends on an axiom outside $t/axioms.txt" >&2; exit 1; }
+  rm -f "${TMPDIR:-/tmp}/axioms.$$"
+done
 echo "== vectors"
 lake env lean --run OstiaMldsa/Vectors.lean check "$ROOT/guest/mldsa/vectors/mldsa.json"
 lake env lean --run OstiaMldsa/Vectors.lean edges | cmp - "$ROOT/guest/mldsa/vectors/mldsa-edges.json" || { echo "FAIL: vectors/mldsa-edges.json is not what the spec makes" >&2; exit 1; }
+lake env lean --run OstiaSelect/Vectors.lean | cmp - "$ROOT/sidecar/vectors/select.json" || { echo "FAIL: sidecar/vectors/select.json is not what the spec makes" >&2; exit 1; }
 echo "formal: all checks passed"
