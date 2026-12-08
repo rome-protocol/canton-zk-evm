@@ -68,6 +68,7 @@ const L87: Level = Level {
     base: BASE87,
 };
 
+#[allow(clippy::large_enum_variant)]
 enum Signer {
     L44(ml_dsa_44::MLDSA44SigningKey),
     L65(ml_dsa_65::MLDSA65SigningKey),
