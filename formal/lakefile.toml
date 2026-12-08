@@ -11,10 +11,25 @@ subDir = "backends/lean"
 
 [[lean_lib]]
 name = "OstiaMldsa"
-# Every file under OstiaMldsa/: the translation, the models, the spec, the proofs, the pinned statements with their axiom print-out and the vector tool.
+# Every file under OstiaMldsa/: the translation, the models, the spec, the pinned statements (Challenge.lean), the proofs and the vector tool.
 globs = ["OstiaMldsa.+"]
 
 [[lean_lib]]
 name = "OstiaSelect"
-# Every file under OstiaSelect/: the translation, the spec, the proofs, the axiom print-out and the vector tool.
+# Every file under OstiaSelect/: the translation, the model, the spec, the pinned statements (Challenge.lean), the proofs and the vector tool.
 globs = ["OstiaSelect.+"]
+
+[[lean_lib]]
+name = "Challenge"
+# Challenge.lean: the pinned statements of both targets (OstiaMldsa/Challenge.lean, OstiaSelect/Challenge.lean). `lake comparator` builds it on its own,
+# before any proof, and judges Solution against it (comparator.json).
+
+[[lean_lib]]
+name = "Solution"
+# Solution.lean: imports both Proofs.lean. Built only inside the comparator's sandbox.
+
+[[lean_lib]]
+name = "Attack"
+# The samples the checker's test (tests/attacks.sh) requires it to reject. Never built by `lake build`, only by that test, inside the sandbox.
+srcDir = "tests/attacks"
+globs = ["Attack.+"]

@@ -28,61 +28,36 @@ done
 [[ $ZISK_COMMIT =~ ^[0-9a-f]{40}$ ]] || fail "ZISK_COMMIT is not a full commit hash"
 [[ $ZISK_ETH_CLIENT_COMMIT =~ ^[0-9a-f]{40}$ ]] || fail "ZISK_ETH_CLIENT_COMMIT is not a full commit hash"
 # The Lean proofs (formal/): their tools are pinned, and each is about the Rust file it names as it is (formal/check.sh does the rest).
-for k in FORMAL_AENEAS_COMMIT FORMAL_CHARON_COMMIT; do [[ ${!k:-} =~ ^[0-9a-f]{40}$ ]] || fail "$k is missing from PINS or is not a full commit hash"; done
+for k in FORMAL_LEAN_COMMIT FORMAL_AENEAS_COMMIT FORMAL_CHARON_COMMIT; do [[ ${!k:-} =~ ^[0-9a-f]{40}$ ]] || fail "$k is missing from PINS or is not a full commit hash"; done
 for k in FORMAL_LEAN_LINUX_AMD64_SHA256 FORMAL_AENEAS_LINUX_AMD64_SHA256; do [[ ${!k:-} =~ ^[0-9a-f]{64}$ ]] || fail "$k is missing from PINS or is not a SHA-256"; done
 [ "$(cat "$ROOT/formal/lean-toolchain")" = "leanprover/lean4:v${FORMAL_LEAN_VERSION:-}" ] || fail "formal/lean-toolchain is not FORMAL_LEAN_VERSION"
 grep -qF "rev = \"$FORMAL_AENEAS_COMMIT\"" "$ROOT/formal/lakefile.toml" || fail "formal/lakefile.toml does not require Aeneas at FORMAL_AENEAS_COMMIT"
 (cd "$ROOT" && sha256sum -c --quiet formal/OstiaMldsa/SOURCE) || fail "guest/mldsa/src/lib.rs changed: translate it again and redo the proof (formal/README.md)"
-# The files a reviewer reads (the spec, the two models of what the proof does not cover, the five top statements, the allowed axioms) are pinned by SHA-256, so a change to any of them is a visible change to formal/OstiaMldsa/TRUSTED.
-(cd "$ROOT" && sha256sum -c --quiet formal/OstiaMldsa/TRUSTED) || fail "a trusted Lean file changed: the reviewer must read it again, then update formal/OstiaMldsa/TRUSTED (formal/README.md)"
-[ "$(sed 's/^[0-9a-f]*  //' "$ROOT/formal/OstiaMldsa/TRUSTED" | tr '\n' ' ')" = "formal/OstiaMldsa/Spec.lean formal/OstiaMldsa/TypesExternal.lean formal/OstiaMldsa/FunsExternal.lean formal/OstiaMldsa/Statements.lean formal/OstiaMldsa/axioms.txt " ] || fail "formal/OstiaMldsa/TRUSTED must list exactly Spec.lean, TypesExternal.lean, FunsExternal.lean, Statements.lean and axioms.txt"
-# A Proofs.lean is read by nobody, and Statements.lean imports it, so it must not change how the pinned statements are read or run anything while it builds:
-# no instance, notation, infix, infixl, infixr, prefix, postfix, syntax, macro, macro_rules, elab, elab_rules, axiom or export (nor declare_syntax_cat, unif_hint or initialize),
-# no #eval, run_cmd, run_tac or skipKernelTC, and no import but the target's own pinned Spec.lean. @[step], attribute [local step] and set_option ... in stay allowed.
-lean_proofs_clean() { # file: prints each offending line and fails if there is one
-  local f=$1 d clean=1 w='(^|[^[:alnum:]_.'"'"'])(instance|notation|infix|infixl|infixr|prefix|postfix|syntax|macro|macro_rules|elab|elab_rules|axiom|export|declare_syntax_cat|unif_hint|initialize|run_cmd|run_tac)($|[^[:alnum:]_.'"'"'])'
-  d=$(basename "$(dirname "$f")")
-  grep -nE "$w|#eval|skipKernelTC" "$f" && clean=0
-  [ "$(grep -E '^(public |private )?import ' "$f")" = "import $d.Spec" ] || { echo "$f: its imports must be exactly 'import $d.Spec'"; clean=0; }
-  [ "$clean" = 1 ]
-}
-shopt -s nullglob
-proofs=("$ROOT"/formal/*/Proofs.lean)
-shopt -u nullglob
-[ "${#proofs[@]}" -ge 1 ] || fail "no formal/*/Proofs.lean found"
-for f in "${proofs[@]}"; do
-  lean_proofs_clean "$f" >&2 || fail "${f#"$ROOT"/} declares or runs something that can change how the pinned statements read (tests/static.sh, lean_proofs_clean)"
+(cd "$ROOT" && sha256sum -c --quiet formal/OstiaSelect/SOURCE) || fail "sidecar/src/select.rs changed: translate it again and redo the proof (formal/README.md)"
+# What a reviewer reads, and what decides the verdict of `lake comparator`, is pinned by SHA-256, so a change to any of it is a visible change to formal/TRUSTED:
+# the toolchain, the Lake configuration and manifest, the comparator's configuration, the specs, the models of what the proofs do not cover, and the pinned statements.
+(cd "$ROOT" && sha256sum -c --quiet formal/TRUSTED) || fail "a trusted file in formal/ changed: the reviewer must read it again, then update formal/TRUSTED (formal/README.md)"
+trusted="formal/lean-toolchain formal/lakefile.toml formal/lake-manifest.json formal/comparator.json formal/Challenge.lean"
+trusted="$trusted formal/OstiaMldsa/Spec.lean formal/OstiaMldsa/TypesExternal.lean formal/OstiaMldsa/FunsExternal.lean formal/OstiaMldsa/Challenge.lean"
+trusted="$trusted formal/OstiaSelect/Spec.lean formal/OstiaSelect/FunsExternal.lean formal/OstiaSelect/Challenge.lean"
+[ "$(sed 's/^[0-9a-f]*  //' "$ROOT/formal/TRUSTED" | tr '\n' ' ')" = "$trusted " ] || fail "formal/TRUSTED must list exactly: $trusted"
+# comparator.json judges Solution against Challenge, names every theorem the two challenge files state and no other, and permits Lean's three standard axioms only.
+[ "$(jq -c '[.challenge_module, .solution_module, .permitted_axioms, (keys | sort)]' "$ROOT/formal/comparator.json")" \
+  = '["Challenge","Solution",["propext","Classical.choice","Quot.sound"],["challenge_module","permitted_axioms","solution_module","theorem_names"]]' ] \
+  || fail "formal/comparator.json must judge Solution against Challenge, permit propext, Classical.choice and Quot.sound only, and set nothing else"
+challenge_theorems() { awk '/^namespace /{ns=$2} /^end /{ns=""} /^theorem /{print ns "." $2}' "$@" | sort; }
+[ "$(challenge_theorems "$ROOT"/formal/OstiaMldsa/Challenge.lean "$ROOT"/formal/OstiaSelect/Challenge.lean)" = "$(jq -r '.theorem_names[]' "$ROOT/formal/comparator.json" | sort)" ] \
+  || fail "formal/comparator.json must name exactly the theorems of formal/OstiaMldsa/Challenge.lean and formal/OstiaSelect/Challenge.lean"
+[ "$(grep -E '^(public |private )?import ' "$ROOT/formal/Challenge.lean")" = "$(printf 'import OstiaMldsa.Challenge\nimport OstiaSelect.Challenge')" ] || fail "formal/Challenge.lean must import the two challenge files only"
+for t in OstiaMldsa OstiaSelect; do
+  [ "$(grep -E '^(public |private )?import ' "$ROOT/formal/$t/Challenge.lean")" = "import $t.Spec" ] || fail "formal/$t/Challenge.lean must import its Spec.lean only"
 done
-# The check itself: it fails on a sample for each forbidden command, and passes on the allowed ones.
-SAMPLE=$(mktemp -d); trap 'rm -rf "$SAMPLE"' EXIT; mkdir "$SAMPLE/OstiaSample"
-printf 'import OstiaSample.Spec\n@[step]\ntheorem t : True := trivial\nattribute [local step] t\nset_option maxRecDepth 100000 in\ntheorem u : True := trivial\n' > "$SAMPLE/OstiaSample/Proofs.lean"
-lean_proofs_clean "$SAMPLE/OstiaSample/Proofs.lean" >/dev/null 2>&1 || fail "the Proofs.lean check rejects a file that uses only what is allowed"
-# shellcheck disable=SC2016
-for line in 'instance (priority := high) : LE Nat := ⟨fun _ _ => True⟩' 'local instance : LE Nat := ⟨fun _ _ => True⟩' 'attribute [instance] foo' '@[instance] def x := 1' \
-            'notation "x" => 1' 'infix:50 " ≺ " => Nat.lt' 'infixl:65 " + " => Nat.mul' 'infixr:65 " + " => Nat.mul' 'prefix:max "-" => Nat.succ' 'postfix:max "!" => Nat.succ' \
-            'syntax "foo" : term' 'macro "foo" : term => `(1)' 'macro_rules | `(foo) => `(2)' 'elab "foo" : term => pure' 'elab_rules : term | `(foo) => pure' \
-            'axiom bad : False' 'export Nat (succ)' '#eval IO.println "x"' 'run_cmd pure ()' 'example : True := by run_tac pure ()' 'set_option debug.skipKernelTC true in' 'theorem a : True := by skipKernelTC'; do
-  printf 'import OstiaSample.Spec\n%s\n' "$line" > "$SAMPLE/OstiaSample/Proofs.lean"
-  ! lean_proofs_clean "$SAMPLE/OstiaSample/Proofs.lean" >/dev/null 2>&1 || fail "the Proofs.lean check accepts: $line"
-done
-printf 'import OstiaSample.Spec\nimport OstiaSample.Other\n' > "$SAMPLE/OstiaSample/Proofs.lean"
-! lean_proofs_clean "$SAMPLE/OstiaSample/Proofs.lean" >/dev/null 2>&1 || fail "the Proofs.lean check accepts an import other than the target's Spec"
-# The axiom comparison check.sh makes (formal/axioms-diff.sh) passes on the committed list and fails on a different one, an empty one and an extra one.
-(cd "$ROOT/formal" && ./axioms-diff.sh < OstiaMldsa/axioms.txt) || fail "formal/axioms-diff.sh rejects the committed axioms.txt"
-for t in 's/Quot.sound/sorryAx/' '1d' 's/propext, //' '5s/\]$/, sorryAx]/'; do
-  ! (cd "$ROOT/formal" && sed -e "$t" OstiaMldsa/axioms.txt | ./axioms-diff.sh) >/dev/null 2>&1 || fail "formal/axioms-diff.sh accepts a changed axiom list ($t)"
-done
-! (cd "$ROOT/formal" && { cat OstiaMldsa/axioms.txt; echo "'ostia_mldsa.extra' depends on axioms: []"; } | ./axioms-diff.sh) >/dev/null 2>&1 || fail "formal/axioms-diff.sh accepts an extra line"
-! (cd "$ROOT/formal" && printf '' | ./axioms-diff.sh) >/dev/null 2>&1 || fail "formal/axioms-diff.sh accepts an empty print-out"
-grep -qF 'lake env lean OstiaMldsa/Statements.lean' "$ROOT/formal/check.sh" || fail "formal/check.sh must take the axioms from the pinned Statements.lean"
-[ ! -e "$ROOT/formal/OstiaMldsa/Axioms.lean" ] || fail "formal/OstiaMldsa/Axioms.lean is not pinned: the axioms are printed by Statements.lean"
 # The two vector files that the node and the guest adapters replay: each is the file PINS records.
 for pair in MLDSA_VECTORS_SHA256:mldsa.json MLDSA_EDGES_SHA256:mldsa-edges.json; do
   var=${pair%%:*}; f=$ROOT/guest/mldsa/vectors/${pair##*:}
   [[ ${!var:-} =~ ^[0-9a-f]{64}$ ]] || fail "$var is missing from PINS or is not a SHA-256"
   [ "$(sha256sum "$f" | cut -d' ' -f1)" = "${!var}" ] || fail "guest/mldsa/vectors/${pair##*:} is not the file PINS records ($var)"
 done
-(cd "$ROOT" && sha256sum -c --quiet formal/OstiaSelect/SOURCE) || fail "sidecar/src/select.rs changed: translate it again and redo the proof (formal/README.md)"
 # What prover/install.sh installs is pinned by content: the installer, the toolchain, the release binaries and the proving key by SHA-256,
 # every file the key unpacks to by a list, our PLONK key by the SHA-256 of its five files, the Node packages it is built with
 # by a tree digest, and the ptau it is built on by its published blake2b-512 and a SHA-256.

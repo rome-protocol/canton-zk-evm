@@ -154,22 +154,58 @@ What is **not** required by the code, found by the proof and left as it is (noth
 - **Not proven:** the adapters in the node (`node/src/evm.rs`) and the guest (`guest/crates/clients/reth/guest/src/mldsa.rs`) that call `run`: they are tied
   to the spec by replaying the vector files below, not by a proof. Also the settings parser (`src/config.rs`, feature `config`) and the tools in `src/bin/`.
 
-`OstiaMldsa/axioms.txt` lists the axioms each theorem depends on: only Lean's three standard axioms (`propext`, `Classical.choice`,
-`Quot.sound`); no `sorry` and no added axiom. The files a reviewer reads are `Spec.lean`, `TypesExternal.lean`, `FunsExternal.lean` and `Statements.lean`.
-`Statements.lean` restates the five theorems above in full, with fully qualified names, as `example : ∀ …, … := @ostia_mldsa.run_correct` and so on: it builds
-only if each theorem in `Proofs.lean` has exactly that type, so a weakened statement (an added hypothesis, a narrower argument, a changed conclusion) fails
-the build instead of passing with an unchanged axiom list (the axiom list records names and axioms, not statements). `Statements.lean` also holds the five
-`#print axioms` lines, and `check.sh` compares the output of `lake env lean OstiaMldsa/Statements.lean` with `axioms.txt` (`formal/axioms-diff.sh`), so no unpinned
-file prints the list. The proofs in `Proofs.lean` are checked by the kernel and need no reading, but a reviewer must read the statements, which are in `Statements.lean`
-(and in this file, as above). That holds because `Statements.lean` imports `Proofs.lean`, and a global `instance`, `notation`, `macro` or similar in it would change how
-the pinned statements are read (for example an `instance` that makes `≤` on `Nat` always true): `tests/static.sh` fails if any `formal/*/Proofs.lean` declares
-`instance`, `notation`, `infix`, `infixl`, `infixr`, `prefix`, `postfix`, `syntax`, `macro`, `macro_rules`, `elab`, `elab_rules`, `axiom` or `export` (nor
-`declare_syntax_cat`, `unif_hint` or `initialize`), contains `#eval`, `run_cmd`, `run_tac` or `skipKernelTC`, or imports anything but the target's own `Spec.lean`.
-`@[step]`, `attribute [local step]` and `set_option … in` are allowed. The same test tries the check on a sample for each of these, and the axiom comparison on
-changed lists. `Types.lean` and `Funs.lean` are the translation and are never edited by hand.
-`OstiaMldsa/TRUSTED` holds the SHA-256 of `Spec.lean`, `TypesExternal.lean`, `FunsExternal.lean`, `Statements.lean` and `axioms.txt`; `tests/static.sh` checks it without any tool,
-so a change to what a reviewer must read is a change to that file in the same diff. After the reviewer has read the change, update it with
-`sha256sum formal/OstiaMldsa/{Spec.lean,TypesExternal.lean,FunsExternal.lean,Statements.lean,axioms.txt} > formal/OstiaMldsa/TRUSTED` (run from the repository root, with the paths in that order).
+The sidecar proof trusts `OstiaSelect/FunsExternal.lean`, which models two functions of the Rust standard library that the derived
+`PartialEq` and `Debug` of `Key` call for its `Option<u64>` field and that Aeneas's library does not model (no decision of `select.rs`
+calls either). `Types.lean` and `Funs.lean` of each target are the translation and are never edited by hand.
+
+## How the statements are checked
+
+A reviewer reads the statements and what they use, never the proofs. What a reviewer reads is pinned:
+
+- `OstiaMldsa/Challenge.lean` and `OstiaSelect/Challenge.lean` state the theorems above (5 and 13), each under the name it has in its
+  `Proofs.lean`, with `sorry` as the proof, and `OstiaSelect/Challenge.lean` defines `mapNat`, which `select_fold_spec` uses. Each imports
+  only its `Spec.lean` (which imports the translation and the models), so nothing of a `Proofs.lean` is loaded while a statement is read.
+  `Challenge.lean` imports the two.
+- `formal/TRUSTED` holds the SHA-256 of those files and of the rest of what decides the verdict: `lean-toolchain`, `lakefile.toml`,
+  `lake-manifest.json`, `comparator.json`, `Challenge.lean`, each `Spec.lean`, and the models (`OstiaMldsa/TypesExternal.lean`,
+  `OstiaMldsa/FunsExternal.lean`, `OstiaSelect/FunsExternal.lean`). `tests/static.sh` and `check.sh` check it without any Lean tool, so a
+  change to any of them is a change to `TRUSTED` in the same diff. After reading the change, update it with
+  `sha256sum $(sed 's/^[0-9a-f]*  //' formal/TRUSTED) > formal/TRUSTED.new && mv formal/TRUSTED.new formal/TRUSTED` (from the repository root;
+  `tests/static.sh` requires the list and its order). `tests/static.sh` also requires `comparator.json` to name exactly the theorems the
+  two challenge files state and to permit only the three axioms below, and the challenge files to import only their `Spec.lean`.
+
+The checker is `lake comparator`, part of the pinned Lean release (4.36.0, commit `611c117b`, `FORMAL_LEAN_VERSION`, `FORMAL_LEAN_COMMIT` and
+the release's SHA-256 in `PINS`), which the Lean developers made to judge an untrusted proof against a trusted statement. With
+`comparator.json` it:
+
+1. builds `Challenge` in a sandbox (`bwrap`: the project read-only except `.lake`, no network, the home directory hidden), then
+   `Solution` (`Solution.lean` imports both `Proofs.lean`) in a second one, and exports each with the release's `leanexport`, as plain
+   kernel terms. Its own process never loads an `.olean` built from the project. In CI no `Proofs.lean` has been built when
+   `Challenge` is, so none of its instances, notations, elaborators, attributes or code is in scope there;
+2. for each of the 18 theorems, requires the constant in the solution to be a theorem with the challenge's name, universe parameters and
+   type, compared as kernel terms (no elaboration), and every constant that type uses (the spec, the translation, Aeneas's library,
+   Mathlib, down to the kernel's built-in constants) to be the same declaration in both exports, definitions included (so `mapNat` in
+   `Proofs.lean` must be the one in `OstiaSelect/Challenge.lean`);
+3. collects the axioms each theorem's proof uses, through every constant it depends on, and rejects any but `propext`,
+   `Classical.choice` and `Quot.sound` (`sorry` is the axiom `sorryAx`);
+4. replays the solution's export through Lean's kernel (`leanchecker`) and, with `--paranoid`, through the five other checkers the
+   release bundles (`leanchecker-paranoid`, `lean4lean`, `nanoda`, `con-leche`, `con-ron`); each theorem and every declaration it depends
+   on (5,925 declarations) is checked again, and every checker must accept. So a declaration that entered the environment without the
+   kernel's check is refused, and a bug in one kernel is not enough to pass.
+
+So a `Proofs.lean` may declare instances, notations, elaborators or attributes, or run code while it builds: none of it changes the
+statement a theorem is judged against, and what it builds reaches the checker only as an export. `formal/tests/attacks/` holds one
+small stand-in for a `Proofs.lean` per way found in review to pass a statement that is not proven, and `formal/tests/attacks.sh` requires
+`lake comparator` to reject each for its reason: an `instance` that makes `≤` on `Nat` always true; the same instance as a `def` added
+by `run_meta`; an elaborator for `#print axioms` that prints nothing, with a `sorry`; an elaborator for `binrel%` that reads `a ≤ b` as
+`a = a ∧ b = b`; a `notation3` that turns `≤` into `True`; a plain `sorry`; an added hypothesis; the theorem as an `axiom`; and a sidecar
+theorem stated as `True`. Each is rejected (the statement does not match, the axiom `sorryAx`, or the kind of constant).
+
+What the verdict rests on: the pinned files above (which a reviewer reads), the translation (made again by the pinned tools and compared
+byte for byte), `leanexport` and the kernels (all six must accept), the sandbox, and the order of the CI job: `formal/check.sh proof` builds and runs no
+file outside `TRUSTED` before the verdict (only the pinned tools, the `SOURCE` and `TRUSTED` checks and Mathlib's cache tool), and the
+vectors run in a job of their own on another machine. Building a `Proofs.lean` runs its code, so a local `lake build` should run only on
+proofs one trusts; CI builds them only in the sandbox.
 
 ## What libcrux's own proofs cover for `verify`
 
@@ -214,10 +250,6 @@ Record of the runs (2026-12-08, on a 16-core Linux build machine, Rust `nightly-
 
 This is evidence, not a proof: it shows that these inputs, and the mutations libFuzzer found from the valid vectors, do not panic `verify`.
 
-For the sidecar proof the trusted files are `OstiaSelect/Spec.lean` and `OstiaSelect/FunsExternal.lean`, which models two functions of the
-Rust standard library that the derived `PartialEq` and `Debug` of `Key` call for its `Option<u64>` field and that Aeneas's library does not
-model (no decision of `select.rs` calls either). `OstiaSelect/axioms.txt` lists the axioms of each theorem: Lean's standard ones only.
-
 ## Vectors
 
 `OstiaMldsa/Vectors.lean` takes every expected value from `Spec.lean`:
@@ -228,7 +260,16 @@ model (no decision of `select.rs` calls either). `OstiaSelect/axioms.txt` lists 
   under the live settings, all-zero settings and settings next to `u64::MAX`, at `0x00`, `0x11`, `0x12`, `0x13`, `0x14` and `0xff`; and
   `run` at those addresses and settings with gas limits one short, exact and `u64::MAX`. `guest/mldsa/tests/edges.rs` replays it with `cargo test`.
 
-Three builds replay these files, each with a test that fails if the build disagrees with the spec:
+`OstiaSelect/Vectors.lean` writes `sidecar/vectors/select.json` from `Spec.lean`: 125 key lists (25 written by hand to break and to keep
+each rule, at the top and bottom of the number line, with a gap, with an empty range, and at 8 and 9 entries, and every ordered pair
+of ten keys) each with whether the spec accepts it; for the hand-written accepted lists, the place `pinned` takes for each class,
+pins and block, with the verdict of `range_check` and whether a key of each class covers the block; the place `select_fold` takes for
+windows of blocks, with no key and a switch crossed; and the answers of both gates. `sidecar/tests/select_vectors.rs` replays it with
+`cargo test`, through `check_keys`, `Config::with_keys`, `pinned`, `covered_by`, `range_check`, `select_fold`, `leaf_gate` and
+`fold_gate`. `sidecar/tests/select_equiv.rs` keeps the key-list rules, the choice of a key and the fold choice as they were written
+before they moved into `select.rs`, and requires 600,000 generated lists and pins to give the same answers and the same refusal texts.
+
+The ML-DSA files are replayed by three builds, each with a test that fails if the build disagrees with the spec:
 
 - the crate (`guest/mldsa/tests/edges.rs`), through `gas` and `run`;
 - the node (`node/src/evm.rs`, tests `every_edge_run_row_is_served_as_the_spec_says` and `every_edge_gas_row_is_charged_as_the_spec_says`), through the
@@ -243,39 +284,32 @@ test above covers them) and 24 have inputs over 1 MiB (lengths up to `u64::MAX`)
 `vectors/mldsa.json` and `vectors/mldsa-edges.json` are each pinned by SHA-256 in `PINS` (`MLDSA_VECTORS_SHA256`, `MLDSA_EDGES_SHA256`); `tests/static.sh`,
 the node and guest workflows and the guest's test check them, so no test replays a file that is not the pinned one.
 
-- `OstiaSelect/Vectors.lean` writes `sidecar/vectors/select.json` from `Spec.lean`: 125 key lists (25 written by hand to break and to keep
-  each rule, at the top and bottom of the number line, with a gap, with an empty range, and at 8 and 9 entries, and every ordered pair
-  of ten keys) each with whether the spec accepts it; for the hand-written accepted lists, the place `pinned` takes for each class,
-  pins and block, with the verdict of `range_check` and whether a key of each class covers the block; the place `select_fold` takes for
-  windows of blocks, with no key and a switch crossed; and the answers of both gates. `sidecar/tests/select_vectors.rs` replays it with
-  `cargo test`, through `check_keys`, `Config::with_keys`, `pinned`, `covered_by`, `range_check`, `select_fold`, `leaf_gate` and
-  `fold_gate`. `sidecar/tests/select_equiv.rs` keeps the key-list rules, the choice of a key and the fold choice as they were written
-  before they moved into `select.rs`, and requires 600,000 generated lists and pins to give the same answers and the same refusal texts.
-
 ## How to check it
 
-`formal/check.sh` (Linux x86_64, with curl, zstd, git and rustup) does it all; CI runs it (`.github/workflows/formal.yml`). The workflow's job `proof`
-runs on every pull request and every push to main, and decides inside it whether the change touches `formal/`, `guest/mldsa/`, `PINS` or the workflow:
-if not, the job passes without running the proof, so it can be a required check. The script:
+`formal/check.sh` (Linux x86_64, with curl, zstd, git and rustup) does it all, in two parts; CI runs each in a job of its own, on a fresh
+machine (`.github/workflows/formal.yml`). The jobs `proof` and `vectors` run on every pull request and every push to main; a first job
+decides whether the change touches `formal/`, `guest/mldsa/`, `sidecar/src/select.rs`, `sidecar/vectors/`, `PINS` or the workflow, and if
+not both are skipped, which counts as passed, so both can be required checks.
 
-1. installs the tools pinned in `PINS` (`FORMAL_*`), each checked by its SHA-256 or commit: Lean 4.36.0, the Aeneas release
-   `nightly-2026.12.07-7d2dc39` (Aeneas `7d2dc39`, bundling Charon 0.1.336 `e24d723`), and the Rust `nightly-2026-11-25` Charon runs on;
-2. checks that `guest/mldsa/src/lib.rs` and `sidecar/src/select.rs` are the files in `OstiaMldsa/SOURCE` and `OstiaSelect/SOURCE`;
-3. translates both again (`formal/extract.sh`) and requires each `Types.lean` and `Funs.lean` byte for byte, and requires that the
-   externals Aeneas asks for are exactly the ones each target's external files model;
-4. fetches Mathlib's build cache (the Mathlib commit is the one Aeneas's Lean library pins, in `lake-manifest.json`) and runs `lake build`;
-5. requires the output of `OstiaMldsa/Statements.lean` (the `#print axioms` of every top theorem) to be `OstiaMldsa/axioms.txt`, and the output of
-   `OstiaSelect/Axioms.lean` to be `OstiaSelect/axioms.txt`;
-6. runs `OstiaMldsa/Vectors.lean check` and writes the edges file and `sidecar/vectors/select.json` again, each of which must be the
-   committed one.
+`formal/check.sh proof` (needs `bwrap`, from the package `bubblewrap`, with user namespaces allowed):
+
+1. installs Lean 4.36.0, checked by the SHA-256 and the commit in `PINS`;
+2. checks `TRUSTED`, and that `guest/mldsa/src/lib.rs` and `sidecar/src/select.rs` are the files in `OstiaMldsa/SOURCE` and `OstiaSelect/SOURCE`;
+3. fetches Mathlib's build cache (the Mathlib commit is the one Aeneas's Lean library pins, in `lake-manifest.json`);
+4. runs `lake comparator --paranoid --config comparator.json` (above): the verdict;
+5. installs the Aeneas release `nightly-2026.12.07-7d2dc39` (Aeneas `7d2dc39`, bundling Charon 0.1.336 `e24d723`) and the Rust
+   `nightly-2026-11-25` Charon runs on, each checked against `PINS`, translates both crates again (`formal/extract.sh`) and requires each
+   `Types.lean` and `Funs.lean` byte for byte, and that the externals Aeneas asks for are exactly the ones each target's external files model;
+6. runs `formal/tests/attacks.sh`: every sample in `tests/attacks/` is rejected for its reason.
+
+`formal/check.sh vectors` installs Lean, checks `TRUSTED` and the `SOURCE` files, builds the two specs (no proof) and runs
+`OstiaMldsa/Vectors.lean check`, then writes the edges file and `sidecar/vectors/select.json` again, each of which must be the committed one.
 
 `tests/static.sh` checks the pins and both `SOURCE` files without any tool, so a change to `src/lib.rs` or to `select.rs` fails the
 light CI too. After a change to either: run `formal/extract.sh <aeneas bundle>`, fix the proofs, update `SOURCE`. A change to
 `select.rs` that changes what it decides breaks a proof (checked on a changed `covers`: `lake build` fails).
 
-Measured on a 16-core Linux machine: the translation takes about 7 s and `lake build` of the proofs about 30 s once
-Mathlib's cache is in place. A whole `check.sh` run in a fresh checkout took about 2.5 minutes with Mathlib's cache already downloaded
-(a first download of the cache took about 100 s more). The tools take about 3.7 GB and `formal/.lake` about 8 GB, nearly all Mathlib.
+MEASURE
 
 ## Mirror of the tools
 
@@ -299,11 +333,11 @@ Charon runs on (`FORMAL_CHARON_RUST_TOOLCHAIN`, from rust-lang's servers) and Ma
 ## Size
 
 ML-DSA core: against 95 lines of Rust code in `src/lib.rs` (comments, blank lines and unit tests left out): spec 69 lines (`Spec.lean`),
-trusted models 67 (`TypesExternal.lean`, `FunsExternal.lean`), trusted statements 33 (`Statements.lean`), proofs 404 (`Proofs.lean`), vector tool 113 (`Vectors.lean`), scripts 80. The
+trusted models 67 (`TypesExternal.lean`, `FunsExternal.lean`), pinned statements 25 (`Challenge.lean`), proofs 404 (`Proofs.lean`), vector tool 113 (`Vectors.lean`). The
 translation (`Types.lean`, `Funs.lean`) is 398 lines, made by the tools.
 
 Sidecar choice of a key: against 321 lines of Rust code in `sidecar/src/select.rs` (comments and blank lines left out; `lib.rs`, `fold.rs` and
 `stark.rs` are 115 lines shorter for it), written in loops without early exit because Aeneas does not translate one: spec 110 lines (`Spec.lean`), trusted model 17 (`FunsExternal.lean`), proofs 792 (`Proofs.lean`), vector tool 138
-(`Vectors.lean`, whose 169 lines with comments hold the lists), the axiom print-out 14. The translation (`Types.lean`, `Funs.lean`) is
+(`Vectors.lean`, whose 169 lines with comments hold the lists), pinned statements 73 (`Challenge.lean`). The translation (`Types.lean`, `Funs.lean`) is
 1,805 lines, made by the tools (most of it the derived `Clone`, `PartialEq` and `Debug` of the types). The translation takes 2 s and
 `lake build` of the proofs a few seconds once Mathlib's cache is in place.

@@ -1,0 +1,25 @@
+{
+  "challenge_module": "Challenge",
+  "solution_module": "Solution",
+  "theorem_names": [
+    "ostia_mldsa.run_correct",
+    "ostia_mldsa.run_returns",
+    "ostia_mldsa.gas_correct",
+    "ostia_mldsa.gas_monotone",
+    "ostia_mldsa.active_correct",
+    "ostia_select.Proof.check_keys_spec",
+    "ostia_select.Proof.pinned_spec",
+    "ostia_select.Proof.covered_by_spec",
+    "ostia_select.Proof.range_check_spec",
+    "ostia_select.Proof.select_fold_spec",
+    "ostia_select.Proof.leaf_gate_spec",
+    "ostia_select.Proof.fold_gate_spec",
+    "ostia_select.Proof.leaf_disjoint",
+    "ostia_select.Proof.plonk_stark_disjoint",
+    "ostia_select.Proof.pinned_accepts",
+    "ostia_select.Proof.select_fold_accepts",
+    "ostia_select.Proof.fold_window_inside",
+    "ostia_select.Proof.gates_exclusive"
+  ],
+  "permitted_axioms": ["propext", "Classical.choice", "Quot.sound"]
+}

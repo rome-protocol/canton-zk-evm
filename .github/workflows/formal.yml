@@ -1,9 +1,12 @@
 name: formal
 
-# The Lean proofs of the ML-DSA core and of the sidecar's choice of a key (formal/README.md): translate guest/mldsa and
-# sidecar/src/select.rs again with the pinned Charon and Aeneas and require the committed translations, build every proof, require the axiom lists,
-# check the vector files against the spec. The job runs on every pull request and every push to main, and decides inside whether the change
-# touches what the proofs are about: a skipped proof is a passing job, so `proof` can be a required check.
+# The Lean proofs of the ML-DSA core and of the sidecar's choice of a key (formal/README.md). Two jobs, each on a fresh machine:
+#   proof    judges the proofs against the pinned statements with `lake comparator` (the proofs are built only in its sandbox), then
+#            translates guest/mldsa and sidecar/src/select.rs again and requires the committed translations, then tests the checker
+#            on the samples in formal/tests/attacks/ (formal/check.sh proof);
+#   vectors  builds the two specs, no proof, and checks the vector files against them (formal/check.sh vectors).
+# Both run on every pull request and every push to main. The job scope decides whether the change touches what the proofs are about; if
+# not, both are skipped, and a skipped job counts as passed, so `proof` and `vectors` can be required checks.
 on:
   pull_request:
   push:
@@ -13,12 +16,14 @@ permissions:
   contents: read
 
 jobs:
-  proof:
+  scope:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.scope.outputs.run }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-      - name: Does the change touch the proof, the crate it is about, PINS or this file
+      - name: Does the change touch the proofs, the code they are about, PINS or this file
         id: scope
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -27,15 +32,38 @@ jobs:
           run=true
           if [[ $BASE =~ ^[0-9a-f]{40}$ && ! $BASE =~ ^0+$ ]] && git fetch --no-tags --depth=1 origin "$BASE"; then
             if git diff --name-only "$BASE" HEAD | grep -qE '^(formal/|guest/mldsa/|sidecar/src/select\.rs$|sidecar/vectors/|PINS$|\.github/workflows/formal\.yml$)'; then
-              echo "the change touches the proof"
+              echo "the change touches the proofs"
             else
-              echo "the change does not touch the proof: skipped"
+              echo "the change does not touch the proofs: skipped"
               run=false
             fi
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
-      - if: steps.scope.outputs.run == 'true'
-        run: shellcheck formal/extract.sh formal/check.sh formal/axioms-diff.sh
-      - name: Translate, build every proof, check the axioms and the vectors
-        if: steps.scope.outputs.run == 'true'
-        run: formal/check.sh
+
+  proof:
+    needs: scope
+    if: needs.scope.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - run: shellcheck formal/extract.sh formal/check.sh formal/tests/attacks.sh
+      - name: The sandbox lake comparator builds the proofs in (bubblewrap)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bubblewrap
+          # Ubuntu 24.04 lets only programs with an AppArmor profile create user namespaces, and bwrap needs them.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          bwrap --ro-bind / / --unshare-all true
+      - name: Judge the proofs against the pinned statements, translate again, test the checker
+        run: formal/check.sh proof
+
+  vectors:
+    needs: scope
+    if: needs.scope.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - name: Check the vector files against the specs
+        run: formal/check.sh vectors

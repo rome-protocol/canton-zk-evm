@@ -1,6 +1,7 @@
--- Checked by the Lean kernel; no line here needs review. What is proven is stated in Spec.lean and in the five top theorems
--- (run_correct, run_returns, gas_correct, gas_monotone, active_correct), which Statements.lean restates in full and pins. This file declares
--- nothing that would change how Statements.lean reads, and runs nothing at build time: tests/static.sh fails if it does (the commands are listed there).
+-- Needs no review: what is proven is stated in Challenge.lean, which is pinned. `lake comparator` (formal/comparator.json) builds this file
+-- only in its sandbox, and accepts it only if each of the five theorems at the end has exactly the statement it has in Challenge.lean (as a
+-- kernel term), rests on no axiom but propext, Classical.choice and Quot.sound, and passes the kernel (formal/README.md, "How the statements
+-- are checked"). Nothing declared here changes how Challenge.lean reads: the two are never loaded together.
 import OstiaMldsa.Spec
 open Aeneas Aeneas.Std Result
 
