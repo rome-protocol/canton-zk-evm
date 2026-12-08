@@ -184,12 +184,12 @@ theorem be_bytes_spec (n : Std.U64) : rlp.be_bytes n ⦃ v => bs v.val = be n.va
           have : ¬ byte.val = 0 := by simpa using hz
           exact this (by simpa using h0')
         · have hz' : byte.val = 0 := by simpa using hz
-          simp only [hz, if_false]
+          simp only [hz, Bool.false_eq_true, if_false]
           step*
           trace_state
           sorry
       · have hne : ¬ out.length = 0 := fun h => hbe ((Iff.of_eq b_post).mpr h)
-        simp only [hbe, if_false]
+        simp only [hbe, Bool.false_eq_true, if_false]
         step*
         trace_state
         sorry
@@ -236,11 +236,9 @@ theorem header_at_loop0_spec (b : Slice Std.U8) (p size : Std.Usize) (hsz : size
       obtain ⟨j, hj⟩ : ∃ j, i.val = j + 1 := ⟨i.val - 1, by omega⟩
       have h7 : 256 ^ (i.val - 1) ≤ 256 ^ 7 := Nat.pow_le_pow_right (by norm_num) (by omega)
       have hmul : len.val * 256 + 255 ≤ Std.U64.max := by
-        have : len.val * 256 + 255 < 256 ^ 8 := by
-          have : (256 ^ 7 : Nat) * 256 = 256 ^ 8 := by norm_num
-          nlinarith
-        have h64 : (256 ^ 8 : Nat) = 2 ^ 64 := by norm_num
-        simp [Std.U64.max]; omega
+        have h1 : (256 ^ 7 : Nat) * 256 = 2 ^ 64 := by norm_num
+        have h2 : len.val * 256 + 255 < 2 ^ 64 := by nlinarith
+        scalar_tac
       have hlenb : i.val + p.val < b.length := by omega
       step*
       sorry
@@ -266,11 +264,9 @@ theorem header_at_loop1_spec (b : Slice Std.U8) (p size : Std.Usize) (hsz : size
       obtain ⟨j, hj⟩ : ∃ j, i.val = j + 1 := ⟨i.val - 1, by omega⟩
       have h7 : 256 ^ (i.val - 1) ≤ 256 ^ 7 := Nat.pow_le_pow_right (by norm_num) (by omega)
       have hmul : len.val * 256 + 255 ≤ Std.U64.max := by
-        have : len.val * 256 + 255 < 256 ^ 8 := by
-          have : (256 ^ 7 : Nat) * 256 = 256 ^ 8 := by norm_num
-          nlinarith
-        have h64 : (256 ^ 8 : Nat) = 2 ^ 64 := by norm_num
-        simp [Std.U64.max]; omega
+        have h1 : (256 ^ 7 : Nat) * 256 = 2 ^ 64 := by norm_num
+        have h2 : len.val * 256 + 255 < 2 ^ 64 := by nlinarith
+        scalar_tac
       have hlenb : i.val + p.val < b.length := by omega
       step*
       sorry
