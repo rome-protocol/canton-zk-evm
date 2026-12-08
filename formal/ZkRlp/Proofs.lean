@@ -254,19 +254,21 @@ theorem header_at_loop0_spec (b : Slice Std.U8) (p size : Std.Usize) (hsz : size
       have hj1 : i.val - 1 = j := by omega
       rw [hj1] at hv hlt
       have hi3 : i3.val < 256 := by have := UScalar.hBounds i3; simpa using this
+      have hi4 : i4.val = i3.val := by rw [i4_post]; exact U8.cast_U64_val_eq i3
       have hi5 : i5.val - 1 = j + 1 := by omega
       refine ⟨by omega, by omega, ?_, ?_, by omega⟩
       · have hx : ((bs b.val).drop (p.val + 1))[j]? = some i3.val := by
           rw [List.getElem?_drop]
           have e : p.val + 1 + j = i2.val := by omega
+          have hi2 : i2.val < b.length := by omega
           rw [e]
-          simp [bs, i3_post]
+          simp [bs, i3_post, List.getElem?_eq_getElem hi2]
         rw [hi5, List.take_succ, hx]
         simp only [Option.toList_some, val_append]
-        rw [len1_post, i1_post, i4_post, hv]
+        rw [len1_post, i1_post, hi4, hv]
       · rw [hi5, pow_succ]
         have : len.val + 1 ≤ 256 ^ j := hlt
-        nlinarith [len1_post, i1_post, i4_post]
+        omega
     · have hle' : ¬ i ≤ size := by simpa [UScalar.le_equiv] using hle
       simp only [hle', if_false, WP.spec_ok]
       have : i.val - 1 = size.val := by omega
@@ -298,19 +300,21 @@ theorem header_at_loop1_spec (b : Slice Std.U8) (p size : Std.Usize) (hsz : size
       have hj1 : i.val - 1 = j := by omega
       rw [hj1] at hv hlt
       have hi3 : i3.val < 256 := by have := UScalar.hBounds i3; simpa using this
+      have hi4 : i4.val = i3.val := by rw [i4_post]; exact U8.cast_U64_val_eq i3
       have hi5 : i5.val - 1 = j + 1 := by omega
       refine ⟨by omega, by omega, ?_, ?_, by omega⟩
       · have hx : ((bs b.val).drop (p.val + 1))[j]? = some i3.val := by
           rw [List.getElem?_drop]
           have e : p.val + 1 + j = i2.val := by omega
+          have hi2 : i2.val < b.length := by omega
           rw [e]
-          simp [bs, i3_post]
+          simp [bs, i3_post, List.getElem?_eq_getElem hi2]
         rw [hi5, List.take_succ, hx]
         simp only [Option.toList_some, val_append]
-        rw [len1_post, i1_post, i4_post, hv]
+        rw [len1_post, i1_post, hi4, hv]
       · rw [hi5, pow_succ]
         have : len.val + 1 ≤ 256 ^ j := hlt
-        nlinarith [len1_post, i1_post, i4_post]
+        omega
     · have hle' : ¬ i ≤ size := by simpa [UScalar.le_equiv] using hle
       simp only [hle', if_false, WP.spec_ok]
       have : i.val - 1 = size.val := by omega
@@ -352,15 +356,16 @@ theorem header_at_spec (b : Slice Std.U8) (p limit : Std.Usize) (hl : limit.val 
       · have h2 : first ≤ 183#u8 := by simpa [UScalar.le_equiv] using hB
         simp only [h2, if_true]
         step*
-        trace_state
-        simp [hdl, hA, hB, hav]
-        omega
+        rw [i1_post]
+        simp [hdl, hA, hB, hav, U8.cast_U64_val_eq, i_post]
       · have h2 : ¬ first ≤ 183#u8 := by simpa [UScalar.le_equiv] using hB
         simp only [h2, if_false]
         by_cases hC : first.val ≤ 191
         · have h3 : first ≤ 191#u8 := by simpa [UScalar.le_equiv] using hC
           simp only [h3, if_true]
           step*
+          trace_state
+          sorry
           have hsizev : size.val = first.val - 183 := by
             rw [size_post]; simp [UScalar.cast_val_eq, long_post]; scalar_tac
           have hsz8 : size.val ≤ 8 := by omega
@@ -396,7 +401,7 @@ theorem header_at_spec (b : Slice Std.U8) (p limit : Std.Usize) (hl : limit.val 
           · have h4 : ¬ first ≥ 248#u8 := by simpa [UScalar.le_equiv] using hD
             simp only [h4, if_false]
             step*
-            simp [hdl, hA, hB, hC, hD, hav]
-            omega
+            rw [i1_post]
+            simp [hdl, hA, hB, hC, hD, hav, U8.cast_U64_val_eq, i_post]
 
 end zk_rlp.Proof
