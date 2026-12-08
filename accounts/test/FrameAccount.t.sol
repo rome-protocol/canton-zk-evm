@@ -593,6 +593,14 @@ contract FrameAccountTest is Test {
         assertTrue(_has(readme, "funded at its address before it is deployed"), "funding rule");
         assertTrue(_has(readme, "42,124"), "claim creation gas");
         assertTrue(_has(readme, "33,852"), "no-claim creation gas");
+        assertTrue(_has(readme, "44,790"), "claim deploy frame gas");
+        assertTrue(_has(readme, "36,500"), "no-claim deploy frame gas");
+        assertTrue(_has(readme, "frame_data_cost"), "the frame's data is charged in the intrinsic cost");
+        assertFalse(_has(readme, "estimate"), "an estimate cited");
+        assertFalse(_has(readme, "58,000"), "an unmeasured remainder");
+        assertFalse(_has(readme, "100 or 2,600"), "the factory is always cold");
+        assertFalse(_has(readme, "inside a frame transaction a call to the account reverts"), "the old account of the code outside a VERIFY frame");
+        assertTrue(_has(readme, "A DEFAULT or SENDER frame to the account that carries a scope runs `APPROVE` as a VERIFY frame does"), "scope on DEFAULT and SENDER frames");
     }
 
     // ---- the deploy frame: what CREATE2 of the account costs, measured in forge ----
@@ -652,9 +660,187 @@ contract FrameAccountTest is Test {
         assertEq(used - overhead, counted, "measured, no claim");
     }
 
-    /// The deploy frame's creation gas against D's estimate of about 100,000 for the whole frame: the measured part is under half of it, so the rest (the factory's code, the frame's entry access, the data) is the factory's to measure.
-    function test_createGasIsUnderTheDesignsDeployFrameEstimate() public pure {
-        assertLt(_counted(120, CTOR_CLAIM, 50), 100_000 / 2);
+    // ---- the CREATE2 factory the deploy frame calls ----
+
+    /// The factory's runtime code, assembled by hand: salt = calldata[0:32], initcode = calldata[32:]; it CREATE2s the initcode with the salt and returns the address (0 if the creation failed).
+    function _factoryRuntime() internal pure returns (bytes memory) {
+        return abi.encodePacked(
+            hex"6020", hex"36", hex"03", // size = CALLDATASIZE - 32
+            hex"80", hex"6020", hex"5f", hex"37", // CALLDATACOPY(0, 32, size)
+            hex"5f", hex"35", hex"90", // salt = CALLDATALOAD(0), under size
+            hex"5f", hex"80", hex"f5", // CREATE2(0, 0, size, salt)
+            hex"5f", hex"52", // MSTORE(0, address)
+            hex"6020", hex"5f", hex"f3" // RETURN(0, 32)
+        );
+    }
+
+    function _deployFactory() internal returns (address f) {
+        f = _create(_initcode("factory"));
+        assertTrue(f != address(0), "the factory creation reverted");
+    }
+
+    function test_factoryRuntimeIsTheExactBytes() public {
+        address f = _deployFactory();
+        assertEq(f.code, _factoryRuntime());
+        assertEq(f.code.length, 21);
+    }
+
+    function _create2Address(address f, bytes32 salt, bytes memory init) internal pure returns (address) {
+        return address(uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), f, salt, keccak256(init))))));
+    }
+
+    /// The deploy frame's call: salt, then the creation code (with the key hash for a claim account). The factory returns the address CREATE2 gave.
+    function test_factoryDeploysEachAccountAtItsCreate2Address() public {
+        address f = _deployFactory();
+        bytes[3] memory inits = [
+            abi.encodePacked(_initcode("mldsa65"), KEY_A),
+            abi.encodePacked(_initcode("mldsa87"), KEY_B),
+            _initcode("noclaim")
+        ];
+        bytes[3] memory runtimes = [_claimRuntime(VERIFIER_65, KEY_A), _claimRuntime(VERIFIER_87, KEY_B), _noClaimRuntime()];
+        for (uint256 i; i < 3; ++i) {
+            bytes32 salt = keccak256(abi.encode("salt", i));
+            (bool ok, bytes memory ret) = f.call(abi.encodePacked(salt, inits[i]));
+            assertTrue(ok);
+            assertEq(ret.length, 32);
+            address a = abi.decode(ret, (address));
+            assertEq(a, _create2Address(f, salt, inits[i]), "the address");
+            assertEq(a.code, runtimes[i], "the account");
+        }
+    }
+
+    /// A creation that fails (a claim account with no key hash) gives address 0 and does not revert: the factory has no branch.
+    function test_factoryReturnsZeroWhenTheCreationFails() public {
+        address f = _deployFactory();
+        (bool ok, bytes memory ret) = f.call(abi.encodePacked(bytes32(uint256(1)), _initcode("mldsa65")));
+        assertTrue(ok);
+        assertEq(abi.decode(ret, (address)), address(0));
+    }
+
+    /// The factory is called by a deploy frame, so every opcode must pass EIP-8141's validation trace rules: no storage, no GAS, none of the banned opcodes, no jump. Pushes, DUP1, SWAP1, SUB, the three calldata opcodes, MSTORE, CREATE2 once, and RETURN last.
+    function _assertDeployFrameRules(bytes memory code) internal pure {
+        uint256 pc;
+        uint256 creates;
+        while (pc < code.length) {
+            uint8 op = uint8(code[pc]);
+            ++pc;
+            if (op == 0x5f || op == 0x80 || op == 0x90 || op == 0x03 || op == 0x35 || op == 0x36 || op == 0x37 || op == 0x52) {
+                // allowed
+            } else if (op >= 0x60 && op <= 0x7f) {
+                pc += op - 0x5f;
+            } else if (op == 0xf5) {
+                ++creates;
+            } else if (op == 0xf3) {
+                require(pc == code.length, "bytes after RETURN");
+            } else {
+                revert("an opcode the deploy frame's trace rules or the factory's shape do not allow");
+            }
+        }
+        require(pc == code.length, "a push runs past the end");
+        require(creates == 1, "not exactly one CREATE2");
+        require(uint8(code[code.length - 1]) == 0xf3, "does not end in RETURN");
+    }
+
+    function check(bytes memory code) external pure {
+        _assertDeployFrameRules(code);
+    }
+
+    function test_factoryCodeKeepsTheDeployFrameTraceRules() public {
+        this.check(_deployFactory().code);
+        this.check(_factoryRuntime());
+    }
+
+    /// Each banned opcode of EIP-8141's list, and GAS, SLOAD, SSTORE and the jumps, in front of the factory's own code: only that opcode can cause the refusal.
+    function test_deployFrameCheckerRefusesTheBannedOpcodes() public view {
+        bytes memory good = _factoryRuntime();
+        this.check(good);
+        uint8[24] memory banned = [
+            0x3a, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x48, 0x4a, 0x4b, 0x5a, 0xf0, 0xf6, 0xfe, 0xff, 0x31,
+            0x47, 0x55, 0x54, 0x56, 0x57, 0x5b, 0xfd, 0x00
+        ];
+        for (uint256 i; i < banned.length; ++i) {
+            try this.check(abi.encodePacked(bytes1(banned[i]), good)) {
+                revert(string.concat("accepted: ", vm.toString(uint256(banned[i]))));
+            } catch {}
+        }
+        // A second CREATE2, a byte after RETURN, no CREATE2 and a push past the end.
+        try this.check(abi.encodePacked(hex"f5", good)) { revert("two CREATE2s"); } catch {}
+        try this.check(abi.encodePacked(good, hex"5f")) { revert("a byte after RETURN"); } catch {}
+        try this.check(hex"5f5ff3") { revert("no CREATE2"); } catch {}
+        try this.check(hex"7f00") { revert("a push past the end"); } catch {}
+    }
+
+    /// Of the 256 opcode bytes (pushes aside), the checker accepts in front of the factory's code exactly the allowed ones that may repeat.
+    function test_deployFrameCheckerAcceptsOnlyTheAllowedOpcodes() public view {
+        bytes memory good = _factoryRuntime();
+        for (uint256 op; op < 256; ++op) {
+            if (op >= 0x60 && op <= 0x7f) continue; // a push takes the next byte as its data
+            bool allowed = op == 0x5f || op == 0x80 || op == 0x90 || op == 0x03 || op == 0x35 || op == 0x36 || op == 0x37 || op == 0x52;
+            bool accepted;
+            try this.check(abi.encodePacked(bytes1(uint8(op)), good)) {
+                accepted = true;
+            } catch {}
+            assertEq(accepted, allowed, string.concat("opcode ", vm.toString(op)));
+        }
+    }
+
+    // ---- the whole deploy frame, measured in forge ----
+
+    uint256 internal constant COLD_ACCESS = 2_600;
+
+    /// The factory's own code, opcode by opcode, apart from CREATE2 (counted above) and the CALLDATACOPY's per-word part: PUSH1 3, CALLDATASIZE 2, SUB 3, DUP1 3, PUSH1 3, PUSH0 2, CALLDATACOPY 3; PUSH0 2, CALLDATALOAD 3, SWAP1 3; PUSH0 2, DUP1 3; PUSH0 2, MSTORE 3 (memory is already 32 bytes); PUSH1 3, PUSH0 2, RETURN 0.
+    uint256 internal constant FACTORY_FIXED = (3 + 2 + 3 + 3 + 3 + 2 + 3) + (2 + 3 + 3) + (2 + 3) + (2 + 3) + (3 + 2 + 0);
+
+    /// CALLDATACOPY of the initcode: 3 per word copied, and 3 per word of memory expansion (no quadratic term below 724 words).
+    function _factoryGas(uint256 initLen) internal pure returns (uint256) {
+        uint256 words = (initLen + 31) / 32;
+        return FACTORY_FIXED + 3 * words + 3 * words;
+    }
+
+    CallMeter internal callMeter;
+
+    /// The call's gas as seen by the caller, minus what a call to an address with no code costs beyond the cold access (the GAS reads and argument pushes).
+    function _callOverhead(uint256 len) internal returns (uint256) {
+        address empty = address(uint160(0xe0e0e0));
+        vm.cool(empty);
+        (uint256 used,) = callMeter.meter(empty, new bytes(len));
+        assertTrue(used >= COLD_ACCESS && used < COLD_ACCESS + 100, "the calibration is off");
+        return used - COLD_ACCESS;
+    }
+
+    function _deployFrame(bytes memory init, bytes32 salt) internal returns (uint256 used, address a) {
+        address f = _deployFactory();
+        vm.cool(f);
+        bytes memory data = abi.encodePacked(salt, init);
+        bytes32 ret;
+        (used, ret) = callMeter.meter(f, data);
+        a = address(uint160(uint256(ret)));
+        used -= _callOverhead(data.length);
+    }
+
+    /// The deploy frame's whole execution gas: the factory's entry access (cold, 2,600: only proof frames, with their own access sets, and an expiry frame come before the deploy frame), the factory's code, and the creation. The frame's data is charged in the transaction's intrinsic cost, not here.
+    function test_deployFrameGasIsMeasuredAndCounted() public {
+        callMeter = new CallMeter();
+        bytes32 salt = keccak256("frame");
+        bytes memory init65 = abi.encodePacked(_initcode("mldsa65"), KEY_A);
+        bytes memory init87 = abi.encodePacked(_initcode("mldsa87"), KEY_B);
+        bytes memory initNo = _initcode("noclaim");
+        assertEq(FACTORY_FIXED, 42);
+        assertEq(_factoryGas(120), 66);
+        assertEq(_factoryGas(31), 48);
+        uint256 claim = COLD_ACCESS + _factoryGas(120) + _counted(120, CTOR_CLAIM, 50);
+        uint256 noClaim = COLD_ACCESS + _factoryGas(31) + _counted(31, CTOR_NOCLAIM, 9);
+        assertEq(claim, 44_790);
+        assertEq(noClaim, 36_500);
+        (uint256 u65, address a65) = _deployFrame(init65, salt);
+        assertTrue(a65.code.length == 50, "the account was not created");
+        (uint256 u87, address a87) = _deployFrame(init87, salt);
+        assertTrue(a87.code.length == 50, "the account was not created");
+        (uint256 uNo, address aNo) = _deployFrame(initNo, salt);
+        assertTrue(aNo.code.length == 9, "the account was not created");
+        assertEq(u65, claim, "measured, level 65");
+        assertEq(u87, claim, "measured, level 87");
+        assertEq(uNo, noClaim, "measured, no claim");
     }
 }
 
@@ -669,6 +855,23 @@ contract Create2Meter {
             a := create2(0, p, n, salt)
             let g1 := gas()
             used := sub(g0, g1)
+        }
+    }
+}
+
+/// A harness for a call's gas: the CALL between two GAS reads, in memory that is already expanded.
+contract CallMeter {
+    function meter(address target, bytes calldata data) external returns (uint256 used, bytes32 ret) {
+        assembly {
+            let p := mload(0x40)
+            calldatacopy(p, data.offset, data.length)
+            mstore(add(p, 0x1e0), 0)
+            let g0 := gas()
+            let ok := call(gas(), target, 0, p, data.length, add(p, 0x100), 0x20)
+            let g1 := gas()
+            if iszero(ok) { revert(0, 0) }
+            used := sub(g0, g1)
+            ret := mload(add(p, 0x100))
         }
     }
 }
