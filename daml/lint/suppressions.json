@@ -1,188 +1,189 @@
 [
  {
+  "rule": "missing-ensure-decimal",
+  "file": "apps/twin/src/Twin/Twin.daml",
+  "message_contains": "Template 'TwinRules' has Decimal field 'amount'",
+  "reason": "TwinRules has no amount field: the tool reads the amount parameter of the Mint and Burn choices as a template field, and each of those choices asserts it is positive before anything else",
+  "count": 2
+ },
+ {
   "rule": "missing-positive-amount",
   "file": "apps/twin/src/Twin/Twin.daml",
-  "message_contains": "Choice 'Burn'",
-  "reason": "the empty list is refused: consume (called first) asserts at least one input holding, and the amount is asserted positive"
+  "message_contains": "Choice 'Burn' accepts list parameter 'holdingCids'",
+  "reason": "consume, which takes holdingCids, asserts that the list is not empty; the amount is asserted positive first"
  },
  {
   "rule": "unguarded-division",
   "file": "daml/src/Zk/Chain.daml",
-  "message_contains": "function 'tallyExpiry'",
-  "reason": "the divisor is max 1000000 (windowUs / 24), so it is at least 1000000"
+  "message_contains": "division by '1000000' — no prior > 0 check found in choice 'RenewPause'",
+  "reason": "the divisor is the constant 1000000 (microseconds to seconds)"
  },
  {
   "rule": "unguarded-division",
   "file": "daml/src/Zk/Chain.daml",
-  "message_contains": "function 'amountDigits'",
-  "reason": "the divisor is the constant 16"
+  "message_contains": "division by '24' — no prior > 0 check found in function 'tallyExpiry'",
+  "reason": "the divisor is the constant 24"
+ },
+ {
+  "rule": "unguarded-division",
+  "file": "daml/src/Zk/Chain.daml",
+  "message_contains": "division by 'bucketUs' — no prior > 0 check found in function 'tallyExpiry'",
+  "reason": "bucketUs is max 1000000 (windowUs / 24), so it is at least 1000000"
+ },
+ {
+  "rule": "unguarded-division",
+  "file": "daml/src/Zk/Chain.daml",
+  "message_contains": "division by '1000000' — no prior > 0 check found in function 'takeAgainstQuota'",
+  "reason": "the divisor is the constant 1000000 (microseconds to seconds)"
+ },
+ {
+  "rule": "unguarded-division",
+  "file": "daml/src/Zk/Chain.daml",
+  "message_contains": "division by '1000000' — no prior > 0 check found in function 'waitedOut'",
+  "reason": "the divisor is the constant 1000000 (microseconds to seconds)"
  },
  {
   "rule": "missing-positive-amount",
   "file": "daml/src/Zk/Chain.daml",
-  "message_contains": "Choice 'Receive'",
-  "reason": "the amount is asserted positive; an empty input list cannot cover it, and the registry's transfer factory refuses that"
+  "message_contains": "Choice 'Receive' accepts list parameter 'inputs'",
+  "reason": "the amount is asserted positive, and inputs are the gateway's own holdings for the registry's transfer factory to spend: by the token standard the inputs must cover the amount, so an empty list can only make the transfer fail and abort the transaction"
  },
  {
   "rule": "missing-ensure-decimal",
   "file": "daml/src/Zk/Chain.daml",
-  "message_contains": "Template 'FundedClaim'",
-  "reason": "made only by VenueTrade.SettleTrade, which asserts the allocation's amount is positive before it creates the claim"
+  "message_contains": "Template 'FundedClaim' has Decimal field 'amount'",
+  "reason": "the only create of FundedClaim is VenueTrade.SettleTrade, which asserts that the allocation's amount is positive just before it makes the claim from that amount; all three chain signatories sign"
  },
  {
   "rule": "missing-positive-amount",
   "file": "daml-seat/caller/src/Ostia/SeatCaller.daml",
-  "message_contains": "Choice 'CallCheck'",
-  "reason": "test-only stand-in caller, never uploaded to a network; the Seat's Check asserts a non-empty legs input"
+  "message_contains": "Choice 'CallCheck' accepts list parameter 'legsInputs'",
+  "reason": "test-only stand-in caller, never uploaded to a network; legsInputs is a list of text lines for the sidecar, not holdings, and the Seat's Check asserts it is not empty"
  },
  {
   "rule": "missing-positive-amount",
   "file": "daml-seat/caller/src/Ostia/SeatCaller.daml",
-  "message_contains": "Choice 'CallCheckAfterOwnCall'",
-  "reason": "test-only stand-in caller, never uploaded to a network; the Seat's Check asserts a non-empty legs input"
+  "message_contains": "Choice 'CallCheckAfterOwnCall' accepts list parameter 'legsInputs'",
+  "reason": "test-only stand-in caller, never uploaded to a network; legsInputs is a list of text lines for the sidecar, not holdings, and the Seat's Check asserts it is not empty"
  },
  {
   "rule": "unbounded-fields",
   "file": "apps/otc/src/Otc/Otc.daml",
-  "message_contains": "Template 'TradeOffer'",
-  "reason": "the free-text field is chosen by the signing party and is only hashed or compared; its size is bounded by the synchronizer's request limit and the builder's byte limits, and its creator pays the traffic; the token, payee, recipient and amount are bounded by evmSideOk in the ensure clause"
- },
- {
-  "rule": "unbounded-fields",
-  "file": "apps/otc/src/Otc/Otc.daml",
-  "message_contains": "Template 'Trade'",
-  "reason": "the free-text field is chosen by the signing party and is only hashed or compared; its size is bounded by the synchronizer's request limit and the builder's byte limits, and its creator pays the traffic; the token, payee, recipient and amount are bounded by evmSideOk in the ensure clause"
+  "message_contains": "Template 'Trade' has unbounded fields 'token', 'amountBase', 'payee', 'recipient', 'label'",
+  "reason": "token, payee, recipient and amountBase are fixed at 40 or 64 hex digits by evmSideOk in the ensure clause, which the rule does not read as a bound; only label is free text, chosen by the seller (the venue makes the trade from the offer with the same label) and used as the settlement reference; Daml puts no cap on it"
  },
  {
   "rule": "unbounded-fields",
   "file": "apps/twin/src/Twin/Twin.daml",
-  "message_contains": "Template 'TwinHolding'",
-  "reason": "the token is exactly 40 hex digits (hexOfLength in the ensure clause); only the admin signs"
- },
- {
-  "rule": "unbounded-fields",
-  "file": "apps/twin/src/Twin/Twin.daml",
-  "message_contains": "Template 'TwinAllocation'",
-  "reason": "made only by the chain's own signatories (operator, confirmer, gateway), never by a user; no user supplies these fields"
- },
- {
-  "rule": "unbounded-fields",
-  "file": "apps/twin/src/Twin/Twin.daml",
-  "message_contains": "Template 'TwinRules'",
-  "reason": "made only by the chain's own signatories (operator, confirmer, gateway), never by a user; no user supplies these fields; the token is exactly 40 hex digits in the ensure clause"
+  "message_contains": "Template 'TwinRules' has unbounded fields 'reference', 'holdingCids', 'reference'",
+  "reason": "reference (listed twice) and holdingCids are parameters of the Mint and Burn choices, which the tool reads as template fields; the admin alone signs the template and controls both choices; the template's own token is fixed at 40 hex digits by the ensure clause"
  },
  {
   "rule": "unbounded-fields",
   "file": "daml/src/Zk/Chain.daml",
-  "message_contains": "Template 'ChainProposal'",
-  "reason": "made only by the chain's own signatories (operator, confirmer, gateway), never by a user; no user supplies these fields"
+  "message_contains": "Template 'ChainProposal' has unbounded fields 'genesisHash', 'genesisStateRoot', 'programVK', 'rootC', 'rulesHash', 'gatewayAddress'",
+  "reason": "signed by the operator and the gateway, who supply every field; gatewayAddress is fixed at 40 hex digits by hexOfLength in the ensure clause; the other five must be non-empty hex (hexField), whose length Daml does not cap: the confirmer compares them with its own sidecar and genesis before it accepts"
  },
  {
   "rule": "unbounded-fields",
   "file": "daml/src/Zk/Chain.daml",
-  "message_contains": "Template 'ZkChain'",
-  "reason": "made only by the chain's own signatories (operator, confirmer, gateway), never by a user; no user supplies these fields"
+  "message_contains": "Template 'ZkChain' has unbounded fields 'programVK', 'rootC', 'rulesHash', 'gatewayAddress', 'headHash', 'headStateRoot'",
+  "reason": "signed by the operator, the confirmer and the gateway; made by ChainProposal.Accept from the proposal the confirmer checked, and by the chain's own choices; programVK, rootC and rulesHash are changed only by SetProgram, which asserts 64 hex digits each, and headHash and headStateRoot by Advance, from the block that the sidecar proved; gatewayAddress was fixed at 40 hex digits by the proposal"
  },
  {
   "rule": "unbounded-fields",
   "file": "daml/src/Zk/Chain.daml",
-  "message_contains": "Template 'ProgramProposal'",
-  "reason": "made only by the chain's own signatories (operator, confirmer, gateway), never by a user; no user supplies these fields"
+  "message_contains": "Template 'ProgramProposal' has unbounded fields 'newProgramVK', 'newRootC', 'newRulesHash'",
+  "reason": "newProgramVK, newRootC and newRulesHash are fixed at 64 hex digits each by hexOfLength in the ensure clause, which the rule does not read as a bound"
  },
  {
   "rule": "unbounded-fields",
   "file": "daml/src/Zk/Chain.daml",
-  "message_contains": "Template 'BlockRecord'",
-  "reason": "made only by the chain's own signatories (operator, confirmer, gateway), never by a user; no user supplies these fields"
+  "message_contains": "Template 'BlockRecord' has unbounded fields 'blockHash', 'parentHash', 'headerHex', 'txsHex', 'proofHex'",
+  "reason": "no ensure clause; made only by Advance, whose controller is the builder, from a block that the sidecar's verify call proved against its proof and that passed the gas cap check; the size of the hex fields is otherwise limited only by the synchronizer's request limit; the operator and the confirmer sign"
  },
  {
   "rule": "unbounded-fields",
   "file": "daml/src/Zk/Chain.daml",
-  "message_contains": "Template 'Payout'",
-  "reason": "made only by the chain's own signatories (operator, confirmer, gateway), never by a user; no user supplies these fields"
+  "message_contains": "Template 'GatewayTokenProposal' has unbounded Text field 'evmToken'",
+  "reason": "evmToken is fixed at 40 hex digits by hexOfLength in the ensure clause, which the rule does not read as a bound"
  },
  {
   "rule": "unbounded-fields",
   "file": "daml/src/Zk/Chain.daml",
-  "message_contains": "Template 'CheckpointLog'",
-  "reason": "made only by the chain's own signatories (operator, confirmer, gateway), never by a user; no user supplies these fields"
+  "message_contains": "Template 'GatewayToken' has unbounded Text field 'evmToken'",
+  "reason": "no ensure clause; evmToken is bounded because the only way to create a GatewayToken is GatewayTokenProposal.AcceptToken, whose ensure clause has hexOfLength 40 evmToken, and the operator, the confirmer and the gateway all sign"
  },
  {
   "rule": "unbounded-fields",
   "file": "daml/src/Zk/Chain.daml",
-  "message_contains": "Template 'CheckpointRecord'",
-  "reason": "made only by the chain's own signatories (operator, confirmer, gateway), never by a user; no user supplies these fields"
+  "message_contains": "Template 'DepositRequest' has unbounded fields 'depositId', 'recipient'",
+  "reason": "depositId and recipient are fixed at 64 and 40 hex digits by hexOfLength in the ensure clause, which the rule does not read as a bound"
  },
  {
   "rule": "unbounded-fields",
   "file": "daml/src/Zk/Chain.daml",
-  "message_contains": "Template 'PartyChangeRecord'",
-  "reason": "made only by the chain's own signatories (operator, confirmer, gateway), never by a user; no user supplies these fields"
+  "message_contains": "Template 'Receipt' has unbounded fields 'depositId', 'label', 'recipient'",
+  "reason": "depositId is a SHA-256 (the ensure clause ties it to depositIdOf) and recipient is fixed at 40 hex digits; label is free text from the sender's transfer memo, and the gateway makes the contract in Intake_Accept; Daml puts no cap on it, the custody worker caps it at 200 characters (apps/custody/memo.py MAX_LABEL)"
  },
  {
   "rule": "unbounded-fields",
   "file": "daml/src/Zk/Chain.daml",
-  "message_contains": "Template 'GatewayTokenProposal'",
-  "reason": "bounded elsewhere: the Text fields are fixed to an exact length by hexOfLength (or by a hash) in the ensure clause, through a helper the rule does not follow"
+  "message_contains": "Template 'HeldDeposit' has unbounded fields 'depositId', 'label', 'recipient'",
+  "reason": "depositId is a SHA-256 (the ensure clause ties it to depositIdOf) and recipient is fixed at 40 hex digits; label is free text from the sender's transfer memo, and the gateway makes the contract in Intake_Hold; Daml puts no cap on it, the custody worker caps it at 200 characters (apps/custody/memo.py MAX_LABEL)"
  },
  {
   "rule": "unbounded-fields",
   "file": "daml/src/Zk/Chain.daml",
-  "message_contains": "Template 'GatewayToken'",
-  "reason": "bounded elsewhere: the Text fields are fixed to an exact length by hexOfLength (or by a hash) in the ensure clause, through a helper the rule does not follow"
+  "message_contains": "Template 'Payout' has unbounded Text field 'payoutId'",
+  "reason": "payoutId is a 64-digit id: Advance makes a Payout for a PayoutLeg after legLine asserted hexOfLength 64 on its id, and Receipt_Return uses the receipt's depositId, a SHA-256; the operator, the confirmer and the gateway sign"
  },
  {
   "rule": "unbounded-fields",
   "file": "daml/src/Zk/Chain.daml",
-  "message_contains": "Template 'PartyChangeProposal'",
-  "reason": "the list holds only parties the ensure clause checks against the fixed set of acceptors, so it cannot grow past it"
+  "message_contains": "Template 'DvpTerms' has unbounded fields 'label', 'dvpId', 'token', 'payee', 'amount'",
+  "reason": "dvpId is a SHA-256 (the ensure clause ties it to paymentId); token, payee and amount are fixed at 40, 40 and 64 hex digits by hexOfLength; label is free text chosen by u and v, who sign, and is hashed into dvpId; Daml puts no cap on it"
  },
  {
   "rule": "unbounded-fields",
   "file": "daml/src/Zk/Chain.daml",
-  "message_contains": "Template 'PinChangeProposal'",
-  "reason": "the list holds only parties the ensure clause checks against the fixed set of acceptors, so it cannot grow past it"
+  "message_contains": "Template 'VenueTrade' has unbounded fields 'label', 'payId', 'token', 'payee', 'amount', 'claimId', 'recipient'",
+  "reason": "payId and claimId are SHA-256 ids (the ensure clause ties them to venueTradeId and venueClaimId); token, payee, recipient and amount are fixed at 40, 40, 40 and 64 hex digits by hexOfLength; label is free text chosen by the venue and the sender, who sign, and is hashed into payId; the optional allocationDisclosed (the allocation as JSON, which the builder reads) is not bounded by Daml either; the rule does not read either as a bound"
  },
  {
   "rule": "unbounded-fields",
   "file": "daml/src/Zk/Chain.daml",
-  "message_contains": "Template 'DepositRequest'",
-  "reason": "the free-text field is chosen by the signing party and is only hashed or compared; its size is bounded by the synchronizer's request limit and the builder's byte limits, and its creator pays the traffic; the other fields are exactly-sized hex or derived hashes"
+  "message_contains": "Template 'FundedClaim' has unbounded fields 'claimId', 'recipient'",
+  "reason": "no ensure clause; the only create is VenueTrade.SettleTrade (all three chain signatories), which takes claimId from a VenueTrade whose ensure ties it to venueClaimId (a SHA-256) and recipient from one whose ensure fixes it at 40 hex digits"
  },
  {
   "rule": "unbounded-fields",
   "file": "daml/src/Zk/Chain.daml",
-  "message_contains": "Template 'Receipt'",
-  "reason": "the free-text field is chosen by the signing party and is only hashed or compared; its size is bounded by the synchronizer's request limit and the builder's byte limits, and its creator pays the traffic; the other fields are exactly-sized hex or derived hashes"
+  "message_contains": "Template 'RedeemRequest' has unbounded fields 'token', 'holdings', 'recipient', 'ref'",
+  "reason": "token and recipient are fixed at 40 hex digits by hexOfLength in the ensure clause; holdings and ref are chosen by the holder, who signs: holdings must not be empty and has no upper limit in Daml, ref must not be empty and the vault makes the release id from it; neither is hex or a hash"
  },
  {
   "rule": "unbounded-fields",
   "file": "daml/src/Zk/Chain.daml",
-  "message_contains": "Template 'HeldDeposit'",
-  "reason": "the free-text field is chosen by the signing party and is only hashed or compared; its size is bounded by the synchronizer's request limit and the builder's byte limits, and its creator pays the traffic; the other fields are exactly-sized hex or derived hashes"
+  "message_contains": "Template 'CheckpointLog' has unbounded fields 'lastHashChain', 'foldKeys'",
+  "reason": "lastHashChain is fixed at 64 hex digits by hexOfLength in the ensure clause; foldKeys holds entries whose three fields are asserted 64 hex digits each (foldKeyOk), added only by AddFoldKey, which the operator and the confirmer decide together through a proposal that waits out the change delay; Daml puts no cap on the number of entries"
  },
  {
   "rule": "unbounded-fields",
   "file": "daml/src/Zk/Chain.daml",
-  "message_contains": "Template 'DvpTerms'",
-  "reason": "the free-text field is chosen by the signing party and is only hashed or compared; its size is bounded by the synchronizer's request limit and the builder's byte limits, and its creator pays the traffic; the other fields are exactly-sized hex or derived hashes"
+  "message_contains": "Template 'CheckpointRecord' has unbounded fields 'startHashChain', 'endHashChain', 'programVK', 'rootC', 'foldRoot', 'proofHex'",
+  "reason": "no ensure clause; made only by Checkpoint (controller builder): startHashChain is the log's (64 hex digits by its ensure clause), endHashChain a SHA-256, programVK, rootC and foldRoot those of a fold key (64 hex digits each), proofHex the folded proof, whole bytes of hex that the sidecar's verifyFold checked; Daml puts no cap on the proof's length, only the synchronizer's request limit"
  },
  {
   "rule": "unbounded-fields",
   "file": "daml/src/Zk/Chain.daml",
-  "message_contains": "Template 'VenueTrade'",
-  "reason": "the free-text field is chosen by the signing party and is only hashed or compared; its size is bounded by the synchronizer's request limit and the builder's byte limits, and its creator pays the traffic; the other fields are exactly-sized hex or derived hashes"
+  "message_contains": "Template 'PartyChangeProposal' has unbounded List field 'accepted'",
+  "reason": "accepted can hold only parties that the ensure clause checks against mustAccept, at most the five roles of the new parties, and AcceptPartyChange adds each once; made only by ProposePartyChange with an empty list"
  },
  {
   "rule": "unbounded-fields",
   "file": "daml/src/Zk/Chain.daml",
-  "message_contains": "Template 'RedeemRequest'",
-  "reason": "the free-text field is chosen by the signing party and is only hashed or compared; its size is bounded by the synchronizer's request limit and the builder's byte limits, and its creator pays the traffic; the other fields are exactly-sized hex or derived hashes"
- },
- {
-  "rule": "unbounded-fields",
-  "file": "daml/src/Zk/Chain.daml",
-  "message_contains": "Template 'FundedClaim'",
-  "reason": "the claim id is a derived hash and the recipient is checked as 40 hex digits on the trade that makes it; made only by SettleTrade (all three chain signatories)"
+  "message_contains": "Template 'PinChangeProposal' has unbounded List field 'accepted'",
+  "reason": "accepted can hold only parties that the ensure clause checks against pinChangeAcceptors, at most two, and AcceptPinChange adds each once; made only by ProposePinChange with an empty list"
  }
 ]

@@ -32,7 +32,7 @@ def run(findings, suppressions, extra=()):
         return p.returncode, p.stdout + p.stderr, sarif
 
 
-S = lambda rule, file, contains, reason="a reason": {"rule": rule, "file": file, "message_contains": contains, "reason": reason}
+S = lambda rule, file, contains, reason="a reason", **more: {"rule": rule, "file": file, "message_contains": contains, "reason": reason, **more}
 H = finding("unguarded-division", "HIGH", "a.daml", "Unguarded division by 'n' in function 'f'.")
 
 
@@ -69,6 +69,38 @@ class Gate(unittest.TestCase):
 
     def test_a_suppression_needs_a_reason(self):
         self.assertEqual(run([H], [S("unguarded-division", "a.daml", "function 'f'", "")])[0], 1)
+
+    def test_a_second_finding_in_the_same_function_with_another_divisor_is_not_covered(self):
+        first = finding("unguarded-division", "HIGH", "a.daml", "Unguarded division by 'n' \u2014 no prior > 0 check found in function 'f'.")
+        second = finding("unguarded-division", "HIGH", "a.daml", "Unguarded division by 'm' \u2014 no prior > 0 check found in function 'f'.", line=2)
+        covers_first = S("unguarded-division", "a.daml", "division by 'n' \u2014 no prior > 0 check found in function 'f'")
+        self.assertEqual(run([first], [covers_first])[0], 0)
+        rc, out, _ = run([first, second], [covers_first])
+        self.assertEqual(rc, 1)
+        self.assertIn("a.daml:2", out)
+
+    def test_a_second_finding_in_the_same_choice_with_another_parameter_is_not_covered(self):
+        a = finding("missing-positive-amount", "HIGH", "a.daml", "Choice 'Burn' accepts list parameter 'holdingCids' but has no minimum-length check.")
+        b = finding("missing-positive-amount", "HIGH", "a.daml", "Choice 'Burn' accepts list parameter 'owners' but has no minimum-length check.", line=2)
+        covers_a = S("missing-positive-amount", "a.daml", "Choice 'Burn' accepts list parameter 'holdingCids'")
+        self.assertEqual(run([a], [covers_a])[0], 0)
+        rc, out, _ = run([a, b], [covers_a])
+        self.assertEqual(rc, 1)
+        self.assertIn("'owners'", out)
+
+    def test_a_second_finding_with_the_same_message_is_not_covered_by_an_entry_for_one(self):
+        rc, out, _ = run([H, finding("unguarded-division", "HIGH", "a.daml", H["message"], line=7)], [S("unguarded-division", "a.daml", "function 'f'")])
+        self.assertEqual(rc, 1)
+        self.assertIn("covers 2 findings", out)
+
+    def test_an_entry_with_a_count_covers_that_many(self):
+        twice = [H, finding("unguarded-division", "HIGH", "a.daml", H["message"], line=7)]
+        self.assertEqual(run(twice, [S("unguarded-division", "a.daml", "function 'f'", count=2)])[0], 0)
+        self.assertEqual(run([H], [S("unguarded-division", "a.daml", "function 'f'", count=2)])[0], 1)
+
+    def test_a_count_must_be_a_positive_whole_number(self):
+        for bad in (0, -1, 1.5, "2", True):
+            self.assertEqual(run([H], [S("unguarded-division", "a.daml", "function 'f'", count=bad)])[0], 1, bad)
 
     def test_a_parse_error_fails(self):
         with tempfile.TemporaryDirectory() as d:
