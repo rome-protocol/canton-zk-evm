@@ -106,7 +106,8 @@ fn gen_item(r: &mut Rng, depth: usize, loose: bool) -> Vec<u8> {
         payload.extend(gen_item(r, depth - 1, loose));
     }
     if r.below(30) == 0 {
-        payload.extend(r.bytes(1 + r.below(3) as usize));
+        let n = 1 + r.below(3) as usize;
+        payload.extend(r.bytes(n));
     }
     let c = canonical(r);
     [loose_header(r, 0xc0, payload.len(), c), payload].concat()
@@ -120,7 +121,10 @@ fn damage(r: &mut Rng, mut b: Vec<u8>) -> Vec<u8> {
             b[i] ^= 1 << r.below(8);
         }
         1 if !b.is_empty() => b.truncate(r.below(b.len() as u64) as usize),
-        2 => b.extend(r.bytes(1 + r.below(4) as usize)),
+        2 => {
+            let n = 1 + r.below(4) as usize;
+            b.extend(r.bytes(n))
+        }
         3 if !b.is_empty() => b[0] = r.next() as u8,
         4 if !b.is_empty() => {
             let i = r.below(b.len() as u64) as usize;
@@ -164,7 +168,8 @@ fn reading_and_writing_rlp_is_what_it_was() {
         same_rlp(&b);
         let d = damage(&mut r, b);
         same_rlp(&d);
-        let t = r.bytes(r.below(12) as usize);
+        let n = r.below(12) as usize;
+        let t = r.bytes(n);
         same_rlp(&t);
     }
     assert!(canonical > 20_000, "only {canonical} of the generated inputs were canonical: the generator does not reach the accepting side");
@@ -252,7 +257,8 @@ fn transactions(r: &mut Rng) -> (Vec<u8>, [u8; 32]) {
             values.push(tx);
         } else {
             // typed: a byte string whose first byte is the type, below 0xc0 so that it is read as typed
-            let mut tx = r.bytes(1 + r.below(150) as usize);
+            let n = 1 + r.below(150) as usize;
+            let mut tx = r.bytes(n);
             tx[0] = r.below(0xc0) as u8;
             items.extend(new_rlp::string(&tx));
             values.push(tx);
