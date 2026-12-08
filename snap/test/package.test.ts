@@ -28,9 +28,9 @@ describe("the manifest", () => {
   it("has the package's version, which MetaMask requires", () => {
     expect(manifest.version).toBe(pkg.version);
   });
-  it("is built for the platform version the latest MetaMask release supports (not above 13.0.1)", () => {
-    expect(manifest.platformVersion).toBe("13.0.1");
-    expect(pkg.dependencies["@metamask/snaps-sdk"]).toBe("13.0.1");
+  it("is built for Snaps platform 13.0.0, not newer: MetaMask 13.59 ships platform 13.0.0, and a newer platformVersion cannot install there", () => {
+    expect(manifest.platformVersion).toBe("13.0.0");
+    expect(pkg.dependencies["@metamask/snaps-sdk"]).toBe("13.0.0");
   });
 });
 
