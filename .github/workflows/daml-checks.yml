@@ -25,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - name: The gate's own tests
-        run: python3 -I daml/lint/gate_test.py
+        run: python3 -I -W ignore daml/lint/gate_test.py
       - name: Shellcheck the lint script
         run: shellcheck daml/lint/run.sh
       - name: Build the pinned daml-lint from its crate file
@@ -47,7 +47,7 @@ jobs:
         run: daml/lint/run.sh "$RUNNER_TEMP/lint"
       # The SARIF is uploaded whatever the gate said, so code scanning shows the findings (the reviewed ones as closed). A pull request from a fork has no write token.
       - name: Upload the SARIF to code scanning
-        if: always() && hashFiles(format('{0}/lint/daml-lint.sarif', runner.temp)) != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        if: always() && steps.lint.outcome != 'skipped' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: ${{ runner.temp }}/lint/daml-lint.sarif
@@ -64,14 +64,19 @@ jobs:
           echo "daml-lint found a high or critical finding that is not in daml/lint/suppressions.json (or a suppression there is stale); the job log above has it" >&2
           exit 1
 
-  dar-checks:
+  # The template and choice coverage of each package's Daml Script tests. The check fails only when a choice that has tests (daml/coverage/*.covered) has none.
+  coverage:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - name: The checker's own tests, and shellcheck
+        run: |
+          python3 -I -W ignore daml/coverage/check_test.py
+          shellcheck daml/coverage/run.sh
       - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: "17"
       - name: Install dpm and the pinned Daml SDK
         env:
           # SDK 3.5.12 (the sdk-version in daml.yaml): the publisher's SHA256 for dpm-3.5.12-linux-amd64.tar.gz, as its package registry lists it.
@@ -85,23 +90,52 @@ jobs:
           tar xzf "$RUNNER_TEMP/$bundle" -C "$RUNNER_TEMP/sdk" --strip-components 1
           "$RUNNER_TEMP/sdk/bin/dpm" bootstrap "$RUNNER_TEMP/sdk"
           echo "$HOME/.dpm/bin" >> "$GITHUB_PATH"
-      - name: Build each package and run its Daml Script tests with coverage
-        env:
-          DAML_TEST_ARGS: --show-coverage
+      - name: Coverage of each package
         shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/coverage"
-          daml/test.sh 2>&1 | tee "$RUNNER_TEMP/coverage/canton-zk-evm.txt"
-          apps/twin/test.sh 2>&1 | tee "$RUNNER_TEMP/coverage/ostia-twin.txt"
-          apps/otc/test.sh 2>&1 | tee "$RUNNER_TEMP/coverage/otc-venue.txt"
-          daml-seat/test.sh 2>&1 | tee "$RUNNER_TEMP/coverage/ostia-seat.txt"
+          rc=0
+          for pkg in canton-zk-evm ostia-twin otc-venue ostia-seat; do
+            daml/coverage/run.sh "$pkg" "$RUNNER_TEMP/coverage" > /dev/null || rc=1
+          done
+          {
+            echo '### Daml test coverage'
+            echo '```'
+            cat "$RUNNER_TEMP"/coverage/*.summary.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP"/coverage/*.summary.txt
+          exit $rc
       - name: Keep the coverage output
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: daml-coverage
           path: ${{ runner.temp }}/coverage
-      - name: The Certora daml-analyzer over the built DARs (informational)
+
+  # The Certora daml-analyzer over the DARs as the network runs them (the pinned toolchain, the real sidecar module). Informational: the job never fails on what it finds.
+  analyzer:
+    runs-on: ubuntu-latest
+    env:
+      CZE_TOOLS_DIR: ${{ github.workspace }}/../tools
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - name: The summary script's own tests
+        run: python3 -I -W ignore daml/analyzer/summary_test.py
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install the pinned Daml toolchain (every download is checked against PINS)
+        run: network/canton/fetch.sh
+      - name: Build the DARs on the pinned toolchain
+        run: |
+          . ./PINS
+          export DPM_HOME=$CZE_TOOLS_DIR/dpm DPM_REGISTRY PATH="$CZE_TOOLS_DIR/bin:$PATH"
+          network/canton/build-dar.sh
+          SDK_VERSION=$DAML_SDK_VERSION TARGET=$DAML_TARGET apps/twin/build.sh
+          SDK_VERSION=$DAML_SDK_VERSION TARGET=$DAML_TARGET apps/otc/build.sh
+          ls -l daml/dist apps/twin/dist apps/otc/dist
+      - name: The Certora daml-analyzer over our DARs
         continue-on-error: true
         shell: bash
         run: |
@@ -109,8 +143,9 @@ jobs:
           curl -SLf --retry 3 -A "Under the Ticker rome@romeprotocol.com" -o "$RUNNER_TEMP/daml-analyzer.jar" "https://github.com/Certora/daml-analyzer/releases/download/v${DAML_ANALYZER_VERSION}/daml-analyzer-${DAML_ANALYZER_VERSION}.jar"
           echo "$DAML_ANALYZER_JAR_SHA256  $RUNNER_TEMP/daml-analyzer.jar" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/analyzer"
-          ls -l daml/dist apps/twin/dist apps/otc/dist daml-seat/dist
-          java -Xss4m -jar "$RUNNER_TEMP/daml-analyzer.jar" daml/dist/*.dar apps/twin/dist/*.dar apps/otc/dist/*.dar daml-seat/dist/*.dar daml/dars/*.dar -o "$RUNNER_TEMP/analyzer" 2>&1 | tee "$RUNNER_TEMP/analyzer/run.log"
+          java -Xss4m -jar "$RUNNER_TEMP/daml-analyzer.jar" daml/dist/canton-zk-evm-external.dar daml/dist/ostia-seat-external.dar apps/twin/dist/ostia-twin-0.1.0.dar apps/twin/dist/ostia-twin-0.2.0.dar apps/otc/dist/otc-venue.dar -o "$RUNNER_TEMP/analyzer" 2>&1 | tee "$RUNNER_TEMP/analyzer/run.log"
+          python3 -I daml/analyzer/summary.py "$RUNNER_TEMP/analyzer" | tee "$RUNNER_TEMP/analyzer/summary.md"
+          { echo '### Certora daml-analyzer: cross-package interactions'; cat "$RUNNER_TEMP/analyzer/summary.md"; } >> "$GITHUB_STEP_SUMMARY"
       - name: Keep the analyzer's JSON and HTML report
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
