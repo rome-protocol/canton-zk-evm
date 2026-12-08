@@ -1,5 +1,5 @@
 {
-  "about": "Creation code of the frame test accounts, compiled from accounts/frames/*.yul by check-frame-account.sh (the claim accounts take the 32-byte key hash as one creation argument).",
+  "about": "Creation code of the frame test accounts and of the CREATE2 factory of the deploy frame, compiled from accounts/frames/*.yul by check-frame-account.sh (the claim accounts take the 32-byte key hash as one creation argument).",
   "solc": "0.8.28",
   "evm": "cancun",
   "optimizer": false,
@@ -11,5 +11,8 @@
   },
   "noclaim": {
     "initcode": "0x601f3814600a575f5ffd5b600960165f3960095ff3fe6006600ab0b35f5faa"
+  },
+  "factory": {
+    "initcode": "0x6015600b5f3960155ff3fe602036038060205f375f35905f80f55f5260205ff3"
   }
 }

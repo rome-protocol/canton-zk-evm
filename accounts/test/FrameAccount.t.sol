@@ -25,8 +25,15 @@ contract FrameAccountTest is Test {
 
     string internal json;
 
+    // Three factories, deployed in setUp so that each is cold when a test starts (an account created in the test's own transaction is warm).
+    address[3] internal factories;
+
     function setUp() public {
         json = vm.readFile("test/vectors/frame-account.json");
+        for (uint256 i; i < 3; ++i) {
+            factories[i] = _create(_initcode("factory"));
+        }
+        callMeter = new CallMeter();
     }
 
     // ---- bytes ----
@@ -798,19 +805,17 @@ contract FrameAccountTest is Test {
     }
 
     CallMeter internal callMeter;
+    uint256 internal emptyCount;
 
     /// The call's gas as seen by the caller, minus what a call to an address with no code costs beyond the cold access (the GAS reads and argument pushes).
     function _callOverhead(uint256 len) internal returns (uint256) {
-        address empty = address(uint160(0xe0e0e0));
-        vm.cool(empty);
+        address empty = address(uint160(0xe0e0e0 + ++emptyCount)); // a fresh address each time, cold
         (uint256 used,) = callMeter.meter(empty, new bytes(len));
         assertTrue(used >= COLD_ACCESS && used < COLD_ACCESS + 100, "the calibration is off");
         return used - COLD_ACCESS;
     }
 
-    function _deployFrame(bytes memory init, bytes32 salt) internal returns (uint256 used, address a) {
-        address f = _deployFactory();
-        vm.cool(f);
+    function _deployFrame(address f, bytes memory init, bytes32 salt) internal returns (uint256 used, address a) {
         bytes memory data = abi.encodePacked(salt, init);
         bytes32 ret;
         (used, ret) = callMeter.meter(f, data);
@@ -820,7 +825,6 @@ contract FrameAccountTest is Test {
 
     /// The deploy frame's whole execution gas: the factory's entry access (cold, 2,600: only proof frames, with their own access sets, and an expiry frame come before the deploy frame), the factory's code, and the creation. The frame's data is charged in the transaction's intrinsic cost, not here.
     function test_deployFrameGasIsMeasuredAndCounted() public {
-        callMeter = new CallMeter();
         bytes32 salt = keccak256("frame");
         bytes memory init65 = abi.encodePacked(_initcode("mldsa65"), KEY_A);
         bytes memory init87 = abi.encodePacked(_initcode("mldsa87"), KEY_B);
@@ -832,11 +836,11 @@ contract FrameAccountTest is Test {
         uint256 noClaim = COLD_ACCESS + _factoryGas(31) + _counted(31, CTOR_NOCLAIM, 9);
         assertEq(claim, 44_790);
         assertEq(noClaim, 36_500);
-        (uint256 u65, address a65) = _deployFrame(init65, salt);
+        (uint256 u65, address a65) = _deployFrame(factories[0], init65, salt);
         assertTrue(a65.code.length == 50, "the account was not created");
-        (uint256 u87, address a87) = _deployFrame(init87, salt);
+        (uint256 u87, address a87) = _deployFrame(factories[1], init87, salt);
         assertTrue(a87.code.length == 50, "the account was not created");
-        (uint256 uNo, address aNo) = _deployFrame(initNo, salt);
+        (uint256 uNo, address aNo) = _deployFrame(factories[2], initNo, salt);
         assertTrue(aNo.code.length == 9, "the account was not created");
         assertEq(u65, claim, "measured, level 65");
         assertEq(u87, claim, "measured, level 87");
