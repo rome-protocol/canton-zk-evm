@@ -1,13 +1,13 @@
 name: formal
 
-# The Lean proof of the ML-DSA core (formal/README.md): translate guest/mldsa again with the pinned Charon and Aeneas and require the
-# committed translation, build every proof, require the axiom list, check the vector files against the spec.
+# The Lean proofs of the ML-DSA core and of the sidecar's choice of a key (formal/README.md): translate guest/mldsa and
+# sidecar/src/select.rs again with the pinned Charon and Aeneas and require the committed translations, build every proof, require the axiom list, check the vector files against the spec.
 on:
   pull_request:
-    paths: ["formal/**", "guest/mldsa/**", "PINS", ".github/workflows/formal.yml"]
+    paths: ["formal/**", "guest/mldsa/**", "sidecar/src/select.rs", "sidecar/vectors/**", "PINS", ".github/workflows/formal.yml"]
   push:
     branches: [main]
-    paths: ["formal/**", "guest/mldsa/**", "PINS", ".github/workflows/formal.yml"]
+    paths: ["formal/**", "guest/mldsa/**", "sidecar/src/select.rs", "sidecar/vectors/**", "PINS", ".github/workflows/formal.yml"]
 
 permissions:
   contents: read

@@ -27,7 +27,11 @@
 //! bytes (four 64-bit words, each written big-endian, as ZisK writes them into the PLONK input),
 //! and the 64 public values as 64 slots of 8 little-endian bytes, which `committed_hash` reads.
 
+use crate::select::{self, Gate};
 use zisk_verifier::{decode_saved, vadcop_vk, verify, IS_VADCOP_FINAL_PROOF, ZISK_PUBLICS};
+
+// The leaf flag and the fold flag (0) must differ for the two checks to tell the proofs apart (`select::leaf_gate`).
+const _: () = assert!(IS_VADCOP_FINAL_PROOF != 0);
 
 /// The hash family of the STARK range: ZisK's name for it, as a proof carries it (`blake3`, which
 /// `zisk_verifier::hash_tag` and its `blake3` module use).
@@ -95,14 +99,15 @@ pub fn check_leaf(bytes: &[u8]) -> Result<StarkFacts, &'static str> {
     let saved = decode_saved(bytes).map_err(|_| NOT_VERIFIED)?;
     let proof = &saved.proof;
     // A leaf's first public is the flag that tells it from a fold.
-    if !proof.compressed && proof.public_values.first() == Some(&0) {
-        return Err(FOLD_AS_BLOCK);
-    }
-    if proof.compressed
-        || proof.hash != STARK_FAMILY
-        || proof.public_values.first() != Some(&IS_VADCOP_FINAL_PROOF)
-    {
-        return Err(NOT_VERIFIED);
+    match select::leaf_gate(
+        proof.compressed,
+        proof.hash == STARK_FAMILY,
+        proof.public_values.first().copied(),
+        IS_VADCOP_FINAL_PROOF,
+    ) {
+        Gate::Go => {}
+        Gate::WrongKind => return Err(FOLD_AS_BLOCK),
+        Gate::NotVerified => return Err(NOT_VERIFIED),
     }
     let key = vadcop_vk(STARK_FAMILY, false).ok_or(NOT_VERIFIED)?;
     let verified = verify(proof, &key).map_err(|_| NOT_VERIFIED)?;

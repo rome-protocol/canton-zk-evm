@@ -1,7 +1,7 @@
 name = "formal"
-defaultTargets = ["OstiaMldsa"]
+defaultTargets = ["OstiaMldsa", "OstiaSelect"]
 
-# The Aeneas Lean library, at the commit whose Charon pin extracts guest/mldsa (see README.md).
+# The Aeneas Lean library, at the commit whose Charon pin extracts guest/mldsa and sidecar/src/select.rs (see README.md).
 # Its own manifest pins Mathlib; this project adds no other dependency.
 [[require]]
 name = "aeneas"
@@ -13,3 +13,8 @@ subDir = "backends/lean"
 name = "OstiaMldsa"
 # Every file under OstiaMldsa/: the translation, the models, the spec, the proofs, the axiom print-out and the vector tool.
 globs = ["OstiaMldsa.+"]
+
+[[lean_lib]]
+name = "OstiaSelect"
+# Every file under OstiaSelect/: the translation, the spec, the proofs, the axiom print-out and the vector tool.
+globs = ["OstiaSelect.+"]
