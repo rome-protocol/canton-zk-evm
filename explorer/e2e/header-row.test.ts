@@ -20,12 +20,12 @@ const APPS = { swapUrl: "https://swap.ostia.testnet.romeprotocol.xyz/", bridgeUr
 
 describe.skipIf(!dist)("the header's links, in a browser", () => {
   let server: Server, browser: any, base = "";
-  // The status answer names the Swap and Bridge sites only while a test sets this.
-  let apps = false;
+  // The status answer names the Swap and Bridge sites only while a test sets `apps`, and says the chain is Quantum Safe only while a test sets `quantum`.
+  let apps = false, quantum = false;
   beforeAll(async () => {
     server = createServer((req, res) => {
       const path = new URL(req.url!, "http://127.0.0.1").pathname;
-      if (path === "/api/status") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(apps ? { ...STATUS, ...APPS } : STATUS)); return; }
+      if (path === "/api/status") { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ...STATUS, ...(apps ? APPS : {}), ...(quantum ? { quantumSafe: true } : {}) })); return; }
       if (path.startsWith("/api/")) { res.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({ error: "Not found." })); return; }
       let file = join(resolve(dist!), path);
       if (!existsSync(file) || !statSync(file).isFile()) file = join(resolve(dist!), "index.html");
@@ -77,8 +77,7 @@ describe.skipIf(!dist)("the header's links, in a browser", () => {
     it(`opens the search box on focus at ${width} px without moving a link, and closes it on Escape and on blur`, async () => {
       const page = await open("/block/5", width);
       const before = await read(page);
-      expect(before.boxWidth).toBeGreaterThanOrEqual(200);
-      expect(before.boxWidth).toBeLessThanOrEqual(220);
+      expect(before.boxWidth).toBe(160);   // the compact box above a phone, so that twelve links share the row
       await page.focus(".top .search input");
       await page.waitForTimeout(400);   // the box opens over 150 ms
       const open_ = await read(page);
@@ -136,7 +135,7 @@ describe.skipIf(!dist)("the header's links, in a browser", () => {
     const o = await read(page);
     expect(o.drawn).toBe(true);
     expect(o.expanded).toBe("true");
-    expect(o.tops.length).toBe(11);   // a column in the open menu
+    expect(o.tops.length).toBe(10);   // a column in the open menu
     await page.keyboard.press("Tab");
     await page.click(".menu");
     expect((await read(page)).drawn).toBe(false);
@@ -204,9 +203,30 @@ describe.skipIf(!dist)("the header's links, in a browser", () => {
       const all = await links(page);
       await page.close();
       expect(o.drawn).toBe(true);
-      expect(o.tops.length).toBe(12);   // a column in the open menu
+      expect(o.tops.length).toBe(11);   // a column in the open menu
       for (const e of external) expect(all).toContainEqual(e);
       expect(o.pageScrolls).toBe(false);
     });
+  });
+
+  describe("on a Quantum Safe chain with the Swap and Bridge sites named: all twelve links", () => {
+    beforeAll(() => { apps = true; quantum = true; });
+    afterAll(() => { apps = false; quantum = false; });
+    for (const width of [1280, 1440, 1920]) {
+      it(`draws the twelve links on one row, not folded, with the page not scrolling sideways, at ${width} px on /block/5`, async () => {
+        const page = await open("/block/5", width);
+        await page.waitForSelector('.nav a[target="_blank"]', { state: "attached" });
+        const r = await read(page);
+        const count = await page.evaluate(() => document.querySelectorAll(".nav .navlink").length);
+        const folded = await page.evaluate(() => document.querySelector(".top")!.classList.contains("folded"));
+        await page.close();
+        expect(count).toBe(12);
+        expect(folded, "the header is not folded").toBe(false);
+        expect(r.menuShown, "the menu button is not shown").toBe(false);
+        expect(r.drawn, "the links are drawn").toBe(true);
+        expect(r.tops, "one row").toHaveLength(1);
+        expect(r.pageScrolls).toBe(false);
+      });
+    }
   });
 });
