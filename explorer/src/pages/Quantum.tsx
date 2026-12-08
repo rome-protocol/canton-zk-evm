@@ -36,7 +36,7 @@ function Status({ d }: { d: QuantumOverview }) {
   const proof = proofFacts(useStatus().data?.pins);
   return (
     <section className="card" aria-label="Status">
-      <CardHead as="h2" title="What is post-quantum on Ostia" sub={<>each part, and the plain answer · <Link to="/precompiles">all precompiles</Link></>} info="Yes means that what the part does for you rests on post-quantum cryptography: hash-based proofs and the ML-DSA signature scheme. No means a large quantum computer could break it." />
+      <CardHead as="h2" title="What is post-quantum on Ostia" sub={<>each part, and the plain answer · <Link to="/contracts?view=precompiles">all precompiles</Link></>} info="Yes means that what the part does for you rests on post-quantum cryptography: hash-based proofs and the ML-DSA signature scheme. No means a large quantum computer could break it." />
       <div className="scroll"><table className="tbl pq-tbl" aria-label="Post-quantum status">
         <thead><tr><th>Part</th><th>What it does</th><th>Post-quantum</th></tr></thead>
         <tbody>
@@ -44,7 +44,7 @@ function Status({ d }: { d: QuantumOverview }) {
             ? <Row name="Block proofs" yes>{proof.since === 0 ? "Every block is proven with a STARK, a hash-based proof built on the Blake3 hash, and checked on Canton. PLONK proofs have never been accepted." : <>Every block from block {count(proof.since!)} on is proven with a STARK, a hash-based proof built on the Blake3 hash, and checked on Canton. PLONK proofs are refused from that block.</>}</Row>
             : <Row name="Block proofs" yes={false}>Blocks are proven with a wrapped PLONK proof, which rests on pairings that a large quantum computer could break.</Row>}
           {d.precompiles.map((p) => (
-            <Row key={p.address} name={<>{p.name} precompile <Link className="mono" to={`/precompiles#${p.address}`} title="Its row on the Precompiles page">{hexAddress(p.address)}</Link></>} yes>
+            <Row key={p.address} name={<>{p.name} precompile <Link className="mono" to={`/contracts?view=precompiles#${p.address}`} title="Its row in the list of precompiles">{hexAddress(p.address)}</Link></>} yes>
               Checks an {p.name} signature: {gas(p)}. Answers 1 for a valid signature and 0 for an invalid one. Live since {liveSince(d.precompilesLiveSince)}.
             </Row>
           ))}

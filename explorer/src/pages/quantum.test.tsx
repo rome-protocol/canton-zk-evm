@@ -225,9 +225,9 @@ describe("the Quantum Safe page: the activity", () => {
   it("links each ML-DSA precompile to its row on the Precompiles page and the whole list", async () => {
     await open();
     const table = await statusTable();
-    expect(within(rowOf(table, /ML-DSA-65 precompile/)).getByRole("link", { name: "0x13" })).toHaveAttribute("href", "/precompiles#0x0000000000000000000000000000000000000013");
+    expect(within(rowOf(table, /ML-DSA-65 precompile/)).getByRole("link", { name: "0x13" })).toHaveAttribute("href", "/contracts?view=precompiles#0x0000000000000000000000000000000000000013");
     expect(within(rowOf(table, /ML-DSA-65 precompile/)).getByText(/per 32-byte word of the message/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "all precompiles" })).toHaveAttribute("href", "/precompiles");
+    expect(screen.getByRole("link", { name: "all precompiles" })).toHaveAttribute("href", "/contracts?view=precompiles");
   });
 
   it("lists the newest accounts and operations, each linking its transaction, block and account", async () => {

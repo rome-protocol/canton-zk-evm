@@ -35,7 +35,7 @@ a.btn-line, .code-tab a.btn { text-decoration: none; }
 .inp { width: 100%; box-sizing: border-box; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font-size: 13px; }
 .fn-q { display: flex; align-items: center; gap: 10px; }
 .answer { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; overflow-wrap: anywhere; }
-.out { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; overflow-wrap: anywhere; }
+div.out { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; overflow-wrap: anywhere; }
 .fn-q ~ .answer .out::before { content: "\21B3"; color: var(--faint); }
 .wallet-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 14px; margin-bottom: 14px; padding: 14px 16px; border: 1px dashed var(--canton-line); border-radius: 10px; background: var(--canton-tint); }
 .wallet-bar > div { flex: 1 1 280px; min-width: 0; }

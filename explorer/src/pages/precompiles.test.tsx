@@ -12,7 +12,7 @@ import { quantumSignature } from "./signature.test.tsx";
 export const precompileRows = (): PrecompileRow[] => precompilesFor(quantumFor(770101)).map((p) => ({ ...p, docsUrl: PRECOMPILE_DOCS }));
 const ML65 = "0x0000000000000000000000000000000000000013";
 
-async function open(path = "/precompiles", answer: () => Reply = () => reply({ items: precompileRows() })) {
+async function open(path = "/contracts?view=precompiles", answer: () => Reply = () => reply({ items: precompileRows() })) {
   const calls = fakeApi(route({ status: () => reply(status({ quantumSafe: true })), precompiles: answer }));
   renderApp(path);
   return calls;
@@ -20,17 +20,27 @@ async function open(path = "/precompiles", answer: () => Reply = () => reply({ i
 const table = async () => within(await screen.findByRole("region", { name: "Precompiles" })).getByRole("table", { name: "Precompiles" });
 const rowOf = (t: HTMLElement, name: string) => within(t).getAllByRole("row").find((r) => within(r).queryByRole("rowheader", { name }))!;
 
-describe("the Precompiles page", () => {
+describe("the Precompiles view of the Contracts page", () => {
   it("holds the fields the server's answer names", () => {
     expect(Object.keys(precompileRows()[0]!).sort()).toEqual([...REST_FIELDS.precompile].sort());
   });
 
-  it("is in the header, after Contracts", async () => {
+  it("is a filter of the Contracts page, not a link of the header", async () => {
     await open("/stats");
-    const link = await screen.findByRole("link", { name: "Precompiles" });
-    expect(link).toHaveAttribute("href", "/precompiles");
-    const names = within(screen.getByRole("navigation", { name: "Pages" })).getAllByRole("link").map((l) => l.textContent);
-    expect(names.indexOf("Precompiles")).toBe(names.indexOf("Contracts") + 1);
+    await screen.findByRole("navigation", { name: "Pages" });
+    expect(screen.queryByRole("link", { name: "Precompiles" })).toBeNull();
+    cleanup();
+    await open();
+    await table();
+    expect(screen.getByRole("heading", { name: "Contracts" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Precompiles" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Contracts" })).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("sends the old /precompiles address to the filter, and keeps the row a link points at", async () => {
+    await open("/precompiles");
+    await table();
+    expect(screen.getByRole("button", { name: "Precompiles" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("lists every precompile the node serves, one row each, in address order, with its address, what it does and its gas", async () => {
@@ -43,7 +53,7 @@ describe("the Precompiles page", () => {
     expect(ecrecover).toHaveTextContent("0x01");
     expect(ecrecover).toHaveTextContent("Recovers the address that signed");
     expect(ecrecover).toHaveTextContent("3,000");
-    expect(screen.getByText("20 served by the node")).toBeInTheDocument();
+    expect(screen.getByText("20 precompiles served by the node")).toBeInTheDocument();
   });
 
   it("answers quantum-safe yes for the hashes and ML-DSA, no for ecrecover, BN254, BLS12-381, KZG and P-256, and not applicable for identity and modexp", async () => {
@@ -85,7 +95,7 @@ describe("the Precompiles page", () => {
   });
 
   it("says it cannot read the list when the answer fails", async () => {
-    await open("/precompiles", () => reply({ error: "The explorer cannot read the node right now." }, 502));
+    await open("/contracts?view=precompiles", () => reply({ error: "The explorer cannot read the node right now." }, 502));
     expect(await screen.findByText(/cannot read the node right now/)).toBeInTheDocument();
   });
 });
@@ -96,7 +106,7 @@ describe("a precompile's address elsewhere on the explorer", () => {
     fakeApi(route({ tx: () => reply(t), txSignature: () => reply(quantumSignature({ quantumSafe: false, bundle: null })) }));
     renderApp(`/tx/${t.hash}`);
     const dt = (await screen.findAllByText("To", { selector: "dt" }))[0]!;
-    expect(within(dt.nextElementSibling as HTMLElement).getByRole("link", { name: ML65 })).toHaveAttribute("href", `/precompiles#${ML65}`);
+    expect(within(dt.nextElementSibling as HTMLElement).getByRole("link", { name: ML65 })).toHaveAttribute("href", `/contracts?view=precompiles#${ML65}`);
   });
 
   it("leads from the internal calls of a transaction, and from its call tree, to its row", async () => {
@@ -109,7 +119,7 @@ describe("a precompile's address elsewhere on the explorer", () => {
       txInternal: () => reply({ derived: true, items: [call], next: null }),
       txTrace: () => reply({ truncated: false, frames: [frame([], addr(0xcb)), frame([0], ML65)] }),
     }));
-    const into = (id: string) => screen.findAllByRole("link").then((ls) => ls.filter((l) => l.getAttribute("href") === `/precompiles#${ML65}` && l.closest(id)));
+    const into = (id: string) => screen.findAllByRole("link").then((ls) => ls.filter((l) => l.getAttribute("href") === `/contracts?view=precompiles#${ML65}` && l.closest(id)));
     renderApp(`/tx/${t.hash}?tab=internal`);
     await waitFor(async () => expect(await into('[role="tabpanel"]')).toHaveLength(1));
     cleanup();
@@ -120,7 +130,7 @@ describe("a precompile's address elsewhere on the explorer", () => {
   it("marks the address page of a precompile, with a link to its row", async () => {
     fakeApi(route({ addresses: (a, sub) => (sub === "" ? reply(addressDetail({ address: ML65 })) : reply({ items: [], next: null, derived: true })), labels: labelsOf([]) }));
     renderApp(`/address/${ML65}`);
-    expect(await screen.findByRole("link", { name: "Precompile" })).toHaveAttribute("href", `/precompiles#${ML65}`);
+    expect(await screen.findByRole("link", { name: "Precompile" })).toHaveAttribute("href", `/contracts?view=precompiles#${ML65}`);
   });
 });
 

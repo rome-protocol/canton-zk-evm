@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { getAddressList, type AddressListItem, type AddressSort } from "../api.ts";
 import { AccountTag } from "../components/AccountType.tsx";
@@ -27,8 +27,8 @@ function Row({ a, coin, labels }: { a: AddressListItem; coin: { symbol: string; 
   );
 }
 
-/** Every address the explorer has seen, by balance or by how many transactions it is in, a page at a time. */
-export function Addresses() {
+/** Every address the explorer has seen, by balance or by how many transactions it is in, a page at a time: the "Addresses" view of the Contracts page, where `lead` is the view switch. */
+export function AddressesList({ lead }: { lead: ReactNode }) {
   const [sort, setSort] = useState<AddressSort>("balance");
   const coin = useStatus().data?.coin;
   const p = usePaged(["addresses", sort], (before) => getAddressList(sort, before, PER), listPoll(false));
@@ -38,8 +38,9 @@ export function Addresses() {
   return (
     <>
       <div className="ptitle">
-        <h1>Addresses</h1>
+        <h1>Contracts</h1>
         <span className="grow" />
+        {lead}
         <div className="seg" role="group" aria-label="Sort addresses by">
           {SORTS.map((s) => <button key={s.id} type="button" aria-pressed={sort === s.id} onClick={() => setSort(s.id)}>{s.label}</button>)}
         </div>

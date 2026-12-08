@@ -125,7 +125,7 @@ describe("the Signature section", () => {
     expect(value("Operation hash")).toHaveTextContent(hash(0x07));
     expect(value("Checked on chain")).toHaveTextContent("Yes. The account's validator");
     expect(value("Checked on chain")).toHaveTextContent("ML-DSA-65 precompile 0x13");
-    expect(within(value("Checked on chain")).getByRole("link", { name: "0x13" })).toHaveAttribute("href", "/precompiles#0x0000000000000000000000000000000000000013");
+    expect(within(value("Checked on chain")).getByRole("link", { name: "0x13" })).toHaveAttribute("href", "/contracts?view=precompiles#0x0000000000000000000000000000000000000013");
     expect(within(value("Checked on chain")).getByRole("link", { name: /0x6507/ })).toHaveAttribute("href", `/address/${VALIDATOR}`);
     expect(value("Result")).toHaveTextContent("Succeeded");
   });
