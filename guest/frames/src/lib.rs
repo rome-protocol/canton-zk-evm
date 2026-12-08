@@ -27,9 +27,7 @@ mod rules;
 mod tx;
 mod u256;
 
-pub use approve::{
-    approve, default_code, Approval, ApproveInput, ApproveOutcome, DefaultCode, DEFAULT_CODE_KEY,
-};
+pub use approve::{approve, default_code, Approval, ApproveInput, ApproveOutcome, DefaultCode};
 pub use checks::{anchors, check_start, static_checks, Anchors};
 pub use claims::{
     claim_set, eval_proof_frame, protocol_verifier, resolve_claim, verifier_gas, verify_claim,
@@ -43,7 +41,7 @@ pub use frameloop::{Begin, End, FrameLoop, FrameResult, FrameUsed, Status};
 pub use hash::{sig_hash, tx_hash, tx_hash_from_digests};
 pub use ops::{framedata, frameparam, txparam, Halt, OpInfo, OPS};
 pub use receipt::{encode_receipt, receipt_len, unroll_receipts, FrameReceipt};
-pub use rules::{min_verifier_gas, rules_at, RuleEntry, Rules, Settings};
+pub use rules::{min_verifier_gas, rules_at, RuleEntry, Rules, Settings, MAX_RULE_SETS};
 pub use tx::{decode, encode, encoded_len, Address, Frame, FrameTx, Mode};
 pub use u256::{Word, U256};
 

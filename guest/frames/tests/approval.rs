@@ -341,7 +341,14 @@ fn ar22_proof_reverts_and_sender_and_default_return() {
 
 #[test]
 fn ar22_the_only_place_0x81a1_is_named() {
-    assert_eq!(DEFAULT_CODE_KEY, key_81a1());
+    let mut key = [0u8; 20];
+    key[18] = 0x81;
+    key[19] = 0xa1;
+    let cs = claim_set_with(key, pad(&SENDER), [0x55; 32]);
+    assert!(matches!(
+        default_code(Mode::Verify, 3, 0, &cs, &SENDER, &[0x55; 32]),
+        DefaultCode::Approve(_)
+    ));
 }
 
 // ---- the claim set (C32) ----

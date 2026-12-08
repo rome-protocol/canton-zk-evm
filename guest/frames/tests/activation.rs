@@ -8,7 +8,7 @@ use ostia_frames::*;
 fn settings(entries: &[RuleEntry]) -> Settings {
     let mut s = Settings {
         len: entries.len(),
-        entries: [entry(); 4],
+        entries: [entry(); MAX_RULE_SETS],
     };
     s.entries[..entries.len()].copy_from_slice(entries);
     s

@@ -112,7 +112,7 @@ pub fn approve(cur: &Approval, i: &ApproveInput) -> ApproveOutcome {
 /// The key the default code looks up: the address `0x81a1`. It is a lookup key and not a
 /// verifier: no claim to it can be in a valid transaction of rule set 1, so the VERIFY branch of
 /// a codeless account always reverts.
-pub const DEFAULT_CODE_KEY: Address = [
+const DEFAULT_CODE_KEY: Address = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x81, 0xa1,
 ];
 
