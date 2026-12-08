@@ -69,7 +69,7 @@ pub fn be_bytes(n: u64) -> Vec<u8> {
 /// its payload; `None` when nothing is left before `limit` (at most `b.len()`) or a header is cut
 /// short. A length is read in whatever form it is written (a long form for a short length, a
 /// leading zero): `is_canonical` refuses those.
-fn header_at(b: &[u8], p: usize, limit: usize) -> Option<(bool, usize, usize)> {
+fn header_at(b: &[u8], p: usize, limit: usize) -> Option<(bool, usize, u64)> {
     if p >= limit {
         return None;
     }
@@ -77,7 +77,7 @@ fn header_at(b: &[u8], p: usize, limit: usize) -> Option<(bool, usize, usize)> {
     if first < 0x80 {
         Some((false, 0, 1))
     } else if first <= 0xb7 {
-        Some((false, 1, (first - 0x80) as usize))
+        Some((false, 1, (first - 0x80) as u64))
     } else if first <= 0xbf || first >= 0xf8 {
         let long = if first <= 0xbf { 0xb7 } else { 0xf7 };
         let size = (first - long) as usize;
@@ -90,13 +90,9 @@ fn header_at(b: &[u8], p: usize, limit: usize) -> Option<(bool, usize, usize)> {
             len = len * 256 + (b[p + i] as u64);
             i += 1;
         }
-        // a length the address space cannot hold is no item
-        match usize::try_from(len) {
-            Ok(len) => Some((first > 0xbf, 1 + size, len)),
-            Err(_) => None,
-        }
+        Some((first > 0xbf, 1 + size, len))
     } else {
-        Some((true, 1, (first - 0xc0) as usize))
+        Some((true, 1, (first - 0xc0) as u64))
     }
 }
 
@@ -105,9 +101,11 @@ pub fn read_at(b: &[u8], p: usize, limit: usize) -> Option<Item> {
     match header_at(b, p, limit) {
         None => None,
         Some((is_list, head, len)) => {
-            if len > limit - p - head {
+            // a length that the rest of the input cannot hold (and one the address space cannot) is no item
+            if len > (limit - p - head) as u64 {
                 None
             } else {
+                let len = len as usize;
                 Some(Item {
                     is_list,
                     start: p,
