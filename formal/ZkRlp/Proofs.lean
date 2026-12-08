@@ -559,6 +559,7 @@ theorem read_at_spec (b : Slice Std.U8) (p limit : Std.Usize) (hl : limit.val â‰
     have hne : limit.val - p.val â‰  0 := fun h => by rw [h, hdl_zero] at hh; cases hh
     have hpl : p.val < limit.val := by omega
     step*
+    all_goals (simp_all [readL, viewOf, UScalar.lt_equiv]; try omega)
     trace_state
     sorry
 
