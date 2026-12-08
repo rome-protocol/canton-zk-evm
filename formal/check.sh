@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The whole check of formal/: installs the pinned tools, translates guest/mldsa and sidecar/src/select.rs again and requires the
 # committed translations byte for byte, builds every proof, requires the axiom lists in OstiaMldsa/axioms.txt and
-# OstiaSelect/axioms.txt, checks guest/mldsa/vectors/mldsa.json against the spec and writes guest/mldsa/vectors/mldsa-edges.json
+# OstiaSelect/axioms.txt and OstiaValidator/axioms.txt, checks guest/mldsa/vectors/mldsa.json against the spec and writes guest/mldsa/vectors/mldsa-edges.json
 # and sidecar/vectors/select.json again, which must be the committed ones. Linux x86_64; needs curl, zstd, git and rustup.
 # FORMAL_TOOLS sets where the tools go (default ~/.cache/ostia-formal).
 set -euo pipefail
@@ -33,6 +33,7 @@ TC=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$A/rust-toolchain")
 rustup toolchain install "$TC" --profile minimal -c rustc-dev,llvm-tools,rust-src >/dev/null
 
 cd "$ROOT"
+sha256sum -c --quiet formal/OstiaValidator/SOURCE || { echo "FAIL: accounts/src/PqValidator.sol is not the file the model was written from (formal/OstiaValidator/SOURCE)" >&2; exit 1; }
 for t in OstiaMldsa OstiaSelect; do
   sha256sum -c --quiet "formal/$t/SOURCE" || { echo "FAIL: the Rust source is not the one the proof is about (formal/$t/SOURCE)" >&2; exit 1; }
 done
@@ -51,7 +52,7 @@ echo "== fetch Mathlib's build cache and build every proof"
 lake exe cache get
 lake build
 echo "== axioms"
-for t in OstiaMldsa OstiaSelect; do
+for t in OstiaMldsa OstiaSelect OstiaValidator; do
   lake env lean "$t/Axioms.lean" > "${TMPDIR:-/tmp}/axioms.$$"
   diff -u "$t/axioms.txt" "${TMPDIR:-/tmp}/axioms.$$" || { echo "FAIL: a theorem depends on an axiom outside $t/axioms.txt" >&2; exit 1; }
   rm -f "${TMPDIR:-/tmp}/axioms.$$"
@@ -60,4 +61,5 @@ echo "== vectors"
 lake env lean --run OstiaMldsa/Vectors.lean check "$ROOT/guest/mldsa/vectors/mldsa.json"
 lake env lean --run OstiaMldsa/Vectors.lean edges | cmp - "$ROOT/guest/mldsa/vectors/mldsa-edges.json" || { echo "FAIL: vectors/mldsa-edges.json is not what the spec makes" >&2; exit 1; }
 lake env lean --run OstiaSelect/Vectors.lean | cmp - "$ROOT/sidecar/vectors/select.json" || { echo "FAIL: sidecar/vectors/select.json is not what the spec makes" >&2; exit 1; }
+lake env lean --run OstiaValidator/Vectors.lean | cmp - "$ROOT/accounts/test/vectors/validator-authority.json" || { echo "FAIL: accounts/test/vectors/validator-authority.json is not what the model makes" >&2; exit 1; }
 echo "formal: all checks passed"
