@@ -34,6 +34,13 @@ for k in FORMAL_LEAN_LINUX_AMD64_SHA256 FORMAL_AENEAS_LINUX_AMD64_SHA256; do [[ 
 grep -qF "rev = \"$FORMAL_AENEAS_COMMIT\"" "$ROOT/formal/lakefile.toml" || fail "formal/lakefile.toml does not require Aeneas at FORMAL_AENEAS_COMMIT"
 (cd "$ROOT" && sha256sum -c --quiet formal/OstiaMldsa/SOURCE) || fail "guest/mldsa/src/lib.rs changed: translate it again and redo the proof (formal/README.md)"
 (cd "$ROOT" && sha256sum -c --quiet formal/OstiaSelect/SOURCE) || fail "sidecar/src/select.rs changed: translate it again and redo the proof (formal/README.md)"
+# The model of the Daml chain's hash chain (formal/OstiaChain, not translated from code) writes daml/vectors/zk-chain-v1.json, and the Daml test holds the same traces as data
+# (daml/test/src/Zk/ChainModelVectors.daml, which names the file's SHA-256); each is the one PINS records. The model reads the lines of daml/src/Zk/Chain.daml that make a
+# ZkChain or set hashChain (the chain's creation, and the one choice, Advance, that sets it), so a change to them needs the model looked at.
+[[ ${ZK_CHAIN_VECTORS_SHA256:-} =~ ^[0-9a-f]{64}$ ]] || fail "ZK_CHAIN_VECTORS_SHA256 is missing from PINS or is not a SHA-256"
+[ "$(sha256sum "$ROOT/daml/vectors/zk-chain-v1.json" | cut -d' ' -f1)" = "$ZK_CHAIN_VECTORS_SHA256" ] || fail "daml/vectors/zk-chain-v1.json is not the pinned ZK_CHAIN_VECTORS_SHA256: make it again with formal/OstiaChain/Vectors.lean (formal/README.md)"
+grep -qxF "vectorsSha256 = \"$ZK_CHAIN_VECTORS_SHA256\"" "$ROOT/daml/test/src/Zk/ChainModelVectors.daml" || fail "daml/test/src/Zk/ChainModelVectors.daml is not made from the pinned daml/vectors/zk-chain-v1.json"
+[ "$(grep -c 'hashChain = ' "$ROOT/daml/src/Zk/Chain.daml")" = 3 ] && [ "$(grep -c 'ZkChain with' "$ROOT/daml/src/Zk/Chain.daml")" = 1 ] || fail "the lines of daml/src/Zk/Chain.daml that make a ZkChain or set hashChain changed: check formal/OstiaChain/Spec.lean against the change (formal/README.md)"
 # What prover/install.sh installs is pinned by content: the installer, the toolchain, the release binaries and the proving key by SHA-256,
 # every file the key unpacks to by a list, our PLONK key by the SHA-256 of its five files, the Node packages it is built with
 # by a tree digest, and the ptau it is built on by its published blake2b-512 and a SHA-256.

@@ -30,6 +30,8 @@ NODE_RUNTIME_IMAGE_ID=sha256:cf7c9dcedc058a74762f2e1f01f6254e2376f3752452ddb347c
 # The ML-DSA core crate (guest/mldsa: the library code of tag MLDSA_CRATE_TAG, merged in 90702bc9, plus the claim-signer tool of #350) and the SHA-256 of its test vectors (vectors/mldsa.json). The node's chain test and the guest adapter's test replay that file, and each checks it against this value first.
 MLDSA_CRATE_TAG=ostia-mldsa-v0.1.0
 MLDSA_VECTORS_SHA256=fdb1749d904402cd239a538d37768151774d4a2c079109453ec0303c65ef6954
+# The test traces of the model of the Daml chain (formal/OstiaChain; daml/vectors/zk-chain-v1.json): the Daml test replays them against the real templates (daml/test/src/Zk/ChainModelTest.daml), and tests/static.sh checks the file and the Daml data made from it against this value.
+ZK_CHAIN_VECTORS_SHA256=72aa0204482acf26ad233a8387fba194d754e90535e4d25ab7be878a14a9ad8d
 # The tools of the Lean proof of the ML-DSA core (formal/, see formal/README.md): Lean, by the SHA-256 of its Linux release; the Aeneas
 # nightly release whose bundle (aeneas, charon, charon-driver) translates guest/mldsa, by the SHA-256 of its Linux bundle and its commit (the Aeneas
 # Lean library formal/lakefile.toml requires, which pins Mathlib); the Charon commit in that bundle and the Rust nightly Charon runs on.

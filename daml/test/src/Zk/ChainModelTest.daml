@@ -1,0 +1,173 @@
+-- Daml Script test: every trace of daml/vectors/zk-chain-v1.json is replayed against the real `ZkChain` and `CheckpointLog` templates, step by step. The traces and what the
+-- chain must hold after each step are made by the Lean model of the chain (formal/OstiaChain), with the real hash; the data is Zk.ChainModelVectors, made from the file.
+-- A step is one choice: the block "01" (the stub sidecar's, daml/sidecar/stub.daml), a seat, the program keys, a party change, a checkpoint, or a pause. The chain must take it exactly
+-- when the model says, and afterwards hold exactly what the model says: the head, the hash chain, the checkpoint log's first block, last block and last link, and the seat list.
+module Zk.ChainModelTest where
+
+import DA.Action (foldlA)
+import DA.Assert ((===))
+import DA.Either (isRight)
+import DA.Foldable (forA_)
+import DA.List (dedup)
+import qualified DA.Text as T
+import Daml.Script
+
+import qualified Ostia.Seat as S
+import Zk.Chain
+import Zk.ChainModelVectors
+import Zk.ChainTest
+import Zk.CheckpointTest (cpCmdWith, cpKey)
+import Zk.ProofHashTest (advance3With, makeSeat)
+import Zk.Sidecar
+
+-- What the replay keeps: the fixture, the chain's operator and confirmer now (a party change moves them), the seats made so far (by the vector's number), the party sets made
+-- (set 0 is the fixture's own), and the block records by block number.
+data Rp = Rp with
+    f : F
+    operator : Party
+    confirmer : Party
+    seatCids : [(Int, ContractId S.Seat)]
+    sets : [(Int, (Party, Party))]
+    records : [(Int, ContractId BlockRecord)]
+
+chainNow : Rp -> Script (ContractId ZkChain, ZkChain)
+chainNow rp = do
+  [c] <- query @ZkChain rp.operator
+  pure c
+
+logNow : Rp -> Script (Optional (ContractId CheckpointLog, CheckpointLog))
+logNow rp = do
+  ls <- query @CheckpointLog rp.operator
+  case ls of
+    [] -> pure None
+    [l] -> pure (Some l)
+    _ -> abort "more than one checkpoint log"
+
+seatNumber : Rp -> ContractId S.Seat -> Int
+seatNumber rp cid = case [n | (n, c) <- rp.seatCids, c == cid] of
+  n :: _ -> n
+  [] -> -1
+
+snapshot : Rp -> Script VState
+snapshot rp = do
+  (_, c) <- chainNow rp
+  l <- logNow rp
+  pure VState with
+    head = c.headNumber
+    hashChain = c.hashChain
+    logStart = (\(_, lg) -> lg.startNumber) <$> l
+    logLast = (\(_, lg) -> lg.lastNumber) <$> l
+    logLink = (\(_, lg) -> lg.lastHashChain) <$> l
+    seats = map (seatNumber rp) <$> c.seats
+
+seatFor : Rp -> Int -> Script (Rp, ContractId S.Seat)
+seatFor rp n = case lookup n rp.seatCids of
+  Some c -> pure (rp, c)
+  None -> do
+    (_, c) <- makeSeat rp.f ("Seat" <> show n)
+    pure ((rp with seatCids = rp.seatCids ++ [(n, c)]), c)
+
+partiesFor : Rp -> Int -> Script (Rp, (Party, Party))
+partiesFor rp n
+  | n == 0 = pure (rp, (rp.f.operator, rp.f.confirmer))
+  | otherwise = case lookup n rp.sets of
+      Some p -> pure (rp, p)
+      None -> do
+        op <- allocateParty ("Operator" <> show n)
+        conf <- allocateParty ("Confirmer" <> show n)
+        pure ((rp with sets = rp.sets ++ [(n, (op, conf))]), (op, conf))
+
+-- The log a step names: the chain's own, when the vector says it is named, and then it must exist.
+logArg : Bool -> Optional (ContractId CheckpointLog, CheckpointLog) -> Script (Optional (ContractId CheckpointLog))
+logArg False _ = pure None
+logArg True (Some (cid, _)) = pure (Some cid)
+logArg True None = abort "the vector names a log, and the chain has none"
+
+-- The checkpoint log takes no checkpoint until it has a fold key: the key from the log's first block not yet checkpointed, whose fold root the stub answers `ok` for.
+withFoldKey : Rp -> ContractId CheckpointLog -> CheckpointLog -> Script (ContractId CheckpointLog)
+withFoldKey rp lid lg
+  | not (null lg.foldKeys) = pure lid
+  | otherwise = do
+      p <- submit rp.operator $ exerciseCmd lid ProposeFoldKey with entry = cpKey (lg.lastNumber + 1) "c"
+      submit rp.confirmer $ exerciseCmd p AcceptFoldKey with log = lid
+
+-- One step: whether the chain took it, and the replay after it.
+doStep : Rp -> VStep -> Script (Bool, Rp)
+doStep rp st = do
+  (chainCid, c) <- chainNow rp
+  lg <- logNow rp
+  case st.op of
+    VAdvance header proofHash proofHex -> do
+      r <- trySubmit (asBuilder rp.f) (advance3With chainCid header proofHash proofHex)
+      case r of
+        Left _ -> pure (False, rp)
+        Right (_, rec) -> pure (True, (rp with records = rp.records ++ [(st.after.head, rec)]))
+    VAddSeat n named -> do
+      (rp1, seat) <- seatFor rp n
+      log <- logArg named lg
+      r <- trySubmit (actAs [rp.operator, rp.confirmer]) (exerciseCmd chainCid AddSeat with seat; log)
+      pure (isRight r, rp1)
+    VRemoveSeat n named -> do
+      (rp1, seat) <- seatFor rp n
+      log <- logArg named lg
+      r <- trySubmit (actAs [rp.operator, rp.confirmer]) (exerciseCmd chainCid RemoveSeat with seat; log)
+      pure (isRight r, rp1)
+    VSetProgram vk root -> do
+      r <- trySubmit (actAs [rp.operator, rp.confirmer, rp.f.gateway])
+        (exerciseCmd chainCid SetProgram with newProgramVK = vk; newRootC = root; newRulesHash = c.rulesHash)
+      pure (isRight r, rp)
+    VSetParties n named -> do
+      (rp1, (nOp, nConf)) <- partiesFor rp n
+      log <- logArg named lg
+      let newParties = ChainParties with operator = nOp; confirmer = nConf; gateway = rp.f.gateway; builder = rp.f.builder; reader = rp.f.reader
+      r <- trySubmit (actAs (dedup [rp.operator, rp.confirmer, rp.f.gateway, nOp, nConf]))
+        (exerciseCmd chainCid SetParties with newParties; log; foldKeyProposals = [])
+      case r of
+        Left _ -> pure (False, rp1)
+        Right _ -> pure (True, (rp1 with operator = nOp; confirmer = nConf))
+    VCheckpoint count hashes number -> do
+      (lid0, lg0) <- case lg of
+        Some l -> pure l
+        None -> abort "the vector takes a checkpoint, and the chain has no log"
+      lid <- withFoldKey rp lid0 lg0
+      rec <- case lookup number rp.records of
+        Some r -> pure r
+        None -> abort ("the vector names the record of block " <> show number <> ", which the replay has not made")
+      r <- trySubmit (asBuilder rp.f) (cpCmdWith lid count hashes (stubFoldProof hashes) rec)
+      pure (isRight r, rp)
+    VPause -> do
+      r <- trySubmit rp.confirmer (exerciseCmd chainCid PauseLegs)
+      pure (isRight r, rp)
+    VUnpause -> do
+      r <- trySubmit rp.confirmer (exerciseCmd chainCid UnpauseLegs)
+      pure (isRight r, rp)
+
+replayStep : Text -> Rp -> (Int, VStep) -> Script Rp
+replayStep name rp (i, st) = do
+  (took, rp1) <- doStep rp st
+  let where_ = name <> ", step " <> show i <> " (" <> show st.op <> ")"
+  if took /= st.ok
+    then abort (where_ <> ": the chain " <> (if took then "took" else "refused") <> " the step, the model says it " <> (if st.ok then "takes" else "refuses") <> " it")
+    else pure ()
+  got <- snapshot rp1
+  if got /= st.after
+    then abort (where_ <> ": the chain holds " <> show got <> ", the model says " <> show st.after)
+    else pure ()
+  pure rp1
+
+replayCase : VCase -> Script ()
+replayCase vc = do
+  f <- fixture
+  let rp0 = Rp with f; operator = f.operator; confirmer = f.confirmer; seatCids = []; sets = []; records = []
+  _ <- foldlA (replayStep vc.name) rp0 (zip [1 .. length vc.steps] vc.steps)
+  pure ()
+
+-- The vectors are the ones of the file the pin names, and there are many.
+testTheVectorsAreTheFilesPinned : Script ()
+testTheVectorsAreTheFilesPinned = do
+  T.length vectorsSha256 === 64
+  assertMsg "the vectors hold few cases" (length vectorCases >= 20)
+
+-- Every trace of the model, against the real chain.
+testEveryTraceOfTheModelRunsOnTheRealChain : Script ()
+testEveryTraceOfTheModelRunsOnTheRealChain = forA_ vectorCases replayCase
