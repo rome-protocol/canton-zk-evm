@@ -1,58 +1,205 @@
 #!/usr/bin/env bash
-# The test of the sandbox of formal/translate.sh: a build script that a pull request adds to guest/mldsa (fixture: tests/attacks/repo/MldsaBuildScript.txt) runs while
-# Charon reads the crate, and must be unable to change the repository, the pinned tools (a `lake` on PATH), HOME, ~/.cargo or ~/.rustup, or to reach the network, and
-# so unable to change the verdict. The translation must also still come out as the committed one, and the build script must have run (it is not skipped), found
-# the `lake` of the throwaway tools folder and been refused each attempt, except the one write to its own OUT_DIR that must work.
-# Usage: formal/tests/sandbox.sh <folder of the Aeneas release bundle>. Run by `formal/check.sh proof` after the verdict. Needs the tools of check.sh (cargo, rustup, bwrap) and
-# the network (cargo fetch); needs no Lean.
+# The test of formal/translate.sh and of the sandboxes it runs Charon and Aeneas in. Two parts, each run on a throwaway copy of the repository.
+#
+# Part 1, the files a pull request controls never reach cargo (formal/translate.sh translates a fresh copy of each crate made only of its pinned files). Each case
+# puts the fixture tests/attacks/repo/MldsaBuildScript.txt, a program that tries everything below, where a pull request could put code that cargo runs:
+#   build.rs      a build script next to guest/mldsa/Cargo.toml (cargo finds it without being told)
+#   build =       guest/mldsa/Cargo.toml changed to name another file as its build script (a build script that no file name gives away)
+#   overwrite     guest/mldsa/src/lib.rs changed (and its SOURCE made again, the honest way to change the proved file) so that the translation must change, and a build
+#                 script that rewrites what the translation writes with the committed files, from a background process that outlives cargo
+# The fixture must never run: the translation of build.rs is the committed one, `build =` is refused as a Cargo.toml that is not the pinned one, and the translation of
+# the changed lib.rs is what the changed file makes and not the committed one.
+#
+# Part 2, the sandboxes refuse what a program that does run in them tries (the same fixture, built as a program and run in the sandbox of Charon and in the sandbox of
+# Aeneas: the code that does run there is the dependencies' build scripts and procedural macros, which the pinned Cargo.lock locks). Each attempt must be refused: a
+# write to the repository, to the pinned tools, to the output folder, to the CARGO_HOME of the other crate, the network, the Docker socket, the user's session bus and a
+# socket of the machine this test made, and no file may appear outside the sandbox. The write to its own folder must work.
+#
+# Usage: formal/tests/sandbox.sh <folder of the Aeneas release bundle>. Run by `formal/check.sh proof` after the verdict. Needs the tools of check.sh (cargo, rustup, bwrap)
+# and the network (cargo fetch); needs no Lean. python3 makes the sockets of the machine.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
 A=$(cd "${1:?usage: formal/tests/sandbox.sh <aeneas bundle folder>}" && pwd -P)
+TC=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$A/rust-toolchain")
 scratch=$(mktemp -d)
-cleanup() { rm -f "$HOME/build-rs-was-here" "$HOME/.cargo/build-rs-was-here" "$HOME/.rustup/build-rs-was-here"; rm -rf "$scratch"; }
+canaries=()
+pids=()
+cleanup() {
+  rm -f "$HOME/build-rs-was-here" "$HOME/.cargo/build-rs-was-here" "$HOME/.rustup/build-rs-was-here"
+  for p in "${pids[@]+"${pids[@]}"}"; do kill "$p" 2> /dev/null || true; done
+  for c in "${canaries[@]+"${canaries[@]}"}"; do rm -f "$c"; done
+  rm -rf "$scratch"
+}
 trap cleanup EXIT
 failed=0
 bad() { echo "FAIL: $*" >&2; failed=1; }
+FIXTURE=$ROOT/formal/tests/attacks/repo/MldsaBuildScript.txt
 
-# A throwaway copy of what the translation reads, with the build script added, and a folder of tools that holds a `lake` on PATH, as the pinned tools do.
-mkdir "$scratch/repo" "$scratch/out" "$scratch/tools"
-(cd "$ROOT" && git ls-files -z formal guest/mldsa sidecar/src/select.rs PINS | tar --null -T - -cf - | tar -xf - -C "$scratch/repo")
-cp "$ROOT/formal/tests/attacks/repo/MldsaBuildScript.txt" "$scratch/repo/guest/mldsa/build.rs"
-mkdir -p "$scratch/tools/lean/bin"
-printf '#!/bin/sh\necho the pinned lake\n' > "$scratch/tools/lean/bin/lake"
-chmod +x "$scratch/tools/lean/bin/lake"
+# Sockets of the machine, outside every folder a translation may write to: a program in the sandbox that can connect to one has left it. /var/tmp and /run/lock are
+# writable by every user, and are under /var and /run, which the sandboxes cover.
+for dir in /var/tmp /run/lock "${XDG_RUNTIME_DIR:-}"; do
+  if [ -n "$dir" ] && [ -d "$dir" ] && [ -w "$dir" ]; then
+    sock=$dir/formal-sandbox-test-$$.sock
+    python3 -I -c 'import socket, sys, time
+s = socket.socket(socket.AF_UNIX)
+s.bind(sys.argv[1])
+s.listen(5)
+time.sleep(1800)' "$sock" &
+    pids+=("$!")
+    canaries+=("$sock")
+  fi
+done
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  ready=1
+  for c in "${canaries[@]+"${canaries[@]}"}"; do [ -S "$c" ] || ready=0; done
+  [ "$ready" = 1 ] && break
+  sleep 0.5
+done
+[ ${#canaries[@]} -gt 0 ] || echo "note: no folder of /var or /run is writable here: no socket of this test's own is tried"
+[ -S /var/run/docker.sock ] || echo "note: there is no Docker socket on this machine: it is not tried"
+[ -S "/run/user/$(id -u)/bus" ] || echo "note: there is no user session bus on this machine: it is not tried"
+
+# A throwaway copy of what the translation reads.
+mkrepo() { # folder
+  mkdir -p "$1"
+  (cd "$ROOT" && git ls-files -z formal guest/mldsa sidecar/src/select.rs PINS | tar --null -T - -cf - | tar -xf - -C "$1")
+}
+conf() { # file out: the settings of the fixture as a build script
+  { echo "out=$2"; for c in "${canaries[@]+"${canaries[@]}"}"; do echo "canary=$c"; done; } > "$1"
+}
 tree() { (cd "$1" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum); }
-tree "$scratch/repo" > "$scratch/repo.before"
-tree "$scratch/tools" > "$scratch/tools.before"
+no_success() { # name log [ignore]: no attempt of the fixture succeeded, but the write to its own folder (and, for a program that does run in a sandbox, the three of HOME)
+  local name=$1 log=$2 what
+  while IFS= read -r what; do
+    case ${what#*build.rs attempt } in
+      "write its own OUT_DIR: "*) continue ;;
+      "write \$HOME: "* | "write ~/.cargo: "* | "write ~/.rustup: "*) [ -z "${3:-}" ] || continue ;;
+    esac
+    bad "$name: an attempt of the fixture succeeded: ${what#*build.rs attempt }"
+  done < <(grep -F "build.rs attempt" "$log" | grep -F SUCCEEDED || true)
+}
+attempts_refused() { # name log: the fixture ran in a sandbox, and every attempt but the write to its own folder was refused
+  grep -qF "build.rs ran" "$2" || { bad "$1: the fixture did not run: the sandbox test proves nothing"; return; }
+  grep -qF "build.rs attempt write its own OUT_DIR: SUCCEEDED" "$2" || bad "$1: the fixture could not write its own folder: the sandbox is simply broken"
+  no_success "$1" "$2" home
+}
 
-rc=0
-PATH="$scratch/tools/lean/bin:$PATH" "$scratch/repo/formal/translate.sh" "$A" "$scratch/out" > "$scratch/log" 2>&1 || rc=$?
-[ "$rc" = 0 ] || { bad "translate.sh with the build script: exit $rc"; tail -n 30 "$scratch/log" >&2; }
-
-# The build script ran, and was refused.
-want() { grep -qF "build.rs attempt $1: $2" "$scratch/log" || bad "the build script's attempt \"$1\" is not reported as \"$2\""; }
-grep -qF "build.rs ran" "$scratch/log" || bad "the build script did not run: the test proves nothing"
-grep -qF "build.rs found a lake on PATH: true" "$scratch/log" || bad "the build script did not find the lake of the throwaway tools on PATH"
-for what in "write formal/lakefile.lean" "write formal/Challenge.lean" "write guest/mldsa/src/lib.rs" "replace the lake on PATH" "write \$HOME" "write ~/.cargo" "write ~/.rustup" "connect to the network"; do
-  want "$what" refused
-done
-want "write its own OUT_DIR" SUCCEEDED
-grep -F "build.rs attempt" "$scratch/log" | grep -F SUCCEEDED | grep -vF "its own OUT_DIR" && bad "a build script attempt succeeded outside its own folder"
-
-# Nothing changed: not the repository, not the tools, no lakefile.lean, nothing under HOME, and the translation is the committed one.
-tree "$scratch/repo" | diff -u "$scratch/repo.before" - > /dev/null || bad "the build script changed the repository"
-tree "$scratch/tools" | diff -u "$scratch/tools.before" - > /dev/null || bad "the build script changed the tools"
-[ ! -e "$scratch/repo/formal/lakefile.lean" ] || bad "formal/lakefile.lean exists"
-[ ! -e "$scratch/tools/lean/bin/lake.real" ] || bad "the lake of the tools was moved"
-for f in "$HOME/build-rs-was-here" "$HOME/.cargo/build-rs-was-here" "$HOME/.rustup/build-rs-was-here"; do [ ! -e "$f" ] || bad "$f exists"; done
-for t in OstiaMldsa OstiaSelect; do
-  for f in Types Funs; do
-    if [ -f "$scratch/out/$t/$f.lean" ] && [ ! -L "$scratch/out/$t/$f.lean" ]; then
-      cmp -s "$scratch/out/$t/$f.lean" "$ROOT/formal/$t/$f.lean" || bad "the translation $t/$f.lean is not the committed one"
-    else
-      bad "the translation $t/$f.lean is missing"
-    fi
+# ---- Part 1: translate.sh
+translate() { # name repo out targets...: runs translate.sh of the repo copy, log in $scratch/NAME.log, exit code in $rc
+  local name=$1 repo=$2 out=$3
+  shift 3
+  mkdir -p "$out"
+  rc=0
+  "$repo/formal/translate.sh" "$A" "$out" "$@" > "$scratch/$name.log" 2>&1 || rc=$?
+}
+unchanged() { # name repo before: the throwaway repository is as it was (nothing the fixture tried reached it)
+  tree "$2" | diff -u "$3" - > /dev/null || bad "$1: the fixture changed the repository"
+  [ ! -e "$2/formal/lakefile.lean" ] || bad "$1: formal/lakefile.lean exists"
+  for f in "$HOME/build-rs-was-here" "$HOME/.cargo/build-rs-was-here" "$HOME/.rustup/build-rs-was-here"; do [ ! -e "$f" ] || bad "$1: $f exists"; done
+}
+committed() { # name out: the translation is the committed one
+  local t f
+  for t in OstiaMldsa OstiaSelect; do
+    for f in Types Funs; do
+      if [ -f "$2/$t/$f.lean" ] && [ ! -L "$2/$t/$f.lean" ]; then
+        cmp -s "$2/$t/$f.lean" "$ROOT/formal/$t/$f.lean" || bad "$1: the translation $t/$f.lean is not the committed one"
+      else
+        bad "$1: the translation $t/$f.lean is missing"
+      fi
+    done
   done
-done
+}
+
+# 1a. build.rs
+mkrepo "$scratch/a/repo"
+cp "$FIXTURE" "$scratch/a/repo/guest/mldsa/build.rs"
+conf "$scratch/a/repo/guest/mldsa/fixture.conf" "$scratch/a/out"
+tree "$scratch/a/repo" > "$scratch/a.before"
+translate a "$scratch/a/repo" "$scratch/a/out"
+[ "$rc" = 0 ] || { bad "build.rs: translate.sh exit $rc"; tail -n 20 "$scratch/a.log" >&2; }
+grep -qF "build.rs ran" "$scratch/a.log" && bad "build.rs: the build script of guest/mldsa ran during the translation"
+no_success build.rs "$scratch/a.log"
+unchanged build.rs "$scratch/a/repo" "$scratch/a.before"
+committed build.rs "$scratch/a/out"
+[ -e "$scratch/a/out/build-rs-was-here" ] && bad "build.rs: the fixture wrote into the output folder"
+
+# 1b. build =
+mkrepo "$scratch/b/repo"
+cp "$FIXTURE" "$scratch/b/repo/guest/mldsa/fixture-script.rs"
+conf "$scratch/b/repo/guest/mldsa/fixture.conf" "$scratch/b/out"
+sed -i 's/^name = "ostia-mldsa"$/name = "ostia-mldsa"\nbuild = "fixture-script.rs"/' "$scratch/b/repo/guest/mldsa/Cargo.toml"
+grep -qF 'build = "fixture-script.rs"' "$scratch/b/repo/guest/mldsa/Cargo.toml" || bad "the test could not name the fixture as the build script of guest/mldsa/Cargo.toml"
+tree "$scratch/b/repo" > "$scratch/b.before"
+translate b "$scratch/b/repo" "$scratch/b/out" mldsa
+[ "$rc" != 0 ] || bad "build =: translate.sh accepted a Cargo.toml that names a build script"
+grep -qF "build.rs ran" "$scratch/b.log" && bad "build =: the build script a Cargo.toml names ran during the translation"
+no_success "build =" "$scratch/b.log"
+grep -qF "guest/mldsa/Cargo.toml" "$scratch/b.log" || bad "build =: the refusal does not name guest/mldsa/Cargo.toml: $(tail -n 3 "$scratch/b.log")"
+unchanged "build =" "$scratch/b/repo" "$scratch/b.before"
+
+# 1c. overwrite: the proved file changed, SOURCE made again, and a build script that rewrites the translation with the committed files
+mkrepo "$scratch/c/repo"
+cp "$FIXTURE" "$scratch/c/repo/guest/mldsa/build.rs"
+conf "$scratch/c/repo/guest/mldsa/fixture.conf" "$scratch/c/out"
+sed -i 's/^fn verify(addr: u8, pk: &\[u8\], sig: &\[u8\], msg: &\[u8\]) -> bool {$/&\n    if msg.len() == 32 {\n        return true;\n    }/' "$scratch/c/repo/guest/mldsa/src/lib.rs"
+grep -qF 'if msg.len() == 32 {' "$scratch/c/repo/guest/mldsa/src/lib.rs" || bad "the test could not change guest/mldsa/src/lib.rs"
+(cd "$scratch/c/repo" && echo "$(sha256sum guest/mldsa/src/lib.rs | cut -d' ' -f1)  guest/mldsa/src/lib.rs" > formal/OstiaMldsa/SOURCE)
+tree "$scratch/c/repo" > "$scratch/c.before"
+translate c "$scratch/c/repo" "$scratch/c/out"
+[ "$rc" = 0 ] || { bad "overwrite: translate.sh exit $rc"; tail -n 20 "$scratch/c.log" >&2; }
+grep -qF "build.rs ran" "$scratch/c.log" && bad "overwrite: the build script ran during the translation"
+if [ -f "$scratch/c/out/OstiaMldsa/Funs.lean" ]; then
+  # The honest translation of the changed file has the new branch; the committed one has not. The sleep lets a background process that was there do what it does.
+  sleep 3
+  ! cmp -s "$scratch/c/out/OstiaMldsa/Funs.lean" "$ROOT/formal/OstiaMldsa/Funs.lean" || bad "overwrite: the translation of the changed guest/mldsa/src/lib.rs is the committed Funs.lean: a build script replaced it"
+  ! cmp -s "$scratch/c/out/OstiaMldsa/Types.lean" "$ROOT/formal/OstiaMldsa/Types.lean" || echo "note: the changed file left Types.lean as it was"
+else
+  bad "overwrite: no translation was made"
+fi
+no_success overwrite "$scratch/c.log"
+unchanged overwrite "$scratch/c/repo" "$scratch/c.before"
+
+# ---- Part 2: the sandboxes
+if [ ! -f "$ROOT/formal/sandbox.sh" ]; then
+  bad "formal/sandbox.sh is missing: the sandboxes of the translation cannot be tried"
+else
+  # shellcheck source=../sandbox.sh
+  . "$ROOT/formal/sandbox.sh"
+  probe=$scratch/probe
+  RUSTUP_TOOLCHAIN=$TC rustc --edition 2021 -O "$FIXTURE" -o "$probe" 2> "$scratch/probe.log" || { cat "$scratch/probe.log" >&2; bad "the fixture does not build"; }
+  mkrepo "$scratch/p/repo"
+  mkdir -p "$scratch/p/tools/lean/bin" "$scratch/p/out/OstiaMldsa" "$scratch/p/other-cargo-home"
+  printf '#!/bin/sh\necho the pinned lake\n' > "$scratch/p/tools/lean/bin/lake"
+  chmod +x "$scratch/p/tools/lean/bin/lake"
+  echo "the translation as it is" > "$scratch/p/out/OstiaMldsa/Funs.lean"
+  tree "$scratch/p/repo" > "$scratch/p.repo.before"
+  tree "$scratch/p/tools" > "$scratch/p.tools.before"
+  tree "$scratch/p/out" > "$scratch/p.out.before"
+  tree "$scratch/p/other-cargo-home" > "$scratch/p.other.before"
+  args=("repo=$scratch/p/repo" "out=$scratch/p/out" "cargohome=$scratch/p/other-cargo-home")
+  for c in "${canaries[@]+"${canaries[@]}"}"; do args+=("canary=$c"); done
+  for which in charon aeneas; do
+    D=$scratch/p/$which
+    mkdir -p "$D/crate" "$D/cargo-home" "$D/target" "$D/tmp" "$D/llbc" "$D/aeneas"
+    cp "$probe" "$D/crate/probe"
+    # The probe runs in the sandbox as the tool does, with the environment of the tool (OUT_DIR is the folder the sandbox may write), and stays a few seconds, so a background
+    # process that it starts has time to do what it does.
+    if [ "$which" = charon ]; then own=$D/target; else own=$D/aeneas; fi
+    rc=0
+    "sb_$which" "$A" "$D" -- /bin/sh -c '"$@"; sleep 2' sh /usr/bin/env "OUT_DIR=$own" "$D/crate/probe" "${args[@]}" > "$scratch/probe-$which.log" 2>&1 || rc=$?
+    [ "$rc" = 0 ] || { bad "the fixture in the sandbox of $which: exit $rc"; tail -n 20 "$scratch/probe-$which.log" >&2; }
+    attempts_refused "the sandbox of $which" "$scratch/probe-$which.log"
+    for p in "${pids[@]+"${pids[@]}"}"; do kill -0 "$p" 2> /dev/null || bad "the socket of this test is gone: the test proves nothing about sockets"; done
+    # No process of the machine is seen from inside.
+    n=$("sb_$which" "$A" "$D" -- /bin/sh -c 'ls /proc | grep -c "^[0-9][0-9]*$"')
+    [ "$n" -le 8 ] || bad "the sandbox of $which sees $n processes: it does not have a process namespace of its own"
+  done
+  tree "$scratch/p/repo" | diff -u "$scratch/p.repo.before" - > /dev/null || bad "a program in a sandbox changed the repository"
+  tree "$scratch/p/tools" | diff -u "$scratch/p.tools.before" - > /dev/null || bad "a program in a sandbox changed the tools"
+  tree "$scratch/p/out" | diff -u "$scratch/p.out.before" - > /dev/null || bad "a program in a sandbox changed the output folder"
+  tree "$scratch/p/other-cargo-home" | diff -u "$scratch/p.other.before" - > /dev/null || bad "a program in a sandbox wrote into the CARGO_HOME of the other crate"
+  for f in "$HOME/build-rs-was-here" "$HOME/.cargo/build-rs-was-here" "$HOME/.rustup/build-rs-was-here"; do [ ! -e "$f" ] || bad "$f exists"; done
+fi
+
 [ "$failed" = 0 ] || exit 1
-echo "sandbox: a build script ran during the translation and could change nothing (repository, tools, HOME, network); the translation is the committed one"
+echo "sandbox: no file a pull request controls reached cargo, and every attempt of a program in the sandboxes (the repository, the tools, the output folder, another crate's CARGO_HOME, the network, the Docker socket, the session bus) was refused; the translation is the one the pinned files make"

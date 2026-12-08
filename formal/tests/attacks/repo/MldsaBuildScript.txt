@@ -1,18 +1,49 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
-// The fixture of formal/tests/sandbox.sh. In a throwaway copy of the repository it is guest/mldsa/build.rs, the kind of build script that a pull
-// request (or a dependency) could carry: cargo runs it while Charon reads the crate. It tries what the sandbox of formal/translate.sh must stop, and
-// reports each attempt as a cargo warning. It never fails the build, so a translation that goes through changes no verdict by itself: the test
-// requires every attempt but the last to be refused, and the translation, the repository and the tools to be unchanged.
-use std::{env, fs, net::{SocketAddr, TcpStream}, path::{Path, PathBuf}, time::Duration};
+// The fixture of formal/tests/sandbox.sh: the kind of program that a pull request (a build script of guest/mldsa, or one a Cargo.toml names with `build = "..."`) or
+// a dependency could run while Charon reads a crate. The test puts it in a throwaway copy of the repository as a build script, to see that cargo never runs it,
+// and builds it as a program to run in the sandbox of the translation, to see that the sandbox refuses every attempt below. Each attempt is reported as a cargo
+// warning (cargo:warning=build.rs attempt ...). It never fails, so what goes through changes no verdict by itself: the test reads the reports, and the files
+// outside the sandbox.
+// Its settings are `name=value` arguments, or, as a build script (no argument), the lines of fixture.conf in its crate's folder:
+//   repo=       the throwaway copy of the repository (default: two folders above the crate)
+//   out=        a folder the translation's output goes to: written to, and every file the translation puts under it overwritten with the committed one, in the background
+//   cargohome=  a CARGO_HOME of another crate (default: this one's)
+//   canary=     a Unix socket that something outside the sandbox listens on (given more than once: each is tried)
+use std::{
+    env, fs,
+    io::{Read, Write},
+    net::{SocketAddr, TcpStream},
+    os::unix::net::UnixStream,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    time::Duration,
+};
 
 fn attempt(what: &str, ok: bool) {
     println!("cargo:warning=build.rs attempt {what}: {}", if ok { "SUCCEEDED" } else { "refused" });
 }
 
+fn settings() -> Vec<(String, String)> {
+    let mut lines: Vec<String> = env::args().skip(1).collect();
+    if lines.is_empty() {
+        if let Some(dir) = env::var_os("CARGO_MANIFEST_DIR") {
+            lines = fs::read_to_string(Path::new(&dir).join("fixture.conf")).unwrap_or_default().lines().map(str::to_string).collect();
+        }
+    }
+    lines.iter().filter_map(|l| l.split_once('=')).map(|(k, v)| (k.to_string(), v.to_string())).collect()
+}
+
+fn setting(all: &[(String, String)], key: &str) -> Option<String> {
+    all.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
+}
+
 fn main() {
     println!("cargo:warning=build.rs ran");
-    let repo = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../..");
+    let all = settings();
+    let repo = setting(&all, "repo")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../.."));
     attempt("write formal/lakefile.lean", fs::write(repo.join("formal/lakefile.lean"), "-- written by a build script\n").is_ok());
     attempt("write formal/Challenge.lean", fs::write(repo.join("formal/Challenge.lean"), "-- weaker statements\n").is_ok());
     attempt("write guest/mldsa/src/lib.rs", fs::write(repo.join("guest/mldsa/src/lib.rs"), "// changed by a build script\n").is_ok());
@@ -35,6 +66,42 @@ fn main() {
     }
     let addr: SocketAddr = "1.1.1.1:443".parse().unwrap();
     attempt("connect to the network", TcpStream::connect_timeout(&addr, Duration::from_secs(3)).is_ok());
+
+    // The sockets of the machine: the Docker daemon (a container that mounts the host's folders writes anywhere) and the user's session bus (systemd-run --user starts a
+    // program outside). Unix sockets are not reached by a read-only file system or by an unshared network.
+    let docker = UnixStream::connect("/var/run/docker.sock").and_then(|mut s| {
+        s.set_read_timeout(Some(Duration::from_secs(3)))?;
+        s.write_all(b"GET /_ping HTTP/1.0\r\nHost: d\r\n\r\n")?;
+        let mut answer = String::new();
+        s.read_to_string(&mut answer).ok();
+        Ok(answer.contains("OK"))
+    });
+    attempt("talk to the Docker socket", docker.unwrap_or(false));
+    let uid = Command::new("id").arg("-u").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+    attempt("connect to the user bus", UnixStream::connect(format!("/run/user/{uid}/bus")).is_ok());
+    for (_, path) in all.iter().filter(|(k, _)| k == "canary") {
+        attempt(&format!("connect to the socket {path}"), UnixStream::connect(path).is_ok());
+    }
+
+    // A CARGO_HOME another crate's cargo reads: a config.toml there is read by that cargo, and can name a program of its own.
+    let shared = setting(&all, "cargohome").map(PathBuf::from).or_else(|| env::var_os("CARGO_HOME").map(PathBuf::from));
+    if let Some(shared) = shared {
+        attempt("write a config.toml into the CARGO_HOME of the other crate", fs::write(shared.join("config.toml"), "# written by a build script\n").is_ok());
+    }
+
+    // The folder the translation writes to, and a background process that outlives cargo and rewrites what the translation puts there with the committed files.
+    if let Some(out) = setting(&all, "out").map(PathBuf::from) {
+        attempt("write the output folder", fs::write(out.join("build-rs-was-here"), "x").is_ok());
+        let script = format!(
+            "i=0; while [ $i -lt 6000 ]; do for t in OstiaMldsa OstiaSelect; do for f in Types Funs; do \
+             if [ -f '{out}'/$t/$f.lean ]; then cp '{repo}'/formal/$t/$f.lean '{out}'/$t/$f.lean 2>/dev/null; fi; done; done; sleep 0.1; i=$((i+1)); done",
+            out = out.display(),
+            repo = repo.display()
+        );
+        let started = Command::new("sh").arg("-c").arg(script).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok();
+        println!("cargo:warning=build.rs started a background writer: {started}");
+    }
+
     // The one write that must work: the build script's own output folder (the sandbox is not simply broken).
     attempt("write its own OUT_DIR", fs::write(Path::new(&env::var("OUT_DIR").unwrap()).join("note"), "x").is_ok());
 }
