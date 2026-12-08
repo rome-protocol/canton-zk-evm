@@ -2,8 +2,8 @@
 
 Machine-checked proofs, in [Lean 4](https://lean-lang.org), about Rust code of this repository, for every input. Rust stays the language
 the code is written in; the proofs are about that code, translated by [Charon](https://github.com/AeneasVerif/charon) and
-[Aeneas](https://github.com/AeneasVerif/aeneas) in one build configuration (no features, the dev profile, for the host), with the files held to code that means the same in
-every configuration they are built in (see "What the translation is of"). The ML-DSA proof changed no line of the Rust. The sidecar proof needed the choice of a key
+[Aeneas](https://github.com/AeneasVerif/aeneas) from two files in one build configuration (no features, the dev profile, for the host); what that covers, and what the builds
+that run the code add to it, is under "What the translation is of". The ML-DSA proof changed no line of the Rust. The sidecar proof needed the choice of a key
 moved into a file of its own first (`sidecar/src/select.rs`), with the same behaviour (`sidecar/tests/select_equiv.rs` checks that). The account
 validator is Solidity, which the tools cannot translate: its proof is about a model written by hand and held to the contract by test vectors
 (see "What is proven: the account validator's key control").
@@ -330,10 +330,11 @@ transaction that created it).
 - **`u64::saturating_mul`**, which Aeneas's library does not model, is modelled in `FunsExternal.lean` as Aeneas models `saturating_add`.
 - **The models of the Rust standard library in Aeneas's Lean library** (`saturating_add`, `saturating_sub`, `div_ceil`, `split_at`,
   `TryFrom<&[u8]>` for arrays, the integer casts, `Option::ok_or`, `?`), the **translation** by Charon and Aeneas, and the **Lean kernel**.
-  Charon reads each proved file as its own pinned nightly rustc sees it in one configuration (no features, the dev profile, for the host), not as the node's, the sidecar's or the guest's
-  compiler does in theirs (`ostia-mldsa` with the feature `config`, the release profile, the guest for riscv64). What keeps their builds to the translated code is `config-scan.py` (see "What the translation is of"),
-  which refuses code in the two proved files that means something else in another configuration; it does not read the other files of the crate or the dependencies. The vector files below, replayed by the
-  crate's tests, are a test of the builds against the spec, not a link between the translation and the builds. The width of `usize` is left open (32 or 64 bits); every theorem holds for both.
+  Charon reads each proved file as its own pinned nightly rustc sees it in one configuration (no features, the dev profile, for the host), not as the node's, the sidecar's, the guest's or the
+  browser module's compiler does in theirs (`ostia-mldsa` with the feature `config`, the release profile, the guest for riscv64, the explorer's browser module for wasm32). `config-scan.py` refuses code
+  in the two proved files that is written to mean something else in another configuration (see "What the translation is of"); it does not read the other files that are compiled together with them,
+  or the dependencies, and it does not cover other targets. The vector files below, replayed by the crate's tests, are a test of the builds against the spec, not a link between the translation and
+  the builds. The width of `usize` is left open in the theorems (32 or 64 bits); that is a property of the model, and the check does not translate for a second target.
 - **Cryptography.** Nothing here proves ML-DSA secure or keccak256 free of collisions.
 - **Not proven:** the adapters in the node (`node/src/evm.rs`) and the guest (`guest/crates/clients/reth/guest/src/mldsa.rs`) that call `run`: they are tied
   to the spec by replaying the vector files below, not by a proof. Also the settings parser (`src/config.rs`, feature `config`) and the tools in `src/bin/`.
@@ -439,19 +440,24 @@ byte for byte), `leanexport` and the kernels (all six must accept), the sandbox,
    except the translation of step 3 and Mathlib's cache; no `Proofs.lean` is built or loaded;
 6. `tests/guard.sh`, `tests/attacks.sh` and `tests/sandbox.sh` test the guard, the checker, and the translation: that no file a pull request controls reaches cargo, and the sandboxes.
 
-**What the translation is of.** One configuration: `translate.sh` has Charon build each crate with no features, in the dev profile, for the host. The builds that run the code are others:
+**What the translation is of.** Two files, in one configuration: `guest/mldsa/src/lib.rs`, as the crate `ostia-mldsa` made of its pinned `Cargo.toml`, `Cargo.lock` and that file, and `sidecar/src/select.rs`,
+as a crate of `formal/select-crate` made of its pinned files and that file, each built by Charon with no features, in the dev profile, for the host. The builds that run the code are others:
 the node and the guest build `ostia-mldsa` with the feature `config`, in the release profile, and the guest for riscv64; the sidecar builds `select.rs` in the release profile with its own
-features. A `#[cfg(feature = "config")]` branch in `verify`, a `#[cfg(not(debug_assertions))]` or a `#[cfg(target_arch = "riscv64")]` one, a `cfg!`, a `debug_assert!`, an `env!` or an `include_str!` is invisible
+features, as a module among the sidecar's other files, and the explorer's browser module builds it for wasm32. A `#[cfg(feature = "config")]` branch in `verify`, a `#[cfg(not(debug_assertions))]` or a `#[cfg(target_arch = "riscv64")]` one, a `cfg!`, a `debug_assert!`, an `env!` or an `include_str!` is invisible
 to the translation and yet changes what the builds do, and the committed translation would still match byte for byte. So before anything is fetched or run, `translate.sh` runs `config-scan.py` (pinned in `TRUSTED`) on the copy of
 `guest/mldsa/src/lib.rs` and of `sidecar/src/select.rs` and refuses code that means something else in another configuration: the conditional compilation attributes and macros (`cfg`, `cfg_attr`, `cfg!`, `cfg_select!`), the
-profile (`debug_assertions`, `debug_assert*!`, overflow checks), the target (`target_*`, `size_of`, `align_of`, native byte order, inline assembly, feature detection), the build environment (`env!`, `option_env!`, `file!`,
+profile (`debug_assertions`, `debug_assert*!`, overflow checks), the target (`target_*`, `size_of`, `align_of`, `offset_of`, native byte order, inline assembly, feature detection), the build environment (`env!`, `option_env!`, `file!`,
 `line!`, `column!`, `module_path!`), other files (`include*!`), and catching a panic (the node unwinds, the guest does not). It reads Rust tokens, as the compiler does (comments, strings and character literals are skipped, raw
 identifiers are read as the names they spell), refuses the names wherever they stand (so `use core::env as e` is refused as well as `env!`), and also reads the raw text for the same names. The only lines it excuses are the ones
 `CONFIG` lists, each with the exact line after it: `#[cfg(feature = "config")]` on `mod config;` and on the re-export of its three names (the settings parser, which is not proven, see "What is trusted"), and `#[cfg(test)]` on `mod tests {`;
-each only on the top level of the file and at most as often as `CONFIG` has it. With the feature `config` on, the file `src/config.rs` is added to the crate; it is not translated, and it can add the three names but cannot change
-a function of `lib.rs`. What is left to the pinned `Cargo.toml` and `Cargo.lock`: the features of the dependencies (libcrux is modelled as external functions, so its own configuration is not covered; see "What is trusted").
-Integer overflow is a failure in the translation and wraps in a release build; the theorems say that no input overflows (the `⦃ ⦄` form above), so a release build never takes the path where the two differ. So
-what the build of `Challenge` compiles is the translation of the pinned Rust in that one configuration, and the Rust of the proved files means the same in the configurations the node, the sidecar and the guest build.
+each only on the top level of the file and at most as often as `CONFIG` has it. With the feature `config` on, the file `src/config.rs` is added to the crate; it is not translated and not read by the scanner.
+What is left to the pinned `Cargo.toml` and `Cargo.lock`: the features of the dependencies (libcrux is modelled as external functions, so its own configuration is not covered; see "What is trusted").
+Integer overflow is a failure in the translation and wraps in a release build; the theorems say that no input overflows (the `⦃ ⦄` form above), so a release build never takes the path where the two differ.
+
+What the check guarantees, then: the committed translation is what a fresh translation of the two pinned files makes, in the one configuration above, and the proofs are about that translation. The scanner
+keeps the two files themselves free of the constructs listed. What the check does not cover today: the other files that are compiled together with the proved files in the builds that run them (`src/config.rs`
+with the feature `config`, the other files of the sidecar), and targets other than the host, among them the guest's riscv64 build and the browser module's wasm32 build. So the proofs are statements about the
+two files as translated, in that configuration; they are not yet a statement about everything those builds run. Narrowing that scope is planned work.
 `tests/sandbox.sh` tries each construct above in each of the two files (a throwaway copy, with `SOURCE` made again, where the committed translation would still match), and the scanner's own cases.
 
 **What runs before the verdict, and where.** Charon runs `cargo` on each crate, and cargo runs code: the crate's own build script (`build.rs`, or the file a `build = "..."` in

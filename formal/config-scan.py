@@ -4,11 +4,14 @@
 """Refuses configuration-dependent Rust in a file the proof is about (formal/README.md, "What the translation is of").
 
 formal/translate.sh translates guest/mldsa/src/lib.rs and sidecar/src/select.rs with no features, in the dev profile, for the host. The node, the sidecar and the
-guest build the same files with other features (ostia-mldsa with `config`), in the release profile, and the guest for riscv64. Rust that means one thing in one of
-those configurations and another in the next would make the proof about code that does not run, so the proved files must hold none: no conditional compilation
-(cfg, cfg_attr, cfg!, cfg_select!), nothing that reads the profile (debug_assertions, debug_assert*), the target (target_*, size_of, align_of, native byte order,
-inline assembly, feature detection), the build environment (env!, option_env!, file!, line!, column!, module_path!) or another file (include*!), and no catching of
-a panic (the node unwinds, the guest does not).
+guest build the same files with other features (ostia-mldsa with `config`), in the release profile, and the guest for riscv64, and the explorer's browser module
+builds select.rs for wasm32. Rust written to mean one thing in one of those configurations and another in the next would make the proof about code that does not
+run, so the proved files must hold none of it: no conditional compilation (cfg, cfg_attr, cfg!, cfg_select!), nothing that reads the profile (debug_assertions,
+debug_assert*), the target (target_*, size_of, align_of, offset_of, native byte order, inline assembly, feature detection), the build environment (env!,
+option_env!, file!, line!, column!, module_path!) or another file (include*!), and no catching of a panic (the node unwinds, the guest does not).
+
+Scope: this reads the one file it is given. It does not read the other files that are compiled together with it in the builds that run it, and it does not
+translate for another target; those are outside what the check covers today (formal/README.md).
 
 Usage: config-scan.py <pinned list: formal/CONFIG> <name of the file in the repository> <the file to read>
 The scan reads Rust tokens, with comments, strings and character literals skipped, as the compiler reads them. A token that is a name of the list below, anywhere, is
@@ -24,7 +27,7 @@ PREFIXES = ("cfg", "target_", "debug_assert")
 CONTAINS = ("feature_detected", "overflow_checks", "debug_assertions")
 EXACT = {
     "env", "option_env", "file", "line", "column", "module_path", "include", "include_str", "include_bytes", "compile_error",
-    "asm", "global_asm", "naked_asm", "llvm_asm", "size_of", "size_of_val", "align_of", "align_of_val", "to_ne_bytes", "from_ne_bytes",
+    "asm", "global_asm", "naked_asm", "llvm_asm", "size_of", "size_of_val", "align_of", "align_of_val", "offset_of", "to_ne_bytes", "from_ne_bytes",
     "catch_unwind", "resume_unwind", "panic_any", "set_hook", "take_hook",
 }
 
@@ -37,7 +40,7 @@ def forbidden(name):
 RAW = re.compile(
     r"(?<![A-Za-z0-9_])(cfg[A-Za-z0-9_]*|target_[A-Za-z0-9_]*|debug_assert[A-Za-z0-9_]*|[A-Za-z0-9_]*feature_detected[A-Za-z0-9_]*|"
     r"[A-Za-z0-9_]*overflow_checks[A-Za-z0-9_]*|option_env|module_path|include_str|include_bytes|compile_error|global_asm|naked_asm|llvm_asm|"
-    r"size_of[A-Za-z0-9_]*|align_of[A-Za-z0-9_]*|[a-z]*_ne_bytes|catch_unwind|resume_unwind|panic_any)(?![A-Za-z0-9_])"
+    r"size_of[A-Za-z0-9_]*|align_of[A-Za-z0-9_]*|offset_of[A-Za-z0-9_]*|[a-z]*_ne_bytes|catch_unwind|resume_unwind|panic_any)(?![A-Za-z0-9_])"
 )
 
 

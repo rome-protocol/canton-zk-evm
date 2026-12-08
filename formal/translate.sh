@@ -3,10 +3,12 @@
 #   formal/translate.sh <folder of the Aeneas release bundle (aeneas, charon, charon-driver, rust-toolchain)> <existing folder for the output> [mldsa|select ...]
 # The output is <folder>/OstiaMldsa/{Types,Funs}.lean and <folder>/OstiaSelect/{Types,Funs}.lean; nothing is written under the repository. After a change of the Rust, make
 # the translations again and copy them: `OUT=$(mktemp -d); formal/translate.sh <bundle> "$OUT" && cp -r "$OUT"/Ostia* formal/` (only Types.lean and Funs.lean are in it).
-# What is translated is one configuration of the proved files: no features, the dev profile, the host target. The node, the sidecar and the guest build them in others (ostia-mldsa
-# with the feature `config`, the release profile, the guest for riscv64), so before anything is fetched formal/config-scan.py refuses code in the two proved files that means
-# something else in another configuration (cfg, cfg_attr, cfg!, debug_assert*, env!, option_env!, include*!, file!, module_path!, target-dependent names, catching a panic), except the
-# pinned lines of formal/CONFIG; both are in formal/TRUSTED. What the translation is of, and what keeps the builds to it: formal/README.md, "What the translation is of".
+# What is translated: two files, guest/mldsa/src/lib.rs (in the crate ostia-mldsa, made of its pinned Cargo.toml and Cargo.lock) and sidecar/src/select.rs (in a crate of formal/select-crate),
+# each with no features, in the dev profile, for the host. The node, the sidecar and the guest build them in others (ostia-mldsa with the feature `config`, which adds src/config.rs to the
+# crate, the release profile, the guest for riscv64, the explorer's browser module for wasm32). Before anything is fetched formal/config-scan.py refuses code in the two proved files that is written to
+# mean something else in another configuration (cfg, cfg_attr, cfg!, debug_assert*, env!, option_env!, include*!, file!, module_path!, target-dependent names, catching a panic), except the pinned lines of
+# formal/CONFIG; both are in formal/TRUSTED. The check covers those two files in that one configuration. It does not cover the other files compiled with them in the builds that run them, or targets other
+# than the host (the guest's riscv64 build and the browser module's wasm32 build among them). formal/README.md, "What the translation is of", says it in full.
 # Charon runs cargo, and cargo runs code: the build script of the crate (build.rs, or the file a `build = "..."` of Cargo.toml names), the build scripts and procedural macros of
 # the crate's dependencies, a program named in .cargo/config.toml. Code that a pull request controls must not run, so no file of the pull request reaches cargo but the pinned ones:
 #   1. each crate is translated from a fresh copy made of its pinned files only: its Cargo.toml and Cargo.lock (SHA-256 in formal/TRUSTED), its src/lib.rs, and, for the select
