@@ -162,7 +162,16 @@ theorem be_bytes_spec (n : Std.U64) : rlp.be_bytes n ⦃ v => bs v.val = be n.va
             · exact hh
             · simpa [bs] using hn0
         · rw [hk1]; exact hnew out1 h1
-        · rw [h1, hk1]; simp [Slice.length, alloc.vec.Vec.length] at hlen ⊢; omega
+        · have hlen' : out.val.length ≤ k.val := hlen
+          show out1.val.length ≤ k1.val
+          rw [h1, hk1]; simp; omega
+      have hcont : ∀ (out1 : alloc.vec.Vec Std.U8) (place1 : Std.U64) (k1 : Std.U32), out1.val = out.val ++ [byte] →
+          place1.val = place.val / 256 → k1.val = k.val + 1 → (out.val = [] → byte.val ≠ 0) →
+          (k1.val ≤ 8 ∧ place1.val = 256 ^ (8 - k1.val) / 256 ∧ Bytes (bs out1.val) ∧ (bs out1.val).head? ≠ some 0 ∧
+            val (bs out1.val) = n.val / 256 ^ (8 - k1.val) ∧ out1.length ≤ k1.val ∧ 8 - k1.val < 8 - k.val) := by
+        intro out1 place1 k1 h1 hp1 hk1 hz
+        have := hfin out1 place1 k1 h1 hp1 hk1 hz
+        exact ⟨this.1, this.2.1, this.2.2.1, this.2.2.2.1, this.2.2.2.2.1, this.2.2.2.2.2, by omega⟩
       by_cases hbe : b = true
       · have h0 : out.length = 0 := (Iff.of_eq b_post).mp hbe
         have hnil : out.val = [] := List.eq_nil_of_length_eq_zero h0
@@ -170,15 +179,27 @@ theorem be_bytes_spec (n : Std.U64) : rlp.be_bytes n ⦃ v => bs v.val = be n.va
         by_cases hz : (byte != 0#u8) = true
         · simp only [hz, if_true]
           step*
-          refine ⟨hfin out1 place1 k1 out1_post place1_post k1_post (fun _ => ?_), by omega⟩
-          intro h; apply (by simpa using hz : ¬ byte = 0#u8); sorry
-        · have hz' : byte = 0#u8 := by simpa using hz
+          refine hcont out1 place1 k1 out1_post place1_post k1_post (fun _ => ?_)
+          intro h0'
+          have : byte ≠ 0#u8 := by simpa using hz
+          apply this
+          apply UScalar.eq_of_val_eq
+          simpa using h0'
+        · have hz' : byte.val = 0 := by
+            have : byte = 0#u8 := by simpa using hz
+            simp [this]
           simp only [hz, if_false]
           step*
-          sorry
-      · simp only [hbe, if_false]
+          have hv0 : val (bs out.val) = 0 := by rw [hnil]; simp [bs, val_nil]
+          refine ⟨by omega, ?_, hb, hh, ?_, hlen.trans (by omega), by omega⟩
+          · rw [place1_post, k1_post, hpl, hE]
+          · rw [k1_post, ← hE]
+            omega
+      · have hne : ¬ out.length = 0 := fun h => hbe ((Iff.of_eq b_post).mpr h)
+        simp only [hbe, if_false]
         step*
-        sorry
+        refine hcont out1 place1 k1 out1_post place1_post k1_post (fun h0 => ?_)
+        exact absurd (by simp [h0]) hne
     · have hk8 : ¬ k < 8#u32 := by simp [UScalar.lt_equiv]; omega
       simp only [hk8, if_false, WP.spec_ok]
       have hk' : k.val = 8 := by omega
