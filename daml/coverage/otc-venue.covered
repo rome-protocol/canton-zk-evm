@@ -1,0 +1,4 @@
+Otc.Otc:Trade:Close
+Otc.Otc:TradeOffer:Accept
+Otc.Otc:TradeOffer:Decline
+Otc.Otc:TradeOffer:Withdraw
