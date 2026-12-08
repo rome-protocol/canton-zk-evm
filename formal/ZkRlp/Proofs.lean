@@ -372,6 +372,7 @@ theorem header_at_spec (b : Slice Std.U8) (p limit : Std.Usize) (hl : limit.val 
           step*
           have hf256 : first.val < 256 := by have := UScalar.hBounds first; simpa using this
           case h1 =>
+            have hf256 : first.val < 256 := by have := UScalar.hBounds first; simpa using this
             have hsizev : size.val = first.val - 183 := by rw [size_post, cast_usize_small, i_post]
             have hsz8 : size.val ≤ 8 := by omega
             have hlt2 : i1 < i2 := by assumption
@@ -379,6 +380,7 @@ theorem header_at_spec (b : Slice Std.U8) (p limit : Std.Usize) (hl : limit.val 
             simp [hdl, hA, hB, hC, hav, hsizev]
             omega
           case h2 =>
+            have hf256 : first.val < 256 := by have := UScalar.hBounds first; simpa using this
             have hsizev : size.val = first.val - 183 := by rw [size_post, cast_usize_small, i_post]
             have hsz8 : size.val ≤ 8 := by omega
             have hnlt : ¬ i1 < i2 := by assumption
@@ -389,8 +391,7 @@ theorem header_at_spec (b : Slice Std.U8) (p limit : Std.Usize) (hl : limit.val 
             step*
             have hgt : first > 191#u8 ↔ 191 < first.val := by simp [UScalar.lt_equiv]
             simp [hdl, hA, hB, hC, hav, hsizev, hlen, hgt]
-            trace_state
-          sorry
+            exact ⟨by omega, by omega⟩
         · have h3 : ¬ first ≤ 191#u8 := by simpa [UScalar.le_equiv] using hC
           simp only [h3, if_false]
           by_cases hD : first.val ≥ 248
@@ -399,6 +400,7 @@ theorem header_at_spec (b : Slice Std.U8) (p limit : Std.Usize) (hl : limit.val 
             step*
             have hf256 : first.val < 256 := by have := UScalar.hBounds first; simpa using this
             case h1 =>
+              have hf256 : first.val < 256 := by have := UScalar.hBounds first; simpa using this
               have hsizev : size.val = first.val - 247 := by rw [size_post, cast_usize_small, i_post]
               have hsz8 : size.val ≤ 8 := by omega
               have hlt2 : i1 < i2 := by assumption
@@ -406,6 +408,7 @@ theorem header_at_spec (b : Slice Std.U8) (p limit : Std.Usize) (hl : limit.val 
               simp [hdl, hA, hB, hC, hD, hav, hsizev]
               omega
             case h2 =>
+              have hf256 : first.val < 256 := by have := UScalar.hBounds first; simpa using this
               have hsizev : size.val = first.val - 247 := by rw [size_post, cast_usize_small, i_post]
               have hsz8 : size.val ≤ 8 := by omega
               have hnlt : ¬ i1 < i2 := by assumption
@@ -416,8 +419,7 @@ theorem header_at_spec (b : Slice Std.U8) (p limit : Std.Usize) (hl : limit.val 
               step*
               have hgt : first > 191#u8 ↔ 191 < first.val := by simp [UScalar.lt_equiv]
               simp [hdl, hA, hB, hC, hD, hav, hsizev, hlen, hgt]
-              trace_state
-              sorry
+              exact ⟨by omega, by omega, by omega⟩
           · have h4 : ¬ first ≥ 248#u8 := by simpa [UScalar.le_equiv] using hD
             simp only [h4, if_false]
             step*
@@ -456,7 +458,6 @@ theorem with_length_spec (short : Std.U8) (payload : Slice Std.U8) (hs : short.v
     (hlen : payload.length + 9 ≤ Std.Usize.max) :
     rlp.with_length short payload ⦃ v => bs v.val = lenHeader short.val payload.length ++ bs payload.val ⦄ := by
   unfold rlp.with_length
-  have hU8 : Std.U8.max = 255 := by decide
   by_cases h56 : payload.length < 56
   · have h1 : Slice.len payload < 56#usize := by simp [Slice.len, UScalar.lt_equiv, h56]
     simp only [h1, if_true]
@@ -471,7 +472,7 @@ theorem with_length_spec (short : Std.U8) (payload : Slice Std.U8) (hs : short.v
     step*
     all_goals first
       | (rcases hs with hs | hs <;> scalar_tac)
-      | (simp_all [bs, lenHeader_long h56]; try omega)
+      | (simp_all [bs, lenHeader_long h56, alloc.vec.Vec.deref]; try omega)
     trace_state
     sorry
 
@@ -522,5 +523,35 @@ theorem hdl_enc_hdr {c n : Nat} (hc : c = 128 ∨ c = 192) (h64 : n < 2 ^ 64) (r
         show ¬ 192 + 55 + (be n).length ≤ 183 by omega, show ¬ 192 + 55 + (be n).length ≤ 191 by omega,
         show 248 ≤ 192 + 55 + (be n).length by omega, show 192 + 55 + (be n).length - 247 = (be n).length by omega,
         show ¬ 8 < (be n).length by omega, show ¬ avail < 1 + (be n).length by omega, hv, ht] <;> omega
+
+
+def viewOf (it : rlp.Item) : Bool × Nat × Nat × Nat := (it.is_list, it.start.val, it.head.val, it.«end».val)
+
+/-- What `read_at` reads: the header says how long the payload is, and the payload must lie inside the input. -/
+def readL (q : List Nat) (p limit : Nat) : Option (Bool × Nat × Nat × Nat) :=
+  match hdl q (limit - p) with
+  | none => none
+  | some (l, hl, n) => if n ≤ limit - p - hl then some (l, p, p + hl, p + hl + n) else none
+
+theorem read_at_spec (b : Slice Std.U8) (p limit : Std.Usize) (hl : limit.val ≤ b.length) :
+    rlp.read_at b p limit ⦃ r => r.map viewOf = readL ((bs b.val).drop p.val) p.val limit.val ⦄ := by
+  unfold rlp.read_at
+  refine WP.spec_bind (header_at_spec b p limit hl) ?_
+  intro o ho
+  cases o with
+  | none =>
+    simp only [WP.spec_ok]
+    simp [readL, ← ho]
+  | some t =>
+    obtain ⟨l, head, len⟩ := t
+    simp only [Option.map_some] at ho
+    have hh : hdl ((bs b.val).drop p.val) (limit.val - p.val) = some (l, head.val, len.val) := ho.symm
+    have hle := hdl_le hh
+    have hpos := hdl_pos hh
+    have hne : limit.val - p.val ≠ 0 := fun h => by rw [h, hdl_zero] at hh; cases hh
+    have hpl : p.val < limit.val := by omega
+    step*
+    trace_state
+    sorry
 
 end zk_rlp.Proof
