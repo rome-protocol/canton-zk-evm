@@ -128,7 +128,7 @@ Test code, not a user account and not audited: the sender of an EIP-8141 frame t
 | ML-DSA-87 | `frames/FrameAccount87.yul` | `0x7714` | the 32-byte key hash |
 | no claim (test-only) | `frames/FrameAccountNoClaim.yul` | none | none |
 
-The code is one straight line (no jump, no revert path, no stop, no state or call opcode), because the EELS test framework prices `code=` as the static sum of its opcodes. It runs `APPROVE(0, 0, FRAMEPARAM(TXPARAM(0x0a), 0x06) * HASCLAIM(verifier, keyHash, TXPARAM(0x08)))`: the scope the frame allows, times 1 if the transaction proves this account's ML-DSA claim over its signature hash. With no such claim the scope is 0 and `APPROVE` reverts, so a wrong key hash, another message, a short proof or the other level's proof approve nothing. The no-claim account runs `APPROVE(0, 0, FRAMEPARAM(TXPARAM(0x0a), 0x06))`. Outside a VERIFY frame the code still runs `APPROVE`, which reverts when the frame allows no scope (a SENDER frame to the account itself, for example): the account is not callable.
+The code is one straight line (no jump, no revert path, no stop, no state or call opcode), because the EELS test framework prices `code=` as the static sum of its opcodes. It runs `APPROVE(0, 0, FRAMEPARAM(TXPARAM(0x0a), 0x06) * HASCLAIM(verifier, keyHash, TXPARAM(0x08)))`: the scope the frame allows, times 1 if the transaction proves this account's ML-DSA claim over its signature hash. With no such claim the scope is 0 and `APPROVE` reverts, so a wrong key hash, another message, a short proof or the other level's proof approve nothing. The no-claim account runs `APPROVE(0, 0, FRAMEPARAM(TXPARAM(0x0a), 0x06))`.
 
 Runtime code (50 bytes for a claim account, `V` = `7713` or `7714`; 9 bytes for the no-claim account):
 
@@ -142,9 +142,31 @@ b4                   HASCLAIM                    0 or 1
 5f 5f aa             PUSH0, PUSH0, APPROVE
 ```
 
-No-claim: `6006 600a b0 b3 5f 5f aa` = `0x6006600ab0b35f5faa`. As an EELS `Op` expression the claim account is `Op.APPROVE(0, 0, Op.MUL(Op.FRAMEPARAM(Op.TXPARAM(0x0a), 0x06), Op.HASCLAIM(V, KEY, Op.TXPARAM(0x08))))`; the bytes above are the reference, since the framework may choose other push forms (the price differs with them). The creation code of each account is in `test/vectors/frame-account.json`, built from the Yul by `check-frame-account.sh` (solc 0.8.28, no optimizer, cancun; the optimizer adds a `DUP1` and a `STOP`). Creation code followed by the 32-byte key hash makes the claim account; a creation with any other argument length reverts.
+No-claim: `6006 600a b0 b3 5f 5f aa` = `0x6006600ab0b35f5faa`.
+
+**As an EELS `Op` expression** (execution-specs at `fe2dd431`), these two forms render to exactly the reference bytes (`V` the verifier as an int, `KEY` the 32-byte key hash):
+
+```
+Op.APPROVE(Op.PUSH0, Op.PUSH0, Op.MUL(Op.FRAMEPARAM(Op.TXPARAM(0x0a), 0x06), Op.HASCLAIM(V, Op.PUSH32[KEY], Op.TXPARAM(0x08))))
+Op.APPROVE(Op.PUSH0, Op.PUSH0, Op.FRAMEPARAM(Op.TXPARAM(0x0a), 0x06))
+```
+
+EELS pushes an int argument at its minimal width, and the int 0 as `PUSH1 0x00`, not `PUSH0` (`_stack_argument_to_bytecode`, `vm/opcodes.py`). So a literal `0` in place of `Op.PUSH0` gives 52 and 11 bytes and prices at 35 and 16, and a key hash passed as an int with a leading zero byte becomes `PUSH31`; hence `Op.PUSH0` and `Op.PUSH32[KEY]`. The framework's gas for the four frame opcodes (`forks/forks/eips/bogota/eip_8141.py`) is the one counted below.
+
+The creation code of each account is in `test/vectors/frame-account.json`, built from the Yul by `check-frame-account.sh` (solc 0.8.28, no optimizer, cancun; the optimizer adds a `DUP1` and a `STOP`). Creation code followed by the 32-byte key hash makes the claim account; a creation with any other argument length reverts.
 
 **Gas, by counting** (`FrameAccount.t.sol` counts it from the bytes): the VERIFY frame's code costs 33 for a claim account (PUSH1 3, TXPARAM 2, PUSH32 3, PUSH2 3, HASCLAIM 3, PUSH1 3, PUSH1 3, TXPARAM 2, FRAMEPARAM 2, MUL 5, PUSH0 2, PUSH0 2, APPROVE 0) and 14 for the no-claim account. Add the frame's entry access to the account: 100 when it is `tx.sender` (warm at the start of the transaction), 2,600 when it is another account, such as a paymaster. So a VERIFY frame uses 133 (sender, claim), 114 (sender, no claim), 2,633 (other account, claim) and 2,614 (other account, no claim), before the per-frame cost the transaction itself charges. The ML-DSA check is not in these: it is the proof frame's.
+
+**The deploy frame's creation, measured.** The account is deployed by `CREATE2` from a DEFAULT frame through a factory (the creation code followed by the key hash for a claim account). What does not depend on the factory's code is measured in forge (`FrameAccount.t.sol`, the `CREATE2` instruction between two `GAS` reads, calibrated by a `CREATE2` of empty initcode at exactly 32,000) and equals the count, to the gas:
+
+| Account | initcode | `CREATE2` | hashing and word cost | constructor | code deposit (200 per byte) | total |
+|---|---|---|---|---|---|---|
+| claim (65 or 87) | 120 B (88 B of code, 32 B argument) | 32,000 | 24 + 8 | 92 | 50 B: 10,000 | **42,124** |
+| no claim | 31 B | 32,000 | 6 + 2 | 44 | 9 B: 1,800 | **33,852** |
+
+Forge runs Cancun's rules; none of these prices differs in Osaka, and the node image's CI run re-checks them. The estimate for the whole deploy frame is about 100,000, so about 58,000 is not yet measured: the factory's own code (copying the creation data, the `CREATE2` call, the return), the frame's entry access to the factory (100 or 2,600), and the data the frame carries. Those wait for the factory.
+
+**Not payable, and funded in advance.** The code runs `TXPARAM` first in every call. In any other transaction type the first `TXPARAM` halts exceptionally and uses all the gas passed in; inside a frame transaction a call to the account reverts (a SENDER frame to the account itself, a call from another contract, a value transfer). So once deployed, the account cannot receive ETH by a transfer or a call. An instance is therefore **funded at its address before it is deployed** (an ETH transfer to the computed `CREATE2` address, which has no code yet): every self-paid send in the open list depends on it, and so does the TestNet deploy of the instances ahead of activation.
 
 `FrameAccount.t.sol` also runs the real bytes in a small interpreter of the four frame opcodes, with EIP-8141's stack orders, and checks what reaches `APPROVE` for every allowed scope and for a claim that holds, a wrong key hash, another message, the other level's verifier and a verifier word with upper bits.
 
