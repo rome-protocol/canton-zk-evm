@@ -41,7 +41,7 @@ missing=$(comm -13 <(echo "$tracked") <(echo "$listed"))
 # A cargo configuration file in a folder of either translated crate, or above it up to the repository root: cargo would read it if it ran there (it can name a linker,
 # a rustc wrapper or a runner, or replace the registry). None is allowed. formal/translate.sh does not rely on this: it translates a fresh copy of each crate made of its
 # pinned files only, so no such file is in the copy.
-for d in guest/mldsa guest formal/select-crate formal .; do
+for d in guest/mldsa guest formal/select-crate rlp formal .; do
   hit=$(git -c core.quotepath=off ls-files -- "$d/.cargo/config.toml" "$d/.cargo/config" | sed -n 1p)
   [ -z "$hit" ] || fail "$hit is a cargo configuration file in or above a translated crate: cargo reads it, and it can run a program of its own"
 done
@@ -52,7 +52,11 @@ done
 # (its types, which TypesExternal.lean models).
 [ "$(sed 's/^[0-9a-f]*  //' formal/OstiaMldsa/SOURCE)" = guest/mldsa/src/lib.rs ] || fail "formal/OstiaMldsa/SOURCE must name guest/mldsa/src/lib.rs"
 [ "$(sed 's/^[0-9a-f]*  //' formal/OstiaSelect/SOURCE)" = sidecar/src/select.rs ] || fail "formal/OstiaSelect/SOURCE must name sidecar/src/select.rs"
-for pair in OstiaMldsa:src/lib.rs OstiaSelect:src/../../../sidecar/src/select.rs; do
+for f in lib rlp trie header; do
+  grep -q "^[0-9a-f]\{64\}  rlp/src/$f.rs$" formal/ZkRlp/SOURCE || fail "formal/ZkRlp/SOURCE must name rlp/src/$f.rs"
+done
+[ "$(wc -l < formal/ZkRlp/SOURCE)" -eq 4 ] || fail "formal/ZkRlp/SOURCE must name the four files of rlp/src and no other"
+for pair in OstiaMldsa:src/lib.rs OstiaSelect:src/../../../sidecar/src/select.rs ZkRlp:src/lib.rs+src/rlp.rs+src/trie.rs+src/header.rs; do
   for f in Types Funs; do
     file=formal/${pair%%:*}/$f.lean
     [ -f "$file" ] || continue
@@ -61,6 +65,7 @@ for pair in OstiaMldsa:src/lib.rs OstiaSelect:src/../../../sidecar/src/select.rs
       src=${src%%\'*}
       case $src in
         "${pair#*:}") ;;
+        src/lib.rs | src/rlp.rs | src/trie.rs | src/header.rs) [ "${pair%%:*}" = ZkRlp ] || fail "$file has a Source: comment that names $src, not the proved file ${pair#*:}" ;;
         /rustc/library/*) ;;
         /cargo/registry/src/*/libcrux-ml-dsa-0.0.12/src/*) ;;
         *) fail "$file has a Source: comment that names $src, not the proved file ${pair#*:}" ;;
@@ -76,7 +81,7 @@ done
 if [ -e formal/.lake ] || [ -L formal/.lake ]; then fail "formal/.lake exists before the first Lake call: Lake would take what is in it as built (a fresh checkout has none; remove it, or run formal/check.sh with FORMAL_CLEAN=1)"; fi
 present_other=$(find formal -name lakefile.lean | sorted | sed -n 1p)
 [ -z "$present_other" ] || fail "formal/ holds a lakefile.lean: Lake reads it in place of the pinned lakefile.toml: $present_other"
-for d in guest/mldsa guest formal/select-crate formal .; do
+for d in guest/mldsa guest formal/select-crate rlp formal .; do
   for f in "$d/.cargo/config.toml" "$d/.cargo/config"; do
     if [ -e "$f" ] || [ -L "$f" ]; then fail "$f is a cargo configuration file in or above a translated crate: cargo reads it, and it can run a program of its own"; fi
   done

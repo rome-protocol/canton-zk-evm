@@ -41,6 +41,7 @@ tpin() { sed -n "s/^$1=//p" "$ROOT/formal/TRANSLATOR"; }
   sha256sum -c --quiet formal/TRUSTED || { echo "FAIL: a trusted file changed: read it, then update formal/TRUSTED (formal/README.md)" >&2; exit 1; }
   sha256sum -c --quiet formal/OstiaMldsa/SOURCE || { echo "FAIL: guest/mldsa/src/lib.rs is not the source the proof is about (formal/OstiaMldsa/SOURCE)" >&2; exit 1; }
   sha256sum -c --quiet formal/OstiaSelect/SOURCE || { echo "FAIL: sidecar/src/select.rs is not the source the proof is about (formal/OstiaSelect/SOURCE)" >&2; exit 1; }
+  sha256sum -c --quiet formal/ZkRlp/SOURCE || { echo "FAIL: a file of rlp/src is not the source the proof is about (formal/ZkRlp/SOURCE)" >&2; exit 1; }
   sha256sum -c --quiet formal/OstiaValidator/SOURCE || { echo "FAIL: accounts/src/PqValidator.sol is not the file the model was written from (formal/OstiaValidator/SOURCE)" >&2; exit 1; }
 )
 UA='Rome Protocol rome@romeprotocol.com'
@@ -72,7 +73,7 @@ grep -q "commit $(pin FORMAL_LEAN_COMMIT)" <(lean --version) || { echo "FAIL: th
 
 cd "$ROOT/formal"
 if [ "$PART" = proof ]; then
-  echo "== translate guest/mldsa and sidecar/src/select.rs again (the packages fetched, then Charon and Aeneas in a sandbox), and require the committed translations (before any build)"
+  echo "== translate guest/mldsa, sidecar/src/select.rs and rlp/ again (the packages fetched, then Charon and Aeneas in a sandbox), and require the committed translations (before any build)"
   AREL_DIR=$TOOLS/aeneas-$AREL
   if [ ! -x "$AREL_DIR/aeneas" ]; then
     fetch "https://github.com/AeneasVerif/aeneas/releases/download/$AREL/aeneas-linux-x86_64.tar.gz" "$(tpin FORMAL_AENEAS_LINUX_AMD64_SHA256)" "$TOOLS/aeneas.tar.gz"
@@ -85,7 +86,7 @@ if [ "$PART" = proof ]; then
   # The translation is made in a folder of its own and only compared: nothing it makes is copied into formal/, and nothing of what it ran is trusted.
   FRESH=$(mktemp -d)
   ./translate.sh "$AREL_DIR" "$FRESH"
-  for t in OstiaMldsa OstiaSelect; do
+  for t in OstiaMldsa OstiaSelect ZkRlp; do
     for f in Types Funs; do
       { [ -f "$FRESH/$t/$f.lean" ] && [ ! -L "$FRESH/$t/$f.lean" ]; } || { echo "FAIL: the translation made no regular file $t/$f.lean" >&2; exit 1; }
       diff -u "$t/$f.lean" "$FRESH/$t/$f.lean" || { echo "FAIL: the committed $t/$f.lean is not what the pinned tools make" >&2; exit 1; }

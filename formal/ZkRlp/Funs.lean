@@ -151,6 +151,56 @@ def trie.nibble_of
       Std.U8)) keys i
   alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) v d
 
+/-- [zk_rlp::trie::group_of]: loop body 0:
+    Source: 'src/trie.rs', lines 108:4-113:5 -/
+@[rust_loop_body]
+def trie.group_of_loop.body
+  (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8))
+  (idxs : alloc.vec.Vec Std.Usize) (depth : Std.Usize) (nibble : Std.U8)
+  (group : alloc.vec.Vec Std.Usize) (j : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.Usize) × Std.Usize) (alloc.vec.Vec
+    Std.Usize))
+  := do
+  let i := alloc.vec.Vec.len idxs
+  if j < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.Usize)
+        idxs j
+    let i2 ← trie.nibble_of keys i1 depth
+    let group1 ←
+      if i2 = nibble
+      then alloc.vec.Vec.push group i1
+      else ok group
+    let j1 ← j + 1#usize
+    ok (cont (group1, j1))
+  else ok (done group)
+
+/-- [zk_rlp::trie::group_of]: loop 0:
+    Source: 'src/trie.rs', lines 108:4-113:5 -/
+@[rust_loop]
+def trie.group_of_loop
+  (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8))
+  (idxs : alloc.vec.Vec Std.Usize) (depth : Std.Usize) (nibble : Std.U8)
+  (group : alloc.vec.Vec Std.Usize) (j : Std.Usize) :
+  Result (alloc.vec.Vec Std.Usize)
+  := do
+  loop
+    (fun (group1, j1) => trie.group_of_loop.body keys idxs depth nibble group1
+      j1)
+    (group, j)
+
+/-- [zk_rlp::trie::group_of]:
+    Source: 'src/trie.rs', lines 105:0-115:1 -/
+@[reducible]
+def trie.group_of
+  (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8))
+  (idxs : alloc.vec.Vec Std.Usize) (depth : Std.Usize) (nibble : Std.U8) :
+  Result (alloc.vec.Vec Std.Usize)
+  := do
+  trie.group_of_loop keys idxs depth nibble (alloc.vec.Vec.new Std.Usize)
+    0#usize
+
 /-- [zk_rlp::rlp::be_bytes]: loop body 0:
     Source: 'src/rlp.rs', lines 57:4-64:5
     Visibility: public -/
@@ -197,7 +247,7 @@ def rlp.be_bytes (n : Std.U64) : Result (alloc.vec.Vec Std.U8) := do
   rlp.be_bytes_loop n (alloc.vec.Vec.new Std.U8) 72057594037927936#u64 0#u32
 
 /-- [zk_rlp::rlp::with_length]:
-    Source: 'src/rlp.rs', lines 190:0-201:1 -/
+    Source: 'src/rlp.rs', lines 221:0-232:1 -/
 def rlp.with_length
   (short : Std.U8) (payload : Slice Std.U8) :
   Result (alloc.vec.Vec Std.U8)
@@ -226,7 +276,7 @@ def rlp.with_length
   alloc.vec.Vec.extend_from_slice core.clone.CloneU8 out payload
 
 /-- [zk_rlp::rlp::string]:
-    Source: 'src/rlp.rs', lines 204:0-212:1
+    Source: 'src/rlp.rs', lines 235:0-243:1
     Visibility: public -/
 def rlp.string (b : Slice Std.U8) : Result (alloc.vec.Vec Std.U8) := do
   let i := Slice.len b
@@ -312,7 +362,7 @@ def trie.hex_prefix
   trie.hex_prefix_loop path out i2
 
 /-- [zk_rlp::rlp::list_of]:
-    Source: 'src/rlp.rs', lines 215:0-217:1
+    Source: 'src/rlp.rs', lines 246:0-248:1
     Visibility: public -/
 def rlp.list_of (items : Slice Std.U8) : Result (alloc.vec.Vec Std.U8) := do
   rlp.with_length 192#u8 items
@@ -403,97 +453,10 @@ def trie.node_loop0
       agree1)
     (shared, agree)
 
-/-- [zk_rlp::trie::node]: loop body 3:
-    Source: 'src/trie.rs', lines 104:8-109:9 -/
-@[rust_loop_body]
-def trie.node_loop1_loop0.body
-  (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8))
-  (idxs : alloc.vec.Vec Std.Usize) (depth : Std.Usize) (nibble : Std.U8)
-  (group : alloc.vec.Vec Std.Usize) (j : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec Std.Usize) × Std.Usize) (alloc.vec.Vec
-    Std.Usize))
-  := do
-  let i := alloc.vec.Vec.len idxs
-  if j < i
-  then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.Usize)
-        idxs j
-    let i2 ← trie.nibble_of keys i1 depth
-    let group1 ←
-      if i2 = nibble
-      then alloc.vec.Vec.push group i1
-      else ok group
-    let j1 ← j + 1#usize
-    ok (cont (group1, j1))
-  else ok (done group)
-
-/-- [zk_rlp::trie::node]: loop 3:
-    Source: 'src/trie.rs', lines 104:8-109:9 -/
-@[rust_loop]
-def trie.node_loop1_loop0
-  (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8))
-  (idxs : alloc.vec.Vec Std.Usize) (depth : Std.Usize) (nibble : Std.U8)
-  (group : alloc.vec.Vec Std.Usize) (j : Std.Usize) :
-  Result (alloc.vec.Vec Std.Usize)
-  := do
-  loop
-    (fun (group1, j1) => trie.node_loop1_loop0.body keys idxs depth nibble
-      group1 j1)
-    (group, j)
-
 mutual
 
-/-- [zk_rlp::trie::node]: loop 2:
-    Source: 'src/trie.rs', lines 101:4-116:5 -/
-@[rust_loop]
-def trie.node_loop1
-  {K : Type _} (KeccakInst : Keccak K)
-  (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (data : Slice Std.U8)
-  (spans : alloc.vec.Vec rlp.Span) (idxs : alloc.vec.Vec Std.Usize)
-  (depth : Std.Usize) (slots : alloc.vec.Vec Std.U8) (nibble : Std.U8) :
-  Result (alloc.vec.Vec Std.U8)
-  := do
-  loop
-    (fun (slots1, nibble1) => trie.node_loop1.body KeccakInst keys data spans
-      idxs depth slots1 nibble1)
-    (slots, nibble)
-partial_fixpoint
-
-/-- [zk_rlp::trie::node]: loop body 2:
-    Source: 'src/trie.rs', lines 101:4-116:5 -/
-@[rust_loop_body]
-def trie.node_loop1.body
-  {K : Type _} (KeccakInst : Keccak K)
-  (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (data : Slice Std.U8)
-  (spans : alloc.vec.Vec rlp.Span) (idxs : alloc.vec.Vec Std.Usize)
-  (depth : Std.Usize) (slots : alloc.vec.Vec Std.U8) (nibble : Std.U8) :
-  Result (ControlFlow ((alloc.vec.Vec Std.U8) × Std.U8) (alloc.vec.Vec
-    Std.U8))
-  := do
-  if nibble < 16#u8
-  then
-    let group ←
-      trie.node_loop1_loop0 keys idxs depth nibble (alloc.vec.Vec.new
-        Std.Usize) 0#usize
-    let b ← alloc.vec.Vec.is_empty group
-    let slots1 ←
-      if b
-      then alloc.vec.Vec.push slots 128#u8
-      else
-        do
-        let i ← depth + 1#usize
-        let v ← trie.node KeccakInst keys data spans group i
-        let v1 ← trie.reference KeccakInst v
-        let s := alloc.vec.Vec.deref v1
-        alloc.vec.Vec.extend_from_slice core.clone.CloneU8 slots s
-    let nibble1 ← nibble + 1#u8
-    ok (cont (slots1, nibble1))
-  else ok (done slots)
-partial_fixpoint
-
 /-- [zk_rlp::trie::node]:
-    Source: 'src/trie.rs', lines 71:0-119:1 -/
+    Source: 'src/trie.rs', lines 71:0-102:1 -/
 def trie.node
   {K : Type _} (KeccakInst : Keccak K)
   (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (data : Slice Std.U8)
@@ -552,11 +515,39 @@ def trie.node
       rlp.list_of s3
     else
       let slots ←
-        trie.node_loop1 KeccakInst keys data spans idxs depth
-          (alloc.vec.Vec.new Std.U8) 0#u8
+        trie.branch_slots KeccakInst keys data spans idxs depth 0#u8
+          (alloc.vec.Vec.new Std.U8)
       let slots1 ← alloc.vec.Vec.push slots 128#u8
       let s := alloc.vec.Vec.deref slots1
       rlp.list_of s
+partial_fixpoint
+
+/-- [zk_rlp::trie::branch_slots]:
+    Source: 'src/trie.rs', lines 119:0-139:1 -/
+def trie.branch_slots
+  {K : Type _} (KeccakInst : Keccak K)
+  (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (data : Slice Std.U8)
+  (spans : alloc.vec.Vec rlp.Span) (idxs : alloc.vec.Vec Std.Usize)
+  (depth : Std.Usize) (nibble : Std.U8) (slots : alloc.vec.Vec Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  if nibble >= 16#u8
+  then ok slots
+  else
+    let group ← trie.group_of keys idxs depth nibble
+    let b ← alloc.vec.Vec.is_empty group
+    let slots1 ←
+      if b
+      then alloc.vec.Vec.push slots 128#u8
+      else
+        do
+        let i ← depth + 1#usize
+        let v ← trie.node KeccakInst keys data spans group i
+        let v1 ← trie.reference KeccakInst v
+        let s := alloc.vec.Vec.deref v1
+        alloc.vec.Vec.extend_from_slice core.clone.CloneU8 slots s
+    let i ← nibble + 1#u8
+    trie.branch_slots KeccakInst keys data spans idxs depth i slots1
 partial_fixpoint
 
 end
@@ -659,6 +650,31 @@ def trie.ordered_root
     let v ← trie.node KeccakInst keys data spans all 0#usize
     let s := alloc.vec.Vec.deref v
     KeccakInst.keccak s
+
+/-- [zk_rlp::rlp::strict]:
+    Source: 'src/rlp.rs', lines 159:0-169:1 -/
+def rlp.strict (b : Slice Std.U8) (item : rlp.Item) : Result Bool := do
+  let head ← item.head - item.start
+  let len ← item.end - item.head
+  if head = 0#usize
+  then ok true
+  else
+    if head = 1#usize
+    then
+      if item.is_list
+      then ok true
+      else
+        if len != 1#usize
+        then ok true
+        else let i ← Slice.index_usize b item.head
+             ok (i >= 128#u8)
+    else
+      if len >= 56#usize
+      then
+        let i ← item.start + 1#usize
+        let i1 ← Slice.index_usize b i
+        ok (i1 != 0#u8)
+      else ok false
 
 /-- [zk_rlp::rlp::header_at]: loop body 0:
     Source: 'src/rlp.rs', lines 89:8-92:9 -/
@@ -806,129 +822,6 @@ def rlp.read_at
       let i4 ← i3 + len1
       ok (some { is_list, start := p, head := i3, «end» := i4 })
 
-/-- [zk_rlp::rlp::same]: loop body 0:
-    Source: 'src/rlp.rs', lines 42:4-47:5
-    Visibility: public -/
-@[rust_loop_body]
-def rlp.same_loop.body
-  (a : Slice Std.U8) (b : Slice Std.U8) (i : Std.Usize) (equal : Bool) :
-  Result (ControlFlow (Std.Usize × Bool) Bool)
-  := do
-  if equal
-  then
-    let i1 := Slice.len a
-    if i < i1
-    then
-      let i2 ← Slice.index_usize a i
-      let i3 ← Slice.index_usize b i
-      let equal1 ← if i2 != i3
-                     then ok false
-                     else ok equal
-      let i4 ← i + 1#usize
-      ok (cont (i4, equal1))
-    else ok (done equal)
-  else ok (done equal)
-
-/-- [zk_rlp::rlp::same]: loop 0:
-    Source: 'src/rlp.rs', lines 42:4-47:5
-    Visibility: public -/
-@[rust_loop]
-def rlp.same_loop
-  (a : Slice Std.U8) (b : Slice Std.U8) (i : Std.Usize) (equal : Bool) :
-  Result Bool
-  := do
-  loop
-    (fun (i1, equal1) => rlp.same_loop.body a b i1 equal1)
-    (i, equal)
-
-/-- [zk_rlp::rlp::same]:
-    Source: 'src/rlp.rs', lines 36:0-49:1
-    Visibility: public -/
-def rlp.same (a : Slice Std.U8) (b : Slice Std.U8) : Result Bool := do
-  let i := Slice.len a
-  let i1 := Slice.len b
-  if i != i1
-  then ok false
-  else rlp.same_loop a b 0#usize true
-
-mutual
-
-/-- [zk_rlp::rlp::canonical_item]: loop 0:
-    Source: 'src/rlp.rs', lines 164:4-176:5 -/
-@[rust_loop]
-def rlp.canonical_item_loop
-  (b : Slice Std.U8) (i : Std.Usize) (depth : Std.Usize) (ok1 : Bool)
-  (p : Std.Usize) :
-  Result Bool
-  := do
-  loop
-    (fun (ok2, p1) => rlp.canonical_item_loop.body b i depth ok2 p1)
-    (ok1, p)
-partial_fixpoint
-
-/-- [zk_rlp::rlp::canonical_item]: loop body 0:
-    Source: 'src/rlp.rs', lines 164:4-176:5 -/
-@[rust_loop_body]
-def rlp.canonical_item_loop.body
-  (b : Slice Std.U8) (i : Std.Usize) (depth : Std.Usize) (ok1 : Bool)
-  (p : Std.Usize) :
-  Result (ControlFlow (Bool × Std.Usize) Bool)
-  := do
-  if ok1
-  then
-    if p < i
-    then
-      let o ← rlp.read_at b p i
-      match o with
-      | none => ok (cont (false, p))
-      | some child =>
-        if depth = 0#usize
-        then ok (cont (false, child.end))
-        else
-          let i1 ← depth - 1#usize
-          let b1 ← rlp.canonical_item b child i1
-          if b1
-          then ok (cont (ok1, child.end))
-          else ok (cont (false, child.end))
-    else ok (done ok1)
-  else ok (done ok1)
-partial_fixpoint
-
-/-- [zk_rlp::rlp::canonical_item]:
-    Source: 'src/rlp.rs', lines 158:0-178:1 -/
-def rlp.canonical_item
-  (b : Slice Std.U8) (item : rlp.Item) (depth : Std.Usize) : Result Bool := do
-  if item.is_list
-  then
-    let ok1 ← rlp.canonical_item_loop b item.end depth true item.head
-    if ok1
-    then
-      let s ←
-        core.slice.index.Slice.index
-          (core.slice.index.SliceIndexRangeUsizeSlice Std.U8) b
-          { start := item.head, «end» := item.end }
-      let v ← rlp.list_of s
-      let s1 := alloc.vec.Vec.deref v
-      let s2 ←
-        core.slice.index.Slice.index
-          (core.slice.index.SliceIndexRangeUsizeSlice Std.U8) b
-          { start := item.start, «end» := item.end }
-      rlp.same s1 s2
-    else ok false
-  else
-    let s ←
-      core.slice.index.Slice.index (core.slice.index.SliceIndexRangeUsizeSlice
-        Std.U8) b { start := item.head, «end» := item.end }
-    let v ← rlp.string s
-    let s1 := alloc.vec.Vec.deref v
-    let s2 ←
-      core.slice.index.Slice.index (core.slice.index.SliceIndexRangeUsizeSlice
-        Std.U8) b { start := item.start, «end» := item.end }
-    rlp.same s1 s2
-partial_fixpoint
-
-end
-
 /-- [zk_rlp::rlp::read]:
     Source: 'src/rlp.rs', lines 121:0-123:1
     Visibility: public -/
@@ -942,17 +835,10 @@ def rlp.read (b : Slice Std.U8) : Result (Option rlp.Item) := do
 @[global_simps, irreducible] def rlp.MAX_DEPTH : Std.Usize := 8#usize
 
 /-- [zk_rlp::rlp::is_canonical]:
-    Source: 'src/rlp.rs', lines 183:0-188:1
+    Source: 'src/rlp.rs', lines 175:0-219:1
     Visibility: public -/
 def rlp.is_canonical (b : Slice Std.U8) : Result Bool := do
-  let o ← rlp.read b
-  match o with
-  | none => ok false
-  | some item =>
-    let i := Slice.len b
-    if item.end = i
-    then rlp.canonical_item b item rlp.MAX_DEPTH
-    else ok false
+  sorry
 
 /-- [zk_rlp::rlp::list]: loop body 0:
     Source: 'src/rlp.rs', lines 136:12-146:13
@@ -1012,6 +898,51 @@ def rlp.list
         then ok (some items)
         else ok none
     else ok none
+
+/-- [zk_rlp::rlp::same]: loop body 0:
+    Source: 'src/rlp.rs', lines 42:4-47:5
+    Visibility: public -/
+@[rust_loop_body]
+def rlp.same_loop.body
+  (a : Slice Std.U8) (b : Slice Std.U8) (i : Std.Usize) (equal : Bool) :
+  Result (ControlFlow (Std.Usize × Bool) Bool)
+  := do
+  if equal
+  then
+    let i1 := Slice.len a
+    if i < i1
+    then
+      let i2 ← Slice.index_usize a i
+      let i3 ← Slice.index_usize b i
+      let equal1 ← if i2 != i3
+                     then ok false
+                     else ok equal
+      let i4 ← i + 1#usize
+      ok (cont (i4, equal1))
+    else ok (done equal)
+  else ok (done equal)
+
+/-- [zk_rlp::rlp::same]: loop 0:
+    Source: 'src/rlp.rs', lines 42:4-47:5
+    Visibility: public -/
+@[rust_loop]
+def rlp.same_loop
+  (a : Slice Std.U8) (b : Slice Std.U8) (i : Std.Usize) (equal : Bool) :
+  Result Bool
+  := do
+  loop
+    (fun (i1, equal1) => rlp.same_loop.body a b i1 equal1)
+    (i, equal)
+
+/-- [zk_rlp::rlp::same]:
+    Source: 'src/rlp.rs', lines 36:0-49:1
+    Visibility: public -/
+def rlp.same (a : Slice Std.U8) (b : Slice Std.U8) : Result Bool := do
+  let i := Slice.len a
+  let i1 := Slice.len b
+  if i != i1
+  then ok false
+  else rlp.same_loop a b 0#usize true
 
 /-- [zk_rlp::header::check]: loop body 0:
     Source: 'src/header.rs', lines 134:4-152:5
@@ -1666,19 +1597,19 @@ def header.check_loop7
     Visibility: public -/
 def header.check
   {K : Type _} (KeccakInst : Keccak K) (hash : Array Std.U8 32#usize)
-  (header : Slice Std.U8) (txs : Slice Std.U8) :
+  (hdr : Slice Std.U8) (txs : Slice Std.U8) :
   Result (core.result.Result header.Block header.Refusal)
   := do
-  let a ← KeccakInst.keccak header
+  let a ← KeccakInst.keccak hdr
   let s ← lift (Array.to_slice a)
   let s1 ← lift (Array.to_slice hash)
   let b ← rlp.same s s1
   if b
   then
-    let b1 ← rlp.is_canonical header
+    let b1 ← rlp.is_canonical hdr
     if b1
     then
-      let o ← rlp.list header
+      let o ← rlp.list hdr
       match o with
       | none => ok (core.result.Result.Err header.Refusal.Malformed)
       | some items =>
@@ -1689,14 +1620,14 @@ def header.check
           let i1 ←
             alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
               rlp.Item) items 1#usize
-          let r ← header.word_or header i1
+          let r ← header.word_or hdr i1
           let cf ← core.result.Result.Insts.CoreOpsTry.branch r
           match cf with
           | core.ops.control_flow.ControlFlow.Continue val =>
             let i2 ←
               alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
                 rlp.Item) items 4#usize
-            let r1 ← header.word_or header i2
+            let r1 ← header.word_or hdr i2
             let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
             match cf1 with
             | core.ops.control_flow.ControlFlow.Continue val1 =>
@@ -1713,7 +1644,7 @@ def header.check
                   let i4 ←
                     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
                       rlp.Item) items 16#usize
-                  let r2 ← header.word_or header i4
+                  let r2 ← header.word_or hdr i4
                   let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
                   match cf2 with
                   | core.ops.control_flow.ControlFlow.Continue val2 =>
@@ -1729,7 +1660,7 @@ def header.check
                         alloc.vec.Vec.index
                           (core.slice.index.SliceIndexUsizeSlice rlp.Item)
                           items 0#usize
-                      let r3 ← header.word_or header i5
+                      let r3 ← header.word_or hdr i5
                       let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
                       match cf3 with
                       | core.ops.control_flow.ControlFlow.Continue val3 =>
@@ -1737,7 +1668,7 @@ def header.check
                           alloc.vec.Vec.index
                             (core.slice.index.SliceIndexUsizeSlice rlp.Item)
                             items 3#usize
-                        let r4 ← header.word_or header i6
+                        let r4 ← header.word_or hdr i6
                         let cf4 ←
                           core.result.Result.Insts.CoreOpsTry.branch r4
                         match cf4 with
@@ -1746,7 +1677,7 @@ def header.check
                             alloc.vec.Vec.index
                               (core.slice.index.SliceIndexUsizeSlice rlp.Item)
                               items 8#usize
-                          let r5 ← header.number_or header i7
+                          let r5 ← header.number_or hdr i7
                           let cf5 ←
                             core.result.Result.Insts.CoreOpsTry.branch r5
                           match cf5 with
@@ -1755,7 +1686,7 @@ def header.check
                               alloc.vec.Vec.index
                                 (core.slice.index.SliceIndexUsizeSlice
                                 rlp.Item) items 9#usize
-                            let r6 ← header.number_or header i8
+                            let r6 ← header.number_or hdr i8
                             let cf6 ←
                               core.result.Result.Insts.CoreOpsTry.branch r6
                             match cf6 with
@@ -1765,7 +1696,7 @@ def header.check
                                 alloc.vec.Vec.index
                                   (core.slice.index.SliceIndexUsizeSlice
                                   rlp.Item) items 10#usize
-                              let r7 ← header.number_or header i9
+                              let r7 ← header.number_or hdr i9
                               let cf7 ←
                                 core.result.Result.Insts.CoreOpsTry.branch r7
                               match cf7 with
@@ -1775,7 +1706,7 @@ def header.check
                                   alloc.vec.Vec.index
                                     (core.slice.index.SliceIndexUsizeSlice
                                     rlp.Item) items 11#usize
-                                let r8 ← header.number_or header i10
+                                let r8 ← header.number_or hdr i10
                                 let cf8 ←
                                   core.result.Result.Insts.CoreOpsTry.branch r8
                                 match cf8 with
@@ -2141,7 +2072,7 @@ def header.check
                   let i4 ←
                     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
                       rlp.Item) items 0#usize
-                  let r2 ← header.word_or header i4
+                  let r2 ← header.word_or hdr i4
                   let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
                   match cf2 with
                   | core.ops.control_flow.ControlFlow.Continue val2 =>
@@ -2149,7 +2080,7 @@ def header.check
                       alloc.vec.Vec.index
                         (core.slice.index.SliceIndexUsizeSlice rlp.Item) items
                         3#usize
-                    let r3 ← header.word_or header i5
+                    let r3 ← header.word_or hdr i5
                     let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
                     match cf3 with
                     | core.ops.control_flow.ControlFlow.Continue val3 =>
@@ -2157,7 +2088,7 @@ def header.check
                         alloc.vec.Vec.index
                           (core.slice.index.SliceIndexUsizeSlice rlp.Item)
                           items 8#usize
-                      let r4 ← header.number_or header i6
+                      let r4 ← header.number_or hdr i6
                       let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
                       match cf4 with
                       | core.ops.control_flow.ControlFlow.Continue val4 =>
@@ -2165,7 +2096,7 @@ def header.check
                           alloc.vec.Vec.index
                             (core.slice.index.SliceIndexUsizeSlice rlp.Item)
                             items 9#usize
-                        let r5 ← header.number_or header i7
+                        let r5 ← header.number_or hdr i7
                         let cf5 ←
                           core.result.Result.Insts.CoreOpsTry.branch r5
                         match cf5 with
@@ -2174,7 +2105,7 @@ def header.check
                             alloc.vec.Vec.index
                               (core.slice.index.SliceIndexUsizeSlice rlp.Item)
                               items 10#usize
-                          let r6 ← header.number_or header i8
+                          let r6 ← header.number_or hdr i8
                           let cf6 ←
                             core.result.Result.Insts.CoreOpsTry.branch r6
                           match cf6 with
@@ -2183,7 +2114,7 @@ def header.check
                               alloc.vec.Vec.index
                                 (core.slice.index.SliceIndexUsizeSlice
                                 rlp.Item) items 11#usize
-                            let r7 ← header.number_or header i9
+                            let r7 ← header.number_or hdr i9
                             let cf7 ←
                               core.result.Result.Insts.CoreOpsTry.branch r7
                             match cf7 with
