@@ -13,7 +13,7 @@ import { NumberedPager } from "../components/Numbered.tsx";
 import { Pager, usePaged } from "../components/Pager.tsx";
 import { count, duration, exact, feeOf, lostScope, plural } from "../format.ts";
 import { useLabels, type Labels } from "../labels.ts";
-import { methodOf } from "../method.ts";
+import { methodOf, noRecipient } from "../method.ts";
 import { listPoll, notFinalCounts, pendingOf, readOf, useInFlight } from "../stats.ts";
 import { useLive } from "../useLive.ts";
 import { POLL_MS, useNow, useStatus } from "../useStatus.ts";
@@ -41,10 +41,10 @@ function From({ address, faucet, chain, labels }: { address: string; faucet: str
   return named ? <Link className="hx" to={`/address/${address}`} title={address}>{chain} faucet</Link> : <AddressCell address={address} label={labels.get(address)} />;
 }
 /** The receiver by name or short address; a creation says "Create:" and names what it made. */
-const To = ({ t, labels }: { t: { to: string | null; created: string | null }; labels: Labels }) =>
+const To = ({ t, labels }: { t: { to: string | null; created: string | null; type?: number | null }; labels: Labels }) =>
   t.to ? <AddressCell address={t.to} label={labels.get(t.to)} />
     : t.created ? <span className="create"><span className="muted">Create:</span> <AddressCell address={t.created} label={labels.get(t.created)} /></span>
-    : <span className="muted">creates a contract</span>;
+    : <span className="muted">{noRecipient(t)}</span>;
 
 type Ctx = { now: number; coin: Coin; faucet: string | null | undefined; chain: string; labels: Labels };
 

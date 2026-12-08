@@ -12,6 +12,7 @@ import { Pager, usePaged } from "../components/Pager.tsx";
 import { Seg } from "../components/Seg.tsx";
 import { bytesOf, count, duration, seconds, short, units, utc, utcDate } from "../format.ts";
 import { useLabels } from "../labels.ts";
+import { noRecipient } from "../method.ts";
 import { listPoll } from "../stats.ts";
 import { useFollowing, useNow, useStatus } from "../useStatus.ts";
 import { FIRST_ZISK_RELEASE, pinsAt } from "../pins.ts";
@@ -284,7 +285,7 @@ function SettledTxs({ id }: { id: string }) {
                   <td className="c-hash k-h"><HashLink value={t.hash} to={`/tx/${t.hash}`} plain /></td>
                   <td className="k-f"><AddressCell address={t.from} label={labels.get(t.from)} /></td>
                   <td className="arrow muted k-a" aria-hidden="true">→</td>
-                  <td className="k-to">{t.to ? <AddressCell address={t.to} label={labels.get(t.to)} /> : <span className="muted">creates a contract</span>}</td>
+                  <td className="k-to">{t.to ? <AddressCell address={t.to} label={labels.get(t.to)} /> : <span className="muted">{noRecipient(t)}</span>}</td>
                 </tr>
               ))}
             </tbody>

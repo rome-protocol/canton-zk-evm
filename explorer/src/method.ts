@@ -23,3 +23,6 @@ export function methodOf(t: { methodId: string | null; to: string | null; create
   const id = t.methodId.toLowerCase();
   return (verified && verified.length > 0 ? namesOf(verified).get(id) : undefined) ?? standard.get(id) ?? t.methodId;
 }
+
+/** What the To cell says of a row with no recipient and no created address: a frame transaction has none of its own, and that is not a creation. */
+export const noRecipient = (t: { type?: number | null }): string => (t.type === 6 ? "in its frames" : "creates a contract");
