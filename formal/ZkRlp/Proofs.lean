@@ -404,4 +404,31 @@ theorem header_at_spec (b : Slice Std.U8) (p limit : Std.Usize) (hl : limit.val 
             rw [i1_post]
             simp [hdl, hA, hB, hC, hD, hav, U8.cast_U64_val_eq, i_post]
 
+
+/-! ## Writing strings and lists -/
+
+attribute [step] extend_u8_spec be_bytes_spec
+
+theorem encStr_nonsingle (s : List Nat) (h : s.length ≠ 1) : encStr s = lenHeader 128 s.length ++ s := by
+  match s with
+  | [] => simp [encStr]
+  | [x] => exact absurd rfl h
+  | a :: b :: t => simp [encStr]
+
+theorem with_length_spec (short : Std.U8) (payload : Slice Std.U8) (hs : short.val = 128 ∨ short.val = 192)
+    (hlen : payload.length + 9 ≤ Std.Usize.max) :
+    rlp.with_length short payload ⦃ v => bs v.val = lenHeader short.val payload.length ++ bs payload.val ⦄ := by
+  unfold rlp.with_length
+  by_cases h56 : payload.length < 56
+  · have h1 : Slice.len payload < 56#usize := by simp [Slice.len, UScalar.lt_equiv, h56]
+    simp only [h1, if_true]
+    step*
+    trace_state
+    sorry
+  · have h1 : ¬ Slice.len payload < 56#usize := by simp [Slice.len, UScalar.lt_equiv, h56]
+    simp only [h1, if_false]
+    step*
+    trace_state
+    sorry
+
 end zk_rlp.Proof
