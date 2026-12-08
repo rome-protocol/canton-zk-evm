@@ -25,11 +25,11 @@ formal/TRANSLATOR
 formal/TRUSTED
 formal/check.sh
 formal/comparator.json
-formal/extract.sh
 formal/guard.sh
 formal/lake-manifest.json
 formal/lakefile.toml
 formal/lean-toolchain
+formal/sandbox.sh
 formal/select-crate/Cargo.lock
 formal/select-crate/Cargo.toml
 formal/select-crate/src/lib.rs

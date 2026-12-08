@@ -163,7 +163,7 @@ unchanged overwrite "$scratch/c/repo" "$scratch/c.before"
 if [ ! -f "$ROOT/formal/sandbox.sh" ]; then
   bad "formal/sandbox.sh is missing: the sandboxes of the translation cannot be tried"
 else
-  # shellcheck source=../sandbox.sh
+  # shellcheck source=/dev/null
   . "$ROOT/formal/sandbox.sh"
   probe=$scratch/probe
   RUSTUP_TOOLCHAIN=$TC rustc --edition 2021 -O "$FIXTURE" -o "$probe" 2> "$scratch/probe.log" || { cat "$scratch/probe.log" >&2; bad "the fixture does not build"; }
@@ -181,12 +181,13 @@ else
   for which in charon aeneas; do
     D=$scratch/p/$which
     mkdir -p "$D/crate" "$D/cargo-home" "$D/target" "$D/tmp" "$D/llbc" "$D/aeneas"
-    cp "$probe" "$D/crate/probe"
+    if [ "$which" = charon ]; then at=$D/crate/probe; else at=$D/llbc/probe; fi
+    cp "$probe" "$at"
     # The probe runs in the sandbox as the tool does, with the environment of the tool (OUT_DIR is the folder the sandbox may write), and stays a few seconds, so a background
     # process that it starts has time to do what it does.
     if [ "$which" = charon ]; then own=$D/target; else own=$D/aeneas; fi
     rc=0
-    "sb_$which" "$A" "$D" -- /bin/sh -c '"$@"; sleep 2' sh /usr/bin/env "OUT_DIR=$own" "$D/crate/probe" "${args[@]}" > "$scratch/probe-$which.log" 2>&1 || rc=$?
+    "sb_$which" "$A" "$D" -- /bin/sh -c '"$@"; sleep 2' sh /usr/bin/env "OUT_DIR=$own" "$at" "${args[@]}" > "$scratch/probe-$which.log" 2>&1 || rc=$?
     [ "$rc" = 0 ] || { bad "the fixture in the sandbox of $which: exit $rc"; tail -n 20 "$scratch/probe-$which.log" >&2; }
     attempts_refused "the sandbox of $which" "$scratch/probe-$which.log"
     for p in "${pids[@]+"${pids[@]}"}"; do kill -0 "$p" 2> /dev/null || bad "the socket of this test is gone: the test proves nothing about sockets"; done
