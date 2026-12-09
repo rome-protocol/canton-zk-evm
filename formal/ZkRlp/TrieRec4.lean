@@ -125,4 +125,101 @@ theorem ordered_loop_spec (spans : alloc.vec.Vec rlp.Span) :
       · rw [hjn] at hal'; exact hal'
   · exact ⟨hi, hkl, hk, hall⟩
 
+/-- The values of the spans: the bytes of `data` they cover. -/
+def spanVals (data : Slice Std.U8) (spans : alloc.vec.Vec rlp.Span) : List (List Nat) :=
+  spans.val.map fun s => ((bs data.val).drop s.start.val).take (s.«end».val - s.start.val)
+
+theorem ordered_root_main {K : Type} {KI : Keccak K} {kc : List Nat → List Nat}
+    (hk : ∀ s : Slice Std.U8, KI.keccak s ⦃ a => bs a.val = kc (bs s.val) ⦄) (data : Slice Std.U8) (spans : alloc.vec.Vec rlp.Span)
+    (hdl : data.length + 100 ≤ Std.Usize.max) (hsp : ∀ s ∈ spans.val, s.start.val ≤ s.«end».val ∧ s.«end».val ≤ data.length) :
+    trie.ordered_root KI data spans ⦃ r => bs r.val = orderedRoot kc (spanVals data spans) ⦄ := by
+  unfold trie.ordered_root
+  have hbig := usize_max_big
+  have hlt64 := usize_max_lt
+  have hsl : spans.length ≤ Std.Usize.max := spans.property
+  step as ⟨b, hb⟩
+  by_cases hge : spans.length = 0
+  · have hbt : b = true := by rw [hb]; simp [hge]
+    simp only [hbt, if_true]
+    have hsn : spans.val = [] := List.length_eq_zero_iff.mp hge
+    step as ⟨s1, hs1⟩
+    have hs1v : bs s1.val = [128] := by
+      rw [hs1, Array.val_to_slice]
+      simp [bs, Array.make]
+    refine WP.spec_mono (hk s1) ?_
+    intro a ha
+    rw [ha, hs1v]
+    simp [orderedRoot, spanVals, hsn, trieRoot, trieNode, entriesFrom, maxKeyLen, nodeF, enc, encStr, lenHeader]
+  · have hbf : b = false := by
+      cases hbb : b
+      · rfl
+      · exact absurd (hb.mp hbb) hge
+    simp only [hbf, Bool.false_eq_true, if_false]
+    step with (ordered_loop_spec spans (alloc.vec.Vec.new (alloc.vec.Vec Std.U8)) (alloc.vec.Vec.new Std.Usize) 0#usize
+      (by simp) (by simp) (by simp) (by simp)) as ⟨res, hres1, hres2, hres3⟩
+    obtain ⟨keys, all⟩ := res
+    simp only at hres1 hres2 hres3
+    -- the environment of the trie code
+    let VF : Nat → List Nat := fun i => ((spanVals data spans)[i]?).getD []
+    have hnk : keys.length = spans.length := hres1
+    have env : Env KI kc keys data spans keyOf VF :=
+      { hk := hk
+        keyv := fun i hi => hres2 i (by omega)
+        k18 := fun i hi => keyOf_length_le i (by omega)
+        k16 := fun i hi => keyOf_lt16 i (by omega)
+        spanv := by
+          intro i hi
+          have hi' : i < spans.val.length := hi
+          refine ⟨spans.val[i], List.getElem?_eq_getElem hi', (hsp _ (List.getElem_mem hi')).1, (hsp _ (List.getElem_mem hi')).2, ?_⟩
+          simp [VF, spanVals, List.getElem?_map, List.getElem?_eq_getElem hi']
+        dlen := hdl }
+    have hallL : all.val.map (·.val) = List.range spans.length := hres3
+    have hn0 : 0 < spans.length := Nat.pos_of_ne_zero hge
+    have tinv : TInv keys.length spans.length keyOf (all.val.map (·.val)) (0#usize).val := by
+      rw [hallL]
+      refine ⟨?_, List.nodup_range, ?_, ?_, ?_, ?_⟩
+      · intro h
+        have := congrArg List.length h
+        simp at this
+        omega
+      · intro i hi
+        have := List.mem_range.mp hi
+        omega
+      · intro a ha b hb h
+        have ha' := List.mem_range.mp ha
+        have hb' := List.mem_range.mp hb
+        exact keyOf_prefix_free a b (by omega) (by omega) h
+      · refine ⟨fun a ha => by simp, fun a ha b hb => by simp⟩
+      · intro i hi
+        have := List.mem_range.mp hi
+        exact keyOf_length_le i (by omega)
+    have hents : Ents keyOf VF (List.range spans.length) = entriesFrom 0 (spanVals data spans) := by
+      rw [entriesFrom_eq, List.range_eq_range']
+      have hlen : (spanVals data spans).length = spans.length := by simp [spanVals]
+      rw [hlen]
+      simp only [Ents]
+      apply List.map_congr_left
+      intro i hi
+      simp [VF]
+    set m := entriesFrom 0 (spanVals data spans) with hm
+    have hF : ∀ x ∈ all.val.map (·.val), (keyOf x).length + 1 ≤ (maxKeyLen m + 1) + (0#usize).val := by
+      intro x hx
+      rw [hallL] at hx
+      have hx' := List.mem_range.mp hx
+      have hmem : (keyOf x, VF x) ∈ m := by
+        rw [← hents]
+        simp only [Ents, List.mem_map]
+        exact ⟨x, hx, rfl⟩
+      have := (le_maxKeyLen m 0).2 _ hmem
+      simp only [maxKeyLen]
+      simp
+      omega
+    have hnode : trie.node KI keys data spans all 0#usize ⦃ r => bs r.val = nodeF kc (maxKeyLen m + 1) (0#usize).val (Ents keyOf VF (all.val.map (·.val))) ⦄ :=
+      node_main env 18 all 0#usize (maxKeyLen m + 1) (by simp) (by simp) tinv hF
+    step with hnode as ⟨v, hv⟩
+    refine WP.spec_mono (hk (alloc.vec.Vec.deref v)) ?_
+    intro a ha
+    rw [ha, deref_val, hv, hallL, hents]
+    rfl
+
 end zk_rlp.Proof
