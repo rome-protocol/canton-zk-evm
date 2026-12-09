@@ -210,9 +210,8 @@ theorem ordered_root_main {K : Type} {KI : Keccak K} {kc : List Nat → List Nat
         rw [← hents]
         simp only [Ents, List.mem_map]
         exact ⟨x, hx, rfl⟩
-      have := (le_maxKeyLen m 0).2 _ hmem
-      simp only [maxKeyLen]
-      simp
+      have h2 : (keyOf x).length ≤ maxKeyLen m := (le_maxKeyLen m 0).2 _ hmem
+      have h3 : (0#usize).val = 0 := by simp
       omega
     have hnode : trie.node KI keys data spans all 0#usize ⦃ r => bs r.val = nodeF kc (maxKeyLen m + 1) (0#usize).val (Ents keyOf VF (all.val.map (·.val))) ⦄ :=
       node_main env 18 all 0#usize (maxKeyLen m + 1) (by simp) (by simp) tinv hF
