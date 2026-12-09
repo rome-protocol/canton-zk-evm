@@ -73,7 +73,17 @@ block runs as it always did. There is no fork of evm2: the node owns an evm2 typ
 - **The pure context** of a contract verifier is an EVM of its own over no state, whose table halts every instruction the EIP forbids; a `STATICCALL` to an account that is not an active precompile is recorded and fails the verifier.
 - **Receipts.** The type `0x06` receipt is its own variant (`[cumulative_gas_used, payer, [[status, [execution, state], logs], ...]]`); the executor's result carries the payer and the frames' own results to the receipt builder.
 
-Tests (`cargo test`, in `tests/`): `primitives.rs` (the database format against reth's stock bytes, the EIP's hash vectors), `frames_exec.rs` (the handler, the opcodes and the verifiers with real ML-DSA-65 and ML-DSA-87 signatures), `block.rs`
-(a block through reth's executor over the node's primitives), `vectors.rs` (the core crate's vector files through the node).
+The activation is read from the genesis, beside `ostiaMlDsa`: `chain_spec_settings` (`src/activation.rs`) reads both, `FrameEvmFactory::from_chain_spec` builds the factory from them, and the node's
+executor builder calls the same reader, so a genesis whose `ostiaFrames` is not valid (every `ConfigError` of the core crate) stops the node at its start with a message that names the field.
+
+Two costs are bounded as the EIP's gas needs. A frame transaction is decoded once, when it starts, and the opcodes that read it slice its own bytes (no copy, no second decode), so `TXPARAM`,
+`FRAMEPARAM`, `FRAMEDATALOAD` and `FRAMEDATACOPY` cost the same whatever the transaction's size. Transient storage is discarded between frames from a set of the slots `TSTORE` wrote while a
+frame transaction ran (nothing is recorded for any other transaction), one journaled write each.
+
+Tests (`cargo test`, in `tests/` and `src/exec/vector_tests.rs`): `primitives.rs` (the database format against reth's stock bytes, the EIP's hash vectors), `frames_exec.rs` (the handler, the opcodes and the verifiers with real ML-DSA-65
+and ML-DSA-87 signatures, and where the node's order had differed from the EIP's), `block.rs` (a block through reth's executor over the node's primitives), `differential.rs` (types 0 to 4 on the stock type family and on
+the node's, before and after the first rule set, with the six opcodes undefined outside a frame transaction), `cost.rs` (the work of an opcode against its charge), `activation.rs` (the genesis' `ostiaFrames`, each refusal),
+`vectors.rs` (the core crate's vector files through the node: the hashes, the receipts, the claims, the decode rows through the envelope and the database row, the static and fee rows through the handler with the rule's name,
+the activation rows through the registry and the precompile provider) and `src/exec/vector_tests.rs` (the six instructions over the file's rows, `APPROVE`'s 1,920 included).
 
 The binary (`src/main.rs`) is still reth's stock node with the ML-DSA precompiles: assembling a node on these primitives needs a pool, a payload builder, engine types, a consensus builder and RPC types of its own, since reth's are written for `EthPrimitives`.
