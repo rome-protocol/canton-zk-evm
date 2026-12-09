@@ -113,7 +113,7 @@ fn every_decode_row_of_the_vector_file_through_the_envelope_the_transaction_and_
     for row in rows {
         let name = row["name"].as_str().unwrap();
         let raw = unhex(row["tx"].as_str().unwrap());
-        let by_envelope = OstiaTx::decode_2718(&mut raw.as_slice());
+        let by_envelope = OstiaTx::decode_2718_exact(raw.as_slice());
         let by_type = FrameTransaction::from_envelope_bytes(Bytes::from(raw.clone()));
         match row["error"].as_str() {
             // The core crate's own error, by its own name.
@@ -147,9 +147,14 @@ fn rule_names(frames: &Value) -> Vec<String> {
     ["static", "fees"].iter().flat_map(|k| frames[k].as_array().unwrap().iter().filter_map(|r| r["expect"]["error"].as_str().map(str::to_string))).collect()
 }
 
-/// A transaction of the file through the node's handler, with a sender at the transaction's own nonce that can pay: the handler's error, as text, or `None`.
+/// A transaction of the file through the node's handler, with a sender at the transaction's own nonce that can pay: the handler's error, as text, or `None`. A
+/// transaction whose hashes cannot be made (the one rule the node's transaction type applies when it is read: `nonce_keys` must be empty) is refused there, by the rule's name.
 fn through_the_handler(raw: &[u8], base_fee: u64) -> Option<String> {
-    let tx = FrameTransaction::from_envelope_bytes(Bytes::from(raw.to_vec())).unwrap();
+    let tx = match FrameTransaction::from_envelope_bytes(Bytes::from(raw.to_vec())) {
+        Ok(tx) => tx,
+        Err(FrameTxError::Hash(rule)) => return Some(format!("{rule:?}")),
+        Err(other) => panic!("{other}"),
+    };
     let sender = AccountInfo { balance: alloy_primitives::U256::from(1_000_000_000_000_000_000u128), nonce: tx.with_fields(|t| t.nonce), ..Default::default() };
     let mut evm = evm_full(&factory(), T, base_fee, &[(SENDER, sender), (COINBASE, eoa(0))]);
     let envelope = ostia_node::exec::OstiaEnvelope::Frame(tx);
@@ -189,7 +194,7 @@ fn every_fee_row_of_the_vector_file_through_the_handler_names_its_rule() {
     assert!(rows.len() >= 9);
     for row in rows {
         let name = row["name"].as_str().unwrap();
-        let base_fee = u64::from_str_radix(row["baseFee"].as_str().unwrap().trim_start_matches("0x"), 16).unwrap();
+        let base_fee = u64::from_be_bytes(unhex(row["baseFee"].as_str().unwrap())[24..].try_into().unwrap());
         let got = through_the_handler(&unhex(row["tx"].as_str().unwrap()), base_fee);
         match row["expect"]["error"].as_str() {
             Some(error) => assert_eq!(got.as_deref(), Some(error), "{name}"),
