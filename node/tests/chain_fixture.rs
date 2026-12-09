@@ -135,7 +135,7 @@ fn make() -> serde_json::Value {
     object.insert("chainId".into(), CHAIN_ID.into());
     object.insert("rule".into(), serde_json::json!({ "rev": 1, "mldsa65Gas": 66_200, "mldsa87Gas": 112_600 }));
     object.insert("pool".into(), send(POOL_SENDER, POOL_APP));
-    object.insert("bad".into(), send_with(BAD_SENDER, POOL_APP, 1_000, false));
+    object.insert("bad".into(), send_with(BAD_SENDER, POOL_APP, 150, false));
     first
 }
 
