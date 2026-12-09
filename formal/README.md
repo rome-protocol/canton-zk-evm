@@ -299,12 +299,57 @@ of 0, `InsufficientMaxFee` when `max_fee` is below `base_fee * max_gas`, and oth
 gas and what the budget leaves), their sum, and the price `GASPRICE` returns, as the arithmetic says, with the sum (the most the payer can be charged) never above
 `max_fee`.
 
-**Not proven yet** (the translation of all of it is in `Funs.lean`; the proofs are the work still to do, and nothing here claims them): approval and the frame loop
-(no SENDER frame before the sender is approved, approval only moves forward, the payer is set once, a failed frame takes its approval with it, exactly one payer or
-invalid), the nonce start check and replay, the gas anchors and `settle` (only the payer is charged, the settlement adds up, a transaction pays at least its
-intrinsic cost), the preimage of the signature hash (an injective encoding of every covered field), the check of the two verifiers, the executable specification of
-rule set 1 and the vectors it writes. What the two engines' adapters do with the pieces is not proven either (it is covered by the vectors and, later, the
-differential run).
+### Part B: the model of rule set 1, and what it is held to the Rust by
+
+The rest of the frame rules is proven on **a model, not on the translated Rust**. `OstiaFramesProved/Model.lean` is an executable model of rule set 1 in plain Lean (natural numbers, lists, no dependency):
+`APPROVE` (`decideApprove`), the frame loop (`beginFrame`, `endFrame`, `Loop.finish`), the adapter that drives it (`applyEv`, `runFrame`, `runFrames`, `runTx`), the start checks, the gas
+anchors, the fee budget and the settlement (`anchorsOf`, `feesOf`, `settleOf`, `runWhole`), the signature hash's preimage as the pieces the Rust hashes (`sigPiecesC`, `preimage`) and the
+check of the two verifiers (`checkClaim`, `verifyClaim`). It is a trusted file (`TRUSTED`): a reviewer reads it against EIP-8141 as pinned and `guest/frames-proved/src`. The model is held to the
+Rust in one way: **the vector file `guest/frames/vectors/frames-model.json`**, which `OstiaFramesProved/Vectors.lean` writes from the model (`lake env lean --run`, compared byte for byte by
+`check.sh vectors`) and `guest/frames/tests/model_vectors.rs` replays through `ostia-frames-proved`: the 1,920 rows of the `APPROVE` table, 215 frame-loop scripts driven as the model's adapter drives the
+loop (the same `begin_frame`, events, `end_frame`, restore of a failed frame and of a failed batch, and what the loop reports after every frame), 16 fee and settlement cases (the anchors, the fee budget,
+the settlement), 16 transactions' preimages (the pieces joined, byte for byte) and 26 verifier cases (with a test keccak and a test ML-DSA check that the tool and the test define the same way). `PINS`
+records the file's SHA-256 (`FRAMES_MODEL_VECTORS_SHA256`), which `tests/static.sh` checks. A difference between the model and the Rust shows as a failed replay; nothing proves the two equal.
+
+The pinned statements (`OstiaFramesProved/Challenge.lean`, names under `ostia_frames_proved.Model`), in words:
+
+- **L2a, approval.** A SENDER frame runs only when the sender is approved (`sender_frame_needs_approval`, `sender_frame_runs_only_after_approval`). Every grant of `APPROVE` moves the approval forward
+  (`approve_grant_moves_forward`); a frame whose flags have no scope bit can never be approved (`approve_needs_a_scope_bit`), and the static rule `ApproveScopeInBatch` gives that to every frame of an atomic
+  batch (the hypothesis `NoScopeInBatch` of the run theorems). After any prefix of a run, the next frame leaves the approval at least as it was (`approval_moves_forward`), keeps a payer once set
+  (`payer_never_changes`), takes its approval with it when it fails (`failed_frame_takes_its_approval`) and changes nothing when it is skipped (`skipped_frame_changes_nothing`). A transaction that
+  ends with no payer is `NoPayer` (`finish_bad_iff`, `finish_ok_iff`), and one the run accepts has exactly one payer, an approved sender and `max_cost` taken from that payer (`valid_tx_has_exactly_one_payer`).
+- **How the adapter may call `set_approval`.** `FrameLoop::set_approval` is a public setter in the Rust. The model fixes its use (`applyEv`): the adapter commits the grant `APPROVE` returned, and only
+  when the new-account gas was paid, or it restores a value the approval held earlier in the same frame (an enclosing call reverted). It restores the sender's nonce, the sender's creations and
+  what was taken from the payer with it. The theorems hold for that use; whether an adapter calls it that way is the adapters' rules (design 5.6), covered by the vectors and the differential run.
+- **L2b, the signature hash.** The preimage is `0x06 || rlp(tx')` written as the pieces `preimage::build` makes, joined in order. It is injective on every covered field
+  (`preimage_is_injective_on_covered_fields`: chain id, nonce, sender, each frame's mode, flags, target, limits, value and data, or for a proof frame its claim and the length of its proof, the fees and
+  the blob list), and the proof's bytes past the claim are not in it (`preimage_ignores_proof_bytes`). The proof builds a prefix code of RLP headers, strings and lists. Collision resistance of keccak is
+  a premise about the two specific preimages and nothing else: `sig_hash_binds_every_covered_field` ends in `∨ CollisionIn H (preimage t) (preimage t')`, never in injectivity of the hash, and
+  `collision_premise_is_neither_empty_nor_always_true` shows the premise is false for an injective hash and true for a constant one.
+- **L2c, the nonce.** The start check accepts exactly when the chain id and the nonce are the expected ones (`start_check_iff`). An `APPROVE` raises the sender's nonce by one exactly when it sets the payer from
+  none, and by nothing otherwise (`approve_event_nonce`, `payment_grant_sets_payer_once`, `other_grants_keep_payer`). A valid transaction ends with the start nonce plus one for the payment plus one for each account
+  the sender created (`valid_tx_has_exactly_one_payer`): the deploy case is signed at 0, the CREATE2 makes 1 and the payment 2 (`deploy_nonce_zero_one_two`). The nonce is never below its start value
+  (`nonce_never_below_start`) and does not fall between frames when no batch is open (`nonce_does_not_fall_outside_a_batch`; inside a batch a failure returns it to the batch's start). After a valid transaction the
+  same signed transaction fails the start check on every chain (`signed_transaction_is_included_once`).
+- **L2d, gas and payer.** The fee budget adds up and `max_cost` is never above `max_fee` (`fee_budget_adds_up`); the settlement adds up, base fee paid, priority fee paid and refund being exactly `max_cost`
+  (`settle_adds_up`); a transaction pays at least its intrinsic cost, since the calldata floor is never below it, and at most `max_gas` (`gas_used_at_least_intrinsic`); after the fee budget is accepted the
+  settlement is never `Overflow` (`settle_never_overflows`) and, once the anchors fit 64 bits and the fee fields 256, every amount of it does (`settle_fits_machine_words`); only the payer is charged, the base fee
+  and the priority fee paid and never more than `max_fee` (`only_the_payer_is_charged`), and an invalid transaction moves no value (`invalid_moves_no_value`).
+- **L2e, the verifiers.** A claim to `0x7713` or `0x7714` holds exactly when the proof has the level's length (5,261 or 7,219 bytes), the gas after the entry access covers the configured gas, the keccak of the
+  proof's first `key_len` bytes is the key, and the ML-DSA check of the level accepts the message under that key and the rest of the proof (`check_claim_iff`, and on the input `key || msg || proof`
+  `verify_claim_iff`). Keccak and the check are the fields of a structure, `Crypto`, so the theorems hold for every function that fills them.
+
+**Not proven, and listed here:** the translated Rust of `approve`, `begin_frame`, `end_frame`, `check_start`, `settle`, `build` and `verifier::check`/`verify_claim` against these statements (it is
+covered by the vectors above, which tie each to the model, and nothing here claims more); `Env` in `ostia-frames/src/claims.rs`, which maps a level to the precompile address `0x13` or `0x14` and calls
+`ostia_mldsa::run` (the real-signature tests `tests/verifiers.rs` and `tests/verifiers87.rs` and the vectors `claims65.json` and `claims87.json` hold it); the static rules (`checks.rs`: the model takes
+`ApproveScopeInBatch` as a hypothesis); the codec; the settings; and what the two engines' adapters do with the pieces (the vectors and the differential run).
+
+**Assumed for Part B**, beside Part A's: (1) keccak is collision resistant, as a premise about the two inputs of one theorem (`CollisionIn`), never as injectivity of the hash and never as a clause that
+holds for every hash; (2) the ML-DSA checks of the two levels are opaque functions (`Crypto.mldsa`): libcrux-ml-dsa 0.0.12 is not re-proved, and nothing is assumed about what they compute; keccak is
+opaque in the same way (`Crypto.keccak`, `sigHash`'s `H`); (3) the Lean kernel, Charon and Aeneas, as for Part A; (4) the translation: the Rust that the node and the guest run is the crate that is
+translated, and the model is held to it by the vectors only; (5) **EIP-6780**: an account created and self-destructed in the same transaction is deleted, so its nonce goes back to 0, the one way the EVM lets a
+nonce fall. The nonce theorems assume the sender does not do this (the model has no such event): an account whose code can self-destruct in the transaction that creates it could have that transaction
+replayed. The test account has no `SELFDESTRUCT`.
 
 The translation asks for six functions of the Rust standard library that Aeneas's library does not model: `Clone`, `Default`, `PartialEq` and `Debug` of `Option`,
 `PartialEq::ne` of `bool` and the formatting of a field-less enum. `OstiaFramesProved/FunsExternal.lean` models them (they are reached only through the derived
@@ -663,6 +708,9 @@ the node and guest workflows and the guest's test check them, so no test replays
 `daml/test/src/Zk/ChainModelTest.daml` replays every step against the real `ZkChain` and `CheckpointLog` (`daml/test.sh`; CI runs it): the chain must take or
   refuse each step as the model says and hold what it says afterwards. The file's SHA-256 is `ZK_CHAIN_VECTORS_SHA256` in `PINS`, which `tests/static.sh`
   checks (with the Daml data). `OstiaChain/Vectors.lean check` also checks `daml/vectors/hash-chain-v1.json` (a seed and three links) against the model.
+- `OstiaFramesProved/Vectors.lean` writes `guest/frames/vectors/frames-model.json` from `Model.lean` (see "What is proven: the frame rules", Part B): the `APPROVE` table, the frame-loop scripts with
+  the adapter's events, the anchors, fees and settlement, the signature hash's preimage and the verifier cases. `guest/frames/tests/model_vectors.rs` replays it through `ostia-frames-proved`, its SHA-256 is
+  `FRAMES_MODEL_VECTORS_SHA256` in `PINS` (checked by `tests/static.sh`), and `check.sh vectors` makes it again from the model and requires the committed bytes.
 
 ## How to check it
 
