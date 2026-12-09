@@ -72,8 +72,8 @@ def modeOf : types.Mode → Model.Mode
   | .Sender => .sender
   | .Proof => .proof
 
-/-- The relation between the Rust loop, which keeps the frames' statuses and gas in 64 fixed slots, and the model's `Loop`, which keeps them in a list: every field is the same, the model's list is
-the first `done` slots, `done` is at most 64, and a slot below `done` holds what the list holds at that place. -/
+/-- The relation between the Rust loop, which keeps the frames' statuses and gas in 64 fixed slots, and the model's `Loop`, which keeps them in a list: every field is the same, `done` is at most 64, and the model's list is
+the first `done` slots, each read as a status and a gas use. -/
 structure LoopRel (s : frameloop.FrameLoop) (m : Model.Loop) : Prop where
   hApproval : appr s.approval = m.approval
   hEntry : appr s.entry_approval = m.entry
@@ -82,8 +82,7 @@ structure LoopRel (s : frameloop.FrameLoop) (m : Model.Loop) : Prop where
   hSkipping : s.skipping = m.skipping
   hDone : s.done.val = m.done
   hLe : s.done.val ≤ 64
-  hLen : m.used.length = s.done.val
-  hUsed : ∀ (j : Nat) (u : frameloop.FrameUsed), s.used.val[j]? = some u → j < s.done.val → m.used[j]? = some (statusOf u.status, u.gas_used.val)
+  hUsed : m.used = (s.used.val.take s.done.val).map fun u => (statusOf u.status, u.gas_used.val)
 
 /-- The relation between a transaction's frames and the model's frame list: the list is the first `min n_frames 64` frames, and each frame has the mode, the flags and the execution limit
 of the Rust frame at its place (the frame loop reads no other field). -/
