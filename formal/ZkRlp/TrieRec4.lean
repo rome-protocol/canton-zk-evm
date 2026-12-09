@@ -178,9 +178,7 @@ theorem ordered_root_main {K : Type} {KI : Keccak K} {kc : List Nat → List Nat
       rw [hallL]
       refine ⟨?_, List.nodup_range, ?_, ?_, ?_, ?_⟩
       · intro h
-        have := congrArg List.length h
-        simp at this
-        omega
+        exact absurd (List.range_eq_nil.mp h) (by omega)
       · intro i hi
         have := List.mem_range.mp hi
         omega
