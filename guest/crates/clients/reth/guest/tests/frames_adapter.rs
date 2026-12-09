@@ -618,7 +618,7 @@ fn a_frame_transaction_after_a_transaction_with_blob_hashes_on_the_same_evm_sees
     let t = tx(vec![call(0x62, 50_000)]);
     let ftx = FrameTransaction::new(Bytes::from(t.encode()));
     let out = evm.transact_frame_tx(&ftx, t.sender, 0).expect("the frame transaction runs");
-    evm.db_mut().commit(out.result.state);
+    evm.db_mut().commit(out.result.state.clone());
     assert_eq!(used(&out)[1].0, 1, "the reader ran");
     assert_eq!(evm.db_mut().storage(addr(0x62), U256::ZERO).unwrap(), U256::ZERO, "BLOBHASH(0) is 0 in a frame transaction (AR23)");
 }
