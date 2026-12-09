@@ -16,7 +16,7 @@ name: formal
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths: ["formal/**", "guest/mldsa/**", "sidecar/src/select.rs", "sidecar/vectors/**", "daml/vectors/**", "daml/test/src/Zk/ChainModelVectors.daml", "accounts/src/PqValidator.sol", "accounts/test/vectors/**", "fold/acc/**", "fold/circuits/**", "fold/vectors/acc-lean.json", "PINS", ".github/workflows/formal.yml"]
+    paths: ["formal/**", "guest/mldsa/**", "guest/frames-proved/**", "sidecar/src/select.rs", "sidecar/vectors/**", "daml/vectors/**", "daml/test/src/Zk/ChainModelVectors.daml", "accounts/src/PqValidator.sol", "accounts/test/vectors/**", "fold/acc/**", "fold/circuits/**", "fold/vectors/acc-lean.json", "PINS", ".github/workflows/formal.yml"]
   push:
     branches: [main]
 
