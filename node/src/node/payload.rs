@@ -49,24 +49,41 @@ use tracing::{debug, trace, warn};
 /// state changed) would otherwise be tried at every block.
 pub const MAX_FAILED_BUILDS: u32 = 3;
 
-/// The most hashes the count of failed builds holds; it is cleared when it grows past this (the pool's own size limits bound what it can hold anyway).
+/// The size at which the count of failed builds looks for entries to forget: those of transactions the pool no longer holds. It never forgets the count of a transaction the
+/// pool still holds (the pool's own size limits bound those), so a large number of failing transactions cannot keep any of them from reaching [`MAX_FAILED_BUILDS`].
 const FAILED_BUILDS_CAP: usize = 4096;
 
-/// The builds each frame transaction has failed, shared by the builder's clones.
+#[derive(Debug)]
+struct Counts {
+    counts: HashMap<TxHash, u32>,
+    /// The size at which the next look for entries to forget is made.
+    prune_at: usize,
+}
+
+impl Default for Counts {
+    fn default() -> Self {
+        Self { counts: HashMap::new(), prune_at: FAILED_BUILDS_CAP }
+    }
+}
+
+/// The builds each frame transaction has failed, shared by the builder's clones and by the `testing_` build path.
 #[derive(Debug, Clone, Default)]
-pub struct FailedBuilds(Arc<Mutex<HashMap<TxHash, u32>>>);
+pub struct FailedBuilds(Arc<Mutex<Counts>>);
 
 impl FailedBuilds {
     /// Records one failed build of the transaction. True when it has now failed [`MAX_FAILED_BUILDS`] times, which is when the pool drops it (and the count is forgotten).
-    pub fn record(&self, hash: TxHash) -> bool {
-        let mut failed = self.0.lock().expect("the count is never held across a panic");
-        if failed.len() >= FAILED_BUILDS_CAP {
-            failed.clear();
+    /// `held` says whether the pool still holds a transaction: when the count has grown to [`FAILED_BUILDS_CAP`] entries, those of transactions the pool no longer holds go.
+    pub fn record(&self, hash: TxHash, held: impl Fn(&TxHash) -> bool) -> bool {
+        let mut state = self.0.lock().expect("the count is never held across a panic");
+        if state.counts.len() >= state.prune_at {
+            state.counts.retain(|hash, _| held(hash));
+            // If the pool holds all of them, the next look is when the count has doubled.
+            state.prune_at = FAILED_BUILDS_CAP.max(state.counts.len().saturating_mul(2));
         }
-        let count = failed.entry(hash).or_default();
+        let count = state.counts.entry(hash).or_default();
         *count += 1;
         if *count >= MAX_FAILED_BUILDS {
-            failed.remove(&hash);
+            state.counts.remove(&hash);
             true
         } else {
             false
@@ -75,7 +92,25 @@ impl FailedBuilds {
 
     /// Forgets a transaction (it was included).
     pub fn forget(&self, hash: &TxHash) {
-        self.0.lock().expect("the count is never held across a panic").remove(hash);
+        self.0.lock().expect("the count is never held across a panic").counts.remove(hash);
+    }
+
+    /// How many transactions have a count.
+    pub fn len(&self) -> usize {
+        self.0.lock().expect("the count is never held across a panic").counts.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+/// Whether the executor's refusal of a frame transaction is one that counts as a failed build: the transaction itself cannot run (its validation prefix does not approve, or
+/// the payer cannot pay), not a nonce that was already used and not a block that has no gas left for it.
+pub fn counts_as_failed_build(err: &BlockExecutionError) -> bool {
+    match err {
+        BlockExecutionError::Validation(BlockValidationError::InvalidTx { error, .. }) => !error.is_nonce_too_low(),
+        _ => false,
     }
 }
 
@@ -303,7 +338,7 @@ where
                     trace!(target: "payload_builder", %error, ?tx_hash, "skipping invalid transaction and its descendants");
                     best_txs.mark_invalid(&pool_tx, InvalidPoolTransactionError::Consensus(InvalidTransactionError::TxTypeNotSupported));
                     // A frame transaction whose prefix no longer approves is dropped from the pool after a bounded number of such builds.
-                    if is_frame && failed.record(tx_hash) {
+                    if is_frame && failed.record(tx_hash, |hash| pool.contains(hash)) {
                         debug!(target: "payload_builder", ?tx_hash, "dropping a frame transaction that failed {MAX_FAILED_BUILDS} builds");
                         pool.remove_transactions(vec![tx_hash]);
                     }

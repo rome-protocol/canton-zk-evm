@@ -29,7 +29,8 @@ use reth_node_builder::{
 };
 use reth_transaction_pool::{
     blobstore::{BlobCellAvailability, DiskFileBlobStore, PooledBlobSidecar},
-    CoinbaseTipOrdering, EthBlobTransactionSidecar, EthPoolTransaction, EthPooledTransaction, Pool, PoolTransaction, TransactionValidationTaskExecutor,
+    PriceBumpConfig,
+    CoinbaseTipOrdering, EthBlobTransactionSidecar, TransactionPool, EthPoolTransaction, EthPooledTransaction, Pool, PoolTransaction, TransactionValidationTaskExecutor,
 };
 use reth_chainspec::EthChainSpec;
 use super::validator::OstiaValidator;
@@ -39,7 +40,7 @@ use tracing::{debug, info};
 
 /// A transaction in the pool: reth's pooled-transaction record over the node's transaction.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OstiaPooledTransaction(EthPooledTransaction<OstiaTx>);
+pub struct OstiaPooledTransaction(EthPooledTransaction<OstiaTx>, Option<Address>);
 
 impl OstiaPooledTransaction {
     /// Whether this is a type `0x06` transaction.
@@ -52,8 +53,21 @@ impl OstiaPooledTransaction {
         self.0.cost = cost;
     }
 
+    /// Records who pays for a frame transaction (the validator knows it from the validation prefix).
+    pub fn set_payer(&mut self, payer: Address) {
+        self.1 = Some(payer);
+    }
+
+    /// The row of the pool's payer rules for a frame transaction the validator admitted.
+    pub fn frame_pending(&self) -> Option<super::frame_pool::Pending> {
+        match (self.0.transaction.inner(), self.1) {
+            (OstiaTx::Frame(frame), Some(payer)) => Some(super::frame_pool::Pending::of(frame, payer)),
+            _ => None,
+        }
+    }
+
     fn new(transaction: Recovered<OstiaTx>, encoded_length: usize) -> Self {
-        Self(EthPooledTransaction::new(transaction, encoded_length))
+        Self(EthPooledTransaction::new(transaction, encoded_length), None)
     }
 }
 
@@ -258,6 +272,19 @@ impl PoolTransaction for OstiaPooledTransaction {
     fn encoded_length(&self) -> usize {
         self.0.encoded_length
     }
+
+    /// A frame transaction is replaced by one that raises both `max_fee` and `max_priority_fee_per_gas` (the totals, as the EIP says) by the price bump: reth's own
+    /// comparison is of `max_fee_per_gas`, which for a frame transaction is `max_fee` over its reservation. Anything else keeps reth's rule.
+    fn is_replacement_underpriced(&self, replacement: &Self, price_bumps: &PriceBumpConfig) -> bool {
+        match (self.0.transaction.inner(), replacement.0.transaction.inner()) {
+            (OstiaTx::Frame(old), OstiaTx::Frame(new)) => {
+                super::frame_pool::replacement_underpriced((old.max_fee(), old.max_priority_fee()), (new.max_fee(), new.max_priority_fee()), price_bumps.price_bump(old.ty()))
+            }
+            // A frame transaction and a stock one never replace each other.
+            (OstiaTx::Frame(_), _) | (_, OstiaTx::Frame(_)) => true,
+            _ => price_bumps.is_replacement_underpriced(self, replacement),
+        }
+    }
 }
 
 impl EthPoolTransaction for OstiaPooledTransaction {
@@ -352,8 +379,40 @@ where
         }
 
         let max_tx_input_bytes = ctx.config().txpool.max_tx_input_bytes;
-        let validator = validator.map(|stock| OstiaValidator::new(stock, settings, max_tx_input_bytes));
+        // The node's own fee settings, which reth's validator enforces for the stock types only.
+        let policy = super::frame_pool::FeePolicy { minimum_priority_fee: ctx.config().txpool.minimum_priority_fee, fee_cap: Some(ctx.config().rpc.rpc_tx_fee_cap) };
+        let price_bump = pool_config.price_bumps.default_price_bump;
+        let validator = validator.map(|stock| OstiaValidator::new(stock, settings, max_tx_input_bytes, policy, price_bump));
+        let book = validator.validator().book().clone();
         let transaction_pool = TxPoolBuilder::new(ctx).with_validator(validator).build_and_spawn_maintenance_task(blob_store, pool_config)?;
+        // The payer rules count the frame transactions the pool holds; at each new head the pool's frame transactions are checked again.
+        let view = transaction_pool.clone();
+        book.set_pool(move || {
+            let all = view.all_transactions();
+            all.pending.iter().chain(all.queued.iter()).filter_map(|tx| tx.transaction.frame_pending()).collect()
+        });
+        let pool = transaction_pool.clone();
+        ctx.task_executor().spawn_critical_task("frame transaction revalidation", async move {
+            loop {
+                book.head_changed.notified().await;
+                let pool = pool.clone();
+                let removed = tokio::task::spawn_blocking(move || {
+                    let all = pool.all_transactions();
+                    let txs: Vec<_> = all.pending.into_iter().chain(all.queued).collect();
+                    let removed = pool.validator().validator().revalidate(&txs);
+                    if !removed.is_empty() {
+                        pool.remove_transactions(removed.clone());
+                    }
+                    removed
+                })
+                .await;
+                if let Ok(removed) = removed {
+                    if !removed.is_empty() {
+                        debug!(target: "txpool", count = removed.len(), "dropped frame transactions at the new head");
+                    }
+                }
+            }
+        });
 
         info!(target: "reth::cli", "Transaction pool initialized");
         debug!(target: "reth::cli", "Spawned txpool maintenance task");

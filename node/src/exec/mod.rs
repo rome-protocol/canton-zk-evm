@@ -9,6 +9,7 @@
 pub mod frames;
 pub mod ops;
 pub mod pure;
+pub mod validate;
 
 #[cfg(test)]
 mod vector_tests;
@@ -100,12 +101,30 @@ pub struct FrameCtx {
     pub(crate) tstore_slots: HashSet<(Address, Word)>,
     /// Set in a pure-context EVM when the verifier called an account that is not an active precompile: the verifier then halts (the claim does not hold).
     pub(crate) pure_violation: bool,
+    /// Set by the pool's simulation of a validation prefix: the frame loop stops once a payer is set (and, when `deploy` is true, checks that the sender has code).
+    pub(crate) validation: Option<ValidationRun>,
+}
+
+/// What the frame loop needs to know of a simulation.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ValidationRun {
+    pub(crate) deploy: bool,
 }
 
 impl FrameCtx {
     /// Whether a frame transaction is running.
     pub fn is_active(&self) -> bool {
         self.active.is_some()
+    }
+
+    /// The next frame transaction that runs is a simulation of its validation prefix (see `validate`).
+    pub fn begin_validation(&mut self, deploy: bool) {
+        self.validation = Some(ValidationRun { deploy });
+    }
+
+    /// The simulation is over.
+    pub fn end_validation(&mut self) {
+        self.validation = None;
     }
 
     /// How many transient slots are recorded for the frame loop to clear (none outside a frame transaction).

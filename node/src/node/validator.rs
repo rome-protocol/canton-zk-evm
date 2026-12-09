@@ -6,22 +6,74 @@
 //! through it. This wrapper hands each transaction to the validator that knows its type; the stock types are validated exactly as reth validates them.
 
 use super::{
-    frame_pool::{self, AccountView, AdmitError, Head, Refusal, StateView},
+    frame_pool::{self, AccountView, AdmitError, Env, FeePolicy, Head, Pending, Prefix, Refusal, SimFailure, Simulator, StateView},
     pool::OstiaPooledTransaction,
 };
-use crate::{activation::ChainSettings, primitives::{OstiaBlock, OstiaTx}};
-use alloy_consensus::{BlockHeader, Transaction};
-use alloy_primitives::{Address, KECCAK256_EMPTY};
+use crate::{
+    activation::ChainSettings,
+    config::block_env_with_blob_params,
+    exec::{
+        validate::{simulate_prefix, PrefixPlan, SimError},
+        OstiaTypes,
+    },
+    frame_factory::FrameEvmFactory,
+    frame_tx::FrameTransaction,
+    primitives::{OstiaBlock, OstiaTx},
+};
+use alloy_consensus::{BlockHeader, Header, Transaction};
+use alloy_primitives::{Address, TxHash, KECCAK256_EMPTY};
+use evm2::evm::Db;
 use reth_chainspec::{ChainSpecProvider, EthChainSpec, EthereumHardforks};
-use reth_evm::ConfigureEvm;
+use reth_evm::{database::StateProviderDatabase, ConfigureEvm};
+use reth_evm_ethereum::{spec_id_by_timestamp_and_block_number, EvmFactory};
 use reth_primitives_traits::SealedBlock;
-use reth_storage_api::{errors::provider::ProviderError, AccountReader, BlockReaderIdExt, StateProvider, StateProviderFactory};
+use reth_storage_api::{errors::provider::ProviderError, BlockReaderIdExt, EvmStateProvider, StateProvider, StateProviderFactory};
 use reth_transaction_pool::{
     error::{InvalidPoolTransactionError, PoolTransactionError},
-    validate::ValidTransaction,
+    validate::{ValidPoolTransaction, ValidTransaction},
     EthTransactionValidator, PoolTransaction, TransactionOrigin, TransactionValidationOutcome, TransactionValidator,
 };
-use std::any::Any;
+use std::{
+    any::Any,
+    collections::{HashMap, HashSet},
+    sync::{Arc, Mutex, OnceLock},
+    time::{Duration, Instant},
+};
+
+/// How long a transaction the validator admitted is counted as pending before the pool holds it (a transaction the pool then refuses, for its own price rule, is forgotten
+/// after this).
+const PROVISIONAL_TTL: Duration = Duration::from_secs(10);
+
+/// What the payer rules count: the frame transactions the pool holds, and those the validator has admitted that the pool does not hold yet. One lock covers a check and the
+/// record of what it admitted, so two transactions that name the same payer cannot both pass on the same view of the pool.
+#[derive(Default)]
+pub struct FrameBook {
+    admitted: Mutex<HashMap<TxHash, (Instant, Pending)>>,
+    pool: OnceLock<Box<dyn Fn() -> Vec<Pending> + Send + Sync>>,
+    /// Notified at each new head: the revalidation task runs then.
+    pub head_changed: tokio::sync::Notify,
+}
+
+impl std::fmt::Debug for FrameBook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FrameBook").finish_non_exhaustive()
+    }
+}
+
+impl FrameBook {
+    /// Gives the book the view of the pool's frame transactions (set once, when the pool is built).
+    pub fn set_pool(&self, view: impl Fn() -> Vec<Pending> + Send + Sync + 'static) {
+        let _ = self.pool.set(Box::new(view));
+    }
+
+    /// The frame transactions the pool holds, and the ones admitted that it does not hold yet.
+    fn held(&self, admitted: &mut HashMap<TxHash, (Instant, Pending)>) -> Vec<Pending> {
+        let in_pool = self.pool.get().map(|view| view()).unwrap_or_default();
+        let hashes: HashSet<TxHash> = in_pool.iter().map(|p| p.hash).collect();
+        admitted.retain(|hash, (since, _)| !hashes.contains(hash) && since.elapsed() < PROVISIONAL_TTL);
+        in_pool.into_iter().chain(admitted.values().map(|(_, pending)| *pending)).collect()
+    }
+}
 
 /// The pool's refusal of a frame transaction, as the pool's own error.
 #[derive(Debug, thiserror::Error)]
@@ -63,6 +115,10 @@ pub struct OstiaValidator<Client, Evm> {
     stock: EthTransactionValidator<Client, OstiaPooledTransaction, Evm>,
     settings: ChainSettings,
     max_tx_input_bytes: usize,
+    policy: FeePolicy,
+    price_bump: u128,
+    factory: FrameEvmFactory,
+    book: Arc<FrameBook>,
 }
 
 impl<Client, Evm> std::fmt::Debug for OstiaValidator<Client, Evm> {
@@ -72,8 +128,46 @@ impl<Client, Evm> std::fmt::Debug for OstiaValidator<Client, Evm> {
 }
 
 impl<Client, Evm> OstiaValidator<Client, Evm> {
-    pub const fn new(stock: EthTransactionValidator<Client, OstiaPooledTransaction, Evm>, settings: ChainSettings, max_tx_input_bytes: usize) -> Self {
-        Self { stock, settings, max_tx_input_bytes }
+    /// `policy` is the node's `--txpool.minimum-priority-fee` and `--rpc.txfeecap`, and `price_bump` the pool's replacement bump in percent.
+    pub fn new(stock: EthTransactionValidator<Client, OstiaPooledTransaction, Evm>, settings: ChainSettings, max_tx_input_bytes: usize, policy: FeePolicy, price_bump: u128) -> Self {
+        let factory = FrameEvmFactory::new(settings.mldsa).with_frames(settings.frames);
+        Self { stock, settings, max_tx_input_bytes, policy, price_bump, factory, book: Arc::default() }
+    }
+
+    /// The book of the payer rules: the pool's view is given to it once the pool exists, and its notifier wakes the revalidation task.
+    pub fn book(&self) -> &Arc<FrameBook> {
+        &self.book
+    }
+}
+
+/// The simulation of a prefix on a state and a head.
+struct StateSim<'a, Client, Evm> {
+    validator: &'a OstiaValidator<Client, Evm>,
+    state: &'a dyn EvmStateProvider,
+    header: &'a Header,
+}
+
+impl<Client, Evm> Simulator for StateSim<'_, Client, Evm>
+where
+    Client: ChainSpecProvider<ChainSpec: EthChainSpec + EthereumHardforks>,
+{
+    fn simulate(&self, tx: &FrameTransaction, prefix: &Prefix) -> Result<(), SimFailure> {
+        let factory = &self.validator.factory;
+        let chain_spec = self.validator.stock.client().chain_spec();
+        let spec = spec_id_by_timestamp_and_block_number(chain_spec.as_ref(), self.header.timestamp, self.header.number);
+        let blob_params = chain_spec.blob_params_at_timestamp(self.header.timestamp);
+        let block = factory.block_env(block_env_with_blob_params(self.header, blob_params));
+        let version = factory.version(spec, self.validator.stock.chain_id());
+        let config = factory.execution_config(factory.spec_id(spec), version);
+        let db = Db::new(StateProviderDatabase::new(self.state));
+        let mut evm = evm2::Evm::<OstiaTypes>::new_with_execution_config(config, factory.spec_id(spec), block, factory.tx_registry(spec), db, factory.precompiles(spec));
+        factory.configure_evm(&mut evm);
+        let plan = PrefixPlan { sender: tx.sender(), payer: prefix.payer, deploy: prefix.deploy_frame, expiry: prefix.expiry_frame };
+        simulate_prefix(&mut evm, tx, plan).map_err(|e| match e {
+            SimError::Trace(violation) => SimFailure::Refused(Refusal::Trace(violation)),
+            SimError::Prefix(text) => SimFailure::Refused(Refusal::PrefixFails(text)),
+            SimError::Internal(text) => SimFailure::Internal(text),
+        })
     }
 }
 
@@ -83,7 +177,7 @@ where
     Evm: ConfigureEvm,
 {
     /// A type `0x06` transaction through the frame rules, over the latest state and the latest block.
-    fn validate_frame(&self, mut transaction: OstiaPooledTransaction) -> TransactionValidationOutcome<OstiaPooledTransaction> {
+    fn validate_frame(&self, origin: TransactionOrigin, mut transaction: OstiaPooledTransaction) -> TransactionValidationOutcome<OstiaPooledTransaction> {
         let hash = *transaction.hash();
         let error = |e: ProviderError| TransactionValidationOutcome::Error(hash, Box::new(e));
         let OstiaTx::Frame(frame) = transaction.consensus_ref().into_inner().clone() else {
@@ -99,8 +193,27 @@ where
             Err(e) => return error(e),
         };
         let head = Head { timestamp: header.timestamp(), base_fee: header.base_fee_per_gas().unwrap_or_default(), gas_limit: header.gas_limit() };
-        match frame_pool::admit(&frame, head, &self.settings, self.stock.chain_id(), self.max_tx_input_bytes, &Latest(state.as_ref())) {
+        let evm_state = (&state).into_evm_state_provider();
+        let sim = StateSim { validator: self, state: &evm_state, header: header.header() };
+        // One lock for the check and the record of what it admits.
+        let mut admitted = self.book.admitted.lock().expect("the lock is never held across a panic");
+        let pending = self.book.held(&mut admitted);
+        let env = Env {
+            head,
+            settings: &self.settings,
+            chain_id: self.stock.chain_id(),
+            max_size: self.max_tx_input_bytes,
+            price_bump: self.price_bump,
+            policy: self.policy,
+            local: origin.is_local(),
+            state: &Latest(state.as_ref()),
+            sim: &sim,
+            pending: &pending,
+        };
+        match frame_pool::admit(&frame, &env) {
             Ok(admission) => {
+                admitted.insert(hash, (Instant::now(), Pending::of(&frame, admission.prefix.payer)));
+                transaction.set_payer(admission.prefix.payer);
                 // The pool compares a sender's balance with the cost of the sender's transactions, now and at each new head: the balance given is the sender's. A sender
                 // that pays for itself costs `max_fee` and the value; a sponsored one costs its sender only the value (the sponsor's `max_fee` was checked above).
                 if admission.prefix.payer != frame.sender() {
@@ -118,7 +231,46 @@ where
             }
             Err(AdmitError::Refused(refusal)) => TransactionValidationOutcome::Invalid(transaction, InvalidPoolTransactionError::Other(Box::new(FrameRefusal(refusal)))),
             Err(AdmitError::State(e)) => error(e),
+            Err(AdmitError::Simulation(text)) => TransactionValidationOutcome::Error(hash, Box::new(std::io::Error::other(text))),
         }
+    }
+
+    /// The frame transactions among `txs` (what the pool holds) that no longer satisfy the pool's rules at the latest head, as the hashes to remove. The state is the latest one,
+    /// so a block that was just imported is the state of the check.
+    pub fn revalidate(&self, txs: &[Arc<ValidPoolTransaction<OstiaPooledTransaction>>]) -> Vec<TxHash> {
+        let mut frames: Vec<_> = txs.iter().filter_map(|tx| match tx.transaction.consensus_ref().into_inner() {
+            OstiaTx::Frame(frame) => Some((tx.timestamp, *tx.hash(), frame.clone())),
+            OstiaTx::Eth(_) => None,
+        }).collect();
+        if frames.is_empty() {
+            return Vec::new();
+        }
+        // The oldest first: when a payer can no longer cover them all, the later ones go.
+        frames.sort_by_key(|(since, ..)| *since);
+        let (Ok(state), Ok(Some(header))) = (self.stock.client().latest(), self.stock.client().latest_header()) else { return Vec::new() };
+        let head = Head { timestamp: header.timestamp(), base_fee: header.base_fee_per_gas().unwrap_or_default(), gas_limit: header.gas_limit() };
+        let evm_state = (&state).into_evm_state_provider();
+        let sim = StateSim { validator: self, state: &evm_state, header: header.header() };
+        let transactions: Vec<FrameTransaction> = frames.iter().map(|(.., frame)| frame.clone()).collect();
+        let env = Env {
+            head,
+            settings: &self.settings,
+            chain_id: self.stock.chain_id(),
+            max_size: self.max_tx_input_bytes,
+            price_bump: self.price_bump,
+            policy: FeePolicy::default(),
+            local: false,
+            state: &Latest(state.as_ref()),
+            sim: &sim,
+            pending: &[],
+        };
+        frame_pool::revalidate(&transactions, &env)
+            .into_iter()
+            .map(|(index, refusal)| {
+                tracing::debug!(target: "txpool", hash = ?frames[index].1, %refusal, "dropping a frame transaction that no longer satisfies the pool's rules");
+                frames[index].1
+            })
+            .collect()
     }
 }
 
@@ -132,7 +284,7 @@ where
 
     async fn validate_transaction(&self, origin: TransactionOrigin, transaction: Self::Transaction) -> TransactionValidationOutcome<Self::Transaction> {
         if transaction.is_frame() {
-            self.validate_frame(transaction)
+            self.validate_frame(origin, transaction)
         } else {
             self.stock.validate_transaction(origin, transaction).await
         }
@@ -155,6 +307,8 @@ where
     }
 
     fn on_new_head_block(&self, new_tip_block: &SealedBlock<Self::Block>) {
-        self.stock.on_new_head_block(new_tip_block)
+        self.stock.on_new_head_block(new_tip_block);
+        // The frame transactions that depend on what this block changed are checked again.
+        self.book.head_changed.notify_one();
     }
 }

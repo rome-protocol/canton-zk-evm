@@ -11,6 +11,7 @@ pub mod frame_pool;
 pub mod payload;
 pub mod pool;
 pub mod rpc;
+pub mod testing;
 pub mod validator;
 
 use crate::{config::OstiaEvmConfig, frame_factory::FrameEvmFactory, primitives::{OstiaPrimitives, OstiaTx}};
@@ -20,7 +21,6 @@ use reth_chainspec::{ChainSpec, ChainSpecProvider};
 use reth_ethereum_consensus::EthBeaconConsensus;
 use reth_ethereum_payload_builder as _;
 use reth_node_api::{AddOnsContext, FullNodeComponents, FullNodeTypes, NodeAddOns, NodeTypes};
-use reth_rpc::TestingApi;
 use reth_rpc_api::servers::TestingApiServer;
 use reth_rpc_eth_api::helpers::config::{EthConfigApiServer, EthConfigHandler};
 use reth_rpc_server_types::RethRpcModule;
@@ -175,7 +175,7 @@ where
         self.inner
             .launch_add_ons_with(ctx, move |container| {
                 container.modules.merge_if_module_configured(RethRpcModule::Eth, eth_config.into_rpc())?;
-                let mut testing = TestingApi::new(container.registry.eth_api().clone(), container.registry.evm_config().clone(), desired_gas_limit, engine_handle);
+                let mut testing = testing::OstiaTestingApi::new(container.registry.eth_api().clone(), container.registry.evm_config().clone(), desired_gas_limit, engine_handle);
                 if skip_invalid {
                     testing = testing.with_skip_invalid_transactions();
                 }

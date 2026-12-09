@@ -111,6 +111,7 @@ pub(crate) fn execute(
     // The context is the handler's to release, on success and on error.
     host.ext_mut().active = None;
     host.ext_mut().tstore_slots.clear();
+    host.ext_mut().validation = None;
     result
 }
 
@@ -190,6 +191,24 @@ fn run(settings: &FrameSettings, host: &mut Evm<'_, OstiaTypes>, tx: &FrameTrans
             }
         }
         clear_transient(host);
+
+        // A simulation of the validation prefix stops once a payer is set and the frame that set it has succeeded (EIP-8141, "Mempool", rule 7).
+        if run.ok {
+            if let Some(validation) = host.ext().validation {
+                if let Some(payer) = act(host).lp.approval().payer {
+                    if validation.deploy && host.state_mut().account(&sender)?.is_empty_code_hash() {
+                        return Err(HandlerError::external(super::validate::ValidationRule::DeployInstallsNoCode));
+                    }
+                    return Ok(TxResult::<OstiaTypes> {
+                        status: true,
+                        stop: InstrStop::Stop,
+                        output: Bytes::new(),
+                        ext: FrameTxExt { payer: Address::from(payer), frames: outcomes },
+                        ..TxResult::<OstiaTypes>::default()
+                    });
+                }
+            }
+        }
     }
 
     let (payer, used) = {

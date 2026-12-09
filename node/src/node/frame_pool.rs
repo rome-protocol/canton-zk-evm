@@ -8,6 +8,7 @@
 
 use crate::{
     activation::ChainSettings,
+    exec::validate::TraceViolation,
     frame_tx::{keccak_parts, FrameTransaction},
 };
 use alloy_consensus::Transaction;
@@ -84,6 +85,20 @@ pub enum Refusal {
     PayerBalance { balance: U256, cost: U256 },
     #[error("the sender's balance {balance} does not cover the frames' value {cost}")]
     SenderBalance { balance: U256, cost: U256 },
+    #[error("the validation prefix does not approve: {0}")]
+    PrefixFails(String),
+    #[error("validation trace: {0}")]
+    Trace(TraceViolation),
+    #[error("the paymaster {0} already has a pending transaction: the pool holds one for a paymaster")]
+    PayerBusy(Address),
+    #[error("the pending transactions of {account} would take {demand} from its balance {balance}")]
+    Exposure { account: Address, balance: U256, demand: U256 },
+    #[error("the replacement does not raise both max_fee and max_priority_fee_per_gas by at least {bump} percent")]
+    ReplacementUnderpriced { bump: u128 },
+    #[error("max_priority_fee_per_gas {have} is below the pool's minimum {minimum}")]
+    PriorityFeeBelowMinimum { have: U256, minimum: u128 },
+    #[error("max_fee {max_fee} is over the node's transaction fee cap {cap}")]
+    ExceedsFeeCap { max_fee: U256, cap: u128 },
 }
 
 /// The validation prefix of a transaction.
@@ -98,6 +113,9 @@ pub struct Prefix {
     pub verify_gas: u64,
     /// The deadline of the expiry frame, when there is one.
     pub expiry: Option<u64>,
+    /// The index of the expiry frame and of the deploy frame, when there are such.
+    pub expiry_frame: Option<usize>,
+    pub deploy_frame: Option<usize>,
 }
 
 /// An account as the pool reads it.
@@ -142,6 +160,102 @@ pub enum AdmitError<E> {
     Refused(#[from] Refusal),
     #[error("reading the state: {0}")]
     State(E),
+    #[error("simulating the validation prefix: {0}")]
+    Simulation(String),
+}
+
+/// A frame transaction the pool holds, as the payer rules read it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Pending {
+    pub hash: B256,
+    pub sender: Address,
+    pub nonce: u64,
+    pub payer: Address,
+    pub max_fee: U256,
+    pub max_priority_fee: U256,
+    /// The sum of the frames' value, which the sender pays.
+    pub value: U256,
+}
+
+impl Pending {
+    /// The row of a transaction whose payer is `payer`.
+    pub fn of(tx: &FrameTransaction, payer: Address) -> Self {
+        Self {
+            hash: tx.tx_hash(),
+            sender: tx.sender(),
+            nonce: Transaction::nonce(tx),
+            payer,
+            max_fee: tx.max_fee(),
+            max_priority_fee: tx.max_priority_fee(),
+            value: Transaction::value(tx),
+        }
+    }
+}
+
+/// Why a simulation of the validation prefix did not accept it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum SimFailure {
+    Refused(Refusal),
+    /// The simulation could not run.
+    Internal(String),
+}
+
+/// The simulation of a validation prefix (EIP-8141, "Validation Trace Rules"): it accepts a prefix that approves a payer without breaking a trace rule.
+pub trait Simulator {
+    fn simulate(&self, tx: &FrameTransaction, prefix: &Prefix) -> Result<(), SimFailure>;
+}
+
+/// What the pool admits against: the head, the chain's settings, the state, the simulator and the frame transactions the pool holds.
+pub struct Env<'a, S, M> {
+    pub head: Head,
+    pub settings: &'a ChainSettings,
+    pub chain_id: u64,
+    pub max_size: usize,
+    /// The percent by which a replacement must raise both fee fields.
+    pub price_bump: u128,
+    /// The node's own fee settings, and whether the transaction was sent to this node (as against received from a peer).
+    pub policy: FeePolicy,
+    pub local: bool,
+    pub state: &'a S,
+    pub sim: &'a M,
+    pub pending: &'a [Pending],
+}
+
+/// The pool's own fee settings, which reth's validator enforces for types 0 to 4 only.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct FeePolicy {
+    /// `--txpool.minimum-priority-fee`.
+    pub minimum_priority_fee: Option<u128>,
+    /// `--rpc.txfeecap` in wei (zero or none: no cap); it applies to a transaction sent to this node, as for the stock types.
+    pub fee_cap: Option<u128>,
+}
+
+/// The node's fee settings for a frame transaction: `max_priority_fee_per_gas` against the minimum, and `max_fee` (the most the transaction may pay) against the cap for a local one.
+pub fn check_fee_policy(tx: &FrameTransaction, policy: &FeePolicy, local: bool) -> Result<(), Refusal> {
+    if let Some(cap) = policy.fee_cap.filter(|cap| *cap != 0).filter(|_| local) {
+        let max_fee = tx.max_fee();
+        if max_fee > U256::from(cap) {
+            return Err(Refusal::ExceedsFeeCap { max_fee, cap });
+        }
+    }
+    if let Some(minimum) = policy.minimum_priority_fee {
+        let have = tx.max_priority_fee();
+        if have < U256::from(minimum) {
+            return Err(Refusal::PriorityFeeBelowMinimum { have, minimum });
+        }
+    }
+    Ok(())
+}
+
+/// `existing * (100 + bump) / 100`, rounded up (reth's own rule for the stock types).
+fn bumped(existing: U256, bump: u128) -> U256 {
+    (existing.saturating_mul(U256::from(100u128 + bump)) + U256::from(99)) / U256::from(100)
+}
+
+/// Whether `replacement` fails to raise both `max_fee` (the total) and `max_priority_fee_per_gas` by at least `bump` percent over `existing` (EIP-8141, "Replacement and
+/// Eviction"). The comparison is of the totals, not of reth's per-gas figure.
+pub fn replacement_underpriced(existing: (U256, U256), replacement: (U256, U256), bump: u128) -> bool {
+    replacement.0 < bumped(existing.0, bump) || replacement.1 < bumped(existing.1, bump)
 }
 
 /// The checks that read no state: the chain id, the static rules, the validation prefix and its declared gas, and the proof frames' claims, in that order. Before the
@@ -185,7 +299,9 @@ pub fn recognize_prefix(tx: &FrameTx<'_>) -> Result<Prefix, Refusal> {
         i += 1;
     }
     let mut expiry = None;
+    let mut expiry_frame = None;
     if frames.get(i).is_some_and(is_expiry) {
+        expiry_frame = Some(i);
         let data = frames[i].data;
         expiry = data.get(..EXPIRY_DATA_LENGTH).and_then(|d| <[u8; 8]>::try_from(d).ok()).map(u64::from_be_bytes);
         i += 1;
@@ -194,7 +310,9 @@ pub fn recognize_prefix(tx: &FrameTx<'_>) -> Result<Prefix, Refusal> {
         return Err(Refusal::Prefix(PrefixRule::ExpiryNotFirst));
     }
     let mut deploy = false;
+    let mut deploy_frame = None;
     if frames.get(i).is_some_and(|f| f.mode == Mode::Default) {
+        deploy_frame = Some(i);
         if frames[i].flags & ATOMIC_BATCH_FLAG != 0 {
             return Err(Refusal::Prefix(PrefixRule::AtomicInPrefix));
         }
@@ -228,12 +346,28 @@ pub fn recognize_prefix(tx: &FrameTx<'_>) -> Result<Prefix, Refusal> {
         return Err(Refusal::Prefix(PrefixRule::VerifyAfterPrefix));
     }
     let verify_gas = frames[..len].iter().fold(0u64, |sum, f| sum.saturating_add(f.exec_limit));
-    Ok(Prefix { shape, payer: Address::from(payer), len, verify_gas, expiry })
+    Ok(Prefix { shape, payer: Address::from(payer), len, verify_gas, expiry, expiry_frame, deploy_frame })
 }
 
-/// The whole of the pool's check: the size, the checks that read no state, then the block (gas limit, deadline, fees), and only then the state: the sender's next nonce
-/// (one pending transaction for a sender, so the nonce is the next one), the code the prefix needs, and the balances.
-pub fn admit<S: StateView>(tx: &FrameTransaction, head: Head, settings: &ChainSettings, chain_id: u64, max_size: usize, state: &S) -> Result<Admission, AdmitError<S::Error>> {
+/// What the frame transactions the pool holds (except `skip`) ask of an account's balance: the `max_fee` of those it pays for and the value of those it sends.
+fn demand(pending: &[Pending], account: Address, skip: Option<B256>) -> U256 {
+    pending.iter().filter(|p| Some(p.hash) != skip).fold(U256::ZERO, |sum, p| {
+        let mut sum = sum;
+        if p.payer == account {
+            sum = sum.saturating_add(p.max_fee);
+        }
+        if p.sender == account {
+            sum = sum.saturating_add(p.value);
+        }
+        sum
+    })
+}
+
+/// The whole of the pool's check, in the order of the EIP's acceptance algorithm: the size, the checks that read no state, the block (gas limit, deadline, fees), a replacement's
+/// price, the state (the sender's next nonce, the code the prefix needs, the balances), the simulation of the validation prefix, and the payers' exposure over the transactions the
+/// pool already holds.
+pub fn admit<S: StateView, M: Simulator>(tx: &FrameTransaction, env: &Env<'_, S, M>) -> Result<Admission, AdmitError<S::Error>> {
+    let Env { head, settings, chain_id, max_size, state, .. } = *env;
     let size = tx.as_bytes().len();
     if size > max_size {
         return Err(Refusal::Oversize { size, limit: max_size }.into());
@@ -254,7 +388,17 @@ pub fn admit<S: StateView>(tx: &FrameTransaction, head: Head, settings: &ChainSe
             Err(other) => Err(Refusal::Static(other)),
         }
     })?;
+    check_fee_policy(tx, &env.policy, env.local)?;
     let sender = tx.sender();
+    let hash = tx.tx_hash();
+    // The pool holds one pending transaction for a sender: one at the same nonce replaces it, if it raises both fee fields.
+    let replaced = env.pending.iter().find(|p| p.sender == sender && p.nonce == Transaction::nonce(tx) && p.hash != hash);
+    if let Some(old) = replaced {
+        if replacement_underpriced((old.max_fee, old.max_priority_fee), (max_fee, tx.max_priority_fee()), env.price_bump) {
+            return Err(Refusal::ReplacementUnderpriced { bump: env.price_bump }.into());
+        }
+    }
+    let skip = replaced.map(|p| p.hash);
     let sender_account = state.account(sender).map_err(AdmitError::State)?;
     if tx.nonce() != sender_account.nonce {
         return Err(Refusal::Nonce { have: tx.nonce(), want: sender_account.nonce }.into());
@@ -289,5 +433,51 @@ pub fn admit<S: StateView>(tx: &FrameTransaction, head: Head, settings: &ChainSe
             return Err(Refusal::SenderBalance { balance: sender_account.balance, cost: value }.into());
         }
     }
+    // The validation prefix runs, on the latest state, and must approve a payer without breaking a trace rule.
+    match env.sim.simulate(tx, &prefix) {
+        Ok(()) => {}
+        Err(SimFailure::Refused(refusal)) => return Err(refusal.into()),
+        Err(SimFailure::Internal(text)) => return Err(AdmitError::Simulation(text)),
+    }
+    // The payer's exposure: a paymaster (a payer with code that is not the sender) is used by one pending transaction at a time, and the pending transactions of every payer
+    // may not ask more of its balance than it holds.
+    if prefix.payer != sender && env.pending.iter().any(|p| Some(p.hash) != skip && p.hash != hash && p.payer == prefix.payer && p.sender != prefix.payer) {
+        return Err(Refusal::PayerBusy(prefix.payer).into());
+    }
+    let others: Vec<Pending> = env.pending.iter().filter(|p| p.hash != hash).copied().collect();
+    let mut asks = demand(&others, prefix.payer, skip).saturating_add(max_fee);
+    if prefix.payer == sender {
+        asks = asks.saturating_add(value);
+    }
+    if asks > payer_account.balance {
+        return Err(Refusal::Exposure { account: prefix.payer, balance: payer_account.balance, demand: asks }.into());
+    }
+    if prefix.payer != sender {
+        let asks = demand(&others, sender, skip).saturating_add(value);
+        if asks > sender_account.balance {
+            return Err(Refusal::Exposure { account: sender, balance: sender_account.balance, demand: asks }.into());
+        }
+    }
     Ok(Admission { prefix, anchors, sender_nonce: sender_account.nonce, sender_code_hash: sender_account.code_hash, payer_balance: payer_account.balance, sender_balance: sender_account.balance })
+}
+
+/// Which of `txs` (the frame transactions the pool holds, oldest first) no longer satisfy the pool's rules at the new head (EIP-8141, "Revalidation"): each is admitted again
+/// against the latest state and the ones kept before it, so that when a payer's balance fell, the oldest transactions stay and the later ones that it can no longer cover go.
+/// Returns the index of each transaction to remove with the rule that refuses it. A transaction whose check could not run (the state or the simulation failed) stays.
+pub fn revalidate<S: StateView, M: Simulator>(txs: &[FrameTransaction], env: &Env<'_, S, M>) -> Vec<(usize, Refusal)> {
+    let mut kept: Vec<Pending> = Vec::new();
+    let mut removed = Vec::new();
+    for (index, tx) in txs.iter().enumerate() {
+        let round = Env { head: env.head, settings: env.settings, chain_id: env.chain_id, max_size: env.max_size, price_bump: env.price_bump, policy: FeePolicy::default(), local: false, state: env.state, sim: env.sim, pending: &kept };
+        match admit(tx, &round) {
+            Ok(admission) => kept.push(Pending::of(tx, admission.prefix.payer)),
+            Err(AdmitError::Refused(refusal)) => removed.push((index, refusal)),
+            Err(_) => {
+                if let Ok(prefix) = tx.with_fields(recognize_prefix) {
+                    kept.push(Pending::of(tx, prefix.payer));
+                }
+            }
+        }
+    }
+    removed
 }
