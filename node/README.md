@@ -54,7 +54,8 @@ node builds none); and the evm2 JIT is refused at start (`--jit`), because jitte
    plain account at the head and in a block at `time87` minus one;
 6. a block at `time87`: every vector of the three addresses gives its word and its gas, a transaction in that block gets the answer of a valid ML-DSA-87 signature,
    and the same holds after a restart;
-7. a partial `ostiaMlDsa`, a `time87` without `base87`, a `base87` without `time87` and a `time87` below `time` each stop the node, and its log names the field.
+6b. `ostiaFrames` is added (its time above `time87`) and the node restarts on the old data (the head and the genesis hash are the same); a block before its time that is offered the ML-DSA-65 send of `tests/frame-send.json` holds no transaction; the block at its time holds the send, and the RPC's transaction, receipt and block, the sender's nonce and the app's storage are as the fixture says (the gas is this crate's own executor's), the same after a restart, from the database;
+7. a partial `ostiaMlDsa`, a `time87` without `base87`, a `base87` without `time87`, a `time87` below `time` and an `ostiaFrames` rule set that lacks a key each stop the node, and its log names the field.
 
 Every start in the test goes through `launch.sh` and `network/reth/check.sh`, which fails unless the node runs with peer discovery off and no peers.
 
