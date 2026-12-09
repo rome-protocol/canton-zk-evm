@@ -7,7 +7,8 @@ mod common;
 use alloy_primitives::{Address, U256};
 use common::*;
 use ostia_node::{chain_spec_settings, FrameEvmFactory};
-use reth_chainspec::{ChainSpec, Genesis};
+use alloy_genesis::Genesis;
+use reth_chainspec::ChainSpec;
 use serde_json::{json, Value};
 
 fn mldsa() -> Value {
