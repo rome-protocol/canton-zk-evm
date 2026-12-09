@@ -19,12 +19,14 @@ use ostia_node::{FrameTransaction, OstiaBlock};
 use serde_json::{json, Value};
 
 use super::{
-    common::{key65, key87, Signer, APP, CHAIN_ID, COINBASE, OTHER, SENDER, STORE},
+    common::{key65, key87, Signer, APP, COINBASE, OTHER, SENDER, STORE},
     config_for,
     fixture::{world_root, Acct, World},
     execute,
 };
 
+/// The chain id of the EELS fixtures, so that the zkVM runs of every folder share the ELFs of two chain configs.
+const CHAIN_ID: u64 = 1;
 const BLOCK_TIME: u64 = 1_000_000;
 const TRANSITION: u64 = 15_000;
 const BASE_FEE: u64 = 7;

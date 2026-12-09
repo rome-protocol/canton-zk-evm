@@ -140,8 +140,9 @@ fn write_zisk(z: ZiskCase<'_>) {
     writeln!(index, "{name}\t{}\t{}\t{}", z.config, z.expect, z.id).unwrap();
 }
 
-fn config_name(frames: u64) -> String {
-    format!("frames-at-{frames}")
+/// The name of a chain config: the chain id and the time of the first rule set, which are all that differs between the fixtures'.
+fn config_name(chain_id: u64, frames: u64) -> String {
+    format!("chain-{chain_id}-frames-at-{frames}")
 }
 
 /// The expectation line of a block for the zkVM run: the rule it must be refused for, or the hash it must commit to.
@@ -196,7 +197,7 @@ fn replay_chain(c: &ChainCase, t: &mut Tally) {
         let want = block.header.hash_slow();
         write_zisk(ZiskCase {
             id: &id,
-            config: &config_name(frames),
+            config: &config_name(c.chain_id, frames),
             chain_id: c.chain_id,
             frames,
             block: &block,
@@ -334,7 +335,7 @@ fn replay_state(c: &StateCase, t: &mut Tally) {
         Expect::Valid { .. } => (None, None),
         Expect::Invalid { exception, rule } => (Some(exception.as_str()), rule.as_deref()),
     };
-    write_zisk(ZiskCase { id: &c.id, config: &config_name(frames), chain_id: c.chain_id, frames, block: &block, witness: &witness, expect: zisk_expect(exception, rule, want) });
+    write_zisk(ZiskCase { id: &c.id, config: &config_name(c.chain_id, frames), chain_id: c.chain_id, frames, block: &block, witness: &witness, expect: zisk_expect(exception, rule, want) });
     let result = run_block(block, witness, &config);
     match (&c.expect, result) {
         (Expect::Valid { .. }, Ok((got, _))) if got == want => t.pass(),
