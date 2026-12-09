@@ -143,7 +143,7 @@ fn the_pure_context_halts_the_instructions_that_read_the_call_the_chain_or_other
 fn an_active_precompile_a_delegation_and_a_short_limit_are_not_verifiers() {
     let mut c = plain_chain();
     // 0x04 is the identity precompile: it succeeds on any input, which is why it is refused.
-    assert_eq!(c.run(&tx_with(proof_frame_to(addr(4), 100_000, [0; 32]))).unwrap_err(), "ClaimFailed");
+    assert_eq!(c.run(&tx_with(proof_frame_to(Address::with_last_byte(4), 100_000, [0; 32]))).unwrap_err(), "ClaimFailed");
     // A delegation indicator can change.
     c.account(addr(0x62), 1, 0, &[STOP]);
     c.delegated(addr(0x66), addr(0x62), 0);

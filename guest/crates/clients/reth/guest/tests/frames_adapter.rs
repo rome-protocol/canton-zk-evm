@@ -602,7 +602,7 @@ fn the_transactions_hash_is_the_eips_and_not_the_hash_of_its_bytes() {
 fn a_frame_to_an_active_precompile_runs_it_as_a_call_would() {
     let mut c = plain_chain();
     // The identity precompile (0x04): warm from the start (100), and 15 + 3 per word for a 3-byte input.
-    let out = c.run(&tx(vec![F::new(Mode::Sender, 0, Some(addr(4)), 10_000, &[1, 2, 3])])).unwrap();
+    let out = c.run(&tx(vec![F::new(Mode::Sender, 0, Some(Address::with_last_byte(4)), 10_000, &[1, 2, 3])])).unwrap();
     assert_eq!(used(&out)[1], (1, ENTRY + 15 + 3));
 }
 
@@ -662,5 +662,5 @@ fn a_contract_created_in_one_frame_and_destroyed_in_a_later_one_is_deleted_but_a
     assert!(!exists(&mut c, young), "created in this transaction, in an earlier frame: EIP-6780 lets it go");
     assert!(exists(&mut c, addr(0x81)), "created before: it stays, and its balance has moved");
     assert_eq!(c.balance(addr(0x81)), U256::ZERO);
-    assert_eq!(c.balance(addr(0xee)), U256::from(5));
+    assert_eq!(c.balance(Address::with_last_byte(0xee)), U256::from(5));
 }
