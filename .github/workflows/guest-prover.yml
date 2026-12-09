@@ -75,10 +75,10 @@ jobs:
             protobuf-compiler uuid-dev libgrpc++-dev libsecp256k1-dev libsodium-dev libpqxx-dev nasm libopenmpi-dev openmpi-bin openmpi-common \
             libclang-dev clang pkg-config libssl-dev
         working-directory: .
-      - name: The input tool starts from the guest's lock file, as make-input.sh does
-        run: cp ../../guest/bin/guests/stateless-validator-reth/Cargo.lock Cargo.lock
+      - name: The tool's own lock file follows the guest's lock and PINS (the check make-input.sh runs first)
+        run: ../check-make-input-lock.sh
       - name: The tool's bytes for a block of types 0 to 4, a block with a frame transaction and a block of both are the guest's pinned bytes; the reading of the block file (native tests of the tool)
-        run: cargo test
+        run: cargo test --locked
 
   shellcheck:
     runs-on: ubuntu-latest

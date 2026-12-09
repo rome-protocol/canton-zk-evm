@@ -7,8 +7,11 @@ license = "Apache-2.0"
 publish = false
 
 # Its own workspace. It builds against the guest crate (guest/crates/clients/reth/guest) by path, so that the block it reads, the keys it pairs with
-# the transactions and the bytes it writes are the guest's own types, and it starts from the guest's lock file (make-input.sh copies it), so that every
-# shared dependency has the version the guest has.
+# the transactions and the bytes it writes are the guest's own types. Its Cargo.lock is tracked and the tool is built with `--locked`, so the versions it
+# is built with do not depend on the machine or the day. The lock was made from a copy of the guest's lock, and prover/check-make-input-lock.sh (run by
+# make-input.sh before the build, and by CI) holds it to two things: a package both locks have is at a version the guest's lock has (apart from the few
+# the ZisK SDK's own tree moves, named in that script), and zisk-sdk is the ZISK_VERSION of PINS, which is why its requirement below is exact. To change
+# it: edit this file, run `cargo update` or `cargo metadata` here, and run the check script.
 [workspace]
 
 [dependencies]
@@ -20,7 +23,7 @@ alloy-rlp = "0.3"
 alloy-rpc-types-debug = "2.0.0"
 alloy-rpc-types-eth = "2.0.0"
 serde_json = "1"
-zisk-sdk = "1.4.0-alpha"
+zisk-sdk = "=1.4.0-alpha"
 guest-reth = { path = "../../guest/crates/clients/reth/guest" }
 
 [dev-dependencies]
