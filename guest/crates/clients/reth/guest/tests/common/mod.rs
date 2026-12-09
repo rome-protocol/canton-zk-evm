@@ -367,3 +367,98 @@ pub fn account_code(level: Level, key_hash: B256) -> Vec<u8> {
 pub fn sstore(slot: u8, value: u8) -> Vec<u8> {
     vec![0x60, value, 0x60, slot, 0x55, 0x00]
 }
+
+/// A tiny assembler.
+#[derive(Clone, Default)]
+pub struct Asm(pub Vec<u8>);
+
+pub const STOP: u8 = 0x00;
+pub const SSTORE: u8 = 0x55;
+pub const SLOAD: u8 = 0x54;
+pub const TSTORE: u8 = 0x5d;
+pub const TLOAD: u8 = 0x5c;
+pub const CALL: u8 = 0xf1;
+pub const DELEGATECALL: u8 = 0xf4;
+pub const STATICCALL: u8 = 0xfa;
+pub const REVERT: u8 = 0xfd;
+pub const INVALID: u8 = 0xfe;
+pub const POP: u8 = 0x50;
+pub const ORIGIN: u8 = 0x32;
+pub const GASPRICE: u8 = 0x3a;
+pub const BALANCE: u8 = 0x31;
+pub const LOG0: u8 = 0xa0;
+pub const APPROVE: u8 = 0xaa;
+pub const TXPARAM: u8 = 0xb0;
+pub const FRAMEDATALOAD: u8 = 0xb1;
+pub const FRAMEDATACOPY: u8 = 0xb2;
+pub const FRAMEPARAM: u8 = 0xb3;
+pub const HASCLAIM: u8 = 0xb4;
+pub const ISZERO: u8 = 0x15;
+pub const MLOAD: u8 = 0x51;
+pub const MSTORE: u8 = 0x52;
+pub const ADDRESS: u8 = 0x30;
+pub const CALLVALUE: u8 = 0x34;
+pub const GAS: u8 = 0x5a;
+pub const SELFBALANCE: u8 = 0x47;
+pub const CALLER: u8 = 0x33;
+pub const SELFDESTRUCT: u8 = 0xff;
+pub const BLOBHASH: u8 = 0x49;
+
+impl Asm {
+    pub fn new() -> Self {
+        Self(vec![])
+    }
+
+    pub fn op(mut self, b: u8) -> Self {
+        self.0.push(b);
+        self
+    }
+
+    pub fn p1(mut self, v: u8) -> Self {
+        self.0.extend_from_slice(&[0x60, v]);
+        self
+    }
+
+    pub fn p2(mut self, v: u16) -> Self {
+        self.0.push(0x61);
+        self.0.extend_from_slice(&v.to_be_bytes());
+        self
+    }
+
+    pub fn addr(mut self, a: Address) -> Self {
+        self.0.push(0x73);
+        self.0.extend_from_slice(a.as_slice());
+        self
+    }
+
+    pub fn p32(mut self, w: &[u8; 32]) -> Self {
+        self.0.push(0x7f);
+        self.0.extend_from_slice(w);
+        self
+    }
+
+    /// Stores the value on top of the stack in `slot`.
+    pub fn store(self, slot: u8) -> Self {
+        self.p1(slot).op(SSTORE)
+    }
+
+    pub fn code(self) -> Vec<u8> {
+        self.0
+    }
+}
+
+/// An account that approves a VERIFY frame unconditionally, with the scope its flags allow (the test-only variant of the design's account
+/// that approves with no claim).
+pub fn approve_all() -> Vec<u8> {
+    Asm::new().p1(6).p1(0x0a).op(TXPARAM).op(FRAMEPARAM).p1(0).p1(0).op(APPROVE).code()
+}
+
+/// A world with the no-claim account at `addr(SENDER)` and a bare chain around it.
+pub fn plain_chain() -> Chain {
+    let mut c = Chain::new();
+    c.account(addr(0x51), 1, 10u128.pow(18), &approve_all());
+    c
+}
+
+pub const ENTRY: u64 = 100; // a warm access
+pub const COLD: u64 = 2_600; // a cold account access
