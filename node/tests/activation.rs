@@ -101,7 +101,7 @@ fn every_config_error_of_ostia_frames_stops_the_node_and_names_the_field() {
         ("more rule sets than the node holds", mldsa(), json!([rule_set(1, 10), rule_set(2, 20), rule_set(3, 30), rule_set(4, 40), rule_set(5, 50)]), "TooManyRuleSets"),
         ("a revision the node does not know", mldsa(), json!([rule_set(2, 1000)]), "UnknownRev(2)"),
         ("revisions that do not rise", mldsa(), json!([rule_set(1, 1000), rule_set(1, 2000)]), "RevNotIncreasing"),
-        ("times that do not rise", mldsa(), json!([rule_set(1, 1000), rule_set(2, 1000)]), "TimeNotIncreasing"),
+        // TimeNotIncreasing is not reachable while rev 1 is the only revision the core crate knows: the revision check comes first.
         ("no ostiaMlDsa", Value::Null, json!([rule_set(1, 1000)]), "NeedsMlDsa"),
         ("an ostiaMlDsa with no ML-DSA-87", json!({"time": 0, "base44": 39168, "base65": 65720, "perWord": 42}), json!([rule_set(1, 1000)]), "NeedsMlDsa"),
         ("a start before ostiaMlDsa.time", json!({"time": 5000, "base44": 39168, "base65": 65720, "perWord": 42, "time87": 5000, "base87": 112000}), json!([rule_set(1, 1000)]), "StartsBeforeMlDsaTime"),
