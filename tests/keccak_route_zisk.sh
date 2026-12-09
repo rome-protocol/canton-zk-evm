@@ -115,7 +115,7 @@ echo "suite: the plain and the routed build give identical public output (and ea
 
 # ---- 3. the cost of one check ----
 if [ $MEASURE = 1 ]; then
-  echo "level,msg_bytes,build,cost_units_per_check"
+  { echo "level,msg_bytes,build,cost_units_per_check"
   for kind in routed plain; do
     elf=$OUT/$kind/guest/keccak-route/$ELF_DIR/keccak-route-guest
     for addr in 0x12 0x13 0x14; do
@@ -128,7 +128,7 @@ if [ $MEASURE = 1 ]; then
         echo "$((0x${addr#0x} == 18 ? 44 : 0x${addr#0x} == 19 ? 65 : 87)),$len,$kind,$(( (t10 - t0) / 10 ))"
       done
     done
-  done | tee "$OUT/measure.csv"
+  done; } | tee "$OUT/measure.csv"
   # the measurement of the gas decision (accelerator on, ML-DSA-44 -65 -87 at 0 B and 32 B), within 1 %
   python3 - "$OUT/measure.csv" <<'PY'
 import csv, sys
