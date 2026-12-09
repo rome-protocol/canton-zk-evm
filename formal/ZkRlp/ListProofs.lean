@@ -248,12 +248,8 @@ theorem list_enc (xs : List Item) (b : Slice Std.U8) (hb : bs b.val = enc (.list
   refine WP.spec_bind hloop ?_
   rintro ⟨items, ok1⟩ ⟨hok, hviews⟩
   simp only at hok hviews
-  simp only [hok, if_true, WP.spec_ok]
-  first
-    | exact ⟨items, rfl, hviews⟩
-    | exact hviews
-    | (simp; exact hviews)
-    | (trace_state; sorry)
+  simp only [hok, if_true]
+  exact (WP.spec_ok (some items)).mpr ⟨items, rfl, hviews⟩
 
 theorem list_not_a_list (x : Item) (hf : Fits x) (hx : isList x = false) (b : Slice Std.U8) (rest : List Nat)
     (hb : bs b.val = enc x ++ rest) : rlp.list b ⦃ r => r = none ⦄ := by
@@ -306,10 +302,17 @@ theorem list_inside (b : Slice Std.U8) :
         simp only at hitems
         by_cases hok : ok1 = true
         · simp only [hok, if_true]
-          refine WP.spec_mono (WP.spec_ok (some items) _ |>.mpr ?_) (fun r hr => hr)
-          sorry
+          refine (WP.spec_ok (some items)).mpr ?_
+          intro v hv
+          cases hv
+          have := hitems hok
+          refine ⟨⟨f, hf1, hf2⟩, fun it hit => ?_, this.2⟩
+          have h := this.1 it hit
+          exact ⟨h.1, h.2.1, by omega, h.2.2.2.2⟩
         · simp only [hok, Bool.false_eq_true, if_false]
-          sorry
+          refine (WP.spec_ok none).mpr ?_
+          intro v hv
+          cases hv
     · simp only [hil, Bool.false_eq_true, if_false, WP.spec_ok]
       simp
 

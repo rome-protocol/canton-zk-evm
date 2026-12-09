@@ -28,12 +28,43 @@ theorem nibble_of_spec (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (i d : Std.
   step as ⟨x, hx⟩
   simp [bs, hx, List.getElem?_map, List.getElem?_eq_getElem hd']
 
+theorem packNibbles_append_pair : ∀ (xs : List Nat) (a b : Nat), xs.length % 2 = 0 → packNibbles (xs ++ [a, b]) = packNibbles xs ++ [16 * a + b]
+  | [], a, b, _ => by simp [packNibbles]
+  | [x], a, b, h => by simp at h
+  | x :: y :: t, a, b, h => by
+    simp only [List.cons_append, packNibbles]
+    rw [packNibbles_append_pair t a b (by simpa using h)]
+    simp
+
+theorem hex_prefix_loop_spec (path : Slice Std.U8) (hn : ∀ x ∈ bs path.val, x < 16)
+    (i0 : Nat) (hpar : (path.length - i0) % 2 = 0) (hi0l : i0 ≤ path.length) (hd : Nat)
+    (out : alloc.vec.Vec Std.U8) (i : Std.Usize) (hi : i0 ≤ i.val) (hil : i.val ≤ path.length) (hipar : (i.val - i0) % 2 = 0)
+    (hlen : out.length ≤ path.length + 1)
+    (ho : bs out.val = hd :: packNibbles (((bs path.val).drop i0).take (i.val - i0))) :
+    trie.hex_prefix_loop path out i ⦃ r => bs r.val = hd :: packNibbles ((bs path.val).drop i0) ⦄ := by
+  unfold trie.hex_prefix_loop
+  apply loop.spec_decr_nat (fun x : (alloc.vec.Vec Std.U8) × Std.Usize => path.length - x.2.val)
+    (fun x => i0 ≤ x.2.val ∧ x.2.val ≤ path.length ∧ (x.2.val - i0) % 2 = 0 ∧ x.1.length ≤ path.length + 1 ∧
+      bs x.1.val = hd :: packNibbles (((bs path.val).drop i0).take (x.2.val - i0)))
+  · rintro ⟨o, j⟩ ⟨hj0, hjl, hjp, holen, hoj⟩
+    simp only at hj0 hjl hjp holen hoj
+    unfold trie.hex_prefix_loop.body
+    trace_state
+    sorry
+  · exact ⟨hi, hil, hipar, hlen, ho⟩
+
 theorem hex_prefix_spec (path : Slice Std.U8) (leaf : Bool) (hp : path.length ≤ 100) (hn : ∀ x ∈ bs path.val, x < 16) :
     trie.hex_prefix path leaf ⦃ r => bs r.val = hexPrefix leaf (bs path.val) ⦄ := by
   unfold trie.hex_prefix
-  step*
-  trace_state
-  all_goals sorry
+  cases leaf
+  · simp only [Bool.false_eq_true, if_false]
+    step*
+    trace_state
+    all_goals sorry
+  · simp only [if_true]
+    step*
+    trace_state
+    all_goals sorry
 
 theorem reference_spec {K : Type} (KI : Keccak K) (kc : List Nat → List Nat)
     (hk : ∀ s : Slice Std.U8, ∃ a, KI.keccak s = ok a ∧ bs a.val = kc (bs s.val)) (encoded : alloc.vec.Vec Std.U8) :
@@ -41,7 +72,8 @@ theorem reference_spec {K : Type} (KI : Keccak K) (kc : List Nat → List Nat)
   unfold trie.reference
   by_cases hlt : encoded.length < 32
   · have h : alloc.vec.Vec.len encoded < 32#usize := by simp [UScalar.lt_equiv, hlt]
-    simp only [h, if_true, WP.spec_ok]
+    simp only [h, if_true]
+    refine (WP.spec_ok encoded).mpr ?_
     simp [ref, bs, hlt]
   · have h : ¬ alloc.vec.Vec.len encoded < 32#usize := by simp [UScalar.lt_equiv, hlt]
     simp only [h, if_false]
@@ -61,6 +93,7 @@ theorem group_of_spec (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (idxs : allo
   · rintro ⟨g, j⟩ ⟨hj, hg⟩
     simp only at hj hg
     unfold trie.group_of_loop.body
+    dsimp only
     trace_state
     sorry
   · simp

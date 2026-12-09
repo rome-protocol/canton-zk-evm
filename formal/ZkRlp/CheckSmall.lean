@@ -51,8 +51,7 @@ theorem number_loop_spec (b : Slice Std.U8) (stop : Std.Usize) (hstop : stop.val
         have hl : (((bs b.val).drop j0).take (k.val - j0)).length = k.val - j0 := by simp [bs]; omega
         rw [hl] at this
         exact this
-      trace_state
-      have h256 : 256 ^ (k.val - j0) ≤ 256 ^ 7 := Nat.pow_le_pow_right (by norm_num) (by omega)
+      have h256 : 256 ^ (k.val - j0) ≤ 256 ^ 7 := Nat.pow_le_pow_right (n := 256) (by norm_num) (show k.val - j0 ≤ 7 by omega)
       have hmul : m.val * 256 + 255 ≤ Std.U64.max := by
         have h1 : (256 ^ 7 : Nat) * 256 = 2 ^ 64 := by norm_num
         have h2 : m.val * 256 + 255 < 2 ^ 64 := by nlinarith
