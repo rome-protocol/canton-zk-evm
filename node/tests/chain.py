@@ -17,6 +17,8 @@
   pool-check <state>              the node's pool takes a type 2 transaction of the funded key (eth_sendRawTransaction answers its hash, and the transaction is pending), and
                                   refuses the fixture's type 0x06 transaction (its bytes are not a pooled transaction) with an error.
   frame-check                     the same RPC checks again at the latest block, which is where the node reads the transaction and its receipt from the database.
+  config-check                    eth_config (EIP-7910) answers: the fork configuration at the head, with the chain's id and a fork id (reth's own add-ons serve it; a node
+                                  without it answers "method not found").
   call <block> <calldata-hex>     eth_call of the probe at a block ('latest' or a number); prints the four words as hex, one per line.
   vectors <file> active|active87|inactive
                                   replays a vectors file (the core crate's) through the probe at the latest block. active: every vector of 0x12 and 0x13 gives its
@@ -195,6 +197,15 @@ def frame_check() -> None:
     print(f"ok: the frame transaction {f['txHash']} in block {int(receipt['blockNumber'], 16)}: type 0x6, payer {receipt['payer']}, {len(receipt['frameReceipts'])} frames, gas {int(receipt['cumulativeGasUsed'], 16)}")
 
 
+def config_check() -> None:
+    """eth_config answers, with the chain's id and a fork id at the head."""
+    config = mb.rpc_http(HTTP, "eth_config", [])
+    current = config["current"]
+    assert current["chainId"] == mb.rpc_http(HTTP, "eth_chainId", []), config
+    assert current["forkId"].startswith("0x"), config
+    print(f"ok: eth_config answers, chain {int(current['chainId'], 16)}, fork id {current['forkId']}")
+
+
 def frame_block(state: Path, time: int, expect: int) -> None:
     payload = import_block(state, time, [FIXTURE["raw"]])
     assert len(payload["transactions"]) == expect, f"the block holds {len(payload['transactions'])} transaction(s), expected {expect}"
@@ -271,6 +282,8 @@ if __name__ == "__main__":
         pool_check(Path(a[1]))
     elif a[:1] == ["frame-check"]:
         frame_check()
+    elif a[:1] == ["config-check"]:
+        config_check()
     elif a[:1] == ["drop-key"]:
         drop_key(Path(a[1]), a[2])
     elif a[:1] == ["build"]:

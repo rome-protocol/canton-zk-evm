@@ -18,6 +18,7 @@
 #      send (a type 0x06 transaction through the test account, tests/frame-send.json) holds no transaction; a block at TF holds it, and the RPC's transaction, receipt
 #      (type 0x6, the payer, the frames' own receipts, the cumulative gas the node's own executor gives) and block, the sender's nonce and the app's storage are as
 #      expected; the same after a restart, from the database.
+#   6c. eth_config (EIP-7910) answers on the image, as it does on reth's own.
 #   7. a genesis with a partial ostiaMlDsa, with time87 and no base87, with base87 and no time87, with time87 below time, or with an ostiaFrames rule set that lacks a
 #      key, stops the node at its start.
 # Every start goes through launch.sh and network/reth/check.sh, which fails unless the node runs with peer discovery off and no peers (the flags of the hard rule).
@@ -153,6 +154,8 @@ CZE_STATE_DIR=$STATE/reth "$WORK/repo/network/reth/stop.sh" --keep-data
 launch CZE_RESUME=1
 chain frame-check
 chain vectors "$VECTORS" active87
+echo "--- 6c. eth_config answers"
+chain config-check
 
 # A genesis the node must refuse at its start: the file is edited, the node is started on it and must stop, naming the field (ostiaMlDsa unless a second argument says another).
 refused() { # what the genesis has, the field the node's stop names
