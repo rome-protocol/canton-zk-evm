@@ -450,7 +450,7 @@ impl Crypto for Test {
 
     fn mldsa(&self, v: Verifier, _pk: &[u8], sig: &[u8], msg: &Word) -> bool {
         let level = if v == Verifier::MlDsa87 { 1 } else { 0 };
-        (sig.first().copied().unwrap_or(0) as u32 + msg[0] as u32 + level) % 2 == 0
+        (sig.first().copied().unwrap_or(0) as u32 + msg[0] as u32 + level).is_multiple_of(2)
     }
 }
 
