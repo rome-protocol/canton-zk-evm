@@ -33,11 +33,15 @@ pub fn to_state(w: &World) -> State {
     w.iter().map(|(a, x)| (*a, Acct { nonce: x.nonce, balance: x.balance, code: x.code.clone(), storage: x.storage.clone() })).collect()
 }
 
-/// The chain config the fixture's network needs: the guest's, with the fixture's chain id, the ML-DSA settings from time 0, and the first
-/// frame rule set at the fixture's time.
+/// The chain config the fixture's network needs: the guest's, with the fixture's chain id, the ML-DSA settings (`0x12` and `0x13` from time 0, and
+/// `0x14` from `time87`, which is the fixture's time: `0x14` comes with the first rule set) and the first frame rule set at the fixture's time.
 pub fn config_for(chain_id: u64, frames: u64) -> alloy_genesis::ChainConfig {
     let mut c = block::chain_config(frames);
     c.chain_id = chain_id;
+    c.extra_fields.insert(
+        "ostiaMlDsa".into(),
+        serde_json::json!({ "time": 0, "base44": 39168, "base65": 65720, "perWord": 42, "time87": frames, "base87": 112000 }),
+    );
     c
 }
 
@@ -244,37 +248,11 @@ fn replay_chain(c: &ChainCase, t: &mut Tally) {
     }
 }
 
-/// A state test as a block: the parent holds the pre-state, the header the roots the fixture gives (the state root, the receipts root of
-/// the receipt's bytes, the gas and the bloom), the base fee and the gas limit of its environment; refused cases carry the pre-state's
-/// root, no receipts and no gas, since nothing in them can change.
-fn replay_state(c: &StateCase, t: &mut Tally) {
-    let Some(frames) = frames_time(&c.network) else {
-        t.skip(&c.id, format!("the network {} is not one this repository runs", c.network));
-        return;
-    };
-    if c.env.timestamp == 0 || c.env.number == 0 {
-        t.skip(&c.id, "a state test at time 0 or block 0 has no parent block to build");
-        return;
-    }
-    let config = config_for(c.chain_id, frames);
-    let state = to_state(&c.pre);
-    let (pre_root, nodes, codes) = root_and_witness_nodes(&state);
-    let tx = match OstiaTx::decode_2718_exact(&c.tx) {
-        Ok(tx) => tx,
-        Err(e) => {
-            // A transaction that does not decode at all: the block cannot hold it. It is refused by the decoder's rule, which the case's
-            // class (and its `expectRule`) must allow.
-            match (&c.expect, decode_rule(&c.tx)) {
-                (Expect::Invalid { exception, rule }, Some(name)) => match check_rule(&name, exception, rule.as_deref()) {
-                    Ok(()) => t.pass(),
-                    Err(why) => t.fail(&c.id, format!("{why}: {e}")),
-                },
-                (Expect::Invalid { .. }, None) => t.fail(&c.id, format!("the transaction does not decode ({e}) but the core crate's decoder reads it")),
-                (Expect::Valid { .. }, _) => t.fail(&c.id, format!("the transaction does not decode: {e}")),
-            }
-            return;
-        }
-    };
+/// A state test's transaction as a block with the witness of its pre-state: the parent holds the pre-state, the header the roots the fixture gives
+/// (the state root, the receipts root of the receipt's bytes, the gas and the bloom), the base fee and the gas limit of its environment. The hash is the one
+/// the guest must commit to when the case is valid.
+fn state_block(c: &StateCase, tx: OstiaTx) -> (OstiaBlock, alloy_rpc_types_debug::ExecutionWitness, B256) {
+    let (pre_root, nodes, codes) = root_and_witness_nodes(&to_state(&c.pre));
     let parent = Header {
         number: c.env.number - 1,
         gas_limit: c.env.gas_limit,
@@ -331,6 +309,39 @@ fn replay_state(c: &StateCase, t: &mut Tally) {
         keys: vec![],
         headers: vec![alloy_primitives::Bytes::from(alloy_rlp::encode(&parent))],
     };
+    (block, witness, want)
+}
+
+/// A state test as a block: the parent holds the pre-state, the header the roots the fixture gives (the state root, the receipts root of
+/// the receipt's bytes, the gas and the bloom), the base fee and the gas limit of its environment; refused cases carry the pre-state's
+/// root, no receipts and no gas, since nothing in them can change.
+fn replay_state(c: &StateCase, t: &mut Tally) {
+    let Some(frames) = frames_time(&c.network) else {
+        t.skip(&c.id, format!("the network {} is not one this repository runs", c.network));
+        return;
+    };
+    if c.env.timestamp == 0 || c.env.number == 0 {
+        t.skip(&c.id, "a state test at time 0 or block 0 has no parent block to build");
+        return;
+    }
+    let config = config_for(c.chain_id, frames);
+    let tx = match OstiaTx::decode_2718_exact(&c.tx) {
+        Ok(tx) => tx,
+        Err(e) => {
+            // A transaction that does not decode at all: the block cannot hold it. It is refused by the decoder's rule, which the case's
+            // class (and its `expectRule`) must allow.
+            match (&c.expect, decode_rule(&c.tx)) {
+                (Expect::Invalid { exception, rule }, Some(name)) => match check_rule(&name, exception, rule.as_deref()) {
+                    Ok(()) => t.pass(),
+                    Err(why) => t.fail(&c.id, format!("{why}: {e}")),
+                },
+                (Expect::Invalid { .. }, None) => t.fail(&c.id, format!("the transaction does not decode ({e}) but the core crate's decoder reads it")),
+                (Expect::Valid { .. }, _) => t.fail(&c.id, format!("the transaction does not decode: {e}")),
+            }
+            return;
+        }
+    };
+    let (block, witness, want) = state_block(c, tx);
     let (exception, rule) = match &c.expect {
         Expect::Valid { .. } => (None, None),
         Expect::Invalid { exception, rule } => (Some(exception.as_str()), rule.as_deref()),
@@ -487,29 +498,63 @@ fn a_refusal_must_be_for_the_rule_of_the_case() {
     assert_eq!(replays(&s).failed.len(), 1, "an unmapped class");
 }
 
-/// The control of 5.5 item 8 that tells a refusal for a rule from a refusal for a missing witness node: a valid block whose witness lacks
-/// the root node of the state is refused, and not for a rule of any transaction; so a case that names a rule cannot pass on it.
+/// The control of 5.5 item 8 that tells a refusal for a rule from a refusal for a missing witness node. It takes a block exactly as the replay builds
+/// it, and shows that the block is accepted with its whole witness (the twin); then it drops each node of the witness in turn. The nodes that the block's
+/// execution reads (the root, and the accounts and storage its frames touch) each make the guest refuse the block, and none of those refusals is a rule of
+/// a transaction: so a case that names a rule cannot pass on a missing node. Returns the nodes whose absence the guest refused, with the text of each.
+fn refusals_without_a_node(
+    block: &OstiaBlock,
+    witness: &alloy_rpc_types_debug::ExecutionWitness,
+    config: &alloy_genesis::ChainConfig,
+    want: B256,
+) -> Vec<(usize, String)> {
+    let (got, _) = run_block(block.clone(), witness.clone(), config).expect("the twin: the block with its whole witness");
+    assert_eq!(got, want, "the twin is accepted with the block's hash");
+    let mut refused = vec![];
+    for i in 0..witness.state.len() {
+        let mut cut = witness.clone();
+        cut.state.remove(i);
+        match run_block(block.clone(), cut, config) {
+            Ok((hash, _)) => assert_eq!(hash, want, "a block that needs no node {i} is the same block"),
+            Err(e) => refused.push((i, e)),
+        }
+    }
+    for (i, e) in &refused {
+        assert!(rule_of(e).is_none(), "the refusal without the witness node {i} names a rule of a transaction: {e}");
+        for rule in [None, Some("ClaimFailed"), Some("NoPayer")] {
+            assert!(check_refusal(e, "TransactionException.TYPE_6_INVALID_FRAME_EXECUTION", rule).is_err(), "{e}");
+        }
+    }
+    refused
+}
+
 #[test]
 fn a_missing_witness_node_is_not_a_rule_refusal() {
+    // A state test of the sample: the block as `replay_state` builds it.
     let s = sample_state(is_valid);
     let config = config_for(s.chain_id, frames_time(&s.network).unwrap());
-    let state = to_state(&s.pre);
-    let (root, mut nodes, codes) = root_and_witness_nodes(&state);
-    // The twin: the same block with the whole witness is accepted.
-    let t = replays(&s);
-    assert!(t.failed.is_empty() && t.ok == 1, "the twin: {t:?}");
+    let (block, witness, want) = state_block(&s, OstiaTx::decode_2718_exact(&s.tx).unwrap());
+    let refused = refusals_without_a_node(&block, &witness, &config, want);
+    // The root of the state, and at least one node that only the frames' execution reads.
+    let (pre_root, _, _) = root_and_witness_nodes(&to_state(&s.pre));
+    assert!(refused.iter().any(|(i, _)| alloy_primitives::keccak256(&witness.state[*i]) == pre_root), "the root of the state is needed");
+    assert!(refused.len() >= 2, "a frame reads a node besides the root: {} refused of {}", refused.len(), witness.state.len());
 
-    // Build the block the way `replay_state` does, then drop the root node of the witness.
-    nodes.retain(|n| alloy_primitives::keccak256(n) != root);
-    let parent_header = Header { state_root: root, number: s.env.number - 1, timestamp: s.env.timestamp - 1, ..Default::default() };
-    let block = OstiaBlock {
-        header: Header { parent_hash: parent_header.hash_slow(), number: s.env.number, timestamp: s.env.timestamp, ..Default::default() },
-        body: BlockBody { transactions: vec![OstiaTx::decode_2718_exact(&s.tx).unwrap()], ommers: vec![], withdrawals: Some(Default::default()) },
-    };
-    let witness = alloy_rpc_types_debug::ExecutionWitness { state: nodes, codes, keys: vec![], headers: vec![Bytes::from(alloy_rlp::encode(&parent_header))] };
-    let e = run_block(block, witness, &config).expect_err("a block without the root of its state");
-    assert!(rule_of(&e).is_none(), "the refusal names a rule of a transaction: {e}");
-    for rule in [None, Some("ClaimFailed")] {
-        assert!(check_refusal(&e, "TransactionException.TYPE_6_INVALID_FRAME_EXECUTION", rule).is_err(), "{e}");
-    }
+    // A block of `blocks/` (the node's valid block at the first level), as `replay_chain` builds the witness of its first block.
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../../../tests/frames/conformance/blocks");
+    let chain = load_dir(&dir)
+        .into_iter()
+        .find_map(|c| match c {
+            Case::Chain(c) if c.id.contains("valid-65") => Some(c),
+            _ => None,
+        })
+        .expect("the valid block of blocks/");
+    let config = config_for(chain.chain_id, frames_time(&chain.network).unwrap());
+    let (_, nodes, codes) = root_and_witness_nodes(&to_state(&chain.pre));
+    let genesis = decode_block(&chain.genesis_rlp).expect("the genesis block").header;
+    let witness = alloy_rpc_types_debug::ExecutionWitness { state: nodes, codes, keys: vec![], headers: vec![Bytes::from(alloy_rlp::encode(&genesis))] };
+    let block = decode_block(&chain.blocks[0].rlp).expect("the block");
+    let want = block.header.hash_slow();
+    let refused = refusals_without_a_node(&block, &witness, &config, want);
+    assert!(refused.len() >= 2, "a frame reads a node besides the root: {} refused of {}", refused.len(), witness.state.len());
 }

@@ -35,7 +35,13 @@ use reth_evm_ethereum::EthBlockExecutionCtx;
 const KECCAK_EMPTY: B256 = alloy_primitives::b256!("c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470");
 
 fn mldsa_settings() -> ostia_mldsa::Settings {
-    ostia_mldsa::Settings { time: 0, base44: 39_168, base65: 65_720, per_word: 42, l87: Some(ostia_mldsa::Level87 { time87: 0, base87: 112_000 }) }
+    mldsa_settings_at(0)
+}
+
+/// The ML-DSA settings of a fixture's network: `0x12` and `0x13` from time 0, and `0x14` from `time87`, which is the time of the first rule set (0x14 is part
+/// of that release: before it, a call to `0x14` is a call to an account with no code).
+fn mldsa_settings_at(time87: u64) -> ostia_mldsa::Settings {
+    ostia_mldsa::Settings { time: 0, base44: 39_168, base65: 65_720, per_word: 42, l87: Some(ostia_mldsa::Level87 { time87, base87: 112_000 }) }
 }
 
 fn frame_settings(time: u64) -> ostia_frames::Settings {
@@ -46,7 +52,7 @@ fn frame_settings(time: u64) -> ostia_frames::Settings {
 
 fn config_for(chain_id: u64, frames: u64) -> OstiaEvmConfig {
     let spec = ChainSpecBuilder::mainnet().chain(Chain::from_id(chain_id)).osaka_activated().build();
-    let factory = FrameEvmFactory::new(Some(mldsa_settings())).with_frames(Some(frame_settings(frames)));
+    let factory = FrameEvmFactory::new(Some(mldsa_settings_at(frames))).with_frames(Some(frame_settings(frames)));
     OstiaEvmConfig::new(Arc::new(spec), factory)
 }
 
