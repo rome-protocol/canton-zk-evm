@@ -59,4 +59,9 @@ for fmt in ("state_tests", "blockchain_tests"):
         target = dest / fmt / src.relative_to(out / fmt)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(data, indent=2) + "\n")
+# The pin of the folder: the SHA-256 of each file, paths relative to the folder, sorted (`check.sh` checks it).
+import hashlib
+
+lines = [f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {f.relative_to(dest).as_posix()}" for f in sorted(dest.rglob("*.json"))]
+(here / "MANIFEST.sha256").write_text("\n".join(lines) + "\n")
 print(f"{count} tests written to {dest}")

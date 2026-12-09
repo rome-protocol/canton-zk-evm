@@ -57,12 +57,36 @@ jobs:
           echo "$MLDSA_VECTORS_SHA256  ../../../mldsa/vectors/mldsa.json" | sha256sum -c -
           echo "$MLDSA_EDGES_SHA256  ../../../mldsa/vectors/mldsa-edges.json" | sha256sum -c -
 
+  # Every case of the port's fixtures (tests/frames/eels), replayed in the guest, with none skipped. Nothing to do until the fixtures are in the repository.
+  conformance-full:
+    runs-on: ubuntu-latest
+    env:
+      LIBCRUX_DISABLE_SIMD128: "1"
+      LIBCRUX_DISABLE_SIMD256: "1"
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - id: port
+        name: Are the port's fixtures here
+        run: |
+          if [ -f tests/frames/eels/fixtures/MANIFEST.sha256 ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; echo "the port's fixtures are not in the repository yet"; fi
+      - id: count
+        if: steps.port.outputs.present == 'true'
+        name: Unpack the port's fixtures (the archives hold the manifest's files, and the manifest is the one the count was made for)
+        run: echo "count=$(tests/frames/conformance/full.sh "$RUNNER_TEMP/fx")" >> "$GITHUB_OUTPUT"
+      - if: steps.port.outputs.present == 'true'
+        name: ZisK's native build script needs an assembler
+        run: sudo apt-get install -y --no-install-recommends nasm
+      - if: steps.port.outputs.present == 'true'
+        name: Every case in the guest
+        working-directory: guest/bin/guests/stateless-validator-reth
+        run: FRAMES_FIXTURES="$RUNNER_TEMP/fx/blockchain_tests:$RUNNER_TEMP/fx/state_tests" FRAMES_EXPECT_COUNT="${{ steps.count.outputs.count }}" cargo test --locked -p guest-reth --test frames_conformance the_fixtures_replay_in_the_guest -- --nocapture
+
   shellcheck:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - name: Lint the prover scripts and the fixtures test
-        run: shellcheck prover/*.sh tests/libcrux_portable.sh tests/fixtures.sh tests/guest-repro.sh tests/zisk-artifacts.sh tests/prover_static.sh tests/frames_zisk.sh tests/frames/conformance/check.sh
+        run: shellcheck prover/*.sh tests/libcrux_portable.sh tests/fixtures.sh tests/guest-repro.sh tests/zisk-artifacts.sh tests/prover_static.sh tests/frames_zisk.sh tests/frames/conformance/check.sh tests/frames/conformance/full.sh tests/frames/conformance/zisk.sh tests/frames/conformance/ar/fill.sh
 
   fixtures:
     runs-on: ubuntu-latest

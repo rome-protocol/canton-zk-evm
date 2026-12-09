@@ -36,6 +36,16 @@ COPY tests/frames/conformance /tests/frames/conformance
 RUN cargo test --release --locked 2>&1 | tee /tmp/test.log \
  && for f in tests/*.rs; do grep -q "Running tests/$(basename "$f")" /tmp/test.log || { echo "the integration test $f did not run" >&2; exit 1; }; done
 
+# Every case of the port's fixtures (tests/frames/eels), replayed in the node: the workflow unpacks them into tests/frames/conformance/full (tests/frames/conformance/full.sh), and the
+# count is the number of cases that must replay (none skipped, none failed).
+FROM build AS conformance-full
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+ARG FRAMES_EXPECT_COUNT
+COPY node/tests ./tests
+COPY tests/frames/conformance /tests/frames/conformance
+RUN test -n "$FRAMES_EXPECT_COUNT" && FRAMES_FIXTURES=/tests/frames/conformance/full/blockchain_tests:/tests/frames/conformance/full/state_tests \
+    cargo test --release --locked --test conformance the_fixtures_replay_in_the_node -- --nocapture 2>&1 | tail -n 120
+
 # The one portable path of libcrux, on every build that holds the check: the build scripts of libcrux-ml-dsa, -sha3 and -intrinsics must have turned no SIMD cfg on
 # (prover/check-libcrux-portable.sh reads their output; `cargo tree` cannot see a cfg from build.rs), and no feature of theirs may be simd128 or simd256.
 FROM build AS features

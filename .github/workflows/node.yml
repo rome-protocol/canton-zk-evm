@@ -3,10 +3,10 @@ name: node
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths: [".github/actions/pinned-images/**", "node/**", "tests/frames/conformance/**", "guest/mldsa/**", "guest/frames/**", "guest/frames-proved/**", "guest/bin/guests/stateless-validator-reth/Cargo.lock", "prover/check-mldsa-lock.sh", "prover/check-libcrux-portable.sh", "tests/libcrux_portable.sh", "network/reth/**", "network/make-state.sh", "network/genesis.json", "gateway/Gateway.bin-runtime", "prover/make-block.py", "demo/requirements.txt", "tests/refuses_missing_flag.sh", "PINS", ".github/workflows/node.yml"]
+    paths: [".github/actions/pinned-images/**", "node/**", "tests/frames/conformance/**", "tests/frames/eels/**", "guest/mldsa/**", "guest/frames/**", "guest/frames-proved/**", "guest/bin/guests/stateless-validator-reth/Cargo.lock", "prover/check-mldsa-lock.sh", "prover/check-libcrux-portable.sh", "tests/libcrux_portable.sh", "network/reth/**", "network/make-state.sh", "network/genesis.json", "gateway/Gateway.bin-runtime", "prover/make-block.py", "demo/requirements.txt", "tests/refuses_missing_flag.sh", "PINS", ".github/workflows/node.yml"]
   push:
     branches: [main]
-    paths: [".github/actions/pinned-images/**", "node/**", "tests/frames/conformance/**", "guest/mldsa/**", "guest/frames/**", "guest/frames-proved/**", "guest/bin/guests/stateless-validator-reth/Cargo.lock", "prover/check-mldsa-lock.sh", "prover/check-libcrux-portable.sh", "tests/libcrux_portable.sh", "network/reth/**", "network/make-state.sh", "network/genesis.json", "gateway/Gateway.bin-runtime", "prover/make-block.py", "demo/requirements.txt", "tests/refuses_missing_flag.sh", "PINS", ".github/workflows/node.yml"]
+    paths: [".github/actions/pinned-images/**", "node/**", "tests/frames/conformance/**", "tests/frames/eels/**", "guest/mldsa/**", "guest/frames/**", "guest/frames-proved/**", "guest/bin/guests/stateless-validator-reth/Cargo.lock", "prover/check-mldsa-lock.sh", "prover/check-libcrux-portable.sh", "tests/libcrux_portable.sh", "network/reth/**", "network/make-state.sh", "network/genesis.json", "gateway/Gateway.bin-runtime", "prover/make-block.py", "demo/requirements.txt", "tests/refuses_missing_flag.sh", "PINS", ".github/workflows/node.yml"]
 
 permissions:
   contents: read
@@ -78,3 +78,29 @@ jobs:
           tests/refuses_missing_flag.sh
       - name: The chain test on the node image
         run: PYTHON="$RUNNER_TEMP/venv/bin/python" OSTIA_NODE_IMAGE=ostia-node:ci node/tests/chain.sh
+
+  # Every case of the port's fixtures (tests/frames/eels), replayed in the node, with none skipped: the archives are unpacked on the runner and the test runs in the image's build
+  # stage. Nothing to do until the fixtures are in the repository.
+  conformance-full:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - id: port
+        name: Are the port's fixtures here
+        run: |
+          if [ -f tests/frames/eels/fixtures/MANIFEST.sha256 ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; echo "the port's fixtures are not in the repository yet"; fi
+      - if: steps.port.outputs.present == 'true'
+        uses: ./.github/actions/pinned-images
+        with:
+          images: NODE_BUILD_IMAGE NODE_RUNTIME_IMAGE
+      - id: count
+        if: steps.port.outputs.present == 'true'
+        name: Unpack the port's fixtures (the archives hold the manifest's files, and the manifest is the one the count was made for)
+        run: echo "count=$(tests/frames/conformance/full.sh tests/frames/conformance/full)" >> "$GITHUB_OUTPUT"
+      - if: steps.port.outputs.present == 'true'
+        name: Every case in the node
+        run: |
+          set -a; . ./PINS; set +a
+          docker build -f node/Dockerfile --target conformance-full --progress plain --build-arg NODE_BUILD_IMAGE="$NODE_BUILD_IMAGE" --build-arg NODE_RUNTIME_IMAGE="$NODE_RUNTIME_IMAGE" --build-arg FRAMES_EXPECT_COUNT="${{ steps.count.outputs.count }}" .

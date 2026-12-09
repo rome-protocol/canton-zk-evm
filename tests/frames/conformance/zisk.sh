@@ -30,7 +30,7 @@ echo "writing the inputs into $OUT"
 [ -s "$OUT/index.tsv" ] || { echo "no input was written" >&2; exit 1; }
 
 # One ELF for each chain config of the cases: the genesis is the repository's, with that config.
-for cfg in $(cut -f2 "$OUT/index.tsv" | sort -u); do
+while read -r cfg; do
   elf="$OUT/$cfg.elf"
   if [ "${ZISK_REUSE:-}" = 1 ] && [ -s "$elf" ]; then continue; fi
   python3 - "$ROOT/network/genesis.json" "$OUT/$cfg.config.json" "$OUT/$cfg.genesis.json" <<'PY'
@@ -40,17 +40,17 @@ g["config"] = json.load(open(sys.argv[2]))
 json.dump(g, open(sys.argv[3], "w"), indent=2)
 PY
   echo "building the guest for $cfg"
-  "$ROOT/prover/build-guest.sh" "$OUT/$cfg.genesis.json" > "$OUT/$cfg.build.txt"
+  "$ROOT/prover/build-guest.sh" "$OUT/$cfg.genesis.json" > "$OUT/$cfg.build.txt" < /dev/null
   # shellcheck disable=SC1091
   built=$(cd "$ROOT" && . prover/common.sh && . prover/guest-env.sh && echo "$GUEST_ELF")
   cp "$built" "$elf"
-done
+done < <(cut -f2 "$OUT/index.tsv" | sort -u)
 
 ok=0; bad=0
 while IFS=$'\t' read -r name cfg expect id; do
   rm -f "$OUT/$name.out"
   set +e
-  text=$(timeout 600 "$EMU" -e "$OUT/$cfg.elf" -i "$OUT/$name.bin" -o "$OUT/$name.out" --max-input-mem 536870912 2>&1)
+  text=$(timeout 600 "$EMU" -e "$OUT/$cfg.elf" -i "$OUT/$name.bin" -o "$OUT/$name.out" --max-input-mem 536870912 2>&1 < /dev/null)
   rc=$?
   set -e
   kind=${expect%% *}; want=${expect#* }
