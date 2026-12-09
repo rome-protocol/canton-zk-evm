@@ -501,7 +501,9 @@ fn a_refusal_must_be_for_the_rule_of_the_case() {
 /// The control of 5.5 item 8 that tells a refusal for a rule from a refusal for a missing witness node. It takes a block exactly as the replay builds
 /// it, and shows that the block is accepted with its whole witness (the twin); then it drops each node of the witness in turn. The nodes that the block's
 /// execution reads (the root, and the accounts and storage its frames touch) each make the guest refuse the block, and none of those refusals is a rule of
-/// a transaction: so a case that names a rule cannot pass on a missing node. Returns the nodes whose absence the guest refused, with the text of each.
+/// a transaction: so a case that names a rule cannot pass on a missing node. A node that is missing where the state is read ends the guest's run in a panic
+/// (in the zkVM a trap, as a refusal for a rule does), so the run is caught and the panic's text is the refusal. Returns the nodes whose absence the guest
+/// refused, with the text of each.
 fn refusals_without_a_node(
     block: &OstiaBlock,
     witness: &alloy_rpc_types_debug::ExecutionWitness,
@@ -514,9 +516,14 @@ fn refusals_without_a_node(
     for i in 0..witness.state.len() {
         let mut cut = witness.clone();
         cut.state.remove(i);
-        match run_block(block.clone(), cut, config) {
-            Ok((hash, _)) => assert_eq!(hash, want, "a block that needs no node {i} is the same block"),
-            Err(e) => refused.push((i, e)),
+        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_block(block.clone(), cut, config)));
+        match run {
+            Ok(Ok((hash, _))) => assert_eq!(hash, want, "a block that needs no node {i} is the same block"),
+            Ok(Err(e)) => refused.push((i, e)),
+            Err(panic) => {
+                let text = panic.downcast_ref::<String>().cloned().or_else(|| panic.downcast_ref::<&str>().map(|t| t.to_string())).unwrap_or_default();
+                refused.push((i, format!("panic: {text}")));
+            }
         }
     }
     for (i, e) in &refused {
