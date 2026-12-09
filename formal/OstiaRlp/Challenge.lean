@@ -2,7 +2,7 @@
 -- This file imports only the definitions (Defs.lean), so nothing of Lemmas.lean is loaded while it is read. `lake comparator` (formal/comparator.json) builds
 -- it on its own, then requires each theorem of Lemmas.lean to have exactly this statement as a kernel term, to rest on no axiom but propext,
 -- Classical.choice and Quot.sound, and to be accepted by the kernel (formal/README.md, "How the statements are checked").
--- `Fits x` says that every payload of `x` is shorter than 2^64 bytes, `Bytes b` that every number of `b` is a byte.
+-- `Fits x` says that every payload of `x` is shorter than 2^64 bytes (`limit64`), `Bytes b` that every number of `b` is a byte.
 import OstiaRlp.Defs
 
 namespace OstiaRlp
@@ -28,7 +28,7 @@ theorem dec_rejects_nonminimal {c k : Nat} (hc : c = 183 âˆ¨ c = 247) (hk : 1 â‰
 theorem dec_rejects_single_byte_header {x : Nat} (hx : x < 128) (r : List Nat) : dec (129 :: x :: r) = none := sorry
 
 /-- Every proper prefix of an encoding is refused: truncated input never decodes. -/
-theorem dec_rejects_truncated {x : Item} (hl : (enc x).length < 2 ^ 64) (hb : Bytes (enc x)) {k : Nat} (hk : k < (enc x).length) :
+theorem dec_rejects_truncated {x : Item} (hl : (enc x).length < limit64) (hb : Bytes (enc x)) {k : Nat} (hk : k < (enc x).length) :
     dec ((enc x).take k) = none := sorry
 
 /-- An encoding followed by anything else is refused. -/

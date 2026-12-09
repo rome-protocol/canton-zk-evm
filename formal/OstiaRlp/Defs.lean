@@ -14,6 +14,9 @@ inductive Item where
   | str : List Nat → Item
   | list : List Item → Item
 
+/-- 2^64: the length of every payload is below it (the eight digits of a header). -/
+def limit64 : Nat := 2 ^ 64
+
 /-- A list of bytes: every number in it is below 256. -/
 abbrev Bytes (b : List Nat) : Prop := ∀ d ∈ b, d < 256
 

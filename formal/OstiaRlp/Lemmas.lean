@@ -531,9 +531,9 @@ theorem fitsAll_of_encs_length : ∀ (xs : List Item), (encs xs).length < 2 ^ 64
     exact ⟨fits_of_enc_length x (by omega), fitsAll_of_encs_length xs (by omega)⟩
 end
 
-theorem dec_rejects_truncated {x : Item} (hl : (enc x).length < 2 ^ 64) (hb : Bytes (enc x)) {k : Nat} (hk : k < (enc x).length) :
+theorem dec_rejects_truncated {x : Item} (hl : (enc x).length < limit64) (hb : Bytes (enc x)) {k : Nat} (hk : k < (enc x).length) :
     dec ((enc x).take k) = none := by
-  have hf : Fits x := fits_of_enc_length x hl
+  have hf : Fits x := fits_of_enc_length x (by unfold limit64 at hl; exact hl)
   cases hd' : dec ((enc x).take k) with
   | none => rfl
   | some y =>

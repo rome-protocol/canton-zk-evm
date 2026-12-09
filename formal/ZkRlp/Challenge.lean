@@ -30,7 +30,7 @@ theorem read_enc (x : Item) (hf : Fits x) (b : Slice Std.U8) (rest : List Nat) (
     rlp.read b ⦃ r => ∃ it, r = some it ∧ IsView it x 0 ⦄ := sorry
 
 /-- Reading a truncated encoding: every proper prefix of the encoding of an item gives no item. -/
-theorem read_truncated (x : Item) (hf : Fits x) (hl : (enc x).length < 2 ^ 64) {k : Nat} (hk : k < (enc x).length)
+theorem read_truncated (x : Item) (hf : Fits x) (hl : (enc x).length < limit64) {k : Nat} (hk : k < (enc x).length)
     (b : Slice Std.U8) (hb : bs b.val = (enc x).take k) : rlp.read b ⦃ r => r = none ⦄ := sorry
 
 /-- `read` returns for every input, and the item it reports lies inside the input, at its front, and is not empty. -/

@@ -267,7 +267,7 @@ What the model does not say, and what it assumes:
 **The library.** `OstiaRlp/Defs.lean` defines RLP over lists of numbers (a byte is a number below 256): the items (`Item`: a byte string, or a list of items), their one
 canonical encoding (`enc`; a single byte below 0x80 is itself, a length under 56 goes in the first byte, a longer one in as many bytes as it needs, `lenHeader`), and the
 decoder that accepts only that encoding (`decs`, `dec`: it refuses a length that is not in its shortest form, a leading zero in a length, a string header on a single byte
-below 0x80, input cut short and anything left over). `OstiaRlp/Challenge.lean` states, `OstiaRlp/Lemmas.lean` proves (`Fits x`: every payload is shorter than 2^64 bytes;
+below 0x80, input cut short and anything left over). `OstiaRlp/Challenge.lean` states, `OstiaRlp/Lemmas.lean` proves (`Fits x`: every payload is shorter than `limit64` = 2^64 bytes;
 `Bytes b`: every number is a byte):
 
 ```lean
@@ -278,7 +278,7 @@ theorem dec_rejects_leading_zero {c k : Nat} (hc : c = 183 ∨ c = 247) (hk : 1 
 theorem dec_rejects_nonminimal {c k : Nat} (hc : c = 183 ∨ c = 247) (hk : 1 ≤ k) (hk8 : k ≤ 8) (lb r : List Nat) (hlb : lb.length = k) (h56 : val lb < 56) :
     dec ((c + k) :: (lb ++ r)) = none
 theorem dec_rejects_single_byte_header {x : Nat} (hx : x < 128) (r : List Nat) : dec (129 :: x :: r) = none
-theorem dec_rejects_truncated {x : Item} (hl : (enc x).length < 2 ^ 64) (hb : Bytes (enc x)) {k : Nat} (hk : k < (enc x).length) : dec ((enc x).take k) = none
+theorem dec_rejects_truncated {x : Item} (hl : (enc x).length < limit64) (hb : Bytes (enc x)) {k : Nat} (hk : k < (enc x).length) : dec ((enc x).take k) = none
 theorem dec_rejects_trailing {x : Item} (hf : Fits x) {b : List Nat} (hb : Bytes b) (hne : b ≠ []) : dec (enc x ++ b) = none
 ```
 
@@ -305,7 +305,7 @@ theorem string_spec (b : Slice Std.U8) (h : b.length + 9 ≤ Std.Usize.max) : rl
 theorem list_of_spec (items : Slice Std.U8) (h : items.length + 9 ≤ Std.Usize.max) : rlp.list_of items ⦃ v => bs v.val = lenHeader 192 items.length ++ bs items.val ⦄
 theorem read_enc (x : Item) (hf : Fits x) (b : Slice Std.U8) (rest : List Nat) (hb : bs b.val = enc x ++ rest) :
     rlp.read b ⦃ r => ∃ it, r = some it ∧ IsView it x 0 ⦄
-theorem read_truncated (x : Item) (hf : Fits x) (hl : (enc x).length < 2 ^ 64) {k : Nat} (hk : k < (enc x).length) (b : Slice Std.U8) (hb : bs b.val = (enc x).take k) :
+theorem read_truncated (x : Item) (hf : Fits x) (hl : (enc x).length < limit64) {k : Nat} (hk : k < (enc x).length) (b : Slice Std.U8) (hb : bs b.val = (enc x).take k) :
     rlp.read b ⦃ r => r = none ⦄
 theorem read_inside (b : Slice Std.U8) : rlp.read b ⦃ r => ∀ it, r = some it → it.start.val = 0 ∧ 0 < it.end.val ∧ it.head.val ≤ it.end.val ∧ it.end.val ≤ b.length ⦄
 ```

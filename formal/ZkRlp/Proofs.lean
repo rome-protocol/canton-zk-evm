@@ -720,7 +720,7 @@ theorem read_enc (x : Item) (hf : Fits x) (b : Slice Std.U8) (rest : List Nat) (
   refine ⟨h1, by simpa using h2, by simpa using h3, by simp at h4 ⊢; omega⟩
 
 
-theorem read_truncated (x : Item) (hf : Fits x) (hl : (enc x).length < 2 ^ 64) {k : Nat} (hk : k < (enc x).length)
+theorem read_truncated (x : Item) (hf : Fits x) (hl : (enc x).length < limit64) {k : Nat} (hk : k < (enc x).length)
     (b : Slice Std.U8) (hb : bs b.val = (enc x).take k) : rlp.read b ⦃ r => r = none ⦄ := by
   unfold rlp.read
   generalize hlen_def : Slice.len b = len
