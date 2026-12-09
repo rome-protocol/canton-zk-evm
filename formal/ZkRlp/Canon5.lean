@@ -237,4 +237,103 @@ theorem is_canonical_loop_spec (b : Slice Std.U8) (P : Prop) (ends : alloc.vec.V
               · simp; omega
   · exact h0
 
+
+theorem decs_whole {s : List Nat} {l : Bool} {hl n : Nat} (h : hd s = some (l, hl, n)) (hn : hl + n = s.length)
+    {xs : List Item} (hx : decs s = some xs) : ∃ x, xs = [x] := by
+  rw [decs_hd_some h] at hx
+  have hnlt : ¬ s.length < hl + n := by omega
+  rw [if_neg hnlt] at hx
+  have hd0 : s.drop (hl + n) = [] := List.drop_eq_nil_of_le (by omega)
+  by_cases hL : l = true
+  · rw [if_pos hL] at hx
+    cases hp : decs ((s.drop hl).take n) with
+    | none => rw [hp] at hx; simp at hx
+    | some ys =>
+      rw [hp] at hx
+      simp only [hd0, decs_nil, Option.map_some, Option.some.injEq] at hx
+      exact ⟨_, hx.symm⟩
+  · rw [if_neg hL] at hx
+    by_cases hb : badSingle hl ((s.drop hl).take n) = true
+    · rw [if_pos hb] at hx; simp at hx
+    · rw [if_neg hb] at hx
+      simp only [hd0, decs_nil, Option.map_some, Option.some.injEq] at hx
+      exact ⟨_, hx.symm⟩
+
+theorem seg_whole (B : List Nat) : seg B 0 B.length = B := by simp [seg]
+
+theorem is_canonical_spec (b : Slice Std.U8) :
+    rlp.is_canonical b ⦃ r => r = true ↔ ∃ x, depthOk 8 x = true ∧ bs b.val = enc x ⦄ := by
+  have hBy := bs_bytes b.val
+  have hBl : (bs b.val).length = b.length := by simp [bs]
+  have hb64 : b.length < 2 ^ 64 := by
+    have h := usize_lt (Slice.len b)
+    rwa [Slice.len_val] at h
+  have hP : (∃ x, depthOk 8 x = true ∧ bs b.val = enc x) →
+      ∃ x, depthOk 8 x = true ∧ bs b.val = enc x ∧ Fits x ∧ (enc x).length = b.length := by
+    rintro ⟨x, hd, hx⟩
+    have hlen : (enc x).length = b.length := by rw [← hx, hBl]
+    exact ⟨x, hd, hx, fits_of_enc_length x (by omega), hlen⟩
+  unfold rlp.is_canonical
+  refine WP.spec_bind (read_spec b) ?_
+  intro o ho
+  cases o with
+  | none =>
+    refine (WP.spec_ok _).mpr ?_
+    constructor
+    · intro h; simp at h
+    · intro hp
+      obtain ⟨x, hd, hx, hf, hlen⟩ := hP hp
+      have := readL_enc x hf (bs b.val) [] (by rw [hx]; simp) 0 b.length (by omega)
+      rw [this] at ho
+      simp at ho
+  | some top =>
+    simp only [Option.map_some] at ho
+    have ho' : readL (bs b.val) 0 b.length = some (top.is_list, top.start.val, top.head.val, top.«end».val) := ho.symm
+    by_cases hend : (top.«end» != Slice.len b) = true
+    · simp only [hend, if_true]
+      refine (WP.spec_ok _).mpr ⟨fun h => by simp at h, fun hp => ?_⟩
+      obtain ⟨x, hd, hx, hf, hlen⟩ := hP hp
+      have := readL_enc x hf (bs b.val) [] (by rw [hx]; simp) 0 b.length (by omega)
+      rw [this] at ho'
+      simp only [Option.some.injEq, Prod.mk.injEq] at ho'
+      simp [UScalar.eq_equiv, Slice.len_val] at hend
+      omega
+    · simp only [hend, if_false]
+      have hend' : top.«end».val = b.length := by simpa [UScalar.eq_equiv, Slice.len_val] using hend
+      obtain ⟨hl, nn, hdl1, hn1, h1, h2, h3⟩ := readL_some ho'
+      have hpos := hdl_pos hdl1
+      step as ⟨ends, hends⟩
+      have hv : ends.val.map (·.val) = [b.length] := by simp [hends, Slice.len_val]
+      refine is_canonical_loop_spec b _ ends 0#usize (canInv_true ends 0#usize [b.length] hv ?_ (by simp) ?_)
+      · refine ⟨by simp, by omega, trivial⟩
+      · have hseg : seg (bs b.val) 0 b.length = bs b.val := by rw [← hBl]; exact seg_whole _
+        simp only [GoodT, and_true, hseg, show (0#usize).val = 0 from rfl, List.length_nil, Nat.sub_zero]
+        constructor
+        · rintro ⟨x, hd, hx⟩
+          obtain ⟨_, _, _, hf, _⟩ := hP ⟨x, hd, hx⟩
+          refine ⟨[x], ?_, by simp [allDepthOk, hd]⟩
+          rw [hx]
+          have := decs_enc x hf []
+          simpa [decs_nil] using this
+        · rintro ⟨xs, hdx, hall⟩
+          have hne : bs b.val ≠ [] := by
+            intro h
+            rw [h] at hdl1
+            simp [hdl] at hdl1
+          have hdl1' : hdl (bs b.val) (bs b.val).length = some (top.is_list, hl, nn) := by
+            rw [hBl]; simpa using hdl1
+          have hdB := hd_eq (bs b.val) hBy
+          rw [hdl1'] at hdB
+          simp only at hdB
+          have hhd : hd (bs b.val) = some (top.is_list, hl, nn) := by
+            by_cases hc : (hl ≤ 1 ∨ ((bs b.val)[1]? ≠ some 0 ∧ 56 ≤ nn))
+            · rw [if_pos hc] at hdB; exact hdB
+            · rw [if_neg hc] at hdB
+              exact absurd ⟨xs, hdx, hall⟩ (not_Sg_of_hd_none hdB hne)
+          obtain ⟨x, rfl⟩ := decs_whole hhd (by omega) hdx
+          have henc := encs_of_decs _ _ le_rfl hBy [x] hdx
+          refine ⟨x, ?_, ?_⟩
+          · simpa [allDepthOk] using hall
+          · simpa [encs] using henc.symm
+
 end zk_rlp.Proof
