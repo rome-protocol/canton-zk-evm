@@ -9,7 +9,7 @@
 
 use super::engine::{OstiaBuiltPayload, OstiaEngineTypes};
 use crate::primitives::{OstiaPrimitives, OstiaTx};
-use alloy_consensus::Transaction;
+use alloy_consensus::{transaction::TxHashRef, Transaction};
 use alloy_primitives::{TxHash, U256};
 use alloy_rlp::Encodable;
 use alloy_rpc_types_engine::PayloadAttributes;
@@ -21,7 +21,7 @@ use reth_ethereum_payload_builder::EthereumBuilderConfig;
 use reth_evm::{
     database::StateProviderDatabase,
     execute::{BlockBuilder, BlockBuilderOutcome, BlockExecutionError, BlockExecutor, BlockValidationError},
-    ConfigureEvm, NextBlockEnvAttributes,
+    ConfigureEvm, EvmEnv, NextBlockEnvAttributes, OnStateHook,
 };
 use reth_execution_cache::{CachedStateMetrics, CachedStateMetricsSource, CachedStateProvider};
 use reth_node_api::{FullNodeTypes, NodeTypes, PrimitivesTy};
