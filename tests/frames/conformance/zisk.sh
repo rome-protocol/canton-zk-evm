@@ -10,7 +10,7 @@
 # vectors, the invalid blocks) or `FRAMES_FIXTURES`. The ELF is built for the chain config of the cases (one for each chain id and first rule set
 # time: the program refuses any other config), and each case runs in `ziskemu`:
 #
-#   a valid block   exits 0 and writes a 256-byte output that starts with the block hash
+#   a valid block   exits 0 and writes a 256-byte output that starts with the block hash (as a byte string: its length 0x20 first)
 #   a refused block exits 1, prints `ExecutionFailed { reason: Trap` and the rule it is refused for, and writes no output
 #
 # Not run by CI (the emulator is not installed there); the build machine runs it. `ZISK_REUSE=1` keeps the ELFs a previous run built in OUT.
@@ -61,8 +61,9 @@ while IFS=$'\t' read -r name cfg expect id; do
       [ "$(wc -c < "$OUT/$name.out" | tr -d ' ')" = 256 ] || why="the output is not 256 bytes"
     fi
     if [ -z "$why" ]; then
-      got=$(head -c 32 "$OUT/$name.out" | od -An -tx1 | tr -d ' \n')
-      [ "$got" = "$want" ] || why="the output starts with $got, not the block hash $want"
+      # The commit is the hash as a length-prefixed byte string: 0x20, then the 32 bytes of the hash.
+      got=$(head -c 33 "$OUT/$name.out" | od -An -tx1 | tr -d ' \n')
+      [ "$got" = "20$want" ] || why="the output starts with $got, not 20 and the block hash $want"
     fi
   else
     [ $rc -eq 1 ] || why="exit $rc, not 1"
