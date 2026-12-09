@@ -1,7 +1,3 @@
-ZkRlp/Vectors.lean:10:35: warning: `String.mk` has been deprecated: Use `String.ofList` instead
-
-Hint: Replace the deprecated name:
-  String.m̵k̵o̲f̲L̲i̲s̲t̲
 {"encodings":[{"hex":"80","list":false,"children":[],"canonical":true},
 {"hex":"00","list":false,"children":[],"canonical":true},
 {"hex":"01","list":false,"children":[],"canonical":true},

@@ -16,6 +16,10 @@ formal/OstiaMldsa/Spec.lean
 formal/OstiaMldsa/Types.lean
 formal/OstiaMldsa/TypesExternal.lean
 formal/OstiaMldsa/Vectors.lean
+formal/OstiaRlp.lean
+formal/OstiaRlp/Challenge.lean
+formal/OstiaRlp/Defs.lean
+formal/OstiaRlp/Lemmas.lean
 formal/OstiaSelect.lean
 formal/OstiaSelect/Challenge.lean
 formal/OstiaSelect/Funs.lean
@@ -35,6 +39,14 @@ formal/README.md
 formal/Solution.lean
 formal/TRANSLATOR
 formal/TRUSTED
+formal/ZkRlp.lean
+formal/ZkRlp/Challenge.lean
+formal/ZkRlp/Funs.lean
+formal/ZkRlp/Proofs.lean
+formal/ZkRlp/SOURCE
+formal/ZkRlp/Spec.lean
+formal/ZkRlp/Types.lean
+formal/ZkRlp/Vectors.lean
 formal/check.sh
 formal/comparator.json
 formal/config-scan.py

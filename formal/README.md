@@ -655,9 +655,9 @@ the node and guest workflows and the guest's test check them, so no test replays
   refuse each step as the model says and hold what it says afterwards. The file's SHA-256 is `ZK_CHAIN_VECTORS_SHA256` in `PINS`, which `tests/static.sh`
   checks (with the Daml data). `OstiaChain/Vectors.lean check` also checks `daml/vectors/hash-chain-v1.json` (a seed and three links) against the model.
 
-- `ZkRlp/Vectors.lean` writes `sidecar/vectors/rlp.json` from the definitions of `OstiaRlp/Defs.lean`: the encodings of 34 items (strings at the lengths where the header changes, lists of them, lists nested to the depth limit and past
+- `ZkRlp/Vectors.lean` writes `sidecar/vectors/rlp.json` from the definitions of `OstiaRlp/Defs.lean`: the encodings of 33 items (strings at the lengths where the header changes, lists of them, lists nested to the depth limit and past
   it) with whether the definitions accept each, its kind and the encodings of its items, then the encodings they refuse (26 by hand: lengths not in their shortest form, a leading zero in a length, a string header on a single
-  byte below 0x80, input cut short, an item after the item, a list holding a bad item, lists too deep) and every proper prefix of the first 24 encodings. `sidecar/tests/rlp_vectors.rs` replays it through `rlp::is_canonical`, `rlp::read`,
+  byte below 0x80, input cut short, an item after the item, a list holding a bad item, lists too deep) and 634 truncations (every proper prefix of a short encoding, and ten prefixes of a long one). `sidecar/tests/rlp_vectors.rs` replays it through `rlp::is_canonical`, `rlp::read`,
   `rlp::list`, `rlp::string` and `rlp::list_of`: what the definitions accept the code accepts and reads as the file says, what they refuse the code refuses (and reads no item from a cut-short input).
 
 ## How to check it
