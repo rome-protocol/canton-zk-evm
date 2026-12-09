@@ -9,6 +9,7 @@ mod common;
 use alloy_consensus::{
     transaction::Recovered, Block, BlockBody, Header, Signed, TxEip1559, TxReceipt, TxType,
 };
+use alloy_consensus::Typed2718;
 use alloy_eips::eip2718::Encodable2718;
 use alloy_primitives::{Address, Bytes, Signature, TxKind, B256, U256};
 use alloy_rpc_types_engine::ExecutionData;
