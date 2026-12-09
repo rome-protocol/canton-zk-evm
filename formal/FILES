@@ -47,6 +47,7 @@ formal/ZkRlp/Canon3.lean
 formal/ZkRlp/Canon4.lean
 formal/ZkRlp/Canon5.lean
 formal/ZkRlp/Challenge.lean
+formal/ZkRlp/CheckSmall.lean
 formal/ZkRlp/Funs.lean
 formal/ZkRlp/ListProofs.lean
 formal/ZkRlp/Proofs.lean
@@ -54,7 +55,9 @@ formal/ZkRlp/ReadL.lean
 formal/ZkRlp/SOURCE
 formal/ZkRlp/Spec.lean
 formal/ZkRlp/TrieCode1.lean
+formal/ZkRlp/TrieCode2.lean
 formal/ZkRlp/TrieKeys.lean
+formal/ZkRlp/TrieNode.lean
 formal/ZkRlp/TrieShared.lean
 formal/ZkRlp/Types.lean
 formal/ZkRlp/Vectors.lean

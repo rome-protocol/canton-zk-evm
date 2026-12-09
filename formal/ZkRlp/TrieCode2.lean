@@ -1,0 +1,68 @@
+-- Needs no review (see Proofs.lean). The small functions of trie.rs, continued: hex-prefix, the reference to a node, the indexing of the keys, the group of keys with a nibble.
+import ZkRlp.TrieCode1
+open Aeneas Aeneas.Std Result ControlFlow
+set_option linter.unusedSimpArgs false
+set_option linter.unusedTactic false
+set_option linter.unreachableTactic false
+set_option linter.deprecated false
+
+namespace zk_rlp.Proof
+open zk_rlp OstiaRlp
+open zk_rlp.Spec (bs)
+
+/-- The keys of the code as lists of numbers. -/
+def Kd (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8)) : List (List Nat) := keys.val.map (fun v => bs v.val)
+
+/-- The key `i`, empty when there is none. -/
+def kk (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (i : Nat) : List Nat := ((Kd keys)[i]?).getD []
+
+theorem nibble_of_spec (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (i d : Std.Usize) (hi : i.val < keys.length)
+    (hd : d.val < (kk keys i.val).length) :
+    trie.nibble_of keys i d ⦃ r => (kk keys i.val)[d.val]? = some r.val ⦄ := by
+  unfold trie.nibble_of
+  step as ⟨v, hv⟩
+  have hvk : kk keys i.val = bs v.val := by
+    simp [kk, Kd, hv, List.getElem?_map, List.getElem?_eq_getElem hi]
+  rw [hvk] at hd ⊢
+  have hd' : d.val < v.length := by simpa [bs] using hd
+  step as ⟨x, hx⟩
+  simp [bs, hx, List.getElem?_map, List.getElem?_eq_getElem hd']
+
+theorem hex_prefix_spec (path : Slice Std.U8) (leaf : Bool) (hp : path.length ≤ 100) (hn : ∀ x ∈ bs path.val, x < 16) :
+    trie.hex_prefix path leaf ⦃ r => bs r.val = hexPrefix leaf (bs path.val) ⦄ := by
+  unfold trie.hex_prefix
+  step*
+  trace_state
+  all_goals sorry
+
+theorem reference_spec {K : Type} (KI : Keccak K) (kc : List Nat → List Nat)
+    (hk : ∀ s : Slice Std.U8, ∃ a, KI.keccak s = ok a ∧ bs a.val = kc (bs s.val)) (encoded : alloc.vec.Vec Std.U8) :
+    trie.reference KI encoded ⦃ r => bs r.val = ref kc (bs encoded.val) ⦄ := by
+  unfold trie.reference
+  by_cases hlt : encoded.length < 32
+  · have h : alloc.vec.Vec.len encoded < 32#usize := by simp [UScalar.lt_equiv, hlt]
+    simp only [h, if_true, WP.spec_ok]
+    simp [ref, bs, hlt]
+  · have h : ¬ alloc.vec.Vec.len encoded < 32#usize := by simp [UScalar.lt_equiv, hlt]
+    simp only [h, if_false]
+    obtain ⟨a, ha, hab⟩ := hk (alloc.vec.Vec.deref encoded)
+    rw [ha]
+    simp only [bind_tc_ok]
+    trace_state
+    sorry
+
+theorem group_of_spec (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (idxs : alloc.vec.Vec Std.Usize) (depth : Std.Usize) (nibble : Std.U8)
+    (hs : ∀ x ∈ idxs.val, x.val < keys.length ∧ depth.val < (kk keys x.val).length) :
+    trie.group_of keys idxs depth nibble ⦃ r => r.val.map (·.val) =
+      (idxs.val.map (·.val)).filter (fun i => (kk keys i)[depth.val]? == some nibble.val) ⦄ := by
+  unfold trie.group_of trie.group_of_loop
+  apply loop.spec_decr_nat (fun x : (alloc.vec.Vec Std.Usize) × Std.Usize => idxs.length - x.2.val)
+    (fun x => x.2.val ≤ idxs.length ∧ x.1.val.map (·.val) = ((idxs.val.map (·.val)).take x.2.val).filter (fun i => (kk keys i)[depth.val]? == some nibble.val))
+  · rintro ⟨g, j⟩ ⟨hj, hg⟩
+    simp only at hj hg
+    unfold trie.group_of_loop.body
+    trace_state
+    sorry
+  · simp
+
+end zk_rlp.Proof

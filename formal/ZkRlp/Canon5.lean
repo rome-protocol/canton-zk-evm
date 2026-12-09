@@ -31,9 +31,6 @@ theorem first_of_spec (v : alloc.vec.Vec Std.Usize) (n : Std.Usize) (hn : n.val 
   unfold rlp.first_of
   exact first_of_loop_spec v n hn _ 0#usize (by simp) (by simp)
 
-theorem usize_max_big : 2 ^ 32 - 1 ≤ Std.Usize.max := by
-  rcases System.Platform.numBits_eq with h | h <;> simp [Std.Usize.max, UScalarTy.numBits, h]
-
 theorem GoodT_pop {B : List Nat} {e : Nat} {T : List Nat} {p : Nat} (h : p = e) : GoodT B (e :: T) p ↔ GoodT B T e := by
   subst h
   simp only [GoodT, seg, Nat.sub_self, List.take_zero]

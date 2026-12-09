@@ -37,6 +37,8 @@ theorem first_of_loop_spec (v : alloc.vec.Vec Std.Usize) (n : Std.Usize) (hn : n
       have hj' : j.val < n.val := by simpa [UScalar.lt_equiv] using hlt
       have hjv : j.val < v.length := by omega
       step as ⟨x, hx⟩
+      have hvv : v.val.length = v.length := rfl
+      have hoo : o.val.length = o.length := rfl
       have hol : o.length = j.val := by
         have h := congrArg List.length hoj
         rw [List.length_map, List.length_take, List.length_map] at h
@@ -46,6 +48,7 @@ theorem first_of_loop_spec (v : alloc.vec.Vec Std.Usize) (n : Std.Usize) (hn : n
       step as ⟨out1, hout1⟩
       have hj1 : j.val + 1 ≤ Std.Usize.max := by omega
       step as ⟨i2, hi2⟩
+      trace_state
       refine ⟨⟨by omega, ?_⟩, by omega⟩
       have hget : (v.val.map (·.val))[j.val]? = some x.val := by
         simp [List.getElem?_map, hx, List.getElem?_eq_getElem hjv]
