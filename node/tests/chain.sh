@@ -2,7 +2,7 @@
 # The node image on a local chain, started only through network/reth/launch.sh (peer discovery off, no peers) and checked with network/reth/check.sh.
 # OSTIA_NODE_IMAGE names the image (a local tag or a digest); the script copies launch.sh's folder and gives the copy's PINS that image as RETH_IMAGE.
 #   1. the chain starts on the genesis without ostiaMlDsa, two blocks follow, and 0x12, 0x13 and 0x14 are plain accounts (a call succeeds and returns nothing);
-#   1b. the node's pool takes a type 2 transaction (eth_sendRawTransaction) and refuses a type 0x06 one: its bytes are not a pooled transaction;
+#   1b. the node's pool takes a type 2 transaction (eth_sendRawTransaction);
 #   2. the genesis gets ostiaMlDsa (time T) and the node restarts on the old data through launch.sh (CZE_PERSIST=1 CZE_RESUME=1): the head and the genesis
 #      hash are the same;
 #   3. a block at T-1: the three addresses are still plain accounts, in a call and in a transaction, and every vector's call costs what a call to 0x15 costs
@@ -18,6 +18,13 @@
 #      send (a type 0x06 transaction through the test account, tests/frame-send.json) holds no transaction; a block at TF holds it, and the RPC's transaction, receipt
 #      (type 0x6, the payer, the frames' own receipts, the cumulative gas the node's own executor gives) and block, the sender's nonce and the app's storage are as
 #      expected; the same after a restart, from the database.
+#   6b2. the pool: before the rule set's time it refuses a type 0x06 send; from it the pool takes one through eth_sendRawTransaction (a broken signature and a second pending
+#      nonce are refused, and so are a send whose VERIFY frame cannot run in the gas it declares and a fresh sender's send that names an account with a balance as its sponsor:
+#      the pool simulates the validation prefix), the node's payload builder (a forkchoice update with attributes, engine_getPayloadV5) builds a block that holds it, and the RPC's
+#      transaction, receipt and block are as expected, the same after a restart. Two sends with an expiry frame are taken: the builder's call (testing_buildBlockV1 with the list
+#      of transactions) leaves the first out of three blocks after its deadline and the pool drops it; the second is dropped when a block after its deadline becomes the head.
+#   6b3. the node's own pool settings apply to a type 0x06 send: with --txpool.minimum-priority-fee above its tip the pool refuses it, with --rpc.txfeecap below its max_fee it
+#      refuses it, and with neither it takes it (the node restarts through launch.sh each time).
 #   6c. eth_config (EIP-7910) answers on the image, as it does on reth's own.
 #   6d. the binary's other commands run on the node: with the node stopped, `re-execute` runs every block on the data (the type 0x06 block, whose rows only the node's own
 #      primitives decode, and the blocks with the ML-DSA precompiles) and succeeds (tests/offline.sh: no network, no port).
@@ -76,7 +83,7 @@ launch CZE_GENESIS_FILE="$STATE/genesis.json"
 chain build "$STATE" 100
 chain build "$STATE" 1000
 chain vectors "$VECTORS" inactive
-echo "--- 1b. the pool takes the stock types and refuses a type 0x06 transaction"
+echo "--- 1b. the pool takes a stock transaction"
 chain pool-check "$STATE"
 GEN=$(rpc eth_getBlockByNumber '"0x0",false' | jq -r .hash)
 HEAD=$(rpc eth_getBlockByNumber '"latest",false' | jq -r '.number + " " + .hash')
@@ -150,12 +157,27 @@ chain add-frames "$STATE/reth/genesis.json" "$TF"
 launch CZE_RESUME=1
 [ "$(rpc eth_getBlockByNumber '"0x0",false' | jq -r .hash)" = "$GEN" ] || fail "the genesis hash changed with ostiaFrames"
 [ "$(rpc eth_getBlockByNumber '"latest",false' | jq -r '.number + " " + .hash')" = "$HEAD6" ] || fail "the head changed with ostiaFrames"
+echo "--- 6b2. the pool refuses the type before its time"
+chain pool-refuse
 chain frame-block "$STATE" $((TF - 1)) 0
 chain frame-block "$STATE" "$TF" 1
+echo "--- 6b2. the pool takes a type 0x06 send and the payload builder builds a block with it"
+chain pool-block "$STATE" $((TF + 1))
 CZE_STATE_DIR=$STATE/reth "$WORK/repo/network/reth/stop.sh" --keep-data
 launch CZE_RESUME=1
 chain frame-check
+chain frame-check pool
 chain vectors "$VECTORS" active87
+echo "--- 6b3. the node's own pool settings apply to a type 0x06 send"
+CZE_STATE_DIR=$STATE/reth "$WORK/repo/network/reth/stop.sh" --keep-data
+launch CZE_RESUME=1 CZE_RETH_MIN_TIP_WEI=1000
+chain policy-check tip
+CZE_STATE_DIR=$STATE/reth "$WORK/repo/network/reth/stop.sh" --keep-data
+launch CZE_RESUME=1 CZE_RETH_TXFEECAP=0.001
+chain policy-check cap
+CZE_STATE_DIR=$STATE/reth "$WORK/repo/network/reth/stop.sh" --keep-data
+launch CZE_RESUME=1
+chain policy-check none
 echo "--- 6c. eth_config answers"
 chain config-check
 
