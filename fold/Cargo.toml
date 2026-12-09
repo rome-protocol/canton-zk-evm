@@ -18,6 +18,8 @@ path = "src/main.rs"
 # as ZISK_COMMIT holds: its Blake3_8::linear_hash is the fold's hash (SPEC.md section 5). The
 # sidecar and the explorer's WebAssembly module already link it through zisk-verifier.
 proofman-fields = "=1.4.0-alpha"
+# The accumulator, the fold's public values and its checks, in a crate that holds only the file formal/ proves (formal/README.md).
+zk-fold-acc = { path = "acc" }
 
 [dev-dependencies]
 # ZisK's own verifier, unmodified, at the commit PINS names as ZISK_COMMIT: the release's roots

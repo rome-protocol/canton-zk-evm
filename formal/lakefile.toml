@@ -1,7 +1,7 @@
 name = "formal"
-defaultTargets = ["OstiaMldsa", "OstiaSelect", "OstiaValidator", "OstiaChain", "OstiaRlp", "ZkRlp"]
+defaultTargets = ["OstiaMldsa", "OstiaSelect", "OstiaValidator", "OstiaChain", "OstiaFold", "OstiaRlp", "ZkRlp"]
 
-# The Aeneas Lean library, at the commit whose Charon pin extracts guest/mldsa and sidecar/src/select.rs (see README.md).
+# The Aeneas Lean library, at the commit whose Charon pin extracts guest/mldsa, sidecar/src/select.rs and fold/acc/src/lib.rs (see README.md).
 # Its own manifest pins Mathlib; this project adds no other dependency.
 [[require]]
 name = "aeneas"
@@ -32,6 +32,11 @@ name = "OstiaChain"
 globs = ["OstiaChain.+"]
 
 [[lean_lib]]
+name = "OstiaFold"
+# Every file under OstiaFold/: the translation, the model, the spec (which holds the transcription of the circuit's two templates), the pinned statements (Challenge.lean), the proofs and the vector tool.
+globs = ["OstiaFold.+"]
+
+[[lean_lib]]
 name = "OstiaRlp"
 # Every file under OstiaRlp/: RLP as plain definitions over lists of numbers (Defs.lean) and the theorems about them (Lemmas.lean). Lean's own library and Mathlib only; the MPT proof reuses it.
 globs = ["OstiaRlp.+"]
@@ -43,12 +48,12 @@ globs = ["ZkRlp.+"]
 
 [[lean_lib]]
 name = "Challenge"
-# Challenge.lean: the pinned statements of the six targets (OstiaMldsa/Challenge.lean, OstiaSelect/Challenge.lean, OstiaValidator/Challenge.lean, OstiaChain/Challenge.lean, OstiaRlp/Challenge.lean, ZkRlp/Challenge.lean). `lake comparator` builds it on its own,
+# Challenge.lean: the pinned statements of the seven targets (OstiaMldsa/Challenge.lean, OstiaSelect/Challenge.lean, OstiaValidator/Challenge.lean, OstiaChain/Challenge.lean, OstiaFold/Challenge.lean, OstiaRlp/Challenge.lean, ZkRlp/Challenge.lean). `lake comparator` builds it on its own,
 # before any proof, and judges Solution against it (comparator.json).
 
 [[lean_lib]]
 name = "Solution"
-# Solution.lean: imports the proofs of the six targets (the Proofs.lean of four, the Lemmas.lean of OstiaRlp and the proof files of ZkRlp). Built only inside the comparator's sandbox.
+# Solution.lean: imports the proofs of the seven targets (the Proofs.lean of five, the Lemmas.lean of OstiaRlp and the proof files of ZkRlp). Built only inside the comparator's sandbox.
 
 [[lean_lib]]
 name = "Attack"

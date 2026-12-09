@@ -1,0 +1,15 @@
+[package]
+name = "zk-fold-acc"
+description = "The fold's accumulator, public values and checks (fold/SPEC.md sections 2 to 9): the code that formal/ proves, in a crate of its own that holds only the proved file."
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+# No build script: cargo would run it while Charon reads the crate (formal/README.md).
+build = false
+
+# Its own workspace, so that Charon reads this crate alone.
+[workspace]
+
+[lib]
+path = "src/lib.rs"

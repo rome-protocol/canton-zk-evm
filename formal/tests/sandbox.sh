@@ -73,7 +73,7 @@ done
 # A throwaway copy of what the translation reads.
 mkrepo() { # folder
   mkdir -p "$1"
-  (cd "$ROOT" && git ls-files -z formal guest/mldsa rlp sidecar/src/select.rs PINS | tar --null -T - -cf - | tar -xf - -C "$1")
+  (cd "$ROOT" && git ls-files -z formal guest/mldsa rlp sidecar/src/select.rs fold/acc PINS | tar --null -T - -cf - | tar -xf - -C "$1")
 }
 conf() { # file out: the settings of the fixture as a build script
   { echo "out=$2"; for c in "${canaries[@]+"${canaries[@]}"}"; do echo "canary=$c"; done; } > "$1"
@@ -110,7 +110,7 @@ unchanged() { # name repo before: the throwaway repository is as it was (nothing
 }
 committed() { # name out: the translation is the committed one
   local t f
-  for t in OstiaMldsa OstiaSelect ZkRlp; do
+  for t in OstiaMldsa OstiaSelect OstiaFold ZkRlp; do
     for f in Types Funs; do
       if [ -f "$2/$t/$f.lean" ] && [ ! -L "$2/$t/$f.lean" ]; then
         cmp -s "$2/$t/$f.lean" "$ROOT/formal/$t/$f.lean" || bad "$1: the translation $t/$f.lean is not the committed one"
@@ -195,7 +195,7 @@ no_success overwrite "$scratch/c.log"
 unchanged overwrite "$scratch/c/repo" "$scratch/c.before"
 
 # 1d. configuration-dependent code in a proved file, with its translation unchanged: refused before anything is fetched
-cfg_case() { # name file(guest/mldsa/src/lib.rs|sidecar/src/select.rs) anchor-regex text-inserted-after-the-first-line-that-matches [before]
+cfg_case() { # name file(guest/mldsa/src/lib.rs|sidecar/src/select.rs|fold/acc/src/lib.rs) anchor-regex text-inserted-after-the-first-line-that-matches [before]
   local name=$1 file=$2 anchor=$3 text=$4 d=$scratch/cfg-$1 src
   mkrepo "$d/repo"
   CFGTEXT=$text CFGPAT=$anchor awk -v before="${5:-}" '
@@ -206,6 +206,7 @@ cfg_case() { # name file(guest/mldsa/src/lib.rs|sidecar/src/select.rs) anchor-re
   case $file in
     guest/mldsa/src/lib.rs) src=OstiaMldsa ;;
     sidecar/src/select.rs) src=OstiaSelect ;;
+    fold/acc/src/lib.rs) src=OstiaFold ;;
     rlp/src/*.rs) src=ZkRlp ;;
     *) bad "cfg $name: no target is known for $file"; return ;;
   esac
@@ -221,7 +222,7 @@ cfg_case() { # name file(guest/mldsa/src/lib.rs|sidecar/src/select.rs) anchor-re
   grep -qF "$file" "$scratch/cfg-$name.log" || bad "cfg $name: the refusal does not name $file: $(tail -n 3 "$scratch/cfg-$name.log")"
   # before anything is fetched: no package downloaded, no translation made
   grep -qiE "download|updating|compiling" "$scratch/cfg-$name.log" && bad "cfg $name: cargo ran before the refusal"
-  [ ! -e "$d/out/OstiaMldsa" ] && [ ! -e "$d/out/OstiaSelect" ] && [ ! -e "$d/out/ZkRlp" ] || bad "cfg $name: a translation was made"
+  [ ! -e "$d/out/OstiaMldsa" ] && [ ! -e "$d/out/OstiaSelect" ] && [ ! -e "$d/out/OstiaFold" ] && [ ! -e "$d/out/ZkRlp" ] || bad "cfg $name: a translation was made"
   unchanged "cfg $name" "$d/repo" "$d.before"
   rm -rf "$d"
 }
@@ -256,6 +257,9 @@ cfg_case file guest/mldsa/src/lib.rs "$V" '    let _ = file!();'
 cfg_case select-cfg sidecar/src/select.rs '^pub fn covered_by' '#[cfg(feature = "x")]
 const X: u8 = 1;' before
 cfg_case offset-of sidecar/src/select.rs '^pub fn covered_by' 'const OFF: usize = core::mem::offset_of!(W, b);' before
+cfg_case fold-cfg fold/acc/src/lib.rs '^pub fn step' '#[cfg(feature = "x")]
+const X: u8 = 1;' before
+cfg_case fold-target fold/acc/src/lib.rs '^pub fn leaf_slots' 'const W: usize = core::mem::size_of::<usize>();' before
 cfg_case pinned-twice guest/mldsa/src/lib.rs '^pub const ADDR_MLDSA44' '#[cfg(feature = "config")]
 mod config;' before
 cfg_case pinned-moved guest/mldsa/src/lib.rs '^pub const ADDR_MLDSA44' '#[cfg(test)]' before
