@@ -17,6 +17,7 @@ formal/OstiaFramesProved/Proofs.lean
 formal/OstiaFramesProved/SOURCE
 formal/OstiaFramesProved/Spec.lean
 formal/OstiaFramesProved/Types.lean
+formal/OstiaFramesProved/Vectors.lean
 formal/OstiaMldsa.lean
 formal/OstiaMldsa/Challenge.lean
 formal/OstiaMldsa/Funs.lean

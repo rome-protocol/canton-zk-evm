@@ -36,6 +36,8 @@ ZK_CHAIN_VECTORS_SHA256=a425e9344069a1f9ac17944d37f0668cc8f9671466bd54fe374eab5e
 ZK_CHAIN_SOURCE_SHA256=e01cd649cc6e4a6c9ef203f57496e78a09de4da4b9f711afdf6dfba21e0860ec
 # The edge vectors (guest/mldsa/vectors/mldsa-edges.json), which formal/OstiaMldsa/Vectors.lean writes from the Lean spec: the gas at edge lengths and settings, unknown addresses, gas limits one short, exact and u64::MAX. The crate's tests, the node's tests and the guest adapter's tests replay it, and each checks it against this value (the node's by the node.yml step, as it does for MLDSA_VECTORS_SHA256).
 MLDSA_EDGES_SHA256=f7887f16b5223034bdb064ebb8a1e111815a1ce37b6a4ddbe223151d72861abf
+# The vectors of the Lean model of the frame transaction rules (formal/OstiaFramesProved/Model.lean; guest/frames/vectors/frames-model.json, which formal/OstiaFramesProved/Vectors.lean writes): the approval table, the frame loop driven as the model's adapter drives it, the fee budget and settlement, the signature hash's preimage and the check of both verifiers. guest/frames/tests/model_vectors.rs replays them, and tests/static.sh checks the file against this value.
+FRAMES_MODEL_VECTORS_SHA256=418a9ed12bb87c40cfcd25613702c6f7ee68eca12023f836be4dd251628c8db8
 # The tools of the Lean proofs (formal/, see formal/README.md): Lean, by the SHA-256 of its Linux release and its commit, which `lean --version` prints;
 # the checker that judges the proofs against the pinned statements is that release's `lake comparator` (with its leanexport and leanchecker). The Aeneas
 # nightly release whose bundle (aeneas, charon, charon-driver) translates guest/mldsa and sidecar/src/select.rs, by the SHA-256 of its Linux bundle and its

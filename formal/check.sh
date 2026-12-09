@@ -15,7 +15,7 @@
 #                            tests/attacks.sh, tests/sandbox.sh). Needs bwrap (bubblewrap) on PATH or in COMPARATOR_BWRAP, with user namespaces allowed.
 #   formal/check.sh vectors  builds the four specs (no proof), checks guest/mldsa/vectors/mldsa.json against the spec and writes
 #                            guest/mldsa/vectors/mldsa-edges.json, sidecar/vectors/select.json, accounts/test/vectors/validator-authority.json,
-#                            daml/vectors/zk-chain-v1.json and daml/test/src/Zk/ChainModelVectors.daml again, which must be the committed ones, and checks
+#                            daml/vectors/zk-chain-v1.json, daml/test/src/Zk/ChainModelVectors.daml and guest/frames/vectors/frames-model.json again, which must be the committed ones, and checks
 #                            daml/vectors/hash-chain-v1.json against the chain model. It builds and runs files outside TRUSTED (the translation, Vectors.lean)
 #                            and gives no verdict on the proofs.
 # This script, guard.sh, translate.sh, sandbox.sh, config-scan.py, CONFIG, TRANSLATOR, the crate files of the translation, tests/attacks.sh, tests/guard.sh, tests/sandbox.sh and
@@ -105,6 +105,7 @@ if [ "$PART" = vectors ]; then
   lake env lean --run OstiaMldsa/Vectors.lean check "$ROOT/guest/mldsa/vectors/mldsa.json"
   lake env lean --run OstiaMldsa/Vectors.lean edges | cmp - "$ROOT/guest/mldsa/vectors/mldsa-edges.json" || { echo "FAIL: vectors/mldsa-edges.json is not what the spec makes" >&2; exit 1; }
   lake env lean --run OstiaSelect/Vectors.lean | cmp - "$ROOT/sidecar/vectors/select.json" || { echo "FAIL: sidecar/vectors/select.json is not what the spec makes" >&2; exit 1; }
+  lake env lean --run OstiaFramesProved/Vectors.lean | cmp - "$ROOT/guest/frames/vectors/frames-model.json" || { echo "FAIL: guest/frames/vectors/frames-model.json is not what the model of the frame rules makes" >&2; exit 1; }
   lake env lean --run OstiaValidator/Vectors.lean | cmp - "$ROOT/accounts/test/vectors/validator-authority.json" || { echo "FAIL: accounts/test/vectors/validator-authority.json is not what the model makes" >&2; exit 1; }
   lake env lean --run OstiaChain/Vectors.lean json | cmp - "$ROOT/daml/vectors/zk-chain-v1.json" || { echo "FAIL: daml/vectors/zk-chain-v1.json is not what the model makes" >&2; exit 1; }
   lake env lean --run OstiaChain/Vectors.lean daml | cmp - "$ROOT/daml/test/src/Zk/ChainModelVectors.daml" || { echo "FAIL: daml/test/src/Zk/ChainModelVectors.daml is not what the model makes" >&2; exit 1; }

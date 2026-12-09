@@ -725,10 +725,11 @@ theorem settle_never_overflows (fs : List Frame) (sender : Addr) (used : List Na
 
 /-- Nothing wraps once the anchors fit 64 bits and the fee fields 256: every amount of the settlement does. -/
 theorem settle_fits_machine_words (fs : List Frame) (sender : Addr) (used : List Nat) (mf pr base rc : Nat) (f : Fees) (s : Settle)
-    (hg : (anchorsOf fs sender).maxGas < 2 ^ 64) (hmf : mf < 2 ^ 256)
+    (hg : fitsU64 (anchorsOf fs sender).maxGas) (hmf : fitsU256 mf)
     (hf : feesOf (anchorsOf fs sender) mf pr base = .good f)
     (hs : settleOf fs used (anchorsOf fs sender) f.maxCost rc base pr = .good s) :
-    s.gasUsed < 2 ^ 64 ∧ s.unused < 2 ^ 64 ∧ f.maxCost < 2 ^ 256 ∧ s.basePaid < 2 ^ 256 ∧ s.priorityPaid < 2 ^ 256 ∧ s.refund < 2 ^ 256 := by
+    fitsU64 s.gasUsed ∧ fitsU64 s.unused ∧ fitsU256 f.maxCost ∧ fitsU256 s.basePaid ∧ fitsU256 s.priorityPaid ∧ fitsU256 s.refund := by
+  unfold fitsU64 fitsU256 at *
   obtain ⟨h1, h2, h3⟩ := fee_budget_adds_up _ _ _ _ _ hf
   obtain ⟨-, hle⟩ := gas_used_at_least_intrinsic fs sender used _ rc base pr s hs
   have hsum := settle_adds_up _ _ _ _ _ _ _ _ hs

@@ -168,10 +168,10 @@ theorem settle_never_overflows (fs : List Frame) (sender : Addr) (used : List Na
 
 /-- L2d. Once the anchors fit 64 bits and the fee fields 256, every amount of the settlement does: nothing wraps. -/
 theorem settle_fits_machine_words (fs : List Frame) (sender : Addr) (used : List Nat) (mf pr base rc : Nat) (f : Fees) (s : Settle)
-    (hg : (anchorsOf fs sender).maxGas < 2 ^ 64) (hmf : mf < 2 ^ 256)
+    (hg : fitsU64 (anchorsOf fs sender).maxGas) (hmf : fitsU256 mf)
     (hf : feesOf (anchorsOf fs sender) mf pr base = .good f)
     (hs : settleOf fs used (anchorsOf fs sender) f.maxCost rc base pr = .good s) :
-    s.gasUsed < 2 ^ 64 ∧ s.unused < 2 ^ 64 ∧ f.maxCost < 2 ^ 256 ∧ s.basePaid < 2 ^ 256 ∧ s.priorityPaid < 2 ^ 256 ∧ s.refund < 2 ^ 256 := sorry
+    fitsU64 s.gasUsed ∧ fitsU64 s.unused ∧ fitsU256 f.maxCost ∧ fitsU256 s.basePaid ∧ fitsU256 s.priorityPaid ∧ fitsU256 s.refund := sorry
 
 /-- L2d. Only the payer is charged: no other account, and the payer pays the base fee and the priority fee paid, never more than `max_fee`. -/
 theorem only_the_payer_is_charged (fs : List Frame) (sender : Addr) (start txChain txNonce chain maxFee prio base rc : Nat) (reps : List Rep)

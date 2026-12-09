@@ -296,6 +296,11 @@ def runTx (c : Ctx) (txChain txNonce chain : Nat) (reps : List Rep) : Out (Addr 
       | .bad e => .bad e
       | .good p => .good (p, rs)
 
+/-- Fits 64 bits (the gas anchors) and 256 bits (the fee fields): the sizes the Rust gives these numbers. -/
+def fitsU64 (n : Nat) : Prop := n < 2 ^ 64
+
+def fitsU256 (n : Nat) : Prop := n < 2 ^ 256
+
 /-! ## Gas anchors, the fee budget and the settlement (one gas dimension) -/
 
 /-- A zero byte counts 1 token, any other 4. -/

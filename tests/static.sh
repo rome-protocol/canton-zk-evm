@@ -77,6 +77,8 @@ for pair in MLDSA_VECTORS_SHA256:mldsa.json MLDSA_EDGES_SHA256:mldsa-edges.json;
   [[ ${!var:-} =~ ^[0-9a-f]{64}$ ]] || fail "$var is missing from PINS or is not a SHA-256"
   [ "$(sha256sum "$f" | cut -d' ' -f1)" = "${!var}" ] || fail "guest/mldsa/vectors/${pair##*:} is not the file PINS records ($var)"
 done
+[[ ${FRAMES_MODEL_VECTORS_SHA256:-} =~ ^[0-9a-f]{64}$ ]] || fail "FRAMES_MODEL_VECTORS_SHA256 is missing from PINS or is not a SHA-256"
+[ "$(sha256sum "$ROOT/guest/frames/vectors/frames-model.json" | cut -d' ' -f1)" = "$FRAMES_MODEL_VECTORS_SHA256" ] || fail "guest/frames/vectors/frames-model.json is not the pinned FRAMES_MODEL_VECTORS_SHA256: make it again with formal/OstiaFramesProved/Vectors.lean (formal/README.md)"
 (cd "$ROOT" && sha256sum -c --quiet formal/OstiaValidator/SOURCE) || fail "accounts/src/PqValidator.sol changed: read the model again, and redo the proof and the vectors (formal/README.md)"
 [[ ${VALIDATOR_AUTHORITY_VECTORS_SHA256:-} =~ ^[0-9a-f]{64}$ ]] || fail "VALIDATOR_AUTHORITY_VECTORS_SHA256 is missing from PINS or is not a SHA-256"
 [ "$(sha256sum "$ROOT/accounts/test/vectors/validator-authority.json" | cut -d' ' -f1)" = "$VALIDATOR_AUTHORITY_VECTORS_SHA256" ] || fail "accounts/test/vectors/validator-authority.json is not the pinned VALIDATOR_AUTHORITY_VECTORS_SHA256 (formal/OstiaValidator/Vectors.lean writes it)"
