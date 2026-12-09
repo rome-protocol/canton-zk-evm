@@ -144,9 +144,97 @@ theorem is_canonical_loop_spec (b : Slice Std.U8) (P : Prop) (ends : alloc.vec.V
               exact hnosg ((hP.mp hPP).1)
             · simp; omega
           | some item =>
-            trace "D: the item"
-            trace_state
-            sorry
+            simp only [Option.map_some] at ho
+            have ho' : readL ((bs b.val).drop p.val) p.val e0 = some (item.is_list, item.start.val, item.head.val, item.«end».val) := ho.symm
+            obtain ⟨hl, n, hdl1, hn', h1, h2, h3⟩ := readL_some ho'
+            have hle := hdl_le hdl1
+            have hpos := hdl_pos hdl1
+            have ho2 : readL ((bs b.val).drop p.val) p.val e0 = some (item.is_list, p.val, p.val + hl, p.val + hl + n) := by
+              rw [ho', h1, h2, h3]
+            have hSg := Sg_read_some hBy hple (by omega) (8 - T'.length) ho2
+            refine WP.spec_bind (strict_spec b item (by omega) (by omega) (by omega)) ?_
+            intro sb hsb
+            rw [h1, h2, h3] at hsb
+            by_cases hst : sb = true
+            · have hstrict : strictL (bs b.val) item.is_list p.val (p.val + hl) (p.val + hl + n) = true := by rw [← hsb]; exact hst
+              simp only [hst, if_true]
+              by_cases hil : item.is_list = true
+              · simp only [hil, if_true]
+                have hlpos : 1 ≤ hl := by rw [hil] at hdl1; exact hdl_list_hl_pos hdl1
+                by_cases hne : item.«end» > item.head
+                · simp only [hne, if_true]
+                  have hnpos : 0 < n := by
+                    have : item.«end».val > item.head.val := by simpa [UScalar.lt_equiv] using hne
+                    omega
+                  by_cases hdeep : ends.len > rlp.MAX_DEPTH
+                  · simp only [hdeep, if_true]
+                    have hdeep' : 8 < ends.length := by
+                      have : ends.len.val > rlp.MAX_DEPTH.val := by simpa [UScalar.lt_equiv] using hdeep
+                      rw [max_depth_val] at this
+                      simpa using this
+                    refine (WP.spec_ok _).mpr ⟨canInv_fail ends p ?_, ?_⟩
+                    · intro hPP
+                      have hh := (hSg.mp (hP.mp hPP).1).2.1 hil
+                      rcases hh with h0 | ⟨hd0, _⟩
+                      · omega
+                      · omega
+                    · simp; omega
+                  · simp only [hdeep, if_false]
+                    have hdeep' : ends.length ≤ 8 := by
+                      have : ¬ ends.len.val > rlp.MAX_DEPTH.val := by simpa [UScalar.lt_equiv] using hdeep
+                      rw [max_depth_val] at this
+                      simpa using this
+                    have hpush : ends.length < Std.Usize.max := by have := usize_max_big; omega
+                    step as ⟨ends1, hends1⟩
+                    have hends1' : ends1.val.map (·.val) = (item.«end».val :: e0 :: T').reverse := by
+                      rw [hends1]; simp [hends]
+                    have hl1 : ends1.val.length = ends1.length := rfl
+                    have hl1' : ends1.val.length = ends.val.length + 1 := by rw [hends1]; simp
+                    refine ⟨canInv_true ends1 item.head (item.«end».val :: e0 :: T') hends1' ?_ ?_ ?_, ?_⟩
+                    · refine ⟨by omega, by omega, by omega, by omega, hVT'⟩
+                    · simp; omega
+                    · rw [hP, hSg]
+                      simp only [GoodT, List.length_cons]
+                      have hd1 : 8 - T'.length ≠ 0 := by omega
+                      have hd2 : 8 - T'.length - 1 = 8 - (T'.length + 1) := by omega
+                      rw [h2, h3, hd2.symm, ← hd2]
+                      constructor
+                      · rintro ⟨_, hh, hrest⟩ 
+                        rcases hh hil with h0 | ⟨_, hsg⟩
+                        · omega
+                        · exact ⟨hsg, hrest⟩
+                      · rintro ⟨hsg, hrest⟩
+                        exact ⟨hstrict, fun _ => Or.inr ⟨hd1, hsg⟩, hrest⟩
+                    · simp; omega
+                · -- an empty list: nothing to read in it
+                  simp only [hne, if_false]
+                  have hn0 : n = 0 := by
+                    have : ¬ item.«end».val > item.head.val := by simpa [UScalar.lt_equiv] using hne
+                    omega
+                  have hsk : Sg (8 - T'.length) (seg (bs b.val) p.val e0) ↔ Sg (8 - T'.length) (seg (bs b.val) (p.val + hl + n) e0) := by
+                    rw [hSg]
+                    exact ⟨fun ⟨_, _, h⟩ => h, fun h => ⟨hstrict, fun _ => Or.inl hn0, h⟩⟩
+                  refine (WP.spec_ok _).mpr ⟨canInv_true ends item.«end» (e0 :: T') hT ?_ hlen9 ?_, ?_⟩
+                  · exact ⟨by omega, he0n, hVT'⟩
+                  · rw [hP]; simp only [GoodT]; rw [h3]; exact and_congr hsk Iff.rfl
+                  · simp; omega
+              · -- not a list
+                simp only [hil, Bool.false_eq_true, if_false]
+                have hsk : Sg (8 - T'.length) (seg (bs b.val) p.val e0) ↔ Sg (8 - T'.length) (seg (bs b.val) (p.val + hl + n) e0) := by
+                  rw [hSg]
+                  exact ⟨fun ⟨_, _, h⟩ => h, fun h => ⟨hstrict, fun hl' => absurd hl' hil, h⟩⟩
+                refine (WP.spec_ok _).mpr ⟨canInv_true ends item.«end» (e0 :: T') hT ?_ hlen9 ?_, ?_⟩
+                · exact ⟨by omega, he0n, hVT'⟩
+                · rw [hP]; simp only [GoodT]; rw [h3]; exact and_congr hsk Iff.rfl
+                · simp; omega
+            · simp only [hst, Bool.false_eq_true, if_false]
+              refine (WP.spec_ok _).mpr ⟨canInv_fail ends p ?_, ?_⟩
+              · intro hPP
+                have := (hSg.mp (hP.mp hPP).1).1
+                apply hst
+                rw [hsb]
+                exact this
+              · simp; omega
   · exact h0
 
 end zk_rlp.Proof
