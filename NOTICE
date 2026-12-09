@@ -27,11 +27,23 @@ guest/ (a copy of part of zisk-eth-client)
       ostia-mldsa, ostia-frames, alloy-evm, serde_json and sha2 dependencies and the ones the tests use),
       and the new file crates/clients/reth/guest/src/mldsa.rs and the new folder
       crates/clients/reth/guest/src/frame/ and its tests in crates/clients/reth/guest/tests/;
+    - the patch of crates.io's libcrux-sha3 in guest/bin/guests/stateless-validator-reth/Cargo.toml and the folder vendor/ it points to (below),
+      and guest/keccak-route/, the guest programs that test them;
     - the lockfile guest/bin/guests/stateless-validator-reth/Cargo.lock, which has the new packages and dependency lines that
       match the dependency above and five security updates of locked crates (crossbeam-epoch, zstd,
       zstd-safe, zstd-sys). The file carries no marking of its own; this notice and
       guest/README.md record the changes.
     guest/README.md lists the changes.
+
+guest/bin/guests/stateless-validator-reth/vendor/libcrux-sha3/ (a modified copy of libcrux-sha3)
+    A copy of libcrux-sha3 0.0.12 as published on crates.io (https://crates.io/crates/libcrux-sha3/0.0.12; source
+    https://github.com/cryspen/libcrux, path crates/algorithms/sha3, commit 24330863b3d1d4179e4bcea8cef6bf6fa313057e, as the
+    published file records), Copyright Cryspen. It is licensed under Apache-2.0 (the `license` field of its Cargo.toml); the licence text
+    is the one in guest/LICENSE-APACHE. The published file carries no NOTICE file. Rome Protocol modified two of its files, under the same
+    Apache-2.0 licence, and each modified place says so in the file: src/generic_keccak.rs (the function `keccakf1600` calls ZisK's keccak-f
+    accelerator inside the zkVM) and src/lib.rs (`deny(unsafe_code)` in place of `forbid(unsafe_code)`). The modifications are the patch
+    guest/bin/guests/stateless-validator-reth/vendor/libcrux-sha3-0.0.12-zisk-keccak.patch; every other file is as published, and
+    tests/libcrux_sha3_vendor.sh checks that. Only the guest's binary uses this copy (vendor/README.md).
 
 guest/stateless/ (a copy of part of paradigmxyz/stateless)
     A copy of the `stateless` crate of https://github.com/paradigmxyz/stateless, commit

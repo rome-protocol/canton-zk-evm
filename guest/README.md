@@ -33,6 +33,43 @@ Upstream's guest accepts the chain config supplied in the input. This guest acce
 
 The copy leaves out upstream's `.cargo/config.toml`, and with it the `rustflags` that file sets. So the ELF is built with only the flags `cargo-zisk build` adds itself, plus the path mappings described under "Building". Building it with upstream's flags would give a different ELF and a different programVK.
 
+## libcrux-sha3's Keccak-f
+
+libcrux-ml-dsa's code is unmodified; its Keccak-f permutation runs on ZisK's keccak-f accelerator, the same one the chain uses for every keccak.
+
+**What is patched.** libcrux-ml-dsa hashes with libcrux-sha3, whose permutation `keccakf1600` is plain Rust: inside the zkVM one permutation cost about 455,000 ZisK cost units, and on the accelerator it costs 41,513. This guest's `Cargo.toml` patches crates.io's libcrux-sha3 0.0.12 with `bin/guests/stateless-validator-reth/vendor/libcrux-sha3`, which is the crate as published with the change of `vendor/libcrux-sha3-0.0.12-zisk-keccak.patch`, in two files:
+
+- `src/generic_keccak.rs`: in the zkVM, `keccakf1600` of the one-lane state of 64-bit words calls ZisK's `syscall_keccak_f` on the 25 words of the state, in place. On any other target, and for any other state, it is the crate's own function. This is the one `unsafe` block of the crate; it has a SAFETY comment (a pointer to 25 valid, 8-byte-aligned words, borrowed exclusively), and the extern block it calls through is declared in it.
+- `src/lib.rs`: `#![forbid(unsafe_code)]` is now `#![deny(unsafe_code)]`, because `forbid` cannot be relaxed for one function. The one function has `#[allow(unsafe_code)]`, so the compiler still refuses any other unsafe code.
+
+Only this binary's workspace patches the crate. The node, `mldsa/`'s own builds and the guest's native tests build crates.io's libcrux-sha3, because the call is compiled only for the zkVM target; no other `Cargo.toml` names the crate in a patch, and the other lock files hold it from crates.io. The call is a raw extern, the symbol `ziskos` exports for the accelerator. ZisK's `hints` feature of `ziskos` exports it under another name with another argument, and this guest's build does not turn it on; a build that did would fail to link and not run unrouted.
+
+**Why.** The ML-DSA precompiles cost their gas on the proven program. The routing is part of that program, so a check costs 63.6 million units at ML-DSA-44, 99.2 million at -65 and 151.1 million at -87 (32 bytes of message, below), against 104.6, 175.5 and 280.0 million before. The gas of `0x12`, `0x13` and `0x14` is not changed by this change.
+
+**What it changes.** The guest ELF, and so its program key (record the keys again at the next release). No answer changes: the guest tests below run every known answer and vector through the routed and the plain build and the answer words are the same.
+
+| Check | What it shows | Where |
+|---|---|---|
+| `tests/libcrux_sha3_vendor.sh --self-test` | the vendored copy is the crates.io 0.0.12 file plus the patch, byte for byte, and the check fails on a test edit, a changed or removed file, a new file, a mode change, a second unsafe block, an unsafe fn and a weakened `deny`; the crate has exactly one unsafe block, one `allow(unsafe_code)` and `deny(unsafe_code)` at its root; no other manifest patches libcrux-sha3, and the node's, the ML-DSA crate's and the input tool's lock files hold the crates.io crate with the crate's checksum; this binary's lock holds the vendored copy | CI (`guest-prover`) |
+| `prover/check-mldsa-lock.sh` | the guest's lock holds libcrux-sha3 as a path package (a checksum there would mean the routing is off) | CI and `prover/build-guest.sh` |
+| `tests/keccak_route_zisk.sh`, part 1 | in the emulator, the crate's own Keccak-f[1600], the same function in the vendored copy and the accelerator called directly give the same 25 words on 100,000 random states and on the edge states (all zero, all ones, each of the 1,600 bits set, each cleared from all ones, each lane alone all ones), and a Keccak-f written in Python gives the same fold of all outputs | the build machine (ZisK) |
+| `tests/keccak_route_zisk.sh`, part 2 | the NIST ACVP SHA-3 and SHAKE answers (`guest/keccak-route/data/sha3-kat.json`, 828 of them), the 72 vectors of `mldsa/vectors/mldsa.json` (every level, valid and invalid), the 90 NIST ACVP ML-DSA vectors (both interfaces) and the 192 run rows of `mldsa/vectors/mldsa-edges.json`, through `ostia-mldsa`'s `run`, give the answer words the files give, in the routed and in the plain build, with identical public output; the routed build calls the accelerator and the plain one does not | the build machine (ZisK) |
+| `tests/frames_zisk.sh` and `cargo test --locked -p guest-reth` | the guest's own ELF (routed) runs the frame transaction blocks, and the native tests (the ML-DSA precompiles at the chain config's time, the crate's vectors through the adapter) pass | the build machine (ZisK); CI runs the native tests |
+| `tests/keccak_route_zisk.sh --measure` | the cost of one check on the routed build, below | the build machine (ZisK) |
+
+**Cost of one ML-DSA check on the routed build** (ZisK 1.4.0-alpha, `ziskemu -X`, total cost units, (N = 10 checks less N = 0) / 10, through `ostia-mldsa`'s `run` with `libcrux-ml-dsa` 0.0.12 on its portable path):
+
+| Level | Message | Routed (this guest) | Not routed (crates.io libcrux-sha3) |
+|---|---|---|---|
+| ML-DSA-44 | 0 B | 63,592,579 | 104,570,834 |
+| ML-DSA-44 | 32 B | 63,602,261 | 104,580,638 |
+| ML-DSA-65 | 0 B | 99,251,578 | 175,467,334 |
+| ML-DSA-65 | 32 B | 99,240,412 | 175,456,290 |
+| ML-DSA-87 | 0 B | 151,144,276 | 279,964,076 |
+| ML-DSA-87 | 32 B | 151,150,267 | 279,970,189 |
+
+The routed numbers are within 0.07 % of an earlier measurement of the same builds (63.6, 99.3 and 151.1 million), and `tests/keccak_route_zisk.sh --measure` fails if any is more than 1 % away from it. The same run over the 72 vectors, the 90 NIST vectors, the 192 run rows and the 828 known answers costs 13.6 billion units routed and 27.9 billion not routed.
+
 ## The rules
 
 `rules/` is the small crate that holds the chain config and the check. It builds and tests on its own (`cd rules && cargo test`), with none of the guest's dependencies.
@@ -100,6 +137,6 @@ The check on the ELF is there because a remapping covers the paths rustc writes 
 | `network/genesis.json` (no `ostiaMlDsa`) | `45d25aafa62fb6989140dc2d19143090dd781bf5442a29b04050fbf871bd3658` | `4f695c4d6399408ba9966b86bf0bafdb0b3251c0df10aa432eb7dfd32a126211` (`fixtures/rules-hash.txt`, unchanged) |
 | the same with `"ostiaMlDsa": {"time": 4102444800, "base44": 39168, "base65": 65720, "perWord": 42}` | `288981cdecb2f0378c28b1db3df3a5694749f31b1566c5444fc57d6fa3d9a5ee` | `2c557632fcdc8a8931efda98ebe6943af7b86759812d4034fedcdb54b6a5f5e3` |
 
-The program keys come from the ROM setup (`build-guest.sh`'s last step), which these builds did not run; and `GUEST_ELF_SHA256` and the program keys in `PINS`, with the records that carry them, stay those of the guest from before the ML-DSA change (a note in `PINS` says so). A chain that activates the precompiles builds its own guest from its own genesis and records its own keys. Ostia TestNet is such a chain: it runs a guest built that way, and its precompiles are live since 13:42:00 UTC on 7 December 2026.
+These hashes are from before the Keccak routing ("libcrux-sha3's Keccak-f" above), which changes the ELF again: they are not those of the guest built from this source. The program keys come from the ROM setup (`build-guest.sh`'s last step), which these builds did not run; and `GUEST_ELF_SHA256` and the program keys in `PINS`, with the records that carry them, stay those of the guest from before the ML-DSA change (a note in `PINS` says so). A chain that activates the precompiles builds its own guest from its own genesis and records its own keys. Ostia TestNet is such a chain: it runs a guest built that way, and its precompiles are live since 13:42:00 UTC on 7 December 2026.
 
 `tests/guest-repro.sh` runs the real script against stand-ins for the ZisK tools. It shows that the script builds in the fixed folder on a fresh copy of the sources, with fixed `CARGO_HOME` and `CARGO_TARGET_DIR`, and that with those stand-ins three different source folders give the same ELF. It cannot show that a real ZisK build does the same.
