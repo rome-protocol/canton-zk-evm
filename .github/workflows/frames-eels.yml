@@ -1,0 +1,66 @@
+name: frames-eels
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: ["tests/frames/eels/**", "guest/mldsa/vectors/**", "guest/frames/vectors/**", "accounts/test/vectors/frame-account.json", "accounts/frames/**", ".github/workflows/frames-eels.yml"]
+  push:
+    branches: [main]
+    paths: ["tests/frames/eels/**", "guest/mldsa/vectors/**", "guest/frames/vectors/**", "accounts/test/vectors/frame-account.json", "accounts/frames/**", ".github/workflows/frames-eels.yml"]
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels the run of the one before it; runs of main, of a schedule and by hand are never cancelled (each has a group of its own).
+# Marking a draft ready does not cancel the run of the draft at the same head (it waits): a cancelled job would stay in the check rollup of that head.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' }}
+
+jobs:
+  # Fast: the scripts and the committed fixtures need no EELS.
+  static:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - run: shellcheck -x tests/frames/eels/build.sh tests/frames/eels/fill.sh tests/frames/eels/collect.sh
+      - run: python3 -m py_compile tests/frames/eels/prepare_base.py tests/frames/eels/export.py tests/frames/eels/pack.py tests/frames/eels/groups.py tests/frames/eels/check_vectors.py
+      - name: The committed archives hold exactly the files of the manifest, and the manifest is the one PINS records
+        run: |
+          python3 tests/frames/eels/pack.py verify
+          want=$(sed -n 's/^FIXTURES_MANIFEST_SHA256=//p' tests/frames/eels/PINS)
+          have=$(sha256sum tests/frames/eels/fixtures/MANIFEST.sha256 | cut -d' ' -f1)
+          [ -n "$want" ] && [ "$want" = "$have" ] || { echo "PINS '$want', manifest '$have'"; exit 1; }
+
+  # The port: EELS at its pinned commit and the patches build the Ostia fork; the fill makes the fixtures again, and they must be the committed ones;
+  # the fork agrees with the Rust crates' vectors. About a few minutes, so a draft pull request skips it.
+  fill:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - name: Install uv at the pinned version
+        run: |
+          set -a; . tests/frames/eels/PINS; set +a
+          pipx install "uv==${UV_VERSION}"
+      - name: Build the Ostia fork of EELS
+        run: tests/frames/eels/build.sh "$RUNNER_TEMP/eels"
+      - name: The patches are what the tree differs from the base by
+        run: |
+          python3 tests/frames/eels/export.py "$RUNNER_TEMP/eels/execution-specs" "$RUNNER_TEMP/eels/execution-specs"
+          git diff --exit-code -- tests/frames/eels/patches
+      - name: Fill the sources with the Ostia fork
+        run: tests/frames/eels/fill.sh "$RUNNER_TEMP/eels/execution-specs" "$RUNNER_TEMP/fixtures" 4
+      - name: The fixtures are the committed ones, byte for byte
+        run: python3 tests/frames/eels/pack.py check "$RUNNER_TEMP/fixtures"
+      - name: The fork agrees with the vectors of the Rust crates
+        run: |
+          cd "$RUNNER_TEMP/eels/execution-specs"
+          uv run python "$GITHUB_WORKSPACE/tests/frames/eels/check_vectors.py" "$GITHUB_WORKSPACE"
+      - name: The split of the tests into groups and cases is the written one
+        run: |
+          tests/frames/eels/collect.sh "$RUNNER_TEMP/eels/execution-specs" "$RUNNER_TEMP/ids"
+          python3 tests/frames/eels/groups.py groups "$RUNNER_TEMP/eels/execution-specs" "$RUNNER_TEMP/ids" > "$RUNNER_TEMP/GROUPS.md"
+          cmp "$RUNNER_TEMP/GROUPS.md" tests/frames/eels/GROUPS.md
+          python3 tests/frames/eels/groups.py cases "$RUNNER_TEMP/eels/execution-specs" "$RUNNER_TEMP/ids" > "$RUNNER_TEMP/CASES.md"
+          cmp "$RUNNER_TEMP/CASES.md" tests/frames/eels/CASES.md

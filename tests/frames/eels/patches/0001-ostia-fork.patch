@@ -1,0 +1,2129 @@
+diff --git a/src/ethereum/forks/ostia/__init__.py b/src/ethereum/forks/ostia/__init__.py
+index c3978b9..5b56462 100644
+--- a/src/ethereum/forks/ostia/__init__.py
++++ b/src/ethereum/forks/ostia/__init__.py
+@@ -2,50 +2,26 @@
+-The Osaka fork ([EIP-7607]) includes networking changes (peerDAS), increases
+-the gas cost while limiting the input size of the `MODEXP` precompile, limits
+-the maximum gas per transaction, raises the blob base fee to always be above
+-the execution cost, limits the RLP-encoded size of blocks, introduces a count
+-leading zeros (`CLZ`) instruction, and adds a new precompile supporting the
+-secp256r1 curve.
+-
+-### Notices
+-
+-- [EIP-7935: Set default gas limit to 60M][EIP-7935]
+-
+-### Changes
+-
+-- [EIP-7594: PeerDAS - Peer Data Availability Sampling][EIP-7594]
+-- [EIP-7823: Set upper bounds for MODEXP][EIP-7823]
+-- [EIP-7825: Transaction Gas Limit Cap][EIP-7825]
+-- [EIP-7883: ModExp Gas Cost Increase][EIP-7883]
+-- [EIP-7918: Blob base fee bounded by execution cost][EIP-7918]
+-- [EIP-7934: RLP Execution Block Size Limit][EIP-7934]
+-- [EIP-7939: Count leading zeros (CLZ) opcode][EIP-7939]
+-- [EIP-7951: Precompile for secp256r1 Curve Support][EIP-7951]
+-- [EIP-7892: Blob Parameter Only Hardforks][EIP-7892]
+-- [EIP-7642: eth/69 - history expiry and simpler receipts][EIP-7642]
+-- [EIP-7910: eth_config JSON-RPC Method][EIP-7910]
+-
+-### Upgrade Schedule
+-
+-| Network | Timestamp    | Date & Time (UTC)       | Fork Hash    | Beacon Chain Epoch |
+-|---------|--------------|-------------------------|--------------|--------------------|
+-| Holesky | `1759308480` | 2025-10-01 08:48:00     | `0x783def52` | `165120`           |
+-| Sepolia | `1760427360` | 2025-10-14 07:36:00     | `0xe2ae4999` | `272640`           |
+-| Hoodi   | `1761677592` | 2025-10-28 18:53:12     | `0xe7e0e7ff` |  `50688`           |
+-| Mainnet | `1764798551` | 2025-12-03 21:49:11     | `0x5167e2a6` | `411392`           |
+-
+-### Releases
+-
+-[EIP-7607]: https://eips.ethereum.org/EIPS/eip-7607
+-[EIP-7594]: https://eips.ethereum.org/EIPS/eip-7594
+-[EIP-7823]: https://eips.ethereum.org/EIPS/eip-7823
+-[EIP-7825]: https://eips.ethereum.org/EIPS/eip-7825
+-[EIP-7883]: https://eips.ethereum.org/EIPS/eip-7883
+-[EIP-7918]: https://eips.ethereum.org/EIPS/eip-7918
+-[EIP-7934]: https://eips.ethereum.org/EIPS/eip-7934
+-[EIP-7935]: https://eips.ethereum.org/EIPS/eip-7935
+-[EIP-7939]: https://eips.ethereum.org/EIPS/eip-7939
+-[EIP-7951]: https://eips.ethereum.org/EIPS/eip-7951
+-[EIP-7892]: https://eips.ethereum.org/EIPS/eip-7892
+-[EIP-7642]: https://eips.ethereum.org/EIPS/eip-7642
+-[EIP-7910]: https://eips.ethereum.org/EIPS/eip-7910
+-"""  # noqa: E501
++The Ostia fork: Osaka with [EIP-8141] frame transactions, rule set 1.
++
++Ostia runs Osaka's single gas dimension and Osaka's interpreter. This
++package is Osaka's with the frame transaction (type `0x06`) added at the
++EIP's revision `d44d2fd4d748a6b5620529e377349d865e9fc7f0`, under Ostia's
++profile:
++
++- one gas dimension: every frame's `limits.state` is zero, gas is priced by
++  Osaka's schedule, and the calldata floor is Osaka's 10 gas per token;
++- where the EIP charges state gas for an account that does not exist, 25,000
++  execution gas is charged for a dead account (no code, nonce 0, balance 0);
++- no transfer logs of EIP-7708, and the block counts what the payer is
++  charged;
++- `blob_versioned_hashes` must be empty;
++- two protocol verifiers, ML-DSA-65 at `0x7713` and ML-DSA-87 at `0x7714`, in
++  place of the EIP's three (`0x81a1` to `0x81a3` are ordinary accounts, so an
++  account without code cannot approve);
++- the ML-DSA checks of EIP-8355 as precompiles at `0x12`, `0x13` and `0x14`;
++- `nonce_keys` is reserved and must be empty, and a proof frame has no
++  commit flag (the two changes of the EIP after the Bogota fork's pin).
++
++The frame code derives from the Bogota fork of `ethereum/execution-specs`
++at `fe2dd431aaefe43ae392f863fe48739013166ec8`, re-derived on Osaka.
++
++[EIP-8141]: https://eips.ethereum.org/EIPS/eip-8141
++"""
+@@ -53 +29 @@ secp256r1 curve.
+-from ethereum.fork_criteria import ByTimestamp, ForkCriteria
++from ethereum.fork_criteria import ForkCriteria, Unscheduled
+@@ -55 +31 @@ from ethereum.fork_criteria import ByTimestamp, ForkCriteria
+-FORK_CRITERIA: ForkCriteria = ByTimestamp(1764798551)
++FORK_CRITERIA: ForkCriteria = Unscheduled(order_index=5)
+diff --git a/src/ethereum/forks/ostia/blocks.py b/src/ethereum/forks/ostia/blocks.py
+index 19114df..a2f6879 100644
+--- a/src/ethereum/forks/ostia/blocks.py
++++ b/src/ethereum/forks/ostia/blocks.py
+@@ -31,0 +32 @@ from .transactions import (
++from .transactions.frame_transaction import FrameStatus, FrameTransaction
+@@ -372 +373,84 @@ class Receipt:
+-def encode_receipt(tx: Transaction, receipt: Receipt) -> Bytes | Receipt:
++@final
++@slotted_freezable
++@dataclass
++class GasUsed:
++    """
++    The gas a [`Frame`] used, one amount per gas dimension, mirroring
++    the frame's [`GasLimits`][gl].
++
++    [`Frame`]: ref:ethereum.forks.ostia.transactions.frame_transaction.Frame
++    [gl]: ref:ethereum.forks.ostia.transactions.frame_transaction.GasLimits
++    """  # noqa: E501
++
++    execution: Uint
++    """
++    Execution gas used by the frame, not reduced by refunds. Final
++    once the frame completes.
++    """
++
++    state: Uint
++    """
++    State gas used by the frame. Ostia runs one gas dimension, so this is
++    always zero; the field stays so the receipt keeps the EIP's encoding.
++    """
++
++
++@final
++@slotted_freezable
++@dataclass
++class FrameReceipt:
++    """
++    Result of a single frame's execution, included in the frame
++    transaction's receipt.
++    """
++
++    status: FrameStatus
++    """
++    Outcome of the frame's execution.
++    """
++
++    gas_used: GasUsed
++    """
++    Gas used by the frame, one amount per gas dimension.
++    """
++
++    logs: Tuple[Log, ...]
++    """
++    A tuple of logs generated by this frame. Emptied when the frame's
++    atomic batch was unrolled.
++    """
++
++
++@final
++@slotted_freezable
++@dataclass
++class FrameTransactionReceipt:
++    """
++    Result of a frame transaction's execution. Frame transaction
++    receipts are included in the receipts trie.
++
++    Unlike `Receipt`, there is no transaction-level status and no
++    bloom filter: outcomes are reported per frame, and the logs of all
++    frames contribute to the block's log bloom in frame order.
++    """
++
++    cumulative_gas_used: Uint
++    """
++    Total gas used in the block up to and including this transaction.
++    This is the gas used after refunds, paid by the payer.
++    """
++
++    payer: Address
++    """
++    The account that paid for the transaction's gas.
++    """
++
++    frame_receipts: Tuple[FrameReceipt, ...]
++    """
++    A tuple of per-frame receipts, in frame order.
++    """
++
++
++def encode_receipt(
++    tx: Transaction, receipt: Receipt | FrameTransactionReceipt
++) -> Bytes | Receipt:
+@@ -380,0 +465 @@ def encode_receipt(tx: Transaction, receipt: Receipt) -> Bytes | Receipt:
++    - FrameTransaction receipts are prefixed with `b"\x06"`.
+@@ -390,0 +476,2 @@ def encode_receipt(tx: Transaction, receipt: Receipt) -> Bytes | Receipt:
++    elif isinstance(tx, FrameTransaction):
++        return b"\x06" + rlp.encode(receipt)
+@@ -391,0 +479 @@ def encode_receipt(tx: Transaction, receipt: Receipt) -> Bytes | Receipt:
++        assert isinstance(receipt, Receipt)
+@@ -395 +483,3 @@ def encode_receipt(tx: Transaction, receipt: Receipt) -> Bytes | Receipt:
+-def decode_receipt(receipt: Bytes | Receipt) -> Receipt:
++def decode_receipt(
++    receipt: Bytes | Receipt,
++) -> Receipt | FrameTransactionReceipt:
+@@ -407,0 +498,2 @@ def decode_receipt(receipt: Bytes | Receipt) -> Receipt:
++    - Receipts prefixed with `b"\x06"` are decoded as FrameTransaction
++    receipts.
+@@ -411 +503,3 @@ def decode_receipt(receipt: Bytes | Receipt) -> Receipt:
+-        assert receipt[0] in (1, 2, 3, 4)
++        assert receipt[0] in (1, 2, 3, 4, 6)
++        if receipt[0] == 6:
++            return rlp.decode_to(FrameTransactionReceipt, receipt[1:])
+diff --git a/src/ethereum/forks/ostia/exceptions.py b/src/ethereum/forks/ostia/exceptions.py
+index 8d409ea..c3c9310 100644
+--- a/src/ethereum/forks/ostia/exceptions.py
++++ b/src/ethereum/forks/ostia/exceptions.py
+@@ -145,0 +146,66 @@ class TransactionGasLimitExceededError(InvalidTransaction):
++
++class InsufficientMaxFeeError(InvalidTransaction):
++    """
++    The maximum fee of a frame transaction does not cover its worst-case
++    base fee charge at the including block's base fees.
++    """
++
++
++
++class FeeOverflowError(InvalidTransaction):
++    """
++    A fee field of the transaction exceeds the largest representable
++    256-bit value.
++    """
++
++
++
++class FrameCountError(InvalidTransaction):
++    """
++    The transaction has either too many or too few [`Frame`]s to be valid.
++
++    [`Frame`]: ref:ethereum.forks.ostia.transactions.frame_transaction.Frame
++    """  # noqa: E501
++
++    maximum: Final[Uint]
++    """
++    Any more than this number of [`Frame`]s invalidates a transaction.
++
++    [`Frame`]: ref:ethereum.forks.ostia.transactions.frame_transaction.Frame
++    """  # noqa: E501
++
++    actual: Final[Uint]
++    """
++    Number of [`Frame`]s actually included in the transaction.
++
++    [`Frame`]: ref:ethereum.forks.ostia.transactions.frame_transaction.Frame
++    """  # noqa: E501
++
++    def __init__(self, actual: Uint, maximum: Uint) -> None:
++        message = (
++            f"transaction must contain between 1 and {maximum} frames, "
++            f"inclusive (got {actual})"
++        )
++
++        super().__init__(message)
++        self.maximum = maximum
++        self.actual = actual
++
++
++
++class InvalidFrameError(InvalidTransaction):
++    """
++    A [`Frame`] did not pass validation.
++
++    [`Frame`]: ref:ethereum.forks.ostia.transactions.frame_transaction.Frame
++    """  # noqa: E501
++
++
++
++class FrameTransactionExecutionError(InvalidTransaction):
++    """
++    A frame transaction violated a validity rule that is only checkable
++    during execution: a `PROOF` frame's claim did not hold, a `VERIFY`
++    frame reverted or halted exceptionally, a `SENDER` frame ran before
++    execution approval, or no frame approved gas payment.
++    """
+diff --git a/src/ethereum/forks/ostia/fork.py b/src/ethereum/forks/ostia/fork.py
+index 5eda75e..cb2f908 100644
+--- a/src/ethereum/forks/ostia/fork.py
++++ b/src/ethereum/forks/ostia/fork.py
+@@ -48,0 +49 @@ from .fork_types import Authorization, VersionedHash
++from .frame_processing import process_frame_transaction
+@@ -81,0 +83 @@ from .transactions import (
++from .transactions.frame_transaction import FrameTransaction
+@@ -467,0 +470,2 @@ def check_transaction(
++    assert not isinstance(tx, FrameTransaction)
++
+@@ -861,2 +864,0 @@ def process_transaction(
+-    tx_state = TransactionState(parent=block_env.state)
+-
+@@ -868,0 +871,12 @@ def process_transaction(
++    tx_chain_id = chain_id(tx)
++    if tx_chain_id is not None and tx_chain_id != block_env.chain_id:
++        raise WrongChainIdError(
++            expected=block_env.chain_id,
++            actual=tx_chain_id,
++        )
++
++    if isinstance(tx, FrameTransaction):
++        return process_frame_transaction(block_env, block_output, tx, index)
++
++    tx_state = TransactionState(parent=block_env.state)
++
+diff --git a/src/ethereum/forks/ostia/frame_processing.py b/src/ethereum/forks/ostia/frame_processing.py
+index 549af1a..c4ee93a 100644
+--- a/src/ethereum/forks/ostia/frame_processing.py
++++ b/src/ethereum/forks/ostia/frame_processing.py
+@@ -10,0 +11,4 @@ effects of the `APPROVE` instruction, during execution.
++Ostia's rule set 1 runs one gas dimension, Osaka's: a frame transaction
++reserves `max_gas` in the block, the block counts what the payer is
++charged, and there is no blob gas (the blob hashes must be empty).
++
+@@ -19,0 +24 @@ from ethereum_types.numeric import U256, Uint
++from ethereum.exceptions import GasUsedExceedsLimitError, NonceMismatchError
+@@ -31 +35,0 @@ from .exceptions import InsufficientMaxFeeError
+-from .fork_types import ExecutionGas, StateGas
+@@ -34 +37,0 @@ from .state_tracker import (
+-    clear_account_preserving_balance,
+@@ -35,0 +39 @@ from .state_tracker import (
++    destroy_account,
+@@ -39 +43 @@ from .state_tracker import (
+-from .transactions import check_nonce, encode_transaction, get_transaction_hash
++from .transactions import encode_transaction, get_transaction_hash
+@@ -45,6 +49 @@ from .vm.frame_interpreter import process_frames
+-from .vm.gas import (
+-    calculate_blob_gas_price,
+-    calculate_total_blob_gas,
+-    check_block_gas_capacity,
+-    settle_frame_transaction_gas,
+-)
++from .vm.gas import settle_frame_transaction_gas
+@@ -97 +96,2 @@ def check_frame_transaction(
+-        If the gas used by the transaction exceeds the block's gas limit.
++        If the gas the transaction reserves exceeds what is left of the
++        block's gas limit.
+@@ -103,3 +102,0 @@ def check_frame_transaction(
+-    BlobGasLimitExceededError :
+-        If the blob gas used by the transaction exceeds the block's blob gas
+-        limit.
+@@ -111,26 +108,5 @@ def check_frame_transaction(
+-    # The frames' total gas budget in each dimension. The execution
+-    # total becomes the grant the frames draw from; frame transactions
+-    # declare their state gas budgets explicitly per frame, so the
+-    # reservoir model of the regular flow does not apply and the
+-    # reservoir is empty.
+-    execution_gas_grant = Uint(0)
+-    state_reservation = Uint(0)
+-    for frame in tx.frames:
+-        execution_gas_grant += Uint(frame.gas_limits.execution)
+-        state_reservation += Uint(frame.gas_limits.state)
+-
+-    # Explicit budgets make the block reservations exact per
+-    # dimension; the execution reservation carries the calldata floor,
+-    # which binds the execution dimension.
+-    execution_reservation = max(
+-        Uint(validation.intrinsic.execution) + execution_gas_grant,
+-        Uint(validation.intrinsic.calldata_floor),
+-    )
+-
+-    check_block_gas_capacity(
+-        block_env,
+-        block_output,
+-        execution_reservation,
+-        state_reservation,
+-        calculate_total_blob_gas(tx),
+-    )
++    # The transaction reserves `max_gas`, the larger of its intrinsic cost
++    # plus its frames' gas and its calldata floor.
++    gas_available = block_env.block_gas_limit - block_output.block_gas_used
++    if validation.max_gas > gas_available:
++        raise GasUsedExceedsLimitError("gas used exceeds limit")
+@@ -144 +120,4 @@ def check_frame_transaction(
+-    check_nonce(tx, sender_account.nonce)
++    if sender_account.nonce > Uint(tx.nonce):
++        raise NonceMismatchError("nonce too low")
++    elif sender_account.nonce < Uint(tx.nonce):
++        raise NonceMismatchError("nonce too high")
+@@ -148,5 +127,2 @@ def check_frame_transaction(
+-        gas_limit=validation.max_gas,
+-        effective_gas_price=effective_gas_price,
+-        execution_gas_grant=ExecutionGas(execution_gas_grant),
+-        state_gas_reservoir=StateGas(Uint(0)),
+-        calldata_floor=validation.intrinsic.calldata_floor,
++        gas_price=effective_gas_price,
++        gas=validation.max_gas,
+@@ -155 +130,0 @@ def check_frame_transaction(
+-        accounts_with_paid_writes={tx.sender},
+@@ -161 +135,0 @@ def check_frame_transaction(
+-        top_level_context=None,
+@@ -165,0 +140 @@ def check_frame_transaction(
++            calldata_floor=validation.intrinsic.calldata_floor,
+@@ -171,2 +145,0 @@ def check_frame_transaction(
+-            state_gas_left=StateGas(Uint(0)),
+-            outstanding_charge_owners={},
+@@ -183 +156 @@ def calculate_frame_transaction_fees(
+-    Check a frame transaction's fee budget against the block's base fees
++    Check a frame transaction's fee budget against the block's base fee
+@@ -186,5 +159,5 @@ def calculate_frame_transaction_fees(
+-    The `max_fee` budget covers the execution, state, and blob gas
+-    together. It must cover the worst case at the block's base fees,
+-    `max_gas` at the base fee plus the blob gas at the blob base fee, or
+-    an `InsufficientMaxFeeError` is raised. The payer escrows that worst
+-    case plus the largest tip the rest of the budget allows.
++    The `max_fee` budget must cover the worst case at the block's base
++    fee, `max_gas` at the base fee (the blob hashes are empty, so there is
++    no blob gas), or an `InsufficientMaxFeeError` is raised. The payer
++    escrows that worst case plus the largest tip the rest of the budget
++    allows.
+@@ -198,4 +171 @@ def calculate_frame_transaction_fees(
+-    blob_fee = Uint(calculate_total_blob_gas(tx)) * calculate_blob_gas_price(
+-        block_env.excess_blob_gas
+-    )
+-    required_max_fee = max_gas * block_env.base_fee_per_gas + blob_fee
++    required_max_fee = max_gas * block_env.base_fee_per_gas
+@@ -225,4 +195,3 @@ def disburse_frame_gas_fees(
+-    gas used at the base fee, plus the blob gas at the blob base fee, is
+-    burned. The coinbase receives the priority fee per gas on the gas
+-    used, capped by what the escrow holds after the burn, and the payer
+-    gets back the rest.
++    gas used at the base fee is burned. The coinbase receives the priority
++    fee per gas on the gas used, capped by what the escrow holds after the
++    burn, and the payer gets back the rest.
+@@ -238,4 +207 @@ def disburse_frame_gas_fees(
+-    blob_fee = Uint(calculate_total_blob_gas(tx)) * calculate_blob_gas_price(
+-        block_env.excess_blob_gas
+-    )
+-    base_fee_paid = gas_used * block_env.base_fee_per_gas + blob_fee
++    base_fee_paid = gas_used * block_env.base_fee_per_gas
+@@ -297 +262,0 @@ def process_frame_transaction(
+-    tx_unused_gas = Uint(tx_output.gas_left) + Uint(tx_output.state_gas_left)
+@@ -300,4 +265,3 @@ def process_frame_transaction(
+-        tx_env.calldata_floor,
+-        tx_unused_gas,
+-        tx_output.refund_counter,
+-        StateGas(Uint(tx_output.state_gas_used)),
++        frame_context.calldata_floor,
++        tx_output.gas_left,
++        U256(tx_output.refund_counter),
+@@ -308,3 +272,2 @@ def process_frame_transaction(
+-    block_output.block_gas_used += settlement.execution_gas_used
+-    block_output.block_state_gas_used += settlement.state_gas_used
+-    block_output.blob_gas_used += calculate_total_blob_gas(tx)
++    # The block counts what the payer is charged, as under Osaka.
++    block_output.block_gas_used += settlement.gas_used
+@@ -312 +274,0 @@ def process_frame_transaction(
+-    block_output.cumulative_gas_used += settlement.gas_used
+@@ -316 +278 @@ def process_frame_transaction(
+-        block_output.cumulative_gas_used,
++        block_output.block_gas_used,
+@@ -332 +294 @@ def process_frame_transaction(
+-        clear_account_preserving_balance(tx_env.state, address)
++        destroy_account(tx_env.state, address)
+@@ -334,3 +296 @@ def process_frame_transaction(
+-    incorporate_tx_into_block(
+-        tx_env.state, block_env.block_access_list_builder
+-    )
++    incorporate_tx_into_block(tx_env.state)
+diff --git a/src/ethereum/forks/ostia/requests.py b/src/ethereum/forks/ostia/requests.py
+index ad50fc2..ceab405 100644
+--- a/src/ethereum/forks/ostia/requests.py
++++ b/src/ethereum/forks/ostia/requests.py
+@@ -41 +41 @@ from ethereum.utils.hexadecimal import hex_to_bytes32
+-from .blocks import decode_receipt
++from .blocks import FrameTransactionReceipt, decode_receipt
+@@ -277 +277,11 @@ def parse_deposit_requests(block_output: BlockOutput) -> Bytes:
+-        for log in decoded_receipt.logs:
++        if isinstance(decoded_receipt, FrameTransactionReceipt):
++            # A frame transaction's logs are its frames' logs, in
++            # frame order.
++            logs = tuple(
++                log
++                for frame_receipt in decoded_receipt.frame_receipts
++                for log in frame_receipt.logs
++            )
++        else:
++            logs = decoded_receipt.logs
++        for log in logs:
+diff --git a/src/ethereum/forks/ostia/transactions/__init__.py b/src/ethereum/forks/ostia/transactions/__init__.py
+index a6db08c..c92ac19 100644
+--- a/src/ethereum/forks/ostia/transactions/__init__.py
++++ b/src/ethereum/forks/ostia/transactions/__init__.py
+@@ -25 +25 @@ from ethereum.state import Address
+-from .exceptions import (
++from ..exceptions import (
+@@ -31 +31,2 @@ from .exceptions import (
+-from .fork_types import Authorization, VersionedHash
++from ..fork_types import Authorization, VersionedHash
++from .frame_transaction import FrameTransaction, compute_frame_transaction_hash
+@@ -462,0 +464 @@ Transaction = (
++    | FrameTransaction
+@@ -516,0 +519,2 @@ def encode_transaction(tx: Transaction) -> LegacyTransaction | Bytes:
++    elif isinstance(tx, FrameTransaction):
++        return b"\x06" + rlp.encode(tx)
+@@ -539,0 +544,2 @@ def decode_transaction(tx: LegacyTransaction | Bytes) -> Transaction:
++        elif tx[0] == 6:
++            return rlp.decode_to(FrameTransaction, tx[1:])
+@@ -577,2 +583,4 @@ def validate_transaction(tx: Transaction) -> IntrinsicGasCost:
+-    from .vm.gas import GasCosts
+-    from .vm.interpreter import MAX_INIT_CODE_SIZE
++    from ..vm.gas import GasCosts
++    from ..vm.interpreter import MAX_INIT_CODE_SIZE
++
++    assert not isinstance(tx, FrameTransaction)
+@@ -623 +631,5 @@ def calculate_intrinsic_cost(tx: Transaction) -> IntrinsicGasCost:
+-    from .vm.gas import GasCosts, init_code_cost
++    from ..vm.gas import GasCosts, init_code_cost
++
++    # Frame transactions never reach this function; their intrinsic cost
++    # is calculated by `calculate_frame_transaction_intrinsic_cost`.
++    assert not isinstance(tx, FrameTransaction)
+@@ -919,0 +932,4 @@ def get_transaction_hash(tx: Bytes | LegacyTransaction) -> Hash32:
++
++    A `FrameTransaction` is the exception: its hash is not that of its
++    encoding, but binds its canonical signature hash to the digests of its
++    proofs (see `compute_frame_transaction_hash`).
+@@ -924,2 +940,4 @@ def get_transaction_hash(tx: Bytes | LegacyTransaction) -> Hash32:
+-    else:
+-        return keccak256(tx)
++    decoded_tx = decode_transaction(tx)
++    if isinstance(decoded_tx, FrameTransaction):
++        return compute_frame_transaction_hash(decoded_tx)
++    return keccak256(tx)
+diff --git a/src/ethereum/forks/ostia/transactions/frame_transaction.py b/src/ethereum/forks/ostia/transactions/frame_transaction.py
+index f8fe262..d4c73eb 100644
+--- a/src/ethereum/forks/ostia/transactions/frame_transaction.py
++++ b/src/ethereum/forks/ostia/transactions/frame_transaction.py
+@@ -11,2 +11,2 @@ verifier before any other frame executes.
+-[`Frame`]: ref:ethereum.forks.bogota.transactions.frame_transaction.Frame
+-[p]: ref:ethereum.forks.bogota.transactions.frame_transaction.FrameMode.PROOF
++[`Frame`]: ref:ethereum.forks.ostia.transactions.frame_transaction.Frame
++[p]: ref:ethereum.forks.ostia.transactions.frame_transaction.FrameMode.PROOF
+@@ -34 +33,0 @@ from ..exceptions import (
+-    InvalidBlobVersionedHashError,
+@@ -38 +37 @@ from ..exceptions import (
+-from ..fork_types import ExecutionGas, VersionedHash
++from ..fork_types import VersionedHash
+@@ -47,2 +46,2 @@ Maximum number of [`Frame`]s allowed per [`FrameTransaction`][ftx].
+-[`Frame`]: ref:ethereum.forks.bogota.transactions.frame_transaction.Frame
+-[ftx]: ref:ethereum.forks.bogota.transactions.frame_transaction.FrameTransaction
++[`Frame`]: ref:ethereum.forks.ostia.transactions.frame_transaction.Frame
++[ftx]: ref:ethereum.forks.ostia.transactions.frame_transaction.FrameTransaction
+@@ -70,3 +69,3 @@ are subject to additional validity constraints, checked in
+-[edl]: ref:ethereum.forks.bogota.transactions.frame_transaction.EXPIRY_DATA_LENGTH
+-[v]: ref:ethereum.forks.bogota.transactions.frame_transaction.FrameMode.VERIFY
+-[vft]: ref:ethereum.forks.bogota.transactions.frame_transaction.validate_frame_transaction
++[edl]: ref:ethereum.forks.ostia.transactions.frame_transaction.EXPIRY_DATA_LENGTH
++[v]: ref:ethereum.forks.ostia.transactions.frame_transaction.FrameMode.VERIFY
++[vft]: ref:ethereum.forks.ostia.transactions.frame_transaction.validate_frame_transaction
+@@ -86 +85 @@ Length, in bytes, of the claim leading a [`PROOF`][p] frame's data: the
+-[p]: ref:ethereum.forks.bogota.transactions.frame_transaction.FrameMode.PROOF
++[p]: ref:ethereum.forks.ostia.transactions.frame_transaction.FrameMode.PROOF
+@@ -102 +101 @@ class FrameMode(UintEnum, boundary=STRICT):
+-    [`Frame`]: ref:ethereum.forks.bogota.transactions.frame_transaction.Frame
++    [`Frame`]: ref:ethereum.forks.ostia.transactions.frame_transaction.Frame
+@@ -109 +108 @@ class FrameMode(UintEnum, boundary=STRICT):
+-    [fep]: ref:ethereum.forks.bogota.vm.FRAME_ENTRY_POINT
++    [fep]: ref:ethereum.forks.ostia.vm.FRAME_ENTRY_POINT
+@@ -121 +120 @@ class FrameMode(UintEnum, boundary=STRICT):
+-    [s]: ref:ethereum.forks.bogota.transactions.frame_transaction.FrameTransaction.sender
++    [s]: ref:ethereum.forks.ostia.transactions.frame_transaction.FrameTransaction.sender
+@@ -146 +145 @@ class FrameFlag(UintFlag, boundary=STRICT):
+-    [vft]: ref:ethereum.forks.bogota.transactions.frame_transaction.validate_frame_transaction
++    [vft]: ref:ethereum.forks.ostia.transactions.frame_transaction.validate_frame_transaction
+@@ -153 +152 @@ class FrameFlag(UintFlag, boundary=STRICT):
+-    [`Frame`]: ref:ethereum.forks.bogota.transactions.frame_transaction.Frame
++    [`Frame`]: ref:ethereum.forks.ostia.transactions.frame_transaction.Frame
+@@ -160 +159 @@ class FrameFlag(UintFlag, boundary=STRICT):
+-    [`Frame`]: ref:ethereum.forks.bogota.transactions.frame_transaction.Frame
++    [`Frame`]: ref:ethereum.forks.ostia.transactions.frame_transaction.Frame
+@@ -169,9 +168 @@ class FrameFlag(UintFlag, boundary=STRICT):
+-    [`Frame`]: ref:ethereum.forks.bogota.transactions.frame_transaction.Frame
+-    """  # noqa: E501
+-
+-    PROOF_COMMIT = Uint(8)
+-    """
+-    The canonical signature hash commits to the [`PROOF`][p] frame's proof
+-    through its keccak256 digest.
+-
+-    [p]: ref:ethereum.forks.bogota.transactions.frame_transaction.FrameMode.PROOF
++    [`Frame`]: ref:ethereum.forks.ostia.transactions.frame_transaction.Frame
+@@ -226,2 +217,2 @@ class GasLimits:
+-    The two budgets are independent: neither dimension can fund charges
+-    of the other, and unused gas in one is not available to the other.
++    Ostia runs one gas dimension (rule set 1, P1): the state budget must be
++    zero in every frame, and all gas is execution gas.
+@@ -232 +223 @@ class GasLimits:
+-    [`Frame`]: ref:ethereum.forks.bogota.transactions.frame_transaction.Frame
++    [`Frame`]: ref:ethereum.forks.ostia.transactions.frame_transaction.Frame
+@@ -242 +233,2 @@ class GasLimits:
+-    Maximum state gas that can be expended in pursuit of the frame.
++    Maximum state gas that can be expended in pursuit of the frame. It must
++    be zero in rule set 1.
+@@ -253 +245 @@ class Frame:
+-    [ft]: ref:ethereum.forks.bogota.transactions.frame_transaction.FrameTransaction
++    [ft]: ref:ethereum.forks.ostia.transactions.frame_transaction.FrameTransaction
+@@ -283 +275 @@ class Frame:
+-    [s]: ref:ethereum.forks.bogota.transactions.frame_transaction.FrameTransaction.sender
++    [s]: ref:ethereum.forks.ostia.transactions.frame_transaction.FrameTransaction.sender
+@@ -304 +296 @@ class TransactionFees:
+-    [ftx]: ref:ethereum.forks.bogota.transactions.frame_transaction.FrameTransaction
++    [ftx]: ref:ethereum.forks.ostia.transactions.frame_transaction.FrameTransaction
+@@ -334,0 +327,7 @@ class FrameTransaction:
++    nonce_keys: Tuple[U256, ...]
++    """
++    Reserved list of nonce keys. It must be empty and encodes as `0xc0`, so
++    a transaction valid today keeps its encoding and signature hash when a
++    later fork allows keys.
++    """
++
+@@ -340 +339 @@ class FrameTransaction:
+-    [s]: ref:ethereum.forks.bogota.transactions.frame_transaction.FrameTransaction.sender
++    [s]: ref:ethereum.forks.ostia.transactions.frame_transaction.FrameTransaction.sender
+@@ -382 +381 @@ def resolve_claim(
+-    [p]: ref:ethereum.forks.bogota.transactions.frame_transaction.FrameMode.PROOF
++    [p]: ref:ethereum.forks.ostia.transactions.frame_transaction.FrameMode.PROOF
+@@ -415,2 +414,2 @@ def proves_claim(
+-    [p]: ref:ethereum.forks.bogota.transactions.frame_transaction.FrameMode.PROOF
+-    [rc]: ref:ethereum.forks.bogota.transactions.frame_transaction.resolve_claim
++    [p]: ref:ethereum.forks.ostia.transactions.frame_transaction.FrameMode.PROOF
++    [rc]: ref:ethereum.forks.ostia.transactions.frame_transaction.resolve_claim
+@@ -436,4 +435,3 @@ def compute_frame_signature_hash(tx: FrameTransaction) -> Hash32:
+-    an unsigned integer, followed, for a frame with
+-    [`PROOF_COMMIT`][pc], by the proof's keccak256 digest. A proof over
+-    the canonical hash cannot commit to its own bytes, but committing to
+-    their length fixes what the payer is charged for them.
++    an unsigned integer. A proof over the canonical hash cannot commit to
++    its own bytes, but committing to their length fixes what the payer is
++    charged for them.
+@@ -441,2 +439 @@ def compute_frame_signature_hash(tx: FrameTransaction) -> Hash32:
+-    [p]: ref:ethereum.forks.bogota.transactions.frame_transaction.FrameMode.PROOF
+-    [pc]: ref:ethereum.forks.bogota.transactions.frame_transaction.FrameFlag.PROOF_COMMIT
++    [p]: ref:ethereum.forks.ostia.transactions.frame_transaction.FrameMode.PROOF
+@@ -450,4 +447 @@ def compute_frame_signature_hash(tx: FrameTransaction) -> Hash32:
+-            if FrameFlag.PROOF_COMMIT in frame.flags:
+-                data = (claim, ulen(proof), keccak256(proof))
+-            else:
+-                data = (claim, ulen(proof))
++            data = (claim, ulen(proof))
+@@ -466,0 +461 @@ def compute_frame_signature_hash(tx: FrameTransaction) -> Hash32:
++        tx.nonce_keys,
+@@ -482,2 +477 @@ def compute_frame_transaction_hash(tx: FrameTransaction) -> Hash32:
+-    frame order, whether or not the frame sets [`PROOF_COMMIT`][pc], and
+-    the digests are hashed together into the witness hash. Replacing a
++    frame order, and the digests are hashed together into the witness hash. Replacing a
+@@ -492,2 +486 @@ def compute_frame_transaction_hash(tx: FrameTransaction) -> Hash32:
+-    [p]: ref:ethereum.forks.bogota.transactions.frame_transaction.FrameMode.PROOF
+-    [pc]: ref:ethereum.forks.bogota.transactions.frame_transaction.FrameFlag.PROOF_COMMIT
++    [p]: ref:ethereum.forks.ostia.transactions.frame_transaction.FrameMode.PROOF
+@@ -522,2 +515,2 @@ class FrameTransactionValidation:
+-    Settlement anchor: the intrinsic execution gas cost plus the sum
+-    of the frames' gas budgets in both dimensions.
++    Settlement anchor: the intrinsic cost plus the sum of the frames'
++    gas budgets (all execution gas in rule set 1).
+@@ -529 +522 @@ class FrameTransactionValidation:
+-    calldata floor plus the frames' total state gas budget.
++    calldata floor.
+@@ -543,4 +536,2 @@ def validate_proof_frame(tx: FrameTransaction, index: int) -> None:
+-    any other frame executes. A proof frame's state gas budget is zero,
+-    its data starts with a claim whose `key` is not zero, and a
+-    committed proof names an explicit `msg`: a proof over the canonical
+-    signature hash cannot commit to itself.
++    any other frame executes. A proof frame has no flags and no state gas
++    budget, and its data starts with a claim whose `key` is not zero.
+@@ -548 +539 @@ def validate_proof_frame(tx: FrameTransaction, index: int) -> None:
+-    [p]: ref:ethereum.forks.bogota.transactions.frame_transaction.FrameMode.PROOF
++    [p]: ref:ethereum.forks.ostia.transactions.frame_transaction.FrameMode.PROOF
+@@ -553 +544 @@ def validate_proof_frame(tx: FrameTransaction, index: int) -> None:
+-    if frame.flags & ~FrameFlag.PROOF_COMMIT != FrameFlag(0):
++    if frame.flags != FrameFlag(0):
+@@ -561,7 +551,0 @@ def validate_proof_frame(tx: FrameTransaction, index: int) -> None:
+-    if (
+-        FrameFlag.PROOF_COMMIT in frame.flags
+-        and frame.data[32:PROOF_CLAIM_LENGTH] == b"\x00" * 32
+-    ):
+-        raise InvalidFrameError(
+-            "committed proof frame must name an explicit msg"
+-        )
+@@ -593 +577,3 @@ def validate_frame_transaction(
+-    from . import BLOB_COUNT_LIMIT, VERSIONED_HASH_VERSION_KZG
++
++    if len(tx.nonce_keys) != 0:
++        raise InvalidFrameError("nonce_keys must be empty")
+@@ -603,8 +589,3 @@ def validate_frame_transaction(
+-    blob_count = len(tx.blob_versioned_hashes)
+-    if blob_count > BLOB_COUNT_LIMIT:
+-        raise BlobCountExceededError(
+-            f"Tx has {blob_count} blobs. Max allowed: {BLOB_COUNT_LIMIT}"
+-        )
+-    for blob_versioned_hash in tx.blob_versioned_hashes:
+-        if blob_versioned_hash[0:1] != VERSIONED_HASH_VERSION_KZG:
+-            raise InvalidBlobVersionedHashError("invalid blob versioned hash")
++    # P6: blobs are out of scope on Ostia.
++    if len(tx.blob_versioned_hashes) != 0:
++        raise BlobCountExceededError("blob versioned hashes must be empty")
+@@ -619 +599,0 @@ def validate_frame_transaction(
+-    total_frame_state_gas = Uint(0)
+@@ -620,0 +601,3 @@ def validate_frame_transaction(
++        # P1: one gas dimension, so no frame has a state budget.
++        if frame.gas_limits.state != U64(0):
++            raise InvalidFrameError("frame with state gas")
+@@ -622,4 +605 @@ def validate_frame_transaction(
+-        total_frame_state_gas += Uint(frame.gas_limits.state)
+-        total_frame_gas += Uint(frame.gas_limits.execution) + Uint(
+-            frame.gas_limits.state
+-        )
++        total_frame_gas += Uint(frame.gas_limits.execution)
+@@ -688,5 +668,2 @@ def validate_frame_transaction(
+-    standard_gas_limit = Uint(intrinsic.execution) + total_frame_gas
+-    max_gas = max(
+-        standard_gas_limit,
+-        Uint(intrinsic.calldata_floor) + total_frame_state_gas,
+-    )
++    standard_gas_limit = intrinsic.regular + total_frame_gas
++    max_gas = max(standard_gas_limit, intrinsic.calldata_floor)
+@@ -694,5 +671,3 @@ def validate_frame_transaction(
+-    # The per-transaction gas cap of EIP-7825 bounds the execution
+-    # dimension alone: the intrinsic cost plus the frames' execution
+-    # budgets, with the calldata floor checked against the same cap.
+-    # State gas is bounded only by the encoding limit and the block's
+-    # state gas capacity.
++    # The per-transaction gas cap of EIP-7825 bounds the intrinsic cost plus
++    # the frames' execution budgets, with the calldata floor checked against
++    # the same cap.
+@@ -700,2 +675,2 @@ def validate_frame_transaction(
+-        Uint(intrinsic.execution) + total_frame_execution_gas,
+-        Uint(intrinsic.calldata_floor),
++        intrinsic.regular + total_frame_execution_gas,
++        intrinsic.calldata_floor,
+@@ -715,0 +691,8 @@ def validate_frame_transaction(
++def _count_tokens(data: Bytes) -> Uint:
++    """
++    Count the calldata tokens of `data`: 1 for a zero byte, 4 for any other.
++    """
++    zeros = data.count(b"\x00")
++    return Uint(zeros) + Uint(len(data) - zeros) * Uint(4)
++
++
+@@ -734,2 +717,2 @@ def calculate_frame_transaction_intrinsic_cost(
+-    The calldata floor of [EIP-7976] counts every charged byte uniformly
+-    and is anchored on the costs the transaction always pays regardless
++    The calldata floor counts every charged byte uniformly, at Osaka's floor
++    rate of 10 gas per token (P3), and is anchored on the costs the transaction always pays regardless
+@@ -740,2 +723 @@ def calculate_frame_transaction_intrinsic_cost(
+-    [EIP-7976]: https://eips.ethereum.org/EIPS/eip-7976
+-    [p]: ref:ethereum.forks.bogota.transactions.frame_transaction.FrameMode.PROOF
++    [p]: ref:ethereum.forks.ostia.transactions.frame_transaction.FrameMode.PROOF
+@@ -744 +726 @@ def calculate_frame_transaction_intrinsic_cost(
+-    from . import IntrinsicGasCost, count_tokens_in_data
++    from . import IntrinsicGasCost
+@@ -752 +734 @@ def calculate_frame_transaction_intrinsic_cost(
+-            tokens += count_tokens_in_data(frame.data[:PROOF_CLAIM_LENGTH])
++            tokens += _count_tokens(frame.data[:PROOF_CLAIM_LENGTH])
+@@ -755 +737 @@ def calculate_frame_transaction_intrinsic_cost(
+-            tokens += count_tokens_in_data(frame.data)
++            tokens += _count_tokens(frame.data)
+@@ -774,4 +756,2 @@ def calculate_frame_transaction_intrinsic_cost(
+-        execution=ExecutionGas(
+-            base_execution_gas + tokens * GasCosts.TX_DATA_TOKEN_STANDARD
+-        ),
+-        calldata_floor=ExecutionGas(
++        regular=base_execution_gas + tokens * GasCosts.TX_DATA_TOKEN_STANDARD,
++        calldata_floor=(
+diff --git a/src/ethereum/forks/ostia/vm/__init__.py b/src/ethereum/forks/ostia/vm/__init__.py
+index 42229eb..aa0dec8 100644
+--- a/src/ethereum/forks/ostia/vm/__init__.py
++++ b/src/ethereum/forks/ostia/vm/__init__.py
+@@ -15,2 +15,2 @@ The abstract computer which runs the code stored in an
+-from dataclasses import dataclass, field
+-from typing import List, Optional, Set, Tuple, final
++from dataclasses import dataclass, field, replace
++from typing import Callable, List, Optional, Set, Tuple, final
+@@ -26 +26 @@ from ethereum.state import Address
+-from ..blocks import Log, Receipt, Withdrawal
++from ..blocks import FrameReceipt, Log, Receipt, Withdrawal
+@@ -28 +28,8 @@ from ..fork_types import Authorization, VersionedHash
+-from ..state_tracker import BlockState, TransactionState
++from ..state_tracker import (
++    BlockState,
++    TransactionState,
++    get_account,
++    increment_nonce,
++    is_account_alive,
++    set_account_balance,
++)
+@@ -29,0 +37,22 @@ from ..transactions import LegacyTransaction
++from ..transactions.frame_transaction import (
++    APPROVE_SCOPE_MASK,
++    FrameFlag,
++    FrameMode,
++    FrameTransaction,
++    resolve_frame_target,
++)
++
++FRAME_ENTRY_POINT = Address(
++    bytes.fromhex("00000000000000000000000000000000000000aa")
++)
++"""
++The caller of `DEFAULT`, `VERIFY` and `PROOF` frames, and the origin
++while they run (`ENTRY_POINT` of EIP-8141).
++"""
++
++NEW_ACCOUNT_CHARGE = Uint(25000)
++"""
++Rule set 1, P2: the execution gas charged where EIP-8141 charges state gas
++for an account that does not exist. Osaka's `CALL` charges the same amount
++for a value transfer to a dead account.
++"""
+@@ -96,0 +126,63 @@ class BlockOutput:
++@final
++@dataclass
++class FrameContext:
++    """
++    Frame-transaction state, alive for the whole transaction and
++    visible at every call depth through the transaction environment.
++
++    Ostia runs one gas dimension (rule set 1), so there is no state gas
++    pool here.
++    """
++
++    tx: FrameTransaction
++    """
++    The frame transaction being executed.
++    """
++
++    signature_hash: Hash32
++    """
++    The transaction's canonical signature hash.
++    """
++
++    standard_gas_limit: Uint
++    """
++    Settlement anchor: the transaction's intrinsic cost plus the sum of
++    the frames' gas budgets.
++    """
++
++    calldata_floor: Uint
++    """
++    The transaction's calldata floor gas: a transaction that used less
++    pays this much.
++    """
++
++    max_cost: Uint
++    """
++    The escrow collected from the payer when a frame approves payment:
++    the worst-case base fee charge at the block's base fees, plus the
++    largest tip the transaction's `max_fee` budget allows.
++    """
++
++    current_frame_index: Uint
++    """
++    Index of the frame currently executing, advanced by the frame loop.
++    """
++
++    frame_receipts: List[FrameReceipt]
++    """
++    Receipts of the completed frames, growing as frames complete. An
++    atomic batch unroll empties the logs of the unrolled frames' receipts.
++    """
++
++    payer: Optional[Address]
++    """
++    The account that approved paying for the transaction's gas, once one
++    has.
++    """
++
++    sender_approved: bool
++    """
++    Whether the sender has approved future frames executing on its behalf.
++    """
++
++
+@@ -113,0 +206,5 @@ class TransactionEnvironment:
++    frame_context: Optional[FrameContext] = None
++    """
++    Present iff this is a frame transaction. The frame-only opcodes
++    exceptionally halt when this is `None`.
++    """
+@@ -164,0 +262,135 @@ class Evm:
++def copy_frame_context(
++    tx_env: TransactionEnvironment,
++) -> Optional[FrameContext]:
++    """
++    Copy a frame transaction's context, to be restored on failure.
++
++    Paired with every transaction-state snapshot taken while a frame
++    executes: `APPROVE`'s state-side effects (the sender's nonce
++    increment and the payment escrow) are transaction-state writes that
++    roll back with the state, so the context fields recording the
++    approval must roll back in the same motion. Return `None` for other
++    transaction types, whose environments carry no frame context.
++    """
++    frame_context = tx_env.frame_context
++    if frame_context is None:
++        return None
++    return replace(
++        frame_context,
++        frame_receipts=list(frame_context.frame_receipts),
++    )
++
++
++def restore_frame_context(
++    tx_env: TransactionEnvironment,
++    snapshot: Optional[FrameContext],
++) -> None:
++    """
++    Restore the mutable fields of a frame transaction's context from a
++    copy taken by `copy_frame_context`; a no-op for other transaction
++    types.
++    """
++    if snapshot is None:
++        return
++    frame_context = tx_env.frame_context
++    assert frame_context is not None
++    frame_context.current_frame_index = snapshot.current_frame_index
++    frame_context.frame_receipts = snapshot.frame_receipts
++    frame_context.payer = snapshot.payer
++    frame_context.sender_approved = snapshot.sender_approved
++
++
++def is_pure_context(tx_env: TransactionEnvironment) -> bool:
++    """
++    Check whether the executing code runs in the pure context of a
++    `PROOF` frame's verifier.
++
++    The pure context lasts for the whole proof frame: its verifier can
++    call nothing but the active precompiles, so every call depth within
++    the frame belongs to it.
++    """
++    frame_context = tx_env.frame_context
++    if frame_context is None:
++        return False
++    frame = frame_context.tx.frames[int(frame_context.current_frame_index)]
++    return frame.mode == FrameMode.PROOF
++
++
++def attempt_approval(
++    tx_env: TransactionEnvironment,
++    scope: FrameFlag,
++    charge_new_account: Callable[[Uint], None],
++) -> bool:
++    """
++    Attempt an `APPROVE` of `scope` on behalf of the executing frame's
++    resolved target, applying its effects on success.
++
++    The scope must be non-empty and within the frame's allowed approval
++    flags. Approving execution requires that execution is not already
++    approved and that the frame's resolved target is the transaction's
++    sender. Approving payment requires that no payer is set, that
++    execution is approved (by this same scope or earlier), and that the
++    resolved target can cover the transaction's maximum cost; it
++    increments the sender's nonce and collects the maximum cost from the
++    resolved target, which becomes the payer.
++
++    Rule set 1, P2: when the sender is dead (EIP-161: no code, nonce 0,
++    balance 0) the new-account charge is taken from the executing call
++    frame's gas, through `charge_new_account`, immediately before the
++    nonce increment. A call frame that cannot cover it halts, and the
++    halt's rollback discards every approval effect, including an
++    execution approval this same call already recorded.
++
++    Return whether the approval was granted; a refusal reverts the
++    requesting call frame.
++    """
++    frame_context = tx_env.frame_context
++    assert frame_context is not None
++    tx = frame_context.tx
++    frame = tx.frames[int(frame_context.current_frame_index)]
++    resolved_target = resolve_frame_target(tx, frame)
++
++    allowed_scope = frame.flags & APPROVE_SCOPE_MASK
++    # An empty scope, or one beyond the frame's allowed flags.
++    if not scope or scope & ~allowed_scope:
++        return False
++
++    approves_execution = FrameFlag.APPROVE_EXECUTION in scope
++    approves_payment = FrameFlag.APPROVE_PAYMENT in scope
++
++    if approves_execution:
++        # Execution is already approved.
++        if frame_context.sender_approved:
++            return False
++        # Only the sender may approve execution on its own behalf.
++        if resolved_target != tx.sender:
++            return False
++
++    if approves_payment:
++        # Payment is already approved.
++        if frame_context.payer is not None:
++            return False
++        # Payment approval requires execution approval first.
++        if not (frame_context.sender_approved or approves_execution):
++            return False
++        payer_balance = get_account(tx_env.state, resolved_target).balance
++        # The payer cannot cover the transaction's maximum cost.
++        if Uint(payer_balance) < frame_context.max_cost:
++            return False
++
++    if approves_execution:
++        frame_context.sender_approved = True
++    if approves_payment:
++        if not is_account_alive(tx_env.state, tx.sender):
++            charge_new_account(NEW_ACCOUNT_CHARGE)
++        increment_nonce(tx_env.state, tx.sender)
++        set_account_balance(
++            tx_env.state,
++            resolved_target,
++            U256(Uint(payer_balance) - frame_context.max_cost),
++        )
++        frame_context.payer = resolved_target
++
++    return True
++
++
+diff --git a/src/ethereum/forks/ostia/vm/eoa_delegation.py b/src/ethereum/forks/ostia/vm/eoa_delegation.py
+index b47e121..c56c98b 100644
+--- a/src/ethereum/forks/ostia/vm/eoa_delegation.py
++++ b/src/ethereum/forks/ostia/vm/eoa_delegation.py
+@@ -26,0 +27 @@ from . import Evm, Message
++from .protocol_verifiers.mapping import PROTOCOL_VERIFIERS
+@@ -140,0 +142,5 @@ def access_delegation(
++    # A protocol verifier is an address, not an account: a delegation
++    # designation in the state at its address is not followed, so a call to
++    # it halts as any other does.
++    if address in PROTOCOL_VERIFIERS:
++        return False, address, code, Uint(0)
+diff --git a/src/ethereum/forks/ostia/vm/exceptions.py b/src/ethereum/forks/ostia/vm/exceptions.py
+index 4bf3cee..d3937d5 100644
+--- a/src/ethereum/forks/ostia/vm/exceptions.py
++++ b/src/ethereum/forks/ostia/vm/exceptions.py
+@@ -139,0 +140,19 @@ class KZGProofError(ExceptionalHalt):
++
++
++class CallToProtocolVerifier(ExceptionalHalt):
++    """
++    Raised when a message call targets a protocol verifier, a claim-only
++    address that is valid only as the verifier of a proof frame.
++    """
++
++    pass
++
++
++class InvalidInPureContext(ExceptionalHalt):
++    """
++    Raised when a proof frame's verifier, running in the pure context,
++    executes an instruction the pure context does not admit, or calls an
++    account other than an active precompile.
++    """
++
++    pass
+diff --git a/src/ethereum/forks/ostia/vm/frame_interpreter.py b/src/ethereum/forks/ostia/vm/frame_interpreter.py
+index 3f0e321..4b87281 100644
+--- a/src/ethereum/forks/ostia/vm/frame_interpreter.py
++++ b/src/ethereum/forks/ostia/vm/frame_interpreter.py
+@@ -6,4 +6,8 @@ transaction describes a list of frames that `process_frames` executes
+-in order, each as its own top-level call with a fresh gas meter
+-holding the frame's gas limit. The frames share the transaction's
+-state, a `FrameJournal` of the effects accrued across frames, and
+-the approval context that the `APPROVE` instruction advances.
++in order, each as its own top-level call with its own gas, the frame's
++gas limit. The frames share the transaction's state, a `FrameJournal`
++of the effects accrued across frames, and the approval context that the
++`APPROVE` instruction advances.
++
++Ostia's rule set 1 runs one gas dimension (Osaka's), so a frame has an
++execution budget only, and the two charges that the EIP makes in state gas
++are made in execution gas (P2).
+@@ -24 +27,0 @@ from ..exceptions import FrameTransactionExecutionError
+-from ..fork_types import ExecutionGas, StateGas
+@@ -42,0 +46 @@ from ..transactions.frame_transaction import (
++from ..utils.hexadecimal import hex_to_address
+@@ -44,0 +49 @@ from . import (
++    NEW_ACCOUNT_CHARGE,
+@@ -46 +50,0 @@ from . import (
+-    Evm,
+@@ -47,0 +52 @@ from . import (
++    Message,
+@@ -53,8 +58,3 @@ from . import (
+-from .eoa_delegation import is_valid_delegation, resolve_delegated_code_address
+-from .exceptions import ExceptionalHalt
+-from .gas import (
+-    GasCosts,
+-    GasMeter,
+-    StateGasCosts,
+-    charge_frame_state_gas,
+-    charge_gas_from_meter,
++from .eoa_delegation import (
++    EOA_DELEGATION_MARKER_LENGTH,
++    is_valid_delegation,
+@@ -62 +62,3 @@ from .gas import (
+-from .interpreter import TransactionOutput, process_call
++from .exceptions import ExceptionalHalt, OutOfGasError
++from .gas import GasCosts
++from .interpreter import process_message
+@@ -64 +66 @@ from .precompiled_contracts.mapping import PRE_COMPILED_CONTRACTS
+-from .protocol_verifiers import SECP256K1_VERIFIER_ADDRESS, address_key
++from .protocol_verifiers import address_key
+@@ -66 +68,75 @@ from .protocol_verifiers.mapping import PROTOCOL_VERIFIERS
+-from .runtime import get_valid_jump_destinations
++
++DEFAULT_CODE_CLAIM_VERIFIER = hex_to_address("0x81a1")
++"""
++The verifier of the claim that the EIP's default code tests before it
++approves a `VERIFY` frame. In rule set 1 it is no protocol verifier, so a
++proof frame that targets it is invalid and the claim can never hold: an
++account without code cannot approve.
++"""
++
++
++@final
++@dataclass
++class FramesOutput:
++    """
++    What the frames of a transaction leave for its settlement.
++    """
++
++    gas_left: Uint
++    """
++    The sum of what each frame left of its execution limit.
++    """
++
++    refund_counter: int
++    """
++    Refunds accrued by successful frames, after any batch unroll.
++    """
++
++    logs: Tuple[Log, ...]
++    """
++    The logs of the frames, in frame order.
++    """
++
++    accounts_to_delete: Set[Address]
++    """
++    Accounts scheduled for deletion by successful frames.
++    """
++
++
++def charge(gas_left: Uint, amount: Uint) -> Uint:
++    """
++    Take `amount` from a frame's remaining gas, or halt exceptionally.
++    """
++    if gas_left < amount:
++        raise OutOfGasError
++    return gas_left - amount
++
++
++def resolve_delegation(
++    tx_state: TransactionState,
++    gas_left: Uint,
++    accessed_addresses: Set[Address],
++    target: Address,
++) -> Tuple[Uint, Address, bool, Bytes]:
++    """
++    Resolve the code a frame executes at `target`.
++
++    Return the gas left after the access charge of an EIP-7702 delegation,
++    the address the code runs at, whether precompiles are disabled (they
++    are for a delegate), and the code. The access of the delegate is
++    charged warm or cold from the frame's own gas, as `CALL` charges it. A
++    delegation designation at a protocol verifier's address is not
++    followed.
++    """
++    code = get_code(tx_state, get_account(tx_state, target).code_hash)
++    if target in PROTOCOL_VERIFIERS or not is_valid_delegation(code):
++        return gas_left, target, False, code
++
++    delegate = Address(code[EOA_DELEGATION_MARKER_LENGTH:])
++    if delegate in accessed_addresses:
++        gas_left = charge(gas_left, GasCosts.WARM_ACCESS)
++    else:
++        gas_left = charge(gas_left, GasCosts.COLD_ACCOUNT_ACCESS)
++        accessed_addresses.add(delegate)
++    code = get_code(tx_state, get_account(tx_state, delegate).code_hash)
++    return gas_left, delegate, True, code
+@@ -144,3 +220 @@ class AtomicBatch:
+-    approval fields, the receipts of the pre-batch frames — restoring
+-    them undoes the refills the batch's frames applied to pre-batch
+-    state charges — and the outstanding-charge ownership map.
++    approval fields and the receipts of the pre-batch frames.
+@@ -164,3 +238,2 @@ class FrameOutcome:
+-    receipt does not carry. Everything gas-shaped is derived from the
+-    receipt: the frame's unused gas, in either dimension, is its
+-    budget less its receipt's usage.
++    receipt does not carry. The frame's unused gas is its budget less its
++    receipt's usage.
+@@ -209,8 +282,7 @@ def unroll_atomic_batch(
+-    condition immediately before the batch began — undoing, with the
+-    batch's state changes, the refills its frames applied to pre-batch
+-    receipts — and the receipts of the executed batch frames are
+-    re-appended keeping their status and execution gas, with their
+-    logs emptied and their state gas zeroed. Return the batch's
+-    journal copy for the frame loop to continue from; the gas the
+-    batch frames consumed remains charged, since their receipts keep
+-    it.
++    condition immediately before the batch began, and the receipts of the
++    executed batch frames are re-appended keeping their status and
++    execution gas, with their logs emptied. Return the batch's journal
++    copy for the frame loop to continue from; the gas the batch frames
++    consumed remains charged, since their receipts keep it. The refund
++    counter lives in the journal, so it goes back to its value at the
++    batch's entry with it.
+@@ -236,7 +308 @@ def unroll_atomic_batch(
+-        frame_context.frame_receipts.append(
+-            replace(
+-                receipt,
+-                gas_used=replace(receipt.gas_used, state=Uint(0)),
+-                logs=(),
+-            )
+-        )
++        frame_context.frame_receipts.append(replace(receipt, logs=()))
+@@ -247,9 +313 @@ def unroll_atomic_batch(
+-def create_evm_from_frame(
+-    block_env: BlockEnvironment,
+-    tx_env: TransactionEnvironment,
+-    frame: Frame,
+-    resolved_target: Address,
+-    gas_meter: GasMeter,
+-    accessed_addresses: Set[Address],
+-    accessed_storage_keys: Set[Tuple[Address, Bytes32]],
+-) -> Evm:
++def failed_outcome(execution_used: Uint) -> "FrameOutcome":
+@@ -257,11 +315 @@ def create_evm_from_frame(
+-    Build a frame's top-level EVM.
+-
+-    The access sets arrive from `execute_frame`, which seeded them
+-    from the journal shared across frames and charged the resolved
+-    target's warm or cold access into them at frame entry. Charged
+-    here are the frame's remaining entry costs: the access for
+-    resolving an EIP-7702 delegation, from the frame's own execution
+-    gas budget, and the state gas for a value transfer reviving a
+-    dead account — after the caller's balance check and before the
+-    frame's code executes. A charge exceeding either budget raises
+-    instead of building the EVM, failing the frame.
++    The outcome of a frame that failed, having used `execution_used`.
+@@ -269,44 +317,7 @@ def create_evm_from_frame(
+-    frame_context = tx_env.frame_context
+-    assert frame_context is not None
+-
+-    if frame.value > U256(0) and not is_account_alive(
+-        tx_env.state, resolved_target
+-    ):
+-        charge_frame_state_gas(frame_context, StateGasCosts.NEW_ACCOUNT)
+-
+-    code_address, disable_precompiles = resolve_delegated_code_address(
+-        tx_env.state, gas_meter, accessed_addresses, resolved_target
+-    )
+-
+-    code = get_code(
+-        tx_env.state,
+-        get_account(tx_env.state, code_address).code_hash,
+-    )
+-
+-    ## Build the frame
+-    return Evm(
+-        # Context
+-        block_env=block_env,
+-        tx_env=tx_env,
+-        parent_evm=None,
+-        depth=Uint(0),
+-        # Call Parameters
+-        caller=tx_env.origin,
+-        current_target=resolved_target,
+-        value=frame.value,
+-        call_data=frame.data,
+-        should_transfer_value=True,
+-        is_static=frame.mode == FrameMode.VERIFY,
+-        disable_precompiles=disable_precompiles,
+-        # Code
+-        code_address=code_address,
+-        code=code,
+-        valid_jump_destinations=get_valid_jump_destinations(code),
+-        # Machine State
+-        gas_meter=gas_meter,
+-        pc=Uint(0),
+-        stack=[],
+-        memory=bytearray(),
+-        return_data=b"",
+-        # Accrued Effects
+-        logs=(),
++    return FrameOutcome(
++        receipt=FrameReceipt(
++            status=FrameStatus.FAILURE,
++            gas_used=GasUsed(execution=execution_used, state=Uint(0)),
++            logs=(),
++        ),
++        refund_counter=0,
+@@ -314,6 +324,0 @@ def create_evm_from_frame(
+-        accessed_addresses=accessed_addresses,
+-        accessed_storage_keys=accessed_storage_keys,
+-        # Outcome
+-        running=True,
+-        output=b"",
+-        error=None,
+@@ -328,2 +333,2 @@ def proves_default_code_signature(
+-    Check whether the transaction proves the secp256k1 signature of a
+-    `VERIFY` frame's resolved target over the canonical signature hash.
++    Check whether the transaction proves the claim that the default code of
++    a `VERIFY` frame tests.
+@@ -332,3 +337,3 @@ def proves_default_code_signature(
+-    claim of the secp256k1 protocol verifier, for the resolved target as
+-    `key` and the canonical signature hash as `msg`, as `HASCLAIM` tests
+-    it (see `proves_claim`).
++    claim of `DEFAULT_CODE_CLAIM_VERIFIER`, for the resolved target as
++    `key` and the canonical signature hash as `msg`, as `HASCLAIM` tests it
++    (see `proves_claim`). In rule set 1 no valid transaction proves it.
+@@ -346 +351 @@ def proves_default_code_signature(
+-        verifier=Bytes32(address_key(SECP256K1_VERIFIER_ADDRESS)),
++        verifier=Bytes32(address_key(DEFAULT_CODE_CLAIM_VERIFIER)),
+@@ -354,0 +360 @@ def execute_default_verify_code(
++    gas_left: Uint,
+@@ -362,4 +368 @@ def execute_default_verify_code(
+-    `execute_frame` at frame entry. It can consume state gas through
+-    `APPROVE`, when incrementing the nonce creates the sender
+-    account; a pool that cannot cover that charge raises, halting the
+-    frame exceptionally.
++    `execute_frame` at frame entry.
+@@ -368,4 +371,4 @@ def execute_default_verify_code(
+-    provided the transaction proves the resolved target's secp256k1
+-    signature over the canonical signature hash (see
+-    `proves_default_code_signature`). Anything else reverts the frame —
+-    which, for a `VERIFY` frame, invalidates the transaction.
++    provided the transaction proves the resolved target's claim over the
++    canonical signature hash (see `proves_default_code_signature`).
++    Anything else reverts the frame, which, for a `VERIFY` frame,
++    invalidates the transaction. In rule set 1 that claim cannot hold.
+@@ -381 +384,6 @@ def execute_default_verify_code(
+-    if not attempt_approval(tx_env, allowed_scope):
++    remaining = [gas_left]
++
++    def charge_new_account(amount: Uint) -> None:
++        remaining[0] = charge(remaining[0], amount)
++
++    if not attempt_approval(tx_env, allowed_scope, charge_new_account):
+@@ -398,3 +406,2 @@ def verify_claim(
+-    cost, and it does not enter the block access list. Any other verifier
+-    is called in the pure context; its claim holds if the call succeeds,
+-    whatever it returns.
++    cost. Any other verifier is called in the pure context; its claim holds
++    if the call succeeds, whatever it returns.
+@@ -412,4 +419 @@ def verify_claim(
+-    gas_meter = GasMeter(
+-        gas_left=ExecutionGas(Uint(frame.gas_limits.execution)),
+-        reservoir=None,
+-    )
++    gas_left = Uint(frame.gas_limits.execution)
+@@ -422 +426 @@ def verify_claim(
+-            charge_gas_from_meter(gas_meter, GasCosts.WARM_ACCESS)
++            gas_left = charge(gas_left, GasCosts.WARM_ACCESS)
+@@ -424 +428 @@ def verify_claim(
+-            charge_gas_from_meter(gas_meter, GasCosts.COLD_ACCOUNT_ACCESS)
++            gas_left = charge(gas_left, GasCosts.COLD_ACCOUNT_ACCESS)
+@@ -434 +438 @@ def verify_claim(
+-            charge_gas_from_meter(gas_meter, protocol_verifier.gas_cost)
++            gas_left = charge(gas_left, protocol_verifier.gas_cost)
+@@ -450,2 +454 @@ def verify_claim(
+-    evm = Evm(
+-        # Context
++    message = Message(
+@@ -454,3 +456,0 @@ def verify_claim(
+-        parent_evm=None,
+-        depth=Uint(0),
+-        # Call Parameters
+@@ -457,0 +458 @@ def verify_claim(
++        target=verifier,
+@@ -458,0 +460 @@ def verify_claim(
++        gas=gas_left,
+@@ -460,5 +462 @@ def verify_claim(
+-        call_data=key + msg + proof,
+-        should_transfer_value=False,
+-        is_static=True,
+-        disable_precompiles=False,
+-        # Code
++        data=key + msg + proof,
+@@ -467,10 +465,3 @@ def verify_claim(
+-        valid_jump_destinations=get_valid_jump_destinations(code),
+-        # Machine State
+-        gas_meter=gas_meter,
+-        pc=Uint(0),
+-        stack=[],
+-        memory=bytearray(),
+-        return_data=b"",
+-        # Accrued Effects
+-        logs=(),
+-        accounts_to_delete=set(),
++        depth=Uint(0),
++        should_transfer_value=False,
++        is_static=True,
+@@ -479,4 +470,2 @@ def verify_claim(
+-        # Outcome
+-        running=True,
+-        output=b"",
+-        error=None,
++        disable_precompiles=False,
++        parent_evm=None,
+@@ -484 +473 @@ def verify_claim(
+-    process_call(evm)
++    evm = process_message(message)
+@@ -509,6 +498,2 @@ def execute_frame(
+-    The frame's receipt reports its usage of both gas dimensions at
+-    frame exit: the execution gas its meter consumed — the whole
+-    budget when the frame halted exceptionally — and its state budget
+-    less the remaining pool. A failing frame's state gas, the
+-    frame-entry charge included, rolls back to the checkpoint taken
+-    here at frame entry, so its receipt reports zero state gas.
++    The frame's receipt reports the execution gas it used: the gas its
++    budget lost, the whole budget when the frame halted exceptionally.
+@@ -517,2 +502,2 @@ def execute_frame(
+-    journal's warm sets — the resolved target included, which is what
+-    keeps a payer warm for later frames — and a failed frame's
++    journal's warm sets, the resolved target included, which is what
++    keeps a payer warm for later frames, and a failed frame's
+@@ -527,3 +512 @@ def execute_frame(
+-    # Checkpoint at frame entry, before any charge: a failing frame's
+-    # state gas restores to here, and any edits it made to earlier
+-    # receipts are undone with it.
++    # Checkpoint at frame entry, before any charge.
+@@ -531 +513,0 @@ def execute_frame(
+-    state_budget = Uint(frame.gas_limits.state)
+@@ -533,5 +515 @@ def execute_frame(
+-
+-    gas_meter = GasMeter(
+-        gas_left=ExecutionGas(execution_budget),
+-        reservoir=None,
+-    )
++    gas_left = execution_budget
+@@ -548 +526 @@ def execute_frame(
+-            charge_gas_from_meter(gas_meter, GasCosts.WARM_ACCESS)
++            gas_left = charge(gas_left, GasCosts.WARM_ACCESS)
+@@ -550 +528 @@ def execute_frame(
+-            charge_gas_from_meter(gas_meter, GasCosts.COLD_ACCOUNT_ACCESS)
++            gas_left = charge(gas_left, GasCosts.COLD_ACCOUNT_ACCESS)
+@@ -555,11 +533 @@ def execute_frame(
+-        # Nothing else has been charged, so there is nothing to
+-        # restore.
+-        return FrameOutcome(
+-            receipt=FrameReceipt(
+-                status=FrameStatus.FAILURE,
+-                gas_used=GasUsed(execution=execution_budget, state=Uint(0)),
+-                logs=(),
+-            ),
+-            refund_counter=0,
+-            accounts_to_delete=set(),
+-        )
++        return failed_outcome(execution_budget)
+@@ -575 +543 @@ def execute_frame(
+-            status = execute_default_verify_code(tx_env, frame)
++            status = execute_default_verify_code(tx_env, frame, gas_left)
+@@ -577,3 +545,3 @@ def execute_frame(
+-            # `APPROVE` could not cover the sender-creation state
+-            # charge: the frame halts exceptionally with no approval
+-            # effects, consuming its execution budget.
++            # `APPROVE` could not cover the sender-creation charge: the
++            # frame halts exceptionally with no approval effects,
++            # consuming its execution budget.
+@@ -581,12 +549 @@ def execute_frame(
+-            return FrameOutcome(
+-                receipt=FrameReceipt(
+-                    status=FrameStatus.FAILURE,
+-                    gas_used=GasUsed(
+-                        execution=execution_budget,
+-                        state=Uint(0),
+-                    ),
+-                    logs=(),
+-                ),
+-                refund_counter=0,
+-                accounts_to_delete=set(),
+-            )
++            return failed_outcome(execution_budget)
+@@ -599,2 +556,2 @@ def execute_frame(
+-                    execution=execution_budget - Uint(gas_meter.gas_left),
+-                    state=state_budget - Uint(frame_context.state_gas_left),
++                    execution=execution_budget - gas_left,
++                    state=Uint(0),
+@@ -611,12 +568 @@ def execute_frame(
+-            return FrameOutcome(
+-                receipt=FrameReceipt(
+-                    status=FrameStatus.FAILURE,
+-                    gas_used=GasUsed(
+-                        execution=execution_budget - Uint(gas_meter.gas_left),
+-                        state=Uint(0),
+-                    ),
+-                    logs=(),
+-                ),
+-                refund_counter=0,
+-                accounts_to_delete=set(),
+-            )
++            return failed_outcome(execution_budget - gas_left)
+@@ -625,8 +571,11 @@ def execute_frame(
+-        evm = create_evm_from_frame(
+-            block_env,
+-            tx_env,
+-            frame,
+-            resolved_target,
+-            gas_meter,
+-            accessed_addresses,
+-            accessed_storage_keys,
++        # P2: a value transfer reviving a dead account is charged as
++        # execution gas, after the caller's balance check and before the
++        # frame's code executes.
++        if frame.value > U256(0) and not is_account_alive(
++            tx_state, resolved_target
++        ):
++            gas_left = charge(gas_left, NEW_ACCOUNT_CHARGE)
++        gas_left, code_address, disable_precompiles, code = (
++            resolve_delegation(
++                tx_state, gas_left, accessed_addresses, resolved_target
++            )
+@@ -635,2 +584,2 @@ def execute_frame(
+-        # The frame's entry charges exceeded its own budgets: the
+-        # frame halts exceptionally, consuming its execution budget.
++        # The frame's entry charges exceeded its own budget: the frame
++        # halts exceptionally, consuming its execution budget.
+@@ -638,12 +587 @@ def execute_frame(
+-        return FrameOutcome(
+-            receipt=FrameReceipt(
+-                status=FrameStatus.FAILURE,
+-                gas_used=GasUsed(
+-                    execution=execution_budget,
+-                    state=Uint(0),
+-                ),
+-                logs=(),
+-            ),
+-            refund_counter=0,
+-            accounts_to_delete=set(),
+-        )
++        return failed_outcome(execution_budget)
+@@ -651 +589,20 @@ def execute_frame(
+-    process_call(evm)
++    message = Message(
++        block_env=block_env,
++        tx_env=tx_env,
++        caller=tx_env.origin,
++        target=resolved_target,
++        current_target=resolved_target,
++        gas=gas_left,
++        value=frame.value,
++        data=frame.data,
++        code_address=code_address,
++        code=code,
++        depth=Uint(0),
++        should_transfer_value=True,
++        is_static=frame.mode == FrameMode.VERIFY,
++        accessed_addresses=accessed_addresses,
++        accessed_storage_keys=accessed_storage_keys,
++        disable_precompiles=disable_precompiles,
++        parent_evm=None,
++    )
++    evm = process_message(message)
+@@ -654,3 +611,2 @@ def execute_frame(
+-        # The frame failed: `process_call` rolled its state gas back
+-        # to the call, and this restore extends the rollback over the
+-        # frame-entry charge.
++        # The frame failed: `process_message` rolled the state and the
++        # frame context back to the call.
+@@ -660,2 +616,2 @@ def execute_frame(
+-        execution=execution_budget - Uint(gas_meter.gas_left),
+-        state=state_budget - Uint(frame_context.state_gas_left),
++        execution=execution_budget - evm.gas_left,
++        state=Uint(0),
+@@ -669,0 +626 @@ def execute_frame(
++        refund_counter = evm.refund_counter
+@@ -674,0 +632 @@ def execute_frame(
++        refund_counter = 0
+@@ -678 +636 @@ def execute_frame(
+-        refund_counter=gas_meter.refund_counter,
++        refund_counter=refund_counter,
+@@ -686 +644 @@ def process_frames(
+-) -> TransactionOutput:
++) -> FramesOutput:
+@@ -690,6 +648,4 @@ def process_frames(
+-    Each frame runs against fresh gas pools holding its declared
+-    budgets: a gas meter for the execution dimension and the frame
+-    context's state gas pool for the state dimension. Unused gas is
+-    not available to later frames. Between frames the transient
+-    storage is discarded and the environment's origin is rebound to
+-    the caller of the frame about to run.
++    Each frame runs against its own gas, its declared execution budget.
++    Unused gas is not available to later frames. Between frames the
++    transient storage is discarded and the environment's origin is rebound
++    to the caller of the frame about to run.
+@@ -700,4 +656,2 @@ def process_frames(
+-    Both gas dimensions settle from the final receipts: each frame's
+-    unused gas is its budget less its receipt's usage, so gas a
+-    rollback or a later frame's refill removed from a receipt counts
+-    as unused without further accounting.
++    Gas settles from the final receipts: each frame's unused gas is its
++    budget less its receipt's usage.
+@@ -708,5 +662,4 @@ def process_frames(
+-    Unlike `process_top_level`, this flow can invalidate the whole
+-    transaction: a proof frame's claim not holding, a `VERIFY` frame
+-    reverting, a `SENDER` frame before execution approval, or no frame
+-    having approved payment by the end raises
+-    `FrameTransactionExecutionError`.
++    This flow can invalidate the whole transaction: a proof frame's claim
++    not holding, a `VERIFY` frame reverting, a `SENDER` frame before
++    execution approval, or no frame having approved payment by the end
++    raises `FrameTransactionExecutionError`.
+@@ -716 +668,0 @@ def process_frames(
+-    assert tx_env.top_level_context is None
+@@ -747,2 +699 @@ def process_frames(
+-            # zero-usage receipt makes its allotted gas — in both
+-            # dimensions — count as unused.
++            # zero-usage receipt makes its allotted gas count as unused.
+@@ -779,3 +729,0 @@ def process_frames(
+-        # Seed the frame's state gas pool from its declared budget.
+-        frame_context.state_gas_left = StateGas(Uint(frame.gas_limits.state))
+-
+@@ -785 +733 @@ def process_frames(
+-                    "proof frame claim does not hold"
++                    f"proof frame claim does not hold (frame {index})"
+@@ -808 +756,3 @@ def process_frames(
+-            raise FrameTransactionExecutionError("VERIFY frame failed")
++            raise FrameTransactionExecutionError(
++                f"VERIFY frame failed (frame {index})"
++            )
+@@ -830,2 +780 @@ def process_frames(
+-    # Settle both dimensions from the final receipts; every frame has
+-    # exactly one.
++    # Settle from the final receipts; every frame has exactly one.
+@@ -833,2 +781,0 @@ def process_frames(
+-    unused_state_gas = Uint(0)
+-    state_gas_used = Uint(0)
+@@ -841,4 +787,0 @@ def process_frames(
+-        unused_state_gas += (
+-            Uint(frame.gas_limits.state) - receipt.gas_used.state
+-        )
+-        state_gas_used += receipt.gas_used.state
+@@ -846,3 +789,3 @@ def process_frames(
+-    return TransactionOutput(
+-        gas_left=ExecutionGas(unused_execution_gas),
+-        refund_counter=U256(journal.refund_counter),
++    return FramesOutput(
++        gas_left=unused_execution_gas,
++        refund_counter=journal.refund_counter,
+@@ -851,4 +793,0 @@ def process_frames(
+-        error=None,
+-        return_data=Bytes(b""),
+-        state_gas_left=StateGas(unused_state_gas),
+-        state_gas_used=int(state_gas_used),
+diff --git a/src/ethereum/forks/ostia/vm/gas.py b/src/ethereum/forks/ostia/vm/gas.py
+index 0eb791a..40fac0a 100644
+--- a/src/ethereum/forks/ostia/vm/gas.py
++++ b/src/ethereum/forks/ostia/vm/gas.py
+@@ -92,0 +93,4 @@ class GasCosts:
++    PRECOMPILE_MLDSA44_BASE: Final[Uint] = Uint(39168)
++    PRECOMPILE_MLDSA65_BASE: Final[Uint] = Uint(65720)
++    PRECOMPILE_MLDSA87_BASE: Final[Uint] = Uint(112000)
++    PRECOMPILE_MLDSA_PER_WORD: Final[Uint] = Uint(42)
+@@ -110,0 +115,7 @@ class GasCosts:
++    TX_VALUE_COST: Final[Uint] = Uint(6000)
++    TX_FRAME_INTRINSIC: Final[Uint] = Uint(12000)
++    TX_PER_FRAME: Final[Uint] = Uint(475)
++
++    # Frames (rule set 1): the ML-DSA protocol verifiers
++    PROTOCOL_VERIFIER_MLDSA65: Final[Uint] = Uint(66200)
++    PROTOCOL_VERIFIER_MLDSA87: Final[Uint] = Uint(112600)
+@@ -196,0 +208,7 @@ class GasCosts:
++    # Frame transaction opcodes
++    OPCODE_TXPARAM: Final[Uint] = BASE
++    OPCODE_FRAMEDATALOAD: Final[Uint] = VERY_LOW
++    OPCODE_FRAMEPARAM: Final[Uint] = BASE
++    OPCODE_HASCLAIM: Final[Uint] = VERY_LOW
++    OPCODE_FRAMEDATACOPY_BASE: Final[Uint] = VERY_LOW
++
+@@ -510,0 +529,38 @@ def calculate_data_fee(excess_blob_gas: U64, tx: Transaction) -> Uint:
++
++
++@final
++@dataclass
++class FrameTransactionGasSettlement:
++    """
++    Settled gas amounts for a finished frame transaction.
++    """
++
++    gas_used: Uint
++    """
++    Gas charged to the payer, after the refund, held to the calldata floor.
++    The block counts the same amount (Osaka's rule).
++    """
++
++
++def settle_frame_transaction_gas(
++    standard_gas_limit: Uint,
++    calldata_floor: Uint,
++    tx_unused_gas: Uint,
++    refund_counter: U256,
++) -> FrameTransactionGasSettlement:
++    """
++    Settle a frame transaction's gas after all frames have executed.
++
++    One gas dimension: the gas used before the refund is the settlement
++    anchor less the gas left unused, the refund is capped at a fifth of it
++    (EIP-3529), and a transaction that used less than its calldata floor
++    pays the floor.
++    """
++    gas_used_before_refund = standard_gas_limit - tx_unused_gas
++    applied_refund = min(
++        Uint(refund_counter), gas_used_before_refund // Uint(5)
++    )
++    gas_used_after_refund = gas_used_before_refund - applied_refund
++    return FrameTransactionGasSettlement(
++        gas_used=max(gas_used_after_refund, calldata_floor)
++    )
+diff --git a/src/ethereum/forks/ostia/vm/instructions/__init__.py b/src/ethereum/forks/ostia/vm/instructions/__init__.py
+index 0da72c8..8983f30 100644
+--- a/src/ethereum/forks/ostia/vm/instructions/__init__.py
++++ b/src/ethereum/forks/ostia/vm/instructions/__init__.py
+@@ -16 +16 @@ import enum
+-from typing import Callable, Dict
++from typing import Callable, Dict, FrozenSet
+@@ -23,0 +24 @@ from . import environment as environment_instructions
++from . import frame as frame_instructions
+@@ -204,0 +206,8 @@ class Ops(enum.Enum):
++    # Frame Transaction Operations
++    APPROVE = 0xAA
++    TXPARAM = 0xB0
++    FRAMEDATALOAD = 0xB1
++    FRAMEDATACOPY = 0xB2
++    FRAMEPARAM = 0xB3
++    HASCLAIM = 0xB4
++
+@@ -357,0 +367,6 @@ op_implementation: Dict[Ops, Callable] = {
++    Ops.APPROVE: frame_instructions.approve,
++    Ops.TXPARAM: frame_instructions.txparam,
++    Ops.FRAMEDATALOAD: frame_instructions.framedataload,
++    Ops.FRAMEDATACOPY: frame_instructions.framedatacopy,
++    Ops.FRAMEPARAM: frame_instructions.frameparam,
++    Ops.HASCLAIM: frame_instructions.hasclaim,
+@@ -367,0 +383,49 @@ op_implementation: Dict[Ops, Callable] = {
++
++
++def instructions_from(first: Ops, last: Ops) -> FrozenSet[Ops]:
++    """
++    Return the instructions from `first` through `last`, inclusive.
++    """
++    return frozenset(op for op in Ops if first.value <= op.value <= last.value)
++
++
++PURE_CONTEXT_ADMITTED_OPS = frozenset(
++    {
++        # Arithmetic, comparison, bitwise logic, and hashing.
++        *instructions_from(Ops.STOP, Ops.SIGNEXTEND),
++        *instructions_from(Ops.LT, Ops.CLZ),
++        Ops.KECCAK,
++        # The verifier's input, its own code, and return data.
++        *instructions_from(Ops.CALLVALUE, Ops.CODECOPY),
++        Ops.RETURNDATASIZE,
++        Ops.RETURNDATACOPY,
++        # Stack, memory, and control flow.
++        *instructions_from(Ops.POP, Ops.MSTORE8),
++        *instructions_from(Ops.JUMP, Ops.JUMPDEST),
++        Ops.MCOPY,
++        *instructions_from(Ops.PUSH0, Ops.SWAP16),
++        Ops.RETURN,
++        Ops.REVERT,
++        # Calls, to an active precompile only.
++        Ops.STATICCALL,
++        # State writes, which halt as in any static call.
++        Ops.SSTORE,
++        Ops.TSTORE,
++        *instructions_from(Ops.LOG0, Ops.LOG4),
++        Ops.CREATE,
++        Ops.CREATE2,
++        Ops.SELFDESTRUCT,
++    }
++)
++"""
++Instructions admitted in the pure context of a [`PROOF`][p] frame's
++verifier, which computes a function of its input and its gas limit alone.
++Any other instruction halts exceptionally there: those that read the
++call's context, other accounts, the chain, the block, storage, or the
++transaction, calls to code other than a precompile, and any instruction a
++later EIP introduces without admitting it. `STATICCALL` is admitted only
++to an active precompile, and the restrictions of a static call apply on
++top.
++
++[p]: ref:ethereum.forks.ostia.transactions.frame_transaction.FrameMode.PROOF
++"""  # noqa: E501
+diff --git a/src/ethereum/forks/ostia/vm/instructions/environment.py b/src/ethereum/forks/ostia/vm/instructions/environment.py
+index 8bdbaee..8eeed64 100644
+--- a/src/ethereum/forks/ostia/vm/instructions/environment.py
++++ b/src/ethereum/forks/ostia/vm/instructions/environment.py
+@@ -90,2 +90,4 @@ def origin(evm: Evm) -> None:
+-    Pushes the address of the original transaction sender to the stack.
+-    The origin address can only be an EOA.
++    Pushes the caller of the transaction's top-level call to the stack,
++    at every call depth. In a frame transaction this is the executing
++    frame's caller: `FRAME_ENTRY_POINT` in `DEFAULT` and `VERIFY`
++    frames, and the sender — possibly a contract — in `SENDER` frames.
+diff --git a/src/ethereum/forks/ostia/vm/instructions/frame.py b/src/ethereum/forks/ostia/vm/instructions/frame.py
+index 634be3f..e0acf3c 100644
+--- a/src/ethereum/forks/ostia/vm/instructions/frame.py
++++ b/src/ethereum/forks/ostia/vm/instructions/frame.py
+@@ -18 +17,0 @@ from ethereum.utils.numeric import ceil32
+-from ...fork_types import ExecutionGas
+@@ -76 +75 @@ def frame_transaction_context(evm: Evm) -> FrameContext:
+-    frame_context = evm.tx_env.frame_context
++    frame_context = evm.message.tx_env.frame_context
+@@ -115 +114 @@ def approve(evm: Evm) -> None:
+-    if evm.current_target != resolved_target:
++    if evm.message.current_target != resolved_target:
+@@ -120 +119,5 @@ def approve(evm: Evm) -> None:
+-    if not attempt_approval(evm.tx_env, FrameFlag(Uint(scope))):
++    if not attempt_approval(
++        evm.message.tx_env,
++        FrameFlag(Uint(scope)),
++        lambda amount: charge_gas(evm, amount),
++    ):
+@@ -165,2 +168,2 @@ def txparam(evm: Evm) -> None:
+-        # State gas remaining in the executing frame's pool.
+-        value = U256(frame_context.state_gas_left)
++        # Rule set 1 has no state gas.
++        value = U256(0)
+@@ -239 +242 @@ def framedatacopy(evm: Evm) -> None:
+-    copy_gas_cost = ExecutionGas(GasCosts.OPCODE_COPY_PER_WORD * words)
++    copy_gas_cost = GasCosts.OPCODE_COPY_PER_WORD * words
+@@ -268,4 +271,2 @@ def frameparam(evm: Evm) -> None:
+-    current or a subsequent frame results in an exceptional halt. The
+-    receipt values are live, not final — a completed frame's state gas
+-    usage decreases when a later frame refills a state charge
+-    attributed to it, and is restored when that refill rolls back.
++    current or a subsequent frame results in an exceptional halt. Rule
++    set 1 has no state gas, so the state parameters read as zero.
+diff --git a/src/ethereum/forks/ostia/vm/instructions/system.py b/src/ethereum/forks/ostia/vm/instructions/system.py
+index be6eba8..77ba0a0 100644
+--- a/src/ethereum/forks/ostia/vm/instructions/system.py
++++ b/src/ethereum/forks/ostia/vm/instructions/system.py
+@@ -41,0 +42,7 @@ from .. import (
++    is_pure_context,
++)
++from ..exceptions import (
++    InvalidInPureContext,
++    OutOfGasError,
++    Revert,
++    WriteInStaticContext,
+@@ -43 +49,0 @@ from .. import (
+-from ..exceptions import OutOfGasError, Revert, WriteInStaticContext
+@@ -52,0 +59 @@ from ..memory import memory_read_bytes, memory_write
++from ..precompiled_contracts.mapping import PRE_COMPILED_CONTRACTS
+@@ -679,0 +687,6 @@ def staticcall(evm: Evm) -> None:
++    # A verifier in the pure context may call nothing but a precompile.
++    if to not in PRE_COMPILED_CONTRACTS and is_pure_context(
++        evm.message.tx_env
++    ):
++        raise InvalidInPureContext("call to a non-precompile")
++
+diff --git a/src/ethereum/forks/ostia/vm/interpreter.py b/src/ethereum/forks/ostia/vm/interpreter.py
+index f2f731b..341565e 100644
+--- a/src/ethereum/forks/ostia/vm/interpreter.py
++++ b/src/ethereum/forks/ostia/vm/interpreter.py
+@@ -48,0 +49 @@ from ..vm.gas import GasCosts, charge_gas
++from ..vm.protocol_verifiers.mapping import PROTOCOL_VERIFIERS
+@@ -50 +51 @@ from ..vm.precompiled_contracts.mapping import PRE_COMPILED_CONTRACTS
+-from . import Evm
++from . import Evm, copy_frame_context, is_pure_context, restore_frame_context
+@@ -52,0 +54,2 @@ from .exceptions import (
++    CallToProtocolVerifier,
++    InvalidInPureContext,
+@@ -60 +63 @@ from .exceptions import (
+-from .instructions import Ops, op_implementation
++from .instructions import PURE_CONTEXT_ADMITTED_OPS, Ops, op_implementation
+@@ -127 +130,6 @@ def process_message_call(message: Message) -> MessageCallOutput:
+-        if delegated_address is not None:
++        # A delegation designation at a protocol verifier's address is not
++        # followed.
++        if (
++            delegated_address is not None
++            and message.current_target not in PROTOCOL_VERIFIERS
++        ):
+@@ -178,0 +187 @@ def process_create_message(message: Message) -> Evm:
++    frame_context_snapshot = copy_frame_context(message.tx_env)
+@@ -210,0 +220 @@ def process_create_message(message: Message) -> Evm:
++            restore_frame_context(message.tx_env, frame_context_snapshot)
+@@ -217,0 +228 @@ def process_create_message(message: Message) -> Evm:
++        restore_frame_context(message.tx_env, frame_context_snapshot)
+@@ -262,0 +274 @@ def process_message(message: Message) -> Evm:
++    frame_context_snapshot = copy_frame_context(message.tx_env)
+@@ -273 +285,8 @@ def process_message(message: Message) -> Evm:
+-        if evm.message.code_address in PRE_COMPILED_CONTRACTS:
++        if evm.message.code_address in PROTOCOL_VERIFIERS:
++            # A protocol verifier is claim-only: a proof frame evaluates it
++            # without a message call, so every message call to it halts. A
++            # call to an account that delegates to one is not a call to it,
++            # and executes nothing, as for a precompile.
++            if not message.disable_precompiles:
++                raise CallToProtocolVerifier(evm.message.code_address)
++        elif evm.message.code_address in PRE_COMPILED_CONTRACTS:
+@@ -285,0 +305,4 @@ def process_message(message: Message) -> Evm:
++                if op not in PURE_CONTEXT_ADMITTED_OPS and is_pure_context(
++                    message.tx_env
++                ):
++                    raise InvalidInPureContext(op)
+@@ -301,0 +325 @@ def process_message(message: Message) -> Evm:
++        restore_frame_context(message.tx_env, frame_context_snapshot)
+diff --git a/src/ethereum/forks/ostia/vm/precompiled_contracts/mapping.py b/src/ethereum/forks/ostia/vm/precompiled_contracts/mapping.py
+index 1d32bdc..58ab991 100644
+--- a/src/ethereum/forks/ostia/vm/precompiled_contracts/mapping.py
++++ b/src/ethereum/forks/ostia/vm/precompiled_contracts/mapping.py
+@@ -17,0 +18,2 @@ from ethereum.state import Address
++from ...utils.hexadecimal import hex_to_address
++
+@@ -52,0 +55 @@ from .identity import identity
++from .mldsa import MLDSA_PRECOMPILES
+@@ -78,0 +82,4 @@ PRE_COMPILED_CONTRACTS: Dict[Address, Callable] = {
++
++# Ostia: the ML-DSA checks at 0x12, 0x13 and 0x14.
++for _level, _check in MLDSA_PRECOMPILES.items():
++    PRE_COMPILED_CONTRACTS[hex_to_address(hex(_level))] = _check
+diff --git b/src/ethereum/forks/ostia/vm/precompiled_contracts/mldsa.py b/src/ethereum/forks/ostia/vm/precompiled_contracts/mldsa.py
+new file mode 100644
+index 0000000..f9525e6
+--- /dev/null
++++ b/src/ethereum/forks/ostia/vm/precompiled_contracts/mldsa.py
+@@ -0,0 +1,102 @@
++"""
++Ethereum Virtual Machine (EVM) ML-DSA PRECOMPILED CONTRACTS.
++
++.. contents:: Table of Contents
++    :backlinks: none
++    :local:
++
++Introduction
++------------
++
++The ML-DSA signature check of FIPS 204 with the empty context, in the
++layout of EIP-8355, served by Ostia at `0x12` (ML-DSA-44), `0x13`
++(ML-DSA-65) and `0x14` (ML-DSA-87).
++
++The input is `public key || signature || message`, with the compressed
++public key, any message length and the empty context. The output is
++always one 32-byte word: 1 for a valid signature, 0 for an invalid or
++malformed one. The gas is charged before the check and is
++`base + per_word * ceil(message bytes / 32)`, where an input shorter than
++the fixed part has a message of 0 bytes.
++
++The check is `dilithium-py` 1.5.1, the pure Python implementation the test
++framework signs with.
++"""
++
++from typing import Callable, Dict, Final, Tuple
++
++from dilithium_py.ml_dsa import ML_DSA_44, ML_DSA_65, ML_DSA_87
++from ethereum_types.bytes import Bytes
++from ethereum_types.numeric import Uint, ulen
++
++from ethereum.utils.byte import left_pad_zero_bytes
++from ethereum.utils.numeric import ceil32
++
++from ...vm import Evm
++from ...vm.gas import GasCosts, charge_gas
++
++# (public key bytes, signature bytes, the scheme)
++LEVELS: Final[Dict[int, Tuple[int, int, object]]] = {
++    44: (1312, 2420, ML_DSA_44),
++    65: (1952, 3309, ML_DSA_65),
++    87: (2592, 4627, ML_DSA_87),
++}
++
++
++def mldsa_verify(
++    level: int, public_key: Bytes, message: Bytes, signature: Bytes
++) -> bool:
++    """
++    Check an ML-DSA signature of `message` under `public_key`, at `level`
++    (44, 65 or 87), with the empty context. Any input that is not a
++    well-formed key and signature is simply not valid.
++    """
++    key_len, sig_len, scheme = LEVELS[level]
++    if len(public_key) != key_len or len(signature) != sig_len:
++        return False
++    try:
++        return bool(scheme.verify(public_key, message, signature, ctx=b""))
++    except Exception:  # noqa: BLE001
++        return False
++
++
++def _precompile(level: int, base: Uint, evm: Evm) -> None:
++    data = evm.message.data
++    key_len, sig_len, _ = LEVELS[level]
++    fixed = key_len + sig_len
++
++    # GAS
++    message_len = ulen(data) - Uint(fixed) if ulen(data) > Uint(fixed) else Uint(0)
++    words = ceil32(message_len) // Uint(32)
++    charge_gas(evm, base + GasCosts.PRECOMPILE_MLDSA_PER_WORD * words)
++
++    # OPERATION
++    valid = len(data) >= fixed and mldsa_verify(
++        level,
++        data[:key_len],
++        data[fixed:],
++        data[key_len:fixed],
++    )
++    evm.output = left_pad_zero_bytes(b"\x01" if valid else b"\x00", 32)
++
++
++def mldsa44(evm: Evm) -> None:
++    """The ML-DSA-44 check at `0x12`."""
++    _precompile(44, GasCosts.PRECOMPILE_MLDSA44_BASE, evm)
++
++
++def mldsa65(evm: Evm) -> None:
++    """The ML-DSA-65 check at `0x13`."""
++    _precompile(65, GasCosts.PRECOMPILE_MLDSA65_BASE, evm)
++
++
++def mldsa87(evm: Evm) -> None:
++    """The ML-DSA-87 check at `0x14`."""
++    _precompile(87, GasCosts.PRECOMPILE_MLDSA87_BASE, evm)
++
++
++MLDSA_PRECOMPILES: Final[Dict[int, Callable]] = {
++    0x12: mldsa44,
++    0x13: mldsa65,
++    0x14: mldsa87,
++}
+diff --git a/src/ethereum/forks/ostia/vm/protocol_verifiers/__init__.py b/src/ethereum/forks/ostia/vm/protocol_verifiers/__init__.py
+index 99575b5..7dc4c96 100644
+--- a/src/ethereum/forks/ostia/vm/protocol_verifiers/__init__.py
++++ b/src/ethereum/forks/ostia/vm/protocol_verifiers/__init__.py
+@@ -16 +16 @@ remaining execution gas covers the verifier's cost.
+-[p]: ref:ethereum.forks.bogota.transactions.frame_transaction.FrameMode.PROOF
++[p]: ref:ethereum.forks.ostia.transactions.frame_transaction.FrameMode.PROOF
+@@ -25,7 +25,7 @@ from ...utils.hexadecimal import hex_to_address
+-# The EIP assigns these addresses provisionally, for devnets. Final
+-# addresses must lie within the range EIP-1352 reserves for precompiles,
+-# outside the active precompiles and the range EIP-7587 reserves for
+-# RIPs.
+-SECP256K1_VERIFIER_ADDRESS = hex_to_address("0x81a1")
+-P256_VERIFIER_ADDRESS = hex_to_address("0x81a2")
+-LEANSPHINCS_VERIFIER_ADDRESS = hex_to_address("0x81a3")
++# Rule set 1 of Ostia: two ML-DSA verifiers in place of the EIP's three
++# (secp256k1 at 0x81a1, P-256 at 0x81a2, leanSPHINCS at 0x81a3), which are
++# ordinary accounts here. The addresses lie within the range EIP-1352
++# reserves for precompiles, outside the active precompiles and the range
++# EIP-7587 reserves for RIPs.
++MLDSA65_VERIFIER_ADDRESS = hex_to_address("0x7713")
++MLDSA87_VERIFIER_ADDRESS = hex_to_address("0x7714")
+diff --git a/src/ethereum/forks/ostia/vm/protocol_verifiers/mapping.py b/src/ethereum/forks/ostia/vm/protocol_verifiers/mapping.py
+index ac55edb..95136ea 100644
+--- a/src/ethereum/forks/ostia/vm/protocol_verifiers/mapping.py
++++ b/src/ethereum/forks/ostia/vm/protocol_verifiers/mapping.py
+@@ -16 +16,2 @@ from ethereum.state import Address
+-from ...fork_types import ExecutionGas
++from ethereum_types.numeric import Uint
++
+@@ -18,8 +19,2 @@ from ..gas import GasCosts
+-from . import (
+-    LEANSPHINCS_VERIFIER_ADDRESS,
+-    P256_VERIFIER_ADDRESS,
+-    SECP256K1_VERIFIER_ADDRESS,
+-)
+-from .leansphincs import leansphincs_verifier
+-from .p256 import p256_verifier
+-from .secp256k1 import secp256k1_verifier
++from . import MLDSA65_VERIFIER_ADDRESS, MLDSA87_VERIFIER_ADDRESS
++from .mldsa import mldsa65_verifier, mldsa87_verifier
+@@ -37 +32 @@ class ProtocolVerifier:
+-    gas_cost: ExecutionGas
++    gas_cost: Uint
+@@ -42 +37 @@ class ProtocolVerifier:
+-    [p]: ref:ethereum.forks.bogota.transactions.frame_transaction.FrameMode.PROOF
++    [p]: ref:ethereum.forks.ostia.transactions.frame_transaction.FrameMode.PROOF
+@@ -53,7 +48,3 @@ PROTOCOL_VERIFIERS: Dict[Address, ProtocolVerifier] = {
+-    SECP256K1_VERIFIER_ADDRESS: ProtocolVerifier(
+-        gas_cost=GasCosts.PROTOCOL_VERIFIER_SECP256K1,
+-        verify=secp256k1_verifier,
+-    ),
+-    P256_VERIFIER_ADDRESS: ProtocolVerifier(
+-        gas_cost=GasCosts.PROTOCOL_VERIFIER_P256,
+-        verify=p256_verifier,
++    MLDSA65_VERIFIER_ADDRESS: ProtocolVerifier(
++        gas_cost=GasCosts.PROTOCOL_VERIFIER_MLDSA65,
++        verify=mldsa65_verifier,
+@@ -61,3 +52,3 @@ PROTOCOL_VERIFIERS: Dict[Address, ProtocolVerifier] = {
+-    LEANSPHINCS_VERIFIER_ADDRESS: ProtocolVerifier(
+-        gas_cost=GasCosts.PROTOCOL_VERIFIER_LEANSPHINCS,
+-        verify=leansphincs_verifier,
++    MLDSA87_VERIFIER_ADDRESS: ProtocolVerifier(
++        gas_cost=GasCosts.PROTOCOL_VERIFIER_MLDSA87,
++        verify=mldsa87_verifier,
+diff --git b/src/ethereum/forks/ostia/vm/protocol_verifiers/mldsa.py b/src/ethereum/forks/ostia/vm/protocol_verifiers/mldsa.py
+new file mode 100644
+index 0000000..fd1e6bc
+--- /dev/null
++++ b/src/ethereum/forks/ostia/vm/protocol_verifiers/mldsa.py
+@@ -0,0 +1,49 @@
++"""
++The ML-DSA protocol verifiers of Ostia's rule set 1: ML-DSA-65 at `0x7713`
++and ML-DSA-87 at `0x7714`. They take the place of the EIP's three
++verifiers, which are not in rule set 1.
++
++The input is `key (32 bytes) || msg (32 bytes) || proof`. `key` is the
++keccak256 of the public key. `proof` is the public key followed by the
++signature, of exactly 5,261 bytes at ML-DSA-65 (1,952 + 3,309) and 7,219
++bytes at ML-DSA-87 (2,592 + 4,627); any other length and the claim does
++not hold. The claim holds if the keccak256 of the public key is `key` and
++the ML-DSA check of FIPS 204 with the empty context over the 32-byte `msg`
++accepts.
++"""
++
++from typing import Callable
++
++from ethereum_types.bytes import Bytes
++
++from ethereum.crypto.hash import keccak256
++
++from ..precompiled_contracts.mldsa import LEVELS, mldsa_verify
++
++
++def _verifier(level: int) -> Callable[[Bytes], bool]:
++    key_len, sig_len, _ = LEVELS[level]
++
++    def verify(data: Bytes) -> bool:
++        if len(data) != 64 + key_len + sig_len:
++            return False
++        key = data[0:32]
++        msg = data[32:64]
++        public_key = data[64 : 64 + key_len]
++        signature = data[64 + key_len :]
++        if keccak256(public_key) != key:
++            return False
++        return mldsa_verify(level, public_key, msg, signature)
++
++    return verify
++
++
++mldsa65_verifier = _verifier(65)
++"""
++The `MLDSA65_VERIFIER` protocol verifier (`0x7713`).
++"""
++
++mldsa87_verifier = _verifier(87)
++"""
++The `MLDSA87_VERIFIER` protocol verifier (`0x7714`).
++"""

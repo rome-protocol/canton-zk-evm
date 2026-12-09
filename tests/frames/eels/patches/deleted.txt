@@ -1,0 +1,5 @@
+tests/ostia/eip8141_frame_transactions/test_blob_introspection.py
+tests/ostia/eip8141_frame_transactions/test_blob_limits.py
+tests/ostia/eip8141_frame_transactions/test_blob_network_wrapper.py
+tests/ostia/eip8141_frame_transactions/test_block_access_lists.py
+tests/ostia/eip8141_frame_transactions/test_state_gas.py

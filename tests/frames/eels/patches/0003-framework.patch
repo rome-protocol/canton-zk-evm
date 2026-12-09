@@ -1,0 +1,546 @@
+diff --git a/packages/testing/src/execution_testing/__init__.py b/packages/testing/src/execution_testing/__init__.py
+index f24dfc9..bcd8559 100644
+--- a/packages/testing/src/execution_testing/__init__.py
++++ b/packages/testing/src/execution_testing/__init__.py
+@@ -4,0 +5,2 @@ from .base_types import (
++    MLDSA65_VERIFIER,
++    MLDSA87_VERIFIER,
+@@ -104,0 +107,2 @@ from .test_types import (
++    MlDsa65Signer,
++    MlDsa87Signer,
+@@ -172,0 +177,2 @@ __all__ = (
++    "MLDSA65_VERIFIER",
++    "MLDSA87_VERIFIER",
+@@ -234,0 +241,2 @@ __all__ = (
++    "MlDsa65Signer",
++    "MlDsa87Signer",
+diff --git a/packages/testing/src/execution_testing/base_types/__init__.py b/packages/testing/src/execution_testing/base_types/__init__.py
+index c3f8af8..f385350 100644
+--- a/packages/testing/src/execution_testing/base_types/__init__.py
++++ b/packages/testing/src/execution_testing/base_types/__init__.py
+@@ -55,0 +56,2 @@ from .signer_types import (
++    MLDSA65_VERIFIER,
++    MLDSA87_VERIFIER,
+@@ -83,0 +86,2 @@ __all__ = (
++    "MLDSA65_VERIFIER",
++    "MLDSA87_VERIFIER",
+diff --git a/packages/testing/src/execution_testing/base_types/signer_types.py b/packages/testing/src/execution_testing/base_types/signer_types.py
+index a22d610..de2fd2b 100644
+--- a/packages/testing/src/execution_testing/base_types/signer_types.py
++++ b/packages/testing/src/execution_testing/base_types/signer_types.py
+@@ -20,0 +21,9 @@ LEANSPHINCS_VERIFIER = Address(0x81A3, label="LEANSPHINCS_VERIFIER")
++MLDSA65_VERIFIER = Address(0x7713, label="MLDSA65_VERIFIER")
++"""
++Address of Ostia's ML-DSA-65 protocol verifier (rule set 1). It is claim-only,
++like the EIP's own verifiers, which are ordinary accounts on Ostia.
++"""
++
++MLDSA87_VERIFIER = Address(0x7714, label="MLDSA87_VERIFIER")
++"""Address of Ostia's ML-DSA-87 protocol verifier (rule set 1)."""
++
+diff --git a/packages/testing/src/execution_testing/forks/__init__.py b/packages/testing/src/execution_testing/forks/__init__.py
+index b853fee..502b54b 100644
+--- a/packages/testing/src/execution_testing/forks/__init__.py
++++ b/packages/testing/src/execution_testing/forks/__init__.py
+@@ -35,0 +36 @@ from .forks.forks import (
++    Ostia,
+@@ -50,0 +52 @@ from .forks.transition import (
++    OsakaToOstiaAtTime15k,
+@@ -153,0 +156 @@ __all__ = [
++    "Ostia",
+@@ -154,0 +158 @@ __all__ = [
++    "OsakaToOstiaAtTime15k",
+diff --git a/packages/testing/src/execution_testing/forks/forks/eips/ostia/__init__.py b/packages/testing/src/execution_testing/forks/forks/eips/ostia/__init__.py
+index 10ebef4..53525f7 100644
+--- a/packages/testing/src/execution_testing/forks/forks/eips/ostia/__init__.py
++++ b/packages/testing/src/execution_testing/forks/forks/eips/ostia/__init__.py
+@@ -1 +1 @@
+-"""Listings of all EIPs for Bogota fork."""
++"""Listings of all EIPs for Ostia fork."""
+@@ -14 +14 @@ if TYPE_CHECKING:
+-__all__ = ["BogotaEIPs"]
++__all__ = ["OstiaEIPs"]
+@@ -18,2 +18,2 @@ if TYPE_CHECKING:
+-    class BogotaEIPs(BaseFork):
+-        """Typing-only stand-in for Bogota EIP mixins."""
++    class OstiaEIPs(BaseFork):
++        """Typing-only stand-in for Ostia EIP mixins."""
+@@ -49 +49 @@ else:
+-    _bogota_eips = _discover_eips()
++    _ostia_eips = _discover_eips()
+@@ -51,2 +51,2 @@ else:
+-    class _BogotaEIPsSentinel:
+-        """Expand to the currently available Bogota EIP mixins."""
++    class _OstiaEIPsSentinel:
++        """Expand to the currently available Ostia EIP mixins."""
+@@ -59 +59 @@ else:
+-            return tuple(_bogota_eips)
++            return tuple(_ostia_eips)
+@@ -61 +61 @@ else:
+-    BogotaEIPs = _BogotaEIPsSentinel()  # type: ignore[misc]
++    OstiaEIPs = _OstiaEIPsSentinel()  # type: ignore[misc]
+diff --git a/packages/testing/src/execution_testing/forks/forks/eips/ostia/eip_8141.py b/packages/testing/src/execution_testing/forks/forks/eips/ostia/eip_8141.py
+index 439a480..6d464d0 100644
+--- a/packages/testing/src/execution_testing/forks/forks/eips/ostia/eip_8141.py
++++ b/packages/testing/src/execution_testing/forks/forks/eips/ostia/eip_8141.py
+@@ -2 +2 @@
+-EIP-8141: Frame Transaction.
++EIP-8141: Frame Transaction, as Ostia's rule set 1 runs it on Osaka.
+@@ -7,0 +8,4 @@ https://eips.ethereum.org/EIPS/eip-8141
++
++Ostia's profile: one gas dimension (Osaka's, every frame's state limit is
++zero), Osaka's calldata floor rate, two ML-DSA protocol verifiers in place of
++the EIP's three, and the ML-DSA checks as precompiles at `0x12` to `0x14`.
+@@ -14,2 +18,2 @@ from execution_testing.base_types import (
+-    LEANSPHINCS_VERIFIER,
+-    P256_VERIFIER,
++    MLDSA65_VERIFIER,
++    MLDSA87_VERIFIER,
+@@ -17 +20,0 @@ from execution_testing.base_types import (
+-    SECP256K1_VERIFIER,
+@@ -39,0 +43,16 @@ PROOF_FRAME_MODE = 3
++DETERMINISTIC_FACTORY_ADDRESS = 0x4E59B44847B379578588920CA78FBF26C0B4956C
++"""
++Address of the `CREATE2` factory the tests deploy accounts with: the address
++of the deterministic factory of EIP-7997, which Osaka does not allocate.
++"""
++
++DETERMINISTIC_FACTORY_BYTECODE = bytes.fromhex(
++    "602036038060205f375f35905f80f55f5260205ff3"
++)
++"""
++The test-only factory of Ostia's `accounts/frames/Create2Factory.yul`: the
++calldata is a 32-byte salt, then the creation code, and it returns the
++address `CREATE2` gave, or 0 if the creation failed. It is straight-line, with
++no `GAS` and no storage.
++"""
++
+@@ -77,0 +97,9 @@ class EIP8141(BaseFork):
++    @classmethod
++    def automatic_frame_transaction_variants(cls) -> bool:
++        """
++        Ostia's rule set 1 fills no automatic frame variant of a state test:
++        its sender would be an EOA, whose default code cannot approve, and
++        its frames would carry a state budget.
++        """
++        return False
++
+@@ -81 +109 @@ class EIP8141(BaseFork):
+-        Add the secp256k1, P-256 and leanSPHINCS protocol verifiers.
++        Add the ML-DSA-65 and ML-DSA-87 protocol verifiers.
+@@ -84 +112,3 @@ class EIP8141(BaseFork):
+-        a proof frame, and any other message call to one halts.
++        a proof frame, and any other message call to one halts. The
++        EIP's secp256k1, P-256 and leanSPHINCS verifiers are not in rule
++        set 1.
+@@ -87,3 +117,2 @@ class EIP8141(BaseFork):
+-            SECP256K1_VERIFIER,
+-            P256_VERIFIER,
+-            LEANSPHINCS_VERIFIER,
++            MLDSA65_VERIFIER,
++            MLDSA87_VERIFIER,
+@@ -91,0 +121,9 @@ class EIP8141(BaseFork):
++    @classmethod
++    def precompiles(cls) -> List[Address]:
++        """Add the ML-DSA checks at `0x12`, `0x13` and `0x14`."""
++        return [
++            Address(0x12),
++            Address(0x13),
++            Address(0x14),
++        ] + super(EIP8141, cls).precompiles()
++
+@@ -102,3 +140,3 @@ class EIP8141(BaseFork):
+-            PROTOCOL_VERIFIER_SECP256K1=3_000,
+-            PROTOCOL_VERIFIER_P256=6_900,
+-            PROTOCOL_VERIFIER_LEANSPHINCS=13_200,
++            TX_VALUE_COST=6_000,
++            PROTOCOL_VERIFIER_MLDSA65=66_200,
++            PROTOCOL_VERIFIER_MLDSA87=112_600,
+@@ -320,0 +359,8 @@ class EIP8141(BaseFork):
++    @classmethod
++    def deterministic_factory_contract_address(cls) -> Address | None:
++        """Return the address of the tests' `CREATE2` factory."""
++        return Address(
++            DETERMINISTIC_FACTORY_ADDRESS,
++            label="DETERMINISTIC_FACTORY_CONTRACT_ADDRESS",
++        )
++
+@@ -323 +369 @@ class EIP8141(BaseFork):
+-        """Pre-allocate the expiry verifier contract."""
++        """Pre-allocate the expiry verifier and the `CREATE2` factory."""
+@@ -328 +374,5 @@ class EIP8141(BaseFork):
+-            }
++            },
++            DETERMINISTIC_FACTORY_ADDRESS: {
++                "nonce": 1,
++                "code": DETERMINISTIC_FACTORY_BYTECODE,
++            },
+@@ -333 +383 @@ class EIP8141(BaseFork):
+-        """Pre-allocate the expiry verifier contract."""
++        """Pre-allocate the expiry verifier and the `CREATE2` factory."""
+@@ -338 +388,5 @@ class EIP8141(BaseFork):
+-            }
++            },
++            DETERMINISTIC_FACTORY_ADDRESS: {
++                "nonce": 1,
++                "code": DETERMINISTIC_FACTORY_BYTECODE,
++            },
+diff --git a/packages/testing/src/execution_testing/forks/forks/forks.py b/packages/testing/src/execution_testing/forks/forks/forks.py
+index e5e3369..506f7c0 100644
+--- a/packages/testing/src/execution_testing/forks/forks/forks.py
++++ b/packages/testing/src/execution_testing/forks/forks/forks.py
+@@ -56,0 +57 @@ from .eips.bogota import BogotaEIPs
++from .eips.ostia import OstiaEIPs
+@@ -1714,0 +1716,13 @@ class Bogota(
++class Ostia(
++    OstiaEIPs,
++    Osaka,
++    deployed=False,
++):
++    """
++    Ostia, rule set 1: Osaka with EIP-8141 frame transactions on one gas
++    dimension, and ML-DSA protocol verifiers.
++    """
++
++    pass
++
++
+diff --git a/packages/testing/src/execution_testing/forks/forks/transition.py b/packages/testing/src/execution_testing/forks/forks/transition.py
+index 8565ccf..c737c47 100644
+--- a/packages/testing/src/execution_testing/forks/forks/transition.py
++++ b/packages/testing/src/execution_testing/forks/forks/transition.py
+@@ -19,0 +20 @@ from .forks import (
++    Ostia,
+@@ -86,0 +88,7 @@ class BPO2ToAmsterdamAtTime15k(TransitionBaseClass):
++@transition_fork(to_fork=Ostia, from_fork=Osaka, at_timestamp=15_000)
++class OsakaToOstiaAtTime15k(TransitionBaseClass):
++    """Osaka to Ostia transition at Timestamp 15k."""
++
++    pass
++
++
+diff --git a/packages/testing/src/execution_testing/forks/gas_costs.py b/packages/testing/src/execution_testing/forks/gas_costs.py
+index 0c28ef2..dad2f51 100644
+--- a/packages/testing/src/execution_testing/forks/gas_costs.py
++++ b/packages/testing/src/execution_testing/forks/gas_costs.py
+@@ -85,0 +86,2 @@ class GasCosts:
++    PROTOCOL_VERIFIER_MLDSA65: int = 0
++    PROTOCOL_VERIFIER_MLDSA87: int = 0
+diff --git a/packages/testing/src/execution_testing/specs/frame_transaction_variant.py b/packages/testing/src/execution_testing/specs/frame_transaction_variant.py
+index cd6568e..6576058 100644
+--- a/packages/testing/src/execution_testing/specs/frame_transaction_variant.py
++++ b/packages/testing/src/execution_testing/specs/frame_transaction_variant.py
+@@ -433,0 +434,6 @@ class FrameTransactionVariant(LabeledFixtureFormat):
++        automatic = getattr(fork, "automatic_frame_transaction_variants", None)
++        if automatic is not None and not automatic():
++            # Ostia: a rewritten state test would have an EOA sender, which
++            # cannot approve (default code needs the secp256k1 verifier), and
++            # a state budget the rule set does not allow.
++            return False
+diff --git a/packages/testing/src/execution_testing/test_types/__init__.py b/packages/testing/src/execution_testing/test_types/__init__.py
+index d3f8452..0ecac81 100644
+--- a/packages/testing/src/execution_testing/test_types/__init__.py
++++ b/packages/testing/src/execution_testing/test_types/__init__.py
+@@ -8,0 +9,2 @@ from .account_types import (
++    MlDsa65Signer,
++    MlDsa87Signer,
+@@ -118,0 +121,2 @@ __all__ = (
++    "MlDsa65Signer",
++    "MlDsa87Signer",
+diff --git a/packages/testing/src/execution_testing/test_types/account_types.py b/packages/testing/src/execution_testing/test_types/account_types.py
+index f730b13..ed8e734 100644
+--- a/packages/testing/src/execution_testing/test_types/account_types.py
++++ b/packages/testing/src/execution_testing/test_types/account_types.py
+@@ -6,0 +7 @@ import json
++import os
+@@ -10,0 +12 @@ from hashlib import sha256
++from pathlib import Path
+@@ -26,0 +29 @@ import ethereum.state_mpt as spec_state_mpt
++import platformdirs
+@@ -38,0 +42,2 @@ from execution_testing.base_types import (
++    MLDSA65_VERIFIER,
++    MLDSA87_VERIFIER,
+@@ -241,0 +247,157 @@ class LeanSphincsKey(Hash, Signer):
++class MlDsaSigner(Hash, Signer):
++    """
++    An ML-DSA key (FIPS 204, empty context) grown from a 32-byte seed,
++    identified by `keccak256(public key)`, which is the `key` of its claims.
++
++    Signs the proofs of EIP-8141 proof frames for Ostia's ML-DSA verifiers
++    (rule set 1). The proof is the public key followed by the signature, so
++    the proof of an ML-DSA-65 key is 5,261 bytes and of an ML-DSA-87 key
++    7,219. Signing is deterministic (no hedging randomness) unless a test
++    gives the randomness (`sign_message_hedged`), `dilithium-py`
++    1.5.1 is pinned, and each signature is cached on disk, since signing in
++    pure Python takes about 70 to 190 ms.
++    """
++
++    level: ClassVar[int]
++    proof_verifier: ClassVar[Address]
++    signature_length: ClassVar[int]
++    """Length of the proof: the public key and the signature."""
++    public_key_length: ClassVar[int]
++
++    seed: Hash
++    """The seed the key is derived from."""
++    public_key: Bytes
++    """The compressed public key."""
++
++    def __new__(
++        cls, seed: FixedSizeBytesConvertible, *, label: str | None = None
++    ) -> "MlDsaSigner":
++        """Derive the key pair from `seed`."""
++        secret = Hash(seed)
++        public_key, _ = _mldsa_key(cls.level, bytes(secret))
++        instance = super(MlDsaSigner, cls).__new__(
++            cls, keccak256(Bytes(public_key))
++        )
++        instance.seed = secret
++        instance.public_key = Bytes(public_key)
++        return instance
++
++    def __getnewargs__(self) -> Tuple[Hash]:
++        """
++        Rebuild the key from its seed when copied or pickled, since its
++        bytes are the key hash, not the seed `__new__` expects.
++        """
++        return (self.seed,)
++
++    def sign_message(self, message: Hash) -> Bytes:
++        """Sign `message`; return the proof, `public key || signature`."""
++        return Bytes(
++            self.public_key
++            + _mldsa_signature(self.level, bytes(self.seed), bytes(message))
++        )
++
++    def sign_message_hedged(self, message: Hash, rnd: bytes) -> Bytes:
++        """
++        Sign `message` with the hedging randomness `rnd` (32 bytes), which
++        FIPS 204's hedged mode draws at random and this takes from the
++        caller, so that the signature is reproducible; return the proof,
++        `public key || signature`. It is another valid signature of the
++        same message than `sign_message`'s.
++        """
++        assert len(rnd) == 32, "the hedging randomness is 32 bytes"
++        return Bytes(
++            self.public_key
++            + _mldsa_signature(
++                self.level, bytes(self.seed), bytes(message), bytes(rnd)
++            )
++        )
++
++    def sign_raw(self, message: bytes) -> Bytes:
++        """Sign `message` of any length; return the signature alone."""
++        return Bytes(
++            _mldsa_signature(self.level, bytes(self.seed), bytes(message))
++        )
++
++
++class MlDsa65Signer(MlDsaSigner):
++    """An ML-DSA-65 key, whose claims the verifier at `0x7713` checks."""
++
++    level = 65
++    proof_verifier = MLDSA65_VERIFIER
++    signature_length = 1952 + 3309
++    public_key_length = 1952
++
++
++class MlDsa87Signer(MlDsaSigner):
++    """An ML-DSA-87 key, whose claims the verifier at `0x7714` checks."""
++
++    level = 87
++    proof_verifier = MLDSA87_VERIFIER
++    signature_length = 2592 + 4627
++    public_key_length = 2592
++
++
++def _mldsa_scheme(level: int) -> Any:
++    from dilithium_py.ml_dsa import ML_DSA_65, ML_DSA_87
++
++    return {65: ML_DSA_65, 87: ML_DSA_87}[level]
++
++
++@functools.lru_cache(maxsize=None)
++def _mldsa_key(level: int, seed: bytes) -> Tuple[bytes, bytes]:
++    """Return the `(public key, secret key)` derived from `seed`."""
++    return _mldsa_scheme(level).key_derive(seed)
++
++
++def _mldsa_cache_dir() -> Path:
++    """
++    Return the directory of the signature cache. It is outside the
++    repository by default; `OSTIA_MLDSA_CACHE_DIR` moves it.
++    """
++    path = os.environ.get("OSTIA_MLDSA_CACHE_DIR")
++    if path:
++        return Path(path)
++    return Path(platformdirs.user_cache_dir("ostia-mldsa-signatures"))
++
++
++@functools.lru_cache(maxsize=None)
++def _mldsa_signature(
++    level: int, seed: bytes, message: bytes, rnd: bytes | None = None
++) -> bytes:
++    """
++    Return the ML-DSA signature of `message`, empty context, from the disk
++    cache or by signing: the deterministic one (32 zero bytes of
++    randomness), or with the hedging randomness `rnd`.
++    """
++    digest = hashlib.sha256(
++        b"mldsa-v1"
++        + bytes([level])
++        + seed
++        + message
++        + (b"" if rnd is None else b"hedged" + rnd)
++    ).hexdigest()
++    cache_file = _mldsa_cache_dir() / f"{level}-{digest}"
++    if cache_file.exists():
++        signature = cache_file.read_bytes()
++        if len(signature) == (3309 if level == 65 else 4627):
++            return signature
++    _, secret_key = _mldsa_key(level, seed)
++    if rnd is None:
++        signature = _mldsa_scheme(level).sign(
++            secret_key, message, ctx=b"", deterministic=True
++        )
++    else:
++        # `sign` with an empty context signs `0x00 || 0x00 || message`.
++        signature = _mldsa_scheme(level)._sign_internal(
++            secret_key, b"\x00\x00" + message, rnd
++        )
++    try:
++        cache_file.parent.mkdir(parents=True, exist_ok=True)
++        temporary = cache_file.with_suffix(f".{os.getpid()}.tmp")
++        temporary.write_bytes(signature)
++        temporary.replace(cache_file)
++    except OSError:
++        pass
++    return signature
++
++
+diff --git a/packages/testing/src/execution_testing/test_types/transaction_types.py b/packages/testing/src/execution_testing/test_types/transaction_types.py
+index f31dca2..4b37cb3 100644
+--- a/packages/testing/src/execution_testing/test_types/transaction_types.py
++++ b/packages/testing/src/execution_testing/test_types/transaction_types.py
+@@ -36,0 +37,2 @@ from execution_testing.base_types import (
++    MLDSA65_VERIFIER,
++    MLDSA87_VERIFIER,
+@@ -109 +110,0 @@ class FrameFlag(IntFlag):
+-    PROOF_COMMIT = 8
+@@ -301,0 +303,2 @@ PROTOCOL_VERIFIER_GAS = {
++    MLDSA65_VERIFIER: 66_200,
++    MLDSA87_VERIFIER: 112_600,
+@@ -304,0 +308,8 @@ PROTOCOL_VERIFIER_GAS = {
++ACCOUNT_CODE: Dict[Address, Bytecode] = {}
++"""
++The code that prices a frame whose target is one of these accounts, when the
++frame states no `code` of its own. The tests register the ML-DSA accounts
++that approve in place of default code, which Ostia's rule set 1 cannot use,
++and clear the registry before each test.
++"""
++
+@@ -311 +322 @@ the frame's own access sets.
+-DEFAULT_FRAME_STATE_GAS_LIMIT = 400_000
++DEFAULT_FRAME_STATE_GAS_LIMIT = 0
+@@ -313,5 +324,2 @@ DEFAULT_FRAME_STATE_GAS_LIMIT = 400_000
+-Default state gas budget of a frame, with ample headroom for an
+-account creation (183,600) plus a couple of storage slot creations
+-(97,920 each); unused budget is refunded at settlement. Tests that
+-are gas-sensitive — including any expiry verifier frame, which must
+-declare a zero state budget — should set `state_gas_limit` explicitly.
++Default state gas budget of a frame. Ostia runs one gas dimension (rule
++set 1, P1), so the state budget of every frame is zero.
+@@ -504 +511,0 @@ class Frame(FrameGeneric[HexNumber]):
+-        commit: bool = False,
+@@ -517,2 +524,2 @@ class Frame(FrameGeneric[HexNumber]):
+-        `commit` sets `PROOF_COMMIT`. The execution budget defaults to
+-        exactly what a protocol verifier needs.
++        The execution budget defaults to exactly what a protocol verifier
++        needs.
+@@ -521,0 +529,3 @@ class Frame(FrameGeneric[HexNumber]):
++        # An account that approves on an ML-DSA claim proves it with its
++        # signer.
++        signer = getattr(signer, "proof_signer", signer)
+@@ -545,4 +555 @@ class Frame(FrameGeneric[HexNumber]):
+-        flags = FrameFlag(int(overrides.get("flags", 0)))
+-        if commit:
+-            flags |= FrameFlag.PROOF_COMMIT
+-        overrides["flags"] = flags
++        overrides["flags"] = FrameFlag(int(overrides.get("flags", 0)))
+@@ -579 +586 @@ class Frame(FrameGeneric[HexNumber]):
+-        length, and, with `PROOF_COMMIT`, the proof's keccak256 digest.
++        length.
+@@ -585,2 +591,0 @@ class Frame(FrameGeneric[HexNumber]):
+-        if int(self.flags) & FrameFlag.PROOF_COMMIT:
+-            elided.append(bytes(keccak256(proof)))
+@@ -860,5 +865,3 @@ class FrameSettlement:
+-        Return the gas the block accounts for across both dimensions,
+-        before refunds.
+-
+-        This is the sum of the two dimensions, not the header's `gas_used`,
+-        which `block_header_gas_used` returns.
++        Return the gas the block accounts for: on Ostia (rule set 1) the
++        block counts what the payer is charged, after the refund and held to
++        the calldata floor, as under Osaka.
+@@ -866 +869 @@ class FrameSettlement:
+-        return max(self.execution_gas, self.calldata_floor) + self.state_gas
++        return self.payer_gas_used()
+@@ -871,6 +874 @@ class FrameSettlement:
+-        transaction: the larger of its execution and state dimensions.
+-
+-        Care should be taken with a block of several transactions: the
+-        header takes the larger of the block's execution and state totals,
+-        each summed across every transaction, which is not the sum of this
+-        value over the transactions.
++        transaction: what the payer is charged (one gas dimension).
+@@ -878,3 +876 @@ class FrameSettlement:
+-        return max(
+-            max(self.execution_gas, self.calldata_floor), self.state_gas
+-        )
++        return self.payer_gas_used()
+@@ -951,0 +948,4 @@ class Transaction(
++    nonce_keys: List[HexNumber] = Field(default_factory=list)
++    """
++    EIP-8141's reserved list of nonce keys, which must be empty.
++    """
+@@ -1223,5 +1223,4 @@ class Transaction(
+-        A sender holding a key signs the canonical signature hash; the
+-        proof stays a placeholder until the transaction is signed.
+-        Contract senders authorize via their code, so no proof is added.
+-        A `VERIFY` frame running the default code takes no data: the
+-        default code tests for the claim that such a proof frame proves.
++        A sender holding an ML-DSA signer (`proof_signer`) signs the
++        canonical signature hash; the proof stays a placeholder until the
++        transaction is signed. The sender's own code tests for the claim
++        that such a proof frame proves.
+@@ -1233,2 +1232,7 @@ class Transaction(
+-        if not has_proof and self.prove_sender and self.sender.key is not None:
+-            self.frames = [Frame.proof(self.sender)] + list(self.frames)
++        if not has_proof and self.prove_sender:
++            # Rule set 1 has no secp256k1 verifier, so an EOA's key proves
++            # nothing: only a contract sender that approves on an ML-DSA
++            # claim holds the signer of its proof.
++            proof_signer = getattr(self.sender, "proof_signer", None)
++            if proof_signer is not None:
++                self.frames = [Frame.proof(proof_signer)] + list(self.frames)
+@@ -1341,0 +1346,18 @@ class Transaction(
++        # A frame that runs the code of an account the tests registered in
++        # `ACCOUNT_CODE` is priced by that code, as it prices any other
++        # `code`.
++        for frame in self.frames:
++            if (
++                int(frame.mode) == FrameMode.PROOF
++                or frame.code is not None
++                or frame.execution_gas is not None
++            ):
++                continue
++            resolved_target = (
++                frame.target if frame.target is not None else self.sender
++            )
++            if (
++                resolved_target is not None
++                and Address(resolved_target) in ACCOUNT_CODE
++            ):
++                frame.code = ACCOUNT_CODE[Address(resolved_target)]
+@@ -1716,0 +1739 @@ class Transaction(
++                "nonce_keys",
