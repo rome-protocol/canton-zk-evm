@@ -1,7 +1,7 @@
 use crate::validation::StatelessValidationError;
 use alloc::vec::Vec;
 use alloy_consensus::BlockHeader;
-use alloy_primitives::Address;
+use alloy_primitives::{Address, Sealable as _};
 use core::ops::Deref;
 use reth_chainspec::EthereumHardforks;
 use reth_ethereum_primitives::{Block, TransactionSigned};
@@ -132,6 +132,6 @@ where
         .map(|(key, tx)| tx.verify_sender(key.as_ref(), is_homestead))
         .collect::<Result<Vec<_>, _>>()?;
 
-    let block_hash = block.hash_slow();
+    let block_hash = block.header().hash_slow();
     Ok(RecoveredBlock::new(block, senders, block_hash))
 }
