@@ -26,8 +26,13 @@ COPY node/src ./src
 RUN touch src/main.rs src/lib.rs && cargo build --release --locked --bin ostia-reth && cp target/release/ostia-reth /ostia-reth
 
 # The tests of the node's own code, on the same build (docker build --target test).
+# The integration tests (node/tests/*.rs) are copied in as well as src: with src alone cargo runs the library's unit tests and nothing else, and the stage passes. The step fails
+# unless every tests/<name>.rs ran, by the line cargo prints for its binary.
 FROM build AS test
-RUN cargo test --release --locked
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+COPY node/tests ./tests
+RUN cargo test --release --locked 2>&1 | tee /tmp/test.log \
+ && for f in tests/*.rs; do grep -q "Running tests/$(basename "$f")" /tmp/test.log || { echo "the integration test $f did not run" >&2; exit 1; }; done
 
 # The one portable path of libcrux, on every build that holds the check: the build scripts of libcrux-ml-dsa, -sha3 and -intrinsics must have turned no SIMD cfg on
 # (prover/check-libcrux-portable.sh reads their output; `cargo tree` cannot see a cfg from build.rs), and no feature of theirs may be simd128 or simd256.
