@@ -48,7 +48,7 @@ pub(crate) fn read_approval(host: &mut Evm<'_, OstiaTypes>) -> Approval {
     Approval { sender_approved: approved, payer }
 }
 
-fn write_approval(host: &mut Evm<'_, OstiaTypes>, a: &Approval) {
+pub(crate) fn write_approval(host: &mut Evm<'_, OstiaTypes>, a: &Approval) {
     let entry = entry();
     host.state_mut().tstore(&entry, &Word::from(SLOT_SENDER_APPROVED), &Word::from(a.sender_approved as u64));
     let payer = match a.payer {

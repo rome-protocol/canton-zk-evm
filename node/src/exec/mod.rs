@@ -10,6 +10,9 @@ pub mod frames;
 pub mod ops;
 pub mod pure;
 
+#[cfg(test)]
+mod vector_tests;
+
 use alloy_consensus::transaction::Recovered;
 use alloy_eips::eip2718::Typed2718;
 use std::collections::HashSet;
