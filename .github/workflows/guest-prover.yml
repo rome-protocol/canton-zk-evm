@@ -57,6 +57,29 @@ jobs:
           echo "$MLDSA_VECTORS_SHA256  ../../../mldsa/vectors/mldsa.json" | sha256sum -c -
           echo "$MLDSA_EDGES_SHA256  ../../../mldsa/vectors/mldsa-edges.json" | sha256sum -c -
 
+  make-input:
+    runs-on: ubuntu-latest
+    # The same portable path as the guest's native tests (the tool builds the guest crate).
+    env:
+      LIBCRUX_DISABLE_SIMD128: "1"
+      LIBCRUX_DISABLE_SIMD256: "1"
+    defaults:
+      run:
+        working-directory: prover/make-input
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - name: The libraries ZisK's SDK builds against (the list prover/install.sh installs, less what only the prover runs)
+        run: |
+          sudo apt-get update -y
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential libomp-dev libgmp-dev nlohmann-json3-dev \
+            protobuf-compiler uuid-dev libgrpc++-dev libsecp256k1-dev libsodium-dev libpqxx-dev nasm libopenmpi-dev openmpi-bin openmpi-common \
+            libclang-dev clang pkg-config libssl-dev
+        working-directory: .
+      - name: The tool's own lock file follows the guest's lock and PINS (the check make-input.sh runs first)
+        run: ../check-make-input-lock.sh
+      - name: The tool's bytes for a block of types 0 to 4, a block with a frame transaction and a block of both are the guest's pinned bytes; the reading of the block file (native tests of the tool)
+        run: cargo test --locked
+
   shellcheck:
     runs-on: ubuntu-latest
     steps:

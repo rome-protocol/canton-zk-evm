@@ -1,29 +1,33 @@
 [package]
 name = "cze-make-input"
-description = "Turns one block, its execution witness and the chain's genesis into the prover input, with zisk-eth-client's own input code."
+description = "Turns one block, its execution witness and the chain's genesis into the prover input, in the guest's own layout, with the guest crate's own types."
 version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
 publish = false
 
-# Its own workspace. It builds against a checkout of zisk-eth-client at the pinned commit, which
-# make-input.sh puts in state/zisk-eth-client and whose Cargo.lock it starts from, so that every
-# shared dependency has the version upstream uses.
+# Its own workspace. It builds against the guest crate (guest/crates/clients/reth/guest) by path, so that the block it reads, the keys it pairs with
+# the transactions and the bytes it writes are the guest's own types. Its Cargo.lock is tracked and the tool is built with `--locked`, so the versions it
+# is built with do not depend on the machine or the day. The lock was made from a copy of the guest's lock, and prover/check-make-input-lock.sh (run by
+# make-input.sh before the build, and by CI) holds it to two things: a package both locks have is at a version the guest's lock has (apart from the few
+# the ZisK SDK's own tree moves, named in that script), and zisk-sdk is the ZISK_VERSION of PINS, which is why its requirement below is exact. To change
+# it: edit this file, run `cargo update` or `cargo metadata` here, and run the check script.
 [workspace]
 
 [dependencies]
 anyhow = "1"
+alloy-consensus = { version = "2.0.0", default-features = false }
 alloy-genesis = "2.0.0"
+alloy-primitives = "1.5.6"
 alloy-rlp = "0.3"
-bincode = { version = "2.0", default-features = false, features = ["serde", "std"] }
-serde = { version = "1", features = ["derive"] }
-serde_with = "3.14"
-zisk-sdk = "1.4.0-alpha"
 alloy-rpc-types-debug = "2.0.0"
 alloy-rpc-types-eth = "2.0.0"
 serde_json = "1"
-input-reth = { path = "../../state/zisk-eth-client/crates/clients/reth/input" }
-stateless-reth = { git = "https://github.com/paradigmxyz/stateless", rev = "e5480e71a8031641ff471cad9dc482a7a14b32d5", package = "stateless" }
+zisk-sdk = "=1.4.0-alpha"
+guest-reth = { path = "../../guest/crates/clients/reth/guest" }
+
+[dev-dependencies]
+alloy-eips = { version = "2.0.0", default-features = false }
 
 [patch.crates-io]
 ruint = { git = "https://github.com/0xPolygonHermez/zisk-patch-ruint.git", branch = "zisk-patch/v1.19.0" }
