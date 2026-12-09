@@ -3,8 +3,8 @@
 //! The node on its own primitives: reth's node builder with [`OstiaPrimitives`] (the five Ethereum transaction types and type `0x06`), the node's EVM
 //! ([`OstiaEvmConfig`]), engine types, RPC types and pool, and reth's own network, consensus and Engine API.
 //!
-//! This is reth's `EthereumNode` with the primitives replaced. What is left for the next part of the build is named where it is stubbed: the pool's rules for a frame
-//! transaction (`pool`) and the payload builder (`payload`).
+//! This is reth's `EthereumNode` with the primitives replaced: its pool takes a frame transaction under the rules of `frame_pool` (through the validator in `validator`),
+//! and its payload builder (`payload`) builds a block from the pool.
 
 pub mod engine;
 pub mod frame_pool;
