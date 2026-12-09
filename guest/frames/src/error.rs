@@ -3,4 +3,4 @@
 //! The one error type, in `ostia-frames-proved`: every `Err` of a transaction means the transaction is invalid; in a block, the block is
 //! invalid.
 
-pub use ostia_frames_proved::error::{Error, RlpError};
+pub use ostia_frames_proved::error::{FrameError as Error, RlpError};

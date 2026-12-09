@@ -6,7 +6,7 @@
 
 use crate::approve::Approval;
 use crate::consts::ATOMIC_BATCH_FLAG;
-use crate::error::Error;
+use crate::error::FrameError;
 use crate::types::{Address, FrameTx, Mode};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -90,10 +90,10 @@ impl FrameLoop {
     /// other check applies to it; (2) otherwise a SENDER frame while `sender_approved` is false
     /// is `SenderBeforeApproval`; (3) otherwise the frame opens a batch if it carries the flag
     /// and none is open. Frames are taken in order, one `begin_frame` and one `end_frame` each.
-    pub fn begin_frame<D>(&mut self, tx: &FrameTx<D>, i: usize) -> Result<Begin, Error> {
+    pub fn begin_frame<D>(&mut self, tx: &FrameTx<D>, i: usize) -> Result<Begin, FrameError> {
         let frames = tx.frames();
         if i != self.done || i >= frames.len() {
-            return Err(Error::FrameCount);
+            return Err(FrameError::FrameCount);
         }
         let flags = frames[i].flags;
         let mode = frames[i].mode;
@@ -111,7 +111,7 @@ impl FrameLoop {
             return Ok(Begin::Skip);
         }
         if mode == Mode::Sender && !self.approval.sender_approved {
-            return Err(Error::SenderBeforeApproval);
+            return Err(FrameError::SenderBeforeApproval);
         }
         self.entry_approval = self.approval;
         let open_batch = flagged && !self.batch_open;
@@ -142,10 +142,10 @@ impl FrameLoop {
         i: usize,
         result: FrameResult,
         gas_used: u64,
-    ) -> Result<End, Error> {
+    ) -> Result<End, FrameError> {
         let frames = tx.frames();
         if i != self.done || i >= frames.len() {
-            return Err(Error::FrameCount);
+            return Err(FrameError::FrameCount);
         }
         let flags = frames[i].flags;
         let mode = frames[i].mode;
@@ -164,10 +164,10 @@ impl FrameLoop {
         if !ok {
             self.approval = self.entry_approval;
             if mode == Mode::Proof {
-                return Err(Error::ClaimFailed);
+                return Err(FrameError::ClaimFailed);
             }
             if mode == Mode::Verify {
-                return Err(Error::VerifyFailed);
+                return Err(FrameError::VerifyFailed);
             }
         }
         if !self.batch_open {
@@ -210,10 +210,10 @@ impl FrameLoop {
     }
 
     /// After the last frame: the payer, or `NoPayer`.
-    pub fn finish(&self) -> Result<Address, Error> {
+    pub fn finish(&self) -> Result<Address, FrameError> {
         match self.approval.payer {
             Some(p) => Ok(p),
-            None => Err(Error::NoPayer),
+            None => Err(FrameError::NoPayer),
         }
     }
 }

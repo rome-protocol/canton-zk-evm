@@ -399,9 +399,9 @@ def anchors.wide
 /-- [ostia_frames_proved::anchors::narrow]:
     Source: 'src/anchors.rs', lines 105:0-111:1 -/
 def anchors.narrow
-  (v : Std.U128) : Result (core.result.Result Std.U64 error.Error) := do
+  (v : Std.U128) : Result (core.result.Result Std.U64 error.FrameError) := do
   if v > 18446744073709551615#u128
-  then ok (core.result.Result.Err error.Error.Overflow)
+  then ok (core.result.Result.Err error.FrameError.Overflow)
   else let i ← lift (UScalar.cast .U64 v)
        ok (core.result.Result.Ok i)
 
@@ -410,7 +410,7 @@ def anchors.narrow
     Visibility: public -/
 def anchors.to_anchors
   (w : anchors.Wide) :
-  Result (core.result.Result anchors.Anchors error.Error)
+  Result (core.result.Result anchors.Anchors error.FrameError)
   := do
   let standard ← w.intrinsic + w.exec_sum
   let reservation ← if standard >= w.floor
@@ -445,26 +445,26 @@ def anchors.to_anchors
               })
           | core.ops.control_flow.ControlFlow.Break residual =>
             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-              anchors.Anchors (core.convert.FromSame error.Error) residual
+              anchors.Anchors (core.convert.FromSame error.FrameError) residual
         | core.ops.control_flow.ControlFlow.Break residual =>
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-            anchors.Anchors (core.convert.FromSame error.Error) residual
+            anchors.Anchors (core.convert.FromSame error.FrameError) residual
       | core.ops.control_flow.ControlFlow.Break residual =>
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-          anchors.Anchors (core.convert.FromSame error.Error) residual
+          anchors.Anchors (core.convert.FromSame error.FrameError) residual
     | core.ops.control_flow.ControlFlow.Break residual =>
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-        anchors.Anchors (core.convert.FromSame error.Error) residual
+        anchors.Anchors (core.convert.FromSame error.FrameError) residual
   | core.ops.control_flow.ControlFlow.Break residual =>
     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-      anchors.Anchors (core.convert.FromSame error.Error) residual
+      anchors.Anchors (core.convert.FromSame error.FrameError) residual
 
 /-- [ostia_frames_proved::anchors::anchors_of]:
     Source: 'src/anchors.rs', lines 131:0-133:1
     Visibility: public -/
 def anchors.anchors_of
   {D : Type _} (typesDataInst : types.Data D) (tx : types.FrameTx D) :
-  Result (core.result.Result anchors.Anchors error.Error)
+  Result (core.result.Result anchors.Anchors error.FrameError)
   := do
   let w ← anchors.wide typesDataInst tx
   anchors.to_anchors w
@@ -498,17 +498,17 @@ impl_def u256.U256.Insts.CoreCmpPartialEqU256 : core.cmp.PartialEq u256.U256
 def anchors.check_start
   {D : Type _} (tx : types.FrameTx D) (chain_id : Std.U64)
   (sender_nonce : Std.U64) :
-  Result (core.result.Result Unit error.Error)
+  Result (core.result.Result Unit error.FrameError)
   := do
   let u ← u256.U256.from_u64 chain_id
   let b ←
     core.cmp.PartialEq.ne.trait_default u256.U256.Insts.CoreCmpPartialEqU256
       tx.chain_id u
   if b
-  then ok (core.result.Result.Err error.Error.WrongChainId)
+  then ok (core.result.Result.Err error.FrameError.WrongChainId)
   else
     if tx.nonce != sender_nonce
-    then ok (core.result.Result.Err error.Error.WrongNonce)
+    then ok (core.result.Result.Err error.FrameError.WrongNonce)
     else ok (core.result.Result.Ok ())
 
 /-- [ostia_frames_proved::approve::{impl core::clone::Clone for ostia_frames_proved::approve::Approval}::clone]:
@@ -904,242 +904,248 @@ def error.RlpError.Insts.CoreFmtDebug : core.fmt.Debug error.RlpError := {
   fmt := error.RlpError.Insts.CoreFmtDebug.fmt
 }
 
-/-- [ostia_frames_proved::error::{impl core::clone::Clone for ostia_frames_proved::error::Error}::clone]:
+/-- [ostia_frames_proved::error::{impl core::clone::Clone for ostia_frames_proved::error::FrameError}::clone]:
     Source: 'src/error.rs', lines 16:9-16:14
     Visibility: public -/
-def error.Error.Insts.CoreCloneClone.clone
-  (self : error.Error) : Result error.Error := do
+def error.FrameError.Insts.CoreCloneClone.clone
+  (self : error.FrameError) : Result error.FrameError := do
   ok self
 
-/-- Trait implementation: [ostia_frames_proved::error::{impl core::clone::Clone for ostia_frames_proved::error::Error}]
+/-- Trait implementation: [ostia_frames_proved::error::{impl core::clone::Clone for ostia_frames_proved::error::FrameError}]
     Source: 'src/error.rs', lines 16:9-16:14 -/
 @[reducible]
-def error.Error.Insts.CoreCloneClone : core.clone.Clone error.Error := {
-  clone := error.Error.Insts.CoreCloneClone.clone
+def error.FrameError.Insts.CoreCloneClone : core.clone.Clone error.FrameError
+  := {
+  clone := error.FrameError.Insts.CoreCloneClone.clone
 }
 
-/-- Trait implementation: [ostia_frames_proved::error::{impl core::marker::Copy for ostia_frames_proved::error::Error}]
+/-- Trait implementation: [ostia_frames_proved::error::{impl core::marker::Copy for ostia_frames_proved::error::FrameError}]
     Source: 'src/error.rs', lines 16:16-16:20 -/
 @[reducible]
-def error.Error.Insts.CoreMarkerCopy : core.marker.Copy error.Error := {
-  cloneInst := error.Error.Insts.CoreCloneClone
+def error.FrameError.Insts.CoreMarkerCopy : core.marker.Copy error.FrameError
+  := {
+  cloneInst := error.FrameError.Insts.CoreCloneClone
 }
 
-/-- [ostia_frames_proved::error::{impl core::cmp::PartialEq<ostia_frames_proved::error::Error> for ostia_frames_proved::error::Error}::eq]:
+/-- [ostia_frames_proved::error::{impl core::cmp::PartialEq<ostia_frames_proved::error::FrameError> for ostia_frames_proved::error::FrameError}::eq]:
     Source: 'src/error.rs', lines 16:22-16:31
     Visibility: public -/
-def error.Error.Insts.CoreCmpPartialEqError.eq
-  (self : error.Error) (other : error.Error) : Result Bool := do
+def error.FrameError.Insts.CoreCmpPartialEqFrameError.eq
+  (self : error.FrameError) (other : error.FrameError) : Result Bool := do
   let self1 := read_discriminant self
   let other1 := read_discriminant other
   if self1 = other1
   then
     match self with
-    | error.Error.WrongType => ok true
-    | error.Error.Rlp __self_0 =>
+    | error.FrameError.WrongType => ok true
+    | error.FrameError.Rlp __self_0 =>
       match other with
-      | error.Error.WrongType => ok true
-      | error.Error.Rlp __arg1_0 =>
+      | error.FrameError.WrongType => ok true
+      | error.FrameError.Rlp __arg1_0 =>
         error.RlpError.Insts.CoreCmpPartialEqRlpError.eq __self_0 __arg1_0
-      | error.Error.InvalidMode => ok true
-      | error.Error.InvalidFlags => ok true
-      | error.Error.NonceTooHigh => ok true
-      | error.Error.BufferTooSmall => ok true
-      | error.Error.NonceKeysNotEmpty => ok true
-      | error.Error.FrameCount => ok true
-      | error.Error.BadTarget => ok true
-      | error.Error.ValueOnNonSender => ok true
-      | error.Error.TotalFrameGasOverflow => ok true
-      | error.Error.ProofNotLeading => ok true
-      | error.Error.ProofFlags => ok true
-      | error.Error.ProofStateGas => ok true
-      | error.Error.ProofDataShort => ok true
-      | error.Error.ProofKeyZero => ok true
-      | error.Error.FlagsReserved => ok true
-      | error.Error.ApproveExecutionTarget => ok true
-      | error.Error.AtomicOnVerify => ok true
-      | error.Error.AtomicLast => ok true
-      | error.Error.AtomicBeforeVerify => ok true
-      | error.Error.ApproveScopeInBatch => ok true
-      | error.Error.GasCapExceeded => ok true
-      | error.Error.StateLimitNotZero => ok true
-      | error.Error.BlobsNotEmpty => ok true
-      | error.Error.BadBlobHash => ok true
-      | error.Error.ExpiryFlags => ok true
-      | error.Error.ExpiryValue => ok true
-      | error.Error.ExpiryState => ok true
-      | error.Error.ExpiryDataLength => ok true
-      | error.Error.ExpiryMultiple => ok true
-      | error.Error.WrongChainId => ok true
-      | error.Error.WrongNonce => ok true
-      | error.Error.InsufficientMaxFee => ok true
-      | error.Error.SenderBeforeApproval => ok true
-      | error.Error.VerifyFailed => ok true
-      | error.Error.ClaimFailed => ok true
-      | error.Error.NoPayer => ok true
-      | error.Error.Overflow => ok true
-    | error.Error.InvalidMode => ok true
-    | error.Error.InvalidFlags => ok true
-    | error.Error.NonceTooHigh => ok true
-    | error.Error.BufferTooSmall => ok true
-    | error.Error.NonceKeysNotEmpty => ok true
-    | error.Error.FrameCount => ok true
-    | error.Error.BadTarget => ok true
-    | error.Error.ValueOnNonSender => ok true
-    | error.Error.TotalFrameGasOverflow => ok true
-    | error.Error.ProofNotLeading => ok true
-    | error.Error.ProofFlags => ok true
-    | error.Error.ProofStateGas => ok true
-    | error.Error.ProofDataShort => ok true
-    | error.Error.ProofKeyZero => ok true
-    | error.Error.FlagsReserved => ok true
-    | error.Error.ApproveExecutionTarget => ok true
-    | error.Error.AtomicOnVerify => ok true
-    | error.Error.AtomicLast => ok true
-    | error.Error.AtomicBeforeVerify => ok true
-    | error.Error.ApproveScopeInBatch => ok true
-    | error.Error.GasCapExceeded => ok true
-    | error.Error.StateLimitNotZero => ok true
-    | error.Error.BlobsNotEmpty => ok true
-    | error.Error.BadBlobHash => ok true
-    | error.Error.ExpiryFlags => ok true
-    | error.Error.ExpiryValue => ok true
-    | error.Error.ExpiryState => ok true
-    | error.Error.ExpiryDataLength => ok true
-    | error.Error.ExpiryMultiple => ok true
-    | error.Error.WrongChainId => ok true
-    | error.Error.WrongNonce => ok true
-    | error.Error.InsufficientMaxFee => ok true
-    | error.Error.SenderBeforeApproval => ok true
-    | error.Error.VerifyFailed => ok true
-    | error.Error.ClaimFailed => ok true
-    | error.Error.NoPayer => ok true
-    | error.Error.Overflow => ok true
+      | error.FrameError.InvalidMode => ok true
+      | error.FrameError.InvalidFlags => ok true
+      | error.FrameError.NonceTooHigh => ok true
+      | error.FrameError.BufferTooSmall => ok true
+      | error.FrameError.NonceKeysNotEmpty => ok true
+      | error.FrameError.FrameCount => ok true
+      | error.FrameError.BadTarget => ok true
+      | error.FrameError.ValueOnNonSender => ok true
+      | error.FrameError.TotalFrameGasOverflow => ok true
+      | error.FrameError.ProofNotLeading => ok true
+      | error.FrameError.ProofFlags => ok true
+      | error.FrameError.ProofStateGas => ok true
+      | error.FrameError.ProofDataShort => ok true
+      | error.FrameError.ProofKeyZero => ok true
+      | error.FrameError.FlagsReserved => ok true
+      | error.FrameError.ApproveExecutionTarget => ok true
+      | error.FrameError.AtomicOnVerify => ok true
+      | error.FrameError.AtomicLast => ok true
+      | error.FrameError.AtomicBeforeVerify => ok true
+      | error.FrameError.ApproveScopeInBatch => ok true
+      | error.FrameError.GasCapExceeded => ok true
+      | error.FrameError.StateLimitNotZero => ok true
+      | error.FrameError.BlobsNotEmpty => ok true
+      | error.FrameError.BadBlobHash => ok true
+      | error.FrameError.ExpiryFlags => ok true
+      | error.FrameError.ExpiryValue => ok true
+      | error.FrameError.ExpiryState => ok true
+      | error.FrameError.ExpiryDataLength => ok true
+      | error.FrameError.ExpiryMultiple => ok true
+      | error.FrameError.WrongChainId => ok true
+      | error.FrameError.WrongNonce => ok true
+      | error.FrameError.InsufficientMaxFee => ok true
+      | error.FrameError.SenderBeforeApproval => ok true
+      | error.FrameError.VerifyFailed => ok true
+      | error.FrameError.ClaimFailed => ok true
+      | error.FrameError.NoPayer => ok true
+      | error.FrameError.Overflow => ok true
+    | error.FrameError.InvalidMode => ok true
+    | error.FrameError.InvalidFlags => ok true
+    | error.FrameError.NonceTooHigh => ok true
+    | error.FrameError.BufferTooSmall => ok true
+    | error.FrameError.NonceKeysNotEmpty => ok true
+    | error.FrameError.FrameCount => ok true
+    | error.FrameError.BadTarget => ok true
+    | error.FrameError.ValueOnNonSender => ok true
+    | error.FrameError.TotalFrameGasOverflow => ok true
+    | error.FrameError.ProofNotLeading => ok true
+    | error.FrameError.ProofFlags => ok true
+    | error.FrameError.ProofStateGas => ok true
+    | error.FrameError.ProofDataShort => ok true
+    | error.FrameError.ProofKeyZero => ok true
+    | error.FrameError.FlagsReserved => ok true
+    | error.FrameError.ApproveExecutionTarget => ok true
+    | error.FrameError.AtomicOnVerify => ok true
+    | error.FrameError.AtomicLast => ok true
+    | error.FrameError.AtomicBeforeVerify => ok true
+    | error.FrameError.ApproveScopeInBatch => ok true
+    | error.FrameError.GasCapExceeded => ok true
+    | error.FrameError.StateLimitNotZero => ok true
+    | error.FrameError.BlobsNotEmpty => ok true
+    | error.FrameError.BadBlobHash => ok true
+    | error.FrameError.ExpiryFlags => ok true
+    | error.FrameError.ExpiryValue => ok true
+    | error.FrameError.ExpiryState => ok true
+    | error.FrameError.ExpiryDataLength => ok true
+    | error.FrameError.ExpiryMultiple => ok true
+    | error.FrameError.WrongChainId => ok true
+    | error.FrameError.WrongNonce => ok true
+    | error.FrameError.InsufficientMaxFee => ok true
+    | error.FrameError.SenderBeforeApproval => ok true
+    | error.FrameError.VerifyFailed => ok true
+    | error.FrameError.ClaimFailed => ok true
+    | error.FrameError.NoPayer => ok true
+    | error.FrameError.Overflow => ok true
   else ok false
 
-/-- Trait implementation: [ostia_frames_proved::error::{impl core::cmp::PartialEq<ostia_frames_proved::error::Error> for ostia_frames_proved::error::Error}]
+/-- Trait implementation: [ostia_frames_proved::error::{impl core::cmp::PartialEq<ostia_frames_proved::error::FrameError> for ostia_frames_proved::error::FrameError}]
     Source: 'src/error.rs', lines 16:22-16:31 -/
 @[reducible]
-impl_def error.Error.Insts.CoreCmpPartialEqError : core.cmp.PartialEq
-  error.Error error.Error := {
-  eq := error.Error.Insts.CoreCmpPartialEqError.eq
+impl_def error.FrameError.Insts.CoreCmpPartialEqFrameError : core.cmp.PartialEq
+  error.FrameError error.FrameError := {
+  eq := error.FrameError.Insts.CoreCmpPartialEqFrameError.eq
   ne := core.cmp.PartialEq.ne.trait_default
-    error.Error.Insts.CoreCmpPartialEqError
+    error.FrameError.Insts.CoreCmpPartialEqFrameError
 }
 
-/-- Trait implementation: [ostia_frames_proved::error::{impl core::marker::StructuralPartialEq for ostia_frames_proved::error::Error}]
+/-- Trait implementation: [ostia_frames_proved::error::{impl core::marker::StructuralPartialEq for ostia_frames_proved::error::FrameError}]
     Source: 'src/error.rs', lines 16:22-16:31 -/
 @[reducible]
-def error.Error.Insts.CoreMarkerStructuralPartialEq :
-  core.marker.StructuralPartialEq error.Error := {
+def error.FrameError.Insts.CoreMarkerStructuralPartialEq :
+  core.marker.StructuralPartialEq error.FrameError := {
 }
 
-/-- [ostia_frames_proved::error::{impl core::cmp::Eq for ostia_frames_proved::error::Error}::assert_fields_are_eq]:
+/-- [ostia_frames_proved::error::{impl core::cmp::Eq for ostia_frames_proved::error::FrameError}::assert_fields_are_eq]:
     Source: 'src/error.rs', lines 16:33-16:35
     Visibility: public -/
-def error.Error.Insts.CoreCmpEq.assert_fields_are_eq
-  (self : error.Error) : Result Unit := do
+def error.FrameError.Insts.CoreCmpEq.assert_fields_are_eq
+  (self : error.FrameError) : Result Unit := do
   ok ()
 
-/-- Trait implementation: [ostia_frames_proved::error::{impl core::cmp::Eq for ostia_frames_proved::error::Error}]
+/-- Trait implementation: [ostia_frames_proved::error::{impl core::cmp::Eq for ostia_frames_proved::error::FrameError}]
     Source: 'src/error.rs', lines 16:33-16:35 -/
 @[reducible]
-def error.Error.Insts.CoreCmpEq : core.cmp.Eq error.Error := {
-  partialEqInst := error.Error.Insts.CoreCmpPartialEqError
-  assert_fields_are_eq := error.Error.Insts.CoreCmpEq.assert_fields_are_eq
+def error.FrameError.Insts.CoreCmpEq : core.cmp.Eq error.FrameError := {
+  partialEqInst := error.FrameError.Insts.CoreCmpPartialEqFrameError
+  assert_fields_are_eq := error.FrameError.Insts.CoreCmpEq.assert_fields_are_eq
 }
 
-/-- [ostia_frames_proved::error::{impl core::fmt::Debug for ostia_frames_proved::error::Error}::fmt]:
+/-- [ostia_frames_proved::error::{impl core::fmt::Debug for ostia_frames_proved::error::FrameError}::fmt]:
     Source: 'src/error.rs', lines 16:37-16:42
     Visibility: public -/
-def error.Error.Insts.CoreFmtDebug.fmt
-  (self : error.Error) (f : core.fmt.Formatter) :
+def error.FrameError.Insts.CoreFmtDebug.fmt
+  (self : error.FrameError) (f : core.fmt.Formatter) :
   Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
   := do
   match self with
-  | error.Error.WrongType => core.fmt.Formatter.write_str f (toStr "WrongType")
-  | error.Error.Rlp __self_0 =>
+  | error.FrameError.WrongType =>
+    core.fmt.Formatter.write_str f (toStr "WrongType")
+  | error.FrameError.Rlp __self_0 =>
     let __self_01 :=
       Dyn.mk _ (core.fmt.DebugShared error.RlpError.Insts.CoreFmtDebug)
         __self_0
     core.fmt.Formatter.debug_struct_field1_finish f (toStr "Rlp") __self_01
-  | error.Error.InvalidMode =>
+  | error.FrameError.InvalidMode =>
     core.fmt.Formatter.write_str f (toStr "InvalidMode")
-  | error.Error.InvalidFlags =>
+  | error.FrameError.InvalidFlags =>
     core.fmt.Formatter.write_str f (toStr "InvalidFlags")
-  | error.Error.NonceTooHigh =>
+  | error.FrameError.NonceTooHigh =>
     core.fmt.Formatter.write_str f (toStr "NonceTooHigh")
-  | error.Error.BufferTooSmall =>
+  | error.FrameError.BufferTooSmall =>
     core.fmt.Formatter.write_str f (toStr "BufferTooSmall")
-  | error.Error.NonceKeysNotEmpty =>
+  | error.FrameError.NonceKeysNotEmpty =>
     core.fmt.Formatter.write_str f (toStr "NonceKeysNotEmpty")
-  | error.Error.FrameCount =>
+  | error.FrameError.FrameCount =>
     core.fmt.Formatter.write_str f (toStr "FrameCount")
-  | error.Error.BadTarget => core.fmt.Formatter.write_str f (toStr "BadTarget")
-  | error.Error.ValueOnNonSender =>
+  | error.FrameError.BadTarget =>
+    core.fmt.Formatter.write_str f (toStr "BadTarget")
+  | error.FrameError.ValueOnNonSender =>
     core.fmt.Formatter.write_str f (toStr "ValueOnNonSender")
-  | error.Error.TotalFrameGasOverflow =>
+  | error.FrameError.TotalFrameGasOverflow =>
     core.fmt.Formatter.write_str f (toStr "TotalFrameGasOverflow")
-  | error.Error.ProofNotLeading =>
+  | error.FrameError.ProofNotLeading =>
     core.fmt.Formatter.write_str f (toStr "ProofNotLeading")
-  | error.Error.ProofFlags =>
+  | error.FrameError.ProofFlags =>
     core.fmt.Formatter.write_str f (toStr "ProofFlags")
-  | error.Error.ProofStateGas =>
+  | error.FrameError.ProofStateGas =>
     core.fmt.Formatter.write_str f (toStr "ProofStateGas")
-  | error.Error.ProofDataShort =>
+  | error.FrameError.ProofDataShort =>
     core.fmt.Formatter.write_str f (toStr "ProofDataShort")
-  | error.Error.ProofKeyZero =>
+  | error.FrameError.ProofKeyZero =>
     core.fmt.Formatter.write_str f (toStr "ProofKeyZero")
-  | error.Error.FlagsReserved =>
+  | error.FrameError.FlagsReserved =>
     core.fmt.Formatter.write_str f (toStr "FlagsReserved")
-  | error.Error.ApproveExecutionTarget =>
+  | error.FrameError.ApproveExecutionTarget =>
     core.fmt.Formatter.write_str f (toStr "ApproveExecutionTarget")
-  | error.Error.AtomicOnVerify =>
+  | error.FrameError.AtomicOnVerify =>
     core.fmt.Formatter.write_str f (toStr "AtomicOnVerify")
-  | error.Error.AtomicLast =>
+  | error.FrameError.AtomicLast =>
     core.fmt.Formatter.write_str f (toStr "AtomicLast")
-  | error.Error.AtomicBeforeVerify =>
+  | error.FrameError.AtomicBeforeVerify =>
     core.fmt.Formatter.write_str f (toStr "AtomicBeforeVerify")
-  | error.Error.ApproveScopeInBatch =>
+  | error.FrameError.ApproveScopeInBatch =>
     core.fmt.Formatter.write_str f (toStr "ApproveScopeInBatch")
-  | error.Error.GasCapExceeded =>
+  | error.FrameError.GasCapExceeded =>
     core.fmt.Formatter.write_str f (toStr "GasCapExceeded")
-  | error.Error.StateLimitNotZero =>
+  | error.FrameError.StateLimitNotZero =>
     core.fmt.Formatter.write_str f (toStr "StateLimitNotZero")
-  | error.Error.BlobsNotEmpty =>
+  | error.FrameError.BlobsNotEmpty =>
     core.fmt.Formatter.write_str f (toStr "BlobsNotEmpty")
-  | error.Error.BadBlobHash =>
+  | error.FrameError.BadBlobHash =>
     core.fmt.Formatter.write_str f (toStr "BadBlobHash")
-  | error.Error.ExpiryFlags =>
+  | error.FrameError.ExpiryFlags =>
     core.fmt.Formatter.write_str f (toStr "ExpiryFlags")
-  | error.Error.ExpiryValue =>
+  | error.FrameError.ExpiryValue =>
     core.fmt.Formatter.write_str f (toStr "ExpiryValue")
-  | error.Error.ExpiryState =>
+  | error.FrameError.ExpiryState =>
     core.fmt.Formatter.write_str f (toStr "ExpiryState")
-  | error.Error.ExpiryDataLength =>
+  | error.FrameError.ExpiryDataLength =>
     core.fmt.Formatter.write_str f (toStr "ExpiryDataLength")
-  | error.Error.ExpiryMultiple =>
+  | error.FrameError.ExpiryMultiple =>
     core.fmt.Formatter.write_str f (toStr "ExpiryMultiple")
-  | error.Error.WrongChainId =>
+  | error.FrameError.WrongChainId =>
     core.fmt.Formatter.write_str f (toStr "WrongChainId")
-  | error.Error.WrongNonce =>
+  | error.FrameError.WrongNonce =>
     core.fmt.Formatter.write_str f (toStr "WrongNonce")
-  | error.Error.InsufficientMaxFee =>
+  | error.FrameError.InsufficientMaxFee =>
     core.fmt.Formatter.write_str f (toStr "InsufficientMaxFee")
-  | error.Error.SenderBeforeApproval =>
+  | error.FrameError.SenderBeforeApproval =>
     core.fmt.Formatter.write_str f (toStr "SenderBeforeApproval")
-  | error.Error.VerifyFailed =>
+  | error.FrameError.VerifyFailed =>
     core.fmt.Formatter.write_str f (toStr "VerifyFailed")
-  | error.Error.ClaimFailed =>
+  | error.FrameError.ClaimFailed =>
     core.fmt.Formatter.write_str f (toStr "ClaimFailed")
-  | error.Error.NoPayer => core.fmt.Formatter.write_str f (toStr "NoPayer")
-  | error.Error.Overflow => core.fmt.Formatter.write_str f (toStr "Overflow")
+  | error.FrameError.NoPayer =>
+    core.fmt.Formatter.write_str f (toStr "NoPayer")
+  | error.FrameError.Overflow =>
+    core.fmt.Formatter.write_str f (toStr "Overflow")
 
-/-- Trait implementation: [ostia_frames_proved::error::{impl core::fmt::Debug for ostia_frames_proved::error::Error}]
+/-- Trait implementation: [ostia_frames_proved::error::{impl core::fmt::Debug for ostia_frames_proved::error::FrameError}]
     Source: 'src/error.rs', lines 16:37-16:42 -/
 @[reducible]
-def error.Error.Insts.CoreFmtDebug : core.fmt.Debug error.Error := {
-  fmt := error.Error.Insts.CoreFmtDebug.fmt
+def error.FrameError.Insts.CoreFmtDebug : core.fmt.Debug error.FrameError := {
+  fmt := error.FrameError.Insts.CoreFmtDebug.fmt
 }
 
 /-- [ostia_frames_proved::fees::{impl core::clone::Clone for ostia_frames_proved::fees::Fees}::clone]:
@@ -1456,32 +1462,32 @@ def u256.U256.checked_add
 def fees.fees
   {D : Type _} (tx : types.FrameTx D) (a : anchors.Anchors)
   (base_fee_per_gas : u256.U256) :
-  Result (core.result.Result fees.Fees error.Error)
+  Result (core.result.Result fees.Fees error.FrameError)
   := do
   if a.max_gas = 0#u64
-  then ok (core.result.Result.Err error.Error.Overflow)
+  then ok (core.result.Result.Err error.FrameError.Overflow)
   else
     let o ← u256.U256.checked_mul_u64 base_fee_per_gas a.max_gas
     match o with
-    | none => ok (core.result.Result.Err error.Error.InsufficientMaxFee)
+    | none => ok (core.result.Result.Err error.FrameError.InsufficientMaxFee)
     | some r =>
       let b ← u256.U256.at_least tx.max_fee r
       if b
       then
         let o1 ← u256.U256.checked_sub tx.max_fee r
         match o1 with
-        | none => ok (core.result.Result.Err error.Error.Overflow)
+        | none => ok (core.result.Result.Err error.FrameError.Overflow)
         | some h =>
           let max_priority_fee ←
             u256.U256.min_mul_u64 tx.max_priority_fee_per_gas a.max_gas h
           let o2 ← u256.U256.checked_add r max_priority_fee
           match o2 with
-          | none => ok (core.result.Result.Err error.Error.Overflow)
+          | none => ok (core.result.Result.Err error.FrameError.Overflow)
           | some c =>
             let u ← u256.U256.div_u64 max_priority_fee a.max_gas
             let o3 ← u256.U256.checked_add base_fee_per_gas u
             match o3 with
-            | none => ok (core.result.Result.Err error.Error.Overflow)
+            | none => ok (core.result.Result.Err error.FrameError.Overflow)
             | some g =>
               ok (core.result.Result.Ok
                 {
@@ -1490,7 +1496,7 @@ def fees.fees
                   max_cost := c,
                   gas_price := g
                 })
-      else ok (core.result.Result.Err error.Error.InsufficientMaxFee)
+      else ok (core.result.Result.Err error.FrameError.InsufficientMaxFee)
 
 /-- [ostia_frames_proved::fees::{impl core::clone::Clone for ostia_frames_proved::fees::Settlement}::clone]:
     Source: 'src/fees.rs', lines 63:9-63:14
@@ -1681,22 +1687,22 @@ def fees.settle
   {D : Type _} (typesDataInst : types.Data D) (tx : types.FrameTx D)
   (a : anchors.Anchors) (f : fees.Fees) (used : Slice frameloop.FrameUsed)
   (refund_counter : Std.U64) (base_fee_per_gas : u256.U256) :
-  Result (core.result.Result fees.Settlement error.Error)
+  Result (core.result.Result fees.Settlement error.FrameError)
   := do
   let frames ← types.FrameTx.impl.frames tx
   let i := Slice.len used
   let i1 := Slice.len frames
   if i != i1
-  then ok (core.result.Result.Err error.Error.FrameCount)
+  then ok (core.result.Result.Err error.FrameError.FrameCount)
   else
     let i2 ← types.FrameTx.count tx
     let left_sum ← fees.left_over typesDataInst tx.frames i2 used
     if left_sum > 18446744073709551615#u128
-    then ok (core.result.Result.Err error.Error.Overflow)
+    then ok (core.result.Result.Err error.FrameError.Overflow)
     else
       let unused ← lift (UScalar.cast .U64 left_sum)
       if unused > a.standard_gas_limit
-      then ok (core.result.Result.Err error.Error.Overflow)
+      then ok (core.result.Result.Err error.FrameError.Overflow)
       else
         let before ← a.standard_gas_limit - unused
         let cap ← before / consts.MAX_REFUND_QUOTIENT
@@ -1711,17 +1717,17 @@ def fees.settle
           else ok a.calldata_floor
         let o ← u256.U256.checked_mul_u64 base_fee_per_gas gas_used
         match o with
-        | none => ok (core.result.Result.Err error.Error.Overflow)
+        | none => ok (core.result.Result.Err error.FrameError.Overflow)
         | some b =>
           let o1 ← u256.U256.checked_sub f.max_cost b
           match o1 with
-          | none => ok (core.result.Result.Err error.Error.Overflow)
+          | none => ok (core.result.Result.Err error.FrameError.Overflow)
           | some t =>
             let priority_fee_paid ←
               u256.U256.min_mul_u64 tx.max_priority_fee_per_gas gas_used t
             let o2 ← u256.U256.checked_sub t priority_fee_paid
             match o2 with
-            | none => ok (core.result.Result.Err error.Error.Overflow)
+            | none => ok (core.result.Result.Err error.FrameError.Overflow)
             | some r =>
               ok (core.result.Result.Ok
                 {
@@ -2255,16 +2261,16 @@ def frameloop.FrameLoop.Insts.CoreDefaultDefault : core.default.Default
 def frameloop.FrameLoop.begin_frame
   {D : Type _} (self : frameloop.FrameLoop) (tx : types.FrameTx D)
   (i : Std.Usize) :
-  Result ((core.result.Result frameloop.Begin error.Error) ×
+  Result ((core.result.Result frameloop.Begin error.FrameError) ×
     frameloop.FrameLoop)
   := do
   let frames ← types.FrameTx.impl.frames tx
   if i != self.done
-  then ok (core.result.Result.Err error.Error.FrameCount, self)
+  then ok (core.result.Result.Err error.FrameError.FrameCount, self)
   else
     let i1 := Slice.len frames
     if i >= i1
-    then ok (core.result.Result.Err error.Error.FrameCount, self)
+    then ok (core.result.Result.Err error.FrameError.FrameCount, self)
     else
       let f ← Slice.index_usize frames i
       let i2 ← lift (f.flags &&& consts.ATOMIC_BATCH_FLAG)
@@ -2310,7 +2316,8 @@ def frameloop.FrameLoop.begin_frame
               ok (core.result.Result.Ok (frameloop.Begin.Run open_batch),
                 { self with entry_approval := self.approval })
           else
-            ok (core.result.Result.Err error.Error.SenderBeforeApproval, self)
+            ok (core.result.Result.Err error.FrameError.SenderBeforeApproval,
+              self)
         else
           let open_batch ←
             if i2 != 0#u8
@@ -2352,16 +2359,16 @@ def frameloop.FrameLoop.set_approval
 def frameloop.FrameLoop.end_frame
   {D : Type _} (self : frameloop.FrameLoop) (tx : types.FrameTx D)
   (i : Std.Usize) (result : frameloop.FrameResult) (gas_used : Std.U64) :
-  Result ((core.result.Result frameloop.End error.Error) ×
+  Result ((core.result.Result frameloop.End error.FrameError) ×
     frameloop.FrameLoop)
   := do
   let frames ← types.FrameTx.impl.frames tx
   if i != self.done
-  then ok (core.result.Result.Err error.Error.FrameCount, self)
+  then ok (core.result.Result.Err error.FrameError.FrameCount, self)
   else
     let i1 := Slice.len frames
     if i >= i1
-    then ok (core.result.Result.Err error.Error.FrameCount, self)
+    then ok (core.result.Result.Err error.FrameError.FrameCount, self)
     else
       let f ← Slice.index_usize frames i
       let i2 ← lift (f.flags &&& consts.ATOMIC_BATCH_FLAG)
@@ -2413,7 +2420,7 @@ def frameloop.FrameLoop.end_frame
         if b
         then
           let a := index_mut_back { status := s, gas_used := gas }
-          ok (core.result.Result.Err error.Error.ClaimFailed,
+          ok (core.result.Result.Err error.FrameError.ClaimFailed,
             { self with approval := self.entry_approval, done := i3, used := a
             })
         else
@@ -2422,7 +2429,7 @@ def frameloop.FrameLoop.end_frame
           if b1
           then
             let a := index_mut_back { status := s, gas_used := gas }
-            ok (core.result.Result.Err error.Error.VerifyFailed,
+            ok (core.result.Result.Err error.FrameError.VerifyFailed,
               {
                 self
                   with
@@ -2520,10 +2527,10 @@ def frameloop.FrameLoop.impl.used
     Visibility: public -/
 def frameloop.FrameLoop.finish
   (self : frameloop.FrameLoop) :
-  Result (core.result.Result (Array Std.U8 20#usize) error.Error)
+  Result (core.result.Result (Array Std.U8 20#usize) error.FrameError)
   := do
   match self.approval.payer with
-  | none => ok (core.result.Result.Err error.Error.NoPayer)
+  | none => ok (core.result.Result.Err error.FrameError.NoPayer)
   | some p => ok (core.result.Result.Ok p)
 
 /-- [ostia_frames_proved::preimage::{impl core::clone::Clone for ostia_frames_proved::preimage::Buf}::clone]:
@@ -2872,10 +2879,10 @@ def preimage.bytes_head
 /-- [ostia_frames_proved::preimage::pad_err]:
     Source: 'src/preimage.rs', lines 133:0-139:1 -/
 def preimage.pad_err
-  (ok1 : Bool) : Result (core.result.Result Unit error.Error) := do
+  (ok1 : Bool) : Result (core.result.Result Unit error.FrameError) := do
   if ok1
   then ok (core.result.Result.Ok ())
-  else ok (core.result.Result.Err error.Error.BufferTooSmall)
+  else ok (core.result.Result.Err error.FrameError.BufferTooSmall)
 
 /-- [ostia_frames_proved::preimage::frame_enc]:
     Source: 'src/preimage.rs', lines 143:0-181:1
@@ -2883,7 +2890,7 @@ def preimage.pad_err
 def preimage.frame_enc
   {D : Type _} (typesDataInst : types.Data D) (f : types.Frame D)
   (elide : Bool) :
-  Result (core.result.Result (preimage.FrameEnc D) error.Error)
+  Result (core.result.Result (preimage.FrameEnc D) error.FrameError)
   := do
   let body ← preimage.Buf.new
   let i := read_discriminant f.mode
@@ -2981,7 +2988,7 @@ def preimage.frame_enc
                             if payload > 18446744073709551615#u128
                             then
                               ok (core.result.Result.Err
-                                error.Error.BufferTooSmall)
+                                error.FrameError.BufferTooSmall)
                             else
                               let i16 ← lift (UScalar.cast .U64 payload)
                               let head ← preimage.header true i16
@@ -2998,19 +3005,19 @@ def preimage.frame_enc
                                 residual =>
                                 core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                                   (preimage.FrameEnc D) (core.convert.FromSame
-                                  error.Error) residual
+                                  error.FrameError) residual
                           | core.ops.control_flow.ControlFlow.Break residual =>
                             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                               (preimage.FrameEnc D) (core.convert.FromSame
-                              error.Error) residual
+                              error.FrameError) residual
                         | core.ops.control_flow.ControlFlow.Break residual =>
                           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                             (preimage.FrameEnc D) (core.convert.FromSame
-                            error.Error) residual
+                            error.FrameError) residual
                       | core.ops.control_flow.ControlFlow.Break residual =>
                         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                           (preimage.FrameEnc D) (core.convert.FromSame
-                          error.Error) residual
+                          error.FrameError) residual
                     else
                       let b12 ← preimage.bytes_head typesDataInst f.data
                       let (b13, body8) ← preimage.Buf.put_buf body7 b12
@@ -3027,7 +3034,7 @@ def preimage.frame_enc
                         if payload > 18446744073709551615#u128
                         then
                           ok (core.result.Result.Err
-                            error.Error.BufferTooSmall)
+                            error.FrameError.BufferTooSmall)
                         else
                           let i10 ← lift (UScalar.cast .U64 payload)
                           let head ← preimage.header true i10
@@ -3042,11 +3049,11 @@ def preimage.frame_enc
                           | core.ops.control_flow.ControlFlow.Break residual =>
                             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                               (preimage.FrameEnc D) (core.convert.FromSame
-                              error.Error) residual
+                              error.FrameError) residual
                       | core.ops.control_flow.ControlFlow.Break residual =>
                         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                           (preimage.FrameEnc D) (core.convert.FromSame
-                          error.Error) residual
+                          error.FrameError) residual
                   else
                     let b11 ← preimage.bytes_head typesDataInst f.data
                     let (b12, body8) ← preimage.Buf.put_buf body7 b11
@@ -3062,7 +3069,8 @@ def preimage.frame_enc
                       let payload ← i8 + i9
                       if payload > 18446744073709551615#u128
                       then
-                        ok (core.result.Result.Err error.Error.BufferTooSmall)
+                        ok (core.result.Result.Err
+                          error.FrameError.BufferTooSmall)
                       else
                         let i10 ← lift (UScalar.cast .U64 payload)
                         let head ← preimage.header true i10
@@ -3077,30 +3085,31 @@ def preimage.frame_enc
                         | core.ops.control_flow.ControlFlow.Break residual =>
                           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                             (preimage.FrameEnc D) (core.convert.FromSame
-                            error.Error) residual
+                            error.FrameError) residual
                     | core.ops.control_flow.ControlFlow.Break residual =>
                       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                         (preimage.FrameEnc D) (core.convert.FromSame
-                        error.Error) residual
+                        error.FrameError) residual
                 | core.ops.control_flow.ControlFlow.Break residual =>
                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                    (preimage.FrameEnc D) (core.convert.FromSame error.Error)
-                    residual
+                    (preimage.FrameEnc D) (core.convert.FromSame
+                    error.FrameError) residual
               | core.ops.control_flow.ControlFlow.Break residual =>
                 core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                  (preimage.FrameEnc D) (core.convert.FromSame error.Error)
-                  residual
+                  (preimage.FrameEnc D) (core.convert.FromSame
+                  error.FrameError) residual
             | core.ops.control_flow.ControlFlow.Break residual =>
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                (preimage.FrameEnc D) (core.convert.FromSame error.Error)
+                (preimage.FrameEnc D) (core.convert.FromSame error.FrameError)
                 residual
           | core.ops.control_flow.ControlFlow.Break residual =>
             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-              (preimage.FrameEnc D) (core.convert.FromSame error.Error)
+              (preimage.FrameEnc D) (core.convert.FromSame error.FrameError)
               residual
         | core.ops.control_flow.ControlFlow.Break residual =>
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-            (preimage.FrameEnc D) (core.convert.FromSame error.Error) residual
+            (preimage.FrameEnc D) (core.convert.FromSame error.FrameError)
+            residual
       | some t =>
         let s ← lift (Array.to_slice (Array.make 1#usize [ 148#u8 ]))
         let (b4, body3) ← preimage.Buf.put body2 s
@@ -3187,7 +3196,7 @@ def preimage.frame_enc
                               if payload > 18446744073709551615#u128
                               then
                                 ok (core.result.Result.Err
-                                  error.Error.BufferTooSmall)
+                                  error.FrameError.BufferTooSmall)
                               else
                                 let i16 ← lift (UScalar.cast .U64 payload)
                                 let head ← preimage.header true i16
@@ -3206,21 +3215,21 @@ def preimage.frame_enc
                                   residual =>
                                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                                     (preimage.FrameEnc D)
-                                    (core.convert.FromSame error.Error)
+                                    (core.convert.FromSame error.FrameError)
                                     residual
                             | core.ops.control_flow.ControlFlow.Break residual
                               =>
                               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                                 (preimage.FrameEnc D) (core.convert.FromSame
-                                error.Error) residual
+                                error.FrameError) residual
                           | core.ops.control_flow.ControlFlow.Break residual =>
                             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                               (preimage.FrameEnc D) (core.convert.FromSame
-                              error.Error) residual
+                              error.FrameError) residual
                         | core.ops.control_flow.ControlFlow.Break residual =>
                           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                             (preimage.FrameEnc D) (core.convert.FromSame
-                            error.Error) residual
+                            error.FrameError) residual
                       else
                         let b13 ← preimage.bytes_head typesDataInst f.data
                         let (b14, body9) ← preimage.Buf.put_buf body8 b13
@@ -3238,7 +3247,7 @@ def preimage.frame_enc
                           if payload > 18446744073709551615#u128
                           then
                             ok (core.result.Result.Err
-                              error.Error.BufferTooSmall)
+                              error.FrameError.BufferTooSmall)
                           else
                             let i10 ← lift (UScalar.cast .U64 payload)
                             let head ← preimage.header true i10
@@ -3255,11 +3264,11 @@ def preimage.frame_enc
                               =>
                               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                                 (preimage.FrameEnc D) (core.convert.FromSame
-                                error.Error) residual
+                                error.FrameError) residual
                         | core.ops.control_flow.ControlFlow.Break residual =>
                           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                             (preimage.FrameEnc D) (core.convert.FromSame
-                            error.Error) residual
+                            error.FrameError) residual
                     else
                       let b12 ← preimage.bytes_head typesDataInst f.data
                       let (b13, body9) ← preimage.Buf.put_buf body8 b12
@@ -3276,7 +3285,7 @@ def preimage.frame_enc
                         if payload > 18446744073709551615#u128
                         then
                           ok (core.result.Result.Err
-                            error.Error.BufferTooSmall)
+                            error.FrameError.BufferTooSmall)
                         else
                           let i10 ← lift (UScalar.cast .U64 payload)
                           let head ← preimage.header true i10
@@ -3291,40 +3300,41 @@ def preimage.frame_enc
                           | core.ops.control_flow.ControlFlow.Break residual =>
                             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                               (preimage.FrameEnc D) (core.convert.FromSame
-                              error.Error) residual
+                              error.FrameError) residual
                       | core.ops.control_flow.ControlFlow.Break residual =>
                         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                           (preimage.FrameEnc D) (core.convert.FromSame
-                          error.Error) residual
+                          error.FrameError) residual
                   | core.ops.control_flow.ControlFlow.Break residual =>
                     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                      (preimage.FrameEnc D) (core.convert.FromSame error.Error)
-                      residual
+                      (preimage.FrameEnc D) (core.convert.FromSame
+                      error.FrameError) residual
                 | core.ops.control_flow.ControlFlow.Break residual =>
                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                    (preimage.FrameEnc D) (core.convert.FromSame error.Error)
-                    residual
+                    (preimage.FrameEnc D) (core.convert.FromSame
+                    error.FrameError) residual
               | core.ops.control_flow.ControlFlow.Break residual =>
                 core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                  (preimage.FrameEnc D) (core.convert.FromSame error.Error)
-                  residual
+                  (preimage.FrameEnc D) (core.convert.FromSame
+                  error.FrameError) residual
             | core.ops.control_flow.ControlFlow.Break residual =>
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                (preimage.FrameEnc D) (core.convert.FromSame error.Error)
+                (preimage.FrameEnc D) (core.convert.FromSame error.FrameError)
                 residual
           | core.ops.control_flow.ControlFlow.Break residual =>
             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-              (preimage.FrameEnc D) (core.convert.FromSame error.Error)
+              (preimage.FrameEnc D) (core.convert.FromSame error.FrameError)
               residual
         | core.ops.control_flow.ControlFlow.Break residual =>
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-            (preimage.FrameEnc D) (core.convert.FromSame error.Error) residual
+            (preimage.FrameEnc D) (core.convert.FromSame error.FrameError)
+            residual
     | core.ops.control_flow.ControlFlow.Break residual =>
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-        (preimage.FrameEnc D) (core.convert.FromSame error.Error) residual
+        (preimage.FrameEnc D) (core.convert.FromSame error.FrameError) residual
   | core.ops.control_flow.ControlFlow.Break residual =>
     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-      (preimage.FrameEnc D) (core.convert.FromSame error.Error) residual
+      (preimage.FrameEnc D) (core.convert.FromSame error.FrameError) residual
 
 /-- [ostia_frames_proved::preimage::{impl core::clone::Clone for ostia_frames_proved::preimage::Piece<D>}::clone]:
     Source: 'src/preimage.rs', lines 184:9-184:14
@@ -3562,21 +3572,21 @@ def preimage.push_frames
 def preimage.build
   {D : Type _} (typesDataInst : types.Data D) (tx : types.FrameTx D)
   (elide : Bool) :
-  Result (core.result.Result (preimage.Parts D) error.Error)
+  Result (core.result.Result (preimage.Parts D) error.FrameError)
   := do
   if tx.nonce_keys_len != 0#u32
-  then ok (core.result.Result.Err error.Error.NonceKeysNotEmpty)
+  then ok (core.result.Result.Err error.FrameError.NonceKeysNotEmpty)
   else
     if tx.n_frames > 64#usize
-    then ok (core.result.Result.Err error.Error.FrameCount)
+    then ok (core.result.Result.Err error.FrameError.FrameCount)
     else
       let i ← types.FrameTx.count tx
       let o ← preimage.frames_len_over typesDataInst tx.frames i elide
       match o with
-      | none => ok (core.result.Result.Err error.Error.BufferTooSmall)
+      | none => ok (core.result.Result.Err error.FrameError.BufferTooSmall)
       | some l =>
         if l > 18446744073709551615#u128
-        then ok (core.result.Result.Err error.Error.BufferTooSmall)
+        then ok (core.result.Result.Err error.FrameError.BufferTooSmall)
         else
           let chain ← preimage.u256 tx.chain_id
           let nonce ← preimage.uint tx.nonce
@@ -3609,7 +3619,7 @@ def preimage.build
           let i22 ← lift (UScalar.cast .U128 i4)
           let payload ← i21 + i22
           if payload > 18446744073709551615#u128
-          then ok (core.result.Result.Err error.Error.BufferTooSmall)
+          then ok (core.result.Result.Err error.FrameError.BufferTooSmall)
           else
             let first ← preimage.Buf.new
             let s ← lift (Array.to_slice (Array.make 1#usize [ 6#u8 ]))
@@ -3723,7 +3733,7 @@ def preimage.build
               else ok (parts2, false)
             if ok15
             then ok (core.result.Result.Ok parts3)
-            else ok (core.result.Result.Err error.Error.BufferTooSmall)
+            else ok (core.result.Result.Err error.FrameError.BufferTooSmall)
 
 /-- [ostia_frames_proved::preimage::sig_hash]:
     Source: 'src/preimage.rs', lines 344:0-349:1
@@ -3731,7 +3741,7 @@ def preimage.build
 def preimage.sig_hash
   {D : Type _} {E : Type _} (typesDataInst : types.Data D) (PartsHashInst :
   preimage.PartsHash E D) (e : E) (tx : types.FrameTx D) :
-  Result (core.result.Result (Array Std.U8 32#usize) error.Error)
+  Result (core.result.Result (Array Std.U8 32#usize) error.FrameError)
   := do
   let r ← preimage.build typesDataInst tx true
   match r with

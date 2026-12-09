@@ -14,7 +14,7 @@ pub enum RlpError {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Error {
+pub enum FrameError {
     // decode
     WrongType,
     Rlp(RlpError),

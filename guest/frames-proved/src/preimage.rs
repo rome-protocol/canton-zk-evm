@@ -4,7 +4,7 @@
 //! transaction's own bytes. The hash is fed the pieces, so the rules never build a preimage in one buffer.
 
 use crate::anchors::claim_len;
-use crate::error::Error;
+use crate::error::FrameError;
 use crate::types::{Data, Frame, FrameTx, Mode};
 use crate::u256::{Word, U256};
 
@@ -130,17 +130,17 @@ pub struct FrameEnc<D> {
     pub tail: Buf,
 }
 
-fn pad_err(ok: bool) -> Result<(), Error> {
+fn pad_err(ok: bool) -> Result<(), FrameError> {
     if ok {
         Ok(())
     } else {
-        Err(Error::BufferTooSmall)
+        Err(FrameError::BufferTooSmall)
     }
 }
 
 /// The RLP of a frame: `[mode, flags, target, [exec, state], value, data]`. With `elide`, a proof frame's `data` is replaced by
 /// `[claim, len(proof)]`, `claim` being its first 64 bytes.
-pub fn frame_enc<D: Data>(f: Frame<D>, elide: bool) -> Result<FrameEnc<D>, Error> {
+pub fn frame_enc<D: Data>(f: Frame<D>, elide: bool) -> Result<FrameEnc<D>, FrameError> {
     let mut body = Buf::new();
     pad_err(body.put_buf(&uint(f.mode as u64)))?;
     pad_err(body.put_buf(&uint(f.flags as u64)))?;
@@ -173,7 +173,7 @@ pub fn frame_enc<D: Data>(f: Frame<D>, elide: bool) -> Result<FrameEnc<D>, Error
     };
     let payload = body.n as u128 + data.len() as u128 + tail.n as u128;
     if payload > 0xffff_ffff_ffff_ffff {
-        return Err(Error::BufferTooSmall);
+        return Err(FrameError::BufferTooSmall);
     }
     let mut head = header(true, payload as u64);
     pad_err(head.put_buf(&body))?;
@@ -273,19 +273,19 @@ fn push_frames<D: Data>(
 
 /// Builds the preimage's pieces: `0x06 || rlp(payload)`. With `elide`, each proof frame's `data` is replaced by `[claim, len(proof)]` (the
 /// signature hash's form). `Err(NonceKeysNotEmpty)` if `nonce_keys` is not empty, `Err(FrameCount)` for more than 64 frames.
-pub fn build<D: Data>(tx: &FrameTx<D>, elide: bool) -> Result<Parts<D>, Error> {
+pub fn build<D: Data>(tx: &FrameTx<D>, elide: bool) -> Result<Parts<D>, FrameError> {
     if tx.nonce_keys_len != 0 {
-        return Err(Error::NonceKeysNotEmpty);
+        return Err(FrameError::NonceKeysNotEmpty);
     }
     if tx.n_frames > 64 {
-        return Err(Error::FrameCount);
+        return Err(FrameError::FrameCount);
     }
     let frames_len = match frames_len_over(tx.frames, tx.count(), elide) {
         Some(l) => l,
-        None => return Err(Error::BufferTooSmall),
+        None => return Err(FrameError::BufferTooSmall),
     };
     if frames_len > 0xffff_ffff_ffff_ffff {
-        return Err(Error::BufferTooSmall);
+        return Err(FrameError::BufferTooSmall);
     }
     let chain = u256(&tx.chain_id);
     let nonce = uint(tx.nonce);
@@ -306,7 +306,7 @@ pub fn build<D: Data>(tx: &FrameTx<D>, elide: bool) -> Result<Parts<D>, Error> {
         + blob_head.n as u128
         + tx.blob_raw.len() as u128;
     if payload > 0xffff_ffff_ffff_ffff {
-        return Err(Error::BufferTooSmall);
+        return Err(FrameError::BufferTooSmall);
     }
     let mut first = Buf::new();
     let mut ok = first.put(&[0x06]);
@@ -330,7 +330,7 @@ pub fn build<D: Data>(tx: &FrameTx<D>, elide: bool) -> Result<Parts<D>, Error> {
     if ok {
         Ok(parts)
     } else {
-        Err(Error::BufferTooSmall)
+        Err(FrameError::BufferTooSmall)
     }
 }
 
@@ -341,7 +341,7 @@ pub trait PartsHash<D> {
 
 /// `keccak(0x06 || rlp(tx'))`, where `tx'` is the transaction with each proof frame's `data` replaced by `[claim (64 bytes), len(proof)]`.
 /// It covers every field but the proof bytes.
-pub fn sig_hash<D: Data, E: PartsHash<D>>(e: &E, tx: &FrameTx<D>) -> Result<Word, Error> {
+pub fn sig_hash<D: Data, E: PartsHash<D>>(e: &E, tx: &FrameTx<D>) -> Result<Word, FrameError> {
     match build(tx, true) {
         Ok(p) => Ok(e.keccak_parts(&p)),
         Err(x) => Err(x),

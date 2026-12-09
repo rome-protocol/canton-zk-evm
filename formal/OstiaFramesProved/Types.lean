@@ -103,50 +103,50 @@ inductive error.RlpError where
 | WrongShape : error.RlpError
 | TooLong : error.RlpError
 
-/-- [ostia_frames_proved::error::Error]
+/-- [ostia_frames_proved::error::FrameError]
     Source: 'src/error.rs', lines 17:0-61:1
     Visibility: public -/
 @[discriminant isize]
-inductive error.Error where
-| WrongType : error.Error
-| Rlp : error.RlpError → error.Error
-| InvalidMode : error.Error
-| InvalidFlags : error.Error
-| NonceTooHigh : error.Error
-| BufferTooSmall : error.Error
-| NonceKeysNotEmpty : error.Error
-| FrameCount : error.Error
-| BadTarget : error.Error
-| ValueOnNonSender : error.Error
-| TotalFrameGasOverflow : error.Error
-| ProofNotLeading : error.Error
-| ProofFlags : error.Error
-| ProofStateGas : error.Error
-| ProofDataShort : error.Error
-| ProofKeyZero : error.Error
-| FlagsReserved : error.Error
-| ApproveExecutionTarget : error.Error
-| AtomicOnVerify : error.Error
-| AtomicLast : error.Error
-| AtomicBeforeVerify : error.Error
-| ApproveScopeInBatch : error.Error
-| GasCapExceeded : error.Error
-| StateLimitNotZero : error.Error
-| BlobsNotEmpty : error.Error
-| BadBlobHash : error.Error
-| ExpiryFlags : error.Error
-| ExpiryValue : error.Error
-| ExpiryState : error.Error
-| ExpiryDataLength : error.Error
-| ExpiryMultiple : error.Error
-| WrongChainId : error.Error
-| WrongNonce : error.Error
-| InsufficientMaxFee : error.Error
-| SenderBeforeApproval : error.Error
-| VerifyFailed : error.Error
-| ClaimFailed : error.Error
-| NoPayer : error.Error
-| Overflow : error.Error
+inductive error.FrameError where
+| WrongType : error.FrameError
+| Rlp : error.RlpError → error.FrameError
+| InvalidMode : error.FrameError
+| InvalidFlags : error.FrameError
+| NonceTooHigh : error.FrameError
+| BufferTooSmall : error.FrameError
+| NonceKeysNotEmpty : error.FrameError
+| FrameCount : error.FrameError
+| BadTarget : error.FrameError
+| ValueOnNonSender : error.FrameError
+| TotalFrameGasOverflow : error.FrameError
+| ProofNotLeading : error.FrameError
+| ProofFlags : error.FrameError
+| ProofStateGas : error.FrameError
+| ProofDataShort : error.FrameError
+| ProofKeyZero : error.FrameError
+| FlagsReserved : error.FrameError
+| ApproveExecutionTarget : error.FrameError
+| AtomicOnVerify : error.FrameError
+| AtomicLast : error.FrameError
+| AtomicBeforeVerify : error.FrameError
+| ApproveScopeInBatch : error.FrameError
+| GasCapExceeded : error.FrameError
+| StateLimitNotZero : error.FrameError
+| BlobsNotEmpty : error.FrameError
+| BadBlobHash : error.FrameError
+| ExpiryFlags : error.FrameError
+| ExpiryValue : error.FrameError
+| ExpiryState : error.FrameError
+| ExpiryDataLength : error.FrameError
+| ExpiryMultiple : error.FrameError
+| WrongChainId : error.FrameError
+| WrongNonce : error.FrameError
+| InsufficientMaxFee : error.FrameError
+| SenderBeforeApproval : error.FrameError
+| VerifyFailed : error.FrameError
+| ClaimFailed : error.FrameError
+| NoPayer : error.FrameError
+| Overflow : error.FrameError
 
 /-- [ostia_frames_proved::approve::Approval]
     Source: 'src/approve.rs', lines 10:0-13:1

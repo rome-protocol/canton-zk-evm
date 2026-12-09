@@ -6,7 +6,7 @@ use crate::consts::{
     FLOOR_TOKEN_COST, FRAME_TX_INTRINSIC_COST, FRAME_TX_PER_FRAME_COST, STANDARD_TOKEN_COST,
     TX_VALUE_COST,
 };
-use crate::error::Error;
+use crate::error::FrameError;
 use crate::types::{Address, Data, Frame, FrameTx, Mode};
 use crate::u256::U256;
 
@@ -102,15 +102,15 @@ fn wide_over<D: Data>(frames: [Frame<D>; 64], count: usize, sender: Address) -> 
     }
 }
 
-fn narrow(v: u128) -> Result<u64, Error> {
+fn narrow(v: u128) -> Result<u64, FrameError> {
     if v > 0xffff_ffff_ffff_ffff {
-        Err(Error::Overflow)
+        Err(FrameError::Overflow)
     } else {
         Ok(v as u64)
     }
 }
 
-pub fn to_anchors(w: &Wide) -> Result<Anchors, Error> {
+pub fn to_anchors(w: &Wide) -> Result<Anchors, FrameError> {
     let standard = w.intrinsic + w.exec_sum;
     let reservation = if standard >= w.floor {
         standard
@@ -128,17 +128,17 @@ pub fn to_anchors(w: &Wide) -> Result<Anchors, Error> {
 
 /// The same arithmetic as the static rules' anchors, without the checks. All in 128 bits, so a
 /// sum near 2^64 is an error, never a wrap.
-pub fn anchors_of<D: Data>(tx: &FrameTx<D>) -> Result<Anchors, Error> {
+pub fn anchors_of<D: Data>(tx: &FrameTx<D>) -> Result<Anchors, FrameError> {
     to_anchors(&wide(tx))
 }
 
 /// `chain_id` equals CHAINID, and `nonce` equals the sender's nonce at the start.
-pub fn check_start<D>(tx: &FrameTx<D>, chain_id: u64, sender_nonce: u64) -> Result<(), Error> {
+pub fn check_start<D>(tx: &FrameTx<D>, chain_id: u64, sender_nonce: u64) -> Result<(), FrameError> {
     if tx.chain_id != U256::from_u64(chain_id) {
-        return Err(Error::WrongChainId);
+        return Err(FrameError::WrongChainId);
     }
     if tx.nonce != sender_nonce {
-        return Err(Error::WrongNonce);
+        return Err(FrameError::WrongNonce);
     }
     Ok(())
 }

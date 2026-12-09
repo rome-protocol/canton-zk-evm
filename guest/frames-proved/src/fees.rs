@@ -4,7 +4,7 @@
 
 use crate::anchors::Anchors;
 use crate::consts::{MAX_REFUND_QUOTIENT, NEW_ACCOUNT_GAS};
-use crate::error::Error;
+use crate::error::FrameError;
 use crate::frameloop::FrameUsed;
 use crate::types::{Data, Frame, FrameTx};
 use crate::u256::U256;
@@ -23,34 +23,34 @@ pub struct Fees {
 /// `max_cost = required + priority`; `gas_price = base_fee + max_priority_fee / max_gas`.
 /// `InsufficientMaxFee` if `max_fee < required_max_fee`, which includes a product that does not
 /// fit in 256 bits. No `Overflow` for a transaction that passed `static_checks`.
-pub fn fees<D>(tx: &FrameTx<D>, a: &Anchors, base_fee_per_gas: &U256) -> Result<Fees, Error> {
+pub fn fees<D>(tx: &FrameTx<D>, a: &Anchors, base_fee_per_gas: &U256) -> Result<Fees, FrameError> {
     if a.max_gas == 0 {
-        return Err(Error::Overflow);
+        return Err(FrameError::Overflow);
     }
     let required_max_fee = match base_fee_per_gas.checked_mul_u64(a.max_gas) {
         Some(r) => {
             if tx.max_fee.at_least(&r) {
                 r
             } else {
-                return Err(Error::InsufficientMaxFee);
+                return Err(FrameError::InsufficientMaxFee);
             }
         }
-        None => return Err(Error::InsufficientMaxFee),
+        None => return Err(FrameError::InsufficientMaxFee),
     };
     let headroom = match tx.max_fee.checked_sub(&required_max_fee) {
         Some(h) => h,
-        None => return Err(Error::Overflow),
+        None => return Err(FrameError::Overflow),
     };
     let max_priority_fee = tx
         .max_priority_fee_per_gas
         .min_mul_u64(a.max_gas, &headroom);
     let max_cost = match required_max_fee.checked_add(&max_priority_fee) {
         Some(c) => c,
-        None => return Err(Error::Overflow),
+        None => return Err(FrameError::Overflow),
     };
     let gas_price = match base_fee_per_gas.checked_add(&max_priority_fee.div_u64(a.max_gas)) {
         Some(g) => g,
-        None => return Err(Error::Overflow),
+        None => return Err(FrameError::Overflow),
     };
     Ok(Fees {
         required_max_fee,
@@ -95,18 +95,18 @@ pub fn settle<D: Data>(
     used: &[FrameUsed],
     refund_counter: u64,
     base_fee_per_gas: &U256,
-) -> Result<Settlement, Error> {
+) -> Result<Settlement, FrameError> {
     let frames = tx.frames();
     if used.len() != frames.len() {
-        return Err(Error::FrameCount);
+        return Err(FrameError::FrameCount);
     }
     let left_sum = left_over(tx.frames, tx.count(), used);
     if left_sum > 0xffff_ffff_ffff_ffff {
-        return Err(Error::Overflow);
+        return Err(FrameError::Overflow);
     }
     let unused = left_sum as u64;
     if unused > a.standard_gas_limit {
-        return Err(Error::Overflow);
+        return Err(FrameError::Overflow);
     }
     let before = a.standard_gas_limit - unused;
     let cap = before / MAX_REFUND_QUOTIENT;
@@ -123,16 +123,16 @@ pub fn settle<D: Data>(
     };
     let base_fee_paid = match base_fee_per_gas.checked_mul_u64(gas_used) {
         Some(b) => b,
-        None => return Err(Error::Overflow),
+        None => return Err(FrameError::Overflow),
     };
     let tip_room = match f.max_cost.checked_sub(&base_fee_paid) {
         Some(t) => t,
-        None => return Err(Error::Overflow),
+        None => return Err(FrameError::Overflow),
     };
     let priority_fee_paid = tx.max_priority_fee_per_gas.min_mul_u64(gas_used, &tip_room);
     let payer_refund = match tip_room.checked_sub(&priority_fee_paid) {
         Some(r) => r,
-        None => return Err(Error::Overflow),
+        None => return Err(FrameError::Overflow),
     };
     Ok(Settlement {
         tx_unused_gas: unused,
