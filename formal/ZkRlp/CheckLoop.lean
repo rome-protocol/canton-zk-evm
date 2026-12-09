@@ -105,7 +105,7 @@ theorem check_loop_spec (txs : Slice Std.U8) (list : alloc.vec.Vec rlp.Item)
         cases hil : t.is_list <;> simp [vspan, hil] <;> omega
       rw [show (if t.is_list then (ok t.start : Result Std.Usize) else ok t.head) = ok (vspan t).start by
         cases hil : t.is_list <;> simp [vspan, hil]]
-      simp only [Std.bind_tc_ok]
+      try simp only [Std.bind_tc_ok]
       have hpush : vs.length < Std.Usize.max := by
         have : vs.val.length = j.val := by rw [hvs]; simp; omega
         have h5 : vs.val.length = vs.length := rfl
