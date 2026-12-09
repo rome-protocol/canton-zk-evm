@@ -57,7 +57,7 @@ export interface ApiStatus {
 /** One fact read from a proof's own bytes, with whether it matches: the two keys against the explorer's pins, the hash against the block. */
 export interface Fact { value: string | null; ok: boolean }
 export interface Transfer { symbol: string; decimals: number; to: string; value: string }
-export interface BlockRow { hash: string; from: string; to: string | null; success: boolean | null; transfer: Transfer | null }
+export interface BlockRow { hash: string; from: string; to: string | null; success: boolean | null; transfer: Transfer | null; /** The transaction type; a server from before it was sent does not send it. */ type?: number }
 /** The block record on Canton, for a block that is final. The three hex fields are exactly what the record holds. */
 export interface CantonSide {
   updateId: string;

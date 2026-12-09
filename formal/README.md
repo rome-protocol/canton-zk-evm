@@ -7,7 +7,7 @@ that run the code add to it, is under "What the translation is of". The ML-DSA p
 moved into a file of its own first (`sidecar/src/select.rs`), with the same behaviour (`sidecar/tests/select_equiv.rs` checks that). The account
 validator is Solidity, which the tools cannot translate: its proof is about a model written by hand and held to the contract by test vectors
 (see "What is proven: the account validator's key control").
-The fifth part is the frame transaction rules of EIP-8141 (`guest/frames-proved`), proven on a crate of their own that holds only the proved files (see "What is proven: the frame rules"). The fourth part is of a different kind again: Lean cannot read Daml, so the hash chain and the ratchet of the Daml chain (`daml/src/Zk/Chain.daml`) are
+The fifth part is the frame transaction rules of EIP-8141: the part that is proved on the translated Rust sits in a crate of its own (`guest/frames-proved`) that holds only the proved files, and the rest is proved on a model held to the Rust by vectors (see "What is proven: the frame rules", which says which is which). The fourth part is of a different kind again: Lean cannot read Daml, so the hash chain and the ratchet of the Daml chain (`daml/src/Zk/Chain.daml`) are
 proven on a model of it written in Lean, and a vector file that the model writes is replayed against the real Daml templates.
 The sixth part is the fold's slots, accumulator and checks (`fold/acc/src/lib.rs`, "What is proven: the fold's slots, accumulator and checks"): Rust again, in a crate of its own that holds only the
 proved file, with two small changes first (the iterators and closures became loops, and the code moved out of `fold/src/acc.rs`), the same behaviour (`fold/tests/acc_equiv.rs` checks that), and

@@ -16,9 +16,13 @@ const namesOf = (abi: AbiEntry[]) => {
  * writes it: "transfer", "safeMint"), and any other method shows those bytes, because nothing here knows its name. "Transfer" is only a plain
  * send of coin, so that it is never taken for a token's `transfer`.
  */
-export function methodOf(t: { methodId: string | null; to: string | null; created: string | null; value: string }, verified?: AbiEntry[] | null): string {
+export function methodOf(t: { methodId: string | null; to: string | null; created: string | null; value: string; type?: number }, verified?: AbiEntry[] | null): string {
+  if (t.type === 6) return "Frame transaction"; // a frame transaction has no recipient of its own: that is not a creation
   if (t.to === null || t.created !== null) return "Create contract";
   if (t.methodId === null) return BigInt(t.value) > 0n ? "Transfer" : "Call";
   const id = t.methodId.toLowerCase();
   return (verified && verified.length > 0 ? namesOf(verified).get(id) : undefined) ?? standard.get(id) ?? t.methodId;
 }
+
+/** What the To cell says of a row with no recipient and no created address: a frame transaction has none of its own, and that is not a creation. */
+export const noRecipient = (t: { type?: number | null }): string => (t.type === 6 ? "in its frames" : "creates a contract");

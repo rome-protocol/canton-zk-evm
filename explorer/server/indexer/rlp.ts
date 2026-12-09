@@ -1,5 +1,6 @@
 import { keccak256 } from "viem";
 import { IndexerStop } from "./errors.ts";
+import { decodeFrameTx, FRAME_TX_TYPE, txHash } from "../frame-tx.ts";
 
 interface Item { start: number; end: number; payload: number; list: boolean }
 
@@ -21,10 +22,20 @@ function item(b: Uint8Array, i: number): Item {
   return item;
 }
 
+function frameHash(content: Uint8Array): string {
+  try {
+    return txHash(decodeFrameTx(content));
+  } catch {
+    return keccak256(content);
+  }
+}
+
 /**
  * The hashes of the transactions in a block record's `txsHex`, in order. The field is the RLP list of the block's transactions, as the block
  * holds it: a legacy transaction is a list of its own and is hashed whole; a typed transaction (EIP-2718) is a byte string whose content is
- * the type byte and the payload, and that content is what is hashed. An empty field is a block with no transactions.
+ * the type byte and the payload, and that content is what is hashed, except for a type 0x06 (frame) transaction, whose hash is the EIP's (the hash of its signature
+ * hash and its proofs' digests), which reth also gives. A type 0x06 that cannot be read is hashed as any other, so it does not match reth's hash and the block stops at C3.
+ * An empty field is a block with no transactions.
  */
 export function transactionHashes(txsHex: string, number: number): string[] {
   if (txsHex === "") return [];
@@ -35,7 +46,8 @@ export function transactionHashes(txsHex: string, number: number): string[] {
     if (!top.list || top.end !== bytes.length) throw new Error("it is not one RLP list");
     for (let at = top.payload; at < top.end; ) {
       const it = item(bytes, at);
-      hashes.push(keccak256(bytes.subarray(it.list ? it.start : it.payload, it.end)));
+      const content = bytes.subarray(it.list ? it.start : it.payload, it.end);
+      hashes.push(!it.list && content[0] === FRAME_TX_TYPE ? frameHash(content) : keccak256(content));
       at = it.end;
     }
   } catch (e) {
