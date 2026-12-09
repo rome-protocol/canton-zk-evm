@@ -239,7 +239,9 @@ fn diag(c: &StateCase) -> String {
     }
     let Some(sender) = c.sender else { return String::new() };
     let tx = guest_reth::frame::FrameTransaction::new(alloy_primitives::Bytes::from(c.tx.clone()));
-    let mut evm = common::factory().create_evm(chain.db.clone(), common::env_at(c.env.timestamp));
+    let mut env = common::env_at(c.env.timestamp);
+    env.cfg_env.chain_id = c.chain_id;
+    let mut evm = common::factory().create_evm(chain.db.clone(), env);
     let got = match evm.transact_frame_tx(&tx, sender, 0) {
         Ok(out) => format!("{:?}", out.receipt.frames.iter().map(|f| (f.status, f.gas_used)).collect::<Vec<_>>()),
         Err(e) => format!("{e:?}"),
