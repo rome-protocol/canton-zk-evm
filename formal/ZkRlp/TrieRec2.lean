@@ -42,7 +42,6 @@ theorem kc_len {K : Type} {KI : Keccak K} {kc : List Nat → List Nat} {keys : a
   have h := a.property
   rw [← ha]
   simp [bs] at h ⊢
-  exact h
 
 theorem length_ref {K : Type} {KI : Keccak K} {kc : List Nat → List Nat} {keys : alloc.vec.Vec (alloc.vec.Vec Std.U8)} {data : Slice Std.U8}
     {spans : alloc.vec.Vec rlp.Span} {KF VF : Nat → List Nat} (env : Env KI kc keys data spans KF VF) (s : Slice Std.U8) :
@@ -97,6 +96,7 @@ theorem branch_slots_main {K : Type} {KI : Keccak K} {kc : List Nat → List Nat
     rw [trie.branch_slots]
     have h16 : ¬ (nibble >= 16#u8) := by simp [ge_iff_le, UScalar.le_equiv]; omega
     simp only [h16, if_false]
+    have hsv : slots.val.length = slots.length := rfl
     have hs : ∀ x ∈ idxs.val, x.val < keys.length ∧ depth.val < (kk keys x.val).length := by
       intro x hx
       have hxL : x.val ∈ idxs.val.map (·.val) := List.mem_map.mpr ⟨x, hx, rfl⟩
@@ -126,7 +126,10 @@ theorem branch_slots_main {K : Type} {KI : Keccak K} {kc : List Nat → List Nat
       intro r hr
       rw [hr, List.range'_succ]
       simp [hs1, bs, hslot, hi]
-    · have hbf : b = false := by rw [hb]; simp [hge]
+    · have hbf : b = false := by
+        cases hbb : b
+        · rfl
+        · exact absurd (hb.mp hbb) hge
       simp only [hbf, Bool.false_eq_true, if_false]
       step as ⟨dp, hdp⟩
       have hgne : g.val ≠ [] := fun h => hge (by simp [h])
@@ -148,7 +151,9 @@ theorem branch_slots_main {K : Type} {KI : Keccak K} {kc : List Nat → List Nat
         intro i hi
         have := hFall i (hsub i hi)
         omega
-      step with (hN g dp (by omega) tg hFg) as ⟨v, hv⟩
+      have hNg : trie.node KI keys data spans g dp ⦃ r => bs r.val = nodeF kc F dp.val (Ents KF VF (g.val.map (·.val))) ⦄ :=
+        hN g dp (by omega) tg hFg
+      step with hNg as ⟨v, hv⟩
       step with (reference_spec KI kc env.hk v) as ⟨v1, hv1⟩
       have hv1len : v1.length ≤ 41 := by
         have h1 := length_ref env (alloc.vec.Vec.deref v)
