@@ -7,7 +7,8 @@
 //!
 //!   cargo run --locked --release --features vectors --bin frames-vectors > vectors/frames.json
 //!   cargo run --locked --release --features vectors --bin frames-vectors -- claims > vectors/claims65.json
-use libcrux_ml_dsa::ml_dsa_65;
+//!   cargo run --locked --release --features vectors --bin frames-vectors -- claims87 > vectors/claims87.json
+use libcrux_ml_dsa::{ml_dsa_65, ml_dsa_87};
 use sha3::{Digest, Keccak256};
 use std::fmt::Write;
 
@@ -1479,27 +1480,78 @@ fn section_loop() -> String {
     format!("[\n    {}\n  ]", c.join(",\n    "))
 }
 
-// ---- section: ML-DSA-65 claims ----
+// ---- section: ML-DSA claims ----
+
+/// A level of ML-DSA and its verifier: the sizes of FIPS 204, the address, the limit that holds (the verifier's gas and the entry
+/// access of 100), and the other level's address and a limit that covers it.
+struct Lvl {
+    tag: &'static str,
+    own: Addr,
+    limit: u64,
+    pk_len: usize,
+    sig_len: usize,
+    other: Addr,
+    other_limit: u64,
+}
+
+const L65: Lvl = Lvl {
+    tag: "65",
+    own: V65,
+    limit: 66_300,
+    pk_len: 1952,
+    sig_len: 3309,
+    other: V87,
+    other_limit: 120_000,
+};
+
+const L87: Lvl = Lvl {
+    tag: "87",
+    own: V87,
+    limit: 112_700,
+    pk_len: 2592,
+    sig_len: 4627,
+    other: V65,
+    other_limit: 120_000,
+};
+
+enum Key {
+    K65(ml_dsa_65::MLDSA65SigningKey),
+    K87(ml_dsa_87::MLDSA87SigningKey),
+}
 
 struct Signer {
     pk: Vec<u8>,
-    sk: ml_dsa_65::MLDSA65SigningKey,
+    sk: Key,
 }
 
-fn signer(seed: u8) -> Signer {
-    let kp = ml_dsa_65::generate_key_pair([seed; 32]);
-    Signer {
-        pk: kp.verification_key.as_ref().to_vec(),
-        sk: kp.signing_key,
+fn signer(l: &Lvl, seed: u8) -> Signer {
+    if l.tag == "65" {
+        let kp = ml_dsa_65::generate_key_pair([seed; 32]);
+        Signer {
+            pk: kp.verification_key.as_ref().to_vec(),
+            sk: Key::K65(kp.signing_key),
+        }
+    } else {
+        let kp = ml_dsa_87::generate_key_pair([seed; 32]);
+        Signer {
+            pk: kp.verification_key.as_ref().to_vec(),
+            sk: Key::K87(kp.signing_key),
+        }
     }
 }
 
 impl Signer {
     fn sign(&self, msg: &[u8]) -> Vec<u8> {
-        ml_dsa_65::sign(&self.sk, msg, b"", [7u8; 32])
-            .expect("sign")
-            .as_ref()
-            .to_vec()
+        match &self.sk {
+            Key::K65(k) => ml_dsa_65::sign(k, msg, b"", [7u8; 32])
+                .expect("sign")
+                .as_ref()
+                .to_vec(),
+            Key::K87(k) => ml_dsa_87::sign(k, msg, b"", [7u8; 32])
+                .expect("sign")
+                .as_ref()
+                .to_vec(),
+        }
     }
     fn key_hash(&self) -> [u8; 32] {
         keccak(&[&self.pk])
@@ -1518,10 +1570,10 @@ fn claim_tx(verifier: Addr, limit: u64, data: &[u8]) -> T {
 
 /// A valid proof's data for this verifier and limit: the hash does not cover the proof bytes, so
 /// it is taken with a placeholder proof of the same length.
-fn signed_data(s: &Signer, verifier: Addr, limit: u64) -> Vec<u8> {
+fn signed_data(l: &Lvl, s: &Signer, verifier: Addr, limit: u64) -> Vec<u8> {
     let mut d = s.key_hash().to_vec();
     d.extend_from_slice(&[0; 32]);
-    d.extend_from_slice(&vec![0u8; 5261]);
+    d.extend_from_slice(&vec![0u8; l.pk_len + l.sig_len]);
     let sig = sig_hash(&claim_tx(verifier, limit, &d));
     let mut d = s.key_hash().to_vec();
     d.extend_from_slice(&[0; 32]);
@@ -1530,9 +1582,11 @@ fn signed_data(s: &Signer, verifier: Addr, limit: u64) -> Vec<u8> {
     d
 }
 
-fn section_claims() -> String {
-    let s = signer(1);
-    let other = signer(2);
+/// The claims of one level, with real signatures: the 65 level's names and cases are those of the first file.
+fn section_claims(l: &Lvl) -> String {
+    let s = signer(l, 1);
+    let other = signer(l, 2);
+    let (tag, own, limit) = (l.tag, l.own, l.limit);
     let mut cases = vec![];
     let mut add = |name: &str, rule: &str, t: &T, expect: &str| {
         cases.push(j_obj(&[
@@ -1543,69 +1597,69 @@ fn section_claims() -> String {
             ("expect", j_str(expect)),
         ]));
     };
-    let valid = signed_data(&s, V65, 66_300);
+    let valid = signed_data(l, &s, own, limit);
     add(
-        "c16-65-valid",
+        &format!("c16-{tag}-valid"),
         "C16",
-        &claim_tx(V65, 66_300, &valid),
+        &claim_tx(own, limit, &valid),
         "Holds",
     );
     add(
-        "c16-65-gas-exact",
+        &format!("c16-{tag}-gas-exact"),
         "C16",
-        &claim_tx(V65, 66_300, &valid),
+        &claim_tx(own, limit, &valid),
         "Holds",
     );
-    for limit in [66_299u64, 100] {
-        let d = signed_data(&s, V65, limit);
+    for short in [limit - 1, 100] {
+        let d = signed_data(l, &s, own, short);
         add(
-            &format!("c16-65-gas-short-{limit}"),
+            &format!("c16-{tag}-gas-short-{short}"),
             "C16",
-            &claim_tx(V65, limit, &d),
+            &claim_tx(own, short, &d),
             "Fails",
         );
     }
-    let d = signed_data(&s, V65, 1_000_000);
+    let d = signed_data(l, &s, own, 1_000_000);
     add(
-        "c16-65-gas-plenty",
+        &format!("c16-{tag}-gas-plenty"),
         "C16",
-        &claim_tx(V65, 1_000_000, &d),
+        &claim_tx(own, 1_000_000, &d),
         "Holds",
     );
     let mut d = valid.clone();
     d[0] ^= 1;
     add(
-        "c16-65-wrong-key-hash",
+        &format!("c16-{tag}-wrong-key-hash"),
         "C16",
-        &claim_tx(V65, 66_300, &d),
+        &claim_tx(own, limit, &d),
         "Fails",
     );
     let mut d = valid.clone();
     d[..32].copy_from_slice(&other.key_hash());
     add(
-        "c16-65-other-signers-key-hash",
+        &format!("c16-{tag}-other-signers-key-hash"),
         "C16",
-        &claim_tx(V65, 66_300, &d),
+        &claim_tx(own, limit, &d),
         "Fails",
     );
     add(
-        "c16-65-short-proof",
+        &format!("c16-{tag}-short-proof"),
         "C16",
-        &claim_tx(V65, 66_300, &valid[..valid.len() - 1]),
+        &claim_tx(own, limit, &valid[..valid.len() - 1]),
         "Fails",
     );
     let mut d = valid.clone();
     d.push(0);
     add(
-        "c16-65-long-proof",
+        &format!("c16-{tag}-long-proof"),
         "C16",
-        &claim_tx(V65, 66_300, &d),
+        &claim_tx(own, limit, &d),
         "Fails",
     );
     add(
-        "c16-65-no-proof",
+        &format!("c16-{tag}-no-proof"),
         "C16",
-        &claim_tx(V65, 66_300, &valid[..64]),
+        &claim_tx(own, limit, &valid[..64]),
         "Fails",
     );
     // an explicit message the signature is not over, and one it is over
@@ -1615,9 +1669,9 @@ fn section_claims() -> String {
     d.extend_from_slice(&s.pk);
     d.extend_from_slice(&s.sign(&msg));
     add(
-        "c16-65-other-message",
+        &format!("c16-{tag}-other-message"),
         "C16",
-        &claim_tx(V65, 66_300, &d),
+        &claim_tx(own, limit, &d),
         "Fails",
     );
     let mut d = s.key_hash().to_vec();
@@ -1625,50 +1679,58 @@ fn section_claims() -> String {
     d.extend_from_slice(&s.pk);
     d.extend_from_slice(&s.sign(&msg));
     add(
-        "c16-65-explicit-message-signed",
+        &format!("c16-{tag}-explicit-message-signed"),
         "C16",
-        &claim_tx(V65, 66_300, &d),
+        &claim_tx(own, limit, &d),
         "Holds",
     );
     // the other level's address with this level's proof
     add(
-        "c16-65-other-level-proof",
+        &format!("c16-{tag}-other-level-proof"),
         "C16",
-        &claim_tx(V87, 120_000, &valid),
+        &claim_tx(l.other, l.other_limit, &valid),
         "Fails",
     );
-    for at in [64 + 1952, valid.len() - 1] {
+    for at in [64 + l.pk_len, valid.len() - 1] {
         let mut d = valid.clone();
         d[at] ^= 1;
         add(
-            &format!("c16-65-flipped-bit-sig-{at}"),
+            &format!("c16-{tag}-flipped-bit-sig-{at}"),
             "C16",
-            &claim_tx(V65, 66_300, &d),
+            &claim_tx(own, limit, &d),
             "Fails",
         );
     }
-    for at in [64, 64 + 1951] {
+    for at in [64, 64 + l.pk_len - 1] {
         let mut d = valid.clone();
         d[at] ^= 1;
         add(
-            &format!("c16-65-flipped-bit-key-{at}"),
+            &format!("c16-{tag}-flipped-bit-key-{at}"),
             "C16",
-            &claim_tx(V65, 66_300, &d),
+            &claim_tx(own, limit, &d),
             "Fails",
         );
     }
-    let mut t = claim_tx(V65, 66_300, &valid);
+    let mut t = claim_tx(own, limit, &valid);
     t.nonce += 1;
-    add("c16-a-signature-for-another-nonce", "C16", &t, "Fails");
+    add(
+        &format!("c16-a-{tag}-signature-for-another-nonce"),
+        "C16",
+        &t,
+        "Fails",
+    );
     for (name, target) in [
         ("a-contract", APP),
         ("0x81a1", verifier(0x81a1)),
-        ("a-precompile-address", verifier(0x13)),
+        (
+            "a-precompile-address",
+            verifier(if l.tag == "65" { 0x13 } else { 0x14 }),
+        ),
     ] {
         add(
-            &format!("c16-target-is-{name}"),
+            &format!("c16-{tag}-target-is-{name}"),
             "C16",
-            &claim_tx(target, 66_300, &valid),
+            &claim_tx(target, limit, &valid),
             "ContractVerifier",
         );
     }
@@ -1880,11 +1942,18 @@ fn section_ops() -> String {
 }
 
 fn main() {
-    let settings = "\"settings\": {\"time\": 0, \"base44\": 39168, \"base65\": 65720, \"perWord\": 42, \"mldsa65Gas\": 66200, \"mldsa87Gas\": 112600}";
-    // `claims` writes the ML-DSA-65 claims (real signatures, large); no argument writes the rest.
-    if std::env::args().nth(1).as_deref() == Some("claims") {
-        println!("{{\n  {settings},\n  \"claims\": {}\n}}", section_claims());
-        return;
+    let settings = "\"settings\": {\"time\": 0, \"base44\": 39168, \"base65\": 65720, \"perWord\": 42, \"time87\": 0, \"base87\": 112000, \"mldsa65Gas\": 66200, \"mldsa87Gas\": 112600}";
+    // `claims` writes the ML-DSA-65 claims and `claims87` the ML-DSA-87 claims (real signatures, large); no argument writes the rest.
+    match std::env::args().nth(1).as_deref() {
+        Some("claims") => {
+            println!("{{\n  {settings},\n  \"claims\": {}\n}}", section_claims(&L65));
+            return;
+        }
+        Some("claims87") => {
+            println!("{{\n  {settings},\n  \"claims\": {}\n}}", section_claims(&L87));
+            return;
+        }
+        _ => {}
     }
     println!("{{");
     println!("  {settings},");

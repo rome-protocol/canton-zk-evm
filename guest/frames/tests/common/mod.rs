@@ -35,6 +35,10 @@ pub fn mldsa() -> ostia_mldsa::Settings {
         base44: 39_168,
         base65: 65_720,
         per_word: 42,
+        l87: Some(ostia_mldsa::Level87 {
+            time87: 0,
+            base87: 112_000,
+        }),
     }
 }
 

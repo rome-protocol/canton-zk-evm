@@ -15,6 +15,10 @@ fn claims() -> Value {
     serde_json::from_str(include_str!("../vectors/claims65.json")).unwrap()
 }
 
+fn claims87() -> Value {
+    serde_json::from_str(include_str!("../vectors/claims87.json")).unwrap()
+}
+
 fn bytes(v: &Value) -> Vec<u8> {
     unhex(v.as_str().unwrap())
 }
@@ -37,6 +41,10 @@ fn rules_of(doc: &Value) -> Rules {
             base44: s["base44"].as_u64().unwrap(),
             base65: s["base65"].as_u64().unwrap(),
             per_word: s["perWord"].as_u64().unwrap(),
+            l87: Some(ostia_mldsa::Level87 {
+                time87: s["time87"].as_u64().unwrap(),
+                base87: s["base87"].as_u64().unwrap(),
+            }),
         },
     }
 }
@@ -435,6 +443,34 @@ fn claim_cases() {
             name(c)
         );
     }
+}
+
+#[test]
+fn claim87_cases() {
+    let doc = claims87();
+    let r = rules_of(&doc);
+    let cases = doc["claims"].as_array().unwrap();
+    assert!(cases.len() >= 15);
+    let mut held = 0;
+    for c in cases {
+        let raw = bytes(&c["tx"]);
+        let tx = decode(&raw).unwrap();
+        let sig = sig_hash(&tx, keccak).unwrap();
+        assert_eq!(sig, word(c["sigHash"].as_str().unwrap()), "{}", name(c));
+        let want = match c["expect"].as_str().unwrap() {
+            "Holds" => ProofEval::Holds,
+            "Fails" => ProofEval::Fails,
+            _ => ProofEval::ContractVerifier,
+        };
+        assert_eq!(
+            eval_proof_frame(&r, &tx, 0, &sig, keccak),
+            want,
+            "{}",
+            name(c)
+        );
+        held += usize::from(want == ProofEval::Holds);
+    }
+    assert!(held >= 3);
 }
 
 #[test]

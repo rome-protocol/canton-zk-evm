@@ -22,11 +22,11 @@ ostia-mldsa = { path = "../mldsa", default-features = false }
 # A range, not an exact pin, as in ostia-mldsa: each lock holds one exact serde_json.
 serde_json = { version = ">=1.0.154, <2", default-features = false, features = ["alloc"], optional = true }
 sha3 = { version = "=0.10.9", default-features = false, optional = true }
-libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa65"], optional = true }
+libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa65", "mldsa87"], optional = true }
 
 [dev-dependencies]
 sha3 = { version = "=0.10.9", default-features = false }
-libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa65"] }
+libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa65", "mldsa87"] }
 serde_json = { version = ">=1.0.154, <2", features = ["std"] }
 
 [[bin]]

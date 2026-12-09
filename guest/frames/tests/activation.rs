@@ -86,6 +86,14 @@ fn verifier_gas_follows_the_entry() {
 #[test]
 fn min_verifier_gas_of_the_live_settings() {
     assert_eq!(min_verifier_gas(Verifier::MlDsa65, &mldsa()), 66_158);
+    // 0x14's gas for the 7,251-byte input (112,000 + 42) plus the key's hash (30 + 6 * 81).
+    assert_eq!(min_verifier_gas(Verifier::MlDsa87, &mldsa()), 112_558);
+    // Settings with no ML-DSA-87: 0x14 costs u64::MAX, so no gas value covers it.
+    let no87 = ostia_mldsa::Settings {
+        l87: None,
+        ..mldsa()
+    };
+    assert_eq!(min_verifier_gas(Verifier::MlDsa87, &no87), u64::MAX);
 }
 
 #[cfg(feature = "config")]
@@ -197,6 +205,68 @@ mod config {
             ..mldsa()
         };
         assert!(settings_from_config(&good(), Some(&exact)).is_ok());
+    }
+
+    #[test]
+    fn needs_the_level_87_settings_and_their_time() {
+        // `ostiaMlDsa` with no `time87` and `base87`: the rule set needs both.
+        let no87 = ostia_mldsa::Settings {
+            l87: None,
+            ..mldsa()
+        };
+        assert_eq!(
+            settings_from_config(&good(), Some(&no87)),
+            Err(ConfigError::NeedsMlDsa)
+        );
+        let at = |time87| ostia_mldsa::Settings {
+            l87: Some(ostia_mldsa::Level87 {
+                time87,
+                base87: 112_000,
+            }),
+            ..mldsa()
+        };
+        assert_eq!(
+            settings_from_config(&good(), Some(&at(1001))),
+            Err(ConfigError::StartsBeforeTime87)
+        );
+        assert!(settings_from_config(&good(), Some(&at(1000))).is_ok());
+        // An entry that starts before `time` and one that starts before `time87` are told apart.
+        let both = ostia_mldsa::Settings {
+            time: 1001,
+            ..at(1001)
+        };
+        assert_eq!(
+            settings_from_config(&good(), Some(&both)),
+            Err(ConfigError::StartsBeforeMlDsaTime)
+        );
+    }
+
+    #[test]
+    fn the_87_gas_may_not_be_below_the_cost() {
+        let mut v = good();
+        v["ostiaFrames"][0]["mldsa87Gas"] = json!(112_557);
+        assert_eq!(read(&v), Err(ConfigError::Mldsa87GasBelowCost));
+        v["ostiaFrames"][0]["mldsa87Gas"] = json!(112_558);
+        assert!(read(&v).is_ok());
+        v["ostiaFrames"][0]["mldsa87Gas"] = json!(u64::MAX);
+        assert!(read(&v).is_ok());
+        // The 65 value is judged first, then the 87 value, each against its own cost.
+        v["ostiaFrames"][0]["mldsa87Gas"] = json!(0);
+        v["ostiaFrames"][0]["mldsa65Gas"] = json!(66_157);
+        assert_eq!(read(&v), Err(ConfigError::Mldsa65GasBelowCost));
+        // The base of the settings counts: a higher base87 raises the bar.
+        let high = ostia_mldsa::Settings {
+            l87: Some(ostia_mldsa::Level87 {
+                time87: 0,
+                base87: 120_000,
+            }),
+            time: 10,
+            ..mldsa()
+        };
+        assert_eq!(
+            settings_from_config(&good(), Some(&high)),
+            Err(ConfigError::Mldsa87GasBelowCost)
+        );
     }
 
     #[test]

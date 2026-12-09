@@ -75,6 +75,10 @@ mod tests {
         base44: 39_168,
         base65: 65_720,
         per_word: 42,
+        l87: Some(ostia_mldsa::Level87 {
+            time87: 10,
+            base87: 112_000,
+        }),
     };
     const E1: RuleEntry = RuleEntry {
         rev: 1,
@@ -111,5 +115,6 @@ mod tests {
     #[test]
     fn min_gas_of_the_live_settings() {
         assert_eq!(min_verifier_gas(Verifier::MlDsa65, &M), 66_158);
+        assert_eq!(min_verifier_gas(Verifier::MlDsa87, &M), 112_558);
     }
 }
