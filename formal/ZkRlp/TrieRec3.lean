@@ -251,7 +251,7 @@ theorem node_main {K : Type} {KI : Keccak K} {kc : List Nat → List Nat} {keys 
       try simp only [alloc.vec.Vec.index_slice_index]
       step with (alloc.vec.Vec.index_usize_spec keys i2 (by rw [hi2e]; exact hk0)) as ⟨vk, hvkk⟩
       have hvk0 : kk keys i0.val = bs vk.val := by
-        rw [hi2e] at hvkk
+        subst hi2e
         simp [kk, Kd, hvkk, List.getElem?_map, List.getElem?_eq_getElem hk0]
       have hvk : bs vk.val = KF i0.val := by rw [← hvk0, hk _ hmem0]
       have hvkl : vk.length = (KF i0.val).length := by
@@ -348,11 +348,14 @@ theorem node_main {K : Type} {KI : Keccak K} {kc : List Nat → List Nat} {keys 
         intro e he
         simp only [Ents, List.mem_map] at he
         obtain ⟨i, hi, rfl⟩ := he
-        exact hlong i hi
+        obtain ⟨a, ha, hai⟩ := hi
+        rw [← hai]
+        exact hlong _ (List.mem_map.mpr ⟨a, ha, rfl⟩)
       have hPb : bs (alloc.vec.Vec.deref slots1).val =
           (List.range 16).flatMap (slotOf kc F' depth.val (Ents KF VF (idxs.val.map (·.val)))) ++ enc (.str []) := by
-        rw [deref_val, hslots1, bs_append, List.range_eq_range']
-        simp [hslots, bs, alloc.vec.Vec.new, enc, encStr, lenHeader]
+        have hn : bs (alloc.vec.Vec.new Std.U8).val = [] := by simp [bs, alloc.vec.Vec.new]
+        rw [deref_val, hslots1, bs_append, hslots, hn, List.nil_append, List.range_eq_range']
+        simp [bs, enc, encStr, lenHeader]
       have hlen : (alloc.vec.Vec.deref slots1).length = (bs (alloc.vec.Vec.deref slots1).val).length := by simp [bs]
       rw [hLfull] at hPb hva
       rw [hLfull]
