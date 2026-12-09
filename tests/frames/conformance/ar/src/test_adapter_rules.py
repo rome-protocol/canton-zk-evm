@@ -415,6 +415,20 @@ def test_ar7_contract_sender(
     )
 
 
+@pytest.mark.exception_test
+def test_ar7_type2_from_contract(state_test: StateTestFiller, pre: Alloc) -> None:
+    """EIP-3607 still applies to every other type: a type 2 transaction from an account with code is invalid."""
+    sender = sender_of(pre)
+    target = pre.deploy_contract(code=Op.STOP)
+    tx = Transaction(
+        sender=sender,
+        to=target,
+        gas_limit=100_000,
+        error=TransactionException.SENDER_NOT_EOA,
+    )
+    state_test(pre=pre, tx=tx, post={sender: Account(nonce=0)})
+
+
 # ---- AR8: no native shortcut for the expiry verifier ----
 
 

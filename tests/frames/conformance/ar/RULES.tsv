@@ -12,3 +12,4 @@ test_ar13_approve_memory_gas	VerifyFailed
 test_ar14_claim	ClaimFailed
 test_ar14_eoa_verify_reverts	VerifyFailed
 test_ar11_entry_charge_oog	VerifyFailed
+test_ar7_type2_from_contract	SenderNotEoa
