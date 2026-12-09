@@ -47,3 +47,10 @@ condition = "AND"
 paths = ['''guest/frames/vectors/frames-model\.json''']
 regexTarget = "match"
 regexes = ['''^key":"[0-9a-f]{64}"$''']
+
+[[allowlists]]
+description = "A parameter id in a test of EELS that the port's patch shows (`eoa_key`, in a line of EELS's own source): the generic key rule takes it as a keyword and the text after it as the value, not a secret. Only that file and that exact match are allowed"
+condition = "AND"
+paths = ['''tests/frames/eels/patches/0004-tests\.patch''']
+regexTarget = "match"
+regexes = ['''^eoa_key", marks=pytest\.mark\.exception_test$''']
