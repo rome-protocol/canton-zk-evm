@@ -2,13 +2,14 @@
 // Copyright 2026 Rome Protocol
 //! Builds the prover input for one block, in the guest's own layout.
 //!
-//! Usage: cze-make-input <block> <witness.json> <genesis.json> <out.bin>
+//! Usage: cze-make-input <block> <witness.json> <genesis.json> <out.bin> [<slices-prefix>]
 //!
 //! `block` is the reply of `debug_getRawBlock` (the block's RLP, as `0x` and hex, or the bytes themselves): the same bytes the guest reads, so a block
 //! that holds a type `0x06` transaction goes through. A reply of `eth_getBlockByNumber` with full transactions (a JSON object) is still read, for a
 //! block of types 0 to 4. `witness.json` is the reply of `debug_executionWitness`, and the chain config is the `config` of `genesis.json`.
 //! The block is decoded as the guest decodes it (`Block<OstiaTx>`), each transaction is given its key (recovered for types 0 to 4, none for a frame
-//! transaction) and both parts are written with the guest crate's own types: nothing here knows another layout.
+//! transaction) and both parts are written with the guest crate's own types: nothing here knows another layout. With a fifth argument the two slices are also written as they are,
+//! `<prefix>.public` and `<prefix>.witness`: the bytes the guest reads from its stdin, which the native run of the guest (`guest-reth`'s example `native_run`) reads.
 use alloy_genesis::{ChainConfig, Genesis};
 use alloy_primitives::hex;
 use alloy_rlp::{Decodable, Encodable};
@@ -59,8 +60,14 @@ fn public_input(rlp: &[u8], chain_config: ChainConfig) -> Result<Vec<u8>> {
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [block, witness, genesis, out] = <[String; 4]>::try_from(args)
-        .map_err(|_| anyhow!("usage: cze-make-input <block> <witness.json> <genesis.json> <out.bin>"))?;
+    let usage = || anyhow!("usage: cze-make-input <block> <witness.json> <genesis.json> <out.bin> [<slices-prefix>]");
+    let (block, witness, genesis, out, slices) = match <[String; 5]>::try_from(args.clone()) {
+        Ok([a, b, c, d, e]) => (a, b, c, d, Some(e)),
+        Err(_) => {
+            let [a, b, c, d] = <[String; 4]>::try_from(args).map_err(|_| usage())?;
+            (a, b, c, d, None)
+        }
+    };
 
     let rlp = block_rlp(&std::fs::read(&block).with_context(|| block.clone())?).context("block")?;
     let witness: ExecutionWitness = serde_json::from_slice(&std::fs::read(&witness)?).context("witness.json")?;
@@ -72,6 +79,10 @@ fn main() -> Result<()> {
     stdin.write_slice(&public);
     stdin.write_slice(&witness);
     stdin.save(&PathBuf::from(&out))?;
+    if let Some(prefix) = slices {
+        std::fs::write(format!("{prefix}.public"), &public).with_context(|| format!("{prefix}.public"))?;
+        std::fs::write(format!("{prefix}.witness"), &witness).with_context(|| format!("{prefix}.witness"))?;
+    }
     Ok(())
 }
 

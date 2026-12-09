@@ -1,0 +1,313 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rome Protocol
+"""The parts of diff.py that need no node: the 0x14 caller on a tiny EVM, the plan, the comparison of the engines, the verdicts, the genesis and the report."""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(__file__))
+import diff  # noqa: E402
+
+pc = diff.pc
+ROOT = diff.ROOT
+
+
+def run_evm(code: bytes, calldata: bytes, call):
+    """A tiny EVM for the opcodes of the 0x14 caller. `call(addr, input)` answers success. Returns ("stop" | "revert", the calls made)."""
+    stack: list[int] = []
+    mem = bytearray(64 * 1024)
+    pc_ = 0
+    calls = []
+    jumpdests = {i for i, b in enumerate(code) if b == 0x5B}   # the caller's push data never holds 0x5b as an instruction we jump to; checked below
+    steps = 0
+    while True:
+        steps += 1
+        assert steps < 100_000, "runs away"
+        op = code[pc_]
+        pc_ += 1
+        if op == 0x5F:
+            stack.append(0)
+        elif op in (0x60, 0x61):
+            n = op - 0x5F
+            stack.append(int.from_bytes(code[pc_:pc_ + n], "big"))
+            pc_ += n
+        elif op == 0x35:
+            off = stack.pop()
+            stack.append(int.from_bytes(calldata[off:off + 32].ljust(32, b"\0"), "big"))
+        elif op == 0x5B:
+            pass
+        elif op == 0x80:
+            stack.append(stack[-1])
+        elif op == 0x90:
+            stack[-1], stack[-2] = stack[-2], stack[-1]
+        elif op == 0x15:
+            stack.append(int(stack.pop() == 0))
+        elif op == 0x03:
+            a, b = stack.pop(), stack.pop()
+            stack.append((a - b) % 2**256)
+        elif op == 0x57:
+            dest, cond = stack.pop(), stack.pop()
+            if cond:
+                assert dest in jumpdests and code[dest] == 0x5B, f"jump to {dest}, not a JUMPDEST"
+                pc_ = dest
+        elif op == 0x56:
+            dest = stack.pop()
+            assert code[dest] == 0x5B, f"jump to {dest}, not a JUMPDEST"
+            pc_ = dest
+        elif op == 0x39:
+            dest, off, size = stack.pop(), stack.pop(), stack.pop()
+            mem[dest:dest + size] = code[off:off + size].ljust(size, b"\0")
+        elif op == 0x5A:
+            stack.append(10**9)
+        elif op == 0xFA:
+            gas, addr, aoff, asize, roff, rsize = (stack.pop() for _ in range(6))
+            calls.append((addr, bytes(mem[aoff:aoff + asize])))
+            stack.append(int(call(addr, bytes(mem[aoff:aoff + asize]))))
+        elif op == 0x00:
+            return "stop", calls
+        elif op == 0xFD:
+            return "revert", calls
+        else:
+            raise AssertionError(f"opcode {op:#x} at {pc_ - 1}")
+
+
+class Call14Test(unittest.TestCase):
+    INPUT = bytes(range(256)) * 28 + b"\x07" * 83   # 7,251 bytes
+
+    def test_the_input_is_the_vectors_full_length(self):
+        vectors = json.loads((ROOT / "guest" / "mldsa" / "vectors" / "mldsa.json").read_text())
+        data, gas = diff.valid_14_input(vectors)
+        self.assertEqual(len(data), 7251)
+        self.assertGreater(gas, 100_000)
+        for addr, size in diff.FULL_INPUT.items():
+            self.assertEqual(len(bytes.fromhex(diff.known_answer(vectors, addr, True)["input"])), size)
+            self.assertTrue(diff.known_answer(vectors, addr, False)["output"].endswith("0"))
+
+    def test_n_calls_to_0x14_each_with_the_whole_input(self):
+        code = diff.call14_loop(self.INPUT)
+        for n in (0, 1, 5):
+            how, calls = run_evm(code, n.to_bytes(32, "big"), lambda a, d: True)
+            self.assertEqual(how, "stop")
+            self.assertEqual(calls, [(0x14, self.INPUT)] * n)
+
+    def test_a_failed_call_reverts(self):
+        how, calls = run_evm(diff.call14_loop(self.INPUT), (3).to_bytes(32, "big"), lambda a, d: False)
+        self.assertEqual(how, "revert")
+        self.assertEqual(len(calls), 1)
+
+    def test_the_code_is_small_and_the_input_follows_it(self):
+        code = diff.call14_loop(self.INPUT)
+        self.assertTrue(code.endswith(self.INPUT))
+        self.assertLess(len(code), 24_576)      # EIP-170
+        self.assertLess(len(code) - len(self.INPUT), 64)
+
+    def test_how_many_calls_fit(self):
+        self.assertEqual(diff.calls_for(16_000_000, 113_000, 27_000), 141)
+        self.assertEqual(diff.calls_for(1_000, 113_000, 27_000), 0)
+
+
+def fake_corpus(directory: Path) -> dict:
+    """A corpus of the shape the Rust test writes, with the blocks the plan reads and a few transactions each."""
+    (directory / "blocks").mkdir(parents=True)
+    ids = [("ci-01-first-send", "ci"), ("ci-02-self-paid", "ci"), ("ci-07-refused-cases", "ci"), ("gen-000", "gen"), ("load65-000", "load65"), ("load65-001", "load65"),
+           ("load87-000", "load87"), ("mixed-000", "mixed"), ("cut65-000", "cut65"), ("cutmixed-000", "cutmixed"), ("after-cut-000", "after")]
+    entries = []
+    for id_, cls in ids:
+        txs = [{"label": f"{id_}-{i}", "raw": f"0x06{i:02x}{len(id_):02x}", "hash": f"0x{i:064x}", "sender": f"0x{i:040x}", "included": True, "succeeds": True} for i in range(3)]
+        if id_ == "ci-07-refused-cases":
+            txs[2]["included"] = False
+        (directory / "blocks" / f"{id_}.json").write_text(json.dumps({"id": id_, "txs": txs}))
+        entries.append({"id": id_, "class": cls, "mode": "list" if id_ == "ci-07-refused-cases" else "pool", "txs": 3, "file": f"blocks/{id_}.json"})
+    corpus = {"chainId": 770101, "gasLimit": 30_000_000, "times": {"mldsa": 1000, "mldsa87": 2000, "frames": 3000}, "alloc": {"aa" * 20: {"balance": "0x1"}}, "blocks": entries}
+    (directory / "corpus.json").write_text(json.dumps(corpus))
+    return diff.load_corpus(directory)
+
+
+class PlanTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.corpus = fake_corpus(Path(self.tmp.name))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_the_times_rise_and_the_phases_come_in_order(self):
+        blocks = diff.plan(self.corpus, 2, True)
+        times = [b["time"] for b in blocks]
+        self.assertEqual(times, sorted(set(times)))
+        phases = [b["phase"] for b in blocks]
+        self.assertEqual(phases, sorted(phases, key=["pre", "mldsa", "mldsa87", "preT", "from"].index))
+        t = self.corpus["times"]
+        self.assertTrue(all(b["time"] < t["mldsa"] for b in blocks if b["phase"] == "pre"))
+        self.assertTrue(all(t["mldsa"] <= b["time"] < t["mldsa87"] for b in blocks if b["phase"] == "mldsa"))
+        self.assertTrue(all(b["time"] < t["frames"] for b in blocks if b["phase"] in ("mldsa87", "preT")) and all(b["time"] >= t["frames"] for b in blocks if b["phase"] == "from"))
+
+    def test_a_frame_transaction_is_offered_before_its_time_and_left_out_then_sent_at_it(self):
+        blocks = {b["id"]: b for b in diff.plan(self.corpus, 0, False)}
+        before = blocks["frames-before-t"]
+        self.assertEqual(before["mode"], "list")
+        self.assertTrue(all(not x["included"] for x in before["txs"]))
+        first = blocks["ci-01-first-send"]
+        self.assertEqual(first["time"], self.corpus["times"]["frames"])
+        self.assertEqual([x["raw"] for x in before["txs"]], [x["raw"] for x in first["txs"]])
+
+    def test_the_classes_of_the_load_run_and_the_cut(self):
+        blocks = diff.plan(self.corpus, 2, True)
+        ids = [b["id"] for b in blocks]
+        self.assertEqual([i for i in ids if i.startswith("load65")], ["load65-000", "load65-001"])
+        self.assertEqual(sum(1 for b in blocks if b["class"] == "call14"), 2)
+        # The cut blocks come last, in the builder's own call, and a block that shows the chain goes on follows the last of them.
+        self.assertEqual([b["id"] for b in blocks[-5:]], ["cut65-000", "cutmixed-000", "after-cut-000", "cut14-000", "after-cut14"])
+        self.assertTrue(all(b["mode"] == "list" for b in blocks if b["class"].startswith("cut")))
+        without = diff.plan(self.corpus, 2, False)
+        self.assertFalse(any(b["class"].startswith("cut") or b["class"] == "after" for b in without))
+
+    def test_the_older_types_ride_in_the_generated_blocks(self):
+        blocks = {b["id"]: b for b in diff.plan(self.corpus, 0, False)}
+        self.assertEqual(sum(1 for x in blocks["gen-000"]["txs"] if "stock" in x), 2)
+        self.assertTrue(any(x.get("stock") == "call14" for x in blocks["ci-02-self-paid"]["txs"]))
+
+
+class CompareTest(unittest.TestCase):
+    H = "0x" + "ab" * 32
+    HEADER = {"hash": H, "stateRoot": "0x" + "11" * 32, "receiptsRoot": "0x" + "22" * 32, "gasUsed": hex(1234)}
+    NATIVE = {"accepted": True, "hash": H, "validatedHash": H, "stateRoot": "0x" + "11" * 32, "receiptsRoot": "0x" + "22" * 32, "gasUsed": 1234}
+
+    def test_all_agree(self):
+        self.assertEqual(diff.compare(self.HEADER, self.NATIVE, {"hash": self.H, "verdict": "ok"}), [])
+
+    def test_each_difference_is_named(self):
+        for field, value, name in (("stateRoot", "0x" + "33" * 32, "state root"), ("receiptsRoot", "0x" + "33" * 32, "receipts root"), ("gasUsed", 1235, "gas used")):
+            why = diff.compare(self.HEADER, {**self.NATIVE, field: value}, {"hash": self.H, "verdict": "ok"})
+            self.assertEqual(why, [name])
+        self.assertTrue(diff.compare(self.HEADER, {**self.NATIVE, "accepted": False, "error": "x"}, {"hash": self.H, "verdict": "ok"}))
+        self.assertTrue(diff.compare(self.HEADER, None, {"hash": self.H, "verdict": "ok"}))
+
+    def test_the_emulator_must_commit_the_nodes_hash(self):
+        self.assertEqual(diff.compare(self.HEADER, self.NATIVE, {"hash": "0x" + "cd" * 32, "verdict": "ok"}), ["the emulator committed another block hash than the node's"])
+        self.assertTrue(diff.compare(self.HEADER, self.NATIVE, {"hash": None, "verdict": "ok"}))
+        self.assertEqual(diff.compare(self.HEADER, self.NATIVE, {"hash": None, "verdict": pc.GUEST}), ["the guest fails in the emulator"])
+
+    def test_the_committed_hash_is_a_256_byte_output_that_starts_with_the_byte_string(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "out"
+            f.write_bytes(bytes([0x20]) + bytes.fromhex("ab" * 32) + bytes(223))
+            self.assertEqual(diff.committed_hash(f), self.H)
+            f.write_bytes(bytes([0x21]) + bytes(255))
+            self.assertIsNone(diff.committed_hash(f))
+            f.write_bytes(b"short")
+            self.assertIsNone(diff.committed_hash(f))
+            self.assertIsNone(diff.committed_hash(Path(d) / "none"))
+
+
+class VerdictTest(unittest.TestCase):
+    def test_the_production_verdict_is_the_pre_checks_on_the_measured_numbers(self):
+        b = pc.Budgets()
+        # 28.8 G of cost is the budget: 120 s less the intercept of 15 s at 274,725,275 units a second.
+        edge = int((b.budget_seconds - b.cost_intercept) * b.cost_per_second)
+        under = pc.Verdict(pc.COST, steps=10, cost=edge - 1_000_000, predicted=b.predicted_seconds(edge - 1_000_000))
+        over = pc.Verdict(pc.COST, steps=10, cost=edge + 1_000_000, predicted=b.predicted_seconds(edge + 1_000_000))
+        steps = pc.Verdict(pc.OK, steps=b.max_steps + 1, cost=1, predicted=15.0)
+        self.assertAlmostEqual(edge / 1e9, 28.846, places=2)
+        self.assertEqual(diff.production_verdict(under, b), pc.OK)
+        self.assertEqual(diff.production_verdict(over, b), pc.COST)
+        self.assertEqual(diff.production_verdict(steps, b), pc.STEPS)
+        self.assertEqual(diff.production_verdict(pc.Verdict(pc.GUEST), b), pc.GUEST)
+
+    def test_lowered_budgets_cut_a_block_the_real_ones_keep(self):
+        b = pc.Budgets()
+        predicted = b.predicted_seconds(10_000_000_000)
+        low = diff.lowered(b, predicted)
+        self.assertLess(low.budget_seconds, predicted)
+        self.assertGreater(low.budget_seconds, b.cost_intercept)
+        self.assertEqual(low.cost_per_second, b.cost_per_second)
+
+    def test_the_select_of_the_producer_cuts_to_the_longest_prefix_that_fits(self):
+        # Each transaction costs 3 G, the budget fits 9: a block of 12 transactions is cut to 9, and the rest wait.
+        b = pc.Budgets()
+        items = [{"hash": str(i), "from": f"s{i}"} for i in range(12)]
+
+        def check(sub):
+            cost = 3_000_000_000 * len(sub)
+            p = b.predicted_seconds(cost * 1)
+            return pc.Verdict(pc.OK if p <= b.budget_seconds else pc.COST, cost=cost, predicted=p)
+        sel = pc.select(items, check, 64, dependents=lambda c, later: [t for t in later if t["from"] == c["from"]])
+        # 9 x 3 G = 27 G is 113 s, 10 x 3 G is 124 s: nine fit.
+        self.assertEqual(len(sel.kept), 9)
+        self.assertEqual(len(sel.waiting), 3)
+        self.assertEqual(sel.convicted, [])
+
+    def test_the_prefix_found_is_the_largest_that_fits(self):
+        items = list(range(40))
+        k, bad = pc.longest_prefix(len(items), lambda n: pc.Verdict(pc.OK if n <= 17 else pc.COST))
+        self.assertEqual(k, 17)
+        self.assertEqual(bad.verdict, pc.COST)
+
+
+class GenesisTest(unittest.TestCase):
+    def test_the_config_follows_the_prices(self):
+        prices = diff.prices_of(None)
+        times = {"mldsa": 1000, "mldsa87": 2000, "frames": 3000}
+        c = diff.config_fields(times, prices)
+        self.assertEqual(c["ostiaMlDsa"], {"time": 1000, "base44": 39168, "base65": 65720, "perWord": 42, "time87": 2000, "base87": 112000})
+        self.assertEqual(c["ostiaFrames"], [{"rev": 1, "time": 3000, "mldsa65Gas": 66200, "mldsa87Gas": 112600}])
+        self.assertNotIn("ostiaFrames", diff.config_fields(times, prices, frames=False))
+        moved = dict(prices, mldsa65Gas=70_000, base65=70_000)
+        self.assertEqual(diff.config_fields(times, moved)["ostiaFrames"][0]["mldsa65Gas"], 70_000)
+
+    def test_the_prices_file_is_the_live_settings(self):
+        fixture = json.loads((ROOT / "node" / "tests" / "frame-send.json").read_text())
+        p = diff.prices_of(None)
+        self.assertEqual((p["mldsa65Gas"], p["mldsa87Gas"]), (fixture["rule"]["mldsa65Gas"], fixture["rule"]["mldsa87Gas"]))
+        chain_py = (ROOT / "node" / "tests" / "chain.py").read_text()
+        self.assertIn('{"base44": %d, "base65": %d, "perWord": %d}' % (p["base44"], p["base65"], p["perWord"]), chain_py)
+        self.assertIn("BASE87 = %d" % p["base87"], chain_py)
+
+    def test_a_genesis_takes_the_corpus_and_refuses_a_collision_or_another_chain(self):
+        base = json.loads((ROOT / "network" / "genesis.json").read_text())
+        corpus = {"chainId": 770101, "gasLimit": 30_000_000, "times": {"mldsa": 1000, "mldsa87": 2000, "frames": 3000}, "alloc": {"e5" + "00" * 19: {"balance": "0x1"}}}
+        g = diff.make_genesis(base, corpus, {"ff" * 20: {"balance": "0x2"}}, diff.prices_of(None))
+        self.assertIn("ostiaFrames", g["config"])
+        self.assertEqual(len(g["alloc"]), len(base["alloc"]) + 2)
+        self.assertNotIn("ostiaMlDsa", base["config"])      # the base is not changed
+        with self.assertRaises(AssertionError):
+            diff.make_genesis(base, dict(corpus, chainId=1), {}, diff.prices_of(None))
+        clash = next(iter(base["alloc"]))
+        with self.assertRaises(AssertionError):
+            diff.make_genesis(base, corpus, {clash: {"balance": "0x1"}}, diff.prices_of(None))
+
+
+class InclusionTest(unittest.TestCase):
+    def txs(self):
+        return [{"raw": "0xAA", "included": True, "label": "a"}, {"raw": "0xbb", "included": False, "label": "b"}, {"raw": "0xcc", "included": True, "label": "c"}]
+
+    def test_the_block_holds_exactly_the_included_ones(self):
+        self.assertEqual(diff.compare_inclusion(self.txs(), {"transactions": ["0xaa", "0xcc"]}, True), [])
+        self.assertEqual(diff.compare_inclusion(self.txs(), {"transactions": ["0xcc", "0xaa"]}, False), [])
+
+    def test_order_matters_only_for_the_builders_list_call(self):
+        self.assertTrue(diff.compare_inclusion(self.txs(), {"transactions": ["0xcc", "0xaa"]}, True))
+
+    def test_a_refused_case_in_the_block_and_a_missing_one_are_named(self):
+        problems = diff.compare_inclusion(self.txs(), {"transactions": ["0xaa", "0xbb"]}, True)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("'c'", problems[0])
+        self.assertIn("'b'", problems[0])
+
+
+class ReportTest(unittest.TestCase):
+    def test_the_report_counts_agreement_and_names_a_disagreement(self):
+        rec = lambda i, cls, agree, cost: {"id": f"{cls}-{i}", "class": cls, "number": i, "agree": agree, "why": [] if agree else ["state root"], "txCount": 100, "gasUsed": 29_900_000,
+                                              "gasLimit": 30_000_000, "cost": cost, "steps": cost // 4, "predictedSeconds": 40.0, "unitsPerGas": 300.0, "verdict": "ok"}
+        text = diff.report([rec(1, "load65", True, 12_000_000_000), rec(2, "load65", True, 14_000_000_000), rec(3, "load87", False, 16_000_000_000)], pc.Budgets())
+        self.assertIn("the engines agree with the node on 2", text)
+        self.assertIn("load87-3 (block 3)", text)
+        self.assertIn("28.85 G", text)
+        self.assertIn("12.00 / 13.00 / 14.00", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

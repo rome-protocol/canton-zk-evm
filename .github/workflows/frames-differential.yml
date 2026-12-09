@@ -1,0 +1,29 @@
+name: frames-differential
+
+on:
+  pull_request:
+    paths: ["tests/frames/differential/**", "builder/precheck.py", "prover/make-block.py", "network/reth/**", "guest/mldsa/vectors/**", "PINS", ".github/workflows/frames-differential.yml"]
+  push:
+    branches: [main]
+    paths: ["tests/frames/differential/**", "builder/precheck.py", "prover/make-block.py", "network/reth/**", "guest/mldsa/vectors/**", "PINS", ".github/workflows/frames-differential.yml"]
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels the run of the one before it; runs of main, of a schedule and by hand are never cancelled (each has a group of its own).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # The scripts and the parts of the driver that need no node, no emulator and no GPU: the run itself is on the build machine.
+  static:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - run: shellcheck -x tests/frames/differential/run.sh tests/frames/differential/prove.sh tests/frames/differential/static.sh
+      - run: python3 -m py_compile tests/frames/differential/diff.py
+      - name: The driver's own tests (the 0x14 caller on a tiny EVM, the plan, the comparison of the engines, the verdicts, the genesis)
+        run: python3 -m unittest discover -s tests/frames/differential -p 'test_diff.py' -v
+      - name: The run starts a node only through launch.sh, and the command launch.sh builds for it has discovery off and no peers
+        run: tests/frames/differential/static.sh

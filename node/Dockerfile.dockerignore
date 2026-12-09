@@ -5,6 +5,8 @@
 !guest/frames
 !guest/frames-proved
 !prover/check-libcrux-portable.sh
+!accounts/test/vectors/frame-account.json
+!tests/frames/differential/prices.json
 node/target
 guest/mldsa/target
 guest/frames/target

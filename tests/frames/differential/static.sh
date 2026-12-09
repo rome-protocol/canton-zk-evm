@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rome Protocol
+# The differential run starts a node, so it carries the check of the flags: run.sh starts reth only through network/reth/launch.sh (which refuses a command line without
+# peer discovery off and no peers), follows every start with network/reth/check.sh, and the command that launch.sh builds for the environment run.sh gives it has discovery
+# off, no peers, no published p2p port and every published port on the loopback. No Docker needed: launch.sh's dry run prints the command.
+set -euo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$HERE/../../.." && pwd)
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+# 1. The script itself: nothing that starts a node or lets peers in, except launch.sh.
+for f in "$HERE/run.sh" "$HERE/prove.sh" "$HERE/diff.py"; do
+  if grep -nE 'docker run|reth node|--bootnodes|--trusted-peers|--max-peers|--network[ =]host|--net=host|30303|--privileged|--cap-add|publish-all' "$f" | grep -v '^[0-9]*:[[:space:]]*#'; then
+    fail "$f starts a node or opens it to peers by itself"
+  fi
+done
+grep -q 'network/reth/launch.sh' "$HERE/run.sh" || fail "run.sh does not start the node through launch.sh"
+grep -q 'network/reth/check.sh' "$HERE/run.sh" || fail "run.sh does not check the node with check.sh"
+# Every call of launch.sh is in the function that calls check.sh right after it.
+[ "$(grep -v '^[[:space:]]*#' "$HERE/run.sh" | grep -c 'network/reth/launch.sh')" = 1 ] || fail "run.sh must call launch.sh in one place, the launch function"
+grep -E '^[[:space:]]*launch\(\)' "$HERE/run.sh" | grep -q 'check.sh' || fail "the launch function of run.sh does not call check.sh"
+# The pool-less cases need no extra flag of the node: the run uses launch.sh's own command line, with no fee cap (the fee of a transaction of the last blocks is far above reth's default).
+grep -q 'CZE_RETH_TXFEECAP=0' "$HERE/run.sh" || fail "run.sh does not lift the fee cap"
+
+# 2. The command launch.sh builds for that environment.
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+mkdir "$WORK/bin"
+printf '#!/bin/sh\necho "docker was called" >&2\nexit 99\n' > "$WORK/bin/docker"
+chmod +x "$WORK/bin/docker"
+# shellcheck disable=SC1091
+. "$ROOT/PINS"
+out=$(PATH="$WORK/bin:$PATH" CZE_STATE_DIR="$WORK/state" CZE_PERSIST=1 CZE_RETH_TXFEECAP=0 RETH_CONTAINER=cze-reth-frames-diff RETH_HTTP_PORT=18945 RETH_WS_PORT=18946 RETH_ENGINE_PORT=18951 \
+  LAUNCH_DRY_RUN=1 "$ROOT/network/reth/launch.sh")
+for f in --disable-discovery "--nat none" "--max-outbound-peers 0" "--max-inbound-peers 0" "--addr 127.0.0.1" --ipcdisable "--rpc.txfeecap 0" "--builder.gaslimit $GAS_CAP" --testing.skip-invalid-transactions; do
+  grep -q -- " $f " <<<"$out " || fail "the node's command lacks $f"
+done
+while read -r p; do
+  [[ $p == 127.0.0.1:* ]] || fail "a port is published beyond the loopback: $p"
+done < <(grep -oE -- '-p [^ ]+' <<<"$out" | cut -d' ' -f2)
+! grep -q -- ':30303' <<<"$out" || fail "the p2p port is published"
+grep -q -- '-p 127.0.0.1:18945:8545' <<<"$out" || fail "the HTTP port is not the one run.sh uses"
+echo "static: ok"

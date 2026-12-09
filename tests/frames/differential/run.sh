@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rome Protocol
+# The differential run and the load run, on the build machine. See README.md.
+#
+#   tests/frames/differential/run.sh synthetic OUT    the corpus (the test account's CI cases, generated frame transactions, 100 load blocks and the pre-check's blocks) on the node image
+#   tests/frames/differential/run.sh real OUT         blocks of a scratch node that holds a copy of a chain's data (read-only calls): FRAMES_REAL_RPC (127.0.0.1), FRAMES_REAL_FROM,
+#                                                     FRAMES_REAL_TO, FRAMES_REAL_GENESIS (the genesis file of the chain) and FRAMES_REAL_FRAMES_TIME
+#
+# Environment:
+#   OSTIA_NODE_IMAGE   the node image under test (synthetic): a local tag or a digest
+#   FRAMES_PRICES      a prices file (default: prices.json here, today's); the final load run names the release prices
+#   FRAMES_LOAD_BLOCKS blocks of each load class (default 25), FRAMES_GEN_BLOCKS generated blocks (20), FRAMES_CALL14_BLOCKS blocks of direct calls to 0x14 (25)
+#   FRAMES_CUT=1       end the run with the pre-check's blocks (default 1); FRAMES_CUT_CONTROL=1 also cuts a candidate that is within the real budget, under a lowered one (default 1)
+#   PYTHON             a Python with eth-account and websockets (demo/requirements.txt)
+#   ZISK_DIR           the ZisK install (default ~/.zisk)
+#
+# The node is started only through network/reth/launch.sh, which always runs reth with peer discovery off and no peers (and refuses a command line that does not), and each start is
+# followed by network/reth/check.sh, which fails unless the running container has those flags and no peer, no UDP socket and no published p2p port.
+set -euo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$HERE/../../.." && pwd)
+# shellcheck disable=SC1091
+. "$ROOT/PINS"
+MODE=${1:?usage: run.sh synthetic|real OUT}
+OUT=$(mkdir -p "${2:?usage: run.sh synthetic|real OUT}" && cd "$2" && pwd)
+PY=${PYTHON:-python3}
+PRICES=${FRAMES_PRICES:-$HERE/prices.json}
+export ZISK_DIR=${ZISK_DIR:-$HOME/.zisk}
+export PATH=$ZISK_DIR/bin:$HOME/.cargo/bin:$PATH
+export LIBCRUX_DISABLE_SIMD128=1 LIBCRUX_DISABLE_SIMD256=1
+fail() { echo "FAIL: $*" >&2; exit 1; }
+step() { echo "--- $*"; }
+diffpy() { "$PY" "$HERE/diff.py" "$@"; }
+
+# The guest ELF for a genesis: one ELF for each chain config, because the program refuses any other (cze-rules).
+build_elf() { # GENESIS ELF
+  "$ROOT/prover/build-guest.sh" "$1" > "$2.build.txt" < /dev/null || { tail -n 20 "$2.build.txt" >&2; fail "the guest did not build for $1"; }
+  # shellcheck disable=SC1091
+  built=$(cd "$ROOT" && . prover/common.sh && . prover/guest-env.sh && echo "$GUEST_ELF")
+  cp "$built" "$2"
+  echo "guest ELF for $(basename "$(dirname "$1")")/$(basename "$1"): $(sha256sum "$2" | cut -d' ' -f1)"
+}
+
+case $MODE in
+  synthetic)
+    : "${OSTIA_NODE_IMAGE:?set OSTIA_NODE_IMAGE to the node image to test}"
+    LOAD=${FRAMES_LOAD_BLOCKS:-25}
+    step "the corpus: the transactions and the accounts, made by the node's own tests"
+    ( cd "$ROOT/node" && FRAMES_PRICES=$PRICES FRAMES_CORPUS_OUT=$OUT/corpus FRAMES_LOAD_BLOCKS=$LOAD FRAMES_GEN_BLOCKS=${FRAMES_GEN_BLOCKS:-20} \
+        cargo test --release --locked --test frames_corpus write_corpus -- --ignored --nocapture 2>&1 | tail -n 3 )
+    [ -s "$OUT/corpus/corpus.json" ] || fail "the corpus was not written"
+    step "the genesis"
+    diffpy genesis "$OUT/chain" --corpus "$OUT/corpus" --prices "$PRICES"
+    step "the guest ELF for that chain config"
+    build_elf "$OUT/chain/genesis.json" "$OUT/guest.elf"
+
+    export RETH_CONTAINER=${RETH_CONTAINER:-cze-reth-frames-diff}
+    export RETH_HTTP_PORT=${RETH_HTTP_PORT:-18945} RETH_WS_PORT=${RETH_WS_PORT:-18946} RETH_ENGINE_PORT=${RETH_ENGINE_PORT:-18951}
+    # No cap on what one transaction may pay: a full block raises the base fee by an eighth, so the fee of a transaction of the last blocks is far above reth's default cap.
+    export CZE_RETH_TXFEECAP=0
+    STATE=$OUT/state
+    WORK=$OUT/repo
+    cleanup() {
+      local status=$?
+      [ "$status" = 0 ] || docker logs --tail 40 "$RETH_CONTAINER" >&2 2>&1 || true
+      CZE_STATE_DIR=$STATE/reth "$WORK/network/reth/stop.sh" --wipe-persistent > /dev/null 2>&1 || true
+      return 0
+    }
+    trap cleanup EXIT
+    rm -rf "$WORK" "$STATE" "$OUT/blocks" "$OUT/prove"
+    mkdir -p "$WORK" "$STATE"
+    cp -R "$ROOT/network" "$ROOT/gateway" "$WORK/"
+    rm -rf "$WORK/gateway/tests"
+    sed -E "s|^RETH_IMAGE=.*|RETH_IMAGE=$OSTIA_NODE_IMAGE|" "$ROOT/PINS" > "$WORK/PINS"
+    grep -q "^RETH_IMAGE=$OSTIA_NODE_IMAGE\$" "$WORK/PINS" || fail "could not put the image into PINS"
+    cp "$OUT/chain/funding.key" "$STATE/funding.key"
+    wait_for_node() { for _ in $(seq 1 90); do curl -sf -H 'content-type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' "http://127.0.0.1:$RETH_HTTP_PORT" > /dev/null 2>&1 && return 0; sleep 1; done; fail "the node does not answer"; }
+    launch() { env CZE_STATE_DIR="$STATE/reth" CZE_PERSIST=1 "$@" "$WORK/network/reth/launch.sh" > /dev/null; wait_for_node; "$WORK/network/reth/check.sh" "$RETH_CONTAINER"; }
+
+    step "the node: first on the repository's own chain config, then on the config that has the two Ostia fields (the chain test's way)"
+    launch CZE_GENESIS_FILE="$OUT/chain/launch-genesis.json"
+    CZE_STATE_DIR=$STATE/reth "$WORK/network/reth/stop.sh" --keep-data
+    cp "$OUT/chain/genesis.json" "$STATE/reth/genesis.json"
+    launch CZE_RESUME=1
+    GENESIS_HASH=$(curl -sf -H 'content-type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"eth_getBlockByNumber","params":["0x0",false]}' "http://127.0.0.1:$RETH_HTTP_PORT" | jq -r .result.hash)
+    echo "genesis $GENESIS_HASH"
+
+    step "the blocks: built by the node, exported with their witnesses"
+    CUTFLAGS=()
+    if [ "${FRAMES_CUT:-1}" = 1 ]; then
+      CUTFLAGS=(--cut --genesis "$OUT/chain/genesis.json" --elf "$OUT/guest.elf")
+      [ "${FRAMES_CUT_CONTROL:-1}" = 1 ] && CUTFLAGS+=(--cut-control)
+    fi
+    diffpy run --state "$STATE" --corpus "$OUT/corpus" --out "$OUT" --load "${FRAMES_CALL14_BLOCKS:-25}" "${CUTFLAGS[@]}" | tee "$OUT/run.log"
+    CZE_STATE_DIR=$STATE/reth "$WORK/network/reth/stop.sh" --wipe-persistent
+    trap - EXIT
+
+    step "the check: the guest natively and in the emulator on every block"
+    diffpy check --out "$OUT" --genesis "$OUT/chain/genesis.json" --elf "$OUT/guest.elf" | tee "$OUT/check.log"
+    echo "report: $OUT/REPORT.md; inputs for the prover: $OUT/prove (tests/frames/differential/prove.sh)"
+    ;;
+  real)
+    : "${FRAMES_REAL_RPC:?the HTTP address of the scratch node (127.0.0.1)}" "${FRAMES_REAL_FROM:?first block}" "${FRAMES_REAL_TO:?last block}"
+    : "${FRAMES_REAL_GENESIS:?the genesis file of the chain}" "${FRAMES_REAL_FRAMES_TIME:?a time at or before the first block, for the run with the rule set started}"
+    step "the blocks (read-only calls to the scratch node)"
+    diffpy fetch --rpc "$FRAMES_REAL_RPC" --from "$FRAMES_REAL_FROM" --to "$FRAMES_REAL_TO" --out "$OUT"
+    diffpy real-genesis --genesis "$FRAMES_REAL_GENESIS" --out "$OUT" --prices "$PRICES" --frames-time "$FRAMES_REAL_FRAMES_TIME"
+    for variant in real-before-t real-from-t; do
+      step "the guest for $variant"
+      build_elf "$OUT/$variant/genesis.json" "$OUT/$variant/guest.elf"
+      mkdir -p "$OUT/$variant"
+      # Each variant checks the same exported blocks under its own chain config.
+      rm -rf "$OUT/$variant/blocks"
+      mkdir -p "$OUT/$variant/blocks"
+      for d in "$OUT"/blocks/*; do ln -s "$d" "$OUT/$variant/blocks/$(basename "$d")"; done
+      diffpy check --out "$OUT/$variant" --genesis "$OUT/$variant/genesis.json" --elf "$OUT/$variant/guest.elf" | tee "$OUT/$variant/check.log"
+    done
+    ;;
+  *) fail "usage: run.sh synthetic|real OUT" ;;
+esac
