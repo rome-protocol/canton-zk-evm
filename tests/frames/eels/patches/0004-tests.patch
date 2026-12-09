@@ -1,0 +1,2176 @@
+diff --git b/tests/ostia/eip8141_frame_transactions/account.py b/tests/ostia/eip8141_frame_transactions/account.py
+new file mode 100644
+index 0000000..283a442
+--- /dev/null
++++ b/tests/ostia/eip8141_frame_transactions/account.py
+@@ -0,0 +1,123 @@
++"""
++The sender of a frame transaction on Ostia (rule set 1), for these tests.
++
++The EIP's default code approves a `VERIFY` frame only when the transaction
++proves a secp256k1 claim, and rule set 1 has no secp256k1 verifier, so an
++account without code cannot approve. The tests use an account that
++approves on an ML-DSA claim instead (the test account of Ostia's
++`accounts/frames/`): its code is one straight line, with no jump and no
++revert path, because the framework prices a frame's `code` as the static
++sum of its opcodes.
++
++    APPROVE(0, 0, FRAMEPARAM(TXPARAM(0x0a), 0x06)
++                   * HASCLAIM(verifier, keccak256(public key), TXPARAM(0x08)))
++
++The scope is the scope the frame allows, times 1 if the transaction proves
++this account's ML-DSA claim over its signature hash. A second variant
++approves with no claim at all, for tests where an ML-DSA proof frame would
++change the rule under test (frame counts, gas, `prove_sender=False`).
++"""
++
++import hashlib
++import weakref
++from typing import Dict, Optional
++
++from execution_testing import (
++    EOA,
++    Address,
++    Alloc,
++    Bytecode,
++    MlDsa65Signer,
++    MlDsa87Signer,
++    Op,
++)
++from execution_testing.test_types.account_types import MlDsaSigner
++from execution_testing.test_types.transaction_types import ACCOUNT_CODE
++
++SIGNERS = {65: MlDsa65Signer, 87: MlDsa87Signer}
++VERIFIERS = {65: 0x7713, 87: 0x7714}
++
++_next_seed: Dict[int, int] = {}
++"""The index of the next sender's key, by the `id` of the test's `pre`."""
++
++
++def account_code(level: int, key_hash: bytes) -> Bytecode:
++    """
++    Return the code of the test account that approves on the claim
++    `(verifier of level, key_hash, signature hash)`.
++    """
++    return Op.APPROVE(
++        Op.PUSH0,
++        Op.PUSH0,
++        Op.MUL(
++            Op.FRAMEPARAM(Op.TXPARAM(0x0A), 0x06),
++            Op.HASCLAIM(
++                VERIFIERS[level], Op.PUSH32[key_hash], Op.TXPARAM(0x08)
++            ),
++        ),
++    )
++
++
++NO_CLAIM_CODE: Bytecode = Op.APPROVE(
++    Op.PUSH0, Op.PUSH0, Op.FRAMEPARAM(Op.TXPARAM(0x0A), 0x06)
++)
++"""The test account that approves the scope its frame allows, claim or not."""
++
++
++def new_signer(pre: Alloc, level: int = 65) -> MlDsaSigner:
++    """
++    Return a signer for the next sender of `pre`: the seeds are fixed, so a
++    test makes the same keys and signatures each run, and a signature is
++    cached across runs.
++    """
++    key = id(pre)
++    if key not in _next_seed:
++        # A `pre` is made for each test, and its `id` can be reused once the
++        # test is over: forget the count with it.
++        weakref.finalize(pre, _next_seed.pop, key, None)
++    index = _next_seed.get(key, 0)
++    _next_seed[key] = index + 1
++    seed = hashlib.sha256(
++        b"ostia-eip8141-sender" + bytes([level]) + index.to_bytes(4, "big")
++    ).digest()
++    return SIGNERS[level](seed)
++
++
++def ml_sender(
++    pre: Alloc,
++    amount: Optional[int] = None,
++    *,
++    level: int = 65,
++    no_claim: bool = False,
++    nonce: int = 0,
++) -> EOA:
++    """
++    Return a funded sender that approves on an ML-DSA claim (or, with
++    `no_claim`, on no claim), as a contract account in the pre-state with
++    nonce `nonce`. The transaction adds the leading proof frame for the
++    sender's signer, unless the frames hold a proof frame or the sender is
++    the no-claim account.
++
++    The module must carry `pytest.mark.pre_alloc_mutable`: a contract at
++    nonce 0 cannot exist on a live chain, so these tests cannot run through
++    EELS's execute mode, and the fixtures replay in an engine.
++    """
++    if no_claim:
++        code: Bytecode = NO_CLAIM_CODE
++        signer: Optional[MlDsaSigner] = None
++    else:
++        signer = new_signer(pre, level)
++        code = account_code(level, bytes(signer))
++    sender = pre.fund_eoa(amount=amount, code=code, nonce=nonce)
++    sender.proof_signer = signer  # type: ignore[attr-defined]
++    ACCOUNT_CODE[Address(sender)] = code
++    return sender
++
++
++def set_balance(pre: Alloc, account: Address, amount: int) -> None:
++    """
++    Set the balance of an account of `pre` that `ml_sender` made: `fund_address`
++    refuses an address that is already in the pre-state, and an account with
++    code is always in it.
++    """
++    pre[account] = pre[account].model_copy(update={"balance": amount})
+diff --git b/tests/ostia/eip8141_frame_transactions/conftest.py b/tests/ostia/eip8141_frame_transactions/conftest.py
+new file mode 100644
+index 0000000..d832adc
+--- /dev/null
++++ b/tests/ostia/eip8141_frame_transactions/conftest.py
+@@ -0,0 +1,17 @@
++"""Fixtures of the EIP-8141 frame transaction tests."""
++
++from typing import Iterator
++
++import pytest
++from execution_testing.test_types.transaction_types import ACCOUNT_CODE
++
++
++@pytest.fixture(autouse=True)
++def clear_account_code() -> Iterator[None]:
++    """
++    Forget the code of the ML-DSA accounts of the previous test: their
++    addresses are made again for each test, and name other accounts there.
++    """
++    ACCOUNT_CODE.clear()
++    yield
++    ACCOUNT_CODE.clear()
+diff --git a/tests/ostia/eip8141_frame_transactions/proof_helpers.py b/tests/ostia/eip8141_frame_transactions/proof_helpers.py
+index 5617d11..3c3ad4d 100644
+--- a/tests/ostia/eip8141_frame_transactions/proof_helpers.py
++++ b/tests/ostia/eip8141_frame_transactions/proof_helpers.py
+@@ -3,2 +3 @@
+-from itertools import count
+-from typing import Any, Optional, Tuple
++from typing import Any, Optional
+@@ -6 +4,0 @@ from typing import Any, Optional, Tuple
+-from cryptography.hazmat.primitives.asymmetric import ec
+@@ -13,0 +12,2 @@ from execution_testing import (
++    MlDsa65Signer,
++    MlDsa87Signer,
+@@ -17 +16,0 @@ from execution_testing import (
+-from spec256k1 import PrivateKey
+@@ -28,0 +28,12 @@ DIGEST = Hash(b"\x01" * 32)
++MLDSA65_SIGNER = MlDsa65Signer(b"\x11" * 32)
++"""The ML-DSA-65 key grown from the seed `0x11` repeated 32 times."""
++
++MLDSA87_SIGNER = MlDsa87Signer(b"\x11" * 32)
++"""The ML-DSA-87 key grown from the seed `0x11` repeated 32 times."""
++
++SIGNER_FOR_VERIFIER = {
++    Spec.MLDSA65_VERIFIER: MLDSA65_SIGNER,
++    Spec.MLDSA87_VERIFIER: MLDSA87_SIGNER,
++}
++"""The signer whose proofs the protocol verifier at each address accepts."""
++
+@@ -63 +74 @@ def protocol_verifier_proof(
+-    verifier: Address, secp256k1_signer: EOA, **overrides: Any
++    verifier: Address, sender: Optional[EOA] = None, **overrides: Any
+@@ -67,3 +78,3 @@ def protocol_verifier_proof(
+-    accepts: by `secp256k1_signer` for the secp256k1 verifier, and by the
+-    fixed key of these helpers for each other scheme. Keyword arguments
+-    are those of `Frame.proof`.
++    accepts, by the fixed ML-DSA key of these helpers for that level.
++    `sender` is accepted for the sake of callers that name it; keyword
++    arguments are those of `Frame.proof`.
+@@ -71,4 +82,2 @@ def protocol_verifier_proof(
+-    for signer in (secp256k1_signer, P256_SIGNER, LEANSPHINCS_KEY):
+-        if signer.proof_verifier == verifier:
+-            return Frame.proof(signer, **overrides)
+-    raise ValueError(f"no signer for the protocol verifier {verifier}")
++    del sender
++    return Frame.proof(SIGNER_FOR_VERIFIER[Address(verifier)], **overrides)
+diff --git a/tests/ostia/eip8141_frame_transactions/spec.py b/tests/ostia/eip8141_frame_transactions/spec.py
+index 0229c2e..bce376f 100644
+--- a/tests/ostia/eip8141_frame_transactions/spec.py
++++ b/tests/ostia/eip8141_frame_transactions/spec.py
+@@ -6,0 +7,2 @@ from execution_testing import (
++    MLDSA65_VERIFIER,
++    MLDSA87_VERIFIER,
+@@ -15 +17 @@ from execution_testing import (
+-from execution_testing.forks.forks.eips.bogota.eip_8141 import (
++from execution_testing.forks.forks.eips.ostia.eip_8141 import (
+@@ -29 +31 @@ ref_spec_8141 = ReferenceSpec(
+-    "EIPS/eip-8141.md", "c4c0e6c422e7b26ec80c61bb2e7549fa56c11f08"
++    "EIPS/eip-8141.md", "d44d2fd4d748a6b5620529e377349d865e9fc7f0"
+@@ -62,7 +64,16 @@ class Spec:
+-    PROOF_COMMIT_FLAG = FrameFlag.PROOF_COMMIT
+-    # Flag bit 4, the lowest reserved bit: no frame of any mode may set
+-    # it. It is no `FrameFlag` member, since it has no meaning.
+-    RESERVED_FLAG = 0x10
+-
+-    # Protocol verifiers, at the EIP's provisional devnet addresses,
+-    # and their fixed costs.
++    # Flag bit 3, the lowest reserved bit (the EIP's commit flag is gone at
++    # the pinned revision): no frame of any mode may set it. It is no
++    # `FrameFlag` member, since it has no meaning.
++    RESERVED_FLAG = 0x08
++
++    # Ostia's protocol verifiers (rule set 1) and their fixed costs.
++    MLDSA65_VERIFIER = MLDSA65_VERIFIER
++    MLDSA87_VERIFIER = MLDSA87_VERIFIER
++    MLDSA65_VERIFIER_GAS = 66_200
++    MLDSA87_VERIFIER_GAS = 112_600
++    MLDSA65_PROOF_LENGTH = 1952 + 3309
++    MLDSA87_PROOF_LENGTH = 2592 + 4627
++
++    # The EIP's own verifiers, at its provisional devnet addresses. They are
++    # not protocol verifiers on Ostia: the addresses are ordinary accounts
++    # with no code (AR14), so a claim to one never holds.
+@@ -109 +120 @@ class Spec:
+-    MAX_VERIFY_GAS = 100_000
++    MAX_VERIFY_GAS = 300_000
+diff --git a/tests/ostia/eip8141_frame_transactions/test_admission_validity.py b/tests/ostia/eip8141_frame_transactions/test_admission_validity.py
+index 988a38b..cb190d5 100644
+--- a/tests/ostia/eip8141_frame_transactions/test_admission_validity.py
++++ b/tests/ostia/eip8141_frame_transactions/test_admission_validity.py
+@@ -31,0 +32 @@ from execution_testing import (
++from .account import ml_sender
+@@ -37 +38,4 @@ REFERENCE_SPEC_VERSION = ref_spec_8141.version
+-pytestmark = pytest.mark.valid_from("Bogota")
++pytestmark = [
++    pytest.mark.valid_from("Ostia"),
++    pytest.mark.pre_alloc_mutable,
++]
+@@ -84 +88 @@ def test_admission_constraints(
+-    sender = pre.fund_eoa(amount=2**256 - 1)
++    sender = ml_sender(pre, amount=2**256 - 1)
+@@ -118 +122 @@ def test_nonce_at_maximum(
+-    sender = pre.fund_eoa(nonce=2**64 - 2)
++    sender = ml_sender(pre, nonce=2**64 - 2)
+@@ -152,7 +156,2 @@ CAPACITY_EXECUTION_GAS = 50_000
+-        pytest.param("state", 0, id="state_reservation_at_limit"),
+-        pytest.param(
+-            "state",
+-            1,
+-            id="state_reservation_above_limit",
+-            marks=pytest.mark.exception_test,
+-        ),
++        # Not carried: Ostia has one gas dimension (P1), so a frame's state
++        # budget must be zero and there is no state reservation.
+@@ -169,8 +168,6 @@ def test_block_capacity_reservations(
+-    Reserve a block's remaining capacity per gas dimension.
+-
+-    A frame transaction's explicit budgets make its reservations exact:
+-    the intrinsic cost plus the frames' execution budgets in the
+-    execution dimension, the frames' state budgets in the state
+-    dimension. A reservation at the block's gas limit is includable;
+-    one unit above leaves the transaction unincludable and the block
+-    invalid.
++    Reserve a block's remaining capacity.
++
++    A frame transaction's explicit budgets make its reservation exact: the
++    intrinsic cost plus the frames' execution budgets (one gas dimension,
++    P1). A reservation at the block's gas limit is includable; one unit
++    above leaves the transaction unincludable and the block invalid.
+@@ -188,6 +185,2 @@ def test_block_capacity_reservations(
+-    if dimension == "execution":
+-        execution_budget = BLOCK_GAS_LIMIT - intrinsic + excess
+-        state_budget = 0
+-    else:
+-        execution_budget = CAPACITY_EXECUTION_GAS
+-        state_budget = BLOCK_GAS_LIMIT + excess
++    assert dimension == "execution"
++    execution_budget = BLOCK_GAS_LIMIT - intrinsic + excess
+@@ -199,3 +192 @@ def test_block_capacity_reservations(
+-            Frame.verify(
+-                gas_limit=execution_budget, state_gas_limit=state_budget
+-            )
++            Frame.verify(gas_limit=execution_budget)
+diff --git a/tests/ostia/eip8141_frame_transactions/test_approval_edges.py b/tests/ostia/eip8141_frame_transactions/test_approval_edges.py
+index 7e8eebf..42c5c8f 100644
+--- a/tests/ostia/eip8141_frame_transactions/test_approval_edges.py
++++ b/tests/ostia/eip8141_frame_transactions/test_approval_edges.py
+@@ -18 +17,0 @@ from execution_testing import (
+-    CodeGasMeasure,
+@@ -37,0 +37 @@ from .proof_helpers import DIGEST
++from .account import ml_sender
+@@ -43 +43,4 @@ REFERENCE_SPEC_VERSION = ref_spec_8141.version
+-pytestmark = pytest.mark.valid_from("Bogota")
++pytestmark = [
++    pytest.mark.valid_from("Ostia"),
++    pytest.mark.pre_alloc_mutable,
++]
+@@ -210 +213 @@ def test_split_approval_order(
+-    payer = pre.fund_eoa(amount=FUNDS)
++    payer = ml_sender(pre, amount=FUNDS)
+@@ -264 +267 @@ def test_second_payment_approval_refused(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -285 +288 @@ def test_second_payment_approval_refused(
+-        first_payer = pre.fund_eoa(amount=FUNDS)
++        first_payer = ml_sender(pre, amount=FUNDS)
+@@ -348 +351 @@ def test_execution_approval_refused_once_granted(
+-    payer = pre.fund_eoa(amount=FUNDS)
++    payer = ml_sender(pre, amount=FUNDS)
+@@ -453 +456 @@ def test_scope_beyond_frame_flags_refused(
+-    payer = pre.fund_eoa(amount=FUNDS)
++    payer = ml_sender(pre, amount=FUNDS)
+@@ -550,2 +553,2 @@ def test_default_code_approval_refusals(
+-    sender = pre.fund_eoa()
+-    payer = pre.fund_eoa(amount=FUNDS)
++    sender = ml_sender(pre)
++    payer = ml_sender(pre, amount=FUNDS)
+@@ -610,2 +613,2 @@ def test_default_code_refuses_explicit_digest_proof(
+-    sender = pre.fund_eoa(amount=FUNDS)
+-    payer = pre.fund_eoa(amount=FUNDS)
++    sender = ml_sender(pre, amount=FUNDS)
++    payer = ml_sender(pre, amount=FUNDS)
+@@ -693,2 +696,2 @@ def test_default_code_claim_of_frame_target(
+-        "sender": pre.fund_eoa(amount=FUNDS),
+-        "payer": pre.fund_eoa(amount=FUNDS),
++        "sender": ml_sender(pre, amount=FUNDS),
++        "payer": ml_sender(pre, amount=FUNDS),
+@@ -898 +901 @@ def test_default_code_takes_data_outside_verify_frame(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -935,2 +938,2 @@ def test_max_cost_collected_at_payment_approval(
+-    sender = pre.fund_eoa()
+-    payer = pre.fund_eoa(amount=FUNDS)
++    sender = ml_sender(pre)
++    payer = ml_sender(pre, amount=FUNDS)
+diff --git a/tests/ostia/eip8141_frame_transactions/test_approve_balance.py b/tests/ostia/eip8141_frame_transactions/test_approve_balance.py
+index 546a05f..9562954 100644
+--- a/tests/ostia/eip8141_frame_transactions/test_approve_balance.py
++++ b/tests/ostia/eip8141_frame_transactions/test_approve_balance.py
+@@ -29,0 +30 @@ from .helpers import (
++from .account import ml_sender, set_balance
+@@ -35 +36,4 @@ REFERENCE_SPEC_VERSION = ref_spec_8141.version
+-pytestmark = pytest.mark.valid_from("Bogota")
++pytestmark = [
++    pytest.mark.valid_from("Ostia"),
++    pytest.mark.pre_alloc_mutable,
++]
+@@ -77 +81 @@ def test_sender_balance_covers_max_cost(
+-    sender = pre.fund_eoa(amount=0)
++    sender = ml_sender(pre, amount=0)
+@@ -98 +102 @@ def test_sender_balance_covers_max_cost(
+-    pre.fund_address(sender, max_cost + balance_delta)
++    set_balance(pre, sender, max_cost + balance_delta)
+@@ -115,2 +119,5 @@ def test_sender_balance_covers_max_cost(
+-        # The tip on the gas used fits in what `max_cost` leaves after the
+-        # base fee, so the payer pays both on every unit of gas used.
++        # The payer pays the base fee on every unit of gas used and the tip
++        # on as many as what `max_cost` leaves after the base fee covers: the
++        # calldata floor of the ML-DSA proof binds, so a partial tip cannot
++        # cover every unit.
++        gas_used = tx.frame_settlement(fork).payer_gas_used()
+@@ -119,2 +126,4 @@ def test_sender_balance_covers_max_cost(
+-            balance_change=-tx.frame_settlement(fork).payer_gas_used()
+-            * (BASE_FEE + priority_fee),
++            balance_change=-(
++                BASE_FEE * gas_used
++                + min(priority_fee * gas_used, max_cost - BASE_FEE * gas_used)
++            ),
+@@ -150,2 +159,2 @@ def test_payer_balance_covers_max_cost(
+-    sender = pre.fund_eoa()
+-    payer = pre.fund_eoa(amount=0)
++    sender = ml_sender(pre)
++    payer = ml_sender(pre, amount=0)
+@@ -159 +168 @@ def test_payer_balance_covers_max_cost(
+-    pre.fund_address(payer, max_cost + balance_delta)
++    set_balance(pre, payer, max_cost + balance_delta)
+@@ -214 +223 @@ def test_payment_approval_reads_balance_after_transfer(
+-    sender = pre.fund_eoa(amount=0)
++    sender = ml_sender(pre, amount=0)
+@@ -223 +232 @@ def test_payment_approval_reads_balance_after_transfer(
+-    pre.fund_address(sender, transfer_value + max_cost + balance_delta)
++    set_balance(pre, sender, transfer_value + max_cost + balance_delta)
+@@ -277,11 +286,7 @@ def test_payment_approval_reads_balance_after_top_up(
+-    sender = pre.fund_eoa()
+-    payer = pre.fund_eoa(amount=0)
+-    donor_code = (
+-        Op.CALL(address=payer, value=top_up, value_transfer=top_up > 0)
+-        + Op.STOP
+-    )
+-    donor = pre.deploy_contract(code=donor_code, balance=10**18)
+-    # A `CALL` with value adds the stipend to the gas it forwards. The
+-    # payer has no code, so all of it comes back to the donor's frame,
+-    # which therefore spends the stipend less than the `CALL` charges.
+-    stipend = fork.call_value_stipend() if top_up else 0
++    sender = ml_sender(pre)
++    payer = ml_sender(pre, amount=0)
++    # The payer is an account with code that approves, so a `CALL` with value
++    # would run that code and revert; `SELFDESTRUCT` moves the donor's whole
++    # balance to the payer without running its code.
++    donor_code = Op.SELFDESTRUCT(address=payer)
++    donor = pre.deploy_contract(code=donor_code, balance=top_up)
+@@ -294 +299 @@ def test_payment_approval_reads_balance_after_top_up(
+-            execution_gas=donor_code.execution_cost(fork) - stipend,
++            execution_gas=donor_code.execution_cost(fork),
+@@ -296 +301 @@ def test_payment_approval_reads_balance_after_top_up(
+-        # The donor's `CALL` has already accessed the payer.
++        # The donor's `SELFDESTRUCT` has already accessed the payer.
+@@ -300 +305 @@ def test_payment_approval_reads_balance_after_top_up(
+-    pre.fund_address(payer, max_cost - 1)
++    set_balance(pre, payer, max_cost - 1)
+diff --git a/tests/ostia/eip8141_frame_transactions/test_contract_deployment.py b/tests/ostia/eip8141_frame_transactions/test_contract_deployment.py
+index 7b871dc..62cefbd 100644
+--- a/tests/ostia/eip8141_frame_transactions/test_contract_deployment.py
++++ b/tests/ostia/eip8141_frame_transactions/test_contract_deployment.py
+@@ -29 +29 @@ from execution_testing.checklists import EIPChecklist
+-from execution_testing.forks import Bogota, TransitionFork
++from execution_testing.forks import Ostia, TransitionFork
+@@ -33,0 +34 @@ from .helpers import (
++from .account import ml_sender
+@@ -46 +47 @@ SLOT_EXECUTED = 0x01
+-    fork=Bogota,
++    fork=Ostia,
+@@ -68 +69 @@ def test_expiry_verifier_deployment(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+diff --git a/tests/ostia/eip8141_frame_transactions/test_expiry_verifier.py b/tests/ostia/eip8141_frame_transactions/test_expiry_verifier.py
+index d6aab5e..d826fbe 100644
+--- a/tests/ostia/eip8141_frame_transactions/test_expiry_verifier.py
++++ b/tests/ostia/eip8141_frame_transactions/test_expiry_verifier.py
+@@ -28,0 +29 @@ from .helpers import (
++from .account import ml_sender
+@@ -34 +35,4 @@ REFERENCE_SPEC_VERSION = ref_spec_8141.version
+-pytestmark = pytest.mark.valid_from("Bogota")
++pytestmark = [
++    pytest.mark.valid_from("Ostia"),
++    pytest.mark.pre_alloc_mutable,
++]
+@@ -72 +76 @@ def test_expiry_verifier_frame(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -114 +118 @@ def test_expiry_verifier_as_proof_verifier(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+diff --git a/tests/ostia/eip8141_frame_transactions/test_fee_budget.py b/tests/ostia/eip8141_frame_transactions/test_fee_budget.py
+index 9ce63fd..83f940a 100644
+--- a/tests/ostia/eip8141_frame_transactions/test_fee_budget.py
++++ b/tests/ostia/eip8141_frame_transactions/test_fee_budget.py
+@@ -36,0 +37 @@ from .helpers import (
++from .account import NO_CLAIM_CODE, ml_sender
+@@ -42 +43,4 @@ REFERENCE_SPEC_VERSION = ref_spec_8141.version
+-pytestmark = pytest.mark.valid_from("Bogota")
++pytestmark = [
++    pytest.mark.valid_from("Ostia"),
++    pytest.mark.pre_alloc_mutable,
++]
+@@ -50 +54 @@ PROBE_GAS = 100_000
+-PROBE_STATE_GAS = 1_000_000
++PROBE_STATE_GAS = 0  # one gas dimension (P1)
+@@ -74 +77,0 @@ def blob_versioned_hashes(count: int) -> List[Hash]:
+-        pytest.param(1, id="one_blob"),
+@@ -88 +91 @@ def test_max_fee_boundary(
+-    sender = pre.fund_eoa(amount=FUNDS)
++    sender = ml_sender(pre, amount=FUNDS)
+@@ -189 +192 @@ def test_escrow(
+-    sender = pre.fund_eoa(amount=FUNDS)
++    sender = ml_sender(pre, amount=FUNDS)
+@@ -254 +257,3 @@ def test_tip_settlement(
+-    sender = pre.fund_eoa(amount=FUNDS)
++    # The no-claim account: an ML-DSA proof lifts the calldata floor above
++    # this test's execution gas, and the unused gas would be absorbed by it.
++    sender = ml_sender(pre, amount=FUNDS, no_claim=True)
+@@ -262 +267,3 @@ def test_tip_settlement(
+-    verify_gas = fork.frame_entry_gas_calculator()(target_warm=True)
++    verify_gas = fork.frame_entry_gas_calculator()(
++        target_warm=True
++    ) + NO_CLAIM_CODE.execution_cost(fork)
+@@ -282 +289,2 @@ def test_tip_settlement(
+-    proof_gas = int(sent_frames[0].gas_limit)
++    assert len(sent_frames) == len(frames), "the no-claim sender has no proof"
++    proof_gas = 0
+@@ -335 +342,0 @@ def test_tip_settlement(
+-        pytest.param(1, id="one_blob"),
+@@ -350 +357 @@ def test_gasprice(
+-    sender = pre.fund_eoa(amount=FUNDS)
++    sender = ml_sender(pre, amount=FUNDS)
+diff --git a/tests/ostia/eip8141_frame_transactions/test_fork_transition.py b/tests/ostia/eip8141_frame_transactions/test_fork_transition.py
+index 4887549..a9ec435 100644
+--- a/tests/ostia/eip8141_frame_transactions/test_fork_transition.py
++++ b/tests/ostia/eip8141_frame_transactions/test_fork_transition.py
+@@ -12 +12 @@ The pre-fork blocks run under the `amsterdam` spec module, which has no
+-frame transactions, and the post-fork blocks under `bogota`, so the
++frame transactions, and the post-fork blocks under `ostia`, so the
+@@ -40,0 +41 @@ from .proof_helpers import DIGEST, protocol_verifier_proof
++from .account import ml_sender
+@@ -46 +47,4 @@ REFERENCE_SPEC_VERSION = ref_spec_8141.version
+-pytestmark = pytest.mark.valid_at_transition_to("Bogota")
++pytestmark = [
++    pytest.mark.valid_at_transition_to("Ostia"),
++    pytest.mark.pre_alloc_mutable,
++]
+@@ -87 +91 @@ def test_expiry_frame_in_first_post_fork_block(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -155 +159 @@ def test_protocol_verifier_address_across_the_fork(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+diff --git a/tests/ostia/eip8141_frame_transactions/test_frame_transactions.py b/tests/ostia/eip8141_frame_transactions/test_frame_transactions.py
+index 2bd00e2..374b38f 100644
+--- a/tests/ostia/eip8141_frame_transactions/test_frame_transactions.py
++++ b/tests/ostia/eip8141_frame_transactions/test_frame_transactions.py
+@@ -30,0 +31 @@ from execution_testing import (
++from .account import ml_sender
+@@ -36 +37,4 @@ REFERENCE_SPEC_VERSION = ref_spec_8141.version
+-pytestmark = pytest.mark.valid_from("Bogota")
++pytestmark = [
++    pytest.mark.valid_from("Ostia"),
++    pytest.mark.pre_alloc_mutable,
++]
+@@ -89,2 +93,2 @@ def test_eoa_paymaster(
+-    sender = pre.fund_eoa(amount=10**18)
+-    payer = pre.fund_eoa()
++    sender = ml_sender(pre, amount=10**18)
++    payer = ml_sender(pre)
+@@ -147 +151 @@ def test_atomic_batch_rollback(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -202 +206 @@ def test_sender_frame_before_approval(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -233 +237 @@ def test_verify_frame_reverts(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -569 +573 @@ def test_approve_payment_inside_staticcall(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -640 +644 @@ def test_refused_approval_reverts_only_its_call_frame(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -740 +744 @@ def test_refused_approval_charges_memory_expansion(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+diff --git a/tests/ostia/eip8141_frame_transactions/test_gas_settlement.py b/tests/ostia/eip8141_frame_transactions/test_gas_settlement.py
+index 69f7d32..8c10eb3 100644
+--- a/tests/ostia/eip8141_frame_transactions/test_gas_settlement.py
++++ b/tests/ostia/eip8141_frame_transactions/test_gas_settlement.py
+@@ -23 +22,0 @@ from execution_testing import (
+-    Conditional,
+@@ -26 +24,0 @@ from execution_testing import (
+-    FrameOutcome,
+@@ -35,0 +34 @@ from .helpers import (
++from .account import NO_CLAIM_CODE, ml_sender
+@@ -41 +40,4 @@ REFERENCE_SPEC_VERSION = ref_spec_8141.version
+-pytestmark = pytest.mark.valid_from("Bogota")
++pytestmark = [
++    pytest.mark.valid_from("Ostia"),
++    pytest.mark.pre_alloc_mutable,
++]
+@@ -73 +75 @@ written.
+-        pytest.param("eoa", id="eoa_sender"),
++        pytest.param("account", id="no_claim_account_sender"),
+@@ -88,7 +90,5 @@ def test_calldata_floor_with_state_gas(
+-    The floor is compared against the execution dimension alone, so a
+-    floor-bound transaction pays the floor plus its state gas in full:
+-    state growth never rides free under the data floor. The frame data
+-    is the fewest bytes that bind the floor, or one byte less in
+-    `below_floor`, where the execution dimension binds again. An EOA
+-    sender's signature bytes count toward the floor, while a contract
+-    sender carries none.
++    Ostia has one gas dimension, so the floor is compared against all the
++    gas the transaction spends. The frame data is the fewest bytes that
++    bind the floor, or one byte less in `below_floor`, where the execution
++    binds again. The account sender is the no-claim account, which carries
++    no proof.
+@@ -97,2 +97,4 @@ def test_calldata_floor_with_state_gas(
+-    if sender_kind == "eoa":
+-        sender = pre.fund_eoa()
++    if sender_kind == "account":
++        # The no-claim account: an ML-DSA proof alone lifts the floor above
++        # the execution gas, so no padding could leave it unbound.
++        sender = ml_sender(pre, no_claim=True)
+@@ -100,2 +102 @@ def test_calldata_floor_with_state_gas(
+-        # The default code approves without drawing execution gas.
+-        verify_code = Bytecode()
++        verify_code = NO_CLAIM_CODE
+@@ -172,2 +173,3 @@ def test_calldata_floor_with_state_gas(
+-        pytest.param("pre_refund", "below", id="floor_just_below_pre_refund"),
+-        pytest.param("pre_refund", "above", id="floor_just_above_pre_refund"),
++        # Not carried: the pre-refund boundary is EIP-7778's block accounting,
++        # which rule set 1 does not have (P4): the block counts what the
++        # payer is charged.
+@@ -193 +195 @@ def test_storage_refund_settlement(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre, no_claim=True)
+@@ -217 +219 @@ def test_storage_refund_settlement(
+-                Frame.verify(),
++                Frame.verify(code=NO_CLAIM_CODE),
+diff --git a/tests/ostia/eip8141_frame_transactions/test_hasclaim.py b/tests/ostia/eip8141_frame_transactions/test_hasclaim.py
+index 6011993..284f6fb 100644
+--- a/tests/ostia/eip8141_frame_transactions/test_hasclaim.py
++++ b/tests/ostia/eip8141_frame_transactions/test_hasclaim.py
+@@ -34,0 +35 @@ from .proof_helpers import DIGEST
++from .account import ml_sender
+@@ -40 +41,4 @@ REFERENCE_SPEC_VERSION = ref_spec_8141.version
+-pytestmark = pytest.mark.valid_from("Bogota")
++pytestmark = [
++    pytest.mark.valid_from("Ostia"),
++    pytest.mark.pre_alloc_mutable,
++]
+@@ -89,9 +93,9 @@ def explicit_claim(verifier: Address, key: Hash = KEY) -> Bytecode:
+-        # The sender's secp256k1 claim over the canonical signature hash.
+-        pytest.param("secp256k1", "sender", "sig_hash", True),
+-        pytest.param("secp256k1", "sender", "zero", False),
+-        pytest.param("secp256k1", "sender", "sig_hash_other_bit", False),
+-        pytest.param("secp256k1", "sender_other_bit", "sig_hash", False),
+-        pytest.param("secp256k1", "sender_bit_160", "sig_hash", False),
+-        pytest.param("secp256k1_other_bit", "sender", "sig_hash", False),
+-        pytest.param("secp256k1_bit_160", "sender", "sig_hash", False),
+-        pytest.param("secp256k1_bit_255", "sender", "sig_hash", False),
++        # The sender's ML-DSA-65 claim over the canonical signature hash.
++        pytest.param("mldsa65", "sender", "sig_hash", True),
++        pytest.param("mldsa65", "sender", "zero", False),
++        pytest.param("mldsa65", "sender", "sig_hash_other_bit", False),
++        pytest.param("mldsa65", "sender_other_bit", "sig_hash", False),
++        pytest.param("mldsa65", "sender_bit_160", "sig_hash", False),
++        pytest.param("mldsa65_other_bit", "sender", "sig_hash", False),
++        pytest.param("mldsa65_bit_160", "sender", "sig_hash", False),
++        pytest.param("mldsa65_bit_255", "sender", "sig_hash", False),
+@@ -108 +112 @@ def explicit_claim(verifier: Address, key: Hash = KEY) -> Bytecode:
+-        pytest.param("secp256k1", "key", "digest", False),
++        pytest.param("mldsa65", "key", "digest", False),
+@@ -112 +116 @@ def explicit_claim(verifier: Address, key: Hash = KEY) -> Bytecode:
+-        pytest.param("secp256k1", "other", "sig_hash", False),
++        pytest.param("mldsa65", "other", "sig_hash", False),
+@@ -132 +136 @@ def test_hasclaim_operands(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -135,2 +139,3 @@ def test_hasclaim_operands(
+-    secp256k1 = int.from_bytes(Spec.SECP256K1_VERIFIER, "big")
+-    sender_word = int.from_bytes(sender, "big")
++    mldsa65 = int.from_bytes(Spec.MLDSA65_VERIFIER, "big")
++    # The key of the sender's claims is the hash of its public key.
++    sender_word = int.from_bytes(bytes(sender.proof_signer), "big")
+@@ -139,4 +144,4 @@ def test_hasclaim_operands(
+-        "secp256k1": secp256k1,
+-        "secp256k1_other_bit": secp256k1 ^ 1,
+-        "secp256k1_bit_160": secp256k1 | 1 << 160,
+-        "secp256k1_bit_255": secp256k1 | 1 << 255,
++        "mldsa65": mldsa65,
++        "mldsa65_other_bit": mldsa65 ^ 1,
++        "mldsa65_bit_160": mldsa65 | 1 << 160,
++        "mldsa65_bit_255": mldsa65 | 1 << 255,
+@@ -146 +151 @@ def test_hasclaim_operands(
+-        "sender_bit_160": sender_word | 1 << 160,
++        "sender_bit_160": sender_word ^ 1 << 160,
+@@ -232 +237 @@ def test_hasclaim_gas(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -274 +279 @@ def test_hasclaim_stack(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -330 +335 @@ def claim_context_test(
+-        sender = pre.fund_eoa()
++        sender = ml_sender(pre)
+@@ -419 +424 @@ def test_hasclaim_in_initcode(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -463 +468 @@ def test_hasclaim_claim_set(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -536 +541 @@ def test_hasclaim_after_reverted_execution(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+diff --git a/tests/ostia/eip8141_frame_transactions/test_introspection.py b/tests/ostia/eip8141_frame_transactions/test_introspection.py
+index 02c4a64..95592e6 100644
+--- a/tests/ostia/eip8141_frame_transactions/test_introspection.py
++++ b/tests/ostia/eip8141_frame_transactions/test_introspection.py
+@@ -26,0 +27 @@ from execution_testing import (
++from .account import ml_sender
+@@ -32 +33,4 @@ REFERENCE_SPEC_VERSION = ref_spec_8141.version
+-pytestmark = pytest.mark.valid_from("Bogota")
++pytestmark = [
++    pytest.mark.valid_from("Ostia"),
++    pytest.mark.pre_alloc_mutable,
++]
+@@ -43 +47 @@ PROBE_FRAME_GAS = 500_000
+-PROBE_FRAME_STATE_GAS = 200_000
++PROBE_FRAME_STATE_GAS = 0  # one gas dimension (P1)
+@@ -99 +103 @@ def test_txparam(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -122 +126 @@ def test_txparam_sender_and_sig_hash(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -156 +160 @@ def test_txparam_state_gas_left(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -251 +255 @@ def test_frameparam(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -272 +276 @@ def test_frameparam_resolved_target(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -304 +308 @@ def test_frameparam_atomic_batch_set(
+-    frame targeting the sender trails the batch.
++    frame targeting the entry point trails the batch.
+@@ -306 +310 @@ def test_frameparam_atomic_batch_set(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -326 +330,2 @@ def test_frameparam_atomic_batch_set(
+-            Frame.default(),
++            # The sender's own code would run (and revert) with no scope.
++            Frame.default(target=Spec.ENTRY_POINT),
+@@ -358 +363 @@ def test_frameparam_gas_used(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -380,0 +386,2 @@ def test_frameparam_gas_used(
++            # The probe writes the state gas used, which is zero here (one
++            # gas dimension), so its own gas is not what its code prices.
+@@ -385,0 +393 @@ def test_frameparam_gas_used(
++                pin_gas=False,
+@@ -388 +396 @@ def test_frameparam_gas_used(
+-    ).resolve_frames(fork)
++    ).resolve_frames(fork, pin_total_gas=False)
+@@ -444 +452 @@ def test_frameparam_halts(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -514 +522 @@ def test_introspection_halts(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -556 +564 @@ def test_framedataload(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -577 +585 @@ def test_framedatacopy(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+diff --git b/tests/ostia/eip8141_frame_transactions/test_ostia_refusals.py b/tests/ostia/eip8141_frame_transactions/test_ostia_refusals.py
+new file mode 100644
+index 0000000..288ccb6
+--- /dev/null
++++ b/tests/ostia/eip8141_frame_transactions/test_ostia_refusals.py
+@@ -0,0 +1,399 @@
++"""
++The refusal tests of Ostia's rule set 1, each beside a valid twin.
++
++EELS expects one exception, `TYPE_6_INVALID_FRAME_EXECUTION`, for every frame
++failure. A refusal test whose sender proves with an ML-DSA key would still pass
++if the sender's own proof frame failed instead of the rule under test, so
++every case here is a parameter of one test whose other parameter is its twin:
++the same transaction with the rule met, which fills as valid. The twin is the
++evidence that it is the rule under test that refuses.
++
++- Group 2: a proof frame to an address of the EIP's three verifiers
++  (`0x81a1`, `0x81a2`, `0x81a3`), with the EIP's own valid proof: these
++  addresses are ordinary accounts in rule set 1, so the claim does not hold
++  (AR14).
++- Group 3: the EIP's default code approves a `VERIFY` frame only on a claim to
++  the secp256k1 verifier, so an account without code cannot approve, whether
++  it is the sender or a sponsor (`ar14-eoa-verify-reverts`).
++- The ML-DSA claim cases of each level: a wrong key hash, a short proof, an
++  overlong proof, too little gas, a claim over another message, and the other
++  level's proof.
++
++Group 4 (the canonical paymaster) is `test_reference_paymaster_pay_path` in
++`test_proof_accounts.py`. The addresses of the EIP's three verifiers are
++ordinary accounts in every other respect too (`ar14-call-empty`,
++`ar14-hasclaim-zero`, and a cold access): `test_eips_verifier_addresses_are_ordinary`.
++"""
++
++from typing import List
++
++import pytest
++from execution_testing import (
++    EOA,
++    Account,
++    Address,
++    Alloc,
++    Fork,
++    Frame,
++    Hash,
++    LeanSphincsKey,
++    MlDsa65Signer,
++    MlDsa87Signer,
++    Op,
++    P256Signer,
++    StateTestFiller,
++    Storage,
++    Transaction,
++)
++
++from .account import ml_sender
++from .proof_helpers import DIGEST
++from .spec import Spec, ref_spec_8141
++from .test_proof_frames import (
++    INVALID_EXECUTION,
++    PROTOCOL_VERIFIER_ENTRY_GAS,
++    body,
++    body_target,
++    expect_outcome,
++)
++
++REFERENCE_SPEC_GIT_PATH = ref_spec_8141.git_path
++REFERENCE_SPEC_VERSION = ref_spec_8141.version
++
++pytestmark = [
++    pytest.mark.valid_from("Ostia"),
++    pytest.mark.pre_alloc_mutable,
++]
++
++FUNDS = 10**18
++
++
++def eip_verifier_proof(verifier: str) -> Frame:
++    """
++    Return a proof frame in the EIP's own layout for one of its three
++    verifiers, which holds at the EIP's address when that address is a
++    protocol verifier: a secp256k1 signature, a P-256 signature, or a
++    leanSPHINCS one.
++    """
++    match verifier:
++        case "secp256k1":
++            return Frame.proof(EOA(key=0x2001), msg=DIGEST)
++        case "p256":
++            return Frame.proof(P256Signer(0x3001), msg=DIGEST)
++        case "leansphincs":
++            return Frame.proof(LeanSphincsKey(b"\x11" * 32), msg=DIGEST)
++        case _:
++            raise ValueError(verifier)
++
++
++@pytest.mark.parametrize(
++    "verifier",
++    [
++        pytest.param("mldsa65", id="mldsa65_valid_twin"),
++        pytest.param(
++            "secp256k1",
++            id="claim_to_0x81a1",
++            marks=pytest.mark.exception_test,
++        ),
++        pytest.param(
++            "p256", id="claim_to_0x81a2", marks=pytest.mark.exception_test
++        ),
++        pytest.param(
++            "leansphincs",
++            id="claim_to_0x81a3",
++            marks=pytest.mark.exception_test,
++        ),
++    ],
++)
++def test_claim_to_the_eips_verifiers(
++    state_test: StateTestFiller,
++    pre: Alloc,
++    fork: Fork,
++    verifier: str,
++) -> None:
++    """
++    Refuse a transaction with a proof frame to `0x81a1`, `0x81a2` or
++    `0x81a3`, each with the EIP's own valid proof: in rule set 1 these are
++    ordinary accounts with no code, so the default code runs and reverts
++    ("an account without code is not a verifier"), and the claim does not
++    hold. The twin proves the same claim with the ML-DSA-65 verifier at
++    `0x7713`.
++    """
++    sender = ml_sender(pre)
++    target = body_target(pre)
++    valid = verifier == "mldsa65"
++    proof = (
++        Frame.proof(MlDsa65Signer(b"\x22" * 32), msg=DIGEST)
++        if valid
++        else eip_verifier_proof(verifier)
++    )
++    tx = Transaction(
++        sender=sender,
++        frames=[Frame.proof(sender), proof, Frame.verify(), body(target)],
++        error=None if valid else INVALID_EXECUTION,
++    )
++    expect_outcome(state_test, pre, fork, sender, target, tx, valid)
++
++
++@pytest.mark.parametrize(
++    "case",
++    [
++        pytest.param("account_sender", id="account_sender_valid_twin"),
++        pytest.param(
++            "eoa_sender",
++            id="eoa_sender_default_code_reverts",
++            marks=pytest.mark.exception_test,
++        ),
++    ],
++)
++def test_eoa_verify_frame_reverts(
++    state_test: StateTestFiller,
++    pre: Alloc,
++    fork: Fork,
++    case: str,
++) -> None:
++    """
++    Refuse the `VERIFY` frame of an account without code (an EOA): the
++    default code approves only on a claim to the secp256k1 verifier, and in
++    rule set 1 no valid transaction proves one, so the frame reverts and the
++    transaction is invalid (`ar14-eoa-verify-reverts`). The twin sends the
++    same frames from an account that approves on an ML-DSA claim.
++    """
++    target = body_target(pre)
++    if case == "account_sender":
++        sender = ml_sender(pre, amount=FUNDS)
++        frames = [Frame.proof(sender), Frame.verify(), body(target)]
++    else:
++        # No proof frame: the proof frame to `0x81a1` would fail by itself
++        # (the test above), and here it is the `VERIFY` frame that must.
++        sender = pre.fund_eoa(amount=FUNDS)
++        frames = [Frame.verify(), body(target)]
++    tx = Transaction(
++        sender=sender,
++        frames=frames,
++        error=None if case == "account_sender" else INVALID_EXECUTION,
++    )
++    expect_outcome(
++        state_test, pre, fork, sender, target, tx, case == "account_sender"
++    )
++
++
++@pytest.mark.parametrize(
++    "payer_kind",
++    [
++        pytest.param("account_payer", id="account_payer_valid_twin"),
++        pytest.param(
++            "codeless_payer",
++            id="codeless_payer_default_code_reverts",
++            marks=pytest.mark.exception_test,
++        ),
++    ],
++)
++def test_codeless_sponsor_verify_frame_reverts(
++    state_test: StateTestFiller,
++    pre: Alloc,
++    fork: Fork,
++    payer_kind: str,
++) -> None:
++    """
++    Refuse a sponsor without code: its `VERIFY` frame runs the default code,
++    which reverts (`ar14-eoa-verify-reverts`). The twin has a sponsor that
++    approves payment on an ML-DSA claim.
++    """
++    sender = ml_sender(pre, amount=0)
++    valid = payer_kind == "account_payer"
++    payer = ml_sender(pre, amount=FUNDS) if valid else pre.fund_eoa(FUNDS)
++    target = body_target(pre)
++    tx = Transaction(
++        sender=sender,
++        frames=[
++            Frame.proof(sender),
++            *([Frame.proof(payer)] if valid else []),
++            Frame.verify(flags=Spec.APPROVE_EXECUTION),
++            Frame.verify(flags=Spec.APPROVE_PAYMENT, target=payer),
++            body(target),
++        ],
++        error=None if valid else INVALID_EXECUTION,
++    ).resolve_frames(fork, payer=payer)
++    post = {
++        sender: Account(nonce=1 if valid else 0),
++        target: Account(storage={1: 1} if valid else {}),
++    }
++    state_test(pre=pre, tx=tx, post=post)
++
++
++MLDSA = {
++    65: (MlDsa65Signer, Spec.MLDSA65_VERIFIER, Spec.MLDSA65_VERIFIER_GAS),
++    87: (MlDsa87Signer, Spec.MLDSA87_VERIFIER, Spec.MLDSA87_VERIFIER_GAS),
++}
++"""The signer, the verifier and the verifier's gas of each level."""
++
++
++def mldsa_claim_frame(level: int, case: str) -> Frame:
++    """
++    Return the proof frame of `case` for the verifier of `level`: the claim
++    of a fresh key over `DIGEST` with a valid proof, or the proof frame with
++    one thing wrong.
++    """
++    signer_class, verifier, gas = MLDSA[level]
++    signer = signer_class(bytes([level]) * 32)
++    proof = bytes(signer.sign_message(DIGEST))
++    key = bytes(signer)
++    msg = bytes(DIGEST)
++    gas_limit = PROTOCOL_VERIFIER_ENTRY_GAS + gas
++    match case:
++        case "valid":
++            pass
++        case "wrong_key_hash":
++            key = bytes(Hash(int.from_bytes(key, "big") ^ 1))
++        case "short_proof":
++            proof = proof[:-1]
++        case "overlong_proof":
++            proof = proof + b"\x00"
++        case "too_little_gas":
++            gas_limit -= 1
++        case "other_message":
++            msg = bytes(Hash(2))
++        case "other_levels_proof":
++            other_class, _, _ = MLDSA[152 - level]
++            other = other_class(bytes([152 - level]) * 32)
++            key = bytes(other)
++            proof = bytes(other.sign_message(DIGEST))
++        case _:
++            raise ValueError(case)
++    return Frame.proof(
++        key=key, msg=msg, proof=proof, target=verifier, gas_limit=gas_limit
++    )
++
++
++MLDSA_CASES: List[str] = [
++    "valid",
++    "wrong_key_hash",
++    "short_proof",
++    "overlong_proof",
++    "too_little_gas",
++    "other_message",
++    "other_levels_proof",
++]
++
++
++@pytest.mark.parametrize("level", [65, 87])
++@pytest.mark.parametrize(
++    "case",
++    [
++        pytest.param(
++            case,
++            id=case,
++            marks=()
++            if case == "valid"
++            else pytest.mark.exception_test,
++        )
++        for case in MLDSA_CASES
++    ],
++)
++def test_mldsa_claims(
++    state_test: StateTestFiller,
++    pre: Alloc,
++    fork: Fork,
++    level: int,
++    case: str,
++) -> None:
++    """
++    Prove a claim with the ML-DSA verifier of each level: a valid proof
++    holds (the twin of every other case), and a wrong key hash, a proof one
++    byte short or long, a budget one gas short of the warm access and the
++    verifier's cost, a claim over another message, and the other level's
++    proof each invalidate the transaction.
++    """
++    sender = ml_sender(pre)
++    target = body_target(pre)
++    valid = case == "valid"
++    tx = Transaction(
++        sender=sender,
++        frames=[
++            Frame.proof(sender),
++            mldsa_claim_frame(level, case),
++            Frame.verify(),
++            body(target),
++        ],
++        error=None if valid else INVALID_EXECUTION,
++    )
++    expect_outcome(state_test, pre, fork, sender, target, tx, valid)
++
++
++def test_no_claim_account_needs_no_proof(
++    state_test: StateTestFiller,
++    pre: Alloc,
++    fork: Fork,
++) -> None:
++    """
++    Send from the no-claim account, which approves the scope its frame
++    allows with no proof frame at all: the test-only variant of the test
++    account that the sources use where an ML-DSA proof would change the rule
++    under test.
++    """
++    sender = ml_sender(pre, amount=FUNDS, no_claim=True)
++    target = body_target(pre)
++    tx = Transaction(
++        sender=sender,
++        frames=[Frame.verify(), body(target)],
++    )
++    assert tx.frames is not None and len(tx.frames) == 2
++    expect_outcome(state_test, pre, fork, sender, target, tx, True)
++
++
++@pytest.mark.parametrize(
++    "address",
++    [
++        pytest.param(Spec.SECP256K1_VERIFIER, id="0x81a1"),
++        pytest.param(Spec.P256_VERIFIER, id="0x81a2"),
++        pytest.param(Spec.LEANSPHINCS_VERIFIER, id="0x81a3"),
++    ],
++)
++def test_eips_verifier_addresses_are_ordinary(
++    state_test: StateTestFiller,
++    pre: Alloc,
++    fork: Fork,
++    address: Address,
++) -> None:
++    """
++    Treat each address of the EIP's three verifiers as an account with no
++    code: a `CALL` to it succeeds with no data (the protocol verifiers of
++    rule set 1 are the ML-DSA ones), its code size is 0, and no claim to it
++    holds in a transaction that proves none (`ar14-call-empty` and
++    `ar14-hasclaim-zero`).
++    """
++    sender = ml_sender(pre)
++    storage = Storage()
++    code = (
++        Op.SSTORE(
++            storage.store_next(1, "call_succeeds"),
++            Op.CALL(gas=50_000, address=address),
++        )
++        + Op.SSTORE(
++            storage.store_next(0, "hasclaim"),
++            Op.HASCLAIM(address, 1, 2),
++        )
++        + Op.SSTORE(
++            storage.store_next(0, "code_size"),
++            # The call has accessed it: warm.
++            Op.EXTCODESIZE(address=address, address_warm=True),
++        )
++        + Op.STOP
++    )
++    caller = pre.deploy_contract(code=code, storage=storage.canary())
++    tx = Transaction(
++        sender=sender,
++        frames=[
++            Frame.proof(sender),
++            Frame.verify(),
++            # The writes replace canaries, which the frame's code does not
++            # price, so its gas is not pinned.
++            Frame.sender(target=caller, code=code, pin_gas=False),
++        ],
++    ).resolve_frames(fork, pin_total_gas=False)
++    state_test(
++        pre=pre,
++        tx=tx,
++        post={caller: Account(storage=storage)},
++    )
+diff --git a/tests/ostia/eip8141_frame_transactions/test_proof_accounts.py b/tests/ostia/eip8141_frame_transactions/test_proof_accounts.py
+index 8ce1980..053796d 100644
+--- a/tests/ostia/eip8141_frame_transactions/test_proof_accounts.py
++++ b/tests/ostia/eip8141_frame_transactions/test_proof_accounts.py
+@@ -9,2 +9,2 @@ bound to the account to attest it to a contract. The owner proves with any
+-verifier: the secp256k1, P-256 and leanSPHINCS protocol verifiers, or a
+-contract verifier.
++verifier: the ML-DSA-65 or ML-DSA-87 protocol verifier, or a contract
++verifier.
+@@ -32 +32,2 @@ from execution_testing import (
+-    LeanSphincsKey,
++    MlDsa65Signer,
++    MlDsa87Signer,
+@@ -34 +34,0 @@ from execution_testing import (
+-    P256Signer,
+@@ -41,0 +42 @@ from execution_testing import (
++from .account import ml_sender
+@@ -47 +48,4 @@ REFERENCE_SPEC_VERSION = ref_spec_8141.version
+-pytestmark = pytest.mark.valid_from("Bogota")
++pytestmark = [
++    pytest.mark.valid_from("Ostia"),
++    pytest.mark.pre_alloc_mutable,
++]
+@@ -82 +86 @@ A contract verifier of secp256k1 signatures: it accepts the proof
+-DEPLOY_GAS = dict(gas_limit=1_000_000, state_gas_limit=2_000_000)
++DEPLOY_GAS = dict(gas_limit=1_000_000)
+@@ -154 +158 @@ class Owner:
+-SCHEMES = ["secp256k1", "p256", "leansphincs", "contract"]
++SCHEMES = ["mldsa65", "mldsa87", "contract"]
+@@ -161,5 +165 @@ def make_owner(scheme: str, pre: Alloc, seed: int) -> Owner:
+-        case "secp256k1":
+-            return Owner(EOA(key=0x2000 + seed), Spec.SECP256K1_VERIFIER)
+-        case "p256":
+-            return Owner(P256Signer(0x3000 + seed), Spec.P256_VERIFIER)
+-        case "leansphincs":
++        case "mldsa65":
+@@ -167 +167,5 @@ def make_owner(scheme: str, pre: Alloc, seed: int) -> Owner:
+-                LeanSphincsKey(bytes([seed]) * 32), Spec.LEANSPHINCS_VERIFIER
++                MlDsa65Signer(bytes([seed]) * 32), Spec.MLDSA65_VERIFIER
++            )
++        case "mldsa87":
++            return Owner(
++                MlDsa87Signer(bytes([seed]) * 32), Spec.MLDSA87_VERIFIER
+@@ -289 +293 @@ def test_account_deploys_itself(
+-        payer = pre.fund_eoa()
++        payer = ml_sender(pre)
+@@ -298,0 +303 @@ def test_account_deploys_itself(
++        # The sender is a counterfactual address: fund it before it has code.
+@@ -331 +336 @@ def test_self_destructed_new_account_replays_its_transaction(
+-    owner = make_owner("secp256k1", pre, 1)
++    owner = make_owner("mldsa65", pre, 1)
+@@ -351 +356 @@ def test_self_destructed_new_account_replays_its_transaction(
+-    payer = pre.fund_eoa()
++    payer = ml_sender(pre)
+@@ -426 +431 @@ def test_account_rejects_other_claims(
+-            ("leansphincs", case)
++            ("mldsa87", case)
+@@ -483 +488 @@ def test_account_attests_hash(
+-    relayer = pre.fund_eoa()
++    relayer = ml_sender(pre)
+@@ -504 +509 @@ def test_account_attests_hash(
+-            "leansphincs", "eoa_key", marks=pytest.mark.exception_test
++            "mldsa65", "eoa_proof", marks=pytest.mark.exception_test
+@@ -519,3 +524,4 @@ def test_eoa_migrates_to_account(
+-    The delegated code, not the default code, runs the EOA's `VERIFY`
+-    frame: it approves the owner's claim, and rejects the EOA's own
+-    secp256k1 proof that the default code would have approved.
++    The delegated code runs the EOA's `VERIFY` frame: it approves the
++    owner's claim, and the EOA's own secp256k1 proof is no claim that holds
++    in rule set 1 (AR14: the EIP's secp256k1 verifier is no protocol
++    verifier here).
+@@ -615 +621 @@ def test_threshold_account_counts_signers(
+-        for scheme in ("secp256k1", "p256", "contract")
++        for scheme in ("mldsa65", "mldsa87", "contract")
+@@ -703 +709 @@ def pay_helper_initcode() -> Bytes:
+-def paymaster_code(pay_helper: Address) -> Bytecode:
++def paymaster_code(pay_helper: Address, verifier: Address) -> Bytecode:
+@@ -708 +714,3 @@ def paymaster_code(pay_helper: Address) -> Bytecode:
+-    `pay_helper` with the stored owner and the secp256k1 verifier.
++    `pay_helper` with the stored owner and the owner's verifier: the EIP's
++    secp256k1 verifier for the canonical paymaster, which Ostia's rule set 1
++    cannot satisfy, and an ML-DSA verifier for its twin.
+@@ -712 +720 @@ def paymaster_code(pay_helper: Address) -> Bytecode:
+-        + Op.MSTORE(32, Spec.SECP256K1_VERIFIER)
++        + Op.MSTORE(32, verifier)
+@@ -727,0 +736,5 @@ def paymaster_code(pay_helper: Address) -> Bytecode:
++        # The canonical paymaster approves payment only on its owner's
++        # secp256k1 claim, and no such claim holds in rule set 1: the proof
++        # frame to the EIP's verifier makes the transaction invalid (AR14).
++        pytest.param("canonical_secp256k1", marks=pytest.mark.exception_test),
++        # Its valid twin, the same paymaster code with an ML-DSA owner.
+@@ -744,2 +757,7 @@ def test_reference_paymaster_pay_path(
+-    paymaster, which approves payment on its owner's secp256k1 claim
+-    over the canonical signature hash and on nothing else.
++    paymaster, which approves payment on its owner's claim over the
++    canonical signature hash and on nothing else.
++
++    The canonical paymaster's claim is the secp256k1 one, which cannot hold
++    in rule set 1, so its `pay` frame never approves and the transaction is
++    invalid (`canonical_secp256k1`, beside its valid twin `owner_proof`: the
++    same code with an ML-DSA owner).
+@@ -751 +769,4 @@ def test_reference_paymaster_pay_path(
+-    owner = make_owner("secp256k1", pre, 1)
++    if case == "canonical_secp256k1":
++        owner = Owner(EOA(key=0x2001), Spec.SECP256K1_VERIFIER)
++    else:
++        owner = make_owner("mldsa65", pre, 1)
+@@ -758 +779 @@ def test_reference_paymaster_pay_path(
+-        paymaster_code(pay_helper),
++        paymaster_code(pay_helper, owner.verifier),
+@@ -762 +783 @@ def test_reference_paymaster_pay_path(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -768 +789 @@ def test_reference_paymaster_pay_path(
+-        case "owner_proof":
++        case "owner_proof" | "canonical_secp256k1":
+@@ -773 +794 @@ def test_reference_paymaster_pay_path(
+-            owner_proofs = [make_owner("secp256k1", pre, 2).proof()]
++            owner_proofs = [make_owner("mldsa65", pre, 2).proof()]
+@@ -783 +804 @@ def test_reference_paymaster_pay_path(
+-                + bytes(Hash(Spec.SECP256K1_VERIFIER, left_padding=True)),
++                + bytes(Hash(owner.verifier, left_padding=True)),
+diff --git a/tests/ostia/eip8141_frame_transactions/test_proof_frames.py b/tests/ostia/eip8141_frame_transactions/test_proof_frames.py
+index d28d6cc..cebd40a 100644
+--- a/tests/ostia/eip8141_frame_transactions/test_proof_frames.py
++++ b/tests/ostia/eip8141_frame_transactions/test_proof_frames.py
+@@ -51,5 +50,0 @@ from .proof_helpers import (
+-    LEANSPHINCS_PUBLIC_KEY,
+-    LEANSPHINCS_SIGNATURE,
+-    P256_QY,
+-    P256_S,
+-    P256_SIGNATURE,
+@@ -57,7 +51,0 @@ from .proof_helpers import (
+-    SECP256K1_NON_RESIDUE_R,
+-    SECP256K1N,
+-    SECP256R1N,
+-    SECP256R1P,
+-    high_s_complement,
+-    p256_digest_proof,
+-    p256_half_order_proof,
+@@ -64,0 +53 @@ from .proof_helpers import (
++    SIGNER_FOR_VERIFIER,
+@@ -66,3 +54,0 @@ from .proof_helpers import (
+-    secp256k1_half_order_proof,
+-    secp256k1_proof_with_nonce,
+-    tampered_secp256k1,
+@@ -69,0 +56 @@ from .proof_helpers import (
++from .account import ml_sender
+@@ -75 +62,4 @@ REFERENCE_SPEC_VERSION = ref_spec_8141.version
+-pytestmark = pytest.mark.valid_from("Bogota")
++pytestmark = [
++    pytest.mark.valid_from("Ostia"),
++    pytest.mark.pre_alloc_mutable,
++]
+@@ -90,3 +80,2 @@ VERIFIER_GAS: Dict[Address, int] = {
+-    Spec.SECP256K1_VERIFIER: Spec.SECP256K1_VERIFIER_GAS,
+-    Spec.P256_VERIFIER: Spec.P256_VERIFIER_GAS,
+-    Spec.LEANSPHINCS_VERIFIER: Spec.LEANSPHINCS_VERIFIER_GAS,
++    Spec.MLDSA65_VERIFIER: Spec.MLDSA65_VERIFIER_GAS,
++    Spec.MLDSA87_VERIFIER: Spec.MLDSA87_VERIFIER_GAS,
+@@ -99 +88 @@ BODY_CODE = Op.SSTORE(SLOT_EXECUTED, 1) + Op.STOP
+-RECORDER_BUDGET = dict(gas_limit=1_000_000, state_gas_limit=4_000_000)
++RECORDER_BUDGET = dict(gas_limit=1_000_000)
+@@ -273,0 +263,2 @@ STATIC_CONSTRAINT_CASES = [
++    # The commit flag of the earlier revision is gone at the pinned one: its
++    # bit (8) is reserved, so no frame of any mode may set it.
+@@ -275,2 +266,2 @@ STATIC_CONSTRAINT_CASES = [
+-        "commit_over_sig_hash",
+-        id="commit_over_sig_hash",
++        "reserved_flag_8_on_proof",
++        id="reserved_flag_8_on_proof",
+@@ -279 +269,0 @@ STATIC_CONSTRAINT_CASES = [
+-    pytest.param("commit_explicit_msg", id="commit_explicit_msg"),
+@@ -281,2 +271,2 @@ STATIC_CONSTRAINT_CASES = [
+-        "commit_flag_on_verify",
+-        id="commit_flag_on_verify",
++        "reserved_flag_8_on_verify",
++        id="reserved_flag_8_on_verify",
+@@ -286,2 +276,2 @@ STATIC_CONSTRAINT_CASES = [
+-        "commit_flag_on_default",
+-        id="commit_flag_on_default",
++        "reserved_flag_8_on_default",
++        id="reserved_flag_8_on_default",
+@@ -293,5 +282,0 @@ STATIC_CONSTRAINT_CASES = [
+-    pytest.param(
+-        "commit_and_reserved_flag",
+-        id="commit_and_reserved_flag",
+-        marks=pytest.mark.exception_test,
+-    ),
+@@ -312 +297 @@ def static_constraint_tx(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -356,6 +341,3 @@ def static_constraint_tx(
+-        case "commit_over_sig_hash":
+-            proof = contract_proof(verifier, msg=None, commit=True)
+-        case "commit_explicit_msg":
+-            proof = contract_proof(verifier, proof=b"\x01", commit=True)
+-            error = None
+-        case "commit_flag_on_verify":
++        case "reserved_flag_8_on_proof":
++            proof.flags = HexNumber(Spec.RESERVED_FLAG)
++        case "reserved_flag_8_on_verify":
+@@ -363,2 +345 @@ def static_constraint_tx(
+-                flags=Spec.APPROVE_EXECUTION_AND_PAYMENT
+-                | Spec.PROOF_COMMIT_FLAG
++                flags=Spec.APPROVE_EXECUTION_AND_PAYMENT | Spec.RESERVED_FLAG
+@@ -366 +347 @@ def static_constraint_tx(
+-        case "commit_flag_on_default":
++        case "reserved_flag_8_on_default":
+@@ -368 +349 @@ def static_constraint_tx(
+-                target=target, flags=Spec.PROOF_COMMIT_FLAG
++                target=target, flags=Spec.RESERVED_FLAG
+@@ -371,7 +352 @@ def static_constraint_tx(
+-            proof.flags = HexNumber(Spec.RESERVED_FLAG)
+-        case "commit_and_reserved_flag":
+-            # Valid as `commit_explicit_msg` without the reserved flag.
+-            proof = contract_proof(verifier, proof=b"\x01", commit=True)
+-            proof.flags = HexNumber(
+-                Spec.PROOF_COMMIT_FLAG | Spec.RESERVED_FLAG
+-            )
++            proof.flags = HexNumber(0x10)
+@@ -444 +419 @@ def test_leading_proof_frames(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -461,3 +436,2 @@ def test_leading_proof_frames(
+-        pytest.param(Spec.SECP256K1_VERIFIER, id="secp256k1"),
+-        pytest.param(Spec.P256_VERIFIER, id="p256"),
+-        pytest.param(Spec.LEANSPHINCS_VERIFIER, id="leansphincs"),
++        pytest.param(Spec.MLDSA65_VERIFIER, id="mldsa65"),
++        pytest.param(Spec.MLDSA87_VERIFIER, id="mldsa87"),
+@@ -487 +461 @@ def test_protocol_verifier_gas(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -496,8 +470,3 @@ def test_protocol_verifier_gas(
+-    if verifier == Spec.SECP256K1_VERIFIER:
+-        proof = Frame.proof(
+-            pre.fund_eoa(amount=0), msg=DIGEST, gas_limit=gas_limit
+-        )
+-    elif verifier == Spec.P256_VERIFIER:
+-        proof = Frame.proof(P256_SIGNER, msg=DIGEST, gas_limit=gas_limit)
+-    else:
+-        proof = leansphincs_proof(gas_limit=gas_limit)
++    proof = Frame.proof(
++        SIGNER_FOR_VERIFIER[verifier], msg=DIGEST, gas_limit=gas_limit
++    )
+@@ -535 +504 @@ def test_protocol_verifier_charged_in_each_proof_frame(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -585 +554 @@ def test_contract_verifier_charged_cold(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -626 +595 @@ def test_proof_frame_warms_nothing_for_later_proofs(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -654 +623 @@ def test_proof_frame_warms_nothing_for_later_frames(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -697 +666 @@ def test_protocol_verifier_cold_after_its_proof_frame(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -816 +785 @@ def test_contract_verifier_without_code(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -853 +822 @@ def test_verifier_delegated_to_protocol_verifier(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -876 +845 @@ def test_contract_verifier_calldata(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -936 +905 @@ def test_contract_verifier_outcome(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -980 +949 @@ def test_contract_verifier_wrapping_signature_precompile(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -1077 +1045,0 @@ PURE_CONTEXT_HALTING_OPS = [
+-    Op.SLOTNUM,
+@@ -1121,3 +1088,0 @@ PURE_CONTEXT_ADMITTED_OP_CODE: Dict[Opcode, Bytecode] = {
+-    Op.DUPN: run_opcode(Op.DUPN[17]),
+-    Op.SWAPN: run_opcode(Op.SWAPN[17]),
+-    Op.EXCHANGE: run_opcode(Op.EXCHANGE[1, 2]),
+@@ -1182 +1147 @@ def test_pure_context_opcodes(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -1200,0 +1166,4 @@ def test_pure_context_opcodes(
++        # Ostia's ML-DSA checks are active precompiles from `0x12` to `0x14`.
++        pytest.param("mldsa44", True, id="mldsa44_precompile"),
++        pytest.param("mldsa65", True, id="mldsa65_precompile"),
++        pytest.param("mldsa87", True, id="mldsa87_precompile"),
+@@ -1210,0 +1180 @@ def test_pure_context_opcodes(
++                "inactive_0x81a1",
+@@ -1212 +1182 @@ def test_pure_context_opcodes(
+-                "inactive_0x12",
++                "inactive_0x15",
+@@ -1232 +1202 @@ def test_pure_context_staticcall(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -1244,0 +1215,6 @@ def test_pure_context_staticcall(
++        case "mldsa44":
++            address = Address(0x12)
++        case "mldsa65":
++            address = Address(0x13)
++        case "mldsa87":
++            address = Address(0x14)
+@@ -1250,0 +1227,4 @@ def test_pure_context_staticcall(
++        case "inactive_0x81a1":
++            # The EIP's secp256k1 verifier: no protocol verifier, no
++            # precompile on Ostia (AR14).
++            address = Address(0x81A1)
+@@ -1253,2 +1233,2 @@ def test_pure_context_staticcall(
+-        case "inactive_0x12":
+-            address = Address(0x12)
++        case "inactive_0x15":
++            address = Address(0x15)
+@@ -1292 +1272 @@ def test_pure_context_staticcall_to_protocol_verifier(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -1316 +1296,2 @@ def test_pure_context_staticcall_to_protocol_verifier(
+-        pytest.param(Spec.SECP256K1_VERIFIER, id="secp256k1_verifier"),
++        pytest.param(Spec.MLDSA65_VERIFIER, id="mldsa65_verifier"),
++        pytest.param(Spec.MLDSA87_VERIFIER, id="mldsa87_verifier"),
+@@ -1331 +1312 @@ def test_pure_context_call_to_precompile(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -1347,3 +1327,0 @@ def test_pure_context_call_to_precompile(
+-@pytest.mark.parametrize(
+-    "commit", [pytest.param(False, id="uncommitted"), True]
+-)
+@@ -1361 +1338,0 @@ def test_sig_hash_elides_proofs(
+-    commit: bool,
+@@ -1366,2 +1343 @@ def test_sig_hash_elides_proofs(
+-    length — and, with `PROOF_COMMIT`, its keccak256 digest — and price
+-    the proof by its length alone.
++    length, and price the proof by its length alone.
+@@ -1369,3 +1345,3 @@ def test_sig_hash_elides_proofs(
+-    The uncommitted variants share one hash, so a relayer can swap an
+-    uncommitted proof of the same length without changing it; the
+-    committed variants do not.
++    The variants share one hash, so a relayer can swap a proof of the same
++    length without changing it (no proof is ever signed at the pinned
++    revision).
+@@ -1373 +1349 @@ def test_sig_hash_elides_proofs(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -1384 +1360 @@ def test_sig_hash_elides_proofs(
+-                contract_proof(verifier, proof=proof, commit=commit),
++                contract_proof(verifier, proof=proof),
+@@ -1394 +1370 @@ def test_sig_hash_elides_proofs(
+-    assert (sig_hash == other_sig_hash) is not commit
++    assert sig_hash == other_sig_hash
+@@ -1422 +1398 @@ def test_sig_hash_covers_proof_claims(
+-    Sign the canonical signature hash with a second secp256k1 proof that
++    Sign the canonical signature hash with a second ML-DSA proof that
+@@ -1426,2 +1402,2 @@ def test_sig_hash_covers_proof_claims(
+-    sender = pre.fund_eoa()
+-    other = pre.fund_eoa(amount=0)
++    sender = ml_sender(pre)
++    other = ml_sender(pre, amount=0)
+@@ -1465 +1441 @@ def test_frameparam_of_proof_frames(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -1467,3 +1443 @@ def test_frameparam_of_proof_frames(
+-    proof = contract_proof(
+-        verifier, proof=b"\x01" * 10, gas_limit=50_000, commit=True
+-    )
++    proof = contract_proof(verifier, proof=b"\x01" * 10, gas_limit=50_000)
+@@ -1474 +1448 @@ def test_frameparam_of_proof_frames(
+-        Spec.FRAMEPARAM_FLAGS: int(Spec.PROOF_COMMIT_FLAG),
++        Spec.FRAMEPARAM_FLAGS: 0,
+@@ -1485 +1459 @@ def test_frameparam_of_proof_frames(
+-        Spec.FRAMEPARAM_RESOLVED_TARGET: Spec.SECP256K1_VERIFIER,
++        Spec.FRAMEPARAM_RESOLVED_TARGET: Spec.MLDSA65_VERIFIER,
+@@ -1489 +1463 @@ def test_frameparam_of_proof_frames(
+-            Spec.PROOF_CLAIM_LENGTH + sender.signature_length
++            Spec.PROOF_CLAIM_LENGTH + sender.proof_signer.signature_length
+@@ -1677,7 +1650,0 @@ def test_verify_frame_cannot_read_proof_in_nested_call(
+-@pytest.mark.parametrize(
+-    "commit",
+-    [
+-        pytest.param(False, id="uncommitted"),
+-        pytest.param(True, id="committed"),
+-    ],
+-)
+@@ -1690 +1656,0 @@ def test_non_verify_frame_cannot_read_proof(
+-    commit: bool,
+@@ -1693,3 +1659,2 @@ def test_non_verify_frame_cannot_read_proof(
+-    Halt a non-`VERIFY` frame reading a proof frame's data, committed or
+-    not, even with a zero-length copy; the frame fails alone, forfeiting
+-    its budget.
++    Halt a non-`VERIFY` frame reading a proof frame's data, even with a
++    zero-length copy; the frame fails alone, forfeiting its budget.
+@@ -1697 +1662 @@ def test_non_verify_frame_cannot_read_proof(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -1717 +1682 @@ def test_non_verify_frame_cannot_read_proof(
+-            contract_proof(accepting_verifier(pre), commit=commit),
++            contract_proof(accepting_verifier(pre)),
+@@ -1744 +1709 @@ def test_non_verify_frame_cannot_read_proof_in_nested_call(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -1786 +1751 @@ def test_receipts_of_several_proof_frames(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -1791,8 +1756 @@ def test_receipts_of_several_proof_frames(
+-            pre.fund_eoa(amount=0),
+-            msg=DIGEST,
+-            gas_limit=PROTOCOL_VERIFIER_ENTRY_GAS
+-            + Spec.SECP256K1_VERIFIER_GAS
+-            + surplus,
+-        ),
+-        Frame.proof(
+-            P256_SIGNER,
++            SIGNER_FOR_VERIFIER[verifier],
+@@ -1801 +1759 @@ def test_receipts_of_several_proof_frames(
+-            + Spec.P256_VERIFIER_GAS
++            + VERIFIER_GAS[verifier]
+@@ -1803,6 +1761,3 @@ def test_receipts_of_several_proof_frames(
+-        ),
+-        leansphincs_proof(
+-            gas_limit=PROTOCOL_VERIFIER_ENTRY_GAS
+-            + Spec.LEANSPHINCS_VERIFIER_GAS
+-            + surplus
+-        ),
++        )
++        for verifier in (Spec.MLDSA65_VERIFIER, Spec.MLDSA87_VERIFIER)
++    ] + [
+@@ -1818 +1773 @@ def test_receipts_of_several_proof_frames(
+-        pytest.param("secp256k1_sig_hash", id="secp256k1_sig_hash"),
++        pytest.param("mldsa65_sig_hash", id="mldsa65_sig_hash"),
+@@ -1832 +1787 @@ def test_proof_frames_in_one_block(
+-    senders = [pre.fund_eoa(), pre.fund_eoa()]
++    senders = [ml_sender(pre), ml_sender(pre)]
+@@ -1887 +1842 @@ def test_protocol_verifier_in_several_transactions(
+-        sender = pre.fund_eoa()
++        sender = ml_sender(pre)
+@@ -1953 +1908 @@ def test_other_precompile_as_verifier(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+diff --git a/tests/ostia/eip8141_frame_transactions/test_protocol_verifier_calls.py b/tests/ostia/eip8141_frame_transactions/test_protocol_verifier_calls.py
+index 45804ac..f915b8c 100644
+--- a/tests/ostia/eip8141_frame_transactions/test_protocol_verifier_calls.py
++++ b/tests/ostia/eip8141_frame_transactions/test_protocol_verifier_calls.py
+@@ -43,0 +44 @@ from .proof_helpers import DIGEST, protocol_verifier_proof
++from .account import ml_sender
+@@ -49 +50,4 @@ REFERENCE_SPEC_VERSION = ref_spec_8141.version
+-pytestmark = pytest.mark.valid_from("Bogota")
++pytestmark = [
++    pytest.mark.valid_from("Ostia"),
++    pytest.mark.pre_alloc_mutable,
++]
+@@ -75,0 +80,3 @@ it could use if it executed anything.
++SET_CODE_REFUND = 12_500
++"""Refund of an EIP-7702 authorization whose authority exists."""
++
+@@ -80,3 +87,2 @@ VERIFIER_GAS = {
+-    Spec.SECP256K1_VERIFIER: Spec.SECP256K1_VERIFIER_GAS,
+-    Spec.P256_VERIFIER: Spec.P256_VERIFIER_GAS,
+-    Spec.LEANSPHINCS_VERIFIER: Spec.LEANSPHINCS_VERIFIER_GAS,
++    Spec.MLDSA65_VERIFIER: Spec.MLDSA65_VERIFIER_GAS,
++    Spec.MLDSA87_VERIFIER: Spec.MLDSA87_VERIFIER_GAS,
+@@ -326,2 +332 @@ def test_verifier_call_with_value(
+-    stipend. No account is created, so the frame uses no state gas
+-    beyond its own storage writes.
++    stipend. No account is created.
+@@ -329 +334,5 @@ def test_verifier_call_with_value(
+-    # The failed first call leaves the verifier warm for the second.
++    # The verifier is no live account, so a `CALL` with value is charged the
++    # new-account cost (25,000 of execution gas under Osaka's schedule) each
++    # time, as no account is created. The failed first call leaves the
++    # verifier warm for the second.
++    new_account = call_opcode == Op.CALL
+@@ -335,0 +345 @@ def test_verifier_call_with_value(
++        account_new=new_account,
+@@ -344,0 +355 @@ def test_verifier_call_with_value(
++                account_new=new_account,
+@@ -351 +362 @@ def test_verifier_call_with_value(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -355 +366,5 @@ def test_verifier_call_with_value(
+-        frames=[Frame.verify(), Frame.default(target=caller, code=code)],
++        frames=[
++            Frame.verify(),
++            # The two calls cost more than a default budget: 25,000 each.
++            Frame.default(target=caller, code=code, gas_limit_delta=0),
++        ],
+@@ -452 +467 @@ def test_verifier_call_in_atomic_batch(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -586,0 +602,3 @@ def test_transaction_to_verifier(
++        # Under Osaka's accounting (no EIP-7778, P4) the refund of a set-code
++        # transaction's authorization to an existing account (12,500) comes
++        # off the gas the block counts, even when the call fails.
+@@ -588,0 +607 @@ def test_transaction_to_verifier(
++            - (SET_CODE_REFUND if tx_type == 4 else 0)
+@@ -671,0 +691,4 @@ def test_transaction_to_account_delegating_to_verifier(
++    if tx_type == 4:
++        # Osaka's refund of an authorization to an existing account, capped
++        # at a fifth of the gas used (no EIP-7778, P4).
++        gas_used -= min(SET_CODE_REFUND, gas_used // 5)
+diff --git a/tests/ostia/eip8141_frame_transactions/test_static_validity.py b/tests/ostia/eip8141_frame_transactions/test_static_validity.py
+index fb588b5..c5d272d 100644
+--- a/tests/ostia/eip8141_frame_transactions/test_static_validity.py
++++ b/tests/ostia/eip8141_frame_transactions/test_static_validity.py
+@@ -45,0 +46 @@ from .helpers import fee_budget
++from .account import ml_sender
+@@ -51 +52,4 @@ REFERENCE_SPEC_VERSION = ref_spec_8141.version
+-pytestmark = pytest.mark.valid_from("Bogota")
++pytestmark = [
++    pytest.mark.valid_from("Ostia"),
++    pytest.mark.pre_alloc_mutable,
++]
+@@ -112,0 +117,22 @@ TX_FIELD_CASES = [
++    # P1: one gas dimension, so no frame has a state budget, and the list of
++    # nonce keys that the EIP reserves must be empty.
++    pytest.param(
++        dict(frames=[Frame.verify(state_gas_limit=1)]),
++        TransactionException.TYPE_6_INVALID_FRAME_FORMAT,
++        id="state_gas_limit_one",
++        marks=pytest.mark.exception_test,
++    ),
++    pytest.param(
++        dict(nonce_keys=[1]),
++        TransactionException.TYPE_6_INVALID_FRAME_FORMAT,
++        id="nonce_keys_not_empty",
++        marks=pytest.mark.exception_test,
++    ),
++    # P6: rule set 1 takes no blob hashes, so one is invalid whatever its
++    # version, and so is any larger number.
++    pytest.param(
++        dict(blob_versioned_hashes=[blob_hash(version=1)]),
++        TransactionException.TYPE_3_TX_BLOB_COUNT_EXCEEDED,
++        id="one_blob_hash",
++        marks=pytest.mark.exception_test,
++    ),
+@@ -115 +141 @@ TX_FIELD_CASES = [
+-        TransactionException.TYPE_3_TX_INVALID_BLOB_VERSIONED_HASH,
++        TransactionException.TYPE_3_TX_BLOB_COUNT_EXCEEDED,
+@@ -158 +184 @@ def test_invalid_tx_fields(
+-    sender = pre.fund_eoa(
++    sender = ml_sender(pre, 
+@@ -609 +635 @@ def test_frame_constraints(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -640 +666 @@ def test_frame_constraints_transaction(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -762 +788 @@ def test_expiry_verifier_constraints(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -791 +817 @@ def test_expiry_verifier_constraints_transaction(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+diff --git a/tests/ostia/eip8141_frame_transactions/test_target_resolution.py b/tests/ostia/eip8141_frame_transactions/test_target_resolution.py
+index a7847fd..d0ffdfb 100644
+--- a/tests/ostia/eip8141_frame_transactions/test_target_resolution.py
++++ b/tests/ostia/eip8141_frame_transactions/test_target_resolution.py
+@@ -33,0 +34 @@ from .proof_helpers import DIGEST, protocol_verifier_proof
++from .account import ml_sender
+@@ -39 +40,4 @@ REFERENCE_SPEC_VERSION = ref_spec_8141.version
+-pytestmark = pytest.mark.valid_from("Bogota")
++pytestmark = [
++    pytest.mark.valid_from("Ostia"),
++    pytest.mark.pre_alloc_mutable,
++]
+@@ -50,2 +54,5 @@ P256VERIFY = Address(0x100)
+-IN_THE_GAP = Address(0x12)
+-"""Codeless address between the low precompiles and `P256VERIFY`."""
++IN_THE_GAP = Address(0x15)
++"""
++Codeless address between the ML-DSA precompiles (`0x12` to `0x14` on Ostia)
++and `P256VERIFY`.
++"""
+@@ -100 +107 @@ def test_precompile_target(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -134 +141 @@ def test_precompile_target_rejecting_its_input(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -162 +169 @@ def test_verify_frame_precompile_rejecting_its_input(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -191 +198 @@ def test_verify_frame_target_above_the_precompile_gap(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -222 +229 @@ def test_verify_frame_target_inside_the_precompile_gap(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -254 +261 @@ def test_delegated_target_entry_charge(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -296,3 +303,5 @@ def test_dead_target_entry_charge(
+-    Charge the state gas of reviving a target that is not alive at
+-    frame entry, from the frame's state gas budget, on top of the
+-    target's own access charged to its execution gas budget.
++    Charge the new-account cost of reviving a target that is not alive at
++    frame entry, on top of the target's own access, both from the frame's
++    execution gas budget (P2: Ostia has one gas dimension, so the charge
++    the EIP makes in state gas is made in execution gas, 25,000 for an
++    account that is dead in EIP-161's sense).
+@@ -300,7 +309,5 @@ def test_dead_target_entry_charge(
+-    The target has no code, so the frame runs empty code and its
+-    receipt reports the entry charges alone: the target's access as
+-    execution gas and the revival as state gas. Given one state gas
+-    less than the revival charge, the frame never runs: it halts
+-    exceptionally, forfeiting its whole execution gas budget with zero
+-    state gas used, the target stays dead, and no transfer log is
+-    emitted.
++    The target has no code, so the frame runs empty code and its receipt
++    reports the entry charges alone. Given one gas less than the revival
++    charge, the frame never runs: it halts exceptionally, forfeiting its
++    whole execution gas budget, the target stays dead, and the transfer
++    does not happen.
+@@ -308 +315 @@ def test_dead_target_entry_charge(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -311 +318 @@ def test_dead_target_entry_charge(
+-    revival_state_gas = fork.gas_costs().NEW_ACCOUNT
++    revival_gas = fork.gas_costs().NEW_ACCOUNT
+@@ -327,3 +334,2 @@ def test_dead_target_entry_charge(
+-                state_gas_limit=(
+-                    revival_state_gas if affordable else revival_state_gas - 1
+-                ),
++                execution_gas=revival_gas,
++                gas_limit_delta=0 if affordable else -1,
+@@ -333 +338,0 @@ def test_dead_target_entry_charge(
+-                state_gas_used=revival_state_gas if affordable else 0,
+@@ -351 +356 @@ def test_delegated_to_precompile_target(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -393 +398 @@ def test_frame_entry_gas_boundary(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -426 +431 @@ def test_entry_charge_halt_unrolls_batch(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -496,2 +501,2 @@ def test_default_code_entry_gas_shortfall(
+-    sender = pre.fund_eoa()
+-    payer = pre.fund_eoa()
++    sender = ml_sender(pre)
++    payer = ml_sender(pre)
+@@ -543 +548 @@ def test_verify_frame_delegated_to_precompile_target(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -600 +605 @@ def test_protocol_verifier_target(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -643 +648 @@ def test_verify_frame_protocol_verifier_target(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -679 +684 @@ def test_protocol_verifier_target_unrolls_batch(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -754 +759 @@ def test_delegated_to_protocol_verifier_target(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -881 +886 @@ def test_protocol_verifier_neighbour(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -929 +934 @@ def test_proof_frame_verifier_next_to_the_protocol_verifiers(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+diff --git a/tests/ostia/eip8141_frame_transactions/test_transaction_hash.py b/tests/ostia/eip8141_frame_transactions/test_transaction_hash.py
+index e5f3dea..670ce38 100644
+--- a/tests/ostia/eip8141_frame_transactions/test_transaction_hash.py
++++ b/tests/ostia/eip8141_frame_transactions/test_transaction_hash.py
+@@ -26,0 +27 @@ from execution_testing import (
++    TransactionException,
+@@ -28,0 +30 @@ from execution_testing import (
++from .account import ml_sender
+@@ -34 +36,4 @@ REFERENCE_SPEC_VERSION = ref_spec_8141.version
+-pytestmark = pytest.mark.valid_from("Bogota")
++pytestmark = [
++    pytest.mark.valid_from("Ostia"),
++    pytest.mark.pre_alloc_mutable,
++]
+@@ -44 +49,2 @@ The EIP's transaction hash vectors, by name: a copy of its
+-`assets/eip-8141/transaction-hash-vectors.json`.
++`assets/eip-8141/transaction-hash-vectors.json` at the pinned revision
++(SHA-256 `3a5360d7a05b1139e922e84ea5a9d1f4efe0c6f032a3a99df54b395c5316200d`).
+@@ -56,3 +62 @@ VECTOR_BLOB_HASH = Hash(
+-def vector_proof(
+-    key: int, msg: int, proof: bytes, commit: bool = False
+-) -> Frame:
++def vector_proof(key: int, msg: int, proof: bytes) -> Frame:
+@@ -66 +69,0 @@ def vector_proof(
+-        commit=commit,
+@@ -75 +78 @@ VECTOR_PROOF_FRAMES: Dict[str, List[Frame]] = {
+-        vector_proof(2, 3, b"\x00\x02", commit=True),
++        vector_proof(2, 3, b"\x00\x02"),
+@@ -77 +80 @@ VECTOR_PROOF_FRAMES: Dict[str, List[Frame]] = {
+-    "replace-uncommitted": [
++    "replace-sighash-proof": [
+@@ -79 +82 @@ VECTOR_PROOF_FRAMES: Dict[str, List[Frame]] = {
+-        vector_proof(2, 3, b"\x00\x02", commit=True),
++        vector_proof(2, 3, b"\x00\x02"),
+@@ -81 +84 @@ VECTOR_PROOF_FRAMES: Dict[str, List[Frame]] = {
+-    "replace-committed": [
++    "replace-explicit-proof": [
+@@ -83 +86 @@ VECTOR_PROOF_FRAMES: Dict[str, List[Frame]] = {
+-        vector_proof(2, 3, b"\x00\x01", commit=True),
++        vector_proof(2, 3, b"\x00\x01"),
+@@ -89 +92,3 @@ VECTOR_PROOF_FRAMES: Dict[str, List[Frame]] = {
+-def vector_transaction(name: str) -> Transaction:
++def vector_transaction(
++    name: str, error: TransactionException | None = None
++) -> Transaction:
+@@ -92,0 +98 @@ def vector_transaction(name: str) -> Transaction:
++        error=error,
+@@ -118 +124,14 @@ def vector_transaction(name: str) -> Transaction:
+-@pytest.mark.parametrize("name", VECTOR_PROOF_FRAMES)
++@pytest.mark.parametrize(
++    "name",
++    [
++        pytest.param(
++            name,
++            id=f"name_{name}",
++            # Two proof frames: the vectors that carry a blob hash.
++            marks=pytest.mark.exception_test
++            if len(frames) == 2
++            else (),
++        )
++        for name, frames in VECTOR_PROOF_FRAMES.items()
++    ],
++)
+@@ -128 +147,9 @@ def test_transaction_hash_vectors(
+-    tx = vector_transaction(name)
++    # Rule set 1 takes no blob hashes (P6): the vectors that carry one are
++    # valid for the hash and invalid as a transaction.
++    has_blob = len(VECTOR_PROOF_FRAMES[name]) == 2
++    tx = vector_transaction(
++        name,
++        error=TransactionException.TYPE_3_TX_BLOB_COUNT_EXCEEDED
++        if has_blob
++        else None,
++    )
+@@ -139,0 +167,3 @@ def test_transaction_hash_vectors(
++PROOF_KEY = 2
++"""Claim key of the proof frames."""
++
+@@ -147,13 +177,2 @@ PROOFS = [bytes([byte]) * 4 for byte in (1, 2, 3)]
+-        pytest.param(
+-            "uncommitted_proof_replaced",
+-            True,
+-            id="uncommitted_proof_replaced",
+-        ),
+-        pytest.param(
+-            "uncommitted_proofs_swapped",
+-            True,
+-            id="uncommitted_proofs_swapped",
+-        ),
+-        pytest.param(
+-            "committed_proof_replaced", False, id="committed_proof_replaced"
+-        ),
++        pytest.param("proof_replaced", True, id="proof_replaced"),
++        pytest.param("proofs_swapped", True, id="proofs_swapped"),
+@@ -174,4 +193,4 @@ def test_transaction_hash_covers_proofs(
+-    The canonical signature hash elides an uncommitted proof to its
+-    length, so replacing such a proof, or swapping two of them under one
+-    claim, leaves that hash as it was: there only the witness tells the
+-    two transactions apart.
++    The canonical signature hash elides a proof to its length, so replacing
++    a proof, or swapping two of them under one claim, leaves that hash as it
++    was: there only the witness tells the two transactions apart. (The
++    commit flag of the earlier revision is gone: no proof is ever signed.)
+@@ -179 +198 @@ def test_transaction_hash_covers_proofs(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -182 +201 @@ def test_transaction_hash_covers_proofs(
+-    def proof_frame(key: int, proof: bytes) -> Frame:
++    def proof_frame(proof: bytes) -> Frame:
+@@ -184 +203 @@ def test_transaction_hash_covers_proofs(
+-            key=Hash(key),
++            key=Hash(PROOF_KEY),
+@@ -188 +206,0 @@ def test_transaction_hash_covers_proofs(
+-            commit=key == COMMITTED_KEY,
+@@ -202,15 +220,5 @@ def test_transaction_hash_covers_proofs(
+-    committed = proof_frame(COMMITTED_KEY, PROOFS[0])
+-    uncommitted = [
+-        proof_frame(UNCOMMITTED_KEY, PROOFS[0]),
+-        proof_frame(UNCOMMITTED_KEY, PROOFS[1]),
+-    ]
+-    if variant == "uncommitted_proof_replaced":
+-        proof_frames = [
+-            committed,
+-            uncommitted[0],
+-            proof_frame(UNCOMMITTED_KEY, PROOFS[2]),
+-        ]
+-    elif variant == "uncommitted_proofs_swapped":
+-        proof_frames = [committed, uncommitted[1], uncommitted[0]]
+-    elif variant == "committed_proof_replaced":
+-        proof_frames = [proof_frame(COMMITTED_KEY, PROOFS[1]), *uncommitted]
++    proofs = [proof_frame(PROOFS[0]), proof_frame(PROOFS[1])]
++    if variant == "proof_replaced":
++        proof_frames = [proofs[0], proof_frame(PROOFS[2])]
++    elif variant == "proofs_swapped":
++        proof_frames = [proofs[1], proofs[0]]
+@@ -218 +226 @@ def test_transaction_hash_covers_proofs(
+-        proof_frames = [committed, *uncommitted, uncommitted[1]]
++        proof_frames = [*proofs, proofs[1]]
+@@ -222 +230 @@ def test_transaction_hash_covers_proofs(
+-    original = build([committed, *uncommitted])
++    original = build(proofs)
+@@ -228,4 +235,0 @@ def test_transaction_hash_covers_proofs(
+-    # The hash is not that of the transaction's encoding.
+-    assert tx.hash != tx.with_signature_and_sender().rlp().keccak256()
+-
+-    transaction_test(pre=pre, tx=tx)
+diff --git a/tests/ostia/eip8141_frame_transactions/test_transient_storage.py b/tests/ostia/eip8141_frame_transactions/test_transient_storage.py
+index 054990b..57d07b0 100644
+--- a/tests/ostia/eip8141_frame_transactions/test_transient_storage.py
++++ b/tests/ostia/eip8141_frame_transactions/test_transient_storage.py
+@@ -42,0 +43 @@ from .helpers import (
++from .account import ml_sender
+@@ -48 +49,4 @@ REFERENCE_SPEC_VERSION = ref_spec_8141.version
+-pytestmark = pytest.mark.valid_from("Bogota")
++pytestmark = [
++    pytest.mark.valid_from("Ostia"),
++    pytest.mark.pre_alloc_mutable,
++]
+@@ -144 +148 @@ def test_transient_storage_discarded_between_frames(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -191 +195 @@ def test_transient_storage_discarded_between_atomic_batch_frames(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -260 +264 @@ def test_transient_storage_discarded_after_failed_frame(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -394 +398 @@ def test_transient_storage_discarded_for_called_account(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+diff --git a/tests/ostia/eip8141_frame_transactions/test_value_transfer.py b/tests/ostia/eip8141_frame_transactions/test_value_transfer.py
+index 387d43e..36c814b 100644
+--- a/tests/ostia/eip8141_frame_transactions/test_value_transfer.py
++++ b/tests/ostia/eip8141_frame_transactions/test_value_transfer.py
+@@ -31,2 +31 @@ from execution_testing import (
+-from tests.amsterdam.eip7708_eth_transfer_logs.spec import transfer_log
+-
++from .account import ml_sender
+@@ -38 +37,4 @@ REFERENCE_SPEC_VERSION = ref_spec_8141.version
+-pytestmark = pytest.mark.valid_from("Bogota")
++pytestmark = [
++    pytest.mark.valid_from("Ostia"),
++    pytest.mark.pre_alloc_mutable,
++]
+@@ -64,3 +66,4 @@ def test_value_transfer(
+-    settlement anchors — and its receipt holds the EIP-7708 transfer
+-    log. A frame paying the sender itself, explicitly or through an
+-    empty target resolving to it, is exempt and emits no log.
++    settlement anchors — and its receipt holds no transfer log (EIP-7708 is
++    not in rule set 1). A frame paying the sender itself, explicitly or
++    through an empty target resolving to it, is exempt, and the sender's
++    own code reverts it.
+@@ -68 +71 @@ def test_value_transfer(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -75 +78,2 @@ def test_value_transfer(
+-            logs=[transfer_log(sender, recipient, TRANSFER_VALUE)],
++            # No transfer log of EIP-7708 on Ostia (P4).
++            logs=[],
+@@ -79,0 +84,2 @@ def test_value_transfer(
++        # The sender's own code runs in the frame and reverts, as its
++        # allowed scope is empty, so the value goes back to the sender.
+@@ -81 +87,5 @@ def test_value_transfer(
+-            target=sender, value=TRANSFER_VALUE, warm=True, logs=[]
++            target=sender,
++            value=TRANSFER_VALUE,
++            warm=True,
++            logs=[],
++            outcome=FrameOutcome.REVERT,
+@@ -84 +94,3 @@ def test_value_transfer(
+-        value_frame = Frame.sender(value=TRANSFER_VALUE, logs=[])
++        value_frame = Frame.sender(
++            value=TRANSFER_VALUE, logs=[], outcome=FrameOutcome.REVERT
++        )
+@@ -108,2 +120,2 @@ def transfer_exceeding_balance(
+-    sender = pre.fund_eoa(amount=TRANSFER_VALUE)
+-    payer = pre.fund_eoa()
++    sender = ml_sender(pre, amount=TRANSFER_VALUE)
++    payer = ml_sender(pre)
+@@ -228,2 +240,2 @@ def test_value_transfer_to_protocol_verifier(
+-    sender = pre.fund_eoa(amount=TRANSFER_VALUE)
+-    payer = pre.fund_eoa()
++    sender = ml_sender(pre, amount=TRANSFER_VALUE)
++    payer = ml_sender(pre)
+diff --git a/tests/ostia/eip8141_frame_transactions/test_verifier_address_state.py b/tests/ostia/eip8141_frame_transactions/test_verifier_address_state.py
+index 5303842..d842f0b 100644
+--- a/tests/ostia/eip8141_frame_transactions/test_verifier_address_state.py
++++ b/tests/ostia/eip8141_frame_transactions/test_verifier_address_state.py
+@@ -37,0 +38 @@ from .proof_helpers import DIGEST, protocol_verifier_proof
++from .account import ml_sender
+@@ -43 +44,4 @@ REFERENCE_SPEC_VERSION = ref_spec_8141.version
+-pytestmark = pytest.mark.valid_from("Bogota")
++pytestmark = [
++    pytest.mark.valid_from("Ostia"),
++    pytest.mark.pre_alloc_mutable,
++]
+@@ -81 +85 @@ def test_selfdestruct_to_verifier(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -133 +137 @@ def test_verifier_as_coinbase_of_its_proof(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -208 +212 @@ def test_proof_frame_ignores_code_at_verifier(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -334,2 +337,0 @@ def test_target_ignores_delegation_at_verifier(
+-    sender = pre.fund_eoa()
+-
+@@ -336,0 +339 @@ def test_target_ignores_delegation_at_verifier(
++        sender = ml_sender(pre)
+@@ -345,0 +349,2 @@ def test_target_ignores_delegation_at_verifier(
++        # A transaction of another type cannot come from an account with code.
++        sender = pre.fund_eoa()
+diff --git a/tests/ostia/eip8141_frame_transactions/test_verify_frame_static.py b/tests/ostia/eip8141_frame_transactions/test_verify_frame_static.py
+index 00e750d..65ab5bc 100644
+--- a/tests/ostia/eip8141_frame_transactions/test_verify_frame_static.py
++++ b/tests/ostia/eip8141_frame_transactions/test_verify_frame_static.py
+@@ -52 +52,4 @@ REFERENCE_SPEC_VERSION = ref_spec_8141.version
+-pytestmark = pytest.mark.valid_from("Bogota")
++pytestmark = [
++    pytest.mark.valid_from("Ostia"),
++    pytest.mark.pre_alloc_mutable,
++]
+diff --git a/tests/ostia/eip8141_frame_transactions/test_warmth.py b/tests/ostia/eip8141_frame_transactions/test_warmth.py
+index ec835b6..facca0a 100644
+--- a/tests/ostia/eip8141_frame_transactions/test_warmth.py
++++ b/tests/ostia/eip8141_frame_transactions/test_warmth.py
+@@ -40,0 +41 @@ from execution_testing import (
++from .account import ml_sender
+@@ -46 +47,4 @@ REFERENCE_SPEC_VERSION = ref_spec_8141.version
+-pytestmark = pytest.mark.valid_from("Bogota")
++pytestmark = [
++    pytest.mark.valid_from("Ostia"),
++    pytest.mark.pre_alloc_mutable,
++]
+@@ -124 +128 @@ def test_sender_is_warm(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -157 +161 @@ def test_coinbase_is_warm(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -210 +214 @@ def test_frame_target_entry_charge(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -275 +279 @@ def test_warmth_carry_to_next_frame(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -320,2 +324,2 @@ def test_payer_warm_after_default_code_payment_approval(
+-    sender = pre.fund_eoa()
+-    payer = pre.fund_eoa()
++    sender = ml_sender(pre)
++    payer = ml_sender(pre)
+@@ -371 +375 @@ def test_origin_warmth_by_frame_mode(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -438 +442 @@ def test_warmth_from_inner_call(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -490 +494 @@ def test_precompile_is_warm(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -540 +544 @@ def test_protocol_verifier_is_cold(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -581 +585 @@ def test_verifier_call_access_charge(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -651 +655 @@ def test_warmth_from_failed_verifier_call(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+@@ -703 +707 @@ def test_protocol_verifier_as_coinbase_is_warm(
+-    sender = pre.fund_eoa()
++    sender = ml_sender(pre)
+diff --git a/tests/ostia/eip8141_frame_transactions/transaction_hash_vectors.json b/tests/ostia/eip8141_frame_transactions/transaction_hash_vectors.json
+index e13d7bf..ff77b0d 100644
+--- a/tests/ostia/eip8141_frame_transactions/transaction_hash_vectors.json
++++ b/tests/ostia/eip8141_frame_transactions/transaction_hash_vectors.json
+@@ -4,2 +4,2 @@
+-    "rawTransaction": "0x06f85a0107941111111111111111111111111111111111111111f2cf010380c58301388080808412345678e10280943333333333333333333333333333333333333333c48275308080830080ffce880de0b6b3a7640000843b9aca00c0",
+-    "sigHash": "0x01deae2e835f1688e21c7c8d483ea3fa4fe3a70ad48d0b7be411f67c9bf73638",
++    "rawTransaction": "0x06f85b01c007941111111111111111111111111111111111111111f2cf010380c58301388080808412345678e10280943333333333333333333333333333333333333333c48275308080830080ffce880de0b6b3a7640000843b9aca00c0",
++    "sigHash": "0xafa279cff409f933fc1c7551c08bf7ec5f7cc35124f6d8ac62ccb7aa8578aa8d",
+@@ -8 +8 @@
+-    "txHash": "0x95e3d2945cd2bbb4f38ab1b4fa3b57ea086d6796230274d287d96f0645f17951"
++    "txHash": "0x4a9d8f6d79d68cce3718e08df2317e39e5422098d54fbd4faa4fa37102d415a0"
+@@ -12,2 +12,2 @@
+-    "rawTransaction": "0x06f8bc0107941111111111111111111111111111111111111111f893f85f0380942222222222222222222222222222222222222222c4821f408080b84000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000cf010380c58301388080808412345678e10280943333333333333333333333333333333333333333c48275308080830080ffce880de0b6b3a7640000843b9aca00c0",
+-    "sigHash": "0xd26e04ad55f67fb9bfb07db0108684cf0ef425cb980faf4fe79b0a744988b406",
++    "rawTransaction": "0x06f8bd01c007941111111111111111111111111111111111111111f893f85f0380942222222222222222222222222222222222222222c4821f408080b84000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000cf010380c58301388080808412345678e10280943333333333333333333333333333333333333333c48275308080830080ffce880de0b6b3a7640000843b9aca00c0",
++    "sigHash": "0x4204634a76c3462cbf6e5f52c6dc7136f0ee942c0df47a21d669eb4827a1bca4",
+@@ -18 +18 @@
+-    "txHash": "0x92edcb035acaee1462c8459b58b46562252f7406ef8f6562143d397a88f61f20"
++    "txHash": "0x0a120eec750116dcba2c8c001d20ea388199c761339319ae48f17847923ed974"
+@@ -22,2 +22,2 @@
+-    "rawTransaction": "0x06f901420107941111111111111111111111111111111111111111f8f8f8610380942222222222222222222222222222222222222222c4821f408080b842000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000001f8610308942222222222222222222222222222222222222222c4821f408080b842000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000030002cf010380c58301388080808412345678e10280943333333333333333333333333333333333333333c48275308080830080ffce880de0b6b3a7640000843b9aca00e1a0010657f37554c781402a22917dee2f75def7ab966d7b770905398eba3c444014",
+-    "sigHash": "0x89d98dc3c67b8643d7fc74846c4f2fdd0a42c57044594ad073d3a08149bbf7f9",
++    "rawTransaction": "0x06f9014301c007941111111111111111111111111111111111111111f8f8f8610380942222222222222222222222222222222222222222c4821f408080b842000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000001f8610380942222222222222222222222222222222222222222c4821f408080b842000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000030002cf010380c58301388080808412345678e10280943333333333333333333333333333333333333333c48275308080830080ffce880de0b6b3a7640000843b9aca00e1a0010657f37554c781402a22917dee2f75def7ab966d7b770905398eba3c444014",
++    "sigHash": "0x0359a55e5b1a9adf3d23ce51ddbcb28730d019f2baf784adc420c0f634871cd6",
+@@ -29 +29 @@
+-    "txHash": "0x9673071551a2607f64911ff61b496c935be3e1f10ab331faa10fd5ed9bfa3a2b",
++    "txHash": "0x917901eaab808f576364c038681fc7b3ce5e222611c6e93ba8156b2dafb89095",
+@@ -31 +31 @@
+-      "signingPreimage": "0x06f901660107941111111111111111111111111111111111111111f9011bf8620380942222222222222222222222222222222222222222c4821f408080f843b8400000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000002f8830308942222222222222222222222222222222222222222c4821f408080f864b8400000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000302a03f36a6d26b0e24b34ebff24e48cf83e846d3c7e6f8fc24b4c3536e4be3fe6e5bcf010380c58301388080808412345678e10280943333333333333333333333333333333333333333c48275308080830080ffce880de0b6b3a7640000843b9aca00e1a0010657f37554c781402a22917dee2f75def7ab966d7b770905398eba3c444014",
++      "signingPreimage": "0x06f9014501c007941111111111111111111111111111111111111111f8faf8620380942222222222222222222222222222222222222222c4821f408080f843b8400000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000002f8620380942222222222222222222222222222222222222222c4821f408080f843b8400000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000302cf010380c58301388080808412345678e10280943333333333333333333333333333333333333333c48275308080830080ffce880de0b6b3a7640000843b9aca00e1a0010657f37554c781402a22917dee2f75def7ab966d7b770905398eba3c444014",
+@@ -43,3 +43,3 @@
+-    "name": "replace-uncommitted",
+-    "rawTransaction": "0x06f901420107941111111111111111111111111111111111111111f8f8f8610380942222222222222222222222222222222222222222c4821f408080b842000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000002f8610308942222222222222222222222222222222222222222c4821f408080b842000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000030002cf010380c58301388080808412345678e10280943333333333333333333333333333333333333333c48275308080830080ffce880de0b6b3a7640000843b9aca00e1a0010657f37554c781402a22917dee2f75def7ab966d7b770905398eba3c444014",
+-    "sigHash": "0x89d98dc3c67b8643d7fc74846c4f2fdd0a42c57044594ad073d3a08149bbf7f9",
++    "name": "replace-sighash-proof",
++    "rawTransaction": "0x06f9014301c007941111111111111111111111111111111111111111f8f8f8610380942222222222222222222222222222222222222222c4821f408080b842000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000002f8610380942222222222222222222222222222222222222222c4821f408080b842000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000030002cf010380c58301388080808412345678e10280943333333333333333333333333333333333333333c48275308080830080ffce880de0b6b3a7640000843b9aca00e1a0010657f37554c781402a22917dee2f75def7ab966d7b770905398eba3c444014",
++    "sigHash": "0x0359a55e5b1a9adf3d23ce51ddbcb28730d019f2baf784adc420c0f634871cd6",
+@@ -51 +51 @@
+-    "txHash": "0x560f42a7ea7fd37a463226afacda79a4884bb11d96e4b593129129b903aff551"
++    "txHash": "0x827665a287b0f8b41bd0627f4900f6fa63d77fecc6b450773d9208221001aef6"
+@@ -54,3 +54,3 @@
+-    "name": "replace-committed",
+-    "rawTransaction": "0x06f901420107941111111111111111111111111111111111111111f8f8f8610380942222222222222222222222222222222222222222c4821f408080b842000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000001f8610308942222222222222222222222222222222222222222c4821f408080b842000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000030001cf010380c58301388080808412345678e10280943333333333333333333333333333333333333333c48275308080830080ffce880de0b6b3a7640000843b9aca00e1a0010657f37554c781402a22917dee2f75def7ab966d7b770905398eba3c444014",
+-    "sigHash": "0x7bcb7cd7fe307e18ddb895c06fb062f6455a756b017f0cb561422297889f79f7",
++    "name": "replace-explicit-proof",
++    "rawTransaction": "0x06f9014301c007941111111111111111111111111111111111111111f8f8f8610380942222222222222222222222222222222222222222c4821f408080b842000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000001f8610380942222222222222222222222222222222222222222c4821f408080b842000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000030001cf010380c58301388080808412345678e10280943333333333333333333333333333333333333333c48275308080830080ffce880de0b6b3a7640000843b9aca00e1a0010657f37554c781402a22917dee2f75def7ab966d7b770905398eba3c444014",
++    "sigHash": "0x0359a55e5b1a9adf3d23ce51ddbcb28730d019f2baf784adc420c0f634871cd6",
+@@ -62 +62 @@
+-    "txHash": "0x724224a0e8e758193d65eed39825f6c71d809fe89c4a370c1aa2f50a20dc5599"
++    "txHash": "0xf757c8496517b98f9f179b953c0294f0ac24655095317a5c5c7a7728eb9372f0"

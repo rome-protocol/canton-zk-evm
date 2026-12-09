@@ -1,0 +1,11 @@
+diff --git a/src/ethereum_spec_tools/loaders/transaction_loader.py b/src/ethereum_spec_tools/loaders/transaction_loader.py
+index f4f8679..a824823 100644
+--- a/src/ethereum_spec_tools/loaders/transaction_loader.py
++++ b/src/ethereum_spec_tools/loaders/transaction_loader.py
+@@ -129,0 +130,6 @@ class TransactionLoad:
++    def json_to_nonce_keys(self) -> Any:
++        """Get the reserved nonce keys of a frame transaction."""
++        return tuple(
++            hex_to_u256(key) for key in self.raw.get("nonceKeys", [])
++        )
++
