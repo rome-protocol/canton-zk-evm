@@ -157,12 +157,10 @@ fn loop_case(c: &Value) {
             }
             Ok(b) => b,
         };
-        assert_eq!(want[0], "ok", "{name} frame {i}");
         let (begin_code, open) = match begin {
             Begin::Skip => (0, false),
             Begin::Run { open_batch } => (if open_batch { 2 } else { 1 }, open_batch),
         };
-        assert_eq!(begin_code, n(&want[1]), "{name} frame {i}: begin");
         let mut end_code = 0;
         if begin_code != 0 {
             let entry_world = w;
@@ -241,6 +239,8 @@ fn loop_case(c: &Value) {
                 }
             }
         }
+        assert_eq!(want[0], "ok", "{name} frame {i}");
+        assert_eq!(begin_code, n(&want[1]), "{name} frame {i}: begin");
         assert_eq!(end_code, n(&want[2]), "{name} frame {i}: end");
         let st = want[3].as_array().unwrap();
         let a = lp.approval();
