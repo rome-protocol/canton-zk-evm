@@ -26,6 +26,7 @@ from .spec import Spec, ref_spec_8141
 from .test_adapter_rules import (
     GAS,
     INVALID_EXECUTION,
+    INVALID_FORMAT,
     access_gas,
     access_probe,
     frames_tx,
@@ -430,24 +431,25 @@ def test_ar13_approve_scopes(state_test: StateTestFiller, pre: Alloc, scope: int
 
 
 @pytest.mark.parametrize(
-    "shape,valid",
+    "flags,valid",
     [
-        pytest.param("sponsored", True, id="sponsored"),
-        pytest.param("execution", False, id="execution", marks=pytest.mark.exception_test),
-        pytest.param("both", False, id="both", marks=pytest.mark.exception_test),
+        pytest.param(Spec.APPROVE_PAYMENT, True, id="sponsor_pays"),
+        pytest.param(Spec.APPROVE_EXECUTION, False, id="execution", marks=pytest.mark.exception_test),
+        pytest.param(3, False, id="execution_and_payment", marks=pytest.mark.exception_test),
     ],
 )
-def test_ar13_approve_by_a_non_sender(state_test: StateTestFiller, pre: Alloc, shape: str, valid: bool) -> None:
+def test_ar13_approve_by_a_non_sender(state_test: StateTestFiller, pre: Alloc, flags: int, valid: bool) -> None:
     """
-    Execution is approved by the sender alone: a VERIFY frame whose target is another account and whose code approves execution (alone or with
-    payment) reverts, and the transaction is invalid. The twin has the sender approve execution and the other account approve payment only.
+    Execution is approved by the sender alone. A frame whose flags allow it must target the sender (a static rule of the transaction, so an `APPROVE`
+    that is not the sender's never gets to run): the transaction whose VERIFY frame targets another account with that scope is invalid. The twin
+    has the sender approve execution and the other account approve payment only.
     """
     sender = sender_with_code(pre, Op.APPROVE(0, 0, Spec.APPROVE_EXECUTION))
-    other = sender_with_code(pre, Op.APPROVE(0, 0, {"sponsored": Spec.APPROVE_PAYMENT, "execution": Spec.APPROVE_EXECUTION, "both": 3}[shape]))
-    frames = [Frame.verify(gas_limit=GAS, flags=Spec.APPROVE_EXECUTION), Frame.verify(gas_limit=GAS, target=other, flags=3)]
-    if not valid:
-        frames = frames[1:]
-    tx = Transaction(sender=sender, frames=frames, error=None if valid else INVALID_EXECUTION)
+    other = sender_with_code(pre, Op.APPROVE(0, 0, flags))
+    frames = [Frame.verify(gas_limit=GAS, target=other, flags=flags)]
+    if valid:
+        frames.insert(0, Frame.verify(gas_limit=GAS, flags=Spec.APPROVE_EXECUTION))
+    tx = Transaction(sender=sender, frames=frames, error=None if valid else INVALID_FORMAT)
     state_test(pre=pre, tx=tx, post={sender: Account(nonce=1 if valid else 0)})
 
 
