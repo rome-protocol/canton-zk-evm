@@ -142,6 +142,7 @@ theorem shared_outer_spec (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (idxs : 
   have hn18 : (kk keys i0.val).length ≤ 18 := h18 i0 hi0m
   have hk0 : i0.val < keys.length := hidx i0 hi0m
   have hbig := usize_max_big
+  have hlen0 : 0 < idxs.length := List.length_pos_of_mem hi0m
   apply loop.spec_decr_nat (fun x : Std.Usize × Bool => (kk keys i0.val).length - depth.val - x.1.val + (if x.2 = true then 1 else 0))
     (fun x => x.1.val ≤ (kk keys i0.val).length - depth.val ∧
       (∀ t < x.1.val, agreeAt keys (idxs.val.map (·.val)) i0.val depth.val t = true) ∧
