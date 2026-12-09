@@ -292,7 +292,7 @@ of every list.) The numbers 2^64 are the limit of the eight digits a header can 
 
 **The code.** `rlp/` is a crate of its own that holds only the proved files, as the README asks of new proved Rust: `rlp/src/lib.rs` (the trait `Keccak`, whose one function is the caller's Keccak-256), `rlp/src/rlp.rs`
 (reading and writing RLP), `rlp/src/trie.rs` (the root of the ordered trie of a block's transactions) and `rlp/src/header.rs` (the check of a header and a transaction list against a hash). It has
-no feature, no build script (`build = false` in its pinned `Cargo.toml`), no dependency, no macro, array lengths only as literals, and edition 2021, and the sidecar's `src/rlp.rs`, `src/trie.rs` and
+no feature, no build script (`build = false` in its pinned `Cargo.toml`), no dependency, no macro, array lengths only as literals, and edition 2021 (`tests/static.sh` checks each, and that the crate holds those files and the two pinned manifests and nothing else), and the sidecar's `src/rlp.rs`, `src/trie.rs` and
 `src/block.rs` are thin wrappers that give the same functions and the same refusal texts as before (`sidecar/tests/rlp_equiv.rs` keeps the three files as they were, in `sidecar/tests/rlp_old/`,
 and requires 200,000 generated encodings, 900 tries of up to 513 values and 40,000 generated headers with their transaction lists to give the same answers). Aeneas does not translate a loop that holds a
 recursive call, a slice that a loop carries from one turn to the next, or a loop that leaves early, so the code is written in plain loops over places in the input (an `Item` is the places of an item in the
@@ -567,7 +567,7 @@ A reviewer reads the statements and what they use, never the proofs. What a revi
     `guest/mldsa/Cargo.toml`, `guest/mldsa/Cargo.lock`, `fold/acc/Cargo.toml`, `fold/acc/Cargo.lock`, `rlp/Cargo.toml` and `rlp/Cargo.lock` (the crates' manifests, which name a build script, features and targets, and the packages
     each is translated with, by version and checksum; the manifest of `zk-rlp` has `build = false`, no feature and no dependency). These are the only files of the four crates, with `guest/mldsa/src/lib.rs`, `sidecar/src/select.rs`, `fold/acc/src/lib.rs` and the four files of `rlp/src` (the `SOURCE` files), that `translate.sh` copies; `translate.sh` checks the copies against these hashes before it fetches or runs anything;
   - everything under `tests/attacks/` (the samples and the fixtures of the three tests);
-  - each `Spec.lean` (the six of them), `OstiaRlp/Defs.lean` and `OstiaRlp/Trie.lean` (the RLP and ordered-trie definitions) and the models (`OstiaMldsa/TypesExternal.lean`, `OstiaMldsa/FunsExternal.lean`, `OstiaSelect/FunsExternal.lean`, `OstiaFold/FunsExternal.lean`).
+  - each `Spec.lean` (the six of them), `OstiaRlp/Defs.lean` (the RLP definitions) and the models (`OstiaMldsa/TypesExternal.lean`, `OstiaMldsa/FunsExternal.lean`, `OstiaSelect/FunsExternal.lean`, `OstiaFold/FunsExternal.lean`).
 
   `tests/static.sh` and `check.sh` check it without any Lean tool, so a change to any of them is a change to `TRUSTED` in the same diff.
   What is **not** pinned is what the proofs and the vectors are made of: `Proofs.lean`, `Solution.lean`, `Vectors.lean`, the `SOURCE` files
@@ -813,7 +813,7 @@ not both are skipped, which counts as passed, so both can be required checks.
 2. checks `TRUSTED`, and that `guest/mldsa/src/lib.rs`, `sidecar/src/select.rs`, `fold/acc/src/lib.rs`, the four files of `rlp/src` and `accounts/src/PqValidator.sol` are the files in `OstiaMldsa/SOURCE`, `OstiaSelect/SOURCE`, `OstiaFold/SOURCE`, `ZkRlp/SOURCE` and `OstiaValidator/SOURCE`, and that the two circom templates are the files in `OstiaFold/CIRCOM`;
 3. installs Lean 4.36.0, checked by the SHA-256 and the commit in `PINS`;
 4. installs the Aeneas release `nightly-2026.12.07-7d2dc39` (Aeneas `7d2dc39`, the commit `lakefile.toml` requires, bundling Charon 0.1.336 `e24d723`) and the Rust
-   `nightly-2026-11-25` Charon runs on, each checked against `formal/TRANSLATOR` (the bundle by its SHA-256), translates the three crates again (`formal/translate.sh`: a fresh
+   `nightly-2026-11-25` Charon runs on, each checked against `formal/TRANSLATOR` (the bundle by its SHA-256), translates the four crates again (`formal/translate.sh`: a fresh
    copy of each made of its pinned files only, the locked packages fetched, then Charon and Aeneas each in a sandbox of its own) and requires each `Types.lean` and
    `Funs.lean` byte for byte, and that the externals Aeneas asks for are exactly the ones each target's external files model;
 5. fetches Mathlib's build cache (the Mathlib commit is the one Aeneas's Lean library pins, in `lake-manifest.json`);
@@ -822,11 +822,11 @@ not both are skipped, which counts as passed, so both can be required checks.
    `tests/attacks/` is rejected for its reason, no file a pull request controls reaches cargo, and a program in the sandboxes of Charon and Aeneas cannot reach the
    repository, the tools, the output folder, another crate's `CARGO_HOME`, the network, or the Docker socket and the session bus of the machine.
 
-`formal/check.sh vectors` requires the same files, checks `TRUSTED`, the four `SOURCE` files and `CIRCOM`, installs Lean, builds the six specs (no proof), writes `sidecar/vectors/rlp.json` again (which must be the committed one) and runs
+`formal/check.sh vectors` requires the same files, checks `TRUSTED`, the five `SOURCE` files and `CIRCOM`, installs Lean, builds the six specs (no proof), writes `sidecar/vectors/rlp.json` again (which must be the committed one) and runs
 `OstiaMldsa/Vectors.lean check`, then writes the edges file, `sidecar/vectors/select.json`, `accounts/test/vectors/validator-authority.json`, `daml/vectors/zk-chain-v1.json`
 and `daml/test/src/Zk/ChainModelVectors.daml` again, and `fold/vectors/acc-lean.json`, each of which must be the committed one, and checks `daml/vectors/hash-chain-v1.json` against the model.
 
-`tests/static.sh` checks the pins, the four `SOURCE` files, the two circom templates (`OstiaFold/CIRCOM`), the hash of the fold's Lean vectors, the manifest of the fold crate, the hash of the validator vectors, the hash chain vector file and its Daml data and the content of
+`tests/static.sh` checks the pins, the five `SOURCE` files, the two circom templates (`OstiaFold/CIRCOM`), the hash of the fold's Lean vectors, the files, the manifest and the source shape of the fold crate and of the crate `rlp/` (its own files only, `build = false`, edition 2021, no feature and no dependency, no macro, literal array lengths, and `::<K>` the only generic argument written out), the hash of the validator vectors, the hash chain vector file and its Daml data and the content of
 the lines of `Chain.daml` that the model reads, without any tool, so a change to `src/lib.rs`, to `select.rs`, to `fold/acc/src/lib.rs`, to a file of `rlp/src`, to `PqValidator.sol` or to a pinned line of
 `Chain.daml` fails the light CI too (for `PqValidator.sol`: read the model again, then update `SOURCE`). After a change to `src/lib.rs`, `select.rs`, `fold/acc/src/lib.rs` or a file of `rlp/src`: make the translations
 again with `OUT=$(mktemp -d); formal/translate.sh <aeneas bundle> "$OUT" && cp -r "$OUT"/Ostia* "$OUT"/ZkRlp formal/` (it runs Charon and so cargo only in its sandboxes, from the pinned files),
