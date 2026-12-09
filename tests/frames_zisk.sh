@@ -13,6 +13,7 @@
 # Not run by CI (the emulator is not installed there); the build machine runs it.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+MAKE_INPUT=$ROOT/prover/make-input.sh
 ZISK_DIR=${ZISK_DIR:-$HOME/.zisk}
 EMU=${CZE_ZISKEMU:-$ZISK_DIR/bin/ziskemu}
 OUT=${FRAMES_ZISK_OUT:-$(mktemp -d)}
@@ -35,7 +36,7 @@ ELF=$(cd "$ROOT" && . prover/common.sh && . prover/guest-env.sh && echo "$GUEST_
 
 # The input tool: the raw block, its witness and the genesis make the input; it must be the one the guest crate's test wrote.
 for n in valid stock bad-claim bad-not-active; do
-  "$ROOT/prover/make-input.sh" "$OUT/$n.block" "$OUT/$n.witness.json" "$OUT/genesis.json" "$OUT/$n.made.bin"
+  "$MAKE_INPUT" "$OUT/$n.block" "$OUT/$n.witness.json" "$OUT/genesis.json" "$OUT/$n.made.bin"
   cmp "$OUT/$n.bin" "$OUT/$n.made.bin" || { echo "the input tool's bytes for $n differ from the test's" >&2; exit 1; }
   echo "$n: the input tool's bytes are the test's"
 done
