@@ -40,3 +40,10 @@ condition = "AND"
 paths = ['''(^|/)Cargo\.lock$''']
 regexTarget = "line"
 regexes = ['''^\n? "libcrux-secrets",\n "libcrux-[a-z0-9-]+",$''']
+
+[[allowlists]]
+description = "The verifier test vectors of the frames crate: each case's key is a public ML-DSA key value (64 hex), not a secret"
+condition = "AND"
+paths = ['''guest/frames/vectors/frames-model\.json''']
+regexTarget = "match"
+regexes = ['''^key":"[0-9a-f]{64}"$''']
