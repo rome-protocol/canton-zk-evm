@@ -274,7 +274,9 @@ impl<DB: Database, I> OstiaEvm<DB, I> {
         let (ok, gas_used, refund) = self.dispatch(tx, i, rules)?;
         let journal = &mut self.inner.ctx.journaled_state;
         let logs = if ok { journal.logs()[logs_before..].to_vec() } else { Vec::new() };
-        if ok {
+        // A proof frame changes nothing and warms nothing for a later frame: its own access sets go when it exits (AR2), so its
+        // checkpoint is always taken back.
+        if ok && tx.frames()[i].mode != Mode::Proof {
             journal.checkpoint_commit();
         } else {
             journal.checkpoint_revert(cp);
