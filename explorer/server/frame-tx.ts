@@ -270,7 +270,7 @@ export function frameTxFromJson(t: Record<string, unknown>): FrameTxView {
   const tx: FrameTx = { chainId: 0n, nonceKeysLen: 0, nonce: 0n, sender, frames, maxFee: 0n, maxPriorityFeePerGas: 0n, blobCount: 0, blobRaw: new Uint8Array() };
   const gas = own ?? Number(anchors(tx).maxGas);
   return {
-    from: sender, nonce: Number(q(t.nonce ?? "0x0", "the nonce")), gas, value: frames.reduce((s, f) => s + f.value, 0n),
+    from: sender, nonce: Number(q(t.nonce, "the nonce")), gas, value: frames.reduce((s, f) => s + f.value, 0n),
     maxPriorityFeePerGas: t.maxPriorityFeePerGas === undefined || t.maxPriorityFeePerGas === null ? null : q(t.maxPriorityFeePerGas, "the priority fee"),
   };
 }

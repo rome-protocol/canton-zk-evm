@@ -50,6 +50,8 @@ export interface BlockShape {
   at?: string;
   /** This many type 0x06 (frame) transactions after the others: the EIP's first hash vector with this block's number as its nonce (a hash of its own in every block), a sender of 0x1111…, no `to`, no input. Each has a receipt with a payer and one status per frame. */
   frameTxs?: number;
+  /** The crate's other frame transactions, after the plain ones: `proofs` (proof frames, the payer another account), `batch` (an atomic batch) and `skipped` (one frame failed, so a later one has status 2). Each takes the block's number as its nonce. */
+  frameVariants?: ("proofs" | "batch" | "skipped")[];
   /** The block is proven with the STARK: its record names the proof by the SHA-256 that this block's number makes, and holds no proof bytes. */
   stark?: boolean;
 }
@@ -148,17 +150,30 @@ export function makeBlock(number: number, parentHash: string, shape: BlockShape,
     const subs: TraceFrame[] = kind === 3 ? [0, 1, 2].map((i) => ({ traceAddress: [i], type: "call", callType: "staticcall", from: to as string, to: hex(0xe000 + i), value: 0n, gas: 5000, gasUsed: 100, input: "0x", error: null, created: null })) : [];
     traces.push({ transactionHash: hash, output: failed ? reason : "0x", calls: 1 + subs.length, error: failed ? "Reverted" : null, frames: [top, ...subs] });
   }
-  const frameBase = shape.frameTxs ? decodeFrameTx(Buffer.from((JSON.parse(readFileSync(new URL("./fixtures/frames/eip8141-transaction-hash-vectors.json", import.meta.url), "utf8")) as { rawTransaction: string }[])[0]!.rawTransaction.slice(2), "hex")) : null;
-  for (let f = 0; f < (shape.frameTxs ?? 0); f++) {
-    const frameTx = { ...frameBase!, nonce: BigInt(number * 100 + f) };
+  const vectors = JSON.parse(readFileSync(new URL("./fixtures/frames/eip8141-transaction-hash-vectors.json", import.meta.url), "utf8")) as { name: string; rawTransaction: string }[];
+  const crate = JSON.parse(readFileSync(new URL("./fixtures/frames/frames.json", import.meta.url), "utf8")) as { static: { name: string; tx: string }[] };
+  const decoded = (hex: string) => decodeFrameTx(Buffer.from(hex.slice(2), "hex"));
+  const noProofs = shape.frameTxs || shape.frameVariants?.length ? decoded(vectors[0]!.rawTransaction) : null;
+  const OTHER = "0x" + "22".repeat(20);
+  // The crate's other transactions, each with the receipt that shows what it adds: proof frames paid by another account, an atomic batch, and a frame that was skipped after one failed (status 2).
+  const variants = {
+    proofs: { base: () => decoded(vectors.find((v) => v.name === "mixed")!.rawTransaction), payer: OTHER, statuses: (n: number) => Array.from({ length: n }, () => 1) },
+    batch: { base: () => decoded(crate.static.find((x) => x.name === "c11-a-batch")!.tx), payer: null, statuses: (n: number) => Array.from({ length: n }, () => 1) },
+    skipped: { base: () => noProofs!, payer: null, statuses: (n: number) => Array.from({ length: n }, (_, i) => (i === 0 ? 1 : i === 1 ? 0 : 2)) },
+  };
+  const wanted = [...Array.from({ length: shape.frameTxs ?? 0 }, () => "plain" as const), ...(shape.frameVariants ?? [])];
+  for (const [f, kind] of wanted.entries()) {
+    const spec = kind === "plain" ? { base: () => noProofs!, payer: null, statuses: (n: number) => Array.from({ length: n }, () => 1) } : variants[kind];
+    const frameTx = { ...spec.base(), nonce: BigInt(number * 100 + f) };
     const raw = "0x" + Buffer.from(encodeFrameTx(frameTx)).toString("hex");
     const hash = frameTxHash(frameTx);
     serialized.push(raw);
     const gas = Number(anchors(frameTx).maxGas), used = 21000;
     cumulative += used;
     const view = frameTxFromJson({ from: frameTx.sender, nonce: "0x" + frameTx.nonce.toString(16), frames: frameTx.frames.map((x) => ({ mode: "0x" + x.mode.toString(16), flags: "0x" + x.flags.toString(16), target: x.target, executionGas: "0x" + x.execLimit.toString(16), value: "0x" + x.value.toString(16), data: "0x" + Buffer.from(x.data).toString("hex") })) });
+    const statuses = spec.statuses(frameTx.frames.length);
     txs.push({ hash, type: 6, from: view.from, to: null, nonce: view.nonce, value: view.value, gas, gasPrice: null, maxFeePerGas: null, maxPriorityFeePerGas: frameTx.maxPriorityFeePerGas, input: "0x", accessList: null, authorizationList: null });
-    receipts.push({ transactionHash: hash, status: 1, gasUsed: used, cumulativeGasUsed: cumulative, effectiveGasPrice: 8n, contractAddress: null, logs: [], payer: view.from, frameStatuses: frameTx.frames.map(() => 1) });
+    receipts.push({ transactionHash: hash, status: statuses.includes(0) ? 0 : 1, gasUsed: used, cumulativeGasUsed: cumulative, effectiveGasPrice: 8n, contractAddress: null, logs: [], payer: spec.payer ?? view.from, frameStatuses: statuses });
     const target = frameTx.frames.find((x) => x.target !== null)?.target ?? view.from;
     traces.push({ transactionHash: hash, output: "0x", calls: 1, error: null, frames: [{ traceAddress: [], type: "call", callType: "call", from: view.from, to: target, value: 0n, gas, gasUsed: used, input: "0x", error: null, created: null }] });
   }

@@ -141,7 +141,7 @@ function Transactions({ b }: { b: ApiBlock }) {
   return (
     <>
       <span className="num">{count(b.txCount)}</span> <span className="muted">·</span> <Link className="mono" to={`/tx/${first.hash}`}>{short(first.hash, 10, 6)}</Link>{" "}
-      {carried}<span className="muted">,</span> {person(first.from)} <span className="muted">{first.to ? "to" : "creating a contract"}</span> {first.to && person(first.to)}
+      {carried}<span className="muted">,</span> {person(first.from)} <span className="muted">{first.to ? "to" : first.type === 6 ? "in its frames" : "creating a contract"}</span> {first.to && person(first.to)}
       {b.txCount > 1 && <span className="muted"> and {count(b.txCount - 1)} more</span>}
     </>
   );

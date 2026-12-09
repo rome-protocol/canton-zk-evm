@@ -8,7 +8,7 @@ import { anchors, decodeFrameTx, feeTerms, FRAME_TX_TYPE, txHash as frameTxHash,
 /** The caller of a default frame: the EIP's entry point. */
 const ENTRY_POINT = "0x" + "00".repeat(19) + "aa";
 
-/** What the send path needs of a transaction, whatever its type: its hash, nonce, the calls the leg check is asked about, and what its sender must be able to pay. */
+/** What the send path needs of a transaction, whatever its type: its hash, nonce, the calls the leg check is asked about, and what its sender must be able to pay (0 for a frame transaction, which the node checks the funds of). */
 interface Sendable { hash: string; nonce: number; calls: CheckedCall[]; need: bigint; /** A type 0x06 transaction: its sender is a field nobody has checked, so it is never held. */ frame: boolean }
 
 /**
@@ -458,7 +458,7 @@ export function createPublicRpc(o: PublicRpcOptions): PublicRpc {
     const calls: CheckedCall[] = tx.frames.filter((f) => f.mode === 0 || f.mode === 2).map((f) => ({
       from: f.mode === 2 ? sender : ENTRY_POINT, to: f.target ?? sender, data: "0x" + Buffer.from(f.data).toString("hex"), value: "0x" + f.value.toString(16), gas: "0x" + f.execLimit.toString(16),
     }));
-    const send: Sendable = { hash, nonce: Number(tx.nonce), calls, need: tx.frames.reduce((s, f) => s + f.value, 0n) + tx.maxFee, frame: true };
+    const send: Sendable = { hash, nonce: Number(tx.nonce), calls, need: 0n, frame: true };
     return inLane(sender, () => sendLocked(raw, send, sender, client));
   }
 
@@ -588,7 +588,7 @@ export function createPublicRpc(o: PublicRpcOptions): PublicRpc {
     // A hash is returned only when reth accepted the transaction, and reth's answer is returned as it is.
     if ("result" in sent && typeof sent.result === "string") {
       const answered = sent.result.toLowerCase();
-      if (answered !== hash) console.error(`rpc: reth's hash ${answered} is not the Keccak of the transaction`);
+      if (answered !== hash) console.error(`rpc: reth's hash ${answered} is not the hash this RPC computed for the transaction`);
       follow();
     } else if ("error" in sent && REFUSED_ANSWER.test(sent.error.message)) {
       follow(); // reth holds it already, from an earlier send

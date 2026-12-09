@@ -133,6 +133,13 @@ describe("a type 0x06 transaction as the node's JSON-RPC gives it", () => {
     expect(() => frameTxFromJson(rest)).toThrow(/sender/);
   });
 
+  it("refuses a JSON with no nonce, and one whose nonce is not a quantity, and never reads either as 0", () => {
+    const { nonce, ...rest } = tx;
+    expect(() => frameTxFromJson(rest)).toThrow(/nonce/);
+    expect(() => frameTxFromJson({ ...tx, nonce: null })).toThrow(/nonce/);
+    expect(() => frameTxFromJson({ ...tx, nonce: "1" })).toThrow(/nonce/);
+  });
+
   it("uses the node's own `gas` when it gives one", () => {
     expect(frameTxFromJson({ ...tx, gas: "0x1234" }).gas).toBe(0x1234);
   });

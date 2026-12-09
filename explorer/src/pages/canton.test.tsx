@@ -208,6 +208,22 @@ describe("one Canton update", () => {
     expect(t).toHaveTextContent(/0\.1 tROME, 0x[0-9a-f]{4}…[0-9a-f]{4} to 0x[0-9a-f]{4}…[0-9a-f]{4}/);
   });
 
+  const noRecipient = (type: number) => block({ transactions: [{ ...block().transactions[0]!, to: null, type }] });
+
+  it("calls a block's first transaction of type 6 with no recipient 'in its frames', never a creation", async () => {
+    await open({ block: () => reply(noRecipient(6)), tx: () => reply(tx({ value: "0" })) });
+    await side("On the EVM").findByText("Transactions");
+    await vi.waitFor(() => expect(row(side("On the EVM"), "Transactions")).toHaveTextContent("in its frames"));
+    expect(row(side("On the EVM"), "Transactions")).not.toHaveTextContent("creating a contract");
+  });
+
+  it("still calls a block's first transaction of another type with no recipient 'creating a contract'", async () => {
+    await open({ block: () => reply(noRecipient(2)), tx: () => reply(tx({ value: "0" })) });
+    await side("On the EVM").findByText("Transactions");
+    await vi.waitFor(() => expect(row(side("On the EVM"), "Transactions")).toHaveTextContent("creating a contract"));
+    expect(row(side("On the EVM"), "Transactions")).not.toHaveTextContent("in its frames");
+  });
+
   it("counts the rest when the block holds more than the one transaction summarised", async () => {
     const b = block({ txCount: 3 });
     await open({ block: () => reply(b), tx: () => reply(tx({ value: "0" })) });

@@ -100,12 +100,7 @@ const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : bad("a list"));
 
 /** A transaction of a type with no fixed shape here (a frame transaction, or a type this indexer does not know yet): read from the sender and the fields it has. It never stops the indexer for being new. */
 function otherTx(t: Json, type: number): FinalTx {
-  let f: ReturnType<typeof otherTxFields>;
-  try {
-    f = otherTxFields(t, type);
-  } catch (e) {
-    throw e;
-  }
+  const f = otherTxFields(t, type);
   return { hash: hash(t.hash), type, ...f, accessList: null, authorizationList: null };
 }
 
@@ -131,12 +126,7 @@ function block(v: unknown): FinalBlock {
 
 function receipt(v: unknown): FinalReceipt {
   const r = obj(v);
-  let frames: ReturnType<typeof frameReceiptFacts>;
-  try {
-    frames = frameReceiptFacts(r);
-  } catch (e) {
-    throw e;
-  }
+  const frames = frameReceiptFacts(r);
   return {
     ...(frames.statuses ? { payer: frames.payer, frameStatuses: frames.statuses } : {}),
     transactionHash: hash(r.transactionHash), status: r.status === undefined && frames.status !== null ? frames.status : num(r.status), gasUsed: num(r.gasUsed), cumulativeGasUsed: num(r.cumulativeGasUsed ?? r.gasUsed),
