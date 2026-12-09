@@ -38,11 +38,19 @@ theorem first_of_loop_spec (v : alloc.vec.Vec Std.Usize) (n : Std.Usize) (hn : n
       have hjv : j.val < v.length := by omega
       step as ⟨x, hx⟩
       have hol : o.length = j.val := by
-        have := congrArg List.length hoj
-        simp at this
+        have h := congrArg List.length hoj
+        rw [List.length_map, List.length_take, List.length_map] at h
         omega
-      trace_state
-      sorry
+      have hvl : v.length ≤ Std.Usize.max := v.property
+      have hpush : o.length < Std.Usize.max := by omega
+      step as ⟨out1, hout1⟩
+      have hj1 : j.val + 1 ≤ Std.Usize.max := by omega
+      step as ⟨i2, hi2⟩
+      refine ⟨⟨by omega, ?_⟩, by omega⟩
+      have hget : (v.val.map (·.val))[j.val]? = some x.val := by
+        simp [List.getElem?_map, hx, List.getElem?_eq_getElem hjv]
+      rw [hi2, List.take_succ, hget, ← hoj]
+      simp [hout1]
     · have hjn : j.val = n.val := by
         have : ¬ j.val < n.val := by simpa [UScalar.lt_equiv] using hlt
         omega
@@ -50,6 +58,9 @@ theorem first_of_loop_spec (v : alloc.vec.Vec Std.Usize) (n : Std.Usize) (hn : n
       rw [hoj, hjn]
   · exact ⟨hi, ho⟩
 
+
+theorem u8_ne_zero (y : Std.U8) : (y != 0#u8) = (y.val != 0) := by
+  rw [Bool.eq_iff_iff]; simp [UScalar.eq_equiv]
 
 /-! ## `strict` -/
 
@@ -95,8 +106,9 @@ theorem strict_spec (b : Slice Std.U8) (item : rlp.Item) (h1 : item.start.val �
         simp only [e2, if_true]
         have hq : item.start.val + 1 < b.length := by omega
         step as ⟨i, hi⟩
+        have hq' : i.val < b.length := by omega
         step as ⟨x, hx⟩
-        simp [h56, bs, hx, hi, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hq, UScalar.eq_equiv]
+        simp [h56, bs, hx, hi, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hq, u8_ne_zero]
       · have e2 : ¬ len ≥ 56#usize := by simp [UScalar.le_equiv, h56]
         simp only [e2, if_false, WP.spec_ok]
         simp [h56]

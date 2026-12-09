@@ -30,8 +30,8 @@ theorem run_eq (agree : Nat → Bool) : ∀ n j s, s ≤ n → (∀ t < s, agree
   | 0, j, s, hs, _, _ => by simp [run]; omega
   | n + 1, j, s, hs, h1, h2 => by
     rcases Nat.eq_zero_or_pos s with rfl | hpos
-    · have := h2 (by omega)
-      simp [run, this]
+    · have h2' : agree j = false := by simpa using h2 (by omega)
+      simp [run, h2']
     · have h0 : agree j = true := by simpa using h1 0 hpos
       simp only [run, h0, if_true]
       have := run_eq agree n (j + 1) (s - 1) (by omega)
