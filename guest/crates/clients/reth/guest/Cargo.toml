@@ -52,6 +52,10 @@ stateless-reth-tries.workspace = true
 
 stateless-reth.workspace = true
 
+# The tests sign frame transactions with real ML-DSA keys: the same libcrux the core crate verifies with, on its portable path.
+[dev-dependencies]
+libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa65", "mldsa87"] }
+
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(target_vendor, values("zisk"))',
