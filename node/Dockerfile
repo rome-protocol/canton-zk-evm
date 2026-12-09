@@ -31,6 +31,8 @@ RUN touch src/main.rs src/lib.rs && cargo build --release --locked --bin ostia-r
 FROM build AS test
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 COPY node/tests ./tests
+# The fixture reader and the fixtures that conformance.rs replays are outside node/ (the tests read ../tests/frames/conformance).
+COPY tests/frames/conformance /tests/frames/conformance
 RUN cargo test --release --locked 2>&1 | tee /tmp/test.log \
  && for f in tests/*.rs; do grep -q "Running tests/$(basename "$f")" /tmp/test.log || { echo "the integration test $f did not run" >&2; exit 1; }; done
 

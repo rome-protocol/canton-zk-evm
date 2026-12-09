@@ -62,7 +62,7 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - name: Lint the prover scripts and the fixtures test
-        run: shellcheck prover/*.sh tests/libcrux_portable.sh tests/fixtures.sh tests/guest-repro.sh tests/zisk-artifacts.sh tests/prover_static.sh tests/frames_zisk.sh
+        run: shellcheck prover/*.sh tests/libcrux_portable.sh tests/fixtures.sh tests/guest-repro.sh tests/zisk-artifacts.sh tests/prover_static.sh tests/frames_zisk.sh tests/frames/conformance/check.sh
 
   fixtures:
     runs-on: ubuntu-latest
@@ -70,6 +70,8 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - name: The recorded proof is consistent
         run: tests/fixtures.sh
+      - name: The sample of the frame transaction fixtures is the files that SHA256SUMS records
+        run: tests/frames/conformance/check.sh
 
   zisk-artifacts:
     runs-on: ubuntu-latest

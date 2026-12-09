@@ -4,6 +4,7 @@
 !guest/mldsa
 !guest/frames
 !guest/frames-proved
+!tests/frames/conformance
 !prover/check-libcrux-portable.sh
 node/target
 guest/mldsa/target
