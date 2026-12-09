@@ -373,6 +373,7 @@ pub fn class_rules(exception: &str) -> Result<Vec<&'static str>, String> {
             "NONCE_IS_MAX" => out.push("NonceTooHigh"),
             "NONCE_MISMATCH_TOO_LOW" | "NONCE_MISMATCH_TOO_HIGH" => out.push("WrongNonce"),
             "TYPE_NOT_SUPPORTED" => out.push("NotActive"),
+            "SENDER_NOT_EOA" => out.push("SenderNotEoa"),
             "GAS_ALLOWANCE_EXCEEDED" | "GAS_USED_OVERFLOW" => out.push("BlockGasReservation"),
             other => return Err(format!("the exception class {other:?} of {exception:?} is not mapped to rules: add it to class_rules")),
         }
@@ -391,6 +392,10 @@ pub fn rule_of(error: &str) -> Option<String> {
     }
     if error.contains("is more than blocks available gas") {
         return Some("BlockGasReservation".to_string());
+    }
+    // EIP-3607 (a sender with code), in the words of each engine's own check.
+    if error.contains("reject transactions from senders with deployed code") || error.contains("caller has code") {
+        return Some("SenderNotEoa".to_string());
     }
     // The node's own words for a transaction type that the rule set in force at the block's time does not have: the guest's `NotActive`.
     if error.contains("nsupported transaction type") {
@@ -515,6 +520,7 @@ mod tests {
         let e = "StatelessExecutionFailed(\"EVM reported invalid transaction (0xab12): ClaimFailed\")";
         assert_eq!(rule_of(e).as_deref(), Some("ClaimFailed"));
         assert_eq!(rule_of("EVM reported invalid transaction (0xab): Rlp(WrongShape)").as_deref(), Some("Rlp"));
+        assert_eq!(rule_of("EVM reported invalid transaction (0xab): caller has code").as_deref(), Some("SenderNotEoa"));
         assert_eq!(rule_of("ConsensusValidationFailed(BodyReceiptRootDiff)"), None);
         assert_eq!(rule_of("a witness node is missing: invalid transaction"), None);
     }
