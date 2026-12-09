@@ -428,8 +428,8 @@ A reviewer reads the statements and what they use, never the proofs. What a revi
     `guard.sh`, `check.sh`, `translate.sh`, `sandbox.sh`, `config-scan.py`, `CONFIG` (the lines of the proved files that `config-scan.py` excuses), `tests/guard.sh`, `tests/attacks.sh`, `tests/sandbox.sh` and `.github/workflows/formal.yml`;
   - what the translation is made from and by: `TRANSLATOR` (the translator's pins: the Aeneas release, the SHA-256 of its bundle, the Charon commit and the
     Rust nightly Charon runs on), the select crate's `Cargo.toml`, `Cargo.lock` and `src/lib.rs` (the file that points at `sidecar/src/select.rs`),
-    and `guest/mldsa/Cargo.toml` and `guest/mldsa/Cargo.lock` (the crate's manifest, which names its build script, features and targets, and the packages it is translated with, by version
-    and checksum). These are the only files of the two crates, with `guest/mldsa/src/lib.rs` and `sidecar/src/select.rs` (the `SOURCE` files), that `translate.sh` copies; `translate.sh` checks the copies against these hashes before it fetches or runs anything;
+    `guest/mldsa/Cargo.toml` and `guest/mldsa/Cargo.lock` (the crate's manifest, which names its build script, features and targets, and the packages it is translated with, by version
+    and checksum), and `rlp/Cargo.toml` and `rlp/Cargo.lock` (the same for `zk-rlp`, whose manifest has `build = false`, no feature and no dependency). These are the only files of the three crates, with `guest/mldsa/src/lib.rs`, `sidecar/src/select.rs` and the four files of `rlp/src` (the `SOURCE` files), that `translate.sh` copies; `translate.sh` checks the copies against these hashes before it fetches or runs anything;
   - everything under `tests/attacks/` (the samples and the fixtures of the three tests);
   - each `Spec.lean` (the five of them), `OstiaRlp/Defs.lean` (the RLP definitions) and the models (`OstiaMldsa/TypesExternal.lean`, `OstiaMldsa/FunsExternal.lean`, `OstiaSelect/FunsExternal.lean`).
 
@@ -739,6 +739,6 @@ vector tool 380 (`Vectors.lean`, 459 with comments, of which the SHA-256 is 70),
 data. No tool translation is involved: `lake build` of the model and the proofs takes under 10 s on a 16-core machine (nothing here uses Mathlib), and the vector tool
 about 2 s, and the Daml test about 2.5 minutes with the rest of the Daml tests.
 
-RLP library and crate `zk-rlp`: against 250 lines of Rust code in `rlp/src` (comments and blank lines left out; the code of `sidecar/src/rlp.rs`, `trie.rs` and `block.rs` was 318 lines before they became wrappers of 100): definitions
-`OstiaRlp/Defs.lean`, `ZkRlp/Spec.lean` and `ZkRlp/Challenge.lean`, library proofs `OstiaRlp/Lemmas.lean`, proofs about the code `ZkRlp/Proofs.lean`, vector tool `ZkRlp/Vectors.lean` and the translation (`Types.lean`,
-`Funs.lean`), which the tools make. The library builds with Mathlib's cache in place in under a minute.
+RLP library and crate `zk-rlp`: against 478 lines of Rust code in `rlp/src` (comments and blank lines left out; `sidecar/src/rlp.rs`, `trie.rs` and `block.rs` were 318 lines with their comments before they became thin wrappers): definitions
+`OstiaRlp/Defs.lean` 107 lines, `ZkRlp/Spec.lean` 23 and the pinned statements `OstiaRlp/Challenge.lean` 23 and `ZkRlp/Challenge.lean` 27, library proofs `OstiaRlp/Lemmas.lean` 523, proofs about the code `ZkRlp/Proofs.lean` 712,
+vector tool `ZkRlp/Vectors.lean` 49 and the translation (`Types.lean`, `Funs.lean`, 2,565 lines), which the tools make. The library builds with Mathlib's cache in place in under a minute.

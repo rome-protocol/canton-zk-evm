@@ -1,2 +1,1 @@
-module
-public import ZkRlp.Funs
+import ZkRlp.Spec
