@@ -452,11 +452,11 @@ fn frameparam_reads_each_frame_and_halts_for_the_current_or_a_later_frames_statu
 fn framedata_reads_a_frames_data_as_calldata_does_and_not_a_proof_frames() {
     let mut c = plain_chain();
     let data: Vec<u8> = (1..=40).collect();
-    // Frame 2 is a SENDER frame carrying 40 bytes; frame 3 reads it with FRAMEDATALOAD (past the end zero-fills) and FRAMEDATACOPY.
+    // Frame 1 is a SENDER frame carrying 40 bytes; frame 2 reads it with FRAMEDATALOAD (past the end zero-fills) and FRAMEDATACOPY.
     let reader = Asm::new()
-        .p1(2).p1(8).op(FRAMEDATALOAD).store(0) // bytes 8..40
-        .p1(2).p1(32).op(FRAMEDATALOAD).store(1) // bytes 32..40, then zeros
-        .p1(2).p1(40).p1(0).p1(0).op(FRAMEDATACOPY) // 40 bytes to memory 0
+        .p1(1).p1(8).op(FRAMEDATALOAD).store(0) // bytes 8..40
+        .p1(1).p1(32).op(FRAMEDATALOAD).store(1) // bytes 32..40, then zeros
+        .p1(1).p1(40).p1(0).p1(0).op(FRAMEDATACOPY) // 40 bytes to memory 0
         .p1(0).op(MLOAD).store(2)
         .op(STOP)
         .code();
@@ -474,9 +474,20 @@ fn framedata_reads_a_frames_data_as_calldata_does_and_not_a_proof_frames() {
     let mut w = [0u8; 32];
     w.copy_from_slice(&data[..32]);
     assert_eq!(c.storage(addr(0x62), 2), U256::from_be_bytes(w));
-    // Reading the VERIFY frame's data (frame 0) is allowed; the test's third reader reads frame 0 with index 0 and offset 0: that works. A proof
-    // frame's is refused in the proof test below.
+    // Reading the VERIFY frame's data (frame 0, empty) is allowed: zeros.
     assert_eq!(out.receipt.frames.iter().map(|f| f.status).collect::<Vec<_>>(), vec![1, 1, 1, 1]);
+}
+
+#[test]
+fn no_frame_reads_a_proof_frames_data() {
+    let mut c = plain_chain();
+    // A contract verifier that accepts anything, as the proof frame; the reader asks for that frame's data.
+    c.account(addr(0x60), 1, 0, &[STOP]);
+    c.account(addr(0x62), 1, 0, &Asm::new().p1(0).p1(0).op(FRAMEDATALOAD).op(STOP).code());
+    let proof = F::new(Mode::Proof, 0, Some(addr(0x60)), 10_000, &[1u8; 64]);
+    let t = Tx::new(addr(SENDER), 1, vec![proof, verify(), call(0x62, 30_000)]);
+    let out = c.run(&t).unwrap();
+    assert_eq!(out.receipt.frames.iter().map(|f| f.status).collect::<Vec<_>>(), vec![1, 1, 0]);
 }
 
 #[test]
