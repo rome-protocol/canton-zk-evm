@@ -245,9 +245,13 @@ def check_accounts(root: Path) -> int:
     """
     The framework's `Op` form of the test account renders to the bytes of
     `accounts/test/vectors/frame-account.json`, which that folder's tests and
-    the node's tests count the gas of.
+    the node's tests count the gas of, and the factory the fork pre-allocates
+    is that file's factory runtime.
     """
     sys.path.insert(0, os.getcwd())
+    from execution_testing.forks.forks.eips.ostia.eip_8141 import (
+        DETERMINISTIC_FACTORY_BYTECODE,
+    )
     from tests.ostia.eip8141_frame_transactions.account import (
         NO_CLAIM_CODE,
         account_code,
@@ -269,7 +273,12 @@ def check_accounts(root: Path) -> int:
     if bytes(NO_CLAIM_CODE).hex() != runtime("noclaim"):
         print("FAIL account noclaim")
         failures += 1
-    print(f"accounts: 3 checked, {failures} failed")
+    if bytes(DETERMINISTIC_FACTORY_BYTECODE).hex() != runtime("factory"):
+        print(
+            f"FAIL factory: {bytes(DETERMINISTIC_FACTORY_BYTECODE).hex()} != {runtime('factory')}"
+        )
+        failures += 1
+    print(f"accounts: 4 checked, {failures} failed")
     return failures
 
 

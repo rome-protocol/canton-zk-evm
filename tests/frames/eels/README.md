@@ -14,6 +14,8 @@ tests/frames/eels/build.sh WORKDIR                       # EELS at the pin + the
 tests/frames/eels/fill.sh WORKDIR/execution-specs OUT    # fill the sources with the Ostia fork (about a minute on four cores)
 python3 tests/frames/eels/pack.py check OUT              # the fill is the committed fixtures, byte for byte
 cd WORKDIR/execution-specs && uv run python REPO/tests/frames/eels/check_vectors.py REPO
+tests/frames/eels/collect.sh WORKDIR/execution-specs IDS     # the test ids of EELS's sources and of the port
+python3 tests/frames/eels/groups.py groups WORKDIR/execution-specs IDS   # GROUPS.md (and `cases`: CASES.md)
 ```
 
 Run any of it on a machine that has `uv` (0.13.4 or later) and Python 3.12. A single file fills in seconds:
@@ -62,6 +64,7 @@ Changes to EELS's test framework (`packages/testing`) and spec tools, in `patche
 - `MlDsa65Signer` and `MlDsa87Signer`: a seed gives the key, the claim's `key` is the keccak-256 of the public key, the proof is the
   public key and the signature, and signing is deterministic. Each signature is cached in a file outside the repository (a fill with
   a cold cache signs about 800 signatures in a minute; `OSTIA_MLDSA_CACHE_DIR` moves the cache);
+  `sign_message_hedged(message, rnd)` makes another valid signature from a fixed 32-byte `rnd` (FIPS 204's `Sign_internal`), reproducible too;
 - `DEFAULT_FRAME_STATE_GAS_LIMIT` is 0, the proof commit flag is gone, `nonce_keys` is a field of the transaction (in the signature
   hash and the encoding), and the loader of the spec tools reads it;
 - a frame transaction adds a leading proof frame for a sender that holds an ML-DSA signer, and none for an EOA key (there is no
@@ -79,96 +82,121 @@ with `level=87`, and the no-claim variant (`no_claim=True`) that approves with n
 change the rule under test (the floor and the gas of one frame). The sender is a contract at nonce 0, so each module carries
 `pytest.mark.pre_alloc_mutable`: these fixtures replay in an engine and cannot run through EELS's execute mode.
 
+A protocol-verifier test that does not carry the framework's `with_all_protocol_verifiers` marker is run by `conftest.py` against both
+protocol verifiers and against `0x81a1` as an ordinary account (the id `ordinary_account_0x...81a1`).
+
 Two things follow from the sender having code. A frame that calls the sender with no approval scope reverts (it runs `APPROVE` with
 scope 0), so the frames that targeted the sender and had to succeed now target the entry point, or are expected to revert. And the
 account cannot receive a transfer once it is deployed, so a test that tops up a payer does it with `SELFDESTRUCT` of a donor.
 
 ## The split into groups, and what could not be carried
 
-`GROUPS.md` lists every one of EELS's 218 test functions, its group and what became of it (`groups.py` writes it, and CI writes it
-again and compares). Of the 218, **178 are carried** (many with cases changed), **40 are not**, and **6 are new**, so the port has 184.
+`GROUPS.md` has one row for each of EELS's 218 test functions and each new one, with its group and what became of it. The table it comes
+from, `groups.tsv`, was settled by reading each test (an earlier version came from a keyword search of the test text, and put tests in
+the wrong group). `groups.py` holds the table to EELS's sources, to the port and to the collected test ids, and CI writes `GROUPS.md` and
+`CASES.md` again and compares. `CASES.md` is the same for each case: of EELS's 1,434 cases (in the native test formats) 765 are carried
+under the same id, 324 are re-pointed to a verifier of the profile and 20 are renamed (the three sets are kept apart from the dropped
+ones, which are 325 and each have a reason), and the port adds 139 new. Of the 218 functions, **178 are carried**, **2 are renamed**
+(`test_secp256k1_proof_of_another_account` and `test_secp256k1_claim_proved_by_two_signatures`, whose rules hold for any verifier, now
+with ML-DSA keys; the second signature is a hedged one made from a fixed `rnd`), **38 are not carried**, and **6 are new**: the port has 186.
 
-| Group | What | Carried | Not carried | New |
-|---|---|---|---|---|
-| 1 | the three verifiers' own behaviour | 0 | 4 | 0 |
-| 2 | claims to `0x81a1` to `0x81a3` | 0 | 0 | 1 |
-| 3 | default-code approval | 11 | 6 | 2 |
-| 4 | the canonical paymaster | 1 | 0 | 0 |
-| 5 | tests for any verifier or any claim, pointed at `0x7713` and `0x7714` | 64 | 8 | 3 |
-| 6 | everything else, with the sender replaced | 102 | 22 | 0 |
+| Group | What | Carried | Renamed | Not carried | New |
+|---|---|---|---|---|---|
+| 1 | the three verifiers' own behaviour | 0 | 0 | 1 | 0 |
+| 2 | claims to `0x81a1` to `0x81a3` | 0 | 0 | 0 | 1 |
+| 3 | default-code approval | 5 | 0 | 6 | 2 |
+| 4 | the canonical paymaster | 1 | 0 | 0 | 0 |
+| 5 | tests for any verifier or any claim, pointed at `0x7713` and `0x7714` | 61 | 2 | 9 | 2 |
+| 6 | everything else, with the sender replaced | 111 | 0 | 22 | 1 |
 
-- **Group 1.** Whole tests only where every case is one verifier's variant (`test_protocol_verifier_claims`,
-  `test_secp256k1_proof_of_another_account`, `test_secp256k1_claim_proved_by_two_signatures`, and
-  `test_committed_protocol_verifier_claim`, whose flag is gone). The three verifiers' cases in the parametrized tests are dropped and
-  their ML-DSA counterparts added (`test_protocol_verifier_gas`, the schemes of `test_proof_accounts.py`, the claim cases of
-  `test_hasclaim.py`), and the helpers of their rules are gone from `proof_helpers.py`.
-- **Group 2, 3 and 4: refusal tests, each beside a valid twin** (`test_ostia_refusals.py`, and `test_reference_paymaster_pay_path`).
-  EELS expects one exception for every frame failure, so a refusal with an ML-DSA sender would still pass if the sender's own proof
-  frame failed instead of the rule under test. Each refusal is a parameter of a test whose other parameter is the same transaction with
-  the rule met, which fills as valid: a proof frame to each of `0x81a1`, `0x81a2` and `0x81a3` with the EIP's own valid proof
-  (twin: an ML-DSA proof); the `VERIFY` frame of an EOA and of a codeless sponsor (twin: an account that approves); the canonical
-  paymaster, which approves only on its owner's secp256k1 claim (twin: the same code with an ML-DSA owner); and, for each ML-DSA
-  level, a wrong key hash, a proof one byte short or long, one gas too little, a claim over another message, and the other level's proof.
-- **Not carried, by reason (40 functions):**
-  - one gas dimension, no state gas: all of `test_state_gas.py` (10), the two refill tests of `test_gas_settlement.py`, the two
-    state-gas-cap tests of `test_static_validity.py`; and in carried tests the cases with a state budget or a pre-refund boundary
+- **Group 1.** The whole test only where every case is one verifier's variant (`test_protocol_verifier_claims`). The three verifiers' own
+  cases in the parametrized tests are dropped or re-pointed (`test_protocol_verifier_gas`, the schemes of `test_proof_accounts.py`, the
+  operand cases of `test_hasclaim.py`), and the helpers of their rules are gone from `proof_helpers.py`. The EIP's third verifier has no
+  counterpart: the profile has two.
+- **Groups 2, 3 and 4: refusal tests, each beside a valid twin.** EELS expects one exception for every frame failure, so a refusal with an
+  ML-DSA sender would still pass if the sender's own proof frame failed instead of the rule under test. Each refusal is a case of a test
+  whose other case is the same transaction with the rule met, which fills as valid, and `groups.tsv` names both for every function of
+  these groups (`groups.py` checks that the collected ids hold them). Each refusal was also filled with the fork's
+  `FrameTransactionExecutionError` message logged, to see that it is the rule under test that refuses: a proof frame to each of `0x81a1`,
+  `0x81a2` and `0x81a3` with the EIP's own valid proof (twin: an ML-DSA proof; refused at the proof frame of the address); the `VERIFY`
+  frame of an EOA and of a codeless sponsor (twin: an account that approves; refused at that `VERIFY` frame); an explicit-digest proof
+  to an account that tests for the signature hash (twin: the proof over the signature hash); the canonical paymaster, which approves only
+  on its owner's secp256k1 claim (twin: the same code with an ML-DSA owner; with the owner's proof frame to `0x81a1` the transaction is
+  refused at that proof frame, and in the case with no proof frame at the paymaster's `VERIFY` frame); and the sender that designates a
+  protocol verifier (twin: a designation of an account that approves, with an ML-DSA proof that holds, so it is the `VERIFY` frame that
+  refuses: it runs nothing and approves nothing). For each ML-DSA level: a wrong key hash, a proof one byte short or long, one gas too
+  little, a claim over another message, and the other level's proof.
+- **Group 5 against `0x81a1` as an ordinary account (AR14).** Each of the 36 tests that ran against the EIP's verifiers was to run also
+  against `0x81a1`, now an account with no code. 14 are carried with the parameter `ordinary_account_0x...81a1` (the calls, the
+  designations, the warmth of the address; `test_verifier_call_consumes_all_gas` calls `0x81a1` in its `codeless_account` case), and each
+  of the other 22 is listed in `GROUPS.md` with its reason (the block access list tests are dropped; a proof frame to `0x81a1` never
+  holds, which is group 2; a frame or a value call to an account with no code is Osaka's rule, or covered by a test named there).
+  `test_eips_verifier_addresses_are_ordinary` checks the cold access (the measured gas of the first call), a call, `HASCLAIM` and the code
+  size of the three addresses.
+- **Not carried, by reason (38 functions).**
+  - one gas dimension, no state gas: `test_state_gas.py` (8 of its 10), the two refill tests of `test_gas_settlement.py`, the two
+    state-gas-cap tests of `test_static_validity.py`; and in carried tests the cases with a state reservation or a pre-refund boundary
     (EIP-7778), and the cases that pin an EIP-7708 transfer log;
+  - the sender has code, so it is never dead at a payment approval and the new-account charge of an absent sender is reached by no
+    transaction: `test_approve_creates_sender`, `test_approve_sender_creation_unaffordable` and
+    `test_sender_creation_shortfall_halts_payment_approval` (see the findings);
   - blob hashes must be empty: the three blob files (7 functions), and the blob cases of `test_fee_budget.py`;
   - Osaka has no block access list: all of `test_block_access_lists.py` (8). The `BlockAccessListExpectation`s that remain in other
     sources have no effect on this fork;
   - the default code cannot approve: the five `test_default_code_*` tests of `test_proof_frames.py` and
     `test_default_code_approves_only_in_verify_frame` (replaced by group 3's refusals);
-  - `test_sender_creation_shortfall_halts_payment_approval`: see the findings.
+  - the proof commit flag is gone: `test_committed_protocol_verifier_claim`, and the committed cases elsewhere.
 - Static rules: the static tests are carried, with new cases for the profile (`test_static_validity.py`: a state limit of 1, a
   non-empty `nonce_keys`, one blob hash) and the commit variants of the proof-frame cases replaced by the reserved flag bit 3 on a
   proof, a `VERIFY` and a `DEFAULT` frame (`test_proof_frames.py`).
 
 ## Size of the port
 
-Measured on the tree `build.sh` makes, at the pin.
+Measured on the tree `build.sh` makes, at the pin. The line counts of the patches are git's own (`git apply --numstat`).
 
 | | Lines |
 |---|---|
 | Osaka's fork, the base of the port (copied by the build) | 11,255 |
 | EELS's frame code taken from the Bogota fork as the base of the re-derivation (copied by the build): `frame_processing` 336, `frame_transaction` 780, `frame_interpreter` 855, `instructions/frame` 373, two protocol-verifier modules 103 | 2,447 |
 | EELS's EIP-8141 tests (copied by the build) | 16,220 |
-| Committed: the patches, lines added / lines removed | 2,748 / 4,619 |
-| of which five new files (the two ML-DSA modules of the fork, 151 lines; `account.py`, `conftest.py`, `test_ostia_refusals.py`, 539) | 690 |
+| Committed: the five patches, lines added / lines removed | 3,093 / 1,245 |
+| of which new files (the two ML-DSA modules of the fork, 151 lines; `account.py`, `conftest.py`, `test_ostia_refusals.py`, 603) | 754 |
+| Taken out before the patches (the build removes them, so the patches do not show them): `deleted.txt`, 5 files | 2,158 |
+| `removed.txt`, 40 top-level definitions of the tests | 1,277 |
 | the Ostia fork after the port | 14,325 |
-| the tests after the port | 13,440 |
+| the tests after the port | 13,694 |
 
-By patch (added / removed):
+By patch (added / removed, files):
 
-- the fork, 1,212 / 589 over 23 files: the six frame files re-derived from the Bogota fork's (`frame_transaction` 760 lines from 780,
+- the fork, 1,211 / 588 over 23 files: the six frame files re-derived from the Bogota fork's (`frame_transaction` 760 lines from 780,
   `frame_processing` 296 from 336, `frame_interpreter` 794 from 855, `instructions/frame` 374 from 373, `protocol_verifiers/mapping` 56
-  from 65, `protocol_verifiers/__init__` 38 from 38), 893 changed lines of their 2,447; fifteen of Osaka's shared modules edited, 757
-  changed lines; and the two new modules (151 lines);
-- the spec tools, 6 / 0 (the loader reads `nonce_keys`);
-- the framework, 332 / 64 over 13 files;
-- the tests, 1,178 / 3,958 over 33 files: three new files (539 lines), five files removed (2,158 lines) and the rest edited, which is
-  the sender rewrite (150 senders and payers made by `ml_sender`; 51 `fund_eoa` calls remain, for recipients, delegated EOAs and the EOAs
-  that send other transaction types), the cases of the three verifiers, and the state-gas and blob cases;
-- the build's dependency list and lock, 20 / 8.
+  from 65, `protocol_verifiers/__init__` 38 from 38); fifteen of Osaka's shared modules edited; and the two new modules (151 lines);
+- the spec tools, 6 / 0 over 1 file (the loader reads `nonce_keys`);
+- the framework, 362 / 64 over 13 files;
+- the tests, 1,494 / 585 over 28 files: three new files (603 lines) and the rest edited, which is the sender rewrite (153 `ml_sender` calls make
+  senders and payers; 50 of EELS's 245 `fund_eoa` calls remain, for recipients, delegated EOAs and the EOAs that send other transaction
+  types), the cases of the three verifiers, the ordinary-account cases, the twins, and the state-gas and blob cases;
+- the build's dependency list and lock, 20 / 8 over 2 files.
 
-The size of the port was not known in advance. The shared modules took 757 changed lines against Osaka, not the 1,813 that the Bogota fork
-changes against Amsterdam: Osaka lacks most of what those changes touch (the state-gas reservoir and its refills, the block access list,
-Amsterdam's call and meter types), and the frame code was re-derived on Osaka's own `State`, `Evm` and `Message`.
+The size of the port was not known in advance. The shared modules took far fewer changed lines against Osaka than the 1,813 that the
+Bogota fork changes against Amsterdam: Osaka lacks most of what those changes touch (the state-gas reservoir and its refills, the block
+access list, Amsterdam's call and meter types), and the frame code was re-derived on Osaka's own `State`, `Evm` and `Message`.
 
 ## The fixtures
 
-`fixtures/` holds what the fill writes, pinned by the SHA-256 of each file (`MANIFEST.sha256`, 524 lines; `PINS` holds the SHA-256
+`fixtures/` holds what the fill writes, pinned by the SHA-256 of each file (`MANIFEST.sha256`, 530 lines; `PINS` holds the SHA-256
 of the manifest): one archive per format, for the engines to replay.
 
 | Format | Files | Cases |
 |---|---|---|
-| `state_tests` | 166 | 1,056 |
-| `blockchain_tests` | 175 | 1,080 |
-| `blockchain_tests_engine` | 175 | 1,080 |
+| `state_tests` | 168 | 1,149 |
+| `blockchain_tests` | 177 | 1,173 |
+| `blockchain_tests_engine` | 177 | 1,173 |
 | `transaction_tests` | 8 | 77 |
-| **all** | **524** | **3,293** |
+| **all** | **530** | **3,572** |
 
-3,296 test items filled with no failure. A fill is deterministic: four workers with a cold signature cache and one worker with another
-cold cache write the same 524 files, byte for byte. `python3 tests/frames/eels/pack.py unpack DIR` unpacks the archives into the layout
+3,575 test items filled with no failure. A fill is deterministic: eight workers with a warm signature cache and one worker with a cold
+cache write the same 530 files, byte for byte. `python3 tests/frames/eels/pack.py unpack DIR` unpacks the archives into the layout
 of a fill. The fixtures name the Ostia fork (`Ostia`, and `OsakaToOstiaAtTime15k` for the transition tests), whose rules the engines
 must carry; the pre-state of most holds a contract at nonce 0.
 
