@@ -347,10 +347,10 @@ fn a_contract_verifier_is_charged_as_cold_from_its_own_limit() {
 
 // ---- fix round 1: where the node and the EIP's order differ ----
 
-/// The frames of a send whose VERIFY frame at index 1 targets `account` (flags 3, so it may approve) before the sender's own VERIFY frame, then the app call.
+/// The frames of a send whose VERIFY frame at index 1 targets `account` (flags 1: it may approve payment, whatever it does) before the sender's own VERIFY frame, then the app call.
 fn send_with_verify_on(key: &Key65, account: Address, accounts: &[(Address, evm2::evm::AccountInfo)]) -> (Result<evm2::TxResult<OstiaTypes>, HandlerError>, evm2::Evm<'static, OstiaTypes>) {
     let mut evm = evm_at(T, &world65(key, accounts));
-    let result = run(&mut evm, signed(key, vec![f(Mode::Verify, 3, Some(account), 40_000, &[]), verify(), call(APP, 100_000)], 1));
+    let result = run(&mut evm, signed(key, vec![f(Mode::Verify, 1, Some(account), 40_000, &[]), verify(), call(APP, 100_000)], 1));
     (result, evm)
 }
 
@@ -383,8 +383,8 @@ fn a_sender_frame_to_a_verifier_address_with_a_value_it_cannot_pay_reverts_with_
     let mut evm = evm_at(T, &world65(&key, &[]));
     let result = run(&mut evm, signed(&key, vec![verify(), call(target, 80_000).value(u64::MAX)], 1)).unwrap();
     assert_eq!(statuses(&result.ext), [1, 1, 0]);
-    // 100 warm + 2,600 cold: the verifier address is not warm in a SENDER frame; the revert uses nothing more.
-    assert_eq!(result.ext.frames[2].gas_used, 2_700, "a revert at the balance check uses what was charged, not the whole limit");
+    // 2,600: the cold access (the verifier address is not warm in a SENDER frame); the revert uses nothing more.
+    assert_eq!(result.ext.frames[2].gas_used, 2_600, "a revert at the balance check uses what was charged, not the whole limit");
 }
 
 /// `PUSH1 scope; PUSH3 len; PUSH0 offset; APPROVE`: the account's code, which calls APPROVE with a return region of `len` bytes at offset 0.
@@ -412,8 +412,8 @@ fn approve_pays_the_memory_of_its_region_before_any_check_even_when_it_reverts()
         let raw = signed(&key, vec![verify(), f(Mode::Default, 0, Some(account), 100_000, &[]), call(APP, 100_000)], 1);
         let result = run(&mut evm, raw).unwrap();
         assert_eq!(statuses(&result.ext), [1, 1, 0, 1], "len {len}: APPROVE reverts");
-        // The cold access (2,600 + 100), the three pushes (3 + 3 + 2), and the region's memory.
-        assert_eq!(result.ext.frames[2].gas_used, 2_708 + memory_gas(len.into()), "len {len}");
+        // The cold access (2,600), the three pushes (3 + 3 + 2), and the region's memory.
+        assert_eq!(result.ext.frames[2].gas_used, 2_608 + memory_gas(len.into()), "len {len}");
     }
     // A region that costs more than the frame has halts it: the whole limit is used.
     let mut evm = evm_at(T, &world65(&key, &[(account, code_account(&approve_with_region(0x20000, 1), 0, 1))]));
