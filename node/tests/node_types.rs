@@ -24,7 +24,7 @@ use ostia_node::{
 use reth_chainspec::{Chain, ChainSpec, ChainSpecBuilder};
 use reth_codecs::{Compress, Decompress};
 use reth_engine_primitives::PayloadValidator;
-use reth_evm::{ConfigureEngineEvm, ConfigureEvm, ConvertTx, ExecutableTxTuple};
+use reth_evm::{ConfigureEngineEvm, ConvertTx, ExecutableTxIterator, ExecutableTxParts, ExecutableTxTuple, RecoveredTx};
 use reth_node_api::NodeTypes;
 use reth_payload_primitives::PayloadTypes;
 use reth_primitives_traits::{SealedBlock, TransactionMeta};
@@ -65,6 +65,18 @@ fn block_of(txs: Vec<OstiaTx>) -> SealedBlock<OstiaBlock> {
     SealedBlock::seal_slow(Block { header, body })
 }
 
+/// What the engine's transaction iterator gives for a payload: each transaction and its sender.
+fn decoded(it: impl ExecutableTxIterator<OstiaEvmConfig<ChainSpec>>) -> Vec<(OstiaTx, Address)> {
+    let (raw, convert) = it.into_parts();
+    raw.into_iter()
+        .map(|r| {
+            let tx = convert.convert(r).unwrap();
+            let (_env, recovered) = tx.into_parts();
+            (recovered.tx().clone(), *recovered.signer())
+        })
+        .collect()
+}
+
 #[test]
 fn the_node_types_are_the_nodes_primitives_and_engine_types() {
     fn types<N: NodeTypes<Primitives = OstiaPrimitives, Payload = OstiaEngineTypes>>() {}
@@ -98,12 +110,10 @@ fn the_engine_evm_reads_a_frame_transaction_of_a_payload_and_recovers_its_sender
     let config = OstiaEvmConfig::new(spec(), factory());
     let env = config.evm_env_for_payload(&payload).unwrap();
     assert_eq!(env.block.timestamp, U256::from(BLOCK_TIME));
-    let (raw, convert) = config.tx_iterator_for_payload(&payload).unwrap().into_parts();
-    let raw: Vec<Bytes> = raw.into_iter().collect();
-    assert_eq!(raw.len(), 1);
-    let tx: Recovered<OstiaTx> = convert.convert(raw[0].clone()).unwrap();
-    assert_eq!(tx.signer(), SENDER, "the sender of a frame transaction is its field");
-    assert!(matches!(tx.inner(), OstiaTx::Frame(_)));
+    let decoded = decoded(config.tx_iterator_for_payload(&payload).unwrap());
+    assert_eq!(decoded.len(), 1);
+    assert_eq!(decoded[0].1, SENDER, "the sender of a frame transaction is its field");
+    assert!(matches!(decoded[0].0, OstiaTx::Frame(_)));
     let ctx = config.context_for_payload(&payload).unwrap();
     assert_eq!(ctx.tx_count_hint, Some(1));
 }
@@ -112,7 +122,7 @@ fn the_engine_evm_reads_a_frame_transaction_of_a_payload_and_recovers_its_sender
 fn a_row_of_the_database_is_the_compact_row_and_reads_back() {
     // A frame transaction and a stock one: the compressed row is the Compact bytes, and decompression gives the value again.
     for tx in [OstiaTx::Frame(frame_tx()), type_2()] {
-        let compressed = tx.compress();
+        let compressed = tx.clone().compress();
         let back = <OstiaTx as Decompress>::decompress(compressed.as_ref()).unwrap();
         assert_eq!(back.encoded_2718(), tx.encoded_2718());
     }
@@ -120,7 +130,7 @@ fn a_row_of_the_database_is_the_compact_row_and_reads_back() {
     let OstiaTx::Eth(stock) = type_2() else { unreachable!() };
     assert_eq!(OstiaTx::Eth(stock.clone()).compress(), stock.compress());
     for receipt in [OstiaReceipt::Eth(alloy_consensus::EthereumReceipt { tx_type: TxType::Eip1559, success: true, cumulative_gas_used: 21_000, logs: vec![] })] {
-        let back = <OstiaReceipt as Decompress>::decompress(receipt.compress().as_ref()).unwrap();
+        let back = <OstiaReceipt as Decompress>::decompress(receipt.clone().compress().as_ref()).unwrap();
         assert_eq!(back, receipt);
     }
 }
