@@ -68,7 +68,7 @@ trusted="$trusted formal/OstiaMldsa/Spec.lean formal/OstiaMldsa/TypesExternal.le
 trusted="$trusted formal/OstiaSelect/Spec.lean formal/OstiaSelect/FunsExternal.lean formal/OstiaSelect/Challenge.lean"
 trusted="$trusted formal/OstiaFold/Spec.lean formal/OstiaFold/FunsExternal.lean formal/OstiaFold/Challenge.lean"
 trusted="$trusted formal/OstiaValidator/Spec.lean formal/OstiaValidator/Challenge.lean formal/OstiaChain/Spec.lean formal/OstiaChain/Challenge.lean"
-trusted="$trusted formal/OstiaRlp/Defs.lean formal/OstiaRlp/Trie.lean formal/OstiaRlp/Challenge.lean formal/ZkRlp/Spec.lean formal/ZkRlp/Challenge.lean"
+trusted="$trusted formal/OstiaRlp/Defs.lean formal/OstiaRlp/Challenge.lean formal/ZkRlp/Spec.lean formal/ZkRlp/Challenge.lean"
 [ "$(sed 's/^[0-9a-f]*  //' "$ROOT/formal/TRUSTED" | tr '\n' ' ' | tr -s ' ')" = "$(echo "$trusted " | tr -s ' ')" ] || fail "formal/TRUSTED must list exactly: $trusted"
 # comparator.json judges Solution against Challenge, names every theorem the two challenge files state and no other, and permits Lean's three standard axioms only.
 [ "$(jq -c '[.challenge_module, .solution_module, .permitted_axioms, (keys | sort)]' "$ROOT/formal/comparator.json")" \

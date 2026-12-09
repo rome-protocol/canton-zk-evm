@@ -90,7 +90,11 @@
     "zk_rlp.Proof.list_of_spec",
     "zk_rlp.Proof.read_enc",
     "zk_rlp.Proof.read_truncated",
-    "zk_rlp.Proof.read_inside"
+    "zk_rlp.Proof.read_inside",
+    "zk_rlp.Proof.is_canonical_spec",
+    "zk_rlp.Proof.list_enc",
+    "zk_rlp.Proof.list_not_a_list",
+    "zk_rlp.Proof.list_inside"
   ],
   "permitted_axioms": ["propext", "Classical.choice", "Quot.sound"]
 }

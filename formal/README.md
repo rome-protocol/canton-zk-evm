@@ -299,7 +299,7 @@ recursive call, a slice that a loop carries from one turn to the next, or a loop
 buffer it was read from, not a slice of it), `is_canonical` keeps the ends of the lists it is reading on a stack of at most nine places (instead of recursing: a list of any length cannot exhaust the stack), and
 the recursion of the trie is over its depth and the sixteen branches only. The keccak function is not a dependency: the proofs hold for any function that returns.
 
-The theorems about the code (`ZkRlp/Challenge.lean`, proved in `ZkRlp/Proofs.lean`; `f ⦃ r => P r ⦄` means `f` returns `ok r`, that is no panic, no overflow, no index out of bounds, and `P r` holds):
+The theorems about the code (`ZkRlp/Challenge.lean`, proved in `ZkRlp/Proofs.lean`, `ZkRlp/ListProofs.lean` and `ZkRlp/Canon5.lean`, with the lemmas in the files they import; `f ⦃ r => P r ⦄` means `f` returns `ok r`, that is no panic, no overflow, no index out of bounds, and `P r` holds):
 
 ```lean
 theorem same_spec (a b : Slice Std.U8) : rlp.same a b ⦃ r => r = true ↔ a.val = b.val ⦄
@@ -311,6 +311,15 @@ theorem read_enc (x : Item) (hf : Fits x) (b : Slice Std.U8) (rest : List Nat) (
 theorem read_truncated (x : Item) (hf : Fits x) (hl : (enc x).length < limit64) {k : Nat} (hk : k < (enc x).length) (b : Slice Std.U8) (hb : bs b.val = (enc x).take k) :
     rlp.read b ⦃ r => r = none ⦄
 theorem read_inside (b : Slice Std.U8) : rlp.read b ⦃ r => ∀ it, r = some it → it.start.val = 0 ∧ 0 < it.end.val ∧ it.head.val ≤ it.end.val ∧ it.end.val ≤ b.length ⦄
+theorem is_canonical_spec (b : Slice Std.U8) : rlp.is_canonical b ⦃ r => r = true ↔ ∃ x, depthOk 8 x = true ∧ bs b.val = enc x ⦄
+theorem list_enc (xs : List Item) (b : Slice Std.U8) (hb : bs b.val = enc (.list xs)) :
+    rlp.list b ⦃ r => ∃ v, r = some v ∧ IsViews v.val xs (hdrLen (.list xs)) ⦄
+theorem list_not_a_list (x : Item) (hf : Fits x) (hx : isList x = false) (b : Slice Std.U8) (rest : List Nat) (hb : bs b.val = enc x ++ rest) : rlp.list b ⦃ r => r = none ⦄
+theorem list_inside (b : Slice Std.U8) :
+    rlp.list b ⦃ r => ∀ v, r = some v → (∃ f, (bs b.val).head? = some f ∧ 192 ≤ f) ∧
+      (∀ it ∈ v.val, it.start.val ≤ it.head.val ∧ it.head.val ≤ it.end.val ∧ it.end.val ≤ b.length ∧
+        (it.is_list = true → ∃ f, (bs b.val)[it.start.val]? = some f ∧ 192 ≤ f)) ∧
+      v.val.Pairwise (fun a c => a.end.val ≤ c.start.val) ⦄
 ```
 
 In words, for every input: `read`, `string`, `list_of`, `be_bytes` and `same` never fail (the hypotheses of the two writers say only that the output fits in memory: a Rust `Vec` holds at most `usize::MAX` bytes and
@@ -319,14 +328,19 @@ a payload of the length of the address space cannot be written). `string` and `l
 `ZkRlp/Spec.lean`), refuses every proper prefix of an encoding (`read_truncated`, with the hypothesis that the whole encoding fits in memory, because a length that does not fit is read as the length it says
 and refused, never wrapped), and reports only items that lie inside the input, at its front, and are not empty (`read_inside`).
 
-**What is not proven yet** (the code is translated and checked byte for byte with the rest, and the equivalence tests above cover it; there is no theorem about it): `is_canonical` (the stack machine that
-reads a whole item and refuses anything the library's `dec` refuses), `rlp::list`, the ordered trie (`trie::ordered_root` against an ordered-trie definition written in Lean) and the check of a header and its
-transactions (`header::check`). Until they are, the guarantee for a header is the equivalence test and the code's own comments, not a proof. What is still to be proven: `is_canonical` returns for every input
-and is true exactly when the input is the canonical encoding of an item within eight levels of lists (so it refuses leading zeros, lengths not in their shortest form and truncated input); `rlp::list` returns for every input
-and gives each item of a list at its place, and none for input that is not a list; `trie::ordered_root` returns and equals the ordered trie that a Lean definition gives from the Merkle-Patricia definition (keccak a parameter);
-and `header::check` returns for every input and accepts only a header that is a canonical list of at least 15 items, whose ommers hash is the keccak of the empty list's encoding, whose withdrawals root (when there is one) is the
-keccak of the empty string's, whose number fields (the number, the gas limit, the gas used and the timestamp) are at most eight bytes with no leading zero, and whose transactions root is the root of the ordered trie of the
-transactions of a canonical transaction list, so that encoding what was read gives exactly the input bytes. The other fields of the header (difficulty, base fee, the blob fields) are not checked.
+`is_canonical` returns for every input and says yes exactly when the input is the one canonical encoding of an item whose lists lie at most eight deep (`is_canonical_spec`, with no condition on the size of the item): so it
+refuses a leading zero in a length, a length in a longer form than it needs, a string header on a single byte below 0x80, input cut short and anything left over, which is what the library's `dec` refuses too. The proof runs
+the stack of ends of the lists being read (`GoodT`, `ValidT`, `CanInv` in `ZkRlp/Canon5.lean`) against the decoder segment by segment (`Sg`, `Sg_read` in `ZkRlp/Canon3.lean`). `rlp::list` returns for every input and, for the canonical
+encoding of a list, gives each item at its place (`list_enc`); it reads a length in whatever form it is written, because `is_canonical` is what refuses the others, so for input that is not canonical it
+says only that it gives items for input whose first byte is that of a list, that they lie inside the input one after the other, and that a list among them starts with such a byte (`list_inside`), and none for the encoding of a string
+(`list_not_a_list`).
+
+**What is not proven yet** (the code is translated and checked byte for byte with the rest, and the equivalence tests above cover it; there is no theorem about it): the ordered trie (`trie::ordered_root` against an
+ordered-trie definition written in Lean) and the check of a header and its transactions (`header::check`). Until they are, the guarantee for a header is the equivalence test and the code's own comments, not a proof. What is still to be
+proven: `trie::ordered_root` returns and equals the ordered trie that a Lean definition gives from the Merkle-Patricia definition (keccak a parameter); and `header::check` returns for every input and accepts only a header that is a
+canonical list of at least 15 items, whose ommers hash is the keccak of the empty list's encoding, whose withdrawals root (when there is one) is the keccak of the empty string's, whose number fields (the number, the gas limit, the gas
+used and the timestamp) are at most eight bytes with no leading zero, and whose transactions root is the root of the ordered trie of the transactions of a canonical transaction list, so that encoding what was read gives exactly the input
+bytes. The other fields of the header (difficulty, base fee, the blob fields) are not checked.
 
 **Assumptions.** Keccak-256 is the caller's function (`Keccak`), taken as it is. The theorems about `read` hold on every width of `usize` the translation allows (32 or 64 bits): `rlp::read` takes a length
 that its header gives in 64 bits and compares it with what the rest of the input can hold, as a 64-bit number, before it is a `usize`. What the check does not cover, as for the other crates: the other files that are
@@ -540,7 +554,7 @@ are what holds it to the contract. Neither has a translation or an `axioms.txt`:
 
 A reviewer reads the statements and what they use, never the proofs. What a reviewer reads is pinned:
 
-- `OstiaMldsa/Challenge.lean`, `OstiaSelect/Challenge.lean`, `OstiaValidator/Challenge.lean`, `OstiaChain/Challenge.lean`, `OstiaFold/Challenge.lean`, `OstiaRlp/Challenge.lean` and `ZkRlp/Challenge.lean` state the theorems above (12, 13, 12, 20, 17, 8 and 7), each under
+- `OstiaMldsa/Challenge.lean`, `OstiaSelect/Challenge.lean`, `OstiaValidator/Challenge.lean`, `OstiaChain/Challenge.lean`, `OstiaFold/Challenge.lean`, `OstiaRlp/Challenge.lean` and `ZkRlp/Challenge.lean` state the theorems above (12, 13, 12, 20, 17, 8 and 11), each under
   the name it has in its `Proofs.lean`, with `sorry` as the proof, and `OstiaSelect/Challenge.lean` defines `mapNat`, which `select_fold_spec` uses. Each imports
   only its `Spec.lean` (which imports the translation and the models), so nothing of a `Proofs.lean` is loaded while a statement is read.
   `Challenge.lean` imports the seven. (`inv_reachable` of the chain model, the invariant its other theorems are proved from, is not one of the twenty: it is how the proofs are made.)
@@ -595,7 +609,7 @@ the release's SHA-256 in `PINS`), which the Lean developers made to judge an unt
    network, every namespace unshared), then `Solution` (`Solution.lean` imports the proofs of the seven targets (the `Proofs.lean` of five, `OstiaRlp/Lemmas.lean` and the proof files of `ZkRlp`)) in a second one, and exports each with the release's `leanexport`, as plain
    kernel terms. Its own process never loads an `.olean` built from the project. In CI no `Proofs.lean` has been built when
    `Challenge` is, so none of its instances, notations, elaborators, attributes or code is in scope there;
-2. for each of the 89 theorems, requires the constant in the solution to be a theorem with the challenge's name, universe parameters and
+2. for each of the 93 theorems, requires the constant in the solution to be a theorem with the challenge's name, universe parameters and
    type, compared as kernel terms (no elaboration), and every constant that type uses (the spec, the translation, Aeneas's library,
    Mathlib, down to the kernel's built-in constants) to be the same declaration in both exports, definitions included (so `mapNat` in
    `Proofs.lean` must be the one in `OstiaSelect/Challenge.lean`);
@@ -870,5 +884,6 @@ spec 114 lines (`Spec.lean`, 159 with comments; it holds the transcription of th
 comments), vector tool 198 (`Vectors.lean`, 251 with comments). The translation (`Types.lean`, `Funs.lean`) is 768 lines, made by the tools.
 
 RLP library and crate `zk-rlp`: against 478 lines of Rust code in `rlp/src` (comments and blank lines left out; `sidecar/src/rlp.rs`, `trie.rs` and `block.rs` were 318 lines with their comments before they became thin wrappers): definitions
-`OstiaRlp/Defs.lean` 107 lines, `ZkRlp/Spec.lean` 23 and the pinned statements `OstiaRlp/Challenge.lean` 23 and `ZkRlp/Challenge.lean` 27, library proofs `OstiaRlp/Lemmas.lean` 523, proofs about the code `ZkRlp/Proofs.lean` 712,
-vector tool `ZkRlp/Vectors.lean` 49 and the translation (`Types.lean`, `Funs.lean`, 2,565 lines), which the tools make. The library builds with Mathlib's cache in place in under a minute.
+`OstiaRlp/Defs.lean` 107 lines, `ZkRlp/Spec.lean` 40 and the pinned statements `OstiaRlp/Challenge.lean` 23 and `ZkRlp/Challenge.lean` 64, library proofs `OstiaRlp/Lemmas.lean` 523, proofs about the code `ZkRlp/Proofs.lean` 712 (the writers and `read`),
+`ZkRlp/ReadL.lean` 95, `Canon1.lean` 118, `Canon2.lean` 154, `Canon3.lean` 175, `Canon4.lean` 112, `Canon5.lean` 347 (`is_canonical`) and `ListProofs.lean` 319 (`list`), vector tool `ZkRlp/Vectors.lean` 49 and the translation (`Types.lean`, `Funs.lean`, 2,565 lines), which the tools
+make. The library builds with Mathlib's cache in place in under a minute, and the proofs about the code in a few minutes.
