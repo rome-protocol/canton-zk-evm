@@ -218,3 +218,11 @@ pub fn pure_halt(cx: _) -> Result {
     let _ = &cx;
     Err(InstrStop::OpcodeNotFound)
 }
+
+/// `INVALID` in the pure context: the account at the pure context's own address holds this opcode as its code, so any call that reaches that address (a call to an account
+/// that is not an active precompile) records the violation and halts, as the EIP's halt of the verifier. A verifier's own `INVALID` halts too, so it records nothing more.
+#[instruction(EvmTypes = OstiaTypes)]
+pub fn pure_trap(cx: _) -> Result {
+    cx.state.host().ext_mut().pure_violation = true;
+    Err(InstrStop::OpcodeNotFound)
+}

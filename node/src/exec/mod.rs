@@ -211,6 +211,7 @@ const fn pure_opcode_config<const BASE: u32>() -> OpcodeConfig<OstiaTypes> {
         }
         opcode += 1;
     }
+    config.set_instruction::<ops::pure_trap>(op::INVALID, 0);
     config
 }
 
