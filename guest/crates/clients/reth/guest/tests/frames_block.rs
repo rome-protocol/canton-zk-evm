@@ -545,6 +545,21 @@ fn a_block_of_several_frame_transactions_and_others_survives_its_rlp_and_the_pro
     assert_eq!(decoded.public_keys.iter().map(Option::is_some).collect::<Vec<_>>(), keys.iter().map(Option::is_some).collect::<Vec<_>>());
 }
 
+/// The bytes of the guest's public input for the block of types 0 to 4, pinned in a file that `prover/make-input` checks its own bytes against
+/// (the tool writes the same layout for the blocks it can read: the block's RLP, the chain config, one optional key for each transaction).
+#[test]
+fn the_public_input_of_a_block_of_types_0_to_4_is_the_pinned_layout_the_input_tool_writes() {
+    let (stock, keys) = stock_block();
+    let built = build(&stock, BLOCK_TIME);
+    let input = guest_reth::RethInputPublic { block: built.block, chain_config: chain_config(RULES_TIME), public_keys: keys };
+    let hex = alloy_primitives::hex::encode(input.serialize().unwrap());
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../fixtures/public-input-stock.hex");
+    if std::env::var_os("WRITE_PUBLIC_INPUT_FIXTURE").is_some() {
+        std::fs::write(&path, format!("{hex}\n")).unwrap();
+    }
+    assert_eq!(std::fs::read_to_string(&path).unwrap().trim(), hex, "guest/fixtures/public-input-stock.hex is the layout the input tool must write");
+}
+
 // ---- the same blocks as the zkVM's inputs ----
 
 fn frame_of(bytes: &[u8]) -> Vec<u8> {
