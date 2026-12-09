@@ -315,10 +315,20 @@ impl Encodable2718 for OstiaTx {
 impl Decodable2718 for OstiaTx {
     fn typed_decode(ty: u8, buf: &mut &[u8]) -> Eip2718Result<Self> {
         if ty == FRAME_TX_TYPE {
-            let mut raw = Vec::with_capacity(1 + buf.len());
+            // `buf` runs on to whatever follows the transaction (the next ones of the block): take exactly the payload's list.
+            let mut peek = *buf;
+            let header = alloy_rlp::Header::decode(&mut peek)?;
+            if !header.list {
+                return Err(alloy_rlp::Error::UnexpectedString.into());
+            }
+            let total = (buf.len() - peek.len()) + header.payload_length;
+            if buf.len() < total {
+                return Err(alloy_rlp::Error::InputTooShort.into());
+            }
+            let mut raw = Vec::with_capacity(1 + total);
             raw.push(FRAME_TX_TYPE);
-            raw.extend_from_slice(buf);
-            *buf = &[];
+            raw.extend_from_slice(&buf[..total]);
+            *buf = &buf[total..];
             return Ok(Self::Frame(FrameTransaction::new(raw.into())));
         }
         Ok(Self::Eth(TransactionSigned::typed_decode(ty, buf)?))

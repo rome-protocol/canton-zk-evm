@@ -425,3 +425,28 @@ fn a_block_of_types_0_to_4_gives_the_same_result_as_ethereums_own_configuration_
         assert_eq!(got, theirs, "at time {time}");
     }
 }
+
+#[test]
+fn a_block_of_several_frame_transactions_and_others_survives_its_rlp_and_the_prover_inputs_encoding() {
+    // The transactions follow one another in the block's list: each must take exactly its own bytes when the block is read.
+    let (stock, keys) = stock_block();
+    let mut txs = vec![frame_tx(&good()), stock.txs[0].clone(), frame_tx(&good()), stock.txs[1].clone(), frame_tx(&good())];
+    // A frame transaction that does not decode still takes exactly its own bytes: the one whose payload is a list of the wrong shape.
+    txs.push(OstiaTx::Frame(FrameTransaction::new(Bytes::from(vec![0x06, 0xc1, 0x01]))));
+    let mut v = valid_block(Level::L65);
+    v.expected.txs = txs;
+    let built = build(&v.expected, BLOCK_TIME);
+    let mut bytes = Vec::new();
+    alloy_rlp::Encodable::encode(&built.block, &mut bytes);
+    let back: guest_reth::frame::OstiaBlock = alloy_rlp::Decodable::decode(&mut bytes.as_slice()).unwrap();
+    assert_eq!(back, built.block);
+    assert_eq!(back.body.transactions.len(), 6);
+
+    // The prover's input: the block as RLP, the chain config, one optional key for each transaction (none exactly for a frame transaction).
+    let keys: Vec<Option<UncompressedPublicKey>> = vec![None, keys[0].clone(), None, keys[1].clone(), None, None];
+    let input = guest_reth::RethInputPublic { block: built.block.clone(), chain_config: chain_config(RULES_TIME), public_keys: keys.clone() };
+    let encoded = input.serialize().unwrap();
+    let decoded = guest_reth::RethInputPublic::deserialize(&encoded).unwrap();
+    assert_eq!(decoded.block, built.block);
+    assert_eq!(decoded.public_keys.iter().map(Option::is_some).collect::<Vec<_>>(), keys.iter().map(Option::is_some).collect::<Vec<_>>());
+}
