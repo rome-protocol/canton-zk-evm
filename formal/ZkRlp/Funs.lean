@@ -247,7 +247,7 @@ def rlp.be_bytes (n : Std.U64) : Result (alloc.vec.Vec Std.U8) := do
   rlp.be_bytes_loop n (alloc.vec.Vec.new Std.U8) 72057594037927936#u64 0#u32
 
 /-- [zk_rlp::rlp::with_length]:
-    Source: 'src/rlp.rs', lines 221:0-232:1 -/
+    Source: 'src/rlp.rs', lines 230:0-241:1 -/
 def rlp.with_length
   (short : Std.U8) (payload : Slice Std.U8) :
   Result (alloc.vec.Vec Std.U8)
@@ -276,7 +276,7 @@ def rlp.with_length
   alloc.vec.Vec.extend_from_slice core.clone.CloneU8 out payload
 
 /-- [zk_rlp::rlp::string]:
-    Source: 'src/rlp.rs', lines 235:0-243:1
+    Source: 'src/rlp.rs', lines 244:0-252:1
     Visibility: public -/
 def rlp.string (b : Slice Std.U8) : Result (alloc.vec.Vec Std.U8) := do
   let i := Slice.len b
@@ -362,7 +362,7 @@ def trie.hex_prefix
   trie.hex_prefix_loop path out i2
 
 /-- [zk_rlp::rlp::list_of]:
-    Source: 'src/rlp.rs', lines 246:0-248:1
+    Source: 'src/rlp.rs', lines 255:0-257:1
     Visibility: public -/
 def rlp.list_of (items : Slice Std.U8) : Result (alloc.vec.Vec Std.U8) := do
   rlp.with_length 192#u8 items
@@ -651,6 +651,45 @@ def trie.ordered_root
     let s := alloc.vec.Vec.deref v
     KeccakInst.keccak s
 
+/-- [zk_rlp::rlp::first_of]: loop body 0:
+    Source: 'src/rlp.rs', lines 175:4-178:5 -/
+@[rust_loop_body]
+def rlp.first_of_loop.body
+  (v : alloc.vec.Vec Std.Usize) (n : Std.Usize) (out : alloc.vec.Vec Std.Usize)
+  (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.Usize) × Std.Usize) (alloc.vec.Vec
+    Std.Usize))
+  := do
+  if i < n
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.Usize) v i
+    let out1 ← alloc.vec.Vec.push out i1
+    let i2 ← i + 1#usize
+    ok (cont (out1, i2))
+  else ok (done out)
+
+/-- [zk_rlp::rlp::first_of]: loop 0:
+    Source: 'src/rlp.rs', lines 175:4-178:5 -/
+@[rust_loop]
+def rlp.first_of_loop
+  (v : alloc.vec.Vec Std.Usize) (n : Std.Usize) (out : alloc.vec.Vec Std.Usize)
+  (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.Usize)
+  := do
+  loop
+    (fun (out1, i1) => rlp.first_of_loop.body v n out1 i1)
+    (out, i)
+
+/-- [zk_rlp::rlp::first_of]:
+    Source: 'src/rlp.rs', lines 172:0-180:1 -/
+@[reducible]
+def rlp.first_of
+  (v : alloc.vec.Vec Std.Usize) (n : Std.Usize) :
+  Result (alloc.vec.Vec Std.Usize)
+  := do
+  rlp.first_of_loop v n (alloc.vec.Vec.new Std.Usize) 0#usize
+
 /-- [zk_rlp::rlp::strict]:
     Source: 'src/rlp.rs', lines 159:0-169:1 -/
 def rlp.strict (b : Slice Std.U8) (item : rlp.Item) : Result Bool := do
@@ -834,11 +873,83 @@ def rlp.read (b : Slice Std.U8) : Result (Option rlp.Item) := do
     Visibility: public -/
 @[global_simps, irreducible] def rlp.MAX_DEPTH : Std.Usize := 8#usize
 
+/-- [zk_rlp::rlp::is_canonical]: loop body 0:
+    Source: 'src/rlp.rs', lines 198:12-224:13
+    Visibility: public -/
+@[rust_loop_body]
+def rlp.is_canonical_loop.body
+  (b : Slice Std.U8) (ends : alloc.vec.Vec Std.Usize) (p : Std.Usize)
+  (ok1 : Bool) :
+  Result (ControlFlow ((alloc.vec.Vec Std.Usize) × Std.Usize × Bool) Bool)
+  := do
+  if ok1
+  then
+    let b1 ← alloc.vec.Vec.is_empty ends
+    if b1
+    then ok (done ok1)
+    else
+      let i := alloc.vec.Vec.len ends
+      let i1 ← i - 1#usize
+      let e ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.Usize)
+          ends i1
+      if p = e
+      then
+        let i2 := alloc.vec.Vec.len ends
+        let i3 ← i2 - 1#usize
+        let ends1 ← rlp.first_of ends i3
+        ok (cont (ends1, p, ok1))
+      else
+        let o ← rlp.read_at b p e
+        match o with
+        | none => ok (cont (ends, p, false))
+        | some item =>
+          let b2 ← rlp.strict b item
+          if b2
+          then
+            if item.is_list
+            then
+              if item.end > item.head
+              then
+                let i2 := alloc.vec.Vec.len ends
+                if i2 > rlp.MAX_DEPTH
+                then ok (cont (ends, p, false))
+                else
+                  let ends1 ← alloc.vec.Vec.push ends item.end
+                  ok (cont (ends1, item.head, ok1))
+              else ok (cont (ends, item.end, ok1))
+            else ok (cont (ends, item.end, ok1))
+          else ok (cont (ends, p, false))
+  else ok (done ok1)
+
+/-- [zk_rlp::rlp::is_canonical]: loop 0:
+    Source: 'src/rlp.rs', lines 198:12-224:13
+    Visibility: public -/
+@[rust_loop]
+def rlp.is_canonical_loop
+  (b : Slice Std.U8) (ends : alloc.vec.Vec Std.Usize) (p : Std.Usize)
+  (ok1 : Bool) :
+  Result Bool
+  := do
+  loop
+    (fun (ends1, p1, ok2) => rlp.is_canonical_loop.body b ends1 p1 ok2)
+    (ends, p, ok1)
+
 /-- [zk_rlp::rlp::is_canonical]:
-    Source: 'src/rlp.rs', lines 175:0-219:1
+    Source: 'src/rlp.rs', lines 186:0-228:1
     Visibility: public -/
 def rlp.is_canonical (b : Slice Std.U8) : Result Bool := do
-  sorry
+  let o ← rlp.read b
+  match o with
+  | none => ok false
+  | some top =>
+    let i := Slice.len b
+    if top.end != i
+    then ok false
+    else
+      let i1 := Slice.len b
+      let ends ← alloc.vec.Vec.push (alloc.vec.Vec.new Std.Usize) i1
+      rlp.is_canonical_loop b ends 0#usize true
 
 /-- [zk_rlp::rlp::list]: loop body 0:
     Source: 'src/rlp.rs', lines 136:12-146:13
