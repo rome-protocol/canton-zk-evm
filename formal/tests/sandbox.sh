@@ -17,6 +17,7 @@
 #   cfg profile      #[cfg(not(debug_assertions))] (the translation is the dev profile, the builds are release)
 #   cfg target       #[cfg(target_arch = "riscv64")] (the guest's target; the translation is for the host)
 #   cfg! macro, debug_assert!, env!, include_str!, file!, a cfg on a branch of select.rs, and a pinned line of formal/CONFIG used twice or in front of another line
+#   rlp/src: `#[cfg(target_pointer_width = "32")]` in header.rs, a `#[cfg(feature = ...)]` in trie.rs and `option_env!` in rlp.rs (with ZkRlp/SOURCE made again for all four files)
 #   offset_of!, whose value is the host's in the translation (a cfg-like case: refused before anything is fetched)
 # and, as a control, the files as they are, and a change that is not configuration-dependent, which are translated.
 #
@@ -72,7 +73,7 @@ done
 # A throwaway copy of what the translation reads.
 mkrepo() { # folder
   mkdir -p "$1"
-  (cd "$ROOT" && git ls-files -z formal guest/mldsa sidecar/src/select.rs fold/acc PINS | tar --null -T - -cf - | tar -xf - -C "$1")
+  (cd "$ROOT" && git ls-files -z formal guest/mldsa rlp sidecar/src/select.rs fold/acc PINS | tar --null -T - -cf - | tar -xf - -C "$1")
 }
 conf() { # file out: the settings of the fixture as a build script
   { echo "out=$2"; for c in "${canaries[@]+"${canaries[@]}"}"; do echo "canary=$c"; done; } > "$1"
@@ -109,7 +110,7 @@ unchanged() { # name repo before: the throwaway repository is as it was (nothing
 }
 committed() { # name out: the translation is the committed one
   local t f
-  for t in OstiaMldsa OstiaSelect; do
+  for t in OstiaMldsa OstiaSelect OstiaFold ZkRlp; do
     for f in Types Funs; do
       if [ -f "$2/$t/$f.lean" ] && [ ! -L "$2/$t/$f.lean" ]; then
         cmp -s "$2/$t/$f.lean" "$ROOT/formal/$t/$f.lean" || bad "$1: the translation $t/$f.lean is not the committed one"
@@ -147,6 +148,30 @@ no_success "build =" "$scratch/b.log"
 grep -qF "guest/mldsa/Cargo.toml" "$scratch/b.log" || bad "build =: the refusal does not name guest/mldsa/Cargo.toml: $(tail -n 3 "$scratch/b.log")"
 unchanged "build =" "$scratch/b/repo" "$scratch/b.before"
 
+# 1b2. the crate rlp: a build script next to its Cargo.toml, and one that a changed Cargo.toml names (its `build = false` is the pinned file's)
+mkrepo "$scratch/r/repo"
+cp "$FIXTURE" "$scratch/r/repo/rlp/build.rs"
+conf "$scratch/r/repo/rlp/fixture.conf" "$scratch/r/out"
+sed -i 's/^build = false$/build = "build.rs"/' "$scratch/r/repo/rlp/Cargo.toml"
+grep -qF 'build = "build.rs"' "$scratch/r/repo/rlp/Cargo.toml" || bad "the test could not name the fixture as the build script of rlp/Cargo.toml"
+tree "$scratch/r/repo" > "$scratch/r.before"
+translate r "$scratch/r/repo" "$scratch/r/out" rlp
+[ "$rc" != 0 ] || bad "rlp build =: translate.sh accepted a Cargo.toml that names a build script"
+grep -qF "build.rs ran" "$scratch/r.log" && bad "rlp build =: the build script a Cargo.toml names ran during the translation"
+no_success "rlp build =" "$scratch/r.log"
+grep -qF "rlp/Cargo.toml" "$scratch/r.log" || bad "rlp build =: the refusal does not name rlp/Cargo.toml: $(tail -n 3 "$scratch/r.log")"
+unchanged "rlp build =" "$scratch/r/repo" "$scratch/r.before"
+mkrepo "$scratch/s/repo"
+cp "$FIXTURE" "$scratch/s/repo/rlp/build.rs"
+conf "$scratch/s/repo/rlp/fixture.conf" "$scratch/s/out"
+tree "$scratch/s/repo" > "$scratch/s.before"
+translate s "$scratch/s/repo" "$scratch/s/out" rlp
+[ "$rc" = 0 ] || { bad "rlp build.rs: translate.sh exit $rc"; tail -n 20 "$scratch/s.log" >&2; }
+grep -qF "build.rs ran" "$scratch/s.log" && bad "rlp build.rs: the build script of rlp ran during the translation"
+no_success "rlp build.rs" "$scratch/s.log"
+unchanged "rlp build.rs" "$scratch/s/repo" "$scratch/s.before"
+cmp -s "$scratch/s/out/ZkRlp/Funs.lean" "$ROOT/formal/ZkRlp/Funs.lean" || bad "rlp build.rs: the translation ZkRlp/Funs.lean is not the committed one"
+
 # 1c. overwrite: the proved file changed, SOURCE made again, and a build script that rewrites the translation with the committed files
 mkrepo "$scratch/c/repo"
 cp "$FIXTURE" "$scratch/c/repo/guest/mldsa/build.rs"
@@ -178,15 +203,26 @@ cfg_case() { # name file(guest/mldsa/src/lib.rs|sidecar/src/select.rs|fold/acc/s
     { print }' "$d/repo/$file" > "$d/new.rs"
   cmp -s "$d/new.rs" "$d/repo/$file" && { bad "cfg $name: the test could not change $file"; return; }
   cp "$d/new.rs" "$d/repo/$file"
-  case $file in guest/mldsa/src/lib.rs) src=OstiaMldsa ;; fold/acc/src/lib.rs) src=OstiaFold ;; *) src=OstiaSelect ;; esac
-  (cd "$d/repo" && echo "$(sha256sum "$file" | cut -d' ' -f1)  $file" > "formal/$src/SOURCE")
+  case $file in
+    guest/mldsa/src/lib.rs) src=OstiaMldsa ;;
+    sidecar/src/select.rs) src=OstiaSelect ;;
+    fold/acc/src/lib.rs) src=OstiaFold ;;
+    rlp/src/*.rs) src=ZkRlp ;;
+    *) bad "cfg $name: no target is known for $file"; return ;;
+  esac
+  if [ "$src" = ZkRlp ]; then
+    # the four files of rlp/ are one target: SOURCE holds a line for each, all made again
+    (cd "$d/repo" && for f in lib rlp trie header; do echo "$(sha256sum "rlp/src/$f.rs" | cut -d' ' -f1)  rlp/src/$f.rs"; done > formal/ZkRlp/SOURCE)
+  else
+    (cd "$d/repo" && echo "$(sha256sum "$file" | cut -d' ' -f1)  $file" > "formal/$src/SOURCE")
+  fi
   tree "$d/repo" > "$d.before"
   translate "cfg-$name" "$d/repo" "$d/out"
   [ "$rc" != 0 ] || bad "cfg $name: translate.sh accepted $file with code that depends on the build configuration"
   grep -qF "$file" "$scratch/cfg-$name.log" || bad "cfg $name: the refusal does not name $file: $(tail -n 3 "$scratch/cfg-$name.log")"
   # before anything is fetched: no package downloaded, no translation made
   grep -qiE "download|updating|compiling" "$scratch/cfg-$name.log" && bad "cfg $name: cargo ran before the refusal"
-  [ ! -e "$d/out/OstiaMldsa" ] && [ ! -e "$d/out/OstiaSelect" ] && [ ! -e "$d/out/OstiaFold" ] || bad "cfg $name: a translation was made"
+  [ ! -e "$d/out/OstiaMldsa" ] && [ ! -e "$d/out/OstiaSelect" ] && [ ! -e "$d/out/OstiaFold" ] && [ ! -e "$d/out/ZkRlp" ] || bad "cfg $name: a translation was made"
   unchanged "cfg $name" "$d/repo" "$d.before"
   rm -rf "$d"
 }
@@ -227,6 +263,12 @@ cfg_case fold-target fold/acc/src/lib.rs '^pub fn leaf_slots' 'const W: usize = 
 cfg_case pinned-twice guest/mldsa/src/lib.rs '^pub const ADDR_MLDSA44' '#[cfg(feature = "config")]
 mod config;' before
 cfg_case pinned-moved guest/mldsa/src/lib.rs '^pub const ADDR_MLDSA44' '#[cfg(test)]' before
+# the crate rlp: the same, in each of the files that carry code (the target-dependent width of usize, a feature, and a variable of the build environment)
+cfg_case rlp-target rlp/src/header.rs '^pub fn check' '#[cfg(target_pointer_width = "32")]
+const WIDTH: usize = 4;' before
+cfg_case rlp-feature rlp/src/trie.rs '^pub fn ordered_root' '#[cfg(feature = "x")]
+const X: u8 = 1;' before
+cfg_case rlp-env rlp/src/rlp.rs '^pub fn same' 'const E: Option<&str> = option_env!("OSTIA_X");' before
 
 # the scanner on its own (fast; the cases above go through translate.sh): every way to write a configuration-dependent construct is refused, and what is not one is not
 scan() { # name expect(accept|refuse) rust-text-inserted-into-verify

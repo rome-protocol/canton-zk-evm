@@ -2,7 +2,7 @@
 
 Machine-checked proofs, in [Lean 4](https://lean-lang.org), about Rust code of this repository, for every input. Rust stays the language
 the code is written in; the proofs are about that code, translated by [Charon](https://github.com/AeneasVerif/charon) and
-[Aeneas](https://github.com/AeneasVerif/aeneas) from three files in one build configuration (no features, the dev profile, for the host); what that covers, and what the builds
+[Aeneas](https://github.com/AeneasVerif/aeneas) from seven files of four crates (the four files of `rlp/`, `guest/mldsa/src/lib.rs`, `sidecar/src/select.rs` and `fold/acc/src/lib.rs`) in one build configuration (no features, the dev profile, for the host); what that covers, and what the builds
 that run the code add to it, is under "What the translation is of". The ML-DSA proof changed no line of the Rust when it was written; the extension to `0x14` is the change to the Rust that ML-DSA-87 is. The sidecar proof needed the choice of a key
 moved into a file of its own first (`sidecar/src/select.rs`), with the same behaviour (`sidecar/tests/select_equiv.rs` checks that). The account
 validator is Solidity, which the tools cannot translate: its proof is about a model written by hand and held to the contract by test vectors
@@ -12,6 +12,8 @@ proven on a model of it written in Lean, and a vector file that the model writes
 The fifth part is the fold's slots, accumulator and checks (`fold/acc/src/lib.rs`, "What is proven: the fold's slots, accumulator and checks"): Rust again, in a crate of its own that holds only the
 proved file, with two small changes first (the iterators and closures became loops, and the code moved out of `fold/src/acc.rs`), the same behaviour (`fold/tests/acc_equiv.rs` checks that), and
 the two circom templates of the fold circuit written out in Lean beside the proof.
+The sixth part is RLP, the one encoding of Ethereum's blocks: a Lean library of RLP (`OstiaRlp`, which the proof of Merkle-Patricia proofs reuses) and the proof of the crate
+`rlp/` (`zk-rlp`), which holds the RLP code, the check of a block's header and the root of its transactions, and which the sidecar depends on.
 
 ## What is proven: the ML-DSA precompile core
 
@@ -263,9 +265,92 @@ What the model does not say, and what it assumes:
   before block N it is taken.
 - **Cryptography.** SHA-256 is not proven; it is the function the vectors are made with.
 
+## What is proven: RLP and the crate `zk-rlp`
+
+**The library.** `OstiaRlp/Defs.lean` defines RLP over lists of numbers (a byte is a number below 256): the items (`Item`: a byte string, or a list of items), their one
+canonical encoding (`enc`; a single byte below 0x80 is itself, a length under 56 goes in the first byte, a longer one in as many bytes as it needs, `lenHeader`), and the
+decoder that accepts only that encoding (`decs`, `dec`: it refuses a length that is not in its shortest form, a leading zero in a length, a string header on a single byte
+below 0x80, input cut short and anything left over). `OstiaRlp/Challenge.lean` states, `OstiaRlp/Lemmas.lean` proves (`Fits x`: every payload is shorter than `limit64` = 2^64 bytes;
+`Bytes b`: every number is a byte):
+
+```lean
+theorem dec_enc {x : Item} (hf : Fits x) : dec (enc x) = some x
+theorem enc_inj {x y : Item} (hx : Fits x) (hy : Fits y) (h : enc x = enc y) : x = y
+theorem dec_some_iff {b : List Nat} (hb : Bytes b) {x : Item} (hf : Fits x) : dec b = some x ↔ enc x = b
+theorem dec_rejects_leading_zero {c k : Nat} (hc : c = 183 ∨ c = 247) (hk : 1 ≤ k) (hk8 : k ≤ 8) (r : List Nat) : dec ((c + k) :: 0 :: r) = none
+theorem dec_rejects_nonminimal {c k : Nat} (hc : c = 183 ∨ c = 247) (hk : 1 ≤ k) (hk8 : k ≤ 8) (lb r : List Nat) (hlb : lb.length = k) (h56 : val lb < 56) :
+    dec ((c + k) :: (lb ++ r)) = none
+theorem dec_rejects_single_byte_header {x : Nat} (hx : x < 128) (r : List Nat) : dec (129 :: x :: r) = none
+theorem dec_rejects_truncated {x : Item} (hl : (enc x).length < limit64) (hb : Bytes (enc x)) {k : Nat} (hk : k < (enc x).length) : dec ((enc x).take k) = none
+theorem dec_rejects_trailing {x : Item} (hf : Fits x) {b : List Nat} (hb : Bytes b) (hne : b ≠ []) : dec (enc x ++ b) = none
+```
+
+In words: decoding what was encoded gives the item back (`dec_enc`); two items with one encoding are one item (`enc_inj`); a list of bytes decodes to `x` exactly when it is the encoding of
+`x` (`dec_some_iff`); a long-form length with a leading zero (for a string, first byte 0xb8 to 0xbf, and for a list, 0xf8 to 0xff), a long-form length under 56, and a string header
+on a byte below 0x80 are each refused; every proper prefix of an encoding is refused (truncated input), and so is an encoding followed by anything. (`dec` is total: it is a function
+of every list.) The numbers 2^64 are the limit of the eight digits a header can give a length; no input in memory comes near it.
+
+**The code.** `rlp/` is a crate of its own that holds only the proved files, as the README asks of new proved Rust: `rlp/src/lib.rs` (the trait `Keccak`, whose one function is the caller's Keccak-256), `rlp/src/rlp.rs`
+(reading and writing RLP), `rlp/src/trie.rs` (the root of the ordered trie of a block's transactions) and `rlp/src/header.rs` (the check of a header and a transaction list against a hash). It has
+no feature, no build script (`build = false` in its pinned `Cargo.toml`), no dependency, no macro, array lengths only as literals, and edition 2021 (`tests/static.sh` checks each, and that the crate holds those files and the two pinned manifests and nothing else), and the sidecar's `src/rlp.rs`, `src/trie.rs` and
+`src/block.rs` are thin wrappers that give the same functions and the same refusal texts as before (`sidecar/tests/rlp_equiv.rs` keeps the three files as they were, in `sidecar/tests/rlp_old/`,
+and requires 200,000 generated encodings, 900 tries of up to 513 values and 40,000 generated headers with their transaction lists to give the same answers). Aeneas does not translate a loop that holds a
+recursive call, a slice that a loop carries from one turn to the next, or a loop that leaves early, so the code is written in plain loops over places in the input (an `Item` is the places of an item in the
+buffer it was read from, not a slice of it), `is_canonical` keeps the ends of the lists it is reading on a stack of at most nine places (instead of recursing: a list of any length cannot exhaust the stack), and
+the recursion of the trie is over its depth and the sixteen branches only. The keccak function is not a dependency: the proofs hold for any function that returns.
+
+The theorems about the code (`ZkRlp/Challenge.lean`, proved in `ZkRlp/Proofs.lean`, `ZkRlp/ListProofs.lean` and `ZkRlp/Canon5.lean`, with the lemmas in the files they import; `f ⦃ r => P r ⦄` means `f` returns `ok r`, that is no panic, no overflow, no index out of bounds, and `P r` holds):
+
+```lean
+theorem same_spec (a b : Slice Std.U8) : rlp.same a b ⦃ r => r = true ↔ a.val = b.val ⦄
+theorem be_bytes_spec (n : Std.U64) : rlp.be_bytes n ⦃ v => bs v.val = be n.val ∧ v.length ≤ 8 ⦄
+theorem string_spec (b : Slice Std.U8) (h : b.length + 9 ≤ Std.Usize.max) : rlp.string b ⦃ v => bs v.val = encStr (bs b.val) ⦄
+theorem list_of_spec (items : Slice Std.U8) (h : items.length + 9 ≤ Std.Usize.max) : rlp.list_of items ⦃ v => bs v.val = lenHeader 192 items.length ++ bs items.val ⦄
+theorem read_enc (x : Item) (hf : Fits x) (b : Slice Std.U8) (rest : List Nat) (hb : bs b.val = enc x ++ rest) :
+    rlp.read b ⦃ r => ∃ it, r = some it ∧ IsView it x 0 ⦄
+theorem read_truncated (x : Item) (hf : Fits x) (hl : (enc x).length < limit64) {k : Nat} (hk : k < (enc x).length) (b : Slice Std.U8) (hb : bs b.val = (enc x).take k) :
+    rlp.read b ⦃ r => r = none ⦄
+theorem read_inside (b : Slice Std.U8) : rlp.read b ⦃ r => ∀ it, r = some it → it.start.val = 0 ∧ 0 < it.end.val ∧ it.head.val ≤ it.end.val ∧ it.end.val ≤ b.length ⦄
+theorem is_canonical_spec (b : Slice Std.U8) : rlp.is_canonical b ⦃ r => r = true ↔ ∃ x, depthOk 8 x = true ∧ bs b.val = enc x ⦄
+theorem list_enc (xs : List Item) (b : Slice Std.U8) (hb : bs b.val = enc (.list xs)) :
+    rlp.list b ⦃ r => ∃ v, r = some v ∧ IsViews v.val xs (hdrLen (.list xs)) ⦄
+theorem list_not_a_list (x : Item) (hf : Fits x) (hx : isList x = false) (b : Slice Std.U8) (rest : List Nat) (hb : bs b.val = enc x ++ rest) : rlp.list b ⦃ r => r = none ⦄
+theorem list_inside (b : Slice Std.U8) :
+    rlp.list b ⦃ r => ∀ v, r = some v → (∃ f, (bs b.val).head? = some f ∧ 192 ≤ f) ∧
+      (∀ it ∈ v.val, it.start.val ≤ it.head.val ∧ it.head.val ≤ it.end.val ∧ it.end.val ≤ b.length ∧
+        (it.is_list = true → ∃ f, (bs b.val)[it.start.val]? = some f ∧ 192 ≤ f)) ∧
+      v.val.Pairwise (fun a c => a.end.val ≤ c.start.val) ⦄
+```
+
+In words, for every input: `read`, `string`, `list_of`, `be_bytes` and `same` never fail (the hypotheses of the two writers say only that the output fits in memory: a Rust `Vec` holds at most `usize::MAX` bytes and
+a payload of the length of the address space cannot be written). `string` and `list_of` write exactly what `enc` says (`string_spec`, `list_of_spec`), with the big-endian digits the library defines (`be_bytes_spec`).
+`read` gives, for the encoding of any item (followed by anything), that item: its kind, the place its encoding starts, the place its payload starts and the place it ends (`read_enc`; `IsView it x off` in
+`ZkRlp/Spec.lean`), refuses every proper prefix of an encoding (`read_truncated`, with the hypothesis that the whole encoding fits in memory, because a length that does not fit is read as the length it says
+and refused, never wrapped), and reports only items that lie inside the input, at its front, and are not empty (`read_inside`).
+
+`is_canonical` returns for every input and says yes exactly when the input is the one canonical encoding of an item whose lists lie at most eight deep (`is_canonical_spec`, with no condition on the size of the item): so it
+refuses a leading zero in a length, a length in a longer form than it needs, a string header on a single byte below 0x80, input cut short and anything left over, which is what the library's `dec` refuses too. The proof runs
+the stack of ends of the lists being read (`GoodT`, `ValidT`, `CanInv` in `ZkRlp/Canon5.lean`) against the decoder segment by segment (`Sg`, `Sg_read` in `ZkRlp/Canon3.lean`). `rlp::list` returns for every input and, for the canonical
+encoding of a list, gives each item at its place (`list_enc`); it reads a length in whatever form it is written, because `is_canonical` is what refuses the others, so for input that is not canonical it
+says only that it gives items for input whose first byte is that of a list, that they lie inside the input one after the other, and that a list among them starts with such a byte (`list_inside`), and none for the encoding of a string
+(`list_not_a_list`).
+
+**What is not proven yet** (the code is translated and checked byte for byte with the rest, and the equivalence tests above cover it; there is no theorem about it): the ordered trie (`trie::ordered_root` against an
+ordered-trie definition written in Lean) and the check of a header and its transactions (`header::check`). Until they are, the guarantee for a header is the equivalence test and the code's own comments, not a proof. What is still to be
+proven: `trie::ordered_root` returns and equals the ordered trie that a Lean definition gives from the Merkle-Patricia definition (keccak a parameter); and `header::check` returns for every input and accepts only a header that is a
+canonical list of at least 15 items, whose ommers hash is the keccak of the empty list's encoding, whose withdrawals root (when there is one) is the keccak of the empty string's, whose number fields (the number, the gas limit, the gas
+used and the timestamp) are at most eight bytes with no leading zero, and whose transactions root is the root of the ordered trie of the transactions of a canonical transaction list, so that encoding what was read gives exactly the input
+bytes. The other fields of the header (difficulty, base fee, the blob fields) are not checked.
+
+**Assumptions.** Keccak-256 is the caller's function (`Keccak`), taken as it is. The theorems about `read` hold on every width of `usize` the translation allows (32 or 64 bits): `rlp::read` takes a length
+that its header gives in 64 bits and compares it with what the rest of the input can hold, as a 64-bit number, before it is a `usize`. What the check does not cover, as for the other crates: the other files that are
+compiled together with the proved ones in the builds that run them, and targets other than the host (see "What the translation is of"); the crate has no other file and no feature, so the first is empty for it.
+
 ## What is not proven in the sidecar
 
 - The STARK and fold checks themselves (`zisk-verifier`), and the PLONK check: the sidecar calls them and takes their answer.
+- The check of a block's header and its transactions, and the root of the transactions (`sidecar/src/block.rs`, `trie.rs`, `rlp.rs`, thin wrappers over the crate `zk-rlp`, which is proven in
+  part: see "What is proven: RLP and the crate `zk-rlp`", where what is not proven yet is listed). The wrappers are held to the crate by `sidecar/tests/rlp_equiv.rs`, not by a proof.
 - The PLONK pin loop of `proven_block` (it interleaves the check of each release with the pins) and the layout of the public values
   (`committed_hash`); they stay in `sidecar/src/lib.rs`. `range_check` is proven for PLONK keys too.
 - Detection of a wrapped proof (`stark::is_wrapped`), which reads bytes and text.
@@ -444,7 +529,7 @@ What is **not** proven here, and what the work found:
   `TryFrom<&[u8]>` for arrays, the integer casts, `Option::ok_or`, `?`), the **translation** by Charon and Aeneas, and the **Lean kernel**.
   Charon reads each proved file as its own pinned nightly rustc sees it in one configuration (no features, the dev profile, for the host), not as the node's, the sidecar's, the guest's or the
   browser module's compiler does in theirs (`ostia-mldsa` with the feature `config`, the release profile, the guest for riscv64, the explorer's browser module for wasm32). `config-scan.py` refuses code
-  in the three proved files that is written to mean something else in another configuration (see "What the translation is of"); it does not read the other files that are compiled together with them,
+  in the seven proved files that is written to mean something else in another configuration (see "What the translation is of"); it does not read the other files that are compiled together with them,
   or the dependencies, and it does not cover other targets. The vector files below, replayed by the crate's tests, are a test of the builds against the spec, not a link between the translation and
   the builds. The width of `usize` is left open in the theorems (32 or 64 bits); that is a property of the model, and the check does not translate for a second target.
 - **Cryptography.** Nothing here proves ML-DSA secure or keccak256 free of collisions.
@@ -463,26 +548,26 @@ change to either file is a change the reviewer has to read the transcription aga
 The hash chain model's trusted files are `OstiaChain/Spec.lean` (the model: a reviewer reads it against `Chain.daml`) and `OstiaChain/Challenge.lean` (its theorems), and
 `OstiaChain/Vectors.lean` ties the model to the templates (its SHA-256, which is computed from the first primes and checked against the two standard test messages at every run,
 and the traces); the validator proof trusts `OstiaValidator/Spec.lean` (the model and `step`: a reviewer reads it against `PqValidator.sol`) and `OstiaValidator/Challenge.lean`, and the vectors
-are what holds it to the contract. Neither has a translation or an `axioms.txt`: the comparator below judges every theorem of all five targets, and permits Lean's three standard axioms only.
+are what holds it to the contract. Neither has a translation or an `axioms.txt`: the comparator below judges every theorem of all seven targets, and permits Lean's three standard axioms only.
 
 ## How the statements are checked
 
 A reviewer reads the statements and what they use, never the proofs. What a reviewer reads is pinned:
 
-- `OstiaMldsa/Challenge.lean`, `OstiaSelect/Challenge.lean`, `OstiaValidator/Challenge.lean`, `OstiaChain/Challenge.lean` and `OstiaFold/Challenge.lean` state the theorems above (12, 13, 12, 20 and 17), each under
+- `OstiaMldsa/Challenge.lean`, `OstiaSelect/Challenge.lean`, `OstiaValidator/Challenge.lean`, `OstiaChain/Challenge.lean`, `OstiaFold/Challenge.lean`, `OstiaRlp/Challenge.lean` and `ZkRlp/Challenge.lean` state the theorems above (12, 13, 12, 20, 17, 8 and 11), each under
   the name it has in its `Proofs.lean`, with `sorry` as the proof, and `OstiaSelect/Challenge.lean` defines `mapNat`, which `select_fold_spec` uses. Each imports
   only its `Spec.lean` (which imports the translation and the models), so nothing of a `Proofs.lean` is loaded while a statement is read.
-  `Challenge.lean` imports the five. (`inv_reachable` of the chain model, the invariant its other theorems are proved from, is not one of the twenty: it is how the proofs are made.)
+  `Challenge.lean` imports the seven. (`inv_reachable` of the chain model, the invariant its other theorems are proved from, is not one of the twenty: it is how the proofs are made.)
 - `formal/TRUSTED` holds the SHA-256 of those files and of the rest of what decides the verdict or tests the checker:
   - the toolchain and the Lake configuration: `lean-toolchain`, `lakefile.toml`, `lake-manifest.json`, `comparator.json`, `Challenge.lean`;
   - the list of the files of `formal/` (`FILES`, below) and the scripts and the workflow that decide the verdict and test the checker:
     `guard.sh`, `check.sh`, `translate.sh`, `sandbox.sh`, `config-scan.py`, `CONFIG` (the lines of the proved files that `config-scan.py` excuses), `tests/guard.sh`, `tests/attacks.sh`, `tests/sandbox.sh` and `.github/workflows/formal.yml`;
   - what the translation is made from and by: `TRANSLATOR` (the translator's pins: the Aeneas release, the SHA-256 of its bundle, the Charon commit and the
     Rust nightly Charon runs on), the select crate's `Cargo.toml`, `Cargo.lock` and `src/lib.rs` (the file that points at `sidecar/src/select.rs`),
-    and `guest/mldsa/Cargo.toml`, `guest/mldsa/Cargo.lock`, `fold/acc/Cargo.toml` and `fold/acc/Cargo.lock` (the crates' manifests, which name a build script, features and targets, and the packages
-    each is translated with, by version and checksum). These are the only files of the three crates, with `guest/mldsa/src/lib.rs`, `sidecar/src/select.rs` and `fold/acc/src/lib.rs` (the `SOURCE` files), that `translate.sh` copies; `translate.sh` checks the copies against these hashes before it fetches or runs anything;
+    `guest/mldsa/Cargo.toml`, `guest/mldsa/Cargo.lock`, `fold/acc/Cargo.toml`, `fold/acc/Cargo.lock`, `rlp/Cargo.toml` and `rlp/Cargo.lock` (the crates' manifests, which name a build script, features and targets, and the packages
+    each is translated with, by version and checksum; the manifest of `zk-rlp` has `build = false`, no feature and no dependency). These are the only files of the four crates, with `guest/mldsa/src/lib.rs`, `sidecar/src/select.rs`, `fold/acc/src/lib.rs` and the four files of `rlp/src` (the `SOURCE` files), that `translate.sh` copies; `translate.sh` checks the copies against these hashes before it fetches or runs anything;
   - everything under `tests/attacks/` (the samples and the fixtures of the three tests);
-  - each `Spec.lean` (the five of them) and the models (`OstiaMldsa/TypesExternal.lean`, `OstiaMldsa/FunsExternal.lean`, `OstiaSelect/FunsExternal.lean`, `OstiaFold/FunsExternal.lean`).
+  - each `Spec.lean` (the six of them), `OstiaRlp/Defs.lean` (the RLP definitions) and the models (`OstiaMldsa/TypesExternal.lean`, `OstiaMldsa/FunsExternal.lean`, `OstiaSelect/FunsExternal.lean`, `OstiaFold/FunsExternal.lean`).
 
   `tests/static.sh` and `check.sh` check it without any Lean tool, so a change to any of them is a change to `TRUSTED` in the same diff.
   What is **not** pinned is what the proofs and the vectors are made of: `Proofs.lean`, `Solution.lean`, `Vectors.lean`, the `SOURCE` files
@@ -492,7 +577,7 @@ A reviewer reads the statements and what they use, never the proofs. What a revi
   `git ls-files formal | LC_ALL=C sort > formal/FILES` and
   `sha256sum $(sed 's/^[0-9a-f]*  //' formal/TRUSTED) > formal/TRUSTED.new && mv formal/TRUSTED.new formal/TRUSTED` (from the repository root;
   `tests/static.sh` requires the list and its order). `tests/static.sh` also requires `comparator.json` to name exactly the theorems the
-  five challenge files state and to permit only the three axioms below, and the challenge files to import only their `Spec.lean`.
+  seven challenge files state and to permit only the three axioms below, and the challenge files to import only their `Spec.lean` (`OstiaRlp/Challenge.lean`: `Defs.lean`).
 - `formal/FILES` is the allowlist of the files in `formal/`: exactly what git tracks there. `formal/guard.sh` checks it before the first Lake
   call, because Lake builds what it finds in `formal/`, and two kinds of file change the verdict without changing a pinned file:
   a **`lakefile.lean`** (when both are present Lake reads it in place of the pinned `lakefile.toml`, so it can point `lean_lib Challenge` at
@@ -503,11 +588,13 @@ A reviewer reads the statements and what they use, never the proofs. What a revi
   it also refuses any file, directory or link present in `formal/` that git does not track, and any `formal/.lake` (a fresh checkout has none; run
   `FORMAL_CLEAN=1 formal/check.sh` again after an earlier run, which removes `formal/.lake` and `formal/select-crate/target` first).
   `guard.sh` also refuses, in both modes:
-  - a **`.cargo/config.toml`** (or `.cargo/config`) in `guest/mldsa`, `guest`, `formal/select-crate`, `fold/acc`, `fold`, `formal` or the repository root, the folders cargo would read
+  - a **`.cargo/config.toml`** (or `.cargo/config`) in `guest/mldsa`, `guest`, `formal/select-crate`, `fold/acc`, `fold`, `rlp`, `formal` or the repository root, the folders cargo would read
     it from if it ran in them (it can name a rustc wrapper, a linker or a runner, or replace the registry); `translate.sh` does not copy one, so none reaches cargo either way;
   - a translation that names another file than the proved one: every `Source:` comment in `Types.lean` and `Funs.lean` of a target that is about the crate
-    itself must name `src/lib.rs` (`OstiaMldsa` and `OstiaFold`) or `src/../../../sidecar/src/select.rs` (`OstiaSelect`), and the others only the Rust standard library
-    (`/rustc/library/...`) and `libcrux-ml-dsa` 0.0.12; each `SOURCE` file must name `guest/mldsa/src/lib.rs`, `sidecar/src/select.rs` or `fold/acc/src/lib.rs`, and `OstiaFold/CIRCOM` must name exactly `fold/circuits/normalize.circom` and `fold/circuits/aggregate.circom`. So a crate wrapper
+    itself must name `src/lib.rs` (`OstiaMldsa` and `OstiaFold`), `src/../../../sidecar/src/select.rs` (`OstiaSelect`) or one of the four files `src/lib.rs`, `src/rlp.rs`, `src/trie.rs` and
+    `src/header.rs` of the crate `zk-rlp` (`ZkRlp`), and the others only the Rust standard library
+    (`/rustc/library/...`) and `libcrux-ml-dsa` 0.0.12; `OstiaMldsa/SOURCE` must name `guest/mldsa/src/lib.rs`, `OstiaSelect/SOURCE` `sidecar/src/select.rs`, `OstiaFold/SOURCE` `fold/acc/src/lib.rs` and `ZkRlp/SOURCE`
+    `rlp/src/lib.rs`, `rlp/src/rlp.rs`, `rlp/src/trie.rs` and `rlp/src/header.rs`, those four and no other, and `OstiaFold/CIRCOM` must name exactly `fold/circuits/normalize.circom` and `fold/circuits/aggregate.circom`. So a crate wrapper
     that points at a frozen copy of the file shows in the comments, even where a translation was made again from it and `TRUSTED` with it. The comments do not show a
     `Cargo.toml` that names a build script or turns on a feature: those are kept out by `translate.sh`, which copies each crate's `Cargo.toml` only if it is the file `TRUSTED` pins (below).
 
@@ -519,10 +606,10 @@ the release's SHA-256 in `PINS`), which the Lean developers made to judge an unt
 `comparator.json` it:
 
 1. builds `Challenge` in a sandbox (`bwrap`: the root read-only and `/home`, `/root`, `/tmp`, `/run` and `/var` covered with an empty tmpfs, the project read-only except `.lake`, no
-   network, every namespace unshared), then `Solution` (`Solution.lean` imports the five `Proofs.lean`) in a second one, and exports each with the release's `leanexport`, as plain
+   network, every namespace unshared), then `Solution` (`Solution.lean` imports the proofs of the seven targets (the `Proofs.lean` of five, `OstiaRlp/Lemmas.lean` and the proof files of `ZkRlp`)) in a second one, and exports each with the release's `leanexport`, as plain
    kernel terms. Its own process never loads an `.olean` built from the project. In CI no `Proofs.lean` has been built when
    `Challenge` is, so none of its instances, notations, elaborators, attributes or code is in scope there;
-2. for each of the 74 theorems, requires the constant in the solution to be a theorem with the challenge's name, universe parameters and
+2. for each of the 93 theorems, requires the constant in the solution to be a theorem with the challenge's name, universe parameters and
    type, compared as kernel terms (no elaboration), and every constant that type uses (the spec, the translation, Aeneas's library,
    Mathlib, down to the kernel's built-in constants) to be the same declaration in both exports, definitions included (so `mapNat` in
    `Proofs.lean` must be the one in `OstiaSelect/Challenge.lean`);
@@ -550,19 +637,19 @@ byte for byte), `leanexport` and the kernels (all six must accept), the sandbox,
 1. `guard.sh` requires `formal/` to hold the files of `FILES` and nothing else, no cargo configuration file, and translations that name the proved
    files, before any tool is installed or Lake is called;
 2. `TRUSTED` and the `SOURCE` files are checked, then the pinned tools are installed;
-3. the three crates are translated again (`translate.sh`, below: from a fresh copy of each, made of its pinned files only, after `config-scan.py` has read the three proved files) and the committed `Types.lean` and `Funs.lean` of each target are required byte for byte, so the
+3. the four crates are translated again (`translate.sh`, below: from a fresh copy of each, made of its pinned files only, after `config-scan.py` has read the seven proved files) and the committed `Types.lean` and `Funs.lean` of each target are required byte for byte, so the
    files the build of `Challenge` compiles are what the pinned tools make of the pinned Rust. Nothing has been built by Lake yet;
 4. `lake exe cache get` fetches Mathlib's build cache (the one Lake call outside the sandbox, with no `.lake` and no `lakefile.lean` present);
 5. `lake comparator` builds `Challenge`, then `Solution`, each in the sandbox: the verdict. Of the files built before it, none is outside `TRUSTED`
    except the translation of step 3 and Mathlib's cache; no `Proofs.lean` is built or loaded;
 6. `tests/guard.sh`, `tests/attacks.sh` and `tests/sandbox.sh` test the guard, the checker, and the translation: that no file a pull request controls reaches cargo, and the sandboxes.
 
-**What the translation is of.** Three files, in one configuration: `guest/mldsa/src/lib.rs`, as the crate `ostia-mldsa` made of its pinned `Cargo.toml`, `Cargo.lock` and that file, `sidecar/src/select.rs`,
+**What the translation is of.** Seven files of four crates, in one configuration: the four files of `rlp/` (`src/lib.rs`, `src/rlp.rs`, `src/trie.rs`, `src/header.rs`; SHA-256 of each in `ZkRlp/SOURCE`), as the crate `zk-rlp` of its pinned `Cargo.toml` and `Cargo.lock` and those files; then `guest/mldsa/src/lib.rs`, as the crate `ostia-mldsa` made of its pinned `Cargo.toml`, `Cargo.lock` and that file, `sidecar/src/select.rs`,
 as a crate of `formal/select-crate` made of its pinned files and that file, and `fold/acc/src/lib.rs`, as the crate `zk-fold-acc` made of its pinned `Cargo.toml`, `Cargo.lock` and that file, each built by Charon with no features, in the dev profile, for the host. The builds that run the code are others:
 the node and the guest build `ostia-mldsa` with the feature `config`, in the release profile, and the guest for riscv64; the sidecar builds `select.rs` in the release profile with its own
 features, as a module among the sidecar's other files, and the explorer's browser module builds it for wasm32; `zk-fold-acc` is built as a dependency of `zk-fold` (the sidecar and the explorer's browser module link that one), in the release profile and for wasm32, with no other file in its crate. A `#[cfg(feature = "config")]` branch in `verify`, a `#[cfg(not(debug_assertions))]` or a `#[cfg(target_arch = "riscv64")]` one, a `cfg!`, a `debug_assert!`, an `env!` or an `include_str!` is invisible
 to the translation and yet changes what the builds do, and the committed translation would still match byte for byte. So before anything is fetched or run, `translate.sh` runs `config-scan.py` (pinned in `TRUSTED`) on the copy of
-`guest/mldsa/src/lib.rs`, of `sidecar/src/select.rs` and of `fold/acc/src/lib.rs` and refuses code that means something else in another configuration: the conditional compilation attributes and macros (`cfg`, `cfg_attr`, `cfg!`, `cfg_select!`), the
+each of the seven proved files (`guest/mldsa/src/lib.rs`, `sidecar/src/select.rs`, `fold/acc/src/lib.rs` and the four files of `rlp/src`) and refuses code that means something else in another configuration: the conditional compilation attributes and macros (`cfg`, `cfg_attr`, `cfg!`, `cfg_select!`), the
 profile (`debug_assertions`, `debug_assert*!`, overflow checks), the target (`target_*`, `size_of`, `align_of`, `offset_of`, native byte order, inline assembly, feature detection), the build environment (`env!`, `option_env!`, `file!`,
 `line!`, `column!`, `module_path!`), other files (`include*!`), and catching a panic (the node unwinds, the guest does not). It reads Rust tokens, as the compiler does (comments, strings and character literals are skipped, raw
 identifiers are read as the names they spell), refuses the names wherever they stand (so `use core::env as e` is refused as well as `env!`), and also reads the raw text for the same names. The only lines it excuses are the ones
@@ -571,11 +658,13 @@ each only on the top level of the file and at most as often as `CONFIG` has it. 
 What is left to the pinned `Cargo.toml` and `Cargo.lock`: the features of the dependencies (libcrux is modelled as external functions, so its own configuration is not covered; see "What is trusted").
 Integer overflow is a failure in the translation and wraps in a release build; the theorems say that no input overflows (the `⦃ ⦄` form above), so a release build never takes the path where the two differ.
 
-What the check guarantees, then: the committed translation is what a fresh translation of the three pinned files makes, in the one configuration above, and the proofs are about that translation. The scanner
-keeps the three files themselves free of the constructs listed. What the check does not cover today: the other files that are compiled together with the proved files in the builds that run them (`src/config.rs`
-with the feature `config`, the other files of the sidecar), and targets other than the host, among them the guest's riscv64 build and the browser module's wasm32 build. So the proofs are statements about the
-three files as translated, in that configuration; they are not yet a statement about everything those builds run. Narrowing that scope is planned work.
-`tests/sandbox.sh` tries each construct above in each of the three files (a throwaway copy, with `SOURCE` made again, where the committed translation would still match), and the scanner's own cases.
+What the check guarantees, then: the committed translation is what a fresh translation of the seven pinned files makes, in the one configuration above, and the proofs are about that translation. The scanner
+keeps the seven files themselves free of the constructs listed. What the check does not cover today: the other files that are compiled together with the proved files in the builds that run them (`src/config.rs`
+with the feature `config`, the other files of the sidecar), and targets other than the host, among them the guest's riscv64 build and the browser module's wasm32 build. For `rlp/` the crate holds the four proved files
+and nothing else, with no feature, no build script and no macro, so the first part is empty there; the width of `usize` is left open in the theorems (32 or 64 bits), which is what the check cannot settle for another target.
+So the proofs are statements about the seven files as translated, in that configuration; they are not yet a statement about everything those builds run. Narrowing that scope is planned work.
+`tests/sandbox.sh` tries each construct above in the proved files (a throwaway copy, with `SOURCE` made again, where the committed translation would still match), among them a `cfg` on the width of `usize`
+in `rlp/src/header.rs`, which must be refused before anything is fetched and with no translation made, and the scanner's own cases.
 
 **What runs before the verdict, and where.** Charon runs `cargo` on each crate, and cargo runs code: the crate's own build script (`build.rs`, or the file a `build = "..."` in
 its `Cargo.toml` names), the build scripts and procedural macros of its dependencies (`libcrux-macros` and the build scripts of the others), and the programs a
@@ -609,7 +698,7 @@ network, the Docker daemon, the user's session bus and sockets that the test mak
 one must be refused, nothing may change outside the sandbox, and the sandbox must show no process of the machine.
 
 The vectors run in a job of their own on another machine and give no verdict on the proofs: `check.sh vectors` runs `guard.sh`, checks `TRUSTED` and the `SOURCE` files,
-and builds the five specs (outside `TRUSTED`) and runs the `Vectors.lean` files, none of it in a sandbox. That job catches only an honest mistake (a vector file
+and builds the six specs (outside `TRUSTED`) and runs the `Vectors.lean` files, none of it in a sandbox. That job catches only an honest mistake (a vector file
 that no longer matches the spec); it is not a check against a change made on purpose, and it is not a verdict. Building a `Proofs.lean` runs its code, so a local
 `lake build` should run only on proofs one trusts; CI builds them only in the sandbox. A tools folder that already exists (`FORMAL_TOOLS`) is used as it is: it was
 checked when it was fetched, so a machine that keeps one between runs should keep it out of reach of the code of a pull request.
@@ -706,6 +795,11 @@ the node and guest workflows and the guest's test check them, so no test replays
   refuse each step as the model says and hold what it says afterwards. The file's SHA-256 is `ZK_CHAIN_VECTORS_SHA256` in `PINS`, which `tests/static.sh`
   checks (with the Daml data). `OstiaChain/Vectors.lean check` also checks `daml/vectors/hash-chain-v1.json` (a seed and three links) against the model.
 
+- `ZkRlp/Vectors.lean` writes `sidecar/vectors/rlp.json` from the definitions of `OstiaRlp/Defs.lean`: the encodings of 33 items (strings at the lengths where the header changes, lists of them, lists nested to the depth limit and past
+  it) with whether the definitions accept each, its kind and the encodings of its items, then the encodings they refuse (26 by hand: lengths not in their shortest form, a leading zero in a length, a string header on a single
+  byte below 0x80, input cut short, an item after the item, a list holding a bad item, lists too deep) and 634 truncations (every proper prefix of a short encoding, and ten prefixes of a long one). `sidecar/tests/rlp_vectors.rs` replays it through `rlp::is_canonical`, `rlp::read`,
+  `rlp::list`, `rlp::string` and `rlp::list_of`: what the definitions accept the code accepts and reads as the file says, what they refuse the code refuses (and reads no item from a cut-short input).
+
 ## How to check it
 
 `formal/check.sh` (Linux x86_64, with curl, zstd, git and rustup) does it all, in two parts; CI runs each in a job of its own, on a fresh
@@ -716,26 +810,26 @@ not both are skipped, which counts as passed, so both can be required checks.
 `formal/check.sh proof` (needs `bwrap`, from the package `bubblewrap`, with user namespaces allowed):
 
 1. requires `formal/` to be the files of `FILES` and nothing else, and the rest `guard.sh clean` requires (above);
-2. checks `TRUSTED`, and that `guest/mldsa/src/lib.rs`, `sidecar/src/select.rs`, `fold/acc/src/lib.rs` and `accounts/src/PqValidator.sol` are the files in `OstiaMldsa/SOURCE`, `OstiaSelect/SOURCE`, `OstiaFold/SOURCE` and `OstiaValidator/SOURCE`, and that the two circom templates are the files in `OstiaFold/CIRCOM`;
+2. checks `TRUSTED`, and that `guest/mldsa/src/lib.rs`, `sidecar/src/select.rs`, `fold/acc/src/lib.rs`, the four files of `rlp/src` and `accounts/src/PqValidator.sol` are the files in `OstiaMldsa/SOURCE`, `OstiaSelect/SOURCE`, `OstiaFold/SOURCE`, `ZkRlp/SOURCE` and `OstiaValidator/SOURCE`, and that the two circom templates are the files in `OstiaFold/CIRCOM`;
 3. installs Lean 4.36.0, checked by the SHA-256 and the commit in `PINS`;
 4. installs the Aeneas release `nightly-2026.12.07-7d2dc39` (Aeneas `7d2dc39`, the commit `lakefile.toml` requires, bundling Charon 0.1.336 `e24d723`) and the Rust
-   `nightly-2026-11-25` Charon runs on, each checked against `formal/TRANSLATOR` (the bundle by its SHA-256), translates the three crates again (`formal/translate.sh`: a fresh
+   `nightly-2026-11-25` Charon runs on, each checked against `formal/TRANSLATOR` (the bundle by its SHA-256), translates the four crates again (`formal/translate.sh`: a fresh
    copy of each made of its pinned files only, the locked packages fetched, then Charon and Aeneas each in a sandbox of its own) and requires each `Types.lean` and
    `Funs.lean` byte for byte, and that the externals Aeneas asks for are exactly the ones each target's external files model;
 5. fetches Mathlib's build cache (the Mathlib commit is the one Aeneas's Lean library pins, in `lake-manifest.json`);
-6. runs `lake comparator --paranoid --config comparator.json` (above): the verdict, on the five targets;
+6. runs `lake comparator --paranoid --config comparator.json` (above): the verdict, on the seven targets;
 7. runs `formal/tests/guard.sh`, `formal/tests/attacks.sh` and `formal/tests/sandbox.sh`: every attack on the files Lake reads is refused, every sample in
    `tests/attacks/` is rejected for its reason, no file a pull request controls reaches cargo, and a program in the sandboxes of Charon and Aeneas cannot reach the
    repository, the tools, the output folder, another crate's `CARGO_HOME`, the network, or the Docker socket and the session bus of the machine.
 
-`formal/check.sh vectors` requires the same files, checks `TRUSTED`, the four `SOURCE` files and `CIRCOM`, installs Lean, builds the five specs (no proof) and runs
+`formal/check.sh vectors` requires the same files, checks `TRUSTED`, the five `SOURCE` files and `CIRCOM`, installs Lean, builds the six specs (no proof), writes `sidecar/vectors/rlp.json` again (which must be the committed one) and runs
 `OstiaMldsa/Vectors.lean check`, then writes the edges file, `sidecar/vectors/select.json`, `accounts/test/vectors/validator-authority.json`, `daml/vectors/zk-chain-v1.json`
 and `daml/test/src/Zk/ChainModelVectors.daml` again, and `fold/vectors/acc-lean.json`, each of which must be the committed one, and checks `daml/vectors/hash-chain-v1.json` against the model.
 
-`tests/static.sh` checks the pins, the four `SOURCE` files, the two circom templates (`OstiaFold/CIRCOM`), the hash of the fold's Lean vectors, the manifest of the fold crate, the hash of the validator vectors, the hash chain vector file and its Daml data and the content of
-the lines of `Chain.daml` that the model reads, without any tool, so a change to `src/lib.rs`, to `select.rs`, to `fold/acc/src/lib.rs`, to `PqValidator.sol` or to a pinned line of
-`Chain.daml` fails the light CI too (for `PqValidator.sol`: read the model again, then update `SOURCE`). After a change to `src/lib.rs`, `select.rs` or `fold/acc/src/lib.rs`: make the translations
-again with `OUT=$(mktemp -d); formal/translate.sh <aeneas bundle> "$OUT" && cp -r "$OUT"/Ostia* formal/` (it runs Charon and so cargo only in its sandboxes, from the pinned files),
+`tests/static.sh` checks the pins, the five `SOURCE` files, the two circom templates (`OstiaFold/CIRCOM`), the hash of the fold's Lean vectors, the files, the manifest and the source shape of the fold crate and of the crate `rlp/` (its own files only, `build = false`, edition 2021, no feature and no dependency, no macro, literal array lengths, and `::<K>` the only generic argument written out), the hash of the validator vectors, the hash chain vector file and its Daml data and the content of
+the lines of `Chain.daml` that the model reads, without any tool, so a change to `src/lib.rs`, to `select.rs`, to `fold/acc/src/lib.rs`, to a file of `rlp/src`, to `PqValidator.sol` or to a pinned line of
+`Chain.daml` fails the light CI too (for `PqValidator.sol`: read the model again, then update `SOURCE`). After a change to `src/lib.rs`, `select.rs`, `fold/acc/src/lib.rs` or a file of `rlp/src`: make the translations
+again with `OUT=$(mktemp -d); formal/translate.sh <aeneas bundle> "$OUT" && cp -r "$OUT"/Ostia* "$OUT"/ZkRlp formal/` (it runs Charon and so cargo only in its sandboxes, from the pinned files),
 fix the proofs, update `SOURCE`. A change to `select.rs` that changes what it decides breaks a proof (checked on a changed `covers`: the proof no longer builds). After a change to the hash chain model or its traces:
 `lake env lean --run OstiaChain/Vectors.lean json > ../daml/vectors/zk-chain-v1.json`, the same with `daml > ../daml/test/src/Zk/ChainModelVectors.daml`, and the file's
 SHA-256 into `ZK_CHAIN_VECTORS_SHA256` in `PINS`. Checked on changes: the proof no longer builds when `Checkpoint` stops checking the record's link, when `Advance` stops checking the block's hash,
@@ -788,3 +882,8 @@ about 2 s, and the Daml test about 2.5 minutes with the rest of the Daml tests.
 Fold: against 246 lines of Rust code in `fold/acc/src/lib.rs` (comments and blank lines left out; written in loops and with `[u64; 68]` where the code it came from had iterators, closures and `STEP_INPUT`):
 spec 114 lines (`Spec.lean`, 159 with comments; it holds the transcription of the two circom templates), trusted model 10 (`FunsExternal.lean`, 13 with comments), pinned statements 83 (`Challenge.lean`, 112 with comments), proofs 1,024 (`Proofs.lean`, 1,153 with
 comments), vector tool 198 (`Vectors.lean`, 251 with comments). The translation (`Types.lean`, `Funs.lean`) is 768 lines, made by the tools.
+
+RLP library and crate `zk-rlp`: against 478 lines of Rust code in `rlp/src` (comments and blank lines left out; `sidecar/src/rlp.rs`, `trie.rs` and `block.rs` were 318 lines with their comments before they became thin wrappers): definitions
+`OstiaRlp/Defs.lean` 107 lines, `ZkRlp/Spec.lean` 40 and the pinned statements `OstiaRlp/Challenge.lean` 23 and `ZkRlp/Challenge.lean` 64, library proofs `OstiaRlp/Lemmas.lean` 523, proofs about the code `ZkRlp/Proofs.lean` 712 (the writers and `read`),
+`ZkRlp/ReadL.lean` 95, `Canon1.lean` 118, `Canon2.lean` 154, `Canon3.lean` 175, `Canon4.lean` 112, `Canon5.lean` 347 (`is_canonical`) and `ListProofs.lean` 319 (`list`), vector tool `ZkRlp/Vectors.lean` 49 and the translation (`Types.lean`, `Funs.lean`, 2,565 lines), which the tools
+make. The library builds with Mathlib's cache in place in under a minute, and the proofs about the code in a few minutes.

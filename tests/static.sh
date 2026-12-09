@@ -43,6 +43,7 @@ tpin() { sed -n "s/^$1=//p" "$ROOT/formal/TRANSLATOR"; }
 grep -qF "rev = \"$FORMAL_AENEAS_COMMIT\"" "$ROOT/formal/lakefile.toml" || fail "formal/lakefile.toml does not require Aeneas at FORMAL_AENEAS_COMMIT"
 (cd "$ROOT" && sha256sum -c --quiet formal/OstiaMldsa/SOURCE) || fail "guest/mldsa/src/lib.rs changed: translate it again and redo the proof (formal/README.md)"
 (cd "$ROOT" && sha256sum -c --quiet formal/OstiaSelect/SOURCE) || fail "sidecar/src/select.rs changed: translate it again and redo the proof (formal/README.md)"
+(cd "$ROOT" && sha256sum -c --quiet formal/ZkRlp/SOURCE) || fail "a file of rlp/src changed: translate it again and redo the proof (formal/README.md)"
 (cd "$ROOT" && sha256sum -c --quiet formal/OstiaFold/SOURCE) || fail "fold/acc/src/lib.rs changed: translate it again and redo the proof (formal/README.md)"
 # The fold's two circom templates, which formal/OstiaFold/Spec.lean (the namespace Circom) transcribes: a change to either is a change to what the transcription must say.
 (cd "$ROOT" && sha256sum -c --quiet formal/OstiaFold/CIRCOM) || fail "fold/circuits/normalize.circom or aggregate.circom changed: read formal/OstiaFold/Spec.lean (the namespace Circom) against it, then update formal/OstiaFold/CIRCOM (formal/README.md)"
@@ -52,6 +53,15 @@ grep -qxF 'build = false' "$ROOT/fold/acc/Cargo.toml" || fail "fold/acc/Cargo.to
 grep -qxF 'edition = "2021"' "$ROOT/fold/acc/Cargo.toml" || fail "fold/acc/Cargo.toml must say edition = \"2021\""
 ! grep -qE '^\[(features|dependencies|build-dependencies|dev-dependencies|target)' "$ROOT/fold/acc/Cargo.toml" || fail "fold/acc/Cargo.toml must have no features and no dependencies"
 ! grep -qE 'macro_rules|;[[:space:]]*[A-Za-z_][A-Za-z0-9_:]*[[:space:]]*\]|::<[A-Za-z_]' "$ROOT/fold/acc/src/lib.rs" || fail "fold/acc/src/lib.rs holds a macro, an array length that is not a literal or a generic argument written out: the proved crate has literal lengths only"
+# The crate that holds the proved RLP, trie and header code is of the same shape: its four source files and its two pinned manifests and nothing else, no feature, no build script, a fixed edition,
+# literal array lengths, no macro; the only generic argument written out is the `::<K>` of the Keccak function the caller gives.
+[ "$(git -C "$ROOT" ls-files rlp | tr '\n' ' ')" = "rlp/Cargo.lock rlp/Cargo.toml rlp/src/header.rs rlp/src/lib.rs rlp/src/rlp.rs rlp/src/trie.rs " ] || fail "rlp must hold Cargo.toml, Cargo.lock and src/header.rs, lib.rs, rlp.rs and trie.rs only"
+grep -qxF 'build = false' "$ROOT/rlp/Cargo.toml" || fail "rlp/Cargo.toml must say build = false"
+grep -qxF 'edition = "2021"' "$ROOT/rlp/Cargo.toml" || fail "rlp/Cargo.toml must say edition = \"2021\""
+! grep -qE '^\[(features|dependencies|build-dependencies|dev-dependencies|target)' "$ROOT/rlp/Cargo.toml" || fail "rlp/Cargo.toml must have no features and no dependencies"
+for f in header lib rlp trie; do
+  ! sed 's/::<K>//g' "$ROOT/rlp/src/$f.rs" | grep -qE 'macro_rules|;[[:space:]]*[A-Za-z_][A-Za-z0-9_:]*[[:space:]]*\]|::<[A-Za-z_]' || fail "rlp/src/$f.rs holds a macro, an array length that is not a literal or a generic argument written out (other than ::<K>): the proved crate has literal lengths only"
+done
 # The files Lake reads are the ones in formal/FILES and no others (no lakefile.lean, no .lake, no symbolic link), and the test of that check refuses each way round it.
 "$ROOT/formal/guard.sh" tracked
 "$ROOT/formal/tests/guard.sh"
@@ -61,24 +71,26 @@ grep -qxF 'edition = "2021"' "$ROOT/fold/acc/Cargo.toml" || fail "fold/acc/Cargo
 (cd "$ROOT" && sha256sum -c --quiet formal/TRUSTED) || fail "a trusted file in formal/ changed: the reviewer must read it again, then update formal/TRUSTED (formal/README.md)"
 trusted="formal/lean-toolchain formal/lakefile.toml formal/lake-manifest.json formal/comparator.json formal/Challenge.lean formal/FILES"
 trusted="$trusted formal/TRANSLATOR formal/guard.sh formal/check.sh formal/translate.sh formal/sandbox.sh formal/config-scan.py formal/CONFIG formal/tests/guard.sh formal/tests/attacks.sh formal/tests/sandbox.sh .github/workflows/formal.yml"
-trusted="$trusted formal/select-crate/Cargo.toml formal/select-crate/Cargo.lock formal/select-crate/src/lib.rs guest/mldsa/Cargo.toml guest/mldsa/Cargo.lock fold/acc/Cargo.toml fold/acc/Cargo.lock"
+trusted="$trusted formal/select-crate/Cargo.toml formal/select-crate/Cargo.lock formal/select-crate/src/lib.rs guest/mldsa/Cargo.toml guest/mldsa/Cargo.lock fold/acc/Cargo.toml fold/acc/Cargo.lock rlp/Cargo.toml rlp/Cargo.lock"
 trusted="$trusted $(git -C "$ROOT" ls-files formal/tests/attacks | LC_ALL=C sort | tr '\n' ' ')"
 trusted="$trusted formal/OstiaMldsa/Spec.lean formal/OstiaMldsa/TypesExternal.lean formal/OstiaMldsa/FunsExternal.lean formal/OstiaMldsa/Challenge.lean"
 trusted="$trusted formal/OstiaSelect/Spec.lean formal/OstiaSelect/FunsExternal.lean formal/OstiaSelect/Challenge.lean"
 trusted="$trusted formal/OstiaFold/Spec.lean formal/OstiaFold/FunsExternal.lean formal/OstiaFold/Challenge.lean"
 trusted="$trusted formal/OstiaValidator/Spec.lean formal/OstiaValidator/Challenge.lean formal/OstiaChain/Spec.lean formal/OstiaChain/Challenge.lean"
+trusted="$trusted formal/OstiaRlp/Defs.lean formal/OstiaRlp/Challenge.lean formal/ZkRlp/Spec.lean formal/ZkRlp/Challenge.lean"
 [ "$(sed 's/^[0-9a-f]*  //' "$ROOT/formal/TRUSTED" | tr '\n' ' ' | tr -s ' ')" = "$(echo "$trusted " | tr -s ' ')" ] || fail "formal/TRUSTED must list exactly: $trusted"
 # comparator.json judges Solution against Challenge, names every theorem the two challenge files state and no other, and permits Lean's three standard axioms only.
 [ "$(jq -c '[.challenge_module, .solution_module, .permitted_axioms, (keys | sort)]' "$ROOT/formal/comparator.json")" \
   = '["Challenge","Solution",["propext","Classical.choice","Quot.sound"],["challenge_module","permitted_axioms","solution_module","theorem_names"]]' ] \
   || fail "formal/comparator.json must judge Solution against Challenge, permit propext, Classical.choice and Quot.sound only, and set nothing else"
 challenge_theorems() { awk '/^namespace /{ns=$2} /^end /{ns=""} /^theorem /{print ns "." $2}' "$@" | sort; }
-[ "$(challenge_theorems "$ROOT"/formal/OstiaMldsa/Challenge.lean "$ROOT"/formal/OstiaSelect/Challenge.lean "$ROOT"/formal/OstiaValidator/Challenge.lean "$ROOT"/formal/OstiaChain/Challenge.lean "$ROOT"/formal/OstiaFold/Challenge.lean)" = "$(jq -r '.theorem_names[]' "$ROOT/formal/comparator.json" | sort)" ] \
-  || fail "formal/comparator.json must name exactly the theorems of the five formal/*/Challenge.lean files"
-[ "$(grep -E '^(public |private )?import ' "$ROOT/formal/Challenge.lean")" = "$(printf 'import OstiaMldsa.Challenge\nimport OstiaSelect.Challenge\nimport OstiaValidator.Challenge\nimport OstiaChain.Challenge\nimport OstiaFold.Challenge')" ] || fail "formal/Challenge.lean must import the five challenge files only"
-for t in OstiaMldsa OstiaSelect OstiaValidator OstiaChain OstiaFold; do
+[ "$(challenge_theorems "$ROOT"/formal/OstiaMldsa/Challenge.lean "$ROOT"/formal/OstiaSelect/Challenge.lean "$ROOT"/formal/OstiaValidator/Challenge.lean "$ROOT"/formal/OstiaChain/Challenge.lean "$ROOT"/formal/OstiaFold/Challenge.lean "$ROOT"/formal/OstiaRlp/Challenge.lean "$ROOT"/formal/ZkRlp/Challenge.lean)" = "$(jq -r '.theorem_names[]' "$ROOT/formal/comparator.json" | sort)" ] \
+  || fail "formal/comparator.json must name exactly the theorems of the seven formal/*/Challenge.lean files"
+[ "$(grep -E '^(public |private )?import ' "$ROOT/formal/Challenge.lean")" = "$(printf 'import OstiaMldsa.Challenge\nimport OstiaSelect.Challenge\nimport OstiaValidator.Challenge\nimport OstiaChain.Challenge\nimport OstiaFold.Challenge\nimport OstiaRlp.Challenge\nimport ZkRlp.Challenge')" ] || fail "formal/Challenge.lean must import the seven challenge files only"
+for t in OstiaMldsa OstiaSelect OstiaValidator OstiaChain OstiaFold ZkRlp; do
   [ "$(grep -E '^(public |private )?import ' "$ROOT/formal/$t/Challenge.lean")" = "import $t.Spec" ] || fail "formal/$t/Challenge.lean must import its Spec.lean only"
 done
+[ "$(grep -E '^(public |private )?import ' "$ROOT/formal/OstiaRlp/Challenge.lean")" = "import OstiaRlp.Defs" ] || fail "formal/OstiaRlp/Challenge.lean must import its Defs.lean only"
 # The vector file that formal/OstiaFold/Vectors.lean writes and fold/tests/lean_vectors.rs replays against the code.
 [[ ${FOLD_LEAN_VECTORS_SHA256:-} =~ ^[0-9a-f]{64}$ ]] || fail "FOLD_LEAN_VECTORS_SHA256 is missing from PINS or is not a SHA-256"
 [ "$(sha256sum "$ROOT/fold/vectors/acc-lean.json" | cut -d' ' -f1)" = "$FOLD_LEAN_VECTORS_SHA256" ] || fail "fold/vectors/acc-lean.json is not the pinned FOLD_LEAN_VECTORS_SHA256: make it again with formal/OstiaFold/Vectors.lean (formal/README.md)"
@@ -309,7 +321,7 @@ grep -q 'network/reth/stop.sh' <<<"$ramp_code" || fail "builder/tests/real_reth_
 ! grep -qi 'private' "$ROOT/network/genesis.json" || fail "genesis mentions a private key"
 # Our code is under the Apache License 2.0 (the repository's LICENSE): each of our crates says so, and none points at another licence.
 # (guest/ keeps upstream's own licence files; NOTICE lists them.)
-for toml in sidecar verifier mpt guest/rules prover/make-input explorer/verify; do
+for toml in sidecar verifier mpt rlp guest/rules prover/make-input explorer/verify; do
   grep -q '^license = "Apache-2.0"$' "$ROOT/$toml/Cargo.toml" || fail "$toml/Cargo.toml does not say license = \"Apache-2.0\""
   ! grep -q '^license-file *= ' "$ROOT/$toml/Cargo.toml" || fail "$toml/Cargo.toml still points at a licence file"
 done

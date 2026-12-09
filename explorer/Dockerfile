@@ -13,6 +13,7 @@ COPY rust-toolchain.toml ./
 COPY sidecar ./sidecar
 COPY verifier ./verifier
 COPY mpt ./mpt
+COPY rlp ./rlp
 COPY fold ./fold
 COPY explorer/verify ./explorer/verify
 RUN rustup target add wasm32-unknown-unknown && sh explorer/verify/build.sh

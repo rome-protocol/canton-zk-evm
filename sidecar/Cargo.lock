@@ -986,6 +986,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "zk-rlp"
+version = "0.1.0"
+
+[[package]]
 name = "zk-sidecar"
 version = "0.1.0"
 dependencies = [
@@ -999,6 +1003,7 @@ dependencies = [
  "zisk-verifier",
  "zk-fold",
  "zk-mpt",
+ "zk-rlp",
  "zk-sidecar",
  "zk-verifier",
 ]
