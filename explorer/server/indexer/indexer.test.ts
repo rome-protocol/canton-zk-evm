@@ -96,7 +96,7 @@ describe.skipIf(!TEST_URL)("the indexer's write path, on the pinned PostgreSQL",
         { tx_index: 2, type: 6, sender: "11".repeat(20), to_address: null, nonce: "102", input: "", status: 0 },
       ]);
       // The receipts the chain serves: the skipped variant's frames ran, failed and were skipped, so its receipt reads as failed with statuses [1, 0, 2].
-      expect(chain.blocks[0]!.receipts.map((r) => [r.status, r.frameStatuses])).toEqual([[1, [1, 1, 1]], [1, [1, 1, 1]], [0, [1, 0, 2]]]);
+      expect(chain.blocks[0]!.receipts.map((r) => [r.status, r.frameStatuses])).toEqual([[1, [1, 1, 1, 1]], [1, [1, 1, 1]], [0, [1, 0, 2]]]);
       for (const t of sent) expect((await pool.query("select block_number, tx_index from tx_hashes where hash = $1", [Buffer.from(t.hash.slice(2), "hex")])).rows).toHaveLength(1);
       for (const id of ["C1", "C2", "C3", "C7"]) expect((await health(pool, id)).status).toBe("ok");
       await indexer.close();
