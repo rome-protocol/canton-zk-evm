@@ -30,4 +30,39 @@ theorem shared_inner_spec (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (idxs : 
     sorry
   · simp
 
+/-- The loop that counts the nibbles the keys of a group share. -/
+theorem shared_outer_spec (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (idxs : alloc.vec.Vec Std.Usize) (depth : Std.Usize)
+    (hne : idxs.val ≠ []) (hidx : ∀ x ∈ idxs.val, x.val < keys.length)
+    (hsafe : ∀ s, (∀ t < s, agreeAt keys (idxs.val.map (·.val)) (idxs.val.head!.val) depth.val t = true) →
+      depth.val + s < (kk keys (idxs.val.head!.val)).length → ∀ x ∈ idxs.val, depth.val + s < (kk keys x.val).length) :
+    trie.node_loop0 keys idxs depth 0#usize true ⦃ r =>
+      r.val = run (agreeAt keys (idxs.val.map (·.val)) (idxs.val.head!.val) depth.val) ((kk keys (idxs.val.head!.val)).length - depth.val) 0 ⦄ := by
+  unfold trie.node_loop0
+  apply loop.spec_decr_nat (fun x : Std.Usize × Bool => (kk keys (idxs.val.head!.val)).length - depth.val - x.1.val + (if x.2 = true then 1 else 0))
+    (fun x => x.1.val ≤ (kk keys (idxs.val.head!.val)).length - depth.val ∧
+      (∀ t < x.1.val, agreeAt keys (idxs.val.map (·.val)) (idxs.val.head!.val) depth.val t = true) ∧
+      (x.2 = false → x.1.val < (kk keys (idxs.val.head!.val)).length - depth.val ∧
+        agreeAt keys (idxs.val.map (·.val)) (idxs.val.head!.val) depth.val x.1.val = false))
+  · rintro ⟨sh, ag⟩ ⟨hsh, hag, hfalse⟩
+    simp only at hsh hag hfalse
+    unfold trie.node_loop0.body
+    trace_state
+    sorry
+  · simp
+
+/-- The nodes of the branch. -/
+theorem branch_slots_probe {K : Type} (KI : Keccak K) (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (data : Slice Std.U8)
+    (spans : alloc.vec.Vec rlp.Span) (idxs : alloc.vec.Vec Std.Usize) (depth : Std.Usize) (nibble : Std.U8) (slots : alloc.vec.Vec Std.U8) :
+    trie.branch_slots KI keys data spans idxs depth nibble slots ⦃ r => True ⦄ := by
+  rw [trie.branch_slots]
+  trace_state
+  sorry
+
+theorem node_probe {K : Type} (KI : Keccak K) (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (data : Slice Std.U8)
+    (spans : alloc.vec.Vec rlp.Span) (idxs : alloc.vec.Vec Std.Usize) (depth : Std.Usize) :
+    trie.node KI keys data spans idxs depth ⦃ r => True ⦄ := by
+  rw [trie.node]
+  trace_state
+  sorry
+
 end zk_rlp.Proof

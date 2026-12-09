@@ -47,6 +47,7 @@ formal/ZkRlp/Canon3.lean
 formal/ZkRlp/Canon4.lean
 formal/ZkRlp/Canon5.lean
 formal/ZkRlp/Challenge.lean
+formal/ZkRlp/CheckMain.lean
 formal/ZkRlp/CheckPure.lean
 formal/ZkRlp/CheckSmall.lean
 formal/ZkRlp/Funs.lean
