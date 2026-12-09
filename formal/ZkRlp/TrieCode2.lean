@@ -136,8 +136,9 @@ theorem hex_prefix_spec (path : Slice Std.U8) (leaf : Bool) (hp : path.length �
       have hmod : ¬ (bs path.val).length % 2 = 0 := by omega
       have hx3v : x3.val = n := by rw [hx3, hn0']
       have hx4v : x4.val = 16 + n := by omega
+      have ht : (t.length + 1) % 2 = 1 := by have := hbl; rw [hP] at this; simp at this; omega
       simp only [hexPrefix, hmod, if_false, hP]
-      simp [bs, hx, hx4v, alloc.vec.Vec.new, hP]
+      simp [bs, hx, hx4v, alloc.vec.Vec.new, hP, ht]
     · simp only [hodd, if_false]
       have h1 : i1.val ≠ 1 := fun h => hodd (by apply UScalar.eq_of_val_eq; simpa using h)
       have hmod : (bs path.val).length % 2 = 0 := by omega
@@ -146,7 +147,8 @@ theorem hex_prefix_spec (path : Slice Std.U8) (leaf : Bool) (hp : path.length �
       refine WP.spec_mono (hex_prefix_loop_spec path hn x 0#usize (by simp) hp (by simp [hx, alloc.vec.Vec.new])) ?_
       intro r hr
       rw [hr]
-      simp [hexPrefix, hmod, bs, hx, hx1, alloc.vec.Vec.new]
+      simp only [hexPrefix, hmod, if_true]
+      simp [bs, hx, hx1, alloc.vec.Vec.new]
   · simp only [if_true]
     step as ⟨i1, hi1⟩
     by_cases hodd : i1 = 1#usize
@@ -171,8 +173,9 @@ theorem hex_prefix_spec (path : Slice Std.U8) (leaf : Bool) (hp : path.length �
       have hmod : ¬ (bs path.val).length % 2 = 0 := by omega
       have hx3v : x3.val = n := by rw [hx3, hn0']
       have hx4v : x4.val = 48 + n := by omega
+      have ht : (t.length + 1) % 2 = 1 := by have := hbl; rw [hP] at this; simp at this; omega
       simp only [hexPrefix, hmod, if_false, hP, if_true]
-      simp [bs, hx, hx4v, alloc.vec.Vec.new, hP]
+      simp [bs, hx, hx4v, alloc.vec.Vec.new, hP, ht]
     · simp only [hodd, if_false]
       have h1 : i1.val ≠ 1 := fun h => hodd (by apply UScalar.eq_of_val_eq; simpa using h)
       have hmod : (bs path.val).length % 2 = 0 := by omega
@@ -181,7 +184,8 @@ theorem hex_prefix_spec (path : Slice Std.U8) (leaf : Bool) (hp : path.length �
       refine WP.spec_mono (hex_prefix_loop_spec path hn x 0#usize (by simp) hp (by simp [hx, alloc.vec.Vec.new])) ?_
       intro r hr
       rw [hr]
-      simp [hexPrefix, hmod, bs, hx, hx1, alloc.vec.Vec.new]
+      simp only [hexPrefix, hmod, if_true]
+      simp [bs, hx, hx1, alloc.vec.Vec.new]
 
 theorem reference_spec {K : Type} (KI : Keccak K) (kc : List Nat → List Nat)
     (hk : ∀ s : Slice Std.U8, KI.keccak s ⦃ a => bs a.val = kc (bs s.val) ⦄) (encoded : alloc.vec.Vec Std.U8) :
@@ -198,8 +202,15 @@ theorem reference_spec {K : Type} (KI : Keccak K) (kc : List Nat → List Nat)
     refine WP.spec_bind (hk (alloc.vec.Vec.deref encoded)) ?_
     intro a ha
     step as ⟨s1, hs1⟩
-    trace_state
-    sorry
+    have hs1v : s1.val = a.val := by rw [hs1]; exact Array.val_to_slice a
+    have hs1l : s1.length = 32 := by rw [hs1, Array.length_to_slice]; rfl
+    have hbig := usize_max_big
+    refine WP.spec_mono (string_spec s1 (by omega)) ?_
+    intro v hv
+    have hlt2 : ¬ (bs encoded.val).length < 32 := by simpa [bs] using hlt
+    simp only [ref, if_neg hlt2]
+    rw [hv, hs1v, ha]
+    rfl
 
 theorem group_of_spec (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (idxs : alloc.vec.Vec Std.Usize) (depth : Std.Usize) (nibble : Std.U8)
     (hs : ∀ x ∈ idxs.val, x.val < keys.length ∧ depth.val < (kk keys x.val).length) :
