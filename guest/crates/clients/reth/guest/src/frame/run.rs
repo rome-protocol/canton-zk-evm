@@ -15,12 +15,12 @@
 use alloy_evm::Database;
 use alloy_primitives::{Address, Bytes, Log, U256, KECCAK256_EMPTY};
 use ostia_frames::{
-    check_start, claim_set, decode, default_code, eval_proof_frame, fees, is_dead, protocol_verifier, resolve_claim, settle, sig_hash,
-    fits_block, static_checks, value_charge, ApproveInput, ApproveOutcome, Begin, DefaultCode, End, FrameLoop, FrameResult as LoopResult,
-    FrameTx, Mode, ProofEval, Rules, Status, ATOMIC_BATCH_FLAG,
+    block_gas_used, check_start, claim_set, decode, default_code, eval_proof_frame, fees, is_dead, protocol_verifier, resolve_claim, settle, sig_hash,
+    fits_block, static_checks, unroll_receipts, value_charge, ApproveInput, ApproveOutcome, Begin, DefaultCode, End, FrameLoop, FrameReceipt as CoreReceipt, FrameResult as LoopResult,
+    FrameTx, Mode, ProofEval, Rules, Status, ATOMIC_BATCH_FLAG, FRAME_TX_TYPE,
 };
 use revm::{
-    context::{result::{ExecutionResult, Output, SuccessReason}, LocalContextTr},
+    context::{result::{ExecutionResult, Output, SuccessReason}, LocalContextTr, TxEnv},
     context_interface::{
         journaled_state::JournalCheckpoint,
         result::{EVMError, HaltReason, InvalidTransaction, ResultAndState, ResultGas},
@@ -149,6 +149,11 @@ impl<DB: Database, I> OstiaEvm<DB, I> {
             (coinbase, ostia_frames::U256::from_u64(ctx.block.basefee), ctx.cfg.chain_id)
         };
 
+        // The whole transaction environment is this transaction's: revm sets it only when it starts a type 0 to 4 transaction or a
+        // system call, so what is left in it is the last one's (its blob hashes, for one: `BLOBHASH` reads them, and is 0 here, AR23).
+        // `GASPRICE` is the transaction's own figure (`Active::gas_price`), not this field's.
+        self.inner.ctx.tx = TxEnv { tx_type: FRAME_TX_TYPE, caller: sender, ..Default::default() };
+
         let sender_nonce = self.inner.ctx.journaled_state.load_account(sender).map_err(EVMError::Database)?.data.info.nonce;
         check_start(&tx, chain_id, sender_nonce).map_err(rule)?;
         let sig = sig_hash(&tx, keccak_parts).map_err(rule)?;
@@ -206,9 +211,7 @@ impl<DB: Database, I> OstiaEvm<DB, I> {
                     let b = batch.take().expect("a batch is open when one unrolls");
                     self.inner.ctx.journaled_state.checkpoint_revert(b.cp);
                     refund = b.refund;
-                    for logs in &mut frame_logs[first_frame..=i] {
-                        logs.clear();
-                    }
+                    self.unroll_logs(&mut frame_logs[..=i], first_frame);
                 }
             }
         }
@@ -247,7 +250,7 @@ impl<DB: Database, I> OstiaEvm<DB, I> {
         ctx.local.clear();
         self.inner.frame_stack.clear();
         let state = self.inner.ctx.journaled_state.finalize();
-        let gas_used = settlement.gas_used;
+        let gas_used = block_gas_used(&settlement);
         let result = ExecutionResult::Success {
             reason: SuccessReason::Stop,
             gas: ResultGas::new_with_state_gas(gas_used, 0, 0, 0),
@@ -255,6 +258,32 @@ impl<DB: Database, I> OstiaEvm<DB, I> {
             output: Output::Call(Bytes::new()),
         };
         Ok(FrameOutcome { result: ResultAndState::new(result, state), receipt, gas_used })
+    }
+
+    /// After an unroll: the logs of the frames from `first_frame` to the failed one (the last of `frame_logs`) go, as the core crate's
+    /// `unroll_receipts` decides for the receipt's frames: the frame's log list becomes the empty one.
+    fn unroll_logs(&self, frame_logs: &mut [Vec<Log>], first_frame: usize) {
+        let lists: Vec<Vec<u8>> = frame_logs
+            .iter()
+            .map(|logs| {
+                let mut out = Vec::new();
+                alloy_rlp::encode_list::<Log, Log>(logs, &mut out);
+                out
+            })
+            .collect();
+        let used = self.active().lp.used();
+        let mut receipts: Vec<CoreReceipt<'_>> = lists
+            .iter()
+            .zip(used)
+            .map(|(l, u)| CoreReceipt { status: u.status, gas_used_execution: u.gas_used, gas_used_state: 0, logs_rlp: l })
+            .collect();
+        unroll_receipts(&mut receipts, first_frame);
+        let emptied: Vec<bool> = receipts.iter().map(|r| r.logs_rlp == [0xc0]).collect();
+        for (logs, empty) in frame_logs.iter_mut().zip(emptied) {
+            if empty {
+                logs.clear();
+            }
+        }
     }
 
     /// One frame, under its own journal checkpoint: committed if the frame held, taken back if not.
