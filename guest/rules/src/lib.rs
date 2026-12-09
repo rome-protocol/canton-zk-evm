@@ -107,6 +107,19 @@ pub fn mldsa_settings(config: &ChainConfig) -> Result<Option<ostia_mldsa::Settin
         .map_err(|e| format!("the chain config's ostiaMlDsa is not valid: {e:?}"))
 }
 
+/// The rule sets in `config`'s `ostiaFrames` field, read by the core crate's own parser (the node's too) against the config's `ostiaMlDsa`
+/// settings: `Ok(None)` if the field is absent (a type `0x06` transaction is then invalid in every block), an error if it is not valid.
+pub fn frames_settings(config: &ChainConfig) -> Result<Option<ostia_frames::Settings>, String> {
+    let mldsa = mldsa_settings(config)?;
+    let Some(value) = config.extra_fields.get("ostiaFrames") else {
+        return Ok(None);
+    };
+    let mut wrapped = serde_json::Map::new();
+    wrapped.insert("ostiaFrames".to_string(), value.clone());
+    ostia_frames::settings_from_config(&Value::Object(wrapped), mldsa.as_ref())
+        .map_err(|e| format!("the chain config's ostiaFrames is not valid: {e:?}"))
+}
+
 // The `chainId` of a genesis file's `config`, read at compile time (the first `"chainId"` key, which is the config's).
 // It sits at the end of the file so that the lines above keep their numbers: a panic message carries its line.
 // It is private and used only in constants, so no code of it reaches the guest: a DevNet build is the same ELF as before.

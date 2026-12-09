@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
 use alloy_genesis::ChainConfig;
-use cze_rules::{canonical_encoding, chain_config, check, mldsa_settings, rules_hash, CHAIN_ID};
+use cze_rules::{canonical_encoding, chain_config, check, frames_settings, mldsa_settings, rules_hash, CHAIN_ID};
 use ostia_mldsa::{Level87, Settings};
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
@@ -262,6 +262,103 @@ fn the_guest_reads_the_field_with_the_crates_parser() {
     for case in cases {
         let ours = mldsa_settings(&with_mldsa(case.clone()));
         let theirs = crate_reads(&case);
+        assert_eq!(ours.is_ok(), theirs.is_ok(), "{case}");
+        if let (Ok(a), Ok(b)) = (ours, theirs) {
+            assert_eq!(a, b, "{case}");
+        }
+    }
+}
+
+// The frame transactions' rule sets are the chain config's `ostiaFrames` list, read with the core crate's own parser (the node's too). Like
+// `ostiaMlDsa` it is part of the canonical encoding and so of the rules hash.
+fn with_frames(frames: serde_json::Value) -> ChainConfig {
+    let mut config = with_mldsa(settings87_json());
+    config.extra_fields.insert("ostiaFrames".to_string(), frames);
+    config
+}
+
+fn frames_json() -> serde_json::Value {
+    serde_json::json!([{ "rev": 1, "time": 1_800_003_600u64, "mldsa65Gas": 66_200, "mldsa87Gas": 112_600 }])
+}
+
+#[test]
+fn the_default_genesis_has_no_frame_rule_sets() {
+    assert_eq!(frames_settings(&chain_config()), Ok(None));
+}
+
+#[test]
+fn the_rule_sets_are_read_from_ostia_frames() {
+    let s = frames_settings(&with_frames(frames_json())).unwrap().unwrap();
+    assert_eq!(s.len, 1);
+    assert_eq!(s.entries[0].rev, 1);
+    assert_eq!(s.entries[0].time, 1_800_003_600);
+    assert_eq!(s.entries[0].mldsa65_gas, 66_200);
+    assert_eq!(s.entries[0].mldsa87_gas, 112_600);
+}
+
+#[test]
+fn the_rule_sets_are_in_the_rules_hash() {
+    let without = with_mldsa(settings87_json());
+    let with = with_frames(frames_json());
+    assert_ne!(rules_hash(&with), rules_hash(&without));
+    let enc = String::from_utf8(canonical_encoding(&with)).unwrap();
+    assert!(enc.contains(r#""ostiaFrames":[{"mldsa65Gas":66200,"mldsa87Gas":112600,"rev":1,"time":1800003600}]"#));
+    for key in ["time", "mldsa65Gas", "mldsa87Gas"] {
+        let mut v = frames_json();
+        v[0][key] = serde_json::json!(v[0][key].as_u64().unwrap() + 1);
+        assert_ne!(rules_hash(&with_frames(v)), rules_hash(&with), "{key}");
+    }
+}
+
+#[test]
+fn a_rule_set_with_no_ml_dsa_settings_or_before_their_time_or_below_the_cost_is_refused() {
+    // No ostiaMlDsa at all.
+    let mut config = chain_config();
+    config.extra_fields.insert("ostiaFrames".to_string(), frames_json());
+    assert!(frames_settings(&config).is_err(), "no ostiaMlDsa");
+    // Starts before time87.
+    let mut v = frames_json();
+    v[0]["time"] = serde_json::json!(1_800_003_599u64);
+    assert!(frames_settings(&with_frames(v)).is_err(), "before time87");
+    // A verifier's gas below the cost of the precompile it runs plus the keccak of the key.
+    let mut v = frames_json();
+    v[0]["mldsa65Gas"] = serde_json::json!(66_157);
+    assert!(frames_settings(&with_frames(v)).is_err(), "mldsa65Gas below cost");
+    let mut v = frames_json();
+    v[0]["mldsa87Gas"] = serde_json::json!(112_557);
+    assert!(frames_settings(&with_frames(v)).is_err(), "mldsa87Gas below cost");
+    // The cost itself is accepted.
+    let mut v = frames_json();
+    v[0]["mldsa65Gas"] = serde_json::json!(66_158);
+    v[0]["mldsa87Gas"] = serde_json::json!(112_558);
+    assert!(frames_settings(&with_frames(v)).is_ok());
+}
+
+#[test]
+fn partial_unknown_or_wrongly_typed_rule_sets_are_refused() {
+    let cases = [
+        serde_json::json!({}),
+        serde_json::json!(null),
+        serde_json::json!(42),
+        serde_json::json!([1]),
+        serde_json::json!([{ "rev": 1, "time": 1_800_003_600u64, "mldsa65Gas": 66_200 }]),
+        serde_json::json!([{ "rev": 2, "time": 1_800_003_600u64, "mldsa65Gas": 66_200, "mldsa87Gas": 112_600 }]),
+        serde_json::json!([{ "rev": 1, "time": 1_800_003_600u64, "mldsa65Gas": 66_200, "mldsa87Gas": 112_600, "extra": 1 }]),
+        serde_json::json!([{ "rev": 1, "time": "1", "mldsa65Gas": 66_200, "mldsa87Gas": 112_600 }]),
+    ];
+    for case in cases {
+        assert!(frames_settings(&with_frames(case.clone())).is_err(), "{case}");
+    }
+}
+
+// The guest and the node read the field with one parser, the core crate's: what it refuses the guest refuses, and what it reads the guest reads alike.
+#[test]
+fn the_guest_reads_ostia_frames_with_the_crates_parser() {
+    let mldsa = mldsa_settings(&with_mldsa(settings87_json())).unwrap().unwrap();
+    let cases = [frames_json(), serde_json::json!([]), serde_json::json!({}), serde_json::json!([{ "rev": 1 }])];
+    for case in cases {
+        let ours = frames_settings(&with_frames(case.clone()));
+        let theirs = ostia_frames::settings_from_config(&serde_json::json!({ "ostiaFrames": case }), Some(&mldsa));
         assert_eq!(ours.is_ok(), theirs.is_ok(), "{case}");
         if let (Ok(a), Ok(b)) = (ours, theirs) {
             assert_eq!(a, b, "{case}");

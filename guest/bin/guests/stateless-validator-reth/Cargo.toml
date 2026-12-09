@@ -31,6 +31,26 @@ revm = { version = "38.0.0", default-features = false }
 alloy-evm = { git = "https://github.com/0xPolygonHermez/zisk-patch-alloy-evm.git", branch = "zisk-hints/v0.33.3" }
 # alloy-evm = { path = "../../../zisk-patch-alloy-evm/crates/evm" }
 
+# The tests of the guest crate sign and verify real ML-DSA signatures: unoptimised that is slow. Tests only: the ELF is a release build.
+[profile.dev.package.libcrux-ml-dsa]
+opt-level = 3
+[profile.dev.package.libcrux-sha3]
+opt-level = 3
+[profile.dev.package.libcrux-intrinsics]
+opt-level = 3
+[profile.dev.package.libcrux-secrets]
+opt-level = 3
+[profile.dev.package.libcrux-traits]
+opt-level = 3
+[profile.dev.package.libcrux-platform]
+opt-level = 3
+[profile.dev.package.ostia-mldsa]
+opt-level = 3
+[profile.dev.package.ostia-frames]
+opt-level = 3
+[profile.dev.package.ostia-frames-proved]
+opt-level = 3
+
 [patch."https://github.com/paradigmxyz/reth.git"]
 # Needed for deterministic Hashmap sort
 reth-trie-common = { git = "https://github.com/0xPolygonHermez/zisk-patch-reth.git", branch = "zisk-hints/v2.1.0" }

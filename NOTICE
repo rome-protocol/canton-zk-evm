@@ -21,15 +21,26 @@ guest/ (a copy of part of zisk-eth-client)
     Rome Protocol's additions and modifications, under LICENSE, are:
     - guest/rules/, guest/fixtures/ and guest/README.md;
     - the workspace configuration guest/Cargo.toml, cut down to the crates and dependencies in use;
-    - the three changes marked "canton-zk-evm change": in crates/clients/reth/guest/src/run.rs, in
-      crates/clients/reth/guest/src/validation.rs, and in crates/clients/reth/guest/Cargo.toml (which
-      adds the cze-rules, ostia-mldsa, alloy-evm, serde_json and sha2 dependencies), and the new file
-      crates/clients/reth/guest/src/mldsa.rs;
+    - the changes marked "canton-zk-evm change": in crates/clients/reth/guest/src/run.rs, in
+      crates/clients/reth/guest/src/validation.rs, in crates/clients/reth/guest/src/lib.rs and utils.rs
+      (the block of the input), and in crates/clients/reth/guest/Cargo.toml (which adds the cze-rules,
+      ostia-mldsa, ostia-frames, alloy-evm, serde_json and sha2 dependencies and the ones the tests use),
+      and the new file crates/clients/reth/guest/src/mldsa.rs and the new folder
+      crates/clients/reth/guest/src/frame/ and its tests in crates/clients/reth/guest/tests/;
     - the lockfile guest/bin/guests/stateless-validator-reth/Cargo.lock, which has the new packages and dependency lines that
       match the dependency above and five security updates of locked crates (crossbeam-epoch, zstd,
       zstd-safe, zstd-sys). The file carries no marking of its own; this notice and
       guest/README.md record the changes.
     guest/README.md lists the changes.
+
+guest/stateless/ (a copy of part of paradigmxyz/stateless)
+    A copy of the `stateless` crate of https://github.com/paradigmxyz/stateless, commit
+    e5480e71a8031641ff471cad9dc482a7a14b32d5 (the one the guest was built against). Licensed under
+    MIT or Apache-2.0, at your option; the two licence files, guest/stateless/LICENSE-MIT and
+    guest/stateless/LICENSE-APACHE, are upstream's and stay with the code. Rome Protocol's changes, under
+    LICENSE, are the generic validation and the sender trait in src/validation.rs, src/recover_block.rs
+    and src/lib.rs, the Cargo.toml (upstream's workspace dependencies written out) and the README.md,
+    which lists them.
 
 daml/dars/
     The Canton token standard API packages and the reference test token, unchanged files of the
