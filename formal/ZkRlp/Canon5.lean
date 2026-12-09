@@ -36,12 +36,27 @@ theorem GoodT_pop {B : List Nat} {e : Nat} {T : List Nat} {p : Nat} (h : p = e) 
   simp only [GoodT, seg, Nat.sub_self, List.take_zero]
   exact ⟨fun h => h.2, fun h => ⟨Sg_nil _, h⟩⟩
 
+theorem canInv_fail {B : List Nat} {P : Prop} (ends : alloc.vec.Vec Std.Usize) (p : Std.Usize) (h : ¬ P) : CanInv B P (ends, p, false) :=
+  ⟨fun _ => h, fun h => by simp at h⟩
+
+theorem canInv_true {B : List Nat} {P : Prop} (ends : alloc.vec.Vec Std.Usize) (p : Std.Usize) (T : List Nat)
+    (h1 : ends.val.map (·.val) = T.reverse) (h2 : ValidT B.length T p.val) (h3 : T.length ≤ 9) (h4 : P ↔ GoodT B T p.val) :
+    CanInv B P (ends, p, true) :=
+  ⟨fun h => by simp at h, fun _ => ⟨T, h1, h2, h3, h4⟩⟩
+
+theorem last_val {v : List Std.Usize} {E : List Nat} {e : Nat} (h : v.map (·.val) = E ++ [e]) {i : Nat} (hi : i = E.length) (hv : i < v.length) :
+    v[i].val = e := by
+  have h1 := congrArg (fun l => l[i]?) h
+  simp only [List.getElem?_map, List.getElem?_eq_getElem hv, Option.map_some, hi] at h1
+  simp at h1
+  exact h1
+
 theorem is_canonical_loop_spec (b : Slice Std.U8) (P : Prop) (ends : alloc.vec.Vec Std.Usize) (p : Std.Usize)
     (h0 : CanInv (bs b.val) P (ends, p, true)) :
     rlp.is_canonical_loop b ends p true ⦃ r => (r = true ↔ P) ⦄ := by
   have hBy := bs_bytes b.val
   have hn : (bs b.val).length = b.length := by simp [bs]
-  have hbl : b.length ≤ Std.Usize.max := b.property
+  have hbb : b.val.length = b.length := rfl
   unfold rlp.is_canonical_loop
   apply loop.spec_decr_nat
     (fun x : (alloc.vec.Vec Std.Usize) × Std.Usize × Bool =>
@@ -77,11 +92,10 @@ theorem is_canonical_loop_spec (b : Slice Std.U8) (P : Prop) (ends : alloc.vec.V
         have hlenE : ends.length = T'.length + 1 := by have := congrArg List.length hT; simpa using this
         have hends : ends.val.map (·.val) = T'.reverse ++ [e0] := by rw [hT]; simp
         obtain ⟨hpe0, he0n, hVT'⟩ := hV
-        trace "A: before the index"
-        trace_state
+        have hee : ends.val.length = ends.length := rfl
+        have hlen9' : T'.length + 1 ≤ 9 := by simpa using hlen9
+        have hbl : b.length ≤ Std.Usize.max := b.property
         step as ⟨i1, hi1⟩
-        trace "B: after i - 1"
-        trace_state
         step as ⟨e, he⟩
         trace "C: after the index"
         trace_state

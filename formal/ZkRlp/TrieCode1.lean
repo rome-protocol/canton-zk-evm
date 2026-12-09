@@ -59,8 +59,9 @@ theorem nibbles_loop_spec (bytes : Slice Std.U8) (hb : bytes.length ≤ 100) (ou
         omega
       simp only [hlt, if_false, WP.spec_ok]
       have hbl : bytes.val.length = bytes.length := rfl
-      rw [hoj, hjn, ← hbl]
-      simp [bs]
+      have htl : (bs bytes.val).take bytes.val.length = bs bytes.val := by
+        apply List.take_of_length_le; simp [bs]
+      rw [hoj, hjn, ← hbl, htl]
   · exact ⟨hi, ho⟩
 
 

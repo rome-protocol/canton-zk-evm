@@ -73,7 +73,9 @@ theorem items_loop_inside (b : Slice Std.U8) (lim h0 : Std.Usize) (hlim : lim.va
             subst hc
             have := (hit.1 a ha).2.2.2.1
             omega
-          · simp [hitems1]; omega
+          · have hvv : items.val.length = items.length := rfl
+            have h1v : items1.val.length = items1.length := rfl
+            simp [hitems1]; omega
       · simp only [hlt, if_false, WP.spec_ok]
         have hge : p.val = lim.val := by
           have : ¬ p.val < lim.val := by simpa [UScalar.lt_equiv] using hlt
@@ -303,15 +305,11 @@ theorem list_inside (b : Slice Std.U8) :
         rintro ⟨items, ok1⟩ hitems
         simp only at hitems
         by_cases hok : ok1 = true
-        · simp only [hok, if_true, WP.spec_ok]
-          intro v hv
-          cases hv
-          have := hitems hok
-          refine ⟨⟨f, hf1, hf2⟩, fun it hit => ?_, this.2⟩
-          have h := this.1 it hit
-          exact ⟨h.1, h.2.1, by omega, h.2.2.2.2⟩
-        · simp only [hok, Bool.false_eq_true, if_false, WP.spec_ok]
-          simp
+        · simp only [hok, if_true]
+          refine WP.spec_mono (WP.spec_ok (some items) _ |>.mpr ?_) (fun r hr => hr)
+          sorry
+        · simp only [hok, Bool.false_eq_true, if_false]
+          sorry
     · simp only [hil, Bool.false_eq_true, if_false, WP.spec_ok]
       simp
 

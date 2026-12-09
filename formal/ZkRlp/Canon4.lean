@@ -86,6 +86,7 @@ theorem strict_spec (b : Slice Std.U8) (item : rlp.Item) (h1 : item.start.val �
         · have e2 : ¬ (len != 1#usize) = true := by simp [UScalar.eq_equiv, hn]
           simp only [e2, if_false]
           have hidx : item.head.val < b.length := by omega
+          trace_state
           step as ⟨x, hx⟩
           simp [hn, UScalar.le_equiv, bs, hx, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hidx]
         · have e2 : (len != 1#usize) = true := by simp [UScalar.eq_equiv, hn]

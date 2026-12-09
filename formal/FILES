@@ -52,6 +52,7 @@ formal/ZkRlp/CheckPure.lean
 formal/ZkRlp/CheckSmall.lean
 formal/ZkRlp/Funs.lean
 formal/ZkRlp/ListProofs.lean
+formal/ZkRlp/Probe.lean
 formal/ZkRlp/Proofs.lean
 formal/ZkRlp/ReadL.lean
 formal/ZkRlp/SOURCE

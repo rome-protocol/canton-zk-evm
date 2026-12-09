@@ -30,6 +30,7 @@ theorem word_spec (b : Slice Std.U8) (item : rlp.Item) (h1 : item.start.val ≤ 
       have hne : item.«end».val - item.head.val ≠ 32 := by rw [← s_post1]; exact r_post
       simp [hne]
 
+set_option maxRecDepth 100000 in
 theorem number_loop_spec (b : Slice Std.U8) (stop : Std.Usize) (hstop : stop.val ≤ b.length) (j0 : Nat) (hj0 : j0 ≤ stop.val)
     (hlen : stop.val - j0 ≤ 8) (n : Std.U64) (j : Std.Usize) (hj : j0 ≤ j.val) (hjs : j.val ≤ stop.val)
     (hn : n.val = val (((bs b.val).drop j0).take (j.val - j0))) :
@@ -50,6 +51,7 @@ theorem number_loop_spec (b : Slice Std.U8) (stop : Std.Usize) (hstop : stop.val
         have hl : (((bs b.val).drop j0).take (k.val - j0)).length = k.val - j0 := by simp [bs]; omega
         rw [hl] at this
         exact this
+      trace_state
       have h256 : 256 ^ (k.val - j0) ≤ 256 ^ 7 := Nat.pow_le_pow_right (by norm_num) (by omega)
       have hmul : m.val * 256 + 255 ≤ Std.U64.max := by
         have h1 : (256 ^ 7 : Nat) * 256 = 2 ^ 64 := by norm_num
