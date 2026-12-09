@@ -3,6 +3,7 @@
 -- rests on no axiom but propext, Classical.choice and Quot.sound, and passes the kernel (formal/README.md, "How the statements are checked").
 -- Nothing declared here changes how Challenge.lean reads: the two are never loaded together.
 import OstiaFramesProved.Spec
+import OstiaFramesProved.ModelProofs
 open Aeneas Aeneas.Std Result
 set_option linter.unusedSimpArgs false
 set_option linter.unusedTactic false

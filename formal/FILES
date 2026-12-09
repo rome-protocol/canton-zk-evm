@@ -10,6 +10,9 @@ formal/OstiaFramesProved.lean
 formal/OstiaFramesProved/Challenge.lean
 formal/OstiaFramesProved/Funs.lean
 formal/OstiaFramesProved/FunsExternal.lean
+formal/OstiaFramesProved/Model.lean
+formal/OstiaFramesProved/ModelPreimage.lean
+formal/OstiaFramesProved/ModelProofs.lean
 formal/OstiaFramesProved/Proofs.lean
 formal/OstiaFramesProved/SOURCE
 formal/OstiaFramesProved/Spec.lean
