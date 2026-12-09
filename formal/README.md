@@ -318,9 +318,12 @@ and refused, never wrapped), and reports only items that lie inside the input, a
 
 **What is not proven yet** (the code is translated and checked byte for byte with the rest, and the equivalence tests above cover it; there is no theorem about it): `is_canonical` (the stack machine that
 reads a whole item and refuses anything the library's `dec` refuses), `rlp::list`, the ordered trie (`trie::ordered_root` against an ordered-trie definition written in Lean) and the check of a header and its
-transactions (`header::check`). Until they are, the guarantee for a header is the equivalence test and the code's own comments, not a proof. The statements to prove are written in the scope plan
-for the next part (the header check accepts only a canonical list of at least 15 items whose ommers hash is keccak(0xc0), whose withdrawals root is the empty root, whose number fields fit in `u64` with no leading
-zero, and re-encoding the body gives exactly the input bytes; the transactions hash to the transactions root under a Lean ordered-trie definition).
+transactions (`header::check`). Until they are, the guarantee for a header is the equivalence test and the code's own comments, not a proof. What is still to be proven: `is_canonical` returns for every input
+and is true exactly when the input is the canonical encoding of an item within eight levels of lists (so it refuses leading zeros, lengths not in their shortest form and truncated input); `rlp::list` returns for every input
+and gives each item of a list at its place, and none for input that is not a list; `trie::ordered_root` returns and equals the ordered trie that a Lean definition gives from the Merkle-Patricia definition (keccak a parameter);
+and `header::check` returns for every input and accepts only a header that is a canonical list of at least 15 items, whose ommers hash is the keccak of the empty list's encoding, whose withdrawals root (when there is one) is the
+keccak of the empty string's, whose number fields (the number, the gas limit, the gas used and the timestamp) are at most eight bytes with no leading zero, and whose transactions root is the root of the ordered trie of the
+transactions of a canonical transaction list, so that encoding what was read gives exactly the input bytes. The other fields of the header (difficulty, base fee, the blob fields) are not checked.
 
 **Assumptions.** Keccak-256 is the caller's function (`Keccak`), taken as it is. The theorems about `read` hold on every width of `usize` the translation allows (32 or 64 bits): `rlp::read` takes a length
 that its header gives in 64 bits and compares it with what the rest of the input can hold, as a 64-bit number, before it is a `usize`. What the check does not cover, as for the other crates: the other files that are
@@ -329,6 +332,8 @@ compiled together with the proved ones in the builds that run them, and targets 
 ## What is not proven in the sidecar
 
 - The STARK and fold checks themselves (`zisk-verifier`), and the PLONK check: the sidecar calls them and takes their answer.
+- The check of a block's header and its transactions, and the root of the transactions (`sidecar/src/block.rs`, `trie.rs`, `rlp.rs`, thin wrappers over the crate `zk-rlp`, which is proven in
+  part: see "What is proven: RLP and the crate `zk-rlp`", where what is not proven yet is listed). The wrappers are held to the crate by `sidecar/tests/rlp_equiv.rs`, not by a proof.
 - The PLONK pin loop of `proven_block` (it interleaves the check of each release with the pins) and the layout of the public values
   (`committed_hash`); they stay in `sidecar/src/lib.rs`. `range_check` is proven for PLONK keys too.
 - Detection of a wrapped proof (`stark::is_wrapped`), which reads bytes and text.
