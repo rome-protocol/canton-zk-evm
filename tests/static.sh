@@ -330,6 +330,10 @@ test_stage=$(awk '/^FROM build AS test$/ {t=1; next} /^FROM / {t=0} t' "$ROOT/no
 grep -qE '^COPY node/tests (\./)?tests/?$' <<<"$test_stage" || fail "the test stage of node/Dockerfile does not copy node/tests"
 grep -q 'Running tests/' <<<"$test_stage" || fail "the test stage of node/Dockerfile does not require every integration test binary to have run"
 grep -q 'pipefail' <<<"$test_stage" || fail "the test stage of node/Dockerfile does not fail when cargo test fails (no pipefail)"
+# The node's chain test starts the node only through network/reth/launch.sh (peer discovery off, no peers) and checks every start with network/reth/check.sh: no Docker run of its own, no reth command line of its own.
+! grep -nE 'docker (run|create)|reth node|--bootnodes|--trusted-peers|--max-peers' "$ROOT/node/tests/chain.sh" "$ROOT/node/tests/with-image.sh" || fail "node/tests starts a node or a container itself: it must go through network/reth/launch.sh"
+grep -q 'repo/network/reth/launch\.sh' "$ROOT/node/tests/chain.sh" || fail "node/tests/chain.sh does not start the node through launch.sh"
+grep -q 'repo/network/reth/check\.sh' "$ROOT/node/tests/chain.sh" || fail "node/tests/chain.sh does not check each start with check.sh"
 # Every workflow job that runs or builds from a pinned image gets it from the pinned-images action first (cache, else pulls with retries).
 python3 "$ROOT/tests/ci_images_static.py" || fail "a workflow job uses a pinned image without the pinned-images step"
 # A new push cancels the run before it; a draft runs the fast checks, and ready_for_review runs the gated jobs again; the nightlies stay off ordinary pushes; formal.yml covers what the proofs pin.
