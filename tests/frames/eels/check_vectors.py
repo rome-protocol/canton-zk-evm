@@ -25,14 +25,23 @@ from types import SimpleNamespace
 
 from ethereum_types.numeric import U256, Uint
 
-from ethereum.forks.ostia.transactions import decode_transaction
+from ethereum.exceptions import InvalidTransaction
+from ethereum.forks.ostia.exceptions import InsufficientMaxFeeError
+from ethereum.forks.ostia.frame_processing import (
+    calculate_frame_transaction_fees,
+)
+from ethereum.forks.ostia.transactions import (
+    decode_transaction,
+    get_transaction_hash,
+)
 from ethereum.forks.ostia.transactions.frame_transaction import (
     FrameMode,
     compute_frame_signature_hash,
     resolve_claim,
     resolve_frame_target,
+    validate_frame_transaction,
 )
-from ethereum.forks.ostia.vm.gas import GasCosts
+from ethereum.forks.ostia.vm.gas import GasCosts, settle_frame_transaction_gas
 from ethereum.forks.ostia.vm.precompiled_contracts.mapping import (
     PRE_COMPILED_CONTRACTS,
 )
@@ -58,6 +67,120 @@ def claim_holds(tx, frame) -> bool:
     sig_hash = compute_frame_signature_hash(tx)
     key, msg, proof = resolve_claim(frame, sig_hash)
     return protocol_verifier.verify(key + msg + proof)
+
+
+def raw(vector: dict) -> bytes:
+    return bytes.fromhex(vector["tx"].removeprefix("0x"))
+
+
+def check_frames_model(root: Path) -> int:
+    """
+    `guest/frames/vectors/frames.json`: the hashes, the decoding, the static rules with their anchors, the fee budget and the
+    settlement, which the Rust crate works out from its own writer and plain arithmetic. The fork must say the same: the same
+    transactions decode and the same do not, the same pass the static rules with the same intrinsic cost, floor and gas
+    limits, the same fee budget and the same settlement.
+    """
+    data = json.loads((root / "guest/frames/vectors/frames.json").read_text())
+    failures = 0
+    checked = 0
+
+    def fail(name: str, text: str) -> None:
+        nonlocal failures
+        failures += 1
+        print(f"FAIL {name}: {text}")
+
+    for vector in data["hash"]:
+        checked += 1
+        tx = decode_transaction(raw(vector))
+        if "0x" + bytes(compute_frame_signature_hash(tx)).hex() != vector["sigHash"]:
+            fail(vector["name"], "signature hash")
+        if "0x" + bytes(get_transaction_hash(raw(vector))).hex() != vector["txHash"]:
+            fail(vector["name"], "transaction hash")
+
+    late = []
+    for vector in data["decode"]:
+        checked += 1
+        try:
+            tx = decode_transaction(raw(vector))
+            decoded = True
+        except Exception:  # noqa: BLE001
+            decoded = False
+        if vector["error"] is None:
+            if not decoded:
+                fail(vector["name"], f"did not decode, rust decodes")
+        elif decoded:
+            # The Python spec decodes integers and lists of any size and refuses a transaction whose field is out of range
+            # in its static rules, one step after the Rust codec does. Either way the transaction is invalid.
+            try:
+                validate_frame_transaction(tx)
+                fail(vector["name"], f"decoded and valid, rust error {vector['error']}")
+            except InvalidTransaction:
+                late.append(vector["name"])
+    if late:
+        print(f"refused by the static rules, not the decoder (rust: decoder): {', '.join(late)}")
+
+    for vector in data["static"]:
+        checked += 1
+        want = vector["expect"]
+        try:
+            tx = decode_transaction(raw(vector))
+            validation = validate_frame_transaction(tx)
+        except InvalidTransaction as error:
+            if "error" not in want:
+                fail(vector["name"], f"refused ({error}), rust accepts")
+            continue
+        except Exception as error:  # noqa: BLE001
+            if "error" not in want:
+                fail(vector["name"], f"did not decode ({error}), rust accepts")
+            continue
+        if "error" in want:
+            fail(vector["name"], f"accepted, rust error {want['error']}")
+            continue
+        anchors = want["anchors"]
+        have = dict(
+            intrinsic=int(validation.intrinsic.regular),
+            floor=int(validation.intrinsic.calldata_floor),
+            standard=int(validation.standard_gas_limit),
+            maxGas=int(validation.max_gas),
+        )
+        if have != anchors:
+            fail(vector["name"], f"anchors {have} != {anchors}")
+
+    for vector in data["fees"]:
+        checked += 1
+        want = vector["expect"]
+        tx = decode_transaction(raw(vector))
+        validation = validate_frame_transaction(tx)
+        block = SimpleNamespace(base_fee_per_gas=Uint(int(vector["baseFee"], 16)))
+        try:
+            max_cost, gas_price = calculate_frame_transaction_fees(tx, validation.max_gas, block)
+        except InsufficientMaxFeeError:
+            if want.get("error") != "InsufficientMaxFee":
+                fail(vector["name"], f"insufficient, rust {want}")
+            continue
+        if "error" in want or (int(max_cost), int(gas_price)) != (int(want["maxCost"], 16), int(want["gasPrice"], 16)):
+            fail(vector["name"], f"max cost {int(max_cost)} gas price {int(gas_price)}, rust {want}")
+
+    for vector in data["settle"]:
+        checked += 1
+        want = vector["expect"]
+        tx = decode_transaction(raw(vector))
+        validation = validate_frame_transaction(tx)
+        unused = sum(
+            max(int(frame.gas_limits.execution) - used, 0) for frame, used in zip(tx.frames, vector["used"])
+        )
+        settlement = settle_frame_transaction_gas(
+            validation.standard_gas_limit,
+            validation.intrinsic.calldata_floor,
+            Uint(unused),
+            U256(vector["refundCounter"]),
+        )
+        have = dict(txUnusedGas=unused, gasUsed=int(settlement.gas_used))
+        if have != {k: want[k] for k in have}:
+            fail(vector["name"], f"{have} != {{{', '.join(f'{k}: {want[k]}' for k in have)}}}")
+
+    print(f"frames.json: {checked} checked, {failures} failed")
+    return failures
 
 
 def check_claims(root: Path) -> int:
@@ -152,5 +275,5 @@ def check_accounts(root: Path) -> int:
 
 if __name__ == "__main__":
     repo = Path(sys.argv[1])
-    bad = check_claims(repo) + check_mldsa(repo) + check_accounts(repo)
+    bad = check_frames_model(repo) + check_claims(repo) + check_mldsa(repo) + check_accounts(repo)
     sys.exit(1 if bad else 0)

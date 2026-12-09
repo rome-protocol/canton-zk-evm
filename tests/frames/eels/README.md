@@ -40,10 +40,18 @@ the gas is one number, and the rules of Ostia's profile are in:
 
 The pure-Python ML-DSA of `dilithium-py` 1.5.1 (pinned) signs in the framework and verifies in the fork.
 
-`check_vectors.py` holds the Python spec to the Rust crates: the decoded transactions of `guest/frames/vectors/claims65.json` and
-`claims87.json` give the signature hash of the vector and the claim result (36 vectors), the fork's precompiles give the output word and
-the gas of every vector of `guest/mldsa/vectors/mldsa.json` (72), and the framework's form of the test account is the bytes of
-`accounts/test/vectors/frame-account.json`. A difference fails the run.
+`check_vectors.py` holds the Python spec to the Rust crates, with the vectors they work out from their own writers and plain
+arithmetic:
+
+- `guest/frames/vectors/frames.json` (123): the signature and transaction hashes (8), which transactions decode (45), which pass the
+  static rules and with which intrinsic cost, calldata floor, standard gas limit and maximum gas (52), the fee budget (9) and the
+  settlement (9);
+- `claims65.json` and `claims87.json` (36): the signature hash of each transaction and whether the first proof frame's claim holds;
+- `guest/mldsa/vectors/mldsa.json` (72): the output word and the gas of each vector through the fork's precompiles;
+- the framework's form of the test account is the bytes of `accounts/test/vectors/frame-account.json`.
+
+A difference fails the run. There is none, but one thing is worth knowing: three transactions that the Rust codec refuses (a nonce of
+2^64, a 33-byte fee, 65 frames) the Python spec decodes and then refuses in its static rules; both make the transaction invalid.
 
 ## The framework
 
