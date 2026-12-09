@@ -325,6 +325,11 @@ if command -v sha256sum >/dev/null; then lic_sha=$(sha256sum "$ROOT/LICENSE" | c
 [ "$(jq -r .license "$ROOT/explorer/package.json")" = "Apache-2.0" ] || fail "explorer/package.json does not say Apache-2.0"
 [ "$(jq .private "$ROOT/explorer/package.json")" = true ] || fail "explorer/package.json is not private"
 [ "$(jq '[.dependencies, .devDependencies | to_entries[] | select(.value | test("^[0-9]+\\.[0-9]+\\.[0-9]+$") | not)] | length' "$ROOT/explorer/package.json")" = 0 ] || fail "an explorer dependency is not pinned to one exact version"
+# The node's test stage runs the integration tests too: it copies node/tests, and the step fails unless every tests/*.rs ran (a stage that copies only src runs the library's tests alone and passes).
+awk '/^FROM build AS test$/ {t=1; next} /^FROM / {t=0} t' "$ROOT/node/Dockerfile" > "${TMPDIR:-/tmp}/node-test-stage.$$"
+grep -qE '^COPY node/tests (\./)?tests/?$' "${TMPDIR:-/tmp}/node-test-stage.$$" || { rm -f "${TMPDIR:-/tmp}/node-test-stage.$$"; fail "the test stage of node/Dockerfile does not copy node/tests"; }
+grep -q 'Running tests/' "${TMPDIR:-/tmp}/node-test-stage.$$" && grep -q 'pipefail' "${TMPDIR:-/tmp}/node-test-stage.$$" || { rm -f "${TMPDIR:-/tmp}/node-test-stage.$$"; fail "the test stage of node/Dockerfile does not require every integration test binary to have run"; }
+rm -f "${TMPDIR:-/tmp}/node-test-stage.$$"
 # Every workflow job that runs or builds from a pinned image gets it from the pinned-images action first (cache, else pulls with retries).
 python3 "$ROOT/tests/ci_images_static.py" || fail "a workflow job uses a pinned image without the pinned-images step"
 # A new push cancels the run before it; a draft runs the fast checks, and ready_for_review runs the gated jobs again; the nightlies stay off ordinary pushes; formal.yml covers what the proofs pin.
