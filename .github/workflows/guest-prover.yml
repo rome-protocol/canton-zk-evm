@@ -68,8 +68,12 @@ jobs:
         working-directory: prover/make-input
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-      - name: ZisK's native build script needs an assembler
-        run: sudo apt-get install -y --no-install-recommends nasm
+      - name: The libraries ZisK's SDK builds against (the list prover/install.sh installs, less what only the prover runs)
+        run: |
+          sudo apt-get update -y
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential libomp-dev libgmp-dev nlohmann-json3-dev \
+            protobuf-compiler uuid-dev libgrpc++-dev libsecp256k1-dev libsodium-dev libpqxx-dev nasm libopenmpi-dev openmpi-bin openmpi-common \
+            libclang-dev clang pkg-config libssl-dev
         working-directory: .
       - name: The input tool starts from the guest's lock file, as make-input.sh does
         run: cp ../../guest/bin/guests/stateless-validator-reth/Cargo.lock Cargo.lock
