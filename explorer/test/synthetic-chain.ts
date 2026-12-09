@@ -50,7 +50,7 @@ export interface BlockShape {
   at?: string;
   /** This many type 0x06 (frame) transactions after the others: the EIP's first hash vector with this block's number as its nonce (a hash of its own in every block), a sender of 0x1111…, no `to`, no input. Each has a receipt with a payer and one status per frame. */
   frameTxs?: number;
-  /** The crate's other frame transactions, after the plain ones: `proofs` (proof frames, the payer another account), `batch` (an atomic batch) and `skipped` (one frame failed, so a later one has status 2). Each takes the block's number as its nonce. */
+  /** The crate's other frame transactions, after the plain ones: `proofs` (proof frames, the payer another account), `batch` (an atomic batch) and `skipped` (the batch's second frame failed, so its third has status 2: statuses [1, 0, 2]). Each takes the block's number as its nonce. */
   frameVariants?: ("proofs" | "batch" | "skipped")[];
   /** The block is proven with the STARK: its record names the proof by the SHA-256 that this block's number makes, and holds no proof bytes. */
   stark?: boolean;
@@ -155,11 +155,11 @@ export function makeBlock(number: number, parentHash: string, shape: BlockShape,
   const decoded = (hex: string) => decodeFrameTx(Buffer.from(hex.slice(2), "hex"));
   const noProofs = shape.frameTxs || shape.frameVariants?.length ? decoded(vectors[0]!.rawTransaction) : null;
   const OTHER = "0x" + "22".repeat(20);
-  // The crate's other transactions, each with the receipt that shows what it adds: proof frames paid by another account, an atomic batch, and a frame that was skipped after one failed (status 2).
+  // The crate's other transactions, each with the receipt that shows what it adds: proof frames paid by another account, an atomic batch, and the same batch with its second frame failed, so its third was skipped (statuses [1, 0, 2]).
   const variants = {
     proofs: { base: () => decoded(vectors.find((v) => v.name === "mixed")!.rawTransaction), payer: OTHER, statuses: (n: number) => Array.from({ length: n }, () => 1) },
     batch: { base: () => decoded(crate.static.find((x) => x.name === "c11-a-batch")!.tx), payer: null, statuses: (n: number) => Array.from({ length: n }, () => 1) },
-    skipped: { base: () => noProofs!, payer: null, statuses: (n: number) => Array.from({ length: n }, (_, i) => (i === 0 ? 1 : i === 1 ? 0 : 2)) },
+    skipped: { base: () => decoded(crate.static.find((x) => x.name === "c11-a-batch")!.tx), payer: null, statuses: (n: number) => Array.from({ length: n }, (_, i) => (i === 0 ? 1 : i === 1 ? 0 : 2)) },
   };
   const wanted = [...Array.from({ length: shape.frameTxs ?? 0 }, () => "plain" as const), ...(shape.frameVariants ?? [])];
   for (const [f, kind] of wanted.entries()) {

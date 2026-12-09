@@ -162,6 +162,13 @@ describe("a type 0x06 (frame) transaction, and one of a type this indexer does n
     expect(fine).toMatchObject({ status: 1, frameStatuses: [1] });
   });
 
+  it("reads a receipt whose frames ran, failed and were skipped (0x1, 0x0, 0x2) as status 0 with frameStatuses [1, 0, 2]", async () => {
+    const skipped = { ...frameReceipt, frameReceipts: [...frameReceipt.frameReceipts, { status: "0x2", gasUsed: "0x0", executionGasUsed: "0x0", stateGasUsed: "0x0", logs: [] }] };
+    reth = await startFakeReth({ eth_getBlockReceipts: () => [skipped] });
+    const [r] = (await createFinalReads(reth.url, 2000).receipts(5))!;
+    expect(r).toMatchObject({ status: 0, payer: A("22"), frameStatuses: [1, 0, 2] });
+  });
+
   it("reads a transaction of a type it does not know from its sender, with the fields it has, and does not stop", async () => {
     const odd = { hash: H("c5"), type: "0x9", from: A("44"), nonce: "0x1", somethingNew: { a: 1 } };
     reth = await startFakeReth({ eth_getBlockByNumber: () => rawBlock({ transactions: [odd] }) });
