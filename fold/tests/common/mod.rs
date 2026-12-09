@@ -6,7 +6,7 @@
 #![allow(dead_code)]
 
 use sha2::{Digest, Sha256};
-use zk_fold::{Family, Words, P};
+use zk_fold::{leaf_slots, prefixes, window_outputs, Family, Outputs, Words, P};
 
 /// Not the fold's family: SHA-256 of the elements' little-endian bytes, its four words reduced
 /// mod p. The structural checks run over it as well as over BLAKE3, so they hold for any hash.
@@ -113,4 +113,25 @@ pub fn zisk_checkout() -> std::path::PathBuf {
         .to_owned();
     assert!(root.join("Cargo.lock").is_file(), "{}", root.display());
     root
+}
+
+/// Every step of the test windows, and steps over values a leaf never carries (a fold's
+/// outputs, elements near p), which the circuit hashes as well (`SPEC.md` section 7).
+pub fn circuit_inputs(f: &dyn Family) -> Vec<(Words, Outputs)> {
+    let mut out = Vec::new();
+    let windows: Vec<Vec<[u8; 32]>> = vec![
+        vec![[0u8; 32], [0xffu8; 32], core::array::from_fn(|i| i as u8)],
+        window(8),
+    ];
+    for hs in &windows {
+        let acc = prefixes(f, hs);
+        for (i, h) in hs.iter().enumerate() {
+            out.push((acc[i], leaf_slots(h)));
+        }
+    }
+    let keys = [P - 1, P - 2, 1, 0];
+    let fold = window_outputs(f, &window(5), &keys, &keys).unwrap();
+    out.push(([P - 1; 4], fold));
+    out.push(([1, 2, 3, 4], core::array::from_fn(|i| P - 1 - i as u64)));
+    out
 }

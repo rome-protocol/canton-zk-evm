@@ -4,3 +4,4 @@ import OstiaSelect.Proofs
 import OstiaValidator.Proofs
 import OstiaChain.Proofs
 import OstiaFramesProved.Proofs
+import OstiaFold.Proofs

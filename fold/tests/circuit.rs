@@ -15,27 +15,6 @@ use common::*;
 use zk_fold::family::FIXED;
 use zk_fold::*;
 
-/// Every step of the test windows, and steps over values a leaf never carries (a fold's
-/// outputs, elements near p), which the circuit hashes as well (`SPEC.md` section 7).
-fn inputs(f: &dyn Family) -> Vec<(Words, Outputs)> {
-    let mut out = Vec::new();
-    let windows: Vec<Vec<[u8; 32]>> = vec![
-        vec![[0u8; 32], [0xffu8; 32], core::array::from_fn(|i| i as u8)],
-        window(8),
-    ];
-    for hs in &windows {
-        let acc = prefixes(f, hs);
-        for (i, h) in hs.iter().enumerate() {
-            out.push((acc[i], leaf_slots(h)));
-        }
-    }
-    let keys = [P - 1, P - 2, 1, 0];
-    let fold = window_outputs(f, &window(5), &keys, &keys).unwrap();
-    out.push(([P - 1; 4], fold));
-    out.push(([1, 2, 3, 4], core::array::from_fn(|i| P - 1 - i as u64)));
-    out
-}
-
 #[test]
 #[ignore = "needs a ZisK install: run fold/tests/circuit_check.sh"]
 fn the_circuit_s_step_gives_the_reference_s() {
@@ -46,7 +25,7 @@ fn the_circuit_s_step_gives_the_reference_s() {
         .stdout(Stdio::piped())
         .spawn()
         .expect("the circuit program starts");
-    let cases = inputs(f);
+    let cases = circuit_inputs(f);
     {
         let mut stdin = child.stdin.take().unwrap();
         for (prev, slots) in &cases {

@@ -320,7 +320,12 @@ dependencies = [
  "serde_json",
  "sha2",
  "zisk-verifier",
+ "zk-fold-acc",
 ]
+
+[[package]]
+name = "zk-fold-acc"
+version = "0.1.0"
 
 [[package]]
 name = "zmij"

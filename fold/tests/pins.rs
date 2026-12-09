@@ -57,10 +57,20 @@ fn locked(lock: &str, name: &str) -> Vec<String> {
 }
 
 #[test]
-fn the_library_s_one_dependency_is_zisk_s_fields_crate_of_the_release() {
+fn the_library_s_dependencies_are_zisk_s_fields_crate_of_the_release_and_the_proved_crate() {
     assert_eq!(
         section("dependencies"),
-        [format!("proofman-fields = \"={}\"", pin("ZISK_VERSION"))]
+        [
+            format!("proofman-fields = \"={}\"", pin("ZISK_VERSION")),
+            "zk-fold-acc = { path = \"acc\" }".to_owned(),
+        ]
+    );
+    // The proved crate has no dependency of its own, and one file (formal/README.md).
+    let manifest = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/acc/Cargo.toml"))
+        .expect("acc/Cargo.toml");
+    assert!(
+        !manifest.contains("[dependencies]") && !manifest.contains("[features]"),
+        "the proved crate has no dependency and no feature"
     );
 }
 

@@ -1,7 +1,7 @@
 name = "formal"
-defaultTargets = ["OstiaMldsa", "OstiaSelect", "OstiaValidator", "OstiaChain", "OstiaFramesProved"]
+defaultTargets = ["OstiaMldsa", "OstiaSelect", "OstiaValidator", "OstiaChain", "OstiaFramesProved", "OstiaFold"]
 
-# The Aeneas Lean library, at the commit whose Charon pin extracts guest/mldsa and sidecar/src/select.rs (see README.md).
+# The Aeneas Lean library, at the commit whose Charon pin extracts guest/mldsa, sidecar/src/select.rs and fold/acc/src/lib.rs (see README.md).
 # Its own manifest pins Mathlib; this project adds no other dependency.
 [[require]]
 name = "aeneas"
@@ -36,14 +36,18 @@ name = "OstiaFramesProved"
 # Every file under OstiaFramesProved/: the translation, the models, the spec, the pinned statements (Challenge.lean), the proofs and the vector tool.
 globs = ["OstiaFramesProved.+"]
 
+name = "OstiaFold"
+# Every file under OstiaFold/: the translation, the model, the spec (which holds the transcription of the circuit's two templates), the pinned statements (Challenge.lean), the proofs and the vector tool.
+globs = ["OstiaFold.+"]
+
 [[lean_lib]]
 name = "Challenge"
-# Challenge.lean: the pinned statements of the four targets (OstiaMldsa/Challenge.lean, OstiaSelect/Challenge.lean, OstiaValidator/Challenge.lean, OstiaChain/Challenge.lean). `lake comparator` builds it on its own,
+# Challenge.lean: the pinned statements of the six targets (OstiaMldsa/Challenge.lean, OstiaSelect/Challenge.lean, OstiaValidator/Challenge.lean, OstiaChain/Challenge.lean, OstiaFramesProved/Challenge.lean, OstiaFold/Challenge.lean). `lake comparator` builds it on its own,
 # before any proof, and judges Solution against it (comparator.json).
 
 [[lean_lib]]
 name = "Solution"
-# Solution.lean: imports the four Proofs.lean. Built only inside the comparator's sandbox.
+# Solution.lean: imports the six Proofs.lean. Built only inside the comparator's sandbox.
 
 [[lean_lib]]
 name = "Attack"
