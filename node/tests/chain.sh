@@ -19,6 +19,8 @@
 #      (type 0x6, the payer, the frames' own receipts, the cumulative gas the node's own executor gives) and block, the sender's nonce and the app's storage are as
 #      expected; the same after a restart, from the database.
 #   6c. eth_config (EIP-7910) answers on the image, as it does on reth's own.
+#   6d. the binary's other commands run on the node: with the node stopped, `re-execute` runs every block on the data (the type 0x06 block, whose rows only the node's own
+#      primitives decode, and the blocks with the ML-DSA precompiles) and succeeds (tests/offline.sh: no network, no port).
 #   7. a genesis with a partial ostiaMlDsa, with time87 and no base87, with base87 and no time87, with time87 below time, or with an ostiaFrames rule set that lacks a
 #      key, stops the node at its start.
 # Every start goes through launch.sh and network/reth/check.sh, which fails unless the node runs with peer discovery off and no peers (the flags of the hard rule).
@@ -156,6 +158,11 @@ chain frame-check
 chain vectors "$VECTORS" active87
 echo "--- 6c. eth_config answers"
 chain config-check
+
+echo "--- 6d. re-execute reads the stored blocks, the frame block too, and runs them on the node's EVM"
+CZE_STATE_DIR=$STATE/reth "$WORK/repo/network/reth/stop.sh" --keep-data
+REEXEC_LOG=$("$HERE/offline.sh" "$OSTIA_NODE_IMAGE" "$STATE/reth" re-execute --from 1 2>&1) || { echo "$REEXEC_LOG" >&2; fail "re-execute failed on the node's data"; }
+grep -q 'Re-executed successfully' <<<"$REEXEC_LOG" || { echo "$REEXEC_LOG" >&2; fail "re-execute did not report success"; }
 
 # A genesis the node must refuse at its start: the file is edited, the node is started on it and must stop, naming the field (ostiaMlDsa unless a second argument says another).
 refused() { # what the genesis has, the field the node's stop names
