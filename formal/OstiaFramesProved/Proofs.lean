@@ -362,6 +362,10 @@ theorem u8arr_ne_spec {n : Std.Usize} (a b : Array Std.U8 n) :
   rw [ne_eq, addr_inj]
   exact hr
 
+@[step] theorem word_ne_spec (a b : Array Std.U8 32#usize) :
+    core.array.equality.PartialEqArray.ne core.cmp.PartialEqU8 a b ⦃ r => r = true ↔ ¬ (a = b) ⦄ :=
+  u8arr_ne_spec a b
+
 theorem u256_eq_spec (x y : u256.U256) :
     u256.U256.Insts.CoreCmpPartialEqU256.eq x y ⦃ r => r ↔ x = y ⦄ := by
   unfold u256.U256.Insts.CoreCmpPartialEqU256.eq
@@ -459,9 +463,25 @@ theorem check_start_spec {D : Type} (tx : types.FrameTx D) (chain_id sender_nonc
 
 /-! ## Small facts used below -/
 
-theorem bind_ite' {α β : Type} (c : Prop) [Decidable c] (a b : Result α) (k : α → Result β) :
-    (do let x ← (if c then a else b); k x) = (if c then (do let x ← a; k x) else (do let x ← b; k x)) := by
-  by_cases h : c <;> simp [h]
+theorem bind_ite_std {α β : Type} (c : Prop) [Decidable c] (a b : Result α) (k : α → Result β) :
+    Aeneas.Std.bind (if c then a else b) k = if c then Aeneas.Std.bind a k else Aeneas.Std.bind b k := by
+  split <;> rfl
+
+theorem bind_ite_tc {α β : Type} (c : Prop) [Decidable c] (a b : Result α) (k : α → Result β) :
+    Bind.bind (if c then a else b) k = if c then Bind.bind a k else Bind.bind b k := by
+  split <;> rfl
+
+theorem bne_eq_decide {ty : Std.UScalarTy} (a b : Std.UScalar ty) : (a != b) = decide (a.val ≠ b.val) := by
+  rw [Bool.eq_iff_iff]
+  simp [bne_iff_ne, UScalar.eq_equiv]
+
+/-- The comparisons of a function's body as statements about numbers, before `step*` splits on them. -/
+macro "ofp_pre" : tactic =>
+  `(tactic| try simp only [bne_eq_decide, decide_eq_true_eq, ge_iff_le, gt_iff_lt, UScalar.le_equiv, UScalar.lt_equiv, Slice.len_val])
+
+/-- A computation that is an `if` with two results, bound and used after: the rest goes inside both branches. -/
+macro "ofp_binds" : tactic =>
+  `(tactic| all_goals (try simp only [bind_ite_std, bind_ite_tc, Aeneas.Std.bind_ok, Aeneas.Std.bind_tc_ok]))
 
 @[simp] theorem rel_ok_good {α β : Type} (R : α → β → Prop) (a : α) (b : β) :
     Spec.Rel R (core.result.Result.Ok a) (Model.Out.good b) ↔ R a b :=
@@ -511,6 +531,9 @@ theorem used_step (us : Std.Array frameloop.FrameUsed 64#usize) (done : Nat) (hl
   rw [Array.set_val_eq, hi, take_set_succ _ _ _ (by omega)]
   simp
 
+@[simp] theorem take_set_succ' {α : Type} (l : List α) (d : Nat) (x : α) (h : d < l.length) :
+    (l.set d x).take (d + 1) = l.take d ++ [x] := take_set_succ l d x h
+
 theorem LoopRel_iff (s : frameloop.FrameLoop) (m : Model.Loop) :
     Spec.LoopRel s m ↔ (Spec.appr s.approval = m.approval ∧ Spec.appr s.entry_approval = m.entry ∧ s.batch_open = m.batchOpen ∧
       s.batch_first.val = m.batchFirst ∧ s.skipping = m.skipping ∧ s.done.val = m.done ∧ s.done.val ≤ 64 ∧
@@ -539,8 +562,11 @@ theorem cast8_val (s : Std.U64) : (UScalar.cast .U8 s).val = s.val % 2 ^ 8 := by
 theorem approve_spec (cur : approve.Approval) (i : approve.ApproveInput) :
     approve.approve cur i ⦃ r => Spec.approveOut r = Model.decideApprove (Spec.appr cur) (Spec.approveIn i) ⦄ := by
   unfold approve.approve
+  ofp_pre
   step*
-  all_goals (try simp only [bind_ite', Std.bind_ok])
+  ofp_binds
+  all_goals (try step*)
+  ofp_binds
   all_goals (try step*)
   all_goals (first
     | (simp only [Spec.approveOut, Model.decideApprove, Spec.appr, Spec.approveIn]
@@ -609,33 +635,30 @@ theorem begin_frame_spec {D : Type} (s : frameloop.FrameLoop) (m : Model.Loop) (
       Spec.Rel (fun b (q : Model.Begin × Model.Loop) => Spec.beginOf b = q.1 ∧ Spec.LoopRel r.2 q.2) r.1 (Model.beginFrame fl m i.val) ⦄ := by
   obtain ⟨hA, hE, hO, hF, hS, hD, hLe, hU⟩ := hs
   obtain ⟨hl, hfr⟩ := hf
+  have hused64 : s.used.val.length = 64 := by simp
   by_cases hlt : i.val < fl.length
   · obtain ⟨g, hg⟩ : ∃ g, fl[i.val]? = some g := ⟨fl[i.val], List.getElem?_eq_getElem hlt⟩
     obtain ⟨fr, hfr1, hm, hfl, hex⟩ := hfr i.val g hg
+    have hlt64 : i.val < 64 := by omega
     simp only [Model.beginFrame, hg]
     unfold frameloop.FrameLoop.begin_frame
+    ofp_pre
     step*
-    all_goals (try simp only [bind_ite', Std.bind_ok])
+    ofp_binds
     all_goals (try step*)
-    all_goals (try (
-      have hfeq : f = fr := by
-        have h2 : frames.val[i.val]? = some f := by
-          rw [f_post]; exact List.getElem?_eq_getElem _
-        rw [frames_post, List.getElem?_take] at h2
-        have hik : i.val < min tx.n_frames.val 64 := by omega
-        rw [if_pos hik, hfr1] at h2
-        exact (Option.some.inj h2).symm
-      subst hfeq))
+    ofp_binds
+    all_goals (try step*)
     all_goals (try (subst index_mut_back_post))
-    all_goals (simp_all [LoopRel_iff, Spec.beginOf, bne_iff_val, not_bne_iff_val, Model.atomicFlag, UScalar.val_and, atomic_val,
+    all_goals (simp_all [LoopRel_iff, Spec.beginOf, Spec.errOf, Model.atomicFlag, UScalar.val_and, atomic_val,
       modeOf_sender, Array.set_val_eq])
   · have hn : fl[i.val]? = none := List.getElem?_eq_none (by omega)
     simp only [Model.beginFrame, hn]
     unfold frameloop.FrameLoop.begin_frame
+    ofp_pre
     step*
-    all_goals (try simp only [bind_ite', Std.bind_ok])
+    ofp_binds
     all_goals (try step*)
-    all_goals (simp_all [LoopRel_iff, Spec.beginOf, bne_iff_val, not_bne_iff_val])
+    all_goals (simp_all [LoopRel_iff, Spec.beginOf, Spec.errOf])
 
 theorem end_frame_spec {D : Type} (s : frameloop.FrameLoop) (m : Model.Loop) (tx : types.FrameTx D) (fl : List Model.Frame)
     (i : Std.Usize) (result : frameloop.FrameResult) (gas : Std.U64) (hs : Spec.LoopRel s m) (hf : Spec.FramesRel tx fl) :
@@ -644,33 +667,32 @@ theorem end_frame_spec {D : Type} (s : frameloop.FrameLoop) (m : Model.Loop) (tx
         (Model.endFrame fl m i.val (Spec.resultOk result) gas.val) ⦄ := by
   obtain ⟨hA, hE, hO, hF, hS, hD, hLe, hU⟩ := hs
   obtain ⟨hl, hfr⟩ := hf
+  have hused64 : s.used.val.length = 64 := by simp
   by_cases hlt : i.val < fl.length
   · obtain ⟨g, hg⟩ : ∃ g, fl[i.val]? = some g := ⟨fl[i.val], List.getElem?_eq_getElem hlt⟩
     obtain ⟨fr, hfr1, hm, hfl, hex⟩ := hfr i.val g hg
+    have hlt64 : i.val < 64 := by omega
     simp only [Model.endFrame, hg]
     unfold frameloop.FrameLoop.end_frame
+    ofp_pre
     step*
-    all_goals (try simp only [bind_ite', Std.bind_ok])
+    ofp_binds
     all_goals (try step*)
-    all_goals (try (
-      have hfeq : f = fr := by
-        have h2 : frames.val[i.val]? = some f := by
-          rw [f_post]; exact List.getElem?_eq_getElem _
-        rw [frames_post, List.getElem?_take] at h2
-        have hik : i.val < min tx.n_frames.val 64 := by omega
-        rw [if_pos hik, hfr1] at h2
-        exact (Option.some.inj h2).symm
-      subst hfeq))
+    ofp_binds
+    all_goals (try step*)
+    ofp_binds
+    all_goals (try step*)
     all_goals (try (subst index_mut_back_post))
-    all_goals (simp_all [LoopRel_iff, Spec.endOf, Spec.resultOk, bne_iff_val, not_bne_iff_val, Model.atomicFlag, UScalar.val_and, atomic_val,
+    all_goals (simp_all [LoopRel_iff, Spec.endOf, Spec.errOf, Spec.resultOk, Model.atomicFlag, UScalar.val_and, atomic_val,
       modeOf_sender, modeOf_proof, modeOf_verify, Array.set_val_eq])
   · have hn : fl[i.val]? = none := List.getElem?_eq_none (by omega)
     simp only [Model.endFrame, hn]
     unfold frameloop.FrameLoop.end_frame
+    ofp_pre
     step*
-    all_goals (try simp only [bind_ite', Std.bind_ok])
+    ofp_binds
     all_goals (try step*)
-    all_goals (simp_all [LoopRel_iff, Spec.endOf, bne_iff_val, not_bne_iff_val])
+    all_goals (simp_all [LoopRel_iff, Spec.endOf, Spec.errOf])
 
 /-! ## The verifier's check -/
 
@@ -690,10 +712,11 @@ theorem check_spec {E : Type} (inst : verifier.Crypto E) (e : E) (k : Model.Cryp
     verifier.check inst e v key msg proof ga g ⦃ r =>
       r = Model.checkClaim k (Spec.level v) (Spec.bytes key.val) (Spec.bytes msg.val) (Spec.bytes proof.val) ga.val g.val ⦄ := by
   unfold verifier.check
+  ofp_pre
   step*
   all_goals (first
-    | (simp_all [Model.checkClaim, Spec.bytes, bne_iff_val, not_bne_iff_val, UScalar.lt_equiv, List.map_take, List.map_drop, Slice.len_val]; done)
-    | (cases v <;> simp_all [Model.checkClaim, Spec.level, Model.Level.proofLen, Model.Level.keyLen, Spec.bytes, bne_iff_val, not_bne_iff_val, UScalar.lt_equiv, List.map_take, List.map_drop, Slice.len_val]; omega)
+    | (simp_all [Model.checkClaim, Spec.bytes, List.map_take, List.map_drop]; done)
+    | (cases v <;> simp_all [Model.checkClaim, Spec.level, Model.Level.proofLen, Model.Level.keyLen, Spec.bytes, List.map_take, List.map_drop]; omega)
     | skip)
 
 end ostia_frames_proved.Proof
