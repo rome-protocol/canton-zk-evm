@@ -74,6 +74,13 @@ fn type_2(nonce: u64, to: TxKind, gas: u64, value: u64, input: &[u8]) -> Stock {
     ))
 }
 
+/// A versioned hash: the KZG version byte, then anything.
+fn blob_hash() -> B256 {
+    let mut h = [0x22u8; 32];
+    h[0] = 0x01;
+    B256::from(h)
+}
+
 fn type_3(nonce: u64, to: Address, gas: u64, input: &[u8]) -> Stock {
     EthereumTxEnvelope::Eip4844(Signed::new_unhashed(
         TxEip4844 {
@@ -85,7 +92,7 @@ fn type_3(nonce: u64, to: Address, gas: u64, input: &[u8]) -> Stock {
             to,
             value: U256::ZERO,
             access_list: AccessList::default(),
-            blob_versioned_hashes: vec![B256::with_last_byte(1)],
+            blob_versioned_hashes: vec![blob_hash()],
             max_fee_per_blob_gas: 100,
             input: bytes(input),
         },
