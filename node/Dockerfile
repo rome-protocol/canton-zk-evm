@@ -1,5 +1,5 @@
-# The Ostia node as one image: reth v2.11.0 with the ML-DSA precompiles (0x12, 0x13) added from the block time that the genesis names. Build it from the repository
-# root (the core crate guest/mldsa is outside node/) with the two base images that PINS pins:
+# The Ostia node as one image: reth v2.11.0 with the ML-DSA precompiles (0x12, 0x13, 0x14) and frame transactions (type 0x06) added from the block times that the genesis names. Build it from the repository
+# root (the core crates guest/mldsa and guest/frames are outside node/) with the two base images that PINS pins:
 #   docker build -f node/Dockerfile --build-arg NODE_BUILD_IMAGE=... --build-arg NODE_RUNTIME_IMAGE=... .
 # node/Dockerfile.dockerignore keeps the rest of the repository out of the context. It builds from node/Cargo.lock (--locked) with the toolchain in node/rust-toolchain.toml, and replaces reth's own image: the binary is at the same path
 # and takes the same command line, so network/reth/launch.sh starts it as it starts reth, with the same flags and the same refusals.
@@ -15,8 +15,10 @@ RUN apt-get update \
 ENV LIBCRUX_DISABLE_SIMD128=1 LIBCRUX_DISABLE_SIMD256=1
 WORKDIR /node
 COPY node/rust-toolchain.toml node/Cargo.toml node/Cargo.lock ./
-# Cargo.toml names the core crate as ../guest/mldsa, which is /guest/mldsa from /node.
+# Cargo.toml names the core crates as ../guest/mldsa and ../guest/frames (which needs ../guest/frames-proved): /guest/... from /node.
 COPY guest/mldsa /guest/mldsa
+COPY guest/frames /guest/frames
+COPY guest/frames-proved /guest/frames-proved
 # The dependencies first, from an empty crate, so that a change to src/ does not rebuild reth's crates.
 RUN mkdir src && printf 'fn main() {}\n' > src/main.rs && : > src/lib.rs \
  && cargo build --release --locked --bin ostia-reth
@@ -24,8 +26,13 @@ COPY node/src ./src
 RUN touch src/main.rs src/lib.rs && cargo build --release --locked --bin ostia-reth && cp target/release/ostia-reth /ostia-reth
 
 # The tests of the node's own code, on the same build (docker build --target test).
+# The integration tests (node/tests/*.rs) are copied in as well as src: with src alone cargo runs the library's unit tests and nothing else, and the stage passes. The step fails
+# unless every tests/<name>.rs ran, by the line cargo prints for its binary.
 FROM build AS test
-RUN cargo test --release --locked
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+COPY node/tests ./tests
+RUN cargo test --release --locked 2>&1 | tee /tmp/test.log \
+ && for f in tests/*.rs; do grep -q "Running tests/$(basename "$f")" /tmp/test.log || { echo "the integration test $f did not run" >&2; exit 1; }; done
 
 # The one portable path of libcrux, on every build that holds the check: the build scripts of libcrux-ml-dsa, -sha3 and -intrinsics must have turned no SIMD cfg on
 # (prover/check-libcrux-portable.sh reads their output; `cargo tree` cannot see a cfg from build.rs), and no feature of theirs may be simd128 or simd256.

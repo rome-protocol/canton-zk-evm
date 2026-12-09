@@ -325,6 +325,19 @@ if command -v sha256sum >/dev/null; then lic_sha=$(sha256sum "$ROOT/LICENSE" | c
 [ "$(jq -r .license "$ROOT/explorer/package.json")" = "Apache-2.0" ] || fail "explorer/package.json does not say Apache-2.0"
 [ "$(jq .private "$ROOT/explorer/package.json")" = true ] || fail "explorer/package.json is not private"
 [ "$(jq '[.dependencies, .devDependencies | to_entries[] | select(.value | test("^[0-9]+\\.[0-9]+\\.[0-9]+$") | not)] | length' "$ROOT/explorer/package.json")" = 0 ] || fail "an explorer dependency is not pinned to one exact version"
+# The node's test stage runs the integration tests too: it copies node/tests, and the step fails unless every tests/*.rs ran (a stage that copies only src runs the library's tests alone and passes).
+test_stage=$(awk '/^FROM build AS test$/ {t=1; next} /^FROM / {t=0} t' "$ROOT/node/Dockerfile")
+grep -qE '^COPY node/tests (\./)?tests/?$' <<<"$test_stage" || fail "the test stage of node/Dockerfile does not copy node/tests"
+grep -q 'Running tests/' <<<"$test_stage" || fail "the test stage of node/Dockerfile does not require every integration test binary to have run"
+grep -q 'pipefail' <<<"$test_stage" || fail "the test stage of node/Dockerfile does not fail when cargo test fails (no pipefail)"
+# The node's chain test starts the node only through network/reth/launch.sh (peer discovery off, no peers) and checks every start with network/reth/check.sh: no Docker run of its own, no reth command line of its own.
+! grep -nE 'docker (run|create)|reth node|--bootnodes|--trusted-peers|--max-peers' "$ROOT/node/tests/chain.sh" "$ROOT/node/tests/with-image.sh" || fail "node/tests starts a node or a container itself: it must go through network/reth/launch.sh"
+grep -q 'repo/network/reth/launch\.sh' "$ROOT/node/tests/chain.sh" || fail "node/tests/chain.sh does not start the node through launch.sh"
+grep -q 'repo/network/reth/check\.sh' "$ROOT/node/tests/chain.sh" || fail "node/tests/chain.sh does not check each start with check.sh"
+# The binary's other commands run in a container that is not a node: no network, no published port (node/tests/offline.sh), and the chain test runs `re-execute` through it.
+grep -q -- '--network none' "$ROOT/node/tests/offline.sh" || fail "node/tests/offline.sh does not run its container with --network none"
+! grep -nE -- '(^|[[:space:]])(-p|-P|--publish|--publish-all|--network[ =]host|--net[ =]host)([[:space:]]|$)' "$ROOT/node/tests/offline.sh" || fail "node/tests/offline.sh publishes a port or shares the host network"
+grep -q 'offline\.sh' "$ROOT/node/tests/chain.sh" || fail "node/tests/chain.sh does not run the binary's other commands (re-execute) through offline.sh"
 # Every workflow job that runs or builds from a pinned image gets it from the pinned-images action first (cache, else pulls with retries).
 python3 "$ROOT/tests/ci_images_static.py" || fail "a workflow job uses a pinned image without the pinned-images step"
 # A new push cancels the run before it; a draft runs the fast checks, and ready_for_review runs the gated jobs again; the nightlies stay off ordinary pushes; formal.yml covers what the proofs pin.

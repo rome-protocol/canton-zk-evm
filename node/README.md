@@ -11,11 +11,17 @@ Ostia TestNet runs this node. The precompiles have been live there since 13:42:0
 
 | File | What |
 |---|---|
-| `src/main.rs` | reth's own `main` (`bin/reth/src/main.rs`), with the node's executor replaced by `OstiaExecutorBuilder`. |
-| `src/evm.rs` | `OstiaEvmFactory`: wraps `RethEvmFactory` and, in `configure_evm`, swaps the precompile provider when the core crate's `serves` says the block has at least one of the three addresses (its time against `ostiaMlDsa.time` and `time87`). `OstiaExecutorBuilder` reads the settings. |
+| `src/main.rs` | reth's own `main` (`bin/reth/src/main.rs`) with the node changed to `OstiaNode`, reth's node builder over the node's own primitives (below). Every command runs on it: `db`, `stage`, `prune`, `re-execute` and `import` read the database with the node's primitives and, where they execute blocks, use the node's EVM and consensus (`node::cli_components`); a genesis field the node refuses stops them too. It leaves out reth's launcher with debug capabilities and snap backfill (the debug flags, `--dev`, backfill), which this chain does not use. |
+| `src/evm.rs` | `OstiaEvmFactory`: wraps `RethEvmFactory` and, in `configure_evm`, swaps the precompile provider when the core crate's `serves` says the block has at least one of the three addresses (its time against `ostiaMlDsa.time` and `time87`). It is the stock-types reference of the differential test; the node itself runs `FrameEvmFactory`, which does the same swap on the node's own type family. |
+| `src/node/` | The node assembled on `OstiaPrimitives` (`mod.rs`: `OstiaNode`, its components and add-ons), with its engine types and validator (`engine.rs`), its pooled transaction and pool (`pool.rs`), its payload service (`payload.rs`) and its RPC types (`rpc.rs`). |
+| `src/frame_tx.rs`, `src/primitives.rs`, `src/receipt.rs` | The node's own primitives for EIP-8141 frame transactions (type `0x06`): the transaction (the EIP-2718 bytes as received, with the sender from its field, the two hashes), the envelope (types 0 to 4 and `0x06`), and the receipt enum with the EIP's receipt as a variant of its own. Their database format (`Compact`) is reth's own, byte for byte, for types 0 to 4. |
+| `src/exec/` | The node's evm2 type family (`exec/mod.rs`), the six opcodes (`ops.rs`), the frame loop that is the handler of type `0x06` (`frames.rs`) and the pure context of a contract verifier (`pure.rs`). |
+| `src/config.rs`, `src/frame_factory.rs` | `OstiaEvmConfig`, reth's `ConfigureEvm` for those primitives, and `FrameEvmFactory`, the EVM factory on that type family. |
+| `../guest/frames/` | The frame transaction rules (`ostia-frames`): every decision of the frame handler comes from it; the node takes the operands, calls it and does the EVM's moves. |
 | `../guest/mldsa/` | The ML-DSA core crate (the EIP-8355 input, the gas, the check and the activation rule), a path dependency; the node, the guest and the vectors file are all this one crate. |
 | `Dockerfile` | Builds the image from `Cargo.lock` on the two base images that `PINS` pins (`NODE_BUILD_IMAGE`, `NODE_RUNTIME_IMAGE`), from the repository root (`docker build -f node/Dockerfile .`: the crate is outside `node/`). It sets `LIBCRUX_DISABLE_SIMD128=1` and `LIBCRUX_DISABLE_SIMD256=1`, so that libcrux runs its portable code, as in the guest; the `features` stage fails if a build script turned SIMD code on. |
-| `tests/chain.sh` | The image on a local chain (see below). `tests/probe.py` is the probe contract it calls. |
+| `tests/chain.sh` | The image on a local chain (see below). `tests/probe.py` is the probe contract it calls; `tests/frame-send.json` is the ML-DSA-65 send of its frame step (written by `tests/chain_fixture.rs`). |
+| `tests/commands.rs`, `tests/offline.sh` | The binary's other commands: `commands.rs` runs `stage unwind` and `re-execute` and checks that an invalid `ostiaFrames` stops them, naming the field; `offline.sh` runs one of them on a stopped node's data in a container with no network. |
 | `../.github/workflows/node.yml` | The image is built and tested in CI only. |
 
 ## How the switch reaches the EVM
@@ -40,7 +46,7 @@ node builds none); and the evm2 JIT is refused at start (`--jit`), because jitte
 
 `tests/chain.sh` needs Docker, curl, jq and Python with `demo/requirements.txt`. `OSTIA_NODE_IMAGE=<image> node/tests/chain.sh`:
 
-1. a chain with no `ostiaMlDsa`: `0x12`, `0x13` and `0x14` are plain accounts (a call succeeds, returns nothing, costs what a call to `0x15` costs);
+1. a chain with no `ostiaMlDsa`: `0x12`, `0x13` and `0x14` are plain accounts (a call succeeds, returns nothing, costs what a call to `0x15` costs); the pool takes a type 2 transaction (`eth_sendRawTransaction`) and refuses a type `0x06` one;
 2. the field is added and the node restarts on the old data through `launch.sh` (`CZE_PERSIST=1 CZE_RESUME=1`): the head and the genesis hash are the same;
 3. a block at T-1: still stock, in a call and in a transaction;
 4. a block at T: every vector of `0x12` and `0x13` in the core crate's file gives its word, the call costs exactly the vector's gas plus the warm access, the least
@@ -49,8 +55,59 @@ node builds none); and the evm2 JIT is refused at start (`--jit`), because jitte
    plain account at the head and in a block at `time87` minus one;
 6. a block at `time87`: every vector of the three addresses gives its word and its gas, a transaction in that block gets the answer of a valid ML-DSA-87 signature,
    and the same holds after a restart;
-7. a partial `ostiaMlDsa`, a `time87` without `base87`, a `base87` without `time87` and a `time87` below `time` each stop the node, and its log names the field.
+6b. `ostiaFrames` is added (its time above `time87`) and the node restarts on the old data (the head and the genesis hash are the same); a block before its time that is offered the ML-DSA-65 send of `tests/frame-send.json` holds no transaction; the block at its time holds the send, and the RPC's transaction, receipt and block, the sender's nonce and the app's storage are as the fixture says (the gas is this crate's own executor's), the same after a restart, from the database, and the block's receipts, raw bytes, execution witness and traces are served;
+6c. `eth_config` (EIP-7910) answers;
+6d. with the node stopped, `re-execute` (through `tests/offline.sh`: a container with no network and no port) runs every stored block, the frame block included, on the node's primitives and EVM;
+7. a partial `ostiaMlDsa`, a `time87` without `base87`, a `base87` without `time87`, a `time87` below `time` and an `ostiaFrames` rule set that lacks a key each stop the node, and its log names the field.
 
 Every start in the test goes through `launch.sh` and `network/reth/check.sh`, which fails unless the node runs with peer discovery off and no peers.
 
 CI runs the same test on reth's own image first and requires it to fail.
+
+
+## Frame transactions (type `0x06`)
+
+`FrameEvmFactory` runs EIP-8141 frame transactions on evm2 from the first rule set of the genesis' `ostiaFrames` (`[{"rev": 1, "time": T, "mldsa65Gas": 66200, "mldsa87Gas": 112600}]`). Before `T` the registry refuses the type and a
+block runs as it always did. There is no fork of evm2: the node owns an evm2 type family whose registry carries the frame handler.
+
+- **One transaction, one journal.** The frames of a transaction run in one evm2 transaction, with a checkpoint for each frame and one for each atomic batch, so that `SSTORE`'s original value, the set of accounts created, the refund counter and
+  the deletions are the transaction's. The handler charges each frame's access to its resolved target from the frame's own gas, then the value's balance check and the new-account charge, then a delegation's access, and then dispatches: a protocol
+  verifier (a proof frame evaluates it natively; any other frame halts), an active precompile, the default code of an account with no code, or the code. Transient storage is discarded between frames.
+- **The approval context is journaled.** `sender_approved` and `payer` live in transient storage of the entry point's address, which no contract can reach as itself, so a revert of any enclosing call or frame discards an `APPROVE` as the EIP says.
+- **The claim-only verifier addresses** `0x7713` and `0x7714` are in the precompile provider from `T`, where any call to them halts and they are not warm. `0x14` is served from `time87` as before.
+- **The pure context** of a contract verifier is an EVM of its own over no state, whose table halts every instruction the EIP forbids; a `STATICCALL` to an account that is not an active precompile is recorded and fails the verifier.
+- **Receipts.** The type `0x06` receipt is its own variant (`[cumulative_gas_used, payer, [[status, [execution, state], logs], ...]]`); the executor's result carries the payer and the frames' own results to the receipt builder.
+
+The activation is read from the genesis, beside `ostiaMlDsa`: `chain_spec_settings` (`src/activation.rs`) reads both, `FrameEvmFactory::from_chain_spec` builds the factory from them, and the node's
+executor builder calls the same reader, so a genesis whose `ostiaFrames` is not valid (every `ConfigError` of the core crate) stops the node at its start with a message that names the field.
+
+Two costs are bounded as the EIP's gas needs. A frame transaction is decoded once, when it starts, and the opcodes that read it slice its own bytes (no copy, no second decode), so `TXPARAM`,
+`FRAMEPARAM`, `FRAMEDATALOAD` and `FRAMEDATACOPY` cost the same whatever the transaction's size. Transient storage is discarded between frames from a set of the slots `TSTORE` wrote while a
+frame transaction ran (nothing is recorded for any other transaction), one journaled write each.
+
+Tests (`cargo test`, in `tests/` and `src/exec/vector_tests.rs`): `primitives.rs` (the database format against reth's stock bytes, the EIP's hash vectors), `frames_exec.rs` (the handler, the opcodes and the verifiers with real ML-DSA-65
+and ML-DSA-87 signatures, and where the node's order had differed from the EIP's), `block.rs` (a block through reth's executor over the node's primitives), `differential.rs` (types 0 to 4 on the stock type family and on
+the node's, before and after the first rule set, with the six opcodes undefined outside a frame transaction), `cost.rs` (the work of an opcode against its charge), `activation.rs` (the genesis' `ostiaFrames`, each refusal),
+`vectors.rs` (the core crate's vector files through the node: the hashes, the receipts, the claims, the decode rows through the envelope and the database row, the static and fee rows through the handler with the rule's name,
+the activation rows through the registry and the precompile provider) and `src/exec/vector_tests.rs` (the six instructions over the file's rows, `APPROVE`'s 1,920 included).
+
+## The node on its own primitives
+
+`OstiaNode` is reth's `EthereumNode` with the primitives replaced (`OstiaPrimitives`: the five Ethereum transaction types and type `0x06`, the receipt enum, reth's header and block). It is what `src/main.rs` launches, through
+reth's own command line, so `network/reth/launch.sh` starts it with discovery off and no peers, as it started reth, and `network/reth/check.sh` checks it.
+
+| Part | In the node |
+|---|---|
+| Types | `NodeTypes`: `OstiaPrimitives`, reth's `ChainSpec`, `EthStorage<OstiaTx>`, `OstiaEngineTypes`. The database rows are `Compact` through `Compress` and `Decompress` (the macro reth uses for its own transaction and receipt). |
+| EVM | `OstiaFrameExecutorBuilder` builds `OstiaEvmConfig` on `FrameEvmFactory::from_chain_spec`, which reads the genesis' `ostiaMlDsa` and `ostiaFrames` (an invalid field stops the node). `ConfigureEngineEvm<ExecutionData>` reads a payload's block environment, its context and its transactions (a type `0x06` one by the envelope's decoder, its sender from its field). |
+| Engine API | `OstiaEngineTypes` (the built payload, the envelopes V1 to V6, the payload to a block and back) and `OstiaEngineValidator` (reth's Ethereum rules, the node's block as the result). The block hash and the transactions' bytes are unchanged by the round trip. |
+| Consensus, network | reth's own (`EthBeaconConsensus`, `EthereumNetworkBuilder`) over the node's primitives. |
+| RPC | reth's `eth_`, `debug_`, `trace_` and `testing_` over `OstiaNetwork`: a type `0x06` transaction is shown by its fields (`from`, `nonce`, `gas`, the fees, `frames`, `input` with the EIP-2718 bytes; no `v`, `r`, `s`) and its receipt by `payer` and `frameReceipts`, with a `status` of `1` when no frame failed. Types 0 to 4 are shown as reth shows them. |
+| Pool | `OstiaPooledTransaction` (reth's `EthPooledTransaction` implements `PoolTransaction` only for its stock transaction) in reth's own pool, with its validator, ordering, blob store and maintenance task: the stock types go through it as they went through reth's, blob transactions included. A frame transaction has no pooled form (`eth_sendRawTransaction` does not decode it, and `try_from_consensus` fails for it); the builder sends each block's transactions to `testing_buildBlockV1` and imports the block through the Engine API. |
+| Payload service | A service that builds no payload. |
+
+What is not here, and is the next part of the build: the pool's rules for a frame transaction (the EIP's acceptance algorithm, one pending transaction per sender, a validator that does not refuse a sender that has code, a pooled form of the type) and a payload builder over it.
+`eth_sendRawTransaction` therefore refuses a type `0x06` transaction on this node for now.
+
+`tests/node_types.rs` tests the assembly (the engine payload with a frame transaction to the block and back, the engine EVM's transactions, the database rows, the pooled transaction, the RPC's shapes), and step 6b of `tests/chain.sh` runs the image on a chain: from the rule set's time
+a block holds the ML-DSA-65 send of `tests/frame-send.json`, and the RPC's transaction, receipt and block, the sender's nonce and the app's storage are checked against what this crate's own executor gives, before and after a restart on the same data.

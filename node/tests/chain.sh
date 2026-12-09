@@ -2,6 +2,7 @@
 # The node image on a local chain, started only through network/reth/launch.sh (peer discovery off, no peers) and checked with network/reth/check.sh.
 # OSTIA_NODE_IMAGE names the image (a local tag or a digest); the script copies launch.sh's folder and gives the copy's PINS that image as RETH_IMAGE.
 #   1. the chain starts on the genesis without ostiaMlDsa, two blocks follow, and 0x12, 0x13 and 0x14 are plain accounts (a call succeeds and returns nothing);
+#   1b. the node's pool takes a type 2 transaction (eth_sendRawTransaction) and refuses a type 0x06 one: its bytes are not a pooled transaction;
 #   2. the genesis gets ostiaMlDsa (time T) and the node restarts on the old data through launch.sh (CZE_PERSIST=1 CZE_RESUME=1): the head and the genesis
 #      hash are the same;
 #   3. a block at T-1: the three addresses are still plain accounts, in a call and in a transaction, and every vector's call costs what a call to 0x15 costs
@@ -13,7 +14,15 @@
 #      account at the head and in a block at T87-1, in a call and in a transaction;
 #   6. a block at T87: every vector of all three addresses gives its word and its gas, and a transaction in that block gets the answer of a valid -87 signature;
 #      the same after a restart;
-#   7. a genesis with a partial ostiaMlDsa, with time87 and no base87, with base87 and no time87, or with time87 below time stops the node at its start.
+#   6b. ostiaFrames is added (TF above T87) and the node restarts on the old data: the head and the genesis hash are the same; a block at TF-1 that is offered an ML-DSA-65
+#      send (a type 0x06 transaction through the test account, tests/frame-send.json) holds no transaction; a block at TF holds it, and the RPC's transaction, receipt
+#      (type 0x6, the payer, the frames' own receipts, the cumulative gas the node's own executor gives) and block, the sender's nonce and the app's storage are as
+#      expected; the same after a restart, from the database.
+#   6c. eth_config (EIP-7910) answers on the image, as it does on reth's own.
+#   6d. the binary's other commands run on the node: with the node stopped, `re-execute` runs every block on the data (the type 0x06 block, whose rows only the node's own
+#      primitives decode, and the blocks with the ML-DSA precompiles) and succeeds (tests/offline.sh: no network, no port).
+#   7. a genesis with a partial ostiaMlDsa, with time87 and no base87, with base87 and no time87, with time87 below time, or with an ostiaFrames rule set that lacks a
+#      key, stops the node at its start.
 # Every start goes through launch.sh and network/reth/check.sh, which fails unless the node runs with peer discovery off and no peers (the flags of the hard rule).
 # Needs Docker, curl, jq and Python 3 with the packages in demo/requirements.txt (eth-account, websockets): PYTHON names that Python.
 set -euo pipefail
@@ -35,6 +44,7 @@ have=$(sha256sum "$VECTORS" | cut -d' ' -f1)
 [ "$have" = "$MLDSA_VECTORS_SHA256" ] || { echo "FAIL: $VECTORS is not the file PINS records (MLDSA_VECTORS_SHA256): $have" >&2; exit 1; }
 T=2000
 T87=3000
+TF=4000
 
 cleanup() {
   local status=$?
@@ -66,6 +76,8 @@ launch CZE_GENESIS_FILE="$STATE/genesis.json"
 chain build "$STATE" 100
 chain build "$STATE" 1000
 chain vectors "$VECTORS" inactive
+echo "--- 1b. the pool takes the stock types and refuses a type 0x06 transaction"
+chain pool-check "$STATE"
 GEN=$(rpc eth_getBlockByNumber '"0x0",false' | jq -r .hash)
 HEAD=$(rpc eth_getBlockByNumber '"latest",false' | jq -r '.number + " " + .hash')
 echo "genesis $GEN, head $HEAD"
@@ -131,14 +143,35 @@ CZE_STATE_DIR=$STATE/reth "$WORK/repo/network/reth/stop.sh" --keep-data
 launch CZE_RESUME=1
 chain vectors "$VECTORS" active87
 
-# A genesis the node must refuse at its start: the file is edited, the node is started on it and must stop, naming ostiaMlDsa.
-refused() { # what the genesis has
+echo "--- 6b. ostiaFrames: the type 0x06 is left out before its time and runs from it"
+HEAD6=$(rpc eth_getBlockByNumber '"latest",false' | jq -r '.number + " " + .hash')
+CZE_STATE_DIR=$STATE/reth "$WORK/repo/network/reth/stop.sh" --keep-data
+chain add-frames "$STATE/reth/genesis.json" "$TF"
+launch CZE_RESUME=1
+[ "$(rpc eth_getBlockByNumber '"0x0",false' | jq -r .hash)" = "$GEN" ] || fail "the genesis hash changed with ostiaFrames"
+[ "$(rpc eth_getBlockByNumber '"latest",false' | jq -r '.number + " " + .hash')" = "$HEAD6" ] || fail "the head changed with ostiaFrames"
+chain frame-block "$STATE" $((TF - 1)) 0
+chain frame-block "$STATE" "$TF" 1
+CZE_STATE_DIR=$STATE/reth "$WORK/repo/network/reth/stop.sh" --keep-data
+launch CZE_RESUME=1
+chain frame-check
+chain vectors "$VECTORS" active87
+echo "--- 6c. eth_config answers"
+chain config-check
+
+echo "--- 6d. re-execute reads the stored blocks, the frame block too, and runs them on the node's EVM"
+CZE_STATE_DIR=$STATE/reth "$WORK/repo/network/reth/stop.sh" --keep-data
+REEXEC_LOG=$("$HERE/offline.sh" "$OSTIA_NODE_IMAGE" "$STATE/reth" re-execute --from 1 2>&1) || { echo "$REEXEC_LOG" >&2; fail "re-execute failed on the node's data"; }
+grep -q 'Re-executed successfully' <<<"$REEXEC_LOG" || { echo "$REEXEC_LOG" >&2; fail "re-execute did not report success"; }
+
+# A genesis the node must refuse at its start: the file is edited, the node is started on it and must stop, naming the field (ostiaMlDsa unless a second argument says another).
+refused() { # what the genesis has, the field the node's stop names
   CZE_STATE_DIR=$STATE/reth CZE_PERSIST=1 CZE_RESUME=1 "$WORK/repo/network/reth/launch.sh" >/dev/null
   sleep 8
   [ "$(docker inspect -f '{{.State.Running}}' "$RETH_CONTAINER")" = false ] || fail "the node runs on $1"
   # Read the logs first: under pipefail, `docker logs | grep -q` fails when grep stops at its first match and docker logs is cut off.
   STOP_LOGS=$(docker logs "$RETH_CONTAINER" 2>&1) || true
-  grep -q 'ostiaMlDsa' <<<"$STOP_LOGS" || fail "the node's stop on $1 does not name ostiaMlDsa"
+  grep -q "${2:-ostiaMlDsa}" <<<"$STOP_LOGS" || fail "the node's stop on $1 does not name ${2:-ostiaMlDsa}"
   CZE_STATE_DIR=$STATE/reth "$WORK/repo/network/reth/stop.sh" --keep-data
 }
 cp "$STATE/reth/genesis.json" "$WORK/genesis.good.json"
@@ -156,4 +189,7 @@ refused "a base87 without time87"
 cp "$WORK/genesis.good.json" "$STATE/reth/genesis.json"
 chain add-level87 "$STATE/reth/genesis.json" $((T - 1))
 refused "a time87 below time"
+cp "$WORK/genesis.good.json" "$STATE/reth/genesis.json"
+chain break-frames "$STATE/reth/genesis.json" mldsa65Gas
+refused "an ostiaFrames rule set without mldsa65Gas" ostiaFrames
 echo "ok: node chain test"

@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use alloy_primitives::{Address, Bytes};
 use evm2::{
+    EvmTypes,
     evm::{
         precompile::{PrecompileOutput, PrecompileProvider},
         PrewarmSet,
@@ -33,7 +34,7 @@ const ADDRESSES: [Address; 3] =
     [Address::with_last_byte(ADDR_MLDSA44), Address::with_last_byte(ADDR_MLDSA65), Address::with_last_byte(ADDR_MLDSA87)];
 
 /// The addresses of the crate that a block at `time` has under `settings`.
-fn served_at(settings: &Settings, time: u64) -> Vec<Address> {
+pub(crate) fn served_at(settings: &Settings, time: u64) -> Vec<Address> {
     ADDRESSES.into_iter().filter(|a| ostia_mldsa::serves(a.0[19], Some(settings), time)).collect()
 }
 
@@ -92,20 +93,45 @@ impl EvmFactory for OstiaEvmFactory {
             self.inner.precompile_cache_policy(spec),
             false,
         );
-        evm.set_precompiles(MlDsaPrecompiles { inner: stock, settings, served });
+        evm.set_precompiles(MlDsaPrecompiles { inner: stock, settings, served, verifiers: Vec::new(), pure: false });
     }
 }
 
-/// The stock precompiles, and the crate's addresses that the block has on top.
-struct MlDsaPrecompiles {
-    inner: CachedPrecompileProvider<BaseEvmTypes, SpecId>,
-    settings: Settings,
-    served: Vec<Address>,
+/// The record a pure-context EVM keeps when its verifier calls an account that is not an active precompile (`()` for an EVM that has no pure context).
+pub trait PureViolation {
+    fn record_violation(&mut self);
 }
 
-impl MlDsaPrecompiles {
+impl PureViolation for () {
+    fn record_violation(&mut self) {}
+}
+
+/// The address the verifier's code runs at in the pure context: no instruction can read it (`ADDRESS` halts), it holds no code in that EVM's state, and it is the one
+/// address of that EVM that is not a precompile, so the verifier's own call reaches its code while any other call is recorded.
+pub(crate) const PURE_CONTEXT_ADDRESS: Address = Address::new([0xfe; 20]);
+
+/// The claim-only verifier addresses of the frame rules.
+pub(crate) const VERIFIERS: [Address; 2] = [Address::new(ostia_frames::MLDSA65_VERIFIER), Address::new(ostia_frames::MLDSA87_VERIFIER)];
+
+/// The stock precompiles, the crate's addresses that the block has on top, and, for the frame rules, the claim-only verifier addresses.
+pub(crate) struct MlDsaPrecompiles<T: EvmTypes = BaseEvmTypes> {
+    pub(crate) inner: CachedPrecompileProvider<T, SpecId>,
+    pub(crate) settings: Settings,
+    pub(crate) served: Vec<Address>,
+    /// The claim-only verifiers: not precompiles (not warm, never answer), but any call to them halts in the callee.
+    pub(crate) verifiers: Vec<Address>,
+    /// The pure context of a contract verifier: every address but `PURE_CONTEXT_ADDRESS` counts as a precompile, so that a `STATICCALL` to an account that is not an
+    /// active precompile reaches `execute`, which records it in the EVM's context and halts the call. The verifier then fails as the EIP says.
+    pub(crate) pure: bool,
+}
+
+impl<T: EvmTypes> MlDsaPrecompiles<T> {
     fn ours(&self, address: &Address) -> bool {
         self.served.contains(address)
+    }
+
+    fn verifier(&self, address: &Address) -> bool {
+        self.verifiers.contains(address)
     }
 }
 
@@ -117,7 +143,7 @@ fn id_of(address: &Address) -> PrecompileId {
     })
 }
 
-impl PrecompileProvider<BaseEvmTypes> for MlDsaPrecompiles {
+impl<T: EvmTypes<EvmExt: PureViolation>> PrecompileProvider<T> for MlDsaPrecompiles<T> {
     fn addresses(&self) -> Vec<Address> {
         let mut all = self.inner.addresses();
         all.extend(self.served.iter().copied());
@@ -138,7 +164,7 @@ impl PrecompileProvider<BaseEvmTypes> for MlDsaPrecompiles {
     }
 
     fn contains(&self, address: &Address) -> bool {
-        self.ours(address) || self.inner.contains(address)
+        (self.pure && *address != PURE_CONTEXT_ADDRESS) || self.ours(address) || self.verifier(address) || self.inner.contains(address)
     }
 
     fn move_precompiles(&mut self, moves: &[(Address, Address)]) -> Result<(), MovePrecompileError> {
@@ -147,12 +173,22 @@ impl PrecompileProvider<BaseEvmTypes> for MlDsaPrecompiles {
 
     fn execute(
         &mut self,
-        evm: &mut Evm<'_, BaseEvmTypes>,
-        message: &Message<BaseEvmTypes>,
+        evm: &mut Evm<'_, T>,
+        message: &Message<T>,
         gas: &mut GasTracker,
     ) -> Option<Result<PrecompileOutput, PrecompileError>> {
         let address = message.call_target;
+        if self.verifier(&address) {
+            // Claim-only: only a proof frame reaches the verifier, and the frame loop evaluates it itself. Any other call halts in the callee.
+            gas.spend_all();
+            return Some(Err(PrecompileHalt::OutOfGas.into()));
+        }
         if !self.ours(&address) {
+            if self.pure && address != PURE_CONTEXT_ADDRESS && !self.inner.contains(&address) {
+                evm.ext_mut().record_violation();
+                gas.spend_all();
+                return Some(Err(PrecompileHalt::OutOfGas.into()));
+            }
             return self.inner.execute(evm, message, gas);
         }
         let addr = address.0[19];
@@ -172,7 +208,7 @@ impl PrecompileProvider<BaseEvmTypes> for MlDsaPrecompiles {
 }
 
 /// Builds the node's EVM: stock reth's, with [`OstiaEvmFactory`]. The settings come from the genesis' `ostiaMlDsa`
-/// (the four keys, and `time87` with `base87` or neither; anything else stops the node).
+/// (the four keys, and `time87` with `base87` or neither; anything else stops the node), and `ostiaFrames` is checked beside it.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct OstiaExecutorBuilder;
 
@@ -185,9 +221,9 @@ where
     async fn build_evm(self, ctx: &BuilderContext<Node>) -> eyre::Result<Self::EVM> {
         eyre::ensure!(!ctx.config().jit.enabled, "the Ostia node does not run the evm2 JIT");
         let chain_spec: Arc<ChainSpec> = ctx.chain_spec();
-        let config = serde_json::to_value(&chain_spec.genesis().config)?;
-        let settings = ostia_mldsa::settings_from_config(&config)
-            .map_err(|err| eyre::eyre!("the genesis' ostiaMlDsa is not valid: {err:?}"))?;
+        // Both fields are read, and an invalid one stops the node, whichever primitives it runs: a chain that holds an `ostiaFrames` this node cannot read is refused here,
+        // not left to a block that would hold a type `0x06` transaction.
+        let settings = crate::chain_spec_settings(&chain_spec)?.mldsa;
         let mut evm_config = EthEvmConfig::new_with_evm_factory(chain_spec, OstiaEvmFactory::new(settings));
         if let Some(cache) = ctx.sender_recovery_cache() {
             evm_config = evm_config.with_sender_recovery_cache(cache.clone());
@@ -361,6 +397,8 @@ mod tests {
             inner: CachedPrecompileProvider::new(Precompiles::base(SPEC), PrecompileCacheMap::default(), SPEC, PrecompileCachePolicy::All, false),
             settings: settings(),
             served: ADDRESSES.to_vec(),
+            verifiers: Vec::new(),
+            pure: false,
         };
         let mut evm = Evm::<BaseEvmTypes>::new(SPEC, BlockEnv::<BaseEvmTypes>::default(), TxRegistry::new(), InMemoryDB::default(), NoPrecompiles::default());
         assert!(ADDRESSES.iter().all(|a| vectors().iter().any(|v| v.0 == a.0[19])), "the file has vectors for every address");
@@ -400,6 +438,8 @@ mod tests {
             inner: CachedPrecompileProvider::new(Precompiles::base(SPEC), PrecompileCacheMap::default(), SPEC, PrecompileCachePolicy::All, false),
             served: served_at(&settings, T87),
             settings,
+            verifiers: Vec::new(),
+            pure: false,
         }
     }
 

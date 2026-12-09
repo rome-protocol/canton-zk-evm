@@ -3308,7 +3308,7 @@ dependencies = [
  "blst",
  "c-kzg",
  "derive-where",
- "evm2-macros",
+ "evm2-macros 0.1.0 (git+https://github.com/DaniPopes/evm2?rev=66687c18b34d3bdbb899f5eb7605070615c03475)",
  "gmp-mpfr-sys",
  "k256 0.14.0",
  "once_cell",
@@ -3461,6 +3461,16 @@ dependencies = [
  "tracing",
  "wait-timeout",
  "wincode",
+]
+
+[[package]]
+name = "evm2-macros"
+version = "0.1.0"
+source = "git+https://github.com/alloy-rs/evm2?rev=66687c18b34d3bdbb899f5eb7605070615c03475#66687c18b34d3bdbb899f5eb7605070615c03475"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -6097,6 +6107,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 
 [[package]]
+name = "ostia-frames"
+version = "0.1.0"
+dependencies = [
+ "ostia-frames-proved",
+ "ostia-mldsa",
+ "serde_json",
+]
+
+[[package]]
+name = "ostia-frames-proved"
+version = "0.1.0"
+
+[[package]]
 name = "ostia-mldsa"
 version = "0.1.0"
 dependencies = [
@@ -6108,23 +6131,60 @@ dependencies = [
 name = "ostia-node"
 version = "0.1.0"
 dependencies = [
+ "alloy-consensus",
+ "alloy-eips",
+ "alloy-genesis",
+ "alloy-network",
  "alloy-primitives",
+ "alloy-rlp",
+ "alloy-rpc-types-engine",
+ "alloy-rpc-types-eth",
+ "alloy-serde",
+ "bytes",
  "clap",
  "evm2",
+ "evm2-macros 0.1.0 (git+https://github.com/alloy-rs/evm2?rev=66687c18b34d3bdbb899f5eb7605070615c03475)",
  "eyre",
+ "libcrux-ml-dsa",
+ "ostia-frames",
  "ostia-mldsa",
  "reth",
  "reth-chainspec",
  "reth-cli-util",
+ "reth-codecs",
+ "reth-engine-primitives",
  "reth-ethereum-cli",
+ "reth-ethereum-consensus",
+ "reth-ethereum-payload-builder",
  "reth-ethereum-primitives",
  "reth-evm",
  "reth-evm-ethereum",
+ "reth-network",
  "reth-node-api",
  "reth-node-builder",
+ "reth-node-core",
  "reth-node-ethereum",
+ "reth-payload-builder",
+ "reth-payload-builder-primitives",
+ "reth-payload-primitives",
  "reth-primitives-traits",
+ "reth-rpc",
+ "reth-rpc-api",
+ "reth-rpc-builder",
+ "reth-rpc-convert",
+ "reth-rpc-engine-api",
+ "reth-rpc-eth-api",
+ "reth-rpc-eth-types",
+ "reth-rpc-server-types",
+ "reth-rpc-traits",
+ "reth-storage-api",
+ "reth-storage-errors",
+ "reth-tasks",
+ "reth-transaction-pool",
+ "serde",
  "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
  "tracing",
 ]
 
