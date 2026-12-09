@@ -1,6 +1,6 @@
 [package]
 name = "ostia-node"
-description = "reth v2.11.0 with the ML-DSA precompiles (0x12, 0x13) added from a block time that the genesis names."
+description = "reth v2.11.0 with the ML-DSA precompiles (0x12, 0x13, 0x14) and EIP-8141 frame transactions (type 0x06) added from block times that the genesis names."
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
@@ -38,8 +38,17 @@ reth-node-api = { git = "https://github.com/paradigmxyz/reth", rev = "b9abbcc1b9
 reth-node-builder = { git = "https://github.com/paradigmxyz/reth", rev = "b9abbcc1b982755baa9021e6874e2e58936ca65f" }
 reth-node-ethereum = { git = "https://github.com/paradigmxyz/reth", rev = "b9abbcc1b982755baa9021e6874e2e58936ca65f", default-features = false }
 reth-primitives-traits = { version = "0.8.2", default-features = false }
+reth-ethereum-consensus = { git = "https://github.com/paradigmxyz/reth", rev = "b9abbcc1b982755baa9021e6874e2e58936ca65f", default-features = false }
+reth-codecs = { version = "0.8.2", default-features = false, features = ["std"] }
 evm2 = { git = "https://github.com/alloy-rs/evm2", rev = "66687c18b34d3bdbb899f5eb7605070615c03475", default-features = false }
-alloy-primitives = { version = "1", default-features = false }
+evm2-macros = { git = "https://github.com/alloy-rs/evm2", rev = "66687c18b34d3bdbb899f5eb7605070615c03475" }
+alloy-primitives = { version = "1", default-features = false, features = ["std", "serde"] }
+alloy-consensus = { version = "2", default-features = false, features = ["serde", "std"] }
+alloy-eips = { version = "2", default-features = false, features = ["serde", "std"] }
+alloy-rlp = { version = "0.3", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+bytes = "1"
+thiserror = "2"
 clap = { version = "4", features = ["derive", "env"] }
 eyre = "0.6"
 serde_json = "1"
@@ -47,9 +56,15 @@ tracing = "0.1"
 
 # The ML-DSA core crate (tag ostia-mldsa-v0.1.0), the same folder the guest uses: the image builds from the repository root.
 ostia-mldsa = { path = "../guest/mldsa", features = ["config"] }
+# The frame transaction rules (EIP-8141 as pinned, with Ostia's profile): the node calls them, as the guest will.
+ostia-frames = { path = "../guest/frames", features = ["config"] }
 
 # What reth's own workspace sets for its dependents: its patches and its release profiles (a dependent crate does not inherit either).
 # evm2 is patched through its pre-transfer URL, which redirects to alloy-rs/evm2, because Cargo rejects a patch from the same source.
+[dev-dependencies]
+# Real ML-DSA keys and signatures for the frame transactions of the tests (the version the core crate and the guest run).
+libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa65", "mldsa87"] }
+
 [patch."https://github.com/alloy-rs/evm2"]
 evm2 = { git = "https://github.com/DaniPopes/evm2", rev = "66687c18b34d3bdbb899f5eb7605070615c03475" }
 evm2-inspectors = { git = "https://github.com/DaniPopes/evm2", rev = "66687c18b34d3bdbb899f5eb7605070615c03475" }

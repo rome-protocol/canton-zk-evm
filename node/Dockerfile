@@ -1,5 +1,5 @@
-# The Ostia node as one image: reth v2.11.0 with the ML-DSA precompiles (0x12, 0x13) added from the block time that the genesis names. Build it from the repository
-# root (the core crate guest/mldsa is outside node/) with the two base images that PINS pins:
+# The Ostia node as one image: reth v2.11.0 with the ML-DSA precompiles (0x12, 0x13, 0x14) and frame transactions (type 0x06) added from the block times that the genesis names. Build it from the repository
+# root (the core crates guest/mldsa and guest/frames are outside node/) with the two base images that PINS pins:
 #   docker build -f node/Dockerfile --build-arg NODE_BUILD_IMAGE=... --build-arg NODE_RUNTIME_IMAGE=... .
 # node/Dockerfile.dockerignore keeps the rest of the repository out of the context. It builds from node/Cargo.lock (--locked) with the toolchain in node/rust-toolchain.toml, and replaces reth's own image: the binary is at the same path
 # and takes the same command line, so network/reth/launch.sh starts it as it starts reth, with the same flags and the same refusals.
@@ -15,8 +15,10 @@ RUN apt-get update \
 ENV LIBCRUX_DISABLE_SIMD128=1 LIBCRUX_DISABLE_SIMD256=1
 WORKDIR /node
 COPY node/rust-toolchain.toml node/Cargo.toml node/Cargo.lock ./
-# Cargo.toml names the core crate as ../guest/mldsa, which is /guest/mldsa from /node.
+# Cargo.toml names the core crates as ../guest/mldsa and ../guest/frames (which needs ../guest/frames-proved): /guest/... from /node.
 COPY guest/mldsa /guest/mldsa
+COPY guest/frames /guest/frames
+COPY guest/frames-proved /guest/frames-proved
 # The dependencies first, from an empty crate, so that a change to src/ does not rebuild reth's crates.
 RUN mkdir src && printf 'fn main() {}\n' > src/main.rs && : > src/lib.rs \
  && cargo build --release --locked --bin ostia-reth

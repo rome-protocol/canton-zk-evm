@@ -2,6 +2,10 @@
 *
 !node
 !guest/mldsa
+!guest/frames
+!guest/frames-proved
 !prover/check-libcrux-portable.sh
 node/target
 guest/mldsa/target
+guest/frames/target
+guest/frames-proved/target

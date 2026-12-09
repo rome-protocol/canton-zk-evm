@@ -1,6 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
-//! The Ostia node: reth v2.11.0 with the ML-DSA precompiles added from a block time.
+//! The Ostia node: reth v2.11.0 with the ML-DSA precompiles added from a block time, and EIP-8141 frame transactions (type `0x06`) from another.
+pub mod config;
+pub mod exec;
+pub mod frame_tx;
+pub mod primitives;
+pub mod receipt;
+
 mod evm;
 
 pub use evm::{OstiaEvmFactory, OstiaExecutorBuilder};
+pub use config::{OstiaEvmConfig, OstiaReceiptBuilder};
+pub use frame_tx::{keccak_parts, FrameTransaction, FrameTxError};
+pub use primitives::{OstiaBlock, OstiaPrimitives, OstiaTx, OstiaTxType};
+pub use receipt::{FrameGasUsed, FramePayload, FrameReceipt, FrameReceiptItem, OstiaReceipt};
