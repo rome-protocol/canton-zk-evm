@@ -125,6 +125,7 @@ fresh; echo '// a test edit' >> "$W/c/src/portable.rs"; refuse "a comment added 
 fresh; echo '// a test edit' >> "$W/c/src/generic_keccak.rs"; refuse "a comment added to a file the patch touches" drift
 fresh; sed -i.bak 's/for i in 0\.\.24 {/for i in 0..23 {/' "$W/c/src/generic_keccak.rs"; rm "$W/c/src/generic_keccak.rs.bak"; refuse "the round count changed from 24 to 23" drift
 fresh; sed -i.bak 's/^edition = "2021"/edition = "2024"/' "$W/c/Cargo.toml"; rm "$W/c/Cargo.toml.bak"; refuse "an edit of Cargo.toml" drift
+fresh; echo '// a test edit' >> "$W/c/tests/portable.rs"; refuse "a test file of the crate edited" drift
 fresh; rm "$W/c/tests/portable.rs"; refuse "a test file deleted" drift
 fresh; echo 'x' > "$W/c/src/extra.rs"; refuse "a new file" drift
 fresh; chmod +x "$W/c/README.md"; refuse "a file made executable" drift
