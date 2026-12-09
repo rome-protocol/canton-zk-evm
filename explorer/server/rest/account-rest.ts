@@ -6,6 +6,7 @@
  */
 import type { Pool } from "pg";
 import { ChainDbError } from "../chain-db.ts";
+import { FRAME_TX_TYPE } from "../frame-tx.ts";
 import { gatewayOf, legKindOf, twinOf, TWIN_FROM, TWIN_SELECT } from "../indexer/leg-canton.ts";
 import { LOOKALIKES } from "../lookalikes.ts";
 import { createReceiptsRest } from "../receipts.ts";
@@ -326,7 +327,7 @@ export function createAccountRest(pool: Pool, own: Readonly<Record<string, strin
   async function contractEvents(a: string, topic0: string | null, before: Key | null, limit: number): Promise<ContractEventItem[]> {
     const [bn, li] = before ?? [null, null];
     const rows = await query(
-      `select l.block_number, l.log_index, l.tx_index, l.address, l.topic0, l.topic1, l.topic2, l.topic3, l.data, t.hash, t.method_id, t.to_address, extract(epoch from b.timestamp)::bigint as ts
+      `select l.block_number, l.log_index, l.tx_index, l.address, l.topic0, l.topic1, l.topic2, l.topic3, l.data, t.hash, t.method_id, t.to_address, t.type, extract(epoch from b.timestamp)::bigint as ts
        from logs l join transactions t on t.block_number = l.block_number and t.tx_index = l.tx_index join blocks b on b.number = l.block_number
        where l.address = $1 and ($2::bytea is null or l.topic0 = $2) and ($3::bigint is null or (l.block_number, l.log_index) < ($3::bigint, $4::int))
        order by l.block_number desc, l.log_index desc limit $5`,
@@ -334,16 +335,16 @@ export function createAccountRest(pool: Pool, own: Readonly<Record<string, strin
     );
     return rows.map((r) => ({
       txHash: hex(r.hash), block: Number(r.block_number), txIndex: r.tx_index, logIndex: r.log_index, timestamp: Number(r.ts), address: hex(r.address),
-      topics: [r.topic0, r.topic1, r.topic2, r.topic3].flatMap((t, i, all) => (t !== null && all.slice(0, i).every((x) => x !== null) ? [hex(t)] : [])), data: hex(r.data), method: r.to_address === null ? null : hexOrNull(r.method_id), creation: r.to_address === null,
+      topics: [r.topic0, r.topic1, r.topic2, r.topic3].flatMap((t, i, all) => (t !== null && all.slice(0, i).every((x) => x !== null) ? [hex(t)] : [])), data: hex(r.data), method: r.to_address === null ? null : hexOrNull(r.method_id), creation: r.to_address === null && r.type !== FRAME_TX_TYPE,
     }));
   }
 
   const transferSelect = `x.block_number, x.log_index, x.batch_index, x.tx_index, x.token, x.from_address, x.to_address, x.amount::text as amount, x.token_id::text as token_id, t.hash,
-    t.method_id, t.to_address as tx_to, extract(epoch from b.timestamp)::bigint as ts, tk.standard`;
+    t.method_id, t.to_address as tx_to, t.type as tx_type, extract(epoch from b.timestamp)::bigint as ts, tk.standard`;
   // One join each for the transaction, its block and the token, whatever the page's size.
   const transferJoins = `join transactions t on t.block_number = x.block_number and t.tx_index = x.tx_index join blocks b on b.number = x.block_number left join tokens tk on tk.address = x.token`;
   const transferItem = (r: Row): TokenTransferItem => ({
-    txHash: hex(r.hash), block: Number(r.block_number), txIndex: r.tx_index, logIndex: r.log_index, batchIndex: r.batch_index, methodId: r.tx_to === null ? null : hexOrNull(r.method_id), creation: r.tx_to === null, timestamp: Number(r.ts),
+    txHash: hex(r.hash), block: Number(r.block_number), txIndex: r.tx_index, logIndex: r.log_index, batchIndex: r.batch_index, methodId: r.tx_to === null ? null : hexOrNull(r.method_id), creation: r.tx_to === null && r.tx_type !== FRAME_TX_TYPE, timestamp: Number(r.ts),
     token: hex(r.token), standard: r.standard, from: hex(r.from_address), to: hex(r.to_address), amount: r.amount, tokenId: r.token_id,
   });
 

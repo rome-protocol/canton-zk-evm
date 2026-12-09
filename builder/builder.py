@@ -32,6 +32,7 @@ from archive import Archive
 from shadow import Shadow
 from journal import Attempt, Journal, STRATEGIES, check_settings, completions_paused, iso, pause_completions, paid_traffic_cost, parse_traffic, read_traffic as journal_read_traffic, traffic_used
 from keccak import keccak256
+import frames
 import precheck as pc
 import dataclasses
 from pipeline import FAILED, PROVEN, PROVING, SUBMITTING, InFlight, why_not_cut
@@ -987,8 +988,35 @@ def resend(reth: Reth, pairs: list) -> list:
     return lost
 
 
+def is_frame_json(t: dict) -> bool:
+    return str(t.get("type", "")).lower() in ("0x6", "0x06")
+
+
+def gas_of(t: dict) -> int:
+    """The gas limit of a pending transaction. A frame transaction has none of its own in the pool's JSON unless the node gives one: it is the most its frames may use."""
+    if t.get("gas") is not None:
+        return int(t["gas"], 16)
+    sender = str(t.get("from") or t.get("sender") or "").lower()
+    return frames.anchors(sender, frames.frames_of_json(t)).max_gas
+
+
 def price(t: dict) -> int:
-    return int(t.get("maxFeePerGas") or t.get("gasPrice") or "0x0", 16)
+    """What a pending transaction offers for each unit of gas, to put them in order. A frame transaction's max fee is a total for the gas it may use."""
+    per_gas = t.get("maxFeePerGas") or t.get("gasPrice")
+    if per_gas is None and t.get("maxFee") is not None:
+        gas = gas_of(t)
+        return int(t["maxFee"], 16) // gas if gas else 0
+    return int(per_gas or "0x0", 16)
+
+
+def with_frame_sender(t: dict, raw) -> dict:
+    """`t` with `from` the sender field of the transaction's bytes when they are a frame transaction (nothing is recovered, and the field is the truth whatever
+    the pool's JSON says), else `t` as it is. A frame transaction that cannot be read is an error."""
+    try:
+        sender = frames.sender_if_frame(raw)
+    except frames.FrameTxError as e:
+        raise BuilderError(f"a pending transaction of type 0x06 cannot be read: {e.code}") from e
+    return t if sender is None else {**t, "from": sender}
 
 
 MIN_TX_GAS = 21000   # the least gas any transaction uses
@@ -1004,7 +1032,7 @@ def choose_txs(pending: dict, budget: int, exclude: set, used_each: int | None =
     while queues:
         queues.sort(key=lambda q: price(q[0]), reverse=True)
         head = queues[0].pop(0)
-        limit = int(head["gas"], 16)
+        limit = gas_of(head)
         if head["hash"] in exclude or limit > budget:
             queues.pop(0)
             continue
@@ -3787,6 +3815,7 @@ def build_and_import(cfg: Config, reth: Reth, chain: dict, head: str, exclude: s
     raws: dict = {}   # hash -> raw transaction, each fetched once
     stopped: set = set()
     for t, raw in known or []:   # in the pool already, or not taken back: either way the raw bytes are in hand
+        t = with_frame_sender(t, raw)
         if t["hash"] in exclude or t["from"] in stopped:   # an excluded transaction ends its sender's turn: the later ones could not run without it
             stopped.add(t["from"])
             continue
@@ -3803,6 +3832,8 @@ def build_and_import(cfg: Config, reth: Reth, chain: dict, head: str, exclude: s
         out, stopped, tx_bytes, hex_chars = [], set(), 0, 0
         for t in chosen:
             raw = raws[t["hash"]]
+            if raw:
+                t = with_frame_sender(t, raw)
             if t["from"] in stopped:
                 continue
             size = (len(raw) - 2) // 2 if raw else 0

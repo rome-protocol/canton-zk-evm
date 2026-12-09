@@ -14,7 +14,7 @@ import { Seg } from "../components/Seg.tsx";
 import { count, duration, exact, feeOf, short, units } from "../format.ts";
 import { useLabels, type Labels } from "../labels.ts";
 import { useNow } from "../useStatus.ts";
-import { methodOf } from "../method.ts";
+import { methodOf, noRecipient } from "../method.ts";
 import { Moved } from "./HomeParts.tsx";
 import { Who } from "./AddressParts.tsx";
 import "./tx.css";
@@ -31,8 +31,6 @@ export function Way({ me, from, to }: { me: string; from: string; to: string | n
 }
 
 const CoinValue = ({ raw, coin }: { raw: string; coin: Coin }) => <span title={`${exact(raw, coin.decimals)} ${coin.symbol}`}>{units(raw, coin.decimals)} <CoinSymbol coin={coin} /></span>;
-const To = ({ t }: { t: { to: string | null; created: string | null } }) =>
-  t.to ? <HashLink value={t.to} to={`/address/${t.to}`} /> : t.created ? <span className="muted">Create: <Link className="mono" to={`/address/${t.created}`}>contract</Link></span> : <span className="muted">creates a contract</span>;
 
 /** A list read from the derived stage says what it is not sure of: an empty one is not called empty while the explorer is behind, and a short one says it may be. */
 function Gap({ page, none }: { page: DerivedPage<unknown>; none: string }) {
@@ -57,7 +55,7 @@ function TxRow({ a, t, now, coin, faucet, chain, labels }: { a: string; t: TxLis
       <td title={new Date(t.timestamp * 1000).toISOString()}>{duration(now - t.timestamp * 1000)} ago</td>
       <td><Who address={t.from} faucet={faucet} chain={chain} labels={labels} /></td>
       <td><Way me={a} from={t.from} to={t.to} /></td>
-      <td>{t.to ? <AddressCell address={t.to} label={labels.get(t.to)} /> : t.created ? <span className="create"><span className="muted">Create:</span> <AddressCell address={t.created} label={labels.get(t.created)} /></span> : <span className="muted">creates a contract</span>}</td>
+      <td>{t.to ? <AddressCell address={t.to} label={labels.get(t.to)} /> : t.created ? <span className="create"><span className="muted">Create:</span> <AddressCell address={t.created} label={labels.get(t.created)} /></span> : <span className="muted">{noRecipient(t)}</span>}</td>
       <td className="r"><Moved t={t} coin={coin} labels={labels} /></td>
       <td className="r"><span className="num" title={`${exact(fee, coin.decimals)} ${coin.symbol}`}>{feeOf(fee, coin.decimals)}</span></td>
       <td><Chip status="final" /></td>

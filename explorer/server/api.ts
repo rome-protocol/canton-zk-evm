@@ -198,7 +198,7 @@ export function createApi({ config, reth, ledger, chain, tracker, rest, accounts
       // A STARK block's record holds the proof's hash and no proof bytes, so it has no facts to read here and no size to give: Verify fetches the proof by its hash and reads them from it.
       const facts = final.proofHex && readProofFacts(final.proofHex);
       const transactions = light ? [] : await Promise.all((await chain.blockTxs(final.number)).map(async (t) => ({
-        hash: t.hash, from: t.from, to: t.to, success: t.success, transfer: await transferOf(t.transferInput, t.to),
+        hash: t.hash, from: t.from, to: t.to, type: t.type, success: t.success, transfer: await transferOf(t.transferInput, t.to),
       })));
       return ok({
         status: "final", number: final.number, hash: final.hash, parentHash: final.parentHash, timestamp: final.timestamp,
@@ -225,7 +225,7 @@ export function createApi({ config, reth, ledger, chain, tracker, rest, accounts
     if (unindexed && typeof key === "string" && (await reth.block(b.number))?.hash !== b.hash) return fail(404, NOT_FOUND);
     const receipts = b.transactions.length ? await reth.blockReceipts(b.number) : [];
     const transactions = await Promise.all(b.transactions.map(async (t, i) => ({
-      hash: t.hash, from: t.from, to: t.to, success: receipts?.[i]?.success ?? null, transfer: await transferOf(t.input, t.to),
+      hash: t.hash, from: t.from, to: t.to, type: t.type, success: receipts?.[i]?.success ?? null, transfer: await transferOf(t.input, t.to),
     })));
     return ok({
       status: genesis ? "genesis" : unindexed ? "unindexed" : "proving", number: b.number, hash: b.hash, parentHash: b.parentHash, timestamp: b.timestamp,

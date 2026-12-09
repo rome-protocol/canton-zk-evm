@@ -35,6 +35,7 @@ function Neighbours({ b, st }: { b: ApiBlock; st: ApiStatus | undefined }) {
 function What({ row }: { row: BlockRow }) {
   if (row.transfer && row.success === false) return <>Tried to send <b>{units(row.transfer.value, row.transfer.decimals)} {row.transfer.symbol}</b> to <HashLink value={row.transfer.to} to={`/address/${row.transfer.to}`} />. <span className="muted">Reverted, nothing moved.</span></>;
   if (row.transfer) return <>Sent <b>{units(row.transfer.value, row.transfer.decimals)} {row.transfer.symbol}</b> to <HashLink value={row.transfer.to} to={`/address/${row.transfer.to}`} /></>;
+  if (row.type === 6) return <span className="muted">Frame transaction</span>; // no recipient of its own: not a creation
   return row.to === null ? <>Created a contract</> : <span className="muted">—</span>;
 }
 

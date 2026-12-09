@@ -12,6 +12,11 @@ describe("methodOf", () => {
     expect(methodOf(t({ to: null, created: "0x" + "dd".repeat(20) }))).toBe("Create contract");
     expect(methodOf(t({ created: "0x" + "dd".repeat(20), methodId: "0xa9059cbb" }))).toBe("Create contract");
   });
+  it("never calls a frame transaction (type 6) a creation: it has no recipient of its own, and no contract made", () => {
+    expect(methodOf(t({ to: null, type: 6 }))).toBe("Frame transaction");
+    expect(methodOf(t({ to: null, type: 6, value: "5" }))).toBe("Frame transaction");
+    expect(methodOf(t({ to: null, type: 2 }))).toBe("Create contract");
+  });
   it("names a call by its function in the standard ABI, in lowercase, and never as the coin's Transfer", () => {
     expect(methodOf(t({ methodId: "0xa9059cbb" }))).toBe("transfer");
     expect(methodOf(t({ methodId: "0xa9059cbb", value: "5" }))).toBe("transfer");
