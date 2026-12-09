@@ -197,22 +197,6 @@ fn the_rpc_shows_a_frame_receipt_by_payer_and_frame_receipts() {
 }
 
 #[test]
-fn the_payload_service_takes_a_subscription_and_builds_no_payload() {
-    use ostia_node::node::payload::OstiaPayloadService;
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    rt.block_on(async {
-        let (service, handle) = OstiaPayloadService::<OstiaEngineTypes>::new();
-        let service = tokio::spawn(service);
-        // The node's launch subscribes to the service's events, and stops if it cannot.
-        handle.subscribe().await.expect("the service takes a subscription");
-        let id = alloy_rpc_types_engine::PayloadId::new([7; 8]);
-        assert!(handle.best_payload(id).await.is_none(), "no payload is held");
-        drop(handle);
-        service.await.expect("the service ends when its handle is dropped");
-    });
-}
-
-#[test]
 fn the_pool_takes_the_stock_types_as_it_always_did() {
     use reth_ethereum_primitives::PooledTransactionVariant;
     // A type 2 transaction: pooled, and back to the consensus form it came from.

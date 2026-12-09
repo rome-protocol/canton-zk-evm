@@ -11,6 +11,7 @@ pub mod frame_pool;
 pub mod payload;
 pub mod pool;
 pub mod rpc;
+pub mod validator;
 
 use crate::{config::OstiaEvmConfig, frame_factory::FrameEvmFactory, primitives::{OstiaPrimitives, OstiaTx}};
 use engine::{OstiaEngineTypes, OstiaEngineValidator};
@@ -119,7 +120,7 @@ impl OstiaNode {
             .node_types::<N>()
             .pool(OstiaPoolBuilder)
             .executor(OstiaFrameExecutorBuilder)
-            .payload(payload::OstiaPayloadServiceBuilder)
+            .payload(payload::payload_service())
             .network(EthereumNetworkBuilder::default())
             .consensus(OstiaConsensusBuilder)
     }
