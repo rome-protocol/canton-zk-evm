@@ -255,6 +255,14 @@ async function applyLines(c: PoolClient, lines: JournalLine[]): Promise<number> 
         if (outcome !== "committed") await putBack(id, t, outcome === "restarted" ? "the producer restarted before the block was answered" : "the block did not commit");
         break;
       }
+      case "resent": {
+        // The producer sends the block once more after Canton did not answer it. It is no undo: nothing is put back, and the outcome the attempt had stays what it is (`unknown`, which the
+        // Canton-side count of soft.ts reads) until the second send's `submitted` and `answered` lines, which follow on this attempt, say what became of it.
+        const id = await idOf(ev.run, ev.attempt);
+        if (id === null) { orphans++; break; }
+        counted.add(id);
+        break;
+      }
       case "final_seen": {
         const id = await idOf(typeof ev.attempt_run === "string" ? ev.attempt_run : ev.run, ev.attempt); // a commit settled after a restart belongs to the run that made the attempt
         if (id === null) { orphans++; break; }
