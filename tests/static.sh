@@ -48,7 +48,8 @@ grep -qF "rev = \"$FORMAL_AENEAS_COMMIT\"" "$ROOT/formal/lakefile.toml" || fail 
 (cd "$ROOT" && sha256sum -c --quiet formal/OstiaFold/CIRCOM) || fail "fold/circuits/normalize.circom or aggregate.circom changed: read formal/OstiaFold/Spec.lean (the namespace Circom) against it, then update formal/OstiaFold/CIRCOM (formal/README.md)"
 # The crate that holds the proved fold code holds that file and its two pinned manifests and nothing else: no feature, no build script, a fixed edition, literal array lengths, no macro.
 [ "$(git -C "$ROOT" ls-files fold/acc | tr '\n' ' ')" = "fold/acc/Cargo.lock fold/acc/Cargo.toml fold/acc/src/lib.rs " ] || fail "fold/acc must hold Cargo.toml, Cargo.lock and src/lib.rs only"
-grep -qxF 'build = false' "$ROOT/fold/acc/Cargo.toml" && grep -qxF 'edition = "2021"' "$ROOT/fold/acc/Cargo.toml" || fail "fold/acc/Cargo.toml must say build = false and edition = \"2021\""
+grep -qxF 'build = false' "$ROOT/fold/acc/Cargo.toml" || fail "fold/acc/Cargo.toml must say build = false"
+grep -qxF 'edition = "2021"' "$ROOT/fold/acc/Cargo.toml" || fail "fold/acc/Cargo.toml must say edition = \"2021\""
 ! grep -qE '^\[(features|dependencies|build-dependencies|dev-dependencies|target)' "$ROOT/fold/acc/Cargo.toml" || fail "fold/acc/Cargo.toml must have no features and no dependencies"
 ! grep -qE 'macro_rules|;[[:space:]]*[A-Za-z_][A-Za-z0-9_:]*[[:space:]]*\]|::<[A-Za-z_]' "$ROOT/fold/acc/src/lib.rs" || fail "fold/acc/src/lib.rs holds a macro, an array length that is not a literal or a generic argument written out: the proved crate has literal lengths only"
 # The files Lake reads are the ones in formal/FILES and no others (no lakefile.lean, no .lake, no symbolic link), and the test of that check refuses each way round it.
