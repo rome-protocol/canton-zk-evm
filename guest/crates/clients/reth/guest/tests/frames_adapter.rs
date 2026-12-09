@@ -583,6 +583,47 @@ fn an_account_with_no_code_returns_in_a_sender_or_default_frame_and_blobhash_is_
 }
 
 #[test]
+fn a_frame_transaction_after_a_transaction_with_blob_hashes_on_the_same_evm_sees_none() {
+    use alloy_evm::{Evm, EvmFactory};
+    use alloy_primitives::{Bytes, B256};
+    use guest_reth::frame::FrameTransaction;
+    use revm::{Database, DatabaseCommit};
+
+    let mut c = plain_chain();
+    let reader = Asm::new().p1(0).op(BLOBHASH).store(0).op(STOP).code();
+    c.account(addr(0x61), 1, 0, &reader); // called by the blob transaction
+    c.account(addr(0x62), 1, 0, &reader); // called by the frame transaction
+    c.account(addr(0x52), 0, 10u128.pow(18), &[]);
+
+    // One EVM for both, as the block executor has: nothing of the first transaction may reach the second.
+    let mut evm = factory().create_evm(c.db.clone(), env_at(T));
+    let hash = B256::repeat_byte(0xab);
+    let blob_tx = TxEnv {
+        tx_type: 3,
+        caller: addr(0x52),
+        kind: TxKind::Call(addr(0x61)),
+        gas_limit: 100_000,
+        gas_price: 100,
+        gas_priority_fee: Some(1),
+        nonce: 0,
+        chain_id: Some(CHAIN_ID),
+        blob_hashes: vec![hash],
+        max_fee_per_blob_gas: 1,
+        ..Default::default()
+    };
+    let r = evm.transact_raw(blob_tx).expect("the blob transaction runs");
+    evm.db_mut().commit(r.state);
+    assert_eq!(evm.db_mut().storage(addr(0x61), U256::ZERO).unwrap(), U256::from_be_slice(hash.as_slice()), "the blob transaction saw its own hash");
+
+    let t = tx(vec![call(0x62, 50_000)]);
+    let ftx = FrameTransaction::new(Bytes::from(t.encode()));
+    let out = evm.transact_frame_tx(&ftx, t.sender, 0).expect("the frame transaction runs");
+    evm.db_mut().commit(out.result.state);
+    assert_eq!(used(&out)[1].0, 1, "the reader ran");
+    assert_eq!(evm.db_mut().storage(addr(0x62), U256::ZERO).unwrap(), U256::ZERO, "BLOBHASH(0) is 0 in a frame transaction (AR23)");
+}
+
+#[test]
 fn the_transactions_hash_is_the_eips_and_not_the_hash_of_its_bytes() {
     use alloy_eips::Encodable2718;
     use guest_reth::frame::OstiaTx;
