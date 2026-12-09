@@ -2,6 +2,7 @@ name: node
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths: [".github/actions/pinned-images/**", "node/**", "guest/mldsa/**", "guest/bin/guests/stateless-validator-reth/Cargo.lock", "prover/check-mldsa-lock.sh", "prover/check-libcrux-portable.sh", "tests/libcrux_portable.sh", "network/reth/**", "network/make-state.sh", "network/genesis.json", "gateway/Gateway.bin-runtime", "prover/make-block.py", "demo/requirements.txt", "tests/refuses_missing_flag.sh", "PINS", ".github/workflows/node.yml"]
   push:
     branches: [main]
@@ -9,6 +10,12 @@ on:
 
 permissions:
   contents: read
+
+# A new push to a pull request cancels the run of the one before it; runs of main, of a schedule and by hand are never cancelled (each has a group of its own).
+# Marking a draft ready does not cancel the run of the draft at the same head (it waits): a cancelled job would stay in the check rollup of that head.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' }}
 
 jobs:
   # The probe contract of the chain test, on a tiny EVM: no Docker, no node.
@@ -22,6 +29,7 @@ jobs:
   # network/reth/launch.sh (peer discovery off, no peers) and checked with network/reth/check.sh. The same chain test must FAIL on reth's own image: it is the control
   # that shows the test can tell the two apart.
   image:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     steps:

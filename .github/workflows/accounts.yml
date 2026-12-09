@@ -10,6 +10,11 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels the run of the one before it; runs of main, of a schedule and by hand are never cancelled (each has a group of its own).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # The validator, the recovery executor and the factory against the unmodified EntryPoint v0.9.0 and Nexus v1.2.0 (test dependencies, pinned in accounts/PINS),
   # with a double at 0x13 that answers what the core crate's vector file says (the real precompile is phase 2).

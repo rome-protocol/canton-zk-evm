@@ -709,9 +709,9 @@ the node and guest workflows and the guest's test check them, so no test replays
 ## How to check it
 
 `formal/check.sh` (Linux x86_64, with curl, zstd, git and rustup) does it all, in two parts; CI runs each in a job of its own, on a fresh
-machine (`.github/workflows/formal.yml`). The jobs `proof` and `vectors` run on every pull request and every push to main; a first job
+machine (`.github/workflows/formal.yml`). The jobs `proof` and `vectors` run on every push to main and on a pull request that touches a path of the workflow's `pull_request` filter (the files listed next; `tests/ci_triggers_static.py` fails if a file pinned by `formal/*/SOURCE`, `formal/OstiaFold/CIRCOM`, `formal/TRUSTED` or `formal/FILES` is outside it). `proof` (about 12 minutes) and `vectors` (about 5) do not run on a draft pull request: they run when the pull request is marked ready and on every push after. A first job
 decides whether the change touches `formal/`, `guest/mldsa/`, `sidecar/src/select.rs`, `sidecar/vectors/`, `daml/vectors/`, `daml/test/src/Zk/ChainModelVectors.daml`, `accounts/src/PqValidator.sol`, `accounts/test/vectors/`, `fold/acc/`, `fold/circuits/`, `fold/vectors/acc-lean.json`, `PINS` or the workflow, and if
-not both are skipped, which counts as passed, so both can be required checks.
+not both are skipped, which counts as passed. A pull request outside the filter does not start the workflow, so neither job can be a required check unless the filter is taken out.
 
 `formal/check.sh proof` (needs `bwrap`, from the package `bubblewrap`, with user namespaces allowed):
 
