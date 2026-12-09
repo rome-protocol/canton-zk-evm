@@ -344,3 +344,93 @@ fn a_contract_verifier_is_charged_as_cold_from_its_own_limit() {
     let raw = encode(&[f(Mode::Proof, 0, Some(VERIFIER), 2_700, &data), verify(), call(APP, 100_000)], 1);
     assert_eq!(statuses(&run(&mut evm, raw).expect("enough").ext), [1, 1, 1]);
 }
+
+// ---- fix round 1: where the node and the EIP's order differ ----
+
+/// The frames of a send whose VERIFY frame at index 1 targets `account` (flags 3, so it may approve) before the sender's own VERIFY frame, then the app call.
+fn send_with_verify_on(key: &Key65, account: Address, accounts: &[(Address, evm2::evm::AccountInfo)]) -> (Result<evm2::TxResult<OstiaTypes>, HandlerError>, evm2::Evm<'static, OstiaTypes>) {
+    let mut evm = evm_at(T, &world65(key, accounts));
+    let result = run(&mut evm, signed(key, vec![f(Mode::Verify, 3, Some(account), 40_000, &[]), verify(), call(APP, 100_000)], 1));
+    (result, evm)
+}
+
+#[test]
+fn a_verify_frame_on_an_account_that_delegates_to_a_precompile_or_a_verifier_runs_empty_code_not_the_default_code() {
+    // EIP-8141, "Protocol Verifiers": the delegating account executes that empty code, "not the verifier or the default account code". The frame succeeds and
+    // approves nothing; the default code (which reverts for a VERIFY frame with no secp256k1 claim) is for an account whose own code hash is empty.
+    let key = key65(1);
+    let account = Address::new([0x5a; 20]);
+    for delegate in [Address::with_last_byte(4), Address::new(ostia_frames::MLDSA65_VERIFIER), Address::new(ostia_frames::MLDSA87_VERIFIER), Address::with_last_byte(0x13)] {
+        let (result, _) = send_with_verify_on(&key, account, &[(account, delegating(delegate, 0))]);
+        let result = result.unwrap_or_else(|e| panic!("delegate {delegate}: the empty code succeeds, got {e}"));
+        assert_eq!(statuses(&result.ext), [1, 1, 1, 1, 1], "delegate {delegate}");
+    }
+}
+
+#[test]
+fn an_account_with_no_code_still_runs_the_default_code_in_a_verify_frame() {
+    // The same frame on an account with no code at all: the default code reverts (no claim of the secp256k1 verifier), and a VERIFY frame that fails invalidates the transaction.
+    let key = key65(1);
+    let (result, _) = send_with_verify_on(&key, Address::new([0x5a; 20]), &[]);
+    assert!(rule_text(result.expect_err("the default code reverts")).contains("VerifyFailed"));
+}
+
+#[test]
+fn a_sender_frame_to_a_verifier_address_with_a_value_it_cannot_pay_reverts_with_only_the_access_charge() {
+    // Order of the EIP: the access charge, then the value's balance check (a revert that keeps what was charged), and only then the protocol verifier's halt.
+    let key = key65(1);
+    let target = Address::new(ostia_frames::MLDSA65_VERIFIER);
+    let mut evm = evm_at(T, &world65(&key, &[]));
+    let result = run(&mut evm, signed(&key, vec![verify(), call(target, 80_000).value(u64::MAX)], 1)).unwrap();
+    assert_eq!(statuses(&result.ext), [1, 1, 0]);
+    // 100 warm + 2,600 cold: the verifier address is not warm in a SENDER frame; the revert uses nothing more.
+    assert_eq!(result.ext.frames[2].gas_used, 2_700, "a revert at the balance check uses what was charged, not the whole limit");
+}
+
+/// `PUSH1 scope; PUSH3 len; PUSH0 offset; APPROVE`: the account's code, which calls APPROVE with a return region of `len` bytes at offset 0.
+fn approve_with_region(len: u32, scope: u8) -> Vec<u8> {
+    let mut c = vec![0x60, scope, 0x62];
+    c.extend_from_slice(&len.to_be_bytes()[1..]);
+    c.extend_from_slice(&[0x5f, 0xaa]);
+    c
+}
+
+/// The memory expansion gas of `len` bytes from offset 0.
+fn memory_gas(len: u64) -> u64 {
+    let words = len.div_ceil(32);
+    3 * words + words * words / 512
+}
+
+#[test]
+fn approve_pays_the_memory_of_its_region_before_any_check_even_when_it_reverts() {
+    // EIP-8141, APPROVE gas: "charges the memory expansion gas for the return-data region, matching RETURN", before the checks. A DEFAULT frame with no allowed scope
+    // reverts at the first check; the region is paid first, and a region it cannot pay for halts the frame.
+    let key = key65(1);
+    let account = Address::new([0x5b; 20]);
+    for len in [0u32, 0x20, 0x2000] {
+        let mut evm = evm_at(T, &world65(&key, &[(account, code_account(&approve_with_region(len, 1), 0, 1))]));
+        let raw = signed(&key, vec![verify(), f(Mode::Default, 0, Some(account), 100_000, &[]), call(APP, 100_000)], 1);
+        let result = run(&mut evm, raw).unwrap();
+        assert_eq!(statuses(&result.ext), [1, 1, 0, 1], "len {len}: APPROVE reverts");
+        // The cold access (2,600 + 100), the three pushes (3 + 3 + 2), and the region's memory.
+        assert_eq!(result.ext.frames[2].gas_used, 2_708 + memory_gas(len.into()), "len {len}");
+    }
+    // A region that costs more than the frame has halts it: the whole limit is used.
+    let mut evm = evm_at(T, &world65(&key, &[(account, code_account(&approve_with_region(0x20000, 1), 0, 1))]));
+    let raw = signed(&key, vec![verify(), f(Mode::Default, 0, Some(account), 20_000, &[]), call(APP, 100_000)], 1);
+    let result = run(&mut evm, raw).unwrap();
+    assert_eq!(statuses(&result.ext), [1, 1, 0, 1]);
+    assert_eq!(result.ext.frames[2].gas_used, 20_000, "out of gas on the memory: all the gas");
+}
+
+#[test]
+fn a_contract_verifier_that_calls_its_own_pure_context_address_halts_and_the_claim_fails() {
+    // The verifier runs at 0xfefe..fe in the pure context. A STATICCALL to that address from the verifier is a call to an account that is not an active precompile: the EIP
+    // halts it. A verifier like this must not hold a claim that a guest following the EIP would refuse.
+    let own = Address::new([0xfe; 20]);
+    let err = contract_verified(Some(&staticcall_code(own)), VERIFIER).expect_err("not a precompile: the verifier halts");
+    assert!(rule_text(err).contains("ClaimFailed"));
+    // The same call to a verifier address of the rules is trapped too (it is no precompile in the pure context).
+    let err = contract_verified(Some(&staticcall_code(Address::new(ostia_frames::MLDSA65_VERIFIER))), VERIFIER).expect_err("a claim-only verifier address is no precompile");
+    assert!(rule_text(err).contains("ClaimFailed"));
+}

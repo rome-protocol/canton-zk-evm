@@ -46,6 +46,11 @@ pub fn code_account(code: &[u8], balance: u64, nonce: u64) -> AccountInfo {
     AccountInfo { balance: U256::from(balance), nonce, code: Some(Bytecode::new_legacy(Bytes::copy_from_slice(code))), ..Default::default() }
 }
 
+/// An account whose code is an EIP-7702 delegation indicator to `delegate`.
+pub fn delegating(delegate: Address, balance: u64) -> AccountInfo {
+    AccountInfo { balance: U256::from(balance), nonce: 1, code: Some(Bytecode::new_eip7702(delegate)), ..Default::default() }
+}
+
 pub fn eoa(balance: u128) -> AccountInfo {
     AccountInfo { balance: U256::from(balance), ..Default::default() }
 }
