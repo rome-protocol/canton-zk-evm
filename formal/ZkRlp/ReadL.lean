@@ -84,4 +84,12 @@ theorem bs_bytes (l : List Std.U8) : Bytes (bs l) := by
   have := UScalar.hBounds x
   simpa using this
 
+/-- A list's header is at least one byte. -/
+theorem hdl_list_hl_pos {q : List Nat} {avail hl n : Nat} (h : hdl q avail = some (true, hl, n)) : 1 ≤ hl := by
+  cases q with
+  | nil => simp [hdl] at h
+  | cons f r =>
+    simp only [hdl] at h
+    split_ifs at h <;> simp_all <;> omega
+
 end zk_rlp.Proof

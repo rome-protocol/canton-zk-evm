@@ -33,7 +33,7 @@ theorem packNibbles_append_pair : ∀ (xs : List Nat) (a b : Nat), xs.length % 2
   | [x], a, b, h => by simp at h
   | x :: y :: t, a, b, h => by
     simp only [List.cons_append, packNibbles]
-    rw [packNibbles_append_pair t a b (by simpa using h)]
+    rw [packNibbles_append_pair t a b (by simp only [List.length_cons] at h; omega)]
     simp
 
 theorem hex_prefix_loop_spec (path : Slice Std.U8) (hn : ∀ x ∈ bs path.val, x < 16)
@@ -94,8 +94,38 @@ theorem group_of_spec (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (idxs : allo
     simp only at hj hg
     unfold trie.group_of_loop.body
     dsimp only
-    trace_state
-    sorry
+    by_cases hlt : j < idxs.len
+    · simp only [hlt, if_true]
+      have hj' : j.val < idxs.length := by simpa [UScalar.lt_equiv] using hlt
+      step as ⟨i1, hi1⟩
+      have hxmem : i1 ∈ idxs.val := by rw [hi1]; exact List.getElem_mem _
+      obtain ⟨hxk, hxd⟩ := hs i1 hxmem
+      refine WP.spec_bind (nibble_of_spec keys i1 depth hxk hxd) ?_
+      intro i2 hi2
+      have hgl : g.val.length = g.length := rfl
+      have hil : idxs.val.length = idxs.length := rfl
+      have hglen : g.length ≤ j.val := by
+        have := congrArg List.length hg
+        have h2 : (List.filter (fun i => (kk keys i)[depth.val]? == some nibble.val) (List.take j.val (List.map (fun x => x.val) idxs.val))).length ≤ j.val := by
+          calc _ ≤ (List.take j.val (List.map (fun x => x.val) idxs.val)).length := List.length_filter_le _ _
+            _ ≤ j.val := by simp
+        rw [List.length_map] at this
+        omega
+      have hvl : idxs.length ≤ Std.Usize.max := idxs.property
+      by_cases heq : i2 = nibble
+      · simp only [heq, if_true]
+        have hpush : g.length < Std.Usize.max := by omega
+        step as ⟨g1, hg1⟩
+        have hj1 : j.val + 1 ≤ Std.Usize.max := by omega
+        step as ⟨j1, hj1'⟩
+        trace_state
+        sorry
+      · simp only [heq, if_false]
+        trace_state
+        sorry
+    · simp only [hlt, if_false]
+      trace_state
+      sorry
   · simp
 
 end zk_rlp.Proof

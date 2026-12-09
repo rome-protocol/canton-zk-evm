@@ -46,10 +46,12 @@ theorem canInv_true {B : List Nat} {P : Prop} (ends : alloc.vec.Vec Std.Usize) (
 
 theorem last_val {v : List Std.Usize} {E : List Nat} {e : Nat} (h : v.map (·.val) = E ++ [e]) {i : Nat} (hi : i = E.length) (hv : i < v.length) :
     v[i].val = e := by
-  have h1 := congrArg (fun l => l[i]?) h
-  simp only [List.getElem?_map, List.getElem?_eq_getElem hv, Option.map_some, hi] at h1
-  simp at h1
-  exact h1
+  have hv' : i < (v.map (·.val)).length := by simpa using hv
+  have h2 := List.getElem_of_eq h hv'
+  rw [List.getElem_map] at h2
+  rw [h2]
+  subst hi
+  simp
 
 theorem is_canonical_loop_spec (b : Slice Std.U8) (P : Prop) (ends : alloc.vec.Vec Std.Usize) (p : Std.Usize)
     (h0 : CanInv (bs b.val) P (ends, p, true)) :
@@ -73,8 +75,9 @@ theorem is_canonical_loop_spec (b : Slice Std.U8) (P : Prop) (ends : alloc.vec.V
       obtain ⟨T, hT, hV, hlen9, hP⟩ := hok rfl
       simp only [if_true]
       step as ⟨b1, hb1⟩
+      have hee : ends.val.length = ends.length := rfl
       by_cases hemp : ends.length = 0
-      · have hb1' : b1 = true := by rw [hb1]; simpa using hemp
+      · have hb1' : b1 = true := (Iff.of_eq hb1).mpr hemp
         simp only [hb1', if_true, WP.spec_ok]
         have hT0 : T = [] := by
           have := congrArg List.length hT
@@ -82,8 +85,11 @@ theorem is_canonical_loop_spec (b : Slice Std.U8) (P : Prop) (ends : alloc.vec.V
           exact List.length_eq_zero_iff.mp (by omega)
         subst hT0
         simp only [GoodT, iff_true] at hP
-        exact ⟨fun _ => hP, fun _ => rfl⟩
-      · have hb1' : b1 = false := by rw [hb1]; simpa using hemp
+        exact ⟨fun _ => hP, fun _ => trivial⟩
+      · have hb1' : b1 = false := by
+          cases hb : b1
+          · rfl
+          · exfalso; exact hemp ((Iff.of_eq hb1).mp hb)
         simp only [hb1', Bool.false_eq_true, if_false]
         obtain ⟨e0, T', rfl⟩ : ∃ e0 T', T = e0 :: T' := by
           cases T with
@@ -92,14 +98,55 @@ theorem is_canonical_loop_spec (b : Slice Std.U8) (P : Prop) (ends : alloc.vec.V
         have hlenE : ends.length = T'.length + 1 := by have := congrArg List.length hT; simpa using this
         have hends : ends.val.map (·.val) = T'.reverse ++ [e0] := by rw [hT]; simp
         obtain ⟨hpe0, he0n, hVT'⟩ := hV
-        have hee : ends.val.length = ends.length := rfl
         have hlen9' : T'.length + 1 ≤ 9 := by simpa using hlen9
         have hbl : b.length ≤ Std.Usize.max := b.property
         step as ⟨i1, hi1⟩
         step as ⟨e, he⟩
-        trace "C: after the index"
-        trace_state
-        sorry
+        have hi1' : i1.val = T'.length := by simp at hi1; omega
+        have he0 : e.val = e0 := by
+          rw [he]
+          exact last_val hends hi1' (by omega)
+        by_cases hpe : p = e
+        · -- the stretch is read to its end: the stack is popped
+          simp only [hpe, if_true]
+          step as ⟨i3, hi3⟩
+          have hi3' : i3.val = T'.length := by simp at hi3; omega
+          refine WP.spec_bind (first_of_spec ends i3 (by omega)) ?_
+          intro ends1 hends1
+          have hp0 : p.val = e0 := by rw [hpe, he0]
+          have hends1' : ends1.val.map (·.val) = T'.reverse := by
+            rw [hends1, hends, hi3']
+            simp
+          have hl1 : ends1.val.length = T'.length := by
+            have := congrArg List.length hends1'
+            simpa using this
+          have hl1' : ends1.val.length = ends1.length := rfl
+          refine (WP.spec_ok _).mpr ⟨canInv_true ends1 p T' hends1' (by rw [hp0]; exact hVT') (by omega) ?_, ?_⟩
+          · rw [hP, GoodT_pop hp0, hp0]
+          · simp; omega
+        · simp only [hpe, if_false]
+          have hpe' : p.val ≠ e0 := by
+            intro h; apply hpe; rw [UScalar.eq_equiv]; omega
+          have hple : p.val < e0 := by omega
+          have he0b : e0 ≤ b.length := by omega
+          refine WP.spec_bind (read_at_spec b p e (by omega)) ?_
+          intro o ho
+          rw [he0] at ho
+          cases o with
+          | none =>
+            have hnosg : ¬ Sg (8 - T'.length) (seg (bs b.val) p.val e0) := by
+              rw [Sg_read hBy hple (by omega)]
+              rintro ⟨l, hl, n, hr, _⟩
+              rw [← ho] at hr
+              simp at hr
+            refine (WP.spec_ok _).mpr ⟨canInv_fail ends p ?_, ?_⟩
+            · intro hPP
+              exact hnosg ((hP.mp hPP).1)
+            · simp; omega
+          | some item =>
+            trace "D: the item"
+            trace_state
+            sorry
   · exact h0
 
 end zk_rlp.Proof

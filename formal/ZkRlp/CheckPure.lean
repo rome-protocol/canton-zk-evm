@@ -36,9 +36,8 @@ theorem item_at (xs : List Item) (i : Nat) (hi : i < xs.length) :
     rw [this]
     simp [encs]
   have h4 : enc (.list xs) = (lenHeader 192 (encs xs).length ++ encs (xs.take i)) ++ (enc xs[i] ++ encs (xs.drop (i + 1))) := by
-    rw [h1]
-    conv_lhs => rw [h3]
-    simp [List.append_assoc]
+    rw [h1, List.append_assoc]
+    exact congrArg _ h3
   rw [h4, h2]
   have : (lenHeader 192 (encs xs).length ++ encs (xs.take i)).length = (lenHeader 192 (encs xs).length).length + (encs (xs.take i)).length := by simp
   rw [← this]
@@ -52,7 +51,7 @@ theorem IsViews_get : ∀ (v : List rlp.Item) (xs : List Item) (off : Nat), IsVi
   | _ :: _, [], off, h, i, hi => by simp [IsViews] at h
   | it0 :: v, x0 :: xs, off, ⟨h1, h2⟩, i, hi => by
     cases i with
-    | zero => exact ⟨it0, rfl, by simpa using h1⟩
+    | zero => exact ⟨it0, rfl, by simpa [encs] using h1⟩
     | succ i =>
       obtain ⟨it, hit, hv⟩ := IsViews_get v xs (off + (enc x0).length) h2 i (by simpa using hi)
       refine ⟨it, by simpa using hit, ?_⟩
@@ -94,7 +93,7 @@ theorem encStr_length_le (v : List Nat) : (encStr v).length ≤ (lenHeader 128 v
     · simp [encStr, hx, lenHeader]
   | a :: b :: t => simp [encStr]
 
-theorem hdl_cases {f : Nat} {r : List Nat} {avail l hl n : Nat} (h : hdl (f :: r) avail = some (l, hl, n)) (hf : f < 256) :
+theorem hdl_cases {f : Nat} {r : List Nat} {avail hl n : Nat} {l : Bool} (h : hdl (f :: r) avail = some (l, hl, n)) (hf : f < 256) :
     (f < 128 ∧ l = false ∧ hl = 0 ∧ n = 1) ∨ (128 ≤ f ∧ f ≤ 183 ∧ l = false ∧ hl = 1 ∧ n = f - 128) ∨
     (192 ≤ f ∧ f ≤ 247 ∧ l = true ∧ hl = 1 ∧ n = f - 192) ∨
     (∃ k, 1 ≤ k ∧ k ≤ 8 ∧ hl = 1 + k ∧ n = val (r.take k) ∧ k ≤ r.length ∧
@@ -110,7 +109,6 @@ theorem string_encoding_le {q : List Nat} (hq : Bytes q) {avail hl n : Nat} (h :
   | cons f r =>
     have hf : f < 256 := hq f (by simp)
     have hr : Bytes r := fun d hd => hq d (by simp [hd])
-    have hlen : ((f :: r).drop hl).take n |>.length ≤ n := by simp
     have hcases := hdl_cases h hf
     have hb := encStr_length_le (((f :: r).drop hl).take n)
     rcases hcases with ⟨h1, _, rfl, rfl⟩ | ⟨h1, h2, _, rfl, rfl⟩ | ⟨_, _, hfalse, _⟩ | ⟨k, hk1, hk8, rfl, rfl, hkr, hcl⟩

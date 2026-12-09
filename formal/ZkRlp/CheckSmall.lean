@@ -45,6 +45,7 @@ theorem number_loop_spec (b : Slice Std.U8) (stop : Std.Usize) (hstop : stop.val
     · have hlt' : k.val < stop.val := by simpa [UScalar.lt_equiv] using hlt
       simp only [hlt, if_true]
       have hbytes : Bytes (bs b.val) := bs_bytes b.val
+      have hbb : b.val.length = b.length := rfl
       have hmlt : m.val < 256 ^ (k.val - j0) := by
         rw [hm]
         have := val_lt (l := ((bs b.val).drop j0).take (k.val - j0)) (fun d hd => hbytes d (List.mem_of_mem_drop (List.mem_of_mem_take hd)))
