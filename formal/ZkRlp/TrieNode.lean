@@ -153,6 +153,7 @@ theorem shared_outer_spec (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (idxs : 
     unfold trie.node_loop0.body
     by_cases hA : ag = true
     · simp only [hA, if_true]
+      have hds : depth.val + sh.val ≤ Std.Usize.max := by omega
       step as ⟨i, hi⟩
       try simp only [alloc.vec.Vec.index_slice_index]
       refine WP.spec_bind (alloc.vec.Vec.index_usize_spec idxs 0#usize (by simpa using hlen0)) ?_
