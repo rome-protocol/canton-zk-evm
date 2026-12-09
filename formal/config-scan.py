@@ -11,8 +11,8 @@ debug_assert*), the target (target_*, size_of, align_of, offset_of, native byte 
 option_env!, file!, line!, column!, module_path!) or another file (include*!), and no catching of a panic (the node unwinds, the guest does not).
 
 A file of guest/frames-proved/ (the crate that holds only the proved files) is also refused when it has a `macro_rules`, an array length that is not an integer literal,
-a const generic parameter, a block as a generic argument, a const item whose value is not an integer literal (or a constructor of an array of them), or a generic
-argument that names a constant (a name written like one, such as `LEN` or `usize::BITS`): so a const generic argument is an integer literal, and no named
+a const generic parameter, a block as a generic argument, a const item whose value is not an integer literal (or its own type's constructor over an array of them, with no call), or a generic
+argument that names a constant (the name of a const item of the file, whatever it is written like, or a name written like one, such as `LEN` or `usize::BITS`): so a const generic argument is an integer literal, and no named
 constant is computed by the type checker.
 
 Scope: this reads the one file it is given. It does not read the other files that are compiled together with it in the builds that run it, and it does not
@@ -115,11 +115,35 @@ def const_item_value(toks, i):
     return out
 
 
+def const_item_type(toks, i):
+    """toks[i] is `const` of an item (`const NAME: TYPE = VALUE;`): the tokens of TYPE."""
+    j, out = i + 3, []
+    while j < len(toks) and toks[j][0] not in ("=", ";"):
+        out.append(toks[j][0])
+        j += 1
+    return out
+
+
+def literal_value(typ, value):
+    """The value of a const item is one integer literal, or `T([lit, lit, ...])` where T is the item's own type (a tuple struct over an array of integer literals)."""
+    if len(value) == 1:
+        return LIT.match(value[0]) is not None
+    if len(typ) != 1 or len(value) < 5 or value[:3] != [typ[0], "(", "["] or value[-2:] != ["]", ")"]:
+        return False
+    items = value[3:-2]
+    if items and items[-1] == ",":  # a trailing comma
+        items = items[:-1]
+    return len(items) > 0 and all(LIT.match(t) for t in items[0::2]) and all(t == "," for t in items[1::2]) and len(items) % 2 == 1
+
+
 def strict(toks, name):
     """The refusals of the proved crate's files: macro_rules, an array length that is not an integer literal, a const generic parameter, a block as a generic argument,
     a const item whose value is not an integer literal and a generic argument that names a constant."""
     bad = []
     stack = []  # the open brackets: (bracket, line)
+    # the name of every const item of the file, whatever it is written like (`N`, `L8`, `len`): none is a generic argument
+    const_names = {toks[i + 1][0] for i in range(len(toks) - 2)
+                   if toks[i][0] == "const" and toks[i + 2][0] == ":" and toks[i + 1][0] not in ("fn", "unsafe", "extern") and not (i > 0 and toks[i - 1][0] in ("<", ","))}
     for i, (tok, ln, _) in enumerate(toks):
         if tok == "macro_rules":
             bad.append(f"{name}:{ln}: `macro_rules` is not allowed in the proved crate: the translation expands macros the reader does not see")
@@ -145,26 +169,19 @@ def strict(toks, name):
             bad.append(f"{name}:{ln}: a const generic parameter is not allowed in the proved crate: the type checker computes what it is used for")
         if tok == "<" and i + 1 < len(toks) and toks[i + 1][0] == "{":
             bad.append(f"{name}:{ln}: a block as a generic argument is not allowed in the proved crate: the type checker computes it")
-        # a const item: its value is an integer literal, or the constructor of a tuple struct over an array of them (`U256([0, 0, 0, 0])`), nothing computed
+        # a const item: its value is one integer literal, or the constructor of its own type over an array of integer literals (`U256([0, 0, 0, 0])`), nothing else:
+        # no call (a const fn is run by the type checker), no operator, no cast, no path
         if tok == "const" and i + 2 < len(toks) and toks[i + 2][0] == ":" and toks[i + 1][0] not in ("fn", "unsafe", "extern") and not (i > 0 and toks[i - 1][0] in ("<", ",")):
             value = const_item_value(toks, i)
-            if value is not None:
-                ok = len(value) > 0
-                for k, v in enumerate(value):
-                    if LIT.match(v) or v in ("(", ")", "[", "]", ","):
-                        continue
-                    if re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", v) and k + 1 < len(value) and value[k + 1] == "(" and (k == 0 or value[k - 1] in ("(", "[", ",")):
-                        continue
-                    ok = False
-                if not ok:
-                    bad.append(f"{name}:{ln}: the value of the const `{toks[i + 1][0]}` must be an integer literal (or a tuple struct over an array of them), not `{' '.join(value)}`: "
-                               "a named constant is never computed in the proved crate")
+            if value is not None and not literal_value(const_item_type(toks, i), value):
+                bad.append(f"{name}:{ln}: the value of the const `{toks[i + 1][0]}` must be an integer literal, or its own type's constructor over an array of them, not `{' '.join(value)}`: "
+                           "a named constant is never computed in the proved crate")
         # a generic argument list, after `::` or after a type name: no name written like a constant (`LEN`, `usize::BITS`): a const generic argument is an integer literal
         if tok == "<" and i > 0 and ((toks[i - 1][0] == ":" and i > 1 and toks[i - 2][0] == ":") or CAMEL.match(toks[i - 1][0])):
             end = generic_args(toks, i)
             if end > 0:
                 for t, tl, _ in toks[i + 1:end]:
-                    if const_like(t):
+                    if const_like(t) or t in const_names:
                         bad.append(f"{name}:{tl}: the generic argument `{t}` names a constant: a const generic argument must be an integer literal in the proved crate")
     return bad
 
