@@ -97,3 +97,134 @@ fn every_ml_dsa_65_claim_of_the_vector_file() {
 fn every_ml_dsa_87_claim_of_the_vector_file() {
     replay_claims(include_str!("../../guest/frames/vectors/claims87.json"), 20);
 }
+
+// ---- decode, static rules, fees and activation of frames.json through the node ----
+
+use alloy_eips::eip2718::{Decodable2718, Encodable2718};
+use ostia_node::{FrameTxError, OstiaTx};
+use reth_codecs::Compact;
+
+#[test]
+fn every_decode_row_of_the_vector_file_through_the_envelope_the_transaction_and_the_database_row() {
+    let frames = doc(include_str!("../../guest/frames/vectors/frames.json"));
+    let rows = frames["decode"].as_array().unwrap();
+    assert!(rows.len() >= 40);
+    let (mut good, mut bad) = (0, 0);
+    for row in rows {
+        let name = row["name"].as_str().unwrap();
+        let raw = unhex(row["tx"].as_str().unwrap());
+        let by_envelope = OstiaTx::decode_2718(&mut raw.as_slice());
+        let by_type = FrameTransaction::from_envelope_bytes(Bytes::from(raw.clone()));
+        match row["error"].as_str() {
+            // The core crate's own error, by its own name.
+            Some(error) => {
+                bad += 1;
+                match by_type {
+                    Err(FrameTxError::Decode(e)) => assert_eq!(format!("{e:?}"), error, "{name}"),
+                    other => panic!("{name}: expected the decode error {error}, got {other:?}"),
+                }
+                assert!(by_envelope.is_err(), "{name}: the envelope refuses it too");
+            }
+            None => {
+                good += 1;
+                // A row the core decodes: the node's transaction and envelope hold it, and give the same bytes back, in the EIP-2718 form and in the database row.
+                let tx = by_type.unwrap_or_else(|e| panic!("{name}: {e}"));
+                let envelope = by_envelope.unwrap_or_else(|e| panic!("{name}: {e}"));
+                assert_eq!(tx.as_bytes().as_ref(), raw.as_slice(), "{name}");
+                assert_eq!(envelope.encoded_2718(), raw, "{name}");
+                let mut row_bytes = Vec::new();
+                let len = envelope.to_compact(&mut row_bytes);
+                let (back, rest) = OstiaTx::from_compact(&row_bytes, len);
+                assert!(rest.is_empty(), "{name}");
+                assert_eq!(back.encoded_2718(), raw, "{name}: the database row gives the transaction back");
+            }
+        }
+    }
+    assert!(good >= 1 && bad >= 30, "{good} good rows, {bad} refused rows");
+}
+
+fn rule_names(frames: &Value) -> Vec<String> {
+    ["static", "fees"].iter().flat_map(|k| frames[k].as_array().unwrap().iter().filter_map(|r| r["expect"]["error"].as_str().map(str::to_string))).collect()
+}
+
+/// A transaction of the file through the node's handler, with a sender at the transaction's own nonce that can pay: the handler's error, as text, or `None`.
+fn through_the_handler(raw: &[u8], base_fee: u64) -> Option<String> {
+    let tx = FrameTransaction::from_envelope_bytes(Bytes::from(raw.to_vec())).unwrap();
+    let sender = AccountInfo { balance: alloy_primitives::U256::from(1_000_000_000_000_000_000u128), nonce: tx.with_fields(|t| t.nonce), ..Default::default() };
+    let mut evm = evm_full(&factory(), T, base_fee, &[(SENDER, sender), (COINBASE, eoa(0))]);
+    let envelope = ostia_node::exec::OstiaEnvelope::Frame(tx);
+    evm.transact(&alloy_consensus::transaction::Recovered::new_unchecked(envelope, SENDER)).err().map(rule_text)
+}
+
+#[test]
+fn every_static_row_of_the_vector_file_through_the_handler_names_its_rule() {
+    let frames = doc(include_str!("../../guest/frames/vectors/frames.json"));
+    let names = rule_names(&frames);
+    let rows = frames["static"].as_array().unwrap();
+    assert!(rows.len() >= 40);
+    let (mut refused, mut passed) = (0, 0);
+    for row in rows {
+        let name = row["name"].as_str().unwrap();
+        let got = through_the_handler(&unhex(row["tx"].as_str().unwrap()), BASE_FEE);
+        match row["expect"]["error"].as_str() {
+            Some(error) => {
+                refused += 1;
+                assert_eq!(got.as_deref(), Some(error), "{name}: the handler refuses it with the rule's name");
+            }
+            None => {
+                passed += 1;
+                // The static rules accept it; the transaction may still fail later (its proof is not the one of a real key), but not at a rule of this file.
+                assert!(got.as_deref().is_none_or(|text| !names.iter().any(|n| n == text)), "{name}: the static rules accept it, got {got:?}");
+            }
+        }
+    }
+    assert!(refused >= 30 && passed >= 3, "{refused} refused, {passed} accepted");
+}
+
+#[test]
+fn every_fee_row_of_the_vector_file_through_the_handler_names_its_rule() {
+    let frames = doc(include_str!("../../guest/frames/vectors/frames.json"));
+    let names = rule_names(&frames);
+    let rows = frames["fees"].as_array().unwrap();
+    assert!(rows.len() >= 9);
+    for row in rows {
+        let name = row["name"].as_str().unwrap();
+        let base_fee = u64::from_str_radix(row["baseFee"].as_str().unwrap().trim_start_matches("0x"), 16).unwrap();
+        let got = through_the_handler(&unhex(row["tx"].as_str().unwrap()), base_fee);
+        match row["expect"]["error"].as_str() {
+            Some(error) => assert_eq!(got.as_deref(), Some(error), "{name}"),
+            None => assert!(got.as_deref().is_none_or(|text| !names.iter().any(|n| n == text)), "{name}: the fee rules accept it, got {got:?}"),
+        }
+    }
+}
+
+#[test]
+fn every_activation_row_of_the_vector_file_through_the_registry_and_the_precompile_provider() {
+    let frames = doc(include_str!("../../guest/frames/vectors/frames.json"));
+    let rows = frames["activation"].as_array().unwrap();
+    assert!(rows.len() >= 3);
+    let key = key65(1);
+    let raw = signed(&key, vec![verify(), call(APP, 100_000)], 1);
+    for row in rows {
+        let name = row["name"].as_str().unwrap();
+        let entries = row["entries"].as_array().unwrap();
+        let mut settings = ostia_frames::Settings { len: entries.len(), entries: [ostia_frames::RuleEntry { rev: 0, time: 0, mldsa65_gas: 0, mldsa87_gas: 0 }; ostia_frames::MAX_RULE_SETS] };
+        for (i, e) in entries.iter().enumerate() {
+            settings.entries[i] = ostia_frames::RuleEntry { rev: e[0].as_u64().unwrap() as u32, time: e[1].as_u64().unwrap(), mldsa65_gas: 66_200, mldsa87_gas: 112_600 };
+        }
+        let factory = ostia_node::FrameEvmFactory::new(Some(mldsa_settings())).with_frames(Some(settings));
+        for at in row["at"].as_array().unwrap() {
+            let time = at[0].as_u64().unwrap();
+            let active = !at[1].is_null();
+            let mut evm = evm_at_with(&factory, time, &world65(&key, &[]));
+            // The precompile provider: the claim-only verifier addresses are there exactly when a rule set is.
+            for verifier in [ostia_frames::MLDSA65_VERIFIER, ostia_frames::MLDSA87_VERIFIER] {
+                assert_eq!(evm.precompiles().contains(&Address::new(verifier)), active, "{name} at {time}");
+            }
+            // The registry: the type is refused before the first rule set and handled from it.
+            let result = run(&mut evm, raw.clone());
+            let refused = matches!(result, Err(evm2::registry::HandlerError::UnsupportedTransactionType(6)));
+            assert_eq!(refused, !active, "{name} at {time}: {:?}", result.map(|r| statuses(&r.ext)));
+        }
+    }
+}

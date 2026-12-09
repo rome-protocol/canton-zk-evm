@@ -62,13 +62,18 @@ pub fn evm_at(time: u64, accounts: &[(Address, AccountInfo)]) -> Evm<'static, Os
 
 /// The same with the given factory.
 pub fn evm_at_with(f: &FrameEvmFactory, time: u64, accounts: &[(Address, AccountInfo)]) -> Evm<'static, OstiaTypes> {
+    evm_full(f, time, BASE_FEE, accounts)
+}
+
+/// The same with the given base fee.
+pub fn evm_full(f: &FrameEvmFactory, time: u64, base_fee: u64, accounts: &[(Address, AccountInfo)]) -> Evm<'static, OstiaTypes> {
     let mut db = InMemoryDB::default();
     for (address, info) in accounts {
         db.insert_account_info(address, info.clone());
     }
     let mut block = BlockEnv::<OstiaTypes>::default();
     block.timestamp = U256::from(time);
-    block.basefee = U256::from(BASE_FEE);
+    block.basefee = U256::from(base_fee);
     block.beneficiary = COINBASE;
     block.gas_limit = U256::from(30_000_000u64);
     let mut version = Version::new(SpecId::OSAKA);
