@@ -40,11 +40,12 @@ pub fn hex_bytes(v: &Value) -> Vec<u8> {
 
 pub fn quantity(v: &Value) -> U256 {
     let s = v.as_str().unwrap_or_else(|| panic!("a quantity, got {v}"));
-    let digits = s.trim_start_matches("0x");
-    if digits.is_empty() {
-        return U256::ZERO;
+    // The specs' fixtures write a quantity as 0x-hex, and a few (a balance) as plain decimal.
+    match s.strip_prefix("0x") {
+        Some("") => U256::ZERO,
+        Some(digits) => U256::from_str_radix(digits, 16).unwrap_or_else(|e| panic!("quantity {s:?}: {e}")),
+        None => U256::from_str_radix(s, 10).unwrap_or_else(|e| panic!("quantity {s:?}: {e}")),
     }
-    U256::from_str_radix(digits, 16).unwrap_or_else(|e| panic!("quantity {s:?}: {e}"))
 }
 
 pub fn q64(v: &Value) -> u64 {
@@ -352,6 +353,14 @@ pub fn rules_for(exception: &str) -> Option<&'static [&'static str]> {
         "TransactionException.TYPE_6_INVALID_FRAME_FORMAT" => Some(FORMAT),
         "TransactionException.TYPE_6_INVALID_FRAME_EXECUTION" => Some(EXECUTION),
         _ => None,
+    }
+}
+
+/// The cases a run is limited to: ids that contain `FRAMES_FILTER`, when it is set.
+pub fn selected(id: &str) -> bool {
+    match std::env::var("FRAMES_FILTER") {
+        Ok(f) if !f.is_empty() => id.contains(&f),
+        _ => true,
     }
 }
 

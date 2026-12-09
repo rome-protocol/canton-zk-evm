@@ -169,6 +169,11 @@ fn replay_state(c: &StateCase, t: &mut Tally) {
         }
         Expect::Invalid { .. } => (pre_root, EMPTY_ROOT_HASH, 0, Bloom::ZERO),
     };
+    // A blob transaction's blobs are the block's blob gas.
+    let blob_gas = match (&c.expect, &tx) {
+        (Expect::Valid { .. }, OstiaTx::Eth(t)) => alloy_consensus::Transaction::blob_versioned_hashes(t).map_or(0, |h| h.len() as u64) * 131_072,
+        _ => 0,
+    };
     let header = Header {
         parent_hash: parent.hash_slow(),
         ommers_hash: EMPTY_OMMER_ROOT_HASH,
@@ -185,7 +190,7 @@ fn replay_state(c: &StateCase, t: &mut Tally) {
         mix_hash: c.env.random,
         base_fee_per_gas: Some(c.env.base_fee),
         withdrawals_root: Some(EMPTY_ROOT_HASH),
-        blob_gas_used: Some(0),
+        blob_gas_used: Some(blob_gas),
         excess_blob_gas: Some(c.env.excess_blob_gas),
         parent_beacon_block_root: Some(B256::ZERO),
         requests_hash: Some(EMPTY_REQUESTS_HASH),
@@ -220,9 +225,10 @@ fn the_fixtures_replay_in_the_guest() {
     for dir in dirs {
         for case in load_dir(&dir) {
             match case {
-                Case::Chain(c) => replay_chain(&c, &mut t),
-                Case::State(c) => replay_state(&c, &mut t),
+                Case::Chain(c) if selected(&c.id) => replay_chain(&c, &mut t),
+                Case::State(c) if selected(&c.id) => replay_state(&c, &mut t),
                 Case::Skipped { id, why } => t.skip(&id, why),
+                _ => {}
             }
         }
     }
