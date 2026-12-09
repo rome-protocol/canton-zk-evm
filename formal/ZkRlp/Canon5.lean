@@ -308,7 +308,9 @@ theorem is_canonical_spec (b : Slice Std.U8) :
         have := usize_max_big
         simp
         omega
-      step as ⟨ends, hends⟩
+      try dsimp only
+      refine WP.spec_bind (alloc.vec.Vec.push_spec (alloc.vec.Vec.new Std.Usize) (Slice.len b) hnew) ?_
+      intro ends hends
       have hv : ends.val.map (·.val) = [b.length] := by simp [hends, Slice.len_val]
       refine is_canonical_loop_spec b _ ends 0#usize (canInv_true ends 0#usize [b.length] hv ?_ (by simp) ?_)
       · refine ⟨by simp, by omega, trivial⟩
