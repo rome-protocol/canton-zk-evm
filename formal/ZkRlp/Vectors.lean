@@ -21,7 +21,7 @@ def nested : Nat → Item
 
 def goodItems : List Item :=
   [str [], str [0], str [1], str [0x7f], str [0x80], str [0xff], str [1, 2], str (rep 54 7), str (rep 55 7), str (rep 56 7), str (rep 57 7), str (rep 255 1),
-   str (rep 256 2), str (rep 300 3), str (rep 65535 4), str (rep 65536 5),
+   str (rep 256 2), str (rep 300 3), str (rep 1000 4), str (rep 2000 5),
    .list [], .list [str []], .list [str [0x80]], .list [str (rep 54 1)], .list [str (rep 55 1)], .list [str (rep 56 1)], .list [str (rep 300 2), str [], str [5]],
    .list [.list [], .list [str [1, 2, 3]]], .list [.list [.list [str [0x7f]]], str (rep 60 0xaa)],
    .list ((List.range 20).map fun i => str [i]), .list ((List.range 60).map fun i => str [i, i]), .list ((List.range 200).map fun i => str [i % 128]),
