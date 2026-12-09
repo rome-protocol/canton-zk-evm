@@ -156,8 +156,7 @@ theorem ordered_root_main {K : Type} {KI : Keccak K} {kc : List Nat → List Nat
       · exact absurd (hb.mp hbb) hge
     simp only [hbf, Bool.false_eq_true, if_false]
     step with (ordered_loop_spec spans (alloc.vec.Vec.new (alloc.vec.Vec Std.U8)) (alloc.vec.Vec.new Std.Usize) 0#usize
-      (by simp) (by simp) (by simp) (by simp)) as ⟨res, hres1, hres2, hres3⟩
-    obtain ⟨keys, all⟩ := res
+      (by simp) (by simp) (by simp) (by simp)) as ⟨keys, all, hres1, hres2, hres3⟩
     try simp only at hres1 hres2 hres3
     -- the environment of the trie code
     let VF : Nat → List Nat := fun i => ((spanVals data spans)[i]?).getD []
