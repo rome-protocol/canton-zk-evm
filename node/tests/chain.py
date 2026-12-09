@@ -14,9 +14,15 @@
   frame-block <state> <time> <n>  one block at exactly that time holding the fixture's ML-DSA-65 send (a type 0x06 transaction, tests/frame-send.json) through the same
                                   calls as `build`. n is how many transactions the block must hold: 0 before the rule set's time (the node leaves the type out), 1 from it. With 1
                                   the RPC's transaction, receipt and block are checked against the fixture, and so are the sender's nonce and the app's storage.
-  pool-check <state>              the node's pool takes a type 2 transaction of the funded key (eth_sendRawTransaction answers its hash, and the transaction is pending), and
-                                  refuses the fixture's type 0x06 transaction (its bytes are not a pooled transaction) with an error.
-  frame-check                     the same RPC checks again at the latest block, which is where the node reads the transaction and its receipt from the database.
+  pool-check <state>              the node's pool takes a type 2 transaction of the funded key (eth_sendRawTransaction answers its hash, and the transaction is pending).
+  pool-refuse                     the node's pool refuses the fixture's pool send (a type 0x06 transaction) with an error that says the type is not active: the head is before
+                                  the rule set's time.
+  pool-block <state> <time>       from the rule set's time: the pool takes the fixture's pool send through eth_sendRawTransaction (the answer is the EIP's transaction hash, and the
+                                  transaction is pending, with the type 0x6 and its sender), refuses a copy of it with a broken proof and one at a later nonce, and the node's payload
+                                  builder (engine_forkchoiceUpdatedV3 with attributes at that time, engine_getPayloadV5) builds a block that holds it; the block is imported
+                                  (engine_newPayloadV4) and made the head, the pool no longer holds the transaction, and the RPC's transaction, receipt and block are as expected.
+  frame-check [pool]              the same RPC checks again at the latest block, which is where the node reads the transaction and its receipt from the database. With `pool`, for
+                                  the pool send.
   call <block> <calldata-hex>     eth_call of the probe at a block ('latest' or a number); prints the four words as hex, one per line.
   vectors <file> active|active87|inactive
                                   replays a vectors file (the core crate's) through the probe at the latest block. active: every vector of 0x12 and 0x13 gives its
@@ -66,9 +72,10 @@ def genesis(state: Path) -> None:
     chain = json.loads((ROOT / "network" / "genesis.json").read_text())
     chain["alloc"][account.address.lower().removeprefix("0x")] = {"balance": hex(10 * 10**18)}
     chain["alloc"][PROBE.removeprefix("0x")] = {"balance": "0x0", "nonce": "0x1", "code": "0x" + probe.code().hex()}
-    for address, fixture_account in FIXTURE["alloc"].items():
-        assert address not in chain["alloc"], f"{address} is in the chain's genesis already"
-        chain["alloc"][address] = fixture_account
+    for send in (FIXTURE, FIXTURE["pool"]):
+        for address, fixture_account in send["alloc"].items():
+            assert address not in chain["alloc"], f"{address} is in the chain's genesis already"
+            chain["alloc"][address] = fixture_account
     (state / "genesis.json").write_text(json.dumps(chain, indent=2))
     print(f"funded {account.address}; the probe is at {PROBE}")
 
@@ -151,17 +158,66 @@ def pool_check(state: Path) -> None:
     assert sent == "0x" + tx.hash.hex().removeprefix("0x"), f"eth_sendRawTransaction answered {sent}"
     pending = mb.rpc_http(HTTP, "eth_getTransactionByHash", [sent])
     assert pending is not None and pending["blockNumber"] is None and pending["type"] == "0x2", pending
+    print(f"ok: the pool took the type 2 transaction {sent}")
+
+
+def send_error(raw: str) -> str:
+    """The error eth_sendRawTransaction answers for these bytes (the helper exits on a JSON-RPC error, with its text)."""
     try:
-        mb.rpc_http(HTTP, "eth_sendRawTransaction", [FIXTURE["raw"]])
-    except SystemExit as e:  # the helper exits on a JSON-RPC error
-        print(f"ok: the pool took the type 2 transaction {sent} and refused the type 0x06 one: {str(e)[:120]}")
-        return
-    raise AssertionError("the pool took a type 0x06 transaction")
+        mb.rpc_http(HTTP, "eth_sendRawTransaction", [raw])
+    except SystemExit as e:
+        return str(e)
+    raise AssertionError("the pool took the transaction")
 
 
-def frame_check() -> None:
-    """What the RPC says about the fixture's transaction, which must be in the chain."""
-    f, e = FIXTURE, FIXTURE["expect"]
+def pool_refuse() -> None:
+    error = send_error(FIXTURE["pool"]["raw"])
+    assert "not active" in error, error
+    assert mb.rpc_http(HTTP, "eth_getTransactionByHash", [FIXTURE["pool"]["txHash"]]) is None
+    print(f"ok: the pool refused the type 0x06 transaction before the rule set's time: {error[:120]}")
+
+
+def pool_block(state: Path, time: int) -> None:
+    p = FIXTURE["pool"]
+    jwt = bytes.fromhex((state / "reth" / "jwt.hex").read_text().strip())
+    # A copy whose signature is broken is refused at its claim, before any state is read; a copy at the nonce after is refused as a second pending transaction.
+    error = send_error(p["forgedRaw"])
+    assert "claim" in error, error
+    error = send_error(p["laterNonceRaw"])
+    assert "nonce" in error, error
+    assert mb.rpc_http(HTTP, "eth_getTransactionByHash", [p["txHash"]]) is None, "a refused transaction is in the pool"
+    sent = mb.rpc_http(HTTP, "eth_sendRawTransaction", [p["raw"]])
+    assert sent == p["txHash"], f"eth_sendRawTransaction answered {sent}, the EIP's hash is {p['txHash']}"
+    pending = mb.rpc_http(HTTP, "eth_getTransactionByHash", [sent])
+    assert pending is not None and pending["blockNumber"] is None and pending["type"] == "0x6" and pending["from"].lower() == p["sender"].lower(), pending
+    # The payload builder: a forkchoice update with attributes starts the job, and the payload it resolves to holds the pool's transaction.
+    parent = mb.rpc_http(HTTP, "eth_getBlockByNumber", ["latest", False])
+    assert int(parent["timestamp"], 16) < time, "a block's time must be above its parent's"
+    head = parent["hash"]
+    attributes = {"timestamp": hex(time), "prevRandao": mb.ZERO32, "suggestedFeeRecipient": "0x" + "00" * 20, "withdrawals": [], "parentBeaconBlockRoot": mb.ZERO32}
+    fcu = mb.rpc_http(ENGINE, "engine_forkchoiceUpdatedV3", [{"headBlockHash": head, "safeBlockHash": head, "finalizedBlockHash": head}, attributes], jwt)
+    assert fcu["payloadStatus"]["status"] == "VALID" and fcu["payloadId"], fcu
+    envelope = mb.rpc_http(ENGINE, "engine_getPayloadV5", [fcu["payloadId"]], jwt)
+    payload = envelope["executionPayload"]
+    assert [t for t in payload["transactions"]] == [p["raw"]], f"the built block holds {len(payload['transactions'])} transaction(s), not the pool's send"
+    assert int(payload["timestamp"], 16) == time
+    status = mb.rpc_http(ENGINE, "engine_newPayloadV4", [payload, [], mb.ZERO32, envelope["executionRequests"]], jwt)
+    assert status["status"] == "VALID", status
+    block_hash = payload["blockHash"]
+    fcu = mb.rpc_http(ENGINE, "engine_forkchoiceUpdatedV3", [{"headBlockHash": block_hash, "safeBlockHash": block_hash, "finalizedBlockHash": block_hash}, None], jwt)
+    assert fcu["payloadStatus"]["status"] == "VALID", fcu
+    frame_check("pool")
+    # The pool has dropped it: it is in a block now.
+    content = mb.rpc_ws("txpool_content", [])
+    held = [t for by_nonce in content["pending"].values() for t in by_nonce.values()] + [t for by_nonce in content["queued"].values() for t in by_nonce.values()]
+    assert p["txHash"] not in [t["hash"] for t in held], "the pool still holds the included transaction"
+    print(f"ok: the pool took {sent}, the payload builder built block {int(payload['blockNumber'], 16)} at time {time} with it")
+
+
+def frame_check(which: str = "first") -> None:
+    """What the RPC says about the fixture's transaction (or the pool send's), which must be in the chain."""
+    f = FIXTURE["pool"] if which == "pool" else FIXTURE
+    e = f["expect"]
     sender = f["sender"]
     receipt = mb.rpc_http(HTTP, "eth_getTransactionReceipt", [f["txHash"]])
     assert receipt is not None, "the transaction has no receipt"
@@ -269,8 +325,12 @@ if __name__ == "__main__":
         frame_block(Path(a[1]), int(a[2]), int(a[3]))
     elif a[:1] == ["pool-check"]:
         pool_check(Path(a[1]))
+    elif a[:1] == ["pool-refuse"]:
+        pool_refuse()
+    elif a[:1] == ["pool-block"]:
+        pool_block(Path(a[1]), int(a[2]))
     elif a[:1] == ["frame-check"]:
-        frame_check()
+        frame_check(*a[1:2])
     elif a[:1] == ["drop-key"]:
         drop_key(Path(a[1]), a[2])
     elif a[:1] == ["build"]:

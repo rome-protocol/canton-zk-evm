@@ -27,15 +27,26 @@ fn hex(b: &[u8]) -> String {
     format!("0x{}", b.iter().map(|x| format!("{x:02x}")).collect::<String>())
 }
 
-fn make() -> serde_json::Value {
+/// The second account of the fixture: the send the chain test offers to the pool (the first goes into a block through the builder's own call).
+const POOL_SENDER: alloy_primitives::Address = alloy_primitives::Address::new([0x55; 20]);
+const POOL_APP: alloy_primitives::Address = alloy_primitives::Address::new([0x66; 20]);
+
+/// One send: an ML-DSA-65 transaction from `sender` through the test account to `app`, run by the node's own block executor over the accounts it needs.
+fn send(sender: alloy_primitives::Address, app: alloy_primitives::Address) -> serde_json::Value {
     let key = key65(1);
-    let raw = signed_with_fee(&key, vec![verify(), call(APP, 100_000)], 1, MAX_FEE, |_, sig| sig);
+    let raw = signed_from(sender, &key, vec![verify(), call(app, 100_000)], 1, MAX_FEE, |_, sig| sig);
+    // The same send with one byte of the signature changed, and at the nonce after: the pool must refuse each.
+    let forged = signed_from(sender, &key, vec![verify(), call(app, 100_000)], 1, MAX_FEE, |_, mut sig| {
+        sig[10] ^= 1;
+        sig
+    });
+    let later_nonce = signed_from(sender, &key, vec![verify(), call(app, 100_000)], 2, MAX_FEE, |_, sig| sig);
     let tx = FrameTransaction::from_envelope_bytes(Bytes::from(raw.clone())).unwrap();
     let account_code = test_account_code(key.verifier(), key.key_hash());
 
     // The block, through the node's own executor, at the base fee the test uses (the gas does not depend on it).
     let mut db = InMemoryDB::default();
-    for (address, info) in world65(&key, &[]) {
+    for (address, info) in [(sender, code_account(&account_code, 1_000_000_000_000_000_000, 1)), (COINBASE, eoa(0)), (app, code_account(STORE, 0, 1))] {
         db.insert_account_info(&address, info);
     }
     let spec = ChainSpecBuilder::mainnet().chain(Chain::from_id(CHAIN_ID)).osaka_activated().build();
@@ -64,24 +75,23 @@ fn make() -> serde_json::Value {
     };
     let mut executor = config.block_executor_factory().create_executor(evm, ctx);
     executor.apply_pre_execution_changes().unwrap();
-    executor.execute_transaction(Recovered::new_unchecked(OstiaTx::Frame(tx.clone()), SENDER)).unwrap();
+    executor.execute_transaction(Recovered::new_unchecked(OstiaTx::Frame(tx.clone()), sender)).unwrap();
     let output = executor.finish().unwrap();
     let OstiaReceipt::Frame(receipt) = &output.receipts[0] else { panic!("a frame receipt") };
     let payload = receipt.payload();
     assert!(receipt.all_succeeded() && payload.frame_receipts.iter().all(|f| f.status == 1), "the send succeeds in every frame");
 
     serde_json::json!({
-        "about": "The chain test's frame step: an ML-DSA-65 send through the test account. Made by node/tests/chain_fixture.rs (OSTIA_WRITE_FIXTURE=1); the numbers are the node's own block executor's.",
-        "chainId": CHAIN_ID,
-        "sender": hex(SENDER.as_slice()),
-        "app": hex(APP.as_slice()),
+        "sender": hex(sender.as_slice()),
+        "app": hex(app.as_slice()),
         "alloc": {
-            hex(SENDER.as_slice()).trim_start_matches("0x"): { "balance": "0xde0b6b3a7640000", "nonce": "0x1", "code": hex(&account_code) },
-            hex(APP.as_slice()).trim_start_matches("0x"): { "balance": "0x0", "nonce": "0x1", "code": hex(STORE) },
+            hex(sender.as_slice()).trim_start_matches("0x"): { "balance": "0xde0b6b3a7640000", "nonce": "0x1", "code": hex(&account_code) },
+            hex(app.as_slice()).trim_start_matches("0x"): { "balance": "0x0", "nonce": "0x1", "code": hex(STORE) },
         },
-        "rule": { "rev": 1, "mldsa65Gas": 66_200, "mldsa87Gas": 112_600 },
         "raw": hex(&raw),
         "txHash": hex(tx.tx_hash().as_slice()),
+        "forgedRaw": hex(&forged),
+        "laterNonceRaw": hex(&later_nonce),
         "expect": {
             "frameStatuses": payload.frame_receipts.iter().map(|f| f.status).collect::<Vec<_>>(),
             "frameGasExecution": payload.frame_receipts.iter().map(|f| f.gas_used.execution).collect::<Vec<_>>(),
@@ -92,6 +102,16 @@ fn make() -> serde_json::Value {
             "receiptStatus": u8::from(receipt.all_succeeded()),
         }
     })
+}
+
+fn make() -> serde_json::Value {
+    let mut first = send(SENDER, APP);
+    let object = first.as_object_mut().unwrap();
+    object.insert("about".into(), "The chain test's frame step: an ML-DSA-65 send through the test account, once into a block through the builder's call and once through the node's pool and payload builder (`pool`). Made by node/tests/chain_fixture.rs (OSTIA_WRITE_FIXTURE=1); the numbers are the node's own block executor's.".into());
+    object.insert("chainId".into(), CHAIN_ID.into());
+    object.insert("rule".into(), serde_json::json!({ "rev": 1, "mldsa65Gas": 66_200, "mldsa87Gas": 112_600 }));
+    object.insert("pool".into(), send(POOL_SENDER, POOL_APP));
+    first
 }
 
 #[test]

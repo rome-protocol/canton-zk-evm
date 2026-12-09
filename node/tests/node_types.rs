@@ -16,7 +16,7 @@ use common::*;
 use ostia_node::{
     node::{
         engine::{OstiaEngineTypes, OstiaEngineValidator},
-        pool::OstiaPooledTransaction,
+        pool::{OstiaPooledTransaction, OstiaPooledVariant},
         rpc::{rpc_receipt, OstiaRpcReceipt},
     },
     FrameTransaction, OstiaBlock, OstiaEvmConfig, OstiaNode, OstiaPrimitives, OstiaReceipt, OstiaTx,
@@ -213,18 +213,41 @@ fn the_payload_service_takes_a_subscription_and_builds_no_payload() {
 }
 
 #[test]
-fn the_pool_takes_the_stock_types_and_refuses_a_frame_transaction_by_its_encoding() {
+fn the_pool_takes_the_stock_types_as_it_always_did() {
     use reth_ethereum_primitives::PooledTransactionVariant;
     // A type 2 transaction: pooled, and back to the consensus form it came from.
     let OstiaTx::Eth(stock) = type_2() else { unreachable!() };
     let pooled_form = PooledTransactionVariant::try_from(stock.clone()).expect("a type 2 transaction has a pooled form");
-    let tx = Recovered::new_unchecked(pooled_form, OTHER);
+    let tx = Recovered::new_unchecked(OstiaPooledVariant::Eth(pooled_form), OTHER);
     let pooled = OstiaPooledTransaction::from_pooled(tx.clone());
     assert_eq!(pooled.sender(), OTHER);
-    assert_eq!(pooled.clone().into_consensus().into_inner(), OstiaTx::Eth(stock));
+    assert_eq!(pooled.clone().into_consensus().into_inner(), OstiaTx::Eth(stock.clone()));
     assert_eq!(pooled.clone().try_into_pooled().unwrap(), tx);
-    // What eth_sendRawTransaction decodes into: a frame transaction's bytes are not a pooled transaction.
+    // The raw bytes of a stock transaction decode as before.
+    let raw = alloy_eips::eip2718::Encodable2718::encoded_2718(&OstiaTx::Eth(stock));
+    assert!(matches!(OstiaPooledTransaction::decode_raw_transaction(&raw), Ok(OstiaPooledVariant::Eth(_))));
+}
+
+#[test]
+fn a_frame_transaction_has_a_pooled_form_which_eth_send_raw_transaction_decodes() {
     let frame = frame_tx();
-    assert!(OstiaPooledTransaction::decode_raw_transaction(frame.as_bytes()).is_err(), "a frame transaction is not decoded as a pooled one");
-    assert!(OstiaPooledTransaction::try_from_consensus(Recovered::new_unchecked(OstiaTx::Frame(frame), SENDER)).is_err(), "and has no pooled form");
+    // What eth_sendRawTransaction does: decode the pooled form from the bytes, recover the sender (a field), make the pool transaction.
+    let pooled = OstiaPooledTransaction::recover_raw_transaction(frame.as_bytes()).expect("a frame transaction is a pooled transaction");
+    assert_eq!(pooled.sender(), SENDER, "the sender is the field");
+    assert_eq!(pooled.ty(), 6);
+    assert_eq!(*pooled.hash(), frame.tx_hash(), "the pool's key is the EIP's transaction hash");
+    assert_eq!(pooled.encoded_length(), frame.as_bytes().len());
+    assert_eq!(pooled.encoded_2718_consensus().as_ref(), frame.as_bytes().as_ref());
+    // The cost the pool keeps is the most the transaction may take: max_fee and the frames' value.
+    assert_eq!(*pooled.cost(), frame.with_fields(|tx| U256::from_be_bytes(tx.max_fee.to_be_bytes())));
+    // Back to the consensus form and to the pooled one.
+    let back = pooled.clone().into_consensus();
+    assert!(matches!(back.inner(), OstiaTx::Frame(f) if f.tx_hash() == frame.tx_hash()));
+    assert_eq!(pooled.clone().try_into_pooled().unwrap().into_inner().encoded_2718(), frame.as_bytes().to_vec());
+    assert!(OstiaPooledTransaction::try_from_consensus(Recovered::new_unchecked(OstiaTx::Frame(frame.clone()), SENDER)).is_ok());
+    // Trailing bytes and a cut encoding are not a pooled transaction.
+    let mut longer = frame.as_bytes().to_vec();
+    longer.push(0);
+    assert!(OstiaPooledTransaction::decode_raw_transaction(&longer).is_err());
+    assert!(OstiaPooledTransaction::decode_raw_transaction(&frame.as_bytes()[..frame.as_bytes().len() - 1]).is_err());
 }

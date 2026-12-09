@@ -7,6 +7,7 @@
 //! transaction (`pool`) and the payload builder (`payload`).
 
 pub mod engine;
+pub mod frame_pool;
 pub mod payload;
 pub mod pool;
 pub mod rpc;

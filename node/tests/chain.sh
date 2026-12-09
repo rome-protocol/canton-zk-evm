@@ -2,7 +2,7 @@
 # The node image on a local chain, started only through network/reth/launch.sh (peer discovery off, no peers) and checked with network/reth/check.sh.
 # OSTIA_NODE_IMAGE names the image (a local tag or a digest); the script copies launch.sh's folder and gives the copy's PINS that image as RETH_IMAGE.
 #   1. the chain starts on the genesis without ostiaMlDsa, two blocks follow, and 0x12, 0x13 and 0x14 are plain accounts (a call succeeds and returns nothing);
-#   1b. the node's pool takes a type 2 transaction (eth_sendRawTransaction) and refuses a type 0x06 one: its bytes are not a pooled transaction;
+#   1b. the node's pool takes a type 2 transaction (eth_sendRawTransaction);
 #   2. the genesis gets ostiaMlDsa (time T) and the node restarts on the old data through launch.sh (CZE_PERSIST=1 CZE_RESUME=1): the head and the genesis
 #      hash are the same;
 #   3. a block at T-1: the three addresses are still plain accounts, in a call and in a transaction, and every vector's call costs what a call to 0x15 costs
@@ -18,6 +18,9 @@
 #      send (a type 0x06 transaction through the test account, tests/frame-send.json) holds no transaction; a block at TF holds it, and the RPC's transaction, receipt
 #      (type 0x6, the payer, the frames' own receipts, the cumulative gas the node's own executor gives) and block, the sender's nonce and the app's storage are as
 #      expected; the same after a restart, from the database.
+#   6c. the pool: before the rule set's time it refuses a type 0x06 send; from it the pool takes one through eth_sendRawTransaction (a broken signature and a second pending
+#      nonce are refused), the node's payload builder (a forkchoice update with attributes, engine_getPayloadV5) builds a block that holds it, and the RPC's transaction,
+#      receipt and block are as expected, the same after a restart.
 #   7. a genesis with a partial ostiaMlDsa, with time87 and no base87, with base87 and no time87, with time87 below time, or with an ostiaFrames rule set that lacks a
 #      key, stops the node at its start.
 # Every start goes through launch.sh and network/reth/check.sh, which fails unless the node runs with peer discovery off and no peers (the flags of the hard rule).
@@ -73,7 +76,7 @@ launch CZE_GENESIS_FILE="$STATE/genesis.json"
 chain build "$STATE" 100
 chain build "$STATE" 1000
 chain vectors "$VECTORS" inactive
-echo "--- 1b. the pool takes the stock types and refuses a type 0x06 transaction"
+echo "--- 1b. the pool takes a stock transaction"
 chain pool-check "$STATE"
 GEN=$(rpc eth_getBlockByNumber '"0x0",false' | jq -r .hash)
 HEAD=$(rpc eth_getBlockByNumber '"latest",false' | jq -r '.number + " " + .hash')
@@ -147,11 +150,16 @@ chain add-frames "$STATE/reth/genesis.json" "$TF"
 launch CZE_RESUME=1
 [ "$(rpc eth_getBlockByNumber '"0x0",false' | jq -r .hash)" = "$GEN" ] || fail "the genesis hash changed with ostiaFrames"
 [ "$(rpc eth_getBlockByNumber '"latest",false' | jq -r '.number + " " + .hash')" = "$HEAD6" ] || fail "the head changed with ostiaFrames"
+echo "--- 6c. the pool refuses the type before its time"
+chain pool-refuse
 chain frame-block "$STATE" $((TF - 1)) 0
 chain frame-block "$STATE" "$TF" 1
+echo "--- 6c. the pool takes a type 0x06 send and the payload builder builds a block with it"
+chain pool-block "$STATE" $((TF + 1))
 CZE_STATE_DIR=$STATE/reth "$WORK/repo/network/reth/stop.sh" --keep-data
 launch CZE_RESUME=1
 chain frame-check
+chain frame-check pool
 chain vectors "$VECTORS" active87
 
 # A genesis the node must refuse at its start: the file is edited, the node is started on it and must stop, naming the field (ostiaMlDsa unless a second argument says another).
