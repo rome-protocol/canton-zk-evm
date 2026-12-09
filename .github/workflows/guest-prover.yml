@@ -37,7 +37,7 @@ jobs:
       - name: ZisK's native build script needs an assembler
         run: sudo apt-get install -y --no-install-recommends nasm
         working-directory: .
-      - name: The ML-DSA precompiles are in the block's EVM from the chain config's time, and only then; the crate's vectors through the adapter (native test of the guest crate)
+      - name: The ML-DSA precompiles are in the block's EVM from the chain config's time, and only then; the crate's vectors through the adapter; frame transactions (the EVM's rules, each refusal by name, blocks with their witnesses and roots, blocks of types 0 to 4 against Ethereum's own configuration) (native tests of the guest crate)
         run: cargo test --locked -p guest-reth
       - name: No SIMD code of libcrux in the guest's native build (the single portable path, as in the node; the build scripts' output and the feature tree
         run: |
@@ -62,7 +62,7 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - name: Lint the prover scripts and the fixtures test
-        run: shellcheck prover/*.sh tests/libcrux_portable.sh tests/fixtures.sh tests/guest-repro.sh tests/zisk-artifacts.sh tests/prover_static.sh
+        run: shellcheck prover/*.sh tests/libcrux_portable.sh tests/fixtures.sh tests/guest-repro.sh tests/zisk-artifacts.sh tests/prover_static.sh tests/frames_zisk.sh
 
   fixtures:
     runs-on: ubuntu-latest

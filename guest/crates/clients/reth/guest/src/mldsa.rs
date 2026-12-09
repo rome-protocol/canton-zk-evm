@@ -6,23 +6,12 @@
 //! stock one (a plain, cold account), as in the node.
 //! Gas, output and the out-of-gas rule are all `ostia_mldsa::run`'s: nothing is decided here.
 
-use alloy_evm::{
-    eth::{EthEvm, EthEvmContext, EthEvmFactory},
-    precompiles::{DynPrecompile, PrecompileInput, PrecompilesMap},
-    Database, Evm, EvmEnv, EvmFactory,
-};
+use alloy_evm::precompiles::{DynPrecompile, PrecompileInput};
 use alloy_primitives::{Address, Bytes};
-use ostia_mldsa::{Error, Settings, ADDR_MLDSA44, ADDR_MLDSA65, ADDR_MLDSA87};
-use revm::{
-    context::BlockEnv,
-    context_interface::result::EVMError,
-    inspector::NoOpInspector,
-    precompile::{
-        PrecompileError, PrecompileHalt, PrecompileId, PrecompileOutput, PrecompileResult,
-    },
-    primitives::hardfork::SpecId,
-    Inspector,
-};
+use ostia_mldsa::{Error, Settings, ADDR_MLDSA44, ADDR_MLDSA65};
+use revm::precompile::{PrecompileError, PrecompileHalt, PrecompileId, PrecompileOutput, PrecompileResult};
+
+pub use crate::frame::factory::OstiaGuestFactory;
 
 /// One call of the precompile at `addr`: `ostia_mldsa::run`'s result as the EVM's.
 pub fn call(addr: u8, s: &Settings, data: &[u8], gas: u64, reservoir: u64) -> PrecompileResult {
@@ -34,7 +23,7 @@ pub fn call(addr: u8, s: &Settings, data: &[u8], gas: u64, reservoir: u64) -> Pr
     }
 }
 
-fn precompile(addr: u8, s: Settings) -> (Address, DynPrecompile) {
+pub(crate) fn precompile(addr: u8, s: Settings) -> (Address, DynPrecompile) {
     let name = match addr {
         ADDR_MLDSA44 => "ostia-mldsa44",
         ADDR_MLDSA65 => "ostia-mldsa65",
@@ -45,73 +34,13 @@ fn precompile(addr: u8, s: Settings) -> (Address, DynPrecompile) {
     (Address::with_last_byte(addr), DynPrecompile::new(id, f))
 }
 
-/// The stock Ethereum EVM factory plus 0x12 and 0x13 from the chain's `ostiaMlDsa.time` and 0x14 from its `time87`.
-#[derive(Debug, Clone, Default)]
-pub struct OstiaGuestFactory {
-    inner: EthEvmFactory,
-    settings: Option<Settings>,
-}
-
-impl OstiaGuestFactory {
-    pub fn new(settings: Option<Settings>) -> Self {
-        Self { inner: EthEvmFactory::default(), settings }
-    }
-
-    fn extend<E: Evm<Precompiles = PrecompilesMap>>(&self, evm: &mut E, block_time: BlockTime) {
-        if let Some(s) = self.settings {
-            let served = [ADDR_MLDSA44, ADDR_MLDSA65, ADDR_MLDSA87]
-                .into_iter()
-                .filter(|addr| ostia_mldsa::serves(*addr, Some(&s), block_time.0))
-                .map(|addr| precompile(addr, s));
-            evm.precompiles_mut().extend_precompiles(served);
-        }
-    }
-}
-
-/// A block time as u64; a time above u64 (not a real block) counts as the largest.
-struct BlockTime(u64);
-
-impl BlockTime {
-    fn of(env: &EvmEnv) -> Self {
-        Self(u64::try_from(env.block_env.timestamp).unwrap_or(u64::MAX))
-    }
-}
-
-impl EvmFactory for OstiaGuestFactory {
-    type Evm<DB: Database, I: Inspector<EthEvmContext<DB>>> = EthEvm<DB, I, PrecompilesMap>;
-    type Context<DB: Database> = EthEvmContext<DB>;
-    type Tx = revm::context::TxEnv;
-    type Error<DBError: core::error::Error + Send + Sync + 'static> = EVMError<DBError>;
-    type HaltReason = revm::context_interface::result::HaltReason;
-    type Spec = SpecId;
-    type BlockEnv = BlockEnv;
-    type Precompiles = PrecompilesMap;
-
-    fn create_evm<DB: Database>(&self, db: DB, evm_env: EvmEnv) -> Self::Evm<DB, NoOpInspector> {
-        let time = BlockTime::of(&evm_env);
-        let mut evm = self.inner.create_evm(db, evm_env);
-        self.extend(&mut evm, time);
-        evm
-    }
-
-    fn create_evm_with_inspector<DB: Database, I: Inspector<Self::Context<DB>>>(
-        &self,
-        db: DB,
-        evm_env: EvmEnv,
-        inspector: I,
-    ) -> Self::Evm<DB, I> {
-        let time = BlockTime::of(&evm_env);
-        let mut evm = self.inner.create_evm_with_inspector(db, evm_env, inspector);
-        self.extend(&mut evm, time);
-        evm
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloy_evm::{eth::EthEvmFactory, Evm, EvmEnv, EvmFactory};
+    use revm::{inspector::NoOpInspector, primitives::hardfork::SpecId};
     use alloy_primitives::U256;
-    use ostia_mldsa::Level87;
+    use ostia_mldsa::{Level87, ADDR_MLDSA87};
     use revm::database_interface::EmptyDB;
 
     const T: u64 = 1_800_000_000;

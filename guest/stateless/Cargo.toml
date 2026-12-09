@@ -1,0 +1,56 @@
+# Stateless Ethereum block validation using execution witnesses.
+#
+# A copy of the `stateless` crate of https://github.com/paradigmxyz/stateless at commit
+# e5480e71a8031641ff471cad9dc482a7a14b32d5 (the one the guest was built against), with the change
+# that makes validation generic over the primitives of the EVM configuration; see ../README.md.
+# Upstream's code is licensed under MIT or Apache-2.0, at your option: the two licence files in
+# this folder are upstream's. The dependencies are those of upstream's workspace file, written out
+# here because the crate is built on its own, in the guest's workspace.
+[package]
+name = "stateless"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT OR Apache-2.0"
+homepage = "https://github.com/paradigmxyz/stateless"
+repository = "https://github.com/paradigmxyz/stateless"
+description = "Stateless Ethereum block validation using execution witnesses"
+publish = false
+
+[dependencies]
+# internal
+tries = { git = "https://github.com/paradigmxyz/stateless", rev = "e5480e71a8031641ff471cad9dc482a7a14b32d5" }
+
+# alloy
+alloy-primitives = { version = "1.5.6", default-features = false, features = ["map-foldhash", "map-indexmap"] }
+alloy-rlp = { version = "0.3", default-features = false }
+alloy-consensus = { version = "2.0.0", default-features = false }
+alloy-eips = { version = "2.0.0", default-features = false }
+alloy-rpc-types-debug = { version = "2.0.0", default-features = false }
+alloy-genesis = { version = "2.0.0", default-features = false, features = ["serde-bincode-compat"] }
+
+# reth
+reth-ethereum-consensus = { git = "https://github.com/paradigmxyz/reth", tag = "v2.1.0", default-features = false }
+reth-primitives-traits = { version = "0.3.0", default-features = false }
+reth-ethereum-primitives = { git = "https://github.com/paradigmxyz/reth", tag = "v2.1.0", default-features = false, features = ["serde"] }
+reth-evm = { git = "https://github.com/paradigmxyz/reth", tag = "v2.1.0", default-features = false }
+reth-trie-common = { git = "https://github.com/paradigmxyz/reth", tag = "v2.1.0", default-features = false }
+reth-chainspec = { git = "https://github.com/paradigmxyz/reth", tag = "v2.1.0", default-features = false }
+reth-consensus = { git = "https://github.com/paradigmxyz/reth", tag = "v2.1.0", default-features = false }
+
+# revm
+revm-bytecode = { version = "10.0.0", default-features = false }
+revm-database-interface = { version = "11.0.0", default-features = false }
+revm-state = { version = "11.0.0", default-features = false }
+
+# misc
+thiserror = { version = "2.0", default-features = false }
+serde = { version = "1.0", default-features = false, features = ["derive", "alloc"] }
+serde_with = { version = "3.16", default-features = false, features = ["alloc"] }
+
+[lints.rust]
+missing_debug_implementations = "warn"
+missing_docs = "warn"
+rust_2018_idioms = { level = "deny", priority = -1 }
+unreachable_pub = "warn"
+unused_must_use = "deny"
