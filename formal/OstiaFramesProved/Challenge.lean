@@ -53,6 +53,47 @@ theorem fees_budget {D : Type} (tx : types.FrameTx D) (a : anchors.Anchors) (bas
           Spec.val f.max_cost ≤ Spec.val tx.max_fee ∧
           Spec.val f.gas_price = Spec.val base + Spec.val f.max_priority_fee / a.max_gas.val) ⦄ := sorry
 
+
+/-! ## Refinement: the translated Rust returns, and its result is the model's
+
+Each theorem below is about a function of `guest/frames-proved` as `Funs.lean` translates it, and about the model of `Model.lean`. `f ⦃ r => P ⦄` says that `f` returns (no panic, no overflow, no index out of
+bounds, no failed unwrap) and that `P` holds of what it returns. The Rust values are read as the model's by the definitions at the end of `Spec.lean` (`Spec.addr`, `Spec.appr`, `Spec.LoopRel`, `Spec.Rel` and the others). -/
+
+theorem check_start_refines {D : Type} (tx : types.FrameTx D) (chain_id sender_nonce : Std.U64) :
+    anchors.check_start tx chain_id sender_nonce ⦃ r =>
+      Spec.Rel (fun _ _ => True) r (Model.checkStart (Spec.val tx.chain_id) tx.nonce.val chain_id.val sender_nonce.val) ⦄ := sorry
+
+theorem approve_refines (cur : approve.Approval) (i : approve.ApproveInput) :
+    approve.approve cur i ⦃ r => Spec.approveOut r = Model.decideApprove (Spec.appr cur) (Spec.approveIn i) ⦄ := sorry
+
+theorem frame_loop_new_refines : frameloop.FrameLoop.new ⦃ s => Spec.LoopRel s Model.Loop.new ⦄ := sorry
+
+theorem set_approval_refines (s : frameloop.FrameLoop) (m : Model.Loop) (a : approve.Approval) (hs : Spec.LoopRel s m) :
+    frameloop.FrameLoop.set_approval s a ⦃ s' => Spec.LoopRel s' (m.setApproval (Spec.appr a)) ⦄ := sorry
+
+theorem finish_refines (s : frameloop.FrameLoop) (m : Model.Loop) (hs : Spec.appr s.approval = m.approval) :
+    frameloop.FrameLoop.finish s ⦃ r =>
+      Spec.Rel (fun (p : Array Std.U8 20#usize) (q : Model.Addr) => Spec.addr p = q) r (Model.Loop.finish m) ⦄ := sorry
+
+theorem begin_frame_refines {D : Type} (s : frameloop.FrameLoop) (m : Model.Loop) (tx : types.FrameTx D) (fl : List Model.Frame)
+    (i : Std.Usize) (hs : Spec.LoopRel s m) (hf : Spec.FramesRel tx fl) :
+    frameloop.FrameLoop.begin_frame s tx i ⦃ r =>
+      Spec.Rel (fun b (q : Model.Begin × Model.Loop) => Spec.beginOf b = q.1 ∧ Spec.LoopRel r.2 q.2) r.1 (Model.beginFrame fl m i.val) ⦄ := sorry
+
+theorem end_frame_refines {D : Type} (s : frameloop.FrameLoop) (m : Model.Loop) (tx : types.FrameTx D) (fl : List Model.Frame)
+    (i : Std.Usize) (result : frameloop.FrameResult) (gas : Std.U64) (hs : Spec.LoopRel s m) (hf : Spec.FramesRel tx fl) :
+    frameloop.FrameLoop.end_frame s tx i result gas ⦃ r =>
+      Spec.Rel (fun e (q : Model.End × Model.Loop) => Spec.endOf e = q.1 ∧ Spec.LoopRel r.2 q.2) r.1
+        (Model.endFrame fl m i.val (Spec.resultOk result) gas.val) ⦄ := sorry
+
+theorem verifier_check_refines {E : Type} (inst : verifier.Crypto E) (e : E) (k : Model.Crypto)
+    (hk : ∀ d : Slice Std.U8, inst.keccak e d ⦃ w => Spec.bytes w.val = k.keccak (Spec.bytes d.val) ⦄)
+    (hm : ∀ (v : verifier.Verifier) (pk sg : Slice Std.U8) (msg : Array Std.U8 32#usize),
+      inst.mldsa e v pk sg msg ⦃ b => b = k.mldsa (Spec.level v) (Spec.bytes pk.val) (Spec.bytes sg.val) (Spec.bytes msg.val) ⦄)
+    (v : verifier.Verifier) (key msg : Array Std.U8 32#usize) (proof : Slice Std.U8) (ga g : Std.U64) :
+    verifier.check inst e v key msg proof ga g ⦃ r =>
+      r = Model.checkClaim k (Spec.level v) (Spec.bytes key.val) (Spec.bytes msg.val) (Spec.bytes proof.val) ga.val g.val ⦄ := sorry
+
 end ostia_frames_proved
 
 /-! ## The model of rule set 1 (Model.lean): L2a to L2e
