@@ -108,26 +108,29 @@ pub(crate) fn approve_apply(host: &mut Evm<'_, OstiaTypes>, next: &Approval, inc
 
 #[instruction(EvmTypes = OstiaTypes, dynamic_gas)]
 pub fn approve(cx: _, [offset, len, scope]: [Word]) -> Result {
+    // Outside a frame transaction the opcode is undefined.
+    active(cx.state.host())?;
+    // The memory of the return region is paid first, before any check, as `RETURN` pays it (EIP-8141, APPROVE gas): a call that reverts pays it too, and one that cannot
+    // pay it halts.
+    let len = len.to_usize()?;
+    let output = if len != 0 {
+        let offset = offset.to_usize()?;
+        let Some(end) = offset.checked_add(len) else {
+            return Err(InstrStop::MemoryOOG);
+        };
+        cx.state.resize_memory(cx.gas, offset, len)?;
+        offset as u32..end as u32
+    } else {
+        0..0
+    };
     let address = cx.state.message().destination;
-    let outcome = approve_decision(cx.state.host(), scope, address)?;
-    match outcome {
+    match approve_decision(cx.state.host(), scope, address)? {
         ApproveOutcome::Revert => {
             cx.state.set_output(0..0);
             Err(InstrStop::Revert)
         }
         ApproveOutcome::Grant { next, extra_gas, increment_sender_nonce, collect_max_cost } => {
-            // The memory of the return region, then the new-account charge; a frame that cannot pay either halts with no approval effect.
-            let len = len.to_usize()?;
-            let output = if len != 0 {
-                let offset = offset.to_usize()?;
-                let Some(end) = offset.checked_add(len) else {
-                    return Err(InstrStop::MemoryOOG);
-                };
-                cx.state.resize_memory(cx.gas, offset, len)?;
-                offset as u32..end as u32
-            } else {
-                0..0
-            };
+            // The new-account charge: a frame that cannot pay it halts with no approval effect.
             if extra_gas != 0 {
                 cx.gas.spend(extra_gas)?;
             }
