@@ -8,6 +8,8 @@
 #   stock.bin           a block of types 0 to 4 after the rule set's time: accepted, its hash is stock.hash
 #   bad-claim.bin       a forged signature: must stop, with the rule's name in the panic text
 #   bad-not-active.bin  a frame transaction before the rule set's time: must stop, as NotActive
+# Each of them is also made by prover/make-input.sh from the block's RLP (<name>.block, as debug_getRawBlock returns it) and its witness
+# (<name>.witness.json) with the genesis below, and the emulator runs those: the made input must be byte for byte the test's own.
 # Not run by CI (the emulator is not installed there); the build machine runs it.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -31,7 +33,14 @@ PY
 # shellcheck disable=SC1091
 ELF=$(cd "$ROOT" && . prover/common.sh && . prover/guest-env.sh && echo "$GUEST_ELF")
 
-run() { "$EMU" -e "$ELF" -i "$OUT/$1.bin" --max-input-mem 536870912 2>&1; }
+# The input tool: the raw block, its witness and the genesis make the input; it must be the one the guest crate's test wrote.
+for n in valid stock bad-claim bad-not-active; do
+  "$ROOT/prover/make-input.sh" "$OUT/$n.block" "$OUT/$n.witness.json" "$OUT/genesis.json" "$OUT/$n.made.bin"
+  cmp "$OUT/$n.bin" "$OUT/$n.made.bin" || { echo "the input tool's bytes for $n differ from the test's" >&2; exit 1; }
+  echo "$n: the input tool's bytes are the test's"
+done
+
+run() { "$EMU" -e "$ELF" -i "$OUT/$1.made.bin" --max-input-mem 536870912 2>&1; }
 
 for ok in valid stock; do
   out=$(run $ok) || { echo "$out" | tail -n 30; echo "the emulator failed on $ok.bin" >&2; exit 1; }
