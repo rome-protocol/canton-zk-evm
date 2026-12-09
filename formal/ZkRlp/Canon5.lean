@@ -269,6 +269,7 @@ theorem is_canonical_spec (b : Slice Std.U8) :
   have hb64 : b.length < 2 ^ 64 := by
     have h := usize_lt (Slice.len b)
     rwa [Slice.len_val] at h
+  have hbb : b.val.length = b.length := rfl
   have hP : (∃ x, depthOk 8 x = true ∧ bs b.val = enc x) →
       ∃ x, depthOk 8 x = true ∧ bs b.val = enc x ∧ Fits x ∧ (enc x).length = b.length := by
     rintro ⟨x, hd, hx⟩
@@ -303,6 +304,10 @@ theorem is_canonical_spec (b : Slice Std.U8) :
       have hend' : top.«end».val = b.length := by simpa [UScalar.eq_equiv, Slice.len_val] using hend
       obtain ⟨hl, nn, hdl1, hn1, h1, h2, h3⟩ := readL_some ho'
       have hpos := hdl_pos hdl1
+      have hnew : (alloc.vec.Vec.new Std.Usize).val.length < Std.Usize.max := by
+        have := usize_max_big
+        simp
+        omega
       step as ⟨ends, hends⟩
       have hv : ends.val.map (·.val) = [b.length] := by simp [hends, Slice.len_val]
       refine is_canonical_loop_spec b _ ends 0#usize (canInv_true ends 0#usize [b.length] hv ?_ (by simp) ?_)
