@@ -121,7 +121,7 @@ fn a_wrong_receipts_root_or_state_root_is_refused_for_what_it_is() {
     let mut built = build(&v.expected, BLOCK_TIME);
     built.block.header.receipts_root = B256::repeat_byte(1);
     let e = validate(built.block, vec![None], built.witness, &chain_config(RULES_TIME)).unwrap_err();
-    assert!(e.contains("ConsensusValidationFailed") && e.contains("receipt"), "{e}");
+    assert!(e.contains("ConsensusValidationFailed") && e.contains("BodyReceiptRootDiff"), "{e}");
     let mut built = build(&v.expected, BLOCK_TIME);
     built.block.header.state_root = B256::repeat_byte(2);
     let e = validate(built.block, vec![None], built.witness, &chain_config(RULES_TIME)).unwrap_err();
@@ -205,18 +205,23 @@ fn a_claim_that_is_not_the_accounts_leaves_the_verify_frame_to_revert() {
 
 #[test]
 fn bad_approvals_and_orders() {
+    // Each case changes one thing and signs the changed transaction, so that the proof holds and it is the rule under test that refuses.
+    let pq = Pq::new(Level::L65, 1);
     // No payer: the VERIFY frame approves execution only.
     let mut t = good();
     t.frames[1].flags = 2;
+    sign(&mut t, &pq, 0);
     refused(&t, "NoPayer", RULES_TIME, BLOCK_TIME);
     // A SENDER frame before the approval.
     let mut t = good();
     t.frames.swap(1, 2);
+    sign(&mut t, &pq, 0);
     refused(&t, "SenderBeforeApproval", RULES_TIME, BLOCK_TIME);
     // A VERIFY frame that reverts: an account with no code, whose default code cannot approve.
     let mut t = good();
     t.sender = addr(0x52);
     t.nonce = 0;
+    sign(&mut t, &pq, 0);
     refused(&t, "VerifyFailed", RULES_TIME, BLOCK_TIME);
 }
 
@@ -230,9 +235,10 @@ fn bad_nonce_fee_static_rules_and_time() {
     let mut t = good();
     t.max_fee = 1;
     refused(&t, "InsufficientMaxFee", RULES_TIME, BLOCK_TIME);
+    // A state limit in any frame: the proof frame's is the first one the rules look at.
     let mut t = good();
     t.state_limit = 1;
-    refused(&t, "StateLimitNotZero", RULES_TIME, BLOCK_TIME);
+    refused(&t, "ProofStateGas", RULES_TIME, BLOCK_TIME);
     let mut blob = vec![0xa0, 1];
     blob.extend_from_slice(&[7u8; 31]);
     let mut t = good();
