@@ -133,7 +133,7 @@ explorer/
     "IP Geolocation by DB-IP".
 
 Other Rust crates are pinned in the Cargo.lock files in this repository (prover/make-input starts from
-zisk-eth-client's own lockfile; see prover/make-input/Cargo.toml), and keep their own licences.
+the guest's lockfile; see prover/make-input/Cargo.toml), and keep their own licences.
 
 Tools and images used at build or run time (reth, Canton, the Daml SDK, ZisK, and others pinned in
 PINS) are not part of this repository and are under their own licences.

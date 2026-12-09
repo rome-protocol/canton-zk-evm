@@ -12,7 +12,7 @@ The supplied installer targets Linux x86-64 with `apt`, `sudo`, an installed NVI
 | `start.sh` | Starts the coordinator and one GPU worker, and leaves them running. With `CZE_PROVER_SNARK=1` (the default) the worker loads the final SNARK key (ours, PLONK): `--snark --preload-snark`. With `CZE_PROVER_SNARK=0` it starts without them. Verified in source (ZisK `64a1f166`, `distributed/crates/worker/src/worker.rs:313-324`, `432-436`): with no `--snark` the worker resolves and loads no SNARK key, so it reads no PLONK key. Unverified (no real run): that it serves a job asked for no wrap, and whether it refuses a job asked for a wrap. |
 | `prove-one.sh` | Proves one input. With `CZE_PROOF_KIND=plonk` (the default) it verifies the proof with `cargo-zisk verify -k final.verkey.json` (the trusted key, checked against `PINS`), and writes the 1,344-byte wrapped proof as hex. With `CZE_PROOF_KIND=stark` it asks for no wrap, verifies the proof, and writes `proof.stark` and its hash `proof.sha256`. See "The proof object". |
 | `make-block.py` | Makes one block with one transfer on a temporary copy of the chain, through reth's testing and Engine APIs, and saves the block and its execution witness. |
-| `make-input.sh` | Turns that block, its witness and the genesis into the prover input, using zisk-eth-client's own input code. |
+| `make-input.sh` | Turns a block (the reply of `debug_getRawBlock`, or for a block of types 0 to 4 one of `eth_getBlockByNumber`), its witness and the genesis into the prover input, with the guest crate's own types. |
 
 ## The Rust toolchain
 
@@ -74,7 +74,13 @@ ZisK lets a Blake3 key still take an optional pilfflonk SNARK over BN254 (`hash_
 
 ## Why `make-input.sh` is not zisk-eth-client's `input-gen`
 
-`input-gen` reads a block from an RPC node over HTTP and refuses any chain it does not know. Ours is not one of them, and reth's debug API is not on our HTTP port. `make-input.sh` builds a small program against the same input code at the same pinned commit and gives it the block, the witness and the chain config as files.
+`input-gen` reads a block from an RPC node over HTTP and refuses any chain it does not know. Ours is not one of them, and reth's debug API is not on our HTTP port. Its input code also holds the block as Ethereum's own types, with types 0 to 4 only and one key for each transaction, which the guest does not read: the guest's block is `Block<OstiaTx>` (types 0 to 4 or the frame transaction, type `0x06`) and its keys are `Vec<Option<UncompressedPublicKey>>`, `None` exactly for a frame transaction (see `guest/README.md`, "The input"). So `make-input.sh` builds a small program against the guest crate itself, by path, and gives it the block, the witness and the chain config as files:
+
+- the block is read as raw RLP (the reply of `debug_getRawBlock`: `0x` and hex, or the bytes), the same bytes the guest decodes, with `eth_getBlockByNumber`'s JSON still read for a block of types 0 to 4 (a JSON reply has no type `0x06`: it is refused with the way to read it);
+- it decodes the block as the guest does, refuses a block that has bytes after its end or does not encode back to the bytes it was read from, takes each transaction's key from the guest crate's `recover_keys`, and writes the two stdin slices with the guest crate's own `RethInputPublic` and `RethInputWitness`;
+- the witness comes from `debug_executionWitness`; the chain config is the `config` of the genesis file.
+
+The tool's tests (`cargo test` in `make-input/`, run by CI) hold its bytes to the three public inputs the guest's tests pin in `guest/fixtures/` (`public-input-stock.hex`, a block of types 0 to 4; `public-input-frame.hex`, a block with one frame transaction; `public-input-mixed.hex`, a block of both kinds). The tool's lock file starts as a copy of the guest's, so every dependency the two share has the guest's version.
 
 ## Fixtures
 

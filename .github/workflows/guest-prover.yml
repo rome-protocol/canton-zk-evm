@@ -57,6 +57,25 @@ jobs:
           echo "$MLDSA_VECTORS_SHA256  ../../../mldsa/vectors/mldsa.json" | sha256sum -c -
           echo "$MLDSA_EDGES_SHA256  ../../../mldsa/vectors/mldsa-edges.json" | sha256sum -c -
 
+  make-input:
+    runs-on: ubuntu-latest
+    # The same portable path as the guest's native tests (the tool builds the guest crate).
+    env:
+      LIBCRUX_DISABLE_SIMD128: "1"
+      LIBCRUX_DISABLE_SIMD256: "1"
+    defaults:
+      run:
+        working-directory: prover/make-input
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - name: ZisK's native build script needs an assembler
+        run: sudo apt-get install -y --no-install-recommends nasm
+        working-directory: .
+      - name: The input tool starts from the guest's lock file, as make-input.sh does
+        run: cp ../../guest/bin/guests/stateless-validator-reth/Cargo.lock Cargo.lock
+      - name: The tool's bytes for a block of types 0 to 4, a block with a frame transaction and a block of both are the guest's pinned bytes; the reading of the block file (native tests of the tool)
+        run: cargo test
+
   shellcheck:
     runs-on: ubuntu-latest
     steps:
