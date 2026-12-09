@@ -110,6 +110,14 @@ where
     }
 }
 
+/// What the binary's commands other than `node` (`stage`, `re-execute`, `import`) need: the node's EVM and consensus, built from the genesis exactly as the node builds
+/// them, so that they read and execute blocks as the node does. An invalid `ostiaMlDsa` or `ostiaFrames` is an error, as it is for the node.
+pub fn cli_components(chain_spec: Arc<ChainSpec>) -> eyre::Result<(OstiaEvmConfig<ChainSpec>, Arc<EthBeaconConsensus<ChainSpec>>)> {
+    let factory = FrameEvmFactory::from_chain_spec(&chain_spec)?;
+    let consensus = Arc::new(EthBeaconConsensus::new(chain_spec.clone()));
+    Ok((OstiaEvmConfig::new(chain_spec, factory), consensus))
+}
+
 impl OstiaNode {
     pub fn components<N>() -> ComponentsBuilder<N, OstiaPoolBuilder, payload::OstiaPayloadServiceBuilder, EthereumNetworkBuilder, OstiaFrameExecutorBuilder, OstiaConsensusBuilder>
     where
