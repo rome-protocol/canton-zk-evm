@@ -45,7 +45,7 @@ node builds none); and the evm2 JIT is refused at start (`--jit`), because jitte
 
 `tests/chain.sh` needs Docker, curl, jq and Python with `demo/requirements.txt`. `OSTIA_NODE_IMAGE=<image> node/tests/chain.sh`:
 
-1. a chain with no `ostiaMlDsa`: `0x12`, `0x13` and `0x14` are plain accounts (a call succeeds, returns nothing, costs what a call to `0x15` costs);
+1. a chain with no `ostiaMlDsa`: `0x12`, `0x13` and `0x14` are plain accounts (a call succeeds, returns nothing, costs what a call to `0x15` costs); the pool takes a type 2 transaction (`eth_sendRawTransaction`) and refuses a type `0x06` one;
 2. the field is added and the node restarts on the old data through `launch.sh` (`CZE_PERSIST=1 CZE_RESUME=1`): the head and the genesis hash are the same;
 3. a block at T-1: still stock, in a call and in a transaction;
 4. a block at T: every vector of `0x12` and `0x13` in the core crate's file gives its word, the call costs exactly the vector's gas plus the warm access, the least
@@ -54,7 +54,7 @@ node builds none); and the evm2 JIT is refused at start (`--jit`), because jitte
    plain account at the head and in a block at `time87` minus one;
 6. a block at `time87`: every vector of the three addresses gives its word and its gas, a transaction in that block gets the answer of a valid ML-DSA-87 signature,
    and the same holds after a restart;
-6b. `ostiaFrames` is added (its time above `time87`) and the node restarts on the old data (the head and the genesis hash are the same); a block before its time that is offered the ML-DSA-65 send of `tests/frame-send.json` holds no transaction; the block at its time holds the send, and the RPC's transaction, receipt and block, the sender's nonce and the app's storage are as the fixture says (the gas is this crate's own executor's), the same after a restart, from the database;
+6b. `ostiaFrames` is added (its time above `time87`) and the node restarts on the old data (the head and the genesis hash are the same); a block before its time that is offered the ML-DSA-65 send of `tests/frame-send.json` holds no transaction; the block at its time holds the send, and the RPC's transaction, receipt and block, the sender's nonce and the app's storage are as the fixture says (the gas is this crate's own executor's), the same after a restart, from the database, and the block's receipts, raw bytes, execution witness and traces are served;
 7. a partial `ostiaMlDsa`, a `time87` without `base87`, a `base87` without `time87`, a `time87` below `time` and an `ostiaFrames` rule set that lacks a key each stop the node, and its log names the field.
 
 Every start in the test goes through `launch.sh` and `network/reth/check.sh`, which fails unless the node runs with peer discovery off and no peers.
@@ -100,11 +100,11 @@ reth's own command line, so `network/reth/launch.sh` starts it with discovery of
 | Engine API | `OstiaEngineTypes` (the built payload, the envelopes V1 to V6, the payload to a block and back) and `OstiaEngineValidator` (reth's Ethereum rules, the node's block as the result). The block hash and the transactions' bytes are unchanged by the round trip. |
 | Consensus, network | reth's own (`EthBeaconConsensus`, `EthereumNetworkBuilder`) over the node's primitives. |
 | RPC | reth's `eth_`, `debug_`, `trace_` and `testing_` over `OstiaNetwork`: a type `0x06` transaction is shown by its fields (`from`, `nonce`, `gas`, the fees, `frames`, `input` with the EIP-2718 bytes; no `v`, `r`, `s`) and its receipt by `payer` and `frameReceipts`, with a `status` of `1` when no frame failed. Types 0 to 4 are shown as reth shows them. |
-| Pool | `OstiaPooledTransaction` (reth's `EthPooledTransaction` implements `PoolTransaction` only for its stock transaction) over reth's no-op pool. The builder sends each block's transactions to `testing_buildBlockV1` and imports the block through the Engine API, so nothing reads the pool. |
+| Pool | `OstiaPooledTransaction` (reth's `EthPooledTransaction` implements `PoolTransaction` only for its stock transaction) in reth's own pool, with its validator, ordering, blob store and maintenance task: the stock types go through it as they went through reth's, blob transactions included. A frame transaction has no pooled form (`eth_sendRawTransaction` does not decode it, and `try_from_consensus` fails for it); the builder sends each block's transactions to `testing_buildBlockV1` and imports the block through the Engine API. |
 | Payload service | A service that builds no payload. |
 
-What is not here, and is the next part of the build: the pool's rules for a frame transaction (the EIP's acceptance algorithm, one pending transaction per sender, a validator that does not refuse a sender that has code) and a payload builder over it.
-`eth_sendRawTransaction` therefore does not accept a transaction on this node yet.
+What is not here, and is the next part of the build: the pool's rules for a frame transaction (the EIP's acceptance algorithm, one pending transaction per sender, a validator that does not refuse a sender that has code, a pooled form of the type) and a payload builder over it.
+`eth_sendRawTransaction` therefore refuses a type `0x06` transaction on this node for now.
 
 `tests/node_types.rs` tests the assembly (the engine payload with a frame transaction to the block and back, the engine EVM's transactions, the database rows, the pooled transaction, the RPC's shapes), and step 6b of `tests/chain.sh` runs the image on a chain: from the rule set's time
 a block holds the ML-DSA-65 send of `tests/frame-send.json`, and the RPC's transaction, receipt and block, the sender's nonce and the app's storage are checked against what this crate's own executor gives, before and after a restart on the same data.
