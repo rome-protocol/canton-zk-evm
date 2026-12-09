@@ -15,7 +15,8 @@ pub struct ChainSettings {
 /// Reads `ostiaMlDsa` and `ostiaFrames` from a chain config object. An invalid field is an error that names it; the node stops at its start.
 pub fn chain_settings(config: &Value) -> eyre::Result<ChainSettings> {
     let mldsa = ostia_mldsa::settings_from_config(config).map_err(|err| eyre::eyre!("the genesis' ostiaMlDsa is not valid: {err:?}"))?;
-    Ok(ChainSettings { mldsa, frames: None })
+    let frames = ostia_frames::settings_from_config(config, mldsa.as_ref()).map_err(|err| eyre::eyre!("the genesis' ostiaFrames is not valid: {err:?}"))?;
+    Ok(ChainSettings { mldsa, frames })
 }
 
 /// The same, from the chain spec the node was started with.
