@@ -363,7 +363,7 @@ fn a_verify_frame_on_an_account_that_delegates_to_a_precompile_or_a_verifier_run
     for delegate in [Address::with_last_byte(4), Address::new(ostia_frames::MLDSA65_VERIFIER), Address::new(ostia_frames::MLDSA87_VERIFIER), Address::with_last_byte(0x13)] {
         let (result, _) = send_with_verify_on(&key, account, &[(account, delegating(delegate, 0))]);
         let result = result.unwrap_or_else(|e| panic!("delegate {delegate}: the empty code succeeds, got {e}"));
-        assert_eq!(statuses(&result.ext), [1, 1, 1, 1, 1], "delegate {delegate}");
+        assert_eq!(statuses(&result.ext), [1, 1, 1, 1], "delegate {delegate}: the proof, the account's VERIFY, the sender's VERIFY, the call");
     }
 }
 
