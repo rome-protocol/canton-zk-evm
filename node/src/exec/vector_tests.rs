@@ -33,7 +33,7 @@ fn doc(text: &str) -> Value {
     serde_json::from_str(text).unwrap()
 }
 
-fn evm(accounts: &[(Address, AccountInfo)]) -> Evm<'static, OstiaTypes> {
+fn new_evm(accounts: &[(Address, AccountInfo)]) -> Evm<'static, OstiaTypes> {
     use reth_evm_ethereum::EvmFactory;
     let factory = FrameEvmFactory::new(None);
     let mut db = InMemoryDB::default();
@@ -110,7 +110,7 @@ fn txparam_rows_of_the_vector_file() {
     assert!(rows.len() >= 20);
     for row in rows {
         let (cur, param) = (row[0].as_u64().unwrap() as usize, row[1].as_u64().unwrap());
-        let mut evm = evm(&[]);
+        let mut evm = new_evm(&[]);
         activate(&mut evm, &raw, cur);
         let got = probe(&mut evm, &returning_word(push8(param), ostia_frames::OP_TXPARAM), APP, 100_000);
         expect_word(&format!("TXPARAM cur {cur} param {param}"), got, &row[2]);
@@ -125,7 +125,7 @@ fn frameparam_rows_of_the_vector_file_after_three_frames() {
     assert!(rows.len() >= 20);
     for row in rows {
         let (index, param) = (row[0].as_u64().unwrap(), row[1].as_u64().unwrap());
-        let mut evm = evm(&[]);
+        let mut evm = new_evm(&[]);
         activate(&mut evm, &raw, 3);
         // Three frames done, as the file says: frame i succeeded having used 10 * (i + 1), and the second approved.
         let txd = ostia_frames::decode(&raw).unwrap();
@@ -157,7 +157,7 @@ fn framedata_rows_of_the_vector_file_through_the_load_and_the_copy() {
         // FRAMEDATACOPY(0, 0, len, index): the data, or a halt.
         let want = (!row[2].is_null()).then(|| word(&row[2]));
         let len = want.as_ref().map_or(0, |d| d.len()) as u64;
-        let mut evm = evm(&[]);
+        let mut evm = new_evm(&[]);
         activate(&mut evm, &raw, cur);
         let mut code = push8(index);
         code.extend(push8(len));
@@ -173,7 +173,7 @@ fn framedata_rows_of_the_vector_file_through_the_load_and_the_copy() {
             None => assert!(!stop.is_success(), "FRAMEDATACOPY cur {cur} index {index} halts"),
         }
         // FRAMEDATALOAD(0, index): the first word of the data padded with zeros, or a halt.
-        let mut evm = evm(&[]);
+        let mut evm = new_evm(&[]);
         activate(&mut evm, &raw, cur);
         let mut code = push8(index);
         code.push(0x5f);
@@ -218,7 +218,7 @@ fn hasclaim_holds_for_each_claim_of_the_vector_file_that_holds_and_for_nothing_e
             c.extend_from_slice(&padded);
             returning_word(c, ostia_frames::OP_HASCLAIM)
         };
-        let mut evm = evm(&[]);
+        let mut evm = new_evm(&[]);
         activate(&mut evm, &raw, 1.min(txd.count() - 1));
         let (stop, output, _) = probe(&mut evm, &code(key, msg), APP, 100_000);
         assert!(stop.is_success(), "{}: {stop:?}", row["name"]);
@@ -257,7 +257,7 @@ fn approve_rows_of_the_vector_file() {
         if !rs {
             accounts.push((SENDER, sender_info));
         }
-        let mut evm = evm(&accounts);
+        let mut evm = new_evm(&accounts);
         // The transaction's own frame 0 stands for the running frame: its flags and target are set to the row's.
         activate(&mut evm, &raw, 0);
         {
