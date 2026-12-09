@@ -201,6 +201,11 @@ impl F {
 }
 
 pub fn encode(frames: &[F], nonce: u64) -> Vec<u8> {
+    encode_with_fee(frames, nonce, 100_000_000_000)
+}
+
+/// The same with the transaction's `max_fee` (a total, in wei).
+pub fn encode_with_fee(frames: &[F], nonce: u64, max_fee: u64) -> Vec<u8> {
     let mut tx = FrameTx::new(ostia_frames::U256::from_u64(CHAIN_ID), nonce, SENDER.0 .0);
     for (i, fr) in frames.iter().enumerate() {
         tx.frames[i] = Frame {
@@ -214,7 +219,7 @@ pub fn encode(frames: &[F], nonce: u64) -> Vec<u8> {
         };
     }
     tx.n_frames = frames.len();
-    tx.max_fee = ostia_frames::U256::from_u64(100_000_000_000);
+    tx.max_fee = ostia_frames::U256::from_u64(max_fee);
     tx.max_priority_fee_per_gas = ostia_frames::U256::from_u64(10);
     let mut out = vec![0u8; ostia_frames::encoded_len(&tx)];
     let n = ostia_frames::encode(&tx, &mut out).unwrap();
@@ -228,6 +233,10 @@ pub fn signed(key: &dyn Signer, rest: Vec<F>, nonce: u64) -> Vec<u8> {
 }
 
 pub fn signed_with(key: &dyn Signer, rest: Vec<F>, nonce: u64, tamper: impl Fn(&[u8], Vec<u8>) -> Vec<u8>) -> Vec<u8> {
+    signed_with_fee(key, rest, nonce, 100_000_000_000, tamper)
+}
+
+pub fn signed_with_fee(key: &dyn Signer, rest: Vec<F>, nonce: u64, max_fee: u64, tamper: impl Fn(&[u8], Vec<u8>) -> Vec<u8>) -> Vec<u8> {
     let pk = key.pk();
     let proof_len = pk.len() + key.sign(&[0; 32]).len();
     let build = |proof: &[u8]| {
@@ -238,7 +247,7 @@ pub fn signed_with(key: &dyn Signer, rest: Vec<F>, nonce: u64, tamper: impl Fn(&
         for r in &rest {
             frames.push(F { mode: r.mode, flags: r.flags, target: r.target, limit: r.limit, value: r.value, data: r.data.clone() });
         }
-        encode(&frames, nonce)
+        encode_with_fee(&frames, nonce, max_fee)
     };
     let placeholder = build(&vec![0u8; proof_len]);
     let sig_hash = FrameTransaction::from_envelope_bytes(Bytes::from(placeholder)).unwrap().sig_hash();
