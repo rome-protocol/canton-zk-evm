@@ -221,7 +221,8 @@ theorem only_the_payer_is_charged (fs : List Frame) (sender : Addr) (start txCha
     (∀ a, a ≠ p → ledger (.good (p, rs, s)) a = 0) ∧ ledger (.good (p, rs, s)) p = s.basePaid + s.priorityPaid ∧
       s.basePaid + s.priorityPaid ≤ maxFee := sorry
 
-/-- L2d. An invalid transaction moves no value. -/
+/-- L2d. An invalid transaction has an all-zero ledger. This holds by the model's definition of `ledger`, which is `0` for every `.bad` result (the proof is `rfl` after a rewrite): it is not a property of a run, and it
+makes no claim about the engines. What holds the engines to it is a rule outside this crate and outside this proof: an `Err` of these rules means the transaction is invalid, and an invalid transaction makes its block invalid (`error.rs`), so it is never applied and moves no value. -/
 theorem invalid_moves_no_value (fs : List Frame) (sender : Addr) (start txChain txNonce chain maxFee prio base rc : Nat) (reps : List Rep) (e : Err)
     (h : runWhole fs sender start txChain txNonce chain maxFee prio base rc reps = .bad e) :
     ledger (runWhole fs sender start txChain txNonce chain maxFee prio base rc reps) = fun _ => 0 := sorry

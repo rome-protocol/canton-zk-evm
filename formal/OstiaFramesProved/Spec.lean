@@ -83,13 +83,13 @@ structure LoopRel (s : frameloop.FrameLoop) (m : Model.Loop) : Prop where
   hDone : s.done.val = m.done
   hLe : s.done.val ≤ 64
   hLen : m.used.length = s.done.val
-  hUsed : ∀ j u, s.used.val[j]? = some u → j < s.done.val → m.used[j]? = some (statusOf u.status, u.gas_used.val)
+  hUsed : ∀ (j : Nat) (u : frameloop.FrameUsed), s.used.val[j]? = some u → j < s.done.val → m.used[j]? = some (statusOf u.status, u.gas_used.val)
 
 /-- The relation between a transaction's frames and the model's frame list: the list is the first `min n_frames 64` frames, and each frame has the mode, the flags and the execution limit
 of the Rust frame at its place (the frame loop reads no other field). -/
 structure FramesRel {D : Type} (tx : types.FrameTx D) (fl : List Model.Frame) : Prop where
   hLen : fl.length = min tx.n_frames.val 64
-  hFrames : ∀ j g, fl[j]? = some g → ∃ f, tx.frames.val[j]? = some f ∧ modeOf f.mode = g.mode ∧ f.flags.val = g.flags ∧ f.exec_limit.val = g.execLimit
+  hFrames : ∀ (j : Nat) (g : Model.Frame), fl[j]? = some g → ∃ f : types.Frame D, tx.frames.val[j]? = some f ∧ modeOf f.mode = g.mode ∧ f.flags.val = g.flags ∧ f.exec_limit.val = g.execLimit
 
 /-- What `begin_frame` answers, as the model reads it. -/
 def beginOf : frameloop.Begin → Model.Begin
