@@ -34,12 +34,21 @@ pub fn validate_block_stateless(
     witness: ExecutionWitness,
     chain_spec: Arc<ChainSpec>,
 ) -> Result<B256, StatelessValidationError> {
+    // The settings are the built-in config's; `run` has already checked that the input's config is that one.
+    validate_block_stateless_for(recovered_block, witness, chain_spec, &cze_rules::chain_config())
+}
+
+/// The same for the settings of `config`, which the guest takes from its built-in chain config (the tests give their own).
+pub fn validate_block_stateless_for(
+    recovered_block: RecoveredBlock<OstiaBlock>,
+    witness: ExecutionWitness,
+    chain_spec: Arc<ChainSpec>,
+    config: &alloy_genesis::ChainConfig,
+) -> Result<B256, StatelessValidationError> {
     // canton-zk-evm change: the EVM factory adds the ML-DSA precompiles from the chain config's time, and frame transactions
-    // from the time of its first `ostiaFrames` rule set (see README.md). The settings are the built-in config's; `run` has
-    // already checked that the input's config is that one.
-    let config = cze_rules::chain_config();
-    let settings = cze_rules::mldsa_settings(&config).expect("The chain config's ostiaMlDsa is not valid");
-    let frames = cze_rules::frames_settings(&config).expect("The chain config's ostiaFrames is not valid");
+    // from the time of its first `ostiaFrames` rule set (see README.md).
+    let settings = cze_rules::mldsa_settings(config).expect("The chain config's ostiaMlDsa is not valid");
+    let frames = cze_rules::frames_settings(config).expect("The chain config's ostiaFrames is not valid");
     let evm_config = OstiaEvmConfig::new(chain_spec.clone(), OstiaGuestFactory::new(settings).with_frames(frames));
 
     // Perform stateless validation
