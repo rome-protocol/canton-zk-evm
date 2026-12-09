@@ -57,9 +57,19 @@ theorem number_loop_spec (b : Slice Std.U8) (stop : Std.Usize) (hstop : stop.val
         have h1 : (256 ^ 7 : Nat) * 256 = 2 ^ 64 := by norm_num
         have h2 : m.val * 256 + 255 < 2 ^ 64 := by nlinarith
         scalar_tac
-      step*
+      have hkb : k.val < b.val.length := by omega
+      step as ⟨i2, hi2⟩
+      step as ⟨i3, hi3⟩
+      step as ⟨i4, hi4⟩
+      step as ⟨n1, hn1⟩
+      step as ⟨i5, hi5⟩
+      try simp only [WP.spec_ok]
       refine ⟨by omega, by omega, ?_, by omega⟩
-      sorry
+      have hget : ((bs b.val).drop j0)[k.val - j0]? = some i3.val := by
+        rw [List.getElem?_drop, show j0 + (k.val - j0) = k.val by omega]
+        simp [bs, hi3, List.getElem?_eq_getElem hkb]
+      rw [hi5, show k.val + 1 - j0 = (k.val - j0) + 1 by omega, List.take_succ, hget, Option.toList_some, val_append, ← hm]
+      omega
     · have hks' : k.val = stop.val := by
         have : ¬ k.val < stop.val := by simpa [UScalar.lt_equiv] using hlt
         omega

@@ -93,18 +93,6 @@ theorem encStr_length_le (v : List Nat) : (encStr v).length ≤ (lenHeader 128 v
     · simp [encStr, hx, lenHeader]
   | a :: b :: t => simp [encStr]
 
-theorem hdl_cases {f : Nat} {r : List Nat} {avail hl n : Nat} {l : Bool} (h : hdl (f :: r) avail = some (l, hl, n)) (hf : f < 256) (hav : avail ≤ (f :: r).length) :
-    (f < 128 ∧ l = false ∧ hl = 0 ∧ n = 1) ∨ (128 ≤ f ∧ f ≤ 183 ∧ l = false ∧ hl = 1 ∧ n = f - 128) ∨
-    (192 ≤ f ∧ f ≤ 247 ∧ l = true ∧ hl = 1 ∧ n = f - 192) ∨
-    (∃ k, 1 ≤ k ∧ k ≤ 8 ∧ hl = 1 + k ∧ n = val (r.take k) ∧ k ≤ r.length ∧
-      ((l = false ∧ k = f - 183 ∧ 184 ≤ f ∧ f ≤ 191) ∨ (l = true ∧ k = f - 247 ∧ 248 ≤ f))) := by
-  sorry
-
-/-- The header a string was read in is at least as long as the canonical header of its payload (or it is a single byte, which is its own encoding). -/
-theorem string_encoding_le {q : List Nat} (hq : Bytes q) {avail hl n : Nat} (h : hdl q avail = some (false, hl, n)) (hav : avail ≤ q.length) :
-    (encStr ((q.drop hl).take n)).length ≤ hl + n := by
-  sorry
-
 /-- Pairwise ordered stretches of a buffer add up to no more than the buffer. -/
 theorem sum_le_of_pairwise (L : Nat) : ∀ (l : List rlp.Item) (m : Nat), l.Pairwise (fun a c => a.«end».val ≤ c.start.val) →
     (∀ it ∈ l, m ≤ it.start.val ∧ it.start.val ≤ it.«end».val ∧ it.«end».val ≤ L) →
