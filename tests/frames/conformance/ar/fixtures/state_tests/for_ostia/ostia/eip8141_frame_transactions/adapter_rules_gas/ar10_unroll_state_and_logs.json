@@ -201,7 +201,7 @@
       "comment": "`execution-specs` generated test",
       "filling-transition-tool": "2.19.0",
       "description": "When a frame of a batch fails, the state and the logs of the frames before it in the batch go back.",
-      "url": "https://github.com/ethereum/execution-specs/blob/fe2dd431aaefe43ae392f863fe48739013166ec8/tests/ostia/eip8141_frame_transactions/test_adapter_rules_gas.py#L100",
+      "url": "https://github.com/ethereum/execution-specs/blob/fe2dd431aaefe43ae392f863fe48739013166ec8/tests/ostia/eip8141_frame_transactions/test_adapter_rules_gas.py#L114",
       "reference-spec": "https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8141.md",
       "reference-spec-version": "d44d2fd4d748a6b5620529e377349d865e9fc7f0"
     }
