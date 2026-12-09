@@ -43,6 +43,9 @@ for fmt in ("state_tests", "blockchain_tests"):
             continue
         data = json.loads(src.read_text())
         for test_id, test in data.items():
+            # The sender's key is the framework's own test key: the transaction is already signed in `txbytes`, and an engine never reads it.
+            if isinstance(test.get("transaction"), dict):
+                test["transaction"].pop("secretKey", None)
             if fmt == "state_tests":
                 for entries in test["post"].values():
                     for e in entries:
