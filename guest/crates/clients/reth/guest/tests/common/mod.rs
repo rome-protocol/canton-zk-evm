@@ -478,7 +478,9 @@ pub fn approve_all() -> Vec<u8> {
 /// A world with the no-claim account at `addr(SENDER)` and a bare chain around it.
 pub fn plain_chain() -> Chain {
     let mut c = Chain::new();
-    c.account(addr(0x51), 1, 10u128.pow(18), &approve_all());
+    // An account that has sent one transaction.
+    let sent = c.nonce(addr(0x51)) + 1;
+    c.account(addr(0x51), sent, 10u128.pow(18), &approve_all());
     c
 }
 

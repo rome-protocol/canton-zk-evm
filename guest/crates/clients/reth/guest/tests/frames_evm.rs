@@ -44,7 +44,7 @@ const SENDER_GAS: u64 = 2_600 + 6 + 22_100;
 #[test]
 fn a_valid_ml_dsa_65_send_runs_all_three_frames_settles_and_pays() {
     let (mut chain, pq) = world(Level::L65);
-    let tx = send(Level::L65, &pq, 1);
+    let tx = send(Level::L65, &pq, chain.nonce(addr(SENDER)));
     let before = chain.balance(addr(SENDER));
     let out = chain.run(&tx).expect("valid");
 
@@ -76,7 +76,7 @@ const VERIFY_LIMIT: u64 = 100_000;
 #[test]
 fn a_valid_ml_dsa_87_send_is_the_same_at_the_next_level() {
     let (mut chain, pq) = world(Level::L87);
-    let tx = send(Level::L87, &pq, 1);
+    let tx = send(Level::L87, &pq, chain.nonce(addr(SENDER)));
     let out = chain.run(&tx).expect("valid");
     let frames: Vec<(u8, u64)> = out.receipt.frames.iter().map(|f| (f.status, f.gas_used)).collect();
     assert_eq!(frames, vec![(1, Level::L87.limit()), (1, VERIFY_GAS), (1, SENDER_GAS)]);
@@ -86,7 +86,7 @@ fn a_valid_ml_dsa_87_send_is_the_same_at_the_next_level() {
 #[test]
 fn a_forged_signature_is_refused_as_claim_failed() {
     let (mut chain, pq) = world(Level::L65);
-    let mut tx = send(Level::L65, &pq, 1);
+    let mut tx = send(Level::L65, &pq, chain.nonce(addr(SENDER)));
     let last = tx.frames[0].data.len() - 1;
     tx.frames[0].data[last] ^= 1;
     assert_eq!(chain.run(&tx).unwrap_err(), "ClaimFailed");
@@ -97,7 +97,7 @@ fn a_forged_signature_is_refused_as_claim_failed() {
 #[test]
 fn the_receipt_payload_is_the_core_crates_bytes() {
     let (mut chain, pq) = world(Level::L65);
-    let tx = send(Level::L65, &pq, 1);
+    let tx = send(Level::L65, &pq, chain.nonce(addr(SENDER)));
     let mut out = chain.run(&tx).unwrap();
     out.receipt.cumulative_gas_used = out.gas_used;
     let bytes = out.receipt.encoded();
