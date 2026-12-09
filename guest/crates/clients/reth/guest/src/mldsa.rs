@@ -8,7 +8,7 @@
 
 use alloy_evm::precompiles::{DynPrecompile, PrecompileInput};
 use alloy_primitives::{Address, Bytes};
-use ostia_mldsa::{Error, Settings, ADDR_MLDSA44, ADDR_MLDSA65, ADDR_MLDSA87};
+use ostia_mldsa::{Error, Settings, ADDR_MLDSA44, ADDR_MLDSA65};
 use revm::precompile::{PrecompileError, PrecompileHalt, PrecompileId, PrecompileOutput, PrecompileResult};
 
 pub use crate::frame::factory::OstiaGuestFactory;
@@ -40,7 +40,7 @@ mod tests {
     use alloy_evm::{eth::EthEvmFactory, Evm, EvmEnv, EvmFactory};
     use revm::{inspector::NoOpInspector, primitives::hardfork::SpecId};
     use alloy_primitives::U256;
-    use ostia_mldsa::Level87;
+    use ostia_mldsa::{Level87, ADDR_MLDSA87};
     use revm::database_interface::EmptyDB;
 
     const T: u64 = 1_800_000_000;

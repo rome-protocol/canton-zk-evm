@@ -595,3 +595,42 @@ fn the_transactions_hash_is_the_eips_and_not_the_hash_of_its_bytes() {
     let core = ostia_frames::tx_hash(&ostia_frames::decode(&raw).unwrap(), guest_reth::frame::tx::keccak_parts).unwrap();
     assert_eq!(eip.0, core);
 }
+
+// ---- the dispatch of a frame's target: precompiles, and the deploy frame ----
+
+#[test]
+fn a_frame_to_an_active_precompile_runs_it_as_a_call_would() {
+    let mut c = plain_chain();
+    // The identity precompile (0x04): warm from the start (100), and 15 + 3 per word for a 3-byte input.
+    let out = c.run(&tx(vec![F::new(Mode::Sender, 0, Some(addr(4)), 10_000, &[1, 2, 3])])).unwrap();
+    assert_eq!(used(&out)[1], (1, ENTRY + 15 + 3));
+}
+
+/// Initcode that returns `runtime` as the account's code.
+fn initcode(runtime: &[u8]) -> Vec<u8> {
+    let len = runtime.len() as u8;
+    let mut c = vec![0x60, len, 0x60, 0x0c, 0x60, 0x00, 0x39, 0x60, len, 0x60, 0x00, 0xf3];
+    c.extend_from_slice(runtime);
+    c
+}
+
+#[test]
+fn a_deploy_frame_creates_the_sender_and_the_transaction_runs_with_nonce_0() {
+    let mut c = Chain::new();
+    // A factory that CREATE2s its calldata as initcode.
+    let factory = Asm::new().op(0x36).p1(0).p1(0).op(0x37).p1(0).op(0x36).p1(0).p1(0).op(0xf5).op(POP).op(STOP).code();
+    c.account(addr(0x80), 1, 0, &factory);
+    let init = initcode(&approve_all());
+    let sender = addr(0x80).create2(alloy_primitives::B256::ZERO, alloy_primitives::keccak256(&init));
+    // The account to be has a balance and nothing else: it does not exist as a contract yet.
+    c.account(sender, 0, 10u128.pow(18), &[]);
+    let t = Tx::new(
+        sender,
+        0,
+        vec![F::new(Mode::Default, 0, Some(addr(0x80)), 200_000, &init), F::new(Mode::Verify, 3, None, 20_000, &[])],
+    );
+    let out = c.run(&t).unwrap();
+    assert_eq!(out.receipt.payer, sender);
+    // The deploy gave the account nonce 1; APPROVE raised it to 2: the next transaction's nonce.
+    assert_eq!(c.nonce(sender), 2);
+}

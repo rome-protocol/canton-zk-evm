@@ -28,6 +28,7 @@ json.dump(g, open(sys.argv[3], "w"), indent=2)
 PY
 
 "$ROOT/prover/build-guest.sh" "$OUT/genesis.json" | tee "$OUT/build.txt"
+# shellcheck disable=SC1091
 ELF=$(cd "$ROOT" && . prover/common.sh && . prover/guest-env.sh && echo "$GUEST_ELF")
 
 run() { "$EMU" -e "$ELF" -i "$OUT/$1.bin" --max-input-mem 536870912 2>&1; }
