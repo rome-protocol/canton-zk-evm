@@ -2,6 +2,7 @@
 # The node image on a local chain, started only through network/reth/launch.sh (peer discovery off, no peers) and checked with network/reth/check.sh.
 # OSTIA_NODE_IMAGE names the image (a local tag or a digest); the script copies launch.sh's folder and gives the copy's PINS that image as RETH_IMAGE.
 #   1. the chain starts on the genesis without ostiaMlDsa, two blocks follow, and 0x12, 0x13 and 0x14 are plain accounts (a call succeeds and returns nothing);
+#   1b. the node's pool takes a type 2 transaction (eth_sendRawTransaction) and refuses a type 0x06 one: its bytes are not a pooled transaction;
 #   2. the genesis gets ostiaMlDsa (time T) and the node restarts on the old data through launch.sh (CZE_PERSIST=1 CZE_RESUME=1): the head and the genesis
 #      hash are the same;
 #   3. a block at T-1: the three addresses are still plain accounts, in a call and in a transaction, and every vector's call costs what a call to 0x15 costs
@@ -72,6 +73,8 @@ launch CZE_GENESIS_FILE="$STATE/genesis.json"
 chain build "$STATE" 100
 chain build "$STATE" 1000
 chain vectors "$VECTORS" inactive
+echo "--- 1b. the pool takes the stock types and refuses a type 0x06 transaction"
+chain pool-check "$STATE"
 GEN=$(rpc eth_getBlockByNumber '"0x0",false' | jq -r .hash)
 HEAD=$(rpc eth_getBlockByNumber '"latest",false' | jq -r '.number + " " + .hash')
 echo "genesis $GEN, head $HEAD"
