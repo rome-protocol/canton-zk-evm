@@ -13,6 +13,8 @@ cze-rules = { path = "../../../../rules" }
 # canton-zk-evm change: the ML-DSA precompiles (see README.md): the core crate guest/mldsa, and alloy-evm
 # from crates.io: the same package reth-evm-ethereum builds its EVM with.
 ostia-mldsa = { path = "../../../../mldsa" }
+# canton-zk-evm change: the frame transactions' core crate (guest/frames), the rules the guest runs for a type 0x06 transaction.
+ostia-frames = { path = "../../../../frames" }
 alloy-evm = { version = "0.33.3", default-features = false }
 # Used only by the test that replays the core crate's vectors (a package that is not a workspace member cannot be tested with dev-dependencies);
 # both are in the guest already, through cze-rules.
@@ -32,6 +34,8 @@ alloy-consensus = { workspace = true, default-features = false, features = [
   "k256",
 ] }
 alloy-genesis.workspace = true
+alloy-eips.workspace = true
+alloy-hardforks.workspace = true
 alloy-primitives.workspace = true
 alloy-rlp.workspace = true
 alloy-rpc-types-debug.workspace = true
@@ -42,6 +46,7 @@ reth-chainspec.workspace = true
 reth-ethereum-primitives.workspace = true
 reth-primitives-traits.workspace = true
 reth-evm-ethereum.workspace = true
+reth-evm.workspace = true
 
 stateless-reth-tries.workspace = true
 

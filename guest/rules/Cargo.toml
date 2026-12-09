@@ -19,6 +19,8 @@ serde_json = "1"
 sha2 = "0.10"
 # The ML-DSA core crate, for its settings parser (feature config): the node and the guest read ostiaMlDsa with the same code.
 ostia-mldsa = { path = "../mldsa", features = ["config"] }
+# The frame transactions' core crate, for its settings parser (feature config): the node and the guest read ostiaFrames with the same code.
+ostia-frames = { path = "../frames", features = ["config"] }
 
 [dev-dependencies]
 alloy-genesis = { version = "=2.0.5", features = ["serde-bincode-compat"] }

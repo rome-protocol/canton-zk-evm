@@ -10,7 +10,10 @@ use alloy_rpc_types_debug::ExecutionWitness;
 use reth_ethereum_primitives::{Block, TransactionSigned};
 use stateless_reth::{StatelessInput, UncompressedPublicKey};
 
+use frame::{OstiaBlock, OstiaTx};
+
 mod crypto;
+pub mod frame;
 pub mod mldsa;
 mod run;
 mod utils;
@@ -32,7 +35,7 @@ pub struct RethInput {
 
 impl RethInput {
     pub fn new(stateless_input: &StatelessInput) -> anyhow::Result<Self> {
-        let public_keys = public_keys_from_block(&stateless_input.block)
+        let public_keys = recover_signers(&stateless_input.block.body.transactions)
             .context("Failed to recover public keys from block transactions")?;
 
         Ok(Self {
@@ -87,25 +90,25 @@ impl RethInputWitness {
     }
 }
 
-/// RLP-based serde adapter for `Block`. Replaces the
+/// RLP-based serde adapter for the block. Replaces the
 /// `reth_primitives_traits::serde_bincode_compat::Block` helper that was
 /// removed in reth v2.1.0; `Header` carries `Option<_>` fields with
 /// `skip_serializing_if`, which bincode's serde encoding may not round-trip
 /// without an explicit adapter.
 struct BlockRlp;
 
-impl SerializeAs<Block> for BlockRlp {
-    fn serialize_as<S: Serializer>(source: &Block, serializer: S) -> Result<S::Ok, S::Error> {
+impl SerializeAs<OstiaBlock> for BlockRlp {
+    fn serialize_as<S: Serializer>(source: &OstiaBlock, serializer: S) -> Result<S::Ok, S::Error> {
         let mut buf = Vec::with_capacity(source.length());
         source.encode(&mut buf);
         buf.serialize(serializer)
     }
 }
 
-impl<'de> DeserializeAs<'de, Block> for BlockRlp {
-    fn deserialize_as<D: Deserializer<'de>>(deserializer: D) -> Result<Block, D::Error> {
+impl<'de> DeserializeAs<'de, OstiaBlock> for BlockRlp {
+    fn deserialize_as<D: Deserializer<'de>>(deserializer: D) -> Result<OstiaBlock, D::Error> {
         let buf = Vec::<u8>::deserialize(deserializer)?;
-        Block::decode(&mut buf.as_slice()).map_err(serde::de::Error::custom)
+        OstiaBlock::decode(&mut buf.as_slice()).map_err(serde::de::Error::custom)
     }
 }
 
@@ -113,20 +116,22 @@ impl<'de> DeserializeAs<'de, Block> for BlockRlp {
 #[serde_as]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RethInputPublic {
-    /// The block being executed in the stateless validation function
+    /// The block being executed in the stateless validation function: Ethereum's header and transactions of types 0 to 4,
+    /// or type `0x06` (a frame transaction).
     #[serde_as(as = "BlockRlp")]
-    pub block: Block,
+    pub block: OstiaBlock,
     /// Chain configuration for the stateless validation function
     #[serde_as(as = "alloy_genesis::serde_bincode_compat::ChainConfig<'_>")]
     pub chain_config: ChainConfig,
-    /// The recovered signers for the transactions in the block.
-    pub public_keys: Vec<UncompressedPublicKey>,
+    /// One entry for each transaction, in order: the public key recovered from its signature for a transaction of types 0 to 4,
+    /// and `None` exactly for a frame transaction, which has no signature. The guest requires exactly that pairing.
+    pub public_keys: Vec<Option<UncompressedPublicKey>>,
 }
 
 impl RethInputPublic {
-    pub fn new(block: Block, chain_config: ChainConfig) -> anyhow::Result<Self> {
+    pub fn new(block: OstiaBlock, chain_config: ChainConfig) -> anyhow::Result<Self> {
         // Recover the public keys from the block's transactions
-        let public_keys = public_keys_from_block(&block)?;
+        let public_keys = recover_keys(&block.body.transactions)?;
 
         Ok(Self {
             block,
@@ -136,7 +141,7 @@ impl RethInputPublic {
     }
 
     /// Get the block
-    pub fn block(&self) -> &Block {
+    pub fn block(&self) -> &OstiaBlock {
         &self.block
     }
 
@@ -146,7 +151,7 @@ impl RethInputPublic {
     }
 
     /// Get the public keys
-    pub fn public_keys(&self) -> &Vec<UncompressedPublicKey> {
+    pub fn public_keys(&self) -> &Vec<Option<UncompressedPublicKey>> {
         &self.public_keys
     }
 
@@ -164,9 +169,17 @@ impl RethInputPublic {
     }
 }
 
-/// Recovers the public keys from a block
-fn public_keys_from_block(block: &Block) -> Result<Vec<UncompressedPublicKey>> {
-    recover_signers(&block.body.transactions)
+/// The keys of a block's transactions: recovered for types 0 to 4, `None` for a frame transaction, which has no signature.
+pub fn recover_keys(txs: &[OstiaTx]) -> Result<Vec<Option<UncompressedPublicKey>>> {
+    txs.par_iter()
+        .enumerate()
+        .map(|(i, tx)| match tx {
+            OstiaTx::Eth(tx) => recover_signers(std::slice::from_ref(tx))
+                .map(|mut k| k.pop())
+                .with_context(|| format!("Failed to recover signature for tx #{i}")),
+            OstiaTx::Frame(_) => Ok(None),
+        })
+        .collect()
 }
 
 // Recovers the public keys from a list of signed transactions
