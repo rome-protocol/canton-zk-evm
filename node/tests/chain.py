@@ -9,6 +9,12 @@
   drop-key <genesis> <key>        takes one key out of ostiaMlDsa (for the node's refusal tests).
   build <state> <time> [call]     one block at exactly that time (testing_buildBlockV1, engine_newPayloadV4, engine_forkchoiceUpdatedV3): empty, or holding one
                                   transaction of the funded key to the probe with this calldata (hex). Prints the probe's four storage slots after it.
+  add-frames <genesis> <time>     adds the chain config's ostiaFrames (one rule set at that time, the numbers of tests/frame-send.json) to a genesis file in place.
+  break-frames <genesis> <key>    takes one key out of the rule set of ostiaFrames (for the node's refusal test).
+  frame-block <state> <time> <n>  one block at exactly that time holding the fixture's ML-DSA-65 send (a type 0x06 transaction, tests/frame-send.json) through the same
+                                  calls as `build`. n is how many transactions the block must hold: 0 before the rule set's time (the node leaves the type out), 1 from it. With 1
+                                  the RPC's transaction, receipt and block are checked against the fixture, and so are the sender's nonce and the app's storage.
+  frame-check                     the same RPC checks again at the latest block, which is where the node reads the transaction and its receipt from the database.
   call <block> <calldata-hex>     eth_call of the probe at a block ('latest' or a number); prints the four words as hex, one per line.
   vectors <file> active|active87|inactive
                                   replays a vectors file (the core crate's) through the probe at the latest block. active: every vector of 0x12 and 0x13 gives its
@@ -38,6 +44,7 @@ def load(path: Path, name: str):
 mb = load(ROOT / "prover" / "make-block.py", "make_block")
 HTTP, ENGINE = mb.HTTP, mb.ENGINE
 PROBE = "0x00000000000000000000000000000000000a11ce"
+FIXTURE = json.loads((HERE / "frame-send.json").read_text())   # made by chain_fixture.rs; its accounts are in every genesis (the genesis hash cannot change when a field is added)
 SETTINGS = {"base44": 39168, "base65": 65720, "perWord": 42}   # the provisional gas of the design; the vectors file holds the same
 BASE87 = 112000                                                 # ML-DSA-87's, which comes with time87 and only then
 
@@ -57,6 +64,9 @@ def genesis(state: Path) -> None:
     chain = json.loads((ROOT / "network" / "genesis.json").read_text())
     chain["alloc"][account.address.lower().removeprefix("0x")] = {"balance": hex(10 * 10**18)}
     chain["alloc"][PROBE.removeprefix("0x")] = {"balance": "0x0", "nonce": "0x1", "code": "0x" + probe.code().hex()}
+    for address, account in FIXTURE["alloc"].items():
+        assert address not in chain["alloc"], f"{address} is in the chain's genesis already"
+        chain["alloc"][address] = account
     (state / "genesis.json").write_text(json.dumps(chain, indent=2))
     print(f"funded {account.address}; the probe is at {PROBE}")
 
@@ -75,6 +85,20 @@ def add_level87(path: Path, time87: int, base87: int) -> None:
     print(f"ostiaMlDsa.time87 = {time87}, base87 = {base87} in {path}")
 
 
+def add_frames(path: Path, time: int) -> None:
+    g = json.loads(path.read_text())
+    g["config"]["ostiaFrames"] = [{"rev": FIXTURE["rule"]["rev"], "time": time, "mldsa65Gas": FIXTURE["rule"]["mldsa65Gas"], "mldsa87Gas": FIXTURE["rule"]["mldsa87Gas"]}]
+    path.write_text(json.dumps(g, indent=2))
+    print(f"ostiaFrames[0].time = {time} in {path}")
+
+
+def break_frames(path: Path, key: str) -> None:
+    g = json.loads(path.read_text())
+    del g["config"]["ostiaFrames"][0][key]
+    path.write_text(json.dumps(g, indent=2))
+    print(f"ostiaFrames[0].{key} taken out of {path}")
+
+
 def drop_key(path: Path, key: str) -> None:
     g = json.loads(path.read_text())
     del g["config"]["ostiaMlDsa"][key]
@@ -82,8 +106,24 @@ def drop_key(path: Path, key: str) -> None:
     print(f"ostiaMlDsa.{key} taken out of {path}")
 
 
-def build(state: Path, time: int, calldata: str | None) -> None:
+def import_block(state: Path, time: int, raws: list[str]) -> dict:
+    """One block at exactly `time` holding `raws` (or fewer: the node leaves out a transaction it cannot run): built by the node (testing_buildBlockV1), imported through the
+    Engine API and made the head. Returns the payload."""
     jwt = bytes.fromhex((state / "reth" / "jwt.hex").read_text().strip())
+    parent = mb.rpc_http(HTTP, "eth_getBlockByNumber", ["latest", False])
+    assert int(parent["timestamp"], 16) < time, "a block's time must be above its parent's"
+    attributes = {"timestamp": hex(time), "prevRandao": mb.ZERO32, "suggestedFeeRecipient": "0x" + "00" * 20, "withdrawals": [], "parentBeaconBlockRoot": mb.ZERO32}
+    built = mb.rpc_ws("testing_buildBlockV1", [parent["hash"], attributes, raws, None])
+    payload = built["executionPayload"]
+    status = mb.rpc_http(ENGINE, "engine_newPayloadV4", [payload, [], mb.ZERO32, built["executionRequests"]], jwt)
+    assert status["status"] == "VALID", status
+    head = payload["blockHash"]
+    fcu = mb.rpc_http(ENGINE, "engine_forkchoiceUpdatedV3", [{"headBlockHash": head, "safeBlockHash": head, "finalizedBlockHash": head}, None], jwt)
+    assert fcu["payloadStatus"]["status"] == "VALID", fcu
+    return payload
+
+
+def build(state: Path, time: int, calldata: str | None) -> None:
     raws = []
     if calldata is not None:
         account = Account.from_key(key_of(state))
@@ -92,19 +132,48 @@ def build(state: Path, time: int, calldata: str | None) -> None:
             {"type": 2, "chainId": int(mb.rpc_http(HTTP, "eth_chainId", []), 16), "nonce": nonce, "to": to_checksum_address(PROBE), "value": 0, "data": calldata,
              "gas": 3_000_000, "maxFeePerGas": 10 * 10**9, "maxPriorityFeePerGas": 10**9}, key_of(state))
         raws.append("0x" + tx.raw_transaction.hex().removeprefix("0x"))
-    parent = mb.rpc_http(HTTP, "eth_getBlockByNumber", ["latest", False])
-    assert int(parent["timestamp"], 16) < time, "a block's time must be above its parent's"
-    attributes = {"timestamp": hex(time), "prevRandao": mb.ZERO32, "suggestedFeeRecipient": "0x" + "00" * 20, "withdrawals": [], "parentBeaconBlockRoot": mb.ZERO32}
-    built = mb.rpc_ws("testing_buildBlockV1", [parent["hash"], attributes, raws, None])
-    payload = built["executionPayload"]
+    payload = import_block(state, time, raws)
     assert len(payload["transactions"]) == len(raws), f"the block holds {len(payload['transactions'])} transaction(s), expected {len(raws)}"
-    status = mb.rpc_http(ENGINE, "engine_newPayloadV4", [payload, [], mb.ZERO32, built["executionRequests"]], jwt)
-    assert status["status"] == "VALID", status
-    head = payload["blockHash"]
-    fcu = mb.rpc_http(ENGINE, "engine_forkchoiceUpdatedV3", [{"headBlockHash": head, "safeBlockHash": head, "finalizedBlockHash": head}, None], jwt)
-    assert fcu["payloadStatus"]["status"] == "VALID", fcu
     slots = [int(mb.rpc_http(HTTP, "eth_getStorageAt", [PROBE, hex(i), "latest"]), 16) for i in range(4)]
     print(f"block {int(payload['blockNumber'], 16)} at time {time}; probe slots (success, return size, word, gas) {slots}")
+
+
+def frame_check() -> None:
+    """What the RPC says about the fixture's transaction, which must be in the chain."""
+    f, e = FIXTURE, FIXTURE["expect"]
+    sender = f["sender"]
+    receipt = mb.rpc_http(HTTP, "eth_getTransactionReceipt", [f["txHash"]])
+    assert receipt is not None, "the transaction has no receipt"
+    assert receipt["type"] == "0x6", receipt
+    assert receipt["transactionHash"] == f["txHash"], receipt
+    assert receipt["payer"].lower() == e["payer"].lower(), receipt
+    assert receipt["status"] == hex(e["receiptStatus"]), receipt
+    assert int(receipt["cumulativeGasUsed"], 16) == e["cumulativeGasUsed"], f"cumulative gas {int(receipt['cumulativeGasUsed'], 16)}, expected {e['cumulativeGasUsed']}"
+    assert [int(x["status"], 16) for x in receipt["frameReceipts"]] == e["frameStatuses"], receipt["frameReceipts"]
+    assert [int(x["gasUsed"]["execution"], 16) for x in receipt["frameReceipts"]] == e["frameGasExecution"], receipt["frameReceipts"]
+    tx = mb.rpc_http(HTTP, "eth_getTransactionByHash", [f["txHash"]])
+    assert tx["type"] == "0x6" and tx["hash"] == f["txHash"] and tx["from"].lower() == sender.lower(), tx
+    assert tx["input"] == f["raw"], "the transaction's input is not the EIP-2718 bytes sent"
+    assert "r" not in tx and "s" not in tx and "v" not in tx, "a frame transaction has no signature"
+    assert tx["blockHash"] == receipt["blockHash"] and tx["blockNumber"] == receipt["blockNumber"]
+    block = mb.rpc_http(HTTP, "eth_getBlockByNumber", [receipt["blockNumber"], True])
+    assert [t["hash"] for t in block["transactions"]] == [f["txHash"]], "the block holds the transaction"
+    assert block["transactions"][0]["type"] == "0x6"
+    assert int(mb.rpc_http(HTTP, "eth_getTransactionCount", [sender, "latest"]), 16) == e["senderNonceAfter"], "the sender's nonce"
+    assert int(mb.rpc_http(HTTP, "eth_getStorageAt", [f["app"], "0x0", "latest"]), 16) == e["appSlot0"], "the app's storage"
+    assert int(mb.rpc_http(HTTP, "eth_getBalance", [sender, "latest"]), 16) < int(f["alloc"][sender.removeprefix("0x")]["balance"], 16), "the payer paid"
+    print(f"ok: the frame transaction {f['txHash']} in block {int(receipt['blockNumber'], 16)}: type 0x6, payer {receipt['payer']}, {len(receipt['frameReceipts'])} frames, gas {int(receipt['cumulativeGasUsed'], 16)}")
+
+
+def frame_block(state: Path, time: int, expect: int) -> None:
+    payload = import_block(state, time, [FIXTURE["raw"]])
+    assert len(payload["transactions"]) == expect, f"the block holds {len(payload['transactions'])} transaction(s), expected {expect}"
+    if expect == 0:
+        assert mb.rpc_http(HTTP, "eth_getTransactionReceipt", [FIXTURE["txHash"]]) is None
+        assert int(mb.rpc_http(HTTP, "eth_getTransactionCount", [FIXTURE["sender"], "latest"]), 16) == 1, "the sender's nonce moved"
+        print(f"ok: block {int(payload['blockNumber'], 16)} at time {time} holds no transaction: the type is left out")
+    else:
+        frame_check()
 
 
 def words(out: str) -> list[str]:
@@ -162,6 +231,14 @@ if __name__ == "__main__":
         add_field(Path(a[1]), int(a[2]))
     elif a[:1] == ["add-level87"]:
         add_level87(Path(a[1]), int(a[2]), int(a[3]) if len(a) > 3 else BASE87)
+    elif a[:1] == ["add-frames"]:
+        add_frames(Path(a[1]), int(a[2]))
+    elif a[:1] == ["break-frames"]:
+        break_frames(Path(a[1]), a[2])
+    elif a[:1] == ["frame-block"]:
+        frame_block(Path(a[1]), int(a[2]), int(a[3]))
+    elif a[:1] == ["frame-check"]:
+        frame_check()
     elif a[:1] == ["drop-key"]:
         drop_key(Path(a[1]), a[2])
     elif a[:1] == ["build"]:
