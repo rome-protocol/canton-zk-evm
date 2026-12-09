@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Rome Protocol
+//! Reads a frame cannot afford: the state of an account that a frame is charged for (the target, a delegate, a contract verifier) is read only when the frame's own gas
+//! covers the charge, so a transaction cannot make the node (and the prover, whose guest does the same) fetch accounts that its frames never get to use. The outcome of a
+//! frame that cannot pay is as it was: it halts and is charged its whole limit.
+mod common;
+
+use std::sync::{Arc, Mutex};
+
+use alloy_primitives::{Address, B256, U256};
+use common::*;
+use evm2::{
+    bytecode::Bytecode,
+    env::BlockEnv,
+    evm::{AccountInfo, DbResult, DynDatabase, InMemoryDB},
+    interpreter::Word,
+    ExecutionConfig, Evm, SpecId, Version,
+};
+use ostia_frames::Mode;
+use ostia_node::exec::OstiaTypes;
+use reth_evm_ethereum::EvmFactory;
+
+/// The accounts the state asked its database for, in order.
+#[derive(Clone, Default)]
+struct Reads(Arc<Mutex<Vec<Address>>>);
+
+impl Reads {
+    fn of(&self, a: Address) -> usize {
+        self.0.lock().unwrap().iter().filter(|x| **x == a).count()
+    }
+}
+
+struct Counting {
+    inner: InMemoryDB,
+    reads: Reads,
+}
+
+impl DynDatabase for Counting {
+    fn get_account(&mut self, address: &Address) -> DbResult<Option<AccountInfo>> {
+        self.reads.0.lock().unwrap().push(*address);
+        self.inner.get_account(address)
+    }
+    fn get_code_by_hash(&mut self, code_hash: &B256) -> DbResult<Bytecode> {
+        self.inner.get_code_by_hash(code_hash)
+    }
+    fn get_storage(&mut self, address: &Address, key: &Word) -> DbResult<Word> {
+        self.inner.get_storage(address, key)
+    }
+    fn get_block_hash(&mut self, number: &Word) -> DbResult<B256> {
+        self.inner.get_block_hash(number)
+    }
+}
+
+/// An EVM like `evm_at` whose database records the accounts it is asked for.
+fn counting_evm(accounts: &[(Address, AccountInfo)]) -> (Evm<'static, OstiaTypes>, Reads) {
+    let f = factory();
+    let mut inner = InMemoryDB::default();
+    for (address, info) in accounts {
+        inner.insert_account_info(address, info.clone());
+    }
+    let reads = Reads::default();
+    let mut block = BlockEnv::<OstiaTypes>::default();
+    block.timestamp = U256::from(T);
+    block.basefee = U256::from(BASE_FEE);
+    block.beneficiary = COINBASE;
+    block.gas_limit = U256::from(30_000_000u64);
+    let mut version = Version::new(SpecId::OSAKA);
+    version.chain_id = CHAIN_ID;
+    let config = ExecutionConfig::<OstiaTypes>::for_spec_and_version(SpecId::OSAKA, version);
+    let mut evm = Evm::<OstiaTypes>::new_with_execution_config(config, SpecId::OSAKA, block, f.tx_registry(SpecId::OSAKA), Counting { inner, reads: reads.clone() }, f.precompiles(SpecId::OSAKA));
+    f.configure_evm(&mut evm);
+    (evm, reads)
+}
+
+/// A contract with a lot of code that stops at once: what it costs is the read.
+fn big_code() -> Vec<u8> {
+    vec![0x00; 20_000]
+}
+
+const COLD: u64 = 2_600;
+
+#[test]
+fn a_frame_that_cannot_pay_a_cold_access_does_not_read_its_target() {
+    let key = key65(1);
+    let far = Address::new([0x5c; 20]);
+    for (limit, reads, status) in [(COLD - 1, 0, 0u8), (COLD, 1, 1)] {
+        let (mut evm, seen) = counting_evm(&world65(&key, &[(far, code_account(&big_code(), 0, 1))]));
+        let result = run(&mut evm, signed(&key, vec![verify(), call(far, limit)], 1)).expect("the transaction is valid whatever the frame does");
+        assert_eq!(statuses(&result.ext), [1, 1, status], "limit {limit}");
+        assert_eq!(seen.of(far), reads, "limit {limit}: reads of the target");
+        if status == 0 {
+            assert_eq!(result.ext.frames[2].gas_used, limit, "a frame that cannot pay the access halts and is charged its whole limit");
+        }
+    }
+}
+
+#[test]
+fn a_frame_that_cannot_pay_a_delegates_access_does_not_read_the_delegate() {
+    let key = key65(1);
+    let (account, delegate) = (Address::new([0x5a; 20]), Address::new([0x5d; 20]));
+    let world = |extra: &mut Vec<(Address, AccountInfo)>| {
+        extra.push((account, delegating(delegate, 0)));
+        extra.push((delegate, code_account(&big_code(), 0, 1)));
+    };
+    // The target's own access is 2,600 and the delegate's another 2,600: one gas short of both pays the first and not the second.
+    for (limit, reads, status) in [(2 * COLD - 1, 0, 0u8), (2 * COLD, 1, 1)] {
+        let mut extra = Vec::new();
+        world(&mut extra);
+        let (mut evm, seen) = counting_evm(&world65(&key, &extra));
+        let result = run(&mut evm, signed(&key, vec![verify(), call(account, limit)], 1)).expect("valid");
+        assert_eq!(statuses(&result.ext), [1, 1, status], "limit {limit}");
+        assert_eq!(seen.of(delegate), reads, "limit {limit}: reads of the delegate");
+        if status == 0 {
+            assert_eq!(result.ext.frames[2].gas_used, limit);
+        }
+    }
+}
+
+#[test]
+fn a_proof_frame_that_cannot_pay_a_contract_verifiers_access_does_not_read_the_verifier() {
+    let verifier = Address::new([0x88; 20]);
+    let key_hash = [7u8; 32];
+    for (limit, reads, holds) in [(COLD - 1, 0, false), (COLD + 100, 1, true)] {
+        let accounts = vec![
+            (SENDER, code_account(&test_account_code(verifier, key_hash), 1_000_000_000_000_000_000, 1)),
+            (COINBASE, eoa(0)),
+            (APP, code_account(STORE, 0, 1)),
+            (verifier, code_account(&big_code(), 0, 1)),
+        ];
+        let (mut evm, seen) = counting_evm(&accounts);
+        let mut data = key_hash.to_vec();
+        data.extend_from_slice(&[0; 32]);
+        data.extend_from_slice(&[1]);
+        let raw = encode(&[f(Mode::Proof, 0, Some(verifier), limit, &data), verify(), call(APP, 100_000)], 1);
+        let result = run(&mut evm, raw);
+        assert_eq!(result.is_ok(), holds, "limit {limit}");
+        assert_eq!(seen.of(verifier), reads, "limit {limit}: reads of the verifier");
+    }
+}

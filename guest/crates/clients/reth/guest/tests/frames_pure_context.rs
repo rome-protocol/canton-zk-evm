@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Rome Protocol
+//! The pure context of a contract verifier is an allow-list taken from the core crate (`ostia_frames::pure_allows`): one vector for each class of opcode that runs, the
+//! opcodes that must halt, and the opcodes a later fork adds (run on Amsterdam, where they exist), which halt too. The node replays the same vectors.
+
+mod common;
+use alloy_evm::{Evm, EvmEnv, EvmFactory};
+use alloy_primitives::{Address, Bytes, U256};
+use common::*;
+use guest_reth::frame::tx::FrameTransaction;
+use ostia_frames::{pure_allows, Mode, PURE_CLASSES};
+use revm::{
+    context::{BlockEnv, CfgEnv},
+    context_interface::result::{EVMError, InvalidTransaction},
+    primitives::hardfork::SpecId,
+};
+
+const SENDER: u8 = 0x51;
+const V: u8 = 0x60;
+
+fn env_on(spec: SpecId) -> EvmEnv {
+    let mut cfg = CfgEnv::new().with_chain_id(CHAIN_ID).with_spec_and_mainnet_gas_params(spec);
+    cfg.tx_gas_limit_cap = Some(16_777_216);
+    let block = BlockEnv { number: U256::from(100), beneficiary: COINBASE, timestamp: U256::from(T), gas_limit: 30_000_000, basefee: BASE_FEE, ..Default::default() };
+    EvmEnv { cfg_env: cfg, block_env: block }
+}
+
+/// Does the claim of a proof frame to a contract verifier with this code hold, on `spec`?
+fn holds_on(spec: SpecId, code: &[u8]) -> bool {
+    let mut c = plain_chain();
+    c.account(addr(V), 1, 0, code);
+    let mut data = vec![1u8; 32];
+    data.extend_from_slice(&[0u8; 32]);
+    data.extend_from_slice(&[9u8; 40]);
+    let tx = Tx::new(addr(SENDER), 1, vec![F::new(Mode::Proof, 0, Some(addr(V)), 400_000, &data), F::new(Mode::Verify, 3, None, 20_000, &[])]);
+    let ftx = FrameTransaction::new(Bytes::from(tx.encode()));
+    let mut evm = factory().create_evm(c.db.clone(), env_on(spec));
+    match evm.transact_frame_tx(&ftx, tx.sender, 0) {
+        Ok(_) => true,
+        Err(EVMError::Transaction(InvalidTransaction::Str(s))) => {
+            assert_eq!(s, "ClaimFailed");
+            false
+        }
+        Err(e) => panic!("not a rule's refusal: {e:?}"),
+    }
+}
+
+fn holds(code: &[u8]) -> bool {
+    holds_on(SpecId::OSAKA, code)
+}
+
+/// `PUSH0` `n` times, then `tail`.
+fn deep(n: usize, tail: &[u8]) -> Vec<u8> {
+    let mut c = vec![0x5f; n];
+    c.extend_from_slice(tail);
+    c
+}
+
+/// One program for each class of `PURE_CLASSES` that runs an opcode of the class and stops, and whether the claim holds (`REVERT` and `INVALID` end the verifier).
+fn vector(class: &str) -> (Vec<u8>, bool) {
+    let mut push32 = vec![0x7f];
+    push32.extend_from_slice(&[0xab; 32]);
+    push32.extend_from_slice(&[0x50, 0x00]);
+    match class {
+        "STOP" => (vec![0x00], true),
+        "arithmetic" => (vec![0x60, 2, 0x60, 3, 0x01, 0x60, 5, 0x60, 7, 0x0a, 0x50, 0x50, 0x00], true), // ADD, EXP
+        "comparison and bitwise" => (vec![0x60, 1, 0x60, 2, 0x10, 0x60, 1, 0x1b, 0x50, 0x00], true), // LT, SHL
+        "KECCAK256" => (vec![0x60, 0, 0x60, 0, 0x20, 0x50, 0x00], true),
+        "CALLVALUE and call data" => (vec![0x34, 0x50, 0x36, 0x50, 0x60, 0, 0x35, 0x50, 0x00], true),
+        "own code" => (vec![0x38, 0x50, 0x60, 0, 0x60, 0, 0x60, 0, 0x39, 0x00], true),
+        "return data" => (vec![0x3d, 0x50, 0x60, 0, 0x60, 0, 0x60, 0, 0x3e, 0x00], true),
+        "stack and memory" => (vec![0x60, 1, 0x60, 0, 0x52, 0x60, 0, 0x51, 0x50, 0x60, 1, 0x60, 0, 0x53, 0x00], true), // MSTORE, MLOAD, POP, MSTORE8
+        "jumps, PC, MSIZE, GAS and JUMPDEST" => (vec![0x58, 0x50, 0x59, 0x50, 0x5a, 0x50, 0x60, 0x09, 0x56, 0x5b, 0x60, 1, 0x60, 0x10, 0x57, 0xfe, 0x5b, 0x00], true), // PC, MSIZE, GAS, JUMP, JUMPI
+        "MCOPY and PUSH0" => (vec![0x5f, 0x5f, 0x5f, 0x5e, 0x00], true),
+        "PUSH1 to PUSH32" => (push32, true),
+        "DUP1 to DUP16" => (deep(16, &[0x8f, 0x00]), true),
+        "SWAP1 to SWAP16" => (deep(17, &[0x9f, 0x00]), true),
+        "RETURN" => (vec![0x60, 0, 0x60, 0, 0xf3], true),
+        "STATICCALL, to an active precompile" => (vec![0x60, 0, 0x60, 0, 0x60, 0, 0x60, 0, 0x60, 4, 0x61, 0xff, 0xff, 0xfa, 0x50, 0x00], true),
+        "REVERT and INVALID" => (vec![0x60, 0, 0x60, 0, 0xfd], false),
+        other => panic!("a class with no vector: {other}"),
+    }
+}
+
+#[test]
+fn every_class_of_the_allow_list_has_a_vector_that_runs() {
+    for class in PURE_CLASSES {
+        let (code, ok) = vector(class.name);
+        assert_eq!(holds(&code), ok, "{}", class.name);
+    }
+    assert!(!holds(&[0xfe]), "INVALID ends the verifier");
+}
+
+#[test]
+fn every_opcode_that_is_not_on_the_list_halts_the_verifier() {
+    for op in 0..=255u8 {
+        if pure_allows(op) {
+            continue;
+        }
+        assert!(!holds(&deep(24, &[op, 0x00])), "opcode {op:#04x} halts in the pure context");
+    }
+}
+
+#[test]
+fn the_opcodes_a_later_fork_adds_halt_in_the_pure_context() {
+    // On Amsterdam: SLOTNUM, DUPN, SWAPN and EXCHANGE exist in the base fork. A deny-list of Osaka's instructions would run the last three; the allow-list halts all four.
+    for (name, code) in [
+        ("SLOTNUM", vec![0x4b, 0x50, 0x00]),
+        ("DUPN", deep(17, &[0xe6, 0x00, 0x50, 0x00])),
+        ("SWAPN", deep(18, &[0xe7, 0x00, 0x00])),
+        ("EXCHANGE", deep(30, &[0xe8, 0x00, 0x00])),
+    ] {
+        assert!(!holds_on(SpecId::AMSTERDAM, &code), "{name} halts on Amsterdam");
+    }
+    // The control: the same pure context on Amsterdam still runs what is on the list.
+    for class in PURE_CLASSES {
+        let (code, ok) = vector(class.name);
+        assert_eq!(holds_on(SpecId::AMSTERDAM, &code), ok, "{} on Amsterdam", class.name);
+    }
+    let _ = Address::ZERO;
+}

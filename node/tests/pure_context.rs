@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Rome Protocol
+//! The pure context of a contract verifier is an allow-list taken from the core crate (`ostia_frames::pure_allows`): one vector for each class of opcode that runs, the
+//! opcodes that must halt, and the opcodes a later fork adds (run on Amsterdam, where they exist), which halt too. The guest replays the same vectors.
+mod common;
+
+use alloy_primitives::{Address, U256};
+use common::*;
+use evm2::{env::BlockEnv, evm::InMemoryDB, ExecutionConfig, Evm, SpecId, Version};
+use ostia_frames::{pure_allows, Mode, PURE_CLASSES};
+use ostia_node::exec::OstiaTypes;
+use reth_evm_ethereum::EvmFactory;
+
+const VERIFIER: Address = Address::new([0x88; 20]);
+
+/// An EVM like `evm_at`, on the base spec `spec`.
+fn evm_on(spec: SpecId, accounts: &[(Address, evm2::evm::AccountInfo)]) -> Evm<'static, OstiaTypes> {
+    let f = factory();
+    let mut db = InMemoryDB::default();
+    for (address, info) in accounts {
+        db.insert_account_info(address, info.clone());
+    }
+    let mut block = BlockEnv::<OstiaTypes>::default();
+    block.timestamp = U256::from(T);
+    block.basefee = U256::from(BASE_FEE);
+    block.beneficiary = COINBASE;
+    block.gas_limit = U256::from(30_000_000u64);
+    let mut version = Version::new(spec);
+    version.chain_id = CHAIN_ID;
+    let config = ExecutionConfig::<OstiaTypes>::for_spec_and_version(spec, version);
+    let mut evm = Evm::<OstiaTypes>::new_with_execution_config(config, spec, block, f.tx_registry(spec), db, f.precompiles(spec));
+    f.configure_evm(&mut evm);
+    evm
+}
+
+/// Does the claim of a proof frame to a contract verifier with this code hold, on `spec`?
+fn holds_on(spec: SpecId, code: &[u8]) -> bool {
+    let key_hash = [7u8; 32];
+    let accounts = vec![
+        (SENDER, code_account(&test_account_code(VERIFIER, key_hash), 1_000_000_000_000_000_000, 1)),
+        (COINBASE, eoa(0)),
+        (APP, code_account(STORE, 0, 1)),
+        (VERIFIER, code_account(code, 0, 1)),
+    ];
+    let mut evm = evm_on(spec, &accounts);
+    let mut data = key_hash.to_vec();
+    data.extend_from_slice(&[0; 32]);
+    data.extend_from_slice(&[1, 2, 3, 4, 5]);
+    let raw = encode(&[f(Mode::Proof, 0, Some(VERIFIER), 400_000, &data), verify(), call(APP, 100_000)], 1);
+    match run(&mut evm, raw) {
+        Ok(_) => true,
+        Err(e) => {
+            assert!(rule_text(e).contains("ClaimFailed"));
+            false
+        }
+    }
+}
+
+fn holds(code: &[u8]) -> bool {
+    holds_on(SpecId::OSAKA, code)
+}
+
+/// `PUSH0` `n` times, then `tail`.
+fn deep(n: usize, tail: &[u8]) -> Vec<u8> {
+    let mut c = vec![0x5f; n];
+    c.extend_from_slice(tail);
+    c
+}
+
+/// One program for each class of `PURE_CLASSES`, in its order, that runs an opcode of the class and stops; for the classes that end the verifier unsuccessfully
+/// (`RETURN` succeeds, `REVERT` and `INVALID` do not) the program says whether the claim holds.
+fn vector(class: &str) -> (Vec<u8>, bool) {
+    let mut push32 = vec![0x7f];
+    push32.extend_from_slice(&[0xab; 32]);
+    push32.extend_from_slice(&[0x50, 0x00]);
+    let (code, ok): (Vec<u8>, bool) = match class {
+        "STOP" => (vec![0x00], true),
+        "arithmetic" => (vec![0x60, 2, 0x60, 3, 0x01, 0x60, 5, 0x60, 7, 0x0a, 0x50, 0x50, 0x00], true), // ADD, EXP
+        "comparison and bitwise" => (vec![0x60, 1, 0x60, 2, 0x10, 0x60, 1, 0x1b, 0x50, 0x00], true), // LT, SHL
+        "KECCAK256" => (vec![0x60, 0, 0x60, 0, 0x20, 0x50, 0x00], true),
+        "CALLVALUE and call data" => (vec![0x34, 0x50, 0x36, 0x50, 0x60, 0, 0x35, 0x50, 0x00], true),
+        "own code" => (vec![0x38, 0x50, 0x60, 0, 0x60, 0, 0x60, 0, 0x39, 0x00], true),
+        "return data" => (vec![0x3d, 0x50, 0x60, 0, 0x60, 0, 0x60, 0, 0x3e, 0x00], true),
+        "stack and memory" => (vec![0x60, 1, 0x60, 0, 0x52, 0x60, 0, 0x51, 0x50, 0x60, 1, 0x60, 0, 0x53, 0x00], true), // MSTORE, MLOAD, POP, MSTORE8
+        "jumps, PC, MSIZE, GAS and JUMPDEST" => (vec![0x58, 0x50, 0x59, 0x50, 0x5a, 0x50, 0x60, 0x09, 0x56, 0x5b, 0x60, 1, 0x60, 0x10, 0x57, 0xfe, 0x5b, 0x00], true), // PC, MSIZE, GAS, JUMP, JUMPI
+        "MCOPY and PUSH0" => (vec![0x5f, 0x5f, 0x5f, 0x5e, 0x00], true),
+        "PUSH1 to PUSH32" => (push32, true),
+        "DUP1 to DUP16" => (deep(16, &[0x8f, 0x00]), true),
+        "SWAP1 to SWAP16" => (deep(17, &[0x9f, 0x00]), true),
+        "RETURN" => (vec![0x60, 0, 0x60, 0, 0xf3], true),
+        "STATICCALL, to an active precompile" => (vec![0x60, 0, 0x60, 0, 0x60, 0, 0x60, 0, 0x60, 4, 0x61, 0xff, 0xff, 0xfa, 0x50, 0x00], true),
+        "REVERT and INVALID" => (vec![0x60, 0, 0x60, 0, 0xfd], false),
+        other => panic!("a class with no vector: {other}"),
+    };
+    (code, ok)
+}
+
+#[test]
+fn every_class_of_the_allow_list_has_a_vector_that_runs() {
+    for class in PURE_CLASSES {
+        let (code, ok) = vector(class.name);
+        assert_eq!(holds(&code), ok, "{}", class.name);
+    }
+    assert!(!holds(&[0xfe]), "INVALID ends the verifier");
+}
+
+#[test]
+fn every_opcode_that_is_not_on_the_list_halts_the_verifier() {
+    for op in 0..=255u8 {
+        if pure_allows(op) {
+            continue;
+        }
+        // A deep stack of zeros for the operands, then the opcode, then STOP: only a halt can fail it (the code is 24 words, then the byte; a byte that is an immediate's
+        // opcode is not reached as one).
+        assert!(!holds(&deep(24, &[op, 0x00])), "opcode {op:#04x} halts in the pure context");
+    }
+}
+
+#[test]
+fn the_opcodes_a_later_fork_adds_halt_in_the_pure_context() {
+    // On Amsterdam: SLOTNUM, DUPN, SWAPN and EXCHANGE exist in the base fork. A deny-list of Osaka's instructions would run the last three; the allow-list halts all four.
+    for (name, code) in [
+        ("SLOTNUM", vec![0x4b, 0x50, 0x00]),
+        ("DUPN", deep(17, &[0xe6, 0x00, 0x50, 0x00])),
+        ("SWAPN", deep(18, &[0xe7, 0x00, 0x00])),
+        ("EXCHANGE", deep(30, &[0xe8, 0x00, 0x00])),
+    ] {
+        assert!(!holds_on(SpecId::AMSTERDAM, &code), "{name} halts on Amsterdam");
+    }
+    // The control: the same pure context on Amsterdam still runs what is on the list.
+    for class in PURE_CLASSES {
+        let (code, ok) = vector(class.name);
+        assert_eq!(holds_on(SpecId::AMSTERDAM, &code), ok, "{} on Amsterdam", class.name);
+    }
+}
