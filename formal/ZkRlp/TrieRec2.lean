@@ -166,6 +166,7 @@ theorem branch_slots_main {K : Type} {KI : Keccak K} {kc : List Nat → List Nat
         have h2 : (bs v1.val).length = v1.length := by simp [bs]
         have h3 : bs (alloc.vec.Vec.deref v).val = bs v.val := by rw [deref_val]
         rw [h3] at h1
+        have h4 := congrArg List.length hv1
         omega
       have hext : slots.length + (alloc.vec.Vec.deref v1).length ≤ Std.Usize.max := by
         have : (alloc.vec.Vec.deref v1).length = v1.length := deref_length v1
