@@ -72,7 +72,7 @@ def genesis(state: Path) -> None:
     chain = json.loads((ROOT / "network" / "genesis.json").read_text())
     chain["alloc"][account.address.lower().removeprefix("0x")] = {"balance": hex(10 * 10**18)}
     chain["alloc"][PROBE.removeprefix("0x")] = {"balance": "0x0", "nonce": "0x1", "code": "0x" + probe.code().hex()}
-    for send in (FIXTURE, FIXTURE["pool"]):
+    for send in (FIXTURE, FIXTURE["pool"], FIXTURE["bad"]):
         for address, fixture_account in send["alloc"].items():
             assert address not in chain["alloc"], f"{address} is in the chain's genesis already"
             chain["alloc"][address] = fixture_account
@@ -177,6 +177,12 @@ def pool_refuse() -> None:
     print(f"ok: the pool refused the type 0x06 transaction before the rule set's time: {error[:120]}")
 
 
+def pool_hashes() -> list[str]:
+    """The hashes of the transactions the pool holds (pending and queued), over the WebSocket's txpool module."""
+    content = mb.rpc_ws("txpool_content", [])
+    return [t["hash"] for sub in ("pending", "queued") for by_nonce in content[sub].values() for t in by_nonce.values()]
+
+
 def pool_block(state: Path, time: int) -> None:
     p = FIXTURE["pool"]
     jwt = bytes.fromhex((state / "reth" / "jwt.hex").read_text().strip())
@@ -186,6 +192,9 @@ def pool_block(state: Path, time: int) -> None:
     error = send_error(p["laterNonceRaw"])
     assert "nonce" in error, error
     assert mb.rpc_http(HTTP, "eth_getTransactionByHash", [p["txHash"]]) is None, "a refused transaction is in the pool"
+    # A send whose VERIFY frame cannot run in the gas it declares: the pool takes it (its claim holds and its declared gas is in bounds), and a block must leave it out.
+    bad = FIXTURE["bad"]
+    assert mb.rpc_http(HTTP, "eth_sendRawTransaction", [bad["raw"]]) == bad["txHash"]
     sent = mb.rpc_http(HTTP, "eth_sendRawTransaction", [p["raw"]])
     assert sent == p["txHash"], f"eth_sendRawTransaction answered {sent}, the EIP's hash is {p['txHash']}"
     pending = mb.rpc_http(HTTP, "eth_getTransactionByHash", [sent])
@@ -199,7 +208,7 @@ def pool_block(state: Path, time: int) -> None:
     assert fcu["payloadStatus"]["status"] == "VALID" and fcu["payloadId"], fcu
     envelope = mb.rpc_http(ENGINE, "engine_getPayloadV5", [fcu["payloadId"]], jwt)
     payload = envelope["executionPayload"]
-    assert [t for t in payload["transactions"]] == [p["raw"]], f"the built block holds {len(payload['transactions'])} transaction(s), not the pool's send"
+    assert [t for t in payload["transactions"]] == [p["raw"]], f"the built block holds {len(payload['transactions'])} transaction(s), not just the pool's send (the other cannot run)"
     assert int(payload["timestamp"], 16) == time
     status = mb.rpc_http(ENGINE, "engine_newPayloadV4", [payload, [], mb.ZERO32, envelope["executionRequests"]], jwt)
     assert status["status"] == "VALID", status
@@ -208,10 +217,19 @@ def pool_block(state: Path, time: int) -> None:
     assert fcu["payloadStatus"]["status"] == "VALID", fcu
     frame_check("pool")
     # The pool has dropped it: it is in a block now.
-    content = mb.rpc_ws("txpool_content", [])
-    held = [t for by_nonce in content["pending"].values() for t in by_nonce.values()] + [t for by_nonce in content["queued"].values() for t in by_nonce.values()]
-    assert p["txHash"] not in [t["hash"] for t in held], "the pool still holds the included transaction"
-    print(f"ok: the pool took {sent}, the payload builder built block {int(payload['blockNumber'], 16)} at time {time} with it")
+    assert p["txHash"] not in pool_hashes(), "the pool still holds the included transaction"
+    print(f"ok: the pool took {sent}, the payload builder built block {int(payload['blockNumber'], 16)} at time {time} with it, and left out the send that cannot run")
+    # The send that cannot run is still in the pool; each build that tries it counts, and the pool drops it after a bounded number of them (the builder's MAX_FAILED_BUILDS).
+    block_hash = payload["blockHash"]
+    for round_ in range(1, 13):
+        if bad["txHash"] not in pool_hashes():
+            print(f"ok: the pool dropped the send that cannot run after {round_ - 1} more build request(s)")
+            return
+        fcu = mb.rpc_http(ENGINE, "engine_forkchoiceUpdatedV3", [{"headBlockHash": block_hash, "safeBlockHash": block_hash, "finalizedBlockHash": block_hash}, {**attributes, "timestamp": hex(time + round_)}], jwt)
+        assert fcu["payloadStatus"]["status"] == "VALID" and fcu["payloadId"], fcu
+        built = mb.rpc_http(ENGINE, "engine_getPayloadV5", [fcu["payloadId"]], jwt)
+        assert built["executionPayload"]["transactions"] == [], "a block holds the send that cannot run"
+    raise AssertionError("the pool still holds the send that cannot run after 12 build requests")
 
 
 def frame_check(which: str = "first") -> None:

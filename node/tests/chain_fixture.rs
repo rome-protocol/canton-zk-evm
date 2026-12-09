@@ -30,9 +30,18 @@ fn hex(b: &[u8]) -> String {
 /// The second account of the fixture: the send the chain test offers to the pool (the first goes into a block through the builder's own call).
 const POOL_SENDER: alloy_primitives::Address = alloy_primitives::Address::new([0x55; 20]);
 const POOL_APP: alloy_primitives::Address = alloy_primitives::Address::new([0x66; 20]);
+/// The third: a send the pool takes (its claim holds and its declared gas is in bounds) whose VERIFY frame cannot run in the gas it declares, so a block that is offered it
+/// must leave it out, and the pool must drop it after the bounded number of failed builds.
+const BAD_SENDER: alloy_primitives::Address = alloy_primitives::Address::new([0x77; 20]);
 
 /// One send: an ML-DSA-65 transaction from `sender` through the test account to `app`, run by the node's own block executor over the accounts it needs.
 fn send(sender: alloy_primitives::Address, app: alloy_primitives::Address) -> serde_json::Value {
+    send_with(sender, app, 40_000, true)
+}
+
+/// The same with the VERIFY frame's gas limit.
+fn send_with(sender: alloy_primitives::Address, app: alloy_primitives::Address, verify_limit: u64, runs: bool) -> serde_json::Value {
+    let verify = || f(ostia_frames::Mode::Verify, 3, None, verify_limit, &[]);
     let key = key65(1);
     let raw = signed_from(sender, &key, vec![verify(), call(app, 100_000)], 1, MAX_FEE, |_, sig| sig);
     // The same send with one byte of the signature changed, and at the nonce after: the pool must refuse each.
@@ -75,7 +84,22 @@ fn send(sender: alloy_primitives::Address, app: alloy_primitives::Address) -> se
     };
     let mut executor = config.block_executor_factory().create_executor(evm, ctx);
     executor.apply_pre_execution_changes().unwrap();
-    executor.execute_transaction(Recovered::new_unchecked(OstiaTx::Frame(tx.clone()), sender)).unwrap();
+    let ran = executor.execute_transaction(Recovered::new_unchecked(OstiaTx::Frame(tx.clone()), sender));
+    if !runs {
+        // The node's executor refuses it as an invalid transaction (not as a fatal error of the block), which is what lets a payload builder leave it out.
+        assert!(
+            matches!(ran, Err(reth_evm::execute::BlockExecutionError::Validation(reth_evm::execute::BlockValidationError::InvalidTx { .. }))),
+            "the executor refuses the send as an invalid transaction: {:?}",
+            ran.map(|_| ())
+        );
+        return serde_json::json!({
+            "sender": hex(sender.as_slice()),
+            "alloc": { hex(sender.as_slice()).trim_start_matches("0x"): { "balance": "0xde0b6b3a7640000", "nonce": "0x1", "code": hex(&account_code) } },
+            "raw": hex(&raw),
+            "txHash": hex(tx.tx_hash().as_slice()),
+        });
+    }
+    ran.unwrap();
     let output = executor.finish().unwrap();
     let OstiaReceipt::Frame(receipt) = &output.receipts[0] else { panic!("a frame receipt") };
     let payload = receipt.payload();
@@ -111,6 +135,7 @@ fn make() -> serde_json::Value {
     object.insert("chainId".into(), CHAIN_ID.into());
     object.insert("rule".into(), serde_json::json!({ "rev": 1, "mldsa65Gas": 66_200, "mldsa87Gas": 112_600 }));
     object.insert("pool".into(), send(POOL_SENDER, POOL_APP));
+    object.insert("bad".into(), send_with(BAD_SENDER, POOL_APP, 1_000, false));
     first
 }
 
