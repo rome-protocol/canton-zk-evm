@@ -64,9 +64,9 @@ def genesis(state: Path) -> None:
     chain = json.loads((ROOT / "network" / "genesis.json").read_text())
     chain["alloc"][account.address.lower().removeprefix("0x")] = {"balance": hex(10 * 10**18)}
     chain["alloc"][PROBE.removeprefix("0x")] = {"balance": "0x0", "nonce": "0x1", "code": "0x" + probe.code().hex()}
-    for address, account in FIXTURE["alloc"].items():
+    for address, fixture_account in FIXTURE["alloc"].items():
         assert address not in chain["alloc"], f"{address} is in the chain's genesis already"
-        chain["alloc"][address] = account
+        chain["alloc"][address] = fixture_account
     (state / "genesis.json").write_text(json.dumps(chain, indent=2))
     print(f"funded {account.address}; the probe is at {PROBE}")
 
