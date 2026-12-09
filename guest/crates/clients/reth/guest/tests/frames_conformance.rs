@@ -220,7 +220,7 @@ fn replay_state(c: &StateCase, t: &mut Tally) {
 /// With `FRAMES_DIAG` set: what the guest's EVM gives for a frame transaction of a state test that its validation refused, frame by frame,
 /// beside what the fixture says (the EVM alone, without the block around it).
 fn diag(c: &StateCase) -> String {
-    use alloy_evm::{Evm, EvmFactory};
+    use alloy_evm::EvmFactory;
     if std::env::var_os("FRAMES_DIAG").is_none() {
         return String::new();
     }
