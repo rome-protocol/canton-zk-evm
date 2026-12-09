@@ -8,7 +8,7 @@ mkdir -p "$OUT"
 jq -r '.vectors[] | "\(.addr) \(.input)"' "$HERE/../vectors/mldsa.json" | {
   n=0
   while read -r addr input; do
-    if [ "$addr" = 0x12 ]; then pick=00; else pick=01; fi
+    case $addr in 0x12) pick=00 ;; 0x13) pick=01 ;; *) pick=02 ;; esac
     printf '%s%s' "$pick" "$input" | xxd -r -p > "$OUT/vector-$n"
     n=$((n + 1))
   done

@@ -25,55 +25,155 @@ noncomputable section
 
 namespace ostia_mldsa
 
+/-- Trait implementation: [core::option::{impl core::fmt::Debug for core::option::Option<T>}]
+    Source: '/rustc/library/core/src/option.rs', lines 592:15-592:20
+    Name pattern: [core::fmt::Debug<core::option::Option<@T>>] -/
+@[reducible, rust_trait_impl "core::fmt::Debug<core::option::Option<@T>>"]
+def core.option.Option.Insts.CoreFmtDebug {T : Type _} (fmtDebugInst :
+  core.fmt.Debug T) : core.fmt.Debug (Option T) := {
+  fmt := core.option.Option.Insts.CoreFmtDebug.fmt fmtDebugInst
+}
+
 /-- [ostia_mldsa::ADDR_MLDSA44]
-    Source: 'src/lib.rs', lines 24:0-24:34
+    Source: 'src/lib.rs', lines 25:0-25:34
     Visibility: public -/
 @[global_simps, irreducible] def ADDR_MLDSA44 : Std.U8 := 18#u8
 
 /-- [ostia_mldsa::ADDR_MLDSA65]
-    Source: 'src/lib.rs', lines 26:0-26:34
+    Source: 'src/lib.rs', lines 27:0-27:34
     Visibility: public -/
 @[global_simps, irreducible] def ADDR_MLDSA65 : Std.U8 := 19#u8
 
+/-- [ostia_mldsa::ADDR_MLDSA87]
+    Source: 'src/lib.rs', lines 30:0-30:34
+    Visibility: public -/
+@[global_simps, irreducible] def ADDR_MLDSA87 : Std.U8 := 20#u8
+
 /-- [ostia_mldsa::PK44]
-    Source: 'src/lib.rs', lines 28:0-28:25 -/
+    Source: 'src/lib.rs', lines 32:0-32:25 -/
 @[global_simps, irreducible] def PK44 : Std.Usize := 1312#usize
 
 /-- [ostia_mldsa::SIG44]
-    Source: 'src/lib.rs', lines 29:0-29:26 -/
+    Source: 'src/lib.rs', lines 33:0-33:26 -/
 @[global_simps, irreducible] def SIG44 : Std.Usize := 2420#usize
 
 /-- [ostia_mldsa::PK65]
-    Source: 'src/lib.rs', lines 30:0-30:25 -/
+    Source: 'src/lib.rs', lines 34:0-34:25 -/
 @[global_simps, irreducible] def PK65 : Std.Usize := 1952#usize
 
 /-- [ostia_mldsa::SIG65]
-    Source: 'src/lib.rs', lines 31:0-31:26 -/
+    Source: 'src/lib.rs', lines 35:0-35:26 -/
 @[global_simps, irreducible] def SIG65 : Std.Usize := 3309#usize
 
+/-- [ostia_mldsa::PK87]
+    Source: 'src/lib.rs', lines 36:0-36:25 -/
+@[global_simps, irreducible] def PK87 : Std.Usize := 2592#usize
+
+/-- [ostia_mldsa::SIG87]
+    Source: 'src/lib.rs', lines 37:0-37:26 -/
+@[global_simps, irreducible] def SIG87 : Std.Usize := 4627#usize
+
+/-- [ostia_mldsa::{impl core::clone::Clone for ostia_mldsa::Level87}::clone]:
+    Source: 'src/lib.rs', lines 40:9-40:14
+    Visibility: public -/
+def Level87.Insts.CoreCloneClone.clone (self : Level87) : Result Level87 := do
+  ok self
+
+/-- Trait implementation: [ostia_mldsa::{impl core::clone::Clone for ostia_mldsa::Level87}]
+    Source: 'src/lib.rs', lines 40:9-40:14 -/
+@[reducible]
+def Level87.Insts.CoreCloneClone : core.clone.Clone Level87 := {
+  clone := Level87.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [ostia_mldsa::{impl core::marker::Copy for ostia_mldsa::Level87}]
+    Source: 'src/lib.rs', lines 40:16-40:20 -/
+@[reducible]
+def Level87.Insts.CoreMarkerCopy : core.marker.Copy Level87 := {
+  cloneInst := Level87.Insts.CoreCloneClone
+}
+
+/-- [ostia_mldsa::{impl core::fmt::Debug for ostia_mldsa::Level87}::fmt]:
+    Source: 'src/lib.rs', lines 40:22-40:27
+    Visibility: public -/
+def Level87.Insts.CoreFmtDebug.fmt
+  (self : Level87) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  let dyn := Dyn.mk _ core.fmt.DebugU64 self.time87
+  let dyn1 := Dyn.mk _ (core.fmt.DebugShared core.fmt.DebugU64) self.base87
+  core.fmt.Formatter.debug_struct_field2_finish f (toStr
+    "Level87 time87 base87") dyn dyn1
+
+/-- Trait implementation: [ostia_mldsa::{impl core::fmt::Debug for ostia_mldsa::Level87}]
+    Source: 'src/lib.rs', lines 40:22-40:27 -/
+@[reducible]
+def Level87.Insts.CoreFmtDebug : core.fmt.Debug Level87 := {
+  fmt := Level87.Insts.CoreFmtDebug.fmt
+}
+
+/-- [ostia_mldsa::{impl core::cmp::PartialEq<ostia_mldsa::Level87> for ostia_mldsa::Level87}::eq]:
+    Source: 'src/lib.rs', lines 40:29-40:38
+    Visibility: public -/
+def Level87.Insts.CoreCmpPartialEqLevel87.eq
+  (self : Level87) (other : Level87) : Result Bool := do
+  if self.time87 = other.time87
+  then ok (self.base87 = other.base87)
+  else ok false
+
+/-- Trait implementation: [ostia_mldsa::{impl core::cmp::PartialEq<ostia_mldsa::Level87> for ostia_mldsa::Level87}]
+    Source: 'src/lib.rs', lines 40:29-40:38 -/
+@[reducible]
+def Level87.Insts.CoreCmpPartialEqLevel87 : core.cmp.PartialEq Level87 Level87
+  := {
+  eq := Level87.Insts.CoreCmpPartialEqLevel87.eq
+}
+
+/-- Trait implementation: [ostia_mldsa::{impl core::marker::StructuralPartialEq for ostia_mldsa::Level87}]
+    Source: 'src/lib.rs', lines 40:29-40:38 -/
+@[reducible]
+def Level87.Insts.CoreMarkerStructuralPartialEq :
+  core.marker.StructuralPartialEq Level87 := {
+}
+
+/-- [ostia_mldsa::{impl core::cmp::Eq for ostia_mldsa::Level87}::assert_fields_are_eq]:
+    Source: 'src/lib.rs', lines 40:40-40:42
+    Visibility: public -/
+def Level87.Insts.CoreCmpEq.assert_fields_are_eq
+  (self : Level87) : Result Unit := do
+  ok ()
+
+/-- Trait implementation: [ostia_mldsa::{impl core::cmp::Eq for ostia_mldsa::Level87}]
+    Source: 'src/lib.rs', lines 40:40-40:42 -/
+@[reducible]
+def Level87.Insts.CoreCmpEq : core.cmp.Eq Level87 := {
+  partialEqInst := Level87.Insts.CoreCmpPartialEqLevel87
+  assert_fields_are_eq := Level87.Insts.CoreCmpEq.assert_fields_are_eq
+}
+
 /-- [ostia_mldsa::{impl core::clone::Clone for ostia_mldsa::Settings}::clone]:
-    Source: 'src/lib.rs', lines 34:9-34:14
+    Source: 'src/lib.rs', lines 49:9-49:14
     Visibility: public -/
 def Settings.Insts.CoreCloneClone.clone
   (self : Settings) : Result Settings := do
   ok self
 
 /-- Trait implementation: [ostia_mldsa::{impl core::clone::Clone for ostia_mldsa::Settings}]
-    Source: 'src/lib.rs', lines 34:9-34:14 -/
+    Source: 'src/lib.rs', lines 49:9-49:14 -/
 @[reducible]
 def Settings.Insts.CoreCloneClone : core.clone.Clone Settings := {
   clone := Settings.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [ostia_mldsa::{impl core::marker::Copy for ostia_mldsa::Settings}]
-    Source: 'src/lib.rs', lines 34:16-34:20 -/
+    Source: 'src/lib.rs', lines 49:16-49:20 -/
 @[reducible]
 def Settings.Insts.CoreMarkerCopy : core.marker.Copy Settings := {
   cloneInst := Settings.Insts.CoreCloneClone
 }
 
 /-- [ostia_mldsa::{impl core::fmt::Debug for ostia_mldsa::Settings}::fmt]:
-    Source: 'src/lib.rs', lines 34:22-34:27
+    Source: 'src/lib.rs', lines 49:22-49:27
     Visibility: public -/
 def Settings.Insts.CoreFmtDebug.fmt
   (self : Settings) (f : core.fmt.Formatter) :
@@ -82,19 +182,22 @@ def Settings.Insts.CoreFmtDebug.fmt
   let dyn := Dyn.mk _ core.fmt.DebugU64 self.time
   let dyn1 := Dyn.mk _ core.fmt.DebugU64 self.base44
   let dyn2 := Dyn.mk _ core.fmt.DebugU64 self.base65
-  let dyn3 := Dyn.mk _ (core.fmt.DebugShared core.fmt.DebugU64) self.per_word
-  core.fmt.Formatter.debug_struct_field4_finish f (toStr
-    "Settings time base44 base65 per_word") dyn dyn1 dyn2 dyn3
+  let dyn3 := Dyn.mk _ core.fmt.DebugU64 self.per_word
+  let dyn4 :=
+    Dyn.mk _ (core.fmt.DebugShared (core.option.Option.Insts.CoreFmtDebug
+      Level87.Insts.CoreFmtDebug)) self.l87
+  core.fmt.Formatter.debug_struct_field5_finish f (toStr
+    "Settings time base44 base65 per_word l87") dyn dyn1 dyn2 dyn3 dyn4
 
 /-- Trait implementation: [ostia_mldsa::{impl core::fmt::Debug for ostia_mldsa::Settings}]
-    Source: 'src/lib.rs', lines 34:22-34:27 -/
+    Source: 'src/lib.rs', lines 49:22-49:27 -/
 @[reducible]
 def Settings.Insts.CoreFmtDebug : core.fmt.Debug Settings := {
   fmt := Settings.Insts.CoreFmtDebug.fmt
 }
 
 /-- [ostia_mldsa::{impl core::cmp::PartialEq<ostia_mldsa::Settings> for ostia_mldsa::Settings}::eq]:
-    Source: 'src/lib.rs', lines 34:29-34:38
+    Source: 'src/lib.rs', lines 49:29-49:38
     Visibility: public -/
 def Settings.Insts.CoreCmpPartialEqSettings.eq
   (self : Settings) (other : Settings) : Result Bool := do
@@ -103,13 +206,18 @@ def Settings.Insts.CoreCmpPartialEqSettings.eq
     if self.base44 = other.base44
     then
       if self.base65 = other.base65
-      then ok (self.per_word = other.per_word)
+      then
+        if self.per_word = other.per_word
+        then
+          core.option.Option.Insts.CoreCmpPartialEqOption.eq
+            Level87.Insts.CoreCmpPartialEqLevel87 self.l87 other.l87
+        else ok false
       else ok false
     else ok false
   else ok false
 
 /-- Trait implementation: [ostia_mldsa::{impl core::cmp::PartialEq<ostia_mldsa::Settings> for ostia_mldsa::Settings}]
-    Source: 'src/lib.rs', lines 34:29-34:38 -/
+    Source: 'src/lib.rs', lines 49:29-49:38 -/
 @[reducible]
 def Settings.Insts.CoreCmpPartialEqSettings : core.cmp.PartialEq Settings
   Settings := {
@@ -117,21 +225,21 @@ def Settings.Insts.CoreCmpPartialEqSettings : core.cmp.PartialEq Settings
 }
 
 /-- Trait implementation: [ostia_mldsa::{impl core::marker::StructuralPartialEq for ostia_mldsa::Settings}]
-    Source: 'src/lib.rs', lines 34:29-34:38 -/
+    Source: 'src/lib.rs', lines 49:29-49:38 -/
 @[reducible]
 def Settings.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq Settings := {
 }
 
 /-- [ostia_mldsa::{impl core::cmp::Eq for ostia_mldsa::Settings}::assert_fields_are_eq]:
-    Source: 'src/lib.rs', lines 34:40-34:42
+    Source: 'src/lib.rs', lines 49:40-49:42
     Visibility: public -/
 def Settings.Insts.CoreCmpEq.assert_fields_are_eq
   (self : Settings) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [ostia_mldsa::{impl core::cmp::Eq for ostia_mldsa::Settings}]
-    Source: 'src/lib.rs', lines 34:40-34:42 -/
+    Source: 'src/lib.rs', lines 49:40-49:42 -/
 @[reducible]
 def Settings.Insts.CoreCmpEq : core.cmp.Eq Settings := {
   partialEqInst := Settings.Insts.CoreCmpPartialEqSettings
@@ -139,27 +247,27 @@ def Settings.Insts.CoreCmpEq : core.cmp.Eq Settings := {
 }
 
 /-- [ostia_mldsa::{impl core::clone::Clone for ostia_mldsa::Error}::clone]:
-    Source: 'src/lib.rs', lines 46:9-46:14
+    Source: 'src/lib.rs', lines 63:9-63:14
     Visibility: public -/
 def Error.Insts.CoreCloneClone.clone (self : Error) : Result Error := do
   ok self
 
 /-- Trait implementation: [ostia_mldsa::{impl core::clone::Clone for ostia_mldsa::Error}]
-    Source: 'src/lib.rs', lines 46:9-46:14 -/
+    Source: 'src/lib.rs', lines 63:9-63:14 -/
 @[reducible]
 def Error.Insts.CoreCloneClone : core.clone.Clone Error := {
   clone := Error.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [ostia_mldsa::{impl core::marker::Copy for ostia_mldsa::Error}]
-    Source: 'src/lib.rs', lines 46:16-46:20 -/
+    Source: 'src/lib.rs', lines 63:16-63:20 -/
 @[reducible]
 def Error.Insts.CoreMarkerCopy : core.marker.Copy Error := {
   cloneInst := Error.Insts.CoreCloneClone
 }
 
 /-- [ostia_mldsa::{impl core::fmt::Debug for ostia_mldsa::Error}::fmt]:
-    Source: 'src/lib.rs', lines 46:22-46:27
+    Source: 'src/lib.rs', lines 63:22-63:27
     Visibility: public -/
 def Error.Insts.CoreFmtDebug.fmt
   (self : Error) (f : core.fmt.Formatter) :
@@ -171,14 +279,14 @@ def Error.Insts.CoreFmtDebug.fmt
     core.fmt.Formatter.write_str f (toStr "UnknownAddress")
 
 /-- Trait implementation: [ostia_mldsa::{impl core::fmt::Debug for ostia_mldsa::Error}]
-    Source: 'src/lib.rs', lines 46:22-46:27 -/
+    Source: 'src/lib.rs', lines 63:22-63:27 -/
 @[reducible]
 def Error.Insts.CoreFmtDebug : core.fmt.Debug Error := {
   fmt := Error.Insts.CoreFmtDebug.fmt
 }
 
 /-- [ostia_mldsa::{impl core::cmp::PartialEq<ostia_mldsa::Error> for ostia_mldsa::Error}::eq]:
-    Source: 'src/lib.rs', lines 46:29-46:38
+    Source: 'src/lib.rs', lines 63:29-63:38
     Visibility: public -/
 def Error.Insts.CoreCmpPartialEqError.eq
   (self : Error) (other : Error) : Result Bool := do
@@ -187,21 +295,21 @@ def Error.Insts.CoreCmpPartialEqError.eq
   ok (self1 = other1)
 
 /-- Trait implementation: [ostia_mldsa::{impl core::cmp::PartialEq<ostia_mldsa::Error> for ostia_mldsa::Error}]
-    Source: 'src/lib.rs', lines 46:29-46:38 -/
+    Source: 'src/lib.rs', lines 63:29-63:38 -/
 @[reducible]
 def Error.Insts.CoreCmpPartialEqError : core.cmp.PartialEq Error Error := {
   eq := Error.Insts.CoreCmpPartialEqError.eq
 }
 
 /-- Trait implementation: [ostia_mldsa::{impl core::marker::StructuralPartialEq for ostia_mldsa::Error}]
-    Source: 'src/lib.rs', lines 46:29-46:38 -/
+    Source: 'src/lib.rs', lines 63:29-63:38 -/
 @[reducible]
 def Error.Insts.CoreMarkerStructuralPartialEq : core.marker.StructuralPartialEq
   Error := {
 }
 
 /-- Trait implementation: [ostia_mldsa::{impl core::cmp::Eq for ostia_mldsa::Error}]
-    Source: 'src/lib.rs', lines 46:40-46:42 -/
+    Source: 'src/lib.rs', lines 63:40-63:42 -/
 @[reducible]
 impl_def Error.Insts.CoreCmpEq : core.cmp.Eq Error := {
   partialEqInst := Error.Insts.CoreCmpPartialEqError
@@ -210,7 +318,7 @@ impl_def Error.Insts.CoreCmpEq : core.cmp.Eq Error := {
 }
 
 /-- [ostia_mldsa::active]:
-    Source: 'src/lib.rs', lines 55:0-57:1
+    Source: 'src/lib.rs', lines 72:0-74:1
     Visibility: public -/
 def active
   (s : Option Settings) (block_timestamp : Std.U64) : Result Bool := do
@@ -220,16 +328,58 @@ def active
                then ok true
                else ok false
 
+/-- [ostia_mldsa::active87]:
+    Source: 'src/lib.rs', lines 77:0-85:1
+    Visibility: public -/
+def active87
+  (s : Option Settings) (block_timestamp : Std.U64) : Result Bool := do
+  match s with
+  | none => ok false
+  | some s1 =>
+    match s1.l87 with
+    | none => ok false
+    | some l => ok (block_timestamp >= l.time87)
+
+/-- [ostia_mldsa::serves]:
+    Source: 'src/lib.rs', lines 89:0-97:1
+    Visibility: public -/
+def serves
+  (addr : Std.U8) (s : Option Settings) (block_timestamp : Std.U64) :
+  Result Bool
+  := do
+  if addr = ADDR_MLDSA44
+  then active s block_timestamp
+  else
+    if addr = ADDR_MLDSA65
+    then active s block_timestamp
+    else if addr = ADDR_MLDSA87
+         then active87 s block_timestamp
+         else ok false
+
 /-- [ostia_mldsa::sizes]:
-    Source: 'src/lib.rs', lines 60:0-66:1 -/
+    Source: 'src/lib.rs', lines 100:0-107:1
+    Visibility: public -/
 def sizes (addr : Std.U8) : Result (Option (Std.Usize × Std.Usize)) := do
   match addr with
   | 18#uscalar => ok (some (PK44, SIG44))
   | 19#uscalar => ok (some (PK65, SIG65))
+  | 20#uscalar => ok (some (PK87, SIG87))
+  | _ => ok none
+
+/-- [ostia_mldsa::base]:
+    Source: 'src/lib.rs', lines 112:0-122:1 -/
+def base (addr : Std.U8) (s : Settings) : Result (Option Std.U64) := do
+  match addr with
+  | 18#uscalar => ok (some s.base44)
+  | 19#uscalar => ok (some s.base65)
+  | 20#uscalar =>
+    match s.l87 with
+    | none => ok none
+    | some l => ok (some l.base87)
   | _ => ok none
 
 /-- [ostia_mldsa::gas]:
-    Source: 'src/lib.rs', lines 70:0-82:1
+    Source: 'src/lib.rs', lines 126:0-136:1
     Visibility: public -/
 def gas
   (addr : Std.U8) (s : Settings) (input_len : Std.Usize) : Result Std.U64 := do
@@ -238,18 +388,19 @@ def gas
   | none => ok core.num.U64.MAX
   | some p =>
     let (pk, sig) := p
-    let base ← if addr = ADDR_MLDSA44
-                 then ok s.base44
-                 else ok s.base65
-    let i ← pk + sig
-    let i1 ← lift (core.num.Usize.saturating_sub input_len i)
-    let message ← lift (UScalar.cast .U64 i1)
-    let words ← core.num.U64.div_ceil message 32#u64
-    let i2 ← core.num.U64.saturating_mul s.per_word words
-    ok (core.num.U64.saturating_add base i2)
+    let o1 ← base addr s
+    match o1 with
+    | none => ok core.num.U64.MAX
+    | some base1 =>
+      let i ← pk + sig
+      let i1 ← lift (core.num.Usize.saturating_sub input_len i)
+      let message ← lift (UScalar.cast .U64 i1)
+      let words ← core.num.U64.div_ceil message 32#u64
+      let i2 ← core.num.U64.saturating_mul s.per_word words
+      ok (core.num.U64.saturating_add base1 i2)
 
 /-- [ostia_mldsa::verify]:
-    Source: 'src/lib.rs', lines 113:0-137:1 -/
+    Source: 'src/lib.rs', lines 171:0-206:1 -/
 def verify
   (addr : Std.U8) (pk : Slice Std.U8) (sig : Slice Std.U8) (msg : Slice Std.U8)
   :
@@ -275,26 +426,46 @@ def verify
       | core.result.Result.Err _ => ok false
     | core.result.Result.Err _ => ok false
   else
-    let r ←
-      core.array.TryFromArrayCopySlice.try_from 1952#usize core.marker.CopyU8
-        pk
-    let r1 ←
-      core.array.TryFromArrayCopySlice.try_from 3309#usize core.marker.CopyU8
-        sig
-    match r with
-    | core.result.Result.Ok pk1 =>
-      match r1 with
-      | core.result.Result.Ok sig1 =>
-        let mk ← libcrux_ml_dsa.types.MLDSAVerificationKey.new pk1
-        let s ← lift (Array.to_slice (Std.Array.empty Std.U8))
-        let m ← libcrux_ml_dsa.types.MLDSASignature.new sig1
-        let r2 ← libcrux_ml_dsa.ml_dsa_65.verify mk msg s m
-        core.result.Result.is_ok r2
+    if addr = ADDR_MLDSA65
+    then
+      let r ←
+        core.array.TryFromArrayCopySlice.try_from 1952#usize core.marker.CopyU8
+          pk
+      let r1 ←
+        core.array.TryFromArrayCopySlice.try_from 3309#usize core.marker.CopyU8
+          sig
+      match r with
+      | core.result.Result.Ok pk1 =>
+        match r1 with
+        | core.result.Result.Ok sig1 =>
+          let mk ← libcrux_ml_dsa.types.MLDSAVerificationKey.new pk1
+          let s ← lift (Array.to_slice (Std.Array.empty Std.U8))
+          let m ← libcrux_ml_dsa.types.MLDSASignature.new sig1
+          let r2 ← libcrux_ml_dsa.ml_dsa_65.verify mk msg s m
+          core.result.Result.is_ok r2
+        | core.result.Result.Err _ => ok false
       | core.result.Result.Err _ => ok false
-    | core.result.Result.Err _ => ok false
+    else
+      let r ←
+        core.array.TryFromArrayCopySlice.try_from 2592#usize core.marker.CopyU8
+          pk
+      let r1 ←
+        core.array.TryFromArrayCopySlice.try_from 4627#usize core.marker.CopyU8
+          sig
+      match r with
+      | core.result.Result.Ok pk1 =>
+        match r1 with
+        | core.result.Result.Ok sig1 =>
+          let mk ← libcrux_ml_dsa.types.MLDSAVerificationKey.new pk1
+          let s ← lift (Array.to_slice (Std.Array.empty Std.U8))
+          let m ← libcrux_ml_dsa.types.MLDSASignature.new sig1
+          let r2 ← libcrux_ml_dsa.ml_dsa_87.verify mk msg s m
+          core.result.Result.is_ok r2
+        | core.result.Result.Err _ => ok false
+      | core.result.Result.Err _ => ok false
 
 /-- [ostia_mldsa::parse]:
-    Source: 'src/lib.rs', lines 103:0-110:1 -/
+    Source: 'src/lib.rs', lines 161:0-168:1 -/
 def parse
   (pk_len : Std.Usize) (sig_len : Std.Usize) (input : Slice Std.U8) :
   Result (Option ((Slice Std.U8) × (Slice Std.U8) × (Slice Std.U8)))
@@ -309,7 +480,7 @@ def parse
     ok (some (pk, sig, msg))
 
 /-- [ostia_mldsa::run]:
-    Source: 'src/lib.rs', lines 87:0-100:1
+    Source: 'src/lib.rs', lines 142:0-158:1
     Visibility: public -/
 def run
   (addr : Std.U8) (s : Settings) (input : Slice Std.U8) (gas_limit : Std.U64) :
@@ -321,23 +492,27 @@ def run
   match cf with
   | core.ops.control_flow.ControlFlow.Continue val =>
     let (pk_len, sig_len) := val
-    let i := Slice.len input
-    let used ← gas addr s i
-    if gas_limit < used
-    then ok (core.result.Result.Err Error.OutOfGas)
-    else
-      let out := Array.repeat 32#usize 0#u8
-      let o1 ← parse pk_len sig_len input
-      match o1 with
-      | none => ok (core.result.Result.Ok (used, out))
-      | some t =>
-        let (pk, sig, msg) := t
-        let b ← verify addr pk sig msg
-        if b
-        then
-          let out1 ← Array.update out 31#usize 1#u8
-          ok (core.result.Result.Ok (used, out1))
-        else ok (core.result.Result.Ok (used, out))
+    let o1 ← base addr s
+    match o1 with
+    | none => ok (core.result.Result.Err Error.UnknownAddress)
+    | some _ =>
+      let i := Slice.len input
+      let used ← gas addr s i
+      if gas_limit < used
+      then ok (core.result.Result.Err Error.OutOfGas)
+      else
+        let out := Array.repeat 32#usize 0#u8
+        let o2 ← parse pk_len sig_len input
+        match o2 with
+        | none => ok (core.result.Result.Ok (used, out))
+        | some t =>
+          let (pk, sig, msg) := t
+          let b ← verify addr pk sig msg
+          if b
+          then
+            let out1 ← Array.update out 31#usize 1#u8
+            ok (core.result.Result.Ok (used, out1))
+          else ok (core.result.Result.Ok (used, out))
   | core.ops.control_flow.ControlFlow.Break residual =>
     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
       (Std.U64 × (Array Std.U8 32#usize)) (core.convert.FromSame Error)

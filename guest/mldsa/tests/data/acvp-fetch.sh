@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Makes acvp-sigver.json from NIST's ACVP ML-DSA signature-check vectors (usnistgov/ACVP-Server) at the pinned commit.
-# It fetches the two files over HTTPS, checks their SHA-256 against the pins below, and keeps the ML-DSA-44 and ML-DSA-65
+# It fetches the two files over HTTPS, checks their SHA-256 against the pins below, and keeps the ML-DSA-44, ML-DSA-65 and ML-DSA-87
 # groups of the pure external interface and of the internal interface with the message given (not the externally computed mu).
 # Run by hand when the pin changes; CI does not fetch.
 set -euo pipefail
@@ -23,7 +23,7 @@ e = json.load(open(tmp + "/expectedResults.json"))
 res = {g["tgId"]: {t["tcId"]: t["testPassed"] for t in g["tests"]} for g in e["testGroups"]}
 ext, internal = [], []
 for g in p["testGroups"]:
-    if g["parameterSet"] not in ("ML-DSA-44", "ML-DSA-65"):
+    if g["parameterSet"] not in ("ML-DSA-44", "ML-DSA-65", "ML-DSA-87"):
         continue
     for t in g["tests"]:
         row = {"set": g["parameterSet"], "tcId": t["tcId"], "pk": t["pk"].lower(), "message": t["message"].lower() if "message" in t else None,

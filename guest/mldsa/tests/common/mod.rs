@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
 #![allow(dead_code)]
-use ostia_mldsa::{Settings, ADDR_MLDSA44, ADDR_MLDSA65};
+use ostia_mldsa::{Level87, Settings, ADDR_MLDSA44, ADDR_MLDSA65, ADDR_MLDSA87};
 use serde_json::Value;
 
 pub fn unhex(s: &str) -> Vec<u8> {
@@ -31,6 +31,10 @@ pub fn load_vectors() -> (Settings, Vec<Vector>) {
         base44: st["base44"].as_u64().unwrap(),
         base65: st["base65"].as_u64().unwrap(),
         per_word: st["perWord"].as_u64().unwrap(),
+        l87: Some(Level87 {
+            time87: 0,
+            base87: st["base87"].as_u64().unwrap(),
+        }),
     };
     let vectors = doc["vectors"]
         .as_array()
@@ -50,9 +54,20 @@ pub fn load_vectors() -> (Settings, Vec<Vector>) {
 pub fn fixed_len(addr: u8) -> usize {
     if addr == ADDR_MLDSA44 {
         1312 + 2420
-    } else {
-        assert_eq!(addr, ADDR_MLDSA65);
+    } else if addr == ADDR_MLDSA65 {
         1952 + 3309
+    } else {
+        assert_eq!(addr, ADDR_MLDSA87);
+        2592 + 4627
+    }
+}
+
+/// The key length of the level at this address.
+pub fn pk_len(addr: u8) -> usize {
+    match addr {
+        ADDR_MLDSA44 => 1312,
+        ADDR_MLDSA65 => 1952,
+        _ => 2592,
     }
 }
 
