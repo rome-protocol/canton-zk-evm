@@ -19,6 +19,7 @@ from execution_testing import (
     Address,
     Alloc,
     Bytecode,
+    Bytes,
     CodeGasMeasure,
     Fork,
     Frame,
@@ -362,7 +363,9 @@ def test_ar4_origin_depth(
         sender=sender,
         frames=[Frame.verify(), Frame(mode=mode, target=first, gas_limit=GAS)],
     )
-    origin = int(sender) if mode == Spec.MODE_SENDER else int(Spec.ENTRY_POINT)
+    origin = int.from_bytes(
+        bytes(sender if mode == Spec.MODE_SENDER else Spec.ENTRY_POINT), "big"
+    )
     state_test(
         pre=pre,
         tx=tx,
@@ -429,9 +432,9 @@ def test_ar8_expiry_runs_the_code(
     expiry that is long past, code that accepts makes the transaction valid,
     code that reverts makes it invalid.
     """
-    pre.deploy_contract(
-        address=Spec.EXPIRY_VERIFIER,
-        code=Op.STOP if code_accepts else Op.REVERT(0, 0),
+    # The expiry verifier is in every pre-state: its code is replaced.
+    pre[Spec.EXPIRY_VERIFIER] = pre[Spec.EXPIRY_VERIFIER].model_copy(
+        update={"code": Bytes(Op.STOP if code_accepts else Op.REVERT(0, 0))}
     )
     sender = sender_of(pre)
     tx = Transaction(
