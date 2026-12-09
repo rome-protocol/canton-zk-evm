@@ -166,6 +166,7 @@ class Config:
     receipts: bool = False            # --receipts: a deposit may be settled by a Receipt (a transfer to the gateway that it accepted: package 0.6.0), and the status file counts the open receipts and payouts. Off: the builder never reads a Receipt
     head_from_commit: bool = True     # --head-from-commit / --no-head-from-commit, CZE_HEAD_FROM_COMMIT=0 turns it off: the next block's chain contract is read from the previous block's own commit (`Ledger.chain_of_commit`), not by a search of the active contracts
     recheck_legs: bool = True         # CZE_RECHECK_LEGS=0 turns it off: the block's legs are matched against Canton again just before the Advance is sent (`recheck_legs`). The demo's run 4 turns it off to show Canton's own refusal
+    resend_after_timeout: bool = False   # CZE_RESEND_AFTER_TIMEOUT=1 (only above --max-in-flight 1): the oldest block is sent once more, as it is, when Canton did not answer it in time and nothing says it was refused (`Pipeline.may_resend`). Off: it is undone, as always
     payout_offers: bool = False       # --payout-offers: a withdrawal is a PayoutLeg (Rome pays it after the block, as a transfer offer): it needs no acceptance, no holdings and no choice context. Off: the WithdrawalLeg of 0.5.0
     stark_from: int | None = None     # --stark-from N: a block numbered N or above is proven as a STARK (the proof's SHA-256 goes to Canton, the proof to the archive); also any block once the chain record has `hashChain`. None: PLONK until the record says otherwise
     pause_at: int | None = None       # --pause-at N: no block numbered N or above is cut or sent until the release file `pause-at-<N>.release` is in the work folder; None: no pause
@@ -204,7 +205,7 @@ class Config:
             traffic_url=e.get("CZE_TRAFFIC_URL", ""), twin_registry_url=e.get("CZE_TWIN_REGISTRY_URL", ""),
             ledger_user=need("CZE_LEDGER_USER"), ledger_token=e.get("CZE_LEDGER_TOKEN", ""), ledger_token_file=e.get("CZE_LEDGER_TOKEN_FILE", ""),
             party=need("CZE_BUILDER_PARTY"), fee_recipient=need("CZE_FEE_RECIPIENT"), recheck_legs=e.get("CZE_RECHECK_LEGS", "1") != "0",
-            head_from_commit=e.get("CZE_HEAD_FROM_COMMIT", "1") != "0",
+            head_from_commit=e.get("CZE_HEAD_FROM_COMMIT", "1") != "0", resend_after_timeout=e.get("CZE_RESEND_AFTER_TIMEOUT", "0") == "1",
             genesis=e.get("CZE_GENESIS", str(ROOT / "network" / "genesis.json")),
             work_dir=e.get("CZE_WORK_DIR", str(state / "builder")),
             make_input_cmd=e.get("CZE_MAKE_INPUT_CMD", str(ROOT / "prover" / "make-input.sh")),
@@ -4323,6 +4324,7 @@ class Submission:
     begin: int          # the ledger end before the command: its own completion is after it
     watch: bool         # the participant's traffic is read around the Advance
     traffic_before: dict | None
+    resend: int = 0     # 0: the first send of the block; 1: the one more send after a timeout (its command id ends in -r1)
 
 
 @dataclass
@@ -4480,10 +4482,11 @@ def recheck_legs(cfg: Config, reth: Reth, built: Built) -> None:
         raise StaleLegs(f"a leg of block {built.n} has no Canton side now: {reason}: the proof is dropped and the block is built again", taken_back)
 
 
-def prepare_submit(cfg: Config, reth: Reth, built: Built, proven: Proven, attempt: "Attempt") -> Submission:
+def prepare_submit(cfg: Config, reth: Reth, built: Built, proven: Proven, attempt: "Attempt", resend: int = 0) -> Submission:
     """The first half of the third stage, for the thread that owns reth, the journal and the files: writes the argument and the command to disk and
     the `submitted` line, and reads the traffic before. Nothing has been sent to Canton yet. A block whose earliest deposit expires within PROOF_MARGIN
-    is refused first (StaleProof): a proof that came late must never carry an expired deposit to Canton."""
+    is refused first (StaleProof): a proof that came late must never carry an expired deposit to Canton. `resend`: the block is sent once more after a timeout; every check above is made again,
+    and the command is a new one (`-r<resend>`) with a record and a begin offset of its own."""
     if built.deposit_deadline is not None and utcnow() + PROOF_MARGIN >= built.deposit_deadline:
         raise StaleProof(f"a deposit of block {built.n} can be settled until {built.deposit_deadline.isoformat()}, less than {PROOF_MARGIN.total_seconds():g} s from now: the proof is dropped and the block is built again")
     late = sorted({h.sender for h in built.held_legs if utcnow() + PROOF_MARGIN >= h.end})
@@ -4501,7 +4504,7 @@ def prepare_submit(cfg: Config, reth: Reth, built: Built, proven: Proven, attemp
         argument["extraGateways"] = built.extra_gateways
     argument_text = json.dumps(argument)
     (built.work / "advance.json").write_text(argument_text)   # kept: the argument of the Advance, as it was sent
-    command_id = f"ostia-{int(chain['chainId'])}-{n}-{block_hash[2:18]}-{attempt.seq}"   # the same block hash and attempt give the same id
+    command_id = f"ostia-{int(chain['chainId'])}-{n}-{block_hash[2:18]}-{attempt.seq}" + (f"-r{resend}" if resend else "")   # the same block hash and attempt give the same id; a send again is a command of its own
     report = {"number": n, "blockHash": block_hash, "legTransactions": built.leg_txs, "leftOut": built.left_out, "proveSeconds": proven.seconds,
               "commandId": command_id}
     if proven.kind == "stark":
@@ -4525,7 +4528,7 @@ def prepare_submit(cfg: Config, reth: Reth, built: Built, proven: Proven, attemp
     attempt.event("submitted", command_id=command_id, argument_bytes=len(argument_text.encode()), **attempt.head_fields(), **pinned(cfg))
     # The participant's traffic is read around the Advance only for a block that is alone in flight: with another one, whose bytes are whose is not known.
     watch = attempt.journal is not None and attempt.in_flight == 0
-    return Submission(n, built, proven, attempt, argument, command_id, report, resolve, begin, watch, read_traffic(cfg) if watch else None)
+    return Submission(n, built, proven, attempt, argument, command_id, report, resolve, begin, watch, read_traffic(cfg) if watch else None, resend)
 
 
 def send_advance(cfg: Config, sub: Submission) -> Reply:
@@ -4560,13 +4563,16 @@ def send_advance(cfg: Config, sub: Submission) -> Reply:
 
 
 def settle_reply(cfg: Config, reth: Reth, sub: Submission, reply: Reply, unknown_pairs: list | None = None, tip: str | None = None,
-                 after_commit=None) -> dict:
+                 after_commit=None, again=None) -> dict:
     """The last half of the third stage, for the thread that owns reth, the journal and the files. Settles the answer: commit (reth's safe and
     finalized move to the block, its head to `tip`, the newest block in flight, which is the block itself when it is alone), refusal or
     not taken (reth goes back to Canton's head and the transactions return to the pool), or unknown (nothing moves).
     `after_commit(reth)` runs once a commit is booked and its record is gone, before the paid traffic is read (a read that ends at the command's completion): the
     next block's Advance can go first. The `answered` line is written before that, so the attempt is closed before the next block's record
-    replaces its record; the paid traffic of such a block follows on a `paid_traffic` line of its attempt."""
+    replaces its record; the paid traffic of such a block follows on a `paid_traffic` line of its attempt.
+    `again(timed_out, unresponsive, reported)` (the Pipeline's, with CZE_RESEND_AFTER_TIMEOUT): asked once Canton's failed answer is known and before anything moves; when it says yes the
+    command is dropped from the record and the answer is {"committed": None, "resend": True}: reth, the pool and the files stay as they are and the caller sends the block again.
+    The one more send, when Canton refuses it, is not believed before Canton's head is read: a head that is the block means it committed."""
     attempt, n, block_hash, head, chosen, legs = sub.attempt, sub.n, sub.built.block_hash, sub.built.head, sub.built.chosen, sub.built.legs + [x for g in sub.built.extra_gateways for x in g["legs"]]
     report, command_id, answer, reason, rejected, not_taken = sub.report, sub.command_id, reply.answer, reply.reason, reply.rejected, reply.not_taken
     timed_out, unresponsive, reported, written = reply.timed_out, reply.unresponsive, reply.reported, reply.written
@@ -4594,6 +4600,14 @@ def settle_reply(cfg: Config, reth: Reth, sub: Submission, reply: Reply, unknown
             unresponsive = unresponsive or found.get("unresponsive")
             reported = reported or bool(found.get("reportedByParticipant"))
             written = written or bool(found.get("reportedByParticipant"))
+    if reason is not None and sub.resend and (Ledger(cfg).head()["headHash"].lower().removeprefix("0x") == block_hash.lower().removeprefix("0x")):
+        # the block is Canton's head, whatever the refusal of this command says (the contract it names is gone because the block is in): it committed, and nothing moves below it
+        answer, reason = {"updateId": None, "completionOffset": None}, None
+    if reason is not None and not not_taken and again is not None and again(timed_out, unresponsive, reported):
+        clear_unresolved(cfg)    # a definite answer, as below: the command cannot commit any more
+        custody_check_path(cfg).unlink(missing_ok=True)
+        attempt.event("resent", number=n, command_id=command_id, via="completion" if reply.found is not None else "answer", cause=timeout_code(reason))
+        return {"committed": None, "resend": True, **report}
     if reason is not None:   # Canton refused the command (its own answer, or its failed completion), or it never reached the service: not committed
         clear_unresolved(cfg)    # a definite answer: the command cannot commit any more
         custody_check_path(cfg).unlink(missing_ok=True)   # and nothing was taken out of custody: no check
@@ -4791,7 +4805,7 @@ def in_block_order(entries: list, default: int) -> list:
     return sorted(entries, key=lambda e: e["number"] if isinstance(e.get("number"), int) else default)
 
 
-def resolve_unknown(cfg: Config, u: dict, pairs: list, close=None) -> tuple:
+def resolve_unknown(cfg: Config, u: dict, pairs: list, close=None, keep=None) -> tuple:
     """Settles an Advance whose answer did not arrive, by its own command id. Reads the builder user's completions from the ledger end
     recorded before the submit. A completion that succeeded: the block committed, reth's head is made final. One that failed: it did not
     commit, reth goes back to Canton's head and the block's transactions are sent to its pool again. No completion: Canton's head says
@@ -4805,7 +4819,10 @@ def resolve_unknown(cfg: Config, u: dict, pairs: list, close=None) -> tuple:
     final, and only its entries go from the kept file; the blocks above it are for `recover_saved` to send again. Not committed: the
     whole kept file is sent in block order after `pairs`, the attempts of the other blocks are given to `close` (their records are
     closed), and then the file is cleared. With `u["parent"]` (the block this one was built on, which the caller saw committed), a head that is
-    not that block moves nothing and raises `HeadMismatch`: reth never goes below a block that committed."""
+    not that block moves nothing and raises `HeadMismatch`: reth never goes below a block that committed.
+    `keep(found, how, chain)` (the Pipeline's, with CZE_RESEND_AFTER_TIMEOUT): asked once the command is known not to have committed, with its failed completion (None: the window passed),
+    how it was settled and the chain contract as Canton shows it, before reth moves. When it says yes the record is dropped and nothing else moves or clears: the result is
+    (False, [], how, {"resend": True}) and the caller sends the block again."""
     bound = u["since"] + cfg.resolve_seconds
     with connect(cfg.ws_url, max_size=None) as ws:
         reth = Reth(cfg, ws)
@@ -4834,10 +4851,14 @@ def resolve_unknown(cfg: Config, u: dict, pairs: list, close=None) -> tuple:
             reth.forkchoice(u.get("tip") or u["hash"], u["hash"], u["hash"])
             clear_saved(cfg, u["number"] if isinstance(u.get("number"), int) else None)
             clear_unresolved(cfg)
-            return True, [], how, {"updateId": found and found["updateId"], "completionOffset": found and found["completionOffset"]}
+            done = found if found is not None and found["committed"] else None   # a failed completion has no update id: the block is in because Canton's head is it
+            return True, [], how, {"updateId": done and done["updateId"], "completionOffset": done and done["completionOffset"]}
         if u.get("parent") and head.lower() != u["parent"].lower():
             back = u["number"] - 1 if isinstance(u.get("number"), int) else "?"
             raise HeadMismatch(f"Canton's head is block {chain['headNumber']} ({head[2:]}), not block {back} ({u['parent'][2:]}), the block reth goes back to", head[2:])
+        if keep is not None and keep(found, how, chain):
+            clear_unresolved(cfg)   # the command cannot commit any more; the kept file and reth stay, for the block that is sent again and the blocks above it
+            return False, [], how, {"resend": True}
         kept = read_saved_or_none(cfg)   # before reth moves: a file that cannot be read stays, and the loop backs off
         number = u["number"] if isinstance(u.get("number"), int) else 0
         kept = in_block_order(kept, number)
@@ -5600,6 +5621,8 @@ class Producer:
             self.write_status()
             self.wait(max(self.idle, 1.0))
             return
+        if info.get("resend"):   # only a producer that was asked to (`Pipeline.may_resend`) gets this: nothing was moved, and the block goes again
+            return self.resend_block(u, how)
         now = self.clock()
         self.failures = 0
         self.unresolved = None
@@ -5925,6 +5948,7 @@ class Pipeline(Producer):
         self.send_fault: "Exception | None" = None   # the next block's Advance could not be written down after a commit
         self.given_up = False   # `abandon` has run: the status no longer lists the blocks it gave up
         self.sending: "Sending | None" = None   # the oldest block's Advance, in its thread, until the producer's own thread has settled the answer
+        self.doubt: "InFlight | None" = None   # the block whose Advance had no answer, while its command is in doubt: what is needed to send it again
 
     def provers(self, pool=None) -> int:
         pool = pool or self.cfg.pool
@@ -5987,20 +6011,76 @@ class Pipeline(Producer):
                 self.cancel(entry, u.get("attempt"))
             self.close_attempts([r for r in refs if r != me and r not in own])
         asked = {**u, "tip": flight[-1].hash if flight else None, **({"parent": self.last[1]} if self.last else {})}
+        again = {"keep": lambda found, how, chain: self.may_resend_found(u, found, how, chain)} if self.cfg.resend_after_timeout else {}   # a resolve that was swapped in does not know it
         try:
-            committed, lost, how, info = self.resolve(self.cfg, asked, [*u["pairs"], *(x for entry in flight for x in entry.pairs)], close=close)
+            committed, lost, how, info = self.resolve(self.cfg, asked, [*u["pairs"], *(x for entry in flight for x in entry.pairs)], close=close, **again)
         except HeadMismatch as e:
             if e.got:
                 self.refuse_foreign(e.got)
             self.head_fault = str(e)
             raise
         self.head_fault = None
+        if info.get("resend"):   # nothing moved and the flight is as it was: `resend_block` puts the block back at its head
+            return committed, lost, how, info
+        self.doubt = None
         if committed:
             self.last = (u["number"], u["hash"])
         else:
             lost = each_once([*lost, *(x for entry in flight for x in entry.built.lost)])
             self.flight = []
         return committed, lost, how, info
+
+    # -- a block that is sent once more
+    def may_resend(self, entry: "InFlight | None", sub_hash: str | None, timed_out: bool, unresponsive, reported, legs, chain: dict, held: list | None = None) -> bool:
+        """Whether the oldest block, whose command is known not to have committed, is sent once more as it is (the same block, proof and arguments, a new command). All of these must
+        hold, and the first that does not leaves today's undo: it is the block in doubt and has not been sent again; the cause is a timeout (`timed_out`: Canton's own words for the
+        confirmations that did not come, or no completion in the whole window) that no participant wrote; the block has no leg of an outside party, or the mediator names only parties with
+        no leg in it (a timeout that names nobody, in a block with such a leg, puts its parties on trial, and the block is undone); Canton's head is the block's parent and the chain contract
+        is the one the first send named; a block with legs is not sent again when the second look at them is off; and the mediator does not name the admin of a held deposit's instrument
+        in `held` (the held legs' admins and instruments: the timeout holds the instrument and the block is undone, as without the setting). The deadlines and the legs are looked at again when it goes (`prepare_submit`)."""
+        if not self.cfg.resend_after_timeout or entry is None or entry.resends or self.stop.is_set() or entry.hash != sub_hash:
+            return False
+        carried = {p for ps in (legs or {}).values() if isinstance(ps, list) for p in ps if isinstance(p, str)}
+        if not timed_out or reported:
+            return False
+        if entry.built.events and not self.cfg.recheck_legs:   # the second look at the legs is part of sending again
+            return False
+        if unresponsive and any(h.get("admin") in unresponsive for h in held or []):   # `timeout` holds the instrument of that admin: the block is undone
+            return False
+        if carried and not (unresponsive and not carried & set(unresponsive)):
+            return False
+        same = chain.get("contractId") == entry.built.chain["contractId"] and chain["headHash"].lower().removeprefix("0x") == entry.built.head.lower().removeprefix("0x")
+        return bool(same)
+
+    def may_resend_found(self, u: dict, found: dict | None, how: str, chain: dict) -> bool:
+        """`may_resend` for a command that was in doubt: its failed completion, or no completion for the whole window (nobody is blamed for that one)."""
+        timed = found is None or confirmation_timeout(found.get("reason"))
+        return self.may_resend(self.doubt, u["hash"], timed, (found or {}).get("unresponsive"), bool(found and found.get("reportedByParticipant")),
+                               None if found is None else u.get("legParties"), chain, u.get("heldLegs"))
+
+    def may_resend_answered(self, entry: "InFlight", sub: Submission, timed_out: bool, unresponsive, reported) -> bool:
+        """`may_resend` for an Advance whose failed answer came at once (a rejection, or no reply and then its failed completion): the head is read now."""
+        if not self.cfg.resend_after_timeout or not timed_out or entry.resends or self.stop.is_set():
+            return False
+        try:
+            chain = Ledger(self.cfg).head()
+        except Exception:   # nothing is known of Canton now: the block is undone, as before
+            return False
+        return self.may_resend(entry, sub.built.block_hash, timed_out, unresponsive, reported, sub.report.get("legParties"), chain, sub.report.get("heldLegs"))
+
+    def resend_block(self, u: dict, how: str) -> None:
+        """The command in doubt failed on a timeout and `may_resend` said yes: the block goes back to the head of the flight, proven, and the next step sends it again. Its command is
+        dropped from the record already, so a crash from here on is settled by the next start's `restore` (reth on Canton's head, every transaction in the pool)."""
+        entry, self.doubt = self.doubt, None
+        self.failures = 0
+        self.unresolved = None
+        entry.resends += 1
+        entry.state = PROVEN
+        self.flight.insert(0, entry)
+        self.journal.event("resent", attempt=u.get("attempt"), number=u["number"], command_id=u["commandId"], via=how)
+        self.held = None
+        self.emit({"resend": True, "number": u["number"], "blockHash": u["hash"], "commandId": u["commandId"], "via": how})
+        self.write_status()
 
     def abandon(self) -> None:
         """A stop (SIGTERM) cuts nothing more, and the step in progress, a submit included, has finished. The blocks still in flight are given up: their
@@ -6384,9 +6464,12 @@ class Pipeline(Producer):
         attempt.in_flight = len(self.flight) - 1
         try:
             with connect(self.cfg.ws_url, max_size=None) as ws:
-                sub = prepare_submit(self.cfg, Reth(self.cfg, ws), entry.built, entry.proven, attempt)
+                sub = prepare_submit(self.cfg, Reth(self.cfg, ws), entry.built, entry.proven, attempt, **({"resend": entry.resends} if entry.resends else {}))
         except BaseException as e:
-            self.unwind(e, entry, sent=unresolved_path(self.cfg).exists())   # the record is written before anything else can fail: it says whether the command may be out
+            sent = unresolved_path(self.cfg).exists()   # the record is written before anything else can fail: it says whether the command may be out
+            if entry.resends and not sent and attempt.closed and not isinstance(e, (KeyboardInterrupt, SystemExit)):   # the first send's last line is `answered`, so the block's end is told here: it did not commit
+                self.journal.event("resolved", attempt=attempt.seq, outcome="not committed", via="resend")
+            self.unwind(e, entry, sent=sent)
             raise
         self.sending = Sending(self.cfg, entry, sub)
         self.sending.thread.start()
@@ -6410,15 +6493,24 @@ class Pipeline(Producer):
                 # Only a block that is proven and next in line gives a commit something to start before the paid traffic is read.
                 follows = len(self.flight) > 1 and self.flight[1].state == PROVEN and not self.stop.is_set()
                 result = settle_reply(self.cfg, reth, sending.sub, sending.reply, pairs, tip=self.flight[-1].hash,
-                                      after_commit=(lambda reth: self.after_commit(entry, reth, sending.sub.report)) if follows else None)
+                                      after_commit=(lambda reth: self.after_commit(entry, reth, sending.sub.report)) if follows else None,
+                                      **({"again": lambda timed_out, unresponsive, reported: self.may_resend_answered(entry, sending.sub, timed_out, unresponsive, reported)} if self.cfg.resend_after_timeout else {}))
         except BaseException as e:
             self.unwind(e, entry, sent=True)
             raise
+        if result.get("resend"):   # Canton did not answer in time and nothing was moved: the block stays at the head of the flight and the next step sends it again
+            entry.resends += 1
+            entry.state = PROVEN
+            self.emit({"resend": True, "number": entry.number, "blockHash": entry.hash, "commandId": result["commandId"]})
+            self.write_status()
+            return
         if entry in self.flight:   # a commit has taken it out already (`after_commit`)
             self.flight.remove(entry)
             if result["committed"]:
                 self.last = (entry.number, entry.hash)
                 self.note_commit(entry, result)
+        if result["committed"] is None:
+            self.doubt = entry   # its command is in doubt: what is needed to send it again (`may_resend_found`)
         if result["committed"] is False:   # refused or not taken: reth is back at the block's parent, and the blocks above it are cancelled
             self.cancel_later(entry, result)
         self.settle_result(result, pairs, now)

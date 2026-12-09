@@ -247,6 +247,56 @@ describe.skipIf(!TEST_URL)("the journal loaded into the lifecycle tables", () =>
     });
   });
 
+  it("a block that is sent again after Canton did not answer is not undone: no put-back, whichever way the timeout was found", async () => {
+    await inDb(async (pool) => {
+      const chain = makeChain([{ txs: 1 }, { txs: 1 }, { txs: 1 }]);
+      const dir = makeFolder();
+      const r = new Run(RUN1);
+      r.start(T0);
+      const cutBuilt = (attempt: number, n: number, ms: number) => {
+        r.add(ms, "cut", { attempt, number: n, strategy: "on_demand", cut_reason: "pool", pool_waiting: 1, idle_before_cut_ms: 0, in_flight_at_cut: 0 });
+        r.add(ms + 10, "built", { attempt, block_hash: chain.blocks[n - 1]!.block.hash, parent_hash: chain.blocks[n - 1]!.block.parentHash, tx_hashes: [chain.blocks[n - 1]!.block.transactions[0]!.hash], gas_used: 21000, legs: 0, rebuilds: 0, left_out: [] });
+      };
+      const sub = (attempt: number, n: number, ms: number, suffix = "") =>
+        r.add(ms, "submitted", { attempt, command_id: `ostia-770101-${n}-${chain.blocks[n - 1]!.block.hash.slice(2, 18)}-${attempt}${suffix}`, argument_bytes: 100 });
+      // 1: the failed completion came with the reply; the block was sent again and committed
+      cutBuilt(1, 1, T0 + 1000);
+      sub(1, 1, T0 + 1500);
+      r.add(T0 + 2000, "resent", { attempt: 1, number: 1, command_id: "ostia-770101-1-x-1", via: "completion", cause: "MEDIATOR_SAYS_TX_TIMED_OUT" });
+      sub(1, 1, T0 + 2100, "-r1");
+      r.add(T0 + 2500, "answered", { attempt: 1, outcome: "committed", reason: null, update_id: "u1", completion_offset: 10 });
+      // 2: no answer, then the failed completion was found; the block was sent again and its second send was refused: undone, this time
+      cutBuilt(2, 2, T0 + 3000);
+      sub(2, 2, T0 + 3500);
+      r.add(T0 + 4000, "answered", { attempt: 2, outcome: "unknown", reason: "no reply", update_id: null, completion_offset: null });
+      r.add(T0 + 5000, "resent", { attempt: 2, number: 2, command_id: "ostia-770101-2-x-2", via: "completion" });
+      putFile(dir, "2026-10-21.jsonl", r.lines);
+      const written = r.lines.length;
+      await loader(pool, dir).load();
+      const state = async (n: number) => (await lifecycle(pool, chain.blocks[n - 1]!.block.transactions[0]!.hash)).state;
+      const attempt = (seq: number) => one(pool, "select outcome, reason, resolved_outcome, command_id from block_attempts where attempt_seq = $1", [seq]);
+      expect(await state(1)).toBe("proving");
+      expect(await attempt(1)).toMatchObject({ outcome: "committed", resolved_outcome: null, command_id: expect.stringMatching(/-r1$/) });
+      expect(await state(2)).toBe("proving"); // sent again, not undone: the transactions stay in the block
+      expect(await attempt(2)).toMatchObject({ outcome: "unknown", resolved_outcome: null });
+      sub(2, 2, T0 + 5100, "-r1");
+      r.add(T0 + 5500, "answered", { attempt: 2, outcome: "refused", reason: "rejected by Canton", update_id: null, completion_offset: null });
+      // 3: sent again after an unknown outcome and the second send committed
+      cutBuilt(3, 3, T0 + 6000);
+      sub(3, 3, T0 + 6500);
+      r.add(T0 + 7000, "answered", { attempt: 3, outcome: "unknown", reason: "no reply", update_id: null, completion_offset: null });
+      r.add(T0 + 8000, "resent", { attempt: 3, number: 3, command_id: "ostia-770101-3-x-3", via: "window" });
+      sub(3, 3, T0 + 8100, "-r1");
+      r.add(T0 + 8500, "answered", { attempt: 3, outcome: "committed", reason: null, update_id: "u3", completion_offset: 30 });
+      appendLines(dir, "2026-10-21.jsonl", r.lines.slice(written));
+      await loader(pool, dir).load();
+      expect(await state(2)).toBe("pending"); // the second send was refused: it is undone now, and only now
+      expect(await attempt(2)).toMatchObject({ outcome: "refused" });
+      expect(await attempt(3)).toMatchObject({ outcome: "committed", resolved_outcome: null });
+      expect(await state(3)).toBe("proving");
+    });
+  });
+
   it("joins the producer's attempt to the block and to Canton's update, whichever came first", async () => {
     await inDb(async (pool) => {
       const chain = makeChain([{ txs: 2 }, { txs: 2 }]);
