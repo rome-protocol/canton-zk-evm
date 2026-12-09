@@ -6,6 +6,7 @@
 //! One runtime spec: the Ethereum spec of the block, with the six opcodes added to every table. They are inert unless a frame transaction is running (the handler
 //! sets the context), so before the first frame rule set a block runs as it always did, and type `0x06` is refused by the registry's handler.
 
+mod claims;
 pub mod frames;
 pub mod ops;
 pub mod pure;
@@ -30,6 +31,7 @@ use ostia_frames::{ClaimSet, FrameLoop};
 
 use crate::frame_tx::FrameTransaction;
 
+pub use claims::claim_verifications;
 pub use frames::FrameSettings;
 
 /// The envelope of the node's evm2 types: the five Ethereum types and type `0x06`.
@@ -223,20 +225,14 @@ const fn opcode_config<const BASE: u32>() -> OpcodeConfig<OstiaTypes> {
     config
 }
 
-/// The table of the pure context of a contract verifier: Ethereum's for the base spec, with every instruction that reads the call's context, other accounts, the
-/// chain, the block or the transaction, the three calls that are not `STATICCALL`, and the six opcodes of EIP-8141 replaced by a halt. `STATICCALL` is left, and the
-/// precompile provider of that EVM records a call to anything but an active precompile.
+/// The table of the pure context of a contract verifier: Ethereum's for the base spec, with every instruction that is not on the core crate's allow-list
+/// (`ostia_frames::pure_allows`) replaced by a halt, whether or not the base spec defines it, so that an instruction a later fork adds halts too. `STATICCALL` is on the
+/// list and left stock, and the precompile provider of that EVM records a call to anything but an active precompile.
 pub struct OstiaPureConfig<const BASE: u32>(());
 
 impl<const BASE: u32> EvmConfig<OstiaTypes> for OstiaPureConfig<BASE> {
     const BASE_SPEC_ID: SpecId = SpecId::try_from_u32(BASE).expect("a base spec");
     const OPCODE_CONFIG: &'static OpcodeConfig<OstiaTypes> = &pure_opcode_config::<BASE>();
-}
-
-/// The opcodes that halt in the pure context (EIP-8141, "Pure Context"): `ADDRESS` to `CALLER`, `GASPRICE` to `EXTCODECOPY`, `EXTCODEHASH`, `BLOCKHASH` to `SLOTNUM`, `SLOAD`,
-/// `TLOAD`, `APPROVE`, `TXPARAM` to `HASCLAIM`, and `CALL`, `CALLCODE` and `DELEGATECALL`. `CALLVALUE` stays.
-pub const fn pure_halts(opcode: u8) -> bool {
-    matches!(opcode, 0x30..=0x33 | 0x3a..=0x3c | 0x3f | 0x40..=0x4b | 0x54 | 0x5c | 0xaa | 0xb0..=0xb4 | 0xf1 | 0xf2 | 0xf4)
 }
 
 /// The opcode that is the code of the account at the pure context's own address (`ADDRESS`, which halts in the pure context in any case): it records a violation as well.
@@ -248,7 +244,7 @@ const fn pure_opcode_config<const BASE: u32>() -> OpcodeConfig<OstiaTypes> {
     while opcode < 256 {
         if opcode as u8 == PURE_TRAP_OPCODE {
             config.set_instruction::<ops::pure_trap>(opcode as u8, 0);
-        } else if pure_halts(opcode as u8) {
+        } else if !ostia_frames::pure_allows(opcode as u8) {
             config.set_instruction::<ops::pure_halt>(opcode as u8, 0);
         }
         opcode += 1;

@@ -229,7 +229,7 @@ fn clear_transient(host: &mut Evm<'_, OstiaTypes>) {
 
 fn proof_frame(settings: &FrameSettings, host: &mut Evm<'_, OstiaTypes>, txd: &ostia_frames::FrameTx<'_>, i: usize, rules: &Rules, sig_hash: &[u8; 32]) -> HandlerResult<FrameRun> {
     let limit = txd.frames()[i].exec_limit;
-    let holds = match ostia_frames::eval_proof_frame(rules, txd, i, sig_hash, keccak_parts) {
+    let holds = match super::claims::eval_proof_frame(rules, txd, i, sig_hash, keccak_parts) {
         ProofEval::Holds => true,
         ProofEval::Fails => false,
         ProofEval::ContractVerifier => super::pure::verify(settings, host, txd, i, sig_hash)?,
@@ -276,8 +276,9 @@ fn call_frame(host: &mut Evm<'_, OstiaTypes>, txd: &ostia_frames::FrameTx<'_>, i
         }};
     }
 
-    // 1. The resolved target's access, from the frame's own gas, before the balance check and before dispatch.
-    let load = match Host::load_account(host, &target, true, false) {
+    // 1. The resolved target's access, from the frame's own gas, before the balance check and before dispatch. A cold account that the frame cannot pay for is not read.
+    let cold_access = access_cost(host, true);
+    let load = match Host::load_account(host, &target, true, gas.remaining() < cold_access) {
         Ok(load) => load,
         Err(e) => {
             host_error(e)?;
@@ -309,7 +310,7 @@ fn call_frame(host: &mut Evm<'_, OstiaTypes>, txd: &ostia_frames::FrameTx<'_>, i
     let mut code = load.code.clone();
     let mut code_address = target;
     if let Some(delegate) = code.eip7702_address() {
-        let dload = match Host::load_account(host, &delegate, true, false) {
+        let dload = match Host::load_account(host, &delegate, true, gas.remaining() < cold_access) {
             Ok(load) => load,
             Err(e) => {
                 host_error(e)?;

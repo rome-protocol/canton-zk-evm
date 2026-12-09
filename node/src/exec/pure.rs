@@ -27,15 +27,15 @@ pub(crate) fn verify(settings: &FrameSettings, host: &mut Evm<'_, OstiaTypes>, t
     if host.precompiles().contains(&target) {
         return Ok(false);
     }
-    let code: Bytecode = host.state_mut().account(&target)?.load_code()?;
-    if code.is_empty() || code.eip7702_address().is_some() {
-        return Ok(false);
-    }
-    // The frame's own access sets hold only the active precompiles and the verifiers: the verifier's access is always cold.
+    // The frame's own access sets hold only the active precompiles and the verifiers: the verifier's access is always cold, and is paid before the account is read.
     let access = ostia_frames::WARM_ACCESS_GAS + host.version().gas_params.cold_account_additional_cost();
     let Some(gas) = f.exec_limit.checked_sub(access) else {
         return Ok(false);
     };
+    let code: Bytecode = host.state_mut().account(&target)?.load_code()?;
+    if code.is_empty() || code.eip7702_address().is_some() {
+        return Ok(false);
+    }
     let (key, msg, proof) = ostia_frames::resolve_claim(&f, sig_hash);
     let mut input = Vec::with_capacity(64 + proof.len());
     input.extend_from_slice(&key);
