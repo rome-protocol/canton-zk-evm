@@ -154,7 +154,7 @@ theorem shared_outer_spec (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (idxs : 
     by_cases hA : ag = true
     · simp only [hA, if_true]
       step as ⟨i, hi⟩
-      simp only [alloc.vec.Vec.index_slice_index]
+      try simp only [alloc.vec.Vec.index_slice_index]
       refine WP.spec_bind (alloc.vec.Vec.index_usize_spec idxs 0#usize (by simpa using hlen0)) ?_
       intro i1 hi1
       have hi1e : i1 = i0 := by
