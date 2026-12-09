@@ -70,6 +70,10 @@ pub enum ValidationRule {
     DeployInstallsNoCode,
     #[error("frame {0} of the validation prefix failed")]
     PrefixFrameFailed(usize),
+    #[error("a payer is set at frame {0} of the validation prefix, before its last frame")]
+    PayerBeforeLastFrame(usize),
+    #[error("the last frame of the validation prefix did not set the payer with the sender approved")]
+    PrefixDoesNotApprove,
 }
 
 /// Where the frames of the prefix are: the inspector needs the deploy frame (the one frame that may write) and the expiry frame (where `TIMESTAMP` is allowed).

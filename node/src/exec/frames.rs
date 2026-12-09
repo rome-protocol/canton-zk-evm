@@ -142,6 +142,10 @@ fn run(settings: &FrameSettings, host: &mut Evm<'_, OstiaTypes>, tx: &FrameTrans
         let frame = txd.frames()[i];
         match act(host).lp.begin_frame(&txd, i).map_err(rule)? {
             Begin::Skip => {
+                // A frame of the validation prefix that does not run leaves the prefix unapproved.
+                if host.ext().validation.is_some_and(|validation| i < validation.len) {
+                    return Err(HandlerError::external(super::validate::ValidationRule::PrefixFrameFailed(i)));
+                }
                 outcomes.push(FrameOutcome { status: 2, gas_used: 0, logs: Vec::new() });
                 continue;
             }
@@ -196,10 +200,20 @@ fn run(settings: &FrameSettings, host: &mut Evm<'_, OstiaTypes>, tx: &FrameTrans
         }
         clear_transient(host);
 
-        // A simulation of the validation prefix stops once a payer is set and the frame that set it has succeeded (EIP-8141, "Mempool", rule 7).
+        // A simulation of the validation prefix ends after its last frame, which must have set the payer with the sender approved: no frame after the prefix runs
+        // (EIP-8141, "Mempool", rules 3, 4 and 7).
         if run.ok {
             if let Some(validation) = host.ext().validation {
-                if let Some(payer) = act(host).lp.approval().payer {
+                let approval = act(host).lp.approval();
+                if i + 1 < validation.len {
+                    if approval.payer.is_some() {
+                        return Err(HandlerError::external(super::validate::ValidationRule::PayerBeforeLastFrame(i)));
+                    }
+                } else {
+                    let payer = match approval.payer {
+                        Some(payer) if approval.sender_approved => payer,
+                        _ => return Err(HandlerError::external(super::validate::ValidationRule::PrefixDoesNotApprove)),
+                    };
                     if validation.deploy && host.state_mut().account(&sender)?.is_empty_code_hash() {
                         return Err(HandlerError::external(super::validate::ValidationRule::DeployInstallsNoCode));
                     }
