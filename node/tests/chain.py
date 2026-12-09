@@ -20,7 +20,8 @@
   pool-block <state> <time>       from the rule set's time: the pool takes the fixture's pool send through eth_sendRawTransaction (the answer is the EIP's transaction hash, and the
                                   transaction is pending, with the type 0x6 and its sender), refuses a copy of it with a broken proof and one at a later nonce, and the node's payload
                                   builder (engine_forkchoiceUpdatedV3 with attributes at that time, engine_getPayloadV5) builds a block that holds it; the block is imported
-                                  (engine_newPayloadV4) and made the head, the pool no longer holds the transaction, and the RPC's transaction, receipt and block are as expected.
+                                  (engine_newPayloadV4) and made the head, the pool no longer holds the transaction, and the RPC's transaction, receipt and block are as expected. A third send, whose
+                                  VERIFY frame cannot run in the gas it declares, is taken by the pool too, left out of the block, and dropped by the pool after a few more builds.
   frame-check [pool]              the same RPC checks again at the latest block, which is where the node reads the transaction and its receipt from the database. With `pool`, for
                                   the pool send.
   call <block> <calldata-hex>     eth_call of the probe at a block ('latest' or a number); prints the four words as hex, one per line.
