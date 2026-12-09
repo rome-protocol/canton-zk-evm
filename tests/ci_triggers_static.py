@@ -5,11 +5,15 @@ a file the Lean proofs are about starts the proof.
   1. every workflow that runs on pull_request has a top-level concurrency that is keyed on the pull request and cancels only a pull_request run (a run of main, of a schedule and
      by hand is never cancelled);
   2. a workflow that gates a job on a draft pull request (github.event.pull_request.draft) lists ready_for_review in its pull_request types, so that marking the pull request ready runs
-     those jobs again at the same head (the newest run of a check is the one the head reports, and a job skipped on the draft must not stand for it);
+     those jobs again at the same head (the newest run of a check is the one the head reports, and a job skipped on the draft must not stand for it); and a workflow that lists
+     ready_for_review has cancel-in-progress ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' }}: the ready run waits for a draft run that is still
+     going instead of cancelling it (a cancelled job stays in the rollup of that head and fails the merge gate);
   3. a workflow with a schedule starts on a pull request only for a change to its own files: it has paths, they name the workflow itself, and neither PINS nor the pinned-images action
      is among them (those are shared, and match the whole diff of most pull requests);
   4. formal.yml starts on a pull request for every file the proofs pin: each path of formal/FILES, of formal/*/SOURCE, of formal/OstiaFold/CIRCOM and of formal/TRUSTED is matched by one of
      its pull_request paths; and it has no paths on push (main runs everything).
+
+A workflow whose on: this reader cannot parse, and that names pull_request or the draft gate, fails.
 
 Plain text matching on purpose: no YAML library, nothing to install.
 """
@@ -98,6 +102,12 @@ for name, text in workflows.items():
     on = block(text, "on", 0)
     pr = block("\n".join(on or []), "pull_request", 2) if on is not None else None
     if pr is None:
+        # Fail closed: a workflow that names pull_request in its triggers, or gates on a draft, but whose on: block this reader cannot read (`on: pull_request`, `on: [pull_request, push]`,
+        # `on: {pull_request: ...}`, a quoted key) must not pass unchecked.
+        if on is None:
+            fail(f"{name}: has no top-level on: block this test can read")
+        elif re.search(r"\bpull_request\b", "\n".join(on)) or "github.event.pull_request.draft" in text:
+            fail(f"{name}: names pull_request or gates on a draft, but its on: / pull_request: is not a block mapping this test can read (write `on:` then `  pull_request:` on its own lines)")
         continue
     # 1. concurrency
     conc = block(text, "concurrency", 0)
@@ -108,8 +118,11 @@ for name, text in workflows.items():
         cancel = value(conc, "cancel-in-progress") or ""
         if "github.event.pull_request.number" not in group:
             fail(f"{name}: concurrency.group is not keyed on github.event.pull_request.number")
-        if cancel.strip() != "${{ github.event_name == 'pull_request' }}":
-            fail(f"{name}: concurrency.cancel-in-progress must be ${{{{ github.event_name == 'pull_request' }}}}: only a pull request run is cancelled")
+        has_ready = "ready_for_review" in (items(value(pr, "types")) or [])
+        want = "${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' }}" if has_ready else "${{ github.event_name == 'pull_request' }}"
+        if cancel.strip() != want:
+            fail(f"{name}: concurrency.cancel-in-progress must be {want}: only a pull request run is cancelled"
+                 + (" and marking a draft ready must wait for the draft run, not cancel it (a cancelled job stays in the rollup of that head)" if has_ready else ""))
         if "github.run_id" not in group and "github.ref" not in group:
             fail(f"{name}: concurrency.group of a run that is not a pull request must carry github.run_id or github.ref")
         if "github.run_id" not in group and "github.event_name" not in group:
