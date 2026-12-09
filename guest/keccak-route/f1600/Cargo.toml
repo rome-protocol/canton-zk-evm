@@ -7,7 +7,7 @@ license = "Apache-2.0"
 publish = false
 
 # Its own workspace. The two crates under gen/ are made by tests/keccak_route_zisk.sh and are not in the repository: gen/soft is the crates.io libcrux-sha3 0.0.12,
-# gen/routed is the vendored copy, and each has one added function that calls the crate's own Keccak-f (tests/keccak_route_hook.sh).
+# gen/routed is the vendored copy, and each has one added function that calls the crate's own Keccak-f (the `hook` function of tests/keccak_route_zisk.sh).
 [workspace]
 
 [dependencies]

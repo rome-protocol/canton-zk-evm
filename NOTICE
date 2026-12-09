@@ -43,7 +43,7 @@ guest/bin/guests/stateless-validator-reth/vendor/libcrux-sha3/ (a modified copy 
     Apache-2.0 licence, and each modified place says so in the file: src/generic_keccak.rs (the function `keccakf1600` calls ZisK's keccak-f
     accelerator inside the zkVM) and src/lib.rs (`deny(unsafe_code)` in place of `forbid(unsafe_code)`). The modifications are the patch
     guest/bin/guests/stateless-validator-reth/vendor/libcrux-sha3-0.0.12-zisk-keccak.patch; every other file is as published, and
-    tests/libcrux_sha3_vendor.sh checks that. Only the guest's binary uses this copy (vendor/README.md).
+    tests/libcrux_sha3_vendor.sh checks that. Only the guest binary's workspace (the ELF and its native tests) uses this copy (vendor/README.md).
 
 guest/stateless/ (a copy of part of paradigmxyz/stateless)
     A copy of the `stateless` crate of https://github.com/paradigmxyz/stateless, commit
