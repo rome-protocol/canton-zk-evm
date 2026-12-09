@@ -20,8 +20,7 @@ theorem kk_push_eq (ks ks1 : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (v : alloc.ve
     kk ks1 ks.length = bs v.val := by
   simp only [kk, Kd, h, List.map_append]
   rw [List.getElem?_append_right (by simp)]
-  simp [Vec.length]
-  rfl
+  simp
 
 theorem entriesFrom_eq (vals : List (List Nat)) : ∀ s, entriesFrom s vals =
     (List.range' s vals.length).map (fun i => (keyOf i, (vals[i - s]?).getD [])) := by
@@ -75,8 +74,10 @@ theorem ordered_loop_spec (spans : alloc.vec.Vec rlp.Span) :
       have hbe : (be i2.val).length ≤ 8 := by
         have := congrArg List.length hv
         simp [bs] at this
+        have h5 : v.val.length = v.length := rfl
         omega
       step with (string_spec (alloc.vec.Vec.deref v) (by rw [deref_length]; omega)) as ⟨v1, hv1⟩
+      have hbe' : (be j.val).length ≤ 8 := by rw [← hi2]; exact hbe
       have hv1b : bs v1.val = encStr (be j.val) := by rw [hv1, deref_val, hv, hi2]
       have hv1l : v1.length ≤ 17 := by
         have h2 := length_encStr (be j.val) (by omega)
@@ -105,7 +106,7 @@ theorem ordered_loop_spec (spans : alloc.vec.Vec rlp.Span) :
         omega
       · intro t ht
         by_cases htj : t < j.val
-        · rw [kk_push_lt ks ks1 v hks1 t (by omega)]
+        · rw [kk_push_lt ks ks1 v2 hks1 t (by omega)]
           exact hk' t htj
         · have : t = j.val := by omega
           have h7 := kk_push_eq ks ks1 v2 (by simpa using hks1)
