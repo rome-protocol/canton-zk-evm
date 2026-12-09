@@ -508,6 +508,7 @@ class FakeLedger:
         self.reply_status = None   # Advance is answered with this HTTP status and nothing else: no command is taken, no completion comes
         self.reply_status_cause = "x"   # the text of that answer
         self.reply_status_completion = None   # when set, the command's completion shows it failed with this message
+        self.first_only = False   # the faults above (refuse_timeout, confirm_timeout, reply_status, late, drop_but_commit, no_completion, commit False) are those of the first Advance only: every later one is as a healthy participant takes it
         self.late = False   # Advance is answered with a 503 (a timeout), and the command commits or fails only when `land` is called
         self.late_reply = None   # with `late`: the (status, body) of that answer, when it is not the 503 of the participant's own timeout
         self.pending: list = []   # (command id, header) of the commands `late` holds back
@@ -828,7 +829,8 @@ class FakeLedger:
                     shown = [{"completionResponse": {"OffsetCheckpoint": {"value": {"offset": 40}}}},
                              {"completionResponse": {"OffsetCheckpoint": {"value": {"offset": 44, "synchronizerTimes": [{"synchronizerId": "sync::1", "recordTime": ledger.record_time}]}}}},
                              {"completionResponse": {"Completion": {"value": {"commandId": "someone-elses", "offset": 42, "paidTrafficCost": 1}}}}]
-                    own = ledger.outcomes.get(ledger.submitted[-1]["commandId"]) if ledger.submitted and not ledger.no_completion else None
+                    silent = ledger.no_completion and not (ledger.first_only and len(ledger.submitted) > 1)
+                    own = ledger.outcomes.get(ledger.submitted[-1]["commandId"]) if ledger.submitted and not silent else None
                     if own is not None:
                         shown.append({"completionResponse": {"Completion": {"value": {**own, **({"paidTrafficCost": ledger.paid} if ledger.paid is not None else {})}}}})
                     elif ledger.paid is not None and ledger.submitted:
@@ -849,10 +851,11 @@ class FakeLedger:
                         ledger.hold.wait(30)
                     command_id = body["commandId"]
                     failed = {"commandId": command_id, "offset": 43, "status": {"code": 9, "message": "failed"}}
-                    if ledger.refuse_timeout and ledger.refuse_undecoded and not ledger.fail_but_commit:   # a status the JSON API cannot decode
+                    sick = not (ledger.first_only and len(ledger.submitted) > 1)   # False: this Advance is taken as a healthy participant takes it
+                    if ledger.refuse_timeout and sick and ledger.refuse_undecoded and not ledger.fail_but_commit:   # a status the JSON API cannot decode
                         ledger.outcomes[command_id] = failed
                         return self._reply(409, {"code": ledger.refuse_undecoded, "cause": f"ABORTED: {ledger.refuse_undecoded}", "correlationId": None, "traceId": None, "context": {}, "resources": [], "errorCategory": -1, "grpcCodeValue": 10})
-                    if ledger.refuse_timeout and not ledger.fail_but_commit:   # a definite rejection by the mediator's timeout, as the JSON API words it on Canton 3.7.2 (read on a local network)
+                    if ledger.refuse_timeout and sick and not ledger.fail_but_commit:   # a definite rejection by the mediator's timeout, as the JSON API words it on Canton 3.7.2 (read on a local network)
                         ledger.outcomes[command_id] = failed
                         return self._reply(409, {"code": "MEDIATOR_SAYS_TX_TIMED_OUT", "cause": "Rejected transaction as the mediator did not receive sufficient confirmations within the expected timeframe.",
                                                  "correlationId": None, "traceId": None, "context": {"category": "2", **({"unresponsiveParties": ",".join(ledger.confirm_names)} if ledger.confirm_names else {}), **ledger.reported_keys()},
@@ -860,11 +863,11 @@ class FakeLedger:
                     if ledger.refuse and not ledger.fail_but_commit:
                         ledger.outcomes[command_id] = failed
                         return self._reply(409, {"code": ledger.refuse_code, "cause": ledger.refuse, **({"context": ledger.refuse_context} if ledger.refuse_context else {})})
-                    if ledger.reply_status:
+                    if ledger.reply_status and sick:
                         if ledger.reply_status_completion:   # the command failed all the same, with this message, and its completion shows it
                             ledger.outcomes[command_id] = {"commandId": command_id, "offset": 43, "status": {"code": 9, "message": ledger.reply_status_completion}}
                         return self._reply(ledger.reply_status, {"cause": ledger.reply_status_cause})
-                    if ledger.confirm_timeout:
+                    if ledger.confirm_timeout and sick:
                         if ledger.confirm_timeout == "completion":
                             ledger.outcomes[command_id] = {"commandId": command_id, "offset": 43, "status": ledger.timeout_status()}
                         return self._reply(408, {"code": "REQUEST_TIME_OUT", "cause": "The server was not able to produce a timely response"})
@@ -874,19 +877,20 @@ class FakeLedger:
                     if no:   # Canton's own checks: the command is decided at once and fails
                         ledger.outcomes[command_id] = failed
                         return self._reply(no[0], {"code": no[1], "cause": no[2]})
-                    if ledger.late:
+                    if ledger.late and sick:
                         ledger.pending.append((command_id, header, exercise["contractId"]))
                         return self._reply(*(ledger.late_reply or (503, {"code": "REQUEST_TIME_OUT", "cause": "The server was not able to produce a timely response"})))
-                    if ledger.commit:
+                    commits = ledger.commit or not sick
+                    if commits:
                         ledger.advance(header, exercise["contractId"])
-                    ledger.outcomes[command_id] = {"commandId": command_id, "offset": ledger.ids[1], "updateId": ledger.ids[0], "status": {}} if ledger.commit else failed
-                    if ledger.garbage_reply:
+                    ledger.outcomes[command_id] = {"commandId": command_id, "offset": ledger.ids[1], "updateId": ledger.ids[0], "status": {}} if commits else failed
+                    if ledger.garbage_reply and sick:
                         self.close_connection = True
                         return self.wfile.write(b"this is not http\r\n\r\n")
-                    if ledger.drop_but_commit:
+                    if ledger.drop_but_commit and sick:
                         self.close_connection = True
                         return self.connection.shutdown(socket.SHUT_RDWR)
-                    if ledger.fail_but_commit:
+                    if ledger.fail_but_commit and sick:
                         return self._reply(503, {"cause": "timed out"})
                     ledger.answer_time = time.time()
                     return self._reply(200, {"updateId": ledger.ids[0], "completionOffset": ledger.ids[1]})
