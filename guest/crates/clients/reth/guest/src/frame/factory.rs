@@ -6,6 +6,7 @@
 //! is in force from its time: `ostia_frames::rules_at` decides. With neither in the config the EVM is the stock one.
 
 use alloy_evm::{precompiles::PrecompilesMap, Database, EvmEnv, EvmFactory};
+use ostia_frames::MlDsaSchedule;
 use ostia_mldsa::{Settings, ADDR_MLDSA44, ADDR_MLDSA65, ADDR_MLDSA87};
 use revm::{
     context::{BlockEnv, TxEnv},
@@ -22,13 +23,18 @@ use crate::mldsa::precompile;
 /// The guest's EVM factory.
 #[derive(Debug, Clone, Default)]
 pub struct OstiaGuestFactory {
-    settings: Option<Settings>,
+    settings: Option<MlDsaSchedule>,
     frames: Option<ostia_frames::Settings>,
 }
 
 impl OstiaGuestFactory {
     /// With the chain's ML-DSA settings, and no frame rule set.
     pub fn new(settings: Option<Settings>) -> Self {
+        Self::from_schedule(settings.map(MlDsaSchedule::single))
+    }
+
+    /// With the chain's ML-DSA price schedule (`ostiaMlDsa` with its price list), and no frame rule set. Each block is priced by the entry of its time.
+    pub fn from_schedule(settings: Option<MlDsaSchedule>) -> Self {
         Self { settings, frames: None }
     }
 
@@ -42,14 +48,15 @@ impl OstiaGuestFactory {
         // A block time as u64; a time above u64 (not a real block) counts as the largest.
         let time = u64::try_from(env.block_env.timestamp).unwrap_or(u64::MAX);
         let mut precompiles = PrecompilesMap::from_static(Precompiles::new(PrecompileSpecId::from_spec_id(env.cfg_env.spec)));
-        if let Some(s) = self.settings {
+        let settings = self.settings.map(|m| m.at(time));
+        if let Some(s) = settings {
             let served = [ADDR_MLDSA44, ADDR_MLDSA65, ADDR_MLDSA87]
                 .into_iter()
                 .filter(|addr| ostia_mldsa::serves(*addr, Some(&s), time))
                 .map(|addr| precompile(addr, s));
             precompiles.extend_precompiles(served);
         }
-        let frames = ostia_frames::rules_at(self.frames.as_ref(), self.settings.as_ref(), time);
+        let frames = ostia_frames::rules_at(self.frames.as_ref(), settings.as_ref(), time);
         OstiaEvm::new(db, env, inspector, inspect, precompiles, frames)
     }
 }

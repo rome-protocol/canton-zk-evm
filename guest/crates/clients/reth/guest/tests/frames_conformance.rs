@@ -69,9 +69,9 @@ fn run_block(block: OstiaBlock, witness: alloy_rpc_types_debug::ExecutionWitness
     let keys = guest_reth::recover_keys(&block.body.transactions).map_err(|e| format!("keys: {e:#}"))?;
     let spec = guest_reth::get_chain_spec(config);
     let recovered = guest_reth::verify_signatures(block, spec.clone(), keys).map_err(|e| format!("{e:?}"))?;
-    let settings = cze_rules::mldsa_settings(config).expect("the chain config's ostiaMlDsa is valid");
+    let settings = cze_rules::mldsa_schedule(config).expect("the chain config's ostiaMlDsa is valid");
     let frames = cze_rules::frames_settings(config).expect("the chain config's ostiaFrames is valid");
-    let evm_config = OstiaEvmConfig::new(spec.clone(), OstiaGuestFactory::new(settings).with_frames(frames));
+    let evm_config = OstiaEvmConfig::new(spec.clone(), OstiaGuestFactory::from_schedule(settings).with_frames(frames));
     let out = stateless_reth::stateless_validation_recovered_with_trie::<SparseState, _, _>(recovered, witness, spec, evm_config)
         .map_err(|e| format!("{e:?}"))?;
     Ok((out.block_hash, out.execution_output.state))

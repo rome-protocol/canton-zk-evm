@@ -21,6 +21,7 @@ use evm2::{
     precompiles::{MovePrecompileError, PrecompileHalt, PrecompileId},
     BaseEvmTypes, Evm, PrecompileError, Precompiles, SpecId,
 };
+use ostia_frames::MlDsaSchedule;
 use ostia_mldsa::{Error, Settings, ADDR_MLDSA44, ADDR_MLDSA65, ADDR_MLDSA87};
 use reth_chainspec::ChainSpec;
 use reth_ethereum_primitives::EthPrimitives;
@@ -42,7 +43,7 @@ pub(crate) fn served_at(settings: &Settings, time: u64) -> Vec<Address> {
 #[derive(Debug, Clone)]
 pub struct OstiaEvmFactory {
     inner: RethEvmFactory,
-    settings: Option<Settings>,
+    settings: Option<MlDsaSchedule>,
     /// The result cache of the stock precompiles once the provider is swapped (reth's own cache is behind
     /// the provider that the swap replaces). The addresses of the crate never go through it.
     cache: PrecompileCacheMap<SpecId>,
@@ -50,6 +51,11 @@ pub struct OstiaEvmFactory {
 
 impl OstiaEvmFactory {
     pub fn new(settings: Option<Settings>) -> Self {
+        Self::from_schedule(settings.map(MlDsaSchedule::single))
+    }
+
+    /// With the genesis' price schedule: each block is priced by the entry of its time.
+    pub fn from_schedule(settings: Option<MlDsaSchedule>) -> Self {
         Self { inner: RethEvmFactory::default(), settings, cache: PrecompileCacheMap::default() }
     }
 }
@@ -79,8 +85,9 @@ impl EvmFactory for OstiaEvmFactory {
 
     fn configure_evm(&self, evm: &mut Evm<'_, BaseEvmTypes>) {
         self.inner.configure_evm(evm);
-        let Some(settings) = self.settings else { return };
+        let Some(schedule) = self.settings else { return };
         let time = u64::try_from(evm.block().timestamp).unwrap_or(u64::MAX);
+        let settings = schedule.at(time);
         let served = served_at(&settings, time);
         if served.is_empty() {
             return;
@@ -202,7 +209,8 @@ impl<T: EvmTypes<EvmExt: PureViolation>> PrecompileProvider<T> for MlDsaPrecompi
                 gas.spend_all();
                 Err(PrecompileHalt::OutOfGas.into())
             }
-            Err(Error::UnknownAddress) => unreachable!("only served addresses reach here, and a served address has its settings"),
+            // Only served addresses reach here, and a served address has its settings, so this cannot happen; the guest's adapter answers it the same way.
+            Err(Error::UnknownAddress) => Err(PrecompileError::Fatal("ml-dsa: unknown address".into())),
         })
     }
 }
@@ -224,7 +232,7 @@ where
         // Both fields are read, and an invalid one stops the node, whichever primitives it runs: a chain that holds an `ostiaFrames` this node cannot read is refused here,
         // not left to a block that would hold a type `0x06` transaction.
         let settings = crate::chain_spec_settings(&chain_spec)?.mldsa;
-        let mut evm_config = EthEvmConfig::new_with_evm_factory(chain_spec, OstiaEvmFactory::new(settings));
+        let mut evm_config = EthEvmConfig::new_with_evm_factory(chain_spec, OstiaEvmFactory::from_schedule(settings));
         if let Some(cache) = ctx.sender_recovery_cache() {
             evm_config = evm_config.with_sender_recovery_cache(cache.clone());
         }

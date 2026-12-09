@@ -158,6 +158,74 @@ mod tests {
         assert!(call(ADDR_MLDSA87, &S, &[], u64::MAX, 0).is_ok());
     }
 
+    use ostia_frames::{MlDsaSchedule, PriceEntry};
+
+    /// The first entry S (0x12 and 0x13 from T, 0x14 from T87) and new prices from T87, the moment of the release.
+    fn schedule() -> MlDsaSchedule {
+        MlDsaSchedule::new(S, &[PriceEntry { time: T87, base44: 24_000, base65: 37_400, base87: 56_800, per_word: 6 }]).unwrap()
+    }
+
+    /// A transaction straight to the precompile at `addr` with `len` zero bytes, at block time `time` of the factory's schedule: its gas is the intrinsic gas
+    /// (21,000 and 4 for each zero byte) and the precompile's.
+    fn gas_of_a_transaction_to(f: &OstiaGuestFactory, addr: u8, len: usize, time: u64) -> u64 {
+        use revm::context::TxEnv;
+        use revm::primitives::TxKind;
+        let mut evm = f.create_evm(EmptyDB::default(), env_at(U256::from(time)));
+        let tx = TxEnv { gas_limit: 1_000_000, kind: TxKind::Call(Address::with_last_byte(addr)), data: vec![0u8; len].into(), ..Default::default() };
+        let out = evm.transact_raw(tx).expect("the transaction is valid").result;
+        assert!(out.is_success(), "{addr:#x} at {time}: {out:?}");
+        out.gas_used()
+    }
+
+    #[test]
+    fn each_block_is_priced_by_the_entry_of_its_time() {
+        let f = OstiaGuestFactory::from_schedule(Some(schedule()));
+        for addr in [ADDR_MLDSA44, ADDR_MLDSA65, ADDR_MLDSA87] {
+            let fixed = ostia_mldsa::sizes(addr).map(|(pk, sig)| pk + sig).unwrap();
+            for message in [0usize, 1, 32, 33, 1024] {
+                let len = fixed + message;
+                for time in [T, T + 1, T87 - 1, T87, T87 + 1, u64::MAX] {
+                    if !ostia_mldsa::serves(addr, Some(&S), time) {
+                        continue;
+                    }
+                    let want = ostia_mldsa::gas(addr, &schedule().at(time), len);
+                    assert_eq!(gas_of_a_transaction_to(&f, addr, len, time), 21_000 + 4 * len as u64 + want, "{addr:#x}, {message} message bytes, at {time}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_old_prices_before_the_release_and_the_new_ones_from_it() {
+        let f = OstiaGuestFactory::from_schedule(Some(schedule()));
+        let len = 5261 + 32;
+        let at = |time| gas_of_a_transaction_to(&f, ADDR_MLDSA65, len, time) - 21_000 - 4 * len as u64;
+        assert_eq!(at(T), 65_720 + 42);
+        assert_eq!(at(T87 - 1), 65_720 + 42);
+        assert_eq!(at(T87), 37_400 + 6);
+        // 0x14 starts with the new prices, at the release.
+        assert_eq!(gas_of_a_transaction_to(&f, ADDR_MLDSA87, 7219 + 32, T87) - 21_000 - 4 * (7219 + 32), 56_800 + 6);
+        assert!(!present_at(&f, T87 - 1).2);
+    }
+
+    fn present_at(f: &OstiaGuestFactory, time: u64) -> (bool, bool, bool, bool) {
+        present(f, U256::from(time))
+    }
+
+    #[test]
+    fn a_factory_made_from_one_entry_is_the_factory_of_those_settings() {
+        // `new` is the one-entry schedule: the same EVM at every time.
+        let a = OstiaGuestFactory::new(Some(S));
+        let b = OstiaGuestFactory::from_schedule(Some(MlDsaSchedule::single(S)));
+        for time in [0, T - 1, T, T87, u64::MAX] {
+            assert_eq!(present(&a, U256::from(time)), present(&b, U256::from(time)));
+            if time >= T {
+                let len = 5261 + 33;
+                assert_eq!(gas_of_a_transaction_to(&a, ADDR_MLDSA65, len, time), gas_of_a_transaction_to(&b, ADDR_MLDSA65, len, time));
+            }
+        }
+    }
+
     const VECTORS: &str = include_str!("../../../../../mldsa/vectors/mldsa.json");
     const PINS: &str = include_str!("../../../../../../PINS");
 
