@@ -12,6 +12,7 @@ sys.path.insert(0, str(HERE.parent))
 import builder as b
 import test_builder as tb
 import test_pipeline as tp
+import test_held_legs as th
 import test_pipeline_edges as te
 from fakes import HEAD_HASH, HEAD_NUMBER, tx
 
@@ -226,6 +227,7 @@ class Resend(te.Edges):
         s.ledger.land(ok=True)   # and it commits after all: it is booked as a commit, not sent again
         s.ledger.late = False
         self.step(p)
+        self.assertNotIn("error", self.reports[-1])
         self.assertEqual([(x["resolved"], x["number"]) for x in self.reports if x.get("resolved")], [("committed", FIRST)])
         self.assertEqual(self.lines(s, "resent"), [])
         self.drive(p, lambda: not p.flight and int(s.ledger.head["headNumber"]) >= FIRST + 1)
@@ -316,6 +318,137 @@ class Resend(te.Edges):
         self.drive(p, lambda: self.lines(s, "cancelled"))
         self.assertEqual(self.lines(s, "resent"), [])
         self.assertEqual(self.numbers(s), [FIRST])
+
+    def held(self, names, k=2, later=False):
+        """The first block carries a held deposit's leg (its sender is the only party of the leg); the mediator's timeout names `names`. `later`: the Advance
+        gets no reply, and the failed completion is found by the next step (`land_timeout`)."""
+        s = self.on(self.setup({ALICE: []}))
+        s.cfg.held_deposits = True
+        s.ledger.held, s.ledger.transfers = [th.HELD], [(th.INSTR, th.transfer(end=th.at(40000)))]
+        s.ledger.tokens.append(tb.TOKEN)
+        s.ledger.confirm_timeout, s.ledger.confirm_names, s.ledger.first_only = None if later else "completion", names, True
+        s.ledger.late = later
+        t = tx(ALICE, 0)
+        s.reth.tx_legs[t["hash"]] = [th.CLAIM]
+        s.reth.pool[ALICE] = [t]
+        self.script(tp.A, "sleep 1")
+        self.plain = tx(BOB, 0, price=5)
+        self.held_tx = t
+        return s, self.pipeline(s, k)
+
+    def check_held_admin_undone(self, k):
+        s, p = self.held([th.ADMIN], k)
+        self.cut_legs(s, p, self.plain)
+        self.drive(p, lambda: self.lines(s, "cancelled") or self.lines(s, "resent") or len(self.committed()) >= 1)
+        self.assertEqual(self.lines(s, "resent"), [], "a timeout that names the admin of a held deposit's instrument holds the instrument: it is undone")
+        self.assertEqual(self.numbers(s), [FIRST])
+        self.assertEqual(p.blame.held_instruments(), {f"{th.ADMIN}/TKB": {"until": mock.ANY}})
+        self.assertEqual(len(self.lines(s, "instrument_held")), 1)
+        self.assertEqual((s.reth.head, self.finals(s)[-1]), (HEAD_HASH, HEAD_HASH))
+        self.assertIn(self.held_tx["hash"], self.in_pool(s))
+
+    def test_a_timeout_that_names_only_the_admin_of_a_held_deposits_instrument_holds_the_instrument_and_is_undone_at_two(self):
+        self.check_held_admin_undone(2)
+
+    def test_a_timeout_that_names_only_the_admin_of_a_held_deposits_instrument_holds_the_instrument_and_is_undone_at_three(self):
+        self.check_held_admin_undone(3)
+
+    def land_timeout(self, s, p):
+        self.cut_legs(s, p, self.plain)
+        self.drive(p, lambda: p.unresolved is not None)
+        s.ledger.land(ok=False, status=s.ledger.timeout_status())
+        s.ledger.late = False
+
+    def test_a_timeout_that_names_only_the_admin_of_a_held_deposits_instrument_is_undone_when_found_later(self):
+        s, p = self.held([th.ADMIN], later=True)
+        self.land_timeout(s, p)
+        self.step(p)
+        self.assertEqual(self.lines(s, "resent"), [])
+        self.assertEqual(len(self.lines(s, "instrument_held")), 1)
+        self.assertEqual(self.numbers(s), [FIRST])
+        self.assertEqual((s.reth.head, self.finals(s)[-1]), (HEAD_HASH, HEAD_HASH))
+
+    def test_a_timeout_that_names_a_party_with_no_leg_and_not_the_admin_of_a_held_deposit_is_sent_again(self):
+        s, p = self.held(["operator::1"])
+        self.cut_legs(s, p, self.plain)
+        self.drive(p, lambda: len(self.committed()) >= 2)
+        self.assertEqual(self.numbers(s)[:2], [FIRST, FIRST])
+        self.assertEqual(p.blame.held_instruments(), {})
+
+    def test_a_block_with_legs_is_undone_when_the_second_look_is_off(self):
+        s, pay, plain = self.legs(2)
+        s.cfg.recheck_legs = False
+        s.ledger.confirm_names = ["operator::1"]   # the chain's own party: sent again, but for the second look that is off
+        p = self.pipeline(s, 2)
+        self.cut_legs(s, p, plain)
+        self.drive(p, lambda: self.lines(s, "cancelled") or self.lines(s, "resent") or len(self.committed()) >= 1)
+        self.assertEqual(self.lines(s, "resent"), [])
+        self.assertEqual(self.numbers(s), [FIRST])
+        self.assertFalse(any(i.endswith("-r1") for i in self.ids(s)))
+        self.assertEqual((s.reth.head, self.finals(s)[-1]), (HEAD_HASH, HEAD_HASH))
+        self.assertIn(pay["hash"], self.in_pool(s))
+
+    def test_a_block_with_no_leg_is_sent_again_when_the_second_look_is_off(self):
+        s, p = self.answered_timeout(2)
+        s.cfg.recheck_legs = False
+        self.check_resent(s, p, 2, "completion")
+
+    def test_a_second_send_with_no_reply_and_a_failed_completion_is_booked_as_committed_when_the_head_is_the_block(self):
+        s, p = self.found_timeout(2)
+        s.ledger.late = True
+        self.step(p)
+        self.drive(p, lambda: len(s.ledger.submitted) == 2)
+        self.drive(p, lambda: p.unresolved is not None)
+        # the first command committed after all (Canton's head is the block); the second one gets no reply, and then its failed completion
+        s.ledger.advance(bytes.fromhex(self.arguments(s)[1]["headerHex"]), b.Ledger(s.cfg).head()["contractId"])
+        s.ledger.land(ok=False, status=s.ledger.timeout_status())
+        s.ledger.late = False
+        self.step(p)
+        self.assertNotIn("error", self.reports[-1])
+        self.assertEqual([(x["resolved"], x["number"]) for x in self.reports if x.get("resolved")], [("committed", FIRST)])
+        self.assertIsNone(p.unresolved)
+        self.assertEqual(self.in_pool(s), set())
+        self.assertNotIn(HEAD_HASH, self.moves(s)[1:], "reth is never moved below a block that committed")
+        self.assertEqual(self.lines(s, "cancelled"), [])
+        self.finish(s, p, 2)
+
+    def test_resolve_unknown_books_a_failed_completion_whose_head_is_the_block_without_an_update_id(self):
+        s, p = self.found_timeout(2)
+        s.ledger.advance(bytes.fromhex(self.arguments(s)[0]["headerHex"]), b.Ledger(s.cfg).head()["contractId"])
+        self.step(p)
+        self.assertNotIn("error", self.reports[-1])
+        self.assertEqual([(x["resolved"], x["number"]) for x in self.reports if x.get("resolved")], [("committed", FIRST)])
+
+    def check_held_transfer_ends(self, later, k):
+        s, p = self.held(["operator::1"], k, later=later)   # a timeout that names the chain's own party: sent again
+        if later:
+            self.land_timeout(s, p)
+            self.step(p)
+        else:
+            self.cut_legs(s, p, self.plain)
+            self.until_decided(s, p)
+        self.assertEqual(self.numbers(s), [FIRST])
+        entry = p.flight[0]
+        self.assertEqual(entry.state, b.PROVEN)
+        self.assertTrue(entry.built.held_legs)
+        entry.built = dataclasses.replace(entry.built, held_legs=[dataclasses.replace(h, end=b.utcnow() + timedelta(seconds=10)) for h in entry.built.held_legs])   # its transfer ends less than a minute from now
+        self.step(p)
+        self.assertIn("ends less than", self.reports[-1]["error"])
+        self.assertEqual(self.numbers(s), [FIRST], "nothing was sent the second time")
+        self.assertEqual(p.flight, [])
+        self.assertEqual((s.reth.head, self.finals(s)[-1]), (HEAD_HASH, HEAD_HASH))
+        self.assertIn(self.held_tx["hash"], self.in_pool(s))
+        self.assertEqual(set(p.blame.until), {th.SENDER}, "the sender picks the end of its transfer: it is held, as for a first send")
+        self.assertFalse(b.unresolved_path(s.cfg).exists())
+
+    def test_a_held_deposits_transfer_that_ends_within_a_minute_is_undone_at_the_second_look_at_two(self):
+        self.check_held_transfer_ends(False, 2)
+
+    def test_a_held_deposits_transfer_that_ends_within_a_minute_is_undone_at_the_second_look_at_three(self):
+        self.check_held_transfer_ends(False, 3)
+
+    def test_a_held_deposits_transfer_that_ends_within_a_minute_is_undone_at_the_second_look_after_a_timeout_found_later(self):
+        self.check_held_transfer_ends(True, 2)
 
     def head_moved(self, s, how):
         """Canton's head as read after the first Advance: another block, or the same block on another chain contract."""
