@@ -186,6 +186,15 @@ describe("the address page: the transactions tab", () => {
   const sent = txItem(3, { from: A, to: addr(0xcb), methodId: "0xa9059cbb" });
   const got = txItem(2, { from: addr(0x77), to: A, value: "1000000000000000000" });
 
+  it("calls the To cell of a frame transaction (type 6, no recipient) its frames, never a creation", async () => {
+    await open(addressDetail(), { txs: () => reply(page([txItem(3, { from: A, type: 6, to: null, created: null, value: "0" }), txItem(2, { from: A, type: 2, to: null, created: null, value: "0" })])) });
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    const to = (i: number) => within(rows()[i]!).getAllByRole("cell")[6]!;
+    expect(to(0)).toHaveTextContent("in its frames");
+    expect(to(0)).not.toHaveTextContent("creates a contract");
+    expect(to(1)).toHaveTextContent("creates a contract");
+  });
+
   it("is the first tab, and lists the transactions newest first with the way each went", async () => {
     await open(addressDetail(), { txs: () => reply(page([sent, got])) });
     expect(tab("Transactions 4")).toHaveAttribute("aria-selected", "true");

@@ -81,6 +81,8 @@ export function signatureRoutes({ reth, chainId, quantum }: SignatureRouteDeps) 
     }
     if (tx === null || typeof tx !== "object") return fail(404, "The node holds no such transaction.");
     const t = tx as Record<string, unknown>;
+    // A frame transaction (type 0x06) has a sender and no signature of its own: there is nothing to read, and it is not the node's fault.
+    if (t.type === "0x6" || t.type === "0x06") return fail(404, "A frame transaction has no ECDSA signature of its own.");
     const from = typeof t.from === "string" && ADDRESS.test(t.from) ? t.from.toLowerCase() : null;
     const own = ecdsaOf(t);
     if (from === null || own === null) return fail(502, "the node's answer has no signature");

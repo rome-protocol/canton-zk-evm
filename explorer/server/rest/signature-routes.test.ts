@@ -211,3 +211,12 @@ describe("what the route refuses", () => {
     expect((await get(build(nodeWith(null, null)))).headers).toBeUndefined();
   });
 });
+
+describe("GET /api/txs/{hash}/signature on a type 0x06 (frame) transaction", () => {
+  it("says it has no ECDSA signature of its own, as not found, and not that the node's answer is bad", async () => {
+    const frame = { hash: HASH, type: "0x6", from: "0x" + "11".repeat(20), nonce: "0x0", frames: [], maxFee: "0x1", maxPriorityFeePerGas: "0x1" };
+    const a = await get(build(nodeWith(frame, null)));
+    expect(a.status).toBe(404);
+    expect(body(a).error).toMatch(/no ECDSA signature of its own/);
+  });
+});

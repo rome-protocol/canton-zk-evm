@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { keccak256, serializeTransaction } from "viem";
+import { readFileSync } from "node:fs";
 import { IndexerStop } from "./errors.ts";
 import { transactionHashes } from "./rlp.ts";
 
@@ -36,5 +37,27 @@ describe("the transaction hashes in a block record", () => {
       expect(() => transactionHashes(bad, 9)).toThrow(IndexerStop);
     }
     try { transactionHashes(good.slice(0, -4), 9); } catch (e) { expect((e as IndexerStop).check).toBe("C3"); expect((e as IndexerStop).block).toBe(9); }
+  });
+});
+
+describe("the hashes of a type 0x06 (frame) transaction and of a type this indexer does not know", () => {
+  const eip = JSON.parse(readFileSync(new URL("../../test/fixtures/frames/eip8141-transaction-hash-vectors.json", import.meta.url), "utf8")) as { name: string; rawTransaction: string; txHash: string }[];
+  const typedList = (...contents: string[]) => list(...contents);
+
+  it("is the EIP's transaction hash, not the Keccak of its bytes, for each of the EIP's five vectors, among transactions of other types", () => {
+    for (const v of eip) {
+      expect([v.name, transactionHashes(typedList(typed, v.rawTransaction, typed), 1)]).toEqual([v.name, [keccak256(typed), v.txHash, keccak256(typed)]]);
+      expect(v.txHash).not.toBe(keccak256(v.rawTransaction as `0x${string}`));
+    }
+  });
+
+  it("hashes a type it does not know by the Keccak of its bytes and goes on, and does not stop on one", () => {
+    const unknown = "0x07c4" + "010203".padEnd(6, "0") + "04";
+    expect(transactionHashes(typedList(typed, unknown, legacy), 1)).toEqual([keccak256(typed), keccak256(unknown as `0x${string}`), keccak256(legacy)]);
+  });
+
+  it("hashes a type 0x06 that cannot be read by the Keccak of its bytes, which reth's hash will not match: the block stops at check C3, as for any other mismatch", () => {
+    const damaged = eip[0]!.rawTransaction.slice(0, -4);
+    expect(transactionHashes(typedList(damaged), 1)).toEqual([keccak256(damaged as `0x${string}`)]);
   });
 });

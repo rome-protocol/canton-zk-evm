@@ -53,7 +53,7 @@ export function block(over: Partial<ApiBlock> = {}): ApiBlock {
       proof: { programVK: { value: KEYS, ok: true }, rootC: { value: KEYS, ok: true }, blockHash: { value: hash(3), ok: true } },
       hashesMatch: true, headerHex: "22".repeat(612), txsHex: "33".repeat(181), proofHex: "11".repeat(1344),
     },
-    transactions: [{ hash: hash(0xf6), from: addr(0x5a + 1), to: addr(0xcb), success: true, transfer: { symbol: "TKA", decimals: 18, to: TRANSFER_TO, value: "10000000000000000000" } }],
+    transactions: [{ hash: hash(0xf6), from: addr(0x5a + 1), to: addr(0xcb), type: 2, success: true, transfer: { symbol: "TKA", decimals: 18, to: TRANSFER_TO, value: "10000000000000000000" } }],
     legs: [],
     ...over,
   };
