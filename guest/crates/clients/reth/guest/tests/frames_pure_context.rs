@@ -4,8 +4,8 @@
 //! opcodes that must halt, and the opcodes a later fork adds (run on Amsterdam, where they exist), which halt too. The node replays the same vectors.
 
 mod common;
-use alloy_evm::{Evm, EvmEnv, EvmFactory};
-use alloy_primitives::{Address, Bytes, U256};
+use alloy_evm::{EvmEnv, EvmFactory};
+use alloy_primitives::{Bytes, U256};
 use common::*;
 use guest_reth::frame::tx::FrameTransaction;
 use ostia_frames::{pure_allows, Mode, PURE_CLASSES};
@@ -117,5 +117,4 @@ fn the_opcodes_a_later_fork_adds_halt_in_the_pure_context() {
         let (code, ok) = vector(class.name);
         assert_eq!(holds_on(SpecId::AMSTERDAM, &code), ok, "{} on Amsterdam", class.name);
     }
-    let _ = Address::ZERO;
 }

@@ -10,7 +10,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use alloy_evm::{Evm, EvmFactory};
+use alloy_evm::EvmFactory;
 use alloy_primitives::{Address, Bytes, B256, U256};
 use common::*;
 use guest_reth::frame::tx::FrameTransaction;

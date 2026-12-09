@@ -16,10 +16,14 @@ fn the_same_claim_is_verified_once_and_a_different_one_again() {
 
     let before = claim_verifications();
     // The builder.
+    let started = std::time::Instant::now();
     let built = run(&mut evm_at(T, &world), raw.clone()).expect("valid");
+    let first = started.elapsed();
     assert_eq!(claim_verifications(), before + 1, "the first run verifies");
     // The import: the same transaction in a fresh EVM.
+    let started = std::time::Instant::now();
     let imported = run(&mut evm_at(T, &world), raw.clone()).expect("valid");
+    eprintln!("the transaction: {first:?} when the claim is verified, {:?} when the verdict is remembered", started.elapsed());
     assert_eq!(claim_verifications(), before + 1, "the second run asks the cache");
     assert_eq!(statuses(&built.ext), statuses(&imported.ext));
     assert_eq!(built.ext.frames[0].gas_used, imported.ext.frames[0].gas_used, "a hit costs what a miss costs");
