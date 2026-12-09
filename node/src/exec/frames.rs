@@ -7,8 +7,8 @@
 //! deletions are the transaction's, as the EIP's gas rules need), a checkpoint for each frame and one for each atomic batch, and one commit after settlement.
 //!
 //! A frame is a call from `ENTRY_POINT` (or from the sender, in a SENDER frame) that this loop dispatches itself, in the EIP's order: the resolved target's access is
-//! charged from the frame's own gas, then the value's balance check and the new-account charge, then the delegation's access charge, then a protocol verifier
-//! (a proof frame evaluates it natively, any other frame halts), an active precompile, the default code of an account with no code, or the code.
+//! charged from the frame's own gas, then the value's balance check and the new-account charge, then a protocol verifier (a proof frame evaluates it natively, any other
+//! frame halts), the delegation's access charge, an active precompile, the default code of an account whose own code is empty, or the code.
 
 use alloy_primitives::{Address, Bytes, Log, U256};
 use evm2::{
@@ -312,6 +312,9 @@ fn call_frame(host: &mut Evm<'_, OstiaTypes>, txd: &ostia_frames::FrameTx<'_>, i
     if ostia_frames::protocol_verifier(rules, &target.0).is_some() {
         fail!(halt);
     }
+    // The default code is for an account whose own code is empty (its code hash is the empty one): an account that delegates is not that, whatever its delegate
+    // resolves to (EIP-8141, "Protocol Verifiers": the delegating account "executes that empty code, not ... the default account code").
+    let has_own_code = !load.code.is_empty();
     // 3. A delegation: the delegate's access is charged, and an active precompile or a protocol verifier as the delegate resolves to empty code.
     let mut code = load.code.clone();
     let mut code_address = target;
@@ -335,7 +338,7 @@ fn call_frame(host: &mut Evm<'_, OstiaTypes>, txd: &ostia_frames::FrameTx<'_>, i
     }
     // 4. Dispatch.
     let is_precompile = host.precompiles().contains(&target);
-    if f.mode == Mode::Verify && !is_precompile && code.is_empty() {
+    if f.mode == Mode::Verify && !is_precompile && !has_own_code {
         // The default code of an account with no code: the core decides.
         let decision = {
             let a = act(host);
