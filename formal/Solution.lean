@@ -8,11 +8,3 @@ import OstiaRlp.Lemmas
 import ZkRlp.Proofs
 import ZkRlp.ListProofs
 import ZkRlp.Canon5
-import ZkRlp.TrieCode1
-import ZkRlp.TrieCode2
-import ZkRlp.CheckSmall
-import ZkRlp.TrieNode
-import ZkRlp.CheckPure
-import ZkRlp.CheckMain
-import ZkRlp.Probe
-import ZkRlp.TrieProps
