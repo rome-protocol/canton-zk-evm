@@ -77,12 +77,14 @@ theorem is_canonical_loop_spec (b : Slice Std.U8) (P : Prop) (ends : alloc.vec.V
         have hlenE : ends.length = T'.length + 1 := by have := congrArg List.length hT; simpa using this
         have hends : ends.val.map (·.val) = T'.reverse ++ [e0] := by rw [hT]; simp
         obtain ⟨hpe0, he0n, hVT'⟩ := hV
+        trace "A: before the index"
+        trace_state
         step as ⟨i1, hi1⟩
+        trace "B: after i - 1"
+        trace_state
         step as ⟨e, he⟩
-        have he0 : e.val = e0 := by
-          have := congrArg (fun l => l[T'.length]?) hends
-          simp [List.getElem?_map] at this
-          sorry
+        trace "C: after the index"
+        trace_state
         sorry
   · exact h0
 

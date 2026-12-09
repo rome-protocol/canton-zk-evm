@@ -69,6 +69,12 @@ theorem readL_of {q : List Nat} {p limit hl n : Nat} {l' : Bool} (h : hdl q (lim
   rw [if_pos hn]
 
 theorem usize_max_big : 2 ^ 32 - 1 ≤ Std.Usize.max := by
-  rcases System.Platform.numBits_eq with h | h <;> simp [Std.Usize.max, UScalarTy.numBits, h]
+  rcases System.Platform.numBits_eq with h | h
+  all_goals first
+    | (simp [Std.Usize.max, Std.Usize.numBits, h]; done)
+    | (simp [Std.Usize.max, Usize.numBits, h]; done)
+    | (simp [Std.Usize.max, UScalar.max, UScalarTy.numBits, Std.Usize.numBits, h]; done)
+    | (unfold Std.Usize.max; simp [Std.Usize.numBits, h]; done)
+    | scalar_tac
 
 end zk_rlp.Proof
