@@ -4851,7 +4851,8 @@ def resolve_unknown(cfg: Config, u: dict, pairs: list, close=None, keep=None) ->
             reth.forkchoice(u.get("tip") or u["hash"], u["hash"], u["hash"])
             clear_saved(cfg, u["number"] if isinstance(u.get("number"), int) else None)
             clear_unresolved(cfg)
-            return True, [], how, {"updateId": found and found["updateId"], "completionOffset": found and found["completionOffset"]}
+            done = found if found is not None and found["committed"] else None   # a failed completion has no update id: the block is in because Canton's head is it
+            return True, [], how, {"updateId": done and done["updateId"], "completionOffset": done and done["completionOffset"]}
         if u.get("parent") and head.lower() != u["parent"].lower():
             back = u["number"] - 1 if isinstance(u.get("number"), int) else "?"
             raise HeadMismatch(f"Canton's head is block {chain['headNumber']} ({head[2:]}), not block {back} ({u['parent'][2:]}), the block reth goes back to", head[2:])
@@ -6030,16 +6031,21 @@ class Pipeline(Producer):
         return committed, lost, how, info
 
     # -- a block that is sent once more
-    def may_resend(self, entry: "InFlight | None", sub_hash: str | None, timed_out: bool, unresponsive, reported, legs, chain: dict) -> bool:
+    def may_resend(self, entry: "InFlight | None", sub_hash: str | None, timed_out: bool, unresponsive, reported, legs, chain: dict, held: list | None = None) -> bool:
         """Whether the oldest block, whose command is known not to have committed, is sent once more as it is (the same block, proof and arguments, a new command). All of these must
         hold, and the first that does not leaves today's undo: it is the block in doubt and has not been sent again; the cause is a timeout (`timed_out`: Canton's own words for the
         confirmations that did not come, or no completion in the whole window) that no participant wrote; the block has no leg of an outside party, or the mediator names only parties with
         no leg in it (a timeout that names nobody, in a block with such a leg, puts its parties on trial, and the block is undone); Canton's head is the block's parent and the chain contract
-        is the one the first send named. The deadlines and the legs are looked at again when it goes (`prepare_submit`)."""
+        is the one the first send named; a block with legs is not sent again when the second look at them is off; and the mediator does not name the admin of a held deposit's instrument
+        in `held` (the held legs' admins and instruments: the timeout holds the instrument and the block is undone, as without the setting). The deadlines and the legs are looked at again when it goes (`prepare_submit`)."""
         if not self.cfg.resend_after_timeout or entry is None or entry.resends or self.stop.is_set() or entry.hash != sub_hash:
             return False
         carried = {p for ps in (legs or {}).values() if isinstance(ps, list) for p in ps if isinstance(p, str)}
         if not timed_out or reported:
+            return False
+        if entry.built.events and not self.cfg.recheck_legs:   # the second look at the legs is part of sending again
+            return False
+        if unresponsive and any(h.get("admin") in unresponsive for h in held or []):   # `timeout` holds the instrument of that admin: the block is undone
             return False
         if carried and not (unresponsive and not carried & set(unresponsive)):
             return False
@@ -6050,7 +6056,7 @@ class Pipeline(Producer):
         """`may_resend` for a command that was in doubt: its failed completion, or no completion for the whole window (nobody is blamed for that one)."""
         timed = found is None or confirmation_timeout(found.get("reason"))
         return self.may_resend(self.doubt, u["hash"], timed, (found or {}).get("unresponsive"), bool(found and found.get("reportedByParticipant")),
-                               None if found is None else u.get("legParties"), chain)
+                               None if found is None else u.get("legParties"), chain, u.get("heldLegs"))
 
     def may_resend_answered(self, entry: "InFlight", sub: Submission, timed_out: bool, unresponsive, reported) -> bool:
         """`may_resend` for an Advance whose failed answer came at once (a rejection, or no reply and then its failed completion): the head is read now."""
@@ -6060,7 +6066,7 @@ class Pipeline(Producer):
             chain = Ledger(self.cfg).head()
         except Exception:   # nothing is known of Canton now: the block is undone, as before
             return False
-        return self.may_resend(entry, sub.built.block_hash, timed_out, unresponsive, reported, sub.report.get("legParties"), chain)
+        return self.may_resend(entry, sub.built.block_hash, timed_out, unresponsive, reported, sub.report.get("legParties"), chain, sub.report.get("heldLegs"))
 
     def resend_block(self, u: dict, how: str) -> None:
         """The command in doubt failed on a timeout and `may_resend` said yes: the block goes back to the head of the flight, proven, and the next step sends it again. Its command is

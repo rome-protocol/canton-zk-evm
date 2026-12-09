@@ -410,7 +410,9 @@ class Resend(te.Edges):
         self.assertEqual(self.in_pool(s), set())
         self.assertNotIn(HEAD_HASH, self.moves(s)[1:], "reth is never moved below a block that committed")
         self.assertEqual(self.lines(s, "cancelled"), [])
-        self.finish(s, p, 2)
+        self.drive(p, lambda: not p.flight and p.unresolved is None and int(s.ledger.head["headNumber"]) >= FIRST + 1)   # block N+1 goes on top of it
+        self.assertEqual(self.numbers(s), [FIRST, FIRST, FIRST + 1])
+        self.assertEqual((s.reth.head, self.finals(s)[-1]), (self.canton_head(s),) * 2)
 
     def test_resolve_unknown_books_a_failed_completion_whose_head_is_the_block_without_an_update_id(self):
         s, p = self.found_timeout(2)
