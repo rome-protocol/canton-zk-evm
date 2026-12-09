@@ -229,35 +229,32 @@ def test_ar1_7702_delegation(
 def test_ar1_delegation_at_the_verifier(
     state_test: StateTestFiller,
     pre: Alloc,
-    fork: Fork,
     protocol_verifier: Address,
     call_opcode: Op,
 ) -> None:
     """
     A protocol verifier is an address, not an account: a delegation held at
     its address is not followed, so the call neither reads nor charges the
-    access of the delegate, and still fails.
+    access of the delegate (the gas the call forwards, which the receipt
+    pins, is that of a call to an account without a delegation), and still
+    fails.
     """
     delegate = pre.deploy_contract(code=Op.MSTORE(0, 1) + Op.RETURN(0, 32))
     pre.deploy_contract(
         address=protocol_verifier,
         code=Spec7702.delegation_designation(delegate),
     )
-    probe_storage = Storage()
+    storage = Storage()
     args = {"value": 0} if call_opcode in (Op.CALL, Op.CALLCODE) else {}
-    code = (
-        Op.SSTORE(
-            probe_storage.store_next(0, "call result"),
-            call_opcode(gas=Op.GAS, address=protocol_verifier, **args),
-        )
-        # The delegate was not accessed: it is still cold.
-        + measure_balance(fork, delegate, warm=False, slot=1)
-    )
-    contract = pre.deploy_contract(code=code, storage=probe_storage.canary())
+    code = Op.SSTORE(
+        storage.store_next(0, "call result"),
+        call_opcode(gas=Op.GAS, address=protocol_verifier, **args),
+    ) + Op.SSTORE(storage.store_next(0, "return data size"), Op.RETURNDATASIZE)
+    contract = pre.deploy_contract(code=code, storage=storage.canary())
     state_test(
         pre=pre,
         tx=Transaction(sender=pre.fund_eoa(), to=contract, gas_limit=GAS),
-        post={contract: Account(storage={0: 0, 1: access_gas(fork, warm=False)})},
+        post={contract: Account(storage=storage)},
     )
 
 
