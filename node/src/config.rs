@@ -14,9 +14,12 @@ use evm2::{
     EvmTypes, SpecId, TxResult,
 };
 use reth_chainspec::{ChainSpec, EthChainSpec, EthereumHardforks, Hardforks};
-use reth_evm::{ConfigureEvm, EvmEnvFor, NextBlockEnvAttributes, ReceiptBuilder, ReceiptBuilderCtx, SenderRecoveryCache};
+use alloy_eips::eip2718::Decodable2718;
+use alloy_rpc_types_engine::ExecutionData;
+use reth_evm::{ConfigureEngineEvm, ExecutableTxIterator, ExecutionCtxFor, ConfigureEvm, EvmEnvFor, NextBlockEnvAttributes, ReceiptBuilder, ReceiptBuilderCtx, SenderRecoveryCache};
 use reth_evm_ethereum::{spec_id_by_timestamp_and_block_number, EthBlockAssembler, EthBlockExecutionCtx, EthBlockExecutorFactory, EthEvmEnv, EvmFactory};
-use reth_primitives_traits::{SealedBlock, SealedHeader};
+use reth_primitives_traits::{SealedBlock, SealedHeader, SignedTransaction};
+use reth_storage_errors::any::AnyError;
 
 use crate::{
     frame_factory::FrameEvmFactory,
@@ -181,6 +184,58 @@ where
             extra_data: attributes.extra_data,
             slot_number: attributes.slot_number,
         })
+    }
+}
+
+/// The block environment of an Engine API payload.
+fn payload_block_env(payload: &ExecutionData, spec: SpecId, blob_params: Option<BlobParams>) -> BlockEnv {
+    let payload = &payload.payload;
+    BlockEnvExt {
+        number: U256::from(payload.block_number()),
+        beneficiary: payload.fee_recipient(),
+        timestamp: U256::from(payload.timestamp()),
+        gas_limit: U256::from(payload.gas_limit()),
+        basefee: U256::from(payload.saturated_base_fee_per_gas()),
+        difficulty: if spec >= SpecId::MERGE { U256::ZERO } else { U256::from_be_bytes(payload.as_v1().prev_randao.0) },
+        prevrandao: U256::from_be_bytes(payload.as_v1().prev_randao.0),
+        blob_basefee: blob_basefee(payload.excess_blob_gas(), blob_params),
+        slot_num: U256::from(payload.as_v4().map(|v4| v4.slot_number).unwrap_or_default()),
+        ext: (),
+        _non_exhaustive: (),
+    }
+}
+
+impl<C> ConfigureEngineEvm<ExecutionData> for OstiaEvmConfig<C>
+where
+    C: EthChainSpec<Header = Header> + EthereumHardforks + Hardforks + 'static,
+{
+    fn evm_env_for_payload(&self, payload: &ExecutionData) -> Result<EvmEnvFor<Self>, Self::Error> {
+        let spec = spec_id_by_timestamp_and_block_number(self.chain_spec().as_ref(), payload.payload.timestamp(), payload.payload.block_number());
+        let blob_params = self.chain_spec().as_ref().blob_params_at_timestamp(payload.payload.timestamp());
+        Ok(self.evm_env_from_base_spec(spec, payload_block_env(payload, spec, blob_params), blob_params))
+    }
+
+    fn context_for_payload<'a>(&self, payload: &'a ExecutionData) -> Result<ExecutionCtxFor<'a, Self>, Self::Error> {
+        Ok(EthBlockExecutionCtx {
+            tx_count_hint: Some(payload.payload.transactions().len()),
+            parent_hash: payload.parent_hash(),
+            parent_beacon_block_root: payload.sidecar.parent_beacon_block_root(),
+            ommers: &[],
+            withdrawals: payload.payload.withdrawals().map(|w| Cow::Borrowed(w.as_slice())),
+            extra_data: payload.payload.as_v1().extra_data.clone(),
+            slot_number: payload.payload.as_v4().map(|v4| v4.slot_number),
+        })
+    }
+
+    fn tx_iterator_for_payload(&self, payload: &ExecutionData) -> Result<impl ExecutableTxIterator<Self>, Self::Error> {
+        let txs = payload.payload.transactions().clone();
+        let sender_recovery_cache = self.sender_recovery_cache.clone();
+        let convert = move |tx: Bytes| {
+            let tx = OstiaTx::decode_2718_exact(tx.as_ref()).map_err(AnyError::new)?;
+            let signer = if let Some(cache) = &sender_recovery_cache { cache.recover(&tx) } else { tx.try_recover() }.map_err(AnyError::new)?;
+            Ok::<_, AnyError>(tx.with_signer(signer))
+        };
+        Ok((txs, convert))
     }
 }
 

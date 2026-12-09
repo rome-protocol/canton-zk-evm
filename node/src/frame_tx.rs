@@ -17,6 +17,7 @@ use alloy_eips::{
 use alloy_primitives::{Address, Bytes, Keccak256, TxKind, B256, U256};
 use alloy_rlp::{BufMut, Header};
 use ostia_frames::{Anchors, FRAME_TX_TYPE};
+use serde::Serialize as _;
 
 /// Keccak-256 of the concatenation of the parts: the one function the core crate takes from its engine.
 pub fn keccak_parts(parts: &[&[u8]]) -> [u8; 32] {
@@ -135,16 +136,81 @@ impl TryFrom<Bytes> for FrameTransaction {
     }
 }
 
+/// One frame as the RPC shows it.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RpcFrame<'a> {
+    mode: u8,
+    flags: u8,
+    target: Option<Address>,
+    #[serde(with = "alloy_serde::quantity")]
+    gas_limit: u64,
+    #[serde(with = "alloy_serde::quantity")]
+    state_gas_limit: u64,
+    value: U256,
+    data: &'a Bytes,
+}
+
+/// The transaction as the RPC shows it (no `v`, `r` or `s`: a frame transaction has no signature): its fields, and `input`, the EIP-2718 bytes, from which it is
+/// read back. `from` is added by the RPC's own wrapper, and `type` by the envelope.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RpcFields<'a> {
+    hash: B256,
+    #[serde(with = "alloy_serde::quantity")]
+    nonce: u64,
+    #[serde(with = "alloy_serde::quantity")]
+    gas: u64,
+    max_fee_per_gas: U256,
+    max_priority_fee_per_gas: U256,
+    max_fee: U256,
+    sender: Address,
+    frames: Vec<RpcFrame<'a>>,
+    input: &'a Bytes,
+}
+
 impl serde::Serialize for FrameTransaction {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        self.bytes.serialize(s)
+        let datas: Vec<Bytes> = self.with_fields(|tx| tx.frames().iter().map(|f| Bytes::copy_from_slice(f.data)).collect());
+        let frames = self.with_fields(|tx| {
+            tx.frames()
+                .iter()
+                .zip(&datas)
+                .map(|(f, data)| RpcFrame {
+                    mode: f.mode as u8,
+                    flags: f.flags,
+                    target: f.target.map(Address::from),
+                    gas_limit: f.exec_limit,
+                    state_gas_limit: f.state_limit,
+                    value: U256::from_be_bytes(f.value.to_be_bytes()),
+                    data,
+                })
+                .collect()
+        });
+        RpcFields {
+            hash: self.tx_hash,
+            nonce: self.nonce,
+            gas: self.reservation,
+            max_fee_per_gas: U256::from(Transaction::max_fee_per_gas(self)),
+            max_priority_fee_per_gas: self.max_priority_fee_per_gas,
+            max_fee: self.max_fee,
+            sender: self.sender,
+            frames,
+            input: &self.bytes,
+        }
+        .serialize(s)
     }
 }
 
+/// Only `input` is read: the other fields are what the bytes say.
 impl<'de> serde::Deserialize<'de> for FrameTransaction {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let bytes = Bytes::deserialize(d)?;
-        Self::from_envelope_bytes(bytes).map_err(serde::de::Error::custom)
+        #[derive(serde::Deserialize)]
+        struct Input {
+            input: Bytes,
+        }
+        let Input { input } = Input::deserialize(d)?;
+        Self::from_envelope_bytes(input).map_err(serde::de::Error::custom)
     }
 }
 

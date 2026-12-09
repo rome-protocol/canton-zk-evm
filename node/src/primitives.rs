@@ -155,3 +155,6 @@ pub fn eth_tx_type(ty: u8) -> Option<TxType> {
 pub fn encoded_2718(tx: &OstiaTx) -> Vec<u8> {
     tx.encoded_2718()
 }
+
+// The same (de)compression reth gives the stock transaction and receipt: the `Compact` row, as it is.
+reth_codecs::impl_compression_for_compact!(OstiaTx, OstiaReceipt);
