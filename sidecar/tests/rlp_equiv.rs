@@ -17,14 +17,14 @@ pub fn keccak(b: &[u8]) -> [u8; 32] {
 }
 
 #[allow(dead_code)]
+#[path = "rlp_old/block.rs"]
+mod block;
+#[allow(dead_code)]
 #[path = "rlp_old/rlp.rs"]
 mod rlp;
 #[allow(dead_code)]
 #[path = "rlp_old/trie.rs"]
 mod trie;
-#[allow(dead_code)]
-#[path = "rlp_old/block.rs"]
-mod block;
 
 use zk_sidecar::{block as new_block, rlp as new_rlp, trie as new_trie};
 
@@ -130,25 +130,40 @@ fn damage(r: &mut Rng, mut b: Vec<u8>) -> Vec<u8> {
             let i = r.below(b.len() as u64) as usize;
             b[i] = [0, 0x7f, 0x80, 0xb7, 0xb8, 0xbf, 0xc0, 0xf7, 0xf8, 0xff][r.below(10) as usize];
         }
-        5 => b.insert(0, [0xb8, 0xf8, 0xb9, 0xf9, 0x81, 0xff, 0xbf][r.below(7) as usize]),
+        5 => b.insert(
+            0,
+            [0xb8, 0xf8, 0xb9, 0xf9, 0x81, 0xff, 0xbf][r.below(7) as usize],
+        ),
         _ => {}
     }
     b
 }
 
 fn same_rlp(b: &[u8]) {
-    assert_eq!(new_rlp::is_canonical(b), rlp::is_canonical(b), "is_canonical {b:02x?}");
+    assert_eq!(
+        new_rlp::is_canonical(b),
+        rlp::is_canonical(b),
+        "is_canonical {b:02x?}"
+    );
     let (new, old) = (new_rlp::read(b), rlp::read(b));
     assert_eq!(new.is_some(), old.is_some(), "read {b:02x?}");
     if let (Some((n, nrest)), Some((o, orest))) = (new, old) {
-        assert_eq!((n.raw, n.payload, n.is_list, nrest), (o.raw, o.payload, o.is_list, orest), "read {b:02x?}");
+        assert_eq!(
+            (n.raw, n.payload, n.is_list, nrest),
+            (o.raw, o.payload, o.is_list, orest),
+            "read {b:02x?}"
+        );
     }
     let (new, old) = (new_rlp::list(b), rlp::list(b));
     assert_eq!(new.is_some(), old.is_some(), "list {b:02x?}");
     if let (Some(n), Some(o)) = (new, old) {
         assert_eq!(n.len(), o.len(), "list {b:02x?}");
         for (n, o) in n.iter().zip(&o) {
-            assert_eq!((n.raw, n.payload, n.is_list), (o.raw, o.payload, o.is_list), "list {b:02x?}");
+            assert_eq!(
+                (n.raw, n.payload, n.is_list),
+                (o.raw, o.payload, o.is_list),
+                "list {b:02x?}"
+            );
         }
     }
     assert_eq!(new_rlp::string(b), rlp::string(b));
@@ -204,7 +219,11 @@ fn the_transactions_root_is_what_it_was() {
                 })
                 .collect();
             let refs: Vec<&[u8]> = values.iter().map(|v| v.as_slice()).collect();
-            assert_eq!(new_trie::ordered_root(&refs), trie::ordered_root(&refs), "{count} values");
+            assert_eq!(
+                new_trie::ordered_root(&refs),
+                trie::ordered_root(&refs),
+                "{count} values"
+            );
         }
     }
 }
@@ -250,7 +269,11 @@ fn transactions(r: &mut Rng) -> (Vec<u8>, [u8; 32]) {
             for _ in 0..r.below(10) {
                 let len = r.below(40) as usize;
                 let f = r.bytes(len);
-                fields.extend(if r.below(10) == 0 { [vec![0x81], f.clone()].concat() } else { new_rlp::string(&f) });
+                fields.extend(if r.below(10) == 0 {
+                    [vec![0x81], f.clone()].concat()
+                } else {
+                    new_rlp::string(&f)
+                });
             }
             let tx = new_rlp::list_of(&fields);
             items.extend(&tx);
@@ -266,18 +289,37 @@ fn transactions(r: &mut Rng) -> (Vec<u8>, [u8; 32]) {
     }
     let refs: Vec<&[u8]> = values.iter().map(|v| v.as_slice()).collect();
     let root = trie::ordered_root(&refs);
-    let mut txs = if count == 0 { vec![] } else { new_rlp::list_of(&items) };
+    let mut txs = if count == 0 {
+        vec![]
+    } else {
+        new_rlp::list_of(&items)
+    };
     if r.below(8) == 0 {
         txs = damage(r, txs);
     }
-    (txs, if r.below(10) == 0 { keccak(&root) } else { root })
+    (
+        txs,
+        if r.below(10) == 0 {
+            keccak(&root)
+        } else {
+            root
+        },
+    )
 }
 
 fn header_for(r: &mut Rng, tx_root: &[u8; 32]) -> Vec<u8> {
     let hash = |r: &mut Rng| -> [u8; 32] { r.bytes(32).try_into().unwrap() };
     let h = hash(r);
-    let no_ommers = if r.below(10) == 0 { hash(r) } else { keccak(&[0xc0]) };
-    let no_withdrawals = if r.below(10) == 0 { hash(r) } else { keccak(&[0x80]) };
+    let no_ommers = if r.below(10) == 0 {
+        hash(r)
+    } else {
+        keccak(&[0xc0])
+    };
+    let no_withdrawals = if r.below(10) == 0 {
+        hash(r)
+    } else {
+        keccak(&[0x80])
+    };
     let mut items: Vec<Vec<u8>> = vec![
         word(r, &h),
         word(r, &no_ommers),
@@ -322,8 +364,15 @@ fn the_header_check_is_what_it_was() {
     let mut r = Rng(0xA076_1D64_78BD_642F);
     let (mut ok, mut refused) = (0, std::collections::BTreeMap::new());
     let check = |hash: &[u8; 32], header: &[u8], txs: &[u8]| {
-        let (new, old) = (new_block::check(hash, header, txs), block::check(hash, header, txs));
-        assert_eq!(format!("{new:?}"), format!("{old:?}"), "header {header:02x?} transactions {txs:02x?}");
+        let (new, old) = (
+            new_block::check(hash, header, txs),
+            block::check(hash, header, txs),
+        );
+        assert_eq!(
+            format!("{new:?}"),
+            format!("{old:?}"),
+            "header {header:02x?} transactions {txs:02x?}"
+        );
         new
     };
     for _ in 0..40_000 {
@@ -361,6 +410,9 @@ fn the_header_check_is_what_it_was() {
         "the block has withdrawals",
         "the transactions do not match the header's transactions root",
     ] {
-        assert!(refused.get(why).copied().unwrap_or(0) > 100, "too few refusals for {why:?}: {refused:?}");
+        assert!(
+            refused.get(why).copied().unwrap_or(0) > 100,
+            "too few refusals for {why:?}: {refused:?}"
+        );
     }
 }

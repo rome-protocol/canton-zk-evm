@@ -36,7 +36,12 @@ fn every_encoding_the_definitions_write_is_read_as_they_say() {
         assert_eq!(item.raw, &b[..], "read of {hex}");
         assert_eq!(item.is_list, is_list, "read of {hex}");
         if is_list {
-            let want: Vec<Vec<u8>> = row["children"].as_array().unwrap().iter().map(|c| unhex(c.as_str().unwrap())).collect();
+            let want: Vec<Vec<u8>> = row["children"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| unhex(c.as_str().unwrap()))
+                .collect();
             let items = rlp::list(&b).unwrap_or_else(|| panic!("list of {hex}"));
             let got: Vec<Vec<u8>> = items.iter().map(|i| i.raw.to_vec()).collect();
             assert_eq!(got, want, "list of {hex}");
@@ -60,7 +65,10 @@ fn every_encoding_the_definitions_refuse_is_refused() {
         assert!(!rlp::is_canonical(&b), "{why}: is_canonical accepted {hex}");
         // a cut-short input is no item at all; the others may still be read, but never as one canonical item
         if why == "truncated" {
-            assert!(rlp::read(&b).is_none(), "{why}: read gave an item for {hex}");
+            assert!(
+                rlp::read(&b).is_none(),
+                "{why}: read gave an item for {hex}"
+            );
         }
     }
 }

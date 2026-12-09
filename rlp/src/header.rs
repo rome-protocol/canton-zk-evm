@@ -134,9 +134,15 @@ pub fn check<K: Keccak>(hash: &[u8; 32], hdr: &[u8], txs: &[u8]) -> Result<Block
     while i < list.len() {
         let t = list[i];
         let value = if t.is_list {
-            Span { start: t.start, end: t.end }
+            Span {
+                start: t.start,
+                end: t.end,
+            }
         } else {
-            Span { start: t.head, end: t.end }
+            Span {
+                start: t.head,
+                end: t.end,
+            }
         };
         values.push(value);
         if value.end > value.start && txs[value.start] >= 0xc0 {

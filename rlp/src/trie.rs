@@ -68,7 +68,13 @@ fn nibble_of(keys: &Vec<Vec<u8>>, i: usize, d: usize) -> u8 {
 
 /// The encoding of the node for the items `idxs`, whose keys all agree on the first `depth` nibbles.
 /// The keys are the RLP of distinct numbers, so none is the start of another.
-fn node<K: Keccak>(keys: &Vec<Vec<u8>>, data: &[u8], spans: &Vec<Span>, idxs: &Vec<usize>, depth: usize) -> Vec<u8> {
+fn node<K: Keccak>(
+    keys: &Vec<Vec<u8>>,
+    data: &[u8],
+    spans: &Vec<Span>,
+    idxs: &Vec<usize>,
+    depth: usize,
+) -> Vec<u8> {
     if idxs.len() == 1 {
         let i = idxs[0];
         let mut leaf = string(&hex_prefix(&keys[i][depth..], true));
@@ -133,7 +139,13 @@ fn branch_slots<K: Keccak>(
     if group.is_empty() {
         slots.push(0x80);
     } else {
-        slots.extend_from_slice(&reference::<K>(node::<K>(keys, data, spans, &group, depth + 1)));
+        slots.extend_from_slice(&reference::<K>(node::<K>(
+            keys,
+            data,
+            spans,
+            &group,
+            depth + 1,
+        )));
     }
     branch_slots::<K>(keys, data, spans, idxs, depth, nibble + 1, slots)
 }

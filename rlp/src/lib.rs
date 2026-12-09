@@ -11,6 +11,8 @@
 //! one function of [`Keccak`], and the proofs hold for any function that returns.
 #![no_std]
 #![forbid(unsafe_code)]
+// The code is in the plain forms Aeneas translates (a vector filled by `push`, a `&Vec` where a slice would do), so these two lints are not followed.
+#![allow(clippy::vec_init_then_push, clippy::ptr_arg)]
 
 extern crate alloc;
 
