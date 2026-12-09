@@ -365,5 +365,6 @@ theorem node_main {K : Type} {KI : Keccak K} {kc : List Nat → List Nat} {keys 
       rw [hlen, hPb]
       have hva' : valueAt depth.val ((KF i0.val, VF i0.val) :: (KF i1.val, VF i1.val) :: Ents KF VF (rest'.map (·.val))) = [] := hva
       rw [hva']
+      rfl
 
 end zk_rlp.Proof
