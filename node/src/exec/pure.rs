@@ -17,7 +17,7 @@ use evm2::{
 use ostia_frames::ENTRY_POINT;
 
 use super::{frames::FrameSettings, pure_execution_config, OstiaTypes};
-use crate::evm::pure_precompiles;
+use crate::{evm::PURE_CONTEXT_ADDRESS, frame_factory::pure_precompiles};
 
 /// Whether the claim of proof frame `i` holds, when its verifier is a contract: the call succeeds, whatever it returns.
 pub(crate) fn verify(settings: &FrameSettings, host: &mut Evm<'_, OstiaTypes>, txd: &ostia_frames::FrameTx<'_>, i: usize, sig_hash: &[u8; 32]) -> HandlerResult<bool> {
@@ -58,12 +58,12 @@ pub(crate) fn verify(settings: &FrameSettings, host: &mut Evm<'_, OstiaTypes>, t
         kind: MessageKind::StaticCall,
         depth: pure.initial_call_depth(),
         gas_limit: gas,
-        destination: target,
-        call_target: target,
+        destination: PURE_CONTEXT_ADDRESS,
+        call_target: PURE_CONTEXT_ADDRESS,
         caller: Address::from(ENTRY_POINT),
         input: Bytes::from(input).into(),
         code,
-        code_address: target,
+        code_address: PURE_CONTEXT_ADDRESS,
         ..Message::<OstiaTypes>::default()
     };
     let result = pure.execute_message(&mut message)?;

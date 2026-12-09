@@ -19,7 +19,7 @@ use reth_evm_ethereum::{spec_id_by_timestamp_and_block_number, EthBlockAssembler
 use reth_primitives_traits::{SealedBlock, SealedHeader};
 
 use crate::{
-    evm::OstiaEvmFactory,
+    frame_factory::FrameEvmFactory,
     exec::FrameTxExt,
     primitives::{OstiaBlock, OstiaPrimitives, OstiaTx, OstiaTxType},
     receipt::{FrameGasUsed, FramePayload, FrameReceipt, FrameReceiptItem, OstiaReceipt},
@@ -57,13 +57,13 @@ impl ReceiptBuilder for OstiaReceiptBuilder {
 /// The node's EVM configuration.
 #[derive(Debug, Clone)]
 pub struct OstiaEvmConfig<C = ChainSpec> {
-    pub executor_factory: EthBlockExecutorFactory<OstiaReceiptBuilder, C, OstiaEvmFactory>,
+    pub executor_factory: EthBlockExecutorFactory<OstiaReceiptBuilder, C, FrameEvmFactory>,
     pub block_assembler: EthBlockAssembler<C>,
     pub sender_recovery_cache: Option<SenderRecoveryCache>,
 }
 
 impl<C> OstiaEvmConfig<C> {
-    pub fn new(chain_spec: Arc<C>, factory: OstiaEvmFactory) -> Self {
+    pub fn new(chain_spec: Arc<C>, factory: FrameEvmFactory) -> Self {
         Self {
             block_assembler: EthBlockAssembler::new(chain_spec.clone()),
             sender_recovery_cache: None,
@@ -80,7 +80,7 @@ impl<C> OstiaEvmConfig<C> {
         self
     }
 
-    fn evm_env_from_base_spec(&self, spec: SpecId, block: BlockEnv, blob_params: Option<BlobParams>) -> EthEvmEnv<<OstiaEvmFactory as EvmFactory>::Types>
+    fn evm_env_from_base_spec(&self, spec: SpecId, block: BlockEnv, blob_params: Option<BlobParams>) -> EthEvmEnv<<FrameEvmFactory as EvmFactory>::Types>
     where
         C: EthChainSpec,
     {
@@ -121,7 +121,7 @@ where
     type Primitives = OstiaPrimitives;
     type Error = Infallible;
     type NextBlockEnvCtx = NextBlockEnvAttributes;
-    type BlockExecutorFactory = EthBlockExecutorFactory<OstiaReceiptBuilder, C, OstiaEvmFactory>;
+    type BlockExecutorFactory = EthBlockExecutorFactory<OstiaReceiptBuilder, C, FrameEvmFactory>;
     type BlockAssembler = EthBlockAssembler<C>;
 
     fn block_executor_factory(&self) -> &Self::BlockExecutorFactory {

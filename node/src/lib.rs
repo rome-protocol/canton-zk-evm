@@ -8,8 +8,10 @@ pub mod primitives;
 pub mod receipt;
 
 mod evm;
+pub mod frame_factory;
 
 pub use evm::{OstiaEvmFactory, OstiaExecutorBuilder};
+pub use frame_factory::FrameEvmFactory;
 pub use config::{OstiaEvmConfig, OstiaReceiptBuilder};
 pub use frame_tx::{keccak_parts, FrameTransaction, FrameTxError};
 pub use primitives::{OstiaBlock, OstiaPrimitives, OstiaTx, OstiaTxType};
