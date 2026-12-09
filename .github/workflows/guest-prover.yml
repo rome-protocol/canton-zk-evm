@@ -57,6 +57,15 @@ jobs:
           echo "$MLDSA_VECTORS_SHA256  ../../../mldsa/vectors/mldsa.json" | sha256sum -c -
           echo "$MLDSA_EDGES_SHA256  ../../../mldsa/vectors/mldsa-edges.json" | sha256sum -c -
 
+  # The guest's copy of libcrux-sha3, which routes Keccak-f to ZisK's accelerator, is the crates.io file plus the committed patch (tests/libcrux_sha3_vendor.sh, which
+  # also shows that it refuses a test edit, a second unsafe block and the other changes it is meant to catch), and the node's and every other lock has the crates.io crate.
+  libcrux-sha3-vendor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - name: The vendored libcrux-sha3 equals the crates.io 0.0.12 source plus the patch, has one unsafe block, and only the guest binary uses it
+        run: tests/libcrux_sha3_vendor.sh --self-test
+
   make-input:
     runs-on: ubuntu-latest
     # The same portable path as the guest's native tests (the tool builds the guest crate).
@@ -85,7 +94,7 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - name: Lint the prover scripts and the fixtures test
-        run: shellcheck prover/*.sh tests/libcrux_portable.sh tests/fixtures.sh tests/guest-repro.sh tests/zisk-artifacts.sh tests/prover_static.sh tests/frames_zisk.sh
+        run: shellcheck prover/*.sh tests/libcrux_portable.sh tests/fixtures.sh tests/guest-repro.sh tests/zisk-artifacts.sh tests/prover_static.sh tests/frames_zisk.sh tests/libcrux_sha3_lib.sh tests/libcrux_sha3_vendor.sh tests/keccak_route_zisk.sh guest/keccak-route/data/sha3-kat-fetch.sh
 
   fixtures:
     runs-on: ubuntu-latest
