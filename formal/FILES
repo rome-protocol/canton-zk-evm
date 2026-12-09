@@ -61,6 +61,7 @@ formal/ZkRlp/TrieCode1.lean
 formal/ZkRlp/TrieCode2.lean
 formal/ZkRlp/TrieKeys.lean
 formal/ZkRlp/TrieNode.lean
+formal/ZkRlp/TrieProps.lean
 formal/ZkRlp/TrieShared.lean
 formal/ZkRlp/Types.lean
 formal/ZkRlp/Vectors.lean

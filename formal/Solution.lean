@@ -14,3 +14,4 @@ import ZkRlp.TrieNode
 import ZkRlp.CheckPure
 import ZkRlp.CheckMain
 import ZkRlp.Probe
+import ZkRlp.TrieProps
