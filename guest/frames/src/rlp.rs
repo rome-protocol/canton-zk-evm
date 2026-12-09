@@ -112,9 +112,19 @@ pub(crate) fn next_u64(buf: &mut &[u8]) -> Result<Option<u64>, RlpError> {
     Ok(Some(v))
 }
 
+/// From at most 32 big-endian bytes, leading zeros or not (empty is zero); `None` if longer.
+fn from_be_slice(b: &[u8]) -> Option<U256> {
+    if b.len() > 32 {
+        return None;
+    }
+    let mut w = [0u8; 32];
+    w[32 - b.len()..].copy_from_slice(b);
+    Some(U256::from_be_bytes(&w))
+}
+
 pub(crate) fn next_u256(buf: &mut &[u8]) -> Result<U256, RlpError> {
     let s = canonical_int(next_str(buf)?)?;
-    U256::from_be_slice(s).ok_or(RlpError::TooLong)
+    from_be_slice(s).ok_or(RlpError::TooLong)
 }
 
 pub(crate) fn expect_end(buf: &[u8]) -> Result<(), RlpError> {

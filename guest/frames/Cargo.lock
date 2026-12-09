@@ -475,10 +475,15 @@ name = "ostia-frames"
 version = "0.1.0"
 dependencies = [
  "libcrux-ml-dsa",
+ "ostia-frames-proved",
  "ostia-mldsa",
  "serde_json",
  "sha3",
 ]
+
+[[package]]
+name = "ostia-frames-proved"
+version = "0.1.0"
 
 [[package]]
 name = "ostia-mldsa"

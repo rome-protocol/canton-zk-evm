@@ -110,7 +110,13 @@ fn c16_87_verify_claim_gas_after_access() {
     input.extend_from_slice(&d[64..]);
     let r = rules();
     assert!(verify_claim(&r, Verifier::MlDsa87, &input, 112_600, keccak));
-    assert!(!verify_claim(&r, Verifier::MlDsa87, &input, 112_599, keccak));
+    assert!(!verify_claim(
+        &r,
+        Verifier::MlDsa87,
+        &input,
+        112_599,
+        keccak
+    ));
     assert!(verify_claim(
         &r,
         Verifier::MlDsa87,
@@ -413,13 +419,7 @@ fn c16_87_unserved_without_the_level_fails_closed() {
     let tx = tx_with(pf(MLDSA87_VERIFIER, 112_700, &d));
     let sig = sig_hash(&tx, keccak).unwrap();
     let mut r = rules();
-    assert_eq!(
-        eval_proof_frame(&r, &tx, 0, &sig, keccak),
-        ProofEval::Holds
-    );
+    assert_eq!(eval_proof_frame(&r, &tx, 0, &sig, keccak), ProofEval::Holds);
     r.mldsa.l87 = None;
-    assert_eq!(
-        eval_proof_frame(&r, &tx, 0, &sig, keccak),
-        ProofEval::Fails
-    );
+    assert_eq!(eval_proof_frame(&r, &tx, 0, &sig, keccak), ProofEval::Fails);
 }

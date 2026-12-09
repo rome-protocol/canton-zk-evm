@@ -3,15 +3,35 @@
 //! The signature hash and the transaction hash.
 
 use crate::error::Error;
-use crate::tx::{build, split_proof, FrameTx, Mode};
+use crate::tx::{split_proof, FrameTx, Mode};
 use crate::u256::Word;
-use crate::{Keccak, MAX_FRAMES};
+use crate::{Keccak, MAX_FRAMES, MAX_PARTS};
+use ostia_frames_proved::preimage::{self, Parts, PartsHash};
+
+/// The engine's keccak, fed the pieces of a preimage: each piece's header bytes, then its data.
+struct Hasher(Keccak);
+
+impl<'a> PartsHash<&'a [u8]> for Hasher {
+    fn keccak_parts(&self, p: &Parts<&'a [u8]>) -> Word {
+        let mut parts: [&[u8]; MAX_PARTS] = [&[]; MAX_PARTS];
+        let mut n = 0;
+        for piece in &p.pieces[..p.count] {
+            parts[n] = &piece.head.b[..piece.head.n];
+            n += 1;
+            if !piece.data.is_empty() {
+                parts[n] = piece.data;
+                n += 1;
+            }
+        }
+        (self.0)(&parts[..n])
+    }
+}
 
 /// `keccak(0x06 || rlp(tx'))`, where `tx'` is the transaction with each proof frame's `data`
 /// replaced by `[claim (64 bytes), len(proof)]`. It covers every field but the proof bytes.
 /// `Err(NonceKeysNotEmpty)` if `nonce_keys` is not empty.
 pub fn sig_hash(tx: &FrameTx<'_>, keccak: Keccak) -> Result<Word, Error> {
-    Ok(build(tx, true)?.hash(keccak))
+    preimage::sig_hash(&Hasher(keccak), tx)
 }
 
 /// `keccak(0x06 || rlp([sig_hash, witness_hash]))`, `witness_hash` the keccak of the

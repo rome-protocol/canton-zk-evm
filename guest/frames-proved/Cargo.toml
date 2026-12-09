@@ -1,0 +1,20 @@
+[package]
+name = "ostia-frames-proved"
+description = "The decisions of the frame transaction rules that Lean proves (formal/README.md): the files of this crate are all the Rust of that proof."
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+# No build script, whatever the folder holds.
+build = false
+
+# Its own workspace, like ../frames and ../mldsa: it builds and tests on its own. It has no dependency and no feature.
+[workspace]
+
+[lib]
+path = "src/lib.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1

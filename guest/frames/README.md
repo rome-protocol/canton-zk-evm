@@ -2,7 +2,7 @@
 
 The frame transaction rules that the node and the guest must agree on, in one pure crate: [EIP-8141](https://eips.ethereum.org/EIPS/eip-8141) at the pinned revision `d44d2fd4d748a6b5620529e377349d865e9fc7f0`, with Ostia's profile. It holds every rule that decides whether a frame transaction is valid, what it costs and who pays, and both ML-DSA protocol verifiers. Each engine plugs it in through an adapter and passes in one function: keccak.
 
-It is its own workspace, like `../mldsa/`: `cd guest/frames && cargo test --locked`.
+It is its own workspace, like `../mldsa/`: `cd guest/frames && cargo test --locked`. The decisions that Lean proves for every input (approval and the frame loop, the nonce start check, the gas anchors and the settlement, the signature hash's preimage, the check of both verifiers) are in the crate `../frames-proved/`, which this crate re-exports and which has no dependency, no feature and no build script (`formal/README.md`, "What is proven: the frame rules"). The codec, the static rules, the claim set, the opcodes, the receipt, the settings and the glue to `ostia-mldsa` are here.
 
 No reth, revm or alloy types, no `dyn`, no `String`, no unsafe code, no allocation (`#![no_std]`, `#![forbid(unsafe_code)]`): fixed arrays and plain integers. A decoded transaction borrows from the bytes it was decoded from, so a 7,283-byte proof frame is never copied. CI checks the crate for a bare-metal RISC-V target as well as natively.
 
@@ -38,7 +38,7 @@ Input `key (32) || msg (32) || proof`. `key` is the keccak-256 of the public key
 
 The gas of each verifier is a value of the chain config (`ostiaFrames`), never a constant, and may not be below the cost of the precompile it runs plus the keccak of the key: 66,158 for ML-DSA-65 on the live settings.
 
-ML-DSA-87 runs through `ostia_mldsa::run` at address `0x14`. Until the ML-DSA crate serves that address, the `0x7714` verifier fails closed: no claim to it holds.
+ML-DSA-87 runs through `ostia_mldsa::run` at address `0x14`, which that crate serves when its settings carry `time87` and `base87`. With settings that carry neither, no claim to `0x7714` holds (fail closed), and the config reader refuses an `ostiaFrames` entry on such settings. The gas of `0x7714` may not be below `0x14`'s gas for the 7,251-byte input plus the keccak of the key: 112,558 on the live settings (112,600 is set).
 
 ## Settings
 
@@ -46,7 +46,7 @@ ML-DSA-87 runs through `ostia_mldsa::run` at address `0x14`. Until the ML-DSA cr
 "ostiaFrames": [{"rev": 1, "time": 1800000000, "mldsa65Gas": 66200, "mldsa87Gas": 112600}]
 ```
 
-At most four entries, strictly increasing in `rev` and in `time`; each entry has exactly these four keys. A block uses the entry with the greatest `time` not above its timestamp; before the first `time`, or with no field, a type `0x06` transaction is not a transaction type: `rules_at` returns `None`. The field needs `ostiaMlDsa` (the verifiers run on its settings), and an entry may not start before `ostiaMlDsa.time`. Both engines stop on any `ConfigError`, so they stop alike.
+At most four entries, strictly increasing in `rev` and in `time`; each entry has exactly these four keys. A block uses the entry with the greatest `time` not above its timestamp; before the first `time`, or with no field, a type `0x06` transaction is not a transaction type: `rules_at` returns `None`. The field needs `ostiaMlDsa` with its `time87` and `base87` (the verifiers run on its settings), and an entry may not start before `ostiaMlDsa.time` or `ostiaMlDsa.time87`. Both engines stop on any `ConfigError`, so they stop alike.
 
 ## Vectors
 
@@ -55,12 +55,14 @@ At most four entries, strictly increasing in `rev` and in `time`; each entry has
 | `vectors/eip8141-transaction-hash-vectors.json` | The EIP's five hash vectors at the pinned revision, unchanged. SHA-256 `3a5360d7a05b1139e922e84ea5a9d1f4efe0c6f032a3a99df54b395c5316200d`. |
 | `vectors/frames.json` | Transactions and the answers the rules must give: hashes, malformed encodings, static rules, fees, settlement, the whole approval table, scripted frame loops, receipts, the activation rule, the values of the opcodes. |
 | `vectors/claims65.json` | ML-DSA-65 proof frames with real signatures: valid, wrong key hash, short and long proofs, too little gas, another message, the other level's proof, flipped bits, and targets that are not protocol verifiers. |
+| `vectors/claims87.json` | The same cases for ML-DSA-87 at `0x7714` (proof of 7,219 bytes, limit 112,700), with real signatures. |
 
-`src/bin/frames-vectors.rs` writes the last two. Every expected value is worked out there from its own RLP writer and plain arithmetic, not by calling the crate:
+`src/bin/frames-vectors.rs` writes the last three. Every expected value is worked out there from its own RLP writer and plain arithmetic, not by calling the crate:
 
 ```
 cargo run --locked --release --features vectors --bin frames-vectors > vectors/frames.json
 cargo run --locked --release --features vectors --bin frames-vectors -- claims > vectors/claims65.json
+cargo run --locked --release --features vectors --bin frames-vectors -- claims87 > vectors/claims87.json
 ```
 
 CI makes both again from the fixed seed and fails on any difference. The crate's tests replay all three files; the node's and the guest's adapters are to replay them as well. The ML-DSA crate's own `vectors/mldsa.json` is replayed through the ML-DSA-65 verifier for every vector whose message is 32 bytes.

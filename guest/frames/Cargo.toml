@@ -19,6 +19,7 @@ vectors = ["dep:sha3", "dep:libcrux-ml-dsa", "config"]
 
 [dependencies]
 ostia-mldsa = { path = "../mldsa", default-features = false }
+ostia-frames-proved = { path = "../frames-proved" }
 # A range, not an exact pin, as in ostia-mldsa: each lock holds one exact serde_json.
 serde_json = { version = ">=1.0.154, <2", default-features = false, features = ["alloc"], optional = true }
 sha3 = { version = "=0.10.9", default-features = false, optional = true }

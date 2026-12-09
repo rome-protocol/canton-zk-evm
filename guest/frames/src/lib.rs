@@ -64,10 +64,12 @@ const fn addr16(v: u16) -> Address {
     a
 }
 
-pub const FRAME_TX_TYPE: u8 = 0x06;
-pub const FRAME_TX_INTRINSIC_COST: u64 = 12_000;
-pub const FRAME_TX_PER_FRAME_COST: u64 = 475;
-pub const MAX_FRAMES: usize = 64;
+pub use ostia_frames_proved::consts::{
+    APPROVE_EXECUTION, APPROVE_PAYMENT, APPROVE_SCOPE_MASK, ATOMIC_BATCH_FLAG, FLOOR_TOKEN_COST,
+    FRAME_TX_INTRINSIC_COST, FRAME_TX_PER_FRAME_COST, FRAME_TX_TYPE, MAX_FRAMES,
+    MAX_REFUND_QUOTIENT, NEW_ACCOUNT_GAS, PROOF_LEN_65, PROOF_LEN_87, STANDARD_TOKEN_COST,
+    TX_MAX_GAS_LIMIT, TX_VALUE_COST, WARM_ACCESS_GAS,
+};
 pub const ENTRY_POINT: Address = addr(0xaa);
 pub const EXPIRY_VERIFIER: Address = [
     0x81, 0x41, 0x3f, 0x0c, 0xf1, 0x2e, 0x9b, 0x6a, 0x49, 0xb1, 0xd0, 0x43, 0x9e, 0x08, 0x1c, 0x57,
@@ -76,26 +78,9 @@ pub const EXPIRY_VERIFIER: Address = [
 pub const EXPIRY_DATA_LENGTH: usize = 8;
 pub const MLDSA65_VERIFIER: Address = addr16(0x7713);
 pub const MLDSA87_VERIFIER: Address = addr16(0x7714);
-pub const TX_MAX_GAS_LIMIT: u64 = 16_777_216;
-pub const TX_VALUE_COST: u64 = 6_000;
-pub const STANDARD_TOKEN_COST: u64 = 4;
-/// Osaka's floor rate, not the EIP's 16.
-pub const FLOOR_TOKEN_COST: u64 = 10;
-pub const MAX_REFUND_QUOTIENT: u64 = 5;
-/// The new-account charge, in execution gas.
-pub const NEW_ACCOUNT_GAS: u64 = 25_000;
-/// A proof frame's entry access to a protocol verifier.
-pub const WARM_ACCESS_GAS: u64 = 100;
 pub const OP_APPROVE: u8 = 0xaa;
 pub const OP_TXPARAM: u8 = 0xb0;
 pub const OP_FRAMEDATALOAD: u8 = 0xb1;
 pub const OP_FRAMEDATACOPY: u8 = 0xb2;
 pub const OP_FRAMEPARAM: u8 = 0xb3;
 pub const OP_HASCLAIM: u8 = 0xb4;
-pub const APPROVE_PAYMENT: u8 = 0x1;
-pub const APPROVE_EXECUTION: u8 = 0x2;
-pub const APPROVE_SCOPE_MASK: u8 = 0x3;
-pub const ATOMIC_BATCH_FLAG: u8 = 0x4;
-/// The rule set's proof lengths: key and signature (-65: 1,952 + 3,309; -87: 2,592 + 4,627).
-pub const PROOF_LEN_65: usize = 5_261;
-pub const PROOF_LEN_87: usize = 7_219;

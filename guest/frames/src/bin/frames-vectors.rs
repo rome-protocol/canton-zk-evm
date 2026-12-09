@@ -1514,6 +1514,7 @@ const L87: Lvl = Lvl {
     other_limit: 120_000,
 };
 
+#[allow(clippy::large_enum_variant)]
 enum Key {
     K65(ml_dsa_65::MLDSA65SigningKey),
     K87(ml_dsa_87::MLDSA87SigningKey),
@@ -1946,11 +1947,17 @@ fn main() {
     // `claims` writes the ML-DSA-65 claims and `claims87` the ML-DSA-87 claims (real signatures, large); no argument writes the rest.
     match std::env::args().nth(1).as_deref() {
         Some("claims") => {
-            println!("{{\n  {settings},\n  \"claims\": {}\n}}", section_claims(&L65));
+            println!(
+                "{{\n  {settings},\n  \"claims\": {}\n}}",
+                section_claims(&L65)
+            );
             return;
         }
         Some("claims87") => {
-            println!("{{\n  {settings},\n  \"claims\": {}\n}}", section_claims(&L87));
+            println!(
+                "{{\n  {settings},\n  \"claims\": {}\n}}",
+                section_claims(&L87)
+            );
             return;
         }
         _ => {}

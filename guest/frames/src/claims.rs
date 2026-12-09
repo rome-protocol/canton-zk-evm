@@ -5,10 +5,10 @@
 use crate::rules::Rules;
 use crate::tx::{Address, Frame, FrameTx, Mode};
 use crate::u256::Word;
-use crate::{
-    Keccak, MAX_FRAMES, MLDSA65_VERIFIER, MLDSA87_VERIFIER, PROOF_LEN_65, PROOF_LEN_87,
-    WARM_ACCESS_GAS,
-};
+use crate::{Keccak, MAX_FRAMES, MLDSA65_VERIFIER, MLDSA87_VERIFIER, WARM_ACCESS_GAS};
+use ostia_frames_proved::verifier::{self, word_at, Crypto};
+
+pub use ostia_frames_proved::verifier::Verifier;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Claim {
@@ -23,15 +23,6 @@ pub struct Claim {
 pub struct ClaimSet {
     claims: [Claim; MAX_FRAMES],
     len: usize,
-}
-
-fn word_at(data: &[u8], at: usize) -> Word {
-    let mut w = [0u8; 32];
-    if data.len() > at {
-        let n = (data.len() - at).min(32);
-        w[..n].copy_from_slice(&data[at..at + n]);
-    }
-    w
 }
 
 /// `(key, msg, proof)` of a proof frame, a zero `msg` replaced by the signature hash.
@@ -87,12 +78,6 @@ impl ClaimSet {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Verifier {
-    MlDsa65,
-    MlDsa87,
-}
-
 /// Whether the target is a protocol verifier: `0x7713` and `0x7714` only.
 pub fn protocol_verifier(_rules: &Rules, target: &Address) -> Option<Verifier> {
     if *target == MLDSA65_VERIFIER {
@@ -112,39 +97,36 @@ pub fn verifier_gas(rules: &Rules, v: Verifier) -> u64 {
     }
 }
 
-/// The precompile address, key length, signature length and proof length of a level.
-fn level(v: Verifier) -> (u8, usize, usize, usize) {
-    match v {
-        Verifier::MlDsa65 => (0x13, 1952, 3309, PROOF_LEN_65),
-        Verifier::MlDsa87 => (0x14, 2592, 4627, PROOF_LEN_87),
-    }
+/// The engine's side of a claim: its keccak, and the ML-DSA precompile of the rules' settings, called at the level's address with the
+/// input `public key || signature || message` and no gas limit.
+struct Env<'r> {
+    rules: &'r Rules,
+    keccak: Keccak,
 }
 
 /// The largest input of `ostia_mldsa::run`: key, signature and a 32-byte message.
-const RUN_INPUT_MAX: usize = PROOF_LEN_87 + 32;
+const RUN_INPUT_MAX: usize = PROOF_LEN_87_PLUS_WORD;
+const PROOF_LEN_87_PLUS_WORD: usize = crate::PROOF_LEN_87 + 32;
 
-fn check(
-    rules: &Rules,
-    v: Verifier,
-    key: &Word,
-    msg: &Word,
-    proof: &[u8],
-    gas_after_access: u64,
-    keccak: Keccak,
-) -> bool {
-    let (addr, pk_len, _, proof_len) = level(v);
-    if proof.len() != proof_len || gas_after_access < verifier_gas(rules, v) {
-        return false;
+impl Crypto for Env<'_> {
+    fn keccak(&self, d: &[u8]) -> Word {
+        (self.keccak)(&[d])
     }
-    if keccak(&[&proof[..pk_len]]) != *key {
-        return false;
-    }
-    let mut input = [0u8; RUN_INPUT_MAX];
-    input[..proof_len].copy_from_slice(proof);
-    input[proof_len..proof_len + 32].copy_from_slice(msg);
-    match ostia_mldsa::run(addr, &rules.mldsa, &input[..proof_len + 32], u64::MAX) {
-        Ok((_, out)) => out[31] == 1,
-        Err(_) => false,
+
+    fn mldsa(&self, v: Verifier, pk: &[u8], sig: &[u8], msg: &Word) -> bool {
+        let addr = match v {
+            Verifier::MlDsa65 => 0x13,
+            Verifier::MlDsa87 => 0x14,
+        };
+        let n = pk.len() + sig.len();
+        let mut input = [0u8; RUN_INPUT_MAX];
+        input[..pk.len()].copy_from_slice(pk);
+        input[pk.len()..n].copy_from_slice(sig);
+        input[n..n + 32].copy_from_slice(msg);
+        match ostia_mldsa::run(addr, &self.rules.mldsa, &input[..n + 32], u64::MAX) {
+            Ok((_, out)) => out[31] == 1,
+            Err(_) => false,
+        }
     }
 }
 
@@ -159,19 +141,12 @@ pub fn verify_claim(
     frame_gas_after_access: u64,
     keccak: Keccak,
 ) -> bool {
-    if input.len() < 64 {
-        return false;
-    }
-    let key = word_at(input, 0);
-    let msg = word_at(input, 32);
-    check(
-        rules,
+    verifier::verify_claim(
+        &Env { rules, keccak },
         v,
-        &key,
-        &msg,
-        &input[64..],
+        input,
         frame_gas_after_access,
-        keccak,
+        verifier_gas(rules, v),
     )
 }
 
@@ -204,7 +179,10 @@ pub fn eval_proof_frame(
         return ProofEval::Fails;
     };
     let (key, msg, proof) = resolve_claim(f, sig_hash);
-    if f.data.len() < 64 || !check(rules, v, &key, &msg, proof, after, keccak) {
+    let env = Env { rules, keccak };
+    if f.data.len() < 64
+        || !verifier::check(&env, v, &key, &msg, proof, after, verifier_gas(rules, v))
+    {
         return ProofEval::Fails;
     }
     ProofEval::Holds
