@@ -93,7 +93,7 @@ theorem encStr_length_le (v : List Nat) : (encStr v).length ≤ (lenHeader 128 v
     · simp [encStr, hx, lenHeader]
   | a :: b :: t => simp [encStr]
 
-theorem hdl_cases {f : Nat} {r : List Nat} {avail hl n : Nat} {l : Bool} (h : hdl (f :: r) avail = some (l, hl, n)) (hf : f < 256) :
+theorem hdl_cases {f : Nat} {r : List Nat} {avail hl n : Nat} {l : Bool} (h : hdl (f :: r) avail = some (l, hl, n)) (hf : f < 256) (hav : avail ≤ (f :: r).length) :
     (f < 128 ∧ l = false ∧ hl = 0 ∧ n = 1) ∨ (128 ≤ f ∧ f ≤ 183 ∧ l = false ∧ hl = 1 ∧ n = f - 128) ∨
     (192 ≤ f ∧ f ≤ 247 ∧ l = true ∧ hl = 1 ∧ n = f - 192) ∨
     (∃ k, 1 ≤ k ∧ k ≤ 8 ∧ hl = 1 + k ∧ n = val (r.take k) ∧ k ≤ r.length ∧
@@ -102,16 +102,16 @@ theorem hdl_cases {f : Nat} {r : List Nat} {avail hl n : Nat} {l : Bool} (h : hd
   split_ifs at h with h0 h1 h2 h3 h4 h5 h6 h7 h8 <;> simp_all <;> omega
 
 /-- The header a string was read in is at least as long as the canonical header of its payload (or it is a single byte, which is its own encoding). -/
-theorem string_encoding_le {q : List Nat} (hq : Bytes q) {avail hl n : Nat} (h : hdl q avail = some (false, hl, n)) :
+theorem string_encoding_le {q : List Nat} (hq : Bytes q) {avail hl n : Nat} (h : hdl q avail = some (false, hl, n)) (hav : avail ≤ q.length) :
     (encStr ((q.drop hl).take n)).length ≤ hl + n := by
   cases q with
   | nil => simp [hdl] at h
   | cons f r =>
     have hf : f < 256 := hq f (by simp)
     have hr : Bytes r := fun d hd => hq d (by simp [hd])
-    have hcases := hdl_cases h hf
+    have hcases := hdl_cases h hf hav
     have hb := encStr_length_le (((f :: r).drop hl).take n)
-    rcases hcases with ⟨h1, _, rfl, rfl⟩ | ⟨h1, h2, _, rfl, rfl⟩ | ⟨_, _, hfalse, _⟩ | ⟨k, hk1, hk8, rfl, rfl, hkr, hcl⟩
+    rcases hcases with ⟨h1, _, rfl, rfl⟩ | ⟨h1, h2, _, rfl, rfl⟩ | ⟨_, _, hfalse, _⟩ | ⟨k, hk1, hk8, hhl, hnn, hkr, hcl⟩
     · simp [encStr, h1]
     · have hv : (((f :: r).drop 1).take (f - 128)).length ≤ f - 128 := by simp
       have : (lenHeader 128 (((f :: r).drop 1).take (f - 128)).length).length ≤ 1 := by
@@ -119,7 +119,8 @@ theorem string_encoding_le {q : List Nat} (hq : Bytes q) {avail hl n : Nat} (h :
         rw [lenHeader_short this]; simp
       omega
     · cases hfalse
-    · have hv : (((f :: r).drop (1 + k)).take (val (r.take k))).length ≤ val (r.take k) := by simp
+    · subst hhl hnn
+      have hv : (((f :: r).drop (1 + k)).take (val (r.take k))).length ≤ val (r.take k) := by simp
       have hlt : val (r.take k) < 256 ^ k := by
         have := val_lt (l := r.take k) (fun d hd => hr d (List.mem_of_mem_take hd))
         simpa [List.length_take, hkr] using this

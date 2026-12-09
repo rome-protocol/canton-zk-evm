@@ -109,6 +109,7 @@ theorem hex_prefix_spec (path : Slice Std.U8) (leaf : Bool) (hp : path.length �
   have hbp : path.val.length = path.length := rfl
   have hbl : (bs path.val).length = path.length := by simp [bs]
   have hbig := usize_max_big
+  have hli := Slice.len_val path
   unfold trie.hex_prefix
   cases leaf
   · simp only [Bool.false_eq_true, if_false]
@@ -124,33 +125,63 @@ theorem hex_prefix_spec (path : Slice Std.U8) (leaf : Bool) (hp : path.length �
       step as ⟨x3, hx3⟩
       step as ⟨x4, hx4⟩
       step as ⟨x, hx⟩
-      refine WP.spec_mono (hex_prefix_loop_spec path hn x 1#usize (by simp; omega) hp (by simp [hx])) ?_
+      refine WP.spec_mono (hex_prefix_loop_spec path hn x 1#usize (by simp; omega) hp (by simp [hx, alloc.vec.Vec.new])) ?_
       intro r hr
       rw [hr]
-      obtain ⟨n, t, hP⟩ : ∃ n t, bs path.val = n :: t := by
-        match h : bs path.val with
-        | [] => rw [h] at hbl; simp at hbl; omega
-        | n :: t => exact ⟨n, t, rfl⟩
-      have hx3v : x3.val = path.val[0].val := by rw [hx3]
+      have hne : bs path.val ≠ [] := List.length_pos_iff.mp (by rw [hbl]; exact hpos)
+      obtain ⟨n, t, hP⟩ := List.exists_cons_of_ne_nil hne
       have hn0' : n = path.val[0].val := by
         have : (bs path.val)[0]'(by omega) = path.val[0].val := by simp [bs]
         rw [← this]; simp [hP]
       have hmod : ¬ (bs path.val).length % 2 = 0 := by omega
+      have hx3v : x3.val = n := by rw [hx3, hn0']
+      have hx4v : x4.val = 16 + n := by omega
       simp only [hexPrefix, hmod, if_false, hP]
-      simp [bs, hx, hx4, hx3v, hx2, hx1, hn0', hP]
-      sorry
+      simp [bs, hx, hx4v, alloc.vec.Vec.new, hP]
     · simp only [hodd, if_false]
       have h1 : i1.val ≠ 1 := fun h => hodd (by apply UScalar.eq_of_val_eq; simpa using h)
       have hmod : (bs path.val).length % 2 = 0 := by omega
       step as ⟨x1, hx1⟩
       step as ⟨x, hx⟩
-      refine WP.spec_mono (hex_prefix_loop_spec path hn x 0#usize (by simp) hp (by simp [hx])) ?_
+      refine WP.spec_mono (hex_prefix_loop_spec path hn x 0#usize (by simp) hp (by simp [hx, alloc.vec.Vec.new])) ?_
       intro r hr
       rw [hr]
-      simp [hexPrefix, hmod, bs, hx, hx1]
-      sorry
+      simp [hexPrefix, hmod, bs, hx, hx1, alloc.vec.Vec.new]
   · simp only [if_true]
-    sorry
+    step as ⟨i1, hi1⟩
+    by_cases hodd : i1 = 1#usize
+    · simp only [hodd, if_true]
+      have h1 : i1.val = 1 := by rw [hodd]; rfl
+      have hodd' : path.length % 2 = 1 := by omega
+      have hpos : 0 < path.length := by omega
+      have hn0 := nib_lt hn 0 (by omega)
+      step as ⟨x1, hx1⟩
+      step as ⟨x2, hx2⟩
+      step as ⟨x3, hx3⟩
+      step as ⟨x4, hx4⟩
+      step as ⟨x, hx⟩
+      refine WP.spec_mono (hex_prefix_loop_spec path hn x 1#usize (by simp; omega) hp (by simp [hx, alloc.vec.Vec.new])) ?_
+      intro r hr
+      rw [hr]
+      have hne : bs path.val ≠ [] := List.length_pos_iff.mp (by rw [hbl]; exact hpos)
+      obtain ⟨n, t, hP⟩ := List.exists_cons_of_ne_nil hne
+      have hn0' : n = path.val[0].val := by
+        have : (bs path.val)[0]'(by omega) = path.val[0].val := by simp [bs]
+        rw [← this]; simp [hP]
+      have hmod : ¬ (bs path.val).length % 2 = 0 := by omega
+      have hx3v : x3.val = n := by rw [hx3, hn0']
+      have hx4v : x4.val = 48 + n := by omega
+      simp only [hexPrefix, hmod, if_false, hP, if_true]
+      simp [bs, hx, hx4v, alloc.vec.Vec.new, hP]
+    · simp only [hodd, if_false]
+      have h1 : i1.val ≠ 1 := fun h => hodd (by apply UScalar.eq_of_val_eq; simpa using h)
+      have hmod : (bs path.val).length % 2 = 0 := by omega
+      step as ⟨x1, hx1⟩
+      step as ⟨x, hx⟩
+      refine WP.spec_mono (hex_prefix_loop_spec path hn x 0#usize (by simp) hp (by simp [hx, alloc.vec.Vec.new])) ?_
+      intro r hr
+      rw [hr]
+      simp [hexPrefix, hmod, bs, hx, hx1, alloc.vec.Vec.new]
 
 theorem reference_spec {K : Type} (KI : Keccak K) (kc : List Nat → List Nat)
     (hk : ∀ s : Slice Std.U8, KI.keccak s ⦃ a => bs a.val = kc (bs s.val) ⦄) (encoded : alloc.vec.Vec Std.U8) :
@@ -163,7 +194,7 @@ theorem reference_spec {K : Type} (KI : Keccak K) (kc : List Nat → List Nat)
     simp [ref, bs, hlt]
   · have h : ¬ alloc.vec.Vec.len encoded < 32#usize := by simp [UScalar.lt_equiv, hlt]
     simp only [h, if_false]
-    dsimp only
+    try dsimp only
     refine WP.spec_bind (hk (alloc.vec.Vec.deref encoded)) ?_
     intro a ha
     step as ⟨s1, hs1⟩
