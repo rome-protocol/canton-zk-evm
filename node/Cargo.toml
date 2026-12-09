@@ -91,6 +91,8 @@ ostia-frames = { path = "../guest/frames", features = ["config"] }
 libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa65", "mldsa87"] }
 # The genesis file the activation tests build the chain spec from.
 alloy-genesis = { version = "2", default-features = false }
+# The state root of the fixtures' accounts, in the replay of the execution-spec fixtures (the version reth's lock holds).
+alloy-trie = { version = "0.9", default-features = false }
 
 [patch."https://github.com/alloy-rs/evm2"]
 evm2 = { git = "https://github.com/DaniPopes/evm2", rev = "66687c18b34d3bdbb899f5eb7605070615c03475" }
