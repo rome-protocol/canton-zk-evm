@@ -15,7 +15,7 @@
 use alloy_evm::Database;
 use alloy_primitives::{Address, Bytes, Log, U256, KECCAK256_EMPTY};
 use ostia_frames::{
-    block_gas_used, check_start, claim_set, decode, default_code, eval_proof_frame, fees, is_dead, protocol_verifier, resolve_claim, settle, sig_hash,
+    check_start, claim_set, decode, default_code, eval_proof_frame, fees, is_dead, protocol_verifier, resolve_claim, settle, sig_hash,
     fits_block, static_checks, unroll_receipts, value_charge, ApproveInput, ApproveOutcome, Begin, DefaultCode, End, FrameLoop, FrameReceipt as CoreReceipt, FrameResult as LoopResult,
     FrameTx, Mode, ProofEval, Rules, Status, ATOMIC_BATCH_FLAG, FRAME_TX_TYPE,
 };
@@ -250,7 +250,7 @@ impl<DB: Database, I> OstiaEvm<DB, I> {
         ctx.local.clear();
         self.inner.frame_stack.clear();
         let state = self.inner.ctx.journaled_state.finalize();
-        let gas_used = block_gas_used(&settlement);
+        let gas_used = ostia_frames::block_gas_used(&settlement);
         let result = ExecutionResult::Success {
             reason: SuccessReason::Stop,
             gas: ResultGas::new_with_state_gas(gas_used, 0, 0, 0),
