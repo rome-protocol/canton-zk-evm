@@ -11,6 +11,12 @@ namespace zk_rlp.Proof
 open zk_rlp OstiaRlp
 open zk_rlp.Spec (bs)
 
+theorem deref_val {α : Type _} (v : alloc.vec.Vec α) : (alloc.vec.Vec.deref v).val = v.val := Slice.from_val _ _
+
+theorem deref_length {α : Type _} (v : alloc.vec.Vec α) : (alloc.vec.Vec.deref v).length = v.length := by
+  show (alloc.vec.Vec.deref v).val.length = v.val.length
+  rw [deref_val]
+
 /-- What the proofs about the trie take as given: Keccak is a function of the bytes (`kc`), the keys and the values the code reads are those of the spec, and the sizes are within bounds. -/
 structure Env {K : Type} (KI : Keccak K) (kc : List Nat → List Nat) (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (data : Slice Std.U8)
     (spans : alloc.vec.Vec rlp.Span) (KF VF : Nat → List Nat) : Prop where
@@ -158,16 +164,16 @@ theorem branch_slots_main {K : Type} {KI : Keccak K} {kc : List Nat → List Nat
       have hv1len : v1.length ≤ 41 := by
         have h1 := length_ref env (alloc.vec.Vec.deref v)
         have h2 : (bs v1.val).length = v1.length := by simp [bs]
-        have h3 : bs (alloc.vec.Vec.deref v).val = bs v.val := rfl
+        have h3 : bs (alloc.vec.Vec.deref v).val = bs v.val := by rw [deref_val]
         rw [h3] at h1
         omega
       have hext : slots.length + (alloc.vec.Vec.deref v1).length ≤ Std.Usize.max := by
-        have : (alloc.vec.Vec.deref v1).length = v1.length := rfl
+        have : (alloc.vec.Vec.deref v1).length = v1.length := deref_length v1
         omega
       step as ⟨s2, hs2⟩
       step as ⟨i, hi⟩
       refine WP.spec_mono (ih i s2 (by omega) (by
-        have : s2.val.length = slots.val.length + v1.val.length := by simp [hs2]
+        have : s2.val.length = slots.val.length + v1.val.length := by simp [hs2, deref_val]
         have h2 : s2.val.length = s2.length := rfl
         have h3 : slots.val.length = slots.length := rfl
         have h4 : v1.val.length = v1.length := rfl
@@ -182,7 +188,6 @@ theorem branch_slots_main {K : Type} {KI : Keccak K} {kc : List Nat → List Nat
         rw [slotOf_ne kc F depth.val _ (Ents KF VF (g.val.map (·.val))) nibble.val hc (by simpa [Ents] using hgne)]
         have hdp' : dp.val = depth.val + 1 := by omega
         rw [hdp']
-      simp [hs2, bs, hslot, hi]
-      sorry
+      simp [hs2, bs, hslot, hi, deref_val]
 
 end zk_rlp.Proof
