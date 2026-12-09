@@ -28,80 +28,132 @@ theorem nibble_of_spec (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (i d : Std.
   step as ⟨x, hx⟩
   simp [bs, hx, List.getElem?_map, List.getElem?_eq_getElem hd']
 
-theorem packNibbles_append_pair : ∀ (xs : List Nat) (a b : Nat), xs.length % 2 = 0 → packNibbles (xs ++ [a, b]) = packNibbles xs ++ [16 * a + b]
-  | [], a, b, _ => by simp [packNibbles]
-  | [x], a, b, h => by simp at h
-  | x :: y :: t, a, b, h => by
-    simp only [List.cons_append, packNibbles]
-    rw [packNibbles_append_pair t a b (by simp only [List.length_cons] at h; omega)]
-    simp
+theorem packNibbles_drop_two (L : List Nat) (j : Nat) (h : j + 1 < L.length) :
+    packNibbles (L.drop j) = (16 * L[j]'(by omega) + L[j + 1]'h) :: packNibbles (L.drop (j + 2)) := by
+  have e1 := List.drop_eq_getElem_cons (l := L) (i := j) (by omega)
+  have e2 := List.drop_eq_getElem_cons (l := L) (i := j + 1) h
+  rw [e1, e2]
+  simp [packNibbles]
 
-theorem hex_prefix_loop_spec (path : Slice Std.U8) (hn : ∀ x ∈ bs path.val, x < 16)
-    (i0 : Nat) (hpar : (path.length - i0) % 2 = 0) (hi0l : i0 ≤ path.length) (hd : Nat)
-    (out : alloc.vec.Vec Std.U8) (i : Std.Usize) (hi : i0 ≤ i.val) (hil : i.val ≤ path.length) (hipar : (i.val - i0) % 2 = 0)
-    (hlen : out.length ≤ path.length + 1)
-    (ho : bs out.val = hd :: packNibbles (((bs path.val).drop i0).take (i.val - i0))) :
-    trie.hex_prefix_loop path out i ⦃ r => bs r.val = hd :: packNibbles ((bs path.val).drop i0) ⦄ := by
-  unfold trie.hex_prefix_loop
-  apply loop.spec_decr_nat (fun x : (alloc.vec.Vec Std.U8) × Std.Usize => path.length - x.2.val)
-    (fun x => i0 ≤ x.2.val ∧ x.2.val ≤ path.length ∧ (x.2.val - i0) % 2 = 0 ∧ x.1.length ≤ path.length + 1 ∧
-      bs x.1.val = hd :: packNibbles (((bs path.val).drop i0).take (x.2.val - i0)))
-  · rintro ⟨o, j⟩ ⟨hj0, hjl, hjp, holen, hoj⟩
-    simp only at hj0 hjl hjp holen hoj
-    unfold trie.hex_prefix_loop.body
-    trace_state
-    sorry
-  · exact ⟨hi, hil, hipar, hlen, ho⟩
+theorem packNibbles_drop_short (L : List Nat) (j : Nat) (h : L.length ≤ j + 1) : packNibbles (L.drop j) = [] := by
+  have hl : (L.drop j).length ≤ 1 := by simp; omega
+  match hd : L.drop j with
+  | [] => simp [packNibbles]
+  | [a] => simp [packNibbles]
+  | a :: b :: t => rw [hd] at hl; simp at hl
 
 theorem nib_lt {path : Slice Std.U8} (hn : ∀ x ∈ bs path.val, x < 16) (i : Nat) (h : i < path.val.length) : (path.val[i]).val < 16 := by
   apply hn
   simp only [bs, List.mem_map]
   exact ⟨path.val[i], List.getElem_mem h, rfl⟩
 
+theorem hex_prefix_loop_spec (path : Slice Std.U8) (hn : ∀ x ∈ bs path.val, x < 16)
+    (out : alloc.vec.Vec Std.U8) (i : Std.Usize) (hil : i.val ≤ path.length) (hp : path.length ≤ 100)
+    (hlen : out.length ≤ 1 + i.val) :
+    trie.hex_prefix_loop path out i ⦃ r => bs r.val = bs out.val ++ packNibbles ((bs path.val).drop i.val) ⦄ := by
+  unfold trie.hex_prefix_loop
+  have hpl : path.val.length = path.length := rfl
+  have hbl : (bs path.val).length = path.length := by simp [bs]
+  apply loop.spec_decr_nat (fun x : (alloc.vec.Vec Std.U8) × Std.Usize => path.length - x.2.val)
+    (fun x => x.2.val ≤ path.length ∧ x.1.length ≤ 1 + x.2.val ∧
+      bs x.1.val ++ packNibbles ((bs path.val).drop x.2.val) = bs out.val ++ packNibbles ((bs path.val).drop i.val))
+  · rintro ⟨o, j⟩ ⟨hjl, holen, hoj⟩
+    simp only at hjl holen hoj
+    unfold trie.hex_prefix_loop.body
+    have hbig := usize_max_big
+    have hoo : o.val.length = o.length := rfl
+    by_cases hlt : j.val + 1 < path.length
+    · have hj1 : j.val + 1 ≤ Std.Usize.max := by omega
+      step as ⟨i1, hi1⟩
+      have hc : i1 < Slice.len path := by simp [Slice.len, UScalar.lt_equiv, hi1, hlt]
+      simp only [hc, if_true]
+      have hjb : j.val < path.val.length := by omega
+      have hj1b : j.val + 1 < path.val.length := by omega
+      step as ⟨i3, hi3⟩
+      have hi3v : i3.val < 16 := by rw [hi3]; exact nib_lt hn _ hjb
+      step as ⟨i4, hi4⟩
+      step as ⟨i5, hi5⟩
+      have hi5v : i5.val < 16 := by
+        rw [hi5]
+        have := nib_lt hn i1.val (by omega)
+        exact this
+      step as ⟨i6, hi6⟩
+      step as ⟨out1, hout1⟩
+      step as ⟨i7, hi7⟩
+      try simp only [WP.spec_ok]
+      refine ⟨by omega, ?_, ?_, by omega⟩
+      · have : out1.val.length = o.val.length + 1 := by simp [hout1]
+        have h2 : out1.val.length = out1.length := rfl
+        omega
+      · have hdt := packNibbles_drop_two (bs path.val) j.val (by omega)
+        have hv : i7.val = j.val + 2 := by omega
+        rw [hv, ← hoj, hdt]
+        have hb1 : (bs path.val)[j.val]'(by omega) = i3.val := by
+          simp [bs, hi3]
+        have hb2 : (bs path.val)[j.val + 1]'(by omega) = i5.val := by
+          simp [bs, hi5, hi1]
+        rw [hb1, hb2]
+        simp only [hout1, bs, List.map_append, List.map_cons, List.map_nil]
+        have : i6.val = 16 * i3.val + i5.val := by omega
+        simp [this]
+    · have hjn : path.length ≤ j.val + 1 := by omega
+      step as ⟨i1, hi1⟩
+      have hc : ¬ i1 < Slice.len path := by simp [Slice.len, UScalar.lt_equiv, hi1]; omega
+      simp only [hc, if_false, WP.spec_ok]
+      rw [packNibbles_drop_short _ _ (by omega)] at hoj
+      simpa using hoj
+  · exact ⟨hil, hlen, rfl⟩
+
 theorem hex_prefix_spec (path : Slice Std.U8) (leaf : Bool) (hp : path.length ≤ 100) (hn : ∀ x ∈ bs path.val, x < 16) :
     trie.hex_prefix path leaf ⦃ r => bs r.val = hexPrefix leaf (bs path.val) ⦄ := by
   have hbp : path.val.length = path.length := rfl
+  have hbl : (bs path.val).length = path.length := by simp [bs]
+  have hbig := usize_max_big
   unfold trie.hex_prefix
   cases leaf
   · simp only [Bool.false_eq_true, if_false]
     step as ⟨i1, hi1⟩
-    simp at hi1
     by_cases hodd : i1 = 1#usize
     · simp only [hodd, if_true]
       have h1 : i1.val = 1 := by rw [hodd]; rfl
       have hodd' : path.length % 2 = 1 := by omega
       have hpos : 0 < path.length := by omega
       have hn0 := nib_lt hn 0 (by omega)
-      step*
-      trace "ODD false"
-      trace_state
-      all_goals sorry
+      step as ⟨x1, hx1⟩
+      step as ⟨x2, hx2⟩
+      step as ⟨x3, hx3⟩
+      step as ⟨x4, hx4⟩
+      step as ⟨x, hx⟩
+      refine WP.spec_mono (hex_prefix_loop_spec path hn x 1#usize (by simp; omega) hp (by simp [hx])) ?_
+      intro r hr
+      rw [hr]
+      obtain ⟨n, t, hP⟩ : ∃ n t, bs path.val = n :: t := by
+        match h : bs path.val with
+        | [] => rw [h] at hbl; simp at hbl; omega
+        | n :: t => exact ⟨n, t, rfl⟩
+      have hx3v : x3.val = path.val[0].val := by rw [hx3]
+      have hn0' : n = path.val[0].val := by
+        have : (bs path.val)[0]'(by omega) = path.val[0].val := by simp [bs]
+        rw [← this]; simp [hP]
+      have hmod : ¬ (bs path.val).length % 2 = 0 := by omega
+      simp only [hexPrefix, hmod, if_false, hP]
+      simp [bs, hx, hx4, hx3v, hx2, hx1, hn0', hP]
+      sorry
     · simp only [hodd, if_false]
-      step*
-      trace "EVEN false"
-      trace_state
-      all_goals sorry
+      have h1 : i1.val ≠ 1 := fun h => hodd (by apply UScalar.eq_of_val_eq; simpa using h)
+      have hmod : (bs path.val).length % 2 = 0 := by omega
+      step as ⟨x1, hx1⟩
+      step as ⟨x, hx⟩
+      refine WP.spec_mono (hex_prefix_loop_spec path hn x 0#usize (by simp) hp (by simp [hx])) ?_
+      intro r hr
+      rw [hr]
+      simp [hexPrefix, hmod, bs, hx, hx1]
+      sorry
   · simp only [if_true]
-    step as ⟨i1, hi1⟩
-    simp at hi1
-    by_cases hodd : i1 = 1#usize
-    · simp only [hodd, if_true]
-      have h1 : i1.val = 1 := by rw [hodd]; rfl
-      have hodd' : path.length % 2 = 1 := by omega
-      have hpos : 0 < path.length := by omega
-      have hn0 := nib_lt hn 0 (by omega)
-      step*
-      trace "ODD true"
-      trace_state
-      all_goals sorry
-    · simp only [hodd, if_false]
-      step*
-      trace "EVEN true"
-      trace_state
-      all_goals sorry
+    sorry
 
 theorem reference_spec {K : Type} (KI : Keccak K) (kc : List Nat → List Nat)
-    (hk : ∀ s : Slice Std.U8, ∃ a, KI.keccak s = ok a ∧ bs a.val = kc (bs s.val)) (encoded : alloc.vec.Vec Std.U8) :
+    (hk : ∀ s : Slice Std.U8, KI.keccak s ⦃ a => bs a.val = kc (bs s.val) ⦄) (encoded : alloc.vec.Vec Std.U8) :
     trie.reference KI encoded ⦃ r => bs r.val = ref kc (bs encoded.val) ⦄ := by
   unfold trie.reference
   by_cases hlt : encoded.length < 32
@@ -111,9 +163,10 @@ theorem reference_spec {K : Type} (KI : Keccak K) (kc : List Nat → List Nat)
     simp [ref, bs, hlt]
   · have h : ¬ alloc.vec.Vec.len encoded < 32#usize := by simp [UScalar.lt_equiv, hlt]
     simp only [h, if_false]
-    obtain ⟨a, ha, hab⟩ := hk (alloc.vec.Vec.deref encoded)
-    rw [ha]
-    simp only [bind_tc_ok]
+    dsimp only
+    refine WP.spec_bind (hk (alloc.vec.Vec.deref encoded)) ?_
+    intro a ha
+    step as ⟨s1, hs1⟩
     trace_state
     sorry
 
@@ -146,20 +199,38 @@ theorem group_of_spec (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (idxs : allo
         rw [List.length_map] at this
         omega
       have hvl : idxs.length ≤ Std.Usize.max := idxs.property
+      have hxj : (idxs.val.map (·.val))[j.val]? = some i1.val := by
+        simp [List.getElem?_map, List.getElem?_eq_getElem (show j.val < idxs.val.length from hj'), hi1]
       by_cases heq : i2 = nibble
       · simp only [heq, if_true]
         have hpush : g.length < Std.Usize.max := by omega
         step as ⟨g1, hg1⟩
         have hj1 : j.val + 1 ≤ Std.Usize.max := by omega
         step as ⟨j1, hj1'⟩
-        trace_state
-        sorry
+        try simp only [WP.spec_ok]
+        refine ⟨by omega, ?_, by omega⟩
+        have hpred : ((kk keys i1.val)[depth.val]? == some nibble.val) = true := by
+          rw [hi2, heq]; simp
+        rw [hj1', List.take_succ, hxj, Option.toList_some, List.filter_append, ← hg, hg1]
+        simp [hpred]
       · simp only [heq, if_false]
-        trace_state
-        sorry
-    · simp only [hlt, if_false]
-      trace_state
-      sorry
+        have hj1 : j.val + 1 ≤ Std.Usize.max := by omega
+        step as ⟨j1, hj1'⟩
+        try simp only [WP.spec_ok]
+        refine ⟨by omega, ?_, by omega⟩
+        have hpred : ((kk keys i1.val)[depth.val]? == some nibble.val) = false := by
+          rw [hi2]
+          have : i2.val ≠ nibble.val := fun h => heq (UScalar.eq_of_val_eq h)
+          simp [this]
+        rw [hj1', List.take_succ, hxj, Option.toList_some, List.filter_append, ← hg]
+        simp [hpred]
+    · simp only [hlt, if_false, WP.spec_ok]
+      have hjn : j.val = idxs.length := by
+        have : ¬ j.val < idxs.length := by simpa [UScalar.lt_equiv] using hlt
+        omega
+      rw [hg, hjn]
+      have : idxs.length = (idxs.val.map (·.val)).length := by simp
+      rw [this, List.take_length]
   · simp
 
 end zk_rlp.Proof
