@@ -149,7 +149,7 @@ fn rule_names(frames: &Value) -> Vec<String> {
 
 /// A transaction of the file through the node's handler, with a sender at the transaction's own nonce that can pay: the handler's error, as text, or `None`. A
 /// transaction whose hashes cannot be made (the one rule the node's transaction type applies when it is read: `nonce_keys` must be empty) is refused there, by the rule's name.
-fn through_the_handler(raw: &[u8], base_fee: u64) -> Option<String> {
+fn through_the_handler(raw: &[u8], base_fee: alloy_primitives::U256) -> Option<String> {
     let tx = match FrameTransaction::from_envelope_bytes(Bytes::from(raw.to_vec())) {
         Ok(tx) => tx,
         Err(FrameTxError::Hash(rule)) => return Some(format!("{rule:?}")),
@@ -170,7 +170,7 @@ fn every_static_row_of_the_vector_file_through_the_handler_names_its_rule() {
     let (mut refused, mut passed) = (0, 0);
     for row in rows {
         let name = row["name"].as_str().unwrap();
-        let got = through_the_handler(&unhex(row["tx"].as_str().unwrap()), BASE_FEE);
+        let got = through_the_handler(&unhex(row["tx"].as_str().unwrap()), alloy_primitives::U256::from(BASE_FEE));
         match row["expect"]["error"].as_str() {
             Some(error) => {
                 refused += 1;
@@ -194,7 +194,7 @@ fn every_fee_row_of_the_vector_file_through_the_handler_names_its_rule() {
     assert!(rows.len() >= 9);
     for row in rows {
         let name = row["name"].as_str().unwrap();
-        let base_fee = u64::from_be_bytes(unhex(row["baseFee"].as_str().unwrap())[24..].try_into().unwrap());
+        let base_fee = alloy_primitives::U256::from_be_slice(&unhex(row["baseFee"].as_str().unwrap()));
         let got = through_the_handler(&unhex(row["tx"].as_str().unwrap()), base_fee);
         match row["expect"]["error"].as_str() {
             Some(error) => assert_eq!(got.as_deref(), Some(error), "{name}"),
