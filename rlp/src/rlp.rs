@@ -168,6 +168,17 @@ fn strict(b: &[u8], item: Item) -> bool {
     }
 }
 
+/// The first `n` of the places of `v`.
+fn first_of(v: &Vec<usize>, n: usize) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < n {
+        out.push(v[i]);
+        i += 1;
+    }
+    out
+}
+
 /// Whether `b` is exactly one item and is written in the one canonical way throughout: the shortest
 /// form of every length, no leading zero in a length, and a single byte below 0x80 as itself. The
 /// items are read in turn, with the ends of the lists being read kept on a stack that is at most
@@ -180,15 +191,14 @@ pub fn is_canonical(b: &[u8]) -> bool {
                 return false;
             }
             // the ends of the stretches being read, the innermost last; the first is the input
-            let mut ends: [usize; 9] = [0; 9];
-            ends[0] = b.len();
-            let mut depth: usize = 1;
+            let mut ends: Vec<usize> = Vec::new();
+            ends.push(b.len());
             let mut p: usize = 0;
             let mut ok = true;
-            while ok && depth > 0 {
-                let e = ends[depth - 1];
+            while ok && !ends.is_empty() {
+                let e = ends[ends.len() - 1];
                 if p == e {
-                    depth -= 1;
+                    ends = first_of(&ends, ends.len() - 1);
                 } else {
                     match read_at(b, p, e) {
                         None => {
@@ -199,11 +209,10 @@ pub fn is_canonical(b: &[u8]) -> bool {
                                 ok = false;
                             } else if item.is_list && item.end > item.head {
                                 // a list with items: they are read next, if it is not too deep
-                                if depth > MAX_DEPTH {
+                                if ends.len() > MAX_DEPTH {
                                     ok = false;
                                 } else {
-                                    ends[depth] = item.end;
-                                    depth += 1;
+                                    ends.push(item.end);
                                     p = item.head;
                                 }
                             } else {

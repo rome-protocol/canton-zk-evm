@@ -61,7 +61,7 @@ fn every_encoding_the_definitions_refuse_is_refused() {
         let hex = row["hex"].as_str().unwrap();
         let why = row["why"].as_str().unwrap();
         let b = unhex(hex);
-        assert_eq!(row["canonical"].as_bool().unwrap(), false, "{why}: {hex}");
+        assert!(!row["canonical"].as_bool().unwrap(), "{why}: {hex}");
         assert!(!rlp::is_canonical(&b), "{why}: is_canonical accepted {hex}");
         // a cut-short input is no item at all; the others may still be read, but never as one canonical item
         if why == "truncated" {

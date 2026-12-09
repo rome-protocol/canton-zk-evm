@@ -393,14 +393,14 @@ fn the_header_check_is_what_it_was() {
     for i in 0..b.header.len() {
         let mut header = b.header.clone();
         header[i] ^= 0x01;
-        check(&keccak(&header), &header, &b.txs);
+        let _ = check(&keccak(&header), &header, &b.txs);
         header[i] = header[i].wrapping_add(0x7f);
-        check(&keccak(&header), &header, &b.txs);
+        let _ = check(&keccak(&header), &header, &b.txs);
     }
     for i in 0..b.txs.len() {
         let mut txs = b.txs.clone();
         txs[i] ^= 0x01;
-        check(&b.hash, &b.header, &txs);
+        let _ = check(&b.hash, &b.header, &txs);
     }
     assert!(ok > 300, "only {ok} of the generated blocks were accepted: the generator does not reach the accepting side");
     for why in [
