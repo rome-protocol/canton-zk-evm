@@ -562,7 +562,6 @@ theorem cast8_val (s : Std.U64) : (UScalar.cast .U8 s).val = s.val % 2 ^ 8 := by
 theorem approve_spec (cur : approve.Approval) (i : approve.ApproveInput) :
     approve.approve cur i ⦃ r => Spec.approveOut r = Model.decideApprove (Spec.appr cur) (Spec.approveIn i) ⦄ := by
   unfold approve.approve
-  ofp_pre
   step*
   ofp_binds
   all_goals (try step*)
@@ -570,7 +569,7 @@ theorem approve_spec (cur : approve.Approval) (i : approve.ApproveInput) :
   all_goals (try step*)
   all_goals (first
     | (simp only [Spec.approveOut, Model.decideApprove, Spec.appr, Spec.approveIn]
-       split_ifs <;> first | rfl | (exfalso; omega) | (simp_all [u8_not_val, scope_mask_val, new_account_gas_val, cast8_val, UScalar.eq_equiv, UScalar.val_and, bne_iff_val]; done) | (simp_all [u8_not_val, scope_mask_val, new_account_gas_val, cast8_val, UScalar.eq_equiv, UScalar.val_and, bne_iff_val]; omega))
+       split_ifs <;> first | rfl | (exfalso; omega) | (simp_all [u8_not_val, scope_mask_val, new_account_gas_val, cast8_val, UScalar.eq_equiv, UScalar.val_and, bne_eq_decide]; done) | (simp_all [u8_not_val, scope_mask_val, new_account_gas_val, cast8_val, UScalar.eq_equiv, UScalar.val_and, bne_eq_decide]; omega))
     | skip)
 
 /-! ## The frame loop -/
@@ -642,23 +641,21 @@ theorem begin_frame_spec {D : Type} (s : frameloop.FrameLoop) (m : Model.Loop) (
     have hlt64 : i.val < 64 := by omega
     simp only [Model.beginFrame, hg]
     unfold frameloop.FrameLoop.begin_frame
-    ofp_pre
     step*
     ofp_binds
     all_goals (try step*)
     ofp_binds
     all_goals (try step*)
     all_goals (try (subst index_mut_back_post))
-    all_goals (simp_all [LoopRel_iff, Spec.beginOf, Spec.errOf, Model.atomicFlag, UScalar.val_and, atomic_val,
+    all_goals (simp_all [LoopRel_iff, Spec.beginOf, Spec.errOf, bne_eq_decide, Model.atomicFlag, UScalar.val_and, atomic_val,
       modeOf_sender, Array.set_val_eq])
   · have hn : fl[i.val]? = none := List.getElem?_eq_none (by omega)
     simp only [Model.beginFrame, hn]
     unfold frameloop.FrameLoop.begin_frame
-    ofp_pre
     step*
     ofp_binds
     all_goals (try step*)
-    all_goals (simp_all [LoopRel_iff, Spec.beginOf, Spec.errOf])
+    all_goals (simp_all [LoopRel_iff, Spec.beginOf, Spec.errOf, bne_eq_decide])
 
 theorem end_frame_spec {D : Type} (s : frameloop.FrameLoop) (m : Model.Loop) (tx : types.FrameTx D) (fl : List Model.Frame)
     (i : Std.Usize) (result : frameloop.FrameResult) (gas : Std.U64) (hs : Spec.LoopRel s m) (hf : Spec.FramesRel tx fl) :
@@ -674,7 +671,6 @@ theorem end_frame_spec {D : Type} (s : frameloop.FrameLoop) (m : Model.Loop) (tx
     have hlt64 : i.val < 64 := by omega
     simp only [Model.endFrame, hg]
     unfold frameloop.FrameLoop.end_frame
-    ofp_pre
     step*
     ofp_binds
     all_goals (try step*)
@@ -683,16 +679,15 @@ theorem end_frame_spec {D : Type} (s : frameloop.FrameLoop) (m : Model.Loop) (tx
     ofp_binds
     all_goals (try step*)
     all_goals (try (subst index_mut_back_post))
-    all_goals (simp_all [LoopRel_iff, Spec.endOf, Spec.errOf, Spec.resultOk, Model.atomicFlag, UScalar.val_and, atomic_val,
+    all_goals (simp_all [LoopRel_iff, Spec.endOf, Spec.errOf, Spec.resultOk, bne_eq_decide, Model.atomicFlag, UScalar.val_and, atomic_val,
       modeOf_sender, modeOf_proof, modeOf_verify, Array.set_val_eq])
   · have hn : fl[i.val]? = none := List.getElem?_eq_none (by omega)
     simp only [Model.endFrame, hn]
     unfold frameloop.FrameLoop.end_frame
-    ofp_pre
     step*
     ofp_binds
     all_goals (try step*)
-    all_goals (simp_all [LoopRel_iff, Spec.endOf, Spec.errOf])
+    all_goals (simp_all [LoopRel_iff, Spec.endOf, Spec.errOf, bne_eq_decide])
 
 /-! ## The verifier's check -/
 
@@ -712,12 +707,106 @@ theorem check_spec {E : Type} (inst : verifier.Crypto E) (e : E) (k : Model.Cryp
     verifier.check inst e v key msg proof ga g ⦃ r =>
       r = Model.checkClaim k (Spec.level v) (Spec.bytes key.val) (Spec.bytes msg.val) (Spec.bytes proof.val) ga.val g.val ⦄ := by
   unfold verifier.check
-  ofp_pre
   step*
   all_goals (first
-    | (simp_all [Model.checkClaim, Spec.bytes, List.map_take, List.map_drop]; done)
-    | (cases v <;> simp_all [Model.checkClaim, Spec.level, Model.Level.proofLen, Model.Level.keyLen, Spec.bytes, List.map_take, List.map_drop]; omega)
+    | (simp_all [Model.checkClaim, Spec.bytes, List.map_take, List.map_drop, bne_eq_decide, UScalar.lt_equiv, Slice.len_val]; done)
+    | (cases v <;> simp_all [Model.checkClaim, Spec.level, Model.Level.proofLen, Model.Level.keyLen, Spec.bytes, List.map_take, List.map_drop, bne_eq_decide, UScalar.lt_equiv, Slice.len_val]; omega)
     | skip)
+
+
+/-! ## `settle` -/
+
+/-- What each frame left of its limit, added up, over the limits and the uses as numbers. -/
+def lo : List Nat → List Nat → Nat
+  | e :: es, u :: us => (e - u) + lo es us
+  | _, _ => 0
+
+theorem leftOver_eq_lo : ∀ (fl : List Model.Frame) (U : List Nat), Model.leftOver fl U = lo (fl.map (·.execLimit)) U
+  | f :: fl, u :: U => by simp [Model.leftOver, lo, leftOver_eq_lo fl U]
+  | [], _ => by simp [Model.leftOver, lo]
+  | _ :: _, [] => by simp [Model.leftOver, lo]
+
+theorem lo_step : ∀ (j : Nat) (E U : List Nat) (e u : Nat), E[j]? = some e → U[j]? = some u →
+    lo (E.take (j + 1)) (U.take (j + 1)) = lo (E.take j) (U.take j) + (e - u)
+  | 0, e0 :: E, u0 :: U, e, u, he, hu => by
+    simp at he hu
+    subst he
+    subst hu
+    simp [lo]
+  | j + 1, e0 :: E, u0 :: U, e, u, he, hu => by
+    simp only [List.getElem?_cons_succ] at he hu
+    have ih := lo_step j E U e u he hu
+    simp only [List.take_succ_cons, lo]
+    rw [ih]
+    omega
+  | _, [], _, e, u, he, hu => by simp at he
+  | _, _ :: _, [], e, u, he, hu => by simp at hu
+
+theorem left_over_loop_spec {D : Type} (frames : Std.Array (types.Frame D) 64#usize) (count : Std.Usize) (used : Slice frameloop.FrameUsed)
+    (hcount : count.val ≤ 64) (hused : used.val.length = count.val)
+    (left_sum : Std.U128) (i : Std.Usize) (hi : i.val ≤ count.val)
+    (hs : left_sum.val = lo (((frames.val.take count.val).map fun f => f.exec_limit.val).take i.val)
+      ((used.val.map fun u => u.gas_used.val).take i.val))
+    (hb : left_sum.val ≤ i.val * (2 ^ 64 - 1)) :
+    fees.left_over_loop frames count used left_sum i ⦃ r =>
+      r.val = lo ((frames.val.take count.val).map fun f => f.exec_limit.val) (used.val.map fun u => u.gas_used.val) ⦄ := by
+  have hfl : frames.val.length = 64 := by simp
+  have hE : ((frames.val.take count.val).map fun f => f.exec_limit.val).length = count.val := by simp [hfl]; omega
+  have hU : (used.val.map fun u => u.gas_used.val).length = count.val := by simp [hused]
+  unfold fees.left_over_loop
+  apply loop.spec_decr_nat (fun p => count.val - p.2.val)
+    (fun p => p.2.val ≤ count.val ∧ p.1.val = lo (((frames.val.take count.val).map fun f => f.exec_limit.val).take p.2.val)
+        ((used.val.map fun u => u.gas_used.val).take p.2.val) ∧ p.1.val ≤ p.2.val * (2 ^ 64 - 1))
+    (fun r => r.val = lo ((frames.val.take count.val).map fun f => f.exec_limit.val) (used.val.map fun u => u.gas_used.val))
+  · rintro ⟨ls, j⟩ ⟨hj, hls, hlb⟩
+    dsimp only at hj hls hlb ⊢
+    unfold fees.left_over_loop.body
+    step*
+  · exact ⟨hi, hs, hb⟩
+
+/-! ## The words of `verify_claim` -/
+
+theorem take_replicate_set (wm : List Nat) (j : Nat) (hj : j < wm.length) (hj32 : j < 32) (x : Nat) (hx : wm[j]? = some x) :
+    (wm.take j ++ List.replicate (32 - j) 0).set j x = wm.take (j + 1) ++ List.replicate (32 - (j + 1)) 0 := by
+  apply List.ext_getElem?
+  intro k
+  rw [List.getElem?_set]
+  by_cases h1 : k < j
+  · have h2 : k < j + 1 := by omega
+    have h3 : ¬ j = k := by omega
+    simp [List.getElem?_append_left, List.getElem?_take, h1, h2, h3, List.length_take, hj]
+  · by_cases h4 : k = j
+    · subst h4
+      simp [List.getElem?_append_left, List.getElem?_append_right, List.getElem?_take, hx, List.length_take, hj, hj32]
+    · have h5 : j < k := by omega
+      have h6 : ¬ j = k := by omega
+      have h7 : ¬ k < j + 1 := by omega
+      simp [List.getElem?_append_right, List.getElem?_replicate, List.length_take, hj, h1, h6, h7]
+      omega
+
+theorem word_at_loop_spec (data : Slice Std.U8) (at_ : Std.Usize) (w : Std.Array Std.U8 32#usize) (j : Std.Usize)
+    (hj : j.val ≤ 32)
+    (hjl : j.val ≤ (((Spec.bytes data.val).drop at_.val).take 32).length)
+    (hw : Spec.bytes w.val = (((Spec.bytes data.val).drop at_.val).take 32).take j.val ++ List.replicate (32 - j.val) 0) :
+    verifier.word_at_loop data at_ w j ⦃ r => Spec.bytes r.val = Model.wordAt (Spec.bytes data.val) at_.val ⦄ := by
+  unfold verifier.word_at_loop
+  apply loop.spec_decr_nat (fun p => 32 - p.2.val)
+    (fun p => p.2.val ≤ 32 ∧ p.2.val ≤ (((Spec.bytes data.val).drop at_.val).take 32).length ∧
+       Spec.bytes p.1.val = (((Spec.bytes data.val).drop at_.val).take 32).take p.2.val ++ List.replicate (32 - p.2.val) 0)
+    (fun r => Spec.bytes r.val = Model.wordAt (Spec.bytes data.val) at_.val)
+  · rintro ⟨w1, j1⟩ ⟨hj1, hjl1, hw1⟩
+    dsimp only at hj1 hjl1 hw1 ⊢
+    unfold verifier.word_at_loop.body
+    step*
+  · exact ⟨hj, hjl, hw⟩
+
+theorem word_at_spec (data : Slice Std.U8) (at_ : Std.Usize) :
+    verifier.word_at data at_ ⦃ w => Spec.bytes w.val = Model.wordAt (Spec.bytes data.val) at_.val ⦄ := by
+  unfold verifier.word_at
+  apply word_at_loop_spec
+  · simp
+  · simp
+  · simp [Spec.bytes, Array.repeat_val]
 
 end ostia_frames_proved.Proof
 
