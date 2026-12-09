@@ -22,6 +22,7 @@ class InFlight:
     proven: object = None
     error: Exception | None = None   # why it is FAILED
     on_tip: bool = False             # it was built on a block in flight, so the chain contract it names is read again when it is submitted
+    resends: int = 0                 # how many times it was sent again after a timeout (at most one)
 
     @property
     def number(self) -> int:

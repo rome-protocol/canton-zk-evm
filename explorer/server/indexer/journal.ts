@@ -255,6 +255,15 @@ async function applyLines(c: PoolClient, lines: JournalLine[]): Promise<number> 
         if (outcome !== "committed") await putBack(id, t, outcome === "restarted" ? "the producer restarted before the block was answered" : "the block did not commit");
         break;
       }
+      case "resent": {
+        // The producer sends the block once more after Canton did not answer it: the attempt is waiting again. It is no refusal: its transactions stay in the block (no put-back),
+        // and an `unknown` answer that came before is no longer its outcome. The second send's own `submitted` and `answered` lines follow on this attempt.
+        const id = await idOf(ev.run, ev.attempt);
+        if (id === null) { orphans++; break; }
+        counted.add(id);
+        await c.query("update block_attempts set outcome = null, reason = null where attempt_id = $1 and outcome = 'unknown'", [id]);
+        break;
+      }
       case "final_seen": {
         const id = await idOf(typeof ev.attempt_run === "string" ? ev.attempt_run : ev.run, ev.attempt); // a commit settled after a restart belongs to the run that made the attempt
         if (id === null) { orphans++; break; }

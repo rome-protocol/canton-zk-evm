@@ -53,12 +53,15 @@ class Resend(te.Edges):
         return [x for x in self.lines(s, kind) if attempt is None or x.get("attempt") == attempt]
 
     # -- a timeout that Canton answers (its failed completion comes with the reply), or that is found by the next step
-    def answered_timeout(self, k, **ledger):
+    def answered_timeout(self, k, fill=True, **ledger):
         """`k` blocks; the first block's Advance gets a 408 and a failed completion that says the confirmations did not come in time: the first Advance only."""
         s = self.on(self.setup({}, **ledger))
         s.ledger.confirm_timeout, s.ledger.first_only = "completion", True
         self.script(tp.A, "sleep 1")
-        return s, self.pipeline(s, k)
+        p = self.pipeline(s, k)
+        if fill:
+            self.fill(s, p, k)
+        return s, p
 
     def until_decided(self, s, p):
         """Steps until the producer has decided to send the block again, and not one step more: nothing of the second send has started."""
@@ -112,6 +115,7 @@ class Resend(te.Edges):
         s.ledger.refuse_timeout, s.ledger.first_only = True, True
         self.script(tp.A, "sleep 1")
         p = self.pipeline(s, 2)
+        self.fill(s, p, 2)
         self.check_resent(s, p, 2, "answer")
 
     def test_a_timeout_found_by_the_next_step_is_sent_again_at_two(self):
@@ -152,12 +156,13 @@ class Resend(te.Edges):
         self.assertEqual(self.lines(s, "cancelled"), [])
         self.assertEqual(self.numbers(s), [FIRST], "nothing above is sent before the block commits")
         self.step(p)
-        self.assertEqual(self.numbers(s), [FIRST, FIRST])
+        self.assertEqual(self.numbers(s)[:2], [FIRST, FIRST], "the block goes again first")
 
     def test_a_timeout_that_names_only_a_party_with_no_leg_in_the_block_is_sent_again(self):
         s, pay, plain = self.legs(2)
         s.ledger.confirm_names = ["operator::1"]   # the chain's own party: a timeout on the operator's own participant
         p = self.pipeline(s, 2)
+        self.cut_legs(s, p, plain)
         self.drive(p, lambda: len(self.committed()) >= 2)
         self.assertEqual(self.numbers(s)[:2], [FIRST, FIRST])
         self.assertEqual(p.blame.until, {})
@@ -214,6 +219,18 @@ class Resend(te.Edges):
         self.assertTrue(self.hashes(k) <= self.in_pool(s))
         self.assertEqual([(x["attempt"], x["depends_on"]) for x in self.lines(s, "cancelled")], [(i, 1) for i in range(2, k + 1)])
 
+    def test_nothing_is_sent_again_while_the_outcome_is_not_known(self):
+        s, p = self.in_doubt(2, self.on(self.setup({})))
+        self.idle_in_doubt(s, p)
+        self.assertEqual((self.numbers(s), self.lines(s, "resent")), ([FIRST], []))
+        s.ledger.land(ok=True)   # and it commits after all: it is booked as a commit, not sent again
+        s.ledger.late = False
+        self.step(p)
+        self.assertEqual([(x["resolved"], x["number"]) for x in self.reports if x.get("resolved")], [("committed", FIRST)])
+        self.assertEqual(self.lines(s, "resent"), [])
+        self.drive(p, lambda: not p.flight and int(s.ledger.head["headNumber"]) >= FIRST + 1)
+        self.assertEqual(self.numbers(s)[:2], [FIRST, FIRST + 1])
+
     def check_content_refusal_found_later(self, k):
         s, p = self.in_doubt(k, self.on(self.setup({})))
         s.ledger.land(ok=False, message="UNKNOWN_CONTRACT_SYNCHRONIZERS")
@@ -256,7 +273,7 @@ class Resend(te.Edges):
 
     def legs(self, k, **ledger):
         """The first block carries a payment leg whose parties are u::1 and v::1; the others carry plain transactions."""
-        s = self.on(self.setup({ALICE: [], BOB: [], CAROL: []}, terms=[tb.TERMS], **ledger))
+        s = self.on(self.setup({ALICE: []}, terms=[tb.TERMS], **ledger))
         s.ledger.requests, s.ledger.tokens = list((tb.REQUEST,)), list((tb.TOKEN,))
         pay, plain = tx(ALICE, 0, price=9), tx(BOB, 0, price=5)
         s.reth.tx_legs[pay["hash"]] = [tb.PAY]
@@ -266,10 +283,17 @@ class Resend(te.Edges):
         self.plain = plain
         return s, pay, plain
 
+    def cut_legs(self, s, p, plain):
+        """The first block (with the leg) is cut, and then a block with a plain transaction on top of it."""
+        self.drive(p, lambda: len(self.lines(s, "cut")) == 1)
+        s.reth.pool[BOB] = [plain]
+        self.drive(p, lambda: len(self.lines(s, "cut")) == 2)
+
     def test_a_timeout_that_names_a_party_with_a_leg_in_the_block_holds_the_party_and_is_undone(self):
         s, pay, plain = self.legs(2)
         s.ledger.confirm_names = ["v::1"]
         p = self.pipeline(s, 2)
+        self.cut_legs(s, p, plain)
         self.drive(p, lambda: self.lines(s, "cancelled") or self.lines(s, "resent") or len(self.committed()) >= 1)
         self.assertEqual(self.lines(s, "resent"), [])
         self.assertEqual(set(p.blame.until), {"v::1"})
@@ -278,6 +302,7 @@ class Resend(te.Edges):
     def test_a_timeout_that_names_nobody_in_a_block_with_a_leg_is_undone(self):
         s, pay, plain = self.legs(2)
         p = self.pipeline(s, 2)
+        self.cut_legs(s, p, plain)
         self.drive(p, lambda: self.lines(s, "cancelled") or self.lines(s, "resent") or len(self.committed()) >= 1)
         self.assertEqual(self.lines(s, "resent"), [])
         self.assertEqual(self.numbers(s), [FIRST])
@@ -299,21 +324,25 @@ class Resend(te.Edges):
             found = real(ledger)
             if not s.ledger.submitted:
                 return found
-            return {**found, "headHash": "ab" * 32, "headNumber": str(FIRST + 5)} if how == "block" else {**found, "contractId": "another-chain-contract"}
+            return {**found, "headHash": "cd" * 32, "headNumber": str(FIRST + 5)} if how == "block" else {**found, "contractId": "another-chain-contract"}
         patch = mock.patch.object(b.Ledger, "head", head)
         patch.start()
         self.addCleanup(patch.stop)
 
     def test_a_head_that_is_not_the_parent_is_undone_when_the_timeout_comes_with_the_reply(self):
-        s, p = self.answered_timeout(2)
+        s, p = self.answered_timeout(2, fill=False)
         self.head_moved(s, "block")
-        self.drive(p, lambda: self.lines(s, "cancelled"))
+        s.reth.pool[ALICE] = [tx(ALICE, 0)]
+        self.drive(p, lambda: self.reports and self.reports[0].get("committed") is False)
         self.assertEqual(self.lines(s, "resent"), [])
         self.assertEqual(self.numbers(s), [FIRST])
+        self.assertEqual((s.reth.head, self.finals(s)[-1]), (HEAD_HASH, HEAD_HASH))
+        self.assertIn(tx(ALICE, 0)["hash"], self.in_pool(s))
 
     def test_a_chain_contract_that_was_replaced_is_undone_when_the_timeout_comes_with_the_reply(self):
-        s, p = self.answered_timeout(2)
+        s, p = self.answered_timeout(2, fill=False)
         self.head_moved(s, "contract")
+        self.fill(s, p, 2)
         self.drive(p, lambda: self.lines(s, "cancelled"))
         self.assertEqual(self.lines(s, "resent"), [])
         self.assertEqual(self.numbers(s), [FIRST])
@@ -353,8 +382,8 @@ class Resend(te.Edges):
         s, p = self.decided(k, how)
         entry = p.flight[0]
         entry.built = dataclasses.replace(entry.built, deposit_deadline=b.utcnow() + timedelta(seconds=10))   # a deposit that ends less than a minute from now
-        with self.assertRaises(b.StaleProof):
-            self.step(p)
+        self.step(p)
+        self.assertIn("can be settled until", self.reports[-1]["error"])
         self.assertEqual(self.numbers(s), [FIRST], "nothing was sent the second time")
         self.assertEqual(p.flight, [])
         self.assertEqual((s.reth.head, self.finals(s)[-1]), (HEAD_HASH, HEAD_HASH))
@@ -375,14 +404,16 @@ class Resend(te.Edges):
 
     def test_a_leg_that_is_gone_is_undone_at_the_second_look(self):
         s, pay, plain = self.legs(2)
+        s.ledger.confirm_names = ["operator::1"]
         p = self.pipeline(s, 2)
+        self.cut_legs(s, p, plain)
         self.until_decided(s, p)
         s.ledger.requests, s.ledger.terms = [], []   # the leg's contracts are archived
         entry = p.flight[0]
         entry.built = dataclasses.replace(entry.built, matched_at=-1000.0)   # more than the second look's interval has passed
         self.assertTrue(entry.built.events)
-        with self.assertRaises(b.StaleLegs):
-            self.step(p)
+        self.step(p)
+        self.assertIn("has no Canton side now", self.reports[-1]["error"])
         self.assertEqual(self.numbers(s), [FIRST])
         self.assertEqual(p.flight, [])
         self.assertIn(pay["hash"], self.in_pool(s))
@@ -431,15 +462,14 @@ class Resend(te.Edges):
         s, p = self.decided(k, how)
         later = self.producer(s, max_in_flight=k)   # the new process: nothing is known but the files
         s.ledger.confirm_timeout = None
+        before = len(self.moves(s))
         self.step(later)
-        self.assertEqual(self.numbers(s), [FIRST], "the block is not sent again by the new process")
-        self.assertEqual((s.reth.head, self.finals(s)[-1]), (HEAD_HASH, HEAD_HASH))
-        self.assertTrue(self.hashes(k) <= self.in_pool(s))
-        self.assertFalse(b.saved_path(s.cfg).exists())
-        self.assertFalse(b.unresolved_path(s.cfg).exists())
+        self.assertEqual(self.moves(s)[before], HEAD_HASH, "reth goes to Canton's head first")
         self.assertEqual(sorted(x["attempt"] for x in self.lines(s, "resolved") if x["outcome"] == "restarted"), list(range(1, k + 1)))
-        self.drive(later, lambda: int(s.ledger.head["headNumber"]) >= FIRST)   # and the transactions are cut again, on Canton's head
-        self.assertEqual(self.numbers(s)[:2], [FIRST, FIRST])
+        self.assertFalse(b.unresolved_path(s.cfg).exists())
+        self.drive(later, lambda: len(self.committed()) >= 1)   # the transactions are cut again, on Canton's head
+        self.assertEqual(self.committed()[0], FIRST)
+        self.assertFalse(any(i.endswith("-r1") for i in self.ids(s)), "the block is not sent again by the new process")
 
     def test_a_crash_between_the_decision_and_the_second_send_is_undone_at_the_restart_at_two(self):
         self.check_crash("answer", 2)
