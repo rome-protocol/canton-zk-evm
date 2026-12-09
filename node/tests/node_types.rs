@@ -138,18 +138,6 @@ fn a_row_of_the_database_is_the_compact_row_and_reads_back() {
 }
 
 #[test]
-fn a_pooled_frame_transaction_keeps_its_hash_sender_and_encoding() {
-    let frame = frame_tx();
-    let tx = Recovered::new_unchecked(OstiaTx::Frame(frame.clone()), SENDER);
-    let pooled = OstiaPooledTransaction::from_pooled(tx.clone());
-    assert_eq!(*pooled.hash(), frame.tx_hash());
-    assert_eq!(pooled.sender(), SENDER);
-    assert_eq!(pooled.encoded_length(), frame.encode_2718_len());
-    assert_eq!(pooled.clone().into_consensus(), tx);
-    assert_eq!(pooled.encoded_2718_consensus().as_ref(), frame.as_bytes().as_ref());
-}
-
-#[test]
 fn the_rpc_shows_a_frame_transaction_by_its_fields() {
     let frame = frame_tx();
     let tx = alloy_rpc_types_eth::Transaction {
@@ -222,4 +210,21 @@ fn the_payload_service_takes_a_subscription_and_builds_no_payload() {
         drop(handle);
         service.await.expect("the service ends when its handle is dropped");
     });
+}
+
+#[test]
+fn the_pool_takes_the_stock_types_and_refuses_a_frame_transaction_by_its_encoding() {
+    use reth_ethereum_primitives::PooledTransactionVariant;
+    // A type 2 transaction: pooled, and back to the consensus form it came from.
+    let OstiaTx::Eth(stock) = type_2() else { unreachable!() };
+    let pooled_form = PooledTransactionVariant::try_from(stock.clone()).expect("a type 2 transaction has a pooled form");
+    let tx = Recovered::new_unchecked(pooled_form, OTHER);
+    let pooled = OstiaPooledTransaction::from_pooled(tx.clone());
+    assert_eq!(pooled.sender(), OTHER);
+    assert_eq!(pooled.clone().into_consensus().into_inner(), OstiaTx::Eth(stock));
+    assert_eq!(pooled.clone().try_into_pooled().unwrap(), tx);
+    // What eth_sendRawTransaction decodes into: a frame transaction's bytes are not a pooled transaction.
+    let frame = frame_tx();
+    assert!(OstiaPooledTransaction::decode_raw_transaction(frame.as_bytes()).is_err(), "a frame transaction is not decoded as a pooled one");
+    assert!(OstiaPooledTransaction::try_from_consensus(Recovered::new_unchecked(OstiaTx::Frame(frame), SENDER)).is_err(), "and has no pooled form");
 }
