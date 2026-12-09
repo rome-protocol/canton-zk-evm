@@ -10,7 +10,8 @@ name: explorer-nightly
 #          L4 (the pages in a cold browser on a slow link) and L5 (the tools against the Etherscan-compatible API: the proxy, account and contract modules; one missing from the door fails)
 on:
   pull_request:
-    paths: [".github/workflows/explorer-nightly.yml", ".github/actions/pinned-images/**", "tests/demo_nightly_*", "tests/test_demo_nightly_*", "tests/demo_rehearsal.sh", "explorer/test/l4/**", "explorer/test/l5/**", "PINS"]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: [".github/workflows/explorer-nightly.yml", "tests/demo_nightly_*", "tests/test_demo_nightly_*", "tests/demo_rehearsal.sh", "explorer/test/l4/**", "explorer/test/l5/**"]
   schedule:
     - cron: "17 2 * * *"
   workflow_dispatch:
@@ -24,9 +25,10 @@ permissions:
   contents: read
 
 # One nightly at a time: two on one repository would fight for the runners' disk and the registry's pull limit.
+# A pull request keeps one run: a new push cancels the one before it. Runs of a schedule and by hand are never cancelled.
 concurrency:
-  group: explorer-nightly-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: false
+  group: explorer-nightly-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # L1: the indexer's two stages on synthetic blocks, against the pinned PostgreSQL (the same as the `database` job of explorer.yml, with only L1 run).
@@ -142,6 +144,7 @@ jobs:
   # W1 and the lab on the real chain (what the demo's rehearsal does), then L3, L4 and L5 on the same chain, through tests/demo_nightly_chain.sh. L3's index lag is held to B1 (2.75 s on this runner; see docs/METRICS.md, "B1 and B2 on the reference machine and on the runner"), and its time to final is not
   # measured (no GPU, a stand-in proof); the design's 30 minutes is the default length of its flood. The rehearsal fails if any part broke a budget.
   chain:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 150
     env:

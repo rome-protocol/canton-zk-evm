@@ -3,6 +3,7 @@ name: demo
 on:
   workflow_dispatch:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths: [".github/actions/pinned-images/**", "demo/**", "apps/otc/**", "apps/twin/**", "gateway/**", "tests/demo_*", "tests/test_demo_*", "network/**", "daml/**", "daml-seat/**", "builder/**", "sidecar/**", "verifier/**", "mpt/**", "fold/**", "explorer/**", "prover/fixtures/**", "node/**", "guest/**", "prover/make-input/**", "prover/make-input.sh", "prover/guest-env.sh", "prover/common.sh", "prover/zisk-artifacts.sh", "PINS", "tests/FOUNDRY", ".github/workflows/demo.yml"]
   push:
     branches: [main]
@@ -10,6 +11,11 @@ on:
 
 permissions:
   contents: read
+
+# A new push to a pull request cancels the run of the one before it; runs of main, of a schedule and by hand are never cancelled (each has a group of its own).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # No Docker, Canton or GPU: the demo's EVM side against a fake reth, the tamper switch, the genesis override, the recorded results.
@@ -53,6 +59,7 @@ jobs:
   # the legs check; a stand-in prover and a stand-in for the sidecar's proof check (tests/demo_rehearsal.sh says what is real).
   # The explorer's image is built and run beside the chain, and checked against it.
   rehearsal:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -69,6 +76,7 @@ jobs:
   # the builder started with --venue, the sidecar for the legs; the proof is a stand-in. The swap settles in one block, the claim follows in a later one, and
   # a short payment is left out (tests/demo_otc.sh).
   otc-swap:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -87,6 +95,7 @@ jobs:
   # twin's supply equal to the vault's balance throughout; a payment of an ERC-20 with no twin and a payment against an id with no announced parts are left out
   # (tests/demo_twin.sh).
   twin-round-trip:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -103,6 +112,7 @@ jobs:
   # proposed by the operator and accepted by the confirmer (network/external/setup.py --contract-step), and blocks with and without a leg of that gateway
   # that commit, with the real account proofs of its `legs[number]` slot (tests/demo_registered_gateway.sh).
   registered-gateway:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -120,6 +130,7 @@ jobs:
   # a gas cap under the head block's limit and a user without the confirmer's right, then it creates the chain at block 3 and blocks 4 and 5 commit on the new
   # network as children of block 3. Real reth (launch.sh, discovery off), Canton, builder and sidecar for the legs; the proof is a stand-in (tests/demo_chain_anchor.sh).
   chain-anchor:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -139,6 +150,7 @@ jobs:
   # --target-gas-limit ramp with committed blocks over 30,000,000, the builder pinned back to 0.2.0 (the downgrade), and forward again. Real reth (launch.sh, discovery off),
   # Canton, builder and sidecar for the legs; the proof is a stand-in (tests/demo_package_upgrade.sh).
   package-upgrade:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -159,6 +171,7 @@ jobs:
   # reth (modexp over 1,024 bytes fails, a transaction over 2^24 gas is refused by the pool, P256VERIFY and CLZ work and are in a committed block). Real reth
   # (launch.sh, discovery off), Canton, builder and sidecar for the legs; the proof is a stand-in (tests/demo_program_switch.sh).
   program-switch:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -177,6 +190,7 @@ jobs:
   # genesis hash; a block before T gets plain accounts at 0x12 and 0x13, the first block at or after T the precompiles' answer and gas. The guest, built from the same
   # genesis with ZisK's CPU build (no proving key) and run in the emulator on those two blocks, must give reth's block hashes (tests/demo_mldsa_switch.sh).
   mldsa-switch:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     steps:
@@ -202,6 +216,7 @@ jobs:
   # refused by Daml and by the sidecar, verify3 with no source, a missed push pulled, and the checkpoint log's change delay. Real reth (launch.sh, discovery off),
   # Canton, builder and sidecar; the proofs are stand-ins, and the sidecar is also run on the real Blake3 STARK fixtures (tests/demo_proof_switch.sh says what is real).
   proof-switch:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
