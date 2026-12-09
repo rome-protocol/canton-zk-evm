@@ -46,6 +46,7 @@ theorem items_loop_inside (b : Slice Std.U8) (lim h0 : Std.Usize) (hlim : lim.va
           have ho' : readL ((bs b.val).drop p.val) p.val lim.val = some (item.is_list, item.start.val, item.head.val, item.«end».val) := ho.symm
           obtain ⟨hl, n, hdl1, hn, h1, h2, h3⟩ := readL_some ho'
           have hpos := hdl_pos hdl1
+          have hle := hdl_le hdl1
           have hlm : lim.val ≤ Std.Usize.max := by scalar_tac
           have hpush : items.length < Std.Usize.max := by omega
           have hhead : item.is_list = true → ∃ f, (bs b.val)[item.start.val]? = some f ∧ 192 ≤ f := by
@@ -57,7 +58,6 @@ theorem items_loop_inside (b : Slice Std.U8) (lim h0 : Std.Usize) (hlim : lim.va
             simpa [List.head?_drop] using hf1
           step as ⟨items1, hitems1⟩
           try simp only [WP.spec_ok]
-          trace_state
           refine ⟨fun _ => ⟨by omega, by omega, ⟨?_, ?_⟩, ?_⟩, by simp; omega⟩
           · intro it hit'
             have hit'' : it ∈ items.val ++ [item] := by rw [← hitems1]; exact hit'
@@ -79,8 +79,9 @@ theorem items_loop_inside (b : Slice Std.U8) (lim h0 : Std.Usize) (hlim : lim.va
           have : ¬ p.val < lim.val := by simpa [UScalar.lt_equiv] using hlt
           omega
         intro _
-        rw [← hge]
-        exact hit
+        have hit' := hit
+        rw [hge] at hit'
+        exact hit'
   · intro _
     exact ⟨hp, hh, hit.1, hit.2⟩
 
@@ -240,16 +241,17 @@ theorem list_enc (xs : List Item) (b : Slice Std.U8) (hb : bs b.val = enc (.list
     omega
   simp only [hne, if_false]
   have hdrl : outer.head.val = hdrLen (.list xs) := by omega
-  have hloop := items_loop_enc b xs hf hb (alloc.vec.Vec.new rlp.Item) outer.head [] xs rfl (by simp [IsViews]) (by simp [hdrl])
+  have hloop := items_loop_enc b xs hf hb (alloc.vec.Vec.new rlp.Item) outer.head [] xs rfl (by simp [IsViews]) (by simp [hdrl, encs])
     (by rw [hdrl, hb, hdrLen_list]; simp [enc, encs]) outer.«end» (by omega)
   refine WP.spec_bind hloop ?_
   rintro ⟨items, ok1⟩ ⟨hok, hviews⟩
   simp only at hok hviews
-  dsimp only
-  rw [if_pos hok]
-  simp only [WP.spec_ok]
-  trace_state
-  exact ⟨items, rfl, hviews⟩
+  simp only [hok, if_true, WP.spec_ok]
+  first
+    | exact ⟨items, rfl, hviews⟩
+    | exact hviews
+    | (simp; exact hviews)
+    | (trace_state; sorry)
 
 theorem list_not_a_list (x : Item) (hf : Fits x) (hx : isList x = false) (b : Slice Std.U8) (rest : List Nat)
     (hb : bs b.val = enc x ++ rest) : rlp.list b ⦃ r => r = none ⦄ := by
@@ -293,6 +295,7 @@ theorem list_inside (b : Slice Std.U8) :
         simp
       · simp only [hne, if_false]
         have hlenb : b.val.length = b.length := rfl
+        have hle := hdl_le hdl1
         have hhd : outer.head.val ≤ outer.«end».val := by omega
         have hend : outer.«end».val ≤ b.length := by omega
         refine WP.spec_bind (items_loop_inside b outer.«end» outer.head hend (alloc.vec.Vec.new rlp.Item) outer.head hhd le_rfl
@@ -300,8 +303,7 @@ theorem list_inside (b : Slice Std.U8) :
         rintro ⟨items, ok1⟩ hitems
         simp only at hitems
         by_cases hok : ok1 = true
-        · rw [if_pos hok]
-          simp only [WP.spec_ok]
+        · simp only [hok, if_true, WP.spec_ok]
           intro v hv
           cases hv
           have := hitems hok

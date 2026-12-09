@@ -77,4 +77,11 @@ theorem usize_max_big : 2 ^ 32 - 1 ≤ Std.Usize.max := by
     | (unfold Std.Usize.max; simp [Std.Usize.numBits, h]; done)
     | scalar_tac
 
+theorem bs_bytes (l : List Std.U8) : Bytes (bs l) := by
+  intro d hd
+  simp only [bs, List.mem_map] at hd
+  obtain ⟨x, _, rfl⟩ := hd
+  have := UScalar.hBounds x
+  simpa using this
+
 end zk_rlp.Proof

@@ -17,19 +17,52 @@ theorem word_spec (b : Slice Std.U8) (item : rlp.Item) (h1 : item.start.val ≤ 
   unfold header.word
   by_cases hl : item.is_list = true
   · simp [hl]
-  · simp only [hl, Bool.false_eq_true, if_false]
+  · have hl' : item.is_list = false := by simpa using hl
+    simp only [hl, Bool.false_eq_true, if_false]
     step*
-    trace_state
-    all_goals sorry
+    · rename_i hr
+      rw [hr] at r_post
+      obtain ⟨hra, hral⟩ := r_post
+      have hlen32 : item.«end».val - item.head.val = 32 := by rw [← s_post1]; have := congrArg List.length hra; simpa [hral] using this.symm
+      simp [hl', hlen32, bs, hra, s_post, List.slice]
+    · rename_i e hr
+      rw [hr] at r_post
+      have hne : item.«end».val - item.head.val ≠ 32 := by rw [← s_post1]; exact r_post
+      simp [hne]
 
-theorem number_spec (b : Slice Std.U8) (item : rlp.Item) (h1 : item.start.val ≤ item.head.val) (h2 : item.head.val ≤ item.«end».val)
-    (h3 : item.«end».val ≤ b.length) :
-    header.number b item ⦃ r => r.map (·.val) =
-      (if item.is_list = false ∧ item.«end».val - item.head.val ≤ 8 ∧ ((bs b.val).drop item.head.val).head? ≠ some 0 ∨
-          item.is_list = false ∧ item.«end».val - item.head.val = 0
-        then some (val (((bs b.val).drop item.head.val).take (item.«end».val - item.head.val))) else none) ⦄ := by
-  unfold header.number
-  trace_state
-  sorry
+theorem number_loop_spec (b : Slice Std.U8) (stop : Std.Usize) (hstop : stop.val ≤ b.length) (j0 : Nat) (hj0 : j0 ≤ stop.val)
+    (hlen : stop.val - j0 ≤ 8) (n : Std.U64) (j : Std.Usize) (hj : j0 ≤ j.val) (hjs : j.val ≤ stop.val)
+    (hn : n.val = val (((bs b.val).drop j0).take (j.val - j0))) :
+    header.number_loop0 b stop n j ⦃ r => r.val = val (((bs b.val).drop j0).take (stop.val - j0)) ⦄ := by
+  unfold header.number_loop0
+  apply loop.spec_decr_nat (fun x : Std.U64 × Std.Usize => stop.val - x.2.val)
+    (fun x => j0 ≤ x.2.val ∧ x.2.val ≤ stop.val ∧ x.1.val = val (((bs b.val).drop j0).take (x.2.val - j0)))
+  · rintro ⟨m, k⟩ ⟨hk0, hks, hm⟩
+    simp only at hk0 hks hm
+    unfold header.number_loop0.body
+    by_cases hlt : k < stop
+    · have hlt' : k.val < stop.val := by simpa [UScalar.lt_equiv] using hlt
+      simp only [hlt, if_true]
+      have hbytes : Bytes (bs b.val) := bs_bytes b.val
+      have hmlt : m.val < 256 ^ (k.val - j0) := by
+        rw [hm]
+        have := val_lt (l := ((bs b.val).drop j0).take (k.val - j0)) (fun d hd => hbytes d (List.mem_of_mem_drop (List.mem_of_mem_take hd)))
+        have hl : (((bs b.val).drop j0).take (k.val - j0)).length = k.val - j0 := by simp [bs]; omega
+        rw [hl] at this
+        exact this
+      have h256 : 256 ^ (k.val - j0) ≤ 256 ^ 7 := Nat.pow_le_pow_right (by norm_num) (by omega)
+      have hmul : m.val * 256 + 255 ≤ Std.U64.max := by
+        have h1 : (256 ^ 7 : Nat) * 256 = 2 ^ 64 := by norm_num
+        have h2 : m.val * 256 + 255 < 2 ^ 64 := by nlinarith
+        scalar_tac
+      step*
+      refine ⟨by omega, by omega, ?_, by omega⟩
+      sorry
+    · have hks' : k.val = stop.val := by
+        have : ¬ k.val < stop.val := by simpa [UScalar.lt_equiv] using hlt
+        omega
+      simp only [hlt, if_false, WP.spec_ok]
+      rw [hm, hks']
+  · exact ⟨hj, hjs, hn⟩
 
 end zk_rlp.Proof

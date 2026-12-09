@@ -48,8 +48,7 @@ theorem nibbles_loop_spec (bytes : Slice Std.U8) (hb : bytes.length ≤ 100) (ou
       step as ⟨out2, hout2⟩
       step as ⟨i5, hi5⟩
       try simp only [WP.spec_ok]
-      trace_state
-      refine ⟨⟨by omega, ?_⟩, by omega⟩
+      refine ⟨by omega, ?_, by omega⟩
       have hxv : (bs bytes.val)[j.val]? = some x.val := by
         simp [bs, hx, List.getElem?_eq_getElem (show j.val < bytes.val.length by simpa using hj')]
       rw [hi5, List.take_succ, hxv]

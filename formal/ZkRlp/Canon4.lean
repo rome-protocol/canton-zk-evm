@@ -10,13 +10,6 @@ namespace zk_rlp.Proof
 open zk_rlp OstiaRlp
 open zk_rlp.Spec (bs isList payload hdrLen IsView)
 
-theorem bs_bytes (l : List Std.U8) : Bytes (bs l) := by
-  intro d hd
-  simp only [bs, List.mem_map] at hd
-  obtain ⟨x, _, rfl⟩ := hd
-  have := UScalar.hBounds x
-  simpa using this
-
 theorem max_depth_val : rlp.MAX_DEPTH.val = 8 := by
   unfold rlp.MAX_DEPTH; simp
 
@@ -48,8 +41,7 @@ theorem first_of_loop_spec (v : alloc.vec.Vec Std.Usize) (n : Std.Usize) (hn : n
       step as ⟨out1, hout1⟩
       have hj1 : j.val + 1 ≤ Std.Usize.max := by omega
       step as ⟨i2, hi2⟩
-      trace_state
-      refine ⟨⟨by omega, ?_⟩, by omega⟩
+      refine ⟨by omega, ?_, by omega⟩
       have hget : (v.val.map (·.val))[j.val]? = some x.val := by
         simp [List.getElem?_map, hx, List.getElem?_eq_getElem hjv]
       rw [hi2, List.take_succ, hget, ← hoj]
