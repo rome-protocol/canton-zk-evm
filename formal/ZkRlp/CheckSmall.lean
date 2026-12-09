@@ -69,7 +69,11 @@ theorem number_loop_spec (b : Slice Std.U8) (stop : Std.Usize) (hstop : stop.val
         rw [List.getElem?_drop, show j0 + (k.val - j0) = k.val by omega]
         simp [bs, hi3, List.getElem?_eq_getElem hkb]
       rw [hi5, show k.val + 1 - j0 = (k.val - j0) + 1 by omega, List.take_succ, hget, Option.toList_some, val_append, ← hm]
-      trace_state
+      have h8 : i3.val < 256 := by have := UScalar.hBounds i3; simpa using this
+      have hi4v : i4.val = i3.val := by
+        rw [hi4, UScalar.cast_val_eq]
+        simp only [UScalarTy.U64_numBits_eq]
+        exact Nat.mod_eq_of_lt (by omega)
       omega
     · have hks' : k.val = stop.val := by
         have : ¬ k.val < stop.val := by simpa [UScalar.lt_equiv] using hlt
@@ -77,5 +81,52 @@ theorem number_loop_spec (b : Slice Std.U8) (stop : Std.Usize) (hstop : stop.val
       simp only [hlt, if_false, WP.spec_ok]
       rw [hm, hks']
   · exact ⟨hj, hjs, hn⟩
+
+set_option maxRecDepth 100000 in
+theorem number_spec (b : Slice Std.U8) (item : rlp.Item) (h1 : item.start.val ≤ item.head.val) (h2 : item.head.val ≤ item.«end».val)
+    (h3 : item.«end».val ≤ b.length) :
+    header.number b item ⦃ r => r.map (fun n => n.val) =
+      (if item.is_list = false ∧ item.«end».val - item.head.val ≤ 8 ∧ (item.head.val < item.«end».val → (bs b.val)[item.head.val]? ≠ some 0)
+        then some (val (((bs b.val).drop item.head.val).take (item.«end».val - item.head.val))) else none) ⦄ := by
+  unfold header.number
+  have hbb : b.val.length = b.length := rfl
+  by_cases hl : item.is_list = true
+  · simp [hl]
+  · have hl' : item.is_list = false := by simpa using hl
+    simp only [hl, Bool.false_eq_true, if_false]
+    step as ⟨i, hi⟩
+    by_cases h8 : i > 8#usize
+    · simp only [h8, if_true, WP.spec_ok]
+      have : ¬ (item.«end».val - item.head.val ≤ 8) := by
+        have : 8 < i.val := by simpa [UScalar.lt_equiv] using h8
+        omega
+      simp [hl', this]
+    · simp only [h8, if_false]
+      have h8' : item.«end».val - item.head.val ≤ 8 := by
+        have : ¬ 8 < i.val := by simpa [UScalar.lt_equiv] using h8
+        omega
+      by_cases hne : item.«end» > item.head
+      · simp only [hne, if_true]
+        have hne' : item.head.val < item.«end».val := by simpa [UScalar.lt_equiv] using hne
+        have hhb : item.head.val < b.val.length := by omega
+        step as ⟨i1, hi1⟩
+        by_cases hz : i1 = 0#u8
+        · simp only [hz, if_true, WP.spec_ok]
+          have : (bs b.val)[item.head.val]? = some 0 := by
+            simp [bs, hi1, hz, List.getElem?_eq_getElem hhb]
+            sorry
+          simp [hl', h8', hne', this]
+        · simp only [hz, if_false]
+          have hz' : (bs b.val)[item.head.val]? ≠ some 0 := by
+            simp [bs, List.getElem?_eq_getElem hhb]
+            sorry
+          refine WP.spec_bind (number_loop_spec b item.«end» h3 item.head.val h2 (by omega) 0#u64 item.head le_rfl h2 (by simp [val])) ?_
+          intro n hn
+          simp [hl', h8', hz', hn]
+      · simp only [hne, if_false]
+        have hne' : ¬ item.head.val < item.«end».val := by simpa [UScalar.lt_equiv] using hne
+        refine WP.spec_bind (number_loop_spec b item.«end» h3 item.head.val h2 (by omega) 0#u64 item.head le_rfl h2 (by simp [val])) ?_
+        intro n hn
+        simp [hl', h8', hne', hn]
 
 end zk_rlp.Proof
