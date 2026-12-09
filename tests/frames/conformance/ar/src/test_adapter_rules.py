@@ -31,7 +31,10 @@ from execution_testing import (
 
 from ...prague.eip7702_set_code_tx.spec import Spec as Spec7702
 from .account import ml_sender
-from .spec import Spec
+from .spec import Spec, ref_spec_8141
+
+REFERENCE_SPEC_GIT_PATH = ref_spec_8141.git_path
+REFERENCE_SPEC_VERSION = ref_spec_8141.version
 
 pytestmark = [
     pytest.mark.valid_from("Ostia"),
