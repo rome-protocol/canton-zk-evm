@@ -87,7 +87,7 @@ theorem branch_slots_main {K : Type} {KI : Keccak K} {kc : List Nat → List Nat
     ∀ (k : Nat) (nibble : Std.U8) (slots : alloc.vec.Vec Std.U8), nibble.val + k = 16 → slots.length ≤ 41 * nibble.val →
       trie.branch_slots KI keys data spans idxs depth nibble slots ⦃ r =>
         bs r.val = bs slots.val ++ (List.range' nibble.val k).flatMap
-          (slotOf kc F depth.val (Ents KF VF (idxs.val.map (·.val)))) ⦄ := by
+          (slotOf kc F depth.val (Ents KF VF (idxs.val.map (·.val)))) ∧ r.length ≤ slots.length + 41 * k ⦄ := by
   have hbig := usize_max_big
   intro k
   induction k with
@@ -130,7 +130,11 @@ theorem branch_slots_main {K : Type} {KI : Keccak K} {kc : List Nat → List Nat
       step as ⟨i, hi⟩
       refine WP.spec_mono (ih i s1 (by omega) (by simp [hs1]; omega)) ?_
       intro r hr
-      rw [hr, List.range'_succ]
+      obtain ⟨hr1, hr2⟩ := hr
+      have hs1l : s1.val.length = slots.val.length + 1 := by simp [hs1]
+      have hs1l' : s1.val.length = s1.length := rfl
+      refine ⟨?_, by omega⟩
+      rw [hr1, List.range'_succ]
       simp [hs1, bs, hslot, hi]
     · have hbf : b = false := by
         cases hbb : b
@@ -180,7 +184,12 @@ theorem branch_slots_main {K : Type} {KI : Keccak K} {kc : List Nat → List Nat
         have h4 : v1.val.length = v1.length := rfl
         omega)) ?_
       intro r hr
-      rw [hr, List.range'_succ]
+      obtain ⟨hr1, hr2⟩ := hr
+      have hs2l : s2.val.length = slots.val.length + v1.val.length := by simp [hs2, deref_val]
+      have hs2l' : s2.val.length = s2.length := rfl
+      have hv1l : v1.val.length = v1.length := rfl
+      refine ⟨?_, by omega⟩
+      rw [hr1, List.range'_succ]
       have hslot : slotOf kc F depth.val (Ents KF VF (idxs.val.map (·.val))) nibble.val = bs v1.val := by
         rw [hv1, hv]
         have hc : (Ents KF VF (idxs.val.map (·.val))).filter (fun x => x.1[depth.val]? == some nibble.val) =
