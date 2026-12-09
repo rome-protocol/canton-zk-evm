@@ -278,7 +278,7 @@ describe.skipIf(!TEST_URL)("the journal loaded into the lifecycle tables", () =>
       expect(await state(1)).toBe("proving");
       expect(await attempt(1)).toMatchObject({ outcome: "committed", resolved_outcome: null, command_id: expect.stringMatching(/-r1$/) });
       expect(await state(2)).toBe("proving"); // sent again, not undone: the transactions stay in the block
-      expect(await attempt(2)).toMatchObject({ outcome: null, reason: null, resolved_outcome: null });
+      expect(await attempt(2)).toMatchObject({ outcome: "unknown", resolved_outcome: null });
       sub(2, 2, T0 + 5100, "-r1");
       r.add(T0 + 5500, "answered", { attempt: 2, outcome: "refused", reason: "rejected by Canton", update_id: null, completion_offset: null });
       // 3: sent again after an unknown outcome and the second send committed

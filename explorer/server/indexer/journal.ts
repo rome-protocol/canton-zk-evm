@@ -256,12 +256,11 @@ async function applyLines(c: PoolClient, lines: JournalLine[]): Promise<number> 
         break;
       }
       case "resent": {
-        // The producer sends the block once more after Canton did not answer it: the attempt is waiting again. It is no refusal: its transactions stay in the block (no put-back),
-        // and an `unknown` answer that came before is no longer its outcome. The second send's own `submitted` and `answered` lines follow on this attempt.
+        // The producer sends the block once more after Canton did not answer it. It is no undo: nothing is put back, and the outcome the attempt had stays what it is (`unknown`, which the
+        // Canton-side count of soft.ts reads) until the second send's `submitted` and `answered` lines, which follow on this attempt, say what became of it.
         const id = await idOf(ev.run, ev.attempt);
         if (id === null) { orphans++; break; }
         counted.add(id);
-        await c.query("update block_attempts set outcome = null, reason = null where attempt_id = $1 and outcome = 'unknown'", [id]);
         break;
       }
       case "final_seen": {
