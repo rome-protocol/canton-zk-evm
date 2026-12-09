@@ -81,8 +81,6 @@ theorem node_main {K : Type} {KI : Keccak K} {kc : List Nat → List Nat} {keys 
       rw [hs, ← hvk]
       simp [bs, List.map_drop]
     have hsl18 : s.length ≤ 100 := by
-      show s.length ≤ 100
-      simp only [] at hsl
       omega
     have hn16 : ∀ n ∈ bs s.val, n < 16 := by
       rw [hbs]
@@ -90,10 +88,10 @@ theorem node_main {K : Type} {KI : Keccak K} {kc : List Nat → List Nat} {keys 
       exact env.k16 _ hxk n (List.mem_of_mem_drop hn)
     step with (hex_prefix_spec s true hsl18 hn16) as ⟨v1, hv1⟩
     have hhp := length_hexPrefix true ((KF i1.val).drop depth.val)
+    have hdrop : ((KF i1.val).drop depth.val).length ≤ 18 := by simp; omega
     have hv1len : v1.length ≤ 20 := by
       have h2 := congrArg List.length hv1
       have h3 : (bs v1.val).length = v1.length := by simp [bs]
-      have h4 : ((KF i1.val).drop depth.val).length = (KF i1.val).length - depth.val := by simp
       rw [hbs] at h2
       omega
     step with (string_spec (alloc.vec.Vec.deref v1) (by rw [deref_length]; omega)) as ⟨leaf, hleaf⟩
@@ -103,7 +101,6 @@ theorem node_main {K : Type} {KI : Keccak K} {kc : List Nat → List Nat} {keys 
       have h2 := length_encStr (hexPrefix true ((KF i1.val).drop depth.val)) (by omega)
       have h3 : (bs leaf.val).length = leaf.length := by simp [bs]
       rw [hleafv] at h3
-      have h4 : ((KF i1.val).drop depth.val).length = (KF i1.val).length - depth.val := by simp
       omega
     try simp only [alloc.vec.Vec.index_slice_index]
     step with (alloc.vec.Vec.index_usize_spec spans i1 hxs) as ⟨sp', hsp'⟩
@@ -124,16 +121,14 @@ theorem node_main {K : Type} {KI : Keccak K} {kc : List Nat → List Nat} {keys 
       rw [hVx, ← hsp'sp, hs3]
       simp [bs, List.slice, List.map_drop, List.map_take]
     have hs3len : s3.length ≤ data.length := by
-      show s3.length ≤ data.length
-      simp only [] at hs3l
       omega
     step with (string_spec s3 (by omega)) as ⟨v2, hv2⟩
     have hv2v : bs v2.val = encStr (VF i1.val) := by rw [hv2, hs3v]
     have hv2l : v2.length ≤ data.length + 9 := by
       have h2 := length_encStr (VF i1.val) (by
-        have := (VF i1.val).length
         have h5 : (bs s3.val).length = s3.length := by simp [bs]
         rw [hs3v] at h5
+        have := usize_max_lt
         omega)
       have h3 : (bs v2.val).length = v2.length := by simp [bs]
       rw [hv2v] at h3

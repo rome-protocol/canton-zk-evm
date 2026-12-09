@@ -11,6 +11,9 @@ namespace zk_rlp.Proof
 open zk_rlp OstiaRlp
 open zk_rlp.Spec (bs)
 
+theorem usize_max_lt : Std.Usize.max < 2 ^ 64 := by
+  rcases Std.Usize.bounds_eq with h | h <;> rw [h] <;> first | scalar_tac | simp [Std.U32.max, Std.U64.max] | decide
+
 theorem deref_val {α : Type _} (v : alloc.vec.Vec α) : (alloc.vec.Vec.deref v).val = v.val := Slice.from_val _ _
 
 theorem deref_length {α : Type _} (v : alloc.vec.Vec α) : (alloc.vec.Vec.deref v).length = v.length := by
