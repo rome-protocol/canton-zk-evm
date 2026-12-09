@@ -564,10 +564,9 @@ theorem approve_spec (cur : approve.Approval) (i : approve.ApproveInput) :
     approve.approve cur i ⦃ r => Spec.approveOut r = Model.decideApprove (Spec.appr cur) (Spec.approveIn i) ⦄ := by
   unfold approve.approve
   step*
-  ofp_binds
-  all_goals (try step*)
-  ofp_binds
-  all_goals (try step*)
+  all_goals (try simp only [bind_ite_std, bind_ite_tc, Aeneas.Std.bind_ok, Aeneas.Std.bind_tc_ok])
+  all_goals (try (repeat' split))
+  all_goals (try simp only [WP.spec_ok])
 
 /-! ## The frame loop -/
 
@@ -812,7 +811,7 @@ theorem left_over_loop_spec {D : Type} (frames : Std.Array (types.Frame D) 64#us
     all_goals (try step*)
     all_goals (first
       | (have hjc : j.val = count.val := by scalar_tac
-         rw [hjc, List.take_of_length_le (by omega), List.take_of_length_le (by omega)] at hls
+         rw [hjc, List.take_of_length_le hE.le, List.take_of_length_le hU.le] at hls
          exact hls)
       | (have hf1 : frames.val[j.val]? = some f := by rw [f_post]; exact List.getElem?_eq_getElem _
          have hu1 : used.val[j.val]? = some fu := by rw [fu_post]; exact List.getElem?_eq_getElem _
@@ -823,6 +822,43 @@ theorem left_over_loop_spec {D : Type} (frames : Std.Array (types.Frame D) 64#us
          scalar_tac)
       | skip)
   · exact ⟨hi, hs, hb⟩
+
+@[step] theorem left_over_spec {D : Type} (inst : types.Data D) (frames : Std.Array (types.Frame D) 64#usize) (count : Std.Usize)
+    (used : Slice frameloop.FrameUsed) (hcount : count.val ≤ 64) (hused : used.val.length = count.val) :
+    fees.left_over inst frames count used ⦃ r =>
+      r.val = lo ((frames.val.take count.val).map fun f => f.exec_limit.val) (used.val.map fun u => u.gas_used.val) ⦄ := by
+  unfold fees.left_over
+  exact left_over_loop_spec frames count used hcount hused 0#u128 0#usize (by simp) (by simp [lo]) (by simp)
+
+theorem exec_list_eq {D : Type} (tx : types.FrameTx D) (fl : List Model.Frame) (hl : fl.length = min tx.n_frames.val 64)
+    (hfr : ∀ (j : Nat) (g : Model.Frame), fl[j]? = some g →
+      ∃ f : types.Frame D, tx.frames.val[j]? = some f ∧ Spec.modeOf f.mode = g.mode ∧ f.flags.val = g.flags ∧ f.exec_limit.val = g.execLimit) :
+    fl.map (·.execLimit) = (tx.frames.val.take (min tx.n_frames.val 64)).map fun f => f.exec_limit.val := by
+  apply List.ext_getElem?
+  intro j
+  rw [List.getElem?_map, List.getElem?_map, List.getElem?_take]
+  by_cases hj : j < fl.length
+  · obtain ⟨g, hg⟩ : ∃ g, fl[j]? = some g := ⟨fl[j], List.getElem?_eq_getElem hj⟩
+    obtain ⟨fr, hfr1, _, _, hex⟩ := hfr j g hg
+    have hj' : j < min tx.n_frames.val 64 := by omega
+    rw [hg, if_pos hj', hfr1]
+    simp [hex]
+  · have hn : fl[j]? = none := List.getElem?_eq_none (by omega)
+    have hj' : ¬ j < min tx.n_frames.val 64 := by omega
+    rw [hn, if_neg hj']
+    simp
+
+set_option maxHeartbeats 4000000 in
+theorem settle_spec {D : Type} (inst : types.Data D) (tx : types.FrameTx D) (a : anchors.Anchors) (f : fees.Fees)
+    (used : Slice frameloop.FrameUsed) (refund : Std.U64) (base : u256.U256) (fl : List Model.Frame) (ma : Model.Anchors)
+    (hf : Spec.FramesRel tx fl) (hst : ma.standard = a.standard_gas_limit.val) (hfl : ma.floor = a.calldata_floor.val) :
+    fees.settle inst tx a f used refund base ⦃ r =>
+      Spec.Rel (fun s t => Spec.settleOut s = t) r
+        (Model.settleOf fl (used.val.map fun u => u.gas_used.val) ma (Spec.val f.max_cost) refund.val (Spec.val base)
+          (Spec.val tx.max_priority_fee_per_gas)) ⦄ := by
+  obtain ⟨hl, hfr⟩ := hf
+  unfold fees.settle
+  step*
 
 /-! ## The words of `verify_claim` -/
 
@@ -853,9 +889,9 @@ theorem word_done (data : List Nat) (at_ : Nat) (j : Nat) (w : List Nat) (hj : j
   have hL : j = ((data.drop at_).take 32).length := by
     simp only [List.length_take, List.length_drop] at hjl ⊢
     rcases hend with h | h | h <;> omega
-  rw [hw, Model.wordAt]
-  simp only
-  rw [← hL, List.take_of_length_le (by omega)]
+  subst hw
+  simp only [Model.wordAt]
+  rw [List.take_of_length_le hL.ge, ← hL]
 
 set_option maxHeartbeats 4000000 in
 theorem word_at_loop_spec (data : Slice Std.U8) (at_ : Std.Usize) (w : Std.Array Std.U8 32#usize) (j : Std.Usize)
@@ -868,21 +904,21 @@ theorem word_at_loop_spec (data : Slice Std.U8) (at_ : Std.Usize) (w : Std.Array
     (fun (p : Std.Array Std.U8 32#usize × Std.Usize) => p.2.val ≤ 32 ∧ p.2.val ≤ (((Spec.bytes data.val).drop at_.val).take 32).length ∧
        Spec.bytes p.1.val = (((Spec.bytes data.val).drop at_.val).take 32).take p.2.val ++ List.replicate (32 - p.2.val) 0)
     (fun (r : Std.Array Std.U8 32#usize) => Spec.bytes r.val = Model.wordAt (Spec.bytes data.val) at_.val)
-  · rintro ⟨w1, j1⟩ ⟨hj1, hjl1, hw1⟩
+  · rintro ⟨w1, j0⟩ ⟨hj1, hjl1, hw1⟩
     dsimp only at hj1 hjl1 hw1 ⊢
     unfold verifier.word_at_loop.body
     step*
     all_goals (first
       | (have hi3 : data.val[i3.val]? = some i4 := by rw [i4_post]; exact List.getElem?_eq_getElem _
-         have hx : (Spec.bytes data.val)[at_.val + j1✝.val]? = some i4.val := by
+         have hx : (Spec.bytes data.val)[at_.val + j0.val]? = some i4.val := by
            rw [← i3_post]; simp [Spec.bytes, List.getElem?_map, hi3]
-         have hwm := wm_get (Spec.bytes data.val) at_.val j1✝.val i4.val (by scalar_tac) hx
-         have hL : j1✝.val < (((Spec.bytes data.val).drop at_.val).take 32).length := by
+         have hwm := wm_get (Spec.bytes data.val) at_.val j0.val i4.val (by scalar_tac) hx
+         have hL : j0.val < (((Spec.bytes data.val).drop at_.val).take 32).length := by
            simp [Spec.bytes, List.length_take, List.length_drop]; scalar_tac
          refine ⟨by scalar_tac, ?_, ?_, by scalar_tac⟩
          · simp [Spec.bytes, List.length_take, List.length_drop]; scalar_tac
          · rw [a_post, bytes_set, hw1, take_replicate_set _ _ hL (by scalar_tac) _ hwm, j1_post])
-      | (apply word_done (Spec.bytes data.val) at_.val j1.val (Spec.bytes w1.val) hj1 hjl1 hw1
+      | (apply word_done (Spec.bytes data.val) at_.val j0.val (Spec.bytes w1.val) hj1 hjl1 hw1
          first
          | exact Or.inl (by scalar_tac)
          | exact Or.inr (Or.inl (by simp [Spec.bytes]; scalar_tac))
@@ -897,6 +933,43 @@ theorem word_at_spec (data : Slice Std.U8) (at_ : Std.Usize) :
   · simp
   · simp
   · simp [Spec.bytes, Array.repeat_val]
+
+
+/-! ## The gas anchors -/
+
+theorem tokens_succ (l : List Nat) (j x : Nat) (hx : l[j]? = some x) :
+    Model.tokens (l.take (j + 1)) = Model.tokens (l.take j) + (if x = 0 then 1 else 4) := by
+  rw [List.take_succ, hx]
+  simp [Model.tokens, List.sum_append]
+
+theorem tokens_in_loop_spec {D : Type} (inst : types.Data D) (toL : D → List Nat) (hd : Spec.DataLaws inst toL) (d : D) (n : Std.Usize)
+    (hn : n.val ≤ (toL d).length) (t : Std.U128) (i : Std.Usize) (hi : i.val ≤ n.val)
+    (ht : t.val = Model.tokens ((toL d).take i.val)) (htb : t.val ≤ 4 * i.val) :
+    anchors.tokens_in_loop inst d n t i ⦃ r => r.val = Model.tokens ((toL d).take n.val) ⦄ := by
+  obtain ⟨hlen, hbyte, hprefix⟩ := hd
+  unfold anchors.tokens_in_loop
+  apply loop.spec_decr_nat (fun (p : Std.U128 × Std.Usize) => n.val - p.2.val)
+    (fun (p : Std.U128 × Std.Usize) => p.2.val ≤ n.val ∧ p.1.val = Model.tokens ((toL d).take p.2.val) ∧ p.1.val ≤ 4 * p.2.val)
+    (fun (r : Std.U128) => r.val = Model.tokens ((toL d).take n.val))
+  · rintro ⟨t1, i1⟩ ⟨hi1, ht1, htb1⟩
+    dsimp only at hi1 ht1 htb1 ⊢
+    unfold anchors.tokens_in_loop.body
+    step*
+
+@[step] theorem claim_len_spec (len : Std.Usize) : anchors.claim_len len ⦃ c => c.val = min len.val 64 ⦄ := by
+  unfold anchors.claim_len
+  step*
+  all_goals (simp_all [UScalar.lt_equiv]; try omega)
+
+@[step] theorem is_zero_spec (x : u256.U256) : u256.U256.is_zero x ⦃ b => b = true ↔ Spec.val x = 0 ⦄ := by
+  obtain ⟨a, b, c, d, hx⟩ := u256_val x
+  have hv := val_of x a b c d hx
+  have h1 := u64_lt a
+  have h2 := u64_lt b
+  have h3 := u64_lt c
+  have h4 := u64_lt d
+  unfold u256.U256.is_zero
+  step*
 
 end ostia_frames_proved.Proof
 
