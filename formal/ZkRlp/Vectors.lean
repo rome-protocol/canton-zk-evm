@@ -7,7 +7,7 @@ import OstiaRlp.Defs
 open OstiaRlp
 
 def hexDigit (n : Nat) : Char := if n < 10 then Char.ofNat (48 + n) else Char.ofNat (87 + n)
-def hex (b : List Nat) : String := String.mk (b.flatMap fun x => [hexDigit (x / 16), hexDigit (x % 16)])
+def hex (b : List Nat) : String := String.ofList (b.flatMap fun x => [hexDigit (x / 16), hexDigit (x % 16)])
 def js (s : String) : String := "\"" ++ s ++ "\""
 
 /-- A byte string of `n` bytes, `v` repeated. -/
