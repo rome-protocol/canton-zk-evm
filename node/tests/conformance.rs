@@ -18,7 +18,7 @@ use alloy_consensus::{
     proofs::calculate_receipt_root, transaction::{Recovered, SignerRecoverable}, BlockBody, Eip2718EncodableReceipt, Header, TxReceipt,
 };
 use alloy_eips::eip2718::Decodable2718;
-use alloy_primitives::{keccak256, Address, Bloom, Bytes, Log, B256, U256};
+use alloy_primitives::{keccak256, Bloom, Bytes, Log, B256, U256};
 use evm2::{
     bytecode::Bytecode,
     evm::{AccountInfo, InMemoryDB},
@@ -47,24 +47,18 @@ fn config_for(chain_id: u64, frames: u64) -> OstiaEvmConfig {
     OstiaEvmConfig::new(Arc::new(spec), factory)
 }
 
-fn fixture_dirs() -> Vec<PathBuf> {
+/// The folders to replay, and whether they are this repository's own.
+fn fixture_dirs() -> (Vec<PathBuf>, bool) {
     if let Ok(v) = std::env::var("FRAMES_FIXTURES") {
-        return v.split(':').filter(|s| !s.is_empty()).map(PathBuf::from).collect();
+        return (v.split(':').filter(|s| !s.is_empty()).map(PathBuf::from).collect(), false);
     }
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/frames/conformance");
-    ["sample", "ar", "blocks"].iter().map(|d| root.join(d)).filter(|p| p.exists()).collect()
+    (["sample", "ar", "blocks"].iter().map(|d| root.join(d)).filter(|p| p.exists()).collect(), true)
 }
 
-/// What an invalid case must be refused by (see the guest's test of the same name).
-fn check_refusal(error: &str, exception: &str, rule: Option<&str>) -> Result<(), String> {
-    if let Some(r) = rule {
-        return if error.contains(r) { Ok(()) } else { Err(format!("refused, but not by the rule {r}: {error}")) };
-    }
-    if let Some(allowed) = rules_for(exception) {
-        let by_name = allowed.iter().any(|n| error.contains(n));
-        return if by_name { Ok(()) } else { Err(format!("refused, but not as {exception}: {error}")) };
-    }
-    Ok(())
+/// The name of the core crate's rule that refuses a transaction's bytes in its decoder, when it does.
+fn decode_rule(raw: &[u8]) -> Option<String> {
+    ostia_frames::decode(raw).err().map(|e| format!("{e:?}").split('(').next().unwrap_or("").to_string())
 }
 
 fn database(world: &World, hashes: &BTreeMap<u64, B256>) -> InMemoryDB {
@@ -188,13 +182,15 @@ fn replay_chain(c: &ChainCase, t: &mut Tally) {
         let id = format!("{}#block{}", c.id, i + 1);
         let block: OstiaBlock = match alloy_rlp::Decodable::decode(&mut b.rlp.as_slice()) {
             Ok(b) => b,
-            Err(e) if b.exception.is_some() => {
-                let _ = e;
-                t.pass();
-                break;
-            }
             Err(e) => {
-                t.fail(&id, format!("the block does not decode: {e}"));
+                // A block that does not decode is refused by the decoder: a case of the FORMAT class may say so, and no other.
+                match &b.exception {
+                    Some(x) => match check_rule("Rlp", x, b.rule.as_deref()) {
+                        Ok(()) => t.pass(),
+                        Err(why) => t.fail(&id, format!("{why}: {e}")),
+                    },
+                    None => t.fail(&id, format!("the block does not decode: {e}")),
+                }
                 break;
             }
         };
@@ -251,6 +247,10 @@ fn replay_chain(c: &ChainCase, t: &mut Tally) {
             }
         }
     }
+    // What the chain leaves is the fixture's `postState`.
+    if world_root(&world) != world_root(&c.post) {
+        t.fail(&format!("{}#post", c.id), format!("the state after the chain has the root {}, not the fixture's {}", world_root(&world), world_root(&c.post)));
+    }
 }
 
 fn replay_state(c: &StateCase, t: &mut Tally) {
@@ -262,10 +262,14 @@ fn replay_state(c: &StateCase, t: &mut Tally) {
     let tx = match OstiaTx::decode_2718_exact(&c.tx) {
         Ok(tx) => tx,
         Err(e) => {
-            if matches!(c.expect, Expect::Invalid { .. }) {
-                t.pass();
-            } else {
-                t.fail(&c.id, format!("the transaction does not decode: {e}"));
+            // A transaction that does not decode: refused by the decoder's rule, which the case's class (and its `expectRule`) must allow.
+            match (&c.expect, decode_rule(&c.tx)) {
+                (Expect::Invalid { exception, rule }, Some(name)) => match check_rule(&name, exception, rule.as_deref()) {
+                    Ok(()) => t.pass(),
+                    Err(why) => t.fail(&c.id, format!("{why}: {e}")),
+                },
+                (Expect::Invalid { .. }, None) => t.fail(&c.id, format!("the transaction does not decode ({e}) but the core crate's decoder reads it")),
+                (Expect::Valid { .. }, _) => t.fail(&c.id, format!("the transaction does not decode: {e}")),
             }
             return;
         }
@@ -325,23 +329,97 @@ fn replay_state(c: &StateCase, t: &mut Tally) {
     }
 }
 
+fn replay(cases: Vec<Case>, t: &mut Tally) {
+    for case in cases {
+        match case {
+            Case::Chain(c) if selected(&c.id) => replay_chain(&c, t),
+            Case::State(c) if selected(&c.id) => replay_state(&c, t),
+            Case::Skipped { id, why } => t.skip(&id, why),
+            _ => {}
+        }
+    }
+}
+
 #[test]
 fn the_fixtures_replay_in_the_node() {
     let mut t = Tally::default();
-    let dirs = fixture_dirs();
+    let (dirs, default_run) = fixture_dirs();
     assert!(!dirs.is_empty(), "no fixture folder to replay");
     for dir in dirs {
-        for case in load_dir(&dir) {
-            match case {
-                Case::Chain(c) if selected(&c.id) => replay_chain(&c, &mut t),
-                Case::State(c) if selected(&c.id) => replay_state(&c, &mut t),
-                Case::Skipped { id, why } => t.skip(&id, why),
-                _ => {}
-            }
-        }
+        replay(load_dir(&dir), &mut t);
     }
-    t.finish("the node's replay");
+    t.finish("the node's replay", pinned_count(default_run));
 }
 
-#[allow(dead_code)]
-fn _types(_: Address) {}
+// ---- the controls: the replay must be able to fail ----
+
+fn sample_state(pick: impl Fn(&StateCase) -> bool) -> StateCase {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/frames/conformance/sample");
+    load_dir(&dir)
+        .into_iter()
+        .find_map(|c| match c {
+            Case::State(s) if pick(&s) && frames_time(&s.network).is_some() => Some(s),
+            _ => None,
+        })
+        .expect("a case of the sample")
+}
+
+fn is_valid(s: &StateCase) -> bool {
+    matches!(s.expect, Expect::Valid { .. })
+}
+
+fn is_frame_refusal(s: &StateCase) -> bool {
+    matches!(&s.expect, Expect::Invalid { exception, rule: None } if exception.ends_with("TYPE_6_INVALID_FRAME_EXECUTION"))
+}
+
+fn replays(s: &StateCase) -> Tally {
+    let mut t = Tally::default();
+    replay_state(s, &mut t);
+    t
+}
+
+#[test]
+fn a_changed_expected_value_fails_the_replay() {
+    let good = sample_state(is_valid);
+    assert!(replays(&good).failed.is_empty(), "the case as it is: {:?}", replays(&good));
+
+    let mut s = good.clone();
+    s.post_root = B256::repeat_byte(0x11);
+    assert_eq!(replays(&s).failed.len(), 1, "a changed state root");
+    let mut s = good.clone();
+    if let Expect::Valid { gas_used, .. } = &mut s.expect {
+        *gas_used += 1;
+    }
+    assert_eq!(replays(&s).failed.len(), 1, "a changed gas");
+    let mut s = good.clone();
+    if let Expect::Valid { receipt, .. } = &mut s.expect {
+        let last = receipt.len() - 1;
+        receipt[last] ^= 1;
+    }
+    assert_eq!(replays(&s).failed.len(), 1, "a changed receipt");
+    let mut s = good.clone();
+    s.logs_hash = B256::repeat_byte(0x22);
+    assert_eq!(replays(&s).failed.len(), 1, "a changed logs hash");
+    let mut s = good;
+    s.expect = Expect::Invalid { exception: "TransactionException.TYPE_6_INVALID_FRAME_EXECUTION".into(), rule: None };
+    assert_eq!(replays(&s).failed.len(), 1, "a valid case that says it is invalid");
+}
+
+#[test]
+fn a_refusal_must_be_for_the_rule_of_the_case() {
+    let bad = sample_state(is_frame_refusal);
+    let t = replays(&bad);
+    assert!(t.failed.is_empty(), "the case as it is: {t:?}");
+    let mut s = bad.clone();
+    s.expect = Expect::Invalid { exception: "TransactionException.TYPE_6_INVALID_FRAME_FORMAT".into(), rule: None };
+    assert_eq!(replays(&s).failed.len(), 1, "the other class");
+    let mut s = bad.clone();
+    s.expect = Expect::Invalid { exception: "TransactionException.TYPE_6_INVALID_FRAME_EXECUTION".into(), rule: Some("NoPayer".into()) };
+    if replays(&s).failed.is_empty() {
+        s.expect = Expect::Invalid { exception: "TransactionException.TYPE_6_INVALID_FRAME_EXECUTION".into(), rule: Some("SenderBeforeApproval".into()) };
+    }
+    assert_eq!(replays(&s).failed.len(), 1, "a rule that is not the refusing one");
+    let mut s = bad;
+    s.expect = Expect::Invalid { exception: "TransactionException.SOMETHING_NEW".into(), rule: None };
+    assert_eq!(replays(&s).failed.len(), 1, "an unmapped class");
+}

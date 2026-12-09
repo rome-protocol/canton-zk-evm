@@ -341,28 +341,77 @@ fn chain_case(id: &str, path: &Path, test: &Value) -> Case {
     })
 }
 
-/// The names of the core crate's errors that an exception class of the specs allows, or `None` when the class is not one of the frame
-/// transaction's (any refusal will do). The two classes are the specs' own: `TYPE_6_INVALID_FRAME_FORMAT` (a transaction that is not
-/// well formed: its encoding, its static rules, the profile's) and `TYPE_6_INVALID_FRAME_EXECUTION` (one whose frames do not approve and
-/// pay: the claim of a proof frame, the VERIFY frames, the payer, the order). The nonce, the chain id and the maximum fee are named
-/// apart by the specs, and are in both lists here because an engine may say either.
-pub fn rules_for(exception: &str) -> Option<&'static [&'static str]> {
+/// The rule names (the core crate's errors, and the adapters' own) that an exception class of the specs allows. A class that is not
+/// in the table is an error, so a fixture with a class nobody mapped fails the run and no refusal is accepted for no reason. A class
+/// like `A|B` allows the names of either.
+///
+/// The two classes of the frame transaction are the specs' own: `TYPE_6_INVALID_FRAME_FORMAT` (a transaction that is not well formed:
+/// its encoding, its static rules, the profile's) and `TYPE_6_INVALID_FRAME_EXECUTION` (one whose frames do not approve and pay: the
+/// claim of a proof frame, the VERIFY frames, the payer, the order, the nonce and the fees). The others are the classes the specs
+/// use for the one field each is about.
+pub fn class_rules(exception: &str) -> Result<Vec<&'static str>, String> {
     const FORMAT: &[&str] = &[
-        "WrongType", "Rlp", "InvalidMode", "InvalidFlags", "NonceTooHigh", "NonceKeysNotEmpty", "FrameCount", "BadTarget", "ValueOnNonSender",
-        "TotalFrameGasOverflow", "ProofNotLeading", "ProofFlags", "ProofStateGas", "ProofDataShort", "ProofKeyZero", "FlagsReserved",
-        "ApproveExecutionTarget", "AtomicOnVerify", "AtomicLast", "AtomicBeforeVerify", "ApproveScopeInBatch", "GasCapExceeded",
-        "StateLimitNotZero", "BlobsNotEmpty", "BadBlobHash", "ExpiryFlags", "ExpiryValue", "ExpiryState", "ExpiryDataLength", "ExpiryMultiple",
-        "Overflow", "WrongChainId", "WrongNonce", "InsufficientMaxFee",
+        "WrongType", "Rlp", "InvalidMode", "InvalidFlags", "NonceTooHigh", "BufferTooSmall", "NonceKeysNotEmpty", "FrameCount", "BadTarget",
+        "ValueOnNonSender", "TotalFrameGasOverflow", "ProofNotLeading", "ProofFlags", "ProofStateGas", "ProofDataShort", "ProofKeyZero",
+        "FlagsReserved", "ApproveExecutionTarget", "AtomicOnVerify", "AtomicLast", "AtomicBeforeVerify", "ApproveScopeInBatch",
+        "GasCapExceeded", "StateLimitNotZero", "BlobsNotEmpty", "BadBlobHash", "ExpiryFlags", "ExpiryValue", "ExpiryState",
+        "ExpiryDataLength", "ExpiryMultiple",
     ];
     const EXECUTION: &[&str] = &[
-        "SenderBeforeApproval", "VerifyFailed", "ClaimFailed", "NoPayer", "WrongNonce", "WrongChainId", "InsufficientMaxFee", "BlockGasReservation",
-        "ApproveScopeInBatch", "ProofNotLeading", "ProofDataShort",
+        "SenderBeforeApproval", "VerifyFailed", "ClaimFailed", "NoPayer", "WrongNonce", "WrongChainId", "InsufficientMaxFee",
+        "BlockGasReservation", "NotActive",
     ];
-    let first = exception.split('|').next().unwrap_or(exception);
-    match first {
-        "TransactionException.TYPE_6_INVALID_FRAME_FORMAT" => Some(FORMAT),
-        "TransactionException.TYPE_6_INVALID_FRAME_EXECUTION" => Some(EXECUTION),
-        _ => None,
+    let mut out: Vec<&'static str> = vec![];
+    for part in exception.split('|') {
+        let class = part.rsplit('.').next().unwrap_or(part);
+        match class {
+            "TYPE_6_INVALID_FRAME_FORMAT" => out.extend(FORMAT),
+            "TYPE_6_INVALID_FRAME_EXECUTION" => out.extend(EXECUTION),
+            "INSUFFICIENT_MAX_FEE_PER_GAS" => out.push("InsufficientMaxFee"),
+            "GAS_LIMIT_EXCEEDS_MAXIMUM" => out.extend(["GasCapExceeded", "TotalFrameGasOverflow"]),
+            "TYPE_3_TX_BLOB_COUNT_EXCEEDED" => out.extend(["BlobsNotEmpty", "BadBlobHash"]),
+            "GASPRICE_OVERFLOW" | "PRIORITY_OVERFLOW" => out.push("Rlp"),
+            "NONCE_IS_MAX" => out.push("NonceTooHigh"),
+            "GAS_ALLOWANCE_EXCEEDED" | "GAS_USED_OVERFLOW" => out.push("BlockGasReservation"),
+            other => return Err(format!("the exception class {other:?} of {exception:?} is not mapped to rules: add it to class_rules")),
+        }
+    }
+    Ok(out)
+}
+
+/// The rule an engine's refusal of a transaction names: the text after `invalid transaction (0x...): `, up to the end of the name
+/// (`Rlp(WrongShape)` is `Rlp`). `None` for any other refusal: a missing witness node, a header or gas mismatch, a root that differs.
+pub fn rule_of(error: &str) -> Option<String> {
+    let at = error.find("invalid transaction (0x")?;
+    let rest = &error[at..];
+    let after = &rest[rest.find("): ")? + 3..];
+    let name: String = after.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+    (!name.is_empty()).then_some(name)
+}
+
+/// Whether the rule `name` is what a case expects: the rule it names (`expectRule`) when it does, and otherwise a rule its exception class
+/// allows. With `FRAMES_OBSERVE` set, every check prints the class and the rule, for the one who maps a new class.
+pub fn check_rule(name: &str, exception: &str, expect_rule: Option<&str>) -> Result<(), String> {
+    if std::env::var_os("FRAMES_OBSERVE").is_some() {
+        eprintln!("observed\t{exception}\t{name}");
+    }
+    if let Some(r) = expect_rule {
+        return if name == r { Ok(()) } else { Err(format!("refused for {name}, not for the rule {r}")) };
+    }
+    let allowed = class_rules(exception)?;
+    if allowed.contains(&name) {
+        Ok(())
+    } else {
+        Err(format!("refused for {name}, which {exception} does not allow"))
+    }
+}
+
+/// What an invalid case must be refused by, given the text of an engine's refusal: a refusal of a transaction by a rule (`rule_of`) that
+/// the case expects. A refusal for anything else is not the refusal the case is about.
+pub fn check_refusal(error: &str, exception: &str, expect_rule: Option<&str>) -> Result<(), String> {
+    match rule_of(error) {
+        Some(name) => check_rule(&name, exception, expect_rule).map_err(|why| format!("{why}: {error}")),
+        None => Err(format!("refused, but not for a rule of the transaction: {error}")),
     }
 }
 
@@ -374,17 +423,20 @@ pub fn selected(id: &str) -> bool {
     }
 }
 
-/// A line for the summary of a replay: what happened to each case.
+/// The reasons a case may be skipped for. None: a case that is not replayed is a case nobody checked, so any skip fails the run.
+pub const SKIPS_ALLOWED: &[&str] = &[];
+
+/// What happened to each case of a replay, and the summary.
 #[derive(Default, Debug)]
 pub struct Tally {
-    pub passed: usize,
+    pub ok: usize,
     pub skipped: Vec<(String, String)>,
     pub failed: Vec<(String, String)>,
 }
 
 impl Tally {
     pub fn pass(&mut self) {
-        self.passed += 1;
+        self.ok += 1;
     }
     pub fn skip(&mut self, id: &str, why: impl Into<String>) {
         self.skipped.push((id.to_string(), why.into()));
@@ -393,19 +445,105 @@ impl Tally {
         self.failed.push((id.to_string(), why.into()));
     }
 
-    /// Prints the summary, and panics listing the failures if there are any.
-    pub fn finish(&self, what: &str) {
-        let mut why: BTreeMap<&str, usize> = BTreeMap::new();
-        for (_, w) in &self.skipped {
-            *why.entry(w.as_str()).or_default() += 1;
+    /// Why the run has a problem, one line each; empty when it is. A run fails on any failure, on a run that passed nothing, on a skip
+    /// whose reason is not in `SKIPS_ALLOWED`, and on a count that is not the one pinned (`expected`).
+    pub fn problems(&self, expected: Option<usize>) -> Vec<String> {
+        let mut out: Vec<String> = self.failed.iter().take(40).map(|(id, w)| format!("  failed {id}: {w}")).collect();
+        if self.failed.len() > 40 {
+            out.push(format!("  ... and {} more failures", self.failed.len() - 40));
         }
-        eprintln!("{what}: {} passed, {} skipped, {} failed", self.passed, self.skipped.len(), self.failed.len());
-        for (w, n) in why {
-            eprintln!("  skipped {n}: {w}");
+        if self.ok == 0 {
+            out.push("  nothing was replayed and passed".to_string());
         }
-        if !self.failed.is_empty() {
-            let shown: Vec<String> = self.failed.iter().take(40).map(|(id, w)| format!("  {id}: {w}")).collect();
-            panic!("{what}: {} cases failed:\n{}", self.failed.len(), shown.join("\n"));
+        for (id, w) in &self.skipped {
+            if !SKIPS_ALLOWED.contains(&w.as_str()) {
+                out.push(format!("  skipped {id}: {w} (not an allowed skip)"));
+            }
         }
+        if let Some(n) = expected {
+            if self.ok != n {
+                out.push(format!("  {} cases passed, the pinned count is {n}", self.ok));
+            }
+        }
+        out
+    }
+
+    /// Prints the summary, and panics with the problems if there are any.
+    pub fn finish(&self, what: &str, expected: Option<usize>) {
+        eprintln!("{what}: {} passed, {} skipped, {} failed", self.ok, self.skipped.len(), self.failed.len());
+        let problems = self.problems(expected);
+        if !problems.is_empty() {
+            panic!("{what}: the run has problems:\n{}", problems.join("\n"));
+        }
+    }
+}
+
+/// The number of cases a run must replay: `FRAMES_EXPECT_COUNT` when it is set (the run of the port's full fixtures), and, for a run of this
+/// repository's own folders, the number pinned in `replayed.count` next to this file. Nothing for any other run (a filter, or folders of the
+/// caller's own).
+pub fn pinned_count(default_run: bool) -> Option<usize> {
+    if let Ok(v) = std::env::var("FRAMES_EXPECT_COUNT") {
+        return Some(v.trim().parse().unwrap_or_else(|e| panic!("FRAMES_EXPECT_COUNT {v:?}: {e}")));
+    }
+    if !default_run || std::env::var("FRAMES_FILTER").is_ok_and(|f| !f.is_empty()) {
+        return None;
+    }
+    let text = include_str!("replayed.count");
+    Some(text.trim().parse().unwrap_or_else(|e| panic!("replayed.count {text:?}: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_rule_of_a_refusal_is_the_name_after_the_hash() {
+        let e = "StatelessExecutionFailed(\"EVM reported invalid transaction (0xab12): ClaimFailed\")";
+        assert_eq!(rule_of(e).as_deref(), Some("ClaimFailed"));
+        assert_eq!(rule_of("EVM reported invalid transaction (0xab): Rlp(WrongShape)").as_deref(), Some("Rlp"));
+        assert_eq!(rule_of("ConsensusValidationFailed(BodyReceiptRootDiff)"), None);
+        assert_eq!(rule_of("a witness node is missing: invalid transaction"), None);
+    }
+
+    #[test]
+    fn a_refusal_must_be_for_the_rule_the_case_names_or_its_class() {
+        let e = "EVM reported invalid transaction (0xab): ClaimFailed";
+        assert!(check_refusal(e, "TransactionException.TYPE_6_INVALID_FRAME_EXECUTION", None).is_ok());
+        assert!(check_refusal(e, "TransactionException.TYPE_6_INVALID_FRAME_FORMAT", None).is_err());
+        assert!(check_refusal(e, "TransactionException.TYPE_6_INVALID_FRAME_EXECUTION", Some("ClaimFailed")).is_ok());
+        assert!(check_refusal(e, "TransactionException.TYPE_6_INVALID_FRAME_EXECUTION", Some("VerifyFailed")).is_err());
+        // A rule whose name contains another's is not the other.
+        let long = "EVM reported invalid transaction (0xab): TotalFrameGasOverflow";
+        assert!(check_refusal(long, "TransactionException.TYPE_6_INVALID_FRAME_FORMAT", Some("Overflow")).is_err());
+    }
+
+    #[test]
+    fn a_refusal_for_something_that_is_not_a_rule_of_the_transaction_never_holds() {
+        for e in ["ConsensusValidationFailed(BodyReceiptRootDiff)", "a trie node is missing from the witness", "the header's gas used differs"] {
+            assert!(check_refusal(e, "TransactionException.TYPE_6_INVALID_FRAME_EXECUTION", None).is_err(), "{e}");
+            assert!(check_refusal(e, "TransactionException.GASPRICE_OVERFLOW", None).is_err(), "{e}");
+        }
+    }
+
+    #[test]
+    fn a_class_nobody_mapped_is_an_error() {
+        assert!(class_rules("TransactionException.SOMETHING_NEW").is_err());
+        assert!(class_rules("TransactionException.TYPE_6_INVALID_FRAME_FORMAT|TransactionException.SOMETHING_NEW").is_err());
+        assert!(check_refusal("EVM reported invalid transaction (0xab): Rlp(WrongShape)", "TransactionException.SOMETHING_NEW", None).is_err());
+    }
+
+    #[test]
+    fn a_run_that_replays_nothing_or_skips_or_misses_its_count_is_a_failure() {
+        let mut t = Tally::default();
+        assert!(!t.problems(None).is_empty(), "nothing replayed");
+        t.pass();
+        assert!(t.problems(None).is_empty());
+        assert!(!t.problems(Some(2)).is_empty(), "the pinned count");
+        t.skip("a", "a reason nobody allowed");
+        assert!(!t.problems(None).is_empty(), "a skip");
+        let mut t = Tally::default();
+        t.pass();
+        t.fail("b", "wrong");
+        assert!(!t.problems(None).is_empty(), "a failure");
     }
 }

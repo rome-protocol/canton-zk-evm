@@ -562,23 +562,6 @@ fn the_public_input_of_a_block_of_types_0_to_4_is_the_pinned_layout_the_input_to
 
 // ---- the same blocks as the zkVM's inputs ----
 
-fn frame_of(bytes: &[u8]) -> Vec<u8> {
-    // One frame of a ZisK input: an 8-byte little-endian length, the bytes, zeros up to an 8-byte boundary.
-    let mut out = (bytes.len() as u64).to_le_bytes().to_vec();
-    out.extend_from_slice(bytes);
-    out.resize(out.len().next_multiple_of(8) + 0, 0);
-    out.resize(8 + bytes.len().next_multiple_of(8), 0);
-    out
-}
-
-fn zisk_input(block: guest_reth::frame::OstiaBlock, keys: Vec<Option<UncompressedPublicKey>>, witness: alloy_rpc_types_debug::ExecutionWitness) -> Vec<u8> {
-    let public = guest_reth::RethInputPublic { block, chain_config: chain_config(RULES_TIME), public_keys: keys }.serialize().unwrap();
-    let witness = guest_reth::RethInputWitness::new(witness).serialize().unwrap();
-    let mut out = frame_of(&public);
-    out.extend_from_slice(&frame_of(&witness));
-    out
-}
-
 /// Writes the blocks of these tests as inputs of the guest's ELF, and the settings its genesis needs, into the folder `FRAMES_ZISK_OUT`.
 /// `tests/frames_zisk.sh` (not run by default; it needs ZisK) builds the ELF for that genesis and runs each input in the emulator.
 #[test]
@@ -592,7 +575,7 @@ fn write_the_blocks_as_zisk_inputs() {
 
     let v = valid_block(Level::L65);
     let built = build(&v.expected, BLOCK_TIME);
-    std::fs::write(dir.join("valid.bin"), zisk_input(built.block.clone(), vec![None], built.witness.clone())).unwrap();
+    std::fs::write(dir.join("valid.bin"), zisk_input(built.block.clone(), vec![None], built.witness.clone(), &chain_config(RULES_TIME))).unwrap();
     std::fs::write(dir.join("valid.hash"), format!("{:x}", built.block.header.hash_slow())).unwrap();
 
     // One bit of the signature changed: refused as ClaimFailed.
@@ -602,15 +585,15 @@ fn write_the_blocks_as_zisk_inputs() {
     let mut bad = valid_block(Level::L65);
     bad.expected.txs = vec![frame_tx(&t)];
     let b = build(&bad.expected, BLOCK_TIME);
-    std::fs::write(dir.join("bad-claim.bin"), zisk_input(b.block, vec![None], b.witness)).unwrap();
+    std::fs::write(dir.join("bad-claim.bin"), zisk_input(b.block, vec![None], b.witness, &chain_config(RULES_TIME))).unwrap();
 
     // The same valid transaction in a block before the rule set's time: refused as NotActive.
     let early = build(&v.expected, PARENT_TIME + 5);
-    std::fs::write(dir.join("bad-not-active.bin"), zisk_input(early.block, vec![None], early.witness)).unwrap();
+    std::fs::write(dir.join("bad-not-active.bin"), zisk_input(early.block, vec![None], early.witness, &chain_config(RULES_TIME))).unwrap();
 
     // A block of types 0 to 4, after the rule set's time.
     let (stock, keys) = stock_block();
     let s = build(&stock, BLOCK_TIME);
-    std::fs::write(dir.join("stock.bin"), zisk_input(s.block.clone(), keys, s.witness)).unwrap();
+    std::fs::write(dir.join("stock.bin"), zisk_input(s.block.clone(), keys, s.witness, &chain_config(RULES_TIME))).unwrap();
     std::fs::write(dir.join("stock.hash"), format!("{:x}", s.block.header.hash_slow())).unwrap();
 }
