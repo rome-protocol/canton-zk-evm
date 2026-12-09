@@ -202,16 +202,20 @@ pub const fn pure_halts(opcode: u8) -> bool {
     matches!(opcode, 0x30..=0x33 | 0x3a..=0x3c | 0x3f | 0x40..=0x4b | 0x54 | 0x5c | 0xaa | 0xb0..=0xb4 | 0xf1 | 0xf2 | 0xf4)
 }
 
+/// The opcode that is the code of the account at the pure context's own address (`ADDRESS`, which halts in the pure context in any case): it records a violation as well.
+pub const PURE_TRAP_OPCODE: u8 = op::ADDRESS;
+
 const fn pure_opcode_config<const BASE: u32>() -> OpcodeConfig<OstiaTypes> {
     let mut config = OpcodeConfig::<OstiaTypes>::base::<BaseEvmConfig<BASE>>();
     let mut opcode = 0u16;
     while opcode < 256 {
-        if pure_halts(opcode as u8) {
+        if opcode as u8 == PURE_TRAP_OPCODE {
+            config.set_instruction::<ops::pure_trap>(opcode as u8, 0);
+        } else if pure_halts(opcode as u8) {
             config.set_instruction::<ops::pure_halt>(opcode as u8, 0);
         }
         opcode += 1;
     }
-    config.set_instruction::<ops::pure_trap>(op::INVALID, 0);
     config
 }
 
