@@ -56,9 +56,14 @@ fn fixture_dirs() -> (Vec<PathBuf>, bool) {
     (["sample", "ar", "blocks"].iter().map(|d| root.join(d)).filter(|p| p.exists()).collect(), true)
 }
 
-/// The name of the core crate's rule that refuses a transaction's bytes in its decoder, when it does.
+/// The name of the core crate's rule that refuses a transaction's bytes before it can be run, when one does: its decoder, or the signature hash, which the node
+/// needs to read the transaction (and which a non-empty `nonce_keys` refuses).
 fn decode_rule(raw: &[u8]) -> Option<String> {
-    ostia_frames::decode(raw).err().map(|e| format!("{e:?}").split('(').next().unwrap_or("").to_string())
+    let name = |e: ostia_frames::Error| format!("{e:?}").split('(').next().unwrap_or("").to_string();
+    match ostia_frames::decode(raw) {
+        Err(e) => Some(name(e)),
+        Ok(tx) => ostia_frames::sig_hash(&tx, ostia_node::keccak_parts).err().map(name),
+    }
 }
 
 fn database(world: &World, hashes: &BTreeMap<u64, B256>) -> InMemoryDB {

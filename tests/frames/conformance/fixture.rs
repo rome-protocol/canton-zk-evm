@@ -358,8 +358,7 @@ pub fn class_rules(exception: &str) -> Result<Vec<&'static str>, String> {
         "ExpiryDataLength", "ExpiryMultiple",
     ];
     const EXECUTION: &[&str] = &[
-        "SenderBeforeApproval", "VerifyFailed", "ClaimFailed", "NoPayer", "WrongNonce", "WrongChainId", "InsufficientMaxFee",
-        "BlockGasReservation", "NotActive",
+        "SenderBeforeApproval", "VerifyFailed", "ClaimFailed", "NoPayer",
     ];
     let mut out: Vec<&'static str> = vec![];
     for part in exception.split('|') {
@@ -369,7 +368,7 @@ pub fn class_rules(exception: &str) -> Result<Vec<&'static str>, String> {
             "TYPE_6_INVALID_FRAME_EXECUTION" => out.extend(EXECUTION),
             "INSUFFICIENT_MAX_FEE_PER_GAS" => out.push("InsufficientMaxFee"),
             "GAS_LIMIT_EXCEEDS_MAXIMUM" => out.extend(["GasCapExceeded", "TotalFrameGasOverflow"]),
-            "TYPE_3_TX_BLOB_COUNT_EXCEEDED" => out.extend(["BlobsNotEmpty", "BadBlobHash"]),
+            "TYPE_3_TX_BLOB_COUNT_EXCEEDED" => out.extend(["BlobsNotEmpty", "BadBlobHash", "BlobGasUsedDiff"]),
             "GASPRICE_OVERFLOW" | "PRIORITY_OVERFLOW" => out.push("Rlp"),
             "NONCE_IS_MAX" => out.push("NonceTooHigh"),
             "GAS_ALLOWANCE_EXCEEDED" | "GAS_USED_OVERFLOW" => out.push("BlockGasReservation"),
@@ -382,6 +381,15 @@ pub fn class_rules(exception: &str) -> Result<Vec<&'static str>, String> {
 /// The rule an engine's refusal of a transaction names: the text after `invalid transaction (0x...): `, up to the end of the name
 /// (`Rlp(WrongShape)` is `Rlp`). `None` for any other refusal: a missing witness node, a header or gas mismatch, a root that differs.
 pub fn rule_of(error: &str) -> Option<String> {
+    // Two refusals that are rules of the block as a whole, in the words of the engine's own checks: the guest's consensus check of a block
+    // whose header does not account for the blob hashes its transactions carry, and reth's check of a transaction whose gas limit (for a
+    // frame transaction, its reservation) is more than the block has left.
+    if error.contains("ConsensusValidationFailed(BlobGasUsedDiff") {
+        return Some("BlobGasUsedDiff".to_string());
+    }
+    if error.contains("is more than blocks available gas") {
+        return Some("BlockGasReservation".to_string());
+    }
     let at = error.find("invalid transaction (0x")?;
     let rest = &error[at..];
     let after = &rest[rest.find("): ")? + 3..];
