@@ -9,4 +9,4 @@ DILITHIUM_PY=1.5.1
 # uv, which EELS requires at 0.13.4 or later.
 UV_VERSION=0.13.13
 # The SHA-256 of fixtures/MANIFEST.sha256: the pin of the 530 fixture files (pack.py check, pack.py verify).
-FIXTURES_MANIFEST_SHA256=1f80931b6671917396404fd659cdd9c544c5a1ae7e1b74d6e5feaadc13906f0e
+FIXTURES_MANIFEST_SHA256=79c7e08fbb82f976cd8b8a3a3d34bdceb0fc19b0ec175a342b1b8500b8ca96e2

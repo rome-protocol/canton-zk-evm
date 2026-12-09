@@ -2056,7 +2056,7 @@ index fb588b5..c5d272d 100644
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
 diff --git a/tests/ostia/eip8141_frame_transactions/test_target_resolution.py b/tests/ostia/eip8141_frame_transactions/test_target_resolution.py
-index a7847fd..99b4b91 100644
+index a7847fd..7e30b9d 100644
 --- a/tests/ostia/eip8141_frame_transactions/test_target_resolution.py
 +++ b/tests/ostia/eip8141_frame_transactions/test_target_resolution.py
 @@ -32,0 +33,2 @@ from execution_testing import (
@@ -2152,22 +2152,33 @@ index a7847fd..99b4b91 100644
 -    payer = pre.fund_eoa()
 +    sender = ml_sender(pre)
 +    payer = ml_sender(pre)
-@@ -543 +550 @@ def test_verify_frame_delegated_to_precompile_target(
+@@ -510 +517,9 @@ def test_default_code_entry_gas_shortfall(
+-                gas_limit_delta=0 if affordable else -1,
++                # The affordable frame is budgeted for the sponsor's code
++                # as well. The refused one is budgeted one gas below the
++                # entry charge and nothing for code, so that it is the
++                # entry charge that it cannot pay.
++                **(
++                    {"gas_limit_delta": 0}
++                    if affordable
++                    else {"execution_gas": 0, "gas_limit_delta": -1}
++                ),
+@@ -543 +558 @@ def test_verify_frame_delegated_to_precompile_target(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -600 +607 @@ def test_protocol_verifier_target(
+@@ -600 +615 @@ def test_protocol_verifier_target(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -643 +650 @@ def test_verify_frame_protocol_verifier_target(
+@@ -643 +658 @@ def test_verify_frame_protocol_verifier_target(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -679 +686 @@ def test_protocol_verifier_target_unrolls_batch(
+@@ -679 +694 @@ def test_protocol_verifier_target_unrolls_batch(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -754 +761 @@ def test_delegated_to_protocol_verifier_target(
+@@ -754 +769 @@ def test_delegated_to_protocol_verifier_target(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -820 +827,11 @@ SLOT_CALL_SUCCEEDED = 0x01
+@@ -820 +835,11 @@ SLOT_CALL_SUCCEEDED = 0x01
 -@pytest.mark.exception_test
 +@pytest.mark.parametrize(
 +    "designates",
@@ -2180,9 +2191,9 @@ index a7847fd..99b4b91 100644
 +        ),
 +    ],
 +)
-@@ -825,0 +843 @@ def test_verify_frame_sender_delegated_to_protocol_verifier(
+@@ -825,0 +851 @@ def test_verify_frame_sender_delegated_to_protocol_verifier(
 +    designates: str,
-@@ -830,4 +848,15 @@ def test_verify_frame_sender_delegated_to_protocol_verifier(
+@@ -830,4 +856,15 @@ def test_verify_frame_sender_delegated_to_protocol_verifier(
 -    frame follows the designation rather than running the default code,
 -    executes nothing, and so approves nothing.
 -    """
@@ -2202,20 +2213,20 @@ index a7847fd..99b4b91 100644
 +    )
 +    sender.proof_signer = signer  # type: ignore[attr-defined]
 +    ACCOUNT_CODE[Address(sender)] = code
-@@ -838 +867,3 @@ def test_verify_frame_sender_delegated_to_protocol_verifier(
+@@ -838 +875,3 @@ def test_verify_frame_sender_delegated_to_protocol_verifier(
 -        error=TransactionException.TYPE_6_INVALID_FRAME_EXECUTION,
 +        error=None
 +        if valid
 +        else TransactionException.TYPE_6_INVALID_FRAME_EXECUTION,
-@@ -842 +873,3 @@ def test_verify_frame_sender_delegated_to_protocol_verifier(
+@@ -842 +881,3 @@ def test_verify_frame_sender_delegated_to_protocol_verifier(
 -    state_test(pre=pre, tx=tx, post={sender: Account(nonce_change=0)})
 +    state_test(
 +        pre=pre, tx=tx, post={sender: Account(nonce_change=1 if valid else 0)}
 +    )
-@@ -881 +914 @@ def test_protocol_verifier_neighbour(
+@@ -881 +922 @@ def test_protocol_verifier_neighbour(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -929 +962 @@ def test_proof_frame_verifier_next_to_the_protocol_verifiers(
+@@ -929 +970 @@ def test_proof_frame_verifier_next_to_the_protocol_verifiers(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
 diff --git a/tests/ostia/eip8141_frame_transactions/test_transaction_hash.py b/tests/ostia/eip8141_frame_transactions/test_transaction_hash.py

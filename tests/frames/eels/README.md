@@ -95,8 +95,8 @@ account cannot receive a transfer once it is deployed, so a test that tops up a 
 from, `groups.tsv`, was settled by reading each test (an earlier version came from a keyword search of the test text, and put tests in
 the wrong group). `groups.py` holds the table to EELS's sources, to the port and to the collected test ids, and CI writes `GROUPS.md` and
 `CASES.md` again and compares. `CASES.md` is the same for each case: of EELS's 1,434 cases (in the native test formats) 765 are carried
-under the same id, 324 are re-pointed to a verifier of the profile and 20 are renamed (the three sets are kept apart from the dropped
-ones, which are 325 and each have a reason), and the port adds 139 new. Of the 218 functions, **178 are carried**, **2 are renamed**
+under the same id, 323 are re-pointed to a verifier of the profile and 20 are renamed (the three sets are kept apart from the dropped
+ones, which are 326 and each have a reason), and the port adds 140 new. Of the 218 functions, **178 are carried**, **2 are renamed**
 (`test_secp256k1_proof_of_another_account` and `test_secp256k1_claim_proved_by_two_signatures`, whose rules hold for any verifier, now
 with ML-DSA keys; the second signature is a hedged one made from a fixed `rnd`), **38 are not carried**, and **6 are new**: the port has 186.
 
@@ -126,10 +126,10 @@ with ML-DSA keys; the second signature is a hedged one made from a fixed `rnd`),
   protocol verifier (twin: a designation of an account that approves, with an ML-DSA proof that holds, so it is the `VERIFY` frame that
   refuses: it runs nothing and approves nothing). For each ML-DSA level: a wrong key hash, a proof one byte short or long, one gas too
   little, a claim over another message, and the other level's proof.
-- **Group 5 against `0x81a1` as an ordinary account (AR14).** Each of the 36 tests that ran against the EIP's verifiers was to run also
+- **Group 5 against `0x81a1` as an ordinary account (AR14).** Each of the 37 tests that ran against the EIP's verifiers was to run also
   against `0x81a1`, now an account with no code. 14 are carried with the parameter `ordinary_account_0x...81a1` (the calls, the
   designations, the warmth of the address; `test_verifier_call_consumes_all_gas` calls `0x81a1` in its `codeless_account` case), and each
-  of the other 22 is listed in `GROUPS.md` with its reason (the block access list tests are dropped; a proof frame to `0x81a1` never
+  of the other 23 is listed in `GROUPS.md` with its reason (the block access list tests are dropped; a proof frame to `0x81a1` never
   holds, which is group 2; a frame or a value call to an account with no code is Osaka's rule, or covered by a test named there).
   `test_eips_verifier_addresses_are_ordinary` checks the cold access (the measured gas of the first call), a call, `HASCLAIM` and the code
   size of the three addresses.

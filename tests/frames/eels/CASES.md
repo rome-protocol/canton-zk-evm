@@ -18,13 +18,13 @@ format left out. The groups are those of `GROUPS.md`.
 |---|---|
 | in the native formats | 1434 |
 | carried | 765 |
-| re-pointed | 324 |
+| re-pointed | 323 |
 | renamed | 20 |
-| dropped, in a function the port carries | 184 |
+| dropped, in a function the port carries | 185 |
 | dropped, in a function dropped whole | 141 |
 
-The port has 1253 cases in the native formats: 1114 are cases of EELS's (carried, re-pointed or
-renamed; a function that became two, one for each ML-DSA level, gives two) and 139 are new.
+The port has 1253 cases in the native formats: 1113 are cases of EELS's (carried, re-pointed or
+renamed; a function that became two, one for each ML-DSA level, gives two) and 140 are new.
 
 The automatic frame variants of the framework (EELS's `*_frame_tx` formats of every legacy state test) are off for the Ostia fork
 and are not cases of these sources.
@@ -48,7 +48,6 @@ and are not cases of these sources.
 | `test_proof_frames.py` | `test_protocol_verifier_gas` | 0 | 8 | 0 |
 | `test_proof_frames.py` | `test_protocol_verifier_in_several_transactions` | 0 | 4 | 0 |
 | `test_proof_frames.py` | `test_pure_context_call_to_precompile` | 3 | 3 | 0 |
-| `test_proof_frames.py` | `test_pure_context_staticcall` | 9 | 1 | 0 |
 | `test_proof_frames.py` | `test_pure_context_staticcall_to_protocol_verifier` | 0 | 4 | 0 |
 | `test_proof_frames.py` | `test_secp256k1_claim_proved_by_two_signatures` | 0 | 0 | 1 |
 | `test_proof_frames.py` | `test_secp256k1_proof_of_another_account` | 0 | 0 | 4 |
@@ -137,6 +136,7 @@ and are not cases of these sources.
 | 5 | `test_proof_frames.py` | `test_pure_context_opcodes` | `allowed-EXCHANGE` | DUPN, SWAPN and EXCHANGE (EIP-8024) are not opcodes of Osaka |
 | 5 | `test_proof_frames.py` | `test_pure_context_opcodes` | `allowed-SWAPN` | DUPN, SWAPN and EXCHANGE (EIP-8024) are not opcodes of Osaka |
 | 5 | `test_proof_frames.py` | `test_pure_context_opcodes` | `halts-SLOTNUM` | SLOTNUM (EIP-7843) is not an opcode of Osaka |
+| 5 | `test_proof_frames.py` | `test_pure_context_staticcall` | `inactive_0x12` | 0x12 is active on Ostia (it is the ML-DSA-44 check of EIP-8355, not a verifier), so a `STATICCALL` to it is valid, not a refusal; the inactive-precompile rule is `inactive_0x15` |
 | 1 | `test_proof_frames.py` | `test_pure_context_staticcall_to_protocol_verifier` | `protocol_verifier_0x00000000000000000000000000000000000081a3-delegated_to_protocol_verifier` | the EIP's third verifier (leanSPHINCS, `0x81a3`) has no counterpart: Ostia has two protocol verifiers |
 | 1 | `test_proof_frames.py` | `test_pure_context_staticcall_to_protocol_verifier` | `protocol_verifier_0x00000000000000000000000000000000000081a3-protocol_verifier` | the EIP's third verifier (leanSPHINCS, `0x81a3`) has no counterpart: Ostia has two protocol verifiers |
 | 5 | `test_proof_frames.py` | `test_sig_hash_elides_proofs` | `nonzero_proof-commit_True` | the proof commit flag is gone at the EIP revision rule set 1 follows (bit 3 is reserved) |
@@ -366,6 +366,7 @@ and are not cases of these sources.
 | `test_proof_frames.py` | `test_pure_context_call_to_precompile` | `mldsa87_verifier-call_op_DELEGATECALL` |
 | `test_proof_frames.py` | `test_pure_context_staticcall` | `inactive_0x15` |
 | `test_proof_frames.py` | `test_pure_context_staticcall` | `inactive_0x81a1` |
+| `test_proof_frames.py` | `test_pure_context_staticcall` | `mldsa44_precompile` |
 | `test_proof_frames.py` | `test_pure_context_staticcall` | `mldsa65_precompile` |
 | `test_proof_frames.py` | `test_pure_context_staticcall` | `mldsa87_precompile` |
 | `test_protocol_verifier_calls.py` | `test_call_to_account_delegating_to_verifier` | `ordinary_account_0x00000000000000000000000000000000000081a1-call_opcode_CALL` |
