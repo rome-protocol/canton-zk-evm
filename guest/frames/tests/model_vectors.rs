@@ -116,7 +116,7 @@ fn status_code(s: Status) -> u64 {
 fn loop_case(c: &Value) {
     let name = s(&c["name"]);
     let sender = addr_n(1);
-    let mut tx = FrameTx::new(U256::from_u64(CHAIN_ID), 0, sender);
+    let mut tx = FrameTx::new(U256::from_u64(CHAIN_ID), n(&c["start"]), sender);
     let frames = c["frames"].as_array().unwrap();
     for (i, f) in frames.iter().enumerate() {
         let target = if n(&f[2]) == 0 {
@@ -310,7 +310,8 @@ fn frame_parts(c: &Value) -> Built {
 }
 
 fn tx_of_case<'a>(c: &Value, b: &'a Built) -> FrameTx<'a> {
-    let mut tx = FrameTx::new(U256::ZERO, 0, [0u8; 20]);
+    let nonce = c.get("nonce").and_then(Value::as_u64).unwrap_or_default();
+    let mut tx = FrameTx::new(U256::ZERO, nonce, [0u8; 20]);
     if c.get("chainId").is_some() {
         tx.chain_id = u256(&c["chainId"]);
         tx.nonce = n(&c["nonce"]);
