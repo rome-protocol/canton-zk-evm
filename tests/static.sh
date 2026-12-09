@@ -327,4 +327,6 @@ if command -v sha256sum >/dev/null; then lic_sha=$(sha256sum "$ROOT/LICENSE" | c
 [ "$(jq '[.dependencies, .devDependencies | to_entries[] | select(.value | test("^[0-9]+\\.[0-9]+\\.[0-9]+$") | not)] | length' "$ROOT/explorer/package.json")" = 0 ] || fail "an explorer dependency is not pinned to one exact version"
 # Every workflow job that runs or builds from a pinned image gets it from the pinned-images action first (cache, else pulls with retries).
 python3 "$ROOT/tests/ci_images_static.py" || fail "a workflow job uses a pinned image without the pinned-images step"
+# A new push cancels the run before it; a draft runs the fast checks, and ready_for_review runs the gated jobs again; the nightlies stay off ordinary pushes; formal.yml covers what the proofs pin.
+python3 "$ROOT/tests/ci_triggers_static.py" || fail "the triggers of a workflow are wrong (tests/ci_triggers_static.py)"
 echo "static checks passed"

@@ -2,6 +2,7 @@ name: builder
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths: ["builder/**", "explorer/test/fixtures/frames/**", "fold/vectors/**", "network/**", "PINS", "prover/make-block.py", "gateway/Gateway.sol", "sidecar/tests/fixtures/block.json", "demo/requirements.txt", ".github/actions/pinned-images/**", ".github/workflows/builder.yml"]
   push:
     branches: [main]
@@ -10,9 +11,16 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels the run of the one before it; runs of main, of a schedule and by hand are never cancelled (each has a group of its own).
+# Marking a draft ready does not cancel the run of the draft at the same head (it waits): a cancelled job would stay in the check rollup of that head.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' }}
+
 jobs:
   # Fakes only: a fake reth, a fake Canton Ledger API and a fake prover. No real Canton, GPU or reth.
   tests:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
