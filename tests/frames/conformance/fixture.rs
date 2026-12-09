@@ -371,6 +371,8 @@ pub fn class_rules(exception: &str) -> Result<Vec<&'static str>, String> {
             "TYPE_3_TX_BLOB_COUNT_EXCEEDED" => out.extend(["BlobsNotEmpty", "BadBlobHash", "BlobGasUsedDiff"]),
             "GASPRICE_OVERFLOW" | "PRIORITY_OVERFLOW" => out.push("Rlp"),
             "NONCE_IS_MAX" => out.push("NonceTooHigh"),
+            "NONCE_MISMATCH_TOO_LOW" | "NONCE_MISMATCH_TOO_HIGH" => out.push("WrongNonce"),
+            "TYPE_NOT_SUPPORTED" => out.push("NotActive"),
             "GAS_ALLOWANCE_EXCEEDED" | "GAS_USED_OVERFLOW" => out.push("BlockGasReservation"),
             other => return Err(format!("the exception class {other:?} of {exception:?} is not mapped to rules: add it to class_rules")),
         }
@@ -389,6 +391,10 @@ pub fn rule_of(error: &str) -> Option<String> {
     }
     if error.contains("is more than blocks available gas") {
         return Some("BlockGasReservation".to_string());
+    }
+    // The node's own words for a transaction type that the rule set in force at the block's time does not have: the guest's `NotActive`.
+    if error.contains("nsupported transaction type") {
+        return Some("NotActive".to_string());
     }
     let at = error.find("invalid transaction (0x")?;
     let rest = &error[at..];

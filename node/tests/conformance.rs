@@ -9,6 +9,9 @@
 //!
 //! The fixtures replayed are in `FRAMES_FIXTURES` (folders, separated by `:`); with none set, this repository's own: the sample taken
 //! from the port's fixtures (`tests/frames/conformance/sample`), the adapter vectors (`ar`) and the invalid blocks (`blocks`).
+mod common;
+#[path = "conformance_blocks/blocks.rs"]
+mod blocks;
 #[path = "../../tests/frames/conformance/fixture.rs"]
 mod fixture;
 
@@ -54,6 +57,31 @@ fn fixture_dirs() -> (Vec<PathBuf>, bool) {
     }
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/frames/conformance");
     (["sample", "ar", "blocks"].iter().map(|d| root.join(d)).filter(|p| p.exists()).collect(), true)
+}
+
+/// The rule that refuses a block whose bytes the node cannot read: the rule of the first transaction the core crate refuses to read, and the decoder's otherwise.
+fn block_decode_rule(rlp: &[u8]) -> String {
+    let mut buf = rlp;
+    let first = (|| {
+        let outer = alloy_rlp::Header::decode(&mut buf).ok()?;
+        let mut body = &buf[..outer.payload_length];
+        let header = alloy_rlp::Header::decode(&mut body).ok()?;
+        body = &body[header.payload_length..];
+        let txs = alloy_rlp::Header::decode(&mut body).ok()?;
+        let mut txs_buf = &body[..txs.payload_length];
+        while !txs_buf.is_empty() {
+            let item = alloy_rlp::Header::decode(&mut txs_buf).ok()?;
+            let (bytes, rest) = txs_buf.split_at(item.payload_length);
+            txs_buf = rest;
+            if !item.list {
+                if let Some(rule) = decode_rule(bytes) {
+                    return Some(rule);
+                }
+            }
+        }
+        None
+    })();
+    first.unwrap_or_else(|| "Rlp".to_string())
 }
 
 /// The name of the core crate's rule that refuses a transaction's bytes before it can be run, when one does: its decoder, or the signature hash, which the node
@@ -190,7 +218,7 @@ fn replay_chain(c: &ChainCase, t: &mut Tally) {
             Err(e) => {
                 // A block that does not decode is refused by the decoder: a case of the FORMAT class may say so, and no other.
                 match &b.exception {
-                    Some(x) => match check_rule("Rlp", x, b.rule.as_deref()) {
+                    Some(x) => match check_rule(&block_decode_rule(&b.rlp), x, b.rule.as_deref()) {
                         Ok(()) => t.pass(),
                         Err(why) => t.fail(&id, format!("{why}: {e}")),
                     },
@@ -427,4 +455,10 @@ fn a_refusal_must_be_for_the_rule_of_the_case() {
     let mut s = bad;
     s.expect = Expect::Invalid { exception: "TransactionException.SOMETHING_NEW".into(), rule: None };
     assert_eq!(replays(&s).failed.len(), 1, "an unmapped class");
+}
+
+/// The folder of the invalid blocks is what the node builds from the valid ones (`FRAMES_WRITE_BLOCKS=1` writes it).
+#[test]
+fn the_invalid_blocks_are_what_the_node_builds() {
+    blocks::check_or_write();
 }
