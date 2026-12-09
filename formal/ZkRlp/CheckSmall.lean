@@ -69,6 +69,7 @@ theorem number_loop_spec (b : Slice Std.U8) (stop : Std.Usize) (hstop : stop.val
         rw [List.getElem?_drop, show j0 + (k.val - j0) = k.val by omega]
         simp [bs, hi3, List.getElem?_eq_getElem hkb]
       rw [hi5, show k.val + 1 - j0 = (k.val - j0) + 1 by omega, List.take_succ, hget, Option.toList_some, val_append, ← hm]
+      trace_state
       omega
     · have hks' : k.val = stop.val := by
         have : ¬ k.val < stop.val := by simpa [UScalar.lt_equiv] using hlt
