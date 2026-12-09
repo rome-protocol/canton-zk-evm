@@ -36,6 +36,7 @@ name = "OstiaFramesProved"
 # Every file under OstiaFramesProved/: the translation, the models, the spec, the pinned statements (Challenge.lean), the proofs and the vector tool.
 globs = ["OstiaFramesProved.+"]
 
+[[lean_lib]]
 name = "OstiaFold"
 # Every file under OstiaFold/: the translation, the model, the spec (which holds the transcription of the circuit's two templates), the pinned statements (Challenge.lean), the proofs and the vector tool.
 globs = ["OstiaFold.+"]

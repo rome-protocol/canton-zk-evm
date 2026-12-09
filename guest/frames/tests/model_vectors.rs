@@ -90,7 +90,7 @@ fn approve_rows() {
                 assert_eq!(increment_sender_nonce, n(&g[3]) == 1, "{row}");
                 assert_eq!(collect_max_cost, n(&g[4]) == 1, "{row}");
             }
-            (got, want) => panic!("{row}: got {got:?}, the model says {want}"),
+            (_, want) => panic!("{row}: the crate and the model disagree on grant or revert: the model says {want}"),
         }
     }
 }
