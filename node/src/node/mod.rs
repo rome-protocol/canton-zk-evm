@@ -22,6 +22,7 @@ use reth_ethereum_payload_builder as _;
 use reth_node_api::{AddOnsContext, FullNodeComponents, FullNodeTypes, NodeAddOns, NodeTypes};
 use reth_rpc::TestingApi;
 use reth_rpc_api::servers::TestingApiServer;
+use reth_rpc_eth_api::helpers::config::{EthConfigApiServer, EthConfigHandler};
 use reth_rpc_server_types::RethRpcModule;
 use reth_node_builder::{
     components::{ComponentsBuilder, ConsensusBuilder, ExecutorBuilder},
@@ -111,6 +112,14 @@ where
     }
 }
 
+/// What the binary's commands other than `node` (`stage`, `re-execute`, `import`) need: the node's EVM and consensus, built from the genesis exactly as the node builds
+/// them, so that they read and execute blocks as the node does. An invalid `ostiaMlDsa` or `ostiaFrames` is an error, as it is for the node.
+pub fn cli_components(chain_spec: Arc<ChainSpec>) -> eyre::Result<(OstiaEvmConfig<ChainSpec>, Arc<EthBeaconConsensus<ChainSpec>>)> {
+    let factory = FrameEvmFactory::from_chain_spec(&chain_spec)?;
+    let consensus = Arc::new(EthBeaconConsensus::new(chain_spec.clone()));
+    Ok((OstiaEvmConfig::new(chain_spec, factory), consensus))
+}
+
 impl OstiaNode {
     pub fn components<N>() -> ComponentsBuilder<N, OstiaPoolBuilder, payload::OstiaPayloadServiceBuilder, EthereumNetworkBuilder, OstiaFrameExecutorBuilder, OstiaConsensusBuilder>
     where
@@ -126,8 +135,9 @@ impl OstiaNode {
     }
 }
 
-/// The add-ons: reth's RPC servers (`eth_`, `debug_`, `trace_` and the rest) and the Engine API over the node's types, and the `testing_` namespace, which the builder uses to
-/// build each block from the transactions it sends (it is served only where `--http.api` or `--ws.api` names it).
+/// The add-ons: reth's RPC servers (`eth_`, `debug_`, `trace_` and the rest) and the Engine API over the node's types, `eth_config` (EIP-7910, merged into the `eth`
+/// module as reth's own add-ons do), and the `testing_` namespace, which the builder uses to build each block from the transactions it sends (it is served only where
+/// `--http.api` or `--ws.api` names it).
 pub struct OstiaAddOns<N: FullNodeComponents<Types = OstiaNode, Evm = OstiaEvmConfig<ChainSpec>>> {
     inner: RpcAddOns<N, OstiaEthApiBuilder, OstiaEngineValidatorBuilder, BasicEngineApiBuilder<OstiaEngineValidatorBuilder>, BasicEngineValidatorBuilder<OstiaEngineValidatorBuilder>>,
 }
@@ -157,12 +167,14 @@ where
     type Handle = RpcHandle<N, <OstiaEthApiBuilder as EthApiBuilder<N>>::EthApi>;
 
     async fn launch_add_ons(self, ctx: AddOnsContext<'_, N>) -> eyre::Result<Self::Handle> {
+        let eth_config = EthConfigHandler::new(ctx.node.provider().clone(), ctx.node.evm_config().clone());
         let skip_invalid = ctx.config.rpc.testing_skip_invalid_transactions;
         let gas_limit_override = ctx.config.rpc.testing_gas_limit;
         let desired_gas_limit = ctx.config.builder.gas_limit_for(ctx.config.chain.chain());
         let engine_handle = ctx.beacon_engine_handle.clone();
         self.inner
             .launch_add_ons_with(ctx, move |container| {
+                container.modules.merge_if_module_configured(RethRpcModule::Eth, eth_config.into_rpc())?;
                 let mut testing = TestingApi::new(container.registry.eth_api().clone(), container.registry.evm_config().clone(), desired_gas_limit, engine_handle);
                 if skip_invalid {
                     testing = testing.with_skip_invalid_transactions();

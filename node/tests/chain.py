@@ -22,6 +22,8 @@
                                   builder (engine_forkchoiceUpdatedV3 with attributes at that time, engine_getPayloadV5) builds a block that holds it; the block is imported
                                   (engine_newPayloadV4) and made the head, the pool no longer holds the transaction, and the RPC's transaction, receipt and block are as expected. A third send, whose
                                   VERIFY frame cannot run in the gas it declares, is taken by the pool too, left out of the block, and dropped by the pool after a few more builds.
+  config-check                    eth_config (EIP-7910) answers: the fork configuration at the head, with the chain's id and a fork id (reth's own add-ons serve it; a node
+                                  without it answers "method not found").
   frame-check [pool]              the same RPC checks again at the latest block, which is where the node reads the transaction and its receipt from the database. With `pool`, for
                                   the pool send.
   call <block> <calldata-hex>     eth_call of the probe at a block ('latest' or a number); prints the four words as hex, one per line.
@@ -270,6 +272,15 @@ def frame_check(which: str = "first") -> None:
     print(f"ok: the frame transaction {f['txHash']} in block {int(receipt['blockNumber'], 16)}: type 0x6, payer {receipt['payer']}, {len(receipt['frameReceipts'])} frames, gas {int(receipt['cumulativeGasUsed'], 16)}")
 
 
+def config_check() -> None:
+    """eth_config answers, with the chain's id and a fork id at the head."""
+    config = mb.rpc_http(HTTP, "eth_config", [])
+    current = config["current"]
+    assert current["chainId"] == mb.rpc_http(HTTP, "eth_chainId", []), config
+    assert current["forkId"].startswith("0x"), config
+    print(f"ok: eth_config answers, chain {int(current['chainId'], 16)}, fork id {current['forkId']}")
+
+
 def frame_block(state: Path, time: int, expect: int) -> None:
     payload = import_block(state, time, [FIXTURE["raw"]])
     assert len(payload["transactions"]) == expect, f"the block holds {len(payload['transactions'])} transaction(s), expected {expect}"
@@ -350,6 +361,8 @@ if __name__ == "__main__":
         pool_block(Path(a[1]), int(a[2]))
     elif a[:1] == ["frame-check"]:
         frame_check(*a[1:2])
+    elif a[:1] == ["config-check"]:
+        config_check()
     elif a[:1] == ["drop-key"]:
         drop_key(Path(a[1]), a[2])
     elif a[:1] == ["build"]:
