@@ -19,3 +19,4 @@ apps/otc/dist/
 apps/twin/build/
 apps/twin/dist/
 formal/.lake/
+tests/frames/conformance/full/
