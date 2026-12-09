@@ -154,7 +154,9 @@ theorem check_loop_spec (txs : Slice Std.U8) (list : alloc.vec.Vec rlp.Item)
             have hhead : (enc x).head? = some i3.val := by
               rw [← hsx, List.head?_eq_getElem?, hsb]
               have hn : 0 < t.«end».val - (vspan t).start.val := by omega
-              simp [spanBytes, List.getElem?_take, hn, List.getElem?_drop, bs, hi3, List.getElem?_eq_getElem (show (vspan t).start.val < txs.val.length from hi3b)]
+              have hve : ((vspan t).«end»).val = t.«end».val := rfl
+              simp [spanBytes, List.getElem?_take, hn, hve, List.getElem?_drop, bs, hi3, List.getElem?_eq_getElem (show (vspan t).start.val < txs.val.length from hi3b)]
+              try omega
             have h192 : 192 ≤ i3.val := by simpa [ge_iff_le, UScalar.le_equiv] using hge
             have hxl : isList x = true := list_head_of_enc x hxF i3.val hhead h192
             obtain ⟨xs', rfl⟩ : ∃ xs', x = Item.list xs' := by
