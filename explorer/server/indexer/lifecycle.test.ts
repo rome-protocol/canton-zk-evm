@@ -569,13 +569,13 @@ describe.skipIf(!TEST_URL)("the soft-confirmation row", () => {
       await cantonEvent(pool, 100, 50, 10_800_000);   // 3 h before now
       await cantonEvent(pool, 110, 60, 10_000_000);   // 2 h 47 min
       expect((await run(pool)).status).toBe("ok");
-      await cantonEvent(pool, 120, 70, 14_400_000);   // 4 h before now: 1 h and 7 min from the nearest, so not three in one hour
+      await cantonEvent(pool, 120, 70, 16_200_000);   // 4 h 30 min before now: an hour and a half from the nearest, so not three in one hour
       expect((await run(pool)).status).toBe("ok");
-      await cantonEvent(pool, 130, 80, 9_000_000);    // 2 h 30 min: three in one hour (the 3 h, 2 h 47 min and 2 h 30 min)
+      await cantonEvent(pool, 130, 80, 9_000_000);    // 2 h 30 min: three in one hour (3 h, 2 h 47 min and 2 h 30 min before now)
       const burst = await run(pool);
       expect(burst.status).toBe("degraded");
       expect(burst.value).toMatchObject({ undoneBlocksLastDay: 8, undoneCantonSideLastDay: 8, undoEventsLastDay: 4 });
-      expect(burst.detail).toContain("3 undo events within one hour (the first at 21:00Z), the limit is 3");
+      expect(burst.detail).toContain("3 undo events within one hour, the first at 22:00Z (the row is degraded from 3)");
       expect((await run(pool, { ...SOFT_DEFAULTS, undoEventsPerHour: 4 })).status).toBe("ok");
     });
   });

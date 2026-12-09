@@ -96,7 +96,7 @@ describe("an undo whose cause is a Canton-side answer that never came", () => {
   });
 
   it("says a block that is not final yet, a single block, and an answer time that is not known", () => {
-    const m = (e: ReturnType<typeof event>) => softRow({ ...one, cantonSide: { blocks: e.blocks, events: [e] } }, SOFT_DEFAULTS);
+    const m = (e: ReturnType<typeof event>) => softRow({ ...one, undone: { ...one.undone, count: e.blocks }, cantonSide: { blocks: e.blocks, events: [e] } }, SOFT_DEFAULTS);
     expect(m(event(at(6, 1, 26), 1, 20, 0)).detail).toBe("1 event at 06:01Z: Canton did not answer in 20 s; 1 block re-run, all final");
     expect(m(event(at(6, 1, 26), 2, 20, 3)).detail).toBe("1 event at 06:01Z: Canton did not answer in 20 s; 2 blocks re-run, 3 transactions not final yet");
     expect(m(event(at(6, 1, 26), 2, 20, 1)).detail).toBe("1 event at 06:01Z: Canton did not answer in 20 s; 2 blocks re-run, 1 transaction not final yet");
@@ -116,7 +116,7 @@ describe("an undo whose cause is a Canton-side answer that never came", () => {
     const burst = (times: number[]) => softRow({ ...one, undone: { count: 2 * times.length, first: 10, atStop: 0, takenBack: 0, firstUnplanned: null }, cantonSide: { blocks: 2 * times.length, events: times.map((t) => event(t)) } }, SOFT_DEFAULTS);
     const three = burst([at(6, 0), at(6, 20), at(6, 40)]);
     expect(three.status).toBe("degraded");
-    expect(three.detail).toContain("3 undo events within one hour (the first at 06:00Z), the limit is 3");
+    expect(three.detail).toContain("3 undo events within one hour, the first at 06:00Z (the row is degraded from 3)");
     expect(burst([at(6, 0), at(6, 20)]).status).toBe("ok");
     expect(burst([at(6, 0), at(6, 40), at(7, 20)]).status).toBe("ok");
     expect(burst([at(6, 0), at(6, 30), at(7, 0)]).status).toBe("degraded");   // exactly one hour apart is within the hour
