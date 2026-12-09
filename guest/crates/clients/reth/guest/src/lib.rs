@@ -7,7 +7,7 @@ use serde_with::{serde_as, DeserializeAs, SerializeAs};
 use alloy_genesis::ChainConfig;
 use alloy_rpc_types_debug::ExecutionWitness;
 
-use reth_ethereum_primitives::{Block, TransactionSigned};
+use reth_ethereum_primitives::TransactionSigned;
 use stateless_reth::{StatelessInput, UncompressedPublicKey};
 
 use frame::{OstiaBlock, OstiaTx};

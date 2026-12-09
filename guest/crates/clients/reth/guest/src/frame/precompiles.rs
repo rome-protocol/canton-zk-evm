@@ -8,9 +8,9 @@
 use alloy_evm::precompiles::PrecompilesMap;
 use alloy_primitives::{Address, Bytes};
 use ostia_frames::{MLDSA65_VERIFIER, MLDSA87_VERIFIER};
+use alloy_evm::Database;
 use revm::{
-    context::{Cfg, ContextTr as _},
-    context_interface::Database,
+    context::Cfg,
     handler::PrecompileProvider,
     interpreter::{CallInputs, Gas, InstructionResult, InterpreterResult},
 };

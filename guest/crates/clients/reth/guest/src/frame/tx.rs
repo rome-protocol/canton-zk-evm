@@ -15,7 +15,9 @@ use alloy_eips::{
     eip2930::AccessList,
     eip7702::SignedAuthorization,
 };
+use alloy_evm::{FromRecoveredTx, FromTxWithEncoded};
 use alloy_primitives::{keccak256, Address, Bytes, ChainId, TxKind, B256, U256};
+use revm::context::TxEnv;
 use alloy_rlp::{BufMut, Decodable, Encodable};
 use ostia_frames::{decode, tx_hash, Error as RuleError, FRAME_TX_TYPE};
 use reth_ethereum_primitives::TransactionSigned;
@@ -41,7 +43,7 @@ pub fn keccak_parts(parts: &[&[u8]]) -> [u8; 32] {
 /// A frame transaction: the bytes `0x06 || rlp(payload)` as they are in the block, what is read from them once, and
 /// the error of the core crate's decoder if they do not decode. A transaction that does not decode is invalid when it
 /// is executed, by the rule that names it, and not when the block is read.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FrameTransaction {
     raw: Bytes,
     sender: Address,
@@ -51,13 +53,20 @@ pub struct FrameTransaction {
 }
 
 /// The fields of a frame transaction that `Transaction`'s accessors return.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Summary {
     chain_id: Option<ChainId>,
     nonce: u64,
     gas_limit: u64,
     max_fee_per_gas: u128,
     max_priority_fee_per_gas: u128,
+}
+
+// The bytes are the transaction: everything else is read from them.
+impl core::hash::Hash for FrameTransaction {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        self.raw.hash(state);
+    }
 }
 
 impl FrameTransaction {
@@ -417,6 +426,26 @@ impl stateless_reth::StatelessSender for OstiaTx {
             // A frame transaction has no signature: its sender is its field, and it takes no key.
             (Self::Frame(f), None) => Ok(f.sender),
             (Self::Frame(_), Some(_)) => Err(Custom("KeyPairing: a frame transaction takes no public key")),
+        }
+    }
+}
+
+impl FromRecoveredTx<OstiaTx> for TxEnv {
+    fn from_recovered_tx(tx: &OstiaTx, sender: Address) -> Self {
+        match tx {
+            OstiaTx::Eth(t) => Self::from_recovered_tx(t, sender),
+            // The frames do not fit a `TxEnv`: the block executor runs a frame transaction through the frame loop, and
+            // this is only what the traits ask for.
+            OstiaTx::Frame(f) => Self { tx_type: FRAME_TX_TYPE, caller: sender, gas_limit: f.summary.gas_limit, ..Default::default() },
+        }
+    }
+}
+
+impl FromTxWithEncoded<OstiaTx> for TxEnv {
+    fn from_encoded_tx(tx: &OstiaTx, sender: Address, encoded: Bytes) -> Self {
+        match tx {
+            OstiaTx::Eth(t) => Self::from_encoded_tx(t, sender, encoded),
+            OstiaTx::Frame(_) => Self::from_recovered_tx(tx, sender),
         }
     }
 }

@@ -49,7 +49,7 @@ impl FrameReceipt {
             let logs = &self.logs[at..at + f.log_count];
             at += f.log_count;
             let mut out = Vec::new();
-            logs.encode(&mut out);
+            alloy_rlp::encode_list::<Log, Log>(logs, &mut out);
             lists.push(out);
         }
         let frames: Vec<CoreFrame<'_>> = self

@@ -4,6 +4,7 @@
 //! `ClaimSet::has`, `approve`); what is here is the instruction's own: its operands, its gas, its memory and the
 //! halt or the revert. In a transaction of any other type, and in a proof frame's pure context, each of the six halts.
 
+use alloy_evm::Database;
 use alloy_primitives::{Address, Bytes, U256};
 use ostia_frames::{
     approve as core_approve, decode, framedata, frameparam, is_dead, txparam, Approval, ApproveInput, ApproveOutcome, Halt,
@@ -11,13 +12,11 @@ use ostia_frames::{
 };
 use revm::{
     context::{BlockEnv, CfgEnv, Context, Journal, TxEnv},
-    context_interface::{
-        journaled_state::account::JournaledAccountTr, ContextTr, Database, Host, JournalTr,
-    },
+    context_interface::{journaled_state::account::JournaledAccountTr, ContextTr, Host, JournalTr},
     handler::instructions::EthInstructions,
     interpreter::{
         as_usize_or_fail, as_usize_saturated, gas, instructions::instruction_table, instructions::system::copy_cost_and_memory_resize,
-        interpreter::EthInterpreter, interpreter_types::{InputsTr, MemoryTr, StackTr}, popn, push, Instruction, InstructionContext,
+        interpreter::EthInterpreter, interpreter_types::{InputsTr, LoopControl, StackTr}, push, Instruction, InstructionContext,
         InstructionResult, InterpreterAction,
     },
 };
@@ -26,6 +25,16 @@ use super::chain::{read_approval, write_approval, FrameChain};
 
 /// The EVM context of the guest.
 pub type OstiaCtx<DB> = Context<BlockEnv, TxEnv, CfgEnv, DB, Journal<DB>, FrameChain>;
+
+/// `popn!` of revm, through the trait: the concrete stack's own `popn` is the unsafe one.
+macro_rules! popn {
+    ([$($x:ident),*], $i:expr) => {
+        let Some([$($x),*]) = StackTr::popn(&mut $i.stack) else {
+            $i.halt_underflow();
+            return;
+        };
+    };
+}
 
 type Ictx<'a, DB> = InstructionContext<'a, OstiaCtx<DB>, EthInterpreter>;
 

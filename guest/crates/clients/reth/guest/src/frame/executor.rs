@@ -18,14 +18,14 @@ use alloy_evm::{
     eth::{dao_fork, eip6110, spec::EthExecutorSpec, EthBlockExecutionCtx},
     Evm, EvmFactory, RecoveredTx,
 };
-use alloy_eips::eip7685::Requests;
+use alloy_eips::{eip7685::Requests, Encodable2718};
 use alloy_hardforks::EthereumHardfork;
 use reth_ethereum_primitives::Receipt as EthReceipt;
 use revm::{
     context::Block,
     context_interface::result::{HaltReason, ResultAndState},
     database::DatabaseCommitExt,
-    DatabaseCommit, Inspector,
+    Inspector,
 };
 
 use super::{

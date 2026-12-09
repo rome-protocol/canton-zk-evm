@@ -12,6 +12,7 @@
 //! (AR17), the new-account charge (AR9) and, for a delegating target, the delegate's access charge (AR18); then the code.
 //! A frame that fails takes its journal checkpoint back, its warm accesses with it.
 
+use alloy_evm::Database;
 use alloy_primitives::{Address, Bytes, Log, U256, KECCAK256_EMPTY};
 use ostia_frames::{
     check_start, claim_set, decode, default_code, eval_proof_frame, fees, is_dead, protocol_verifier, resolve_claim, settle, sig_hash,
@@ -21,11 +22,11 @@ use ostia_frames::{
 use revm::{
     context::{result::{ExecutionResult, Output, SuccessReason}, LocalContextTr},
     context_interface::{
-        journaled_state::{account::JournaledAccountTr, JournalCheckpoint},
+        journaled_state::JournalCheckpoint,
         result::{EVMError, HaltReason, InvalidTransaction, ResultAndState, ResultGas},
-        Block, Cfg, ContextTr, Database, JournalTr,
+        Cfg, ContextTr, JournalTr,
     },
-    handler::{EthFrame, EvmTr, Handler, MainnetHandler, PrecompileProvider, FrameResult},
+    handler::{EthFrame, Handler, MainnetHandler, PrecompileProvider, FrameResult},
     interpreter::{interpreter_action::FrameInit, CallInput, CallInputs, CallScheme, CallValue, FrameInput, SharedMemory},
     primitives::AddressSet,
 };
