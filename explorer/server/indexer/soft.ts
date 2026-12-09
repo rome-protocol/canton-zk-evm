@@ -1,19 +1,40 @@
 /**
  * What to watch once a page tells a person "Done" for a step that is in a block and not yet confirmed. Three things can go wrong after that, and each has a number:
- * a block with transactions that was built and then undone (Canton refused it, or the producer died; not one dropped for a held deposit that its sender took back), a block that takes long to be confirmed, and a transaction that ran
+ * a block with transactions that was built and then undone (Canton refused it, or the producer died; not one dropped for a held deposit that its sender took back, and not one undone because Canton did not answer in time, which is
+ * information and is named in the row's detail), a block that takes long to be confirmed, and a transaction that ran
  * more than once and ended failed (a step that ran again after another sender's transaction moved the state). The row is written by the indexer, from the lifecycle tables.
  */
 import type { Pool } from "pg";
 import type { HealthRow } from "./health.ts";
 
-/** The limits the row is held to. Settings of the indexer (`SOFT_UNDONE_BLOCKS_PER_DAY`, `SOFT_CONFIRM_P99_MS`, `SOFT_RERUN_FAILED_PER_DAY`); a count up to the limit is ok. */
-export interface SoftLimits { undonePerDay: number; confirmP99Ms: number; rerunFailedPerDay: number }
-export const SOFT_DEFAULTS: SoftLimits = { undonePerDay: 0, confirmP99Ms: 60_000, rerunFailedPerDay: 0 };
+/**
+ * The limits the row is held to. Settings of the indexer (`SOFT_UNDONE_BLOCKS_PER_DAY`, `SOFT_CONFIRM_P99_MS`, `SOFT_RERUN_FAILED_PER_DAY`, `SOFT_UNDO_EVENTS_PER_HOUR`); a count up to the limit is ok,
+ * except `undoEventsPerHour`, which is the number of undo events within one hour from which the row is degraded.
+ */
+export interface SoftLimits { undonePerDay: number; confirmP99Ms: number; rerunFailedPerDay: number; undoEventsPerHour: number }
+export const SOFT_DEFAULTS: SoftLimits = { undonePerDay: 0, confirmP99Ms: 60_000, rerunFailedPerDay: 0, undoEventsPerHour: 3 };
 
 /** The window of the two counts, and of the two times. */
 export const SOFT_DAY_MS = 86_400_000, SOFT_HOUR_MS = 3_600_000;
 /** A block this young that has no answer yet is still in flight, not undone. */
 export const SOFT_SETTLE_MS = 600_000;
+
+/** One undo event: a failed Advance whose answer Canton never gave, and the blocks it undid (the block itself and the blocks cancelled because it did not commit). */
+export interface UndoEvent {
+  /** When the Advance was sent (ms since the epoch), or the block was cut when no send was recorded. */
+  at: number;
+  /** The blocks with transactions of the event that were undone, so re-run. */
+  blocks: number;
+  /** From the Advance being sent to Canton's last word on it, in seconds; null when either is not recorded. */
+  answerSeconds: number | null;
+  /** Of the transactions in those blocks, how many are still waiting: not final, not replaced by their sender and not lost. */
+  notFinal: number;
+  /** Of the transactions in those blocks, how many the builder said were lost (reth would not take them back) and that are not final. */
+  lost: number;
+}
+
+/** The newest events the row's value lists. */
+export const SOFT_EVENTS_LISTED = 10;
 
 export interface SoftMeasures {
   /**
@@ -28,47 +49,106 @@ export interface SoftMeasures {
   sent: { p99Ms: number | null };
   /** Transactions that became final in the last day after more than one run and with a failed result, and the first of them. */
   rerunFailed: { count: number; first: string | null };
+  /**
+   * Of the undone blocks (and not of those counted as dropped at a planned stop or for a take-back): the ones undone because Canton did not answer an Advance in time (the attempt's outcome `unknown`, then settled
+   * `not committed`) or because they were cancelled for that block, by event, oldest first. They are information, never counted in `firstUnplanned`.
+   */
+  cantonSide: { blocks: number; events: UndoEvent[] };
 }
 
 const seconds = (ms: number): number => Math.round(ms / 1000);
+const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+/** A time of day in UTC, as the row says it: 06:01Z. */
+const clock = (ms: number): string => `${new Date(ms).toISOString().slice(11, 16)}Z`;
+
+/** The first run of undo events that has `limit` or more of them within one hour (an hour apart counts), as its first time and its size; null when there is none. */
+function burst(events: UndoEvent[], limit: number): { first: number; count: number } | null {
+  const at = events.map((e) => e.at).sort((a, b) => a - b);
+  for (let i = 0; i + limit - 1 < at.length; i++) {
+    if (at[i + limit - 1]! - at[i]! > SOFT_HOUR_MS) continue;
+    let n = limit;
+    while (i + n < at.length && at[i + n]! - at[i]! <= SOFT_HOUR_MS) n++;
+    return { first: at[i]!, count: n };
+  }
+  return null;
+}
+
+/** What the row says of the Canton-side undo events: the only one, or the newest of several, and what became of its blocks. */
+function eventText(events: UndoEvent[]): string {
+  const e = events.reduce((a, b) => (b.at >= a.at ? b : a));
+  const when = events.length === 1 ? `1 event at ${clock(e.at)}` : `${events.length} events in the last day, the latest at ${clock(e.at)}`;
+  const cause = e.answerSeconds === null ? "Canton did not answer" : `Canton did not answer in ${Math.round(e.answerSeconds)} s`;
+  const parts = [e.notFinal > 0 ? `${plural(e.notFinal, "transaction", "transactions")} not final yet` : null, e.lost > 0 ? `${plural(e.lost, "transaction", "transactions")} lost` : null].filter((x): x is string => x !== null);
+  const after = parts.length ? parts.join(", ") : "all final";
+  return `${when}: ${cause}; ${plural(e.blocks, "block", "blocks")} re-run, ${after}`;
+}
 
 export function softRow(m: SoftMeasures, limits: SoftLimits): HealthRow {
   const why: string[] = [];
-  const unplanned = m.undone.count - m.undone.atStop - m.undone.takenBack;
+  const unplanned = m.undone.count - m.undone.atStop - m.undone.takenBack - m.cantonSide.blocks;
   if (unplanned > limits.undonePerDay) why.push(`${unplanned} block${unplanned === 1 ? "" : "s"} with transactions ${unplanned === 1 ? "was" : "were"} undone in the last day, not at a planned stop (the first is block ${m.undone.firstUnplanned})`);
   if (m.confirm.p99Ms !== null && m.confirm.p99Ms > limits.confirmP99Ms) why.push(`a block takes ${seconds(m.confirm.p99Ms)} s to be confirmed at the 99th percentile of the last hour, over the limit of ${seconds(limits.confirmP99Ms)} s`);
   if (m.rerunFailed.count > limits.rerunFailedPerDay) why.push(`${m.rerunFailed.count} transaction${m.rerunFailed.count === 1 ? "" : "s"} that ran more than once ended failed in the last day (the first is ${m.rerunFailed.first})`);
+  for (const e of [...m.cantonSide.events].sort((a, b) => a.at - b.at)) {
+    if (e.lost > 0) why.push(`${plural(e.lost, "transaction", "transactions")} of the undo at ${clock(e.at)} ${e.lost === 1 ? "was" : "were"} lost`);
+  }
+  const repeated = m.cantonSide.events.length >= limits.undoEventsPerHour ? burst(m.cantonSide.events, limits.undoEventsPerHour) : null;
+  if (repeated) why.push(`${repeated.count} undo events within one hour, the first at ${clock(repeated.first)} (the row is degraded from ${limits.undoEventsPerHour})`);
+  const events = [...m.cantonSide.events].sort((a, b) => a.at - b.at);
+  const note = events.length ? eventText(events) : null;
   return {
     id: "soft_confirmation", status: why.length ? "degraded" : "ok",
     value: {
       undoneBlocksLastDay: m.undone.count, undoneAtPlannedStopLastDay: m.undone.atStop, undoneTakenBackLastDay: m.undone.takenBack, firstUndoneBlock: m.undone.first,
       inBlockToConfirmedMs: { p50: m.confirm.p50Ms, p99: m.confirm.p99Ms, transactions: m.confirm.count }, sentToInBlockP99Ms: m.sent.p99Ms,
       rerunFailedLastDay: m.rerunFailed.count, firstRerunFailed: m.rerunFailed.first,
+      undoneCantonSideLastDay: m.cantonSide.blocks, undoEventsLastDay: events.length, undoLostTransactionsLastDay: events.reduce((n, e) => n + e.lost, 0),
+      undoEvents: events.slice(-SOFT_EVENTS_LISTED).map((e) => ({ at: new Date(e.at).toISOString(), blocks: e.blocks, answerSeconds: e.answerSeconds === null ? null : Math.round(e.answerSeconds), notFinal: e.notFinal, lost: e.lost })),
     },
-    threshold: { undoneBlocksPerDay: limits.undonePerDay, confirmP99Ms: limits.confirmP99Ms, rerunFailedPerDay: limits.rerunFailedPerDay },
-    detail: why.join("; ") || null,
+    threshold: { undoneBlocksPerDay: limits.undonePerDay, confirmP99Ms: limits.confirmP99Ms, rerunFailedPerDay: limits.rerunFailedPerDay, undoEventsPerHour: limits.undoEventsPerHour },
+    detail: [...why, ...(note ? [note] : [])].join("; ") || null,
   };
 }
 
 const AT_STOP = "coalesce(r.stop_state, '') = 'stopped' and (a.outcome is null or a.resolved_outcome is not distinct from 'restarted')";
 /** The builder said a held deposit in the block was taken back, or the block was cancelled because the earlier block it was built on (`depends_on_seq`) was dropped for that. */
 const TAKEN_BACK = "(a.held_taken_back or coalesce(d.held_taken_back, false))";
+/**
+ * The Canton-side cause: Canton gave no answer to the Advance (the attempt's outcome is `unknown`) and the command was then settled as `not committed` (`resolved_outcome`), or the attempt was cancelled
+ * (`outcome` `cancelled`, "an earlier block did not commit") for an attempt (`depends_on_seq`, `d`) that was undone so. The attempt that was the cause: `a` itself, or `d`.
+ */
+const CANTON_ROOT = "(case when a.outcome = 'unknown' and a.resolved_outcome = 'not committed' then a.attempt_id when a.outcome = 'cancelled' and d.outcome = 'unknown' and d.resolved_outcome = 'not committed' then d.attempt_id end)";
+const CANTON_SIDE = `(${CANTON_ROOT} is not null and not (${AT_STOP}) and not ${TAKEN_BACK})`;
 const whole = (v: unknown): number | null => (v === null || v === undefined ? null : Math.round(Number(v)));
 
 /** Reads the four measures from the lifecycle tables, against the clock `nowMs`. */
 export async function measureSoft(pool: Pool, nowMs: number): Promise<SoftMeasures> {
   const at = "to_timestamp($1 / 1000.0)";
-  const [undone, times, rerun] = await Promise.all([
-    // Built (it has a hash), with transactions, and neither answered as committed, nor settled as committed, nor seen final: a block still in flight is left out until it has had time to settle.
+  // Built (it has a hash), with transactions, and neither answered as committed, nor settled as committed, nor seen final: a block still in flight is left out until it has had time to settle.
+  const undoneFrom = `from block_attempts a left join producer_runs r on r.run_id = a.run_id left join block_attempts d on d.run_id = a.run_id and d.attempt_seq = a.depends_on_seq
+        where a.tx_count > 0 and a.block_hash is not null and a.cut_at > ${at} - $2 * interval '1 millisecond' and a.cut_at < ${at} - $3 * interval '1 millisecond'
+          and a.outcome is distinct from 'committed' and a.resolved_outcome is distinct from 'committed' and a.final_seen_at is null`;
+  const [undone, events, times, rerun] = await Promise.all([
     // One dropped when its producer run stopped cleanly (no answer, or settled as restarted, in a run that ended 'stopped') is counted apart: a deploy or a reclaim does it, and nothing is wrong.
     // So is one dropped for a held deposit its sender took back before the block's Advance (hold mode lets the depositor do that), which the builder's own line says; a block at a stop is counted once.
+    // And so is one undone because Canton gave no answer to the Advance (outcome unknown, settled as not committed), or cancelled for such a block: information, with its event named by the next query.
     pool.query(
       `select count(*) as n, min(a.number) as first,
-              count(*) filter (where ${AT_STOP}) as at_stop, count(*) filter (where ${TAKEN_BACK} and not (${AT_STOP})) as taken_back,
-              min(a.number) filter (where not (${AT_STOP}) and not ${TAKEN_BACK}) as first_unplanned
-         from block_attempts a left join producer_runs r on r.run_id = a.run_id left join block_attempts d on d.run_id = a.run_id and d.attempt_seq = a.depends_on_seq
-        where a.tx_count > 0 and a.block_hash is not null and a.cut_at > ${at} - $2 * interval '1 millisecond' and a.cut_at < ${at} - $3 * interval '1 millisecond'
-          and a.outcome is distinct from 'committed' and a.resolved_outcome is distinct from 'committed' and a.final_seen_at is null`, [nowMs, SOFT_DAY_MS, SOFT_SETTLE_MS]),
+              count(*) filter (where ${AT_STOP}) as at_stop, count(*) filter (where ${TAKEN_BACK} and not (${AT_STOP})) as taken_back, count(*) filter (where ${CANTON_SIDE}) as canton_side,
+              min(a.number) filter (where not (${AT_STOP}) and not ${TAKEN_BACK} and ${CANTON_ROOT} is null) as first_unplanned
+         ${undoneFrom}`, [nowMs, SOFT_DAY_MS, SOFT_SETTLE_MS]),
+    // The events of those blocks: one per attempt that was the cause (a failed Advance), with the blocks it undid, when it was sent, how long Canton took to give up on it, and how many of the transactions of
+    // those blocks are not final yet (a transaction its sender replaced is not waited for), and how many the builder said were lost.
+    pool.query(
+      `select ro.attempt_id as root, e.blocks, coalesce(ro.submitted_at, ro.cut_at) as event_at, extract(epoch from (ro.answered_at - ro.submitted_at)) as answer_seconds,
+              (select count(distinct x.tx_hash) from attempt_transactions x left join tx_lifecycle l on l.tx_hash = x.tx_hash
+                where x.attempt_id = any(e.ids) and x.left_out_reason is null and coalesce(l.state, '') not in ('final', 'replaced', 'lost')) as not_final,
+              (select count(distinct x.tx_hash) from attempt_transactions x join tx_lifecycle l on l.tx_hash = x.tx_hash
+                where x.attempt_id = any(e.ids) and x.left_out_reason is null and l.state = 'lost') as lost
+         from (select c.root, count(*) as blocks, array_agg(c.id) as ids
+                 from (select ${CANTON_ROOT} as root, a.attempt_id as id ${undoneFrom} and ${CANTON_SIDE}) c group by c.root) e
+         join block_attempts ro on ro.attempt_id = e.root
+        order by event_at, root`, [nowMs, SOFT_DAY_MS, SOFT_SETTLE_MS]),
     // The time of the attempt that committed the transaction, as the transaction's lifecycle shows it (committedAt - includedAt), for what became final in the last hour.
     pool.query(
       `select count(*) as n,
@@ -87,10 +167,12 @@ export async function measureSoft(pool: Pool, nowMs: number): Promise<SoftMeasur
         where l.attempts > 1 and t.status = 0 and l.final_at > ${at} - $2 * interval '1 millisecond' and l.final_at <= ${at}`, [nowMs, SOFT_DAY_MS]),
   ]);
   const u = undone.rows[0], t = times.rows[0], r = rerun.rows[0];
+  const undoEvents = events.rows.map((e) => ({ at: (e.event_at as Date).getTime(), blocks: Number(e.blocks), answerSeconds: e.answer_seconds === null ? null : Number(e.answer_seconds), notFinal: Number(e.not_final), lost: Number(e.lost) }));
   return {
     undone: { count: Number(u.n), first: u.first === null ? null : Number(u.first), atStop: Number(u.at_stop), takenBack: Number(u.taken_back), firstUnplanned: u.first_unplanned === null ? null : Number(u.first_unplanned) },
     confirm: { count: Number(t.n), p50Ms: whole(t.p50), p99Ms: whole(t.p99) },
     sent: { p99Ms: whole(t.sent_p99) },
     rerunFailed: { count: Number(r.n), first: r.first === null ? null : `0x${(r.first as Buffer).toString("hex")}` },
+    cantonSide: { blocks: Number(u.canton_side), events: undoEvents },
   };
 }

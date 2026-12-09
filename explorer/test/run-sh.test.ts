@@ -94,10 +94,11 @@ describe.skipIf(!HAS_BASH)("explorer/run.sh start", () => {
   });
 
   it("passes the limits of the soft-confirmation row to the indexer, and only when they are set", () => {
-    const cmd = indexerCommand({ SOFT_UNDONE_BLOCKS_PER_DAY: "3", SOFT_CONFIRM_P99_MS: "45000", SOFT_RERUN_FAILED_PER_DAY: "1" }).cmd;
+    const cmd = indexerCommand({ SOFT_UNDONE_BLOCKS_PER_DAY: "3", SOFT_CONFIRM_P99_MS: "45000", SOFT_RERUN_FAILED_PER_DAY: "1", SOFT_UNDO_EVENTS_PER_HOUR: "5" }).cmd;
     expect(cmd).toContain(" -e SOFT_UNDONE_BLOCKS_PER_DAY=3");
     expect(cmd).toContain(" -e SOFT_CONFIRM_P99_MS=45000");
     expect(cmd).toContain(" -e SOFT_RERUN_FAILED_PER_DAY=1");
+    expect(cmd).toContain(" -e SOFT_UNDO_EVENTS_PER_HOUR=5");
     expect(indexerCommand().cmd).not.toContain("SOFT_");
     expect(start({ SOFT_CONFIRM_P99_MS: "45000" })).not.toContain("SOFT_");
   });
