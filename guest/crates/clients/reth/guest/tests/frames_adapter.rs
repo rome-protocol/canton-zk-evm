@@ -634,3 +634,33 @@ fn a_deploy_frame_creates_the_sender_and_the_transaction_runs_with_nonce_0() {
     // The deploy gave the account nonce 1; APPROVE raised it to 2: the next transaction's nonce.
     assert_eq!(c.nonce(sender), 2);
 }
+
+// ---- AR39: the accounts created in the transaction span all its frames ----
+
+fn exists(c: &mut Chain, a: Address) -> bool {
+    use revm::Database;
+    c.db.basic(a).unwrap().is_some_and(|i| i.nonce != 0 || !i.balance.is_zero() || i.code_hash != revm::primitives::KECCAK_EMPTY)
+}
+
+#[test]
+fn a_contract_created_in_one_frame_and_destroyed_in_a_later_one_is_deleted_but_an_older_one_is_not() {
+    let mut c = plain_chain();
+    let factory = Asm::new().op(0x36).p1(0).p1(0).op(0x37).p1(0).op(0x36).p1(0).p1(0).op(0xf5).op(POP).op(STOP).code();
+    c.account(addr(0x80), 1, 0, &factory);
+    // The contract: SELFDESTRUCT to 0xee.
+    let runtime = Asm::new().p1(0xee).op(SELFDESTRUCT).code();
+    let init = initcode(&runtime);
+    let young = addr(0x80).create2(alloy_primitives::B256::ZERO, alloy_primitives::keccak256(&init));
+    // An older one: in the state before the transaction.
+    c.account(addr(0x81), 1, 5, &runtime);
+    let t = tx(vec![
+        F::new(Mode::Default, 0, Some(addr(0x80)), 200_000, &init), // creates `young`
+        F::call_to(young, 50_000),
+        F::call(addr(0x81), 50_000),
+    ]);
+    c.run(&t).unwrap();
+    assert!(!exists(&mut c, young), "created in this transaction, in an earlier frame: EIP-6780 lets it go");
+    assert!(exists(&mut c, addr(0x81)), "created before: it stays, and its balance has moved");
+    assert_eq!(c.balance(addr(0x81)), U256::ZERO);
+    assert_eq!(c.balance(addr(0xee)), U256::from(5));
+}

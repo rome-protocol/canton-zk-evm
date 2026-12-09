@@ -172,6 +172,11 @@ impl F {
         Self::new(Mode::Sender, 0, Some(target), exec, &[])
     }
 
+    /// The same, by any address.
+    pub fn call_to(target: Address, exec: u64) -> Self {
+        Self::call(target, exec)
+    }
+
     pub fn with_value(mut self, v: u64) -> Self {
         self.value = v;
         self
