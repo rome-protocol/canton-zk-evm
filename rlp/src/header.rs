@@ -19,7 +19,7 @@ pub struct Block {
 }
 
 /// Why a header and its transactions are refused.
-pub enum Refusal {
+pub enum Refused {
     /// The header does not hash to the proven block hash.
     NotTheHash,
     /// The header is not a canonical list of at least 15 items of the shapes a header has.
@@ -57,17 +57,17 @@ fn number(b: &[u8], item: Item) -> Option<u64> {
     Some(n)
 }
 
-fn word_or(b: &[u8], item: Item) -> Result<[u8; 32], Refusal> {
+fn word_or(b: &[u8], item: Item) -> Result<[u8; 32], Refused> {
     match word(b, item) {
         Some(w) => Ok(w),
-        None => Err(Refusal::Malformed),
+        None => Err(Refused::Malformed),
     }
 }
 
-fn number_or(b: &[u8], item: Item) -> Result<u64, Refusal> {
+fn number_or(b: &[u8], item: Item) -> Result<u64, Refused> {
     match number(b, item) {
         Some(n) => Ok(n),
-        None => Err(Refusal::Malformed),
+        None => Err(Refused::Malformed),
     }
 }
 
@@ -75,33 +75,33 @@ fn number_or(b: &[u8], item: Item) -> Result<u64, Refusal> {
 /// block's transaction list (the list as it sits in the block's own encoding, or nothing for no
 /// transactions) whose root is the header's. The header and the transaction list must both be
 /// written in canonical RLP; otherwise they are refused.
-pub fn check<K: Keccak>(hash: &[u8; 32], hdr: &[u8], txs: &[u8]) -> Result<Block, Refusal> {
+pub fn check<K: Keccak>(hash: &[u8; 32], hdr: &[u8], txs: &[u8]) -> Result<Block, Refused> {
     if !rlp::same(&K::keccak(hdr), hash) {
-        return Err(Refusal::NotTheHash);
+        return Err(Refused::NotTheHash);
     }
     // The header must be written in the one canonical way: read again and written again, it has
     // to come out as the same bytes.
     if !rlp::is_canonical(hdr) {
-        return Err(Refusal::Malformed);
+        return Err(Refused::Malformed);
     }
     let items = match rlp::list(hdr) {
-        None => return Err(Refusal::Malformed),
+        None => return Err(Refused::Malformed),
         Some(items) => items,
     };
     if items.len() < 15 {
-        return Err(Refusal::Malformed);
+        return Err(Refused::Malformed);
     }
     // parent, ommers, coinbase, state root, transactions root, receipts root, bloom, difficulty,
     // number, gas limit, gas used, timestamp, ... and from Shanghai on, the withdrawals root at 16
     let ommers = word_or(hdr, items[1])?;
     let tx_root = word_or(hdr, items[4])?;
     if !rlp::same(&ommers, &K::keccak(&[0xc0])) {
-        return Err(Refusal::Ommers);
+        return Err(Refused::Ommers);
     }
     if items.len() > 16 {
         let withdrawals = word_or(hdr, items[16])?;
         if !rlp::same(&withdrawals, &K::keccak(&[0x80])) {
-            return Err(Refusal::Withdrawals);
+            return Err(Refused::Withdrawals);
         }
     }
     let parent = word_or(hdr, items[0])?;
@@ -117,12 +117,12 @@ pub fn check<K: Keccak>(hash: &[u8; 32], hdr: &[u8], txs: &[u8]) -> Result<Block
         Vec::new()
     } else {
         match rlp::list(txs) {
-            None => return Err(Refusal::Transactions),
+            None => return Err(Refused::Transactions),
             Some(l) => l,
         }
     };
     if !txs.is_empty() && list.is_empty() {
-        return Err(Refusal::Transactions);
+        return Err(Refused::Transactions);
     }
     // A typed transaction sits in the list as a byte string holding its encoding; an old-style one
     // as a list. The trie holds the string's contents and the list's own encoding. An old-style one
@@ -157,13 +157,13 @@ pub fn check<K: Keccak>(hash: &[u8; 32], hdr: &[u8], txs: &[u8]) -> Result<Block
         i += 1;
     }
     if !ok {
-        return Err(Refusal::Transactions);
+        return Err(Refused::Transactions);
     }
     if !txs.is_empty() && !rlp::same(&rlp::list_of(&again), txs) {
-        return Err(Refusal::Transactions);
+        return Err(Refused::Transactions);
     }
     if !rlp::same(&ordered_root::<K>(txs, &values), &tx_root) {
-        return Err(Refusal::Transactions);
+        return Err(Refused::Transactions);
     }
     Ok(Block {
         parent,

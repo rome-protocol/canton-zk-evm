@@ -121,22 +121,22 @@ def header.number
     Source: 'src/header.rs', lines 60:0-65:1 -/
 def header.word_or
   (b : Slice Std.U8) (item : rlp.Item) :
-  Result (core.result.Result (Array Std.U8 32#usize) header.Refusal)
+  Result (core.result.Result (Array Std.U8 32#usize) header.Refused)
   := do
   let o ← header.word b item
   match o with
-  | none => ok (core.result.Result.Err header.Refusal.Malformed)
+  | none => ok (core.result.Result.Err header.Refused.Malformed)
   | some w => ok (core.result.Result.Ok w)
 
 /-- [zk_rlp::header::number_or]:
     Source: 'src/header.rs', lines 67:0-72:1 -/
 def header.number_or
   (b : Slice Std.U8) (item : rlp.Item) :
-  Result (core.result.Result Std.U64 header.Refusal)
+  Result (core.result.Result Std.U64 header.Refused)
   := do
   let o ← header.number b item
   match o with
-  | none => ok (core.result.Result.Err header.Refusal.Malformed)
+  | none => ok (core.result.Result.Err header.Refused.Malformed)
   | some n => ok (core.result.Result.Ok n)
 
 /-- [zk_rlp::trie::nibble_of]:
@@ -1709,7 +1709,7 @@ def header.check_loop7
 def header.check
   {K : Type _} (KeccakInst : Keccak K) (hash : Array Std.U8 32#usize)
   (hdr : Slice Std.U8) (txs : Slice Std.U8) :
-  Result (core.result.Result header.Block header.Refusal)
+  Result (core.result.Result header.Block header.Refused)
   := do
   let a ← KeccakInst.keccak hdr
   let s ← lift (Array.to_slice a)
@@ -1722,11 +1722,11 @@ def header.check
     then
       let o ← rlp.list hdr
       match o with
-      | none => ok (core.result.Result.Err header.Refusal.Malformed)
+      | none => ok (core.result.Result.Err header.Refused.Malformed)
       | some items =>
         let i := alloc.vec.Vec.len items
         if i < 15#usize
-        then ok (core.result.Result.Err header.Refusal.Malformed)
+        then ok (core.result.Result.Err header.Refused.Malformed)
         else
           let i1 ←
             alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
@@ -1861,7 +1861,7 @@ def header.check
                                               })
                                           else
                                             ok (core.result.Result.Err
-                                              header.Refusal.Transactions)
+                                              header.Refused.Transactions)
                                         else
                                           let s8 := alloc.vec.Vec.deref again
                                           let v ← rlp.list_of s8
@@ -1893,13 +1893,13 @@ def header.check
                                                 })
                                             else
                                               ok (core.result.Result.Err
-                                                header.Refusal.Transactions)
+                                                header.Refused.Transactions)
                                           else
                                             ok (core.result.Result.Err
-                                              header.Refusal.Transactions)
+                                              header.Refused.Transactions)
                                       else
                                         ok (core.result.Result.Err
-                                          header.Refusal.Transactions)
+                                          header.Refused.Transactions)
                                     else
                                       let b5 ←
                                         alloc.vec.Vec.is_empty
@@ -1907,7 +1907,7 @@ def header.check
                                       if b5
                                       then
                                         ok (core.result.Result.Err
-                                          header.Refusal.Transactions)
+                                          header.Refused.Transactions)
                                       else
                                         let (values, again, ok1) ←
                                           header.check_loop1 txs
@@ -1944,7 +1944,7 @@ def header.check
                                                 })
                                             else
                                               ok (core.result.Result.Err
-                                                header.Refusal.Transactions)
+                                                header.Refused.Transactions)
                                           else
                                             let s8 := alloc.vec.Vec.deref again
                                             let v ← rlp.list_of s8
@@ -1976,19 +1976,19 @@ def header.check
                                                   })
                                               else
                                                 ok (core.result.Result.Err
-                                                  header.Refusal.Transactions)
+                                                  header.Refused.Transactions)
                                             else
                                               ok (core.result.Result.Err
-                                                header.Refusal.Transactions)
+                                                header.Refused.Transactions)
                                         else
                                           ok (core.result.Result.Err
-                                            header.Refusal.Transactions)
+                                            header.Refused.Transactions)
                                   else
                                     let o1 ← rlp.list txs
                                     match o1 with
                                     | none =>
                                       ok (core.result.Result.Err
-                                        header.Refusal.Transactions)
+                                        header.Refused.Transactions)
                                     | some l =>
                                       if b4
                                       then
@@ -2026,7 +2026,7 @@ def header.check
                                                 })
                                             else
                                               ok (core.result.Result.Err
-                                                header.Refusal.Transactions)
+                                                header.Refused.Transactions)
                                           else
                                             let s8 := alloc.vec.Vec.deref again
                                             let v ← rlp.list_of s8
@@ -2058,19 +2058,19 @@ def header.check
                                                   })
                                               else
                                                 ok (core.result.Result.Err
-                                                  header.Refusal.Transactions)
+                                                  header.Refused.Transactions)
                                             else
                                               ok (core.result.Result.Err
-                                                header.Refusal.Transactions)
+                                                header.Refused.Transactions)
                                         else
                                           ok (core.result.Result.Err
-                                            header.Refusal.Transactions)
+                                            header.Refused.Transactions)
                                       else
                                         let b5 ← alloc.vec.Vec.is_empty l
                                         if b5
                                         then
                                           ok (core.result.Result.Err
-                                            header.Refusal.Transactions)
+                                            header.Refused.Transactions)
                                         else
                                           let (values, again, ok1) ←
                                             header.check_loop3 txs l
@@ -2107,7 +2107,7 @@ def header.check
                                                   })
                                               else
                                                 ok (core.result.Result.Err
-                                                  header.Refusal.Transactions)
+                                                  header.Refused.Transactions)
                                             else
                                               let s8 :=
                                                 alloc.vec.Vec.deref again
@@ -2140,44 +2140,44 @@ def header.check
                                                     })
                                                 else
                                                   ok (core.result.Result.Err
-                                                    header.Refusal.Transactions)
+                                                    header.Refused.Transactions)
                                               else
                                                 ok (core.result.Result.Err
-                                                  header.Refusal.Transactions)
+                                                  header.Refused.Transactions)
                                           else
                                             ok (core.result.Result.Err
-                                              header.Refusal.Transactions)
+                                              header.Refused.Transactions)
                                 | core.ops.control_flow.ControlFlow.Break
                                   residual =>
                                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                                     header.Block (core.convert.FromSame
-                                    header.Refusal) residual
+                                    header.Refused) residual
                               | core.ops.control_flow.ControlFlow.Break
                                 residual =>
                                 core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                                   header.Block (core.convert.FromSame
-                                  header.Refusal) residual
+                                  header.Refused) residual
                             | core.ops.control_flow.ControlFlow.Break residual
                               =>
                               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                                 header.Block (core.convert.FromSame
-                                header.Refusal) residual
+                                header.Refused) residual
                           | core.ops.control_flow.ControlFlow.Break residual =>
                             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                               header.Block (core.convert.FromSame
-                              header.Refusal) residual
+                              header.Refused) residual
                         | core.ops.control_flow.ControlFlow.Break residual =>
                           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                            header.Block (core.convert.FromSame header.Refusal)
+                            header.Block (core.convert.FromSame header.Refused)
                             residual
                       | core.ops.control_flow.ControlFlow.Break residual =>
                         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                          header.Block (core.convert.FromSame header.Refusal)
+                          header.Block (core.convert.FromSame header.Refused)
                           residual
-                    else ok (core.result.Result.Err header.Refusal.Withdrawals)
+                    else ok (core.result.Result.Err header.Refused.Withdrawals)
                   | core.ops.control_flow.ControlFlow.Break residual =>
                     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                      header.Block (core.convert.FromSame header.Refusal)
+                      header.Block (core.convert.FromSame header.Refused)
                       residual
                 else
                   let i4 ←
@@ -2265,7 +2265,7 @@ def header.check
                                           })
                                       else
                                         ok (core.result.Result.Err
-                                          header.Refusal.Transactions)
+                                          header.Refused.Transactions)
                                     else
                                       let s5 := alloc.vec.Vec.deref again
                                       let v ← rlp.list_of s5
@@ -2294,13 +2294,13 @@ def header.check
                                             })
                                         else
                                           ok (core.result.Result.Err
-                                            header.Refusal.Transactions)
+                                            header.Refused.Transactions)
                                       else
                                         ok (core.result.Result.Err
-                                          header.Refusal.Transactions)
+                                          header.Refused.Transactions)
                                   else
                                     ok (core.result.Result.Err
-                                      header.Refusal.Transactions)
+                                      header.Refused.Transactions)
                                 else
                                   let b4 ←
                                     alloc.vec.Vec.is_empty (alloc.vec.Vec.new
@@ -2308,7 +2308,7 @@ def header.check
                                   if b4
                                   then
                                     ok (core.result.Result.Err
-                                      header.Refusal.Transactions)
+                                      header.Refused.Transactions)
                                   else
                                     let (values, again, ok1) ←
                                       header.check_loop5 txs (alloc.vec.Vec.new
@@ -2340,7 +2340,7 @@ def header.check
                                             })
                                         else
                                           ok (core.result.Result.Err
-                                            header.Refusal.Transactions)
+                                            header.Refused.Transactions)
                                       else
                                         let s5 := alloc.vec.Vec.deref again
                                         let v ← rlp.list_of s5
@@ -2369,19 +2369,19 @@ def header.check
                                               })
                                           else
                                             ok (core.result.Result.Err
-                                              header.Refusal.Transactions)
+                                              header.Refused.Transactions)
                                         else
                                           ok (core.result.Result.Err
-                                            header.Refusal.Transactions)
+                                            header.Refused.Transactions)
                                     else
                                       ok (core.result.Result.Err
-                                        header.Refusal.Transactions)
+                                        header.Refused.Transactions)
                               else
                                 let o1 ← rlp.list txs
                                 match o1 with
                                 | none =>
                                   ok (core.result.Result.Err
-                                    header.Refusal.Transactions)
+                                    header.Refused.Transactions)
                                 | some l =>
                                   if b3
                                   then
@@ -2415,7 +2415,7 @@ def header.check
                                             })
                                         else
                                           ok (core.result.Result.Err
-                                            header.Refusal.Transactions)
+                                            header.Refused.Transactions)
                                       else
                                         let s5 := alloc.vec.Vec.deref again
                                         let v ← rlp.list_of s5
@@ -2444,19 +2444,19 @@ def header.check
                                               })
                                           else
                                             ok (core.result.Result.Err
-                                              header.Refusal.Transactions)
+                                              header.Refused.Transactions)
                                         else
                                           ok (core.result.Result.Err
-                                            header.Refusal.Transactions)
+                                            header.Refused.Transactions)
                                     else
                                       ok (core.result.Result.Err
-                                        header.Refusal.Transactions)
+                                        header.Refused.Transactions)
                                   else
                                     let b4 ← alloc.vec.Vec.is_empty l
                                     if b4
                                     then
                                       ok (core.result.Result.Err
-                                        header.Refusal.Transactions)
+                                        header.Refused.Transactions)
                                     else
                                       let (values, again, ok1) ←
                                         header.check_loop7 txs l
@@ -2490,7 +2490,7 @@ def header.check
                                               })
                                           else
                                             ok (core.result.Result.Err
-                                              header.Refusal.Transactions)
+                                              header.Refused.Transactions)
                                         else
                                           let s5 := alloc.vec.Vec.deref again
                                           let v ← rlp.list_of s5
@@ -2521,47 +2521,47 @@ def header.check
                                                 })
                                             else
                                               ok (core.result.Result.Err
-                                                header.Refusal.Transactions)
+                                                header.Refused.Transactions)
                                           else
                                             ok (core.result.Result.Err
-                                              header.Refusal.Transactions)
+                                              header.Refused.Transactions)
                                       else
                                         ok (core.result.Result.Err
-                                          header.Refusal.Transactions)
+                                          header.Refused.Transactions)
                             | core.ops.control_flow.ControlFlow.Break residual
                               =>
                               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                                 header.Block (core.convert.FromSame
-                                header.Refusal) residual
+                                header.Refused) residual
                           | core.ops.control_flow.ControlFlow.Break residual =>
                             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                               header.Block (core.convert.FromSame
-                              header.Refusal) residual
+                              header.Refused) residual
                         | core.ops.control_flow.ControlFlow.Break residual =>
                           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                            header.Block (core.convert.FromSame header.Refusal)
+                            header.Block (core.convert.FromSame header.Refused)
                             residual
                       | core.ops.control_flow.ControlFlow.Break residual =>
                         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                          header.Block (core.convert.FromSame header.Refusal)
+                          header.Block (core.convert.FromSame header.Refused)
                           residual
                     | core.ops.control_flow.ControlFlow.Break residual =>
                       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        header.Block (core.convert.FromSame header.Refusal)
+                        header.Block (core.convert.FromSame header.Refused)
                         residual
                   | core.ops.control_flow.ControlFlow.Break residual =>
                     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                      header.Block (core.convert.FromSame header.Refusal)
+                      header.Block (core.convert.FromSame header.Refused)
                       residual
-              else ok (core.result.Result.Err header.Refusal.Ommers)
+              else ok (core.result.Result.Err header.Refused.Ommers)
             | core.ops.control_flow.ControlFlow.Break residual =>
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                header.Block (core.convert.FromSame header.Refusal) residual
+                header.Block (core.convert.FromSame header.Refused) residual
           | core.ops.control_flow.ControlFlow.Break residual =>
             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-              header.Block (core.convert.FromSame header.Refusal) residual
-    else ok (core.result.Result.Err header.Refusal.Malformed)
-  else ok (core.result.Result.Err header.Refusal.NotTheHash)
+              header.Block (core.convert.FromSame header.Refused) residual
+    else ok (core.result.Result.Err header.Refused.Malformed)
+  else ok (core.result.Result.Err header.Refused.NotTheHash)
 
 /-- [zk_rlp::rlp::{impl core::clone::Clone for zk_rlp::rlp::Item}::clone]:
     Source: 'src/rlp.rs', lines 15:9-15:14

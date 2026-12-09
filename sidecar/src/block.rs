@@ -6,7 +6,7 @@
 //! from `sha3`; this file gives its refusals their texts.
 
 use crate::Sha3;
-use zk_rlp::header::Refusal;
+use zk_rlp::header::Refused;
 
 /// What `verify` reads from a checked header.
 #[derive(Debug)]
@@ -35,11 +35,11 @@ pub fn check(hash: &[u8; 32], header: &[u8], txs: &[u8]) -> Result<Block, &'stat
             gas_used: b.gas_used,
             tx_count: b.tx_count,
         }),
-        Err(Refusal::NotTheHash) => Err("the header does not hash to the proven block hash"),
-        Err(Refusal::Malformed) => Err("the header is malformed"),
-        Err(Refusal::Ommers) => Err("the block has ommers"),
-        Err(Refusal::Withdrawals) => Err("the block has withdrawals"),
-        Err(Refusal::Transactions) => {
+        Err(Refused::NotTheHash) => Err("the header does not hash to the proven block hash"),
+        Err(Refused::Malformed) => Err("the header is malformed"),
+        Err(Refused::Ommers) => Err("the block has ommers"),
+        Err(Refused::Withdrawals) => Err("the block has withdrawals"),
+        Err(Refused::Transactions) => {
             Err("the transactions do not match the header's transactions root")
         }
     }

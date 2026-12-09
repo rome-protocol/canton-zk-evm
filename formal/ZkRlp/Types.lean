@@ -32,16 +32,16 @@ structure header.Block where
   gas_used : Std.U64
   tx_count : Std.Usize
 
-/-- [zk_rlp::header::Refusal]
+/-- [zk_rlp::header::Refused]
     Source: 'src/header.rs', lines 22:0-33:1
     Visibility: public -/
 @[discriminant isize]
-inductive header.Refusal where
-| NotTheHash : header.Refusal
-| Malformed : header.Refusal
-| Ommers : header.Refusal
-| Withdrawals : header.Refusal
-| Transactions : header.Refusal
+inductive header.Refused where
+| NotTheHash : header.Refused
+| Malformed : header.Refused
+| Ommers : header.Refused
+| Withdrawals : header.Refused
+| Transactions : header.Refused
 
 /-- [zk_rlp::rlp::Item]
     Source: 'src/rlp.rs', lines 16:0-21:1
