@@ -206,7 +206,7 @@ fn approve_op<DB: Database>(c: Ictx<'_, DB>) {
 }
 
 /// The balance of the frame's resolved target, and whether the sender is dead (EIP-161: no code, nonce 0, balance 0).
-pub fn approve_facts<J: JournalTr>(journal: &mut J, resolved: Address, sender: Address) -> Result<(U256, bool), <J::Database as Database>::Error> {
+pub fn approve_facts<J: JournalTr>(journal: &mut J, resolved: Address, sender: Address) -> Result<(U256, bool), <J::Database as revm::context_interface::Database>::Error> {
     let payer_balance = journal.load_account(resolved)?.data.info.balance;
     let s = journal.load_account_with_code(sender)?.data;
     let dead = is_dead(s.info.nonce, &to_core(s.info.balance), !s.info.is_empty_code_hash());
@@ -222,7 +222,7 @@ pub fn apply_grant<J: JournalTr>(
     max_cost: U256,
     increment_sender_nonce: bool,
     collect_max_cost: bool,
-) -> Result<(), <J::Database as Database>::Error> {
+) -> Result<(), <J::Database as revm::context_interface::Database>::Error> {
     if increment_sender_nonce {
         let mut acct = journal.load_account_mut(sender)?.data;
         acct.bump_nonce();

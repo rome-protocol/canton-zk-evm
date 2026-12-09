@@ -21,7 +21,6 @@ use revm::context::TxEnv;
 use alloy_rlp::{BufMut, Decodable, Encodable};
 use ostia_frames::{decode, tx_hash, Error as RuleError, FRAME_TX_TYPE};
 use reth_ethereum_primitives::TransactionSigned;
-use stateless_reth::StatelessSender as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// The keccak the core crate is given: `alloy-primitives`' `keccak256`, which is ZisK's accelerator in the guest

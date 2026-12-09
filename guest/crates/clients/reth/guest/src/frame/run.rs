@@ -271,7 +271,7 @@ impl<DB: Database, I> OstiaEvm<DB, I> {
         }
         let cp = self.inner.ctx.journaled_state.checkpoint();
         let logs_before = self.inner.ctx.journaled_state.logs().len();
-        let (ok, gas_used, refund) = self.dispatch(tx, i, rules, sender)?;
+        let (ok, gas_used, refund) = self.dispatch(tx, i, rules)?;
         let journal = &mut self.inner.ctx.journaled_state;
         let logs = if ok { journal.logs()[logs_before..].to_vec() } else { Vec::new() };
         if ok {
@@ -283,7 +283,7 @@ impl<DB: Database, I> OstiaEvm<DB, I> {
     }
 
     /// The frame's execution: whether it held, the execution gas it used, and the refund it earned.
-    fn dispatch(&mut self, tx: &FrameTx<'_>, i: usize, rules: &Rules, sender: Address) -> Result<(bool, u64, i64), EVMError<DB::Error>> {
+    fn dispatch(&mut self, tx: &FrameTx<'_>, i: usize, rules: &Rules) -> Result<(bool, u64, i64), EVMError<DB::Error>> {
         let f = tx.frames()[i];
         let target = Address::from(tx.resolved_target(i));
         let limit = f.exec_limit;
