@@ -189,7 +189,7 @@ theorem shared_outer_spec (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (idxs : 
           try simp only [WP.spec_ok]
           have hat : agreeAt keys (idxs.val.map (·.val)) i1.val depth.val sh.val = true :=
             hiff.mpr ((hagree1.mp hg1).2)
-          refine ⟨⟨by omega, ?_, by simp⟩, by simp; omega⟩
+          refine ⟨by omega, ?_, by simp, by first | omega | (simp <;> omega)⟩
           intro t ht
           by_cases htl : t < sh.val
           · exact hag t htl
@@ -198,7 +198,7 @@ theorem shared_outer_spec (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (idxs : 
         · have hg1f : agree1 = false := by simpa using hg1
           simp only [hg1f, Bool.false_eq_true, if_false]
           try simp only [WP.spec_ok]
-          refine ⟨⟨by omega, hag, fun _ => ⟨by omega, ?_⟩⟩, by simp; omega⟩
+          refine ⟨by omega, hag, fun _ => ⟨by omega, ?_⟩, by first | omega | (simp <;> omega)⟩
           by_contra hcon
           have hat : agreeAt keys (idxs.val.map (·.val)) i1.val depth.val sh.val = true := by simpa using hcon
           exact hg1 (hagree1.mpr ⟨rfl, hiff.mp hat⟩)
