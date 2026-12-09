@@ -1,6 +1,6 @@
 [package]
 name = "ostia-mldsa-fuzz"
-description = "Fuzz target of the ML-DSA precompile core: key, signature and message of any bytes, for both parameter sets, never a panic."
+description = "Fuzz target of the ML-DSA precompile core: key, signature and message of any bytes, for the three parameter sets, never a panic."
 version = "0.0.0"
 edition = "2021"
 license = "Apache-2.0"

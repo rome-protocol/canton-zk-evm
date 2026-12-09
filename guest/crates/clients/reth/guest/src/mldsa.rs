@@ -1,8 +1,9 @@
-//! The ML-DSA precompiles (0x12 ML-DSA-44, 0x13 ML-DSA-65) for the block guest.
+//! The ML-DSA precompiles (0x12 ML-DSA-44, 0x13 ML-DSA-65, 0x14 ML-DSA-87) for the block guest.
 //!
-//! canton-zk-evm change: an EVM factory that wraps the stock one and, in every EVM built for a block whose
-//! time is at or after the chain's `ostiaMlDsa.time`, adds the two precompiles. Before that time, or with no
-//! `ostiaMlDsa` setting, the EVM is exactly the stock one (0x12 and 0x13 are plain, cold accounts), as in the node.
+//! canton-zk-evm change: an EVM factory that wraps the stock one and, in every EVM built for a block, adds the
+//! precompiles that `ostia_mldsa::serves` says the block has: 0x12 and 0x13 from the chain's `ostiaMlDsa.time`, 0x14
+//! from its `time87`. An address that is not served, or any address with no `ostiaMlDsa` setting, is exactly the
+//! stock one (a plain, cold account), as in the node.
 //! Gas, output and the out-of-gas rule are all `ostia_mldsa::run`'s: nothing is decided here.
 
 use alloy_evm::{
@@ -11,7 +12,7 @@ use alloy_evm::{
     Database, Evm, EvmEnv, EvmFactory,
 };
 use alloy_primitives::{Address, Bytes};
-use ostia_mldsa::{Error, Settings, ADDR_MLDSA44, ADDR_MLDSA65};
+use ostia_mldsa::{Error, Settings, ADDR_MLDSA44, ADDR_MLDSA65, ADDR_MLDSA87};
 use revm::{
     context::BlockEnv,
     context_interface::result::EVMError,
@@ -28,18 +29,23 @@ pub fn call(addr: u8, s: &Settings, data: &[u8], gas: u64, reservoir: u64) -> Pr
     match ostia_mldsa::run(addr, s, data, gas) {
         Ok((used, word)) => Ok(PrecompileOutput::new(used, Bytes::copy_from_slice(&word), reservoir)),
         Err(Error::OutOfGas) => Ok(PrecompileOutput::halt(PrecompileHalt::OutOfGas, reservoir)),
-        // Only 0x12 and 0x13 are installed, so this cannot happen.
+        // Only the served addresses are installed, and a served address has its settings, so this cannot happen.
         Err(Error::UnknownAddress) => Err(PrecompileError::Fatal("ml-dsa: unknown address".into())),
     }
 }
 
 fn precompile(addr: u8, s: Settings) -> (Address, DynPrecompile) {
-    let id = PrecompileId::Custom(if addr == ADDR_MLDSA44 { "ostia-mldsa44" } else { "ostia-mldsa65" }.into());
+    let name = match addr {
+        ADDR_MLDSA44 => "ostia-mldsa44",
+        ADDR_MLDSA65 => "ostia-mldsa65",
+        _ => "ostia-mldsa87",
+    };
+    let id = PrecompileId::Custom(name.into());
     let f = move |input: PrecompileInput<'_>| call(addr, &s, input.data, input.gas, input.reservoir);
     (Address::with_last_byte(addr), DynPrecompile::new(id, f))
 }
 
-/// The stock Ethereum EVM factory plus 0x12 and 0x13 from the chain's `ostiaMlDsa.time`.
+/// The stock Ethereum EVM factory plus 0x12 and 0x13 from the chain's `ostiaMlDsa.time` and 0x14 from its `time87`.
 #[derive(Debug, Clone, Default)]
 pub struct OstiaGuestFactory {
     inner: EthEvmFactory,
@@ -52,9 +58,12 @@ impl OstiaGuestFactory {
     }
 
     fn extend<E: Evm<Precompiles = PrecompilesMap>>(&self, evm: &mut E, block_time: BlockTime) {
-        if let Some(s) = self.settings.filter(|s| ostia_mldsa::active(Some(s), block_time.0)) {
-            evm.precompiles_mut()
-                .extend_precompiles([precompile(ADDR_MLDSA44, s), precompile(ADDR_MLDSA65, s)]);
+        if let Some(s) = self.settings {
+            let served = [ADDR_MLDSA44, ADDR_MLDSA65, ADDR_MLDSA87]
+                .into_iter()
+                .filter(|addr| ostia_mldsa::serves(*addr, Some(&s), block_time.0))
+                .map(|addr| precompile(addr, s));
+            evm.precompiles_mut().extend_precompiles(served);
         }
     }
 }
@@ -102,10 +111,13 @@ impl EvmFactory for OstiaGuestFactory {
 mod tests {
     use super::*;
     use alloy_primitives::U256;
+    use ostia_mldsa::Level87;
     use revm::database_interface::EmptyDB;
 
     const T: u64 = 1_800_000_000;
-    const S: Settings = Settings { time: T, base44: 39_168, base65: 65_720, per_word: 42 };
+    const T87: u64 = T + 3_600;
+    const S: Settings = Settings { time: T, base44: 39_168, base65: 65_720, per_word: 42, l87: Some(Level87 { time87: T87, base87: 112_000 }) };
+    const NO87: Settings = Settings { l87: None, ..S };
 
     fn env_at(time: U256) -> EvmEnv {
         let mut env: EvmEnv = EvmEnv::default();
@@ -124,12 +136,33 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_added_before_the_time_and_both_are_from_it() {
+    fn nothing_is_added_before_the_time_the_first_two_are_from_it_and_0x14_from_time87() {
         let f = OstiaGuestFactory::new(Some(S));
         assert_eq!(present(&f, U256::from(T - 1)), (false, false, false, true));
         assert_eq!(present(&f, U256::from(T)), (true, true, false, true));
         assert_eq!(present(&f, U256::from(T + 1)), (true, true, false, true));
+        assert_eq!(present(&f, U256::from(T87 - 1)), (true, true, false, true));
+        assert_eq!(present(&f, U256::from(T87)), (true, true, true, true));
+        assert_eq!(present(&f, U256::from(T87 + 1)), (true, true, true, true));
+        assert_eq!(present(&f, U256::MAX), (true, true, true, true));
+    }
+
+    #[test]
+    fn without_time87_and_base87_0x14_is_never_added() {
+        let f = OstiaGuestFactory::new(Some(NO87));
+        assert_eq!(present(&f, U256::from(T - 1)), (false, false, false, true));
+        assert_eq!(present(&f, U256::from(T)), (true, true, false, true));
+        assert_eq!(present(&f, U256::from(T87)), (true, true, false, true));
         assert_eq!(present(&f, U256::MAX), (true, true, false, true));
+    }
+
+    #[test]
+    fn a_time87_before_the_time_starts_at_its_own_time() {
+        // The config reader refuses it; the factory follows `serves` and nothing else.
+        let early = Settings { l87: Some(Level87 { time87: 5, base87: 1 }), ..S };
+        let f = OstiaGuestFactory::new(Some(early));
+        assert_eq!(present(&f, U256::from(5)), (false, false, true, true));
+        assert_eq!(present(&f, U256::from(T)), (true, true, true, true));
     }
 
     #[test]
@@ -163,14 +196,17 @@ mod tests {
         let f = OstiaGuestFactory::new(Some(S));
         let evm = f.create_evm_with_inspector(EmptyDB::default(), env_at(U256::from(T)), NoOpInspector);
         assert!(evm.precompiles().get(&Address::with_last_byte(0x13)).is_some());
+        assert!(evm.precompiles().get(&Address::with_last_byte(0x14)).is_none());
+        let evm = f.create_evm_with_inspector(EmptyDB::default(), env_at(U256::from(T87)), NoOpInspector);
+        assert!(evm.precompiles().get(&Address::with_last_byte(0x14)).is_some());
         let evm = f.create_evm_with_inspector(EmptyDB::default(), env_at(U256::from(T - 1)), NoOpInspector);
         assert!(evm.precompiles().get(&Address::with_last_byte(0x13)).is_none());
     }
 
     #[test]
     fn the_call_is_the_crates_run() {
-        for (addr, base) in [(ADDR_MLDSA44, S.base44), (ADDR_MLDSA65, S.base65)] {
-            for len in [0usize, 100, 3732, 5261, 5262, 5261 + 32, 5261 + 33, 102_400 + 5261] {
+        for (addr, base) in [(ADDR_MLDSA44, S.base44), (ADDR_MLDSA65, S.base65), (ADDR_MLDSA87, 112_000)] {
+            for len in [0usize, 100, 3732, 5261, 5262, 5261 + 32, 5261 + 33, 7219, 7220, 7219 + 33, 102_400 + 7219] {
                 let data = vec![7u8; len];
                 let (used, word) = ostia_mldsa::run(addr, &S, &data, u64::MAX).unwrap();
                 assert_eq!(used, ostia_mldsa::gas(addr, &S, len));
@@ -187,7 +223,10 @@ mod tests {
 
     #[test]
     fn an_unknown_address_is_fatal_not_a_result() {
-        assert!(call(0x14, &S, &[], u64::MAX, 0).is_err());
+        assert!(call(0x15, &S, &[], u64::MAX, 0).is_err());
+        // 0x14 with no ML-DSA-87 in the settings is unknown too; with it, it answers
+        assert!(call(ADDR_MLDSA87, &NO87, &[], u64::MAX, 0).is_err());
+        assert!(call(ADDR_MLDSA87, &S, &[], u64::MAX, 0).is_ok());
     }
 
     const VECTORS: &str = include_str!("../../../../../mldsa/vectors/mldsa.json");
@@ -206,9 +245,16 @@ mod tests {
         assert_eq!(sha, pinned("MLDSA_VECTORS_SHA256"), "the vectors file is not the one PINS records");
         let doc: serde_json::Value = serde_json::from_str(VECTORS).unwrap();
         let get = |k: &str| doc["settings"][k].as_u64().unwrap();
-        let s = Settings { time: T, base44: get("base44"), base65: get("base65"), per_word: get("perWord") };
+        let s = Settings {
+            time: T,
+            base44: get("base44"),
+            base65: get("base65"),
+            per_word: get("perWord"),
+            l87: Some(Level87 { time87: T87, base87: get("base87") }),
+        };
         let vectors = doc["vectors"].as_array().unwrap();
-        assert!(vectors.len() > 40);
+        assert!(vectors.len() > 60);
+        assert!(vectors.iter().filter(|v| v["addr"] == "0x14").count() >= 20, "the file holds vectors for 0x14");
         let mut valid = 0;
         for (i, v) in vectors.iter().enumerate() {
             let addr = u8::from_str_radix(v["addr"].as_str().unwrap().trim_start_matches("0x"), 16).unwrap();
@@ -232,7 +278,14 @@ mod tests {
 
     fn row_settings(row: &serde_json::Value) -> Settings {
         let st = &row["settings"];
-        Settings { time: T, base44: num(&st["base44"]), base65: num(&st["base65"]), per_word: num(&st["perWord"]) }
+        Settings {
+            time: T,
+            base44: num(&st["base44"]),
+            base65: num(&st["base65"]),
+            per_word: num(&st["perWord"]),
+            // "base87": null is a setting with no ML-DSA-87
+            l87: st["base87"].as_str().map(|b| Level87 { time87: T87, base87: b.parse().unwrap() }),
+        }
     }
 
     fn row_addr(row: &serde_json::Value) -> u8 {
@@ -262,9 +315,9 @@ mod tests {
                 "UnknownAddress" => {
                     unknown += 1;
                     assert!(got.is_err(), "row {i}: {row}");
-                    // The factory adds nothing at this address: the EVM has what the stock one has.
-                    let stock = EthEvmFactory::default().create_evm(EmptyDB::default(), env_at(U256::from(T)));
-                    let ours = OstiaGuestFactory::new(Some(s)).create_evm(EmptyDB::default(), env_at(U256::from(T)));
+                    // The factory adds nothing at this address, at a time when every level the settings carry is served: the EVM has what the stock one has.
+                    let stock = EthEvmFactory::default().create_evm(EmptyDB::default(), env_at(U256::from(T87)));
+                    let ours = OstiaGuestFactory::new(Some(s)).create_evm(EmptyDB::default(), env_at(U256::from(T87)));
                     let a = Address::with_last_byte(addr);
                     assert_eq!(stock.precompiles().get(&a).is_some(), ours.precompiles().get(&a).is_some(), "row {i}: {row}");
                 }
@@ -297,7 +350,7 @@ mod tests {
         let mut checked = 0;
         for (i, row) in rows.iter().enumerate() {
             let (addr, s, len) = (row_addr(row), row_settings(row), num(&row["len"]));
-            if (addr != ADDR_MLDSA44 && addr != ADDR_MLDSA65) || len > 1 << 20 {
+            if !ostia_mldsa::serves(addr, Some(&s), T87) || len > 1 << 20 {
                 continue;
             }
             checked += 1;

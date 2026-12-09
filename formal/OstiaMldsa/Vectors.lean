@@ -10,13 +10,17 @@ open Spec
 
 def u64 (n : Nat) : Std.U64 := ⟨BitVec.ofNat 64 n⟩
 
-def settings (b44 b65 pw : Nat) : Settings := ⟨u64 0, u64 b44, u64 b65, u64 pw⟩
+/-- `b87 = none`: settings with no ML-DSA-87 (0x14 is not served). `some b`: the level with base gas `b`
+    (its time is not read by `run`, `gas` or `Spec`). -/
+def settings (b44 b65 pw : Nat) (b87 : Option Nat) : Settings :=
+  ⟨u64 0, u64 b44, u64 b65, u64 pw, b87.map fun b => ⟨u64 0, u64 b⟩⟩
 
-/-- The live chain values, all zero, and values next to `u64::MAX`. -/
+/-- The live chain values with and without ML-DSA-87, all zero, and values next to `u64::MAX`. -/
 def settingsList : List Settings :=
-  [settings 39168 65720 42, settings 0 0 0, settings (2 ^ 64 - 6) 1 (2 ^ 64 - 1)]
+  [settings 39168 65720 42 (some 112000), settings 39168 65720 42 none, settings 0 0 0 (some 0),
+    settings (2 ^ 64 - 6) 1 (2 ^ 64 - 1) (some (2 ^ 64 - 6))]
 
-def addrs : List Nat := [0x00, 0x11, 0x12, 0x13, 0x14, 0xff]
+def addrs : List Nat := [0x00, 0x11, 0x12, 0x13, 0x14, 0x15, 0xff]
 
 def hex2 (n : Nat) : String :=
   let d := "0123456789abcdef".toList
@@ -26,10 +30,15 @@ def addrStr (a : Nat) : String := "0x" ++ hex2 a
 
 def wordHex (b : Nat) : String := String.join (List.replicate 31 "00") ++ hex2 b
 
-def settingsJson (s : Settings) : String :=
-  s!"\{\"base44\": \"{s.base44.val}\", \"base65\": \"{s.base65.val}\", \"perWord\": \"{s.per_word.val}\"}"
+def base87Json (s : Settings) : String :=
+  match s.l87 with
+  | some l => s!"\"{l.base87.val}\""
+  | none => "null"
 
-def fixedOf (a : Nat) : Nat := if Served a then fixedLen a else 0
+def settingsJson (s : Settings) : String :=
+  s!"\{\"base44\": \"{s.base44.val}\", \"base65\": \"{s.base65.val}\", \"base87\": {base87Json s}, \"perWord\": \"{s.per_word.val}\"}"
+
+def fixedOf (a : Nat) : Nat := if Known a then fixedLen a else 0
 
 /-- Input lengths for the gas rows: around zero, around the fixed part, around a word, and up to `u64::MAX`. -/
 def gasLens (a : Nat) : List Nat :=
@@ -51,7 +60,7 @@ def gasRows : List String := Id.run do
 def runRow (a : Nat) (s : Settings) (n gl : Nat) : String :=
   let g := Spec.gas a s n
   let res :=
-    if ¬ Served a then "\"result\": \"UnknownAddress\""
+    if ¬ Served a s then "\"result\": \"UnknownAddress\""
     else if gl < g then "\"result\": \"OutOfGas\""
     else if n < fixedLen a then s!"\"result\": \"ok\", \"gas\": \"{g}\", \"output\": \"{wordHex 0}\""
     else s!"\"result\": \"ok\", \"gas\": \"{g}\", \"output\": \"word0or1\""
@@ -81,7 +90,7 @@ def checkEntry (s : Settings) (j : Json) : Except String Unit := do
   let output ← getStr j "output"
   let g ← j.getObjValAs? Nat "gas"
   let addr ← match a with
-    | "0x12" => pure 0x12 | "0x13" => pure 0x13 | _ => throw s!"address {a}"
+    | "0x12" => pure 0x12 | "0x13" => pure 0x13 | "0x14" => pure 0x14 | _ => throw s!"address {a}"
   unless input.length % 2 = 0 && input.all (fun c => c.isDigit || ('a' ≤ c && c ≤ 'f')) do throw "input is not hex"
   let n := input.length / 2
   unless g = Spec.gas addr s n do throw s!"gas {g}, spec {Spec.gas addr s n} (addr {a}, {n} bytes)"
@@ -96,9 +105,10 @@ def check (path : String) : IO UInt32 := do
       let st ← j.getObjVal? "settings"
       let b44 ← st.getObjValAs? Nat "base44"
       let b65 ← st.getObjValAs? Nat "base65"
+      let b87 ← st.getObjValAs? Nat "base87"
       let pw ← st.getObjValAs? Nat "perWord"
       let vs ← j.getObjValAs? (Array Json) "vectors"
-      let s := settings b44 b65 pw
+      let s := settings b44 b65 pw (some b87)
       for v in vs do checkEntry s v
       pure vs.size) with
   | .ok k => IO.println s!"{path}: {k} entries agree with the spec"; pure 0
