@@ -92,11 +92,18 @@ pub fn settings_from_config(
             }
         }
         let m = mldsa.ok_or(ConfigError::NeedsMlDsa)?;
+        let l87 = m.l87.ok_or(ConfigError::NeedsMlDsa)?;
         if time < m.time {
             return Err(ConfigError::StartsBeforeMlDsaTime);
         }
+        if time < l87.time87 {
+            return Err(ConfigError::StartsBeforeTime87);
+        }
         if g65 < min_verifier_gas(Verifier::MlDsa65, m) {
             return Err(ConfigError::Mldsa65GasBelowCost);
+        }
+        if g87 < min_verifier_gas(Verifier::MlDsa87, m) {
+            return Err(ConfigError::Mldsa87GasBelowCost);
         }
         out.entries[out.len] = RuleEntry {
             rev: rev as u32,
