@@ -21,6 +21,7 @@ from execution_testing import (
     Bytecode,
     Bytes,
     CodeGasMeasure,
+    Environment,
     Fork,
     Frame,
     Op,
@@ -46,6 +47,7 @@ CALL_VALUE = 1
 GAS = 1_000_000
 """Gas of a frame that runs a contract and reads nothing about its cost."""
 
+APPROVE_BOTH = Op.APPROVE(0, 0, 3)
 COLD = 2_600
 WARM = 100
 INVALID_EXECUTION = TransactionException.TYPE_6_INVALID_FRAME_EXECUTION
@@ -110,6 +112,15 @@ def access_probe(pre: Alloc, fork: Fork, subject: Address, *, warm: bool) -> Add
 def access_gas(fork: Fork, *, warm: bool) -> int:
     """Return the gas of an account access."""
     return Op.BALANCE(address_warm=warm).gas_cost(fork)
+
+
+def require(condition: Bytecode, at: int = 0) -> Bytecode:
+    """
+    Code that reverts unless `condition` is non-zero, and goes on after it. It sits at byte `at` of the contract that holds it (its jump
+    is to an absolute offset), so the contract's first check is `require(c)` and a later one `require(c, at=len(what comes before))`.
+    """
+    after = at + len(Op.JUMPI(1, condition)) + len(Op.REVERT(0, 0))
+    return Op.JUMPI(after, condition) + Op.REVERT(0, 0) + Op.JUMPDEST
 
 
 # ---- AR1: the protocol verifier addresses are claim-only ----
@@ -200,6 +211,28 @@ def test_ar1_nonproof_frame(
         ],
     )
     state_test(pre=pre, tx=tx, post={sender: Account(nonce=1)})
+
+
+@pytest.mark.with_all_protocol_verifiers
+@pytest.mark.parametrize("affordable", [True, False], ids=["affordable", "exceeding_balance"])
+def test_ar1_nonproof_frame_with_value(
+    state_test: StateTestFiller,
+    pre: Alloc,
+    protocol_verifier: Address,
+    affordable: bool,
+) -> None:
+    """
+    A SENDER frame that sends value to a protocol verifier: when the sender can pay it the frame halts and uses its whole limit; when it cannot,
+    the balance check comes first and reverts the frame for the target's access alone (2,600). The receipt pins the frame's gas, so an
+    engine that halts the frame before the balance check gives another receipt.
+    """
+    sender = sender_of(pre)
+    value = 1 if affordable else 10**30
+    tx = Transaction(
+        sender=sender,
+        frames=[Frame.verify(), Frame.sender(target=protocol_verifier, value=value, gas_limit=100_000)],
+    )
+    state_test(pre=pre, tx=tx, post={sender: Account(nonce=1), protocol_verifier: Account.NONEXISTENT})
 
 
 @pytest.mark.with_all_protocol_verifiers
@@ -326,6 +359,30 @@ def test_ar2_no_warming_later(
     )
 
 
+@pytest.mark.parametrize("warm_elsewhere", [False, True], ids=["cold", "coinbase"])
+@pytest.mark.parametrize("gas_delta", [pytest.param(-1, marks=pytest.mark.exception_test), 0], ids=["one_short", "exact"])
+def test_ar2_verifier_precompile_warm(
+    state_test: StateTestFiller,
+    pre: Alloc,
+    fork: Fork,
+    gas_delta: int,
+    warm_elsewhere: bool,
+) -> None:
+    """
+    A contract verifier is charged cold against the proof frame's own access sets, even when it is the coinbase, which every other frame finds
+    warm. Those sets hold the active precompiles, so its call to one is charged warm: a frame whose limit is exactly the cold entry and the
+    code's cost with a warm call passes, and one a gas below fails its claim.
+    """
+    code = Op.POP(Op.STATICCALL(gas=0, address=0x04, address_warm=True))
+    verifier = pre.deploy_contract(code=code + Op.STOP)
+    sender = sender_of(pre)
+    valid = gas_delta >= 0
+    limit = fork.gas_costs().COLD_ACCOUNT_ACCESS + code.gas_cost(fork) + gas_delta
+    tx = Transaction(sender=sender, frames=[proof_to(verifier, limit), Frame.verify()], error=None if valid else INVALID_EXECUTION)
+    env = Environment(fee_recipient=verifier) if warm_elsewhere else Environment()
+    state_test(env=env, pre=pre, tx=tx, post={sender: Account(nonce=1 if valid else 0)})
+
+
 # ---- AR4: ORIGIN is the frame's caller at every depth ----
 
 
@@ -371,6 +428,43 @@ def test_ar4_origin_depth(
         tx=tx,
         post={contract: Account(storage={0: origin}) for contract in chain},
     )
+
+
+@pytest.mark.parametrize("depth", [1, 2, 3])
+@pytest.mark.parametrize("valid", [True, pytest.param(False, marks=pytest.mark.exception_test)])
+def test_ar4_origin_in_a_verify_frame(
+    state_test: StateTestFiller,
+    pre: Alloc,
+    depth: int,
+    valid: bool,
+) -> None:
+    """
+    `ORIGIN` is `ENTRY_POINT` in a VERIFY frame, at call depths 1 to 3. The frame writes no state, so the depths report through their result: each
+    contract of a chain of static calls reverts unless its `ORIGIN` is the address it expects, and the sender approves only when every call
+    succeeded. The twin expects the sender (what a SENDER frame gives) and its frame fails.
+    """
+    expected = int.from_bytes(bytes(Spec.ENTRY_POINT), "big") if valid else Op.TXPARAM(0x02)
+    next_address: Address | None = None
+    for _ in range(depth):
+        check = require(Op.EQ(Op.ORIGIN, expected))
+        code = check if next_address is None else check + require(Op.STATICCALL(gas=Op.GAS, address=next_address), at=len(check))
+        next_address = pre.deploy_contract(code=code + Op.STOP)
+    sender = pre.fund_eoa(code=require(Op.STATICCALL(gas=Op.GAS, address=next_address)) + APPROVE_BOTH, nonce=0)
+    tx = Transaction(sender=sender, frames=[Frame.verify(gas_limit=GAS)], error=None if valid else INVALID_EXECUTION)
+    state_test(pre=pre, tx=tx, post={sender: Account(nonce=1 if valid else 0)})
+
+
+@pytest.mark.parametrize("mode", [Spec.MODE_DEFAULT, Spec.MODE_SENDER], ids=["default", "sender"])
+def test_ar4_entry_point_is_not_prewarmed(
+    state_test: StateTestFiller,
+    pre: Alloc,
+    fork: Fork,
+    mode: int,
+) -> None:
+    """`ENTRY_POINT` is the caller of a DEFAULT frame and the origin of one, and is not warm before a frame touches it: its access is cold."""
+    probe = access_probe(pre, fork, Spec.ENTRY_POINT, warm=False)
+    tx = frames_tx(pre, Frame(mode=mode, target=probe, gas_limit=GAS))
+    state_test(pre=pre, tx=tx, post={probe: Account(storage={0: access_gas(fork, warm=False)})})
 
 
 # ---- AR5: transient storage is cleared between frames ----

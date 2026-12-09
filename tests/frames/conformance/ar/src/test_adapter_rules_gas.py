@@ -29,7 +29,9 @@ from .test_adapter_rules import (
     access_probe,
     frames_tx,
     measure_balance,
+    require,
     sender_of,
+    APPROVE_BOTH,
 )
 
 REFERENCE_SPEC_GIT_PATH = ref_spec_8141.git_path
@@ -86,6 +88,18 @@ def test_ar9_sponsor_pays_for_a_contract_sender_at_nonce_0(state_test: StateTest
         ],
     )
     state_test(pre=pre, tx=tx, post={sender: Account(nonce=1)})
+
+
+@pytest.mark.exception_test
+def test_ar9_a_dead_sender_cannot_approve(state_test: StateTestFiller, pre: Alloc) -> None:
+    """
+    The new-account charge of an `APPROVE` with payment is never taken in rule set 1: it needs a sender that is dead (no code, nonce 0, no
+    balance), and that account runs the default code in its VERIFY frame, which reverts, so nothing can approve for it and the transaction is
+    invalid.
+    """
+    sender = pre.fund_eoa(amount=0)
+    tx = Transaction(sender=sender, frames=[Frame.verify(gas_limit=GAS)], error=INVALID_EXECUTION)
+    state_test(pre=pre, tx=tx, post={})
 
 
 # ---- AR10: the atomic batch unroll ----
@@ -172,6 +186,22 @@ def test_ar10_unroll_access(state_test: StateTestFiller, pre: Alloc, fork: Fork)
         Frame.sender(target=probe, gas_limit=GAS),
     )
     state_test(pre=pre, tx=tx, post={probe: Account(storage={0: access_gas(fork, warm=False)})})
+
+
+def test_ar10_unroll_keeps_earlier_warmth(state_test: StateTestFiller, pre: Alloc, fork: Fork) -> None:
+    """What was warm before the batch stays warm when the batch is unrolled, though the batch touched it too."""
+    subject = pre.fund_eoa(amount=1)
+    toucher = pre.deploy_contract(code=Op.POP(Op.BALANCE(subject)) + Op.STOP)
+    failing = pre.deploy_contract(code=Op.REVERT(0, 0))
+    probe = access_probe(pre, fork, subject, warm=True)
+    tx = frames_tx(
+        pre,
+        Frame.sender(target=toucher, gas_limit=GAS),
+        batch_member(toucher),
+        batch_member(failing, last=True),
+        Frame.sender(target=probe, gas_limit=GAS),
+    )
+    state_test(pre=pre, tx=tx, post={probe: Account(storage={0: access_gas(fork, warm=True)})})
 
 
 # ---- AR11: the access sets of non-proof frames ----
@@ -305,3 +335,38 @@ def test_ar12_gasprice(state_test: StateTestFiller, pre: Alloc, fork: Fork, tip:
         tx=tx,
         post={outer: Account(storage={0: price}), inner: Account(storage={0: price})},
     )
+
+
+@pytest.mark.parametrize("tip", ["full", "capped"])
+@pytest.mark.parametrize("valid", [True, pytest.param(False, marks=pytest.mark.exception_test)])
+def test_ar12_gasprice_in_a_verify_frame(state_test: StateTestFiller, pre: Alloc, fork: Fork, tip: str, valid: bool) -> None:
+    """
+    `GASPRICE` in a VERIFY frame, at depths 1 and 2, is the same value as in the other frames. The frame writes no state, so it reports through
+    its result: the sender and the contract it calls revert unless `GASPRICE` is the price they expect, and the sender approves only when
+    both held. The twin expects a price one wei higher and its frame fails.
+    """
+    env = Environment(base_fee_per_gas=BASE_FEE)
+    frames = [Frame.verify(gas_limit=GAS)]
+    # The budget does not depend on who the sender is: a contract sender adds no proof frame.
+    stand_in = Address(0x5E5E5E)
+    budget = fee_budget(fork, stand_in, frames, max_priority_fee_per_gas=PRIORITY_FEE)
+    if tip == "full":
+        max_fee, price = None, BASE_FEE + PRIORITY_FEE
+    else:
+        max_fee, price = budget.required_max_fee + 3 * budget.max_gas - 1, BASE_FEE + 2
+    expected = price if valid else price + 1
+    inner_check = require(Op.EQ(Op.GASPRICE, expected))
+    inner = pre.deploy_contract(code=inner_check + Op.STOP)
+    outer_check = require(Op.EQ(Op.GASPRICE, expected))
+    sender = pre.fund_eoa(
+        code=outer_check + require(Op.STATICCALL(gas=Op.GAS, address=inner), at=len(outer_check)) + APPROVE_BOTH, nonce=0
+    )
+    kwargs = {} if max_fee is None else {"max_fee": max_fee}
+    tx = Transaction(
+        sender=sender,
+        frames=frames,
+        max_priority_fee_per_gas=PRIORITY_FEE,
+        error=None if valid else INVALID_EXECUTION,
+        **kwargs,
+    )
+    state_test(env=env, pre=pre, tx=tx, post={sender: Account(nonce=1 if valid else 0)})

@@ -432,6 +432,43 @@ def test_ar13_approve_scopes(state_test: StateTestFiller, pre: Alloc, scope: int
 @pytest.mark.parametrize(
     "shape,valid",
     [
+        pytest.param("sponsored", True, id="sponsored"),
+        pytest.param("execution", False, id="execution", marks=pytest.mark.exception_test),
+        pytest.param("both", False, id="both", marks=pytest.mark.exception_test),
+    ],
+)
+def test_ar13_approve_by_a_non_sender(state_test: StateTestFiller, pre: Alloc, shape: str, valid: bool) -> None:
+    """
+    Execution is approved by the sender alone: a VERIFY frame whose target is another account and whose code approves execution (alone or with
+    payment) reverts, and the transaction is invalid. The twin has the sender approve execution and the other account approve payment only.
+    """
+    sender = sender_with_code(pre, Op.APPROVE(0, 0, Spec.APPROVE_EXECUTION))
+    other = sender_with_code(pre, Op.APPROVE(0, 0, {"sponsored": Spec.APPROVE_PAYMENT, "execution": Spec.APPROVE_EXECUTION, "both": 3}[shape]))
+    frames = [Frame.verify(gas_limit=GAS, flags=Spec.APPROVE_EXECUTION), Frame.verify(gas_limit=GAS, target=other, flags=3)]
+    if not valid:
+        frames = frames[1:]
+    tx = Transaction(sender=sender, frames=frames, error=None if valid else INVALID_EXECUTION)
+    state_test(pre=pre, tx=tx, post={sender: Account(nonce=1 if valid else 0)})
+
+
+@pytest.mark.parametrize("shape", ["second_payer", "second_execution"])
+@pytest.mark.exception_test
+def test_ar13_second_approval(state_test: StateTestFiller, pre: Alloc, shape: str) -> None:
+    """A scope that is already approved is refused: a second payer, or execution approved a second time, reverts its frame and the transaction is invalid."""
+    if shape == "second_payer":
+        sender = sender_with_code(pre, APPROVE_ALL)
+        second = sender_with_code(pre, Op.APPROVE(0, 0, Spec.APPROVE_PAYMENT))
+        frames = [Frame.verify(gas_limit=GAS), Frame.verify(gas_limit=GAS, target=second, flags=Spec.APPROVE_PAYMENT)]
+    else:
+        sender = sender_with_code(pre, Op.APPROVE(0, 0, Spec.APPROVE_EXECUTION))
+        frames = [Frame.verify(gas_limit=GAS, flags=Spec.APPROVE_EXECUTION), Frame.verify(gas_limit=GAS, flags=Spec.APPROVE_EXECUTION)]
+    tx = Transaction(sender=sender, frames=frames, error=INVALID_EXECUTION)
+    state_test(pre=pre, tx=tx, post={sender: Account(nonce=0)})
+
+
+@pytest.mark.parametrize(
+    "shape,valid",
+    [
         pytest.param("direct", True, id="direct"),
         pytest.param("through_a_call", False, id="through_a_call", marks=pytest.mark.exception_test),
     ],

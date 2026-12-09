@@ -38,7 +38,8 @@ if dest.exists():
 count = 0
 for fmt in ("state_tests", "blockchain_tests"):
     for src in sorted((out / fmt).rglob("*.json")):
-        transition = "adapter_transition" in src.name
+        # A fill writes .../adapter_transition/<test name>.json: the module is a folder of the path, never in the file's name.
+        transition = "adapter_transition" in src.relative_to(out / fmt).parts
         if (fmt == "blockchain_tests") != transition:
             continue
         data = json.loads(src.read_text())
