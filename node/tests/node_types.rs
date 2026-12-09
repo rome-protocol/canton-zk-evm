@@ -24,7 +24,7 @@ use ostia_node::{
 use reth_chainspec::{Chain, ChainSpec, ChainSpecBuilder};
 use reth_codecs::{Compress, Decompress};
 use reth_engine_primitives::PayloadValidator;
-use reth_evm::{ConfigureEngineEvm, ConfigureEvm, execute::ExecutableTxTuple};
+use reth_evm::{ConfigureEngineEvm, ConfigureEvm, ConvertTx, ExecutableTxTuple};
 use reth_node_api::NodeTypes;
 use reth_payload_primitives::PayloadTypes;
 use reth_primitives_traits::{SealedBlock, TransactionMeta};
@@ -101,7 +101,6 @@ fn the_engine_evm_reads_a_frame_transaction_of_a_payload_and_recovers_its_sender
     let (raw, convert) = config.tx_iterator_for_payload(&payload).unwrap().into_parts();
     let raw: Vec<Bytes> = raw.into_iter().collect();
     assert_eq!(raw.len(), 1);
-    use reth_evm::execute::ConvertTx;
     let tx: Recovered<OstiaTx> = convert.convert(raw[0].clone()).unwrap();
     assert_eq!(tx.signer(), SENDER, "the sender of a frame transaction is its field");
     assert!(matches!(tx.inner(), OstiaTx::Frame(_)));
@@ -119,7 +118,7 @@ fn a_row_of_the_database_is_the_compact_row_and_reads_back() {
     }
     // A stock transaction's row is the stock envelope's own, byte for byte.
     let OstiaTx::Eth(stock) = type_2() else { unreachable!() };
-    assert_eq!(OstiaTx::Eth(stock.clone()).compress().as_ref(), stock.compress().as_ref());
+    assert_eq!(OstiaTx::Eth(stock.clone()).compress(), stock.compress());
     for receipt in [OstiaReceipt::Eth(alloy_consensus::EthereumReceipt { tx_type: TxType::Eip1559, success: true, cumulative_gas_used: 21_000, logs: vec![] })] {
         let back = <OstiaReceipt as Decompress>::decompress(receipt.compress().as_ref()).unwrap();
         assert_eq!(back, receipt);
