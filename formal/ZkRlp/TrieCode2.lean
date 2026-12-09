@@ -210,7 +210,7 @@ theorem reference_spec {K : Type} (KI : Keccak K) (kc : List Nat → List Nat)
     have hlt2 : ¬ (bs encoded.val).length < 32 := by simpa [bs] using hlt
     simp only [ref, if_neg hlt2]
     rw [hv, hs1v, ha]
-    rfl
+    first | rfl | simp [enc, alloc.vec.Vec.deref]
 
 theorem group_of_spec (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (idxs : alloc.vec.Vec Std.Usize) (depth : Std.Usize) (nibble : Std.U8)
     (hs : ∀ x ∈ idxs.val, x.val < keys.length ∧ depth.val < (kk keys x.val).length) :
