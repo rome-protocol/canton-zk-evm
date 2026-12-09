@@ -72,6 +72,7 @@ while IFS=$'\t' read -r name cfg expect id; do
     # The panic names the rule: one of the names the case allows.
     pat="invalid transaction \(0x[0-9a-f]+\): ($want)\b"
     case $want in *BlobGasUsedDiff*) pat="$pat|BlobGasUsedDiff" ;; esac
+    case $want in *SenderNotEoa*) pat="$pat|invalid transaction \(0x[0-9a-f]+\): reject transactions from senders with deployed code" ;; esac
     [ -z "$why" ] && ! echo "$text" | grep -Eq "$pat" && why="refused, but not for $want"
   fi
   if [ -n "$why" ]; then
