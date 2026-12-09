@@ -25,7 +25,8 @@ use reth_transaction_pool::{
     blobstore::{BlobCellAvailability, DiskFileBlobStore, PooledBlobSidecar},
     EthBlobTransactionSidecar, EthPoolTransaction, EthPooledTransaction, EthTransactionPool, PoolTransaction, TransactionValidationTaskExecutor,
 };
-use reth_chainspec::EthereumHardforks;
+use reth_chainspec::{EthChainSpec, EthereumHardforks};
+use reth_primitives_traits::SignedTransaction;
 use std::{sync::Arc, time::SystemTime};
 use tracing::{debug, info};
 
@@ -226,7 +227,7 @@ pub struct OstiaPoolBuilder;
 
 impl<Types, Node, Evm> PoolBuilder<Node, Evm> for OstiaPoolBuilder
 where
-    Types: NodeTypes<ChainSpec: EthereumHardforks, Primitives = OstiaPrimitives>,
+    Types: NodeTypes<ChainSpec: EthChainSpec + EthereumHardforks, Primitives = OstiaPrimitives>,
     Node: FullNodeTypes<Types = Types>,
     Evm: reth_evm::ConfigureEvm<Primitives = <Types as NodeTypes>::Primitives> + 'static,
 {
