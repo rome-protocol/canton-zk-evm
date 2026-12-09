@@ -1,0 +1,39 @@
+name: leanwip
+on:
+  push:
+    branches: [lean-rlp-header-wip]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cache/ostia-formal
+            formal/.lake
+          key: leanwip-${{ hashFiles('formal/lake-manifest.json', 'formal/lean-toolchain', 'formal/OstiaRlp/Defs.lean') }}
+      - name: build
+        run: |
+          set -eo pipefail
+          pin() { sed -n "s/^$1=//p" PINS; }
+          LEAN=$(pin FORMAL_LEAN_VERSION)
+          TOOLS=$HOME/.cache/ostia-formal
+          mkdir -p "$TOOLS"
+          if [ ! -x "$TOOLS/lean-$LEAN/bin/lake" ]; then
+            curl -fsSL -o "$TOOLS/lean.tar.zst" "https://github.com/leanprover/lean4/releases/download/v$LEAN/lean-$LEAN-linux.tar.zst"
+            mkdir -p "$TOOLS/lean-$LEAN" && tar --zstd -xf "$TOOLS/lean.tar.zst" -C "$TOOLS/lean-$LEAN" --strip-components=1 && rm "$TOOLS/lean.tar.zst"
+          fi
+          export PATH=$TOOLS/lean-$LEAN/bin:$PATH
+          cd formal
+          lake exe cache get
+          cat ../.github/leanwip.targets | grep -v '^#' | grep . > /tmp/targets || true
+          echo "targets:"; cat /tmp/targets
+          rc=0
+          for t in $(cat /tmp/targets); do
+            echo "=== BUILD $t"
+            lake build $t 2>&1 | grep -v '^⚠\|^info:\|^warning' | head -400 || true
+          done
