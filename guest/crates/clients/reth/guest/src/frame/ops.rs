@@ -311,7 +311,7 @@ fn verifier_call<DB: Database, const OP: usize>(mut c: Ictx<'_, DB>) {
     let to = Address::from_slice(&to.to_be_bytes::<32>()[12..]);
     let local_gas_limit = u64::try_from(local_gas_limit).unwrap_or(u64::MAX);
     let has_transfer = !value.is_zero();
-    if OP == 0xf1 && c.interpreter.runtime_flag.is_static() && has_transfer {
+    if OP == 0xf1 && c.interpreter.runtime_flag.is_static && has_transfer {
         c.interpreter.halt(InstructionResult::CallNotAllowedInsideStatic);
         return;
     }
@@ -358,9 +358,9 @@ fn verifier_call<DB: Database, const OP: usize>(mut c: Ictx<'_, DB>) {
     }
     let this = c.interpreter.input.target_address();
     let (target_address, caller, value, scheme, is_static) = match OP {
-        0xf1 => (to, this, CallValue::Transfer(value), CallScheme::Call, c.interpreter.runtime_flag.is_static()),
-        0xf2 => (this, this, CallValue::Transfer(value), CallScheme::CallCode, c.interpreter.runtime_flag.is_static()),
-        0xf4 => (this, c.interpreter.input.caller_address(), CallValue::Apparent(c.interpreter.input.call_value()), CallScheme::DelegateCall, c.interpreter.runtime_flag.is_static()),
+        0xf1 => (to, this, CallValue::Transfer(value), CallScheme::Call, c.interpreter.runtime_flag.is_static),
+        0xf2 => (this, this, CallValue::Transfer(value), CallScheme::CallCode, c.interpreter.runtime_flag.is_static),
+        0xf4 => (this, c.interpreter.input.caller_address(), CallValue::Apparent(c.interpreter.input.call_value()), CallScheme::DelegateCall, c.interpreter.runtime_flag.is_static),
         _ => (to, this, CallValue::Transfer(U256::ZERO), CallScheme::StaticCall, true),
     };
     c.interpreter.bytecode.set_action(InterpreterAction::NewFrame(FrameInput::Call(Box::new(CallInputs {

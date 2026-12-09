@@ -10,7 +10,7 @@
 use alloy_primitives::{keccak256, Address, Bytes, B256, U256};
 use evm2::{
     bytecode::Bytecode,
-    interpreter::{call_with, InstrStop, MessageKind, Word},
+    interpreter::{instructions::call_with, InstrStop, MessageKind, Word},
     utils::WordExt,
     DatabaseError, Evm,
 };
