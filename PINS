@@ -185,3 +185,5 @@ DAML_LINT_SRC_SHA256=ab88fda76b33ed03305a75968bb5298dee140304bd5a98bb331638014f9
 DAML_ANALYZER_VERSION=0.1.4
 DAML_ANALYZER_TAG_COMMIT=ff34173f6e60ee40ebf45389fe28069bb21ab423
 DAML_ANALYZER_JAR_SHA256=7c0607785ed563889917144c1a147d304ffcdf8374e6b2a6fff8969b15b33726
+# The vectors of the fold's slots, accumulator and checks (fold/vectors/acc-lean.json), which formal/OstiaFold/Vectors.lean writes from the Lean spec and the Lean transcription of the circuit's two templates (with a BLAKE3 of its own); fold/tests/lean_vectors.rs replays them against the code over ZisK's BLAKE3, and tests/static.sh checks this hash. formal/check.sh vectors writes the file again and requires it to be this one.
+FOLD_LEAN_VECTORS_SHA256=6650544322929eda7b5bed467863466513fe47d66e74bb2796a6bcc390380b5d

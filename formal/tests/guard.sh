@@ -10,12 +10,12 @@
 #   Symlink         a tracked path that is a symbolic link
 #   StrayModule     a tracked .lean module that formal/FILES does not list
 #   MissingFile     a file formal/FILES lists that git does not track
-#   CargoConfig     a tracked .cargo/config.toml in guest/mldsa, a tracked .cargo/config at the repository root (cargo reads both when Charon runs it), and a
+#   CargoConfig     a tracked .cargo/config.toml in guest/mldsa or fold/acc, a tracked .cargo/config at the repository root (cargo reads both when Charon runs it), and a
 #                   present one that git does not track
 #   SourceFile      a translation whose Source: comments name another file than the proved one, and a SOURCE file that names another path
 #   WrapperSwap     formal/select-crate/src/lib.rs pointing at a frozen copy of select.rs, the translation made again from it, TRUSTED made again: refused by the
 #                   Source: comments; and the same without making TRUSTED again: refused as a changed trusted file
-#   PinnedFile      each of the files of the translation (the select crate's lib.rs, Cargo.toml and Cargo.lock, the Cargo.lock of guest/mldsa, TRANSLATOR,
+#   PinnedFile      each of the files of the translation (the select crate's lib.rs, Cargo.toml and Cargo.lock, the Cargo.toml and Cargo.lock of guest/mldsa and of fold/acc, TRANSLATOR,
 #                   translate.sh), changed without TRUSTED: refused as a changed trusted file, before anything is fetched
 # Each runs on a throwaway repository of the tracked files, with a `curl` that fails at once, so a check.sh that went on after the guard would
 # fail the test at the fetch. Needs only bash, git and tar: no Lean, no network. Run by tests/static.sh and by `formal/check.sh proof`.
@@ -32,7 +32,7 @@ bad() { echo "FAIL: $*" >&2; failed=$((failed + 1)); }
 
 fresh() { # a throwaway repository: the tracked files of formal/ and PINS, and the other files TRUSTED and the SOURCE files name, nothing else
   rm -rf "$scratch/repo" "$scratch/tools"; mkdir "$scratch/repo"
-  git ls-files -z formal PINS guest/mldsa/Cargo.toml guest/mldsa/Cargo.lock guest/mldsa/src/lib.rs sidecar/src/select.rs .github/workflows/formal.yml | tar --null -T - -cf - | tar -xf - -C "$scratch/repo"
+  git ls-files -z formal PINS guest/mldsa/Cargo.toml guest/mldsa/Cargo.lock guest/mldsa/src/lib.rs sidecar/src/select.rs fold/acc/Cargo.toml fold/acc/Cargo.lock fold/acc/src/lib.rs .github/workflows/formal.yml | tar --null -T - -cf - | tar -xf - -C "$scratch/repo"
   git -C "$scratch/repo" init -q
   git -C "$scratch/repo" add -f .
 }
@@ -126,6 +126,11 @@ git -C "$scratch/repo" add -f .
 refused CargoConfigAtRoot yes "a cargo configuration file"
 
 fresh
+mkdir -p "$scratch/repo/fold/acc/.cargo"; printf '[build]\nrustc-wrapper = "/tmp/wrapper"\n' > "$scratch/repo/fold/acc/.cargo/config.toml"
+git -C "$scratch/repo" add -f .
+refused CargoConfigFold yes "a cargo configuration file"
+
+fresh
 mkdir -p "$scratch/repo/formal/select-crate/.cargo"; printf '[build]\nrustc-wrapper = "/tmp/wrapper"\n' > "$scratch/repo/formal/select-crate/.cargo/config.toml"
 refused PresentCargoConfig no "a cargo configuration file"
 
@@ -154,7 +159,7 @@ fresh
 sed -i.bak 's#\.\./\.\./\.\./sidecar/src/select\.rs#../../../sidecar/src/select_proved.rs#' "$scratch/repo/formal/select-crate/src/lib.rs"; rm -f "$scratch/repo/formal/select-crate/src/lib.rs.bak"
 refused_trusted WrapperSwap "a trusted file changed"
 
-for f in formal/select-crate/src/lib.rs formal/select-crate/Cargo.toml formal/select-crate/Cargo.lock guest/mldsa/Cargo.toml guest/mldsa/Cargo.lock formal/TRANSLATOR formal/translate.sh formal/sandbox.sh formal/tests/sandbox.sh; do
+for f in formal/select-crate/src/lib.rs formal/select-crate/Cargo.toml formal/select-crate/Cargo.lock guest/mldsa/Cargo.toml guest/mldsa/Cargo.lock fold/acc/Cargo.toml fold/acc/Cargo.lock formal/TRANSLATOR formal/translate.sh formal/sandbox.sh formal/tests/sandbox.sh; do
   grep -q "  $f\$" formal/TRUSTED || bad "PinnedFile: formal/TRUSTED does not list $f"
   fresh
   printf '\n' >> "$scratch/repo/$f"

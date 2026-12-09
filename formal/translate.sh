@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
 # Translates the proved Rust to Lean. Usage:
-#   formal/translate.sh <folder of the Aeneas release bundle (aeneas, charon, charon-driver, rust-toolchain)> <existing folder for the output> [mldsa|select ...]
-# The output is <folder>/OstiaMldsa/{Types,Funs}.lean and <folder>/OstiaSelect/{Types,Funs}.lean; nothing is written under the repository. After a change of the Rust, make
+#   formal/translate.sh <folder of the Aeneas release bundle (aeneas, charon, charon-driver, rust-toolchain)> <existing folder for the output> [mldsa|select|fold ...]
+# The output is <folder>/OstiaMldsa/{Types,Funs}.lean, <folder>/OstiaSelect/{Types,Funs}.lean and <folder>/OstiaFold/{Types,Funs}.lean; nothing is written under the repository. After a change of the Rust, make
 # the translations again and copy them: `OUT=$(mktemp -d); formal/translate.sh <bundle> "$OUT" && cp -r "$OUT"/Ostia* formal/` (only Types.lean and Funs.lean are in it).
-# What is translated: two files, guest/mldsa/src/lib.rs (in the crate ostia-mldsa, made of its pinned Cargo.toml and Cargo.lock) and sidecar/src/select.rs (in a crate of formal/select-crate),
+# What is translated: three files, guest/mldsa/src/lib.rs (in the crate ostia-mldsa, made of its pinned Cargo.toml and Cargo.lock), sidecar/src/select.rs (in a crate of formal/select-crate)
+# and fold/acc/src/lib.rs (in the crate zk-fold-acc, made of its pinned Cargo.toml and Cargo.lock),
 # each with no features, in the dev profile, for the host. The node, the sidecar and the guest build them in others (ostia-mldsa with the feature `config`, which adds src/config.rs to the
-# crate, the release profile, the guest for riscv64, the explorer's browser module for wasm32). Before anything is fetched formal/config-scan.py refuses code in the two proved files that is written to
+# crate, the release profile, the guest for riscv64, the explorer's browser module for wasm32). Before anything is fetched formal/config-scan.py refuses code in the three proved files that is written to
 # mean something else in another configuration (cfg, cfg_attr, cfg!, debug_assert*, env!, option_env!, include*!, file!, module_path!, target-dependent names, catching a panic), except the pinned lines of
 # formal/CONFIG; both are in formal/TRUSTED. The check covers those two files in that one configuration. It does not cover the other files compiled with them in the builds that run them, or targets other
 # than the host (the guest's riscv64 build and the browser module's wasm32 build among them). formal/README.md, "What the translation is of", says it in full.
 # Charon runs cargo, and cargo runs code: the build script of the crate (build.rs, or the file a `build = "..."` of Cargo.toml names), the build scripts and procedural macros of
 # the crate's dependencies, a program named in .cargo/config.toml. Code that a pull request controls must not run, so no file of the pull request reaches cargo but the pinned ones:
 #   1. each crate is translated from a fresh copy made of its pinned files only: its Cargo.toml and Cargo.lock (SHA-256 in formal/TRUSTED), its src/lib.rs, and, for the select
-#      crate, sidecar/src/select.rs (SHA-256 in formal/OstiaMldsa/SOURCE and formal/OstiaSelect/SOURCE). The copy is checked against those hashes before anything is
+#      crate, sidecar/src/select.rs (SHA-256 in formal/OstiaMldsa/SOURCE, formal/OstiaSelect/SOURCE and formal/OstiaFold/SOURCE). The copy is checked against those hashes before anything is
 #      fetched or run. A build.rs, a .cargo/config.toml, a rust-toolchain file or any other file of the crate's folder is not in the copy. The files of src/bin and benches
 #      that Cargo.toml names are empty stand-ins (cargo wants to see them; no target of the translation uses them);
 #   2. each crate has a CARGO_HOME and a target folder of its own, new and empty, and nothing is shared between the crates or with the user's ~/.cargo. `cargo fetch --locked`
@@ -35,13 +36,13 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 A=$(cd "$1" && pwd -P)
 OUT=$(cd "$2" && pwd -P)
 shift 2
-[ $# -gt 0 ] || set -- mldsa select
+[ $# -gt 0 ] || set -- mldsa select fold
 TC=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$A/rust-toolchain")
 [ -n "$TC" ] || fail "$A/rust-toolchain names no channel"
 command -v "${COMPARATOR_BWRAP:-bwrap}" > /dev/null || fail "bwrap (bubblewrap) is needed: the translation runs the build scripts of the crates' dependencies, and runs them in a sandbox"
 command -v cargo > /dev/null || fail "cargo is needed"
 command -v python3 > /dev/null || fail "python3 is needed: formal/config-scan.py reads the two proved files before anything is fetched"
-for t in "$@"; do case $t in mldsa | select) ;; *) echo "unknown target $t" >&2; exit 64 ;; esac; done
+for t in "$@"; do case $t in mldsa | select | fold) ;; *) echo "unknown target $t" >&2; exit 64 ;; esac; done
 
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
@@ -88,6 +89,14 @@ for t in "$@"; do
       # the targets Cargo.toml names, which cargo wants to find though none is built (their features are off)
       while IFS= read -r p; do mkdir -p "$C/$(dirname "$p")"; echo 'fn main() {}' > "$C/$p"; done < <(sed -n 's/^path = "\(.*\)"$/\1/p' "$C/Cargo.toml"; echo benches/native.rs)
       ;;
+    fold)
+      C=$D/crate
+      for f in Cargo.toml Cargo.lock src/lib.rs; do take "fold/acc/$f" "$C/$f"; done
+      pinned fold/acc/Cargo.toml "$C/Cargo.toml"
+      pinned fold/acc/Cargo.lock "$C/Cargo.lock"
+      source_of OstiaFold fold/acc/src/lib.rs "$C/src/lib.rs"
+      config_free fold/acc/src/lib.rs "$C/src/lib.rs"
+      ;;
     select)
       C=$D/crate/formal/select-crate
       for f in Cargo.toml Cargo.lock src/lib.rs; do take "formal/select-crate/$f" "$C/$f"; pinned "formal/select-crate/$f" "$C/$f"; done
@@ -99,7 +108,7 @@ for t in "$@"; do
 done
 
 # 2. the locked packages, into a CARGO_HOME of each crate's own (no package code runs: cargo reads Cargo.toml and Cargo.lock, and downloads)
-crate_dir() { case $1 in mldsa) echo "$W/mldsa/crate" ;; select) echo "$W/select/crate/formal/select-crate" ;; esac; }
+crate_dir() { case $1 in mldsa) echo "$W/mldsa/crate" ;; select) echo "$W/select/crate/formal/select-crate" ;; fold) echo "$W/fold/crate" ;; esac; }
 for t in "$@"; do
   (cd "$(crate_dir "$t")" && env -i PATH="$PATH" HOME="${HOME:-/nonexistent}" LANG=C RUSTUP_HOME="${RUSTUP_HOME:-${HOME:-/nonexistent}/.rustup}" RUSTUP_TOOLCHAIN="$TC" \
     CARGO_HOME="$W/$t/cargo-home" cargo fetch --locked)
@@ -111,7 +120,7 @@ modelled() { for f in "$@"; do if [ -f "$f" ]; then sed -n 's/^\(structure\|def\
 
 for t in "$@"; do
   D=$W/$t
-  case $t in mldsa) llbc=ostia_mldsa; name=OstiaMldsa ;; select) llbc=ostia_select; name=OstiaSelect ;; esac
+  case $t in mldsa) llbc=ostia_mldsa; name=OstiaMldsa ;; select) llbc=ostia_select; name=OstiaSelect ;; fold) llbc=ostia_fold; name=OstiaFold ;; esac
   # 3. Charon, in its sandbox
   sb_charon "$A" "$D" --chdir "$(crate_dir "$t")" -- "$A/charon" cargo --preset=aeneas --dest-file "$D/llbc/$llbc.llbc" -- --locked
   regular "$D/llbc/$llbc.llbc" "the LLBC file of $t"

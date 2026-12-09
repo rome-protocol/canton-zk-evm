@@ -913,7 +913,12 @@ name = "zk-fold"
 version = "0.1.0"
 dependencies = [
  "proofman-fields",
+ "zk-fold-acc",
 ]
+
+[[package]]
+name = "zk-fold-acc"
+version = "0.1.0"
 
 [[package]]
 name = "zk-mpt"
