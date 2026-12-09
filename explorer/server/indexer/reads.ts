@@ -3,6 +3,7 @@
  * list (server/reth.ts) with no trace method, so only the indexer can ask for a block's traces. A read that comes back as bad data is a
  * RethError that names its method.
  */
+import { frameReceiptFacts, otherTxFields } from "../frame-tx.ts";
 import { RethError } from "../reth.ts";
 import { isHexBytes } from "../hex.ts";
 
@@ -56,6 +57,9 @@ export interface FinalReceipt {
   effectiveGasPrice: bigint;
   contractAddress: string | null;
   logs: FinalLog[];
+  /** A frame transaction's receipt: the account that paid, and each frame's status (1 ran, 0 failed, 2 skipped). Absent for any other type. */
+  payer?: string | null;
+  frameStatuses?: number[];
 }
 
 /**
@@ -94,8 +98,16 @@ const orNull = <T>(v: unknown, f: (x: unknown) => T): T | null => (v === null ||
 const obj = (v: unknown): Json => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Json) : bad("an object"));
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : bad("a list"));
 
+/** A transaction of a type with no fixed shape here (a frame transaction, or a type this indexer does not know yet): read from the sender and the fields it has. It never stops the indexer for being new. */
+function otherTx(t: Json, type: number): FinalTx {
+  const f = otherTxFields(t, type);
+  return { hash: hash(t.hash), type, ...f, accessList: null, authorizationList: null };
+}
+
 function tx(v: unknown): FinalTx {
   const t = obj(v);
+  const kind = num(t.type ?? "0x0");
+  if (kind > 4) return otherTx(t, kind);
   return {
     hash: hash(t.hash), type: num(t.type ?? "0x0"), from: address(t.from), to: orNull(t.to, address), nonce: num(t.nonce), value: big(t.value), gas: num(t.gas),
     gasPrice: orNull(t.gasPrice, big), maxFeePerGas: orNull(t.maxFeePerGas, big), maxPriorityFeePerGas: orNull(t.maxPriorityFeePerGas, big), input: data(t.input),
@@ -114,8 +126,10 @@ function block(v: unknown): FinalBlock {
 
 function receipt(v: unknown): FinalReceipt {
   const r = obj(v);
+  const frames = frameReceiptFacts(r);
   return {
-    transactionHash: hash(r.transactionHash), status: num(r.status), gasUsed: num(r.gasUsed), cumulativeGasUsed: num(r.cumulativeGasUsed ?? r.gasUsed),
+    ...(frames.statuses ? { payer: frames.payer, frameStatuses: frames.statuses } : {}),
+    transactionHash: hash(r.transactionHash), status: r.status === undefined && frames.status !== null ? frames.status : num(r.status), gasUsed: num(r.gasUsed), cumulativeGasUsed: num(r.cumulativeGasUsed ?? r.gasUsed),
     effectiveGasPrice: big(r.effectiveGasPrice), contractAddress: orNull(r.contractAddress, address),
     logs: list(r.logs).map((l) => ({ address: address(obj(l).address), topics: list(obj(l).topics).map(hash), data: data(obj(l).data) })),
   };

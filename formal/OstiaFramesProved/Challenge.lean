@@ -63,9 +63,6 @@ theorem check_start_refines {D : Type} (tx : types.FrameTx D) (chain_id sender_n
     anchors.check_start tx chain_id sender_nonce ⦃ r =>
       Spec.Rel (fun _ _ => True) r (Model.checkStart (Spec.val tx.chain_id) tx.nonce.val chain_id.val sender_nonce.val) ⦄ := sorry
 
-theorem approve_refines (cur : approve.Approval) (i : approve.ApproveInput) :
-    approve.approve cur i ⦃ r => Spec.approveOut r = Model.decideApprove (Spec.appr cur) (Spec.approveIn i) ⦄ := sorry
-
 theorem frame_loop_new_refines : frameloop.FrameLoop.new ⦃ s => Spec.LoopRel s Model.Loop.new ⦄ := sorry
 
 theorem set_approval_refines (s : frameloop.FrameLoop) (m : Model.Loop) (a : approve.Approval) (hs : Spec.LoopRel s m) :

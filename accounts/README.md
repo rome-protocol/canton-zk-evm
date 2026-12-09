@@ -118,12 +118,67 @@ The cold key signs six 32-byte words (192 bytes, empty context), the ABI encodin
 
 **Deploy order and wiring.** The Nexus implementation and Nexus's `NexusBootstrap` are each deployed with our validator as their default validator and a key nobody holds (a pseudo-random 1,952 bytes, not derived from any secret), which Nexus's constructors install in the validator for themselves, the way Nexus blocks its own implementation. The factory's constructor refuses to deploy unless both have a key in the validator, unless `INexus(implementation).isInitialized()`, and unless the known-answer check passes. Order: EntryPoint, validator, implementation, bootstrap, factory, executor.
 
+## Frame-transaction test account
+
+Test code, not a user account and not audited: the sender of an EIP-8141 frame transaction in the tests of Ostia's frame-transaction support (`frames/`, never deployed for users). It approves a VERIFY frame on an ML-DSA claim: one instance per level, key = `keccak256(public key)`, held in its code. The opcodes (`APPROVE` `0xaa`, `TXPARAM` `0xb0`, `FRAMEPARAM` `0xb3`, `HASCLAIM` `0xb4`) are the numbers of EIP-8141 at `d44d2fd4`; solc has no names for them, so the Yul sources carry them with `verbatim`.
+
+| Account | Source | Verifier | Creation argument |
+|---|---|---|---|
+| ML-DSA-65 | `frames/FrameAccount65.yul` | `0x7713` | the 32-byte key hash |
+| ML-DSA-87 | `frames/FrameAccount87.yul` | `0x7714` | the 32-byte key hash |
+| no claim (test-only) | `frames/FrameAccountNoClaim.yul` | none | none |
+
+The code is one straight line (no jump, no revert path, no stop, no state or call opcode), because the EELS test framework prices `code=` as the static sum of its opcodes. It runs `APPROVE(0, 0, FRAMEPARAM(TXPARAM(0x0a), 0x06) * HASCLAIM(verifier, keyHash, TXPARAM(0x08)))`: the scope the frame allows, times 1 if the transaction proves this account's ML-DSA claim over its signature hash. With no such claim the scope is 0 and `APPROVE` reverts, so a wrong key hash, another message or the other level's proof approve nothing. (a short proof fails its own proof frame, so the transaction is invalid before the account runs.) The no-claim account runs `APPROVE(0, 0, FRAMEPARAM(TXPARAM(0x0a), 0x06))`.
+
+Runtime code (50 bytes for a claim account, `V` = `7713` or `7714`; 9 bytes for the no-claim account):
+
+```
+6008 b0              PUSH1 0x08, TXPARAM         msg = the signature hash
+7f <key hash>        PUSH32                      key (byte 4 to 35)
+61 V                 PUSH2                       verifier
+b4                   HASCLAIM                    0 or 1
+6006 600a b0 b3      PUSH1 6, PUSH1 0x0a, TXPARAM, FRAMEPARAM   the frame's allowed scope
+02                   MUL
+5f 5f aa             PUSH0, PUSH0, APPROVE
+```
+
+No-claim: `6006 600a b0 b3 5f 5f aa` = `0x6006600ab0b35f5faa`.
+
+**As an EELS `Op` expression** (execution-specs at `fe2dd431`), these two forms render to exactly the reference bytes (`V` the verifier as an int, `KEY` the 32-byte key hash):
+
+```
+Op.APPROVE(Op.PUSH0, Op.PUSH0, Op.MUL(Op.FRAMEPARAM(Op.TXPARAM(0x0a), 0x06), Op.HASCLAIM(V, Op.PUSH32[KEY], Op.TXPARAM(0x08))))
+Op.APPROVE(Op.PUSH0, Op.PUSH0, Op.FRAMEPARAM(Op.TXPARAM(0x0a), 0x06))
+```
+
+EELS pushes an int argument at its minimal width, and the int 0 as `PUSH1 0x00`, not `PUSH0` (`_stack_argument_to_bytecode`, `vm/opcodes.py`). So a literal `0` in place of `Op.PUSH0` gives 52 and 11 bytes and prices at 35 and 16, and a key hash passed as an int with a leading zero byte becomes `PUSH31`; hence `Op.PUSH0` and `Op.PUSH32[KEY]`. The framework's gas for the four frame opcodes (`forks/forks/eips/bogota/eip_8141.py`) is the one counted below.
+
+The creation code of each account is in `test/vectors/frame-account.json`, built from the Yul by `check-frame-account.sh` (solc 0.8.28, no optimizer, cancun; the optimizer adds a `DUP1` and a `STOP`). Creation code followed by the 32-byte key hash makes the claim account; a creation with any other argument length reverts.
+
+**Gas, by counting** (`FrameAccount.t.sol` counts it from the bytes): the VERIFY frame's code costs 33 for a claim account (PUSH1 3, TXPARAM 2, PUSH32 3, PUSH2 3, HASCLAIM 3, PUSH1 3, PUSH1 3, TXPARAM 2, FRAMEPARAM 2, MUL 5, PUSH0 2, PUSH0 2, APPROVE 0) and 14 for the no-claim account. Add the frame's entry access to the account: 100 when it is `tx.sender` (warm at the start of the transaction), 2,600 when it is another account, such as a paymaster. So a VERIFY frame uses 133 (sender, claim), 114 (sender, no claim), 2,633 (other account, claim) and 2,614 (other account, no claim), before the per-frame cost the transaction itself charges. The ML-DSA check is not in these: it is the proof frame's.
+
+**The deploy frame, measured.** The account is deployed by `CREATE2` from a DEFAULT frame through a factory: `frames/Create2Factory.yul`, this folder's own test fixture (21 bytes of runtime code, straight-line, no storage, no `GAS` and no other opcode the validation trace rules ban, so it passes them as the deploy frame's callee; its bytes are in the vector file and in `FrameAccount.t.sol`). Its calldata is a 32-byte salt, then the creation code (followed by the key hash for a claim account); it returns the address `CREATE2` gave, or 0 if the creation failed. The deploy frame's whole execution gas is measured in forge (`FrameAccount.t.sol`: a call to the factory between two `GAS` reads, calibrated by a cold call to an address with no code) and equals the count, to the gas:
+
+| Account | factory's entry access | factory's code | `CREATE2` | hashing and word cost | constructor | code deposit (200 per byte) | total gas used, and the least limit |
+|---|---|---|---|---|---|---|---|
+| claim (65 or 87) | 2,600 | 66 | 32,000 | 24 + 8 | 92 | 50 B: 10,000 | **44,790** (the creation alone: 42,124); limit at least **44,940** |
+| no claim | 2,600 | 48 | 32,000 | 6 + 2 | 44 | 9 B: 1,800 | **36,500** (the creation alone: 33,852); limit at least **36,519** |
+
+The creation is 120 B of initcode for a claim account (88 B of code, 32 B argument) and 31 B for the no-claim account. The factory's entry access is always cold, 2,600: only proof frames (with their own access sets) and an expiry frame can come before the deploy frame. The frame's data (salt and creation code) is not in these figures: it is charged in the transaction's intrinsic cost (`frame_data_cost` inside `frame_tx_intrinsic_gas`), not from the frame's execution gas limit. Forge runs Cancun's rules; none of these prices differs in Osaka. What stays open is the re-check on the node image's CI run.
+
+**The deploy frame's limit is not the gas it uses.** `CREATE2` hands the constructor and the code deposit all but 1/64 of the gas left after its own charge (EIP-150). A claim account's constructor and deposit need 10,092 (92 + 10,000), a no-claim account's 1,844 (44 + 1,800). The frame's `limits.execution` must therefore be at least **44,940** for a claim account and **36,519** for the no-claim account, not the 44,790 and 36,500 it uses. The factory runs with the limit less its entry access (2,600): 42,340 and 33,919. Below that, `CREATE2` returns 0 and the deploy frame still succeeds with no code at `tx.sender`; nothing fails at the deploy, and the VERIFY frame then runs the default code, which reverts, so the transaction is invalid. The validation-prefix budget (`MAX_VERIFY_GAS`) adds up frame limits, not gas used, so these are the figures to hand to it. `FrameAccount.t.sol` calls the factory with 42,340 and 33,919 (deploys the account) and with one gas less (returns address 0, no revert). The account's constructor runs in the same frame: its executed path (the length check's jump taken, then `RETURN`) has no banned opcode, and the `INVALID` byte after `RETURN` never runs; a test pins that.
+
+**The code outside a VERIFY frame, and funding in advance.** The code runs `TXPARAM` first in every call, then reads the allowed scope of the frame that runs it. In any other transaction type the first `TXPARAM` halts exceptionally and uses all the gas passed in. Inside a frame transaction the approval-scope bits are valid on DEFAULT and SENDER frames as well as on VERIFY frames (EIP-8141's Flags table), so what a call does depends on its frame. A call with no scope (a frame whose allowed scope is 0) reverts, because `APPROVE` is given scope 0. A call from another contract reverts too, but not for that reason: the code reads the allowed scope of the transaction frame that runs it, and that scope can be nonzero. `APPROVE` reverts there because `ADDRESS` is not the resolved target of the frame. A DEFAULT or SENDER frame to the account that carries a scope runs `APPROVE` as a VERIFY frame does: with the claim it approves where `APPROVE`'s rules allow (for example payment in a SENDER frame after a VERIFY frame approved execution only), and otherwise it reverts. So a plain transfer or call cannot fund the account once it is deployed. An instance is therefore **funded at its address before it is deployed** (an ETH transfer to the computed `CREATE2` address, which has no code yet): every self-paid send in the open list depends on it, and so does the TestNet deploy of the instances ahead of activation.
+
+`FrameAccount.t.sol` also runs the real bytes in a small interpreter of the four frame opcodes, with EIP-8141's stack orders, and checks what reaches `APPROVE` for every allowed scope and for a claim that holds, a wrong key hash, another message, the other level's verifier and a verifier word with upper bits.
+
 ## Tests
 
 ```
 accounts/deps.sh                 # clone the pinned dependencies into accounts/lib
 accounts/check-licence.sh        # sources are Apache-2.0 and import no GPL file
 accounts/check-pins.sh           # the ERC text, the vector file, the known-answer file
+accounts/check-frame-account.sh  # the frame test account's Yul compiles to its vector file (solc 0.8.28)
 cd accounts && forge build && forge test
 ```
 
@@ -140,6 +195,7 @@ Run `forge build` first: the tests deploy the EntryPoint and Nexus from the arti
 | `Factory.t.sol` | the address bound to the EOA and the key; the wiring checks; gas |
 | `Authority.t.sol` | replays `test/vectors/validator-authority.json`, which the Lean model of the validator's key control writes (`../formal/`, SHA-256 in `../PINS`): 621 call sequences by three accounts, and after each call the outcome, every account's key and the storage the call wrote (only the caller's own entry, nothing on a revert); and that the three entry points that are not `view` or `pure` are the model's and the contract has no `fallback` or `receive` |
 | `Invariant.t.sol` | the account's invariant, below |
+| `FrameAccount.t.sol` | the frame test account: its bytes, gas by counting, straight-line shape, creation argument, and what it hands to `APPROVE`; the CREATE2 factory of the deploy frame (bytes, trace rules) and the deploy frame's whole gas, measured |
 | `Sizes.t.sol` | every contract the deploy places is within 24,576 bytes of runtime code and 49,152 bytes of init code (EIP-170, EIP-3860) |
 
 **The invariant test.** Holding the user's former ECDSA key (its EOA), and again as the factory, the deployer and a Rome key, it tries: every direct entry of Nexus (`execute`, `executeFromExecutor`, `executeUserOp`, `executeComposable`, `validateUserOp`, `installModule` and `uninstallModule` of every module type, `upgradeToAndCall`, `initializeAccount`, `setRegistry`, `emergencyUninstallHook`, the fallback with owner and upgrade selectors), each of which must fail with the error that closes that path (not a wrong encoding); a user operation signed with ECDSA, and one with a 3,309-byte signature `0x13` does not accept, under every validation mode (validate, module enable, PREP, an undefined one) and every nonce key (validator `address(0)`, our validator, an ECDSA validator, the former key's address, the factory, a Rome key); ERC-1271 with ECDSA signatures; our validator's and executor's entries as these callers; a recovery for another account, chain, executor or nonce. Controls show the same calls open to the EntryPoint and to the account itself. The authority set is read two ways and compared with the expected one: the account's state and its events (the proxy's implementation slot is the account's only storage write at onboarding; the admin and beacon slots are empty; no validator beside ours, no executor, no hook, no fallback handler; the only events are `Upgraded`, `KeyInstalled` and `AccountCreated`). With a valid ML-DSA signature the same paths pass where they should: funds, install and uninstall of an executor, an upgrade (only through the account itself, and only the account can upgrade again), key replacement. Nexus meets the invariant, so the fallback accounts (Safe and Kernel) are not needed.

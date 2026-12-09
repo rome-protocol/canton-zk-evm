@@ -4,6 +4,7 @@
  */
 import type { Pool } from "pg";
 import { ChainDbError } from "../chain-db.ts";
+import { FRAME_TX_TYPE } from "../frame-tx.ts";
 import { attemptReason } from "../health.ts";
 import { blockLegs as legsOfBlock, type LegCanton } from "../indexer/leg-canton.ts";
 import { txTotal as totalOf, type TxTotal } from "./tx-total.ts";
@@ -311,14 +312,14 @@ export function createChainRest(pool: Pool, now: () => number = Date.now) {
     const [li, bi] = after ?? [null, null];
     // The transaction and its block are one row each, and the token's standard one join: the query is the same whatever the page's size.
     const rows = await query(
-      `select x.log_index, x.batch_index, x.token, x.from_address, x.to_address, x.amount::text as amount, x.token_id::text as token_id, t.method_id, t.to_address as tx_to,
+      `select x.log_index, x.batch_index, x.token, x.from_address, x.to_address, x.amount::text as amount, x.token_id::text as token_id, t.method_id, t.to_address as tx_to, t.type as tx_type,
          extract(epoch from b.timestamp)::bigint as ts, tk.standard
        from token_transfers x join transactions t on t.block_number = x.block_number and t.tx_index = x.tx_index join blocks b on b.number = x.block_number left join tokens tk on tk.address = x.token
        where x.block_number = $1 and x.tx_index = $2 and ($3::int is null or (x.log_index, x.batch_index) > ($3::int, $4::int)) order by x.log_index, x.batch_index limit $5`,
       [at.block, at.index, li, bi, limit + 1],
     );
     return rows.map((r) => ({
-      logIndex: r.log_index, batchIndex: r.batch_index, methodId: r.tx_to === null ? null : hexOrNull(r.method_id), creation: r.tx_to === null, timestamp: Number(r.ts), token: hex(r.token), standard: r.standard,
+      logIndex: r.log_index, batchIndex: r.batch_index, methodId: r.tx_to === null ? null : hexOrNull(r.method_id), creation: r.tx_to === null && r.tx_type !== FRAME_TX_TYPE, timestamp: Number(r.ts), token: hex(r.token), standard: r.standard,
       from: hex(r.from_address), to: hex(r.to_address), amount: r.amount, tokenId: r.token_id,
     }));
   }

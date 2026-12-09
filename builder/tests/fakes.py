@@ -95,6 +95,8 @@ def tx(sender: str, nonce: int, gas: int = 21000, price: int = 10, name: str = "
 
 
 def raw_of(t: dict) -> str:
+    if "_raw" in t:   # a transaction whose real bytes the test gives (a frame transaction)
+        return t["_raw"]
     return "0x02" + t["hash"][2:] + "ab" * t.get("_size", 0)  # a typed transaction, as bytes: the hash, then padding
 
 
@@ -308,7 +310,7 @@ class FakeReth:
                     stopped.add(t["from"])
                     continue
                 nonces[t["from"]] = nonces.get(t["from"], 0) + 1
-            limit = int(t["gas"], 16)
+            limit = int(t["gas"], 16) if "gas" in t else t["_used"]   # a frame transaction has no gas of its own in the pool's JSON
             if limit > self.gas_limit - used:
                 if not self.skip_invalid:
                     raise RpcError(f"transaction gas limit {limit} is more than blocks available gas {self.gas_limit - used}")

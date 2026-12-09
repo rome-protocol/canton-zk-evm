@@ -85,7 +85,6 @@
     "ostia_frames_proved.u256_div_u64",
     "ostia_frames_proved.fees_budget",
     "ostia_frames_proved.check_start_refines",
-    "ostia_frames_proved.approve_refines",
     "ostia_frames_proved.frame_loop_new_refines",
     "ostia_frames_proved.set_approval_refines",
     "ostia_frames_proved.finish_refines",

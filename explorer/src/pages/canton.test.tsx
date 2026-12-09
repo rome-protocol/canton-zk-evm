@@ -84,6 +84,16 @@ describe("one Canton update", () => {
     expect(t.getAllByRole("row")).toHaveLength(3);
   });
 
+  it("calls the To cell of a frame transaction in an update its frames, never a creation", async () => {
+    await open({ updateTxs: () => reply(page([txItem(3, { type: 6, to: null, created: null }), txItem(4, { type: 2, to: null, created: null })])) });
+    const t = within(await screen.findByRole("region", { name: "EVM transactions in this update" }));
+    await t.findAllByRole("link", { name: /^0x/ });
+    const cells = t.getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell", { hidden: true })[4]!);
+    expect(cells[0]).toHaveTextContent("in its frames");
+    expect(cells[0]).not.toHaveTextContent("creates a contract");
+    expect(cells[1]).toHaveTextContent("creates a contract");
+  });
+
   it("says the update carries no block, without asking for transactions or suggesting an outage", async () => {
     const calls = await open({ update: () => reply(detail({ block: null, txCount: null })), updateTxs: () => ({ status: 404, body: {} }) });
     expect(await screen.findByText("This update carries no block.")).toBeInTheDocument();
@@ -196,6 +206,22 @@ describe("one Canton update", () => {
     await vi.waitFor(() => expect(t).toHaveTextContent("0.1 tROME"));
     expect(within(t).getByRole("link", { name: hash(0xf6).slice(0, 10) + "…" + hash(0xf6).slice(-6) })).toHaveAttribute("href", `/tx/${hash(0xf6)}`);
     expect(t).toHaveTextContent(/0\.1 tROME, 0x[0-9a-f]{4}…[0-9a-f]{4} to 0x[0-9a-f]{4}…[0-9a-f]{4}/);
+  });
+
+  const noRecipient = (type: number) => block({ transactions: [{ ...block().transactions[0]!, to: null, type }] });
+
+  it("calls a block's first transaction of type 6 with no recipient 'in its frames', never a creation", async () => {
+    await open({ block: () => reply(noRecipient(6)), tx: () => reply(tx({ value: "0" })) });
+    await side("On the EVM").findByText("Transactions");
+    await vi.waitFor(() => expect(row(side("On the EVM"), "Transactions")).toHaveTextContent("in its frames"));
+    expect(row(side("On the EVM"), "Transactions")).not.toHaveTextContent("creating a contract");
+  });
+
+  it("still calls a block's first transaction of another type with no recipient 'creating a contract'", async () => {
+    await open({ block: () => reply(noRecipient(2)), tx: () => reply(tx({ value: "0" })) });
+    await side("On the EVM").findByText("Transactions");
+    await vi.waitFor(() => expect(row(side("On the EVM"), "Transactions")).toHaveTextContent("creating a contract"));
+    expect(row(side("On the EVM"), "Transactions")).not.toHaveTextContent("in its frames");
   });
 
   it("counts the rest when the block holds more than the one transaction summarised", async () => {

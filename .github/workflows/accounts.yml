@@ -37,6 +37,8 @@ jobs:
         run: |
           forge build
           forge test
+      - name: The frame test account's Yul sources compile to the vector file
+        run: accounts/check-frame-account.sh
 
   shellcheck:
     runs-on: ubuntu-latest

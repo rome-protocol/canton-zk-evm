@@ -25,7 +25,7 @@ export interface FinalBlockRow extends FinalSummary {
   proofSha256: string | null;
 }
 
-export interface FinalBlockTx { hash: string; from: string; to: string | null; success: boolean; /** The input, only for a call of `transfer(address,uint256)`: the page decodes the transfer from it. */ transferInput: string | null }
+export interface FinalBlockTx { hash: string; from: string; to: string | null; type: number; success: boolean; /** The input, only for a call of `transfer(address,uint256)`: the page decodes the transfer from it. */ transferInput: string | null }
 
 export interface FinalTxRow {
   hash: string;
@@ -124,11 +124,11 @@ export function createChainDb(pool: Pool, healthPool: Pool = pool) {
   /** A final block's transactions in order. */
   async function blockTxs(number: number): Promise<FinalBlockTx[]> {
     const rows = await query(
-      `select hash, from_address, to_address, status, case when method_id = '\\xa9059cbb'::bytea then input end as transfer_input
+      `select hash, from_address, to_address, type, status, case when method_id = '\\xa9059cbb'::bytea then input end as transfer_input
        from transactions where block_number = $1 order by tx_index`,
       [number],
     );
-    return rows.map((r) => ({ hash: hex(r.hash), from: hex(r.from_address), to: hexOrNull(r.to_address), success: r.status === 1, transferInput: r.transfer_input ? hex(r.transfer_input) : null }));
+    return rows.map((r) => ({ hash: hex(r.hash), from: hex(r.from_address), to: hexOrNull(r.to_address), type: r.type, success: r.status === 1, transferInput: r.transfer_input ? hex(r.transfer_input) : null }));
   }
 
   /** The gateway legs a final block recorded, each with what Canton shows of the swap it is one side of: the first `limit` of them, or all. */

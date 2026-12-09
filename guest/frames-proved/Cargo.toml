@@ -1,6 +1,6 @@
 [package]
 name = "ostia-frames-proved"
-description = "The decisions of the frame transaction rules that Lean proves (formal/README.md): the files of this crate are all the Rust of that proof."
+description = "The decisions of the frame transaction rules that the Lean work covers (formal/README.md says which are proved on this Rust and which on a model): the files of this crate are all the Rust of that work."
 version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"

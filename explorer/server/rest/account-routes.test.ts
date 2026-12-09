@@ -362,6 +362,33 @@ describe.skipIf(!TEST_URL)("the REST routes of accounts, contracts, tokens and l
     }
   });
 
+  it("does not call a frame transaction (type 6, no recipient) a creation, in the logs of a contract or in the transfers of a token", async () => {
+    const [made] = (await sql("select block_number, tx_index, type from transactions where to_address is null order by block_number, tx_index limit 1")).rows;
+    const [moved] = (await sql("select t.block_number, t.tx_index, t.to_address, t.type from transactions t join token_transfers x on x.block_number = t.block_number and x.tx_index = t.tx_index where x.token = $1 and t.to_address is not null order by t.block_number desc, t.tx_index limit 1", [who(0xb1)])).rows;
+    expect(made).toBeDefined();
+    expect(moved).toBeDefined();
+    const W = Buffer.alloc(20, 0x5f), topic = Buffer.alloc(32, 0x78);
+    const setType = (r: { block_number: string; tx_index: number }, type: number, to?: Buffer | null) =>
+      sql("update transactions set type = $3, to_address = case when $5 then $4 else to_address end where block_number = $1 and tx_index = $2", [r.block_number, r.tx_index, type, to ?? null, to !== undefined]);
+    const events = async () => body(await get(`/api/contracts/0x${W.toString("hex")}/events`)).items as { creation: boolean; method: string | null }[];
+    const transfers = async () => (body(await get(`/api/tokens/${T1}/transfers`)).items as { block: number; txIndex: number; creation: boolean; methodId: string | null }[]).find((t) => t.block === Number(moved.block_number) && t.txIndex === moved.tx_index)!;
+    try {
+      await sql("insert into logs (block_number, log_index, tx_index, address, topic0, data) values ($1, 910, $2, $3, $4, $5)", [made.block_number, made.tx_index, W, topic, Buffer.alloc(0)]);
+      expect((await events())[0]).toMatchObject({ creation: true, method: null }); // as a type 2 transaction with no recipient it is a creation
+      await setType(made, 6);
+      expect((await events())[0]).toMatchObject({ creation: false, method: null });
+      expect(await transfers()).toMatchObject({ creation: false });
+      await setType(moved, 2, null);
+      expect(await transfers()).toMatchObject({ creation: true, methodId: null });
+      await setType(moved, 6, null);
+      expect(await transfers()).toMatchObject({ creation: false, methodId: null });
+    } finally {
+      await setType(moved, moved.type, moved.to_address);
+      await setType(made, made.type);
+      await sql("delete from logs where address = $1", [W]);
+    }
+  });
+
   it("answers a token with its numbers, and names the ones it does not hold", async () => {
     expect(body(await get(`/api/tokens/${T1}`))).toMatchObject({ standard: "ERC-20", name: "Test Token", symbol: "TT", decimals: 6, totalSupply: "1000", holderCount: 2, transferCount: 3, firstTransferBlock: 2, balanceMode: "derived" });
     expect(body(await get(`/api/tokens/${T2}`))).toMatchObject({ standard: "ERC-1155", decimals: null, totalSupply: null, gatewayWrapped: false });

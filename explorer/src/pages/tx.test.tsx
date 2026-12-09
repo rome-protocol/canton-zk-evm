@@ -751,3 +751,25 @@ describe("the Token transfers row of the overview", () => {
     await waitFor(() => expect(row("Token moved")).toHaveTextContent("10 TKA"));
   });
 });
+
+describe("the transaction page, for a type 0x06 (frame) transaction", () => {
+  const frame = () => tx({ type: 6, to: null, value: "5", gas: 90000, gasUsed: 61000, gasPrice: "10", fee: "610000", input: "0x", transfer: null, toToken: null, logs: [], from: addr(0x11) });
+
+  it("names the type, shows the sender and the fields it shows for any transaction, and does not fail", async () => {
+    await open(frame());
+    expect(row("Type")).toHaveTextContent("6 (EIP-8141 frame)");
+    expect(row("From")).toHaveTextContent(addr(0x11));
+    expect(row("To")).toHaveTextContent("none, a frame transaction has no recipient of its own");
+    expect(row("To")).not.toHaveTextContent("created a contract");
+    expect(row("Nonce and position")).toHaveTextContent("1");
+    expect(row("Status")).toHaveTextContent("Success");
+  });
+
+  it("does not ask for an ECDSA signature the transaction does not have, and shows no signature line or card for it", async () => {
+    const calls = await open(frame());
+    await screen.findByText("Type", { selector: "dt" });
+    expect(calls.some((c) => c.includes("/signature"))).toBe(false);
+    expect(screen.queryByText("Quantum-safe signature:")).toBeNull();
+    expect(screen.queryByRole("heading", { name: /Signature/ })).toBeNull();
+  });
+});

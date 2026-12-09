@@ -7,7 +7,7 @@ that run the code add to it, is under "What the translation is of". The ML-DSA p
 moved into a file of its own first (`sidecar/src/select.rs`), with the same behaviour (`sidecar/tests/select_equiv.rs` checks that). The account
 validator is Solidity, which the tools cannot translate: its proof is about a model written by hand and held to the contract by test vectors
 (see "What is proven: the account validator's key control").
-The fifth part is the frame transaction rules of EIP-8141 (`guest/frames-proved`), proven on a crate of their own that holds only the proved files (see "What is proven: the frame rules"). The fourth part is of a different kind again: Lean cannot read Daml, so the hash chain and the ratchet of the Daml chain (`daml/src/Zk/Chain.daml`) are
+The fifth part is the frame transaction rules of EIP-8141: the part that is proved on the translated Rust sits in a crate of its own (`guest/frames-proved`) that holds only the proved files, and the rest is proved on a model held to the Rust by vectors (see "What is proven: the frame rules", which says which is which). The fourth part is of a different kind again: Lean cannot read Daml, so the hash chain and the ratchet of the Daml chain (`daml/src/Zk/Chain.daml`) are
 proven on a model of it written in Lean, and a vector file that the model writes is replayed against the real Daml templates.
 The sixth part is the fold's slots, accumulator and checks (`fold/acc/src/lib.rs`, "What is proven: the fold's slots, accumulator and checks"): Rust again, in a crate of its own that holds only the
 proved file, with two small changes first (the iterators and closures became loops, and the code moved out of `fold/src/acc.rs`), the same behaviour (`fold/tests/acc_equiv.rs` checks that), and
@@ -302,6 +302,11 @@ of 0, `InsufficientMaxFee` when `max_fee` is below `base_fee * max_gas`, and oth
 gas and what the budget leaves), their sum, and the price `GASPRICE` returns, as the arithmetic says, with the sum (the most the payer can be charged) never above
 `max_fee`.
 
+Seven more theorems tie single functions of the translated Rust to the model of Part B (`OstiaFramesProved/Challenge.lean`, "Refinement"): each says that the function returns (no panic, no overflow, no
+index out of bounds) and that its result, read as the model's value by the definitions at the end of `Spec.lean`, is what the model's function gives. They are `check_start_refines` (`check_start` and `Model.checkStart`),
+`frame_loop_new_refines`, `set_approval_refines`, `finish_refines`, `begin_frame_refines` and `end_frame_refines` (the frame loop's constructor, setter and finish, and `begin_frame` and `end_frame`, each against
+`Model.Loop.new`, `setApproval`, `Loop.finish`, `beginFrame` and `endFrame`) and `verifier_check_refines` (`verifier::check` and `Model.checkClaim`, for any keccak and any ML-DSA check that the model's `Crypto` describes).
+
 ### Part B: the model of rule set 1, and what it is held to the Rust by
 
 The rest of the frame rules is proven on **a model, not on the translated Rust**. `OstiaFramesProved/Model.lean` is an executable model of rule set 1 in plain Lean (natural numbers, lists, no dependency):
@@ -342,10 +347,16 @@ The pinned statements (`OstiaFramesProved/Challenge.lean`, names under `ostia_fr
   proof's first `key_len` bytes is the key, and the ML-DSA check of the level accepts the message under that key and the rest of the proof (`check_claim_iff`, and on the input `key || msg || proof`
   `verify_claim_iff`). Keccak and the check are the fields of a structure, `Crypto`, so the theorems hold for every function that fills them.
 
-**Not proven, and listed here:** the translated Rust of `approve`, `begin_frame`, `end_frame`, `check_start`, `settle`, `build` and `verifier::check`/`verify_claim` against these statements (it is
-covered by the vectors above, which tie each to the model, and nothing here claims more); `Env` in `ostia-frames/src/claims.rs`, which maps a level to the precompile address `0x13` or `0x14` and calls
+**Not proven yet (Lean follows the Rust, in PRs of its own):** the 32 statements above are about the model, not about the translated Rust. What is proven on the Rust is the 256-bit arithmetic, `fees` and the seven
+single-function refinements listed before Part B. Not yet proven: the refinement of the other decisions of the Rust to the model, that is `approve`, `settle` and the anchors' loops, `verify_claim` and `preimage::build` (the
+translated Rust of these is covered by the vectors above, which tie each to the model); the composition of the refinements, which would carry the statements L2a to L2e (approval, the signature hash's preimage, the nonce, gas
+and payer, the verifiers) from the model to the translated Rust; and, with it, L1 (the model as the Rust's equal, which today is the vector replay and the seven refinements) and L3 (the vectors as a proof). Nothing here
+claims more than the statements pinned in `Challenge.lean`. Also outside the proofs: `Env` in `ostia-frames/src/claims.rs`, which maps a level to the precompile address `0x13` or `0x14` and calls
 `ostia_mldsa::run` (the real-signature tests `tests/verifiers.rs` and `tests/verifiers87.rs` and the vectors `claims65.json` and `claims87.json` hold it); the static rules (`checks.rs`: the model takes
 `ApproveScopeInBatch` as a hypothesis); the codec; the settings; and what the two engines' adapters do with the pieces (the vectors and the differential run).
+
+`invalid_moves_no_value` holds by the model's definition of `ledger` (it is `0` for every invalid result): it is not a property of a run, and it makes no claim about the engines. What holds an engine to it is a rule outside this crate
+and outside the proofs: an `Err` of these rules means the transaction is invalid (`error.rs`), and an invalid transaction makes its block invalid, so it is never applied and moves no value.
 
 **Assumed for Part B**, beside Part A's: (1) keccak is collision resistant, as a premise about the two inputs of one theorem (`CollisionIn`), never as injectivity of the hash and never as a clause that
 holds for every hash; (2) the ML-DSA checks of the two levels are opaque functions (`Crypto.mldsa`): libcrux-ml-dsa 0.0.12 is not re-proved, and nothing is assumed about what they compute; keccak is
@@ -564,7 +575,7 @@ are what holds it to the contract. Neither has a translation or an `axioms.txt`:
 
 A reviewer reads the statements and what they use, never the proofs. What a reviewer reads is pinned:
 
-- `OstiaMldsa/Challenge.lean`, `OstiaSelect/Challenge.lean`, `OstiaValidator/Challenge.lean`, `OstiaChain/Challenge.lean`, `OstiaFold/Challenge.lean` and `OstiaFramesProved/Challenge.lean` state the theorems above (12, 13, 12, 20, 17 and 40), each under
+- `OstiaMldsa/Challenge.lean`, `OstiaSelect/Challenge.lean`, `OstiaValidator/Challenge.lean`, `OstiaChain/Challenge.lean`, `OstiaFold/Challenge.lean` and `OstiaFramesProved/Challenge.lean` state the theorems above (12, 13, 12, 20, 17 and 47), each under
   the name it has in its `Proofs.lean`, with `sorry` as the proof, and `OstiaSelect/Challenge.lean` defines `mapNat`, which `select_fold_spec` uses. Each imports
   only its `Spec.lean` (which imports the translation and the models), so nothing of a `Proofs.lean` is loaded while a statement is read.
   `Challenge.lean` imports the five. (`inv_reachable` of the chain model, the invariant its other theorems are proved from, is not one of the twenty: it is how the proofs are made.)

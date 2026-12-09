@@ -9,7 +9,7 @@ if grep -rnE '^\s*import\b' src | grep -vE '(from|import) "\./' | grep -vE 'impo
 fi
 while IFS= read -r f; do
   [ "$(head -n 1 "$f")" = "// SPDX-License-Identifier: Apache-2.0" ] || { echo "FAIL: $f does not start with the Apache-2.0 identifier" >&2; exit 1; }
-done < <(find src -name '*.sol')
+done < <(find src frames -name '*.sol' -o -name '*.yul')
 # What the two outside imports bring in is MIT.
 head -n 3 lib/nexus/LICENSE | grep -q 'MIT License' || { echo "FAIL: lib/nexus/LICENSE is not the MIT licence" >&2; exit 1; }
 for f in lib/nexus/contracts/utils/NexusProxy.sol lib/nexus/contracts/lib/Initializable.sol lib/openzeppelin-contracts/contracts/proxy/Proxy.sol lib/openzeppelin-contracts/contracts/proxy/ERC1967/ERC1967Utils.sol; do
