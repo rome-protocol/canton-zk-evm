@@ -91,6 +91,23 @@ impl Chain {
         self.db.insert_account_info(a, info);
     }
 
+    /// An account whose code is an EIP-7702 delegation to `to`.
+    pub fn delegated(&mut self, a: Address, to: Address, balance: u128) {
+        let code = Bytecode::new_eip7702(to);
+        let info = AccountInfo { balance: U256::from(balance), nonce: 1, code_hash: code.hash_slow(), code: Some(code), ..Default::default() };
+        self.db.insert_account_info(a, info);
+    }
+
+    pub fn set_storage(&mut self, a: Address, slot: u64, v: u64) {
+        self.db.insert_account_storage(a, U256::from(slot), U256::from(v)).unwrap();
+    }
+
+    /// A transaction of the types the guest already ran, on the guest's EVM at a block time: its result and its state changes.
+    pub fn stock(&mut self, timestamp: u64, tx: revm::context::TxEnv) -> revm::context_interface::result::ResultAndState {
+        let mut evm = factory().create_evm(self.db.clone(), env_at(timestamp));
+        evm.transact_raw(tx).expect("a transaction the stock handler runs")
+    }
+
     pub fn balance(&mut self, a: Address) -> U256 {
         use revm::Database;
         self.db.basic(a).unwrap().map(|i| i.balance).unwrap_or_default()

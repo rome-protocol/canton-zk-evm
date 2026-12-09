@@ -76,7 +76,10 @@ fn state_limits_blobs_and_the_frame_count_are_the_profiles() {
     tx.state_limit = 1;
     assert_eq!(chain().run(&tx).unwrap_err(), "StateLimitNotZero");
     let mut tx = valid();
-    tx.blob_raw = vec![1u8; 33];
+    // One blob hash as the list holds it: the string header `0xa0` and a 32-byte hash starting with the version byte 1.
+    let mut blob = vec![0xa0, 1];
+    blob.extend_from_slice(&[7u8; 31]);
+    tx.blob_raw = blob;
     assert_eq!(chain().run(&tx).unwrap_err(), "BlobsNotEmpty");
     let mut tx = valid();
     tx.frames.clear();
