@@ -334,7 +334,9 @@ def test_ar13_frameparam_halts(state_test: StateTestFiller, pre: Alloc, read: By
     caller = pre.deploy_contract(
         code=Op.SSTORE(storage.store_next(0, "result"), Op.CALL(gas=100_000, address=callee)), storage=storage.canary()
     )
-    tx = frames_tx(pre, Frame.sender(target=caller, gas_limit=GAS), Frame.sender(target=caller, gas_limit=GAS))
+    # The reading frame is at index 1, and a later frame, at index 2, holds nothing.
+    idle = pre.deploy_contract(code=Op.STOP)
+    tx = frames_tx(pre, Frame.sender(target=caller, gas_limit=GAS), Frame.sender(target=idle, gas_limit=GAS))
     state_test(pre=pre, tx=tx, post={caller: Account(storage=storage)})
 
 
