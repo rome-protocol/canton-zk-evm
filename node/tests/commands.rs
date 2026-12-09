@@ -26,7 +26,7 @@ fn genesis(frames: Value) -> Value {
     })
 }
 
-/// A folder of the test's own, with the genesis in it. The command runs on an empty database (it does not start a node: no network, no peers).
+/// A folder of the test's own, with the genesis in it and a database that holds the genesis block. The commands run on an empty chain (it does not start a node: no network, no peers).
 struct Setup {
     dir: PathBuf,
 }
@@ -37,7 +37,11 @@ impl Setup {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("genesis.json"), serde_json::to_vec(genesis).unwrap()).unwrap();
-        Self { dir }
+        let setup = Self { dir };
+        // A database with the genesis in it, as a node leaves it (`re-execute` opens one and makes none). `init` builds no EVM, so it takes any genesis.
+        let output = setup.run(&["init"], &[]);
+        assert!(output.status.success(), "init failed: {}", text(&output));
+        setup
     }
 
     /// `command` is the command's own words (`stage unwind`); the chain and the datadir come after them, and `then` after those (a nested subcommand takes no option of its parent).

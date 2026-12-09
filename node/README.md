@@ -11,7 +11,7 @@ Ostia TestNet runs this node. The precompiles have been live there since 13:42:0
 
 | File | What |
 |---|---|
-| `src/main.rs` | reth's own `main` (`bin/reth/src/main.rs`) with one change: the node it launches is `OstiaNode`, reth's node builder over the node's own primitives (below). |
+| `src/main.rs` | reth's own `main` (`bin/reth/src/main.rs`) with the node changed to `OstiaNode`, reth's node builder over the node's own primitives (below). Every command runs on it: `db`, `stage`, `prune`, `re-execute` and `import` read the database with the node's primitives and, where they execute blocks, use the node's EVM and consensus (`node::cli_components`); a genesis field the node refuses stops them too. It leaves out reth's launcher with debug capabilities and snap backfill (the debug flags, `--dev`, backfill), which this chain does not use. |
 | `src/evm.rs` | `OstiaEvmFactory`: wraps `RethEvmFactory` and, in `configure_evm`, swaps the precompile provider when the core crate's `serves` says the block has at least one of the three addresses (its time against `ostiaMlDsa.time` and `time87`). It is the stock-types reference of the differential test; the node itself runs `FrameEvmFactory`, which does the same swap on the node's own type family. |
 | `src/node/` | The node assembled on `OstiaPrimitives` (`mod.rs`: `OstiaNode`, its components and add-ons), with its engine types and validator (`engine.rs`), its pooled transaction and pool (`pool.rs`), its payload service (`payload.rs`) and its RPC types (`rpc.rs`). |
 | `src/frame_tx.rs`, `src/primitives.rs`, `src/receipt.rs` | The node's own primitives for EIP-8141 frame transactions (type `0x06`): the transaction (the EIP-2718 bytes as received, with the sender from its field, the two hashes), the envelope (types 0 to 4 and `0x06`), and the receipt enum with the EIP's receipt as a variant of its own. Their database format (`Compact`) is reth's own, byte for byte, for types 0 to 4. |
@@ -21,6 +21,7 @@ Ostia TestNet runs this node. The precompiles have been live there since 13:42:0
 | `../guest/mldsa/` | The ML-DSA core crate (the EIP-8355 input, the gas, the check and the activation rule), a path dependency; the node, the guest and the vectors file are all this one crate. |
 | `Dockerfile` | Builds the image from `Cargo.lock` on the two base images that `PINS` pins (`NODE_BUILD_IMAGE`, `NODE_RUNTIME_IMAGE`), from the repository root (`docker build -f node/Dockerfile .`: the crate is outside `node/`). It sets `LIBCRUX_DISABLE_SIMD128=1` and `LIBCRUX_DISABLE_SIMD256=1`, so that libcrux runs its portable code, as in the guest; the `features` stage fails if a build script turned SIMD code on. |
 | `tests/chain.sh` | The image on a local chain (see below). `tests/probe.py` is the probe contract it calls; `tests/frame-send.json` is the ML-DSA-65 send of its frame step (written by `tests/chain_fixture.rs`). |
+| `tests/commands.rs`, `tests/offline.sh` | The binary's other commands: `commands.rs` runs `stage unwind` and `re-execute` and checks that an invalid `ostiaFrames` stops them, naming the field; `offline.sh` runs one of them on a stopped node's data in a container with no network. |
 | `../.github/workflows/node.yml` | The image is built and tested in CI only. |
 
 ## How the switch reaches the EVM
@@ -55,6 +56,8 @@ node builds none); and the evm2 JIT is refused at start (`--jit`), because jitte
 6. a block at `time87`: every vector of the three addresses gives its word and its gas, a transaction in that block gets the answer of a valid ML-DSA-87 signature,
    and the same holds after a restart;
 6b. `ostiaFrames` is added (its time above `time87`) and the node restarts on the old data (the head and the genesis hash are the same); a block before its time that is offered the ML-DSA-65 send of `tests/frame-send.json` holds no transaction; the block at its time holds the send, and the RPC's transaction, receipt and block, the sender's nonce and the app's storage are as the fixture says (the gas is this crate's own executor's), the same after a restart, from the database, and the block's receipts, raw bytes, execution witness and traces are served;
+6c. `eth_config` (EIP-7910) answers;
+6d. with the node stopped, `re-execute` (through `tests/offline.sh`: a container with no network and no port) runs every stored block, the frame block included, on the node's primitives and EVM;
 7. a partial `ostiaMlDsa`, a `time87` without `base87`, a `base87` without `time87`, a `time87` below `time` and an `ostiaFrames` rule set that lacks a key each stop the node, and its log names the field.
 
 Every start in the test goes through `launch.sh` and `network/reth/check.sh`, which fails unless the node runs with peer discovery off and no peers.
