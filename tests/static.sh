@@ -53,6 +53,15 @@ grep -qxF 'build = false' "$ROOT/fold/acc/Cargo.toml" || fail "fold/acc/Cargo.to
 grep -qxF 'edition = "2021"' "$ROOT/fold/acc/Cargo.toml" || fail "fold/acc/Cargo.toml must say edition = \"2021\""
 ! grep -qE '^\[(features|dependencies|build-dependencies|dev-dependencies|target)' "$ROOT/fold/acc/Cargo.toml" || fail "fold/acc/Cargo.toml must have no features and no dependencies"
 ! grep -qE 'macro_rules|;[[:space:]]*[A-Za-z_][A-Za-z0-9_:]*[[:space:]]*\]|::<[A-Za-z_]' "$ROOT/fold/acc/src/lib.rs" || fail "fold/acc/src/lib.rs holds a macro, an array length that is not a literal or a generic argument written out: the proved crate has literal lengths only"
+# The crate that holds the proved RLP, trie and header code is of the same shape: its four source files and its two pinned manifests and nothing else, no feature, no build script, a fixed edition,
+# literal array lengths, no macro; the only generic argument written out is the `::<K>` of the Keccak function the caller gives.
+[ "$(git -C "$ROOT" ls-files rlp | tr '\n' ' ')" = "rlp/Cargo.lock rlp/Cargo.toml rlp/src/header.rs rlp/src/lib.rs rlp/src/rlp.rs rlp/src/trie.rs " ] || fail "rlp must hold Cargo.toml, Cargo.lock and src/header.rs, lib.rs, rlp.rs and trie.rs only"
+grep -qxF 'build = false' "$ROOT/rlp/Cargo.toml" || fail "rlp/Cargo.toml must say build = false"
+grep -qxF 'edition = "2021"' "$ROOT/rlp/Cargo.toml" || fail "rlp/Cargo.toml must say edition = \"2021\""
+! grep -qE '^\[(features|dependencies|build-dependencies|dev-dependencies|target)' "$ROOT/rlp/Cargo.toml" || fail "rlp/Cargo.toml must have no features and no dependencies"
+for f in header lib rlp trie; do
+  ! sed 's/::<K>//g' "$ROOT/rlp/src/$f.rs" | grep -qE 'macro_rules|;[[:space:]]*[A-Za-z_][A-Za-z0-9_:]*[[:space:]]*\]|::<[A-Za-z_]' || fail "rlp/src/$f.rs holds a macro, an array length that is not a literal or a generic argument written out (other than ::<K>): the proved crate has literal lengths only"
+done
 # The files Lake reads are the ones in formal/FILES and no others (no lakefile.lean, no .lake, no symbolic link), and the test of that check refuses each way round it.
 "$ROOT/formal/guard.sh" tracked
 "$ROOT/formal/tests/guard.sh"
