@@ -183,6 +183,15 @@ def frame_check() -> None:
     assert int(mb.rpc_http(HTTP, "eth_getTransactionCount", [sender, "latest"]), 16) == e["senderNonceAfter"], "the sender's nonce"
     assert int(mb.rpc_http(HTTP, "eth_getStorageAt", [f["app"], "0x0", "latest"]), 16) == e["appSlot0"], "the app's storage"
     assert int(mb.rpc_http(HTTP, "eth_getBalance", [sender, "latest"]), 16) < int(f["alloc"][sender.removeprefix("0x")]["balance"], 16), "the payer paid"
+    # The other reads the stack makes of a block: its receipts, its raw bytes (the prover's input), its execution witness and its traces (the explorer's).
+    receipts = mb.rpc_http(HTTP, "eth_getBlockReceipts", [receipt["blockNumber"]])
+    assert [r["transactionHash"] for r in receipts] == [f["txHash"]] and receipts[0]["type"] == "0x6", receipts
+    raw_block = mb.rpc_http(HTTP, "debug_getRawBlock", [receipt["blockNumber"]])
+    assert isinstance(raw_block, str) and f["raw"].removeprefix("0x") in raw_block, "debug_getRawBlock does not hold the transaction's bytes"
+    witness = mb.rpc_http(HTTP, "debug_executionWitness", [receipt["blockNumber"]])
+    assert witness["state"] and witness["headers"], "debug_executionWitness gave no state or headers"
+    traces = mb.rpc_http(HTTP, "trace_replayBlockTransactions", [receipt["blockNumber"], ["trace"]])
+    assert len(traces) == 1 and traces[0]["transactionHash"] == f["txHash"], traces
     print(f"ok: the frame transaction {f['txHash']} in block {int(receipt['blockNumber'], 16)}: type 0x6, payer {receipt['payer']}, {len(receipt['frameReceipts'])} frames, gas {int(receipt['cumulativeGasUsed'], 16)}")
 
 
