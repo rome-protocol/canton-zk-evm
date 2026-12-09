@@ -12,7 +12,9 @@
 //     4 ACVP, internal interface                           level u8, expected u8, pk blob, sig blob, msg blob
 //     5 SHA-3 or SHAKE known answer                        alg u8 (0 to 3 SHA3-224/256/384/512, 4 SHAKE128, 5 SHAKE256), out_len u32, msg blob, md blob
 //   KRM1 (the measurement): n u32, addr u8, expected u8, input blob; runs the check n times.
-// Output: one answer per record, in order (see `answer`), so that the run's public output is the answer words.
+// Output (a run's public output is 256 bytes at most, so the answer words go out as a digest): the length u32 of the answer stream, its FNV-1a 64-bit hash u64, then the
+// count of the records of each tag u32 (1 to 5). The answer stream is one answer per record, in order, as the pushes below write them;
+// tests/keccak_route_input.py works out the same stream and hash from the vector files alone.
 #![no_main]
 ziskos::entrypoint!(main);
 
@@ -170,10 +172,17 @@ fn suite(r: &mut Reader, out: &mut Vec<u8>) {
             t => panic!("tag {t}"),
         }
     }
-    // The counts of the records go out last, so that the run shows how much it covered.
+    let mut digest = Vec::new();
+    digest.extend_from_slice(&(out.len() as u32).to_le_bytes());
+    digest.extend_from_slice(&fnv1a(out).to_le_bytes());
     for c in &n[1..] {
-        out.extend_from_slice(&(*c as u32).to_le_bytes());
+        digest.extend_from_slice(&(*c as u32).to_le_bytes());
     }
+    *out = digest;
+}
+
+fn fnv1a(b: &[u8]) -> u64 {
+    b.iter().fold(0xCBF2_9CE4_8422_2325u64, |h, x| (h ^ u64::from(*x)).wrapping_mul(0x0000_0100_0000_01B3))
 }
 
 fn main() {

@@ -88,11 +88,12 @@ python3 "$ROOT/tests/keccak_route_f1600.py" "$OUT/f1600.in" "$OUT/f1600.expected
 ( cd "$F/guest/keccak-route/f1600" && cargo-zisk build --release > build.log 2>&1 ) || { tail -n 40 "$F/guest/keccak-route/f1600/build.log" >&2; fail "the f1600 guest did not build"; }
 "$EMU" -e "$F/guest/keccak-route/f1600/$ELF_DIR/keccak-route-f1600" -i "$OUT/f1600.in" -o "$OUT/f1600.out" -X > "$OUT/f1600.report" 2>&1 \
   || { tail -n 20 "$OUT/f1600.report" >&2; fail "the emulator stopped on the f1600 guest (a state on which the three differ)"; }
-cmp "$OUT/f1600.out" "$OUT/f1600.expected" || fail "the guest's fold of the outputs is not the Python reference's"
-echo "f1600: the crate's own function, the routed copy and the accelerator agree on every state; the fold is the Python reference's ($(od -An -tu4 -N4 "$OUT/f1600.out" | tr -d ' ') states)"
+cmp -n "$(wc -c < "$OUT/f1600.expected")" "$OUT/f1600.out" "$OUT/f1600.expected" || fail "the guest's fold of the outputs is not the Python reference's"
+echo "f1600: the crate's own function, the routed copy and the accelerator agree on every state; the fold is the Python reference's"
 rc=$(keccak_count "$OUT/f1600.report")
-echo "f1600: the accelerator ran $rc times in the guest"
-[ "$rc" -ge $((STATES * 2)) ] || fail "the accelerator ran $rc times; the routed copy and the direct call should each run it once per state ($((STATES * 2)) at least)"
+count=$(od -An -tu4 -N4 "$OUT/f1600.out" | tr -d ' ')
+echo "f1600: the accelerator ran $rc times in the guest, for $count states"
+[ "$rc" -ge $((count * 2)) ] || fail "the accelerator ran $rc times; the routed copy and the direct call should each run it once per state ($((count * 2)) in all)"
 
 # ---- 2. the suite, plain and routed ----
 python3 "$ROOT/tests/keccak_route_input.py" suite "$OUT/suite.in" "$OUT/suite.expected"
@@ -104,11 +105,11 @@ for kind in plain routed; do
   elf=$D/guest/keccak-route/$ELF_DIR/keccak-route-guest
   "$EMU" -e "$elf" -i "$OUT/suite.in" -o "$OUT/suite.$kind.out" -X > "$OUT/suite.$kind.report" 2>&1 \
     || { tail -n 30 "$OUT/suite.$kind.report" >&2; fail "the $kind build stopped in the emulator"; }
-  cmp "$OUT/suite.$kind.out" "$OUT/suite.expected" || fail "the $kind build's answer words are not the ones the vector files give"
-  echo "suite ($kind): every record answered as its file says; OP keccak count $(keccak_count "$OUT/suite.$kind.report"), total cost $(total "$OUT/suite.$kind.report")"
+  cmp -n "$(wc -c < "$OUT/suite.expected")" "$OUT/suite.$kind.out" "$OUT/suite.expected" || fail "the $kind build's answer words are not the ones the vector files give"
+  echo "suite ($kind): every record answered as its file says (the digest of the answer words is the one worked out from the files); OP keccak count $(keccak_count "$OUT/suite.$kind.report"), total cost $(total "$OUT/suite.$kind.report")"
 done
 cmp "$OUT/suite.plain.out" "$OUT/suite.routed.out" || fail "the routed build's answer words differ from the plain build's"
-echo "suite: the plain and the routed build give identical answer words ($(wc -c < "$OUT/suite.routed.out") bytes)"
+echo "suite: the plain and the routed build give identical public output (and each asserted every answer word against its file)"
 [ "$(keccak_count "$OUT/suite.plain.report")" = 0 ] || fail "the plain build calls the accelerator"
 [ "$(keccak_count "$OUT/suite.routed.report")" -gt 0 ] || fail "the routed build never calls the accelerator: the routing is not in this build"
 

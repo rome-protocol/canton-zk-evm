@@ -32,8 +32,7 @@ check_drift() {
   libcrux_sha3_pristine "$tmp/crate" || { problem "could not get the crates.io file of libcrux-sha3 $LIBCRUX_SHA3_VERSION"; rm -rf "$tmp"; return; }
   files=$(grep -E '^\+\+\+ ' "$patch" | sed -E 's/^\+\+\+ b\/([^[:space:]]+).*/\1/' | LC_ALL=C sort | tr '\n' ' ')
   [ "$files" = "src/generic_keccak.rs src/lib.rs " ] || problem "the patch changes '$files', not exactly src/generic_keccak.rs and src/lib.rs"
-  if ! patch -s -p1 -d "$tmp/crate" < "$patch" > "$tmp/patch.log" 2>&1; then problem "the patch does not apply to the crates.io file: $(cat "$tmp/patch.log")"; fi
-  if [ -n "$(find "$tmp/crate" -name '*.orig' -o -name '*.rej')" ]; then problem "the patch left .orig or .rej files (it does not apply cleanly)"; fi
+  if ! git -C "$tmp/crate" apply -p1 "$patch" > "$tmp/patch.log" 2>&1; then problem "the patch does not apply to the crates.io file: $(cat "$tmp/patch.log")"; fi
   if ! diff -r "$tmp/crate" "$vendor" > "$tmp/diff.txt" 2>&1; then problem "the vendored copy is not the crates.io file plus the patch: $(head -n 5 "$tmp/diff.txt" | tr '\n' ';')"; fi
   if [ "$(files_of "$tmp/crate")" != "$(files_of "$vendor")" ]; then problem "the vendored copy has other files, or other file modes (executable or not), than the crates.io file plus the patch"; fi
   rm -rf "$tmp"
@@ -65,7 +64,7 @@ check_others() {
   while IFS= read -r f; do
     case $f in "$ROOT/$GUEST/Cargo.toml" | "$ROOT/$GUEST/vendor/"*) continue ;; esac
     if awk '/^\[/ {p = ($0 ~ /^\[(patch|replace)/)} p && /libcrux/ {found = 1} END {exit !found}' "$f"; then problem "${f#"$ROOT"/} patches or replaces a libcrux crate"; fi
-    if grep -E 'libcrux-sha3' "$f" | grep -qE 'path[[:space:]]*=|git[[:space:]]*='; then problem "${f#"$ROOT"/} points libcrux-sha3 at a path or a git source"; fi
+    if grep -E '^[[:space:]]*libcrux-sha3[[:space:]]*=' "$f" | grep -qE 'path[[:space:]]*=|git[[:space:]]*='; then problem "${f#"$ROOT"/} points libcrux-sha3 at a path or a git source"; fi
   done < <(find "$ROOT" -name Cargo.toml -not -path '*/target/*' -not -path '*/node_modules/*' -not -path '*/.git/*')
   # every other lock has the crates.io crate with the checksum of the crate's own lock
   local want

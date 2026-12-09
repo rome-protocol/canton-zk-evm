@@ -4,7 +4,8 @@
 # Makes the input of guest/keccak-route (its src/main.rs describes the layout) from the repository's vector files, and the words the guest must answer.
 #   keccak_route_input.py suite   OUT_INPUT OUT_EXPECTED         every vector, edge row, NIST ACVP vector and known answer
 #   keccak_route_input.py measure OUT_INPUT ADDR MSG_LEN N       N checks of one valid input of the crate's vectors (ADDR 0x12, 0x13 or 0x14)
-# The expected file is worked out from the files only (the expected word, gas and result of each row), never by running the crate.
+# The expected file is worked out from the files only (the expected word, gas and result of each row), never by running the crate: the length and the FNV-1a 64-bit
+# hash of the answer stream, and the count of the records of each kind (the guest's public output, which holds 256 bytes at most).
 import json, os, struct, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -81,10 +82,12 @@ def suite(out_in, out_exp):
         inp += u8(5) + u8(algs[t["alg"]]) + u32(t.get("outLen", 0)) + blob(bytes.fromhex(t["msg"])) + blob(bytes.fromhex(t["md"]))
         exp += u8(1)
         counts[4] += 1
-    for c in counts:
-        exp += u32(c)
+    h = 0xCBF29CE484222325
+    for x in exp:
+        h = ((h ^ x) * 0x00000100000001B3) & ((1 << 64) - 1)
+    digest = u32(len(exp)) + u64(h) + b"".join(u32(c) for c in counts)
     open(out_in, "wb").write(zisk_input(inp))
-    open(out_exp, "wb").write(bytes(exp))
+    open(out_exp, "wb").write(digest)
     print("suite: vectors %d, edge rows %d, ACVP external %d, ACVP internal %d, known answers %d" % tuple(counts))
 
 
