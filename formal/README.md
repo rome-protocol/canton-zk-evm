@@ -2,14 +2,14 @@
 
 Machine-checked proofs, in [Lean 4](https://lean-lang.org), about Rust code of this repository, for every input. Rust stays the language
 the code is written in; the proofs are about that code, translated by [Charon](https://github.com/AeneasVerif/charon) and
-[Aeneas](https://github.com/AeneasVerif/aeneas) from three files in one build configuration (no features, the dev profile, for the host); what that covers, and what the builds
+[Aeneas](https://github.com/AeneasVerif/aeneas) from four crates' files in one build configuration (no features, the dev profile, for the host); what that covers, and what the builds
 that run the code add to it, is under "What the translation is of". The ML-DSA proof changed no line of the Rust when it was written; the extension to `0x14` is the change to the Rust that ML-DSA-87 is. The sidecar proof needed the choice of a key
 moved into a file of its own first (`sidecar/src/select.rs`), with the same behaviour (`sidecar/tests/select_equiv.rs` checks that). The account
 validator is Solidity, which the tools cannot translate: its proof is about a model written by hand and held to the contract by test vectors
 (see "What is proven: the account validator's key control").
-The fourth part is of a different kind again: Lean cannot read Daml, so the hash chain and the ratchet of the Daml chain (`daml/src/Zk/Chain.daml`) are
+The fifth part is the frame transaction rules of EIP-8141: the part that is proved on the translated Rust sits in a crate of its own (`guest/frames-proved`) that holds only the proved files, and the rest is proved on a model held to the Rust by vectors (see "What is proven: the frame rules", which says which is which). The fourth part is of a different kind again: Lean cannot read Daml, so the hash chain and the ratchet of the Daml chain (`daml/src/Zk/Chain.daml`) are
 proven on a model of it written in Lean, and a vector file that the model writes is replayed against the real Daml templates.
-The fifth part is the fold's slots, accumulator and checks (`fold/acc/src/lib.rs`, "What is proven: the fold's slots, accumulator and checks"): Rust again, in a crate of its own that holds only the
+The sixth part is the fold's slots, accumulator and checks (`fold/acc/src/lib.rs`, "What is proven: the fold's slots, accumulator and checks"): Rust again, in a crate of its own that holds only the
 proved file, with two small changes first (the iterators and closures became loops, and the code moved out of `fold/src/acc.rs`), the same behaviour (`fold/tests/acc_equiv.rs` checks that), and
 the two circom templates of the fold circuit written out in Lean beside the proof.
 
@@ -263,6 +263,112 @@ What the model does not say, and what it assumes:
   before block N it is taken.
 - **Cryptography.** SHA-256 is not proven; it is the function the vectors are made with.
 
+## What is proven: the frame rules
+
+`guest/frames-proved` (`ostia-frames-proved` 0.1.0) holds the decisions of the frame transaction rules that the node and the guest must agree on: the 256-bit
+arithmetic, `APPROVE` and the frame loop, the nonce start check, the gas anchors and the settlement, the preimage of the signature hash, and the check of the two
+ML-DSA protocol verifiers (`0x7713` and `0x7714`). `ostia-frames` (`guest/frames`) depends on it and re-exports it under the names it had, so the runtime builds
+call the very files that are translated. The crate is built to be translated whole:
+
+- **Only the proved files.** Its folder holds `Cargo.toml`, `Cargo.lock` and the files of `src/` that `OstiaFramesProved/SOURCE` lists (their SHA-256), and nothing
+  else (`guard.sh`). `Cargo.toml` and `Cargo.lock` are pinned in `TRUSTED`: `build = false`, no feature, no dependency, edition 2021. `translate.sh` copies exactly
+  those files, so no build script, no cargo configuration and no other file reaches cargo, and `lib.rs` of the translation is the `lib.rs` of the build. There is no
+  `config` feature to add a file: the settings reader, the codec and the rest of `ostia-frames` are another crate.
+- **Written for the translation.** Array lengths are decimal integer literals, there is no `macro_rules` and no const generic parameter, and a const generic
+  argument is an integer literal: `config-scan.py` refuses in this crate a const item whose value is not one integer literal or its own type's constructor over an array of integer literals (so no
+  call, operator, cast or path), a generic argument that is the name of a const item of the file (whatever the name is written like: `N`, `L8`, `len`) or is written like a
+  constant (`LEN`, `usize::BITS`), and a block as a generic argument. Loops are index loops, and the bytes of a frame's `data` are read through a trait, `Data`, so that no loop
+  carries a reference (Aeneas translates none that does). The engines pass in keccak and the ML-DSA check through two more traits (`PartsHash`, `Crypto`): a
+  theorem about them holds for every implementation, and keccak is never modelled as a function with a property.
+- **Scope.** The translation is of this crate with no features, in the dev profile, for the host, as for the other targets. The runtime builds differ in profile
+  and in target (the guest's riscv64); `config-scan.py` refuses what would mean something else there (`cfg`, the profile, the target, the build environment).
+
+What is proven so far, for every input (`⦃ r => P r ⦄` means that the function returns `ok r`: no panic, no overflow, no index out of bounds, and `P r` holds;
+`Spec.val` is the number a `U256` holds, four little-endian limbs):
+
+```lean
+theorem u256_less_than (x y : u256.U256) : u256.U256.less_than x y ⦃ r => (r = true ↔ Spec.val x < Spec.val y) ⦄
+theorem u256_at_least (x y : u256.U256) : u256.U256.at_least x y ⦃ r => (r = true ↔ Spec.val y ≤ Spec.val x) ⦄
+theorem u256_checked_add (x y : u256.U256) : u256.U256.checked_add x y ⦃ r => (r = none ↔ 2 ^ 256 ≤ Spec.val x + Spec.val y) ∧ ∀ z, r = some z → Spec.val z = Spec.val x + Spec.val y ⦄
+theorem u256_checked_sub (x y : u256.U256) : u256.U256.checked_sub x y ⦃ r => (r = none ↔ Spec.val x < Spec.val y) ∧ ∀ z, r = some z → Spec.val z + Spec.val y = Spec.val x ⦄
+theorem u256_checked_mul_u64 (x : u256.U256) (n : Std.U64) : u256.U256.checked_mul_u64 x n ⦃ r => (r = none ↔ 2 ^ 256 ≤ Spec.val x * n.val) ∧ ∀ z, r = some z → Spec.val z = Spec.val x * n.val ⦄
+theorem u256_min_mul_u64 (x : u256.U256) (n : Std.U64) (cap : u256.U256) : u256.U256.min_mul_u64 x n cap ⦃ z => Spec.val z = min (Spec.val x * n.val) (Spec.val cap) ⦄
+theorem u256_div_u64 (x : u256.U256) (d : Std.U64) : u256.U256.div_u64 x d ⦃ z => Spec.val z = Spec.val x / d.val ⦄
+theorem fees_budget {D : Type} (tx : types.FrameTx D) (a : anchors.Anchors) (base : u256.U256) : fees.fees tx a base ⦃ r => ... ⦄
+```
+
+In words: every operation on 256-bit numbers returns the exact result of the arithmetic or says it does not fit (no wrapping); `fees` is `Overflow` for a gas
+of 0, `InsufficientMaxFee` when `max_fee` is below `base_fee * max_gas`, and otherwise returns the required fee, the priority fee (the smaller of the tip times the
+gas and what the budget leaves), their sum, and the price `GASPRICE` returns, as the arithmetic says, with the sum (the most the payer can be charged) never above
+`max_fee`.
+
+Seven more theorems tie single functions of the translated Rust to the model of Part B (`OstiaFramesProved/Challenge.lean`, "Refinement"): each says that the function returns (no panic, no overflow, no
+index out of bounds) and that its result, read as the model's value by the definitions at the end of `Spec.lean`, is what the model's function gives. They are `check_start_refines` (`check_start` and `Model.checkStart`),
+`frame_loop_new_refines`, `set_approval_refines`, `finish_refines`, `begin_frame_refines` and `end_frame_refines` (the frame loop's constructor, setter and finish, and `begin_frame` and `end_frame`, each against
+`Model.Loop.new`, `setApproval`, `Loop.finish`, `beginFrame` and `endFrame`) and `verifier_check_refines` (`verifier::check` and `Model.checkClaim`, for any keccak and any ML-DSA check that the model's `Crypto` describes).
+
+### Part B: the model of rule set 1, and what it is held to the Rust by
+
+The rest of the frame rules is proven on **a model, not on the translated Rust**. `OstiaFramesProved/Model.lean` is an executable model of rule set 1 in plain Lean (natural numbers, lists, no dependency):
+`APPROVE` (`decideApprove`), the frame loop (`beginFrame`, `endFrame`, `Loop.finish`), the adapter that drives it (`applyEv`, `runFrame`, `runFrames`, `runTx`), the start checks, the gas
+anchors, the fee budget and the settlement (`anchorsOf`, `feesOf`, `settleOf`, `runWhole`), the signature hash's preimage as the pieces the Rust hashes (`sigPiecesC`, `preimage`) and the
+check of the two verifiers (`checkClaim`, `verifyClaim`). It is a trusted file (`TRUSTED`): a reviewer reads it against EIP-8141 as pinned and `guest/frames-proved/src`. The model is held to the
+Rust in one way: **the vector file `guest/frames/vectors/frames-model.json`**, which `OstiaFramesProved/Vectors.lean` writes from the model (`lake env lean --run`, compared byte for byte by
+`check.sh vectors`) and `guest/frames/tests/model_vectors.rs` replays through `ostia-frames-proved`: the 1,920 rows of the `APPROVE` table, 215 frame-loop scripts driven as the model's adapter drives the
+loop (the same `begin_frame`, events, `end_frame`, restore of a failed frame and of a failed batch, and what the loop reports after every frame), 16 fee and settlement cases (the anchors, the fee budget,
+the settlement), 16 transactions' preimages (the pieces joined, byte for byte) and 26 verifier cases (with a test keccak and a test ML-DSA check that the tool and the test define the same way). `PINS`
+records the file's SHA-256 (`FRAMES_MODEL_VECTORS_SHA256`), which `tests/static.sh` checks. A difference between the model and the Rust shows as a failed replay; nothing proves the two equal.
+
+The pinned statements (`OstiaFramesProved/Challenge.lean`, names under `ostia_frames_proved.Model`), in words:
+
+- **L2a, approval.** A SENDER frame runs only when the sender is approved (`sender_frame_needs_approval`, `sender_frame_runs_only_after_approval`). Every grant of `APPROVE` moves the approval forward
+  (`approve_grant_moves_forward`); a frame whose flags have no scope bit can never be approved (`approve_needs_a_scope_bit`), and the static rule `ApproveScopeInBatch` gives that to every frame of an atomic
+  batch (the hypothesis `NoScopeInBatch` of the run theorems). After any prefix of a run, the next frame leaves the approval at least as it was (`approval_moves_forward`), keeps a payer once set
+  (`payer_never_changes`), takes its approval with it when it fails (`failed_frame_takes_its_approval`) and changes nothing when it is skipped (`skipped_frame_changes_nothing`). A transaction that
+  ends with no payer is `NoPayer` (`finish_bad_iff`, `finish_ok_iff`), and one the run accepts has exactly one payer, an approved sender and `max_cost` taken from that payer (`valid_tx_has_exactly_one_payer`).
+- **How the adapter may call `set_approval`.** `FrameLoop::set_approval` is a public setter in the Rust. The model fixes its use (`applyEv`): the adapter commits the grant `APPROVE` returned, and only
+  when the new-account gas was paid, or it restores a value the approval held earlier in the same frame (an enclosing call reverted). It restores the sender's nonce, the sender's creations and
+  what was taken from the payer with it. The theorems hold for that use; whether an adapter calls it that way is the adapters' rules (design 5.6), covered by the vectors and the differential run.
+- **L2b, the signature hash.** The preimage is `0x06 || rlp(tx')` written as the pieces `preimage::build` makes, joined in order. It is injective on every covered field
+  (`preimage_is_injective_on_covered_fields`: chain id, nonce, sender, each frame's mode, flags, target, limits, value and data, or for a proof frame its claim and the length of its proof, the fees and
+  the blob list), and the proof's bytes past the claim are not in it (`preimage_ignores_proof_bytes`). The proof builds a prefix code of RLP headers, strings and lists. Collision resistance of keccak is
+  a premise about the two specific preimages and nothing else: `sig_hash_binds_every_covered_field` ends in `∨ CollisionIn H (preimage t) (preimage t')`, never in injectivity of the hash, and
+  `collision_premise_is_neither_empty_nor_always_true` shows the premise is false for an injective hash and true for a constant one.
+- **L2c, the nonce.** The start check accepts exactly when the chain id and the nonce are the expected ones (`start_check_iff`). An `APPROVE` raises the sender's nonce by one exactly when it sets the payer from
+  none, and by nothing otherwise (`approve_event_nonce`, `payment_grant_sets_payer_once`, `other_grants_keep_payer`). A valid transaction ends with the start nonce plus one for the payment plus one for each account
+  the sender created (`valid_tx_has_exactly_one_payer`): the deploy case is signed at 0, the CREATE2 makes 1 and the payment 2 (`deploy_nonce_zero_one_two`). The nonce is never below its start value
+  (`nonce_never_below_start`) and does not fall between frames when no batch is open (`nonce_does_not_fall_outside_a_batch`; inside a batch a failure returns it to the batch's start). After a valid transaction the
+  same signed transaction fails the start check on every chain (`signed_transaction_is_included_once`).
+- **L2d, gas and payer.** The fee budget adds up and `max_cost` is never above `max_fee` (`fee_budget_adds_up`); the settlement adds up, base fee paid, priority fee paid and refund being exactly `max_cost`
+  (`settle_adds_up`); a transaction pays at least its intrinsic cost, since the calldata floor is never below it, and at most `max_gas` (`gas_used_at_least_intrinsic`); after the fee budget is accepted the
+  settlement is never `Overflow` (`settle_never_overflows`) and, once the anchors fit 64 bits and the fee fields 256, every amount of it does (`settle_fits_machine_words`); only the payer is charged, the base fee
+  and the priority fee paid and never more than `max_fee` (`only_the_payer_is_charged`), and an invalid transaction moves no value (`invalid_moves_no_value`).
+- **L2e, the verifiers.** A claim to `0x7713` or `0x7714` holds exactly when the proof has the level's length (5,261 or 7,219 bytes), the gas after the entry access covers the configured gas, the keccak of the
+  proof's first `key_len` bytes is the key, and the ML-DSA check of the level accepts the message under that key and the rest of the proof (`check_claim_iff`, and on the input `key || msg || proof`
+  `verify_claim_iff`). Keccak and the check are the fields of a structure, `Crypto`, so the theorems hold for every function that fills them.
+
+**Not proven yet (Lean follows the Rust, in PRs of its own):** the 32 statements above are about the model, not about the translated Rust. What is proven on the Rust is the 256-bit arithmetic, `fees` and the seven
+single-function refinements listed before Part B. Not yet proven: the refinement of the other decisions of the Rust to the model, that is `approve`, `settle` and the anchors' loops, `verify_claim` and `preimage::build` (the
+translated Rust of these is covered by the vectors above, which tie each to the model); the composition of the refinements, which would carry the statements L2a to L2e (approval, the signature hash's preimage, the nonce, gas
+and payer, the verifiers) from the model to the translated Rust; and, with it, L1 (the model as the Rust's equal, which today is the vector replay and the seven refinements) and L3 (the vectors as a proof). Nothing here
+claims more than the statements pinned in `Challenge.lean`. Also outside the proofs: `Env` in `ostia-frames/src/claims.rs`, which maps a level to the precompile address `0x13` or `0x14` and calls
+`ostia_mldsa::run` (the real-signature tests `tests/verifiers.rs` and `tests/verifiers87.rs` and the vectors `claims65.json` and `claims87.json` hold it); the static rules (`checks.rs`: the model takes
+`ApproveScopeInBatch` as a hypothesis); the codec; the settings; and what the two engines' adapters do with the pieces (the vectors and the differential run).
+
+`invalid_moves_no_value` holds by the model's definition of `ledger` (it is `0` for every invalid result): it is not a property of a run, and it makes no claim about the engines. What holds an engine to it is a rule outside this crate
+and outside the proofs: an `Err` of these rules means the transaction is invalid (`error.rs`), and an invalid transaction makes its block invalid, so it is never applied and moves no value.
+
+**Assumed for Part B**, beside Part A's: (1) keccak is collision resistant, as a premise about the two inputs of one theorem (`CollisionIn`), never as injectivity of the hash and never as a clause that
+holds for every hash; (2) the ML-DSA checks of the two levels are opaque functions (`Crypto.mldsa`): libcrux-ml-dsa 0.0.12 is not re-proved, and nothing is assumed about what they compute; keccak is
+opaque in the same way (`Crypto.keccak`, `sigHash`'s `H`); (3) the Lean kernel, Charon and Aeneas, as for Part A; (4) the translation: the Rust that the node and the guest run is the crate that is
+translated, and the model is held to it by the vectors only; (5) **EIP-6780**: an account created and self-destructed in the same transaction is deleted, so its nonce goes back to 0, the one way the EVM lets a
+nonce fall. The nonce theorems assume the sender does not do this (the model has no such event): an account whose code can self-destruct in the transaction that creates it could have that transaction
+replayed. The test account has no `SELFDESTRUCT`.
+
+The translation asks for six functions of the Rust standard library that Aeneas's library does not model: `Clone`, `Default`, `PartialEq` and `Debug` of `Option`,
+`PartialEq::ne` of `bool` and the formatting of a field-less enum. `OstiaFramesProved/FunsExternal.lean` models them (they are reached only through the derived
+traits of the crate's types, and no decision calls one) and is pinned in `TRUSTED`.
+
 ## What is not proven in the sidecar
 
 - The STARK and fold checks themselves (`zisk-verifier`), and the PLONK check: the sidecar calls them and takes their answer.
@@ -469,7 +575,7 @@ are what holds it to the contract. Neither has a translation or an `axioms.txt`:
 
 A reviewer reads the statements and what they use, never the proofs. What a reviewer reads is pinned:
 
-- `OstiaMldsa/Challenge.lean`, `OstiaSelect/Challenge.lean`, `OstiaValidator/Challenge.lean`, `OstiaChain/Challenge.lean` and `OstiaFold/Challenge.lean` state the theorems above (12, 13, 12, 20 and 17), each under
+- `OstiaMldsa/Challenge.lean`, `OstiaSelect/Challenge.lean`, `OstiaValidator/Challenge.lean`, `OstiaChain/Challenge.lean`, `OstiaFold/Challenge.lean` and `OstiaFramesProved/Challenge.lean` state the theorems above (12, 13, 12, 20, 17 and 47), each under
   the name it has in its `Proofs.lean`, with `sorry` as the proof, and `OstiaSelect/Challenge.lean` defines `mapNat`, which `select_fold_spec` uses. Each imports
   only its `Spec.lean` (which imports the translation and the models), so nothing of a `Proofs.lean` is loaded while a statement is read.
   `Challenge.lean` imports the five. (`inv_reachable` of the chain model, the invariant its other theorems are proved from, is not one of the twenty: it is how the proofs are made.)
@@ -477,12 +583,12 @@ A reviewer reads the statements and what they use, never the proofs. What a revi
   - the toolchain and the Lake configuration: `lean-toolchain`, `lakefile.toml`, `lake-manifest.json`, `comparator.json`, `Challenge.lean`;
   - the list of the files of `formal/` (`FILES`, below) and the scripts and the workflow that decide the verdict and test the checker:
     `guard.sh`, `check.sh`, `translate.sh`, `sandbox.sh`, `config-scan.py`, `CONFIG` (the lines of the proved files that `config-scan.py` excuses), `tests/guard.sh`, `tests/attacks.sh`, `tests/sandbox.sh` and `.github/workflows/formal.yml`;
-  - what the translation is made from and by: `TRANSLATOR` (the translator's pins: the Aeneas release, the SHA-256 of its bundle, the Charon commit and the
+  - what the translation is made from and by (and, for the frame rules, `guest/frames-proved/Cargo.toml` and `Cargo.lock`): `TRANSLATOR` (the translator's pins: the Aeneas release, the SHA-256 of its bundle, the Charon commit and the
     Rust nightly Charon runs on), the select crate's `Cargo.toml`, `Cargo.lock` and `src/lib.rs` (the file that points at `sidecar/src/select.rs`),
     and `guest/mldsa/Cargo.toml`, `guest/mldsa/Cargo.lock`, `fold/acc/Cargo.toml` and `fold/acc/Cargo.lock` (the crates' manifests, which name a build script, features and targets, and the packages
     each is translated with, by version and checksum). These are the only files of the three crates, with `guest/mldsa/src/lib.rs`, `sidecar/src/select.rs` and `fold/acc/src/lib.rs` (the `SOURCE` files), that `translate.sh` copies; `translate.sh` checks the copies against these hashes before it fetches or runs anything;
   - everything under `tests/attacks/` (the samples and the fixtures of the three tests);
-  - each `Spec.lean` (the five of them) and the models (`OstiaMldsa/TypesExternal.lean`, `OstiaMldsa/FunsExternal.lean`, `OstiaSelect/FunsExternal.lean`, `OstiaFold/FunsExternal.lean`).
+  - each `Spec.lean` (the six of them), `OstiaFramesProved/Model.lean` and the models (`OstiaMldsa/TypesExternal.lean`, `OstiaMldsa/FunsExternal.lean`, `OstiaSelect/FunsExternal.lean`, `OstiaFold/FunsExternal.lean`, `OstiaFramesProved/FunsExternal.lean`).
 
   `tests/static.sh` and `check.sh` check it without any Lean tool, so a change to any of them is a change to `TRUSTED` in the same diff.
   What is **not** pinned is what the proofs and the vectors are made of: `Proofs.lean`, `Solution.lean`, `Vectors.lean`, the `SOURCE` files
@@ -522,7 +628,7 @@ the release's SHA-256 in `PINS`), which the Lean developers made to judge an unt
    network, every namespace unshared), then `Solution` (`Solution.lean` imports the five `Proofs.lean`) in a second one, and exports each with the release's `leanexport`, as plain
    kernel terms. Its own process never loads an `.olean` built from the project. In CI no `Proofs.lean` has been built when
    `Challenge` is, so none of its instances, notations, elaborators, attributes or code is in scope there;
-2. for each of the 74 theorems, requires the constant in the solution to be a theorem with the challenge's name, universe parameters and
+2. for each of the 114 theorems, requires the constant in the solution to be a theorem with the challenge's name, universe parameters and
    type, compared as kernel terms (no elaboration), and every constant that type uses (the spec, the translation, Aeneas's library,
    Mathlib, down to the kernel's built-in constants) to be the same declaration in both exports, definitions included (so `mapNat` in
    `Proofs.lean` must be the one in `OstiaSelect/Challenge.lean`);
@@ -705,6 +811,9 @@ the node and guest workflows and the guest's test check them, so no test replays
 `daml/test/src/Zk/ChainModelTest.daml` replays every step against the real `ZkChain` and `CheckpointLog` (`daml/test.sh`; CI runs it): the chain must take or
   refuse each step as the model says and hold what it says afterwards. The file's SHA-256 is `ZK_CHAIN_VECTORS_SHA256` in `PINS`, which `tests/static.sh`
   checks (with the Daml data). `OstiaChain/Vectors.lean check` also checks `daml/vectors/hash-chain-v1.json` (a seed and three links) against the model.
+- `OstiaFramesProved/Vectors.lean` writes `guest/frames/vectors/frames-model.json` from `Model.lean` (see "What is proven: the frame rules", Part B): the `APPROVE` table, the frame-loop scripts with
+  the adapter's events, the anchors, fees and settlement, the signature hash's preimage and the verifier cases. `guest/frames/tests/model_vectors.rs` replays it through `ostia-frames-proved`, its SHA-256 is
+  `FRAMES_MODEL_VECTORS_SHA256` in `PINS` (checked by `tests/static.sh`), and `check.sh vectors` makes it again from the model and requires the committed bytes.
 
 ## How to check it
 
@@ -728,7 +837,7 @@ not both are skipped, which counts as passed. A pull request outside the filter 
    `tests/attacks/` is rejected for its reason, no file a pull request controls reaches cargo, and a program in the sandboxes of Charon and Aeneas cannot reach the
    repository, the tools, the output folder, another crate's `CARGO_HOME`, the network, or the Docker socket and the session bus of the machine.
 
-`formal/check.sh vectors` requires the same files, checks `TRUSTED`, the four `SOURCE` files and `CIRCOM`, installs Lean, builds the five specs (no proof) and runs
+`formal/check.sh vectors` requires the same files, checks `TRUSTED`, the five `SOURCE` files and `CIRCOM`, installs Lean, builds the six specs (no proof) and runs
 `OstiaMldsa/Vectors.lean check`, then writes the edges file, `sidecar/vectors/select.json`, `accounts/test/vectors/validator-authority.json`, `daml/vectors/zk-chain-v1.json`
 and `daml/test/src/Zk/ChainModelVectors.daml` again, and `fold/vectors/acc-lean.json`, each of which must be the committed one, and checks `daml/vectors/hash-chain-v1.json` against the model.
 

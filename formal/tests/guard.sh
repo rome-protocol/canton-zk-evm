@@ -33,7 +33,7 @@ bad() { echo "FAIL: $*" >&2; failed=$((failed + 1)); }
 
 fresh() { # a throwaway repository: the tracked files of formal/ and PINS, and the other files TRUSTED and the SOURCE files name, nothing else
   rm -rf "$scratch/repo" "$scratch/tools"; mkdir "$scratch/repo"
-  git ls-files -z formal PINS guest/mldsa/Cargo.toml guest/mldsa/Cargo.lock guest/mldsa/src/lib.rs sidecar/src/select.rs fold/acc/Cargo.toml fold/acc/Cargo.lock fold/acc/src/lib.rs .github/workflows/formal.yml | tar --null -T - -cf - | tar -xf - -C "$scratch/repo"
+  git ls-files -z formal PINS guest/frames-proved guest/mldsa/Cargo.toml guest/mldsa/Cargo.lock guest/mldsa/src/lib.rs sidecar/src/select.rs fold/acc/Cargo.toml fold/acc/Cargo.lock fold/acc/src/lib.rs .github/workflows/formal.yml | tar --null -T - -cf - | tar -xf - -C "$scratch/repo"
   git -C "$scratch/repo" init -q
   git -C "$scratch/repo" add -f .
 }
@@ -143,6 +143,28 @@ fresh
 sed 's#  sidecar/src/select.rs#  sidecar/src/select_proved.rs#' formal/OstiaSelect/SOURCE > "$scratch/repo/formal/OstiaSelect/SOURCE"
 refused SourceNamesAnotherPath yes "formal/OstiaSelect/SOURCE must name sidecar/src/select.rs"
 
+# The crate guest/frames-proved holds only the proved files: a build script, a file of src/ that SOURCE does not list, a cargo configuration file, and a translation that
+# names a file that is not one of them are each refused before anything is fetched.
+fresh
+echo 'fn main() {}' > "$scratch/repo/guest/frames-proved/build.rs"
+git -C "$scratch/repo" add -f .
+refused FramesBuildScript yes "the crate holds only the proved files"
+
+fresh
+printf '//! extra\n' > "$scratch/repo/guest/frames-proved/src/extra.rs"
+git -C "$scratch/repo" add -f .
+refused FramesFileNotInSource yes "formal/OstiaFramesProved/SOURCE must list every file of guest/frames-proved/src"
+
+fresh
+mkdir -p "$scratch/repo/guest/frames-proved/.cargo"; printf '[build]\nrustc-wrapper = "/tmp/wrapper"\n' > "$scratch/repo/guest/frames-proved/.cargo/config.toml"
+git -C "$scratch/repo" add -f .
+refused FramesCargoConfig yes "a cargo configuration file"
+
+fresh
+sed "s#Source: 'src/anchors.rs'#Source: 'src/anchors_copy.rs'#" formal/OstiaFramesProved/Funs.lean > "$scratch/repo/formal/OstiaFramesProved/Funs.lean"
+grep -q anchors_copy "$scratch/repo/formal/OstiaFramesProved/Funs.lean" || bad "FramesSourceComment: the fixture did not change Funs.lean"
+refused FramesSourceComment yes "not a proved file of guest/frames-proved"
+
 fresh
 sed 's#  fold/circuits/aggregate.circom#  fold/circuits/aggregate_proved.circom#' formal/OstiaFold/CIRCOM > "$scratch/repo/formal/OstiaFold/CIRCOM"
 refused CircomNamesAnotherPath yes "formal/OstiaFold/CIRCOM must name exactly fold/circuits/normalize.circom and fold/circuits/aggregate.circom"
@@ -168,7 +190,7 @@ fresh
 sed -i.bak 's#\.\./\.\./\.\./sidecar/src/select\.rs#../../../sidecar/src/select_proved.rs#' "$scratch/repo/formal/select-crate/src/lib.rs"; rm -f "$scratch/repo/formal/select-crate/src/lib.rs.bak"
 refused_trusted WrapperSwap "a trusted file changed"
 
-for f in formal/select-crate/src/lib.rs formal/select-crate/Cargo.toml formal/select-crate/Cargo.lock guest/mldsa/Cargo.toml guest/mldsa/Cargo.lock fold/acc/Cargo.toml fold/acc/Cargo.lock formal/TRANSLATOR formal/translate.sh formal/sandbox.sh formal/tests/sandbox.sh; do
+for f in formal/select-crate/src/lib.rs formal/select-crate/Cargo.toml formal/select-crate/Cargo.lock guest/mldsa/Cargo.toml guest/mldsa/Cargo.lock guest/frames-proved/Cargo.toml guest/frames-proved/Cargo.lock fold/acc/Cargo.toml fold/acc/Cargo.lock formal/TRANSLATOR formal/translate.sh formal/sandbox.sh formal/tests/sandbox.sh; do
   grep -q "  $f\$" formal/TRUSTED || bad "PinnedFile: formal/TRUSTED does not list $f"
   fresh
   printf '\n' >> "$scratch/repo/$f"

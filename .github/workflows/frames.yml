@@ -1,0 +1,105 @@
+name: frames
+
+on:
+  pull_request:
+    paths: ["guest/frames/**", "guest/frames-proved/**", "guest/mldsa/**", ".github/workflows/frames.yml", "rust-toolchain.toml"]
+  push:
+    branches: [main]
+    paths: ["guest/frames/**", "guest/frames-proved/**", "guest/mldsa/**", ".github/workflows/frames.yml", "rust-toolchain.toml"]
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels the run of the one before it; runs of main, of a schedule and by hand are never cancelled (each has a group of its own).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: guest/frames
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo clippy --locked --all-features --all-targets -- -D warnings
+      - name: Tests with no features (what the node and the guest build)
+        run: cargo test --locked
+      - name: Tests with every feature (settings from the chain config)
+        run: cargo test --locked --all-features
+      - name: The crate has no std, for a bare-metal RISC-V target
+        run: |
+          rustup target add riscv64imac-unknown-none-elf
+          cargo check --locked --lib --target riscv64imac-unknown-none-elf
+      - name: No dyn, String, Vec, Box or unsafe in the crate's own code
+        run: |
+          if grep -nE '^[^/]*\b(dyn|String|Vec|Box|unsafe)\b' src/*.rs; then exit 1; fi
+          grep -q '^#!\[no_std\]' src/lib.rs
+          grep -q '^#!\[forbid(unsafe_code)\]' src/lib.rs
+
+  # The crate that holds the decisions Lean proves (formal/README.md): no dependency, no feature, no build script.
+  proved:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: guest/frames-proved
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - name: The crate has no std, for a bare-metal RISC-V target
+        run: |
+          rustup target add riscv64imac-unknown-none-elf
+          cargo check --locked --lib --target riscv64imac-unknown-none-elf
+      - name: No dyn, String, Vec, Box or unsafe, no dependency, no feature, no build script
+        run: |
+          if grep -nE '^[^/]*\b(dyn|String|Vec|Box|unsafe)\b' src/*.rs; then exit 1; fi
+          grep -q '^#!\[no_std\]' src/lib.rs
+          grep -q '^#!\[forbid(unsafe_code)\]' src/lib.rs
+          grep -q '^build = false$' Cargo.toml
+          ! grep -qE '^\[(dependencies|dev-dependencies|build-dependencies|features)\]' Cargo.toml
+          [ ! -e build.rs ] && [ ! -e .cargo ]
+
+  # The vector files are made again and must be byte for byte the committed ones.
+  vectors:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: guest/frames
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - name: Make vectors/frames.json again and compare
+        run: |
+          cargo run --locked --release --features vectors --bin frames-vectors > "$RUNNER_TEMP/frames.json"
+          cmp "$RUNNER_TEMP/frames.json" vectors/frames.json
+      - name: Make vectors/claims65.json again and compare
+        run: |
+          cargo run --locked --release --features vectors --bin frames-vectors -- claims > "$RUNNER_TEMP/claims65.json"
+          cmp "$RUNNER_TEMP/claims65.json" vectors/claims65.json
+      - name: Make vectors/claims87.json again and compare
+        run: |
+          cargo run --locked --release --features vectors --bin frames-vectors -- claims87 > "$RUNNER_TEMP/claims87.json"
+          cmp "$RUNNER_TEMP/claims87.json" vectors/claims87.json
+      - name: The EIP's hash vectors are the file the README records
+        run: |
+          want=$(sed -n 's/^| `vectors\/eip8141-transaction-hash-vectors.json` .* SHA-256 `\([0-9a-f]\{64\}\)`.*/\1/p' README.md)
+          have=$(sha256sum vectors/eip8141-transaction-hash-vectors.json | cut -d' ' -f1)
+          [ -n "$want" ] && [ "$want" = "$have" ] || { echo "README hash '$want', file '$have'"; exit 1; }
+      - name: Every direct dependency is pinned to one exact version, serde_json to its range, and the ML-DSA crate comes in with no features
+        run: |
+          grep -cE '^(sha3|libcrux-ml-dsa) *= *\{ *version = "=' Cargo.toml
+          if grep -E '^(sha3|libcrux-ml-dsa) *=' Cargo.toml | grep -v 'version = "='; then exit 1; fi
+          [ "$(grep -cE '^serde_json *= *\{ *version = ">=1\.0\.154, <2"' Cargo.toml)" = 2 ]
+          grep -qE '^ostia-mldsa *= *\{ *path = "\.\./mldsa", default-features = false *\}' Cargo.toml
+          grep -qE '^ostia-frames-proved *= *\{ *path = "\.\./frames-proved" *\}' Cargo.toml
+      - name: The crate builds against the same libcrux and sha3 as the ML-DSA crate
+        run: |
+          for c in libcrux-ml-dsa sha3; do
+            a=$(grep -A1 "^name = \"$c\"" Cargo.lock | sed -n 's/^version = //p')
+            b=$(grep -A1 "^name = \"$c\"" ../mldsa/Cargo.lock | sed -n 's/^version = //p')
+            [ -n "$a" ] && [ "$a" = "$b" ] || { echo "$c: frames $a, mldsa $b"; exit 1; }
+          done

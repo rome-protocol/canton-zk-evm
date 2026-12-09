@@ -72,7 +72,7 @@ done
 # A throwaway copy of what the translation reads.
 mkrepo() { # folder
   mkdir -p "$1"
-  (cd "$ROOT" && git ls-files -z formal guest/mldsa sidecar/src/select.rs fold/acc PINS | tar --null -T - -cf - | tar -xf - -C "$1")
+  (cd "$ROOT" && git ls-files -z formal guest/mldsa guest/frames-proved sidecar/src/select.rs fold/acc PINS | tar --null -T - -cf - | tar -xf - -C "$1")
 }
 conf() { # file out: the settings of the fixture as a build script
   { echo "out=$2"; for c in "${canaries[@]+"${canaries[@]}"}"; do echo "canary=$c"; done; } > "$1"
@@ -109,7 +109,7 @@ unchanged() { # name repo before: the throwaway repository is as it was (nothing
 }
 committed() { # name out: the translation is the committed one
   local t f
-  for t in OstiaMldsa OstiaSelect; do
+  for t in OstiaMldsa OstiaSelect OstiaFramesProved; do
     for f in Types Funs; do
       if [ -f "$2/$t/$f.lean" ] && [ ! -L "$2/$t/$f.lean" ]; then
         cmp -s "$2/$t/$f.lean" "$ROOT/formal/$t/$f.lean" || bad "$1: the translation $t/$f.lean is not the committed one"
@@ -178,15 +178,24 @@ cfg_case() { # name file(guest/mldsa/src/lib.rs|sidecar/src/select.rs|fold/acc/s
     { print }' "$d/repo/$file" > "$d/new.rs"
   cmp -s "$d/new.rs" "$d/repo/$file" && { bad "cfg $name: the test could not change $file"; return; }
   cp "$d/new.rs" "$d/repo/$file"
-  case $file in guest/mldsa/src/lib.rs) src=OstiaMldsa ;; fold/acc/src/lib.rs) src=OstiaFold ;; *) src=OstiaSelect ;; esac
-  (cd "$d/repo" && echo "$(sha256sum "$file" | cut -d' ' -f1)  $file" > "formal/$src/SOURCE")
+  case $file in
+    guest/mldsa/src/lib.rs) src=OstiaMldsa ;;
+    fold/acc/src/lib.rs) src=OstiaFold ;;
+    guest/frames-proved/src/*) src=OstiaFramesProved ;;
+    *) src=OstiaSelect ;;
+  esac
+  if [ "$src" = OstiaFramesProved ]; then
+    (cd "$d/repo" && h=$(sha256sum "$file" | cut -d' ' -f1) && sed "s#^[0-9a-f]*  $file\$#$h  $file#" formal/OstiaFramesProved/SOURCE > formal/OstiaFramesProved/SOURCE.new && mv formal/OstiaFramesProved/SOURCE.new formal/OstiaFramesProved/SOURCE)
+  else
+    (cd "$d/repo" && echo "$(sha256sum "$file" | cut -d' ' -f1)  $file" > "formal/$src/SOURCE")
+  fi
   tree "$d/repo" > "$d.before"
   translate "cfg-$name" "$d/repo" "$d/out"
   [ "$rc" != 0 ] || bad "cfg $name: translate.sh accepted $file with code that depends on the build configuration"
   grep -qF "$file" "$scratch/cfg-$name.log" || bad "cfg $name: the refusal does not name $file: $(tail -n 3 "$scratch/cfg-$name.log")"
   # before anything is fetched: no package downloaded, no translation made
   grep -qiE "download|updating|compiling" "$scratch/cfg-$name.log" && bad "cfg $name: cargo ran before the refusal"
-  [ ! -e "$d/out/OstiaMldsa" ] && [ ! -e "$d/out/OstiaSelect" ] && [ ! -e "$d/out/OstiaFold" ] || bad "cfg $name: a translation was made"
+  [ ! -e "$d/out/OstiaMldsa" ] && [ ! -e "$d/out/OstiaSelect" ] && [ ! -e "$d/out/OstiaFramesProved" ] && [ ! -e "$d/out/OstiaFold" ] || bad "cfg $name: a translation was made"
   unchanged "cfg $name" "$d/repo" "$d.before"
   rm -rf "$d"
 }
@@ -228,6 +237,26 @@ cfg_case pinned-twice guest/mldsa/src/lib.rs '^pub const ADDR_MLDSA44' '#[cfg(fe
 mod config;' before
 cfg_case pinned-moved guest/mldsa/src/lib.rs '^pub const ADDR_MLDSA44' '#[cfg(test)]' before
 
+# The crate guest/frames-proved: the same refusals, and the ones that are its own (a macro, an array length or a const generic the type checker computes), before anything is fetched.
+F='^pub fn claim_len'
+cfg_case frames-cfg-feature guest/frames-proved/src/anchors.rs "$F" '#[cfg(feature = "x")]
+const X: u8 = 1;' before
+cfg_case frames-macro-rules guest/frames-proved/src/anchors.rs "$F" 'macro_rules! one {
+    () => {
+        1
+    };
+}' before
+cfg_case frames-array-length-const guest/frames-proved/src/anchors.rs "$F" 'const LEN: usize = 4;
+fn computed_array() -> [u8; LEN] {
+    [0; LEN]
+}' before
+cfg_case frames-array-length-expression guest/frames-proved/src/anchors.rs "$F" 'fn computed_array() -> [u8; 2 + 2] {
+    [0; 2 + 2]
+}' before
+cfg_case frames-const-generic guest/frames-proved/src/anchors.rs "$F" 'fn generic_array<const N: usize>() -> [u8; 4] {
+    [0; 4]
+}' before
+
 # the scanner on its own (fast; the cases above go through translate.sh): every way to write a configuration-dependent construct is refused, and what is not one is not
 scan() { # name expect(accept|refuse) rust-text-inserted-into-verify
   local d=$scratch/scan-$1 rc2=0
@@ -262,6 +291,56 @@ scan size-of refuse '    let _ = core::mem::size_of::<usize>();'
 scan ne-bytes refuse '    let _ = u32::from_ne_bytes([0; 4]);'
 scan offset-of refuse '    let _ = core::mem::offset_of!(W, b);'
 scan offset-of-alias refuse '    use core::mem::offset_of as o; let _ = o!(W, b);'
+# the proved crate's own rules (guest/frames-proved/): an integer literal is the only array length, there is no macro_rules and no const generic
+scanp() { # name expect(accept|refuse) rust-text-inserted-into-claim_len
+  local d=$scratch/scanp-$1 rc2=0
+  mkdir -p "$d"
+  CFGTEXT=$3 awk '{ print } /^pub fn claim_len/ { print ENVIRON["CFGTEXT"] }' "$ROOT/guest/frames-proved/src/anchors.rs" > "$d/anchors.rs"
+  python3 -I "$ROOT/formal/config-scan.py" "$ROOT/formal/CONFIG" guest/frames-proved/src/anchors.rs "$d/anchors.rs" > "$d/log" 2>&1 || rc2=$?
+  case $2 in
+    refuse) [ "$rc2" = 1 ] || bad "scanp $1: the scanner accepted $3" ;;
+    accept) [ "$rc2" = 0 ] || bad "scanp $1: the scanner refused a harmless change: $(tail -n 3 "$d/log")" ;;
+  esac
+}
+scanp array-literal accept '    let _a = [0u8; 4];'
+scanp array-nested-literal accept '    let _a = [[0u8; 2]; 3];'
+scanp array-const refuse '    const N: usize = 4; let _a = [0u8; N];'
+scanp array-sum refuse '    let _a = [0u8; 2 + 3];'
+scanp array-product refuse '    let _a = [0u8; 4 * 2];'
+scanp array-type-const refuse '    let _a: [u8; usize::MAX] = [0; 1];'
+scanp macro-rules refuse '    macro_rules! m { () => {} }'
+scanp const-generic refuse '    fn g<const N: usize>() {}'
+scanp const-generic-second refuse '    fn h<T, const N: usize>() {}'
+scanp block-argument refuse '    let _y: Foo<{ 4 }>;'
+scanp const-fn-and-item accept '    const fn f() -> usize { 1 } const K: usize = 1;'
+# a named constant is never a computed generic argument: every const item of the crate holds an integer literal (or a tuple of an array of them), and a name that looks like a constant is not a generic argument
+scanp const-generic-computed-const refuse '    const LEN: usize = (usize::BITS / 8) as usize; let s: &[u8] = &[0u8; 8]; let _c = s.first_chunk::<LEN>();'
+scanp const-item-computed refuse '    const K: usize = 1 + 1;'
+scanp const-item-cast refuse '    const K: usize = 4u8 as usize;'
+scanp const-item-path refuse '    const K: usize = usize::BITS as usize;'
+scanp const-item-lowercase-name refuse '    const len: usize = 2 * 4; let s: &[u8] = &[0u8; 8]; let _c = s.first_chunk::<len>();'
+scanp const-generic-std-constant refuse '    let s: &[u8] = &[0u8; 8]; let _c = s.first_chunk::<usize::BITS>();'
+scanp const-generic-named-literal-const refuse '    const LEN: usize = 4; let s: &[u8] = &[0u8; 8]; let _c = s.first_chunk::<LEN>();'
+scanp const-generic-type-argument accept '    let _o = Option::<u8>::None; let _p: Option<[u8; 4]> = None;'
+scanp const-generic-literal-argument accept '    let s: &[u8] = &[0u8; 8]; let _c = s.first_chunk::<4>();'
+scanp const-item-tuple-of-array accept '    const Z: U256 = U256([0, 0, 0, 0]);'
+scanp const-item-literal-with-suffix accept '    const K: u64 = 12_000u64;'
+scanp comparison-with-constant accept '    let _b = claim_len(1) < MAX_FRAMES; let _d = MAX_FRAMES > claim_len(2);'
+# a const item holds an integer literal, or the constructor of its own type over an array of integer literals, and no call: a const fn call computes (the type checker runs it), and a one-letter or letter-and-digit name is as much a constant as LEN
+scanp const-item-fn-call refuse '    const fn w(_x: u8) -> usize { (usize::BITS / 8) as usize } const N: usize = w(0);'
+scanp const-generic-fn-call-bypass refuse '    const fn w(_x: u8) -> usize { (usize::BITS / 8) as usize } const N: usize = w(0); let s: &[u8] = &[0u8; 8]; let _c = s.first_chunk::<N>();'
+scanp const-item-call-over-array refuse '    const fn w(_x: [u64; 4]) -> U256 { U256([1, 1, 1, 1]) } const Z: U256 = w([0, 0, 0, 0]);'
+scanp const-item-constructor-with-call refuse '    const fn w(_x: u8) -> u64 { 7 } const Z: U256 = U256([w(0), 0, 0, 0]);'
+scanp const-item-other-constructor refuse '    const Z: U256 = V([0, 0, 0, 0]);'
+scanp const-item-two-arguments refuse '    const Z: U256 = U256([0, 0, 0, 0], [0]);'
+scanp const-generic-one-letter-name refuse '    const N: usize = 4; let s: &[u8] = &[0u8; 8]; let _c = s.first_chunk::<N>();'
+scanp const-generic-letter-digit-name refuse '    const L8: usize = 4; let s: &[u8] = &[0u8; 8]; let _c = s.first_chunk::<L8>();'
+scanp const-generic-name-in-type refuse '    const K: usize = 4; let _o: Option<K> = None;'
+scanp const-item-tuple-of-array-multiline accept '    const Z: U256 = U256([
+        0, 0, 0, 0,
+    ]);'
+scanp type-argument-named-like-no-const accept '    const K: usize = 4; let _o = Option::<u8>::None; let _p = K;'
+# the same rules are not the rules of the other two proved files (guest/mldsa has array lengths that are constants)
 scan offset-of-nested refuse '    let _ = core::mem::offset_of!(W, a.b);'
 scan asm refuse '    core::arch::asm!("nop");'
 scan catch-unwind refuse '    let _ = std::panic::catch_unwind(|| ());'

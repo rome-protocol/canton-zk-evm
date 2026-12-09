@@ -41,7 +41,7 @@ missing=$(comm -13 <(echo "$tracked") <(echo "$listed"))
 # A cargo configuration file in a folder of either translated crate, or above it up to the repository root: cargo would read it if it ran there (it can name a linker,
 # a rustc wrapper or a runner, or replace the registry). None is allowed. formal/translate.sh does not rely on this: it translates a fresh copy of each crate made of its
 # pinned files only, so no such file is in the copy.
-for d in guest/mldsa guest formal/select-crate fold/acc fold formal .; do
+for d in guest/mldsa guest/frames-proved guest formal/select-crate fold/acc fold formal .; do
   hit=$(git -c core.quotepath=off ls-files -- "$d/.cargo/config.toml" "$d/.cargo/config" | sed -n 1p)
   [ -z "$hit" ] || fail "$hit is a cargo configuration file in or above a translated crate: cargo reads it, and it can run a program of its own"
 done
@@ -52,6 +52,26 @@ done
 # (its types, which TypesExternal.lean models).
 [ "$(sed 's/^[0-9a-f]*  //' formal/OstiaMldsa/SOURCE)" = guest/mldsa/src/lib.rs ] || fail "formal/OstiaMldsa/SOURCE must name guest/mldsa/src/lib.rs"
 [ "$(sed 's/^[0-9a-f]*  //' formal/OstiaSelect/SOURCE)" = sidecar/src/select.rs ] || fail "formal/OstiaSelect/SOURCE must name sidecar/src/select.rs"
+# The crate guest/frames-proved holds only the proved files: its Cargo.toml, its Cargo.lock and the files of src/ that formal/OstiaFramesProved/SOURCE lists, which are all of them. A
+# build.rs, a README, a folder of tests or any other file there is a file that is not what the proof is about.
+frames_src=$(git -c core.quotepath=off ls-files -- guest/frames-proved/src | sorted)
+[ -n "$frames_src" ] && [ "$(sed 's/^[0-9a-f]*  //' formal/OstiaFramesProved/SOURCE)" = "$frames_src" ] || fail "formal/OstiaFramesProved/SOURCE must list every file of guest/frames-proved/src, and no other"
+frames_other=$(git -c core.quotepath=off ls-files -- guest/frames-proved | grep -vxE 'guest/frames-proved/(Cargo\.toml|Cargo\.lock|src/[a-z0-9_]+\.rs)' | sed -n 1p || true)
+[ -z "$frames_other" ] || fail "$frames_other is in guest/frames-proved: the crate holds only the proved files (Cargo.toml, Cargo.lock and src/*.rs)"
+frames_allowed=$(sed 's#^[0-9a-f]*  guest/frames-proved/##' formal/OstiaFramesProved/SOURCE)
+for f in Types Funs; do
+  file=formal/OstiaFramesProved/$f.lean
+  [ -f "$file" ] || continue
+  while IFS= read -r line; do
+    src=${line#*Source: \'}
+    src=${src%%\'*}
+    case $src in
+      /rustc/library/*) ;;
+      *) grep -qxF "$src" <<< "$frames_allowed" || fail "$file has a Source: comment that names $src, not a proved file of guest/frames-proved" ;;
+    esac
+  done < <(grep -F "Source:" "$file")
+  if grep -F "Source:" "$file" | grep -qvF "Source: '"; then fail "$file has a Source: comment of a form this check does not read"; fi
+done
 [ "$(sed 's/^[0-9a-f]*  //' formal/OstiaFold/SOURCE)" = fold/acc/src/lib.rs ] || fail "formal/OstiaFold/SOURCE must name fold/acc/src/lib.rs"
 # The two circom templates Spec.lean transcribes: formal/OstiaFold/CIRCOM names exactly these two files (nothing else pins them, and a change that dropped or re-pointed a line
 # would leave the hash check with nothing to compare).
@@ -80,7 +100,7 @@ done
 if [ -e formal/.lake ] || [ -L formal/.lake ]; then fail "formal/.lake exists before the first Lake call: Lake would take what is in it as built (a fresh checkout has none; remove it, or run formal/check.sh with FORMAL_CLEAN=1)"; fi
 present_other=$(find formal -name lakefile.lean | sorted | sed -n 1p)
 [ -z "$present_other" ] || fail "formal/ holds a lakefile.lean: Lake reads it in place of the pinned lakefile.toml: $present_other"
-for d in guest/mldsa guest formal/select-crate fold/acc fold formal .; do
+for d in guest/mldsa guest/frames-proved guest formal/select-crate fold/acc fold formal .; do
   for f in "$d/.cargo/config.toml" "$d/.cargo/config"; do
     if [ -e "$f" ] || [ -L "$f" ]; then fail "$f is a cargo configuration file in or above a translated crate: cargo reads it, and it can run a program of its own"; fi
   done

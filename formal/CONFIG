@@ -3,3 +3,5 @@
 guest/mldsa/src/lib.rs	#[cfg(feature = "config")]	mod config;
 guest/mldsa/src/lib.rs	#[cfg(feature = "config")]	pub use config::{settings_from_config, settings_from_genesis, ConfigError};
 guest/mldsa/src/lib.rs	#[cfg(test)]	mod tests {
+guest/frames-proved/src/u256.rs	#[cfg(test)]	mod tests {
+guest/frames-proved/src/preimage.rs	#[cfg(test)]	mod tests {

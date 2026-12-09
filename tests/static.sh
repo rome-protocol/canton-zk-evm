@@ -43,6 +43,7 @@ tpin() { sed -n "s/^$1=//p" "$ROOT/formal/TRANSLATOR"; }
 grep -qF "rev = \"$FORMAL_AENEAS_COMMIT\"" "$ROOT/formal/lakefile.toml" || fail "formal/lakefile.toml does not require Aeneas at FORMAL_AENEAS_COMMIT"
 (cd "$ROOT" && sha256sum -c --quiet formal/OstiaMldsa/SOURCE) || fail "guest/mldsa/src/lib.rs changed: translate it again and redo the proof (formal/README.md)"
 (cd "$ROOT" && sha256sum -c --quiet formal/OstiaSelect/SOURCE) || fail "sidecar/src/select.rs changed: translate it again and redo the proof (formal/README.md)"
+(cd "$ROOT" && sha256sum -c --quiet formal/OstiaFramesProved/SOURCE) || fail "a file of guest/frames-proved/src changed: translate it again and redo the proof (formal/README.md)"
 (cd "$ROOT" && sha256sum -c --quiet formal/OstiaFold/SOURCE) || fail "fold/acc/src/lib.rs changed: translate it again and redo the proof (formal/README.md)"
 # The fold's two circom templates, which formal/OstiaFold/Spec.lean (the namespace Circom) transcribes: a change to either is a change to what the transcription must say.
 (cd "$ROOT" && sha256sum -c --quiet formal/OstiaFold/CIRCOM) || fail "fold/circuits/normalize.circom or aggregate.circom changed: read formal/OstiaFold/Spec.lean (the namespace Circom) against it, then update formal/OstiaFold/CIRCOM (formal/README.md)"
@@ -61,11 +62,12 @@ grep -qxF 'edition = "2021"' "$ROOT/fold/acc/Cargo.toml" || fail "fold/acc/Cargo
 (cd "$ROOT" && sha256sum -c --quiet formal/TRUSTED) || fail "a trusted file in formal/ changed: the reviewer must read it again, then update formal/TRUSTED (formal/README.md)"
 trusted="formal/lean-toolchain formal/lakefile.toml formal/lake-manifest.json formal/comparator.json formal/Challenge.lean formal/FILES"
 trusted="$trusted formal/TRANSLATOR formal/guard.sh formal/check.sh formal/translate.sh formal/sandbox.sh formal/config-scan.py formal/CONFIG formal/tests/guard.sh formal/tests/attacks.sh formal/tests/sandbox.sh .github/workflows/formal.yml"
-trusted="$trusted formal/select-crate/Cargo.toml formal/select-crate/Cargo.lock formal/select-crate/src/lib.rs guest/mldsa/Cargo.toml guest/mldsa/Cargo.lock fold/acc/Cargo.toml fold/acc/Cargo.lock"
+trusted="$trusted formal/select-crate/Cargo.toml formal/select-crate/Cargo.lock formal/select-crate/src/lib.rs guest/mldsa/Cargo.toml guest/mldsa/Cargo.lock guest/frames-proved/Cargo.toml guest/frames-proved/Cargo.lock fold/acc/Cargo.toml fold/acc/Cargo.lock"
 trusted="$trusted $(git -C "$ROOT" ls-files formal/tests/attacks | LC_ALL=C sort | tr '\n' ' ')"
 trusted="$trusted formal/OstiaMldsa/Spec.lean formal/OstiaMldsa/TypesExternal.lean formal/OstiaMldsa/FunsExternal.lean formal/OstiaMldsa/Challenge.lean"
 trusted="$trusted formal/OstiaSelect/Spec.lean formal/OstiaSelect/FunsExternal.lean formal/OstiaSelect/Challenge.lean"
 trusted="$trusted formal/OstiaFold/Spec.lean formal/OstiaFold/FunsExternal.lean formal/OstiaFold/Challenge.lean"
+trusted="$trusted formal/OstiaFramesProved/Spec.lean formal/OstiaFramesProved/Model.lean formal/OstiaFramesProved/FunsExternal.lean formal/OstiaFramesProved/Challenge.lean"
 trusted="$trusted formal/OstiaValidator/Spec.lean formal/OstiaValidator/Challenge.lean formal/OstiaChain/Spec.lean formal/OstiaChain/Challenge.lean"
 [ "$(sed 's/^[0-9a-f]*  //' "$ROOT/formal/TRUSTED" | tr '\n' ' ' | tr -s ' ')" = "$(echo "$trusted " | tr -s ' ')" ] || fail "formal/TRUSTED must list exactly: $trusted"
 # comparator.json judges Solution against Challenge, names every theorem the two challenge files state and no other, and permits Lean's three standard axioms only.
@@ -73,10 +75,10 @@ trusted="$trusted formal/OstiaValidator/Spec.lean formal/OstiaValidator/Challeng
   = '["Challenge","Solution",["propext","Classical.choice","Quot.sound"],["challenge_module","permitted_axioms","solution_module","theorem_names"]]' ] \
   || fail "formal/comparator.json must judge Solution against Challenge, permit propext, Classical.choice and Quot.sound only, and set nothing else"
 challenge_theorems() { awk '/^namespace /{ns=$2} /^end /{ns=""} /^theorem /{print ns "." $2}' "$@" | sort; }
-[ "$(challenge_theorems "$ROOT"/formal/OstiaMldsa/Challenge.lean "$ROOT"/formal/OstiaSelect/Challenge.lean "$ROOT"/formal/OstiaValidator/Challenge.lean "$ROOT"/formal/OstiaChain/Challenge.lean "$ROOT"/formal/OstiaFold/Challenge.lean)" = "$(jq -r '.theorem_names[]' "$ROOT/formal/comparator.json" | sort)" ] \
-  || fail "formal/comparator.json must name exactly the theorems of the five formal/*/Challenge.lean files"
-[ "$(grep -E '^(public |private )?import ' "$ROOT/formal/Challenge.lean")" = "$(printf 'import OstiaMldsa.Challenge\nimport OstiaSelect.Challenge\nimport OstiaValidator.Challenge\nimport OstiaChain.Challenge\nimport OstiaFold.Challenge')" ] || fail "formal/Challenge.lean must import the five challenge files only"
-for t in OstiaMldsa OstiaSelect OstiaValidator OstiaChain OstiaFold; do
+[ "$(challenge_theorems "$ROOT"/formal/OstiaMldsa/Challenge.lean "$ROOT"/formal/OstiaSelect/Challenge.lean "$ROOT"/formal/OstiaValidator/Challenge.lean "$ROOT"/formal/OstiaChain/Challenge.lean "$ROOT"/formal/OstiaFramesProved/Challenge.lean "$ROOT"/formal/OstiaFold/Challenge.lean)" = "$(jq -r '.theorem_names[]' "$ROOT/formal/comparator.json" | sort)" ] \
+  || fail "formal/comparator.json must name exactly the theorems of the six formal/*/Challenge.lean files"
+[ "$(grep -E '^(public |private )?import ' "$ROOT/formal/Challenge.lean")" = "$(printf 'import OstiaMldsa.Challenge\nimport OstiaSelect.Challenge\nimport OstiaValidator.Challenge\nimport OstiaChain.Challenge\nimport OstiaFramesProved.Challenge\nimport OstiaFold.Challenge')" ] || fail "formal/Challenge.lean must import the six challenge files only"
+for t in OstiaMldsa OstiaSelect OstiaValidator OstiaChain OstiaFramesProved OstiaFold; do
   [ "$(grep -E '^(public |private )?import ' "$ROOT/formal/$t/Challenge.lean")" = "import $t.Spec" ] || fail "formal/$t/Challenge.lean must import its Spec.lean only"
 done
 # The vector file that formal/OstiaFold/Vectors.lean writes and fold/tests/lean_vectors.rs replays against the code.
@@ -88,6 +90,8 @@ for pair in MLDSA_VECTORS_SHA256:mldsa.json MLDSA_EDGES_SHA256:mldsa-edges.json;
   [[ ${!var:-} =~ ^[0-9a-f]{64}$ ]] || fail "$var is missing from PINS or is not a SHA-256"
   [ "$(sha256sum "$f" | cut -d' ' -f1)" = "${!var}" ] || fail "guest/mldsa/vectors/${pair##*:} is not the file PINS records ($var)"
 done
+[[ ${FRAMES_MODEL_VECTORS_SHA256:-} =~ ^[0-9a-f]{64}$ ]] || fail "FRAMES_MODEL_VECTORS_SHA256 is missing from PINS or is not a SHA-256"
+[ "$(sha256sum "$ROOT/guest/frames/vectors/frames-model.json" | cut -d' ' -f1)" = "$FRAMES_MODEL_VECTORS_SHA256" ] || fail "guest/frames/vectors/frames-model.json is not the pinned FRAMES_MODEL_VECTORS_SHA256: make it again with formal/OstiaFramesProved/Vectors.lean (formal/README.md)"
 (cd "$ROOT" && sha256sum -c --quiet formal/OstiaValidator/SOURCE) || fail "accounts/src/PqValidator.sol changed: read the model again, and redo the proof and the vectors (formal/README.md)"
 [[ ${VALIDATOR_AUTHORITY_VECTORS_SHA256:-} =~ ^[0-9a-f]{64}$ ]] || fail "VALIDATOR_AUTHORITY_VECTORS_SHA256 is missing from PINS or is not a SHA-256"
 [ "$(sha256sum "$ROOT/accounts/test/vectors/validator-authority.json" | cut -d' ' -f1)" = "$VALIDATOR_AUTHORITY_VECTORS_SHA256" ] || fail "accounts/test/vectors/validator-authority.json is not the pinned VALIDATOR_AUTHORITY_VECTORS_SHA256 (formal/OstiaValidator/Vectors.lean writes it)"
