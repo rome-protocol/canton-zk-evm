@@ -11,7 +11,9 @@ debug_assert*), the target (target_*, size_of, align_of, offset_of, native byte 
 option_env!, file!, line!, column!, module_path!) or another file (include*!), and no catching of a panic (the node unwinds, the guest does not).
 
 A file of guest/frames-proved/ (the crate that holds only the proved files) is also refused when it has a `macro_rules`, an array length that is not an integer literal,
-a const generic parameter or a block as a generic argument.
+a const generic parameter, a block as a generic argument, a const item whose value is not an integer literal (or a constructor of an array of them), or a generic
+argument that names a constant (a name written like one, such as `LEN` or `usize::BITS`): so a const generic argument is an integer literal, and no named
+constant is computed by the type checker.
 
 Scope: this reads the one file it is given. It does not read the other files that are compiled together with it in the builds that run it, and it does not
 translate for another target; those are outside what the check covers today (formal/README.md).
@@ -56,10 +58,66 @@ class Refuse(Exception):
 # expression, and there is no macro_rules (a macro the translation expands is code the reader does not see).
 STRICT_PREFIX = "guest/frames-proved/"
 INT = re.compile(r"^[0-9][0-9_]*(u8|u16|u32|u64|u128|usize)?$")
+# An integer literal of a const item's value: decimal, or hexadecimal, with a suffix or none.
+LIT = re.compile(r"^(0x[0-9a-fA-F_]+|0b[01_]+|0o[0-7_]+|[0-9][0-9_]*)(u8|u16|u32|u64|u128|usize)?$")
+# A name written like a constant: capitals, digits and underscores, at least two characters, and not a type such as U256.
+CONST_LIKE = re.compile(r"^[A-Z][A-Z0-9_]+$")
+TYPE_LIKE = re.compile(r"^[A-Z]+[0-9]+$")
+CAMEL = re.compile(r"^[A-Z][A-Za-z0-9]*[a-z][A-Za-z0-9]*$")
+
+
+def const_like(tok):
+    return CONST_LIKE.match(tok) is not None and TYPE_LIKE.match(tok) is None
+
+
+def generic_args(toks, i):
+    """toks[i] is the `<` that opens a generic argument list: the index of the `>` that closes it, or -1."""
+    depth, j = 0, i
+    while j < len(toks):
+        t = toks[j][0]
+        if t == "<":
+            depth += 1
+        elif t == ">" and not (j > 0 and toks[j - 1][0] == "-"):
+            depth -= 1
+            if depth == 0:
+                return j
+        elif t in (";", "{", "}"):
+            return -1
+        j += 1
+    return -1
+
+
+def const_item_value(toks, i):
+    """toks[i] is `const` of an item (`const NAME: TYPE = VALUE;`): the tokens of VALUE, or None when there is none (a trait's const with no value)."""
+    j, depth = i + 3, 0
+    while j < len(toks):
+        t = toks[j][0]
+        if t in ("(", "[", "{"):
+            depth += 1
+        elif t in (")", "]", "}"):
+            depth -= 1
+        elif depth == 0 and t == "=":
+            break
+        elif depth == 0 and t == ";":
+            return None
+        j += 1
+    k, depth, out = j + 1, 0, []
+    while k < len(toks):
+        t = toks[k][0]
+        if t in ("(", "[", "{"):
+            depth += 1
+        elif t in (")", "]", "}"):
+            depth -= 1
+        elif depth == 0 and t == ";":
+            return out
+        out.append(t)
+        k += 1
+    return out
 
 
 def strict(toks, name):
-    """The refusals of the proved crate's files: macro_rules, an array length that is not an integer literal, a const generic parameter or a block as a generic argument."""
+    """The refusals of the proved crate's files: macro_rules, an array length that is not an integer literal, a const generic parameter, a block as a generic argument,
+    a const item whose value is not an integer literal and a generic argument that names a constant."""
     bad = []
     stack = []  # the open brackets: (bracket, line)
     for i, (tok, ln, _) in enumerate(toks):
@@ -87,6 +145,27 @@ def strict(toks, name):
             bad.append(f"{name}:{ln}: a const generic parameter is not allowed in the proved crate: the type checker computes what it is used for")
         if tok == "<" and i + 1 < len(toks) and toks[i + 1][0] == "{":
             bad.append(f"{name}:{ln}: a block as a generic argument is not allowed in the proved crate: the type checker computes it")
+        # a const item: its value is an integer literal, or the constructor of a tuple struct over an array of them (`U256([0, 0, 0, 0])`), nothing computed
+        if tok == "const" and i + 2 < len(toks) and toks[i + 2][0] == ":" and toks[i + 1][0] not in ("fn", "unsafe", "extern") and not (i > 0 and toks[i - 1][0] in ("<", ",")):
+            value = const_item_value(toks, i)
+            if value is not None:
+                ok = len(value) > 0
+                for k, v in enumerate(value):
+                    if LIT.match(v) or v in ("(", ")", "[", "]", ","):
+                        continue
+                    if re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", v) and k + 1 < len(value) and value[k + 1] == "(" and (k == 0 or value[k - 1] in ("(", "[", ",")):
+                        continue
+                    ok = False
+                if not ok:
+                    bad.append(f"{name}:{ln}: the value of the const `{toks[i + 1][0]}` must be an integer literal (or a tuple struct over an array of them), not `{' '.join(value)}`: "
+                               "a named constant is never computed in the proved crate")
+        # a generic argument list, after `::` or after a type name: no name written like a constant (`LEN`, `usize::BITS`): a const generic argument is an integer literal
+        if tok == "<" and i > 0 and ((toks[i - 1][0] == ":" and i > 1 and toks[i - 2][0] == ":") or CAMEL.match(toks[i - 1][0])):
+            end = generic_args(toks, i)
+            if end > 0:
+                for t, tl, _ in toks[i + 1:end]:
+                    if const_like(t):
+                        bad.append(f"{name}:{tl}: the generic argument `{t}` names a constant: a const generic argument must be an integer literal in the proved crate")
     return bad
 
 

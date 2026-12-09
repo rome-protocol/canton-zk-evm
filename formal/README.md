@@ -271,8 +271,9 @@ call the very files that are translated. The crate is built to be translated who
   else (`guard.sh`). `Cargo.toml` and `Cargo.lock` are pinned in `TRUSTED`: `build = false`, no feature, no dependency, edition 2021. `translate.sh` copies exactly
   those files, so no build script, no cargo configuration and no other file reaches cargo, and `lib.rs` of the translation is the `lib.rs` of the build. There is no
   `config` feature to add a file: the settings reader, the codec and the rest of `ostia-frames` are another crate.
-- **Written for the translation.** Array lengths are decimal integer literals, there is no `macro_rules` and no const generic parameter or computed generic
-  argument (`config-scan.py` refuses them in this crate), loops are index loops, and the bytes of a frame's `data` are read through a trait, `Data`, so that no loop
+- **Written for the translation.** Array lengths are decimal integer literals, there is no `macro_rules` and no const generic parameter, and a const generic
+  argument is an integer literal: `config-scan.py` refuses in this crate a const item whose value is not an integer literal (or a tuple struct over an array of them), a
+  generic argument written like a constant (`LEN`, `usize::BITS`) and a block as a generic argument. Loops are index loops, and the bytes of a frame's `data` are read through a trait, `Data`, so that no loop
   carries a reference (Aeneas translates none that does). The engines pass in keccak and the ML-DSA check through two more traits (`PartsHash`, `Crypto`): a
   theorem about them holds for every implementation, and keccak is never modelled as a function with a property.
 - **Scope.** The translation is of this crate with no features, in the dev profile, for the host, as for the other targets. The runtime builds differ in profile
