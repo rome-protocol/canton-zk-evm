@@ -58,7 +58,24 @@
     "OstiaChain.checkpoint_iff",
     "OstiaChain.checkpoint_needs_link",
     "OstiaChain.checkpoint_binds",
-    "OstiaChain.window_complete"
+    "OstiaChain.window_complete",
+    "zk_fold_acc.Proof.leaf_slots_spec",
+    "zk_fold_acc.Proof.step_input",
+    "zk_fold_acc.Proof.step_spec",
+    "zk_fold_acc.Proof.accumulator_spec",
+    "zk_fold_acc.Proof.window_outputs_spec",
+    "zk_fold_acc.Proof.normalize_spec",
+    "zk_fold_acc.Proof.acc_injective",
+    "zk_fold_acc.Proof.accumulator_injective",
+    "zk_fold_acc.Proof.check_window_spec",
+    "zk_fold_acc.Proof.check_window_accepts",
+    "zk_fold_acc.Proof.leaf_not_fold",
+    "zk_fold_acc.Proof.fold_not_leaf",
+    "zk_fold_acc.Proof.aggregate_spec",
+    "zk_fold_acc.Proof.aggregate_accepts",
+    "zk_fold_acc.Proof.aggregate_count",
+    "zk_fold_acc.Proof.circom_normalize",
+    "zk_fold_acc.Proof.circom_aggregate"
   ],
   "permitted_axioms": ["propext", "Classical.choice", "Quot.sound"]
 }

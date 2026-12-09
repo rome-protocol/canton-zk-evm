@@ -1,13 +1,13 @@
 name: formal
 
-# The Lean proofs of the ML-DSA core, of the sidecar's choice of a key, of the account validator's key control and of the model of the Daml chain's hash chain (formal/README.md).
+# The Lean proofs of the ML-DSA core, of the sidecar's choice of a key, of the account validator's key control, of the model of the Daml chain's hash chain and of the fold's slots, accumulator and checks (formal/README.md).
 # Two jobs, each on a fresh machine:
-#   proof    requires formal/ to hold the files of formal/FILES and nothing else (formal/guard.sh), translates guest/mldsa and
-#            sidecar/src/select.rs again and requires the committed translations, then judges the proofs against the pinned statements
+#   proof    requires formal/ to hold the files of formal/FILES and nothing else (formal/guard.sh), translates guest/mldsa,
+#            sidecar/src/select.rs and fold/acc/src/lib.rs again and requires the committed translations, then judges the proofs against the pinned statements
 #            with `lake comparator` (the proofs are built only in its sandbox), then tests the guard, the checker on the samples in
 #            formal/tests/ and the translation's sandbox (formal/check.sh proof); the translation runs cargo, so each crate is translated from a fresh
 #            copy of its pinned files, and Charon and Aeneas each run in a bubblewrap sandbox of their own (formal/translate.sh, formal/sandbox.sh);
-#   vectors  requires the same files, builds the four specs, no proof, and checks the vector files against them (formal/check.sh vectors).
+#   vectors  requires the same files, builds the five specs, no proof, and checks the vector files against them (formal/check.sh vectors).
 # This file, formal/check.sh, formal/guard.sh, formal/translate.sh, formal/sandbox.sh and the three tests decide the verdict, and formal/TRUSTED pins them.
 # Both run on every pull request and every push to main. The job scope decides whether the change touches what the proofs are about; if
 # not, both are skipped, and a skipped job counts as passed, so `proof` and `vectors` can be required checks.
@@ -35,7 +35,7 @@ jobs:
           # Without a usable base (a new branch, a base that cannot be fetched) the proof runs.
           run=true
           if [[ $BASE =~ ^[0-9a-f]{40}$ && ! $BASE =~ ^0+$ ]] && git fetch --no-tags --depth=1 origin "$BASE"; then
-            if git diff --name-only "$BASE" HEAD | grep -qE '^(formal/|guest/mldsa/|sidecar/src/select\.rs$|sidecar/vectors/|daml/vectors/|daml/test/src/Zk/ChainModelVectors\.daml$|accounts/src/PqValidator\.sol$|accounts/test/vectors/|PINS$|\.github/workflows/formal\.yml$)'; then
+            if git diff --name-only "$BASE" HEAD | grep -qE '^(formal/|guest/mldsa/|sidecar/src/select\.rs$|sidecar/vectors/|daml/vectors/|daml/test/src/Zk/ChainModelVectors\.daml$|accounts/src/PqValidator\.sol$|accounts/test/vectors/|fold/acc/|fold/circuits/|fold/vectors/acc-lean\.json$|PINS$|\.github/workflows/formal\.yml$)'; then
               echo "the change touches the proofs"
             else
               echo "the change does not touch the proofs: skipped"

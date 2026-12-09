@@ -21,6 +21,9 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+      # The crate that holds the code formal/ proves has no test of its own (fold/tests run it through this crate); it is linted here, as a crate of its own.
+      - run: cargo fmt --check --manifest-path acc/Cargo.toml
+      - run: cargo clippy --locked --manifest-path acc/Cargo.toml -- -D warnings
       # The checkpointer's free inputs for each fold, from the built program against the vectors.
       - run: cargo build --locked --bin zk-fold
       - run: python3 -m unittest discover -s ../builder/tests -p test_free_inputs_real.py -v

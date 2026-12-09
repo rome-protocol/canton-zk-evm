@@ -9,17 +9,8 @@
 
 use proofman_fields::{Blake3_8, Goldilocks, Hash, PrimeField64};
 
-use crate::Words;
-
-/// A hash family of ZisK's STARKs, as the fold uses it: the leaf hash of a Merkle tree (ZisK's
-/// "linear hash"), over Goldilocks elements, giving four.
-pub trait Family {
-    /// The family's name as ZisK's verifier writes it (`vadcop_vk`, a proof's `hash`).
-    fn name(&self) -> &'static str;
-
-    /// The linear hash of `input`, every element canonical: four canonical elements.
-    fn linear_hash(&self, input: &[u64]) -> Words;
-}
+pub use zk_fold_acc::Family;
+use zk_fold_acc::Words;
 
 /// ZisK's BLAKE3 family: `Blake3_8::linear_hash` of its fields crate, unmodified. Each element's
 /// canonical value as 8 little-endian bytes, BLAKE3-256 of those bytes, the digest as four
