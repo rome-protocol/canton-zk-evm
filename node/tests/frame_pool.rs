@@ -317,6 +317,7 @@ fn a_transaction_that_passes_everything_is_admitted_with_what_the_pool_keeps() {
     assert_eq!(admission.sender_nonce, 1);
     assert_eq!(admission.sender_code_hash, Some(alloy_primitives::B256::repeat_byte(9)));
     assert_eq!(admission.payer_balance, U256::from(10u128.pow(18)));
+    assert_eq!(admission.sender_balance, U256::from(10u128.pow(18)));
     assert_eq!(admission.anchors.execution_reservation, tx.anchors(&ostia_frames::rules_at(settings().frames.as_ref(), settings().mldsa.as_ref(), NOW).unwrap()).unwrap().execution_reservation);
 }
 
@@ -361,6 +362,7 @@ fn a_sponsor_without_code_is_refused_and_a_sponsor_with_code_is_the_payer() {
     let admission = admit_in(&tx, &w).expect("a sponsor with code");
     assert_eq!(admission.prefix.payer, SPONSOR);
     assert_eq!(admission.payer_balance, U256::from(10u128.pow(18)));
+    assert_eq!(admission.sender_balance, U256::from(10u128.pow(18)), "the sender's own balance is kept too: the pool compares a sender's balance with the sender's cost");
 }
 
 #[test]

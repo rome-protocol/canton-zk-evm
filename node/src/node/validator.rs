@@ -10,7 +10,7 @@ use super::{
     pool::OstiaPooledTransaction,
 };
 use crate::{activation::ChainSettings, primitives::{OstiaBlock, OstiaTx}};
-use alloy_consensus::BlockHeader;
+use alloy_consensus::{BlockHeader, Transaction};
 use alloy_primitives::{Address, KECCAK256_EMPTY};
 use reth_chainspec::{ChainSpecProvider, EthChainSpec, EthereumHardforks};
 use reth_evm::ConfigureEvm;
@@ -101,13 +101,13 @@ where
         let head = Head { timestamp: header.timestamp(), base_fee: header.base_fee_per_gas().unwrap_or_default(), gas_limit: header.gas_limit() };
         match frame_pool::admit(&frame, head, &self.settings, self.stock.chain_id(), self.max_tx_input_bytes, &Latest(state.as_ref())) {
             Ok(admission) => {
-                // The pool compares a sender's balance with the cost of its transactions: the balance given is the payer's, and a sponsored transaction costs it `max_fee`
-                // (the sender's own value is checked above and is not the payer's).
+                // The pool compares a sender's balance with the cost of the sender's transactions, now and at each new head: the balance given is the sender's. A sender
+                // that pays for itself costs `max_fee` and the value; a sponsored one costs its sender only the value (the sponsor's `max_fee` was checked above).
                 if admission.prefix.payer != frame.sender() {
-                    transaction.set_cost(frame.max_fee());
+                    transaction.set_cost(Transaction::value(&frame));
                 }
                 TransactionValidationOutcome::Valid {
-                    balance: admission.payer_balance,
+                    balance: admission.sender_balance,
                     state_nonce: admission.sender_nonce,
                     bytecode_hash: admission.sender_code_hash,
                     transaction: ValidTransaction::Valid(transaction),

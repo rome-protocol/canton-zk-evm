@@ -132,6 +132,7 @@ pub struct Admission {
     pub sender_nonce: u64,
     pub sender_code_hash: Option<B256>,
     pub payer_balance: U256,
+    pub sender_balance: U256,
 }
 
 /// A refusal, or an error of the state it was reading.
@@ -288,5 +289,5 @@ pub fn admit<S: StateView>(tx: &FrameTransaction, head: Head, settings: &ChainSe
             return Err(Refusal::SenderBalance { balance: sender_account.balance, cost: value }.into());
         }
     }
-    Ok(Admission { prefix, anchors, sender_nonce: sender_account.nonce, sender_code_hash: sender_account.code_hash, payer_balance: payer_account.balance })
+    Ok(Admission { prefix, anchors, sender_nonce: sender_account.nonce, sender_code_hash: sender_account.code_hash, payer_balance: payer_account.balance, sender_balance: sender_account.balance })
 }
