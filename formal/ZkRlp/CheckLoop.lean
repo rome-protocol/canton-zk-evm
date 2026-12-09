@@ -82,7 +82,7 @@ theorem check_loop_spec (txs : Slice Std.U8) (list : alloc.vec.Vec rlp.Item)
       (x.2.2.1 = true → ∃ ts : List Item, bs x.2.1.val = encs ts ∧
         (list.val.take x.2.2.2.val).map (fun it => spanBytes txs (vspan it)) = ts.map txValue ∧
         ∀ t ∈ ts, isList t = true → depthOk 8 t = true))
-  · rintro ⟨vs, ag, ok, j⟩ ⟨hj, hvs, hag, hts⟩
+  · rintro ⟨vs, ag, okb, j⟩ ⟨hj, hvs, hag, hts⟩
     simp only at hj hvs hag hts
     unfold header.check_loop0.body
     by_cases hlt : j < alloc.vec.Vec.len list
@@ -182,8 +182,8 @@ theorem check_loop_spec (txs : Slice Std.U8) (list : alloc.vec.Vec rlp.Item)
           have hsl' : s.length = t.«end».val - (vspan t).start.val := by simpa using hsl
           step with (string_spec s (by have := usize_max_big; omega)) as ⟨v, hv⟩
           have hvl : v.length ≤ s.length + 9 := by
-            have h2 := length_encStr (bs s.val) (by have := usize_max_lt; have h5 : (bs s.val).length = s.length := by simp [bs]
-                                                   omega)
+            have h5 : (bs s.val).length = s.length := by simp [bs]
+            have h2 := length_encStr (bs s.val) (by have := usize_max_lt; omega)
             have h3 : (bs v.val).length = v.length := by simp [bs]
             have h5 : (bs s.val).length = s.length := by simp [bs]
             rw [hv] at h3
@@ -221,8 +221,8 @@ theorem check_loop_spec (txs : Slice Std.U8) (list : alloc.vec.Vec rlp.Item)
         have hsl' : s.length = t.«end».val - (vspan t).start.val := by simpa using hsl
         step with (string_spec s (by have := usize_max_big; omega)) as ⟨v, hv⟩
         have hvl : v.length ≤ s.length + 9 := by
-          have h2 := length_encStr (bs s.val) (by have := usize_max_lt; have h5 : (bs s.val).length = s.length := by simp [bs]
-                                                 omega)
+          have h5 : (bs s.val).length = s.length := by simp [bs]
+          have h2 := length_encStr (bs s.val) (by have := usize_max_lt; omega)
           have h3 : (bs v.val).length = v.length := by simp [bs]
           have h5 : (bs s.val).length = s.length := by simp [bs]
           rw [hv] at h3

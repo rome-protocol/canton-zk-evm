@@ -114,14 +114,16 @@ theorem number_spec (b : Slice Std.U8) (item : rlp.Item) (h1 : item.start.val �
         · simp only [hz, if_true, WP.spec_ok]
           have : (bs b.val)[item.head.val]? = some 0 := by
             simp [bs, hi1, hz, List.getElem?_eq_getElem hhb]
-            trace_state
-            sorry
+            rw [hi1] at hz
+            simpa using congrArg UScalar.val hz
           simp [hl', h8', hne', this]
         · simp only [hz, if_false]
           have hz' : (bs b.val)[item.head.val]? ≠ some 0 := by
             simp [bs, List.getElem?_eq_getElem hhb]
-            trace_state
-            sorry
+            intro h
+            apply hz
+            rw [hi1]
+            exact UScalar.eq_of_val_eq (by simpa using h)
           refine WP.spec_bind (number_loop_spec b item.«end» h3 item.head.val h2 (by omega) 0#u64 item.head le_rfl h2 (by simp [val])) ?_
           intro n hn
           simp [hl', h8', hz', hn]
