@@ -77,6 +77,11 @@ pub fn evm_full(f: &FrameEvmFactory, time: u64, base_fee: U256, accounts: &[(Add
     for (address, info) in accounts {
         db.insert_account_info(address, info.clone());
     }
+    evm_over(f, time, base_fee, db)
+}
+
+/// The same over a database the caller gives.
+pub fn evm_over(f: &FrameEvmFactory, time: u64, base_fee: U256, db: impl evm2::evm::DynDatabase + 'static) -> Evm<'static, OstiaTypes> {
     let mut block = BlockEnv::<OstiaTypes>::default();
     block.timestamp = U256::from(time);
     block.basefee = base_fee;

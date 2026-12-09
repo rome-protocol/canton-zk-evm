@@ -10,9 +10,11 @@ use common::*;
 use ostia_frames::Mode;
 use ostia_node::{
     node::frame_pool::{
-        admit, check_fee_policy, check_stateless, recognize_prefix, replacement_underpriced, revalidate, AccountView, AdmitError, Env, FeePolicy, Head, Pending, PrefixRule, Refusal, Shape,
-        SimFailure, Simulator, StateView, MAX_VERIFY_GAS,
+        admit, check_fee_policy, check_stateless, recognize_prefix, replacement_underpriced, revalidate, AccountView, AdmitError, Env, FeePolicy, Head, Sweep, Pending, PrefixRule,
+        Refusal, Revalidation, Shape, SimFailure, Simulator, StateView, Tracked, Tracking, MAX_VERIFY_GAS,
     },
+    node::validator::FrameBook,
+    exec::validate::PrefixReport,
     ChainSettings, FrameTransaction,
 };
 use std::{cell::Cell, collections::HashMap};
@@ -20,6 +22,7 @@ use std::{cell::Cell, collections::HashMap};
 const DEPLOYER: Address = Address::new([0x55; 20]);
 const SPONSOR: Address = Address::new([0x66; 20]);
 const NOW: u64 = T + 10;
+const NUMBER: u64 = 100;
 const MAX_SIZE: usize = 128 * 1024;
 
 fn settings() -> ChainSettings {
@@ -27,7 +30,7 @@ fn settings() -> ChainSettings {
 }
 
 fn head() -> Head {
-    Head { timestamp: NOW, base_fee: BASE_FEE, gas_limit: 30_000_000 }
+    Head { number: NUMBER, hash: alloy_primitives::B256::repeat_byte(0xab), timestamp: NOW, base_fee: BASE_FEE, gas_limit: 30_000_000 }
 }
 
 fn parse(raw: Vec<u8>) -> FrameTransaction {
@@ -275,6 +278,7 @@ fn a_proof_frame_to_a_verifier_that_is_not_a_protocol_verifier_is_refused() {
 #[derive(Default)]
 struct World {
     accounts: HashMap<Address, AccountView>,
+    slots: HashMap<(Address, U256), U256>,
     reads: Cell<usize>,
     fail: bool,
 }
@@ -287,6 +291,13 @@ impl StateView for World {
             return Err("the database is gone");
         }
         Ok(self.accounts.get(&address).copied().unwrap_or_default())
+    }
+    fn storage(&self, address: Address, slot: U256) -> Result<U256, Self::Error> {
+        self.reads.set(self.reads.get() + 1);
+        if self.fail {
+            return Err("the database is gone");
+        }
+        Ok(self.slots.get(&(address, slot)).copied().unwrap_or_default())
     }
 }
 
@@ -302,18 +313,25 @@ fn world() -> World {
 
 /// A simulator that gives the answer it holds and counts its runs.
 struct Sim {
-    answer: Result<(), SimFailure>,
+    answer: Result<PrefixReport, SimFailure>,
     runs: Cell<usize>,
 }
 
 impl Sim {
     fn approves() -> Self {
-        Self { answer: Ok(()), runs: Cell::new(0) }
+        Self { answer: Ok(PrefixReport::default()), runs: Cell::new(0) }
+    }
+    /// A simulation that approves and reports that the prefix read these slots of the sender's storage.
+    fn reading(slots: &[u64]) -> Self {
+        Self { answer: Ok(PrefixReport { storage_reads: slots.iter().map(|s| U256::from(*s)).collect() }), runs: Cell::new(0) }
+    }
+    fn refuses(refusal: Refusal) -> Self {
+        Self { answer: Err(SimFailure::Refused(refusal)), runs: Cell::new(0) }
     }
 }
 
 impl Simulator for Sim {
-    fn simulate(&self, _tx: &FrameTransaction, _prefix: &ostia_node::node::frame_pool::Prefix) -> Result<(), SimFailure> {
+    fn simulate(&self, _tx: &FrameTransaction, _prefix: &ostia_node::node::frame_pool::Prefix) -> Result<PrefixReport, SimFailure> {
         self.runs.set(self.runs.get() + 1);
         self.answer.clone()
     }
@@ -462,7 +480,7 @@ fn recognize_prefix_reads_the_decoded_transaction() {
 fn the_prefix_is_simulated_after_the_state_checks_and_a_refusal_of_it_is_the_pools() {
     let tx = plain(vec![self_verify(), call(APP, 100_000)]);
     let w = world();
-    let sim = Sim { answer: Err(SimFailure::Refused(Refusal::PrefixFails("VerifyFailed".into()))), runs: Cell::new(0) };
+    let sim = Sim::refuses(Refusal::PrefixFails("VerifyFailed".into()));
     assert_eq!(refused(admit(&tx, &env(&w, &sim, &[]))), Refusal::PrefixFails("VerifyFailed".into()));
     assert_eq!(sim.runs.get(), 1);
     // A transaction the cheaper checks refuse never reaches the simulation.
@@ -626,7 +644,7 @@ fn the_replacement_price_rule_is_on_the_totals() {
 #[test]
 fn the_minimum_priority_fee_and_the_fee_cap_apply_to_a_frame_transaction() {
     let tx = |max_fee, priority| parse(encode_priced(SENDER, &[self_verify(), call(APP, 100_000)], nz(1), max_fee, priority));
-    let policy = FeePolicy { minimum_priority_fee: Some(10), fee_cap: Some(200_000_000_000) };
+    let policy = FeePolicy { minimum_priority_fee: Some(10), fee_cap: Some(200_000_000_000), ..FeePolicy::default() };
     assert!(check_fee_policy(&tx(100_000_000_000, 10), &policy, true).is_ok(), "at the minimum, under the cap");
     assert_eq!(check_fee_policy(&tx(100_000_000_000, 9), &policy, true), Err(Refusal::PriorityFeeBelowMinimum { have: U256::from(9), minimum: 10 }));
     assert_eq!(check_fee_policy(&tx(200_000_000_001, 10), &policy, true), Err(Refusal::ExceedsFeeCap { max_fee: U256::from(200_000_000_001u64), cap: 200_000_000_000 }));
@@ -635,14 +653,14 @@ fn the_minimum_priority_fee_and_the_fee_cap_apply_to_a_frame_transaction() {
     assert_eq!(check_fee_policy(&tx(100_000_000_000, 9), &policy, false), Err(Refusal::PriorityFeeBelowMinimum { have: U256::from(9), minimum: 10 }));
     // No setting, and a cap of zero, are no limit.
     assert!(check_fee_policy(&tx(u64::MAX, 0), &FeePolicy::default(), true).is_ok());
-    assert!(check_fee_policy(&tx(u64::MAX, 0), &FeePolicy { minimum_priority_fee: None, fee_cap: Some(0) }, true).is_ok());
+    assert!(check_fee_policy(&tx(u64::MAX, 0), &FeePolicy { minimum_priority_fee: None, fee_cap: Some(0), ..FeePolicy::default() }, true).is_ok());
 }
 
 #[test]
 fn admit_applies_the_fee_policy_before_it_reads_any_state() {
     let w = World { fail: true, ..world() };
     let sim = Sim::approves();
-    let policy = FeePolicy { minimum_priority_fee: Some(1_000), fee_cap: None };
+    let policy = FeePolicy { minimum_priority_fee: Some(1_000), ..FeePolicy::default() };
     let tx = plain(vec![self_verify(), call(APP, 100_000)]);
     let e = Env { policy, ..env(&w, &sim, &[]) };
     assert!(matches!(refused(admit(&tx, &e)), Refusal::PriorityFeeBelowMinimum { .. }));
@@ -652,7 +670,7 @@ fn admit_applies_the_fee_policy_before_it_reads_any_state() {
 // ---- revalidation at a new head (AR37, AR30) ----
 
 fn revalidated(txs: &[FrameTransaction], w: &World) -> Vec<(usize, Refusal)> {
-    revalidate(txs, &env(w, &Sim::approves(), &[]))
+    revalidate(txs, &mut Tracking::default(), Sweep::default(), &env(w, &Sim::approves(), &[])).removed
 }
 
 #[test]
@@ -700,9 +718,9 @@ fn ar30_a_transaction_whose_deadline_has_passed_is_dropped() {
     let mut w = world();
     w.accounts.insert(Address::new(ostia_frames::EXPIRY_VERIFIER), contract(nz(1), 0));
     let sim = Sim::approves();
-    assert!(revalidate(std::slice::from_ref(&tx), &env(&w, &sim, &[])).is_empty());
+    assert!(revalidate(std::slice::from_ref(&tx), &mut Tracking::default(), Sweep::default(), &env(&w, &sim, &[])).removed.is_empty());
     let later = Env { head: Head { timestamp: NOW + 6, ..head() }, ..env(&w, &sim, &[]) };
-    assert_eq!(revalidate(&[tx], &later), vec![(0, Refusal::Expired { deadline: NOW + 5, now: NOW + 6 })]);
+    assert_eq!(revalidate(&[tx], &mut Tracking::default(), Sweep::default(), &later).removed, vec![(0, Refusal::Expired { deadline: NOW + 5, now: NOW + 6 })]);
 }
 
 #[test]
@@ -710,4 +728,350 @@ fn a_check_that_could_not_run_keeps_the_transaction() {
     let tx = plain(vec![self_verify(), call(APP, 100_000)]);
     let w = World { fail: true, ..world() };
     assert!(revalidated(&[tx], &w).is_empty());
+}
+
+// ---- the cheap checks come before the claims (B6, R23) ----
+
+/// A transaction whose proof frame holds a forged claim: if the pool verified it, the refusal would be `ClaimFails`.
+fn forged(frames: Vec<F>) -> FrameTransaction {
+    parse(signed_with(&key65(1), frames, nz(1), |_, mut sig| {
+        sig[3] ^= 1;
+        sig
+    }))
+}
+
+#[test]
+fn a_transaction_refused_on_a_cheap_check_runs_no_claim_check() {
+    let w = world();
+    let sim = Sim::approves();
+    let rest = || vec![self_verify(), call(APP, 100_000)];
+    // Nothing cheap refuses this one, so its claim is checked and fails: the control.
+    assert_eq!(refused(admit(&forged(rest()), &env(&w, &sim, &[]))), Refusal::ClaimFails { index: 0 });
+    // The reservation over the block's gas limit.
+    let small = Env { head: Head { gas_limit: 100_000, ..head() }, ..env(&w, &sim, &[]) };
+    assert!(matches!(refused(admit(&forged(rest()), &small)), Refusal::GasLimit { .. }));
+    // The reservation over the node's limit for one transaction.
+    let capped = Env { policy: FeePolicy { max_tx_gas_limit: Some(1), ..FeePolicy::default() }, ..env(&w, &sim, &[]) };
+    assert!(matches!(refused(admit(&forged(rest()), &capped)), Refusal::ExceedsTxGasLimit { .. }));
+    // The deadline passed.
+    assert_eq!(refused(admit(&forged(vec![expiry(NOW - 1), self_verify(), call(APP, 100_000)]), &env(&w, &sim, &[]))), Refusal::Expired { deadline: NOW - 1, now: NOW });
+    // `max_fee` under what the base fee needs.
+    let poor = parse(signed_with_fee(&key65(1), rest(), nz(1), 1_000, |_, mut sig| {
+        sig[3] ^= 1;
+        sig
+    }));
+    assert!(matches!(refused(admit(&poor, &env(&w, &sim, &[]))), Refusal::MaxFee { .. }));
+    // The node's fee settings.
+    let policy = Env { policy: FeePolicy { minimum_priority_fee: Some(u128::MAX), ..FeePolicy::default() }, ..env(&w, &sim, &[]) };
+    assert!(matches!(refused(admit(&forged(rest()), &policy)), Refusal::PriorityFeeBelowMinimum { .. }));
+    // A replacement that does not raise the price.
+    let old = [old_pending()];
+    assert_eq!(refused(admit(&forged(rest()), &env(&w, &sim, &old))), Refusal::ReplacementUnderpriced { bump: 10 });
+    assert_eq!(sim.runs.get(), 0);
+}
+
+#[test]
+fn the_nodes_limit_on_a_transactions_gas_applies_to_the_reservation() {
+    let w = world();
+    let tx = plain(vec![self_verify(), call(APP, 100_000)]);
+    let sim = Sim::approves();
+    let reservation = admit(&tx, &env(&w, &sim, &[])).unwrap().anchors.execution_reservation;
+    let with = |limit: u64| Env { policy: FeePolicy { max_tx_gas_limit: Some(limit), ..FeePolicy::default() }, ..env(&w, &sim, &[]) };
+    assert!(admit(&tx, &with(reservation)).is_ok(), "at the limit");
+    assert_eq!(refused(admit(&tx, &with(reservation - 1))), Refusal::ExceedsTxGasLimit { gas: reservation, limit: reservation - 1 });
+    // It is a check that reads no state.
+    let broken = World { fail: true, ..world() };
+    let e = Env { policy: FeePolicy { max_tx_gas_limit: Some(1), ..FeePolicy::default() }, ..env(&broken, &sim, &[]) };
+    assert!(matches!(refused(admit(&tx, &e)), Refusal::ExceedsTxGasLimit { .. }));
+    assert_eq!(broken.reads.get(), 0);
+}
+
+// ---- a deploy frame for a sender that has code ----
+
+#[test]
+fn a_deploy_frame_for_a_sender_that_already_has_code_is_refused_before_the_simulation() {
+    let w = world();
+    let sim = Sim::approves();
+    let tx = plain(vec![deploy(), self_verify(), call(APP, 100_000)]);
+    assert_eq!(refused(admit(&tx, &env(&w, &sim, &[]))), Refusal::SenderHasCode);
+    assert_eq!(sim.runs.get(), 0, "no simulation ran");
+}
+
+// ---- claims verified once, and a head that touched nothing simulates nothing (A6, A11) ----
+
+fn signed_tx(frames: Vec<F>) -> FrameTransaction {
+    parse(signed(&key65(1), frames, nz(1)))
+}
+
+fn tracked_of(tx: &FrameTransaction, admission: &ostia_node::node::frame_pool::Admission) -> Tracking {
+    let mut tracking = Tracking::default();
+    tracking.insert(tx.tx_hash(), Tracked::of(admission, NUMBER));
+    tracking
+}
+
+fn next_head<'a>(w: &'a World, sim: &'a Sim) -> Env<'a, World, Sim> {
+    Env { head: Head { number: NUMBER + 1, ..head() }, ..env(w, sim, &[]) }
+}
+
+const AFTER_LAST_SWEEP: Sweep = Sweep { full: false, previous: Some(NUMBER) };
+
+#[test]
+fn the_claims_of_a_transaction_are_verified_once_and_an_untouched_head_simulates_nothing() {
+    let tx = signed_tx(vec![self_verify(), call(APP, 100_000)]);
+    let w = world();
+    let sim = Sim::approves();
+    let admission = admit(&tx, &env(&w, &sim, &[])).expect("admitted");
+    assert_eq!((admission.claim_checks, sim.runs.get()), (1, 1), "at admission: one claim, one simulation");
+    let mut tracking = tracked_of(&tx, &admission);
+    let report = revalidate(std::slice::from_ref(&tx), &mut tracking, AFTER_LAST_SWEEP, &next_head(&w, &sim));
+    assert_eq!(report, Revalidation { removed: vec![], rechecked: 0, claim_checks: 0 });
+    assert_eq!(sim.runs.get(), 1, "the new head touched nothing the transaction read: no simulation");
+    assert_eq!(tracking.get(&tx.tx_hash()).unwrap().checked, NUMBER + 1, "it was seen by the sweep");
+}
+
+/// A sponsored transaction that read slot 3 of its sender's storage (value 5), admitted at `NUMBER`; then `change` is applied to the world and a sweep runs at the next head.
+/// Returns what the sweep found and how many simulations it ran.
+fn sweep_after(change: impl FnOnce(&mut World)) -> (Revalidation, usize) {
+    let tx = signed_tx(vec![only_verify(), pay(Some(SPONSOR)), call(APP, 100_000)]);
+    let mut w = world();
+    w.accounts.insert(SPONSOR, contract(nz(1), 10u128.pow(18)));
+    w.slots.insert((SENDER, U256::from(3)), U256::from(5));
+    let sim = Sim::reading(&[3]);
+    let admission = admit(&tx, &env(&w, &sim, &[])).expect("admitted");
+    assert_eq!(admission.deps.storage, vec![(U256::from(3), U256::from(5))]);
+    let mut tracking = tracked_of(&tx, &admission);
+    change(&mut w);
+    let report = revalidate(&[tx], &mut tracking, AFTER_LAST_SWEEP, &next_head(&w, &sim));
+    (report, sim.runs.get() - 1)
+}
+
+#[test]
+fn a_head_that_changes_what_the_transaction_read_simulates_it_again_without_its_claims() {
+    let other_hash = alloy_primitives::B256::repeat_byte(7);
+    let changes: Vec<(&str, Box<dyn FnOnce(&mut World)>)> = vec![
+        ("the sender's balance", Box::new(|w| {
+            w.accounts.insert(SENDER, contract(nz(1), 10u128.pow(18) - 1));
+        })),
+        ("the sender's code", Box::new(move |w| {
+            w.accounts.insert(SENDER, AccountView { code_hash: Some(other_hash), ..contract(nz(1), 10u128.pow(18)) });
+        })),
+        ("the payer's balance", Box::new(|w| {
+            w.accounts.insert(SPONSOR, contract(nz(1), 10u128.pow(18) - 1));
+        })),
+        ("the payer's code", Box::new(move |w| {
+            w.accounts.insert(SPONSOR, AccountView { code_hash: Some(other_hash), ..contract(nz(1), 10u128.pow(18)) });
+        })),
+        ("a slot of the sender's storage that the prefix read", Box::new(|w| {
+            w.slots.insert((SENDER, U256::from(3)), U256::from(6));
+        })),
+    ];
+    for (what, change) in changes {
+        let (report, simulations) = sweep_after(change);
+        assert_eq!((report.removed.len(), report.rechecked, report.claim_checks, simulations), (0, 1, 0, 1), "{what}");
+    }
+}
+
+#[test]
+fn a_head_that_changes_something_the_transaction_did_not_read_does_not_simulate_it() {
+    let unrelated: Vec<(&str, Box<dyn FnOnce(&mut World)>)> = vec![
+        ("a slot it did not read", Box::new(|w| {
+            w.slots.insert((SENDER, U256::from(4)), U256::from(9));
+        })),
+        ("the payer's nonce", Box::new(|w| {
+            w.accounts.insert(SPONSOR, contract(nz(5), 10u128.pow(18)));
+        })),
+        ("another account", Box::new(|w| {
+            w.accounts.insert(Address::new([0x77; 20]), contract(nz(1), 5));
+        })),
+    ];
+    for (what, change) in unrelated {
+        let (report, simulations) = sweep_after(change);
+        assert_eq!((report.removed.len(), report.rechecked, report.claim_checks, simulations), (0, 0, 0, 0), "{what}");
+    }
+}
+
+#[test]
+fn a_nonce_that_moved_removes_the_transaction() {
+    let (report, simulations) = sweep_after(|w| {
+        w.accounts.insert(SENDER, contract(nz(2), 10u128.pow(18)));
+    });
+    assert_eq!(report.removed, vec![(0, Refusal::Nonce { have: 1, want: 2 })]);
+    assert_eq!(simulations, 0, "the nonce refuses it before the simulation");
+}
+
+#[test]
+fn a_full_sweep_a_rule_set_change_and_a_missed_pass_check_the_transaction_again() {
+    let tx = signed_tx(vec![self_verify(), call(APP, 100_000)]);
+    let w = world();
+    let sim = Sim::approves();
+    let admission = admit(&tx, &env(&w, &sim, &[])).expect("admitted");
+    // A reorganization or a gap: every transaction is checked again; its claims already hold under this rule set.
+    let report = revalidate(std::slice::from_ref(&tx), &mut tracked_of(&tx, &admission), Sweep { full: true, previous: Some(NUMBER) }, &next_head(&w, &sim));
+    assert_eq!((report.rechecked, report.claim_checks), (1, 0));
+    // A different rule set in force: checked again, and its claims verified again.
+    let mut tracking = Tracking::default();
+    tracking.insert(tx.tx_hash(), Tracked { rule_rev: 99, ..Tracked::of(&admission, NUMBER) });
+    let report = revalidate(std::slice::from_ref(&tx), &mut tracking, AFTER_LAST_SWEEP, &next_head(&w, &sim));
+    assert_eq!((report.rechecked, report.claim_checks), (1, 1));
+    assert_eq!(tracking.get(&tx.tx_hash()).unwrap().rule_rev, admission.rule_rev, "and it is tracked under the rule set in force");
+    // A transaction admitted against an older head than the last sweep's, which entered the pool after that sweep ran: the sweep did not see it.
+    let mut tracking = Tracking::default();
+    tracking.insert(tx.tx_hash(), Tracked::of(&admission, NUMBER - 1));
+    let report = revalidate(std::slice::from_ref(&tx), &mut tracking, AFTER_LAST_SWEEP, &next_head(&w, &sim));
+    assert_eq!((report.rechecked, report.claim_checks), (1, 0));
+    // One that no sweep has seen at all (it is not tracked): checked in full, claims included.
+    let report = revalidate(std::slice::from_ref(&tx), &mut Tracking::default(), AFTER_LAST_SWEEP, &next_head(&w, &sim));
+    assert_eq!((report.rechecked, report.claim_checks), (1, 1));
+}
+
+#[test]
+fn the_expiry_index_drops_a_passed_deadline_without_reading_the_state() {
+    let tx = plain(vec![expiry(NOW + 5), self_verify(), call(APP, 100_000)]);
+    let mut w = world();
+    w.accounts.insert(Address::new(ostia_frames::EXPIRY_VERIFIER), contract(nz(1), 0));
+    let sim = Sim::approves();
+    let admission = admit(&tx, &env(&w, &sim, &[])).expect("admitted");
+    let mut tracking = tracked_of(&tx, &admission);
+    assert!(tracking.expired(NOW + 5).is_empty(), "a deadline at the time has not passed");
+    assert_eq!(tracking.expired(NOW + 6), vec![(tx.tx_hash(), NOW + 5)]);
+    let broken = World { fail: true, ..world() };
+    let later = Env { head: Head { timestamp: NOW + 6, number: NUMBER + 1, ..head() }, ..env(&broken, &sim, &[]) };
+    let report = revalidate(std::slice::from_ref(&tx), &mut tracking, AFTER_LAST_SWEEP, &later);
+    assert_eq!(report.removed, vec![(0, Refusal::Expired { deadline: NOW + 5, now: NOW + 6 })]);
+    assert_eq!(broken.reads.get(), 0, "no state was read");
+    assert!(tracking.is_empty() && tracking.expired(NOW + 6).is_empty(), "and the index forgot it");
+}
+
+#[test]
+fn a_lower_gas_limit_removes_a_transaction_whose_reservation_no_longer_fits() {
+    let tx = plain(vec![self_verify(), call(APP, 100_000)]);
+    let w = world();
+    let sim = Sim::approves();
+    let admission = admit(&tx, &env(&w, &sim, &[])).expect("admitted");
+    let reservation = admission.anchors.execution_reservation;
+    let small = Env { head: Head { number: NUMBER + 1, gas_limit: reservation - 1, ..head() }, ..env(&w, &sim, &[]) };
+    let report = revalidate(std::slice::from_ref(&tx), &mut tracked_of(&tx, &admission), AFTER_LAST_SWEEP, &small);
+    assert_eq!(report.removed, vec![(0, Refusal::GasLimit { gas: reservation, limit: reservation - 1 })]);
+}
+
+// ---- a rise of the base fee (A6) ----
+
+#[test]
+fn a_rise_of_the_base_fee_keeps_the_transaction() {
+    let tx = plain(vec![self_verify(), call(APP, 100_000)]);
+    let w = world();
+    let sim = Sim::approves();
+    let admission = admit(&tx, &env(&w, &sim, &[])).expect("admitted at the base fee of the time");
+    let high = |number: u64| Env { head: Head { number, base_fee: BASE_FEE * 1_000_000, ..head() }, ..env(&w, &sim, &[]) };
+    // A new transaction at that fee is refused, as before: the fee budget is a condition of taking it in.
+    assert!(matches!(refused(admit(&tx, &high(NUMBER))), Refusal::MaxFee { .. }));
+    // The held one is kept, whether the sweep reads it (a transaction the sweep has no record of) or not (one that is tracked).
+    let report = revalidate(std::slice::from_ref(&tx), &mut Tracking::default(), Sweep::default(), &high(NUMBER + 1));
+    assert!(report.removed.is_empty() && report.rechecked == 1, "{report:?}");
+    let report = revalidate(std::slice::from_ref(&tx), &mut tracked_of(&tx, &admission), AFTER_LAST_SWEEP, &high(NUMBER + 1));
+    assert!(report.removed.is_empty(), "{report:?}");
+    let report = revalidate(std::slice::from_ref(&tx), &mut tracked_of(&tx, &admission), Sweep { full: true, previous: Some(NUMBER) }, &high(NUMBER + 1));
+    assert!(report.removed.is_empty() && report.rechecked == 1, "a full sweep keeps it too: {report:?}");
+}
+
+// ---- what the validator counts as pending (A4) ----
+
+fn sponsored_send(sender: Address, nonce: u64) -> FrameTransaction {
+    parse(encode_from(sender, &[only_verify(), pay(Some(SPONSOR)), call(APP, 100_000)], nonce, 100_000_000_000))
+}
+
+#[test]
+fn two_sponsored_sends_in_a_row_for_one_paymaster_are_both_admitted_once_the_first_is_included() {
+    let book = FrameBook::default();
+    let mut w = world();
+    w.accounts.insert(SPONSOR, contract(nz(1), 10u128.pow(18)));
+    let sim = Sim::approves();
+    // The first send is admitted and recorded.
+    let first = sponsored_send(SENDER, nz(1));
+    let mut guard = book.lock();
+    let pending = guard.held();
+    let admission = admit(&first, &env(&w, &sim, &pending)).expect("the first send");
+    guard.record(Pending::of(&first, admission.prefix.payer), Tracked::of(&admission, NUMBER));
+    // While it is waiting, another send for the same paymaster is refused: one pending transaction for a paymaster.
+    let other = Address::new([0x88; 20]);
+    w.accounts.insert(other, contract(nz(1), 10u128.pow(18)));
+    let pending = guard.held();
+    assert_eq!(refused(admit(&sponsored_send(other, nz(1)), &env(&w, &sim, &pending))), Refusal::PayerBusy(SPONSOR));
+    drop(guard);
+    // The first one is included: the validator hears of the block, and no validation runs in between. The sender's nonce moved on.
+    book.release(&first.tx_hash());
+    w.accounts.insert(SENDER, contract(nz(2), 10u128.pow(18)));
+    let mut guard = book.lock();
+    let pending = guard.held();
+    assert!(pending.is_empty(), "nothing is counted any more: {pending:?}");
+    let second = sponsored_send(SENDER, nz(2));
+    assert!(admit(&second, &env(&w, &sim, &pending)).is_ok(), "the second send is admitted, and nothing is counted twice");
+}
+
+#[test]
+fn a_transaction_the_pool_holds_is_counted_once_whether_or_not_the_validator_still_remembers_it() {
+    let book = FrameBook::default();
+    let mut w = world();
+    w.accounts.insert(SPONSOR, contract(nz(1), 10u128.pow(18)));
+    let sim = Sim::approves();
+    let first = sponsored_send(SENDER, nz(1));
+    let admission = admit(&first, &env(&w, &sim, &[])).unwrap();
+    let held = Pending::of(&first, admission.prefix.payer);
+    book.lock().record(held, Tracked::of(&admission, NUMBER));
+    book.set_pool(move || vec![held]);
+    assert_eq!(book.lock().held(), vec![held], "the pool's view and the record are one transaction");
+    book.release(&first.tx_hash());
+    assert_eq!(book.lock().held(), vec![held], "the pool's view still counts it");
+}
+
+// ---- one head for an admission and for a sweep (A3) ----
+
+fn sealed(number: u64, hash: u8, parent: u8) -> reth_primitives_traits::SealedHeader {
+    let header = alloy_consensus::Header { number, parent_hash: alloy_primitives::B256::repeat_byte(parent), ..Default::default() };
+    reth_primitives_traits::SealedHeader::new(header, alloy_primitives::B256::repeat_byte(hash))
+}
+
+#[test]
+fn a_sweep_is_full_unless_its_head_is_the_child_of_the_head_of_the_last_sweep() {
+    let book = FrameBook::default();
+    let mut guard = book.lock();
+    assert_eq!(guard.sweep_at(&sealed(10, 0x10, 0x09)), Sweep { full: true, previous: None }, "no sweep before");
+    guard.finish_sweep(&sealed(10, 0x10, 0x09), &Default::default());
+    assert_eq!(guard.sweep_at(&sealed(11, 0x11, 0x10)), Sweep { full: false, previous: Some(10) }, "the child");
+    assert_eq!(guard.sweep_at(&sealed(10, 0x10, 0x09)), Sweep { full: false, previous: Some(10) }, "the same head again");
+    assert_eq!(guard.sweep_at(&sealed(11, 0x21, 0x20)), Sweep { full: true, previous: Some(10) }, "a reorganization: another parent");
+    assert_eq!(guard.sweep_at(&sealed(13, 0x13, 0x12)), Sweep { full: true, previous: Some(10) }, "a gap");
+}
+
+#[test]
+fn an_admission_against_an_older_head_than_the_last_sweep_must_read_the_head_again() {
+    let book = FrameBook::default();
+    let mut guard = book.lock();
+    assert!(!guard.newer_sweep_than(5), "no sweep yet");
+    guard.finish_sweep(&sealed(10, 0x10, 0x09), &Default::default());
+    assert!(guard.newer_sweep_than(9));
+    assert!(!guard.newer_sweep_than(10));
+    assert!(!guard.newer_sweep_than(11));
+}
+
+#[test]
+fn a_sweep_forgets_the_transactions_the_pool_no_longer_holds() {
+    let book = FrameBook::default();
+    let mut w = world();
+    w.accounts.insert(SPONSOR, contract(nz(1), 10u128.pow(18)));
+    let sim = Sim::approves();
+    let (a, b) = (sponsored_send(SENDER, nz(1)), plain(vec![self_verify(), call(APP, 100_000)]));
+    let mut guard = book.lock();
+    for tx in [&a, &b] {
+        let admission = admit(tx, &env(&w, &sim, &[])).unwrap();
+        guard.record(Pending::of(tx, admission.prefix.payer), Tracked::of(&admission, NUMBER));
+    }
+    assert_eq!(guard.tracking().len(), 2);
+    // The pool holds only `a`; `b` was refused at insert, and its record has expired.
+    drop(guard);
+    book.release(&b.tx_hash());
+    let mut guard = book.lock();
+    guard.finish_sweep(&sealed(11, 0x11, 0x10), &[a.tx_hash()].into_iter().collect());
+    assert_eq!(guard.tracking().len(), 1);
+    assert!(guard.tracking().get(&a.tx_hash()).is_some());
 }

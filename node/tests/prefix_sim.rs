@@ -5,12 +5,20 @@
 
 mod common;
 
-use alloy_primitives::{Address, Bytes, U256};
+use alloy_consensus::transaction::Recovered;
+use alloy_primitives::{Address, Bytes, B256, U256};
 use common::*;
-use evm2::evm::AccountInfo;
+use evm2::{
+    bytecode::Bytecode,
+    evm::{AccountInfo, DbResult, DynDatabase, InMemoryDB},
+    DatabaseError,
+};
 use ostia_frames::Mode;
 use ostia_node::{
-    exec::validate::{simulate_prefix, PrefixPlan, SimError, TraceViolation},
+    exec::{
+        validate::{simulate_prefix, PrefixPlan, SimError, TraceRules, TraceViolation},
+        OstiaEnvelope,
+    },
     node::frame_pool::recognize_prefix,
     FrameTransaction,
 };
@@ -45,9 +53,9 @@ fn parse(raw: Vec<u8>) -> FrameTransaction {
 fn simulate_at(time: u64, accounts: &[(Address, AccountInfo)], raw: Vec<u8>) -> Result<(), SimError> {
     let tx = parse(raw);
     let prefix = tx.with_fields(recognize_prefix).expect("a recognized prefix");
-    let plan = PrefixPlan { sender: tx.sender(), payer: prefix.payer, deploy: prefix.deploy_frame, expiry: prefix.expiry_frame };
+    let plan = PrefixPlan { sender: tx.sender(), payer: prefix.payer, deploy: prefix.deploy_frame, expiry: prefix.expiry_frame, claims_verified: false };
     let mut evm = evm_at(time, accounts);
-    simulate_prefix(&mut evm, &tx, plan)
+    simulate_prefix(&mut evm, &tx, plan).map(|_| ())
 }
 
 fn simulate(accounts: &[(Address, AccountInfo)], raw: Vec<u8>) -> Result<(), SimError> {
@@ -122,7 +130,7 @@ fn a_simulation_changes_nothing() {
     let accounts = world(approver(&[]), &[]);
     let tx = parse(send());
     let prefix = tx.with_fields(recognize_prefix).unwrap();
-    let plan = PrefixPlan { sender: SENDER, payer: prefix.payer, deploy: None, expiry: None };
+    let plan = PrefixPlan { sender: SENDER, payer: prefix.payer, deploy: None, expiry: None, claims_verified: false };
     let mut evm = evm_at(T, &accounts);
     simulate_prefix(&mut evm, &tx, plan).unwrap();
     assert_eq!(nonce(&mut evm, SENDER), 1, "the sender's nonce is not raised");
@@ -320,4 +328,136 @@ fn ar32_create_in_a_verify_frame_is_banned_even_when_a_deploy_frame_exists() {
     // The sender already has code, so the deploy frame's CREATE would collide; the VERIFY frame's own CREATE is the violation the pool sees first.
     let result = simulate(&accounts, deploy_send_at(sender, nz(1)));
     assert!(matches!(result, Err(SimError::Trace(_))), "{result:?}");
+}
+
+// ---- a frame of the prefix that fails, and the end of the run at the first violation ----
+
+#[test]
+fn a_deploy_frame_that_reverts_refuses_the_transaction() {
+    // The sender already has code and approves; the deploy frame runs a contract that reverts. The loop used to go on past it.
+    let reverter = Address::new([0x5b; 20]);
+    let accounts = world(approver(&[]), &[(reverter, code_account(REVERT, 0, nz(1)))]);
+    let raw = encode_from(SENDER, &[f(Mode::Default, 0, Some(reverter), 100_000, &[]), verify(), call(APP, 100_000)], nz(1), 100_000_000_000);
+    assert!(matches!(simulate(&accounts, raw), Err(SimError::Prefix(text)) if text == "frame 0 of the validation prefix failed"));
+}
+
+#[test]
+fn a_deploy_frame_that_runs_out_of_gas_refuses_the_transaction() {
+    let accounts = world(approver(&[]), &[]);
+    let raw = encode_from(SENDER, &[f(Mode::Default, 0, Some(NOOP), 1, &[]), verify(), call(APP, 100_000)], nz(1), 100_000_000_000);
+    assert!(matches!(simulate(&accounts, raw), Err(SimError::Prefix(text)) if text == "frame 0 of the validation prefix failed"));
+}
+
+/// The inspector's own run of a transaction (what `simulate_prefix` wraps), so that the whole run's outcome can be read.
+fn traced(accounts: &[(Address, AccountInfo)], raw: Vec<u8>) -> (bool, TraceRules) {
+    let tx = parse(raw);
+    let prefix = tx.with_fields(recognize_prefix).expect("a recognized prefix");
+    let plan = PrefixPlan { sender: tx.sender(), payer: prefix.payer, deploy: prefix.deploy_frame, expiry: prefix.expiry_frame, claims_verified: false };
+    let mut evm = evm_at(T, accounts);
+    evm.ext_mut().begin_validation(plan.deploy.is_some(), false);
+    let mut rules = TraceRules::new(plan);
+    let recovered = Recovered::new_unchecked(OstiaEnvelope::Frame(tx.clone()), plan.sender);
+    let approved = evm.transact_with_inspector(&recovered, &mut rules).is_ok();
+    evm.ext_mut().end_validation();
+    (approved, rules)
+}
+
+#[test]
+fn after_a_violation_in_a_child_call_the_frame_that_called_it_stops_too() {
+    // The child breaks a rule (GASPRICE). Its caller, the sender's code, would go on to approve: it is halted at its next instruction, so no payer is ever set.
+    let child = Address::new([0x46; 20]);
+    let mut call_child = vec![0x60, 0x00, 0x60, 0x00, 0x60, 0x00, 0x60, 0x00];
+    call_child.extend(push20(child));
+    call_child.extend_from_slice(&[0x61, 0xff, 0xff, 0xfa, 0x50]);
+    let accounts = world(approver(&call_child), &[(child, code_account(&[0x3a, 0x50, 0x00], 0, nz(1)))]);
+    let (ran_to_the_end, rules) = traced(&accounts, send());
+    assert_eq!(rules.violation, Some(TraceViolation::BannedOpcode(0x3a)));
+    assert!(!ran_to_the_end, "the run stopped at the violation");
+    // The same code with a child that breaks no rule approves.
+    let accounts = world(approver(&call_child), &[(child, code_account(&[0x00], 0, nz(1)))]);
+    let (ran_to_the_end, rules) = traced(&accounts, send());
+    assert_eq!((ran_to_the_end, rules.violation), (true, None));
+}
+
+#[test]
+fn a_call_made_after_a_violation_fails_and_the_prefix_never_approves() {
+    // A violation, then (in the same frame, if it ran on) a call to a contract that would read the sender's storage: neither the call nor the read happens.
+    let accounts = world(approver(&[0x3a, 0x50, 0x60, 0x07, 0x54, 0x50]), &[]);
+    let (ran_to_the_end, rules) = traced(&accounts, send());
+    assert_eq!(rules.violation, Some(TraceViolation::BannedOpcode(0x3a)));
+    assert!(rules.storage_reads.is_empty(), "nothing after the violation ran: {:?}", rules.storage_reads);
+    assert!(!ran_to_the_end);
+}
+
+/// A database that cannot read one account.
+struct Flaky {
+    inner: InMemoryDB,
+    bad: Address,
+}
+
+impl DynDatabase for Flaky {
+    fn get_account(&mut self, address: &Address) -> DbResult<Option<AccountInfo>> {
+        if *address == self.bad {
+            return Err(DatabaseError::new(std::io::Error::other("the disk is gone"), true));
+        }
+        DynDatabase::get_account(&mut self.inner, address)
+    }
+    fn get_code_by_hash(&mut self, code_hash: &B256) -> DbResult<Bytecode> {
+        DynDatabase::get_code_by_hash(&mut self.inner, code_hash)
+    }
+    fn get_storage(&mut self, address: &Address, key: &U256) -> DbResult<U256> {
+        DynDatabase::get_storage(&mut self.inner, address, key)
+    }
+    fn get_block_hash(&mut self, number: &U256) -> DbResult<B256> {
+        DynDatabase::get_block_hash(&mut self.inner, number)
+    }
+}
+
+#[test]
+fn a_failure_to_read_the_state_is_an_error_of_the_node_and_no_refusal_of_the_transaction() {
+    // The sender's code reads the code size of an account the database cannot read: the rules need that account, and the read fails.
+    let bad = Address::new([0x47; 20]);
+    let mut code = push20(bad);
+    code.extend_from_slice(&[0x3b, 0x50]);
+    let mut db = InMemoryDB::default();
+    for (address, info) in world(approver(&code), &[]) {
+        db.insert_account_info(&address, info);
+    }
+    let tx = parse(send());
+    let prefix = tx.with_fields(recognize_prefix).unwrap();
+    let plan = PrefixPlan { sender: SENDER, payer: prefix.payer, deploy: None, expiry: None, claims_verified: false };
+    let mut evm = evm_over(&common::factory(), T, U256::from(BASE_FEE), Flaky { inner: db, bad });
+    let result = simulate_prefix(&mut evm, &tx, plan);
+    assert!(matches!(result, Err(SimError::Internal(_))), "{result:?}");
+}
+
+// ---- the claims, and what the prefix read ----
+
+#[test]
+fn a_simulation_told_that_the_claims_hold_does_not_run_the_verifiers_again() {
+    let key = key65(1);
+    let forged = signed_with(&key, vec![verify(), call(APP, 100_000)], nz(1), |_, mut sig| {
+        sig[10] ^= 1;
+        sig
+    });
+    let accounts = world65(&key, &[]);
+    let run = |claims_verified: bool| {
+        let tx = parse(forged.clone());
+        let prefix = tx.with_fields(recognize_prefix).unwrap();
+        let plan = PrefixPlan { sender: SENDER, payer: prefix.payer, deploy: None, expiry: None, claims_verified };
+        simulate_prefix(&mut evm_at(T, &accounts), &tx, plan)
+    };
+    assert!(run(false).is_err(), "the simulation that checks the claims refuses the forged one");
+    assert!(run(true).is_ok(), "the pool checked them before: the simulation charges the proof frame and runs the others");
+}
+
+#[test]
+fn the_slots_of_the_senders_storage_that_the_prefix_read_are_reported_once_each() {
+    // SLOAD(3), SLOAD(5), SLOAD(3).
+    let code = [0x60, 0x03, 0x54, 0x50, 0x60, 0x05, 0x54, 0x50, 0x60, 0x03, 0x54, 0x50];
+    let tx = parse(send());
+    let prefix = tx.with_fields(recognize_prefix).unwrap();
+    let plan = PrefixPlan { sender: SENDER, payer: prefix.payer, deploy: None, expiry: None, claims_verified: false };
+    let report = simulate_prefix(&mut evm_at(T, &world(approver(&code), &[])), &tx, plan).expect("accepted");
+    assert_eq!(report.storage_reads, vec![U256::from(3), U256::from(5)]);
 }
