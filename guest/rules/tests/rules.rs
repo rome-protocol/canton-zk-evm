@@ -353,7 +353,7 @@ fn partial_unknown_or_wrongly_typed_rule_sets_are_refused() {
 
 // The guest and the node read the field with one parser, the core crate's: what it refuses the guest refuses, and what it reads the guest reads alike.
 #[test]
-fn the_guest_reads_the_field_with_the_crates_parser() {
+fn the_guest_reads_ostia_frames_with_the_crates_parser() {
     let mldsa = mldsa_settings(&with_mldsa(settings87_json())).unwrap().unwrap();
     let cases = [frames_json(), serde_json::json!([]), serde_json::json!({}), serde_json::json!([{ "rev": 1 }])];
     for case in cases {
