@@ -138,9 +138,14 @@ fn proof_tx(p: &Proof<'_>, rest: &[Fr], nonce: u64, max_fee: u64, blob_raw: &[u8
     build(&proof)
 }
 
+/// The nonce of the sender's account in the pre-state: the one a transaction from it must carry.
+fn account_nonce(key: &dyn Signer) -> u64 {
+    world(key)[&SENDER].nonce
+}
+
 /// The valid send of a key: `[proof, VERIFY, SENDER frame that calls the app]`, at the account's nonce.
 fn send(key: &dyn Signer) -> Vec<u8> {
-    proof_tx(&Proof::of(key), &[verify(), call(APP, 100_000)], 1, MAX_FEE, &[])
+    proof_tx(&Proof::of(key), &[verify(), call(APP, 100_000)], account_nonce(key), MAX_FEE, &[])
 }
 
 fn raw_of(key: &dyn Signer, rest: &[Fr], nonce: u64, max_fee: u64) -> Vec<u8> {
@@ -305,7 +310,7 @@ fn cases() -> Vec<Case> {
         let proof = |f: &dyn Fn(&mut Proof<'static>)| {
             let mut p = Proof::of(key);
             f(&mut p);
-            proof_tx(&p, &[verify(), call(APP, 100_000)], 1, MAX_FEE, &[])
+            proof_tx(&p, &[verify(), call(APP, 100_000)], account_nonce(key), MAX_FEE, &[])
         };
         let claim = |name: &str, what: &str, raw: Vec<u8>| {
             (format!("bad-proof-{name}-{level}"), format!("A proof frame that fails at level {level}: {what}."), raw)
@@ -322,7 +327,7 @@ fn cases() -> Vec<Case> {
             let mut p = Proof::of(key);
             p.proof_of = Some(other);
             p.proof_len = other.pk().len() + other.sign(&[0; 32]).len();
-            proof_tx(&p, &[verify(), call(APP, 100_000)], 1, MAX_FEE, &[])
+            proof_tx(&p, &[verify(), call(APP, 100_000)], account_nonce(key), MAX_FEE, &[])
         };
         proofs.push(claim("other-level", "the other level's proof, from the other level's key", other_level));
         for last in [0xa1u8, 0xa2, 0xa3] {
@@ -345,7 +350,7 @@ fn cases() -> Vec<Case> {
             "The VERIFY frame approves execution only: nobody pays.",
             "Ostia",
             key,
-            raw_of(key, &[fr(Mode::Verify, 2, None, 40_000), call(APP, 100_000)], 1, MAX_FEE),
+            raw_of(key, &[fr(Mode::Verify, 2, None, 40_000), call(APP, 100_000)], account_nonce(key), MAX_FEE),
             BLOCK_TIME,
             Some((EXECUTION, "NoPayer")),
         );
@@ -355,7 +360,7 @@ fn cases() -> Vec<Case> {
             "A VERIFY frame to an account with no code, whose default code reverts.",
             "Ostia",
             key,
-            raw_of(key, &[fr(Mode::Verify, 1, Some(OTHER), 40_000), verify(), call(APP, 100_000)], 1, MAX_FEE),
+            raw_of(key, &[fr(Mode::Verify, 1, Some(OTHER), 40_000), verify(), call(APP, 100_000)], account_nonce(key), MAX_FEE),
             BLOCK_TIME,
             Some((EXECUTION, "VerifyFailed")),
         );
@@ -365,12 +370,13 @@ fn cases() -> Vec<Case> {
             "A SENDER frame before the sender has approved.",
             "Ostia",
             key,
-            raw_of(key, &[call(APP, 100_000), verify()], 1, MAX_FEE),
+            raw_of(key, &[call(APP, 100_000), verify()], account_nonce(key), MAX_FEE),
             BLOCK_TIME,
             Some((EXECUTION, "SenderBeforeApproval")),
         );
-        for (name, nonce, class) in [("bad-nonce-minus-1", 0, "TransactionException.NONCE_MISMATCH_TOO_LOW"), ("bad-nonce-plus-1", 2, "TransactionException.NONCE_MISMATCH_TOO_HIGH")] {
-            add(&mut out, name, "The sender's nonce, one off.", "Ostia", key, raw_of(key, &[verify(), call(APP, 100_000)], nonce, MAX_FEE), BLOCK_TIME, Some((class, "WrongNonce")));
+        for (name, delta, class) in [("bad-nonce-minus-1", -1i64, "TransactionException.NONCE_MISMATCH_TOO_LOW"), ("bad-nonce-plus-1", 1, "TransactionException.NONCE_MISMATCH_TOO_HIGH")] {
+            let off = account_nonce(key).wrapping_add_signed(delta);
+            add(&mut out, name, "The sender's nonce, one off.", "Ostia", key, raw_of(key, &[verify(), call(APP, 100_000)], off, MAX_FEE), BLOCK_TIME, Some((class, "WrongNonce")));
         }
         add(
             &mut out,
@@ -378,23 +384,23 @@ fn cases() -> Vec<Case> {
             "max_fee one wei below the required maximum fee.",
             "Ostia",
             key,
-            raw_of(key, &[verify(), call(APP, 100_000)], 1, required_max_fee(&base) - 1),
+            raw_of(key, &[verify(), call(APP, 100_000)], account_nonce(key), required_max_fee(&base) - 1),
             BLOCK_TIME,
             Some(("TransactionException.INSUFFICIENT_MAX_FEE_PER_GAS", "InsufficientMaxFee")),
         );
         let mut state = fr(Mode::Sender, 0, Some(APP), 100_000);
         state.state_limit = 1;
-        add(&mut out, "bad-static-state-limit", "A state limit of 1 in a frame (rule set 1 has one dimension of gas).", "Ostia", key, raw_of(key, &[verify(), state], 1, MAX_FEE), BLOCK_TIME, Some((FORMAT, "StateLimitNotZero")));
+        add(&mut out, "bad-static-state-limit", "A state limit of 1 in a frame (rule set 1 has one dimension of gas).", "Ostia", key, raw_of(key, &[verify(), state], account_nonce(key), MAX_FEE), BLOCK_TIME, Some((FORMAT, "StateLimitNotZero")));
         let mut blob = vec![0xa0, 1];
         blob.extend_from_slice(&[7u8; 31]);
-        add(&mut out, "bad-static-blob-hash", "One blob hash (rule set 1 has none).", "Ostia", key, proof_tx(&Proof::of(key), &[verify(), call(APP, 100_000)], 1, MAX_FEE, &blob), BLOCK_TIME, Some(("TransactionException.TYPE_3_TX_BLOB_COUNT_EXCEEDED", "BlobsNotEmpty")));
+        add(&mut out, "bad-static-blob-hash", "One blob hash (rule set 1 has none).", "Ostia", key, proof_tx(&Proof::of(key), &[verify(), call(APP, 100_000)], account_nonce(key), MAX_FEE, &blob), BLOCK_TIME, Some(("TransactionException.TYPE_3_TX_BLOB_COUNT_EXCEEDED", "BlobsNotEmpty")));
         add(
             &mut out,
             "bad-static-nonce-keys",
             "A non-empty nonce_keys list (reserved).",
             "Ostia",
             key,
-            nonce_keys_set(&raw_of(key, &[verify(), call(APP, 100_000)], 1, MAX_FEE)),
+            nonce_keys_set(&raw_of(key, &[verify(), call(APP, 100_000)], account_nonce(key), MAX_FEE)),
             BLOCK_TIME,
             Some((FORMAT, "NonceKeysNotEmpty")),
         );
