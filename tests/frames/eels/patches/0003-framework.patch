@@ -248,7 +248,7 @@ index d3f8452..0ecac81 100644
 +    "MlDsa65Signer",
 +    "MlDsa87Signer",
 diff --git a/packages/testing/src/execution_testing/test_types/account_types.py b/packages/testing/src/execution_testing/test_types/account_types.py
-index f730b13..730fdbf 100644
+index f730b13..ed8e734 100644
 --- a/packages/testing/src/execution_testing/test_types/account_types.py
 +++ b/packages/testing/src/execution_testing/test_types/account_types.py
 @@ -6,0 +7 @@ import json
@@ -260,7 +260,7 @@ index f730b13..730fdbf 100644
 @@ -38,0 +42,2 @@ from execution_testing.base_types import (
 +    MLDSA65_VERIFIER,
 +    MLDSA87_VERIFIER,
-@@ -241,0 +247,127 @@ class LeanSphincsKey(Hash, Signer):
+@@ -241,0 +247,157 @@ class LeanSphincsKey(Hash, Signer):
 +class MlDsaSigner(Hash, Signer):
 +    """
 +    An ML-DSA key (FIPS 204, empty context) grown from a 32-byte seed,
@@ -269,7 +269,8 @@ index f730b13..730fdbf 100644
 +    Signs the proofs of EIP-8141 proof frames for Ostia's ML-DSA verifiers
 +    (rule set 1). The proof is the public key followed by the signature, so
 +    the proof of an ML-DSA-65 key is 5,261 bytes and of an ML-DSA-87 key
-+    7,219. Signing is deterministic (no hedging randomness), `dilithium-py`
++    7,219. Signing is deterministic (no hedging randomness) unless a test
++    gives the randomness (`sign_message_hedged`), `dilithium-py`
 +    1.5.1 is pinned, and each signature is cached on disk, since signing in
 +    pure Python takes about 70 to 190 ms.
 +    """
@@ -310,6 +311,22 @@ index f730b13..730fdbf 100644
 +        return Bytes(
 +            self.public_key
 +            + _mldsa_signature(self.level, bytes(self.seed), bytes(message))
++        )
++
++    def sign_message_hedged(self, message: Hash, rnd: bytes) -> Bytes:
++        """
++        Sign `message` with the hedging randomness `rnd` (32 bytes), which
++        FIPS 204's hedged mode draws at random and this takes from the
++        caller, so that the signature is reproducible; return the proof,
++        `public key || signature`. It is another valid signature of the
++        same message than `sign_message`'s.
++        """
++        assert len(rnd) == 32, "the hedging randomness is 32 bytes"
++        return Bytes(
++            self.public_key
++            + _mldsa_signature(
++                self.level, bytes(self.seed), bytes(message), bytes(rnd)
++            )
 +        )
 +
 +    def sign_raw(self, message: bytes) -> Bytes:
@@ -361,13 +378,20 @@ index f730b13..730fdbf 100644
 +
 +
 +@functools.lru_cache(maxsize=None)
-+def _mldsa_signature(level: int, seed: bytes, message: bytes) -> bytes:
++def _mldsa_signature(
++    level: int, seed: bytes, message: bytes, rnd: bytes | None = None
++) -> bytes:
 +    """
-+    Return the deterministic ML-DSA signature of `message`, empty context,
-+    from the disk cache or by signing.
++    Return the ML-DSA signature of `message`, empty context, from the disk
++    cache or by signing: the deterministic one (32 zero bytes of
++    randomness), or with the hedging randomness `rnd`.
 +    """
 +    digest = hashlib.sha256(
-+        b"mldsa-v1" + bytes([level]) + seed + message
++        b"mldsa-v1"
++        + bytes([level])
++        + seed
++        + message
++        + (b"" if rnd is None else b"hedged" + rnd)
 +    ).hexdigest()
 +    cache_file = _mldsa_cache_dir() / f"{level}-{digest}"
 +    if cache_file.exists():
@@ -375,9 +399,15 @@ index f730b13..730fdbf 100644
 +        if len(signature) == (3309 if level == 65 else 4627):
 +            return signature
 +    _, secret_key = _mldsa_key(level, seed)
-+    signature = _mldsa_scheme(level).sign(
-+        secret_key, message, ctx=b"", deterministic=True
-+    )
++    if rnd is None:
++        signature = _mldsa_scheme(level).sign(
++            secret_key, message, ctx=b"", deterministic=True
++        )
++    else:
++        # `sign` with an empty context signs `0x00 || 0x00 || message`.
++        signature = _mldsa_scheme(level)._sign_internal(
++            secret_key, b"\x00\x00" + message, rnd
++        )
 +    try:
 +        cache_file.parent.mkdir(parents=True, exist_ok=True)
 +        temporary = cache_file.with_suffix(f".{os.getpid()}.tmp")

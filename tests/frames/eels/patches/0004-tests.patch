@@ -129,16 +129,64 @@ index 0000000..283a442
 +    pre[account] = pre[account].model_copy(update={"balance": amount})
 diff --git b/tests/ostia/eip8141_frame_transactions/conftest.py b/tests/ostia/eip8141_frame_transactions/conftest.py
 new file mode 100644
-index 0000000..d832adc
+index 0000000..ee3b26b
 --- /dev/null
 +++ b/tests/ostia/eip8141_frame_transactions/conftest.py
-@@ -0,0 +1,17 @@
+@@ -0,0 +1,65 @@
 +"""Fixtures of the EIP-8141 frame transaction tests."""
 +
 +from typing import Iterator
 +
 +import pytest
++from _pytest.python import Metafunc
++from execution_testing import Address
 +from execution_testing.test_types.transaction_types import ACCOUNT_CODE
++
++from .spec import Spec
++
++ORDINARY_VERIFIER = Spec.SECP256K1_VERIFIER
++"""
++The EIP's secp256k1 verifier address, an ordinary account in rule set 1
++(AR14): the address the ordinary-account case of a protocol-verifier test
++runs against.
++"""
++
++
++def _lower(address: Address) -> str:
++    return "0x" + bytes(address).hex()
++
++
++def pytest_generate_tests(metafunc: Metafunc) -> None:
++    """
++    Run a test that names a `protocol_verifier` and neither carries the
++    framework's `with_all_protocol_verifiers` marker nor parametrizes it
++    itself against both protocol
++    verifiers and against `0x81a1`, the address of the EIP's secp256k1
++    verifier, as an ordinary account. The ids of the two verifiers are the
++    framework's own.
++    """
++    if "protocol_verifier" not in metafunc.fixturenames:
++        return
++    if metafunc.definition.get_closest_marker("with_all_protocol_verifiers"):
++        return
++    for name in ("parametrize", "parametrize_by_fork"):
++        for mark in metafunc.definition.iter_markers(name):
++            argnames = str(mark.args[0]).replace(" ", "").split(",")
++            if "protocol_verifier" in argnames:
++                return
++    addresses = [
++        Spec.MLDSA65_VERIFIER,
++        Spec.MLDSA87_VERIFIER,
++        ORDINARY_VERIFIER,
++    ]
++    metafunc.parametrize(
++        "protocol_verifier",
++        addresses,
++        ids=[
++            *(f"protocol_verifier_{_lower(a)}" for a in addresses[:2]),
++            f"ordinary_account_{_lower(addresses[2])}",
++        ],
++    )
 +
 +
 +@pytest.fixture(autouse=True)
@@ -293,7 +341,7 @@ index 988a38b..cb190d5 100644
 -            )
 +            Frame.verify(gas_limit=execution_budget)
 diff --git a/tests/ostia/eip8141_frame_transactions/test_approval_edges.py b/tests/ostia/eip8141_frame_transactions/test_approval_edges.py
-index 7e8eebf..42c5c8f 100644
+index 7e8eebf..350a8e3 100644
 --- a/tests/ostia/eip8141_frame_transactions/test_approval_edges.py
 +++ b/tests/ostia/eip8141_frame_transactions/test_approval_edges.py
 @@ -18 +17,0 @@ from execution_testing import (
@@ -326,20 +374,91 @@ index 7e8eebf..42c5c8f 100644
 -    payer = pre.fund_eoa(amount=FUNDS)
 +    sender = ml_sender(pre)
 +    payer = ml_sender(pre, amount=FUNDS)
-@@ -610,2 +613,2 @@ def test_default_code_refuses_explicit_digest_proof(
+@@ -587 +590,9 @@ def test_default_code_approval_refusals(
+-@pytest.mark.exception_test
++@pytest.mark.parametrize(
++    "explicit_digest",
++    [
++        pytest.param(False, id="sig_hash_valid_twin"),
++        pytest.param(
++            True, id="explicit_digest", marks=pytest.mark.exception_test
++        ),
++    ],
++)
+@@ -602,0 +614 @@ def test_default_code_refuses_explicit_digest_proof(
++    explicit_digest: bool,
+@@ -605 +617 @@ def test_default_code_refuses_explicit_digest_proof(
+-    Test that default code refuses a proof frame proving its target's
++    Test that an account's approval refuses a proof frame proving its
+@@ -607,2 +619,3 @@ def test_default_code_refuses_explicit_digest_proof(
+-    hash. The proof is a valid secp256k1 signature from the frame's
+-    target, so only its `msg` sets it apart from an authorizing one.
++    hash. The proof is a valid ML-DSA signature from the account's key, so
++    only its `msg` sets it apart from an authorizing one: the twin proves
++    the same key over the canonical signature hash and approves.
+@@ -610,2 +623,4 @@ def test_default_code_refuses_explicit_digest_proof(
 -    sender = pre.fund_eoa(amount=FUNDS)
 -    payer = pre.fund_eoa(amount=FUNDS)
 +    sender = ml_sender(pre, amount=FUNDS)
 +    payer = ml_sender(pre, amount=FUNDS)
-@@ -693,2 +696,2 @@ def test_default_code_claim_of_frame_target(
++    # An unset `msg` stands for the canonical signature hash.
++    msg = DIGEST if explicit_digest else None
+@@ -619 +634 @@ def test_default_code_refuses_explicit_digest_proof(
+-            Frame.proof(sender, msg=DIGEST),
++            Frame.proof(sender, msg=msg),
+@@ -626 +641 @@ def test_default_code_refuses_explicit_digest_proof(
+-            Frame.proof(payer, msg=DIGEST),
++            Frame.proof(payer, msg=msg),
+@@ -631 +646 @@ def test_default_code_refuses_explicit_digest_proof(
+-            Frame.proof(sender, msg=DIGEST),
++            Frame.proof(sender, msg=msg),
+@@ -640 +655,5 @@ def test_default_code_refuses_explicit_digest_proof(
+-        error=TransactionException.TYPE_6_INVALID_FRAME_EXECUTION,
++        error=(
++            TransactionException.TYPE_6_INVALID_FRAME_EXECUTION
++            if explicit_digest
++            else None
++        ),
+@@ -643,4 +662,2 @@ def test_default_code_refuses_explicit_digest_proof(
+-    state_test(
+-        pre=pre,
+-        tx=tx,
+-        post={
++    if explicit_digest:
++        post = {
+@@ -649,2 +666,12 @@ def test_default_code_refuses_explicit_digest_proof(
+-        },
+-    )
++        }
++    else:
++        paying = sender if len(frames) == 2 else payer
++        post = {
++            sender: Account(nonce=1),
++            paying: Account(
++                balance_change=-GasFee(
++                    tx, gas=tx.frame_settlement(fork).payer_gas_used()
++                )
++            ),
++        }
++    state_test(pre=pre, tx=tx, post=post)
+@@ -687,4 +714,4 @@ def test_default_code_claim_of_frame_target(
+-    Test that the default code of each `VERIFY` frame tests for the
+-    secp256k1 claim of that frame's resolved target: a sponsor's frame
+-    needs the sponsor's proof and the sender's frame the sender's,
+-    while one proof serves both frames of a sender that pays for itself.
++    Test that each `VERIFY` frame's account tests for the ML-DSA claim of
++    that frame's resolved target: a sponsor's frame needs the sponsor's
++    proof and the sender's frame the sender's, while one proof serves both
++    frames of a sender that pays for itself.
+@@ -693,2 +720,2 @@ def test_default_code_claim_of_frame_target(
 -        "sender": pre.fund_eoa(amount=FUNDS),
 -        "payer": pre.fund_eoa(amount=FUNDS),
 +        "sender": ml_sender(pre, amount=FUNDS),
 +        "payer": ml_sender(pre, amount=FUNDS),
-@@ -898 +901 @@ def test_default_code_takes_data_outside_verify_frame(
+@@ -898 +925 @@ def test_default_code_takes_data_outside_verify_frame(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -935,2 +938,2 @@ def test_max_cost_collected_at_payment_approval(
+@@ -935,2 +962,2 @@ def test_max_cost_collected_at_payment_approval(
 -    sender = pre.fund_eoa()
 -    payer = pre.fund_eoa(amount=FUNDS)
 +    sender = ml_sender(pre)
@@ -746,10 +865,10 @@ index 02c4a64..95592e6 100644
 +    sender = ml_sender(pre)
 diff --git b/tests/ostia/eip8141_frame_transactions/test_ostia_refusals.py b/tests/ostia/eip8141_frame_transactions/test_ostia_refusals.py
 new file mode 100644
-index 0000000..288ccb6
+index 0000000..129337c
 --- /dev/null
 +++ b/tests/ostia/eip8141_frame_transactions/test_ostia_refusals.py
-@@ -0,0 +1,399 @@
+@@ -0,0 +1,415 @@
 +"""
 +The refusal tests of Ostia's rule set 1, each beside a valid twin.
 +
@@ -774,7 +893,11 @@ index 0000000..288ccb6
 +Group 4 (the canonical paymaster) is `test_reference_paymaster_pay_path` in
 +`test_proof_accounts.py`. The addresses of the EIP's three verifiers are
 +ordinary accounts in every other respect too (`ar14-call-empty`,
-+`ar14-hasclaim-zero`, and a cold access): `test_eips_verifier_addresses_are_ordinary`.
++`ar14-hasclaim-zero`, and a cold access, which the call's measured gas
++checks): `test_eips_verifier_addresses_are_ordinary`. The protocol-verifier
++tests of the other files run against `0x81a1` as an ordinary account where
++the rule they check holds there (their parameter `ordinary_account_0x...81a1`
++and the `codeless_account` case of `test_verifier_call_consumes_all_gas`).
 +"""
 +
 +from typing import List
@@ -785,6 +908,7 @@ index 0000000..288ccb6
 +    Account,
 +    Address,
 +    Alloc,
++    CodeGasMeasure,
 +    Fork,
 +    Frame,
 +    Hash,
@@ -1110,17 +1234,28 @@ index 0000000..288ccb6
 +) -> None:
 +    """
 +    Treat each address of the EIP's three verifiers as an account with no
-+    code: a `CALL` to it succeeds with no data (the protocol verifiers of
-+    rule set 1 are the ML-DSA ones), its code size is 0, and no claim to it
-+    holds in a transaction that proves none (`ar14-call-empty` and
++    code: a first `CALL` to it is charged the cold access and nothing more,
++    a second succeeds with no data (the protocol verifiers of rule set 1 are
++    the ML-DSA ones), its code size is 0, and no claim to it holds in a
++    transaction that proves none (`ar14-call-empty` and
 +    `ar14-hasclaim-zero`).
 +    """
 +    sender = ml_sender(pre)
 +    storage = Storage()
++    cold_call = Op.CALL(gas=50_000, address=address)
 +    code = (
-+        Op.SSTORE(
++        # The first access is cold: the gas of the call is the cold access,
++        # since no code runs to spend what the call forwards.
++        CodeGasMeasure(
++            code=cold_call,
++            extra_stack_items=1,
++            sstore_key=storage.store_next(
++                cold_call.gas_cost(fork), "cold_call_gas"
++            ),
++        )
++        + Op.SSTORE(
 +            storage.store_next(1, "call_succeeds"),
-+            Op.CALL(gas=50_000, address=address),
++            Op.CALL(gas=50_000, address=address, address_warm=True),
 +        )
 +        + Op.SSTORE(
 +            storage.store_next(0, "hasclaim"),
@@ -1128,7 +1263,7 @@ index 0000000..288ccb6
 +        )
 +        + Op.SSTORE(
 +            storage.store_next(0, "code_size"),
-+            # The call has accessed it: warm.
++            # The first call has accessed it: warm.
 +            Op.EXTCODESIZE(address=address, address_warm=True),
 +        )
 +        + Op.STOP
@@ -1150,7 +1285,7 @@ index 0000000..288ccb6
 +        post={caller: Account(storage=storage)},
 +    )
 diff --git a/tests/ostia/eip8141_frame_transactions/test_proof_accounts.py b/tests/ostia/eip8141_frame_transactions/test_proof_accounts.py
-index 8ce1980..053796d 100644
+index 8ce1980..1b96681 100644
 --- a/tests/ostia/eip8141_frame_transactions/test_proof_accounts.py
 +++ b/tests/ostia/eip8141_frame_transactions/test_proof_accounts.py
 @@ -9,2 +9,2 @@ bound to the account to attest it to a contract. The owner proves with any
@@ -1234,13 +1369,20 @@ index 8ce1980..053796d 100644
 @@ -712 +720 @@ def paymaster_code(pay_helper: Address) -> Bytecode:
 -        + Op.MSTORE(32, Spec.SECP256K1_VERIFIER)
 +        + Op.MSTORE(32, verifier)
-@@ -727,0 +736,5 @@ def paymaster_code(pay_helper: Address) -> Bytecode:
+@@ -727,0 +736,12 @@ def paymaster_code(pay_helper: Address) -> Bytecode:
 +        # The canonical paymaster approves payment only on its owner's
-+        # secp256k1 claim, and no such claim holds in rule set 1: the proof
-+        # frame to the EIP's verifier makes the transaction invalid (AR14).
++        # secp256k1 claim, and no such claim holds in rule set 1: the owner's
++        # proof frame to the EIP's verifier makes the transaction invalid
++        # (AR14), before the pay frame runs.
 +        pytest.param("canonical_secp256k1", marks=pytest.mark.exception_test),
++        # The same owner with no proof frame: the proof frame refuses
++        # nothing, and it is the paymaster's `VERIFY` frame that does (its
++        # pay path finds no claim to `0x81a1`).
++        pytest.param(
++            "canonical_secp256k1_no_proof", marks=pytest.mark.exception_test
++        ),
 +        # Its valid twin, the same paymaster code with an ML-DSA owner.
-@@ -744,2 +757,7 @@ def test_reference_paymaster_pay_path(
+@@ -744,2 +764,9 @@ def test_reference_paymaster_pay_path(
 -    paymaster, which approves payment on its owner's secp256k1 claim
 -    over the canonical signature hash and on nothing else.
 +    paymaster, which approves payment on its owner's claim over the
@@ -1248,31 +1390,36 @@ index 8ce1980..053796d 100644
 +
 +    The canonical paymaster's claim is the secp256k1 one, which cannot hold
 +    in rule set 1, so its `pay` frame never approves and the transaction is
-+    invalid (`canonical_secp256k1`, beside its valid twin `owner_proof`: the
-+    same code with an ML-DSA owner).
-@@ -751 +769,4 @@ def test_reference_paymaster_pay_path(
++    invalid, beside its valid twin `owner_proof` (the same code with an
++    ML-DSA owner). `canonical_secp256k1` sends the owner's proof frame to
++    `0x81a1` too, which is refused first (AR14); `canonical_secp256k1_no_proof`
++    sends none, so the paymaster's own `VERIFY` frame is what refuses.
+@@ -751 +778,4 @@ def test_reference_paymaster_pay_path(
 -    owner = make_owner("secp256k1", pre, 1)
-+    if case == "canonical_secp256k1":
++    if case.startswith("canonical_secp256k1"):
 +        owner = Owner(EOA(key=0x2001), Spec.SECP256K1_VERIFIER)
 +    else:
 +        owner = make_owner("mldsa65", pre, 1)
-@@ -758 +779 @@ def test_reference_paymaster_pay_path(
+@@ -758 +788 @@ def test_reference_paymaster_pay_path(
 -        paymaster_code(pay_helper),
 +        paymaster_code(pay_helper, owner.verifier),
-@@ -762 +783 @@ def test_reference_paymaster_pay_path(
+@@ -762 +792 @@ def test_reference_paymaster_pay_path(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -768 +789 @@ def test_reference_paymaster_pay_path(
+@@ -768 +798 @@ def test_reference_paymaster_pay_path(
 -        case "owner_proof":
 +        case "owner_proof" | "canonical_secp256k1":
-@@ -773 +794 @@ def test_reference_paymaster_pay_path(
+@@ -770 +800 @@ def test_reference_paymaster_pay_path(
+-        case "no_owner_proof":
++        case "no_owner_proof" | "canonical_secp256k1_no_proof":
+@@ -773 +803 @@ def test_reference_paymaster_pay_path(
 -            owner_proofs = [make_owner("secp256k1", pre, 2).proof()]
 +            owner_proofs = [make_owner("mldsa65", pre, 2).proof()]
-@@ -783 +804 @@ def test_reference_paymaster_pay_path(
+@@ -783 +813 @@ def test_reference_paymaster_pay_path(
 -                + bytes(Hash(Spec.SECP256K1_VERIFIER, left_padding=True)),
 +                + bytes(Hash(owner.verifier, left_padding=True)),
 diff --git a/tests/ostia/eip8141_frame_transactions/test_proof_frames.py b/tests/ostia/eip8141_frame_transactions/test_proof_frames.py
-index d28d6cc..cebd40a 100644
+index d28d6cc..56f40de 100644
 --- a/tests/ostia/eip8141_frame_transactions/test_proof_frames.py
 +++ b/tests/ostia/eip8141_frame_transactions/test_proof_frames.py
 @@ -51,5 +50,0 @@ from .proof_helpers import (
@@ -1394,137 +1541,232 @@ index d28d6cc..cebd40a 100644
 +    proof = Frame.proof(
 +        SIGNER_FOR_VERIFIER[verifier], msg=DIGEST, gas_limit=gas_limit
 +    )
-@@ -535 +504 @@ def test_protocol_verifier_charged_in_each_proof_frame(
+@@ -513,0 +483,57 @@ def test_protocol_verifier_gas(
++@pytest.mark.with_all_protocol_verifiers
++@pytest.mark.parametrize(
++    "msg_zero,signs_sig_hash",
++    [
++        pytest.param(True, True, id="sig_hash"),
++        pytest.param(False, False, id="msg"),
++        pytest.param(
++            True,
++            False,
++            id="zero_msg_proof_over_zero_digest",
++            marks=pytest.mark.exception_test,
++        ),
++        pytest.param(
++            False,
++            True,
++            id="msg_proof_over_sig_hash",
++            marks=pytest.mark.exception_test,
++        ),
++    ],
++)
++def test_mldsa_proof_of_another_account(
++    state_test: StateTestFiller,
++    pre: Alloc,
++    fork: Fork,
++    protocol_verifier: Address,
++    msg_zero: bool,
++    signs_sig_hash: bool,
++) -> None:
++    """
++    Prove a claim by an ML-DSA key other than the sender's, over the
++    canonical signature hash or an explicit digest: the verifier checks the
++    key, not the sender. A proof signing the other digest than the claim
++    names fails: a zero `msg` never stands for the zero digest.
++    """
++    sender = ml_sender(pre)
++    target = body_target(pre)
++    other = SIGNER_FOR_VERIFIER[protocol_verifier]
++    match msg_zero, signs_sig_hash:
++        case True, False:
++            proof = Frame.proof(other, proof=other.sign_message(Hash(0)))
++        case False, True:
++            proof = Frame.proof(other, msg=DIGEST)
++            # Signing the transaction fills in a signature of the
++            # canonical signature hash, while the claim names `DIGEST`.
++            proof.signed_by = other
++        case _:
++            proof = Frame.proof(other, msg=None if msg_zero else DIGEST)
++    valid = msg_zero == signs_sig_hash
++    tx = proving_tx(
++        sender,
++        target,
++        [proof],
++        error=None if valid else INVALID_EXECUTION,
++    )
++    expect_outcome(state_test, pre, fork, sender, target, tx, valid)
++
++
+@@ -535 +561 @@ def test_protocol_verifier_charged_in_each_proof_frame(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -585 +554 @@ def test_contract_verifier_charged_cold(
+@@ -554,0 +581,36 @@ def test_protocol_verifier_charged_in_each_proof_frame(
++@pytest.mark.with_all_protocol_verifiers
++def test_mldsa_claim_proved_by_two_signatures(
++    state_test: StateTestFiller,
++    pre: Alloc,
++    fork: Fork,
++    protocol_verifier: Address,
++) -> None:
++    """
++    Prove one claim in two proof frames holding different valid
++    signatures of the same digest by the same key: both hold, and
++    `HASCLAIM` finds the claim. The second signature is a hedged one,
++    which a fixed `rnd` makes reproducible (FIPS 204's `Sign_internal`).
++    """
++    sender = ml_sender(pre)
++    signer = SIGNER_FOR_VERIFIER[protocol_verifier]
++    first = Frame.proof(signer, msg=DIGEST)
++    second = Frame.proof(
++        signer,
++        msg=DIGEST,
++        proof=signer.sign_message_hedged(DIGEST, bytes([0x5A]) * 32),
++    )
++    assert first.proof_bytes != second.proof_bytes
++    target, body_frame = claim_body(pre, first)
++    tx = Transaction(
++        sender=sender,
++        frames=[
++            Frame.proof(sender),
++            first,
++            second,
++            Frame.verify(),
++            body_frame,
++        ],
++    )
++    expect_outcome(state_test, pre, fork, sender, target, tx, True)
++
++
+@@ -585 +647 @@ def test_contract_verifier_charged_cold(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -626 +595 @@ def test_proof_frame_warms_nothing_for_later_proofs(
+@@ -626 +688 @@ def test_proof_frame_warms_nothing_for_later_proofs(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -654 +623 @@ def test_proof_frame_warms_nothing_for_later_frames(
+@@ -654 +716 @@ def test_proof_frame_warms_nothing_for_later_frames(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -697 +666 @@ def test_protocol_verifier_cold_after_its_proof_frame(
+@@ -697 +759 @@ def test_protocol_verifier_cold_after_its_proof_frame(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -816 +785 @@ def test_contract_verifier_without_code(
+@@ -816 +878 @@ def test_contract_verifier_without_code(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -853 +822 @@ def test_verifier_delegated_to_protocol_verifier(
+@@ -853 +915 @@ def test_verifier_delegated_to_protocol_verifier(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -876 +845 @@ def test_contract_verifier_calldata(
+@@ -876 +938 @@ def test_contract_verifier_calldata(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -936 +905 @@ def test_contract_verifier_outcome(
+@@ -936 +998 @@ def test_contract_verifier_outcome(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -980 +949 @@ def test_contract_verifier_wrapping_signature_precompile(
+@@ -980 +1042 @@ def test_contract_verifier_wrapping_signature_precompile(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -1077 +1045,0 @@ PURE_CONTEXT_HALTING_OPS = [
+@@ -1077 +1138,0 @@ PURE_CONTEXT_HALTING_OPS = [
 -    Op.SLOTNUM,
-@@ -1121,3 +1088,0 @@ PURE_CONTEXT_ADMITTED_OP_CODE: Dict[Opcode, Bytecode] = {
+@@ -1121,3 +1181,0 @@ PURE_CONTEXT_ADMITTED_OP_CODE: Dict[Opcode, Bytecode] = {
 -    Op.DUPN: run_opcode(Op.DUPN[17]),
 -    Op.SWAPN: run_opcode(Op.SWAPN[17]),
 -    Op.EXCHANGE: run_opcode(Op.EXCHANGE[1, 2]),
-@@ -1182 +1147 @@ def test_pure_context_opcodes(
+@@ -1182 +1240 @@ def test_pure_context_opcodes(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -1200,0 +1166,4 @@ def test_pure_context_opcodes(
+@@ -1200,0 +1259,4 @@ def test_pure_context_opcodes(
 +        # Ostia's ML-DSA checks are active precompiles from `0x12` to `0x14`.
 +        pytest.param("mldsa44", True, id="mldsa44_precompile"),
 +        pytest.param("mldsa65", True, id="mldsa65_precompile"),
 +        pytest.param("mldsa87", True, id="mldsa87_precompile"),
-@@ -1210,0 +1180 @@ def test_pure_context_opcodes(
+@@ -1210,0 +1273 @@ def test_pure_context_opcodes(
 +                "inactive_0x81a1",
-@@ -1212 +1182 @@ def test_pure_context_opcodes(
+@@ -1212 +1275 @@ def test_pure_context_opcodes(
 -                "inactive_0x12",
 +                "inactive_0x15",
-@@ -1232 +1202 @@ def test_pure_context_staticcall(
+@@ -1232 +1295 @@ def test_pure_context_staticcall(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -1244,0 +1215,6 @@ def test_pure_context_staticcall(
+@@ -1244,0 +1308,6 @@ def test_pure_context_staticcall(
 +        case "mldsa44":
 +            address = Address(0x12)
 +        case "mldsa65":
 +            address = Address(0x13)
 +        case "mldsa87":
 +            address = Address(0x14)
-@@ -1250,0 +1227,4 @@ def test_pure_context_staticcall(
+@@ -1250,0 +1320,4 @@ def test_pure_context_staticcall(
 +        case "inactive_0x81a1":
 +            # The EIP's secp256k1 verifier: no protocol verifier, no
 +            # precompile on Ostia (AR14).
 +            address = Address(0x81A1)
-@@ -1253,2 +1233,2 @@ def test_pure_context_staticcall(
+@@ -1253,2 +1326,2 @@ def test_pure_context_staticcall(
 -        case "inactive_0x12":
 -            address = Address(0x12)
 +        case "inactive_0x15":
 +            address = Address(0x15)
-@@ -1292 +1272 @@ def test_pure_context_staticcall_to_protocol_verifier(
+@@ -1292 +1365 @@ def test_pure_context_staticcall_to_protocol_verifier(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -1316 +1296,2 @@ def test_pure_context_staticcall_to_protocol_verifier(
+@@ -1316 +1389,2 @@ def test_pure_context_staticcall_to_protocol_verifier(
 -        pytest.param(Spec.SECP256K1_VERIFIER, id="secp256k1_verifier"),
 +        pytest.param(Spec.MLDSA65_VERIFIER, id="mldsa65_verifier"),
 +        pytest.param(Spec.MLDSA87_VERIFIER, id="mldsa87_verifier"),
-@@ -1331 +1312 @@ def test_pure_context_call_to_precompile(
+@@ -1331 +1405 @@ def test_pure_context_call_to_precompile(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -1347,3 +1327,0 @@ def test_pure_context_call_to_precompile(
+@@ -1347,3 +1420,0 @@ def test_pure_context_call_to_precompile(
 -@pytest.mark.parametrize(
 -    "commit", [pytest.param(False, id="uncommitted"), True]
 -)
-@@ -1361 +1338,0 @@ def test_sig_hash_elides_proofs(
+@@ -1361 +1431,0 @@ def test_sig_hash_elides_proofs(
 -    commit: bool,
-@@ -1366,2 +1343 @@ def test_sig_hash_elides_proofs(
+@@ -1366,2 +1436 @@ def test_sig_hash_elides_proofs(
 -    length — and, with `PROOF_COMMIT`, its keccak256 digest — and price
 -    the proof by its length alone.
 +    length, and price the proof by its length alone.
-@@ -1369,3 +1345,3 @@ def test_sig_hash_elides_proofs(
+@@ -1369,3 +1438,3 @@ def test_sig_hash_elides_proofs(
 -    The uncommitted variants share one hash, so a relayer can swap an
 -    uncommitted proof of the same length without changing it; the
 -    committed variants do not.
 +    The variants share one hash, so a relayer can swap a proof of the same
 +    length without changing it (no proof is ever signed at the pinned
 +    revision).
-@@ -1373 +1349 @@ def test_sig_hash_elides_proofs(
+@@ -1373 +1442 @@ def test_sig_hash_elides_proofs(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -1384 +1360 @@ def test_sig_hash_elides_proofs(
+@@ -1384 +1453 @@ def test_sig_hash_elides_proofs(
 -                contract_proof(verifier, proof=proof, commit=commit),
 +                contract_proof(verifier, proof=proof),
-@@ -1394 +1370 @@ def test_sig_hash_elides_proofs(
+@@ -1394 +1463 @@ def test_sig_hash_elides_proofs(
 -    assert (sig_hash == other_sig_hash) is not commit
 +    assert sig_hash == other_sig_hash
-@@ -1422 +1398 @@ def test_sig_hash_covers_proof_claims(
+@@ -1422 +1491 @@ def test_sig_hash_covers_proof_claims(
 -    Sign the canonical signature hash with a second secp256k1 proof that
 +    Sign the canonical signature hash with a second ML-DSA proof that
-@@ -1426,2 +1402,2 @@ def test_sig_hash_covers_proof_claims(
+@@ -1426,2 +1495,2 @@ def test_sig_hash_covers_proof_claims(
 -    sender = pre.fund_eoa()
 -    other = pre.fund_eoa(amount=0)
 +    sender = ml_sender(pre)
 +    other = ml_sender(pre, amount=0)
-@@ -1465 +1441 @@ def test_frameparam_of_proof_frames(
+@@ -1465 +1534 @@ def test_frameparam_of_proof_frames(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -1467,3 +1443 @@ def test_frameparam_of_proof_frames(
+@@ -1467,3 +1536 @@ def test_frameparam_of_proof_frames(
 -    proof = contract_proof(
 -        verifier, proof=b"\x01" * 10, gas_limit=50_000, commit=True
 -    )
 +    proof = contract_proof(verifier, proof=b"\x01" * 10, gas_limit=50_000)
-@@ -1474 +1448 @@ def test_frameparam_of_proof_frames(
+@@ -1474 +1541 @@ def test_frameparam_of_proof_frames(
 -        Spec.FRAMEPARAM_FLAGS: int(Spec.PROOF_COMMIT_FLAG),
 +        Spec.FRAMEPARAM_FLAGS: 0,
-@@ -1485 +1459 @@ def test_frameparam_of_proof_frames(
+@@ -1485 +1552 @@ def test_frameparam_of_proof_frames(
 -        Spec.FRAMEPARAM_RESOLVED_TARGET: Spec.SECP256K1_VERIFIER,
 +        Spec.FRAMEPARAM_RESOLVED_TARGET: Spec.MLDSA65_VERIFIER,
-@@ -1489 +1463 @@ def test_frameparam_of_proof_frames(
+@@ -1489 +1556 @@ def test_frameparam_of_proof_frames(
 -            Spec.PROOF_CLAIM_LENGTH + sender.signature_length
 +            Spec.PROOF_CLAIM_LENGTH + sender.proof_signer.signature_length
-@@ -1677,7 +1650,0 @@ def test_verify_frame_cannot_read_proof_in_nested_call(
+@@ -1677,7 +1743,0 @@ def test_verify_frame_cannot_read_proof_in_nested_call(
 -@pytest.mark.parametrize(
 -    "commit",
 -    [
@@ -1532,27 +1774,27 @@ index d28d6cc..cebd40a 100644
 -        pytest.param(True, id="committed"),
 -    ],
 -)
-@@ -1690 +1656,0 @@ def test_non_verify_frame_cannot_read_proof(
+@@ -1690 +1749,0 @@ def test_non_verify_frame_cannot_read_proof(
 -    commit: bool,
-@@ -1693,3 +1659,2 @@ def test_non_verify_frame_cannot_read_proof(
+@@ -1693,3 +1752,2 @@ def test_non_verify_frame_cannot_read_proof(
 -    Halt a non-`VERIFY` frame reading a proof frame's data, committed or
 -    not, even with a zero-length copy; the frame fails alone, forfeiting
 -    its budget.
 +    Halt a non-`VERIFY` frame reading a proof frame's data, even with a
 +    zero-length copy; the frame fails alone, forfeiting its budget.
-@@ -1697 +1662 @@ def test_non_verify_frame_cannot_read_proof(
+@@ -1697 +1755 @@ def test_non_verify_frame_cannot_read_proof(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -1717 +1682 @@ def test_non_verify_frame_cannot_read_proof(
+@@ -1717 +1775 @@ def test_non_verify_frame_cannot_read_proof(
 -            contract_proof(accepting_verifier(pre), commit=commit),
 +            contract_proof(accepting_verifier(pre)),
-@@ -1744 +1709 @@ def test_non_verify_frame_cannot_read_proof_in_nested_call(
+@@ -1744 +1802 @@ def test_non_verify_frame_cannot_read_proof_in_nested_call(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -1786 +1751 @@ def test_receipts_of_several_proof_frames(
+@@ -1786 +1844 @@ def test_receipts_of_several_proof_frames(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -1791,8 +1756 @@ def test_receipts_of_several_proof_frames(
+@@ -1791,8 +1849 @@ def test_receipts_of_several_proof_frames(
 -            pre.fund_eoa(amount=0),
 -            msg=DIGEST,
 -            gas_limit=PROTOCOL_VERIFIER_ENTRY_GAS
@@ -1562,10 +1804,10 @@ index d28d6cc..cebd40a 100644
 -        Frame.proof(
 -            P256_SIGNER,
 +            SIGNER_FOR_VERIFIER[verifier],
-@@ -1801 +1759 @@ def test_receipts_of_several_proof_frames(
+@@ -1801 +1852 @@ def test_receipts_of_several_proof_frames(
 -            + Spec.P256_VERIFIER_GAS
 +            + VERIFIER_GAS[verifier]
-@@ -1803,6 +1761,3 @@ def test_receipts_of_several_proof_frames(
+@@ -1803,6 +1854,3 @@ def test_receipts_of_several_proof_frames(
 -        ),
 -        leansphincs_proof(
 -            gas_limit=PROTOCOL_VERIFIER_ENTRY_GAS
@@ -1575,20 +1817,20 @@ index d28d6cc..cebd40a 100644
 +        )
 +        for verifier in (Spec.MLDSA65_VERIFIER, Spec.MLDSA87_VERIFIER)
 +    ] + [
-@@ -1818 +1773 @@ def test_receipts_of_several_proof_frames(
+@@ -1818 +1866 @@ def test_receipts_of_several_proof_frames(
 -        pytest.param("secp256k1_sig_hash", id="secp256k1_sig_hash"),
 +        pytest.param("mldsa65_sig_hash", id="mldsa65_sig_hash"),
-@@ -1832 +1787 @@ def test_proof_frames_in_one_block(
+@@ -1832 +1880 @@ def test_proof_frames_in_one_block(
 -    senders = [pre.fund_eoa(), pre.fund_eoa()]
 +    senders = [ml_sender(pre), ml_sender(pre)]
-@@ -1887 +1842 @@ def test_protocol_verifier_in_several_transactions(
+@@ -1887 +1935 @@ def test_protocol_verifier_in_several_transactions(
 -        sender = pre.fund_eoa()
 +        sender = ml_sender(pre)
-@@ -1953 +1908 @@ def test_other_precompile_as_verifier(
+@@ -1953 +2001 @@ def test_other_precompile_as_verifier(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
 diff --git a/tests/ostia/eip8141_frame_transactions/test_protocol_verifier_calls.py b/tests/ostia/eip8141_frame_transactions/test_protocol_verifier_calls.py
-index 45804ac..f915b8c 100644
+index 45804ac..3de93a5 100644
 --- a/tests/ostia/eip8141_frame_transactions/test_protocol_verifier_calls.py
 +++ b/tests/ostia/eip8141_frame_transactions/test_protocol_verifier_calls.py
 @@ -43,0 +44 @@ from .proof_helpers import DIGEST, protocol_verifier_proof
@@ -1609,41 +1851,153 @@ index 45804ac..f915b8c 100644
 -    Spec.LEANSPHINCS_VERIFIER: Spec.LEANSPHINCS_VERIFIER_GAS,
 +    Spec.MLDSA65_VERIFIER: Spec.MLDSA65_VERIFIER_GAS,
 +    Spec.MLDSA87_VERIFIER: Spec.MLDSA87_VERIFIER_GAS,
-@@ -326,2 +332 @@ def test_verifier_call_with_value(
+@@ -85,0 +92,9 @@ VERIFIER_GAS = {
++def is_ordinary(address: Address) -> bool:
++    """
++    Return whether `address` is the EIP's secp256k1 verifier address, which
++    is an ordinary account with no code in rule set 1 (AR14), not one of
++    the protocol verifiers.
++    """
++    return Address(address) not in VERIFIER_GAS
++
++
+@@ -89 +104,2 @@ def accepted_input(pre: Alloc, protocol_verifier: Address) -> Bytes:
+-    as the data of a proof frame.
++    as the data of a proof frame (the ML-DSA-65 verifier's for an ordinary
++    account, which accepts nothing).
+@@ -90,0 +107,5 @@ def accepted_input(pre: Alloc, protocol_verifier: Address) -> Bytes:
++    verifier = (
++        Spec.MLDSA65_VERIFIER
++        if is_ordinary(protocol_verifier)
++        else protocol_verifier
++    )
+@@ -92 +113 @@ def accepted_input(pre: Alloc, protocol_verifier: Address) -> Bytes:
+-        protocol_verifier, pre.fund_eoa(amount=0), msg=DIGEST
++        verifier, pre.fund_eoa(amount=0), msg=DIGEST
+@@ -96 +116,0 @@ def accepted_input(pre: Alloc, protocol_verifier: Address) -> Bytes:
+-@pytest.mark.with_all_protocol_verifiers
+@@ -112 +132,3 @@ def test_verifier_call_fails(
+-    an invalid one, and with no data, under every call instruction.
++    an invalid one, and with no data, under every call instruction. The
++    same call to `0x81a1`, an ordinary account in rule set 1, succeeds
++    and returns nothing.
+@@ -133 +155,3 @@ def test_verifier_call_fails(
+-            storage.store_next(0, "call result"),
++            storage.store_next(
++                1 if is_ordinary(protocol_verifier) else 0, "call result"
++            ),
+@@ -137 +161,4 @@ def test_verifier_call_fails(
+-                gas=VERIFIER_GAS[protocol_verifier] + SURPLUS_GAS,
++                gas=VERIFIER_GAS.get(
++                    protocol_verifier, Spec.MLDSA65_VERIFIER_GAS
++                )
++                + SURPLUS_GAS,
+@@ -163 +189,0 @@ def test_verifier_call_fails(
+-@pytest.mark.with_all_protocol_verifiers
+@@ -184 +210,2 @@ def test_verifier_call_consumes_forwarded_gas(
+-    the verifier's cost, or more.
++    the verifier's cost, or more. A call to `0x81a1`, an ordinary account,
++    costs the cold access alone: nothing runs to consume the gas.
+@@ -190 +217,2 @@ def test_verifier_call_consumes_forwarded_gas(
+-        else VERIFIER_GAS[protocol_verifier] + call_gas_delta
++        else VERIFIER_GAS.get(protocol_verifier, Spec.MLDSA65_VERIFIER_GAS)
++        + call_gas_delta
+@@ -191,0 +220 @@ def test_verifier_call_consumes_forwarded_gas(
++    consumed = 0 if is_ordinary(protocol_verifier) else call_gas
+@@ -221 +250 @@ def test_verifier_call_consumes_forwarded_gas(
+-                storage={SLOT_GAS_USED: call.gas_cost(fork) + call_gas}
++                storage={SLOT_GAS_USED: call.gas_cost(fork) + consumed}
+@@ -248 +277,2 @@ def test_verifier_call_consumes_all_gas(
+-    normally when it calls a codeless account instead.
++    normally when it calls a codeless account instead, the EIP's secp256k1
++    verifier address `0x81a1`, an ordinary account in rule set 1.
+@@ -250 +280 @@ def test_verifier_call_consumes_all_gas(
+-    callee = protocol_verifier if claim_only else pre.fund_eoa(amount=0)
++    callee = protocol_verifier if claim_only else Spec.SECP256K1_VERIFIER
+@@ -274 +303,0 @@ def test_verifier_call_consumes_all_gas(
+-@pytest.mark.with_all_protocol_verifiers
+@@ -286 +315,2 @@ def test_verify_frame_calling_verifier(
+-    the transaction is valid.
++    the transaction is valid (as it is when the callee is `0x81a1`, an
++    ordinary account, whose call succeeds).
+@@ -326,2 +356 @@ def test_verifier_call_with_value(
 -    stipend. No account is created, so the frame uses no state gas
 -    beyond its own storage writes.
 +    stipend. No account is created.
-@@ -329 +334,5 @@ def test_verifier_call_with_value(
+@@ -329 +358,5 @@ def test_verifier_call_with_value(
 -    # The failed first call leaves the verifier warm for the second.
 +    # The verifier is no live account, so a `CALL` with value is charged the
 +    # new-account cost (25,000 of execution gas under Osaka's schedule) each
 +    # time, as no account is created. The failed first call leaves the
 +    # verifier warm for the second.
 +    new_account = call_opcode == Op.CALL
-@@ -335,0 +345 @@ def test_verifier_call_with_value(
+@@ -335,0 +369 @@ def test_verifier_call_with_value(
 +        account_new=new_account,
-@@ -344,0 +355 @@ def test_verifier_call_with_value(
+@@ -344,0 +379 @@ def test_verifier_call_with_value(
 +                account_new=new_account,
-@@ -351 +362 @@ def test_verifier_call_with_value(
+@@ -351 +386 @@ def test_verifier_call_with_value(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -355 +366,5 @@ def test_verifier_call_with_value(
+@@ -355 +390,5 @@ def test_verifier_call_with_value(
 -        frames=[Frame.verify(), Frame.default(target=caller, code=code)],
 +        frames=[
 +            Frame.verify(),
 +            # The two calls cost more than a default budget: 25,000 each.
 +            Frame.default(target=caller, code=code, gas_limit_delta=0),
 +        ],
-@@ -452 +467 @@ def test_verifier_call_in_atomic_batch(
+@@ -375 +413,0 @@ def test_verifier_call_with_value(
+-@pytest.mark.with_all_protocol_verifiers
+@@ -384 +422 @@ def test_verifier_call_at_depth(
+-    carries on.
++    carries on. A call to `0x81a1`, an ordinary account, succeeds there.
+@@ -401 +439,3 @@ def test_verifier_call_at_depth(
+-            inner: Account(storage={SLOT_CALL_FAILED: 1}),
++            inner: Account(
++                storage={SLOT_CALL_FAILED: int(not is_ordinary(protocol_verifier))}
++            ),
+@@ -408 +447,0 @@ def test_verifier_call_at_depth(
+-@pytest.mark.with_all_protocol_verifiers
+@@ -418 +457,2 @@ def test_verifier_call_from_initcode(
+-    creation goes through.
++    creation goes through. A call to `0x81a1`, an ordinary account,
++    succeeds and the creation goes through.
+@@ -436 +476,6 @@ def test_verifier_call_from_initcode(
+-            created: Account(nonce=1, storage={SLOT_CALL_FAILED: 1}),
++            created: Account(
++                nonce=1,
++                storage={
++                    SLOT_CALL_FAILED: int(not is_ordinary(protocol_verifier))
++                },
++            ),
+@@ -441 +485,0 @@ def test_verifier_call_from_initcode(
+-@pytest.mark.with_all_protocol_verifiers
+@@ -450 +494,3 @@ def test_verifier_call_in_atomic_batch(
+-    call is not a failed frame, so the batch is not unrolled.
++    call is not a failed frame, so the batch is not unrolled. A call to
++    `0x81a1`, an ordinary account, succeeds and the batch is not unrolled
++    either.
+@@ -452 +498 @@ def test_verifier_call_in_atomic_batch(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -586,0 +602,3 @@ def test_transaction_to_verifier(
+@@ -482 +527,0 @@ def test_verifier_call_in_atomic_batch(
+-@pytest.mark.with_all_protocol_verifiers
+@@ -495 +540,2 @@ def test_call_to_account_delegating_to_verifier(
+-    verifier, which is warm afterwards.
++    verifier, which is warm afterwards. A designation naming `0x81a1`, an
++    ordinary account, behaves the same.
+@@ -586,0 +633,3 @@ def test_transaction_to_verifier(
 +        # Under Osaka's accounting (no EIP-7778, P4) the refund of a set-code
 +        # transaction's authorization to an existing account (12,500) comes
 +        # off the gas the block counts, even when the call fails.
-@@ -588,0 +607 @@ def test_transaction_to_verifier(
+@@ -588,0 +638 @@ def test_transaction_to_verifier(
 +            - (SET_CODE_REFUND if tx_type == 4 else 0)
-@@ -671,0 +691,4 @@ def test_transaction_to_account_delegating_to_verifier(
+@@ -607 +656,0 @@ def test_transaction_to_verifier(
+-@pytest.mark.with_all_protocol_verifiers
+@@ -628 +677,2 @@ def test_transaction_to_account_delegating_to_verifier(
+-    set-code transaction installs that designation itself.
++    set-code transaction installs that designation itself. A designation
++    naming `0x81a1`, an ordinary account, behaves the same.
+@@ -671,0 +722,4 @@ def test_transaction_to_account_delegating_to_verifier(
 +    if tx_type == 4:
 +        # Osaka's refund of an authorization to an existing account, capped
 +        # at a fifth of the gas used (no EIP-7778, P4).
@@ -1702,18 +2056,21 @@ index fb588b5..c5d272d 100644
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
 diff --git a/tests/ostia/eip8141_frame_transactions/test_target_resolution.py b/tests/ostia/eip8141_frame_transactions/test_target_resolution.py
-index a7847fd..d0ffdfb 100644
+index a7847fd..99b4b91 100644
 --- a/tests/ostia/eip8141_frame_transactions/test_target_resolution.py
 +++ b/tests/ostia/eip8141_frame_transactions/test_target_resolution.py
-@@ -33,0 +34 @@ from .proof_helpers import DIGEST, protocol_verifier_proof
-+from .account import ml_sender
-@@ -39 +40,4 @@ REFERENCE_SPEC_VERSION = ref_spec_8141.version
+@@ -32,0 +33,2 @@ from execution_testing import (
++from execution_testing.test_types.transaction_types import ACCOUNT_CODE
++
+@@ -33,0 +36 @@ from .proof_helpers import DIGEST, protocol_verifier_proof
++from .account import account_code, ml_sender, new_signer
+@@ -39 +42,4 @@ REFERENCE_SPEC_VERSION = ref_spec_8141.version
 -pytestmark = pytest.mark.valid_from("Bogota")
 +pytestmark = [
 +    pytest.mark.valid_from("Ostia"),
 +    pytest.mark.pre_alloc_mutable,
 +]
-@@ -50,2 +54,5 @@ P256VERIFY = Address(0x100)
+@@ -50,2 +56,5 @@ P256VERIFY = Address(0x100)
 -IN_THE_GAP = Address(0x12)
 -"""Codeless address between the low precompiles and `P256VERIFY`."""
 +IN_THE_GAP = Address(0x15)
@@ -1721,25 +2078,25 @@ index a7847fd..d0ffdfb 100644
 +Codeless address between the ML-DSA precompiles (`0x12` to `0x14` on Ostia)
 +and `P256VERIFY`.
 +"""
-@@ -100 +107 @@ def test_precompile_target(
+@@ -100 +109 @@ def test_precompile_target(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -134 +141 @@ def test_precompile_target_rejecting_its_input(
+@@ -134 +143 @@ def test_precompile_target_rejecting_its_input(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -162 +169 @@ def test_verify_frame_precompile_rejecting_its_input(
+@@ -162 +171 @@ def test_verify_frame_precompile_rejecting_its_input(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -191 +198 @@ def test_verify_frame_target_above_the_precompile_gap(
+@@ -191 +200 @@ def test_verify_frame_target_above_the_precompile_gap(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -222 +229 @@ def test_verify_frame_target_inside_the_precompile_gap(
+@@ -222 +231 @@ def test_verify_frame_target_inside_the_precompile_gap(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -254 +261 @@ def test_delegated_target_entry_charge(
+@@ -254 +263 @@ def test_delegated_target_entry_charge(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -296,3 +303,5 @@ def test_dead_target_entry_charge(
+@@ -296,3 +305,5 @@ def test_dead_target_entry_charge(
 -    Charge the state gas of reviving a target that is not alive at
 -    frame entry, from the frame's state gas budget, on top of the
 -    target's own access charged to its execution gas budget.
@@ -1748,7 +2105,7 @@ index a7847fd..d0ffdfb 100644
 +    execution gas budget (P2: Ostia has one gas dimension, so the charge
 +    the EIP makes in state gas is made in execution gas, 25,000 for an
 +    account that is dead in EIP-161's sense).
-@@ -300,7 +309,5 @@ def test_dead_target_entry_charge(
+@@ -300,7 +311,5 @@ def test_dead_target_entry_charge(
 -    The target has no code, so the frame runs empty code and its
 -    receipt reports the entry charges alone: the target's access as
 -    execution gas and the revival as state gas. Given one state gas
@@ -1761,53 +2118,104 @@ index a7847fd..d0ffdfb 100644
 +    charge, the frame never runs: it halts exceptionally, forfeiting its
 +    whole execution gas budget, the target stays dead, and the transfer
 +    does not happen.
-@@ -308 +315 @@ def test_dead_target_entry_charge(
+@@ -308 +317 @@ def test_dead_target_entry_charge(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -311 +318 @@ def test_dead_target_entry_charge(
+@@ -311 +320 @@ def test_dead_target_entry_charge(
 -    revival_state_gas = fork.gas_costs().NEW_ACCOUNT
 +    revival_gas = fork.gas_costs().NEW_ACCOUNT
-@@ -327,3 +334,2 @@ def test_dead_target_entry_charge(
+@@ -327,3 +336,2 @@ def test_dead_target_entry_charge(
 -                state_gas_limit=(
 -                    revival_state_gas if affordable else revival_state_gas - 1
 -                ),
 +                execution_gas=revival_gas,
 +                gas_limit_delta=0 if affordable else -1,
-@@ -333 +338,0 @@ def test_dead_target_entry_charge(
+@@ -333 +340,0 @@ def test_dead_target_entry_charge(
 -                state_gas_used=revival_state_gas if affordable else 0,
-@@ -351 +356 @@ def test_delegated_to_precompile_target(
+@@ -351 +358 @@ def test_delegated_to_precompile_target(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -393 +398 @@ def test_frame_entry_gas_boundary(
+@@ -393 +400 @@ def test_frame_entry_gas_boundary(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -426 +431 @@ def test_entry_charge_halt_unrolls_batch(
+@@ -426 +433 @@ def test_entry_charge_halt_unrolls_batch(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -496,2 +501,2 @@ def test_default_code_entry_gas_shortfall(
+@@ -486 +493 @@ def test_default_code_entry_gas_shortfall(
+-    Approve payment through a sponsor's protocol default code with the
++    Approve payment through a sponsor account's code with the
+@@ -490 +497 @@ def test_default_code_entry_gas_shortfall(
+-    frame one gas short halts before the default code is evaluated: no
++    frame one gas short halts before the sponsor's code is run: no
+@@ -496,2 +503,2 @@ def test_default_code_entry_gas_shortfall(
 -    sender = pre.fund_eoa()
 -    payer = pre.fund_eoa()
 +    sender = ml_sender(pre)
 +    payer = ml_sender(pre)
-@@ -543 +548 @@ def test_verify_frame_delegated_to_precompile_target(
+@@ -543 +550 @@ def test_verify_frame_delegated_to_precompile_target(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -600 +605 @@ def test_protocol_verifier_target(
+@@ -600 +607 @@ def test_protocol_verifier_target(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -643 +648 @@ def test_verify_frame_protocol_verifier_target(
+@@ -643 +650 @@ def test_verify_frame_protocol_verifier_target(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -679 +684 @@ def test_protocol_verifier_target_unrolls_batch(
+@@ -679 +686 @@ def test_protocol_verifier_target_unrolls_batch(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -754 +759 @@ def test_delegated_to_protocol_verifier_target(
+@@ -754 +761 @@ def test_delegated_to_protocol_verifier_target(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -881 +886 @@ def test_protocol_verifier_neighbour(
+@@ -820 +827,11 @@ SLOT_CALL_SUCCEEDED = 0x01
+-@pytest.mark.exception_test
++@pytest.mark.parametrize(
++    "designates",
++    [
++        pytest.param("approving_account", id="approving_account_valid_twin"),
++        pytest.param(
++            "protocol_verifier",
++            id="protocol_verifier",
++            marks=pytest.mark.exception_test,
++        ),
++    ],
++)
+@@ -825,0 +843 @@ def test_verify_frame_sender_delegated_to_protocol_verifier(
++    designates: str,
+@@ -830,4 +848,15 @@ def test_verify_frame_sender_delegated_to_protocol_verifier(
+-    frame follows the designation rather than running the default code,
+-    executes nothing, and so approves nothing.
+-    """
+-    sender = pre.fund_eoa(delegation=protocol_verifier)
++    frame follows the designation rather than running the sender's own
++    code, executes nothing, and so approves nothing.
++
++    The sender holds an ML-DSA key, so its proof frame holds, and it is the
++    `VERIFY` frame that refuses. The twin designates an account that
++    approves on the same claim and is valid.
++    """
++    valid = designates == "approving_account"
++    signer = new_signer(pre)
++    code = account_code(65, bytes(signer))
++    sender = pre.fund_eoa(
++        delegation=pre.deploy_contract(code) if valid else protocol_verifier
++    )
++    sender.proof_signer = signer  # type: ignore[attr-defined]
++    ACCOUNT_CODE[Address(sender)] = code
+@@ -838 +867,3 @@ def test_verify_frame_sender_delegated_to_protocol_verifier(
+-        error=TransactionException.TYPE_6_INVALID_FRAME_EXECUTION,
++        error=None
++        if valid
++        else TransactionException.TYPE_6_INVALID_FRAME_EXECUTION,
+@@ -842 +873,3 @@ def test_verify_frame_sender_delegated_to_protocol_verifier(
+-    state_test(pre=pre, tx=tx, post={sender: Account(nonce_change=0)})
++    state_test(
++        pre=pre, tx=tx, post={sender: Account(nonce_change=1 if valid else 0)}
++    )
+@@ -881 +914 @@ def test_protocol_verifier_neighbour(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -929 +934 @@ def test_proof_frame_verifier_next_to_the_protocol_verifiers(
+@@ -929 +962 @@ def test_proof_frame_verifier_next_to_the_protocol_verifiers(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
 diff --git a/tests/ostia/eip8141_frame_transactions/test_transaction_hash.py b/tests/ostia/eip8141_frame_transactions/test_transaction_hash.py
@@ -2074,7 +2482,7 @@ index 00e750d..65ab5bc 100644
 +    pytest.mark.pre_alloc_mutable,
 +]
 diff --git a/tests/ostia/eip8141_frame_transactions/test_warmth.py b/tests/ostia/eip8141_frame_transactions/test_warmth.py
-index ec835b6..facca0a 100644
+index ec835b6..f8cd7b6 100644
 --- a/tests/ostia/eip8141_frame_transactions/test_warmth.py
 +++ b/tests/ostia/eip8141_frame_transactions/test_warmth.py
 @@ -40,0 +41 @@ from execution_testing import (
@@ -2097,6 +2505,9 @@ index ec835b6..facca0a 100644
 @@ -275 +279 @@ def test_warmth_carry_to_next_frame(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
+@@ -312 +316 @@ def test_payer_warm_after_default_code_payment_approval(
+-    payment approval through the payer's protocol default code.
++    payment approval through the payer account's code.
 @@ -320,2 +324,2 @@ def test_payer_warm_after_default_code_payment_approval(
 -    sender = pre.fund_eoa()
 -    payer = pre.fund_eoa()
@@ -2111,18 +2522,46 @@ index ec835b6..facca0a 100644
 @@ -490 +494 @@ def test_precompile_is_warm(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -540 +544 @@ def test_protocol_verifier_is_cold(
+@@ -511 +514,0 @@ def test_precompile_is_warm(
+-@pytest.mark.with_all_protocol_verifiers
+@@ -533 +536 @@ def test_protocol_verifier_is_cold(
+-    after the sender's own proof frame evaluated the secp256k1 verifier.
++    after the sender's own proof frame evaluated its ML-DSA verifier.
+@@ -538,0 +542,2 @@ def test_protocol_verifier_is_cold(
++
++    The first read of `0x81a1`, an ordinary account in rule set 1, is cold too.
+@@ -540 +545 @@ def test_protocol_verifier_is_cold(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -581 +585 @@ def test_verifier_call_access_charge(
+@@ -564 +568,0 @@ def test_protocol_verifier_is_cold(
+-@pytest.mark.with_all_protocol_verifiers
+@@ -579,0 +584,2 @@ def test_verifier_call_access_charge(
++
++    A call to `0x81a1`, an ordinary account, is charged the same.
+@@ -581 +587 @@ def test_verifier_call_access_charge(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -651 +655 @@ def test_warmth_from_failed_verifier_call(
+@@ -616 +621,0 @@ def test_verifier_call_access_charge(
+-@pytest.mark.with_all_protocol_verifiers
+@@ -649,0 +655,2 @@ def test_warmth_from_failed_verifier_call(
++
++    A call to `0x81a1`, an ordinary account, leaves the same warmth.
+@@ -651 +658 @@ def test_warmth_from_failed_verifier_call(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
-@@ -703 +707 @@ def test_protocol_verifier_as_coinbase_is_warm(
+@@ -692 +698,0 @@ def test_warmth_from_failed_verifier_call(
+-@pytest.mark.with_all_protocol_verifiers
+@@ -701,0 +708,2 @@ def test_protocol_verifier_as_coinbase_is_warm(
++
++    `0x81a1`, an ordinary account, is warm as the coinbase too.
+@@ -703 +711 @@ def test_protocol_verifier_as_coinbase_is_warm(
 -    sender = pre.fund_eoa()
 +    sender = ml_sender(pre)
+@@ -725 +732,0 @@ def test_protocol_verifier_as_coinbase_is_warm(
+-@pytest.mark.with_all_protocol_verifiers
+@@ -736,0 +744,2 @@ def test_protocol_verifier_in_access_list_is_warm(
++
++    `0x81a1`, an ordinary account, is warmed by the access list too.
 diff --git a/tests/ostia/eip8141_frame_transactions/transaction_hash_vectors.json b/tests/ostia/eip8141_frame_transactions/transaction_hash_vectors.json
 index e13d7bf..ff77b0d 100644
 --- a/tests/ostia/eip8141_frame_transactions/transaction_hash_vectors.json
