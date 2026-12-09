@@ -1,0 +1,11 @@
+This folder carries changes to, and files derived from, ethereum/execution-specs ("EELS"), pinned in PINS.
+
+EELS's repository is released under CC0 1.0 Universal (LICENSE-EELS.md is its LICENSE.md, unchanged). The metadata of its
+testing package (packages/testing/pyproject.toml) names the MIT licence; its tree holds no separate copy of that text.
+The lines of EELS that the patches show (context and changes) keep their notices and headers, and the build copies the
+rest from the pinned checkout instead of keeping a copy here.
+
+The ML-DSA signer and verifier of the port call dilithium-py (MIT licence), pinned in PINS and installed from PyPI by the
+build; nothing of it is vendored.
+
+The files written for the port (the scripts, the new modules in the patches) are Apache-2.0, as the rest of this repository.
