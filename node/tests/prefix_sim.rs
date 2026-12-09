@@ -496,7 +496,7 @@ fn a_self_verify_that_returns_without_approving_ends_the_simulation_before_the_n
 #[test]
 fn a_self_verify_that_approves_execution_only_is_refused_before_a_frame_that_would_approve_payment() {
     // The sender's code: with no calldata, APPROVE(execution); with calldata, GASPRICE then APPROVE(payment).
-    let mut code = vec![0x36, 0x60, 0x0a, 0x57];
+    let mut code = vec![0x36, 0x60, 0x0b, 0x57];
     code.extend(approve(2));
     code.extend_from_slice(&[0x5b, 0x3a, 0x50]);
     code.extend(approve(1));
