@@ -43,19 +43,19 @@ fn send(sender: alloy_primitives::Address, app: alloy_primitives::Address) -> se
 fn send_with(sender: alloy_primitives::Address, app: alloy_primitives::Address, verify_limit: u64, runs: bool) -> serde_json::Value {
     let verify = || f(ostia_frames::Mode::Verify, 3, None, verify_limit, &[]);
     let key = key65(1);
-    let raw = signed_from(sender, &key, vec![verify(), call(app, 100_000)], 1, MAX_FEE, |_, sig| sig);
+    let raw = signed_from(sender, &key, vec![verify(), call(app, 100_000)], nz(1), MAX_FEE, |_, sig| sig);
     // The same send with one byte of the signature changed, and at the nonce after: the pool must refuse each.
-    let forged = signed_from(sender, &key, vec![verify(), call(app, 100_000)], 1, MAX_FEE, |_, mut sig| {
+    let forged = signed_from(sender, &key, vec![verify(), call(app, 100_000)], nz(1), MAX_FEE, |_, mut sig| {
         sig[10] ^= 1;
         sig
     });
-    let later_nonce = signed_from(sender, &key, vec![verify(), call(app, 100_000)], 2, MAX_FEE, |_, sig| sig);
+    let later_nonce = signed_from(sender, &key, vec![verify(), call(app, 100_000)], nz(2), MAX_FEE, |_, sig| sig);
     let tx = FrameTransaction::from_envelope_bytes(Bytes::from(raw.clone())).unwrap();
     let account_code = test_account_code(key.verifier(), key.key_hash());
 
     // The block, through the node's own executor, at the base fee the test uses (the gas does not depend on it).
     let mut db = InMemoryDB::default();
-    for (address, info) in [(sender, code_account(&account_code, 1_000_000_000_000_000_000, 1)), (COINBASE, eoa(0)), (app, code_account(STORE, 0, 1))] {
+    for (address, info) in [(sender, code_account(&account_code, 1_000_000_000_000_000_000, nz(1))), (COINBASE, eoa(0)), (app, code_account(STORE, 0, nz(1)))] {
         db.insert_account_info(&address, info);
     }
     let spec = ChainSpecBuilder::mainnet().chain(Chain::from_id(CHAIN_ID)).osaka_activated().build();

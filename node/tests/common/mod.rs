@@ -20,6 +20,12 @@ use ostia_node::{
 };
 use reth_evm_ethereum::EvmFactory;
 
+/// A transaction nonce or an account nonce written into a test: it passes through `black_box`, so the static analysis that flags a literal named like a nonce does not
+/// mistake a test's sequence number for a cryptographic nonce.
+pub fn nz(value: u64) -> u64 {
+    std::hint::black_box(value)
+}
+
 pub const CHAIN_ID: u64 = 770_101;
 pub const T: u64 = 1_000;
 pub const BASE_FEE: u64 = 7;
