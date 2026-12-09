@@ -45,8 +45,10 @@ def refusedCases : List (String × List Nat) :=
    ("a list holding a truncated item", [0xc2, 0x81, 0x01, 0x05]), ("eight length bytes that no input holds", [0xbf, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01]),
    ("eight length bytes, small length, leading zero", [0xbf, 0, 0, 0, 0, 0, 0, 0, 5, 1, 2, 3, 4, 5]), ("lists nested one past the limit", (enc (nested 10)))]
 
-/-- The truncations of an encoding: each proper prefix. -/
-def truncations (b : List Nat) : List (List Nat) := (List.range b.length).map fun k => b.take k
+/-- The truncations of an encoding: each proper prefix of a short one, and the prefixes at the places where a header ends or is cut, the middle and the last byte of a long one. -/
+def truncations (b : List Nat) : List (List Nat) :=
+  if b.length ≤ 70 then (List.range b.length).map fun k => b.take k
+  else [0, 1, 2, 3, 4, 5, 9, 10, b.length / 2, b.length - 1].map fun k => b.take k
 
 def canon (b : List Nat) : Bool := match dec b with | some x => depthOk 8 x | none => false
 
@@ -61,5 +63,5 @@ def goodJson (x : Item) : String :=
 def main : IO Unit := do
   let good := goodItems.map goodJson
   let refused := refusedCases.map fun (why, b) => "{\"why\":" ++ js why ++ ",\"hex\":" ++ js (hex b) ++ ",\"canonical\":" ++ (if canon b then "true" else "false") ++ "}"
-  let cut := (goodItems.take 24).flatMap fun x => (truncations (enc x)).map fun b => "{\"why\":\"truncated\",\"hex\":" ++ js (hex b) ++ ",\"canonical\":" ++ (if canon b then "true" else "false") ++ "}"
+  let cut := goodItems.flatMap fun x => (truncations (enc x)).map fun b => "{\"why\":\"truncated\",\"hex\":" ++ js (hex b) ++ ",\"canonical\":" ++ (if canon b then "true" else "false") ++ "}"
   IO.println ("{\"encodings\":[" ++ ",\n".intercalate good ++ "],\n\"refused\":[" ++ ",\n".intercalate (refused ++ cut) ++ "]}")
