@@ -24,8 +24,7 @@ pub const RULES_TIME: u64 = GENESIS_TIME + 20;
 pub const PARENT_TIME: u64 = GENESIS_TIME + 10;
 pub const BLOCK_TIME: u64 = GENESIS_TIME + 22;
 pub const GAS_LIMIT: u64 = 30_000_000;
-pub const BASE_FEE: u64 = 7;
-pub const COINBASE: Address = Address::new([0xc0; 20]);
+pub use super::common::{BASE_FEE, COINBASE};
 
 /// An account of the state a test works out.
 #[derive(Clone, Default, Debug)]
