@@ -63,7 +63,10 @@
     "ostia_frames_proved.u256_at_least",
     "ostia_frames_proved.u256_checked_add",
     "ostia_frames_proved.u256_checked_sub",
-    "ostia_frames_proved.u256_checked_mul_u64"
+    "ostia_frames_proved.u256_checked_mul_u64",
+    "ostia_frames_proved.u256_min_mul_u64",
+    "ostia_frames_proved.u256_div_u64",
+    "ostia_frames_proved.fees_budget"
   ],
   "permitted_axioms": ["propext", "Classical.choice", "Quot.sound"]
 }

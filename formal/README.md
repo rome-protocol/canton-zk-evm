@@ -7,7 +7,7 @@ that run the code add to it, is under "What the translation is of". The ML-DSA p
 moved into a file of its own first (`sidecar/src/select.rs`), with the same behaviour (`sidecar/tests/select_equiv.rs` checks that). The account
 validator is Solidity, which the tools cannot translate: its proof is about a model written by hand and held to the contract by test vectors
 (see "What is proven: the account validator's key control").
-The fourth part is of a different kind again: Lean cannot read Daml, so the hash chain and the ratchet of the Daml chain (`daml/src/Zk/Chain.daml`) are
+The fifth part is the frame transaction rules of EIP-8141 (`guest/frames-proved`), proven on a crate of their own that holds only the proved files (see "What is proven: the frame rules"). The fourth part is of a different kind again: Lean cannot read Daml, so the hash chain and the ratchet of the Daml chain (`daml/src/Zk/Chain.daml`) are
 proven on a model of it written in Lean, and a vector file that the model writes is replayed against the real Daml templates.
 
 ## What is proven: the ML-DSA precompile core
@@ -260,6 +260,54 @@ What the model does not say, and what it assumes:
   before block N it is taken.
 - **Cryptography.** SHA-256 is not proven; it is the function the vectors are made with.
 
+## What is proven: the frame rules
+
+`guest/frames-proved` (`ostia-frames-proved` 0.1.0) holds the decisions of the frame transaction rules that the node and the guest must agree on: the 256-bit
+arithmetic, `APPROVE` and the frame loop, the nonce start check, the gas anchors and the settlement, the preimage of the signature hash, and the check of the two
+ML-DSA protocol verifiers (`0x7713` and `0x7714`). `ostia-frames` (`guest/frames`) depends on it and re-exports it under the names it had, so the runtime builds
+call the very files that are translated. The crate is built to be translated whole:
+
+- **Only the proved files.** Its folder holds `Cargo.toml`, `Cargo.lock` and the files of `src/` that `OstiaFramesProved/SOURCE` lists (their SHA-256), and nothing
+  else (`guard.sh`). `Cargo.toml` and `Cargo.lock` are pinned in `TRUSTED`: `build = false`, no feature, no dependency, edition 2021. `translate.sh` copies exactly
+  those files, so no build script, no cargo configuration and no other file reaches cargo, and `lib.rs` of the translation is the `lib.rs` of the build. There is no
+  `config` feature to add a file: the settings reader, the codec and the rest of `ostia-frames` are another crate.
+- **Written for the translation.** Array lengths are decimal integer literals, there is no `macro_rules` and no const generic parameter or computed generic
+  argument (`config-scan.py` refuses them in this crate), loops are index loops, and the bytes of a frame's `data` are read through a trait, `Data`, so that no loop
+  carries a reference (Aeneas translates none that does). The engines pass in keccak and the ML-DSA check through two more traits (`PartsHash`, `Crypto`): a
+  theorem about them holds for every implementation, and keccak is never modelled as a function with a property.
+- **Scope.** The translation is of this crate with no features, in the dev profile, for the host, as for the other targets. The runtime builds differ in profile
+  and in target (the guest's riscv64); `config-scan.py` refuses what would mean something else there (`cfg`, the profile, the target, the build environment).
+
+What is proven so far, for every input (`⦃ r => P r ⦄` means that the function returns `ok r`: no panic, no overflow, no index out of bounds, and `P r` holds;
+`Spec.val` is the number a `U256` holds, four little-endian limbs):
+
+```lean
+theorem u256_less_than (x y : u256.U256) : u256.U256.less_than x y ⦃ r => (r = true ↔ Spec.val x < Spec.val y) ⦄
+theorem u256_at_least (x y : u256.U256) : u256.U256.at_least x y ⦃ r => (r = true ↔ Spec.val y ≤ Spec.val x) ⦄
+theorem u256_checked_add (x y : u256.U256) : u256.U256.checked_add x y ⦃ r => (r = none ↔ 2 ^ 256 ≤ Spec.val x + Spec.val y) ∧ ∀ z, r = some z → Spec.val z = Spec.val x + Spec.val y ⦄
+theorem u256_checked_sub (x y : u256.U256) : u256.U256.checked_sub x y ⦃ r => (r = none ↔ Spec.val x < Spec.val y) ∧ ∀ z, r = some z → Spec.val z + Spec.val y = Spec.val x ⦄
+theorem u256_checked_mul_u64 (x : u256.U256) (n : Std.U64) : u256.U256.checked_mul_u64 x n ⦃ r => (r = none ↔ 2 ^ 256 ≤ Spec.val x * n.val) ∧ ∀ z, r = some z → Spec.val z = Spec.val x * n.val ⦄
+theorem u256_min_mul_u64 (x : u256.U256) (n : Std.U64) (cap : u256.U256) : u256.U256.min_mul_u64 x n cap ⦃ z => Spec.val z = min (Spec.val x * n.val) (Spec.val cap) ⦄
+theorem u256_div_u64 (x : u256.U256) (d : Std.U64) : u256.U256.div_u64 x d ⦃ z => Spec.val z = Spec.val x / d.val ⦄
+theorem fees_budget {D : Type} (tx : types.FrameTx D) (a : anchors.Anchors) (base : u256.U256) : fees.fees tx a base ⦃ r => ... ⦄
+```
+
+In words: every operation on 256-bit numbers returns the exact result of the arithmetic or says it does not fit (no wrapping); `fees` is `Overflow` for a gas
+of 0, `InsufficientMaxFee` when `max_fee` is below `base_fee * max_gas`, and otherwise returns the required fee, the priority fee (the smaller of the tip times the
+gas and what the budget leaves), their sum, and the price `GASPRICE` returns, as the arithmetic says, with the sum (the most the payer can be charged) never above
+`max_fee`.
+
+**Not proven yet** (the translation of all of it is in `Funs.lean`; the proofs are the work still to do, and nothing here claims them): approval and the frame loop
+(no SENDER frame before the sender is approved, approval only moves forward, the payer is set once, a failed frame takes its approval with it, exactly one payer or
+invalid), the nonce start check and replay, the gas anchors and `settle` (only the payer is charged, the settlement adds up, a transaction pays at least its
+intrinsic cost), the preimage of the signature hash (an injective encoding of every covered field), the check of the two verifiers, the executable specification of
+rule set 1 and the vectors it writes. What the two engines' adapters do with the pieces is not proven either (it is covered by the vectors and, later, the
+differential run).
+
+The translation asks for six functions of the Rust standard library that Aeneas's library does not model: `Clone`, `Default`, `PartialEq` and `Debug` of `Option`,
+`PartialEq::ne` of `bool` and the formatting of a field-less enum. `OstiaFramesProved/FunsExternal.lean` models them (they are reached only through the derived
+traits of the crate's types, and no decision calls one) and is pinned in `TRUSTED`.
+
 ## What is not proven in the sidecar
 
 - The STARK and fold checks themselves (`zisk-verifier`), and the PLONK check: the sidecar calls them and takes their answer.
@@ -371,26 +419,26 @@ calls either). `Types.lean` and `Funs.lean` of each target are the translation a
 The hash chain model's trusted files are `OstiaChain/Spec.lean` (the model: a reviewer reads it against `Chain.daml`) and `OstiaChain/Challenge.lean` (its theorems), and
 `OstiaChain/Vectors.lean` ties the model to the templates (its SHA-256, which is computed from the first primes and checked against the two standard test messages at every run,
 and the traces); the validator proof trusts `OstiaValidator/Spec.lean` (the model and `step`: a reviewer reads it against `PqValidator.sol`) and `OstiaValidator/Challenge.lean`, and the vectors
-are what holds it to the contract. Neither has a translation or an `axioms.txt`: the comparator below judges every theorem of all four targets, and permits Lean's three standard axioms only.
+are what holds it to the contract. Neither has a translation or an `axioms.txt`: the comparator below judges every theorem of all five targets, and permits Lean's three standard axioms only.
 
 ## How the statements are checked
 
 A reviewer reads the statements and what they use, never the proofs. What a reviewer reads is pinned:
 
-- `OstiaMldsa/Challenge.lean`, `OstiaSelect/Challenge.lean`, `OstiaValidator/Challenge.lean` and `OstiaChain/Challenge.lean` state the theorems above (12, 13, 12 and 20), each under
+- `OstiaMldsa/Challenge.lean`, `OstiaSelect/Challenge.lean`, `OstiaValidator/Challenge.lean`, `OstiaChain/Challenge.lean` and `OstiaFramesProved/Challenge.lean` state the theorems above (12, 13, 12, 20 and 8), each under
   the name it has in its `Proofs.lean`, with `sorry` as the proof, and `OstiaSelect/Challenge.lean` defines `mapNat`, which `select_fold_spec` uses. Each imports
   only its `Spec.lean` (which imports the translation and the models), so nothing of a `Proofs.lean` is loaded while a statement is read.
-  `Challenge.lean` imports the four. (`inv_reachable` of the chain model, the invariant its other theorems are proved from, is not one of the twenty: it is how the proofs are made.)
+  `Challenge.lean` imports the five. (`inv_reachable` of the chain model, the invariant its other theorems are proved from, is not one of the twenty: it is how the proofs are made.)
 - `formal/TRUSTED` holds the SHA-256 of those files and of the rest of what decides the verdict or tests the checker:
   - the toolchain and the Lake configuration: `lean-toolchain`, `lakefile.toml`, `lake-manifest.json`, `comparator.json`, `Challenge.lean`;
   - the list of the files of `formal/` (`FILES`, below) and the scripts and the workflow that decide the verdict and test the checker:
     `guard.sh`, `check.sh`, `translate.sh`, `sandbox.sh`, `config-scan.py`, `CONFIG` (the lines of the proved files that `config-scan.py` excuses), `tests/guard.sh`, `tests/attacks.sh`, `tests/sandbox.sh` and `.github/workflows/formal.yml`;
-  - what the translation is made from and by: `TRANSLATOR` (the translator's pins: the Aeneas release, the SHA-256 of its bundle, the Charon commit and the
+  - what the translation is made from and by (and, for the frame rules, `guest/frames-proved/Cargo.toml` and `Cargo.lock`): `TRANSLATOR` (the translator's pins: the Aeneas release, the SHA-256 of its bundle, the Charon commit and the
     Rust nightly Charon runs on), the select crate's `Cargo.toml`, `Cargo.lock` and `src/lib.rs` (the file that points at `sidecar/src/select.rs`),
     and `guest/mldsa/Cargo.toml` and `guest/mldsa/Cargo.lock` (the crate's manifest, which names its build script, features and targets, and the packages it is translated with, by version
     and checksum). These are the only files of the two crates, with `guest/mldsa/src/lib.rs` and `sidecar/src/select.rs` (the `SOURCE` files), that `translate.sh` copies; `translate.sh` checks the copies against these hashes before it fetches or runs anything;
   - everything under `tests/attacks/` (the samples and the fixtures of the three tests);
-  - each `Spec.lean` (the four of them) and the models (`OstiaMldsa/TypesExternal.lean`, `OstiaMldsa/FunsExternal.lean`, `OstiaSelect/FunsExternal.lean`).
+  - each `Spec.lean` (the five of them) and the models (`OstiaMldsa/TypesExternal.lean`, `OstiaMldsa/FunsExternal.lean`, `OstiaSelect/FunsExternal.lean`, `OstiaFramesProved/FunsExternal.lean`).
 
   `tests/static.sh` and `check.sh` check it without any Lean tool, so a change to any of them is a change to `TRUSTED` in the same diff.
   What is **not** pinned is what the proofs and the vectors are made of: `Proofs.lean`, `Solution.lean`, `Vectors.lean`, the `SOURCE` files
@@ -427,10 +475,10 @@ the release's SHA-256 in `PINS`), which the Lean developers made to judge an unt
 `comparator.json` it:
 
 1. builds `Challenge` in a sandbox (`bwrap`: the root read-only and `/home`, `/root`, `/tmp`, `/run` and `/var` covered with an empty tmpfs, the project read-only except `.lake`, no
-   network, every namespace unshared), then `Solution` (`Solution.lean` imports the four `Proofs.lean`) in a second one, and exports each with the release's `leanexport`, as plain
+   network, every namespace unshared), then `Solution` (`Solution.lean` imports the five `Proofs.lean`) in a second one, and exports each with the release's `leanexport`, as plain
    kernel terms. Its own process never loads an `.olean` built from the project. In CI no `Proofs.lean` has been built when
    `Challenge` is, so none of its instances, notations, elaborators, attributes or code is in scope there;
-2. for each of the 57 theorems, requires the constant in the solution to be a theorem with the challenge's name, universe parameters and
+2. for each of the 65 theorems, requires the constant in the solution to be a theorem with the challenge's name, universe parameters and
    type, compared as kernel terms (no elaboration), and every constant that type uses (the spec, the translation, Aeneas's library,
    Mathlib, down to the kernel's built-in constants) to be the same declaration in both exports, definitions included (so `mapNat` in
    `Proofs.lean` must be the one in `OstiaSelect/Challenge.lean`);
@@ -517,7 +565,7 @@ network, the Docker daemon, the user's session bus and sockets that the test mak
 one must be refused, nothing may change outside the sandbox, and the sandbox must show no process of the machine.
 
 The vectors run in a job of their own on another machine and give no verdict on the proofs: `check.sh vectors` runs `guard.sh`, checks `TRUSTED` and the `SOURCE` files,
-and builds the four specs (outside `TRUSTED`) and runs the `Vectors.lean` files, none of it in a sandbox. That job catches only an honest mistake (a vector file
+and builds the five specs (outside `TRUSTED`) and runs the `Vectors.lean` files, none of it in a sandbox. That job catches only an honest mistake (a vector file
 that no longer matches the spec); it is not a check against a change made on purpose, and it is not a verdict. Building a `Proofs.lean` runs its code, so a local
 `lake build` should run only on proofs one trusts; CI builds them only in the sandbox. A tools folder that already exists (`FORMAL_TOOLS`) is used as it is: it was
 checked when it was fetched, so a machine that keeps one between runs should keep it out of reach of the code of a pull request.
@@ -631,12 +679,12 @@ not both are skipped, which counts as passed, so both can be required checks.
    copy of each made of its pinned files only, the locked packages fetched, then Charon and Aeneas each in a sandbox of its own) and requires each `Types.lean` and
    `Funs.lean` byte for byte, and that the externals Aeneas asks for are exactly the ones each target's external files model;
 5. fetches Mathlib's build cache (the Mathlib commit is the one Aeneas's Lean library pins, in `lake-manifest.json`);
-6. runs `lake comparator --paranoid --config comparator.json` (above): the verdict, on the four targets;
+6. runs `lake comparator --paranoid --config comparator.json` (above): the verdict, on the five targets;
 7. runs `formal/tests/guard.sh`, `formal/tests/attacks.sh` and `formal/tests/sandbox.sh`: every attack on the files Lake reads is refused, every sample in
    `tests/attacks/` is rejected for its reason, no file a pull request controls reaches cargo, and a program in the sandboxes of Charon and Aeneas cannot reach the
    repository, the tools, the output folder, another crate's `CARGO_HOME`, the network, or the Docker socket and the session bus of the machine.
 
-`formal/check.sh vectors` requires the same files, checks `TRUSTED` and the three `SOURCE` files, installs Lean, builds the four specs (no proof) and runs
+`formal/check.sh vectors` requires the same files, checks `TRUSTED` and the `SOURCE` files, installs Lean, builds the five specs (no proof) and runs
 `OstiaMldsa/Vectors.lean check`, then writes the edges file, `sidecar/vectors/select.json`, `accounts/test/vectors/validator-authority.json`, `daml/vectors/zk-chain-v1.json`
 and `daml/test/src/Zk/ChainModelVectors.daml` again, each of which must be the committed one, and checks `daml/vectors/hash-chain-v1.json` against the model.
 

@@ -217,4 +217,26 @@ theorem u256_checked_mul_u64 (x : u256.U256) (n : Std.U64) :
     u256.U256.checked_mul_u64 x n ⦃ r => (r = none ↔ 2 ^ 256 ≤ Spec.val x * n.val) ∧
       ∀ z, r = some z → Spec.val z = Spec.val x * n.val ⦄ := Proof.mul_spec x n
 
+theorem u256_min_mul_u64 (x : u256.U256) (n : Std.U64) (cap : u256.U256) :
+    u256.U256.min_mul_u64 x n cap ⦃ z => Spec.val z = min (Spec.val x * n.val) (Spec.val cap) ⦄ :=
+  Proof.min_mul_spec x n cap
+
+theorem u256_div_u64 (x : u256.U256) (d : Std.U64) :
+    u256.U256.div_u64 x d ⦃ z => Spec.val z = Spec.val x / d.val ⦄ := Proof.div_spec x d
+
+theorem fees_budget {D : Type} (tx : types.FrameTx D) (a : anchors.Anchors) (base : u256.U256) :
+    fees.fees tx a base ⦃ r =>
+      (a.max_gas.val = 0 → r = core.result.Result.Err error.FrameError.Overflow) ∧
+      (a.max_gas.val ≠ 0 → Spec.val tx.max_fee < Spec.val base * a.max_gas.val →
+        r = core.result.Result.Err error.FrameError.InsufficientMaxFee) ∧
+      (a.max_gas.val ≠ 0 → Spec.val base * a.max_gas.val ≤ Spec.val tx.max_fee →
+        ∃ f, r = core.result.Result.Ok f ∧
+          Spec.val f.required_max_fee = Spec.val base * a.max_gas.val ∧
+          Spec.val f.max_priority_fee =
+            min (Spec.val tx.max_priority_fee_per_gas * a.max_gas.val) (Spec.val tx.max_fee - Spec.val base * a.max_gas.val) ∧
+          Spec.val f.max_cost = Spec.val f.required_max_fee + Spec.val f.max_priority_fee ∧
+          Spec.val f.max_cost ≤ Spec.val tx.max_fee ∧
+          Spec.val f.gas_price = Spec.val base + Spec.val f.max_priority_fee / a.max_gas.val) ⦄ :=
+  Proof.fees_spec tx a base
+
 end ostia_frames_proved

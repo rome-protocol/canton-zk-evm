@@ -27,4 +27,30 @@ theorem u256_checked_mul_u64 (x : u256.U256) (n : Std.U64) :
     u256.U256.checked_mul_u64 x n ⦃ r => (r = none ↔ 2 ^ 256 ≤ Spec.val x * n.val) ∧
       ∀ z, r = some z → Spec.val z = Spec.val x * n.val ⦄ := sorry
 
+theorem u256_min_mul_u64 (x : u256.U256) (n : Std.U64) (cap : u256.U256) :
+    u256.U256.min_mul_u64 x n cap ⦃ z => Spec.val z = min (Spec.val x * n.val) (Spec.val cap) ⦄ := sorry
+
+theorem u256_div_u64 (x : u256.U256) (d : Std.U64) :
+    u256.U256.div_u64 x d ⦃ z => Spec.val z = Spec.val x / d.val ⦄ := sorry
+
+/-! ## The fee budget
+
+`fees` charges `max_gas * base_fee` at most as the required maximum fee: a gas of 0 is `Overflow`; a budget (`max_fee`) below that is `InsufficientMaxFee`; otherwise the
+required fee, the priority fee (the smaller of the tip times the gas and what the budget leaves), their sum (the most the payer can be charged) and the price `GASPRICE`
+returns are what the arithmetic says, and the most the payer can be charged is never more than `max_fee`. Every operation is checked, so nothing wraps. -/
+
+theorem fees_budget {D : Type} (tx : types.FrameTx D) (a : anchors.Anchors) (base : u256.U256) :
+    fees.fees tx a base ⦃ r =>
+      (a.max_gas.val = 0 → r = core.result.Result.Err error.FrameError.Overflow) ∧
+      (a.max_gas.val ≠ 0 → Spec.val tx.max_fee < Spec.val base * a.max_gas.val →
+        r = core.result.Result.Err error.FrameError.InsufficientMaxFee) ∧
+      (a.max_gas.val ≠ 0 → Spec.val base * a.max_gas.val ≤ Spec.val tx.max_fee →
+        ∃ f, r = core.result.Result.Ok f ∧
+          Spec.val f.required_max_fee = Spec.val base * a.max_gas.val ∧
+          Spec.val f.max_priority_fee =
+            min (Spec.val tx.max_priority_fee_per_gas * a.max_gas.val) (Spec.val tx.max_fee - Spec.val base * a.max_gas.val) ∧
+          Spec.val f.max_cost = Spec.val f.required_max_fee + Spec.val f.max_priority_fee ∧
+          Spec.val f.max_cost ≤ Spec.val tx.max_fee ∧
+          Spec.val f.gas_price = Spec.val base + Spec.val f.max_priority_fee / a.max_gas.val) ⦄ := sorry
+
 end ostia_frames_proved
