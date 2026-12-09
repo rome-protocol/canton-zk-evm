@@ -154,14 +154,17 @@ theorem shared_outer_spec (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (idxs : 
     by_cases hA : ag = true
     · simp only [hA, if_true]
       step as ⟨i, hi⟩
-      step as ⟨i1, hi1⟩
+      simp only [alloc.vec.Vec.index_slice_index]
+      refine WP.spec_bind (alloc.vec.Vec.index_usize_spec idxs 0#usize (by simpa using hlen0)) ?_
+      intro i1 hi1
       have hi1e : i1 = i0 := by
         have h3 : idxs.val[0]? = some i1 := by
           rw [hi1]; simp [List.getElem?_eq_getElem (List.length_pos_of_mem hi0m)]
         rw [hi0] at h3
         exact (Option.some.inj h3).symm
       subst hi1e
-      step as ⟨v, hv⟩
+      refine WP.spec_bind (alloc.vec.Vec.index_usize_spec keys i1 hk0) ?_
+      intro v hv
       have hvk : kk keys i1.val = bs v.val := by
         simp [kk, Kd, hv, List.getElem?_map, List.getElem?_eq_getElem hk0]
       by_cases hlt : i < alloc.vec.Vec.len v
