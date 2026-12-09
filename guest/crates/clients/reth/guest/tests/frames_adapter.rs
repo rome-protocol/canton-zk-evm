@@ -597,7 +597,8 @@ fn a_frame_transaction_after_a_transaction_with_blob_hashes_on_the_same_evm_sees
 
     // One EVM for both, as the block executor has: nothing of the first transaction may reach the second.
     let mut evm = factory().create_evm(c.db.clone(), env_at(T));
-    let hash = B256::repeat_byte(0xab);
+    let mut hash = B256::repeat_byte(0xab);
+    hash.0[0] = 1; // a versioned hash: version 1
     let blob_tx = TxEnv {
         tx_type: 3,
         caller: addr(0x52),
