@@ -28,7 +28,7 @@ case $PART in proof | vectors) ;; *) echo "usage: formal/check.sh proof|vectors"
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # Before anything else, and before the first Lake call: Lake reads a lakefile.lean in place of the pinned lakefile.toml and trusts build output under
 # formal/.lake, and neither is pinned. formal/guard.sh requires the files of formal/FILES and nothing else (formal/README.md).
-if [ "${FORMAL_CLEAN:-}" = 1 ]; then rm -rf "$ROOT/formal/.lake" "$ROOT/formal/select-crate/target"; fi
+if [ "${FORMAL_CLEAN:-}" = 1 ]; then rm -rf "$ROOT/formal/.lake" "$ROOT/formal/select-crate/target" "$ROOT/guest/frames-proved/target"; fi
 "$ROOT/formal/guard.sh" clean
 pin() { sed -n "s/^$1=//p" "$ROOT/PINS"; }
 # The translator's pins (the Aeneas release, the SHA-256 of its bundle, the Charon commit and the Rust nightly Charon runs on) are in formal/TRANSLATOR, which TRUSTED pins:
@@ -41,6 +41,7 @@ tpin() { sed -n "s/^$1=//p" "$ROOT/formal/TRANSLATOR"; }
   sha256sum -c --quiet formal/TRUSTED || { echo "FAIL: a trusted file changed: read it, then update formal/TRUSTED (formal/README.md)" >&2; exit 1; }
   sha256sum -c --quiet formal/OstiaMldsa/SOURCE || { echo "FAIL: guest/mldsa/src/lib.rs is not the source the proof is about (formal/OstiaMldsa/SOURCE)" >&2; exit 1; }
   sha256sum -c --quiet formal/OstiaSelect/SOURCE || { echo "FAIL: sidecar/src/select.rs is not the source the proof is about (formal/OstiaSelect/SOURCE)" >&2; exit 1; }
+  sha256sum -c --quiet formal/OstiaFramesProved/SOURCE || { echo "FAIL: a file of guest/frames-proved/src is not the source the proof is about (formal/OstiaFramesProved/SOURCE)" >&2; exit 1; }
   sha256sum -c --quiet formal/OstiaValidator/SOURCE || { echo "FAIL: accounts/src/PqValidator.sol is not the file the model was written from (formal/OstiaValidator/SOURCE)" >&2; exit 1; }
 )
 UA='Rome Protocol rome@romeprotocol.com'
@@ -72,7 +73,7 @@ grep -q "commit $(pin FORMAL_LEAN_COMMIT)" <(lean --version) || { echo "FAIL: th
 
 cd "$ROOT/formal"
 if [ "$PART" = proof ]; then
-  echo "== translate guest/mldsa and sidecar/src/select.rs again (the packages fetched, then Charon and Aeneas in a sandbox), and require the committed translations (before any build)"
+  echo "== translate guest/frames-proved, guest/mldsa and sidecar/src/select.rs again (the packages fetched, then Charon and Aeneas in a sandbox), and require the committed translations (before any build)"
   AREL_DIR=$TOOLS/aeneas-$AREL
   if [ ! -x "$AREL_DIR/aeneas" ]; then
     fetch "https://github.com/AeneasVerif/aeneas/releases/download/$AREL/aeneas-linux-x86_64.tar.gz" "$(tpin FORMAL_AENEAS_LINUX_AMD64_SHA256)" "$TOOLS/aeneas.tar.gz"
@@ -85,7 +86,7 @@ if [ "$PART" = proof ]; then
   # The translation is made in a folder of its own and only compared: nothing it makes is copied into formal/, and nothing of what it ran is trusted.
   FRESH=$(mktemp -d)
   ./translate.sh "$AREL_DIR" "$FRESH"
-  for t in OstiaMldsa OstiaSelect; do
+  for t in OstiaMldsa OstiaSelect OstiaFramesProved; do
     for f in Types Funs; do
       { [ -f "$FRESH/$t/$f.lean" ] && [ ! -L "$FRESH/$t/$f.lean" ]; } || { echo "FAIL: the translation made no regular file $t/$f.lean" >&2; exit 1; }
       diff -u "$t/$f.lean" "$FRESH/$t/$f.lean" || { echo "FAIL: the committed $t/$f.lean is not what the pinned tools make" >&2; exit 1; }
@@ -99,7 +100,7 @@ lake exe cache get
 
 if [ "$PART" = vectors ]; then
   echo "== build the four specs (no proof)"
-  lake build OstiaMldsa.Spec OstiaSelect.Spec OstiaValidator.Spec OstiaChain.Spec
+  lake build OstiaMldsa.Spec OstiaSelect.Spec OstiaValidator.Spec OstiaChain.Spec OstiaFramesProved.Spec
   echo "== vectors"
   lake env lean --run OstiaMldsa/Vectors.lean check "$ROOT/guest/mldsa/vectors/mldsa.json"
   lake env lean --run OstiaMldsa/Vectors.lean edges | cmp - "$ROOT/guest/mldsa/vectors/mldsa-edges.json" || { echo "FAIL: vectors/mldsa-edges.json is not what the spec makes" >&2; exit 1; }

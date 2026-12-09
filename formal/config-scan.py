@@ -10,6 +10,9 @@ run, so the proved files must hold none of it: no conditional compilation (cfg, 
 debug_assert*), the target (target_*, size_of, align_of, offset_of, native byte order, inline assembly, feature detection), the build environment (env!,
 option_env!, file!, line!, column!, module_path!) or another file (include*!), and no catching of a panic (the node unwinds, the guest does not).
 
+A file of guest/frames-proved/ (the crate that holds only the proved files) is also refused when it has a `macro_rules`, an array length that is not an integer literal,
+a const generic parameter or a block as a generic argument.
+
 Scope: this reads the one file it is given. It does not read the other files that are compiled together with it in the builds that run it, and it does not
 translate for another target; those are outside what the check covers today (formal/README.md).
 
@@ -46,6 +49,45 @@ RAW = re.compile(
 
 class Refuse(Exception):
     pass
+
+
+# The crate of guest/frames-proved/ is proved as a crate of its own that holds only the proved files: its files must also be written so that what the
+# type checker computes is not left to the translation. Array lengths are integer literals, no const generic parameter or argument is a computed
+# expression, and there is no macro_rules (a macro the translation expands is code the reader does not see).
+STRICT_PREFIX = "guest/frames-proved/"
+INT = re.compile(r"^[0-9][0-9_]*(u8|u16|u32|u64|u128|usize)?$")
+
+
+def strict(toks, name):
+    """The refusals of the proved crate's files: macro_rules, an array length that is not an integer literal, a const generic parameter or a block as a generic argument."""
+    bad = []
+    stack = []  # the open brackets: (bracket, line)
+    for i, (tok, ln, _) in enumerate(toks):
+        if tok == "macro_rules":
+            bad.append(f"{name}:{ln}: `macro_rules` is not allowed in the proved crate: the translation expands macros the reader does not see")
+        if tok in ("(", "[", "{"):
+            stack.append(tok)
+        elif tok in (")", "]", "}") and stack:
+            stack.pop()
+        if tok == ";" and stack and stack[-1] == "[":
+            j, depth, parts = i + 1, 0, []
+            while j < len(toks):
+                t = toks[j][0]
+                if t in ("(", "[", "{"):
+                    depth += 1
+                elif t in (")", "]", "}"):
+                    if depth == 0:
+                        break
+                    depth -= 1
+                parts.append(t)
+                j += 1
+            if len(parts) != 1 or not INT.match(parts[0]):
+                bad.append(f"{name}:{ln}: an array length must be an integer literal, not `{' '.join(parts)}`")
+        if tok == "const" and i + 2 < len(toks) and toks[i + 2][0] == ":" and toks[i + 1][0] not in ("fn", "unsafe", "extern") and i > 0 and toks[i - 1][0] in ("<", ","):
+            bad.append(f"{name}:{ln}: a const generic parameter is not allowed in the proved crate: the type checker computes what it is used for")
+        if tok == "<" and i + 1 < len(toks) and toks[i + 1][0] == "{":
+            bad.append(f"{name}:{ln}: a block as a generic argument is not allowed in the proved crate: the type checker computes it")
+    return bad
 
 
 def lex(src):
@@ -149,6 +191,7 @@ def lex(src):
             j = i
             while j < n and (is_cont(src[j])):
                 j += 1
+            out.append((src[i:j], line, depth))
             i = j
         else:
             if c in "([{":
@@ -210,6 +253,8 @@ def main():
                 excused.add(idx + 1)
                 break
     bad = []
+    if name.startswith(STRICT_PREFIX):
+        bad.extend(strict(toks, name))
     for tok, ln, _ in toks:
         if ln in excused:
             continue

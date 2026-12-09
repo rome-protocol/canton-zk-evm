@@ -3,3 +3,4 @@ import OstiaMldsa.Challenge
 import OstiaSelect.Challenge
 import OstiaValidator.Challenge
 import OstiaChain.Challenge
+import OstiaFramesProved.Challenge

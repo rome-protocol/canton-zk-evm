@@ -35,7 +35,7 @@ jobs:
           # Without a usable base (a new branch, a base that cannot be fetched) the proof runs.
           run=true
           if [[ $BASE =~ ^[0-9a-f]{40}$ && ! $BASE =~ ^0+$ ]] && git fetch --no-tags --depth=1 origin "$BASE"; then
-            if git diff --name-only "$BASE" HEAD | grep -qE '^(formal/|guest/mldsa/|sidecar/src/select\.rs$|sidecar/vectors/|daml/vectors/|daml/test/src/Zk/ChainModelVectors\.daml$|accounts/src/PqValidator\.sol$|accounts/test/vectors/|PINS$|\.github/workflows/formal\.yml$)'; then
+            if git diff --name-only "$BASE" HEAD | grep -qE '^(formal/|guest/mldsa/|guest/frames-proved/|guest/frames/vectors/|sidecar/src/select\.rs$|sidecar/vectors/|daml/vectors/|daml/test/src/Zk/ChainModelVectors\.daml$|accounts/src/PqValidator\.sol$|accounts/test/vectors/|PINS$|\.github/workflows/formal\.yml$)'; then
               echo "the change touches the proofs"
             else
               echo "the change does not touch the proofs: skipped"

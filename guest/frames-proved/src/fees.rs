@@ -167,8 +167,8 @@ pub fn is_dead(nonce: u64, balance: &U256, has_code: bool) -> bool {
 
 /// The new-account charge of a frame with value: `NEW_ACCOUNT_GAS` if the value is above 0 and
 /// the resolved target is dead, else 0.
-pub fn value_charge(value: &U256, target_dead: bool) -> u64 {
-    if !value.is_zero() && target_dead {
+pub fn value_charge(value: &U256, dead: bool) -> u64 {
+    if !value.is_zero() && dead {
         NEW_ACCOUNT_GAS
     } else {
         0

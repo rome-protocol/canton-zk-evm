@@ -6,6 +6,14 @@ formal/OstiaChain/Challenge.lean
 formal/OstiaChain/Proofs.lean
 formal/OstiaChain/Spec.lean
 formal/OstiaChain/Vectors.lean
+formal/OstiaFramesProved.lean
+formal/OstiaFramesProved/Challenge.lean
+formal/OstiaFramesProved/Funs.lean
+formal/OstiaFramesProved/FunsExternal.lean
+formal/OstiaFramesProved/Proofs.lean
+formal/OstiaFramesProved/SOURCE
+formal/OstiaFramesProved/Spec.lean
+formal/OstiaFramesProved/Types.lean
 formal/OstiaMldsa.lean
 formal/OstiaMldsa/Challenge.lean
 formal/OstiaMldsa/Funs.lean

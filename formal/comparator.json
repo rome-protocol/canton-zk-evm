@@ -58,7 +58,12 @@
     "OstiaChain.checkpoint_iff",
     "OstiaChain.checkpoint_needs_link",
     "OstiaChain.checkpoint_binds",
-    "OstiaChain.window_complete"
+    "OstiaChain.window_complete",
+    "ostia_frames_proved.u256_less_than",
+    "ostia_frames_proved.u256_at_least",
+    "ostia_frames_proved.u256_checked_add",
+    "ostia_frames_proved.u256_checked_sub",
+    "ostia_frames_proved.u256_checked_mul_u64"
   ],
   "permitted_axioms": ["propext", "Classical.choice", "Quot.sound"]
 }
