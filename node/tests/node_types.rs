@@ -49,6 +49,8 @@ fn type_2() -> OstiaTx {
 
 fn block_of(txs: Vec<OstiaTx>) -> SealedBlock<OstiaBlock> {
     let header = Header {
+        transactions_root: alloy_consensus::proofs::calculate_transaction_root(&txs),
+        ommers_hash: alloy_consensus::EMPTY_OMMER_ROOT_HASH,
         number: 1,
         timestamp: BLOCK_TIME,
         gas_limit: 30_000_000,
@@ -196,7 +198,7 @@ fn the_rpc_shows_a_frame_receipt_by_payer_and_frame_receipts() {
     let json = serde_json::to_value(&rpc).unwrap();
     assert_eq!(json["type"], "0x6");
     assert_eq!(json["payer"], serde_json::json!(SENDER));
-    assert_eq!(json["cumulativeGasUsed"], "0x37d48");
+    assert_eq!(json["cumulativeGasUsed"], "0x37e88");
     assert_eq!(json["status"], "0x1", "no frame failed");
     assert_eq!(json["frameReceipts"][0]["gasUsed"]["execution"], "0x102fc");
     assert_eq!(json["frameReceipts"][1]["status"], "0x2");
