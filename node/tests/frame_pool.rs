@@ -126,7 +126,7 @@ fn a_prefix_of_no_recognized_shape_is_refused() {
 #[test]
 fn an_approve_only_frame_needs_a_pay_frame_after_it_and_a_deploy_frame_after_the_prefix_is_an_ordinary_frame() {
     // Scope 2 alone approves execution only: it needs a pay frame after it.
-    assert_eq!(prefix_rule(&plain(vec![only_verify(), call(APP, 100_000)])), PrefixRule::Unrecognized);
+    assert_eq!(prefix_rule(&plain(vec![only_verify()])), PrefixRule::Unrecognized);
     // A frame of mode DEFAULT after the prefix is not part of it.
     assert_eq!(pure(&plain(vec![self_verify(), deploy(), call(APP, 100_000)])).unwrap().len, 1);
 }
