@@ -4,10 +4,10 @@ on:
   workflow_dispatch:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths: [".github/actions/pinned-images/**", "demo/**", "apps/otc/**", "apps/twin/**", "gateway/**", "tests/demo_*", "tests/test_demo_*", "network/**", "daml/**", "daml-seat/**", "builder/**", "sidecar/**", "verifier/**", "mpt/**", "fold/**", "explorer/**", "prover/fixtures/**", "node/**", "guest/**", "prover/make-input/**", "prover/make-input.sh", "prover/guest-env.sh", "prover/common.sh", "prover/zisk-artifacts.sh", "PINS", "tests/FOUNDRY", ".github/workflows/demo.yml"]
+    paths: [".github/actions/pinned-images/**", "demo/**", "apps/otc/**", "apps/twin/**", "gateway/**", "tests/demo_*", "tests/test_demo_*", "network/**", "daml/**", "daml-seat/**", "builder/**", "sidecar/**", "verifier/**", "mpt/**", "fold/**", "explorer/**", "prover/fixtures/**", "node/**", "guest/**", "prover/make-input/**", "prover/make-input.sh", "prover/check-make-input-lock.sh", "prover/guest-env.sh", "prover/common.sh", "prover/zisk-artifacts.sh", "PINS", "tests/FOUNDRY", ".github/workflows/demo.yml"]
   push:
     branches: [main]
-    paths: [".github/actions/pinned-images/**", "demo/**", "apps/otc/**", "apps/twin/**", "gateway/**", "tests/demo_*", "tests/test_demo_*", "network/**", "daml/**", "daml-seat/**", "builder/**", "sidecar/**", "verifier/**", "mpt/**", "fold/**", "explorer/**", "prover/fixtures/**", "node/**", "guest/**", "prover/make-input/**", "prover/make-input.sh", "prover/guest-env.sh", "prover/common.sh", "prover/zisk-artifacts.sh", "PINS", "tests/FOUNDRY", ".github/workflows/demo.yml"]
+    paths: [".github/actions/pinned-images/**", "demo/**", "apps/otc/**", "apps/twin/**", "gateway/**", "tests/demo_*", "tests/test_demo_*", "network/**", "daml/**", "daml-seat/**", "builder/**", "sidecar/**", "verifier/**", "mpt/**", "fold/**", "explorer/**", "prover/fixtures/**", "node/**", "guest/**", "prover/make-input/**", "prover/make-input.sh", "prover/check-make-input-lock.sh", "prover/guest-env.sh", "prover/common.sh", "prover/zisk-artifacts.sh", "PINS", "tests/FOUNDRY", ".github/workflows/demo.yml"]
 
 permissions:
   contents: read

@@ -3,10 +3,10 @@ name: builder
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths: ["builder/**", "explorer/test/fixtures/frames/**", "fold/vectors/**", "network/**", "PINS", "prover/make-block.py", "gateway/Gateway.sol", "sidecar/tests/fixtures/block.json", "demo/requirements.txt", ".github/actions/pinned-images/**", ".github/workflows/builder.yml"]
+    paths: ["builder/**", "explorer/test/fixtures/frames/**", "fold/vectors/**", "network/**", "PINS", "prover/make-block.py", "prover/make-input.sh", "prover/check-make-input-lock.sh", "prover/common.sh", "prover/make-input/Cargo.toml", "prover/make-input/Cargo.lock", "guest/bin/guests/stateless-validator-reth/Cargo.lock", "gateway/Gateway.sol", "sidecar/tests/fixtures/block.json", "demo/requirements.txt", ".github/actions/pinned-images/**", ".github/workflows/builder.yml"]
   push:
     branches: [main]
-    paths: ["builder/**", "explorer/test/fixtures/frames/**", "fold/vectors/**", "network/**", "PINS", "prover/make-block.py", "gateway/Gateway.sol", "sidecar/tests/fixtures/block.json", "demo/requirements.txt", ".github/actions/pinned-images/**", ".github/workflows/builder.yml"]
+    paths: ["builder/**", "explorer/test/fixtures/frames/**", "fold/vectors/**", "network/**", "PINS", "prover/make-block.py", "prover/make-input.sh", "prover/check-make-input-lock.sh", "prover/common.sh", "prover/make-input/Cargo.toml", "prover/make-input/Cargo.lock", "guest/bin/guests/stateless-validator-reth/Cargo.lock", "gateway/Gateway.sol", "sidecar/tests/fixtures/block.json", "demo/requirements.txt", ".github/actions/pinned-images/**", ".github/workflows/builder.yml"]
 
 permissions:
   contents: read
