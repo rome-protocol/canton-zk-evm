@@ -40,3 +40,10 @@ condition = "AND"
 paths = ['''(^|/)Cargo\.lock$''']
 regexTarget = "line"
 regexes = ['''^\n? "libcrux-secrets",\n "libcrux-[a-z0-9-]+",$''']
+
+[[allowlists]]
+description = "The key field of the verifier cases in the frame rules' model vectors: 32 bytes of a fixed test pattern (the test keccak of a test proof), not a secret. The whole field is pinned, so another value in this file still fails"
+condition = "AND"
+paths = ['''guest/frames/vectors/frames-model\.json''']
+regexTarget = "line"
+regexes = ['''"key":"[0-9a-f]{64}","msg":"[0-9a-f]{64}"''']
