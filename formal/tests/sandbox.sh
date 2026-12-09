@@ -322,6 +322,20 @@ scanp const-generic-literal-argument accept '    let s: &[u8] = &[0u8; 8]; let _
 scanp const-item-tuple-of-array accept '    const Z: U256 = U256([0, 0, 0, 0]);'
 scanp const-item-literal-with-suffix accept '    const K: u64 = 12_000u64;'
 scanp comparison-with-constant accept '    let _b = claim_len(1) < MAX_FRAMES; let _d = MAX_FRAMES > claim_len(2);'
+# a const item holds an integer literal, or the constructor of its own type over an array of integer literals, and no call: a const fn call computes (the type checker runs it), and a one-letter or letter-and-digit name is as much a constant as LEN
+scanp const-item-fn-call refuse '    const fn w(_x: u8) -> usize { (usize::BITS / 8) as usize } const N: usize = w(0);'
+scanp const-generic-fn-call-bypass refuse '    const fn w(_x: u8) -> usize { (usize::BITS / 8) as usize } const N: usize = w(0); let s: &[u8] = &[0u8; 8]; let _c = s.first_chunk::<N>();'
+scanp const-item-call-over-array refuse '    const fn w(_x: [u64; 4]) -> U256 { U256([1, 1, 1, 1]) } const Z: U256 = w([0, 0, 0, 0]);'
+scanp const-item-constructor-with-call refuse '    const fn w(_x: u8) -> u64 { 7 } const Z: U256 = U256([w(0), 0, 0, 0]);'
+scanp const-item-other-constructor refuse '    const Z: U256 = V([0, 0, 0, 0]);'
+scanp const-item-two-arguments refuse '    const Z: U256 = U256([0, 0, 0, 0], [0]);'
+scanp const-generic-one-letter-name refuse '    const N: usize = 4; let s: &[u8] = &[0u8; 8]; let _c = s.first_chunk::<N>();'
+scanp const-generic-letter-digit-name refuse '    const L8: usize = 4; let s: &[u8] = &[0u8; 8]; let _c = s.first_chunk::<L8>();'
+scanp const-generic-name-in-type refuse '    const K: usize = 4; let _o: Option<K> = None;'
+scanp const-item-tuple-of-array-multiline accept '    const Z: U256 = U256([
+        0, 0, 0, 0,
+    ]);'
+scanp type-argument-named-like-no-const accept '    const K: usize = 4; let _o = Option::<u8>::None; let _p = K;'
 # the same rules are not the rules of the other two proved files (guest/mldsa has array lengths that are constants)
 scan offset-of-nested refuse '    let _ = core::mem::offset_of!(W, a.b);'
 scan asm refuse '    core::arch::asm!("nop");'
