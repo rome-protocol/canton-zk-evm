@@ -8,7 +8,7 @@
 # each with no features, in the dev profile, for the host. The node, the sidecar and the guest build them in others (ostia-mldsa with the feature `config`, which adds src/config.rs to the
 # crate, the release profile, the guest for riscv64, the explorer's browser module for wasm32). Before anything is fetched formal/config-scan.py refuses code in the three proved files that is written to
 # mean something else in another configuration (cfg, cfg_attr, cfg!, debug_assert*, env!, option_env!, include*!, file!, module_path!, target-dependent names, catching a panic), except the pinned lines of
-# formal/CONFIG; both are in formal/TRUSTED. The check covers those two files in that one configuration. It does not cover the other files compiled with them in the builds that run them, or targets other
+# formal/CONFIG; both are in formal/TRUSTED. The check covers those three files in that one configuration. It does not cover the other files compiled with them in the builds that run them, or targets other
 # than the host (the guest's riscv64 build and the browser module's wasm32 build among them). formal/README.md, "What the translation is of", says it in full.
 # Charon runs cargo, and cargo runs code: the build script of the crate (build.rs, or the file a `build = "..."` of Cargo.toml names), the build scripts and procedural macros of
 # the crate's dependencies, a program named in .cargo/config.toml. Code that a pull request controls must not run, so no file of the pull request reaches cargo but the pinned ones:
@@ -32,7 +32,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 # shellcheck source=/dev/null
 . "$ROOT/formal/sandbox.sh"
 fail() { echo "FAIL: $*" >&2; exit 1; }
-[ $# -ge 2 ] || { echo "usage: formal/translate.sh <aeneas bundle folder> <output folder> [mldsa|select ...]" >&2; exit 64; }
+[ $# -ge 2 ] || { echo "usage: formal/translate.sh <aeneas bundle folder> <output folder> [mldsa|select|fold ...]" >&2; exit 64; }
 A=$(cd "$1" && pwd -P)
 OUT=$(cd "$2" && pwd -P)
 shift 2
@@ -41,7 +41,7 @@ TC=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$A/rust-toolchain")
 [ -n "$TC" ] || fail "$A/rust-toolchain names no channel"
 command -v "${COMPARATOR_BWRAP:-bwrap}" > /dev/null || fail "bwrap (bubblewrap) is needed: the translation runs the build scripts of the crates' dependencies, and runs them in a sandbox"
 command -v cargo > /dev/null || fail "cargo is needed"
-command -v python3 > /dev/null || fail "python3 is needed: formal/config-scan.py reads the two proved files before anything is fetched"
+command -v python3 > /dev/null || fail "python3 is needed: formal/config-scan.py reads the three proved files before anything is fetched"
 for t in "$@"; do case $t in mldsa | select | fold) ;; *) echo "unknown target $t" >&2; exit 64 ;; esac; done
 
 W=$(mktemp -d)

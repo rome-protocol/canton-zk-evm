@@ -3,19 +3,19 @@
 # anything is installed and before the first Lake call: guard.sh requires formal/ to hold the files of formal/FILES and nothing else (no lakefile.lean, no
 # .lake, no symbolic link, no .cargo/config.toml, translations that name the proved source), then TRUSTED, the SOURCE files and the CIRCOM file are checked, then the pinned
 # tools are installed.
-#   formal/check.sh proof    translates guest/mldsa and sidecar/src/select.rs again (formal/translate.sh: formal/config-scan.py refuses code in the two proved files that means
+#   formal/check.sh proof    translates guest/mldsa, sidecar/src/select.rs and fold/acc/src/lib.rs again (formal/translate.sh: formal/config-scan.py refuses code in the three proved files that means
 #                            something else in a build configuration other than the one translated, then a fresh copy of each crate made of its pinned files only, the
 #                            locked packages fetched, then Charon and Aeneas each in a sandbox of its own, because cargo runs the build scripts and procedural macros
-#                            of the crate's dependencies) and requires the committed translations (Types.lean and Funs.lean of both targets) byte for byte, so that
+#                            of the crate's dependencies) and requires the committed translations (Types.lean and Funs.lean of the three targets) byte for byte, so that
 #                            what the build of Challenge compiles is the translation of the pinned Rust; then fetches
 #                            Mathlib's build cache and judges the proofs with `lake comparator` (comparator.json: every theorem of Challenge.lean is proven
-#                            in Solution.lean (the four targets: the ML-DSA core, the key choice, the validator model, the Daml chain model) with the same statement as a kernel term, on no axiom but propext, Classical.choice and Quot.sound, and accepted
+#                            in Solution.lean (the five targets: the ML-DSA core, the key choice, the validator model, the Daml chain model, the fold) with the same statement as a kernel term, on no axiom but propext, Classical.choice and Quot.sound, and accepted
 #                            by Lean's kernel and the five other checkers the release bundles: --paranoid). Nothing of Proofs.lean is built or loaded
 #                            before that verdict, and then only inside the comparator's sandbox. After it: runs the checkers' tests (tests/guard.sh,
 #                            tests/attacks.sh, tests/sandbox.sh). Needs bwrap (bubblewrap) on PATH or in COMPARATOR_BWRAP, with user namespaces allowed.
-#   formal/check.sh vectors  builds the four specs (no proof), checks guest/mldsa/vectors/mldsa.json against the spec and writes
+#   formal/check.sh vectors  builds the five specs (no proof), checks guest/mldsa/vectors/mldsa.json against the spec and writes
 #                            guest/mldsa/vectors/mldsa-edges.json, sidecar/vectors/select.json, accounts/test/vectors/validator-authority.json,
-#                            daml/vectors/zk-chain-v1.json and daml/test/src/Zk/ChainModelVectors.daml again, which must be the committed ones, and checks
+#                            daml/vectors/zk-chain-v1.json, daml/test/src/Zk/ChainModelVectors.daml and fold/vectors/acc-lean.json again, which must be the committed ones, and checks
 #                            daml/vectors/hash-chain-v1.json against the chain model. It builds and runs files outside TRUSTED (the translation, Vectors.lean)
 #                            and gives no verdict on the proofs.
 # This script, guard.sh, translate.sh, sandbox.sh, config-scan.py, CONFIG, TRANSLATOR, the crate files of the translation, tests/attacks.sh, tests/guard.sh, tests/sandbox.sh and
@@ -100,7 +100,7 @@ echo "== fetch Mathlib's build cache"
 lake exe cache get
 
 if [ "$PART" = vectors ]; then
-  echo "== build the four specs (no proof)"
+  echo "== build the five specs (no proof)"
   lake build OstiaMldsa.Spec OstiaSelect.Spec OstiaValidator.Spec OstiaChain.Spec OstiaFold.Spec
   echo "== vectors"
   lake env lean --run OstiaMldsa/Vectors.lean check "$ROOT/guest/mldsa/vectors/mldsa.json"

@@ -13,6 +13,7 @@
 #   CargoConfig     a tracked .cargo/config.toml in guest/mldsa or fold/acc, a tracked .cargo/config at the repository root (cargo reads both when Charon runs it), and a
 #                   present one that git does not track
 #   SourceFile      a translation whose Source: comments name another file than the proved one, and a SOURCE file that names another path
+#   CircomFile      formal/OstiaFold/CIRCOM with a line dropped or pointing at another file than the two circom templates
 #   WrapperSwap     formal/select-crate/src/lib.rs pointing at a frozen copy of select.rs, the translation made again from it, TRUSTED made again: refused by the
 #                   Source: comments; and the same without making TRUSTED again: refused as a changed trusted file
 #   PinnedFile      each of the files of the translation (the select crate's lib.rs, Cargo.toml and Cargo.lock, the Cargo.toml and Cargo.lock of guest/mldsa and of fold/acc, TRANSLATOR,
@@ -141,6 +142,14 @@ refused SourceFile yes "not the proved file"
 fresh
 sed 's#  sidecar/src/select.rs#  sidecar/src/select_proved.rs#' formal/OstiaSelect/SOURCE > "$scratch/repo/formal/OstiaSelect/SOURCE"
 refused SourceNamesAnotherPath yes "formal/OstiaSelect/SOURCE must name sidecar/src/select.rs"
+
+fresh
+sed 's#  fold/circuits/aggregate.circom#  fold/circuits/aggregate_proved.circom#' formal/OstiaFold/CIRCOM > "$scratch/repo/formal/OstiaFold/CIRCOM"
+refused CircomNamesAnotherPath yes "formal/OstiaFold/CIRCOM must name exactly fold/circuits/normalize.circom and fold/circuits/aggregate.circom"
+
+fresh
+head -n 1 formal/OstiaFold/CIRCOM > "$scratch/repo/formal/OstiaFold/CIRCOM"
+refused CircomDropsALine yes "formal/OstiaFold/CIRCOM must name exactly"
 
 # The wrapper swap: lib.rs points at a frozen copy of select.rs, which is then changed; the translation is made again from it (its Source: comments name the copy),
 # and TRUSTED is made again. A changed trusted file is visible in the diff, so this is the attacker's best case; the Source: comments refuse it.

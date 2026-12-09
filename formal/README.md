@@ -400,8 +400,8 @@ window of block hashes and every outputs:
    unless the premises about the inputs of the two windows' steps fail. The collision resistance is a premise about those inputs and no others: `NoCollision H A B` says that no two different inputs, one of `A` and one of
    `B`, have the same hash in the field, where `A` and `B` are the 68-element inputs that the two windows' steps actually hash (`Spec.stepInputs`), and `NoZeroPreimage` says that none of them hashes to `ACC_0`
    (the count is bound through that: two windows of different lengths with one accumulator would give an input that hashes to `ACC_0`, `fold/SPEC.md` section 6). It is not injectivity of the hash, which no hash of four
-   words has, and it is not "there is no collision", which is false of every hash with 256-bit outputs: `acc_injective` is vacuously true of neither, and for the same window twice both premises hold of any hash that is
-   not constant on its inputs.
+   words has, and it is not "there is no collision", which is false of every hash with 256-bit outputs: `acc_injective` is vacuously true of neither. For the same window twice both premises hold of any hash that is injective in the field on the hashed inputs and sends none of them to `ACC_0`; for
+   BLAKE3, a failure of either would name a collision of two of those inputs or a preimage of `ACC_0`.
 5. **F1a, what `check_window` accepts**: it returns what `Spec.checkWindow` says, the six checks in order with the refusal of the first that fails (`check_window_spec`), and it accepts if and only if the outputs
    equal the fold of exactly that window under the pinned keys, in the field: at least two blocks, every output after the layout zero, the program key and the root the keys given, the count the number of blocks, the first
    accumulator `ACC_0` and the last the window's accumulator (`check_window_accepts`, `Spec.Accepts`).
@@ -415,7 +415,7 @@ window of block hashes and every outputs:
    inputs, the constants `PROGRAM_VK` and `ROOT_C`, the four constraints of each kind, the 17 outputs and the sum in the field). For every inputs that are field elements they compute what the Rust reference computes
    (`circom_normalize`, `circom_aggregate`). A change to either circom file fails `tests/static.sh` until the transcription is read against it and `OstiaFold/CIRCOM` is made again. The same functions write the vectors:
    `OstiaFold/Vectors.lean` makes `fold/vectors/acc-lean.json` from the spec and the transcription, with a BLAKE3 of its own, and `fold/tests/lean_vectors.rs` replays it against the code over ZisK's BLAKE3: the 13
-   inputs that `fold/tests/circuit_check.sh` runs through the circuit's hash (the replay requires them to be the ones of `fold/tests/circuit.rs`), the leaf slots, windows of 0 to 8 blocks, `normalize` on those inputs
+   inputs that `fold/tests/circuit_check.sh` runs through the circuit's hash (both tests build them with one function, `circuit_inputs` in `fold/tests/common/mod.rs`, and the replay requires the file's cases to be those), the leaf slots, windows of 0 to 8 blocks, `normalize` on those inputs
    and on an accumulator written with a value at or above `p`, 20 joins and refusals of `aggregate` (every word of the keys, values moved by `p`, a count that wraps) and 22 cases of `check_window`.
 
 What is **not** proven here, and what the work found:
@@ -423,6 +423,8 @@ What is **not** proven here, and what the work found:
 - The hash. `zk-fold`'s BLAKE3 (`Blake3_8::linear_hash` of ZisK's fields crate) is not translated: the theorems are about every family that returns, and `fold/tests/family.rs` and `fold/tests/vectors.rs` check that it is the
   definition of `fold/SPEC.md` section 5. The step's input is proven to be 68 canonical elements; that BLAKE3 returns for them is the premise `Spec.Computes`.
 - `key_words`, `key_bytes` and `prefixes` (they stay in `zk-fold`), the plan of the folds (`fold/src/plan.rs`), the CLI, and the recurser's own checks.
+- `Spec.Circom.normalizePublics` reads `LinearHash(68, 2, 1)`, the hash the circuit's `normalize` template calls, as the family's `H`. Nothing proves this: `fold/tests/circuit_check.sh` tests it on 13 inputs, and
+  `circom_normalize` rests on it.
 - That the circuit's templates are what `ZisK`'s recurser runs: `OstiaFold/Spec.lean` transcribes the two circom files, a reviewer reads the transcription against them, and `fold/tests/recurser.rs` and the real
   folds test the circuit itself.
 - `check_window` takes `block_hashes.len() as u64`; on a platform where a slice could hold `p` or more elements the count could not match, so a window of that size is never accepted (`Spec.Accepts` asks the count below `p`).
@@ -501,11 +503,11 @@ A reviewer reads the statements and what they use, never the proofs. What a revi
   it also refuses any file, directory or link present in `formal/` that git does not track, and any `formal/.lake` (a fresh checkout has none; run
   `FORMAL_CLEAN=1 formal/check.sh` again after an earlier run, which removes `formal/.lake` and `formal/select-crate/target` first).
   `guard.sh` also refuses, in both modes:
-  - a **`.cargo/config.toml`** (or `.cargo/config`) in `guest/mldsa`, `guest`, `formal/select-crate`, `formal` or the repository root, the folders cargo would read
+  - a **`.cargo/config.toml`** (or `.cargo/config`) in `guest/mldsa`, `guest`, `formal/select-crate`, `fold/acc`, `fold`, `formal` or the repository root, the folders cargo would read
     it from if it ran in them (it can name a rustc wrapper, a linker or a runner, or replace the registry); `translate.sh` does not copy one, so none reaches cargo either way;
   - a translation that names another file than the proved one: every `Source:` comment in `Types.lean` and `Funs.lean` of a target that is about the crate
-    itself must name `src/lib.rs` (`OstiaMldsa`) or `src/../../../sidecar/src/select.rs` (`OstiaSelect`), and the others only the Rust standard library
-    (`/rustc/library/...`) and `libcrux-ml-dsa` 0.0.12; each `SOURCE` file must name `guest/mldsa/src/lib.rs` or `sidecar/src/select.rs`. So a crate wrapper
+    itself must name `src/lib.rs` (`OstiaMldsa` and `OstiaFold`) or `src/../../../sidecar/src/select.rs` (`OstiaSelect`), and the others only the Rust standard library
+    (`/rustc/library/...`) and `libcrux-ml-dsa` 0.0.12; each `SOURCE` file must name `guest/mldsa/src/lib.rs`, `sidecar/src/select.rs` or `fold/acc/src/lib.rs`, and `OstiaFold/CIRCOM` must name exactly `fold/circuits/normalize.circom` and `fold/circuits/aggregate.circom`. So a crate wrapper
     that points at a frozen copy of the file shows in the comments, even where a translation was made again from it and `TRUSTED` with it. The comments do not show a
     `Cargo.toml` that names a build script or turns on a feature: those are kept out by `translate.sh`, which copies each crate's `Cargo.toml` only if it is the file `TRUSTED` pins (below).
 
@@ -560,7 +562,7 @@ as a crate of `formal/select-crate` made of its pinned files and that file, and 
 the node and the guest build `ostia-mldsa` with the feature `config`, in the release profile, and the guest for riscv64; the sidecar builds `select.rs` in the release profile with its own
 features, as a module among the sidecar's other files, and the explorer's browser module builds it for wasm32; `zk-fold-acc` is built as a dependency of `zk-fold` (the sidecar and the explorer's browser module link that one), in the release profile and for wasm32, with no other file in its crate. A `#[cfg(feature = "config")]` branch in `verify`, a `#[cfg(not(debug_assertions))]` or a `#[cfg(target_arch = "riscv64")]` one, a `cfg!`, a `debug_assert!`, an `env!` or an `include_str!` is invisible
 to the translation and yet changes what the builds do, and the committed translation would still match byte for byte. So before anything is fetched or run, `translate.sh` runs `config-scan.py` (pinned in `TRUSTED`) on the copy of
-`guest/mldsa/src/lib.rs` and of `sidecar/src/select.rs` and refuses code that means something else in another configuration: the conditional compilation attributes and macros (`cfg`, `cfg_attr`, `cfg!`, `cfg_select!`), the
+`guest/mldsa/src/lib.rs`, of `sidecar/src/select.rs` and of `fold/acc/src/lib.rs` and refuses code that means something else in another configuration: the conditional compilation attributes and macros (`cfg`, `cfg_attr`, `cfg!`, `cfg_select!`), the
 profile (`debug_assertions`, `debug_assert*!`, overflow checks), the target (`target_*`, `size_of`, `align_of`, `offset_of`, native byte order, inline assembly, feature detection), the build environment (`env!`, `option_env!`, `file!`,
 `line!`, `column!`, `module_path!`), other files (`include*!`), and catching a panic (the node unwinds, the guest does not). It reads Rust tokens, as the compiler does (comments, strings and character literals are skipped, raw
 identifiers are read as the names they spell), refuses the names wherever they stand (so `use core::env as e` is refused as well as `env!`), and also reads the raw text for the same names. The only lines it excuses are the ones
@@ -708,16 +710,16 @@ the node and guest workflows and the guest's test check them, so no test replays
 
 `formal/check.sh` (Linux x86_64, with curl, zstd, git and rustup) does it all, in two parts; CI runs each in a job of its own, on a fresh
 machine (`.github/workflows/formal.yml`). The jobs `proof` and `vectors` run on every pull request and every push to main; a first job
-decides whether the change touches `formal/`, `guest/mldsa/`, `sidecar/src/select.rs`, `sidecar/vectors/`, `daml/vectors/`, `daml/test/src/Zk/ChainModelVectors.daml`, `accounts/src/PqValidator.sol`, `accounts/test/vectors/`, `PINS` or the workflow, and if
+decides whether the change touches `formal/`, `guest/mldsa/`, `sidecar/src/select.rs`, `sidecar/vectors/`, `daml/vectors/`, `daml/test/src/Zk/ChainModelVectors.daml`, `accounts/src/PqValidator.sol`, `accounts/test/vectors/`, `fold/acc/`, `fold/circuits/`, `fold/vectors/acc-lean.json`, `PINS` or the workflow, and if
 not both are skipped, which counts as passed, so both can be required checks.
 
 `formal/check.sh proof` (needs `bwrap`, from the package `bubblewrap`, with user namespaces allowed):
 
 1. requires `formal/` to be the files of `FILES` and nothing else, and the rest `guard.sh clean` requires (above);
-2. checks `TRUSTED`, and that `guest/mldsa/src/lib.rs`, `sidecar/src/select.rs` and `accounts/src/PqValidator.sol` are the files in `OstiaMldsa/SOURCE`, `OstiaSelect/SOURCE` and `OstiaValidator/SOURCE`;
+2. checks `TRUSTED`, and that `guest/mldsa/src/lib.rs`, `sidecar/src/select.rs`, `fold/acc/src/lib.rs` and `accounts/src/PqValidator.sol` are the files in `OstiaMldsa/SOURCE`, `OstiaSelect/SOURCE`, `OstiaFold/SOURCE` and `OstiaValidator/SOURCE`, and that the two circom templates are the files in `OstiaFold/CIRCOM`;
 3. installs Lean 4.36.0, checked by the SHA-256 and the commit in `PINS`;
 4. installs the Aeneas release `nightly-2026.12.07-7d2dc39` (Aeneas `7d2dc39`, the commit `lakefile.toml` requires, bundling Charon 0.1.336 `e24d723`) and the Rust
-   `nightly-2026-11-25` Charon runs on, each checked against `formal/TRANSLATOR` (the bundle by its SHA-256), translates both crates again (`formal/translate.sh`: a fresh
+   `nightly-2026-11-25` Charon runs on, each checked against `formal/TRANSLATOR` (the bundle by its SHA-256), translates the three crates again (`formal/translate.sh`: a fresh
    copy of each made of its pinned files only, the locked packages fetched, then Charon and Aeneas each in a sandbox of its own) and requires each `Types.lean` and
    `Funs.lean` byte for byte, and that the externals Aeneas asks for are exactly the ones each target's external files model;
 5. fetches Mathlib's build cache (the Mathlib commit is the one Aeneas's Lean library pins, in `lake-manifest.json`);
@@ -728,11 +730,11 @@ not both are skipped, which counts as passed, so both can be required checks.
 
 `formal/check.sh vectors` requires the same files, checks `TRUSTED`, the four `SOURCE` files and `CIRCOM`, installs Lean, builds the five specs (no proof) and runs
 `OstiaMldsa/Vectors.lean check`, then writes the edges file, `sidecar/vectors/select.json`, `accounts/test/vectors/validator-authority.json`, `daml/vectors/zk-chain-v1.json`
-and `daml/test/src/Zk/ChainModelVectors.daml` again, each of which must be the committed one, and checks `daml/vectors/hash-chain-v1.json` against the model.
+and `daml/test/src/Zk/ChainModelVectors.daml` again, and `fold/vectors/acc-lean.json`, each of which must be the committed one, and checks `daml/vectors/hash-chain-v1.json` against the model.
 
-`tests/static.sh` checks the pins, the three `SOURCE` files, the hash of the validator vectors, the hash chain vector file and its Daml data and the content of
-the lines of `Chain.daml` that the model reads, without any tool, so a change to `src/lib.rs`, to `select.rs`, to `PqValidator.sol` or to a pinned line of
-`Chain.daml` fails the light CI too (for `PqValidator.sol`: read the model again, then update `SOURCE`). After a change to `src/lib.rs` or `select.rs`: make the translations
+`tests/static.sh` checks the pins, the four `SOURCE` files, the two circom templates (`OstiaFold/CIRCOM`), the hash of the fold's Lean vectors, the manifest of the fold crate, the hash of the validator vectors, the hash chain vector file and its Daml data and the content of
+the lines of `Chain.daml` that the model reads, without any tool, so a change to `src/lib.rs`, to `select.rs`, to `fold/acc/src/lib.rs`, to `PqValidator.sol` or to a pinned line of
+`Chain.daml` fails the light CI too (for `PqValidator.sol`: read the model again, then update `SOURCE`). After a change to `src/lib.rs`, `select.rs` or `fold/acc/src/lib.rs`: make the translations
 again with `OUT=$(mktemp -d); formal/translate.sh <aeneas bundle> "$OUT" && cp -r "$OUT"/Ostia* formal/` (it runs Charon and so cargo only in its sandboxes, from the pinned files),
 fix the proofs, update `SOURCE`. A change to `select.rs` that changes what it decides breaks a proof (checked on a changed `covers`: the proof no longer builds). After a change to the hash chain model or its traces:
 `lake env lean --run OstiaChain/Vectors.lean json > ../daml/vectors/zk-chain-v1.json`, the same with `daml > ../daml/test/src/Zk/ChainModelVectors.daml`, and the file's
@@ -782,3 +784,7 @@ keys, the hash chain, the seats and the log, about 300), spec 170 lines of Lean 
 vector tool 380 (`Vectors.lean`, 459 with comments, of which the SHA-256 is 70), the axiom print-out 21. Daml test 210 lines (`ChainModelTest.daml`) and the generated
 data. No tool translation is involved: `lake build` of the model and the proofs takes under 10 s on a 16-core machine (nothing here uses Mathlib), and the vector tool
 about 2 s, and the Daml test about 2.5 minutes with the rest of the Daml tests.
+
+Fold: against 246 lines of Rust code in `fold/acc/src/lib.rs` (comments and blank lines left out; written in loops and with `[u64; 68]` where the code it came from had iterators, closures and `STEP_INPUT`):
+spec 114 lines (`Spec.lean`, 159 with comments; it holds the transcription of the two circom templates), trusted model 10 (`FunsExternal.lean`, 13 with comments), pinned statements 83 (`Challenge.lean`, 112 with comments), proofs 1,024 (`Proofs.lean`, 1,153 with
+comments), vector tool 198 (`Vectors.lean`, 251 with comments). The translation (`Types.lean`, `Funs.lean`) is 768 lines, made by the tools.

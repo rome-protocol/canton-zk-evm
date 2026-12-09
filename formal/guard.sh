@@ -53,6 +53,9 @@ done
 [ "$(sed 's/^[0-9a-f]*  //' formal/OstiaMldsa/SOURCE)" = guest/mldsa/src/lib.rs ] || fail "formal/OstiaMldsa/SOURCE must name guest/mldsa/src/lib.rs"
 [ "$(sed 's/^[0-9a-f]*  //' formal/OstiaSelect/SOURCE)" = sidecar/src/select.rs ] || fail "formal/OstiaSelect/SOURCE must name sidecar/src/select.rs"
 [ "$(sed 's/^[0-9a-f]*  //' formal/OstiaFold/SOURCE)" = fold/acc/src/lib.rs ] || fail "formal/OstiaFold/SOURCE must name fold/acc/src/lib.rs"
+# The two circom templates Spec.lean transcribes: formal/OstiaFold/CIRCOM names exactly these two files (nothing else pins them, and a change that dropped or re-pointed a line
+# would leave the hash check with nothing to compare).
+[ "$(sed 's/^[0-9a-f]*  //' formal/OstiaFold/CIRCOM)" = "$(printf 'fold/circuits/normalize.circom\nfold/circuits/aggregate.circom')" ] || fail "formal/OstiaFold/CIRCOM must name exactly fold/circuits/normalize.circom and fold/circuits/aggregate.circom, in that order"
 for pair in OstiaMldsa:src/lib.rs OstiaSelect:src/../../../sidecar/src/select.rs OstiaFold:src/lib.rs; do
   for f in Types Funs; do
     file=formal/${pair%%:*}/$f.lean

@@ -4,7 +4,8 @@
 //! proofs are about (and from the Lean transcription of the circuit's two templates, whose outputs the
 //! writer requires to be the spec's), with its own BLAKE3: every case is replayed here against the code
 //! in use, over ZisK's BLAKE3. The cases of `circuit_steps` are the 13 inputs that
-//! `tests/circuit_check.sh` runs through the circuit's hash (`tests/circuit.rs`).
+//! `tests/circuit_check.sh` runs through the circuit's hash (`tests/circuit.rs`): both build them with
+//! `circuit_inputs` of `tests/common/mod.rs`, which is the one definition.
 
 mod common;
 
@@ -87,31 +88,10 @@ fn the_leaf_slots_are_the_spec_s() {
     }
 }
 
-/// The 13 inputs of `tests/circuit.rs`, as that test builds them.
-fn circuit_inputs() -> Vec<(Words, Outputs)> {
-    let f = FIXED;
-    let mut out = Vec::new();
-    let windows: Vec<Vec<[u8; 32]>> = vec![
-        vec![[0u8; 32], [0xffu8; 32], core::array::from_fn(|i| i as u8)],
-        window(8),
-    ];
-    for hs in &windows {
-        let acc = prefixes(f, hs);
-        for (i, h) in hs.iter().enumerate() {
-            out.push((acc[i], leaf_slots(h)));
-        }
-    }
-    let keys = [P - 1, P - 2, 1, 0];
-    let fold = window_outputs(f, &window(5), &keys, &keys).unwrap();
-    out.push(([P - 1; 4], fold));
-    out.push(([1, 2, 3, 4], core::array::from_fn(|i| P - 1 - i as u64)));
-    out
-}
-
 #[test]
 fn the_circuit_check_s_steps_are_the_spec_s_and_the_codes() {
     let cases = list(&file()["circuit_steps"]).clone();
-    let inputs = circuit_inputs();
+    let inputs = circuit_inputs(FIXED);
     assert_eq!(cases.len(), 13);
     assert_eq!(cases.len(), inputs.len());
     for (k, (c, (acc, slots))) in cases.iter().zip(&inputs).enumerate() {
