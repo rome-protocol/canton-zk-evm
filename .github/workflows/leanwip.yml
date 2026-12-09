@@ -1,7 +1,7 @@
 name: leanwip
 on:
   push:
-    branches: [lean-rlp-header-wip]
+    branches: [lean-rlp-header-probe]
 permissions:
   contents: read
 jobs:
