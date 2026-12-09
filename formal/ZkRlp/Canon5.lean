@@ -318,7 +318,8 @@ theorem is_canonical_spec (b : Slice Std.U8) :
         simp only [GoodT, and_true, hseg, show (0#usize).val = 0 from rfl, List.length_nil, Nat.sub_zero]
         constructor
         · rintro ⟨x, hd, hx⟩
-          obtain ⟨_, _, _, hf, _⟩ := hP ⟨x, hd, hx⟩
+          have hlenx : (enc x).length = b.length := by rw [← hx, hBl]
+          have hf : Fits x := fits_of_enc_length x (by omega)
           refine ⟨[x], ?_, by simp [allDepthOk, hd]⟩
           rw [hx]
           have := decs_enc x hf []
