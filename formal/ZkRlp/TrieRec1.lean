@@ -30,17 +30,20 @@ theorem nodeF_ext (kc : List Nat → List Nat) (F d : Nat) (e f : Entry) (es : L
 theorem nodeF_branch (kc : List Nat → List Nat) (F d : Nat) (e f : Entry) (es : List Entry) (h : sharedLen d (e :: f :: es) = 0) :
     nodeF kc (F + 1) d (e :: f :: es) =
       encList ((List.range 16).flatMap (slotOf kc F d (e :: f :: es)) ++ enc (.str (valueAt d (e :: f :: es)))) := by
-  simp [nodeF, h, slotOf]
+  simp [nodeF, h]
+  rfl
 
 def agreeK (KF : Nat → List Nat) (L : List Nat) (e0 d j : Nat) : Bool :=
   L.all (fun x => (KF x)[d + j]? == (KF e0)[d + j]?)
 
 theorem sharedLen_Ents (KF VF : Nat → List Nat) (e0 : Nat) (rest : List Nat) (d : Nat) :
     sharedLen d (Ents KF VF (e0 :: rest)) = run (agreeK KF (e0 :: rest) e0 d) ((KF e0).length - d) 0 := by
+  have hk : agreeK KF (e0 :: rest) e0 d = fun j => rest.all fun x => (KF x)[d + j]? == (KF e0)[d + j]? := by
+    funext j; simp [agreeK]
+  rw [hk]
   simp only [Ents, List.map_cons]
   rw [sharedLen_eq_run]
-  simp [agreeK, List.all_map, Function.comp_def, List.getElem?_drop]
-  rfl
+  simp [List.all_map, Function.comp_def, List.getElem?_drop]
 
 theorem length_packNibbles (l : List Nat) : (packNibbles l).length ≤ l.length := by
   induction l using packNibbles.induct with
@@ -48,12 +51,18 @@ theorem length_packNibbles (l : List Nat) : (packNibbles l).length ≤ l.length 
   | case2 l h => simp [packNibbles]
 
 theorem length_hexPrefix (leaf : Bool) (p : List Nat) : (hexPrefix leaf p).length ≤ p.length + 1 := by
-  unfold hexPrefix
-  split_ifs with h
-  · simp; have := length_packNibbles p; omega
-  · match p with
-    | [] => simp
-    | n :: t => simp; have := length_packNibbles t; omega
+  match p with
+  | [] => simp [hexPrefix, packNibbles]
+  | n :: t =>
+    have h1 := length_packNibbles t
+    have h2 := length_packNibbles (n :: t)
+    by_cases h : (n :: t).length % 2 = 0
+    · simp only [hexPrefix, h, if_true]
+      simp only [List.length_cons] at h2 ⊢
+      split_ifs <;> simp <;> omega
+    · simp only [hexPrefix, h, if_false]
+      simp only [List.length_cons] at h2 ⊢
+      split_ifs <;> simp <;> omega
 
 theorem length_lenHeader (c n : Nat) (h : n < 2 ^ 64) : (lenHeader c n).length ≤ 9 := by
   by_cases h56 : n < 56
