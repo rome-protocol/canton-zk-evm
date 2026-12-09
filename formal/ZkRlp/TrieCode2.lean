@@ -53,18 +53,52 @@ theorem hex_prefix_loop_spec (path : Slice Std.U8) (hn : ∀ x ∈ bs path.val, 
     sorry
   · exact ⟨hi, hil, hipar, hlen, ho⟩
 
+theorem nib_lt {path : Slice Std.U8} (hn : ∀ x ∈ bs path.val, x < 16) (i : Nat) (h : i < path.val.length) : (path.val[i]).val < 16 := by
+  apply hn
+  simp only [bs, List.mem_map]
+  exact ⟨path.val[i], List.getElem_mem h, rfl⟩
+
 theorem hex_prefix_spec (path : Slice Std.U8) (leaf : Bool) (hp : path.length ≤ 100) (hn : ∀ x ∈ bs path.val, x < 16) :
     trie.hex_prefix path leaf ⦃ r => bs r.val = hexPrefix leaf (bs path.val) ⦄ := by
+  have hbp : path.val.length = path.length := rfl
   unfold trie.hex_prefix
   cases leaf
   · simp only [Bool.false_eq_true, if_false]
-    step*
-    trace_state
-    all_goals sorry
+    step as ⟨i1, hi1⟩
+    simp at hi1
+    by_cases hodd : i1 = 1#usize
+    · simp only [hodd, if_true]
+      have h1 : i1.val = 1 := by rw [hodd]; rfl
+      have hodd' : path.length % 2 = 1 := by omega
+      have hpos : 0 < path.length := by omega
+      have hn0 := nib_lt hn 0 (by omega)
+      step*
+      trace "ODD false"
+      trace_state
+      all_goals sorry
+    · simp only [hodd, if_false]
+      step*
+      trace "EVEN false"
+      trace_state
+      all_goals sorry
   · simp only [if_true]
-    step*
-    trace_state
-    all_goals sorry
+    step as ⟨i1, hi1⟩
+    simp at hi1
+    by_cases hodd : i1 = 1#usize
+    · simp only [hodd, if_true]
+      have h1 : i1.val = 1 := by rw [hodd]; rfl
+      have hodd' : path.length % 2 = 1 := by omega
+      have hpos : 0 < path.length := by omega
+      have hn0 := nib_lt hn 0 (by omega)
+      step*
+      trace "ODD true"
+      trace_state
+      all_goals sorry
+    · simp only [hodd, if_false]
+      step*
+      trace "EVEN true"
+      trace_state
+      all_goals sorry
 
 theorem reference_spec {K : Type} (KI : Keccak K) (kc : List Nat → List Nat)
     (hk : ∀ s : Slice Std.U8, ∃ a, KI.keccak s = ok a ∧ bs a.val = kc (bs s.val)) (encoded : alloc.vec.Vec Std.U8) :
