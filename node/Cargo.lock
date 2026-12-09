@@ -6146,6 +6146,7 @@ dependencies = [
  "evm2",
  "evm2-macros 0.1.0 (git+https://github.com/alloy-rs/evm2?rev=66687c18b34d3bdbb899f5eb7605070615c03475)",
  "eyre",
+ "futures-util",
  "jsonrpsee-core",
  "libcrux-ml-dsa",
  "ostia-frames",

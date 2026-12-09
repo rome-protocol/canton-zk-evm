@@ -27,10 +27,11 @@ use reth_node_builder::{
     components::{create_blob_store_with_cache, PoolBuilder, TxPoolBuilder},
     BuilderContext,
 };
+use futures_util::StreamExt;
 use reth_transaction_pool::{
     blobstore::{BlobCellAvailability, DiskFileBlobStore, PooledBlobSidecar},
     PriceBumpConfig,
-    CoinbaseTipOrdering, EthBlobTransactionSidecar, TransactionPool, EthPoolTransaction, EthPooledTransaction, Pool, PoolTransaction, TransactionValidationTaskExecutor,
+    CoinbaseTipOrdering, EthBlobTransactionSidecar, FullTransactionEvent, TransactionPool, EthPoolTransaction, EthPooledTransaction, Pool, PoolTransaction, TransactionValidationTaskExecutor,
 };
 use reth_chainspec::EthChainSpec;
 use super::validator::OstiaValidator;
@@ -380,7 +381,11 @@ where
 
         let max_tx_input_bytes = ctx.config().txpool.max_tx_input_bytes;
         // The node's own fee settings, which reth's validator enforces for the stock types only.
-        let policy = super::frame_pool::FeePolicy { minimum_priority_fee: ctx.config().txpool.minimum_priority_fee, fee_cap: Some(ctx.config().rpc.rpc_tx_fee_cap) };
+        let policy = super::frame_pool::FeePolicy {
+            max_tx_gas_limit: ctx.config().txpool.max_tx_gas_limit,
+            minimum_priority_fee: ctx.config().txpool.minimum_priority_fee,
+            fee_cap: Some(ctx.config().rpc.rpc_tx_fee_cap),
+        };
         let price_bump = pool_config.price_bumps.default_price_bump;
         let validator = validator.map(|stock| OstiaValidator::new(stock, settings, max_tx_input_bytes, policy, price_bump));
         let book = validator.validator().book().clone();
@@ -390,6 +395,22 @@ where
         book.set_pool(move || {
             let all = view.all_transactions();
             all.pending.iter().chain(all.queued.iter()).filter_map(|tx| tx.transaction.frame_pending()).collect()
+        });
+        // A transaction the pool takes in, includes, replaces or drops is no longer one that the validator admitted and waits for: its own view counts it, or it counts no more.
+        let mut events = transaction_pool.all_transactions_event_listener();
+        let released = book.clone();
+        ctx.task_executor().spawn_task(async move {
+            while let Some(event) = events.next().await {
+                match event {
+                    FullTransactionEvent::Pending(hash)
+                    | FullTransactionEvent::Queued(hash, _)
+                    | FullTransactionEvent::Mined { tx_hash: hash, .. }
+                    | FullTransactionEvent::Discarded(hash)
+                    | FullTransactionEvent::Invalid(hash) => released.release(&hash),
+                    FullTransactionEvent::Replaced { transaction, .. } => released.release(transaction.hash()),
+                    FullTransactionEvent::Propagated(_) => {}
+                }
+            }
         });
         let pool = transaction_pool.clone();
         ctx.task_executor().spawn_critical_task("frame transaction revalidation", async move {

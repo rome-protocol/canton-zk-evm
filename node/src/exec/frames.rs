@@ -169,6 +169,10 @@ fn run(settings: &FrameSettings, host: &mut Evm<'_, OstiaTypes>, tx: &FrameTrans
         let result = if run.ok { FrameResult::Success } else { FrameResult::Failure };
         let end = act(host).lp.end_frame(&txd, i, result, run.gas_used).map_err(rule)?;
         let gas_used = act(host).lp.gas_used(i).unwrap_or(run.gas_used);
+        // A frame of the validation prefix that fails refuses the transaction (EIP-8141, "Validation Trace Rules"); the deploy frame is no exception.
+        if !run.ok && host.ext().validation.is_some() {
+            return Err(HandlerError::external(super::validate::ValidationRule::PrefixFrameFailed(i)));
+        }
         outcomes.push(FrameOutcome { status: run.ok as u8, gas_used, logs: run.logs });
         if run.ok {
             refund_counter = refund_counter.saturating_add(run.refund);
@@ -248,6 +252,10 @@ fn clear_transient(host: &mut Evm<'_, OstiaTypes>) {
 
 fn proof_frame(settings: &FrameSettings, host: &mut Evm<'_, OstiaTypes>, txd: &ostia_frames::FrameTx<'_>, i: usize, rules: &Rules, sig_hash: &[u8; 32]) -> HandlerResult<FrameRun> {
     let limit = txd.frames()[i].exec_limit;
+    // The pool checked the claims once, before it simulated: the simulation charges the frame its limit and does not run the verifier again.
+    if host.ext().validation.is_some_and(|validation| validation.claims_verified) {
+        return Ok(FrameRun { ok: true, gas_used: limit, refund: 0, logs: Vec::new() });
+    }
     let holds = match ostia_frames::eval_proof_frame(rules, txd, i, sig_hash, keccak_parts) {
         ProofEval::Holds => true,
         ProofEval::Fails => false,

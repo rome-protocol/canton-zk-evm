@@ -109,6 +109,8 @@ pub struct FrameCtx {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ValidationRun {
     pub(crate) deploy: bool,
+    /// The proof frames' claims were checked before the simulation (the pool does it once for a transaction): a proof frame then runs without the verifier.
+    pub(crate) claims_verified: bool,
 }
 
 impl FrameCtx {
@@ -118,8 +120,8 @@ impl FrameCtx {
     }
 
     /// The next frame transaction that runs is a simulation of its validation prefix (see `validate`).
-    pub fn begin_validation(&mut self, deploy: bool) {
-        self.validation = Some(ValidationRun { deploy });
+    pub fn begin_validation(&mut self, deploy: bool, claims_verified: bool) {
+        self.validation = Some(ValidationRun { deploy, claims_verified });
     }
 
     /// The simulation is over.
