@@ -159,12 +159,12 @@ Measured on the tree `build.sh` makes, at the pin. The line counts of the patche
 | Osaka's fork, the base of the port (copied by the build) | 11,255 |
 | EELS's frame code taken from the Bogota fork as the base of the re-derivation (copied by the build): `frame_processing` 336, `frame_transaction` 780, `frame_interpreter` 855, `instructions/frame` 373, two protocol-verifier modules 103 | 2,447 |
 | EELS's EIP-8141 tests (copied by the build) | 16,220 |
-| Committed: the five patches, lines added / lines removed | 3,093 / 1,245 |
+| Committed: the five patches, lines added / lines removed | 3,102 / 1,246 |
 | of which new files (the two ML-DSA modules of the fork, 151 lines; `account.py`, `conftest.py`, `test_ostia_refusals.py`, 603) | 754 |
 | Taken out before the patches (the build removes them, so the patches do not show them): `deleted.txt`, 5 files | 2,158 |
 | `removed.txt`, 40 top-level definitions of the tests | 1,277 |
 | the Ostia fork after the port | 14,325 |
-| the tests after the port | 13,694 |
+| the tests after the port | 13,702 |
 
 By patch (added / removed, files):
 
@@ -173,7 +173,7 @@ By patch (added / removed, files):
   from 65, `protocol_verifiers/__init__` 38 from 38); fifteen of Osaka's shared modules edited; and the two new modules (151 lines);
 - the spec tools, 6 / 0 over 1 file (the loader reads `nonce_keys`);
 - the framework, 362 / 64 over 13 files;
-- the tests, 1,494 / 585 over 28 files: three new files (603 lines) and the rest edited, which is the sender rewrite (153 `ml_sender` calls make
+- the tests, 1,503 / 586 over 28 files: three new files (603 lines) and the rest edited, which is the sender rewrite (153 `ml_sender` calls make
   senders and payers; 50 of EELS's 245 `fund_eoa` calls remain, for recipients, delegated EOAs and the EOAs that send other transaction
   types), the cases of the three verifiers, the ordinary-account cases, the twins, and the state-gas and blob cases;
 - the build's dependency list and lock, 20 / 8 over 2 files.
