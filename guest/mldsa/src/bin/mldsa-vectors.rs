@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
-//! Writes vectors/mldsa.json to stdout: signed valid, invalid and malformed inputs for 0x12 and
-//! 0x13 from a fixed public seed, with the expected output and gas worked out here from the
+//! Writes vectors/mldsa.json to stdout: signed valid, invalid and malformed inputs for 0x12, 0x13 and
+//! 0x14 from a fixed public seed, with the expected output and gas worked out here from the
 //! construction and the settings, not by calling the crate. CI makes the file again and fails on
 //! any difference. `cargo run --release --features vectors --bin mldsa-vectors > vectors/mldsa.json`
-use libcrux_ml_dsa::{ml_dsa_44, ml_dsa_65};
+use libcrux_ml_dsa::{ml_dsa_44, ml_dsa_65, ml_dsa_87};
 use std::fmt::Write;
 
 /// The fixed public seed ("OstiaMLD" in ASCII). Nothing here is secret.
 const SEED: u64 = 0x4f73_7469_614d_4c44;
 const BASE44: u64 = 39_168;
 const BASE65: u64 = 65_720;
+const BASE87: u64 = 112_000;
 const PER_WORD: u64 = 42;
 
 struct Rng(u64);
@@ -60,43 +61,67 @@ const L65: Level = Level {
     base: BASE65,
 };
 
+const L87: Level = Level {
+    addr: 0x14,
+    pk_len: 2592,
+    sig_len: 4627,
+    base: BASE87,
+};
+
+#[allow(clippy::large_enum_variant)]
+enum Signer {
+    L44(ml_dsa_44::MLDSA44SigningKey),
+    L65(ml_dsa_65::MLDSA65SigningKey),
+    L87(ml_dsa_87::MLDSA87SigningKey),
+}
+
 struct Key {
     pk: Vec<u8>,
-    sk44: Option<ml_dsa_44::MLDSA44SigningKey>,
-    sk65: Option<ml_dsa_65::MLDSA65SigningKey>,
+    sk: Signer,
 }
 
 fn keygen(l: &Level, rng: &mut Rng) -> Key {
     let seed = rng.bytes::<32>();
-    if l.addr == 0x12 {
-        let kp = ml_dsa_44::generate_key_pair(seed);
-        Key {
-            pk: kp.verification_key.as_ref().to_vec(),
-            sk44: Some(kp.signing_key),
-            sk65: None,
+    match l.addr {
+        0x12 => {
+            let kp = ml_dsa_44::generate_key_pair(seed);
+            Key {
+                pk: kp.verification_key.as_ref().to_vec(),
+                sk: Signer::L44(kp.signing_key),
+            }
         }
-    } else {
-        let kp = ml_dsa_65::generate_key_pair(seed);
-        Key {
-            pk: kp.verification_key.as_ref().to_vec(),
-            sk44: None,
-            sk65: Some(kp.signing_key),
+        0x13 => {
+            let kp = ml_dsa_65::generate_key_pair(seed);
+            Key {
+                pk: kp.verification_key.as_ref().to_vec(),
+                sk: Signer::L65(kp.signing_key),
+            }
+        }
+        _ => {
+            let kp = ml_dsa_87::generate_key_pair(seed);
+            Key {
+                pk: kp.verification_key.as_ref().to_vec(),
+                sk: Signer::L87(kp.signing_key),
+            }
         }
     }
 }
 
 fn sign(k: &Key, msg: &[u8], rng: &mut Rng) -> Vec<u8> {
     let r = rng.bytes::<32>();
-    if let Some(sk) = &k.sk44 {
-        ml_dsa_44::sign(sk, msg, b"", r)
+    match &k.sk {
+        Signer::L44(sk) => ml_dsa_44::sign(sk, msg, b"", r)
             .expect("sign")
             .as_ref()
-            .to_vec()
-    } else {
-        ml_dsa_65::sign(k.sk65.as_ref().unwrap(), msg, b"", r)
+            .to_vec(),
+        Signer::L65(sk) => ml_dsa_65::sign(sk, msg, b"", r)
             .expect("sign")
             .as_ref()
-            .to_vec()
+            .to_vec(),
+        Signer::L87(sk) => ml_dsa_87::sign(sk, msg, b"", r)
+            .expect("sign")
+            .as_ref()
+            .to_vec(),
     }
 }
 
@@ -133,9 +158,10 @@ fn cat(pk: &[u8], sig: &[u8], msg: &[u8]) -> Vec<u8> {
 fn main() {
     let mut rng = Rng(SEED);
     let mut out = Out(Vec::new());
-    // Level 44 first, then 65; each keeps one valid input to give to the other level's address.
+    // Level 44 first, then 65, then 87; each keeps one valid input to give to the other levels' addresses.
+    let levels = [&L44, &L65, &L87];
     let mut cross: Vec<Vec<u8>> = Vec::new();
-    for l in [&L44, &L65] {
+    for l in levels {
         let key = keygen(l, &mut rng);
         let other = keygen(l, &mut rng);
         // Valid, at the message lengths of the boundary and SHAKE-step cases (the message is
@@ -185,13 +211,18 @@ fn main() {
         let sig2k = sign(&key, &msg2k, &mut rng);
         cross.push(cat(&key.pk, &sig2k, &msg2k));
     }
-    // Each level's valid input at the other level's address: not a valid input there
-    out.push(&L65, &cross[0], false);
-    out.push(&L44, &cross[1], false);
+    // Each level's valid input at each of the other two addresses: not a valid input there
+    for (i, input) in cross.iter().enumerate() {
+        for (j, l) in levels.iter().enumerate() {
+            if i != j {
+                out.push(l, input, false);
+            }
+        }
+    }
 
     println!("{{");
     println!(
-        "  \"settings\": {{\"base44\": {BASE44}, \"base65\": {BASE65}, \"perWord\": {PER_WORD}}},"
+        "  \"settings\": {{\"base44\": {BASE44}, \"base65\": {BASE65}, \"base87\": {BASE87}, \"perWord\": {PER_WORD}}},"
     );
     println!("  \"vectors\": [");
     println!("{}", out.0.join(",\n"));

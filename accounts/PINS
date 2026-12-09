@@ -24,4 +24,4 @@ DEP_openzeppelin-contracts=https://github.com/OpenZeppelin/openzeppelin-contract
 ERC7739_COMMIT=f95ce7f22bc2331e7f76a6268b7aff733cef839e
 ERC7739_SHA256=2c2a083916258d640d35902d8933a8f3f5ec6c46d1cb1a10f45cbfa1123985c0
 # The ML-DSA test vectors of the core crate: tag ostia-mldsa-v0.1.0, guest/mldsa/vectors/mldsa.json in this repository, with its SHA-256.
-MLDSA_VECTORS_SHA256=fdb1749d904402cd239a538d37768151774d4a2c079109453ec0303c65ef6954
+MLDSA_VECTORS_SHA256=7e4466d0af509469ac2a284f86e16c56e6e0d84b1b98bb97d57de7496a127305

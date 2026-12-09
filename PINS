@@ -29,22 +29,22 @@ NODE_RUNTIME_IMAGE=public.ecr.aws/docker/library/debian:trixie-slim@sha256:8aa5a
 NODE_RUNTIME_IMAGE_ID=sha256:cf7c9dcedc058a74762f2e1f01f6254e2376f3752452ddb347c1bb2a17618fd7
 # The ML-DSA core crate (guest/mldsa: the library code of tag MLDSA_CRATE_TAG, merged in 90702bc9, plus the claim-signer tool of #350) and the SHA-256 of its test vectors (vectors/mldsa.json). The node's chain test and the guest adapter's test replay that file, and each checks it against this value first.
 MLDSA_CRATE_TAG=ostia-mldsa-v0.1.0
-MLDSA_VECTORS_SHA256=fdb1749d904402cd239a538d37768151774d4a2c079109453ec0303c65ef6954
+MLDSA_VECTORS_SHA256=7e4466d0af509469ac2a284f86e16c56e6e0d84b1b98bb97d57de7496a127305
 # The test traces of the model of the Daml chain (formal/OstiaChain; daml/vectors/zk-chain-v1.json): the Daml test replays them against the real templates (daml/test/src/Zk/ChainModelTest.daml), and tests/static.sh checks the file and the Daml data made from it against this value.
 ZK_CHAIN_VECTORS_SHA256=a425e9344069a1f9ac17944d37f0668cc8f9671466bd54fe374eab5e9730bab1
 # The lines of daml/src/Zk/Chain.daml that the model reads (the chain's creation, the tag, the seed and the link, the ratchet and the proof hash checks, the hash chain block of Advance and its records, SetChangeDelay, the window lines of Checkpoint, AddFoldKey, withLog): the SHA-256 of those lines as tests/static.sh's `chain_model_lines` prints them. A change to any of them fails tests/static.sh, so the model, its traces and its proofs are looked at (formal/README.md).
 ZK_CHAIN_SOURCE_SHA256=e01cd649cc6e4a6c9ef203f57496e78a09de4da4b9f711afdf6dfba21e0860ec
-# The tools of the Lean proof of the ML-DSA core (formal/, see formal/README.md): Lean, by the SHA-256 of its Linux release; the Aeneas
-# nightly release whose bundle (aeneas, charon, charon-driver) translates guest/mldsa, by the SHA-256 of its Linux bundle and its commit (the Aeneas
-# Lean library formal/lakefile.toml requires, which pins Mathlib); the Charon commit in that bundle and the Rust nightly Charon runs on.
-# formal/check.sh checks every one of them; tests/static.sh checks their form and that the proven source is the crate's src/lib.rs.
+# The edge vectors (guest/mldsa/vectors/mldsa-edges.json), which formal/OstiaMldsa/Vectors.lean writes from the Lean spec: the gas at edge lengths and settings, unknown addresses, gas limits one short, exact and u64::MAX. The crate's tests, the node's tests and the guest adapter's tests replay it, and each checks it against this value (the node's by the node.yml step, as it does for MLDSA_VECTORS_SHA256).
+MLDSA_EDGES_SHA256=f7887f16b5223034bdb064ebb8a1e111815a1ce37b6a4ddbe223151d72861abf
+# The tools of the Lean proofs (formal/, see formal/README.md): Lean, by the SHA-256 of its Linux release and its commit, which `lean --version` prints;
+# the checker that judges the proofs against the pinned statements is that release's `lake comparator` (with its leanexport and leanchecker). The Aeneas
+# nightly release whose bundle (aeneas, charon, charon-driver) translates guest/mldsa and sidecar/src/select.rs, by the SHA-256 of its Linux bundle and its
+# commit (the Aeneas Lean library formal/lakefile.toml requires, which pins Mathlib). The translator's own pins (the release, the SHA-256 of its bundle, the Charon commit in it and the Rust nightly Charon runs on) are in formal/TRANSLATOR, not here: formal/TRUSTED pins that file.
+# formal/check.sh checks every one of them; tests/static.sh checks their form and that the proven sources are the files in the SOURCE files.
 FORMAL_LEAN_VERSION=4.36.0
 FORMAL_LEAN_LINUX_AMD64_SHA256=2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb
-FORMAL_AENEAS_RELEASE=nightly-2026.12.07-7d2dc39
+FORMAL_LEAN_COMMIT=611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9
 FORMAL_AENEAS_COMMIT=7d2dc3990a5947c7769da8ef5e16c028fc49b592
-FORMAL_AENEAS_LINUX_AMD64_SHA256=29b36e7105413024152b041050c3d9e5e0e6059ff0ca617513bca770c394e36f
-FORMAL_CHARON_COMMIT=e24d723784bbaf54f33165d3b50ef1fe056de168
-FORMAL_CHARON_RUST_TOOLCHAIN=nightly-2026-11-25
 # The call vectors of the account validator's key control: accounts/test/vectors/validator-authority.json, which formal/OstiaValidator/Vectors.lean writes from the Lean model
 # and accounts/test/Authority.t.sol replays against PqValidator. formal/check.sh writes it again and requires the committed file; tests/static.sh checks this hash.
 VALIDATOR_AUTHORITY_VECTORS_SHA256=da93383c608568073728695c2edea46eda8fc7c92fcba01259c387b8b6eed8c5

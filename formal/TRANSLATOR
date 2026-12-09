@@ -1,0 +1,8 @@
+# The tool that translates the proved Rust to Lean, pinned here and not in PINS: formal/TRUSTED holds the SHA-256 of this file, so a change of the tool is a visible change to TRUSTED.
+# Plain key=value, read by formal/check.sh (and checked by tests/static.sh). The release is the Aeneas nightly of FORMAL_AENEAS_COMMIT in PINS (the commit formal/lakefile.toml
+# requires): its tag ends in the first 7 characters of that commit. The bundle (aeneas, charon, charon-driver, rust-toolchain) is the Linux x86_64 archive of that release, by SHA-256;
+# it bundles Charon at FORMAL_CHARON_COMMIT, which runs on the Rust nightly FORMAL_CHARON_RUST_TOOLCHAIN (the channel in the bundle's rust-toolchain).
+FORMAL_AENEAS_RELEASE=nightly-2026.12.07-7d2dc39
+FORMAL_AENEAS_LINUX_AMD64_SHA256=29b36e7105413024152b041050c3d9e5e0e6059ff0ca617513bca770c394e36f
+FORMAL_CHARON_COMMIT=e24d723784bbaf54f33165d3b50ef1fe056de168
+FORMAL_CHARON_RUST_TOOLCHAIN=nightly-2026-11-25

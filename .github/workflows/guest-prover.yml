@@ -46,10 +46,11 @@ jobs:
         run: ../../../../tests/libcrux_portable.sh
       - name: The lock files hold the real core crate, with the crate's own libcrux versions
         run: ../../../../prover/check-mldsa-lock.sh Cargo.lock ../../../mldsa/Cargo.lock ../../../../node/Cargo.lock
-      - name: The core crate's vectors are the file PINS records
+      - name: The core crate's vectors and edge vectors are the files PINS records
         run: |
           set -a; . ../../../../PINS; set +a
           echo "$MLDSA_VECTORS_SHA256  ../../../mldsa/vectors/mldsa.json" | sha256sum -c -
+          echo "$MLDSA_EDGES_SHA256  ../../../mldsa/vectors/mldsa-edges.json" | sha256sum -c -
 
   shellcheck:
     runs-on: ubuntu-latest

@@ -2,22 +2,27 @@
 
 The ML-DSA precompile rules that the node and the guest must agree on, in one small crate: the [EIP-8355](https://eips.ethereum.org/EIPS/eip-8355) input layout, the gas, the signature check and the activation rule. Both call `run` and nothing else, so they cannot drift. No revm, no alloc, no unsafe; the check is libcrux-ml-dsa 0.0.12, unmodified, portable path only.
 
-The precompiles are live on Ostia TestNet since 13:42:00 UTC on 7 December 2026. It is its own workspace, like `../rules/`: `cd guest/mldsa && cargo test --locked`.
+The precompiles at `0x12` and `0x13` are live on Ostia TestNet since 13:42:00 UTC on 7 December 2026; `0x14` is served only from its own time, `time87`, and only when the settings carry it. It is its own workspace, like `../rules/`: `cd guest/mldsa && cargo test --locked`.
 
 ## What it does
 
-- **Addresses.** ML-DSA-44 at `0x12` (`ADDR_MLDSA44`), ML-DSA-65 at `0x13` (`ADDR_MLDSA65`). `0x14` (ML-DSA-87) is never served: `run` returns `UnknownAddress`.
-- **Input.** `public key || signature || message`, compressed key, any message length, empty context (EIP-8355). Fixed part: 3,732 bytes for -44 (1,312 + 2,420), 5,261 for -65 (1,952 + 3,309).
+- **Addresses.** ML-DSA-44 at `0x12` (`ADDR_MLDSA44`), ML-DSA-65 at `0x13` (`ADDR_MLDSA65`), ML-DSA-87 at `0x14` (`ADDR_MLDSA87`). With no ML-DSA-87 in the settings (`l87` is `None`), `0x14` is not served: `run` returns `UnknownAddress` and `gas` is `u64::MAX`, as for any other address.
+- **Input.** `public key || signature || message`, compressed key, any message length, empty context (EIP-8355). Fixed part: 3,732 bytes for -44 (1,312 + 2,420), 5,261 for -65 (1,952 + 3,309), 7,219 for -87 (2,592 + 4,627).
 - **Output.** Always 32 bytes: word 1 for a valid signature, word 0 for an invalid or malformed one. The only error is running out of gas. An invalid check costs the same as a valid one.
 - **Malformed input** (shorter than the fixed part). EIP-8355 says it returns 32 zero bytes without reverting and costs the base gas (its gas formula clamps the message length at 0). That is what `run` does, so there is no `Malformed` error.
-- **Gas.** `base + per_word * ceil(message bytes / 32)`, message bytes = input length minus the fixed part, saturating at `u64::MAX`, never wrapping and never falling as the input grows. Charged before the check: `run` returns `OutOfGas` if `gas_limit` is lower, and no check runs. `gas` for an unknown address is `u64::MAX`.
-- **Activation.** `active(settings, block_timestamp)` is true when there are settings and the timestamp is at least `settings.time`. No settings: never active. Before that time the adapters leave `0x12` and `0x13` out of the precompile set.
+- **Gas.** `base + per_word * ceil(message bytes / 32)`, message bytes = input length minus the fixed part, saturating at `u64::MAX`, never wrapping and never falling as the input grows. The per-word price is the same at every level. Charged before the check: `run` returns `OutOfGas` if `gas_limit` is lower, and no check runs. `gas` for an unknown address is `u64::MAX`.
+- **Activation.** `active(settings, block_timestamp)` is true when there are settings and the timestamp is at least `settings.time`: that is `0x12` and `0x13`. `active87` is true when the settings carry ML-DSA-87 and the timestamp is at least its `time87`: that is `0x14`. No settings: never. `serves(addr, settings, block_timestamp)` is the one question the adapters ask per address (`active` for `0x12` and `0x13`, `active87` for `0x14`, no for any other address). An address that is not served is left out of the precompile set, so it is an ordinary account, exactly as before the switch. `run` does not look at the time.
 
 ```rust
 pub const ADDR_MLDSA44: u8 = 0x12;
 pub const ADDR_MLDSA65: u8 = 0x13;
-pub struct Settings { pub time: u64, pub base44: u64, pub base65: u64, pub per_word: u64 }
-pub fn active(s: Option<&Settings>, block_timestamp: u64) -> bool;
+pub const ADDR_MLDSA87: u8 = 0x14;
+pub struct Level87 { pub time87: u64, pub base87: u64 }
+pub struct Settings { pub time: u64, pub base44: u64, pub base65: u64, pub per_word: u64, pub l87: Option<Level87> }
+pub fn active(s: Option<&Settings>, block_timestamp: u64) -> bool;   // 0x12 and 0x13
+pub fn active87(s: Option<&Settings>, block_timestamp: u64) -> bool; // 0x14
+pub fn serves(addr: u8, s: Option<&Settings>, block_timestamp: u64) -> bool;
+pub const fn sizes(addr: u8) -> Option<(usize, usize)>;             // (key, signature) bytes
 pub fn gas(addr: u8, s: &Settings, input_len: usize) -> u64;
 pub fn run(addr: u8, s: &Settings, input: &[u8], gas_limit: u64) -> Result<(u64 /* gas used */, [u8; 32]), Error>;
 pub enum Error { OutOfGas, UnknownAddress }
@@ -31,17 +36,21 @@ The settings are values of the chain config, never constants. With the `config` 
 "ostiaMlDsa": {"time": 1800000000, "base44": 39168, "base65": 65720, "perWord": 42}
 ```
 
-All four keys or no `ostiaMlDsa` at all (`Ok(None)`). A missing key, an unknown key, a value that is not an unsigned 64-bit integer, or an `ostiaMlDsa` that is not an object is an error, so the node and the guest stop alike. The gas values above are the provisional ones; they are final only when set in the chain config before activation.
+```json
+"ostiaMlDsa": {"time": 1800000000, "base44": 39168, "base65": 65720, "perWord": 42, "time87": 1800003600, "base87": 112000}
+```
 
-| Total gas at message size | ML-DSA-44 | ML-DSA-65 |
-|---|---|---|
-| 32 B | 39,210 | 65,762 |
-| 1 KB | 40,512 | 67,064 |
-| 100 KB | 173,568 | 200,120 |
+The four keys, and `time87` and `base87` together or neither; or no `ostiaMlDsa` at all (`Ok(None)`). With neither of the two, `0x14` is never served, so a node or guest that has this crate replays the blocks of a chain that has no ML-DSA-87 exactly as before. A missing key (one of `time87` and `base87` without the other included), an unknown key, a value that is not an unsigned 64-bit integer, a `time87` below `time`, or an `ostiaMlDsa` that is not an object is an error, so the node and the guest stop alike. The gas values above are the provisional ones; they are final only when set in the chain config before activation.
+
+| Total gas at message size | ML-DSA-44 | ML-DSA-65 | ML-DSA-87 |
+|---|---|---|---|
+| 32 B | 39,210 | 65,762 | 112,042 |
+| 1 KB | 40,512 | 67,064 | 113,344 |
+| 100 KB | 173,568 | 200,120 | 246,400 |
 
 ## Test vectors
 
-`vectors/mldsa.json` holds the `settings` it was made for (`base44`, `base65`, `perWord`) and a list of vectors with the fields `addr` (`"0x12"` or `"0x13"`), `input` (hex), `output` (hex, the 32-byte word) and `gas`. It covers, for both levels: valid signatures with messages of 0, 1, 31, 32, 33, 69, 70, 71 (around the end of SHAKE256's first 136-byte block, which ends at message byte 70), 1,024 and 102,400 bytes; a flipped bit in the signature (start, middle, end), in the message, a wrong key, an all-zero key and signature; malformed inputs (empty, 1 byte, 100 bytes, one byte short of the fixed part); and each level's valid input given to the other level's address. The node's and the guest's tests replay the file.
+`vectors/mldsa.json` holds the `settings` it was made for (`base44`, `base65`, `base87`, `perWord`) and a list of vectors with the fields `addr` (`"0x12"`, `"0x13"` or `"0x14"`), `input` (hex), `output` (hex, the 32-byte word) and `gas`. It covers, for the three levels: valid signatures with messages of 0, 1, 31, 32, 33, 69, 70, 71 (around the end of SHAKE256's first 136-byte block, which ends at message byte 70), 1,024 and 102,400 bytes; a flipped bit in the signature (start, middle, end), in the message, a wrong key, an all-zero key and signature; malformed inputs (empty, 1 byte, 100 bytes, one byte short of the fixed part); and each level's valid input given to the other two addresses. The node's and the guest's tests replay the file.
 
 It is made by `src/bin/mldsa-vectors.rs` from a fixed public seed, with the expected word and gas worked out from the construction, not by calling `run`:
 
@@ -59,9 +68,9 @@ CI makes the file again and fails on any difference.
 |---|---|
 | prompt.json | `c079f98addbde09bb8a577fa37683fa592a32e82ea116f1de21c91eda8c8c9bb` |
 | expectedResults.json | `09404115e6ae01df4d7da39d26923f5e7d0f4f4aa8337968e06151ec322e4013` |
-| tests/data/acvp-sigver.json | `6ba9aeb4b9cdc02359e8483892f826781270c63c1b4abd8863b715858d154223` |
+| tests/data/acvp-sigver.json | `4bac154ac8465ad3d7ab913e72ef799928664c001134540a44c640234a978e26` |
 
-The file keeps the ML-DSA-44 and ML-DSA-65 groups: 30 vectors of the pure external interface (15 per level) and 30 of the internal interface with the message given (15 per level). ML-DSA-87 and the pre-hash and external-mu groups are left out, as the precompile serves none of them. Of the pure external vectors only 3 use the empty context the precompile fixes, so those go through `run`; all 30 go through libcrux's `verify` with their own context. The 30 internal vectors go through libcrux's `verify_internal`, which needs libcrux's `acvp` feature, turned on here only by this crate's `acvp` feature (tests: `cargo test --locked --all-features`; never in a build the node or the guest uses).
+The file keeps the ML-DSA-44, ML-DSA-65 and ML-DSA-87 groups: 45 vectors of the pure external interface (15 per level) and 45 of the internal interface with the message given (15 per level). The pre-hash and external-mu groups are left out, as the precompile serves none of them. Of the pure external vectors only 4 use the empty context the precompile fixes (2 at -44, 1 at -65, 1 at -87), so those go through `run`; all 45 go through libcrux's `verify` with their own context. The 45 internal vectors go through libcrux's `verify_internal`, which needs libcrux's `acvp` feature, turned on here only by this crate's `acvp` feature (tests: `cargo test --locked --all-features`; never in a build the node or the guest uses).
 
 ## Claim signer
 
@@ -81,11 +90,12 @@ A seed file holds the 32-byte seed as 64 hex characters and must be mode 600 (th
 
 - Unit tests in `src/lib.rs`: the parse at the fixed part -1, +0, +1, +31, +32, +33; gas against every row of the table; the gas cap; the activation rule; `OutOfGas` one short and success at exactly the gas.
 - `tests/random.rs`: random and awkward inputs never panic, the answer is always a 32-byte word of 0 or 1, gas never falls as the input grows.
-- `tests/differential.rs`: the answers match a second implementation, fips204 0.5.0, on every file vector and on mutated copies of the valid ones.
+- `tests/differential.rs`: the answers match a second implementation, fips204 0.5.0 (all three levels), on every file vector and on mutated copies of the valid ones.
 - `tests/config.rs`: the settings parser.
-- `tests/edges.rs`: replays `vectors/mldsa-edges.json`, which the Lean spec writes (`../../formal/`): gas at edge lengths and settings up to `u64::MAX`, unknown addresses, and `run` with gas limits one short, exact and `u64::MAX`.
-- `../../formal/`: a Lean proof, for every input, that `run`, `gas` and `active` never fail and return exactly what the spec says (`formal/README.md`).
-- `benches/native.rs`: `cargo bench --bench native` times `run` on valid inputs at 0 B, 32 B, 1 KB and 100 KB of message for both levels.
+- `tests/edges.rs`: replays `vectors/mldsa-edges.json`, which the Lean spec writes (`../../formal/`): gas at edge lengths and settings up to `u64::MAX` (with and without ML-DSA-87), unknown addresses, `0x14` with no ML-DSA-87 in the settings, and `run` with gas limits one short, exact and `u64::MAX`. The node's and the guest's tests replay it too, and `PINS` records its SHA-256 (`MLDSA_EDGES_SHA256`).
+- `fuzz/`: a cargo-fuzz target over key, signature and message of any bytes for the three levels, never a panic (`../../formal/README.md`, "Fuzzing `verify`", has the command and the record of a run). Not part of `cargo test`.
+- `../../formal/`: a Lean proof, for every input, that `run`, `gas`, `active`, `active87` and `serves` never fail and return exactly what the spec says, for the three addresses (`formal/README.md`).
+- `benches/native.rs`: `cargo bench --bench native` times `run` on valid inputs at 0 B, 32 B, 1 KB and 100 KB of message for the three levels.
 
 ## Pins
 
@@ -93,7 +103,7 @@ Direct dependencies are pinned with `=`, except serde_json: it is a range, so th
 
 | Crate | Version | Checksum in `Cargo.lock` | Use |
 |---|---|---|---|
-| libcrux-ml-dsa | =0.0.12, `default-features = false`, features `mldsa44`, `mldsa65` | `dd80cac96e7f4a231afcb3369332c3f0718dfba76cf03312506f4388c9de91fa` | the check |
+| libcrux-ml-dsa | =0.0.12, `default-features = false`, features `mldsa44`, `mldsa65`, `mldsa87` | `dd80cac96e7f4a231afcb3369332c3f0718dfba76cf03312506f4388c9de91fa` | the check |
 | serde_json | >=1.0.154, <2 (feature `config`, `alloc` only); 1.0.157 in this crate's lock | `debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc` | reading the chain config |
 | fips204 | =0.5.0 (dev only) | `a823e139c2d539b1b735d31cdce8b0b356671585eac3d54dec79d1d15052093b` | the second implementation |
 

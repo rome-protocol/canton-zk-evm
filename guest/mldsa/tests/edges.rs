@@ -4,7 +4,7 @@
 // edge lengths and settings, unknown addresses, gas limits one short, exact and u64::MAX, and short inputs.
 mod common;
 use common::*;
-use ostia_mldsa::{gas, run, Error, Settings};
+use ostia_mldsa::{gas, run, Error, Level87, Settings};
 use serde_json::Value;
 
 fn n(v: &Value) -> u64 {
@@ -20,6 +20,11 @@ fn row(v: &Value) -> (u8, Settings, u64) {
         base44: n(&st["base44"]),
         base65: n(&st["base65"]),
         per_word: n(&st["perWord"]),
+        // "base87": null is a setting with no ML-DSA-87
+        l87: st["base87"].as_str().map(|b| Level87 {
+            time87: 0,
+            base87: b.parse().unwrap(),
+        }),
     };
     (addr, s, n(&v["len"]))
 }
@@ -32,7 +37,7 @@ fn edges() -> Value {
 fn gas_at_every_edge_row() {
     let doc = edges();
     let rows = doc["gas"].as_array().unwrap();
-    assert!(rows.len() >= 200);
+    assert!(rows.len() >= 350);
     for (i, v) in rows.iter().enumerate() {
         let (addr, s, len) = row(v);
         let len = usize::try_from(len).unwrap();
@@ -44,7 +49,7 @@ fn gas_at_every_edge_row() {
 fn run_at_every_edge_row() {
     let doc = edges();
     let rows = doc["run"].as_array().unwrap();
-    assert!(rows.len() >= 100);
+    assert!(rows.len() >= 150);
     for (i, v) in rows.iter().enumerate() {
         let (addr, s, len) = row(v);
         let input = vec![0u8; usize::try_from(len).unwrap()];

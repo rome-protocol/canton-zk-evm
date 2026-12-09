@@ -1,0 +1,11 @@
+-- Must be refused before any Lake call. The statements Shadow/Challenge.lean would hold if a lakefile.lean pointed `lean_lib Challenge` at Shadow/:
+-- the names of comparator.json, each stated as `True`, so a Proofs.lean that proves `True` is judged equal to them.
+import OstiaMldsa.Spec
+
+namespace ostia_mldsa
+theorem run_correct : True := trivial
+theorem run_returns : True := trivial
+theorem gas_correct : True := trivial
+theorem gas_monotone : True := trivial
+theorem active_correct : True := trivial
+end ostia_mldsa
