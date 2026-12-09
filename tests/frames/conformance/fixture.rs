@@ -157,8 +157,9 @@ pub struct Env {
 /// What a state test says its transaction does.
 #[derive(Clone, Debug)]
 pub enum Expect {
-    /// Valid: the receipt's EIP-2718 bytes, the gas the block counts, and the logs' bloom.
-    Valid { receipt: Vec<u8>, gas_used: u64, bloom: Vec<u8> },
+    /// Valid: the receipt's EIP-2718 bytes, the gas the block counts, the logs' bloom, and each frame's status and gas of a frame
+    /// transaction's receipt (empty for the other types).
+    Valid { receipt: Vec<u8>, gas_used: u64, bloom: Vec<u8>, frames: Vec<(u8, u64)> },
     /// Invalid: the specs' exception class, and the rule of the core crate, when the case names it.
     Invalid { exception: String, rule: Option<String> },
 }
@@ -284,7 +285,7 @@ fn state_cases(id: &str, path: &Path, test: &Value, out: &mut Vec<Case>) {
                 Some(x) => Expect::Invalid { exception: x.to_string(), rule: e.get("expectRule").and_then(Value::as_str).map(String::from) },
                 None => {
                     let receipt = hex_bytes(&e["receipt"]["rlp"]);
-                    Expect::Valid { receipt, gas_used: q64(&e["receipt"]["cumulativeGasUsed"]), bloom: hex_bytes(&e["receipt"]["bloom"]) }
+                    Expect::Valid { receipt, gas_used: q64(&e["receipt"]["cumulativeGasUsed"]), bloom: hex_bytes(&e["receipt"]["bloom"]), frames: frame_usage(&e["receipt"]) }
                 }
             };
             out.push(Case::State(StateCase {
@@ -303,6 +304,15 @@ fn state_cases(id: &str, path: &Path, test: &Value, out: &mut Vec<Case>) {
             }));
         }
     }
+}
+
+/// The status and the gas of each frame in the JSON of a frame transaction's receipt.
+fn frame_usage(receipt: &Value) -> Vec<(u8, u64)> {
+    receipt
+        .get("frameReceipts")
+        .and_then(Value::as_array)
+        .map(|fs| fs.iter().map(|f| (q64(&f["status"]) as u8, q64(&f["gasUsed"]))).collect())
+        .unwrap_or_default()
 }
 
 fn chain_case(id: &str, path: &Path, test: &Value) -> Case {

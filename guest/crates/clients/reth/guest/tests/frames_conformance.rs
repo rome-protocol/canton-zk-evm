@@ -164,7 +164,7 @@ fn replay_state(c: &StateCase, t: &mut Tally) {
         ..Default::default()
     };
     let (post_root, receipts_root, gas_used, bloom) = match &c.expect {
-        Expect::Valid { receipt, gas_used, bloom } => {
+        Expect::Valid { receipt, gas_used, bloom, .. } => {
             (c.post_root, ordered_trie_root_with_encoder(&[receipt.clone()], |r, out| out.extend_from_slice(r)), *gas_used, Bloom::from_slice(bloom))
         }
         Expect::Invalid { .. } => (pre_root, EMPTY_ROOT_HASH, 0, Bloom::ZERO),
@@ -208,13 +208,47 @@ fn replay_state(c: &StateCase, t: &mut Tally) {
     match (&c.expect, result) {
         (Expect::Valid { .. }, Ok(got)) if got == want => t.pass(),
         (Expect::Valid { .. }, Ok(got)) => t.fail(&c.id, format!("accepted with the hash {got}, not {want}")),
-        (Expect::Valid { .. }, Err(e)) => t.fail(&c.id, format!("a valid transaction was refused: {e}")),
+        (Expect::Valid { .. }, Err(e)) => t.fail(&c.id, format!("a valid transaction was refused: {e}{}", diag(c))),
         (Expect::Invalid { exception, .. }, Ok(_)) => t.fail(&c.id, format!("an invalid transaction ({exception}) was accepted")),
         (Expect::Invalid { exception, rule }, Err(e)) => match check_refusal(&e, exception, rule.as_deref()) {
             Ok(()) => t.pass(),
             Err(why) => t.fail(&c.id, why),
         },
     }
+}
+
+/// With `FRAMES_DIAG` set: what the guest's EVM gives for a frame transaction of a state test that its validation refused, frame by frame,
+/// beside what the fixture says (the EVM alone, without the block around it).
+fn diag(c: &StateCase) -> String {
+    use alloy_evm::{Evm, EvmFactory};
+    if std::env::var_os("FRAMES_DIAG").is_none() {
+        return String::new();
+    }
+    let mut chain = common::Chain::new();
+    for (a, x) in &c.pre {
+        let mut info = revm::state::AccountInfo { balance: x.balance, nonce: x.nonce, ..Default::default() };
+        if !x.code.is_empty() {
+            let code = revm::bytecode::Bytecode::new_raw(alloy_primitives::Bytes::from(x.code.clone()));
+            info.code_hash = code.hash_slow();
+            info.code = Some(code);
+        }
+        chain.db.insert_account_info(*a, info);
+        for (k, v) in &x.storage {
+            chain.db.insert_account_storage(*a, *k, *v).unwrap();
+        }
+    }
+    let Some(sender) = c.sender else { return String::new() };
+    let tx = guest_reth::frame::FrameTransaction::new(alloy_primitives::Bytes::from(c.tx.clone()));
+    let mut evm = common::factory().create_evm(chain.db.clone(), common::env_at(c.env.timestamp));
+    let got = match evm.transact_frame_tx(&tx, sender, 0) {
+        Ok(out) => format!("{:?}", out.receipt.frames.iter().map(|f| (f.status, f.gas_used)).collect::<Vec<_>>()),
+        Err(e) => format!("{e:?}"),
+    };
+    let want = match &c.expect {
+        Expect::Valid { frames, .. } => format!("{frames:?}"),
+        _ => "-".into(),
+    };
+    format!("\n    guest frames (status, gas): {got}\n    fixture frames:            {want}")
 }
 
 #[test]
