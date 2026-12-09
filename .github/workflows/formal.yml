@@ -9,15 +9,25 @@ name: formal
 #            copy of its pinned files, and Charon and Aeneas each run in a bubblewrap sandbox of their own (formal/translate.sh, formal/sandbox.sh);
 #   vectors  requires the same files, builds the five specs, no proof, and checks the vector files against them (formal/check.sh vectors).
 # This file, formal/check.sh, formal/guard.sh, formal/translate.sh, formal/sandbox.sh and the three tests decide the verdict, and formal/TRUSTED pins them.
-# Both run on every pull request and every push to main. The job scope decides whether the change touches what the proofs are about; if
-# not, both are skipped, and a skipped job counts as passed, so `proof` and `vectors` can be required checks.
+# Both run on a pull request that touches the proofs or what they are about (the paths above: formal/ and every file pinned by formal/*/SOURCE, formal/OstiaFold/CIRCOM and formal/TRUSTED;
+# tests/static.sh fails if a pinned file is not covered), and on every push to main. The job scope reads the diff against the base again, and skips both jobs if the change does not touch the proofs.
+# `proof` (about 12 minutes) and `vectors` (about 5) do not run on a draft pull request: they run when the pull request is marked ready (ready_for_review) and on every push after.
+# A pull request outside the paths does not start this workflow at all, so `proof` and `vectors` must not be made required checks without taking the paths out.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: ["formal/**", "guest/mldsa/**", "sidecar/src/select.rs", "sidecar/vectors/**", "daml/vectors/**", "daml/test/src/Zk/ChainModelVectors.daml", "accounts/src/PqValidator.sol", "accounts/test/vectors/**", "guest/frames-proved/**", "guest/frames/vectors/**", "fold/acc/**", "fold/circuits/**", "fold/vectors/acc-lean.json", "PINS", ".github/workflows/formal.yml"]
   push:
     branches: [main]
 
 permissions:
   contents: read
+
+# A new push to a pull request cancels the run of the one before it; runs of main, of a schedule and by hand are never cancelled (each has a group of its own).
+# Marking a draft ready does not cancel the run of the draft at the same head (it waits): a cancelled job would stay in the check rollup of that head.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' }}
 
 jobs:
   scope:
@@ -46,7 +56,7 @@ jobs:
 
   proof:
     needs: scope
-    if: needs.scope.outputs.run == 'true'
+    if: needs.scope.outputs.run == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -64,7 +74,7 @@ jobs:
 
   vectors:
     needs: scope
-    if: needs.scope.outputs.run == 'true'
+    if: needs.scope.outputs.run == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:

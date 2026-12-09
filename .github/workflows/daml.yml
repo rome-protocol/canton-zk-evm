@@ -2,6 +2,7 @@ name: daml
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths: ["daml/**", "apps/otc/**", "apps/twin/**", "network/canton/build-dar.sh", "network/canton/fetch.sh", "network/canton/dar-id.sh", "network/canton/check-damlc.sh", "network/canton/check-sdk-damlc.sh", "network/canton/fetch-jar.sh", "PINS", ".github/workflows/daml.yml"]
   push:
     branches: [main]
@@ -9,6 +10,12 @@ on:
 
 permissions:
   contents: read
+
+# A new push to a pull request cancels the run of the one before it; runs of main, of a schedule and by hand are never cancelled (each has a group of its own).
+# Marking a draft ready does not cancel the run of the draft at the same head (it waits): a cancelled job would stay in the check rollup of that head.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' }}
 
 jobs:
   test:
@@ -49,6 +56,7 @@ jobs:
   # 0.10.0 must be a valid upgrade of 0.9.0, of 0.8.0, of 0.7.0, of 0.6.0, of 0.5.0, of 0.4.0, of 0.3.0, of 0.2.0 and of 0.1.0. The DARs are the external form, built with the toolchain in PINS
   # (the one the network runs), so each old package id is the live one.
   upgrade:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     env:
       PACKAGE_ID_V0_1_0: ea89dbabb095e49f05b3d23b22916592f6ab65a2f3ad98400c6a68262495bb08
