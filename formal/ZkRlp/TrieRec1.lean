@@ -59,10 +59,10 @@ theorem length_hexPrefix (leaf : Bool) (p : List Nat) : (hexPrefix leaf p).lengt
     by_cases h : (n :: t).length % 2 = 0
     · simp only [hexPrefix, h, if_true]
       simp only [List.length_cons] at h2 ⊢
-      split_ifs <;> simp <;> omega
+      cases leaf <;> simp <;> omega
     · simp only [hexPrefix, h, if_false]
       simp only [List.length_cons] at h2 ⊢
-      split_ifs <;> simp <;> omega
+      cases leaf <;> simp <;> omega
 
 theorem length_lenHeader (c n : Nat) (h : n < 2 ^ 64) : (lenHeader c n).length ≤ 9 := by
   by_cases h56 : n < 56
