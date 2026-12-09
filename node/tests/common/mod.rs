@@ -115,9 +115,10 @@ pub fn test_account_code_scope(verifier: Address, key_hash: [u8; 32], scope: u8)
 
 // ---- the keys ----
 
-/// The randomness of a test signature: a hash of the message, so a test's signature is the same on every run (the fixture compares bytes), and no constant is a nonce.
-fn signing_randomness(msg: &[u8]) -> [u8; 32] {
-    keccak_parts(&[b"ostia test signature randomness", msg])
+/// The randomness of a test signature: a hash of the signing key and the message, so a test's signature is the same on every run (the fixture compares bytes) and no
+/// constant is used as a nonce.
+fn signing_randomness(signing_key: &[u8], msg: &[u8]) -> [u8; 32] {
+    keccak_parts(&[signing_key, msg])
 }
 
 pub trait Signer {
@@ -141,7 +142,7 @@ impl Signer for Key65 {
         self.0.verification_key.as_ref().to_vec()
     }
     fn sign(&self, msg: &[u8]) -> Vec<u8> {
-        ml_dsa_65::sign(&self.0.signing_key, msg, b"", signing_randomness(msg)).unwrap().as_ref().to_vec()
+        ml_dsa_65::sign(&self.0.signing_key, msg, b"", signing_randomness(self.0.signing_key.as_ref(), msg)).unwrap().as_ref().to_vec()
     }
     fn limit(&self) -> u64 {
         66_300
@@ -156,7 +157,7 @@ impl Signer for Key87 {
         self.0.verification_key.as_ref().to_vec()
     }
     fn sign(&self, msg: &[u8]) -> Vec<u8> {
-        ml_dsa_87::sign(&self.0.signing_key, msg, b"", signing_randomness(msg)).unwrap().as_ref().to_vec()
+        ml_dsa_87::sign(&self.0.signing_key, msg, b"", signing_randomness(self.0.signing_key.as_ref(), msg)).unwrap().as_ref().to_vec()
     }
     fn limit(&self) -> u64 {
         112_700
