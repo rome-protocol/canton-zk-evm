@@ -105,7 +105,7 @@ theorem is_canonical_loop_spec (b : Slice Std.U8) (P : Prop) (ends : alloc.vec.V
         have hi1' : i1.val = T'.length := by simp at hi1; omega
         have he0 : e.val = e0 := by
           rw [he]
-          exact last_val hends hi1' (by omega)
+          exact last_val hends (by simpa using hi1') (by omega)
         by_cases hpe : p = e
         · -- the stretch is read to its end: the stack is popped
           simp only [hpe, if_true]
@@ -121,9 +121,10 @@ theorem is_canonical_loop_spec (b : Slice Std.U8) (P : Prop) (ends : alloc.vec.V
             have := congrArg List.length hends1'
             simpa using this
           have hl1' : ends1.val.length = ends1.length := rfl
-          refine (WP.spec_ok _).mpr ⟨canInv_true ends1 p T' hends1' (by rw [hp0]; exact hVT') (by omega) ?_, ?_⟩
-          · rw [hP, GoodT_pop hp0, hp0]
-          · simp; omega
+          have hep : e.val = p.val := by rw [he0, hp0]
+          refine (WP.spec_ok _).mpr ⟨canInv_true ends1 e T' hends1' (by rw [he0]; exact hVT') (by omega) ?_, ?_⟩
+          · rw [hP, GoodT_pop hp0, he0]
+          · first | omega | (first | omega | (simp; omega) | simp) | simp
         · simp only [hpe, if_false]
           have hpe' : p.val ≠ e0 := by
             intro h; apply hpe; rw [UScalar.eq_equiv]; omega
@@ -142,7 +143,7 @@ theorem is_canonical_loop_spec (b : Slice Std.U8) (P : Prop) (ends : alloc.vec.V
             refine (WP.spec_ok _).mpr ⟨canInv_fail ends p ?_, ?_⟩
             · intro hPP
               exact hnosg ((hP.mp hPP).1)
-            · simp; omega
+            · first | omega | (simp; omega) | simp
           | some item =>
             simp only [Option.map_some] at ho
             have ho' : readL ((bs b.val).drop p.val) p.val e0 = some (item.is_list, item.start.val, item.head.val, item.«end».val) := ho.symm
@@ -178,7 +179,7 @@ theorem is_canonical_loop_spec (b : Slice Std.U8) (P : Prop) (ends : alloc.vec.V
                       rcases hh with h0 | ⟨hd0, _⟩
                       · omega
                       · omega
-                    · simp; omega
+                    · first | omega | (simp; omega) | simp
                   · simp only [hdeep, if_false]
                     have hdeep' : ends.length ≤ 8 := by
                       have : ¬ ends.len.val > rlp.MAX_DEPTH.val := by simpa [UScalar.lt_equiv] using hdeep
@@ -192,20 +193,20 @@ theorem is_canonical_loop_spec (b : Slice Std.U8) (P : Prop) (ends : alloc.vec.V
                     have hl1' : ends1.val.length = ends.val.length + 1 := by rw [hends1]; simp
                     refine ⟨canInv_true ends1 item.head (item.«end».val :: e0 :: T') hends1' ?_ ?_ ?_, ?_⟩
                     · refine ⟨by omega, by omega, by omega, by omega, hVT'⟩
-                    · simp; omega
-                    · rw [hP, hSg]
+                    · first | omega | (simp; omega) | simp
+                    · rw [hP]
                       simp only [GoodT, List.length_cons]
+                      rw [hSg, h2, h3]
                       have hd1 : 8 - T'.length ≠ 0 := by omega
                       have hd2 : 8 - T'.length - 1 = 8 - (T'.length + 1) := by omega
-                      rw [h2, h3, hd2.symm, ← hd2]
                       constructor
-                      · rintro ⟨_, hh, hrest⟩ 
+                      · rintro ⟨⟨_, hh, hrest⟩, hg⟩
                         rcases hh hil with h0 | ⟨_, hsg⟩
                         · omega
-                        · exact ⟨hsg, hrest⟩
-                      · rintro ⟨hsg, hrest⟩
-                        exact ⟨hstrict, fun _ => Or.inr ⟨hd1, hsg⟩, hrest⟩
-                    · simp; omega
+                        · exact ⟨by rw [← hd2]; exact hsg, hrest, hg⟩
+                      · rintro ⟨hsg, hrest, hg⟩
+                        exact ⟨⟨hstrict, fun _ => Or.inr ⟨hd1, by rw [hd2]; exact hsg⟩, hrest⟩, hg⟩
+                    · first | omega | (simp; omega) | simp
                 · -- an empty list: nothing to read in it
                   simp only [hne, if_false]
                   have hn0 : n = 0 := by
@@ -217,7 +218,7 @@ theorem is_canonical_loop_spec (b : Slice Std.U8) (P : Prop) (ends : alloc.vec.V
                   refine (WP.spec_ok _).mpr ⟨canInv_true ends item.«end» (e0 :: T') hT ?_ hlen9 ?_, ?_⟩
                   · exact ⟨by omega, he0n, hVT'⟩
                   · rw [hP]; simp only [GoodT]; rw [h3]; exact and_congr hsk Iff.rfl
-                  · simp; omega
+                  · first | omega | (simp; omega) | simp
               · -- not a list
                 simp only [hil, Bool.false_eq_true, if_false]
                 have hsk : Sg (8 - T'.length) (seg (bs b.val) p.val e0) ↔ Sg (8 - T'.length) (seg (bs b.val) (p.val + hl + n) e0) := by
@@ -226,7 +227,7 @@ theorem is_canonical_loop_spec (b : Slice Std.U8) (P : Prop) (ends : alloc.vec.V
                 refine (WP.spec_ok _).mpr ⟨canInv_true ends item.«end» (e0 :: T') hT ?_ hlen9 ?_, ?_⟩
                 · exact ⟨by omega, he0n, hVT'⟩
                 · rw [hP]; simp only [GoodT]; rw [h3]; exact and_congr hsk Iff.rfl
-                · simp; omega
+                · first | omega | (simp; omega) | simp
             · simp only [hst, Bool.false_eq_true, if_false]
               refine (WP.spec_ok _).mpr ⟨canInv_fail ends p ?_, ?_⟩
               · intro hPP
@@ -234,7 +235,7 @@ theorem is_canonical_loop_spec (b : Slice Std.U8) (P : Prop) (ends : alloc.vec.V
                 apply hst
                 rw [hsb]
                 exact this
-              · simp; omega
+              · first | omega | (simp; omega) | simp
   · exact h0
 
 
