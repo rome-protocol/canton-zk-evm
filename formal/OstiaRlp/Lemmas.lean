@@ -533,7 +533,8 @@ end
 
 theorem dec_rejects_truncated {x : Item} (hl : (enc x).length < limit64) (hb : Bytes (enc x)) {k : Nat} (hk : k < (enc x).length) :
     dec ((enc x).take k) = none := by
-  have hf : Fits x := fits_of_enc_length x (by unfold limit64 at hl; exact hl)
+  have hl' : (enc x).length < 2 ^ 64 := by unfold limit64 at hl; exact hl
+  have hf : Fits x := fits_of_enc_length x hl'
   cases hd' : dec ((enc x).take k) with
   | none => rfl
   | some y =>
