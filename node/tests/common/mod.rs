@@ -281,3 +281,30 @@ pub fn statuses(ext: &FrameTxExt) -> Vec<u8> {
     ext.frames.iter().map(|f| f.status).collect()
 }
 
+
+// ---- the five stock types ----
+
+use alloy_consensus::{Signed, TxEip1559};
+use alloy_primitives::{Signature, TxKind};
+use ostia_node::OstiaTx;
+
+/// A type 2 transaction from `from` to `to` (a call with `input`), as the node's envelope. The signature is a placeholder: the sender is given.
+pub fn type_2_call(from: Address, nonce: u64, to: Address, gas_limit: u64, input: &[u8]) -> Recovered<OstiaEnvelope> {
+    let tx = TxEip1559 {
+        chain_id: CHAIN_ID,
+        nonce,
+        gas_limit,
+        max_fee_per_gas: 100,
+        max_priority_fee_per_gas: 2,
+        to: TxKind::Call(to),
+        input: Bytes::copy_from_slice(input),
+        ..Default::default()
+    };
+    let signed = Signed::new_unhashed(tx, Signature::new(U256::from(1), U256::from(2), false));
+    Recovered::new_unchecked(OstiaTx::Eth(signed.into()).into(), from)
+}
+
+/// Runs one transaction of the node's envelope and keeps its state; the error is the handler's text.
+pub fn run_tx(evm: &mut Evm<'_, OstiaTypes>, tx: &Recovered<OstiaEnvelope>) -> evm2::TxResult<OstiaTypes> {
+    evm.transact(tx).map(|executed| executed.commit()).unwrap_or_else(|e| panic!("the transaction is valid: {e}"))
+}

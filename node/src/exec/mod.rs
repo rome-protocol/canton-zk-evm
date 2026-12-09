@@ -102,6 +102,11 @@ impl FrameCtx {
     pub fn is_active(&self) -> bool {
         self.active.is_some()
     }
+
+    /// How many accounts' transient writes are recorded for the frame loop to clear (none outside a frame transaction).
+    pub fn transient_writes_recorded(&self) -> usize {
+        self.tstore_addresses.len()
+    }
 }
 
 /// The running frame transaction, as the opcodes read it.
