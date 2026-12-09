@@ -7,7 +7,7 @@ name: formal
 #            with `lake comparator` (the proofs are built only in its sandbox), then tests the guard, the checker on the samples in
 #            formal/tests/ and the translation's sandbox (formal/check.sh proof); the translation runs cargo, so each crate is translated from a fresh
 #            copy of its pinned files, and Charon and Aeneas each run in a bubblewrap sandbox of their own (formal/translate.sh, formal/sandbox.sh);
-#   vectors  requires the same files, builds the four specs, no proof, and checks the vector files against them (formal/check.sh vectors).
+#   vectors  requires the same files, builds the five specs, no proof, and checks the vector files against them (formal/check.sh vectors).
 # This file, formal/check.sh, formal/guard.sh, formal/translate.sh, formal/sandbox.sh and the three tests decide the verdict, and formal/TRUSTED pins them.
 # Both run on every pull request and every push to main. The job scope decides whether the change touches what the proofs are about; if
 # not, both are skipped, and a skipped job counts as passed, so `proof` and `vectors` can be required checks.
