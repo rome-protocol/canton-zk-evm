@@ -668,7 +668,7 @@ theorem hdl_trunc_hdr {c n : Nat} (hc : c = 128 ∨ c = 192) (h64 : n < 2 ^ 64) 
 
 theorem hdl_trunc (x : Item) (hf : Fits x) {k : Nat} (hk : k < (enc x).length) :
     hdl ((enc x).take k) k = none ∨
-    (hdl ((enc x).take k) k = some (isList x, hdrLen x, (payload x).length) ∧ k < hdrLen x + (payload x).length) := by
+    (hdl ((enc x).take k) k = some (isList x, hdrLen x, (payload x).length) ∧ hdrLen x ≤ k ∧ k < hdrLen x + (payload x).length) := by
   have h64 := payload_length_lt hf
   rcases enc_cases x with ⟨c, rfl, hc, he⟩ | he
   · left
@@ -687,7 +687,7 @@ theorem hdl_trunc (x : Item) (hf : Fits x) {k : Nat} (hk : k < (enc x).length) :
       have hkh' : (lenHeader (if isList x then 192 else 128) (payload x).length).length ≤ k := by rw [← hhd]; omega
       have hlen := congrArg List.length he
       simp at hlen
-      refine ⟨?_, by omega⟩
+      refine ⟨?_, by omega, by omega⟩
       rw [he, List.take_append, List.take_of_length_le hkh', hdl_enc_hdr hc h64 _ k hkh', ← hhd]
       cases isList x <;> simp
 
@@ -700,7 +700,7 @@ theorem read_enc (x : Item) (hf : Fits x) (b : Slice Std.U8) (rest : List Nat) (
   intro r hr
   have hbl : (bs b.val).length = b.length := by simp [bs]
   have hlt : (enc x).length ≤ b.length := by rw [← hbl, hb]; simp
-  have hh := hdl_enc x hf rest (len.val - 0) (by simp [hlen]; omega)
+  have hh := hdl_enc x hf rest b.length hlt
   have hlen' : (enc x).length = hdrLen x + (payload x).length := by
     have : (payload x).length ≤ (enc x).length := by
       rcases enc_cases x with ⟨c, rfl, hc, he⟩ | he
@@ -732,7 +732,7 @@ theorem read_truncated (x : Item) (hf : Fits x) (hl : (enc x).length < 2 ^ 64) {
     rw [← hbl, hb]; simp; omega
   simp only [readL, show (0#usize).val = 0 from rfl, Nat.zero_add, Nat.sub_zero] at hr
   rw [show (bs b.val).drop 0 = (enc x).take k by simp [hb], hlen, hkb] at hr
-  rcases hdl_trunc x hf hk with h | ⟨h, hlt⟩
+  rcases hdl_trunc x hf hk with h | ⟨h, hge, hlt⟩
   · rw [h] at hr
     simpa using hr
   · rw [h] at hr

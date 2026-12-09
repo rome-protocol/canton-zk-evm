@@ -99,8 +99,8 @@ echo "== fetch Mathlib's build cache"
 lake exe cache get
 
 if [ "$PART" = vectors ]; then
-  echo "== build the four specs (no proof)"
-  lake build OstiaMldsa.Spec OstiaSelect.Spec OstiaValidator.Spec OstiaChain.Spec
+  echo "== build the specs (no proof)"
+  lake build OstiaMldsa.Spec OstiaSelect.Spec OstiaValidator.Spec OstiaChain.Spec ZkRlp.Spec
   echo "== vectors"
   lake env lean --run OstiaMldsa/Vectors.lean check "$ROOT/guest/mldsa/vectors/mldsa.json"
   lake env lean --run OstiaMldsa/Vectors.lean edges | cmp - "$ROOT/guest/mldsa/vectors/mldsa-edges.json" || { echo "FAIL: vectors/mldsa-edges.json is not what the spec makes" >&2; exit 1; }
@@ -109,6 +109,7 @@ if [ "$PART" = vectors ]; then
   lake env lean --run OstiaChain/Vectors.lean json | cmp - "$ROOT/daml/vectors/zk-chain-v1.json" || { echo "FAIL: daml/vectors/zk-chain-v1.json is not what the model makes" >&2; exit 1; }
   lake env lean --run OstiaChain/Vectors.lean daml | cmp - "$ROOT/daml/test/src/Zk/ChainModelVectors.daml" || { echo "FAIL: daml/test/src/Zk/ChainModelVectors.daml is not what the model makes" >&2; exit 1; }
   lake env lean --run OstiaChain/Vectors.lean check "$ROOT/daml/vectors/hash-chain-v1.json"
+  lake env lean --run ZkRlp/Vectors.lean | cmp - "$ROOT/sidecar/vectors/rlp.json" || { echo "FAIL: sidecar/vectors/rlp.json is not what the definitions make" >&2; exit 1; }
   echo "formal: the vector files are what the specs and models make"
   exit 0
 fi

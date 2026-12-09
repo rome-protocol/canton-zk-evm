@@ -412,7 +412,7 @@ calls either). `Types.lean` and `Funs.lean` of each target are the translation a
 The hash chain model's trusted files are `OstiaChain/Spec.lean` (the model: a reviewer reads it against `Chain.daml`) and `OstiaChain/Challenge.lean` (its theorems), and
 `OstiaChain/Vectors.lean` ties the model to the templates (its SHA-256, which is computed from the first primes and checked against the two standard test messages at every run,
 and the traces); the validator proof trusts `OstiaValidator/Spec.lean` (the model and `step`: a reviewer reads it against `PqValidator.sol`) and `OstiaValidator/Challenge.lean`, and the vectors
-are what holds it to the contract. Neither has a translation or an `axioms.txt`: the comparator below judges every theorem of all four targets, and permits Lean's three standard axioms only.
+are what holds it to the contract. Neither has a translation or an `axioms.txt`: the comparator below judges every theorem of all six targets, and permits Lean's three standard axioms only.
 
 ## How the statements are checked
 
@@ -468,7 +468,7 @@ the release's SHA-256 in `PINS`), which the Lean developers made to judge an unt
 `comparator.json` it:
 
 1. builds `Challenge` in a sandbox (`bwrap`: the root read-only and `/home`, `/root`, `/tmp`, `/run` and `/var` covered with an empty tmpfs, the project read-only except `.lake`, no
-   network, every namespace unshared), then `Solution` (`Solution.lean` imports the four `Proofs.lean`) in a second one, and exports each with the release's `leanexport`, as plain
+   network, every namespace unshared), then `Solution` (`Solution.lean` imports the `Proofs.lean` of the targets and `OstiaRlp/Lemmas.lean`) in a second one, and exports each with the release's `leanexport`, as plain
    kernel terms. Its own process never loads an `.olean` built from the project. In CI no `Proofs.lean` has been built when
    `Challenge` is, so none of its instances, notations, elaborators, attributes or code is in scope there;
 2. for each of the 65 theorems, requires the constant in the solution to be a theorem with the challenge's name, universe parameters and
@@ -499,14 +499,14 @@ byte for byte), `leanexport` and the kernels (all six must accept), the sandbox,
 1. `guard.sh` requires `formal/` to hold the files of `FILES` and nothing else, no cargo configuration file, and translations that name the proved
    files, before any tool is installed or Lake is called;
 2. `TRUSTED` and the `SOURCE` files are checked, then the pinned tools are installed;
-3. both crates are translated again (`translate.sh`, below: from a fresh copy of each, made of its pinned files only, after `config-scan.py` has read the two proved files) and the committed `Types.lean` and `Funs.lean` of each target are required byte for byte, so the
+3. the three crates are translated again (`translate.sh`, below: from a fresh copy of each, made of its pinned files only, after `config-scan.py` has read the two proved files) and the committed `Types.lean` and `Funs.lean` of each target are required byte for byte, so the
    files the build of `Challenge` compiles are what the pinned tools make of the pinned Rust. Nothing has been built by Lake yet;
 4. `lake exe cache get` fetches Mathlib's build cache (the one Lake call outside the sandbox, with no `.lake` and no `lakefile.lean` present);
 5. `lake comparator` builds `Challenge`, then `Solution`, each in the sandbox: the verdict. Of the files built before it, none is outside `TRUSTED`
    except the translation of step 3 and Mathlib's cache; no `Proofs.lean` is built or loaded;
 6. `tests/guard.sh`, `tests/attacks.sh` and `tests/sandbox.sh` test the guard, the checker, and the translation: that no file a pull request controls reaches cargo, and the sandboxes.
 
-**What the translation is of.** Two files, in one configuration: `guest/mldsa/src/lib.rs`, as the crate `ostia-mldsa` made of its pinned `Cargo.toml`, `Cargo.lock` and that file, and `sidecar/src/select.rs`,
+**What the translation is of.** Six files of three crates, in one configuration: the four files of `rlp/` (`src/lib.rs`, `src/rlp.rs`, `src/trie.rs`, `src/header.rs`; SHA-256 of each in `ZkRlp/SOURCE`), as the crate `zk-rlp` of its pinned `Cargo.toml` and `Cargo.lock` and those files; then `guest/mldsa/src/lib.rs`, as the crate `ostia-mldsa` made of its pinned `Cargo.toml`, `Cargo.lock` and that file, and `sidecar/src/select.rs`,
 as a crate of `formal/select-crate` made of its pinned files and that file, each built by Charon with no features, in the dev profile, for the host. The builds that run the code are others:
 the node and the guest build `ostia-mldsa` with the feature `config`, in the release profile, and the guest for riscv64; the sidecar builds `select.rs` in the release profile with its own
 features, as a module among the sidecar's other files, and the explorer's browser module builds it for wasm32. A `#[cfg(feature = "config")]` branch in `verify`, a `#[cfg(not(debug_assertions))]` or a `#[cfg(target_arch = "riscv64")]` one, a `cfg!`, a `debug_assert!`, an `env!` or an `include_str!` is invisible
@@ -558,7 +558,7 @@ network, the Docker daemon, the user's session bus and sockets that the test mak
 one must be refused, nothing may change outside the sandbox, and the sandbox must show no process of the machine.
 
 The vectors run in a job of their own on another machine and give no verdict on the proofs: `check.sh vectors` runs `guard.sh`, checks `TRUSTED` and the `SOURCE` files,
-and builds the four specs (outside `TRUSTED`) and runs the `Vectors.lean` files, none of it in a sandbox. That job catches only an honest mistake (a vector file
+and builds the specs (outside `TRUSTED`) and runs the `Vectors.lean` files, none of it in a sandbox. That job catches only an honest mistake (a vector file
 that no longer matches the spec); it is not a check against a change made on purpose, and it is not a verdict. Building a `Proofs.lean` runs its code, so a local
 `lake build` should run only on proofs one trusts; CI builds them only in the sandbox. A tools folder that already exists (`FORMAL_TOOLS`) is used as it is: it was
 checked when it was fetched, so a machine that keeps one between runs should keep it out of reach of the code of a pull request.
@@ -655,6 +655,11 @@ the node and guest workflows and the guest's test check them, so no test replays
   refuse each step as the model says and hold what it says afterwards. The file's SHA-256 is `ZK_CHAIN_VECTORS_SHA256` in `PINS`, which `tests/static.sh`
   checks (with the Daml data). `OstiaChain/Vectors.lean check` also checks `daml/vectors/hash-chain-v1.json` (a seed and three links) against the model.
 
+- `ZkRlp/Vectors.lean` writes `sidecar/vectors/rlp.json` from the definitions of `OstiaRlp/Defs.lean`: the encodings of 34 items (strings at the lengths where the header changes, lists of them, lists nested to the depth limit and past
+  it) with whether the definitions accept each, its kind and the encodings of its items, then the encodings they refuse (26 by hand: lengths not in their shortest form, a leading zero in a length, a string header on a single
+  byte below 0x80, input cut short, an item after the item, a list holding a bad item, lists too deep) and every proper prefix of the first 24 encodings. `sidecar/tests/rlp_vectors.rs` replays it through `rlp::is_canonical`, `rlp::read`,
+  `rlp::list`, `rlp::string` and `rlp::list_of`: what the definitions accept the code accepts and reads as the file says, what they refuse the code refuses (and reads no item from a cut-short input).
+
 ## How to check it
 
 `formal/check.sh` (Linux x86_64, with curl, zstd, git and rustup) does it all, in two parts; CI runs each in a job of its own, on a fresh
@@ -668,16 +673,16 @@ not both are skipped, which counts as passed, so both can be required checks.
 2. checks `TRUSTED`, and that `guest/mldsa/src/lib.rs`, `sidecar/src/select.rs` and `accounts/src/PqValidator.sol` are the files in `OstiaMldsa/SOURCE`, `OstiaSelect/SOURCE` and `OstiaValidator/SOURCE`;
 3. installs Lean 4.36.0, checked by the SHA-256 and the commit in `PINS`;
 4. installs the Aeneas release `nightly-2026.12.07-7d2dc39` (Aeneas `7d2dc39`, the commit `lakefile.toml` requires, bundling Charon 0.1.336 `e24d723`) and the Rust
-   `nightly-2026-11-25` Charon runs on, each checked against `formal/TRANSLATOR` (the bundle by its SHA-256), translates both crates again (`formal/translate.sh`: a fresh
+   `nightly-2026-11-25` Charon runs on, each checked against `formal/TRANSLATOR` (the bundle by its SHA-256), translates the three crates again (`formal/translate.sh`: a fresh
    copy of each made of its pinned files only, the locked packages fetched, then Charon and Aeneas each in a sandbox of its own) and requires each `Types.lean` and
    `Funs.lean` byte for byte, and that the externals Aeneas asks for are exactly the ones each target's external files model;
 5. fetches Mathlib's build cache (the Mathlib commit is the one Aeneas's Lean library pins, in `lake-manifest.json`);
-6. runs `lake comparator --paranoid --config comparator.json` (above): the verdict, on the four targets;
+6. runs `lake comparator --paranoid --config comparator.json` (above): the verdict, on the six targets;
 7. runs `formal/tests/guard.sh`, `formal/tests/attacks.sh` and `formal/tests/sandbox.sh`: every attack on the files Lake reads is refused, every sample in
    `tests/attacks/` is rejected for its reason, no file a pull request controls reaches cargo, and a program in the sandboxes of Charon and Aeneas cannot reach the
    repository, the tools, the output folder, another crate's `CARGO_HOME`, the network, or the Docker socket and the session bus of the machine.
 
-`formal/check.sh vectors` requires the same files, checks `TRUSTED` and the three `SOURCE` files, installs Lean, builds the four specs (no proof) and runs
+`formal/check.sh vectors` requires the same files, checks `TRUSTED` and the four `SOURCE` files, installs Lean, builds the specs (no proof), writes `sidecar/vectors/rlp.json` again (which must be the committed one) and runs
 `OstiaMldsa/Vectors.lean check`, then writes the edges file, `sidecar/vectors/select.json`, `accounts/test/vectors/validator-authority.json`, `daml/vectors/zk-chain-v1.json`
 and `daml/test/src/Zk/ChainModelVectors.daml` again, each of which must be the committed one, and checks `daml/vectors/hash-chain-v1.json` against the model.
 
@@ -733,3 +738,7 @@ keys, the hash chain, the seats and the log, about 300), spec 170 lines of Lean 
 vector tool 380 (`Vectors.lean`, 459 with comments, of which the SHA-256 is 70), the axiom print-out 21. Daml test 210 lines (`ChainModelTest.daml`) and the generated
 data. No tool translation is involved: `lake build` of the model and the proofs takes under 10 s on a 16-core machine (nothing here uses Mathlib), and the vector tool
 about 2 s, and the Daml test about 2.5 minutes with the rest of the Daml tests.
+
+RLP library and crate `zk-rlp`: against 250 lines of Rust code in `rlp/src` (comments and blank lines left out; the code of `sidecar/src/rlp.rs`, `trie.rs` and `block.rs` was 318 lines before they became wrappers of 100): definitions
+`OstiaRlp/Defs.lean`, `ZkRlp/Spec.lean` and `ZkRlp/Challenge.lean`, library proofs `OstiaRlp/Lemmas.lean`, proofs about the code `ZkRlp/Proofs.lean`, vector tool `ZkRlp/Vectors.lean` and the translation (`Types.lean`,
+`Funs.lean`), which the tools make. The library builds with Mathlib's cache in place in under a minute.
