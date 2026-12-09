@@ -110,4 +110,35 @@ def level : verifier.Verifier → Model.Level
   | .MlDsa65 => .l65
   | .MlDsa87 => .l87
 
+/-- What `settle` returns, as the model reads it. -/
+def settleOut (s : fees.Settlement) : Model.Settle :=
+  ⟨s.tx_unused_gas.val, s.gas_used_before_refund.val, s.applied_refund.val, s.gas_used.val, val s.base_fee_paid, val s.priority_fee_paid, val s.payer_refund⟩
+
+/-- The gas anchors as the model reads them. -/
+def anchorsOut (a : anchors.Anchors) : Model.Anchors :=
+  ⟨a.intrinsic.val, a.calldata_floor.val, a.standard_gas_limit.val, a.max_gas.val⟩
+
+/-- An implementation of `Data` reads a value `d` as the bytes `toL d`: its three functions return, and what they return is what `toL` says (`&[u8]` reads itself, and its
+three functions are one line each). The rules read a frame's `data` and the blob list only through it. -/
+structure DataLaws {D : Type} (inst : types.Data D) (toL : D → List Nat) : Prop where
+  hLen : ∀ d : D, inst.len d ⦃ n => n.val = (toL d).length ⦄
+  hByte : ∀ (d : D) (j : Std.Usize), j.val < (toL d).length → inst.byte d j ⦃ b => (toL d)[j.val]? = some b.val ⦄
+  hPrefix : ∀ (d : D) (n : Std.Usize), n.val ≤ (toL d).length → inst.prefix d n ⦃ d' => toL d' = (toL d).take n.val ⦄
+
+/-- The relation between a Rust frame and the model's, every field read as a number or as bytes (`data` through `toL`). -/
+structure FrameRel {D : Type} (toL : D → List Nat) (f : types.Frame D) (g : Model.Frame) : Prop where
+  hMode : modeOf f.mode = g.mode
+  hFlags : f.flags.val = g.flags
+  hTarget : f.target.map addr = g.target
+  hExec : f.exec_limit.val = g.execLimit
+  hState : f.state_limit.val = g.stateLimit
+  hValue : val f.value = g.value
+  hData : toL f.data = g.data
+
+/-- The relation between a transaction's frames and the model's frame list, with every field of each frame: the list is the first `min n_frames 64` frames. -/
+structure FullFramesRel {D : Type} (toL : D → List Nat) (tx : types.FrameTx D) (fl : List Model.Frame) : Prop where
+  hLen : fl.length = min tx.n_frames.val 64
+  hFrames : ∀ (j : Nat) (g : Model.Frame), fl[j]? = some g → ∃ f : types.Frame D, tx.frames.val[j]? = some f ∧ FrameRel toL f g
+
+
 end ostia_frames_proved.Spec

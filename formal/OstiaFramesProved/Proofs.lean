@@ -567,10 +567,6 @@ theorem approve_spec (cur : approve.Approval) (i : approve.ApproveInput) :
   all_goals (try step*)
   ofp_binds
   all_goals (try step*)
-  all_goals (first
-    | (simp only [Spec.approveOut, Model.decideApprove, Spec.appr, Spec.approveIn]
-       split_ifs <;> first | rfl | (exfalso; omega) | (simp_all [u8_not_val, scope_mask_val, new_account_gas_val, cast8_val, UScalar.eq_equiv, UScalar.val_and, bne_eq_decide]; done) | (simp_all [u8_not_val, scope_mask_val, new_account_gas_val, cast8_val, UScalar.eq_equiv, UScalar.val_and, bne_eq_decide]; omega))
-    | skip)
 
 /-! ## The frame loop -/
 
@@ -635,27 +631,41 @@ theorem begin_frame_spec {D : Type} (s : frameloop.FrameLoop) (m : Model.Loop) (
   obtain ⟨hA, hE, hO, hF, hS, hD, hLe, hU⟩ := hs
   obtain ⟨hl, hfr⟩ := hf
   have hused64 : s.used.val.length = 64 := by simp
+  have hAs : s.approval.sender_approved = m.approval.senderApproved := by rw [← hA]; rfl
   by_cases hlt : i.val < fl.length
   · obtain ⟨g, hg⟩ : ∃ g, fl[i.val]? = some g := ⟨fl[i.val], List.getElem?_eq_getElem hlt⟩
     obtain ⟨fr, hfr1, hm, hfl, hex⟩ := hfr i.val g hg
+    have hmS : fr.mode = types.Mode.Sender ↔ g.mode = Model.Mode.sender := by
+      rw [← hm]; exact (modeOf_sender _).symm
     have hlt64 : i.val < 64 := by omega
-    simp only [Model.beginFrame, hg]
-    unfold frameloop.FrameLoop.begin_frame
-    step*
-    ofp_binds
-    all_goals (try step*)
-    ofp_binds
-    all_goals (try step*)
-    all_goals (try (subst index_mut_back_post))
-    all_goals (simp_all [LoopRel_iff, Spec.beginOf, Spec.errOf, bne_eq_decide, Model.atomicFlag, UScalar.val_and, atomic_val,
-      modeOf_sender, Array.set_val_eq])
+    by_cases hid : i.val = s.done.val
+    · have hid' : i.val = m.done := by rw [hid]; exact hD
+      simp only [Model.beginFrame, hg]
+      unfold frameloop.FrameLoop.begin_frame
+      step*
+      ofp_binds
+      all_goals (try step*)
+      ofp_binds
+      all_goals (try step*)
+      all_goals (try (subst index_mut_back_post))
+      all_goals (first
+        | (exfalso; exact absurd ‹(i != s.done) = true› (by simp [bne_eq_decide, hid]))
+        | (exfalso; scalar_tac)
+        | (simp_all [LoopRel_iff, Spec.beginOf, Spec.errOf, bne_eq_decide, Model.atomicFlag, UScalar.val_and, atomic_val, Array.set_val_eq]))
+    · have hid' : i.val ≠ m.done := by rw [hD] at *; exact hid
+      simp only [Model.beginFrame, hg]
+      unfold frameloop.FrameLoop.begin_frame
+      step*
+      all_goals (first
+        | (exfalso; exact ‹¬(i != s.done) = true› (by simp [bne_eq_decide, hid]))
+        | (simp_all [LoopRel_iff, Spec.beginOf, Spec.errOf, bne_eq_decide]))
   · have hn : fl[i.val]? = none := List.getElem?_eq_none (by omega)
     simp only [Model.beginFrame, hn]
     unfold frameloop.FrameLoop.begin_frame
     step*
-    ofp_binds
-    all_goals (try step*)
-    all_goals (simp_all [LoopRel_iff, Spec.beginOf, Spec.errOf, bne_eq_decide])
+    all_goals (first
+      | (exfalso; scalar_tac)
+      | (simp_all [LoopRel_iff, Spec.beginOf, Spec.errOf, bne_eq_decide]))
 
 theorem end_frame_spec {D : Type} (s : frameloop.FrameLoop) (m : Model.Loop) (tx : types.FrameTx D) (fl : List Model.Frame)
     (i : Std.Usize) (result : frameloop.FrameResult) (gas : Std.U64) (hs : Spec.LoopRel s m) (hf : Spec.FramesRel tx fl) :
@@ -665,29 +675,47 @@ theorem end_frame_spec {D : Type} (s : frameloop.FrameLoop) (m : Model.Loop) (tx
   obtain ⟨hA, hE, hO, hF, hS, hD, hLe, hU⟩ := hs
   obtain ⟨hl, hfr⟩ := hf
   have hused64 : s.used.val.length = 64 := by simp
+  have hAs : s.approval.sender_approved = m.approval.senderApproved := by rw [← hA]; rfl
+  cases result
+  all_goals (
   by_cases hlt : i.val < fl.length
   · obtain ⟨g, hg⟩ : ∃ g, fl[i.val]? = some g := ⟨fl[i.val], List.getElem?_eq_getElem hlt⟩
     obtain ⟨fr, hfr1, hm, hfl, hex⟩ := hfr i.val g hg
+    have hmP : fr.mode = types.Mode.Proof ↔ g.mode = Model.Mode.proof := by
+      rw [← hm]; exact (modeOf_proof _).symm
+    have hmV : fr.mode = types.Mode.Verify ↔ g.mode = Model.Mode.verify := by
+      rw [← hm]; exact (modeOf_verify _).symm
     have hlt64 : i.val < 64 := by omega
-    simp only [Model.endFrame, hg]
-    unfold frameloop.FrameLoop.end_frame
-    step*
-    ofp_binds
-    all_goals (try step*)
-    ofp_binds
-    all_goals (try step*)
-    ofp_binds
-    all_goals (try step*)
-    all_goals (try (subst index_mut_back_post))
-    all_goals (simp_all [LoopRel_iff, Spec.endOf, Spec.errOf, Spec.resultOk, bne_eq_decide, Model.atomicFlag, UScalar.val_and, atomic_val,
-      modeOf_sender, modeOf_proof, modeOf_verify, Array.set_val_eq])
+    by_cases hid : i.val = s.done.val
+    · have hid' : i.val = m.done := by rw [hid]; exact hD
+      simp only [Model.endFrame, hg]
+      unfold frameloop.FrameLoop.end_frame
+      step*
+      ofp_binds
+      all_goals (try step*)
+      ofp_binds
+      all_goals (try step*)
+      ofp_binds
+      all_goals (try step*)
+      all_goals (try (subst index_mut_back_post))
+      all_goals (first
+        | (exfalso; exact absurd ‹(i != s.done) = true› (by simp [bne_eq_decide, hid]))
+        | (exfalso; scalar_tac)
+        | (simp_all [LoopRel_iff, Spec.endOf, Spec.errOf, Spec.resultOk, bne_eq_decide, Model.atomicFlag, UScalar.val_and, atomic_val, Array.set_val_eq]))
+    · have hid' : i.val ≠ m.done := by rw [hD] at *; exact hid
+      simp only [Model.endFrame, hg]
+      unfold frameloop.FrameLoop.end_frame
+      step*
+      all_goals (first
+        | (exfalso; exact ‹¬(i != s.done) = true› (by simp [bne_eq_decide, hid]))
+        | (simp_all [LoopRel_iff, Spec.endOf, Spec.errOf, bne_eq_decide]))
   · have hn : fl[i.val]? = none := List.getElem?_eq_none (by omega)
     simp only [Model.endFrame, hn]
     unfold frameloop.FrameLoop.end_frame
     step*
-    ofp_binds
-    all_goals (try step*)
-    all_goals (simp_all [LoopRel_iff, Spec.endOf, Spec.errOf, bne_eq_decide])
+    all_goals (first
+      | (exfalso; scalar_tac)
+      | (simp_all [LoopRel_iff, Spec.endOf, Spec.errOf, bne_eq_decide])))
 
 /-! ## The verifier's check -/
 
@@ -699,6 +727,9 @@ theorem end_frame_spec {D : Type} (s : frameloop.FrameLoop) (m : Model.Loop) (tx
     verifier.key_len v ⦃ n => n.val = (Spec.level v).keyLen ⦄ := by
   cases v <;> simp [verifier.key_len, Spec.level, Model.Level.keyLen, WP.spec_ok]
 
+theorem bytes_arr_eq {n : Std.Usize} (a b : Std.Array Std.U8 n) : Spec.bytes a.val = Spec.bytes b.val ↔ a = b :=
+  ⟨fun h => Aeneas.Std.Array.ext _ _ (bytes_inj _ _ h), fun h => by rw [h]⟩
+
 theorem check_spec {E : Type} (inst : verifier.Crypto E) (e : E) (k : Model.Crypto)
     (hk : ∀ d : Slice Std.U8, inst.keccak e d ⦃ w => Spec.bytes w.val = k.keccak (Spec.bytes d.val) ⦄)
     (hm : ∀ (v : verifier.Verifier) (pk sg : Slice Std.U8) (msg : Array Std.U8 32#usize),
@@ -706,13 +737,12 @@ theorem check_spec {E : Type} (inst : verifier.Crypto E) (e : E) (k : Model.Cryp
     (v : verifier.Verifier) (key msg : Array Std.U8 32#usize) (proof : Slice Std.U8) (ga g : Std.U64) :
     verifier.check inst e v key msg proof ga g ⦃ r =>
       r = Model.checkClaim k (Spec.level v) (Spec.bytes key.val) (Spec.bytes msg.val) (Spec.bytes proof.val) ga.val g.val ⦄ := by
-  unfold verifier.check
-  step*
-  all_goals (first
-    | (simp_all [Model.checkClaim, Spec.bytes, List.map_take, List.map_drop, bne_eq_decide, UScalar.lt_equiv, Slice.len_val]; done)
-    | (cases v <;> simp_all [Model.checkClaim, Spec.level, Model.Level.proofLen, Model.Level.keyLen, Spec.bytes, List.map_take, List.map_drop, bne_eq_decide, UScalar.lt_equiv, Slice.len_val]; omega)
-    | skip)
-
+  cases v
+  all_goals (
+    unfold verifier.check
+    step*
+    all_goals (simp_all [Model.checkClaim, Spec.level, Model.Level.proofLen, Model.Level.keyLen, Spec.bytes, List.map_take, List.map_drop,
+      bne_eq_decide, UScalar.lt_equiv, Slice.len_val, bytes_arr_eq]))
 
 /-! ## `settle` -/
 
@@ -754,10 +784,10 @@ theorem left_over_loop_spec {D : Type} (frames : Std.Array (types.Frame D) 64#us
   have hE : ((frames.val.take count.val).map fun f => f.exec_limit.val).length = count.val := by simp [hfl]; omega
   have hU : (used.val.map fun u => u.gas_used.val).length = count.val := by simp [hused]
   unfold fees.left_over_loop
-  apply loop.spec_decr_nat (fun p => count.val - p.2.val)
-    (fun p => p.2.val ≤ count.val ∧ p.1.val = lo (((frames.val.take count.val).map fun f => f.exec_limit.val).take p.2.val)
+  apply loop.spec_decr_nat (fun (p : Std.U128 × Std.Usize) => count.val - p.2.val)
+    (fun (p : Std.U128 × Std.Usize) => p.2.val ≤ count.val ∧ p.1.val = lo (((frames.val.take count.val).map fun f => f.exec_limit.val).take p.2.val)
         ((used.val.map fun u => u.gas_used.val).take p.2.val) ∧ p.1.val ≤ p.2.val * (2 ^ 64 - 1))
-    (fun r => r.val = lo ((frames.val.take count.val).map fun f => f.exec_limit.val) (used.val.map fun u => u.gas_used.val))
+    (fun (r : Std.U128) => r.val = lo ((frames.val.take count.val).map fun f => f.exec_limit.val) (used.val.map fun u => u.gas_used.val))
   · rintro ⟨ls, j⟩ ⟨hj, hls, hlb⟩
     dsimp only at hj hls hlb ⊢
     unfold fees.left_over_loop.body
@@ -768,21 +798,14 @@ theorem left_over_loop_spec {D : Type} (frames : Std.Array (types.Frame D) 64#us
 
 theorem take_replicate_set (wm : List Nat) (j : Nat) (hj : j < wm.length) (hj32 : j < 32) (x : Nat) (hx : wm[j]? = some x) :
     (wm.take j ++ List.replicate (32 - j) 0).set j x = wm.take (j + 1) ++ List.replicate (32 - (j + 1)) 0 := by
-  apply List.ext_getElem?
-  intro k
-  rw [List.getElem?_set]
-  by_cases h1 : k < j
-  · have h2 : k < j + 1 := by omega
-    have h3 : ¬ j = k := by omega
-    simp [List.getElem?_append_left, List.getElem?_take, h1, h2, h3, List.length_take, hj]
-  · by_cases h4 : k = j
-    · subst h4
-      simp [List.getElem?_append_left, List.getElem?_append_right, List.getElem?_take, hx, List.length_take, hj, hj32]
-    · have h5 : j < k := by omega
-      have h6 : ¬ j = k := by omega
-      have h7 : ¬ k < j + 1 := by omega
-      simp [List.getElem?_append_right, List.getElem?_replicate, List.length_take, hj, h1, h6, h7]
-      omega
+  have hA : (wm.take j).length = j := by simp; omega
+  have h1 : wm.take (j + 1) = wm.take j ++ [x] := by rw [List.take_succ, hx]; rfl
+  have h2 : List.replicate (32 - j) 0 = 0 :: List.replicate (31 - j) 0 := by
+    have : 32 - j = (31 - j) + 1 := by omega
+    rw [this, List.replicate_succ]
+  have h3 : 32 - (j + 1) = 31 - j := by omega
+  rw [h1, h3, h2, List.set_append_right _ _ (by omega)]
+  simp [hA]
 
 theorem word_at_loop_spec (data : Slice Std.U8) (at_ : Std.Usize) (w : Std.Array Std.U8 32#usize) (j : Std.Usize)
     (hj : j.val ≤ 32)
@@ -790,10 +813,10 @@ theorem word_at_loop_spec (data : Slice Std.U8) (at_ : Std.Usize) (w : Std.Array
     (hw : Spec.bytes w.val = (((Spec.bytes data.val).drop at_.val).take 32).take j.val ++ List.replicate (32 - j.val) 0) :
     verifier.word_at_loop data at_ w j ⦃ r => Spec.bytes r.val = Model.wordAt (Spec.bytes data.val) at_.val ⦄ := by
   unfold verifier.word_at_loop
-  apply loop.spec_decr_nat (fun p => 32 - p.2.val)
-    (fun p => p.2.val ≤ 32 ∧ p.2.val ≤ (((Spec.bytes data.val).drop at_.val).take 32).length ∧
+  apply loop.spec_decr_nat (fun (p : Std.Array Std.U8 32#usize × Std.Usize) => 32 - p.2.val)
+    (fun (p : Std.Array Std.U8 32#usize × Std.Usize) => p.2.val ≤ 32 ∧ p.2.val ≤ (((Spec.bytes data.val).drop at_.val).take 32).length ∧
        Spec.bytes p.1.val = (((Spec.bytes data.val).drop at_.val).take 32).take p.2.val ++ List.replicate (32 - p.2.val) 0)
-    (fun r => Spec.bytes r.val = Model.wordAt (Spec.bytes data.val) at_.val)
+    (fun (r : Std.Array Std.U8 32#usize) => Spec.bytes r.val = Model.wordAt (Spec.bytes data.val) at_.val)
   · rintro ⟨w1, j1⟩ ⟨hj1, hjl1, hw1⟩
     dsimp only at hj1 hjl1 hw1 ⊢
     unfold verifier.word_at_loop.body
