@@ -426,6 +426,100 @@ fn a_block_of_types_0_to_4_gives_the_same_result_as_ethereums_own_configuration_
     }
 }
 
+/// One transaction of a mixed block: the frame transaction of the valid block, or an EIP-1559 transfer of the given nonce.
+#[derive(Clone, Copy)]
+enum Item {
+    Frame,
+    Transfer(u64),
+}
+
+/// A block of the given transactions in the given order, with the roots worked out from the expected accounts and receipts: the frame
+/// transaction is the valid block's, the transfers are from one key to one address (5 + nonce wei each, at 9 wei of gas price, 2 of tip).
+fn mixed_block(order: &[Item]) -> (Expected, Vec<Option<UncompressedPublicKey>>) {
+    let v = valid_block(Level::L65);
+    let frame_gas = v.expected.gas_used;
+    let k = key();
+    let (from, pk) = address_of(&k);
+    let to = addr(0x99);
+    let mut pre = v.expected.pre.clone();
+    pre.insert(from, Acct { nonce: 0, balance: eth(10u128.pow(18)), ..Default::default() });
+    let mut post = v.expected.post.clone();
+    post.insert(from, pre[&from].clone());
+
+    let mut txs = vec![];
+    let mut keys = vec![];
+    let mut receipts = vec![];
+    let mut cumulative = 0u64;
+    let mut transfers = 0u128;
+    let mut spent = 0u128;
+    let mut one_log = Vec::new();
+    alloy_rlp::encode_list::<Log, Log>(&[log_of_app()], &mut one_log);
+    for item in order {
+        match *item {
+            Item::Frame => {
+                cumulative += frame_gas;
+                txs.push(frame_tx(&v.tx));
+                keys.push(None);
+                receipts.push(payload(
+                    cumulative,
+                    addr(SENDER),
+                    &[
+                        (Status::Success, Level::L65.limit(), vec![0xc0]),
+                        (Status::Success, VERIFY_GAS, vec![0xc0]),
+                        (Status::Success, APP_GAS, one_log.clone()),
+                    ],
+                ));
+            }
+            Item::Transfer(nonce) => {
+                let value = 5 + nonce as u128;
+                let t = TxEip1559 {
+                    chain_id: CHAIN_ID,
+                    nonce,
+                    gas_limit: 21_000,
+                    max_fee_per_gas: 100,
+                    max_priority_fee_per_gas: 2,
+                    to: TxKind::Call(to),
+                    value: U256::from(value),
+                    ..Default::default()
+                };
+                let signed = t.clone().into_signed(sign_hash(&k, t.signature_hash()));
+                txs.push(OstiaTx::Eth(alloy_consensus::EthereumTxEnvelope::Eip1559(signed)));
+                keys.push(Some(pk.clone()));
+                cumulative += 21_000;
+                let r = Receipt { status: true.into(), cumulative_gas_used: cumulative, logs: Vec::<Log>::new() };
+                receipts.push(ReceiptEnvelope::Eip1559(ReceiptWithBloom::new(r, Bloom::ZERO)).encoded_2718());
+                transfers += value;
+                spent += 21_000 * 9 + value;
+            }
+        }
+    }
+    let n = order.iter().filter(|i| matches!(i, Item::Transfer(_))).count() as u64;
+    let s = post.get_mut(&from).unwrap();
+    s.nonce = n;
+    s.balance -= eth(spent);
+    if transfers > 0 {
+        post.insert(to, Acct { balance: eth(transfers), ..Default::default() });
+    }
+    post.get_mut(&COINBASE).unwrap().balance += eth(21_000 * 2 * n as u128);
+    (Expected { pre, post, txs, receipts, logs: vec![log_of_app()], gas_used: cumulative }, keys)
+}
+
+#[test]
+fn executed_blocks_that_hold_both_kinds_of_transaction_have_the_roots_the_test_works_out() {
+    // A frame transaction between two others, then one first: the EVM's state, the nonces and the warm sets carry from one transaction to the next.
+    for order in [
+        vec![Item::Transfer(0), Item::Frame, Item::Transfer(1)],
+        vec![Item::Frame, Item::Transfer(0), Item::Transfer(1)],
+        vec![Item::Transfer(0), Item::Transfer(1), Item::Frame],
+    ] {
+        let (expected, keys) = mixed_block(&order);
+        let built = build(&expected, BLOCK_TIME);
+        let want = built.block.header.hash_slow();
+        let got = validate(built.block, keys, built.witness, &chain_config(RULES_TIME)).expect("a valid block");
+        assert_eq!(got, want);
+    }
+}
+
 #[test]
 fn a_block_of_several_frame_transactions_and_others_survives_its_rlp_and_the_prover_inputs_encoding() {
     // The transactions follow one another in the block's list: each must take exactly its own bytes when the block is read.
