@@ -32,8 +32,6 @@ jobs:
           lake exe cache get
           cat ../.github/leanwip.targets | grep -v '^#' | grep . > /tmp/targets || true
           echo "targets:"; cat /tmp/targets
-          rc=0
-          for t in $(cat /tmp/targets); do
-            echo "=== BUILD $t"
-            lake build $t 2>&1 | grep -v '^⚠\|^info:\|^warning' | head -400 || true
-          done
+          lake build $(cat /tmp/targets) > /tmp/build.log 2>&1 || true
+          grep -v '^warning\|^⚠' /tmp/build.log | grep -E -B1 -A40 'error|info:|sorry|Some build' | head -2500 || true
+          tail -5 /tmp/build.log
