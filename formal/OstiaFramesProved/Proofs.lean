@@ -559,6 +559,7 @@ theorem new_account_gas_val : consts.NEW_ACCOUNT_GAS.val = 25000 := by
 theorem cast8_val (s : Std.U64) : (UScalar.cast .U8 s).val = s.val % 2 ^ 8 := by
   simp [UScalar.cast_val_eq, UScalarTy.U8_numBits_eq]
 
+set_option maxHeartbeats 4000000 in
 theorem approve_spec (cur : approve.Approval) (i : approve.ApproveInput) :
     approve.approve cur i ⦃ r => Spec.approveOut r = Model.decideApprove (Spec.appr cur) (Spec.approveIn i) ⦄ := by
   unfold approve.approve
@@ -624,6 +625,7 @@ theorem finish_spec (s : frameloop.FrameLoop) (m : Model.Loop) (hs : Spec.appr s
   unfold frameloop.FrameResult.Insts.CoreCmpPartialEqFrameResult.eq
   cases a <;> cases b <;> simp [WP.spec_ok, read_discriminant, frameloop.FrameResult.read_discriminant]
 
+set_option maxHeartbeats 4000000 in
 theorem begin_frame_spec {D : Type} (s : frameloop.FrameLoop) (m : Model.Loop) (tx : types.FrameTx D) (fl : List Model.Frame)
     (i : Std.Usize) (hs : Spec.LoopRel s m) (hf : Spec.FramesRel tx fl) :
     frameloop.FrameLoop.begin_frame s tx i ⦃ r =>
@@ -651,7 +653,7 @@ theorem begin_frame_spec {D : Type} (s : frameloop.FrameLoop) (m : Model.Loop) (
       all_goals (first
         | (exfalso; exact absurd ‹(i != s.done) = true› (by simp [bne_eq_decide, hid]))
         | (exfalso; scalar_tac)
-        | (simp_all [LoopRel_iff, Spec.beginOf, Spec.errOf, bne_eq_decide, Model.atomicFlag, UScalar.val_and, atomic_val, Array.set_val_eq]))
+        | (simp_all [LoopRel_iff, Spec.beginOf, Spec.errOf, Spec.statusOf, bne_eq_decide, Model.atomicFlag, UScalar.val_and, atomic_val, Array.set_val_eq]))
     · have hid' : i.val ≠ m.done := by rw [hD] at *; exact hid
       simp only [Model.beginFrame, hg]
       unfold frameloop.FrameLoop.begin_frame
@@ -667,6 +669,7 @@ theorem begin_frame_spec {D : Type} (s : frameloop.FrameLoop) (m : Model.Loop) (
       | (exfalso; scalar_tac)
       | (simp_all [LoopRel_iff, Spec.beginOf, Spec.errOf, bne_eq_decide]))
 
+set_option maxHeartbeats 4000000 in
 theorem end_frame_spec {D : Type} (s : frameloop.FrameLoop) (m : Model.Loop) (tx : types.FrameTx D) (fl : List Model.Frame)
     (i : Std.Usize) (result : frameloop.FrameResult) (gas : Std.U64) (hs : Spec.LoopRel s m) (hf : Spec.FramesRel tx fl) :
     frameloop.FrameLoop.end_frame s tx i result gas ⦃ r =>
@@ -700,8 +703,8 @@ theorem end_frame_spec {D : Type} (s : frameloop.FrameLoop) (m : Model.Loop) (tx
       all_goals (try (subst index_mut_back_post))
       all_goals (first
         | (exfalso; exact absurd ‹(i != s.done) = true› (by simp [bne_eq_decide, hid]))
-        | (exfalso; scalar_tac)
-        | (simp_all [LoopRel_iff, Spec.endOf, Spec.errOf, Spec.resultOk, bne_eq_decide, Model.atomicFlag, UScalar.val_and, atomic_val, Array.set_val_eq]))
+        | (simp_all [LoopRel_iff, Spec.endOf, Spec.errOf, Spec.resultOk, Spec.statusOf, bne_eq_decide, Model.atomicFlag, UScalar.val_and, atomic_val, Array.set_val_eq])
+        | (exfalso; scalar_tac))
     · have hid' : i.val ≠ m.done := by rw [hD] at *; exact hid
       simp only [Model.endFrame, hg]
       unfold frameloop.FrameLoop.end_frame
@@ -730,6 +733,7 @@ theorem end_frame_spec {D : Type} (s : frameloop.FrameLoop) (m : Model.Loop) (tx
 theorem bytes_arr_eq {n : Std.Usize} (a b : Std.Array Std.U8 n) : Spec.bytes a.val = Spec.bytes b.val ↔ a = b :=
   ⟨fun h => Aeneas.Std.Array.ext _ _ (bytes_inj _ _ h), fun h => by rw [h]⟩
 
+set_option maxHeartbeats 4000000 in
 theorem check_spec {E : Type} (inst : verifier.Crypto E) (e : E) (k : Model.Crypto)
     (hk : ∀ d : Slice Std.U8, inst.keccak e d ⦃ w => Spec.bytes w.val = k.keccak (Spec.bytes d.val) ⦄)
     (hm : ∀ (v : verifier.Verifier) (pk sg : Slice Std.U8) (msg : Array Std.U8 32#usize),
@@ -741,8 +745,15 @@ theorem check_spec {E : Type} (inst : verifier.Crypto E) (e : E) (k : Model.Cryp
   all_goals (
     unfold verifier.check
     step*
-    all_goals (simp_all [Model.checkClaim, Spec.level, Model.Level.proofLen, Model.Level.keyLen, Spec.bytes, List.map_take, List.map_drop,
-      bne_eq_decide, UScalar.lt_equiv, Slice.len_val, bytes_arr_eq]))
+    all_goals (first
+      | (have hbk : ¬ Spec.bytes a.val = Spec.bytes key.val := by
+           rw [bytes_arr_eq]; exact b_post.mp ‹b = true›
+         rw [a_post, pk_post2] at hbk
+         simp_all [Model.checkClaim, Spec.level, Model.Level.proofLen, Model.Level.keyLen, Spec.bytes, List.map_take, List.map_drop,
+           bne_eq_decide, UScalar.lt_equiv, Slice.len_val, bytes_arr_eq]
+         done)
+      | (simp_all [Model.checkClaim, Spec.level, Model.Level.proofLen, Model.Level.keyLen, Spec.bytes, List.map_take, List.map_drop,
+           bne_eq_decide, UScalar.lt_equiv, Slice.len_val, bytes_arr_eq])))
 
 /-! ## `settle` -/
 
@@ -772,6 +783,11 @@ theorem lo_step : ∀ (j : Nat) (E U : List Nat) (e u : Nat), E[j]? = some e →
   | _, [], _, e, u, he, hu => by simp at he
   | _, _ :: _, [], e, u, he, hu => by simp at hu
 
+theorem E_get {D : Type} (frames : Std.Array (types.Frame D) 64#usize) (count j : Nat) (hj : j < count) (hc : count ≤ 64) (f : types.Frame D)
+    (hf : frames.val[j]? = some f) :
+    ((frames.val.take count).map fun f => f.exec_limit.val)[j]? = some f.exec_limit.val := by
+  simp [List.getElem?_map, List.getElem?_take, hj, hf]
+
 theorem left_over_loop_spec {D : Type} (frames : Std.Array (types.Frame D) 64#usize) (count : Std.Usize) (used : Slice frameloop.FrameUsed)
     (hcount : count.val ≤ 64) (hused : used.val.length = count.val)
     (left_sum : Std.U128) (i : Std.Usize) (hi : i.val ≤ count.val)
@@ -792,6 +808,20 @@ theorem left_over_loop_spec {D : Type} (frames : Std.Array (types.Frame D) 64#us
     dsimp only at hj hls hlb ⊢
     unfold fees.left_over_loop.body
     step*
+    ofp_binds
+    all_goals (try step*)
+    all_goals (first
+      | (have hjc : j.val = count.val := by scalar_tac
+         rw [hjc, List.take_of_length_le (by omega), List.take_of_length_le (by omega)] at hls
+         exact hls)
+      | (have hf1 : frames.val[j.val]? = some f := by rw [f_post]; exact List.getElem?_eq_getElem _
+         have hu1 : used.val[j.val]? = some fu := by rw [fu_post]; exact List.getElem?_eq_getElem _
+         have hE1 := E_get frames count.val j.val (by scalar_tac) hcount f hf1
+         have hU1 : (used.val.map fun u => u.gas_used.val)[j.val]? = some fu.gas_used.val := by simp [List.getElem?_map, hu1]
+         have hstep := lo_step j.val _ _ _ _ hE1 hU1
+         simp_all [cast128_val]
+         scalar_tac)
+      | skip)
   · exact ⟨hi, hs, hb⟩
 
 /-! ## The words of `verify_claim` -/
@@ -807,6 +837,27 @@ theorem take_replicate_set (wm : List Nat) (j : Nat) (hj : j < wm.length) (hj32 
   rw [h1, h3, h2, List.set_append_right _ _ (by omega)]
   simp [hA]
 
+theorem bytes_set {n : Std.Usize} (a : Std.Array Std.U8 n) (j : Std.Usize) (x : Std.U8) :
+    Spec.bytes (a.set j x).val = (Spec.bytes a.val).set j.val x.val := by
+  simp [Spec.bytes, Array.set_val_eq, List.map_set]
+
+theorem wm_get (data : List Nat) (at_ j : Nat) (x : Nat) (hj : j < 32) (hx : data[at_ + j]? = some x) :
+    ((data.drop at_).take 32)[j]? = some x := by
+  simp [List.getElem?_take, List.getElem?_drop, hj, hx]
+
+theorem word_done (data : List Nat) (at_ : Nat) (j : Nat) (w : List Nat) (hj : j ≤ 32)
+    (hjl : j ≤ ((data.drop at_).take 32).length)
+    (hw : w = ((data.drop at_).take 32).take j ++ List.replicate (32 - j) 0)
+    (hend : j = 32 ∨ data.length < at_ ∨ data.length - at_ ≤ j) :
+    w = Model.wordAt data at_ := by
+  have hL : j = ((data.drop at_).take 32).length := by
+    simp only [List.length_take, List.length_drop] at hjl ⊢
+    rcases hend with h | h | h <;> omega
+  rw [hw, Model.wordAt]
+  simp only
+  rw [← hL, List.take_of_length_le (by omega)]
+
+set_option maxHeartbeats 4000000 in
 theorem word_at_loop_spec (data : Slice Std.U8) (at_ : Std.Usize) (w : Std.Array Std.U8 32#usize) (j : Std.Usize)
     (hj : j.val ≤ 32)
     (hjl : j.val ≤ (((Spec.bytes data.val).drop at_.val).take 32).length)
@@ -821,6 +872,22 @@ theorem word_at_loop_spec (data : Slice Std.U8) (at_ : Std.Usize) (w : Std.Array
     dsimp only at hj1 hjl1 hw1 ⊢
     unfold verifier.word_at_loop.body
     step*
+    all_goals (first
+      | (have hi3 : data.val[i3.val]? = some i4 := by rw [i4_post]; exact List.getElem?_eq_getElem _
+         have hx : (Spec.bytes data.val)[at_.val + j1✝.val]? = some i4.val := by
+           rw [← i3_post]; simp [Spec.bytes, List.getElem?_map, hi3]
+         have hwm := wm_get (Spec.bytes data.val) at_.val j1✝.val i4.val (by scalar_tac) hx
+         have hL : j1✝.val < (((Spec.bytes data.val).drop at_.val).take 32).length := by
+           simp [Spec.bytes, List.length_take, List.length_drop]; scalar_tac
+         refine ⟨by scalar_tac, ?_, ?_, by scalar_tac⟩
+         · simp [Spec.bytes, List.length_take, List.length_drop]; scalar_tac
+         · rw [a_post, bytes_set, hw1, take_replicate_set _ _ hL (by scalar_tac) _ hwm, j1_post])
+      | (apply word_done (Spec.bytes data.val) at_.val j1.val (Spec.bytes w1.val) hj1 hjl1 hw1
+         first
+         | exact Or.inl (by scalar_tac)
+         | exact Or.inr (Or.inl (by simp [Spec.bytes]; scalar_tac))
+         | exact Or.inr (Or.inr (by simp [Spec.bytes]; scalar_tac)))
+      | skip)
   · exact ⟨hj, hjl, hw⟩
 
 theorem word_at_spec (data : Slice Std.U8) (at_ : Std.Usize) :
