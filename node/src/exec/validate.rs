@@ -79,6 +79,8 @@ pub struct PrefixPlan {
     pub payer: Address,
     pub deploy: Option<usize>,
     pub expiry: Option<usize>,
+    /// The number of frames in the prefix: the simulation ends after the frame at `len - 1`, which must approve the payer.
+    pub len: usize,
     /// The proof frames' claims were checked before the simulation: it does not run the verifiers again.
     pub claims_verified: bool,
 }
@@ -268,7 +270,7 @@ impl Inspector<OstiaTypes> for TraceRules {
 /// Runs the validation prefix of `tx` on `evm` (which holds the state it is validated against, and is dropped after: nothing of what it runs is kept) and enforces the trace
 /// rules. The prefix must approve a payer, which is `plan.payer`.
 pub fn simulate_prefix(evm: &mut Evm<'_, OstiaTypes>, tx: &FrameTransaction, plan: PrefixPlan) -> Result<PrefixReport, SimError> {
-    evm.ext_mut().begin_validation(plan.deploy.is_some(), plan.claims_verified);
+    evm.ext_mut().begin_validation(plan.deploy.is_some(), plan.len, plan.claims_verified);
     let mut rules = TraceRules::new(plan);
     let recovered = Recovered::new_unchecked(OstiaEnvelope::Frame(tx.clone()), plan.sender);
     let payer = {

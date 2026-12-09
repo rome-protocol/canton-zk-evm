@@ -248,7 +248,7 @@ where
         let mut evm = evm2::Evm::<OstiaTypes>::new_with_execution_config(config, factory.spec_id(spec), block, factory.tx_registry(spec), db, factory.precompiles(spec));
         factory.configure_evm(&mut evm);
         // The pool checks the claims before it simulates, once for the transaction.
-        let plan = PrefixPlan { sender: tx.sender(), payer: prefix.payer, deploy: prefix.deploy_frame, expiry: prefix.expiry_frame, claims_verified: true };
+        let plan = PrefixPlan { sender: tx.sender(), payer: prefix.payer, deploy: prefix.deploy_frame, expiry: prefix.expiry_frame, len: prefix.len, claims_verified: true };
         simulate_prefix(&mut evm, tx, plan).map_err(|e| match e {
             SimError::Trace(violation) => SimFailure::Refused(Refusal::Trace(violation)),
             SimError::Prefix(text) => SimFailure::Refused(Refusal::PrefixFails(text)),

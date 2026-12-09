@@ -53,7 +53,7 @@ fn parse(raw: Vec<u8>) -> FrameTransaction {
 fn simulate_at(time: u64, accounts: &[(Address, AccountInfo)], raw: Vec<u8>) -> Result<(), SimError> {
     let tx = parse(raw);
     let prefix = tx.with_fields(recognize_prefix).expect("a recognized prefix");
-    let plan = PrefixPlan { sender: tx.sender(), payer: prefix.payer, deploy: prefix.deploy_frame, expiry: prefix.expiry_frame, claims_verified: false };
+    let plan = PrefixPlan { sender: tx.sender(), payer: prefix.payer, deploy: prefix.deploy_frame, expiry: prefix.expiry_frame, len: prefix.len, claims_verified: false };
     let mut evm = evm_at(time, accounts);
     simulate_prefix(&mut evm, &tx, plan).map(|_| ())
 }
@@ -130,7 +130,7 @@ fn a_simulation_changes_nothing() {
     let accounts = world(approver(&[]), &[]);
     let tx = parse(send());
     let prefix = tx.with_fields(recognize_prefix).unwrap();
-    let plan = PrefixPlan { sender: SENDER, payer: prefix.payer, deploy: None, expiry: None, claims_verified: false };
+    let plan = PrefixPlan { sender: SENDER, payer: prefix.payer, deploy: None, expiry: None, len: prefix.len, claims_verified: false };
     let mut evm = evm_at(T, &accounts);
     simulate_prefix(&mut evm, &tx, plan).unwrap();
     assert_eq!(nonce(&mut evm, SENDER), 1, "the sender's nonce is not raised");
@@ -352,9 +352,9 @@ fn a_deploy_frame_that_runs_out_of_gas_refuses_the_transaction() {
 fn traced(accounts: &[(Address, AccountInfo)], raw: Vec<u8>) -> (bool, TraceRules) {
     let tx = parse(raw);
     let prefix = tx.with_fields(recognize_prefix).expect("a recognized prefix");
-    let plan = PrefixPlan { sender: tx.sender(), payer: prefix.payer, deploy: prefix.deploy_frame, expiry: prefix.expiry_frame, claims_verified: false };
+    let plan = PrefixPlan { sender: tx.sender(), payer: prefix.payer, deploy: prefix.deploy_frame, expiry: prefix.expiry_frame, len: prefix.len, claims_verified: false };
     let mut evm = evm_at(T, accounts);
-    evm.ext_mut().begin_validation(plan.deploy.is_some(), false);
+    evm.ext_mut().begin_validation(plan.deploy.is_some(), plan.len, false);
     let mut rules = TraceRules::new(plan);
     let recovered = Recovered::new_unchecked(OstiaEnvelope::Frame(tx.clone()), plan.sender);
     let approved = evm.transact_with_inspector(&recovered, &mut rules).is_ok();
@@ -425,7 +425,7 @@ fn a_failure_to_read_the_state_is_an_error_of_the_node_and_no_refusal_of_the_tra
     }
     let tx = parse(send());
     let prefix = tx.with_fields(recognize_prefix).unwrap();
-    let plan = PrefixPlan { sender: SENDER, payer: prefix.payer, deploy: None, expiry: None, claims_verified: false };
+    let plan = PrefixPlan { sender: SENDER, payer: prefix.payer, deploy: None, expiry: None, len: prefix.len, claims_verified: false };
     let mut evm = evm_over(&common::factory(), T, U256::from(BASE_FEE), Flaky { inner: db, bad });
     let result = simulate_prefix(&mut evm, &tx, plan);
     assert!(matches!(result, Err(SimError::Internal(_))), "{result:?}");
@@ -444,7 +444,7 @@ fn a_simulation_told_that_the_claims_hold_does_not_run_the_verifiers_again() {
     let run = |claims_verified: bool| {
         let tx = parse(forged.clone());
         let prefix = tx.with_fields(recognize_prefix).unwrap();
-        let plan = PrefixPlan { sender: SENDER, payer: prefix.payer, deploy: None, expiry: None, claims_verified };
+        let plan = PrefixPlan { sender: SENDER, payer: prefix.payer, deploy: None, expiry: None, len: prefix.len, claims_verified };
         simulate_prefix(&mut evm_at(T, &accounts), &tx, plan)
     };
     assert!(run(false).is_err(), "the simulation that checks the claims refuses the forged one");
@@ -457,7 +457,70 @@ fn the_slots_of_the_senders_storage_that_the_prefix_read_are_reported_once_each(
     let code = [0x60, 0x03, 0x54, 0x50, 0x60, 0x05, 0x54, 0x50, 0x60, 0x03, 0x54, 0x50];
     let tx = parse(send());
     let prefix = tx.with_fields(recognize_prefix).unwrap();
-    let plan = PrefixPlan { sender: SENDER, payer: prefix.payer, deploy: None, expiry: None, claims_verified: false };
+    let plan = PrefixPlan { sender: SENDER, payer: prefix.payer, deploy: None, expiry: None, len: prefix.len, claims_verified: false };
     let report = simulate_prefix(&mut evm_at(T, &world(approver(&code), &[])), &tx, plan).expect("accepted");
     assert_eq!(report.storage_reads, vec![U256::from(3), U256::from(5)]);
+}
+
+// ---- the simulation ends at the last frame of the prefix, which must have approved the payer ----
+
+/// `APPROVE(0, 0, scope)`.
+fn approve(scope: u8) -> Vec<u8> {
+    vec![0x60, scope, 0x60, 0x00, 0x60, 0x00, 0xaa]
+}
+
+/// A contract that breaks a trace rule at once (GASPRICE): if a frame that follows the prefix ran, the inspector would record it.
+const MARKER: &[u8] = &[0x3a, 0x50, 0x00];
+
+fn marker_account() -> (Address, AccountInfo) {
+    (Address::new([0x48; 20]), code_account(MARKER, 0, nz(1)))
+}
+
+/// The refusal of `raw` over `accounts`, and what the inspector saw: no frame after the prefix may have run, so no rule was broken.
+fn refused_with_nothing_run_after(accounts: &[(Address, AccountInfo)], raw: Vec<u8>) {
+    let (approved, rules) = traced(accounts, raw.clone());
+    assert!(!approved, "the prefix does not approve");
+    assert_eq!(rules.violation, None, "a frame after the prefix ran");
+    assert!(matches!(simulate(accounts, raw), Err(SimError::Prefix(_))));
+}
+
+#[test]
+fn a_self_verify_that_returns_without_approving_ends_the_simulation_before_the_next_frame() {
+    // VERIFY(sender, scope 3) that stops without APPROVE, then a DEFAULT frame that would break a rule.
+    let (marker, marker_info) = marker_account();
+    let accounts = world(code_account(&[0x00], BALANCE, nz(1)), &[(marker, marker_info)]);
+    let raw = encode(&[verify(), f(Mode::Default, 0, Some(marker), 10_000_000, &[])], nz(1));
+    refused_with_nothing_run_after(&accounts, raw);
+}
+
+#[test]
+fn a_self_verify_that_approves_execution_only_is_refused_before_a_frame_that_would_approve_payment() {
+    // The sender's code: with no calldata, APPROVE(execution); with calldata, GASPRICE then APPROVE(payment).
+    let mut code = vec![0x36, 0x60, 0x0a, 0x57];
+    code.extend(approve(2));
+    code.extend_from_slice(&[0x5b, 0x3a, 0x50]);
+    code.extend(approve(1));
+    let accounts = world(code_account(&code, BALANCE, nz(1)), &[]);
+    let raw = encode(&[verify(), f(Mode::Default, 1, Some(SENDER), 10_000_000, &[1])], nz(1));
+    refused_with_nothing_run_after(&accounts, raw);
+}
+
+#[test]
+fn a_frame_that_pays_and_returns_without_approving_ends_the_simulation_before_the_next_frame() {
+    // VERIFY(sender, scope 2) approves execution; VERIFY(payer, scope 1) stops without APPROVE; a DEFAULT frame that would break a rule follows.
+    let (marker, marker_info) = marker_account();
+    let payer = Address::new([0x66; 20]);
+    let accounts = world(code_account(&approve(2), BALANCE, nz(1)), &[(payer, code_account(&[0x00], BALANCE, nz(1))), (marker, marker_info)]);
+    let raw = encode(&[f(Mode::Verify, 2, None, 40_000, &[]), f(Mode::Verify, 1, Some(payer), 40_000, &[]), f(Mode::Default, 0, Some(marker), 10_000_000, &[])], nz(1));
+    refused_with_nothing_run_after(&accounts, raw);
+}
+
+#[test]
+fn a_prefix_that_approves_at_its_last_frame_still_ends_there() {
+    // The same shapes with a pay frame that approves are accepted, and the frame after them (which would break a rule) does not run.
+    let (marker, marker_info) = marker_account();
+    let payer = Address::new([0x66; 20]);
+    let accounts = world(code_account(&approve(2), BALANCE, nz(1)), &[(payer, code_account(&approve(1), BALANCE, nz(1))), (marker, marker_info)]);
+    let raw = encode(&[f(Mode::Verify, 2, None, 40_000, &[]), f(Mode::Verify, 1, Some(payer), 40_000, &[]), f(Mode::Default, 0, Some(marker), 10_000_000, &[])], nz(1));
+    assert_eq!(simulate(&accounts, raw), Ok(()));
 }
