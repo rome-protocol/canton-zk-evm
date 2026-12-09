@@ -520,16 +520,22 @@ fn executed_blocks_that_hold_both_kinds_of_transaction_have_the_roots_the_test_w
     }
 }
 
-#[test]
-fn a_block_of_several_frame_transactions_and_others_survives_its_rlp_and_the_prover_inputs_encoding() {
-    // The transactions follow one another in the block's list: each must take exactly its own bytes when the block is read.
+/// Several frame transactions and others in one block, one of the frame transactions not a valid one: the block, and the optional key of each transaction.
+fn frames_and_others_block() -> (Built, Vec<Option<UncompressedPublicKey>>) {
     let (stock, keys) = stock_block();
     let mut txs = vec![frame_tx(&good()), stock.txs[0].clone(), frame_tx(&good()), stock.txs[1].clone(), frame_tx(&good())];
     // A frame transaction that does not decode still takes exactly its own bytes: the one whose payload is a list of the wrong shape.
     txs.push(OstiaTx::Frame(FrameTransaction::new(Bytes::from(vec![0x06, 0xc1, 0x01]))));
     let mut v = valid_block(Level::L65);
     v.expected.txs = txs;
-    let built = build(&v.expected, BLOCK_TIME);
+    let keys = vec![None, keys[0].clone(), None, keys[1].clone(), None, None];
+    (build(&v.expected, BLOCK_TIME), keys)
+}
+
+#[test]
+fn a_block_of_several_frame_transactions_and_others_survives_its_rlp_and_the_prover_inputs_encoding() {
+    // The transactions follow one another in the block's list: each must take exactly its own bytes when the block is read.
+    let (built, keys) = frames_and_others_block();
     let mut bytes = Vec::new();
     alloy_rlp::Encodable::encode(&built.block, &mut bytes);
     let back: guest_reth::frame::OstiaBlock = alloy_rlp::Decodable::decode(&mut bytes.as_slice()).unwrap();
@@ -537,7 +543,6 @@ fn a_block_of_several_frame_transactions_and_others_survives_its_rlp_and_the_pro
     assert_eq!(back.body.transactions.len(), 6);
 
     // The prover's input: the block as RLP, the chain config, one optional key for each transaction (none exactly for a frame transaction).
-    let keys: Vec<Option<UncompressedPublicKey>> = vec![None, keys[0].clone(), None, keys[1].clone(), None, None];
     let input = guest_reth::RethInputPublic { block: built.block.clone(), chain_config: chain_config(RULES_TIME), public_keys: keys.clone() };
     let encoded = input.serialize().unwrap();
     let decoded = guest_reth::RethInputPublic::deserialize(&encoded).unwrap();
@@ -545,22 +550,46 @@ fn a_block_of_several_frame_transactions_and_others_survives_its_rlp_and_the_pro
     assert_eq!(decoded.public_keys.iter().map(Option::is_some).collect::<Vec<_>>(), keys.iter().map(Option::is_some).collect::<Vec<_>>());
 }
 
-/// The bytes of the guest's public input for the block of types 0 to 4, pinned in a file that `prover/make-input` checks its own bytes against
-/// (the tool writes the same layout for the blocks it can read: the block's RLP, the chain config, one optional key for each transaction).
+/// Compares `bytes` with the hex in `guest/fixtures/<name>`; `WRITE_PUBLIC_INPUT_FIXTURE` writes the file.
+fn pinned(name: &str, bytes: &[u8]) {
+    let hex = alloy_primitives::hex::encode(bytes);
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../fixtures").join(name);
+    if std::env::var_os("WRITE_PUBLIC_INPUT_FIXTURE").is_some() {
+        std::fs::write(&path, format!("{hex}\n")).unwrap();
+    }
+    assert_eq!(std::fs::read_to_string(&path).unwrap().trim(), hex, "guest/fixtures/{name} is the layout the input tool must write");
+}
+
+/// The bytes of the guest's public input for a block of types 0 to 4, for a block of one frame transaction and for a block of both kinds, each pinned
+/// in a file that `prover/make-input` checks its own bytes against (the tool writes the same layout for the blocks it reads: the block's RLP, the
+/// chain config, one optional key for each transaction).
 #[test]
 fn the_public_input_of_a_block_of_types_0_to_4_is_the_pinned_layout_the_input_tool_writes() {
     let (stock, keys) = stock_block();
     let built = build(&stock, BLOCK_TIME);
     let input = guest_reth::RethInputPublic { block: built.block, chain_config: chain_config(RULES_TIME), public_keys: keys };
-    let hex = alloy_primitives::hex::encode(input.serialize().unwrap());
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../fixtures/public-input-stock.hex");
-    if std::env::var_os("WRITE_PUBLIC_INPUT_FIXTURE").is_some() {
-        std::fs::write(&path, format!("{hex}\n")).unwrap();
-    }
-    assert_eq!(std::fs::read_to_string(&path).unwrap().trim(), hex, "guest/fixtures/public-input-stock.hex is the layout the input tool must write");
+    pinned("public-input-stock.hex", &input.serialize().unwrap());
+}
+
+#[test]
+fn the_public_input_of_a_frame_transaction_block_and_of_a_mixed_block_is_the_pinned_layout_the_input_tool_writes() {
+    let built = build(&valid_block(Level::L65).expected, BLOCK_TIME);
+    let input = guest_reth::RethInputPublic { block: built.block, chain_config: chain_config(RULES_TIME), public_keys: vec![None] };
+    pinned("public-input-frame.hex", &input.serialize().unwrap());
+
+    let (built, keys) = frames_and_others_block();
+    let input = guest_reth::RethInputPublic { block: built.block, chain_config: chain_config(RULES_TIME), public_keys: keys };
+    pinned("public-input-mixed.hex", &input.serialize().unwrap());
 }
 
 // ---- the same blocks as the zkVM's inputs ----
+
+/// The block as `debug_getRawBlock` returns it (0x and the block's RLP in hex) and its witness as `debug_executionWitness` does: what `prover/make-input` reads.
+fn write_raw(dir: &std::path::Path, name: &str, built: &Built) {
+    let rlp = alloy_rlp::encode(&built.block);
+    std::fs::write(dir.join(format!("{name}.block")), format!("0x{}\n", alloy_primitives::hex::encode(rlp))).unwrap();
+    std::fs::write(dir.join(format!("{name}.witness.json")), serde_json::to_vec(&built.witness).unwrap()).unwrap();
+}
 
 /// Writes the blocks of these tests as inputs of the guest's ELF, and the settings its genesis needs, into the folder `FRAMES_ZISK_OUT`.
 /// `tests/frames_zisk.sh` (not run by default; it needs ZisK) builds the ELF for that genesis and runs each input in the emulator.
@@ -577,6 +606,7 @@ fn write_the_blocks_as_zisk_inputs() {
     let built = build(&v.expected, BLOCK_TIME);
     std::fs::write(dir.join("valid.bin"), zisk_input(built.block.clone(), vec![None], built.witness.clone(), &chain_config(RULES_TIME))).unwrap();
     std::fs::write(dir.join("valid.hash"), format!("{:x}", built.block.header.hash_slow())).unwrap();
+    write_raw(&dir, "valid", &built);
 
     // One bit of the signature changed: refused as ClaimFailed.
     let mut t = good();
@@ -585,15 +615,18 @@ fn write_the_blocks_as_zisk_inputs() {
     let mut bad = valid_block(Level::L65);
     bad.expected.txs = vec![frame_tx(&t)];
     let b = build(&bad.expected, BLOCK_TIME);
-    std::fs::write(dir.join("bad-claim.bin"), zisk_input(b.block, vec![None], b.witness, &chain_config(RULES_TIME))).unwrap();
+    std::fs::write(dir.join("bad-claim.bin"), zisk_input(b.block.clone(), vec![None], b.witness.clone(), &chain_config(RULES_TIME))).unwrap();
+    write_raw(&dir, "bad-claim", &b);
 
     // The same valid transaction in a block before the rule set's time: refused as NotActive.
     let early = build(&v.expected, PARENT_TIME + 5);
-    std::fs::write(dir.join("bad-not-active.bin"), zisk_input(early.block, vec![None], early.witness, &chain_config(RULES_TIME))).unwrap();
+    std::fs::write(dir.join("bad-not-active.bin"), zisk_input(early.block.clone(), vec![None], early.witness.clone(), &chain_config(RULES_TIME))).unwrap();
+    write_raw(&dir, "bad-not-active", &early);
 
     // A block of types 0 to 4, after the rule set's time.
     let (stock, keys) = stock_block();
     let s = build(&stock, BLOCK_TIME);
-    std::fs::write(dir.join("stock.bin"), zisk_input(s.block.clone(), keys, s.witness, &chain_config(RULES_TIME))).unwrap();
+    std::fs::write(dir.join("stock.bin"), zisk_input(s.block.clone(), keys, s.witness.clone(), &chain_config(RULES_TIME))).unwrap();
     std::fs::write(dir.join("stock.hash"), format!("{:x}", s.block.header.hash_slow())).unwrap();
+    write_raw(&dir, "stock", &s);
 }

@@ -6,7 +6,6 @@ jwt.hex
 .env
 .env.*
 target/
-prover/make-input/Cargo.lock
 __pycache__/
 daml/build/
 daml/dist/

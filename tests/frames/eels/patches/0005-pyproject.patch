@@ -1,0 +1,48 @@
+diff --git a/pyproject.toml b/pyproject.toml
+index a3cd766..3ade9a9 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -32,0 +33 @@ dependencies = [
++    "dilithium-py==1.5.1",
+diff --git a/uv.lock b/uv.lock
+index fb9a5ae..058e90a 100644
+--- a/uv.lock
++++ b/uv.lock
+@@ -9 +9 @@ resolution-markers = [
+-    "(python_full_version >= '3.15' and platform_machine != 'aarch64' and platform_machine != 'arm64' and platform_machine != 'x86_64') or (python_full_version >= '3.15' and platform_machine == 'aarch64' and sys_platform == 'darwin') or (python_full_version >= '3.15' and platform_machine == 'arm64' and sys_platform == 'linux') or (python_full_version >= '3.15' and sys_platform != 'darwin' and sys_platform != 'linux')",
++    "python_full_version >= '3.15' and ((platform_machine != 'aarch64' and platform_machine != 'arm64' and platform_machine != 'x86_64') or (platform_machine == 'aarch64' and sys_platform == 'darwin') or (platform_machine == 'arm64' and sys_platform == 'linux') or (sys_platform != 'darwin' and sys_platform != 'linux'))",
+@@ -14 +14 @@ resolution-markers = [
+-    "(python_full_version >= '3.13' and python_full_version < '3.15' and platform_machine != 'aarch64' and platform_machine != 'arm64' and platform_machine != 'x86_64') or (python_full_version >= '3.13' and python_full_version < '3.15' and platform_machine == 'aarch64' and sys_platform == 'darwin') or (python_full_version >= '3.13' and python_full_version < '3.15' and platform_machine == 'arm64' and sys_platform == 'linux') or (python_full_version >= '3.13' and python_full_version < '3.15' and sys_platform != 'darwin' and sys_platform != 'linux')",
++    "python_full_version >= '3.13' and python_full_version < '3.15' and ((platform_machine != 'aarch64' and platform_machine != 'arm64' and platform_machine != 'x86_64') or (platform_machine == 'aarch64' and sys_platform == 'darwin') or (platform_machine == 'arm64' and sys_platform == 'linux') or (sys_platform != 'darwin' and sys_platform != 'linux'))",
+@@ -19 +19 @@ resolution-markers = [
+-    "(python_full_version >= '3.11.5' and python_full_version < '3.13' and platform_machine != 'aarch64' and platform_machine != 'arm64' and platform_machine != 'x86_64') or (python_full_version >= '3.11.5' and python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'darwin') or (python_full_version >= '3.11.5' and python_full_version < '3.13' and platform_machine == 'arm64' and sys_platform == 'linux') or (python_full_version >= '3.11.5' and python_full_version < '3.13' and sys_platform != 'darwin' and sys_platform != 'linux')",
++    "python_full_version >= '3.11.5' and python_full_version < '3.13' and ((platform_machine != 'aarch64' and platform_machine != 'arm64' and platform_machine != 'x86_64') or (platform_machine == 'aarch64' and sys_platform == 'darwin') or (platform_machine == 'arm64' and sys_platform == 'linux') or (sys_platform != 'darwin' and sys_platform != 'linux'))",
+@@ -24 +24 @@ resolution-markers = [
+-    "(python_full_version < '3.11.5' and platform_machine != 'aarch64' and platform_machine != 'arm64' and platform_machine != 'x86_64') or (python_full_version < '3.11.5' and platform_machine == 'aarch64' and sys_platform == 'darwin') or (python_full_version < '3.11.5' and platform_machine == 'arm64' and sys_platform == 'linux') or (python_full_version < '3.11.5' and sys_platform != 'darwin' and sys_platform != 'linux')",
++    "python_full_version < '3.11.5' and ((platform_machine != 'aarch64' and platform_machine != 'arm64' and platform_machine != 'x86_64') or (platform_machine == 'aarch64' and sys_platform == 'darwin') or (platform_machine == 'arm64' and sys_platform == 'linux') or (sys_platform != 'darwin' and sys_platform != 'linux'))",
+@@ -659,0 +660,9 @@ wheels = [
++[[package]]
++name = "dilithium-py"
++version = "1.5.1"
++source = { registry = "https://pypi.org/simple" }
++sdist = { url = "https://files.pythonhosted.org/packages/56/b0/3ab29e2bede7d10ae1534ee64d40d2cd42910000aebd2118a56165f11521/dilithium_py-1.5.1.tar.gz", hash = "sha256:b86b734445d1dddf41179e901f82c92412a9c22cdec98075790de8882f0bf2c1", size = 6743317, upload-time = "2026-10-13T13:40:12.29Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/90/a2/2b9d0ce0ae5354145664e10252bb87488592bbbfb58e2c8883ce35231b6c/dilithium_py-1.5.1-py3-none-any.whl", hash = "sha256:21ab0cbd56e959d22b9dca59bd8af0e2a6f73703b14ad71d483ecf70438c73d7", size = 39908, upload-time = "2026-10-13T13:40:10.419Z" },
++]
++
+@@ -745,0 +755 @@ dependencies = [
++    { name = "dilithium-py" },
+@@ -835,0 +846 @@ requires-dist = [
++    { name = "dilithium-py", specifier = "==1.5.1" },
+@@ -2002 +2013 @@ resolution-markers = [
+-    "(python_full_version < '3.11.5' and platform_machine != 'aarch64' and platform_machine != 'arm64' and platform_machine != 'x86_64') or (python_full_version < '3.11.5' and platform_machine == 'aarch64' and sys_platform == 'darwin') or (python_full_version < '3.11.5' and platform_machine == 'arm64' and sys_platform == 'linux') or (python_full_version < '3.11.5' and sys_platform != 'darwin' and sys_platform != 'linux')",
++    "python_full_version < '3.11.5' and ((platform_machine != 'aarch64' and platform_machine != 'arm64' and platform_machine != 'x86_64') or (platform_machine == 'aarch64' and sys_platform == 'darwin') or (platform_machine == 'arm64' and sys_platform == 'linux') or (sys_platform != 'darwin' and sys_platform != 'linux'))",
+@@ -2022 +2033 @@ resolution-markers = [
+-    "(python_full_version >= '3.15' and platform_machine != 'aarch64' and platform_machine != 'arm64' and platform_machine != 'x86_64') or (python_full_version >= '3.15' and platform_machine == 'aarch64' and sys_platform == 'darwin') or (python_full_version >= '3.15' and platform_machine == 'arm64' and sys_platform == 'linux') or (python_full_version >= '3.15' and sys_platform != 'darwin' and sys_platform != 'linux')",
++    "python_full_version >= '3.15' and ((platform_machine != 'aarch64' and platform_machine != 'arm64' and platform_machine != 'x86_64') or (platform_machine == 'aarch64' and sys_platform == 'darwin') or (platform_machine == 'arm64' and sys_platform == 'linux') or (sys_platform != 'darwin' and sys_platform != 'linux'))",
+@@ -2027 +2038 @@ resolution-markers = [
+-    "(python_full_version >= '3.13' and python_full_version < '3.15' and platform_machine != 'aarch64' and platform_machine != 'arm64' and platform_machine != 'x86_64') or (python_full_version >= '3.13' and python_full_version < '3.15' and platform_machine == 'aarch64' and sys_platform == 'darwin') or (python_full_version >= '3.13' and python_full_version < '3.15' and platform_machine == 'arm64' and sys_platform == 'linux') or (python_full_version >= '3.13' and python_full_version < '3.15' and sys_platform != 'darwin' and sys_platform != 'linux')",
++    "python_full_version >= '3.13' and python_full_version < '3.15' and ((platform_machine != 'aarch64' and platform_machine != 'arm64' and platform_machine != 'x86_64') or (platform_machine == 'aarch64' and sys_platform == 'darwin') or (platform_machine == 'arm64' and sys_platform == 'linux') or (sys_platform != 'darwin' and sys_platform != 'linux'))",
+@@ -2032 +2043 @@ resolution-markers = [
+-    "(python_full_version >= '3.11.5' and python_full_version < '3.13' and platform_machine != 'aarch64' and platform_machine != 'arm64' and platform_machine != 'x86_64') or (python_full_version >= '3.11.5' and python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'darwin') or (python_full_version >= '3.11.5' and python_full_version < '3.13' and platform_machine == 'arm64' and sys_platform == 'linux') or (python_full_version >= '3.11.5' and python_full_version < '3.13' and sys_platform != 'darwin' and sys_platform != 'linux')",
++    "python_full_version >= '3.11.5' and python_full_version < '3.13' and ((platform_machine != 'aarch64' and platform_machine != 'arm64' and platform_machine != 'x86_64') or (platform_machine == 'aarch64' and sys_platform == 'darwin') or (platform_machine == 'arm64' and sys_platform == 'linux') or (sys_platform != 'darwin' and sys_platform != 'linux'))",

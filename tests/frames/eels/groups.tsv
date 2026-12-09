@@ -1,0 +1,224 @@
+test_admission_validity.py	test_admission_constraints	6	carried	test_admission_constraints			
+test_admission_validity.py	test_nonce_at_maximum	6	carried	test_nonce_at_maximum			
+test_admission_validity.py	test_block_capacity_reservations	6	carried	test_block_capacity_reservations			
+test_approval_edges.py	test_approve_reached_through_another_contract	6	carried	test_approve_reached_through_another_contract			
+test_approval_edges.py	test_approve_in_library_code	6	carried	test_approve_in_library_code			
+test_approval_edges.py	test_split_approval_order	6	carried	test_split_approval_order			
+test_approval_edges.py	test_second_payment_approval_refused	6	carried	test_second_payment_approval_refused			
+test_approval_edges.py	test_execution_approval_refused_once_granted	6	carried	test_execution_approval_refused_once_granted			
+test_approval_edges.py	test_scope_beyond_frame_flags_refused	6	carried	test_scope_beyond_frame_flags_refused			
+test_approval_edges.py	test_default_code_approval_refusals	3	carried	test_default_code_approval_refusals	payment_before_execution|second_payment_approval|second_execution_approval|execution_and_payment_after_execution	execution_then_payment	
+test_approval_edges.py	test_default_code_refuses_explicit_digest_proof	3	carried	test_default_code_refuses_explicit_digest_proof	explicit_digest	sig_hash_valid_twin	
+test_approval_edges.py	test_default_code_claim_of_frame_target	3	carried	test_default_code_claim_of_frame_target	payer_without_proof|sender_without_proof	sender_pays_on_one_proof|payer_pays_on_own_proof	
+test_approval_edges.py	test_approve_return_data	6	carried	test_approve_return_data			
+test_approval_edges.py	test_code_after_approve_does_not_run	6	carried	test_code_after_approve_does_not_run			
+test_approval_edges.py	test_approve_memory_expansion_gas	6	carried	test_approve_memory_expansion_gas			
+test_approval_edges.py	test_default_code_approves_only_in_verify_frame	3	dropped	-			default code never approves in rule set 1 (an account without code reverts at `VERIFY`), so there is no mode it approves in; `test_default_code_takes_data_outside_verify_frame` keeps the other half, and the refusal is `test_codeless_sponsor_verify_frame_reverts`
+test_approval_edges.py	test_default_code_takes_data_outside_verify_frame	3	carried	test_default_code_takes_data_outside_verify_frame	-	-	
+test_approval_edges.py	test_max_cost_collected_at_payment_approval	6	carried	test_max_cost_collected_at_payment_approval			
+test_approval_edges.py	test_max_cost_collected_within_approving_frame	6	carried	test_max_cost_collected_within_approving_frame			
+test_approval_edges.py	test_sender_creation_shortfall_halts_payment_approval	6	dropped	-			the sender has code (it approves by its own code), so it is never dead at a payment approval and the new-account charge of an absent sender is reached by no transaction (AR9 ii; the Python fork keeps the rule)
+test_approve_balance.py	test_sender_balance_covers_max_cost	6	carried	test_sender_balance_covers_max_cost			
+test_approve_balance.py	test_payer_balance_covers_max_cost	6	carried	test_payer_balance_covers_max_cost			
+test_approve_balance.py	test_payment_approval_reads_balance_after_transfer	6	carried	test_payment_approval_reads_balance_after_transfer			
+test_approve_balance.py	test_payment_approval_reads_balance_after_top_up	6	carried	test_payment_approval_reads_balance_after_top_up			
+test_blob_introspection.py	test_blob_introspection	6	dropped	-			blob versioned hashes must be empty (P6)
+test_blob_introspection.py	test_blob_introspection_in_verify_frame	6	dropped	-			blob versioned hashes must be empty (P6)
+test_blob_introspection.py	test_blob_transaction_with_contract_verifier	6	dropped	-			blob versioned hashes must be empty (P6)
+test_blob_limits.py	test_frame_and_blob_txs_against_the_block_blob_limit	6	dropped	-			blob versioned hashes must be empty (P6)
+test_blob_network_wrapper.py	test_get_blobs_of_frame_txs	6	dropped	-			blob versioned hashes must be empty (P6)
+test_blob_network_wrapper.py	test_get_blobs_of_frame_and_blob_txs	6	dropped	-			blob versioned hashes must be empty (P6)
+test_blob_network_wrapper.py	test_reject_frame_tx_network_wrapper_in_block	6	dropped	-			blob versioned hashes must be empty (P6)
+test_block_access_lists.py	test_bal_atomic_batch_write	5	dropped	-			Osaka has no block access list (EIP-7928)
+test_block_access_lists.py	test_bal_atomic_batch_skipped_frame_absent	5	dropped	-			Osaka has no block access list (EIP-7928)
+test_block_access_lists.py	test_bal_frame_revert_write_dropped	5	dropped	-			Osaka has no block access list (EIP-7928)
+test_block_access_lists.py	test_bal_unaffordable_designation_absent	5	dropped	-			Osaka has no block access list (EIP-7928)
+test_block_access_lists.py	test_bal_sponsored_payer_and_sender	5	dropped	-			Osaka has no block access list (EIP-7928)
+test_block_access_lists.py	test_bal_proof_frame_accounts	5	dropped	-			Osaka has no block access list (EIP-7928)
+test_block_access_lists.py	test_bal_protocol_verifier_touched	5	dropped	-			Osaka has no block access list (EIP-7928)
+test_block_access_lists.py	test_bal_protocol_verifier_target_entry_charge	5	dropped	-			Osaka has no block access list (EIP-7928)
+test_contract_deployment.py	test_expiry_verifier_deployment	6	carried	test_expiry_verifier_deployment			
+test_expiry_verifier.py	test_expiry_verifier_frame	6	carried	test_expiry_verifier_frame			
+test_expiry_verifier.py	test_expiry_verifier_as_proof_verifier	6	carried	test_expiry_verifier_as_proof_verifier			
+test_fee_budget.py	test_max_fee_boundary	6	carried	test_max_fee_boundary			
+test_fee_budget.py	test_max_fee_checked_before_frames	6	carried	test_max_fee_checked_before_frames			
+test_fee_budget.py	test_escrow	6	carried	test_escrow			
+test_fee_budget.py	test_tip_settlement	6	carried	test_tip_settlement			
+test_fee_budget.py	test_gasprice	6	carried	test_gasprice			
+test_fork_transition.py	test_expiry_frame_in_first_post_fork_block	6	carried	test_expiry_frame_in_first_post_fork_block			
+test_fork_transition.py	test_protocol_verifier_address_across_the_fork	5	carried	test_protocol_verifier_address_across_the_fork			
+test_frame_transactions.py	test_contract_sender_approves	6	carried	test_contract_sender_approves			
+test_frame_transactions.py	test_eoa_paymaster	6	carried	test_eoa_paymaster			
+test_frame_transactions.py	test_atomic_batch_rollback	6	carried	test_atomic_batch_rollback			
+test_frame_transactions.py	test_sender_frame_before_approval	6	carried	test_sender_frame_before_approval			
+test_frame_transactions.py	test_verify_frame_reverts	6	carried	test_verify_frame_reverts			
+test_frame_transactions.py	test_frame_revert_discards_the_approval_it_granted	6	carried	test_frame_revert_discards_the_approval_it_granted			
+test_frame_transactions.py	test_call_revert_above_approve_discards_the_approval	6	carried	test_call_revert_above_approve_discards_the_approval			
+test_frame_transactions.py	test_approve_inside_staticcall	6	carried	test_approve_inside_staticcall			
+test_frame_transactions.py	test_approve_payment_inside_staticcall	6	carried	test_approve_payment_inside_staticcall			
+test_frame_transactions.py	test_refused_approval_reverts_only_its_call_frame	6	carried	test_refused_approval_reverts_only_its_call_frame			
+test_frame_transactions.py	test_refused_approval_charges_memory_expansion	6	carried	test_refused_approval_charges_memory_expansion			
+test_gas_settlement.py	test_calldata_floor_with_state_gas	6	carried	test_calldata_floor_with_state_gas			
+test_gas_settlement.py	test_storage_refund_settlement	6	carried	test_storage_refund_settlement			
+test_gas_settlement.py	test_batch_unroll_refill_restores_spent_gas	6	dropped	-			one gas dimension (P1): no state gas, no refill, no state reservation
+test_gas_settlement.py	test_frame_revert_refill_restores_spent_gas	6	dropped	-			one gas dimension (P1): no state gas, no refill, no state reservation
+test_hasclaim.py	test_hasclaim_operands	5	carried	test_hasclaim_operands			
+test_hasclaim.py	test_hasclaim_without_proof_frames	5	carried	test_hasclaim_without_proof_frames			
+test_hasclaim.py	test_hasclaim_gas	5	carried	test_hasclaim_gas			
+test_hasclaim.py	test_hasclaim_stack	5	carried	test_hasclaim_stack			
+test_hasclaim.py	test_hasclaim_in_frame_modes	5	carried	test_hasclaim_in_frame_modes			
+test_hasclaim.py	test_hasclaim_in_nested_call	5	carried	test_hasclaim_in_nested_call			
+test_hasclaim.py	test_hasclaim_in_initcode	5	carried	test_hasclaim_in_initcode			
+test_hasclaim.py	test_hasclaim_claim_set	5	carried	test_hasclaim_claim_set			
+test_hasclaim.py	test_hasclaim_after_reverted_execution	5	carried	test_hasclaim_after_reverted_execution			
+test_hasclaim.py	test_hasclaim_verifier_of_null_target_proof	5	carried	test_hasclaim_verifier_of_null_target_proof			
+test_introspection.py	test_txparam	6	carried	test_txparam			
+test_introspection.py	test_txparam_sender_and_sig_hash	6	carried	test_txparam_sender_and_sig_hash			
+test_introspection.py	test_txparam_state_gas_left	6	carried	test_txparam_state_gas_left			
+test_introspection.py	test_frameparam	6	carried	test_frameparam			
+test_introspection.py	test_frameparam_resolved_target	6	carried	test_frameparam_resolved_target			
+test_introspection.py	test_frameparam_atomic_batch_set	6	carried	test_frameparam_atomic_batch_set			
+test_introspection.py	test_frameparam_gas_used	6	carried	test_frameparam_gas_used			
+test_introspection.py	test_frameparam_halts	6	carried	test_frameparam_halts			
+test_introspection.py	test_introspection_halts	6	carried	test_introspection_halts			
+test_introspection.py	test_framedataload	6	carried	test_framedataload			
+test_introspection.py	test_framedatacopy	6	carried	test_framedatacopy			
+test_proof_accounts.py	test_account_deploys_itself	5	carried	test_account_deploys_itself			
+test_proof_accounts.py	test_self_destructed_new_account_replays_its_transaction	5	carried	test_self_destructed_new_account_replays_its_transaction			
+test_proof_accounts.py	test_account_rejects_other_claims	5	carried	test_account_rejects_other_claims			
+test_proof_accounts.py	test_account_attests_hash	5	carried	test_account_attests_hash			
+test_proof_accounts.py	test_eoa_migrates_to_account	5	carried	test_eoa_migrates_to_account			
+test_proof_accounts.py	test_threshold_account_counts_signers	5	carried	test_threshold_account_counts_signers			
+test_proof_accounts.py	test_reference_paymaster_pay_path	4	carried	test_reference_paymaster_pay_path	canonical_secp256k1|canonical_secp256k1_no_proof|no_owner_proof|other_key|other_msg|other_verifier|direct_call	owner_proof	
+test_proof_frames.py	test_proof_frame_static_constraints	6	carried	test_proof_frame_static_constraints			
+test_proof_frames.py	test_proof_frame_static_constraints_transaction	6	carried	test_proof_frame_static_constraints_transaction			
+test_proof_frames.py	test_leading_proof_frames	6	carried	test_leading_proof_frames			
+test_proof_frames.py	test_protocol_verifier_claims	1	dropped	-			every case is one of the three verifiers' own variants (input layouts, signature and point rules, malleability); the ML-DSA counterpart is `test_mldsa_claims`
+test_proof_frames.py	test_protocol_verifier_gas	5	carried	test_protocol_verifier_gas			
+test_proof_frames.py	test_secp256k1_proof_of_another_account	5	renamed	test_mldsa_proof_of_another_account			the rule holds for any verifier: re-pointed with an ML-DSA key of each level (the zero `msg` never stands for the zero digest, over an ML-DSA proof)
+test_proof_frames.py	test_protocol_verifier_charged_in_each_proof_frame	5	carried	test_protocol_verifier_charged_in_each_proof_frame			
+test_proof_frames.py	test_committed_protocol_verifier_claim	5	dropped	-			the proof commit flag is gone at the EIP revision rule set 1 follows (bit 3 is reserved)
+test_proof_frames.py	test_secp256k1_claim_proved_by_two_signatures	5	renamed	test_mldsa_claim_proved_by_two_signatures			the rule holds for any verifier: the second signature is an ML-DSA one made with a fixed hedging `rnd` (FIPS 204 `Sign_internal`), so it is reproducible
+test_proof_frames.py	test_contract_verifier_charged_cold	6	carried	test_contract_verifier_charged_cold			
+test_proof_frames.py	test_proof_frame_warms_nothing_for_later_proofs	6	carried	test_proof_frame_warms_nothing_for_later_proofs			
+test_proof_frames.py	test_proof_frame_warms_nothing_for_later_frames	6	carried	test_proof_frame_warms_nothing_for_later_frames			
+test_proof_frames.py	test_protocol_verifier_cold_after_its_proof_frame	5	carried	test_protocol_verifier_cold_after_its_proof_frame			
+test_proof_frames.py	test_sender_as_verifier	6	carried	test_sender_as_verifier			
+test_proof_frames.py	test_contract_verifier_without_code	6	carried	test_contract_verifier_without_code			
+test_proof_frames.py	test_verifier_delegated_to_protocol_verifier	5	carried	test_verifier_delegated_to_protocol_verifier			
+test_proof_frames.py	test_contract_verifier_calldata	6	carried	test_contract_verifier_calldata			
+test_proof_frames.py	test_contract_verifier_outcome	6	carried	test_contract_verifier_outcome			
+test_proof_frames.py	test_contract_verifier_wrapping_signature_precompile	5	carried	test_contract_verifier_wrapping_signature_precompile			
+test_proof_frames.py	test_pure_context_opcodes	6	carried	test_pure_context_opcodes			
+test_proof_frames.py	test_pure_context_staticcall	5	carried	test_pure_context_staticcall			
+test_proof_frames.py	test_pure_context_staticcall_to_protocol_verifier	5	carried	test_pure_context_staticcall_to_protocol_verifier			
+test_proof_frames.py	test_pure_context_call_to_precompile	5	carried	test_pure_context_call_to_precompile			
+test_proof_frames.py	test_sig_hash_elides_proofs	6	carried	test_sig_hash_elides_proofs			
+test_proof_frames.py	test_sig_hash_covers_proof_claims	5	carried	test_sig_hash_covers_proof_claims			
+test_proof_frames.py	test_default_code_claim	3	dropped	-			default code approves only on a secp256k1 claim, which no valid transaction proves in rule set 1 (AR14); the refusal is `test_eoa_verify_frame_reverts`
+test_proof_frames.py	test_default_code_without_proofs	3	dropped	-			default code approves only on a secp256k1 claim, which no valid transaction proves in rule set 1 (AR14); the refusal is `test_eoa_verify_frame_reverts`
+test_proof_frames.py	test_default_code_frame_data	3	dropped	-			default code approves only on a secp256k1 claim, which no valid transaction proves in rule set 1 (AR14); the refusal is `test_eoa_verify_frame_reverts`
+test_proof_frames.py	test_default_code_of_p256_account	3	dropped	-			default code approves only on a secp256k1 claim, which no valid transaction proves in rule set 1 (AR14); the refusal is `test_eoa_verify_frame_reverts`
+test_proof_frames.py	test_default_code_gas	3	dropped	-			default code approves only on a secp256k1 claim, which no valid transaction proves in rule set 1 (AR14); the refusal is `test_eoa_verify_frame_reverts`
+test_proof_frames.py	test_frameparam_of_proof_frames	5	carried	test_frameparam_of_proof_frames			
+test_proof_frames.py	test_verify_frame_cannot_read_proof	6	carried	test_verify_frame_cannot_read_proof			
+test_proof_frames.py	test_verify_frame_cannot_read_proof_in_nested_call	6	carried	test_verify_frame_cannot_read_proof_in_nested_call			
+test_proof_frames.py	test_non_verify_frame_cannot_read_proof	6	carried	test_non_verify_frame_cannot_read_proof			
+test_proof_frames.py	test_non_verify_frame_cannot_read_proof_in_nested_call	6	carried	test_non_verify_frame_cannot_read_proof_in_nested_call			
+test_proof_frames.py	test_receipts_of_several_proof_frames	5	carried	test_receipts_of_several_proof_frames			
+test_proof_frames.py	test_proof_frames_in_one_block	5	carried	test_proof_frames_in_one_block			
+test_proof_frames.py	test_protocol_verifier_in_several_transactions	5	carried	test_protocol_verifier_in_several_transactions			
+test_proof_frames.py	test_other_precompile_as_verifier	6	carried	test_other_precompile_as_verifier			
+test_protocol_verifier_calls.py	test_verifier_call_fails	5	carried	test_verifier_call_fails			
+test_protocol_verifier_calls.py	test_verifier_call_consumes_forwarded_gas	5	carried	test_verifier_call_consumes_forwarded_gas			
+test_protocol_verifier_calls.py	test_verifier_call_consumes_all_gas	5	carried	test_verifier_call_consumes_all_gas			
+test_protocol_verifier_calls.py	test_verify_frame_calling_verifier	5	carried	test_verify_frame_calling_verifier			
+test_protocol_verifier_calls.py	test_verifier_call_with_value	5	carried	test_verifier_call_with_value			
+test_protocol_verifier_calls.py	test_verifier_call_at_depth	5	carried	test_verifier_call_at_depth			
+test_protocol_verifier_calls.py	test_verifier_call_from_initcode	5	carried	test_verifier_call_from_initcode			
+test_protocol_verifier_calls.py	test_verifier_call_in_atomic_batch	5	carried	test_verifier_call_in_atomic_batch			
+test_protocol_verifier_calls.py	test_call_to_account_delegating_to_verifier	5	carried	test_call_to_account_delegating_to_verifier			
+test_protocol_verifier_calls.py	test_transaction_to_verifier	5	carried	test_transaction_to_verifier			
+test_protocol_verifier_calls.py	test_transaction_to_account_delegating_to_verifier	5	carried	test_transaction_to_account_delegating_to_verifier			
+test_state_gas.py	test_same_frame_refill	6	dropped	-			one gas dimension (P1): no state gas, no refill, no state reservation
+test_state_gas.py	test_cross_frame_refill	6	dropped	-			one gas dimension (P1): no state gas, no refill, no state reservation
+test_state_gas.py	test_state_gas_exhaustion	6	dropped	-			one gas dimension (P1): no state gas, no refill, no state reservation
+test_state_gas.py	test_approve_creates_sender	6	dropped	-			the sender has code (it approves by its own code), so it is never dead at a payment approval and the new-account charge of an absent sender is reached by no transaction (AR9 ii; the Python fork keeps the rule)
+test_state_gas.py	test_approve_sender_creation_unaffordable	6	dropped	-			the sender has code (it approves by its own code), so it is never dead at a payment approval and the new-account charge of an absent sender is reached by no transaction (AR9 ii; the Python fork keeps the rule)
+test_state_gas.py	test_refill_after_intermediate_modification	6	dropped	-			one gas dimension (P1): no state gas, no refill, no state reservation
+test_state_gas.py	test_batch_unroll_restores_refilled_receipt	6	dropped	-			one gas dimension (P1): no state gas, no refill, no state reservation
+test_state_gas.py	test_frame_revert_restores_refilled_receipt	6	dropped	-			one gas dimension (P1): no state gas, no refill, no state reservation
+test_state_gas.py	test_call_revert_restores_refilled_receipt	6	dropped	-			one gas dimension (P1): no state gas, no refill, no state reservation
+test_state_gas.py	test_reversion_restores_charge_ownership	6	dropped	-			one gas dimension (P1): no state gas, no refill, no state reservation
+test_static_validity.py	test_invalid_tx_fields	6	carried	test_invalid_tx_fields			
+test_static_validity.py	test_invalid_tx_fields_transaction	6	carried	test_invalid_tx_fields_transaction			
+test_static_validity.py	test_zero_address_sender	6	carried	test_zero_address_sender			
+test_static_validity.py	test_zero_address_sender_transaction	6	carried	test_zero_address_sender_transaction			
+test_static_validity.py	test_frame_constraints	6	carried	test_frame_constraints			
+test_static_validity.py	test_frame_constraints_transaction	6	carried	test_frame_constraints_transaction			
+test_static_validity.py	test_expiry_verifier_constraints	6	carried	test_expiry_verifier_constraints			
+test_static_validity.py	test_expiry_verifier_constraints_transaction	6	carried	test_expiry_verifier_constraints_transaction			
+test_static_validity.py	test_gas_limit_cap_from_frame_gas	6	carried	test_gas_limit_cap_from_frame_gas			
+test_static_validity.py	test_gas_limit_cap_from_frame_gas_transaction	6	carried	test_gas_limit_cap_from_frame_gas_transaction			
+test_static_validity.py	test_gas_limit_cap_exempts_state_gas	6	dropped	-			one gas dimension (P1): no state gas, no refill, no state reservation
+test_static_validity.py	test_gas_limit_cap_exempts_state_gas_transaction	6	dropped	-			one gas dimension (P1): no state gas, no refill, no state reservation
+test_static_validity.py	test_gas_limit_cap_from_calldata_floor	6	carried	test_gas_limit_cap_from_calldata_floor			
+test_static_validity.py	test_gas_limit_cap_from_calldata_floor_transaction	6	carried	test_gas_limit_cap_from_calldata_floor_transaction			
+test_target_resolution.py	test_precompile_target	6	carried	test_precompile_target			
+test_target_resolution.py	test_precompile_target_rejecting_its_input	6	carried	test_precompile_target_rejecting_its_input			
+test_target_resolution.py	test_verify_frame_precompile_rejecting_its_input	6	carried	test_verify_frame_precompile_rejecting_its_input			
+test_target_resolution.py	test_verify_frame_target_above_the_precompile_gap	6	carried	test_verify_frame_target_above_the_precompile_gap			
+test_target_resolution.py	test_verify_frame_target_inside_the_precompile_gap	6	carried	test_verify_frame_target_inside_the_precompile_gap			
+test_target_resolution.py	test_delegated_target_entry_charge	6	carried	test_delegated_target_entry_charge			
+test_target_resolution.py	test_dead_target_entry_charge	6	carried	test_dead_target_entry_charge			
+test_target_resolution.py	test_delegated_to_precompile_target	6	carried	test_delegated_to_precompile_target			
+test_target_resolution.py	test_frame_entry_gas_boundary	6	carried	test_frame_entry_gas_boundary			
+test_target_resolution.py	test_entry_charge_halt_unrolls_batch	6	carried	test_entry_charge_halt_unrolls_batch			
+test_target_resolution.py	test_default_code_entry_gas_shortfall	3	carried	test_default_code_entry_gas_shortfall	one_gas_short	affordable	
+test_target_resolution.py	test_verify_frame_delegated_to_precompile_target	6	carried	test_verify_frame_delegated_to_precompile_target			
+test_target_resolution.py	test_protocol_verifier_target	5	carried	test_protocol_verifier_target			
+test_target_resolution.py	test_verify_frame_protocol_verifier_target	5	carried	test_verify_frame_protocol_verifier_target			
+test_target_resolution.py	test_protocol_verifier_target_unrolls_batch	5	carried	test_protocol_verifier_target_unrolls_batch			
+test_target_resolution.py	test_delegated_to_protocol_verifier_target	5	carried	test_delegated_to_protocol_verifier_target			
+test_target_resolution.py	test_verify_frame_sender_delegated_to_protocol_verifier	5	carried	test_verify_frame_sender_delegated_to_protocol_verifier			
+test_target_resolution.py	test_protocol_verifier_neighbour	5	carried	test_protocol_verifier_neighbour			
+test_target_resolution.py	test_proof_frame_verifier_next_to_the_protocol_verifiers	5	carried	test_proof_frame_verifier_next_to_the_protocol_verifiers			
+test_transaction_hash.py	test_transaction_hash_vectors	6	carried	test_transaction_hash_vectors			
+test_transaction_hash.py	test_transaction_hash_covers_proofs	6	carried	test_transaction_hash_covers_proofs			
+test_transient_storage.py	test_transient_storage_discarded_between_frames	6	carried	test_transient_storage_discarded_between_frames			
+test_transient_storage.py	test_transient_storage_discarded_between_atomic_batch_frames	6	carried	test_transient_storage_discarded_between_atomic_batch_frames			
+test_transient_storage.py	test_transient_storage_discarded_after_failed_frame	6	carried	test_transient_storage_discarded_after_failed_frame			
+test_transient_storage.py	test_transient_storage_discarded_before_verify_frame	6	carried	test_transient_storage_discarded_before_verify_frame			
+test_transient_storage.py	test_transient_storage_discarded_for_called_account	6	carried	test_transient_storage_discarded_for_called_account			
+test_value_transfer.py	test_value_transfer	6	carried	test_value_transfer			
+test_value_transfer.py	test_value_transfer_exceeding_balance	6	carried	test_value_transfer_exceeding_balance			
+test_value_transfer.py	test_value_transfer_exceeding_balance_to_precompile_delegate	6	carried	test_value_transfer_exceeding_balance_to_precompile_delegate			
+test_value_transfer.py	test_value_transfer_to_protocol_verifier	5	carried	test_value_transfer_to_protocol_verifier			
+test_verifier_address_state.py	test_selfdestruct_to_verifier	5	carried	test_selfdestruct_to_verifier			
+test_verifier_address_state.py	test_verifier_as_coinbase_of_its_proof	5	carried	test_verifier_as_coinbase_of_its_proof			
+test_verifier_address_state.py	test_proof_frame_ignores_code_at_verifier	5	carried	test_proof_frame_ignores_code_at_verifier			
+test_verifier_address_state.py	test_call_ignores_code_at_verifier	5	carried	test_call_ignores_code_at_verifier			
+test_verifier_address_state.py	test_call_ignores_delegation_at_verifier	5	carried	test_call_ignores_delegation_at_verifier			
+test_verifier_address_state.py	test_target_ignores_delegation_at_verifier	5	carried	test_target_ignores_delegation_at_verifier			
+test_verifier_address_state.py	test_verifier_address_as_sender	5	carried	test_verifier_address_as_sender			
+test_verify_frame_static.py	test_verify_frame_runs_as_staticcall	6	carried	test_verify_frame_runs_as_staticcall			
+test_verify_frame_static.py	test_verify_frame_nested_call_is_static	6	carried	test_verify_frame_nested_call_is_static			
+test_warmth.py	test_sender_is_warm	6	carried	test_sender_is_warm			
+test_warmth.py	test_coinbase_is_warm	6	carried	test_coinbase_is_warm			
+test_warmth.py	test_frame_target_entry_charge	6	carried	test_frame_target_entry_charge			
+test_warmth.py	test_warmth_carry_to_next_frame	6	carried	test_warmth_carry_to_next_frame			
+test_warmth.py	test_payer_warm_after_default_code_payment_approval	6	carried	test_payer_warm_after_default_code_payment_approval			
+test_warmth.py	test_origin_warmth_by_frame_mode	6	carried	test_origin_warmth_by_frame_mode			
+test_warmth.py	test_warmth_from_inner_call	6	carried	test_warmth_from_inner_call			
+test_warmth.py	test_precompile_is_warm	6	carried	test_precompile_is_warm			
+test_warmth.py	test_protocol_verifier_is_cold	5	carried	test_protocol_verifier_is_cold			
+test_warmth.py	test_verifier_call_access_charge	5	carried	test_verifier_call_access_charge			
+test_warmth.py	test_warmth_from_failed_verifier_call	5	carried	test_warmth_from_failed_verifier_call			
+test_warmth.py	test_protocol_verifier_as_coinbase_is_warm	5	carried	test_protocol_verifier_as_coinbase_is_warm			
+test_warmth.py	test_protocol_verifier_in_access_list_is_warm	5	carried	test_protocol_verifier_in_access_list_is_warm			
+test_ostia_refusals.py	test_claim_to_the_eips_verifiers	2	new	test_claim_to_the_eips_verifiers	claim_to_0x81a[123]	mldsa65_valid_twin	a proof frame to each of `0x81a1`, `0x81a2` and `0x81a3` with the EIP's own valid proof (AR14), beside an ML-DSA proof
+test_ostia_refusals.py	test_eoa_verify_frame_reverts	3	new	test_eoa_verify_frame_reverts	eoa_sender_default_code_reverts	account_sender_valid_twin	the `VERIFY` frame of an account without code reverts (`ar14-eoa-verify-reverts`), beside an account that approves
+test_ostia_refusals.py	test_codeless_sponsor_verify_frame_reverts	3	new	test_codeless_sponsor_verify_frame_reverts	codeless_payer_default_code_reverts	account_payer_valid_twin	the same for a sponsor without code, beside a sponsor that approves
+test_ostia_refusals.py	test_mldsa_claims	5	new	test_mldsa_claims			the verifier cases of each ML-DSA level (wrong key hash, short or long proof, one gas short, claim over another message, the other level's proof), each beside the valid proof
+test_ostia_refusals.py	test_no_claim_account_needs_no_proof	6	new	test_no_claim_account_needs_no_proof			the no-claim variant of the test account approves with no proof frame
+test_ostia_refusals.py	test_eips_verifier_addresses_are_ordinary	5	new	test_eips_verifier_addresses_are_ordinary			`0x81a1` to `0x81a3` as ordinary accounts: the cold access, a call, `HASCLAIM` and the code size
