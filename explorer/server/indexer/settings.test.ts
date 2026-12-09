@@ -5,7 +5,7 @@ const GW = "0x" + "9A".repeat(20);
 
 describe("the indexer's settings", () => {
   it("defaults to stage 2 behind (W1 measured inline over B1), and lowercases the gateway", () => {
-    expect(loadIndexerSettings({ GATEWAY_ADDRESS: GW })).toEqual({ gateway: "0x" + "9a".repeat(20), derive: "behind", pollMs: 250, rethBehindMs: 10_000, traceTimeoutMs: 60_000, readCallGas: 100_000, genesisFile: null, journalDir: null, producerStatusFile: null, journalMs: 1000, custody: null, soft: { undonePerDay: 0, confirmP99Ms: 60_000, rerunFailedPerDay: 0 } });
+    expect(loadIndexerSettings({ GATEWAY_ADDRESS: GW })).toEqual({ gateway: "0x" + "9a".repeat(20), derive: "behind", pollMs: 250, rethBehindMs: 10_000, traceTimeoutMs: 60_000, readCallGas: 100_000, genesisFile: null, journalDir: null, producerStatusFile: null, journalMs: 1000, custody: null, soft: { undonePerDay: 0, confirmP99Ms: 60_000, rerunFailedPerDay: 0, undoEventsPerHour: 3 } });
   });
   it("takes inline and the timers", () => {
     expect(loadIndexerSettings({ GATEWAY_ADDRESS: GW, INDEX_DERIVE: "inline", INDEX_POLL_MS: "500", INDEX_TRACE_TIMEOUT_MS: "90000", READ_CALL_GAS: "500000" })).toMatchObject({ derive: "inline", pollMs: 500, traceTimeoutMs: 90_000, readCallGas: 500_000 });
@@ -18,8 +18,9 @@ describe("the indexer's settings", () => {
     expect(() => loadIndexerSettings({ GATEWAY_ADDRESS: GW, INDEX_JOURNAL_MS: "10" })).toThrow(IndexerSettingsError);
   });
   it("takes the limits the soft-confirmation row is held to", () => {
-    expect(loadIndexerSettings({ GATEWAY_ADDRESS: GW, SOFT_UNDONE_BLOCKS_PER_DAY: "3", SOFT_CONFIRM_P99_MS: "45000", SOFT_RERUN_FAILED_PER_DAY: "1" }).soft).toEqual({ undonePerDay: 3, confirmP99Ms: 45_000, rerunFailedPerDay: 1 });
-    for (const env of [{ SOFT_UNDONE_BLOCKS_PER_DAY: "-1" }, { SOFT_UNDONE_BLOCKS_PER_DAY: "x" }, { SOFT_CONFIRM_P99_MS: "0" }, { SOFT_RERUN_FAILED_PER_DAY: "1.5" }]) {
+    expect(loadIndexerSettings({ GATEWAY_ADDRESS: GW, SOFT_UNDONE_BLOCKS_PER_DAY: "3", SOFT_CONFIRM_P99_MS: "45000", SOFT_RERUN_FAILED_PER_DAY: "1" }).soft).toEqual({ undonePerDay: 3, confirmP99Ms: 45_000, rerunFailedPerDay: 1, undoEventsPerHour: 3 });
+    expect(loadIndexerSettings({ GATEWAY_ADDRESS: GW, SOFT_UNDO_EVENTS_PER_HOUR: "5" }).soft.undoEventsPerHour).toBe(5);
+    for (const env of [{ SOFT_UNDONE_BLOCKS_PER_DAY: "-1" }, { SOFT_UNDONE_BLOCKS_PER_DAY: "x" }, { SOFT_CONFIRM_P99_MS: "0" }, { SOFT_RERUN_FAILED_PER_DAY: "1.5" }, { SOFT_UNDO_EVENTS_PER_HOUR: "0" }, { SOFT_UNDO_EVENTS_PER_HOUR: "x" }]) {
       expect(() => loadIndexerSettings({ GATEWAY_ADDRESS: GW, ...env })).toThrow(IndexerSettingsError);
     }
   });

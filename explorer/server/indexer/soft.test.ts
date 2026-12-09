@@ -6,7 +6,11 @@ const calm: SoftMeasures = {
   confirm: { count: 40, p50Ms: 9_700, p99Ms: 13_700 },
   sent: { p99Ms: 5_600 },
   rerunFailed: { count: 0, first: null },
+  cantonSide: { blocks: 0, events: [] },
 };
+const at = (h: number, m: number, s = 0) => Date.UTC(2026, 11, 9, h, m, s);
+/** One undo event whose cause was a Canton-side answer that never came: a failed Advance and the blocks cancelled behind it. */
+const event = (when: number, blocks = 2, answerSeconds: number | null = 20, notFinal = 0, lost = 0) => ({ at: when, blocks, answerSeconds, notFinal, lost });
 
 describe("the row that watches soft confirmation", () => {
   it("is ok when nothing was undone, the confirmation is quick and no transaction that ran again ended failed", () => {
@@ -16,8 +20,9 @@ describe("the row that watches soft confirmation", () => {
       undoneBlocksLastDay: 0, undoneAtPlannedStopLastDay: 0, undoneTakenBackLastDay: 0, firstUndoneBlock: null,
       inBlockToConfirmedMs: { p50: 9_700, p99: 13_700, transactions: 40 }, sentToInBlockP99Ms: 5_600,
       rerunFailedLastDay: 0, firstRerunFailed: null,
+      undoneCantonSideLastDay: 0, undoEventsLastDay: 0, undoLostTransactionsLastDay: 0, undoEvents: [],
     });
-    expect(r.threshold).toEqual({ undoneBlocksPerDay: 0, confirmP99Ms: 60_000, rerunFailedPerDay: 0 });
+    expect(r.threshold).toEqual({ undoneBlocksPerDay: 0, confirmP99Ms: 60_000, rerunFailedPerDay: 0, undoEventsPerHour: 3 });
   });
 
   it("is ok on a quiet chain: no transaction in the last hour has no time to measure", () => {
@@ -65,14 +70,102 @@ describe("the row that watches soft confirmation", () => {
 
   it("the limits are settings: a count up to the limit is ok, and the row says the limits it was held to", () => {
     const m = { ...calm, undone: { count: 3, first: 5, atStop: 0, takenBack: 0, firstUnplanned: 5 }, rerunFailed: { count: 2, first: "0x01" } };
-    expect(softRow(m, { undonePerDay: 3, confirmP99Ms: 60_000, rerunFailedPerDay: 2 }).status).toBe("ok");
-    const r = softRow(m, { undonePerDay: 2, confirmP99Ms: 10_000, rerunFailedPerDay: 1 });
+    expect(softRow(m, { ...SOFT_DEFAULTS, undonePerDay: 3, rerunFailedPerDay: 2 }).status).toBe("ok");
+    const r = softRow(m, { ...SOFT_DEFAULTS, undonePerDay: 2, confirmP99Ms: 10_000, rerunFailedPerDay: 1 });
     expect(r.status).toBe("degraded");
-    expect(r.threshold).toEqual({ undoneBlocksPerDay: 2, confirmP99Ms: 10_000, rerunFailedPerDay: 1 });
+    expect(r.threshold).toEqual({ undoneBlocksPerDay: 2, confirmP99Ms: 10_000, rerunFailedPerDay: 1, undoEventsPerHour: 3 });
     expect(r.detail!.split("; ")).toHaveLength(3);
   });
 
   it("never carries a path, a host or a URL", () => {
     expect(JSON.stringify(softRow({ ...calm, undone: { count: 1, first: 1, atStop: 0, takenBack: 0, firstUnplanned: 1 } }, SOFT_DEFAULTS))).not.toMatch(/\/|:\/\//);
+  });
+});
+
+describe("an undo whose cause is a Canton-side answer that never came", () => {
+  const one = { ...calm, undone: { count: 2, first: 166_889, atStop: 0, takenBack: 0, firstUnplanned: null }, cantonSide: { blocks: 2, events: [event(at(6, 1, 26))] } };
+
+  it("is information: the row stays ok and its detail and value name the event and its cause", () => {
+    const r = softRow(one, SOFT_DEFAULTS);
+    expect(r.status).toBe("ok");
+    expect(r.detail).toBe("1 event at 06:01Z: Canton did not answer in 20 s; 2 blocks re-run, all final");
+    expect(r.value).toMatchObject({
+      undoneBlocksLastDay: 2, undoneCantonSideLastDay: 2, firstUndoneBlock: 166_889, undoEventsLastDay: 1,
+      undoEvents: [{ at: "2026-12-09T06:01:26.000Z", blocks: 2, answerSeconds: 20, notFinal: 0 }],
+    });
+  });
+
+  it("says a block that is not final yet, a single block, and an answer time that is not known", () => {
+    const m = (e: ReturnType<typeof event>) => softRow({ ...one, undone: { ...one.undone, count: e.blocks }, cantonSide: { blocks: e.blocks, events: [e] } }, SOFT_DEFAULTS);
+    expect(m(event(at(6, 1, 26), 1, 20, 0)).detail).toBe("1 event at 06:01Z: Canton did not answer in 20 s; 1 block re-run, all final");
+    expect(m(event(at(6, 1, 26), 2, 20, 3)).detail).toBe("1 event at 06:01Z: Canton did not answer in 20 s; 2 blocks re-run, 3 transactions not final yet");
+    expect(m(event(at(6, 1, 26), 2, 20, 1)).detail).toBe("1 event at 06:01Z: Canton did not answer in 20 s; 2 blocks re-run, 1 transaction not final yet");
+    expect(m(event(at(6, 1, 26), 2, null, 0)).detail).toBe("1 event at 06:01Z: Canton did not answer; 2 blocks re-run, all final");
+    expect(m(event(at(6, 1, 26), 2, 20, 3)).status).toBe("ok");
+  });
+
+  it("names the latest of several events when there are fewer than the limit within an hour, and stays ok", () => {
+    const events = [event(at(1, 0)), event(at(1, 30)), event(at(6, 1, 26))];
+    const r = softRow({ ...one, undone: { count: 6, first: 10, atStop: 0, takenBack: 0, firstUnplanned: null }, cantonSide: { blocks: 6, events } }, SOFT_DEFAULTS);
+    expect(r.status).toBe("ok");
+    expect(r.detail).toBe("3 events in the last day, the latest at 06:01Z: Canton did not answer in 20 s; 2 blocks re-run, all final");
+    expect(r.value).toMatchObject({ undoEventsLastDay: 3 });
+  });
+
+  it("is degraded when 3 or more events fall within one hour, and says so; 2 events, or 3 spread over more than an hour, are ok", () => {
+    const burst = (times: number[]) => softRow({ ...one, undone: { count: 2 * times.length, first: 10, atStop: 0, takenBack: 0, firstUnplanned: null }, cantonSide: { blocks: 2 * times.length, events: times.map((t) => event(t)) } }, SOFT_DEFAULTS);
+    const three = burst([at(6, 0), at(6, 20), at(6, 40)]);
+    expect(three.status).toBe("degraded");
+    expect(three.detail).toContain("3 undo events within one hour, the first at 06:00Z (the row is degraded from 3)");
+    expect(burst([at(6, 0), at(6, 20)]).status).toBe("ok");
+    expect(burst([at(6, 0), at(6, 40), at(7, 20)]).status).toBe("ok");
+    expect(burst([at(6, 0), at(6, 30), at(7, 0)]).status).toBe("degraded");   // exactly one hour apart is within the hour
+    expect(burst([at(6, 0), at(6, 30), at(7, 0, 1)]).status).toBe("ok");
+    // the burst may be in the middle of the day's events
+    expect(burst([at(1, 0), at(6, 0), at(6, 10), at(6, 20), at(9, 0)]).status).toBe("degraded");
+  });
+
+  it("holds the events per hour to a setting", () => {
+    const m = { ...one, undone: { count: 4, first: 10, atStop: 0, takenBack: 0, firstUnplanned: null }, cantonSide: { blocks: 4, events: [event(at(6, 0)), event(at(6, 5))] } };
+    expect(softRow(m, SOFT_DEFAULTS).status).toBe("ok");
+    const r = softRow(m, { ...SOFT_DEFAULTS, undoEventsPerHour: 2 });
+    expect(r.status).toBe("degraded");
+    expect(r.threshold).toMatchObject({ undoEventsPerHour: 2 });
+  });
+
+  it("does not hide an undo with no such cause: only the blocks not counted as Canton-side count against the limit", () => {
+    const m = { ...calm, undone: { count: 5, first: 10, atStop: 1, takenBack: 1, firstUnplanned: 40 }, cantonSide: { blocks: 2, events: [event(at(6, 1, 26))] } };
+    const r = softRow(m, SOFT_DEFAULTS);
+    expect(r.status).toBe("degraded");
+    expect(r.detail).toBe("1 block with transactions was undone in the last day, not at a planned stop (the first is block 40); 1 event at 06:01Z: Canton did not answer in 20 s; 2 blocks re-run, all final");
+    // with the other cause gone the same Canton-side event is ok
+    expect(softRow({ ...m, undone: { count: 4, first: 10, atStop: 1, takenBack: 1, firstUnplanned: null } }, SOFT_DEFAULTS).status).toBe("ok");
+  });
+
+  it("is degraded when a transaction of the undone blocks was lost, and says it; a transaction still waiting is not lost", () => {
+    const m = (e: ReturnType<typeof event>) => softRow({ ...one, cantonSide: { blocks: 2, events: [e] } }, SOFT_DEFAULTS);
+    const lost = m(event(at(6, 1, 26), 2, 20, 0, 1));
+    expect(lost.status).toBe("degraded");
+    expect(lost.detail).toBe("1 transaction of the undo at 06:01Z was lost; 1 event at 06:01Z: Canton did not answer in 20 s; 2 blocks re-run, 1 transaction lost");
+    expect(lost.value).toMatchObject({ undoLostTransactionsLastDay: 1, undoEvents: [{ blocks: 2, notFinal: 0, lost: 1 }] });
+    expect(m(event(at(6, 1, 26), 2, 20, 0, 3)).detail).toContain("3 transactions of the undo at 06:01Z were lost");
+    expect(m(event(at(6, 1, 26), 2, 20, 2, 1)).detail).toBe("1 transaction of the undo at 06:01Z was lost; 1 event at 06:01Z: Canton did not answer in 20 s; 2 blocks re-run, 2 transactions not final yet, 1 transaction lost");
+    expect(m(event(at(6, 1, 26), 2, 20, 2, 0)).status).toBe("ok");
+    // an older event with a lost transaction is named too, though it is not the newest
+    const old = softRow({ ...one, cantonSide: { blocks: 4, events: [event(at(2, 0), 2, 20, 0, 1), event(at(6, 1, 26))] } }, SOFT_DEFAULTS);
+    expect(old.status).toBe("degraded");
+    expect(old.detail).toContain("1 transaction of the undo at 02:00Z was lost");
+  });
+
+  it("does not hide a re-run that failed, or a slow confirmation", () => {
+    expect(softRow({ ...one, rerunFailed: { count: 1, first: "0x01" } }, SOFT_DEFAULTS).status).toBe("degraded");
+    expect(softRow({ ...one, confirm: { count: 40, p50Ms: 20_000, p99Ms: 61_000 } }, SOFT_DEFAULTS).status).toBe("degraded");
+  });
+
+  it("keeps the value to the newest 10 events", () => {
+    const events = Array.from({ length: 12 }, (_, i) => event(at(0, 0) + i * 2 * 3_600_000));
+    const r = softRow({ ...one, undone: { count: 24, first: 10, atStop: 0, takenBack: 0, firstUnplanned: null }, cantonSide: { blocks: 24, events } }, SOFT_DEFAULTS);
+    expect((r.value as { undoEvents: unknown[]; undoEventsLastDay: number }).undoEvents).toHaveLength(10);
+    expect(r.value).toMatchObject({ undoEventsLastDay: 12 });
   });
 });
