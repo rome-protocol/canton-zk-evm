@@ -1,7 +1,7 @@
 -- TRUSTED. RLP as plain definitions over lists of natural numbers (a byte is a number below 256): the items (`Item`), their one
 -- canonical encoding (`enc`), and the decoder that accepts only that encoding (`decs`, `dec`). Lean's own library only: no translation
 -- and no Rust here. A reviewer reads these definitions against the Ethereum yellow paper's RLP (appendix B) and the RLP page of
--- ethereum.org; the theorems about them are stated in ZkRlp/Challenge.lean and proved in OstiaRlp/Lemmas.lean. The MPT proof reuses this file.
+-- ethereum.org; the theorems about them are stated in OstiaRlp/Challenge.lean and proved in OstiaRlp/Lemmas.lean. The MPT proof reuses this file.
 
 module
 import Mathlib.Tactic.SplitIfs

@@ -17,6 +17,7 @@
 #   cfg profile      #[cfg(not(debug_assertions))] (the translation is the dev profile, the builds are release)
 #   cfg target       #[cfg(target_arch = "riscv64")] (the guest's target; the translation is for the host)
 #   cfg! macro, debug_assert!, env!, include_str!, file!, a cfg on a branch of select.rs, and a pinned line of formal/CONFIG used twice or in front of another line
+#   rlp/src: `#[cfg(target_pointer_width = "32")]` in header.rs, a `#[cfg(feature = ...)]` in trie.rs and `option_env!` in rlp.rs (with ZkRlp/SOURCE made again for all four files)
 #   offset_of!, whose value is the host's in the translation (a cfg-like case: refused before anything is fetched)
 # and, as a control, the files as they are, and a change that is not configuration-dependent, which are translated.
 #
@@ -202,15 +203,25 @@ cfg_case() { # name file(guest/mldsa/src/lib.rs|sidecar/src/select.rs) anchor-re
     { print }' "$d/repo/$file" > "$d/new.rs"
   cmp -s "$d/new.rs" "$d/repo/$file" && { bad "cfg $name: the test could not change $file"; return; }
   cp "$d/new.rs" "$d/repo/$file"
-  if [ "$file" = guest/mldsa/src/lib.rs ]; then src=OstiaMldsa; else src=OstiaSelect; fi
-  (cd "$d/repo" && echo "$(sha256sum "$file" | cut -d' ' -f1)  $file" > "formal/$src/SOURCE")
+  case $file in
+    guest/mldsa/src/lib.rs) src=OstiaMldsa ;;
+    sidecar/src/select.rs) src=OstiaSelect ;;
+    rlp/src/*.rs) src=ZkRlp ;;
+    *) bad "cfg $name: no target is known for $file"; return ;;
+  esac
+  if [ "$src" = ZkRlp ]; then
+    # the four files of rlp/ are one target: SOURCE holds a line for each, all made again
+    (cd "$d/repo" && for f in lib rlp trie header; do echo "$(sha256sum "rlp/src/$f.rs" | cut -d' ' -f1)  rlp/src/$f.rs"; done > formal/ZkRlp/SOURCE)
+  else
+    (cd "$d/repo" && echo "$(sha256sum "$file" | cut -d' ' -f1)  $file" > "formal/$src/SOURCE")
+  fi
   tree "$d/repo" > "$d.before"
   translate "cfg-$name" "$d/repo" "$d/out"
   [ "$rc" != 0 ] || bad "cfg $name: translate.sh accepted $file with code that depends on the build configuration"
   grep -qF "$file" "$scratch/cfg-$name.log" || bad "cfg $name: the refusal does not name $file: $(tail -n 3 "$scratch/cfg-$name.log")"
   # before anything is fetched: no package downloaded, no translation made
   grep -qiE "download|updating|compiling" "$scratch/cfg-$name.log" && bad "cfg $name: cargo ran before the refusal"
-  [ ! -e "$d/out/OstiaMldsa" ] && [ ! -e "$d/out/OstiaSelect" ] || bad "cfg $name: a translation was made"
+  [ ! -e "$d/out/OstiaMldsa" ] && [ ! -e "$d/out/OstiaSelect" ] && [ ! -e "$d/out/ZkRlp" ] || bad "cfg $name: a translation was made"
   unchanged "cfg $name" "$d/repo" "$d.before"
   rm -rf "$d"
 }
@@ -248,6 +259,12 @@ cfg_case offset-of sidecar/src/select.rs '^pub fn covered_by' 'const OFF: usize 
 cfg_case pinned-twice guest/mldsa/src/lib.rs '^pub const ADDR_MLDSA44' '#[cfg(feature = "config")]
 mod config;' before
 cfg_case pinned-moved guest/mldsa/src/lib.rs '^pub const ADDR_MLDSA44' '#[cfg(test)]' before
+# the crate rlp: the same, in each of the files that carry code (the target-dependent width of usize, a feature, and a variable of the build environment)
+cfg_case rlp-target rlp/src/header.rs '^pub fn check' '#[cfg(target_pointer_width = "32")]
+const WIDTH: usize = 4;' before
+cfg_case rlp-feature rlp/src/trie.rs '^pub fn ordered_root' '#[cfg(feature = "x")]
+const X: u8 = 1;' before
+cfg_case rlp-env rlp/src/rlp.rs '^pub fn same' 'const E: Option<&str> = option_env!("OSTIA_X");' before
 
 # the scanner on its own (fast; the cases above go through translate.sh): every way to write a configuration-dependent construct is refused, and what is not one is not
 scan() { # name expect(accept|refuse) rust-text-inserted-into-verify

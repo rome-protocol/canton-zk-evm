@@ -43,12 +43,12 @@ globs = ["ZkRlp.+"]
 
 [[lean_lib]]
 name = "Challenge"
-# Challenge.lean: the pinned statements of the four targets (OstiaMldsa/Challenge.lean, OstiaSelect/Challenge.lean, OstiaValidator/Challenge.lean, OstiaChain/Challenge.lean). `lake comparator` builds it on its own,
+# Challenge.lean: the pinned statements of the six targets (OstiaMldsa/Challenge.lean, OstiaSelect/Challenge.lean, OstiaValidator/Challenge.lean, OstiaChain/Challenge.lean, OstiaRlp/Challenge.lean, ZkRlp/Challenge.lean). `lake comparator` builds it on its own,
 # before any proof, and judges Solution against it (comparator.json).
 
 [[lean_lib]]
 name = "Solution"
-# Solution.lean: imports the four Proofs.lean. Built only inside the comparator's sandbox.
+# Solution.lean: imports the proofs of the six targets (the Proofs.lean of four, the Lemmas.lean of OstiaRlp and the proof files of ZkRlp). Built only inside the comparator's sandbox.
 
 [[lean_lib]]
 name = "Attack"

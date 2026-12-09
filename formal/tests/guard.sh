@@ -12,7 +12,8 @@
 #   MissingFile     a file formal/FILES lists that git does not track
 #   CargoConfig     a tracked .cargo/config.toml in guest/mldsa, a tracked .cargo/config at the repository root (cargo reads both when Charon runs it), and a
 #                   present one that git does not track
-#   SourceFile      a translation whose Source: comments name another file than the proved one, and a SOURCE file that names another path
+#   SourceFile      a translation whose Source: comments name another file than the proved one, and a SOURCE file that names another path (for each of the three
+#                   targets: the Source: comments of ZkRlp/Funs.lean naming a file of rlp/ that is not one of the four, ZkRlp/SOURCE naming another path, and ZkRlp/SOURCE with a fifth line)
 #   WrapperSwap     formal/select-crate/src/lib.rs pointing at a frozen copy of select.rs, the translation made again from it, TRUSTED made again: refused by the
 #                   Source: comments; and the same without making TRUSTED again: refused as a changed trusted file
 #   PinnedFile      each of the files of the translation (the select crate's lib.rs, Cargo.toml and Cargo.lock, the Cargo.lock of guest/mldsa, TRANSLATOR,
@@ -136,6 +137,21 @@ refused SourceFile yes "not the proved file"
 fresh
 sed 's#  sidecar/src/select.rs#  sidecar/src/select_proved.rs#' formal/OstiaSelect/SOURCE > "$scratch/repo/formal/OstiaSelect/SOURCE"
 refused SourceNamesAnotherPath yes "formal/OstiaSelect/SOURCE must name sidecar/src/select.rs"
+
+fresh
+sed 's#src/trie\.rs#src/trie_proved.rs#' formal/ZkRlp/Funs.lean > "$scratch/repo/formal/ZkRlp/Funs.lean"
+grep -q "trie_proved" "$scratch/repo/formal/ZkRlp/Funs.lean" || bad "ZkRlpSourceFile: the fixture did not change ZkRlp/Funs.lean"
+refused ZkRlpSourceFile yes "not the proved file"
+
+fresh
+sed 's#  rlp/src/trie\.rs#  rlp/src/trie_proved.rs#' formal/ZkRlp/SOURCE > "$scratch/repo/formal/ZkRlp/SOURCE"
+grep -q "trie_proved" "$scratch/repo/formal/ZkRlp/SOURCE" || bad "ZkRlpSourceNamesAnotherPath: the fixture did not change ZkRlp/SOURCE"
+refused ZkRlpSourceNamesAnotherPath yes "formal/ZkRlp/SOURCE must name rlp/src/trie.rs"
+
+fresh
+printf '%064d  rlp/src/extra.rs\n' 0 >> "$scratch/repo/formal/ZkRlp/SOURCE"
+[ "$(wc -l < "$scratch/repo/formal/ZkRlp/SOURCE")" -eq 5 ] || bad "ZkRlpSourceFifthLine: the fixture did not add a fifth line to ZkRlp/SOURCE"
+refused ZkRlpSourceFifthLine yes "must name the four files of rlp/src and no other"
 
 # The wrapper swap: lib.rs points at a frozen copy of select.rs, which is then changed; the translation is made again from it (its Source: comments name the copy),
 # and TRUSTED is made again. A changed trusted file is visible in the diff, so this is the attacker's best case; the Source: comments refuse it.

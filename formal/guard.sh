@@ -38,7 +38,7 @@ extra=$(comm -23 <(echo "$tracked") <(echo "$listed"))
 missing=$(comm -13 <(echo "$tracked") <(echo "$listed"))
 [ -z "$missing" ] || fail "$(echo "$missing" | sed -n 1p) is in formal/FILES but git does not track it"
 
-# A cargo configuration file in a folder of either translated crate, or above it up to the repository root: cargo would read it if it ran there (it can name a linker,
+# A cargo configuration file in a folder of any of the three translated crates (guest/mldsa, formal/select-crate, rlp), or above it up to the repository root: cargo would read it if it ran there (it can name a linker,
 # a rustc wrapper or a runner, or replace the registry). None is allowed. formal/translate.sh does not rely on this: it translates a fresh copy of each crate made of its
 # pinned files only, so no such file is in the copy.
 for d in guest/mldsa guest formal/select-crate rlp formal .; do

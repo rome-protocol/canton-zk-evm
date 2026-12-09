@@ -2,7 +2,7 @@
 
 Machine-checked proofs, in [Lean 4](https://lean-lang.org), about Rust code of this repository, for every input. Rust stays the language
 the code is written in; the proofs are about that code, translated by [Charon](https://github.com/AeneasVerif/charon) and
-[Aeneas](https://github.com/AeneasVerif/aeneas) from two files in one build configuration (no features, the dev profile, for the host); what that covers, and what the builds
+[Aeneas](https://github.com/AeneasVerif/aeneas) from six files of three crates (the four files of `rlp/`, `guest/mldsa/src/lib.rs` and `sidecar/src/select.rs`) in one build configuration (no features, the dev profile, for the host); what that covers, and what the builds
 that run the code add to it, is under "What the translation is of". The ML-DSA proof changed no line of the Rust when it was written; the extension to `0x14` is the change to the Rust that ML-DSA-87 is. The sidecar proof needed the choice of a key
 moved into a file of its own first (`sidecar/src/select.rs`), with the same behaviour (`sidecar/tests/select_equiv.rs` checks that). The account
 validator is Solidity, which the tools cannot translate: its proof is about a model written by hand and held to the contract by test vectors
@@ -423,7 +423,7 @@ transaction that created it).
   `TryFrom<&[u8]>` for arrays, the integer casts, `Option::ok_or`, `?`), the **translation** by Charon and Aeneas, and the **Lean kernel**.
   Charon reads each proved file as its own pinned nightly rustc sees it in one configuration (no features, the dev profile, for the host), not as the node's, the sidecar's, the guest's or the
   browser module's compiler does in theirs (`ostia-mldsa` with the feature `config`, the release profile, the guest for riscv64, the explorer's browser module for wasm32). `config-scan.py` refuses code
-  in the two proved files that is written to mean something else in another configuration (see "What the translation is of"); it does not read the other files that are compiled together with them,
+  in the six proved files that is written to mean something else in another configuration (see "What the translation is of"); it does not read the other files that are compiled together with them,
   or the dependencies, and it does not cover other targets. The vector files below, replayed by the crate's tests, are a test of the builds against the spec, not a link between the translation and
   the builds. The width of `usize` is left open in the theorems (32 or 64 bits); that is a property of the model, and the check does not translate for a second target.
 - **Cryptography.** Nothing here proves ML-DSA secure or keccak256 free of collisions.
@@ -477,11 +477,13 @@ A reviewer reads the statements and what they use, never the proofs. What a revi
   it also refuses any file, directory or link present in `formal/` that git does not track, and any `formal/.lake` (a fresh checkout has none; run
   `FORMAL_CLEAN=1 formal/check.sh` again after an earlier run, which removes `formal/.lake` and `formal/select-crate/target` first).
   `guard.sh` also refuses, in both modes:
-  - a **`.cargo/config.toml`** (or `.cargo/config`) in `guest/mldsa`, `guest`, `formal/select-crate`, `formal` or the repository root, the folders cargo would read
+  - a **`.cargo/config.toml`** (or `.cargo/config`) in `guest/mldsa`, `guest`, `formal/select-crate`, `rlp`, `formal` or the repository root, the folders cargo would read
     it from if it ran in them (it can name a rustc wrapper, a linker or a runner, or replace the registry); `translate.sh` does not copy one, so none reaches cargo either way;
   - a translation that names another file than the proved one: every `Source:` comment in `Types.lean` and `Funs.lean` of a target that is about the crate
-    itself must name `src/lib.rs` (`OstiaMldsa`) or `src/../../../sidecar/src/select.rs` (`OstiaSelect`), and the others only the Rust standard library
-    (`/rustc/library/...`) and `libcrux-ml-dsa` 0.0.12; each `SOURCE` file must name `guest/mldsa/src/lib.rs` or `sidecar/src/select.rs`. So a crate wrapper
+    itself must name `src/lib.rs` (`OstiaMldsa`), `src/../../../sidecar/src/select.rs` (`OstiaSelect`) or one of the four files `src/lib.rs`, `src/rlp.rs`, `src/trie.rs` and
+    `src/header.rs` of the crate `zk-rlp` (`ZkRlp`), and the others only the Rust standard library
+    (`/rustc/library/...`) and `libcrux-ml-dsa` 0.0.12; `OstiaMldsa/SOURCE` must name `guest/mldsa/src/lib.rs`, `OstiaSelect/SOURCE` `sidecar/src/select.rs` and `ZkRlp/SOURCE`
+    `rlp/src/lib.rs`, `rlp/src/rlp.rs`, `rlp/src/trie.rs` and `rlp/src/header.rs`, those four and no other. So a crate wrapper
     that points at a frozen copy of the file shows in the comments, even where a translation was made again from it and `TRUSTED` with it. The comments do not show a
     `Cargo.toml` that names a build script or turns on a feature: those are kept out by `translate.sh`, which copies each crate's `Cargo.toml` only if it is the file `TRUSTED` pins (below).
 
@@ -524,7 +526,7 @@ byte for byte), `leanexport` and the kernels (all six must accept), the sandbox,
 1. `guard.sh` requires `formal/` to hold the files of `FILES` and nothing else, no cargo configuration file, and translations that name the proved
    files, before any tool is installed or Lake is called;
 2. `TRUSTED` and the `SOURCE` files are checked, then the pinned tools are installed;
-3. the three crates are translated again (`translate.sh`, below: from a fresh copy of each, made of its pinned files only, after `config-scan.py` has read the two proved files) and the committed `Types.lean` and `Funs.lean` of each target are required byte for byte, so the
+3. the three crates are translated again (`translate.sh`, below: from a fresh copy of each, made of its pinned files only, after `config-scan.py` has read the six proved files) and the committed `Types.lean` and `Funs.lean` of each target are required byte for byte, so the
    files the build of `Challenge` compiles are what the pinned tools make of the pinned Rust. Nothing has been built by Lake yet;
 4. `lake exe cache get` fetches Mathlib's build cache (the one Lake call outside the sandbox, with no `.lake` and no `lakefile.lean` present);
 5. `lake comparator` builds `Challenge`, then `Solution`, each in the sandbox: the verdict. Of the files built before it, none is outside `TRUSTED`
@@ -536,7 +538,7 @@ as a crate of `formal/select-crate` made of its pinned files and that file, each
 the node and the guest build `ostia-mldsa` with the feature `config`, in the release profile, and the guest for riscv64; the sidecar builds `select.rs` in the release profile with its own
 features, as a module among the sidecar's other files, and the explorer's browser module builds it for wasm32. A `#[cfg(feature = "config")]` branch in `verify`, a `#[cfg(not(debug_assertions))]` or a `#[cfg(target_arch = "riscv64")]` one, a `cfg!`, a `debug_assert!`, an `env!` or an `include_str!` is invisible
 to the translation and yet changes what the builds do, and the committed translation would still match byte for byte. So before anything is fetched or run, `translate.sh` runs `config-scan.py` (pinned in `TRUSTED`) on the copy of
-`guest/mldsa/src/lib.rs` and of `sidecar/src/select.rs` and refuses code that means something else in another configuration: the conditional compilation attributes and macros (`cfg`, `cfg_attr`, `cfg!`, `cfg_select!`), the
+each of the six proved files (`guest/mldsa/src/lib.rs`, `sidecar/src/select.rs` and the four files of `rlp/src`) and refuses code that means something else in another configuration: the conditional compilation attributes and macros (`cfg`, `cfg_attr`, `cfg!`, `cfg_select!`), the
 profile (`debug_assertions`, `debug_assert*!`, overflow checks), the target (`target_*`, `size_of`, `align_of`, `offset_of`, native byte order, inline assembly, feature detection), the build environment (`env!`, `option_env!`, `file!`,
 `line!`, `column!`, `module_path!`), other files (`include*!`), and catching a panic (the node unwinds, the guest does not). It reads Rust tokens, as the compiler does (comments, strings and character literals are skipped, raw
 identifiers are read as the names they spell), refuses the names wherever they stand (so `use core::env as e` is refused as well as `env!`), and also reads the raw text for the same names. The only lines it excuses are the ones
@@ -545,11 +547,13 @@ each only on the top level of the file and at most as often as `CONFIG` has it. 
 What is left to the pinned `Cargo.toml` and `Cargo.lock`: the features of the dependencies (libcrux is modelled as external functions, so its own configuration is not covered; see "What is trusted").
 Integer overflow is a failure in the translation and wraps in a release build; the theorems say that no input overflows (the `⦃ ⦄` form above), so a release build never takes the path where the two differ.
 
-What the check guarantees, then: the committed translation is what a fresh translation of the two pinned files makes, in the one configuration above, and the proofs are about that translation. The scanner
-keeps the two files themselves free of the constructs listed. What the check does not cover today: the other files that are compiled together with the proved files in the builds that run them (`src/config.rs`
-with the feature `config`, the other files of the sidecar), and targets other than the host, among them the guest's riscv64 build and the browser module's wasm32 build. So the proofs are statements about the
-two files as translated, in that configuration; they are not yet a statement about everything those builds run. Narrowing that scope is planned work.
-`tests/sandbox.sh` tries each construct above in each of the two files (a throwaway copy, with `SOURCE` made again, where the committed translation would still match), and the scanner's own cases.
+What the check guarantees, then: the committed translation is what a fresh translation of the six pinned files makes, in the one configuration above, and the proofs are about that translation. The scanner
+keeps the six files themselves free of the constructs listed. What the check does not cover today: the other files that are compiled together with the proved files in the builds that run them (`src/config.rs`
+with the feature `config`, the other files of the sidecar), and targets other than the host, among them the guest's riscv64 build and the browser module's wasm32 build. For `rlp/` the crate holds the four proved files
+and nothing else, with no feature, no build script and no macro, so the first part is empty there; the width of `usize` is left open in the theorems (32 or 64 bits), which is what the check cannot settle for another target.
+So the proofs are statements about the six files as translated, in that configuration; they are not yet a statement about everything those builds run. Narrowing that scope is planned work.
+`tests/sandbox.sh` tries each construct above in the proved files (a throwaway copy, with `SOURCE` made again, where the committed translation would still match), among them a `cfg` on the width of `usize`
+in `rlp/src/header.rs`, which must be refused before anything is fetched and with no translation made, and the scanner's own cases.
 
 **What runs before the verdict, and where.** Charon runs `cargo` on each crate, and cargo runs code: the crate's own build script (`build.rs`, or the file a `build = "..."` in
 its `Cargo.toml` names), the build scripts and procedural macros of its dependencies (`libcrux-macros` and the build scripts of the others), and the programs a
@@ -695,7 +699,7 @@ not both are skipped, which counts as passed, so both can be required checks.
 `formal/check.sh proof` (needs `bwrap`, from the package `bubblewrap`, with user namespaces allowed):
 
 1. requires `formal/` to be the files of `FILES` and nothing else, and the rest `guard.sh clean` requires (above);
-2. checks `TRUSTED`, and that `guest/mldsa/src/lib.rs`, `sidecar/src/select.rs` and `accounts/src/PqValidator.sol` are the files in `OstiaMldsa/SOURCE`, `OstiaSelect/SOURCE` and `OstiaValidator/SOURCE`;
+2. checks `TRUSTED`, and that `guest/mldsa/src/lib.rs`, `sidecar/src/select.rs`, the four files of `rlp/src` and `accounts/src/PqValidator.sol` are the files in `OstiaMldsa/SOURCE`, `OstiaSelect/SOURCE`, `ZkRlp/SOURCE` and `OstiaValidator/SOURCE`;
 3. installs Lean 4.36.0, checked by the SHA-256 and the commit in `PINS`;
 4. installs the Aeneas release `nightly-2026.12.07-7d2dc39` (Aeneas `7d2dc39`, the commit `lakefile.toml` requires, bundling Charon 0.1.336 `e24d723`) and the Rust
    `nightly-2026-11-25` Charon runs on, each checked against `formal/TRANSLATOR` (the bundle by its SHA-256), translates the three crates again (`formal/translate.sh`: a fresh
@@ -711,10 +715,10 @@ not both are skipped, which counts as passed, so both can be required checks.
 `OstiaMldsa/Vectors.lean check`, then writes the edges file, `sidecar/vectors/select.json`, `accounts/test/vectors/validator-authority.json`, `daml/vectors/zk-chain-v1.json`
 and `daml/test/src/Zk/ChainModelVectors.daml` again, each of which must be the committed one, and checks `daml/vectors/hash-chain-v1.json` against the model.
 
-`tests/static.sh` checks the pins, the three `SOURCE` files, the hash of the validator vectors, the hash chain vector file and its Daml data and the content of
-the lines of `Chain.daml` that the model reads, without any tool, so a change to `src/lib.rs`, to `select.rs`, to `PqValidator.sol` or to a pinned line of
-`Chain.daml` fails the light CI too (for `PqValidator.sol`: read the model again, then update `SOURCE`). After a change to `src/lib.rs` or `select.rs`: make the translations
-again with `OUT=$(mktemp -d); formal/translate.sh <aeneas bundle> "$OUT" && cp -r "$OUT"/Ostia* formal/` (it runs Charon and so cargo only in its sandboxes, from the pinned files),
+`tests/static.sh` checks the pins, the four `SOURCE` files, the hash of the validator vectors, the hash chain vector file and its Daml data and the content of
+the lines of `Chain.daml` that the model reads, without any tool, so a change to `src/lib.rs`, to `select.rs`, to a file of `rlp/src`, to `PqValidator.sol` or to a pinned line of
+`Chain.daml` fails the light CI too (for `PqValidator.sol`: read the model again, then update `SOURCE`). After a change to `src/lib.rs`, `select.rs` or a file of `rlp/src`: make the translations
+again with `OUT=$(mktemp -d); formal/translate.sh <aeneas bundle> "$OUT" && cp -r "$OUT"/Ostia* "$OUT"/ZkRlp formal/` (it runs Charon and so cargo only in its sandboxes, from the pinned files),
 fix the proofs, update `SOURCE`. A change to `select.rs` that changes what it decides breaks a proof (checked on a changed `covers`: the proof no longer builds). After a change to the hash chain model or its traces:
 `lake env lean --run OstiaChain/Vectors.lean json > ../daml/vectors/zk-chain-v1.json`, the same with `daml > ../daml/test/src/Zk/ChainModelVectors.daml`, and the file's
 SHA-256 into `ZK_CHAIN_VECTORS_SHA256` in `PINS`. Checked on changes: the proof no longer builds when `Checkpoint` stops checking the record's link, when `Advance` stops checking the block's hash,
