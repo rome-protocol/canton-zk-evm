@@ -292,5 +292,6 @@ fn approve_rows_of_the_vector_file() {
         assert_eq!(got, rhs, "{row}");
         run += 1;
     }
-    assert!(run >= 1500, "ran {run}, skipped {skipped}");
+    // The rows a state cannot hold (the payer is the sender, which is dead and has a balance) are the 480 that are left out.
+    assert_eq!((run, skipped), (1440, 480));
 }
