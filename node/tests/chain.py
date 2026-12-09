@@ -22,6 +22,8 @@
                                   builder (engine_forkchoiceUpdatedV3 with attributes at that time, engine_getPayloadV5) builds a block that holds it; the block is imported
                                   (engine_newPayloadV4) and made the head, the pool no longer holds the transaction, and the RPC's transaction, receipt and block are as expected. A third send, whose
                                   VERIFY frame cannot run in the gas it declares, is taken by the pool too, left out of the block, and dropped by the pool after a few more builds.
+  policy-check tip|cap|none       the node's own pool settings (--txpool.minimum-priority-fee, --rpc.txfeecap) apply to a type 0x06 send: the pool refuses the fixture's priced send
+                                  under a minimum tip above its tip (tip) or a fee cap below its max_fee (cap), and takes it with neither (none).
   config-check                    eth_config (EIP-7910) answers: the fork configuration at the head, with the chain's id and a fork id (reth's own add-ons serve it; a node
                                   without it answers "method not found").
   frame-check [pool]              the same RPC checks again at the latest block, which is where the node reads the transaction and its receipt from the database. With `pool`, for
@@ -33,7 +35,7 @@
                                   for all three. inactive: 0x12, 0x13 and 0x14 are plain accounts (the call succeeds and returns nothing).
 Needs eth-account and websockets (demo/requirements.txt).
 """
-import importlib.util, json, os, secrets, sys
+import importlib.util, json, os, secrets, sys, time as time_module
 from pathlib import Path
 
 from eth_account import Account
@@ -75,7 +77,7 @@ def genesis(state: Path) -> None:
     chain = json.loads((ROOT / "network" / "genesis.json").read_text())
     chain["alloc"][account.address.lower().removeprefix("0x")] = {"balance": hex(10 * 10**18)}
     chain["alloc"][PROBE.removeprefix("0x")] = {"balance": "0x0", "nonce": "0x1", "code": "0x" + probe.code().hex()}
-    for send in (FIXTURE, FIXTURE["pool"], FIXTURE["bad"]):
+    for send in (FIXTURE, FIXTURE["pool"], FIXTURE["bad"], FIXTURE["fresh"], FIXTURE["priced"], FIXTURE["expiring"], FIXTURE["expiringLater"]):
         for address, fixture_account in send["alloc"].items():
             assert address not in chain["alloc"], f"{address} is in the chain's genesis already"
             chain["alloc"][address] = fixture_account
@@ -195,9 +197,15 @@ def pool_block(state: Path, time: int) -> None:
     error = send_error(p["laterNonceRaw"])
     assert "nonce" in error, error
     assert mb.rpc_http(HTTP, "eth_getTransactionByHash", [p["txHash"]]) is None, "a refused transaction is in the pool"
-    # A send whose VERIFY frame cannot run in the gas it declares: the pool takes it (its claim holds and its declared gas is in bounds), and a block must leave it out.
+    # The pool simulates the validation prefix (EIP-8141, "Validation Trace Rules"): a send whose VERIFY frame cannot run in the gas it declares is refused at the door, and so is the
+    # send of a fresh sender with no code that names an account with a balance as its sponsor (its deploy frame, to any contract, installs nothing at the sender).
     bad = FIXTURE["bad"]
-    assert mb.rpc_http(HTTP, "eth_sendRawTransaction", [bad["raw"]]) == bad["txHash"]
+    error = send_error(bad["raw"])
+    assert "validation" in error, error
+    fresh = FIXTURE["fresh"]
+    error = send_error(fresh["raw"])
+    assert "validation" in error, error
+    assert mb.rpc_http(HTTP, "eth_getTransactionByHash", [bad["txHash"]]) is None and mb.rpc_http(HTTP, "eth_getTransactionByHash", [fresh["txHash"]]) is None, "a refused transaction is in the pool"
     sent = mb.rpc_http(HTTP, "eth_sendRawTransaction", [p["raw"]])
     assert sent == p["txHash"], f"eth_sendRawTransaction answered {sent}, the EIP's hash is {p['txHash']}"
     pending = mb.rpc_http(HTTP, "eth_getTransactionByHash", [sent])
@@ -211,7 +219,7 @@ def pool_block(state: Path, time: int) -> None:
     assert fcu["payloadStatus"]["status"] == "VALID" and fcu["payloadId"], fcu
     envelope = mb.rpc_http(ENGINE, "engine_getPayloadV5", [fcu["payloadId"]], jwt)
     payload = envelope["executionPayload"]
-    assert [t for t in payload["transactions"]] == [p["raw"]], f"the built block holds {len(payload['transactions'])} transaction(s), not just the pool's send (the other cannot run)"
+    assert [t for t in payload["transactions"]] == [p["raw"]], f"the built block holds {len(payload['transactions'])} transaction(s), not just the pool's send"
     assert int(payload["timestamp"], 16) == time
     status = mb.rpc_http(ENGINE, "engine_newPayloadV4", [payload, [], mb.ZERO32, envelope["executionRequests"]], jwt)
     assert status["status"] == "VALID", status
@@ -221,18 +229,36 @@ def pool_block(state: Path, time: int) -> None:
     frame_check("pool")
     # The pool has dropped it: it is in a block now.
     assert p["txHash"] not in pool_hashes(), "the pool still holds the included transaction"
-    print(f"ok: the pool took {sent}, the payload builder built block {int(payload['blockNumber'], 16)} at time {time} with it, and left out the send that cannot run")
-    # The send that cannot run is still in the pool; each build that tries it counts, and the pool drops it after a bounded number of them (the builder's MAX_FAILED_BUILDS).
-    block_hash = payload["blockHash"]
-    for round_ in range(1, 13):
-        if bad["txHash"] not in pool_hashes():
-            print(f"ok: the pool dropped the send that cannot run after {round_ - 1} more build request(s)")
+    print(f"ok: the pool took {sent}, the payload builder built block {int(payload['blockNumber'], 16)} at time {time} with it")
+    expiring_eviction(state, time, block_hash, attributes, jwt)
+
+
+def expiring_eviction(state: Path, time: int, head: str, attributes: dict, jwt: bytes) -> None:
+    """Two sends with an expiry frame, taken by the pool while the head is before their deadlines.
+
+    The first is offered to blocks after its deadline the way builder.py does it (testing_buildBlockV1 with the list of transactions, started with
+    --testing.skip-invalid-transactions): each block leaves it out, the transaction stays in the pool, and after the bounded number of such builds the pool drops it.
+    The second is dropped when a block after its deadline becomes the head (the pool checks its transactions again at a new head)."""
+    first, later = FIXTURE["expiring"], FIXTURE["expiringLater"]
+    assert first["deadline"] > time and later["deadline"] > time, "the deadlines are after the head"
+    for e in (first, later):
+        assert mb.rpc_http(HTTP, "eth_sendRawTransaction", [e["raw"]]) == e["txHash"]
+    assert {first["txHash"], later["txHash"]} <= set(pool_hashes())
+    after = max(first["deadline"], later["deadline"]) + 10
+    for round_ in range(1, 4):
+        assert first["txHash"] in pool_hashes(), f"the pool dropped the send after {round_ - 1} builds"
+        built = mb.rpc_ws("testing_buildBlockV1", [head, {**attributes, "timestamp": hex(after + round_)}, [first["raw"]], None])
+        assert built["executionPayload"]["transactions"] == [], "a block after the deadline holds the expired send"
+    assert first["txHash"] not in pool_hashes(), "the pool still holds the send that cannot run after 3 builds"
+    print("ok: the pool dropped the expired send after 3 testing_buildBlockV1 builds that left it out")
+    # A block after both deadlines becomes the head: the pool checks its transactions again and drops the second.
+    import_block(state, after + 5, [])
+    for _ in range(20):
+        if later["txHash"] not in pool_hashes():
+            print("ok: the pool dropped the expired send when a block after its deadline became the head")
             return
-        fcu = mb.rpc_http(ENGINE, "engine_forkchoiceUpdatedV3", [{"headBlockHash": block_hash, "safeBlockHash": block_hash, "finalizedBlockHash": block_hash}, {**attributes, "timestamp": hex(time + round_)}], jwt)
-        assert fcu["payloadStatus"]["status"] == "VALID" and fcu["payloadId"], fcu
-        built = mb.rpc_http(ENGINE, "engine_getPayloadV5", [fcu["payloadId"]], jwt)
-        assert built["executionPayload"]["transactions"] == [], "a block holds the send that cannot run"
-    raise AssertionError("the pool still holds the send that cannot run after 12 build requests")
+        time_module.sleep(0.5)
+    raise AssertionError("the pool still holds a send whose deadline has passed at the new head")
 
 
 def frame_check(which: str = "first") -> None:
@@ -270,6 +296,22 @@ def frame_check(which: str = "first") -> None:
     traces = mb.rpc_http(HTTP, "trace_replayBlockTransactions", [receipt["blockNumber"], ["trace"]])
     assert len(traces) == 1 and traces[0]["transactionHash"] == f["txHash"], traces
     print(f"ok: the frame transaction {f['txHash']} in block {int(receipt['blockNumber'], 16)}: type 0x6, payer {receipt['payer']}, {len(receipt['frameReceipts'])} frames, gas {int(receipt['cumulativeGasUsed'], 16)}")
+
+
+def policy_check(which: str) -> None:
+    """The node's own pool settings apply to a type 0x06 send: with a minimum tip above the send's the pool refuses it ("tip"), with a fee cap below its max_fee it refuses it
+    ("cap"), and with neither it takes it ("none")."""
+    p = FIXTURE["priced"]
+    if which == "none":
+        assert mb.rpc_http(HTTP, "eth_sendRawTransaction", [p["raw"]]) == p["txHash"]
+        assert p["txHash"] in pool_hashes()
+        print("ok: with no minimum tip and no fee cap the pool took the send")
+        return
+    error = send_error(p["raw"])
+    expected = {"tip": "below the pool's minimum", "cap": "fee cap"}[which]
+    assert expected in error, error
+    assert p["txHash"] not in pool_hashes()
+    print(f"ok: the pool refused the send under the node's own {which} setting: {error[:120]}")
 
 
 def config_check() -> None:
@@ -361,6 +403,8 @@ if __name__ == "__main__":
         pool_block(Path(a[1]), int(a[2]))
     elif a[:1] == ["frame-check"]:
         frame_check(*a[1:2])
+    elif a[:1] == ["policy-check"]:
+        policy_check(a[1])
     elif a[:1] == ["config-check"]:
         config_check()
     elif a[:1] == ["drop-key"]:

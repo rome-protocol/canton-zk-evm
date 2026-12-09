@@ -223,6 +223,11 @@ pub fn encode_with_fee(frames: &[F], nonce: u64, max_fee: u64) -> Vec<u8> {
 
 /// The same from the given sender.
 pub fn encode_from(sender: Address, frames: &[F], nonce: u64, max_fee: u64) -> Vec<u8> {
+    encode_priced(sender, frames, nonce, max_fee, 10)
+}
+
+/// The same with the transaction's `max_priority_fee_per_gas`.
+pub fn encode_priced(sender: Address, frames: &[F], nonce: u64, max_fee: u64, priority: u64) -> Vec<u8> {
     let mut tx = FrameTx::new(ostia_frames::U256::from_u64(CHAIN_ID), nonce, sender.0 .0);
     for (i, fr) in frames.iter().enumerate() {
         tx.frames[i] = Frame {
@@ -237,7 +242,7 @@ pub fn encode_from(sender: Address, frames: &[F], nonce: u64, max_fee: u64) -> V
     }
     tx.n_frames = frames.len();
     tx.max_fee = ostia_frames::U256::from_u64(max_fee);
-    tx.max_priority_fee_per_gas = ostia_frames::U256::from_u64(10);
+    tx.max_priority_fee_per_gas = ostia_frames::U256::from_u64(priority);
     let mut out = vec![0u8; ostia_frames::encoded_len(&tx)];
     let n = ostia_frames::encode(&tx, &mut out).unwrap();
     out.truncate(n);

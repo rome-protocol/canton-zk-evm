@@ -19,8 +19,12 @@
 #      (type 0x6, the payer, the frames' own receipts, the cumulative gas the node's own executor gives) and block, the sender's nonce and the app's storage are as
 #      expected; the same after a restart, from the database.
 #   6b2. the pool: before the rule set's time it refuses a type 0x06 send; from it the pool takes one through eth_sendRawTransaction (a broken signature and a second pending
-#      nonce are refused), the node's payload builder (a forkchoice update with attributes, engine_getPayloadV5) builds a block that holds it, and the RPC's transaction,
-#      receipt and block are as expected, the same after a restart.
+#      nonce are refused, and so are a send whose VERIFY frame cannot run in the gas it declares and a fresh sender's send that names an account with a balance as its sponsor:
+#      the pool simulates the validation prefix), the node's payload builder (a forkchoice update with attributes, engine_getPayloadV5) builds a block that holds it, and the RPC's
+#      transaction, receipt and block are as expected, the same after a restart. Two sends with an expiry frame are taken: the builder's call (testing_buildBlockV1 with the list
+#      of transactions) leaves the first out of three blocks after its deadline and the pool drops it; the second is dropped when a block after its deadline becomes the head.
+#   6b3. the node's own pool settings apply to a type 0x06 send: with --txpool.minimum-priority-fee above its tip the pool refuses it, with --rpc.txfeecap below its max_fee it
+#      refuses it, and with neither it takes it (the node restarts through launch.sh each time).
 #   6c. eth_config (EIP-7910) answers on the image, as it does on reth's own.
 #   6d. the binary's other commands run on the node: with the node stopped, `re-execute` runs every block on the data (the type 0x06 block, whose rows only the node's own
 #      primitives decode, and the blocks with the ML-DSA precompiles) and succeeds (tests/offline.sh: no network, no port).
@@ -164,6 +168,16 @@ launch CZE_RESUME=1
 chain frame-check
 chain frame-check pool
 chain vectors "$VECTORS" active87
+echo "--- 6b3. the node's own pool settings apply to a type 0x06 send"
+CZE_STATE_DIR=$STATE/reth "$WORK/repo/network/reth/stop.sh" --keep-data
+launch CZE_RESUME=1 CZE_RETH_MIN_TIP_WEI=1000
+chain policy-check tip
+CZE_STATE_DIR=$STATE/reth "$WORK/repo/network/reth/stop.sh" --keep-data
+launch CZE_RESUME=1 CZE_RETH_TXFEECAP=0.001
+chain policy-check cap
+CZE_STATE_DIR=$STATE/reth "$WORK/repo/network/reth/stop.sh" --keep-data
+launch CZE_RESUME=1
+chain policy-check none
 echo "--- 6c. eth_config answers"
 chain config-check
 
