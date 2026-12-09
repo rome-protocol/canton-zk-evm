@@ -517,6 +517,39 @@ describe.skipIf(!TEST_URL)("the soft-confirmation row", () => {
     });
   });
 
+  it("is degraded when the journal says a transaction of the replayed event was lost (reth would not take it back)", async () => {
+    await inDb(async (pool) => {
+      const T = (h: number, m: number, s: number, ms = 0) => Date.UTC(2026, 11, 9, h, m, s, ms);
+      const chain = makeChain([{ txs: 3, at: iso(T(6, 2, 30)) }]);
+      const kept = chain.blocks[0]!.block.transactions.map((x) => x.hash), lostTx = "0x" + "e5".repeat(32);
+      const dir = makeFolder();
+      const r = new Run(RUN1);
+      r.start(T(6, 0, 0));
+      const cut = (attempt: number, n: number, hash: string, txs: string[], at: number) => {
+        r.add(at, "cut", { attempt, number: n, strategy: "on_demand", cut_reason: "pool", pool_waiting: 1, idle_before_cut_ms: 0, in_flight_at_cut: 0 });
+        r.add(at + 100, "built", { attempt, block_hash: hash, parent_hash: "0x" + "e0".repeat(32), tx_hashes: txs, gas_used: 21000, legs: 0, rebuilds: 0, left_out: [] });
+        r.add(at + 6000, "proof_ended", { attempt, prover: "prover-a", outcome: "ok", seconds: 5.9 });
+      };
+      cut(2819, 1, "0x" + "e1".repeat(32), [...kept, lostTx], T(6, 1, 20));
+      r.add(T(6, 1, 26), "submitted", { attempt: 2819, command_id: "ostia-166889-aa-2819", argument_bytes: 4321 });
+      cut(2820, 2, "0x" + "e2".repeat(32), [kept[0]!], T(6, 1, 21));
+      r.add(T(6, 1, 46, 50), "cancelled", { attempt: 2820, number: 2, depends_on: 2819, reason: "an earlier block did not commit" });
+      r.add(T(6, 1, 46, 60), "answered", { attempt: 2819, outcome: "unknown", reason: "HTTP 503 after 20.06 s", update_id: null, completion_offset: null });
+      r.add(T(6, 1, 59), "resolved", { attempt: 2819, outcome: "not committed", via: "completion" });
+      r.add(T(6, 2, 0), "lost", { transactions: [{ transaction: lostTx, error: "nonce too low" }] });
+      r.committed(2821, 1, chain, { txs: kept });
+      putFile(dir, "2026-12-09.jsonl", r.lines);
+      const ix = await start(pool, chain, { journalDir: dir, producerStatusFile: null });
+      await ix.runOnce();
+      await ix.loadJournal();
+      expect(await life(pool, lostTx)).toMatchObject({ state: "lost" });
+      const row = await run(pool, SOFT_DEFAULTS, T(8, 0, 0));
+      expect(row.status).toBe("degraded");
+      expect(row.detail).toContain("1 transaction of the undo at 06:01Z was lost");
+      expect(row.value).toMatchObject({ undoneCantonSideLastDay: 2, undoEventsLastDay: 1, undoLostTransactionsLastDay: 1, undoEvents: [{ blocks: 2, notFinal: 0, lost: 1 }] });
+    });
+  });
+
   it("does not hide the other undos beside a Canton-side event, and counts a command still in doubt, or one that was refused, as before", async () => {
     await inDb(async (pool) => {
       await soft(pool);

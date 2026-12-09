@@ -10,7 +10,7 @@ const calm: SoftMeasures = {
 };
 const at = (h: number, m: number, s = 0) => Date.UTC(2026, 11, 9, h, m, s);
 /** One undo event whose cause was a Canton-side answer that never came: a failed Advance and the blocks cancelled behind it. */
-const event = (when: number, blocks = 2, answerSeconds: number | null = 20, notFinal = 0) => ({ at: when, blocks, answerSeconds, notFinal });
+const event = (when: number, blocks = 2, answerSeconds: number | null = 20, notFinal = 0, lost = 0) => ({ at: when, blocks, answerSeconds, notFinal, lost });
 
 describe("the row that watches soft confirmation", () => {
   it("is ok when nothing was undone, the confirmation is quick and no transaction that ran again ended failed", () => {
@@ -140,6 +140,21 @@ describe("an undo whose cause is a Canton-side answer that never came", () => {
     expect(r.detail).toBe("1 block with transactions was undone in the last day, not at a planned stop (the first is block 40); 1 event at 06:01Z: Canton did not answer in 20 s; 2 blocks re-run, all final");
     // with the other cause gone the same Canton-side event is ok
     expect(softRow({ ...m, undone: { count: 4, first: 10, atStop: 1, takenBack: 1, firstUnplanned: null } }, SOFT_DEFAULTS).status).toBe("ok");
+  });
+
+  it("is degraded when a transaction of the undone blocks was lost, and says it; a transaction still waiting is not lost", () => {
+    const m = (e: ReturnType<typeof event>) => softRow({ ...one, cantonSide: { blocks: 2, events: [e] } }, SOFT_DEFAULTS);
+    const lost = m(event(at(6, 1, 26), 2, 20, 0, 1));
+    expect(lost.status).toBe("degraded");
+    expect(lost.detail).toBe("1 transaction of the undo at 06:01Z was lost; 1 event at 06:01Z: Canton did not answer in 20 s; 2 blocks re-run, 1 transaction lost");
+    expect(lost.value).toMatchObject({ undoLostTransactionsLastDay: 1, undoEvents: [{ blocks: 2, notFinal: 0, lost: 1 }] });
+    expect(m(event(at(6, 1, 26), 2, 20, 0, 3)).detail).toContain("3 transactions of the undo at 06:01Z were lost");
+    expect(m(event(at(6, 1, 26), 2, 20, 2, 1)).detail).toBe("1 transaction of the undo at 06:01Z was lost; 1 event at 06:01Z: Canton did not answer in 20 s; 2 blocks re-run, 2 transactions not final yet, 1 transaction lost");
+    expect(m(event(at(6, 1, 26), 2, 20, 2, 0)).status).toBe("ok");
+    // an older event with a lost transaction is named too, though it is not the newest
+    const old = softRow({ ...one, cantonSide: { blocks: 4, events: [event(at(2, 0), 2, 20, 0, 1), event(at(6, 1, 26))] } }, SOFT_DEFAULTS);
+    expect(old.status).toBe("degraded");
+    expect(old.detail).toContain("1 transaction of the undo at 02:00Z was lost");
   });
 
   it("does not hide a re-run that failed, or a slow confirmation", () => {
