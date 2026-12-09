@@ -16,6 +16,9 @@ ostia-mldsa = { path = "../../../../mldsa" }
 # canton-zk-evm change: the frame transactions' core crate (guest/frames), the rules the guest runs for a type 0x06 transaction.
 ostia-frames = { path = "../../../../frames" }
 alloy-evm = { version = "0.33.3", default-features = false }
+# Used only by the tests that sign frame transactions with real ML-DSA keys: the libcrux the core crate verifies with, with the same features
+# as ostia-mldsa's, so the same build of it (it is in the guest already, through ostia-mldsa).
+libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa44", "mldsa65", "mldsa87"] }
 # Used only by the test that replays the core crate's vectors (a package that is not a workspace member cannot be tested with dev-dependencies);
 # both are in the guest already, through cze-rules.
 serde_json = "1"
@@ -51,10 +54,6 @@ reth-evm.workspace = true
 stateless-reth-tries.workspace = true
 
 stateless-reth.workspace = true
-
-# The tests sign frame transactions with real ML-DSA keys: the same libcrux the core crate verifies with, on its portable path.
-[dev-dependencies]
-libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa65", "mldsa87"] }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = [
