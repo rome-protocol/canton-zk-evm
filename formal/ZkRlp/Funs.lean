@@ -152,7 +152,7 @@ def trie.nibble_of
   alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) v d
 
 /-- [zk_rlp::trie::group_of]: loop body 0:
-    Source: 'src/trie.rs', lines 108:4-113:5 -/
+    Source: 'src/trie.rs', lines 114:4-119:5 -/
 @[rust_loop_body]
 def trie.group_of_loop.body
   (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8))
@@ -177,7 +177,7 @@ def trie.group_of_loop.body
   else ok (done group)
 
 /-- [zk_rlp::trie::group_of]: loop 0:
-    Source: 'src/trie.rs', lines 108:4-113:5 -/
+    Source: 'src/trie.rs', lines 114:4-119:5 -/
 @[rust_loop]
 def trie.group_of_loop
   (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8))
@@ -191,7 +191,7 @@ def trie.group_of_loop
     (group, j)
 
 /-- [zk_rlp::trie::group_of]:
-    Source: 'src/trie.rs', lines 105:0-115:1 -/
+    Source: 'src/trie.rs', lines 111:0-121:1 -/
 @[reducible]
 def trie.group_of
   (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8))
@@ -368,7 +368,7 @@ def rlp.list_of (items : Slice Std.U8) : Result (alloc.vec.Vec Std.U8) := do
   rlp.with_length 192#u8 items
 
 /-- [zk_rlp::trie::node]: loop body 1:
-    Source: 'src/trie.rs', lines 83:8-88:9 -/
+    Source: 'src/trie.rs', lines 89:8-94:9 -/
 @[rust_loop_body]
 def trie.node_loop0_loop0.body
   (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8))
@@ -395,7 +395,7 @@ def trie.node_loop0_loop0.body
   else ok (done agree)
 
 /-- [zk_rlp::trie::node]: loop 1:
-    Source: 'src/trie.rs', lines 83:8-88:9 -/
+    Source: 'src/trie.rs', lines 89:8-94:9 -/
 @[rust_loop]
 def trie.node_loop0_loop0
   (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8))
@@ -409,7 +409,7 @@ def trie.node_loop0_loop0
     (agree, j)
 
 /-- [zk_rlp::trie::node]: loop body 0:
-    Source: 'src/trie.rs', lines 80:4-92:5 -/
+    Source: 'src/trie.rs', lines 86:4-98:5 -/
 @[rust_loop_body]
 def trie.node_loop0.body
   (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8))
@@ -440,7 +440,7 @@ def trie.node_loop0.body
   else ok (done shared)
 
 /-- [zk_rlp::trie::node]: loop 0:
-    Source: 'src/trie.rs', lines 80:4-92:5 -/
+    Source: 'src/trie.rs', lines 86:4-98:5 -/
 @[rust_loop]
 def trie.node_loop0
   (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8))
@@ -456,7 +456,7 @@ def trie.node_loop0
 mutual
 
 /-- [zk_rlp::trie::node]:
-    Source: 'src/trie.rs', lines 71:0-102:1 -/
+    Source: 'src/trie.rs', lines 71:0-108:1 -/
 def trie.node
   {K : Type _} (KeccakInst : Keccak K)
   (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (data : Slice Std.U8)
@@ -523,7 +523,7 @@ def trie.node
 partial_fixpoint
 
 /-- [zk_rlp::trie::branch_slots]:
-    Source: 'src/trie.rs', lines 119:0-139:1 -/
+    Source: 'src/trie.rs', lines 125:0-151:1 -/
 def trie.branch_slots
   {K : Type _} (KeccakInst : Keccak K)
   (keys : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (data : Slice Std.U8)
@@ -945,7 +945,7 @@ def rlp.same (a : Slice Std.U8) (b : Slice Std.U8) : Result Bool := do
   else rlp.same_loop a b 0#usize true
 
 /-- [zk_rlp::header::check]: loop body 0:
-    Source: 'src/header.rs', lines 134:4-152:5
+    Source: 'src/header.rs', lines 134:4-158:5
     Visibility: public -/
 @[rust_loop_body]
 def header.check_loop0.body
@@ -1011,7 +1011,7 @@ def header.check_loop0.body
   else ok (done (values, again, ok1))
 
 /-- [zk_rlp::header::check]: loop 0:
-    Source: 'src/header.rs', lines 134:4-152:5
+    Source: 'src/header.rs', lines 134:4-158:5
     Visibility: public -/
 @[rust_loop]
 def header.check_loop0
@@ -1026,7 +1026,7 @@ def header.check_loop0
     (values, again, ok1, i)
 
 /-- [zk_rlp::header::check]: loop body 1:
-    Source: 'src/header.rs', lines 134:4-152:5
+    Source: 'src/header.rs', lines 134:4-158:5
     Visibility: public -/
 @[rust_loop_body]
 def header.check_loop1.body
@@ -1092,7 +1092,7 @@ def header.check_loop1.body
   else ok (done (values, again, ok1))
 
 /-- [zk_rlp::header::check]: loop 1:
-    Source: 'src/header.rs', lines 134:4-152:5
+    Source: 'src/header.rs', lines 134:4-158:5
     Visibility: public -/
 @[rust_loop]
 def header.check_loop1
@@ -1107,7 +1107,7 @@ def header.check_loop1
     (values, again, ok1, i)
 
 /-- [zk_rlp::header::check]: loop body 2:
-    Source: 'src/header.rs', lines 134:4-152:5
+    Source: 'src/header.rs', lines 134:4-158:5
     Visibility: public -/
 @[rust_loop_body]
 def header.check_loop2.body
@@ -1173,7 +1173,7 @@ def header.check_loop2.body
   else ok (done (values, again, ok1))
 
 /-- [zk_rlp::header::check]: loop 2:
-    Source: 'src/header.rs', lines 134:4-152:5
+    Source: 'src/header.rs', lines 134:4-158:5
     Visibility: public -/
 @[rust_loop]
 def header.check_loop2
@@ -1188,7 +1188,7 @@ def header.check_loop2
     (values, again, ok1, i)
 
 /-- [zk_rlp::header::check]: loop body 3:
-    Source: 'src/header.rs', lines 134:4-152:5
+    Source: 'src/header.rs', lines 134:4-158:5
     Visibility: public -/
 @[rust_loop_body]
 def header.check_loop3.body
@@ -1254,7 +1254,7 @@ def header.check_loop3.body
   else ok (done (values, again, ok1))
 
 /-- [zk_rlp::header::check]: loop 3:
-    Source: 'src/header.rs', lines 134:4-152:5
+    Source: 'src/header.rs', lines 134:4-158:5
     Visibility: public -/
 @[rust_loop]
 def header.check_loop3
@@ -1269,7 +1269,7 @@ def header.check_loop3
     (values, again, ok1, i)
 
 /-- [zk_rlp::header::check]: loop body 4:
-    Source: 'src/header.rs', lines 134:4-152:5
+    Source: 'src/header.rs', lines 134:4-158:5
     Visibility: public -/
 @[rust_loop_body]
 def header.check_loop4.body
@@ -1335,7 +1335,7 @@ def header.check_loop4.body
   else ok (done (values, again, ok1))
 
 /-- [zk_rlp::header::check]: loop 4:
-    Source: 'src/header.rs', lines 134:4-152:5
+    Source: 'src/header.rs', lines 134:4-158:5
     Visibility: public -/
 @[rust_loop]
 def header.check_loop4
@@ -1350,7 +1350,7 @@ def header.check_loop4
     (values, again, ok1, i)
 
 /-- [zk_rlp::header::check]: loop body 5:
-    Source: 'src/header.rs', lines 134:4-152:5
+    Source: 'src/header.rs', lines 134:4-158:5
     Visibility: public -/
 @[rust_loop_body]
 def header.check_loop5.body
@@ -1416,7 +1416,7 @@ def header.check_loop5.body
   else ok (done (values, again, ok1))
 
 /-- [zk_rlp::header::check]: loop 5:
-    Source: 'src/header.rs', lines 134:4-152:5
+    Source: 'src/header.rs', lines 134:4-158:5
     Visibility: public -/
 @[rust_loop]
 def header.check_loop5
@@ -1431,7 +1431,7 @@ def header.check_loop5
     (values, again, ok1, i)
 
 /-- [zk_rlp::header::check]: loop body 6:
-    Source: 'src/header.rs', lines 134:4-152:5
+    Source: 'src/header.rs', lines 134:4-158:5
     Visibility: public -/
 @[rust_loop_body]
 def header.check_loop6.body
@@ -1497,7 +1497,7 @@ def header.check_loop6.body
   else ok (done (values, again, ok1))
 
 /-- [zk_rlp::header::check]: loop 6:
-    Source: 'src/header.rs', lines 134:4-152:5
+    Source: 'src/header.rs', lines 134:4-158:5
     Visibility: public -/
 @[rust_loop]
 def header.check_loop6
@@ -1512,7 +1512,7 @@ def header.check_loop6
     (values, again, ok1, i)
 
 /-- [zk_rlp::header::check]: loop body 7:
-    Source: 'src/header.rs', lines 134:4-152:5
+    Source: 'src/header.rs', lines 134:4-158:5
     Visibility: public -/
 @[rust_loop_body]
 def header.check_loop7.body
@@ -1578,7 +1578,7 @@ def header.check_loop7.body
   else ok (done (values, again, ok1))
 
 /-- [zk_rlp::header::check]: loop 7:
-    Source: 'src/header.rs', lines 134:4-152:5
+    Source: 'src/header.rs', lines 134:4-158:5
     Visibility: public -/
 @[rust_loop]
 def header.check_loop7
@@ -1593,7 +1593,7 @@ def header.check_loop7
     (values, again, ok1, i)
 
 /-- [zk_rlp::header::check]:
-    Source: 'src/header.rs', lines 78:0-171:1
+    Source: 'src/header.rs', lines 78:0-177:1
     Visibility: public -/
 def header.check
   {K : Type _} (KeccakInst : Keccak K) (hash : Array Std.U8 32#usize)

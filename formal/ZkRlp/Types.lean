@@ -53,7 +53,7 @@ structure rlp.Item where
   «end» : Std.Usize
 
 /-- Trait declaration: [zk_rlp::Keccak]
-    Source: 'src/lib.rs', lines 22:0-25:1
+    Source: 'src/lib.rs', lines 24:0-27:1
     Visibility: public -/
 structure Keccak (Self : Type _) where
   keccak : Slice Std.U8 → Result (Array Std.U8 32#usize)
