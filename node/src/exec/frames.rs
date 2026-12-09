@@ -297,10 +297,6 @@ fn call_frame(host: &mut Evm<'_, OstiaTypes>, txd: &ostia_frames::FrameTx<'_>, i
     if gas.spend(access_cost(host, load.is_cold)).is_err() {
         fail!(halt);
     }
-    // A protocol verifier is claim-only: a frame that is not a proof frame halts.
-    if ostia_frames::protocol_verifier(rules, &target.0).is_some() {
-        fail!(halt);
-    }
     // 2. The value: the balance check (a frame that cannot cover it reverts, keeping what it was charged), then the new-account charge.
     if !f.value.is_zero() {
         let balance = host.state_mut().account(&caller)?.balance();
@@ -311,6 +307,10 @@ fn call_frame(host: &mut Evm<'_, OstiaTypes>, txd: &ostia_frames::FrameTx<'_>, i
         if gas.spend(ostia_frames::value_charge(&f.value, dead)).is_err() {
             fail!(halt);
         }
+    }
+    // A protocol verifier is claim-only: a frame that is not a proof frame halts, after the value's steps (the EIP's order).
+    if ostia_frames::protocol_verifier(rules, &target.0).is_some() {
+        fail!(halt);
     }
     // 3. A delegation: the delegate's access is charged, and an active precompile or a protocol verifier as the delegate resolves to empty code.
     let mut code = load.code.clone();
