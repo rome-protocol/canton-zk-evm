@@ -7,7 +7,7 @@
 //! The approval context (`sender_approved`, `payer`) lives in transient storage of the entry point's address, which no contract can reach as itself: transient
 //! storage is journaled with the call frames, so a revert of any enclosing call, or of the frame, discards an `APPROVE` exactly as the EIP says.
 
-use alloy_primitives::{Address, U256};
+use alloy_primitives::{Address, Bytes, U256};
 use evm2::{
     interpreter::{InstrStop, Word},
     utils::WordExt,
@@ -148,10 +148,12 @@ pub fn txparam(cx: _, [param]: [Word]) -> Result<out> {
     *out = from_core(&value);
 }
 
-/// The frame data `FRAMEDATALOAD` and `FRAMEDATACOPY` read, copied out of the transaction: they halt in a proof frame, for an index out of range and for a proof frame's data.
-fn frame_data(host: &mut Evm<'_, OstiaTypes>, index: &Word) -> core::result::Result<Vec<u8>, InstrStop> {
+/// The frame data `FRAMEDATALOAD` and `FRAMEDATACOPY` read, as a handle on the transaction's own bytes (no copy): they halt in a proof frame, for an index out of range and
+/// for a proof frame's data.
+fn frame_data(host: &mut Evm<'_, OstiaTypes>, index: &Word) -> core::result::Result<Bytes, InstrStop> {
     let a = active(host)?;
-    a.with_tx(|tx| ostia_frames::framedata(tx, a.cur, &to_core(index)).map(|d| d.to_vec())).map_err(|_| InstrStop::OpcodeNotFound)
+    let data = ostia_frames::framedata(a.tx(), a.cur, &to_core(index)).map_err(|_| InstrStop::OpcodeNotFound)?;
+    Ok(a.share(data))
 }
 
 #[instruction(EvmTypes = OstiaTypes)]
@@ -205,9 +207,9 @@ pub fn tstore(cx: _, [key, value]: [Word]) -> Result {
     let destination = cx.state.message().destination;
     let host = cx.state.host();
     host.state_mut().tstore(&destination, key, value);
-    let written = &mut host.ext_mut().tstore_addresses;
-    if !written.contains(&destination) {
-        written.push(destination);
+    // Only a running frame transaction needs the record: nothing else clears transient storage between frames.
+    if host.ext().active.is_some() {
+        host.ext_mut().tstore_slots.insert((destination, *key));
     }
     Ok(())
 }

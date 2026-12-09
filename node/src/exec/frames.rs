@@ -11,6 +11,7 @@
 //! frame halts), the delegation's access charge, an active precompile, the default code of an account whose own code is empty, or the code.
 
 use alloy_primitives::{Address, Bytes, Log, U256};
+use evm2::interpreter::Word;
 use evm2::{
     bytecode::Bytecode,
     env::TxEnvExt,
@@ -109,7 +110,7 @@ pub(crate) fn execute(
     let result = run(settings, host, tx.inner(), prepared);
     // The context is the handler's to release, on success and on error.
     host.ext_mut().active = None;
-    host.ext_mut().tstore_addresses.clear();
+    host.ext_mut().tstore_slots.clear();
     result
 }
 
@@ -122,19 +123,7 @@ fn run(settings: &FrameSettings, host: &mut Evm<'_, OstiaTypes>, tx: &FrameTrans
     let sender = Address::from(txd.sender);
     let base_fee = core_u256(host.block().basefee);
 
-    host.ext_mut().active = Some(Box::new(ActiveTx {
-        raw: raw.clone(),
-        sig_hash,
-        claims: ostia_frames::claim_set(&txd, &sig_hash),
-        lp: FrameLoop::new(),
-        rules,
-        sender,
-        max_cost: fees.max_cost,
-        cur: 0,
-        cur_flags: 0,
-        cur_target: Address::ZERO,
-        cur_is_proof: false,
-    }));
+    host.ext_mut().active = Some(Box::new(ActiveTx::new(raw.clone(), sig_hash, ostia_frames::claim_set(&txd, &sig_hash), sender, fees.max_cost)));
     *host.tx_env_mut() = TxEnvExt {
         origin: Address::from(ENTRY_POINT),
         gas_price: from_core(&fees.gas_price),
@@ -230,10 +219,11 @@ fn run(settings: &FrameSettings, host: &mut Evm<'_, OstiaTypes>, tx: &FrameTrans
     })
 }
 
-/// Transient storage is discarded between frames.
+/// Transient storage is discarded between frames: every slot that `TSTORE` wrote while the frame ran is set back to zero, one write for each, and the writes are journaled
+/// like any other, so a rollback to a checkpoint before the frame (an unrolled batch) puts the journal back exactly as it was.
 fn clear_transient(host: &mut Evm<'_, OstiaTypes>) {
-    for address in std::mem::take(&mut host.ext_mut().tstore_addresses) {
-        host.state_mut().take_transient_storage(&address);
+    for (address, key) in std::mem::take(&mut host.ext_mut().tstore_slots) {
+        host.state_mut().tstore(&address, &key, &Word::ZERO);
     }
 }
 

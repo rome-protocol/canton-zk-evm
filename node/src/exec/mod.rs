@@ -12,16 +12,18 @@ pub mod pure;
 
 use alloy_consensus::transaction::Recovered;
 use alloy_eips::eip2718::Typed2718;
+use std::collections::HashSet;
+
 use alloy_primitives::{Address, Bytes, Log, B256, U256};
 use evm2::{
     ethereum::TxEnvelope,
     evm::handler::DefaultTxHandlerHooks,
     ethereum::{eip1559, eip2930, eip4844, eip7702, legacy},
-    interpreter::op,
+    interpreter::{op, Word},
     registry::{handler, TxRegistry},
     spec_to_generic, BaseEvmConfig, Evm, EvmConfig, EvmConfigSelector, EvmTypesHost, ExecutionConfig, OpcodeConfig, SpecId,
 };
-use ostia_frames::{ClaimSet, FrameLoop, Rules};
+use ostia_frames::{ClaimSet, FrameLoop};
 
 use crate::frame_tx::FrameTransaction;
 
@@ -91,8 +93,8 @@ impl OstiaEnvelope {
 #[derive(Default)]
 pub struct FrameCtx {
     pub(crate) active: Option<Box<ActiveTx>>,
-    /// The accounts whose transient storage the running frame wrote: cleared between frames.
-    pub(crate) tstore_addresses: Vec<Address>,
+    /// The transient slots that `TSTORE` wrote while the running frame transaction's frame ran: cleared between frames. Empty outside a frame transaction.
+    pub(crate) tstore_slots: HashSet<(Address, Word)>,
     /// Set in a pure-context EVM when the verifier called an account that is not an active precompile: the verifier then halts (the claim does not hold).
     pub(crate) pure_violation: bool,
 }
@@ -103,20 +105,22 @@ impl FrameCtx {
         self.active.is_some()
     }
 
-    /// How many accounts' transient writes are recorded for the frame loop to clear (none outside a frame transaction).
+    /// How many transient slots are recorded for the frame loop to clear (none outside a frame transaction).
     pub fn transient_writes_recorded(&self) -> usize {
-        self.tstore_addresses.len()
+        self.tstore_slots.len()
     }
 }
 
 /// The running frame transaction, as the opcodes read it.
 pub(crate) struct ActiveTx {
-    /// `0x06 || rlp(payload)`: decoded when an opcode reads a field.
-    pub(crate) raw: Bytes,
+    /// The transaction decoded once, when it starts: its `data` slices point into `raw`. The `'static` is a promise that `new` keeps (see there); `tx()` gives it back
+    /// with the lifetime of the borrow.
+    tx: ostia_frames::FrameTx<'static>,
+    /// `0x06 || rlp(payload)`: the buffer that `tx` borrows.
+    raw: Bytes,
     pub(crate) sig_hash: [u8; 32],
     pub(crate) claims: ClaimSet,
     pub(crate) lp: FrameLoop,
-    pub(crate) rules: Rules,
     pub(crate) sender: Address,
     /// `max_cost` of the transaction: what `APPROVE` with payment collects.
     pub(crate) max_cost: ostia_frames::U256,
@@ -129,9 +133,29 @@ pub(crate) struct ActiveTx {
 }
 
 impl ActiveTx {
+    /// The running transaction of `raw` (which must be the bytes of a transaction that decoded): decoded here, once, so that an opcode reads a field without decoding the
+    /// transaction again.
+    pub(crate) fn new(raw: Bytes, sig_hash: [u8; 32], claims: ClaimSet, sender: Address, max_cost: ostia_frames::U256) -> Self {
+        let tx = ostia_frames::decode(&raw).expect("the bytes decoded when the transaction was made");
+        // SAFETY: `tx` borrows only from the buffer of `raw`, which is a heap buffer (or a static) that does not move when the `Bytes` value does, and that `raw`, kept in
+        // this struct and never replaced or mutated, keeps alive for as long as the struct lives. The `'static` never leaves the struct: `tx()` returns the transaction
+        // with the lifetime of the borrow of `self`, and `frame_data` copies the reference count of `raw`, not the lifetime.
+        let tx = unsafe { std::mem::transmute::<ostia_frames::FrameTx<'_>, ostia_frames::FrameTx<'static>>(tx) };
+        Self { tx, raw, sig_hash, claims, lp: FrameLoop::new(), sender, max_cost, cur: 0, cur_flags: 0, cur_target: Address::ZERO, cur_is_proof: false }
+    }
+
+    /// The transaction's fields, as decoded when it started.
+    pub(crate) fn tx(&self) -> &ostia_frames::FrameTx<'_> {
+        &self.tx
+    }
+
     pub(crate) fn with_tx<R>(&self, f: impl FnOnce(&ostia_frames::FrameTx<'_>) -> R) -> R {
-        let tx = ostia_frames::decode(&self.raw).expect("the bytes decoded when the transaction was made");
-        f(&tx)
+        f(self.tx())
+    }
+
+    /// `data` (a slice of the transaction's own bytes) as a handle on them: no copy.
+    pub(crate) fn share(&self, data: &[u8]) -> Bytes {
+        self.raw.slice_ref(data)
     }
 }
 
