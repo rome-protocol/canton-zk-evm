@@ -37,6 +37,7 @@ export LIBCRUX_DISABLE_SIMD128=1 LIBCRUX_DISABLE_SIMD256=1
 VENDOR=${KR_VENDOR:-$ROOT/$LIBCRUX_SHA3_VENDOR}
 [ -f "$VENDOR/Cargo.toml" ] || { echo "no vendored libcrux-sha3 at $VENDOR" >&2; exit 1; }
 GUEST_LOCK=$ROOT/guest/bin/guests/stateless-validator-reth/Cargo.lock
+ELF_DIR=target/elf/riscv64ima-zisk-zkvm-elf/release
 fail() { echo "FAIL: $*" >&2; exit 1; }
 echo "work folder: $OUT"
 
@@ -54,6 +55,7 @@ keccak_count() { awk '$1 == "OP" && $2 == "keccak" { gsub(/,/, "", $3); n = $3 }
 # ---- 1. the permutation itself ----
 F=$OUT/f1600
 copy_guest "$F" keccak-route
+rm -rf "$F/guest/keccak-route/f1600/gen"
 mkdir -p "$F/guest/keccak-route/f1600/gen"
 libcrux_sha3_pristine "$F/guest/keccak-route/f1600/gen/soft"
 cp -R "$VENDOR" "$F/guest/keccak-route/f1600/gen/routed"
@@ -84,7 +86,7 @@ hook "$F/guest/keccak-route/f1600/gen/soft" libcrux-sha3-soft
 hook "$F/guest/keccak-route/f1600/gen/routed" libcrux-sha3-routed
 python3 "$ROOT/tests/keccak_route_f1600.py" "$OUT/f1600.in" "$OUT/f1600.expected" "$STATES" 20261209
 ( cd "$F/guest/keccak-route/f1600" && cargo-zisk build --release > build.log 2>&1 ) || { tail -n 40 "$F/guest/keccak-route/f1600/build.log" >&2; fail "the f1600 guest did not build"; }
-"$EMU" -e "$F/guest/keccak-route/f1600/target/riscv64ima-zisk-zkvm-elf/release/keccak-route-f1600" -i "$OUT/f1600.in" -o "$OUT/f1600.out" -X > "$OUT/f1600.report" 2>&1 \
+"$EMU" -e "$F/guest/keccak-route/f1600/$ELF_DIR/keccak-route-f1600" -i "$OUT/f1600.in" -o "$OUT/f1600.out" -X > "$OUT/f1600.report" 2>&1 \
   || { tail -n 20 "$OUT/f1600.report" >&2; fail "the emulator stopped on the f1600 guest (a state on which the three differ)"; }
 cmp "$OUT/f1600.out" "$OUT/f1600.expected" || fail "the guest's fold of the outputs is not the Python reference's"
 echo "f1600: the crate's own function, the routed copy and the accelerator agree on every state; the fold is the Python reference's ($(od -An -tu4 -N4 "$OUT/f1600.out" | tr -d ' ') states)"
@@ -99,7 +101,7 @@ for kind in plain routed; do
   copy_guest "$D" keccak-route
   if [ $kind = routed ]; then printf '\n[patch.crates-io]\nlibcrux-sha3 = { path = "%s" }\n' "$VENDOR" >> "$D/guest/keccak-route/Cargo.toml"; fi
   build "$D/guest/keccak-route"
-  elf=$D/guest/keccak-route/target/riscv64ima-zisk-zkvm-elf/release/keccak-route-guest
+  elf=$D/guest/keccak-route/$ELF_DIR/keccak-route-guest
   "$EMU" -e "$elf" -i "$OUT/suite.in" -o "$OUT/suite.$kind.out" -X > "$OUT/suite.$kind.report" 2>&1 \
     || { tail -n 30 "$OUT/suite.$kind.report" >&2; fail "the $kind build stopped in the emulator"; }
   cmp "$OUT/suite.$kind.out" "$OUT/suite.expected" || fail "the $kind build's answer words are not the ones the vector files give"
@@ -114,7 +116,7 @@ echo "suite: the plain and the routed build give identical answer words ($(wc -c
 if [ $MEASURE = 1 ]; then
   echo "level,msg_bytes,build,cost_units_per_check"
   for kind in routed plain; do
-    elf=$OUT/$kind/guest/keccak-route/target/riscv64ima-zisk-zkvm-elf/release/keccak-route-guest
+    elf=$OUT/$kind/guest/keccak-route/$ELF_DIR/keccak-route-guest
     for addr in 0x12 0x13 0x14; do
       for len in 0 32; do
         for n in 0 10; do
