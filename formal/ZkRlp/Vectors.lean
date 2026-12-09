@@ -1,6 +1,6 @@
 -- Not trusted, and not a verdict: the vector tool. It writes sidecar/vectors/rlp.json from the definitions in OstiaRlp/Defs.lean (`lake env lean --run
 -- ZkRlp/Vectors.lean`), and formal/check.sh vectors requires the committed file to be what it prints. sidecar/tests/rlp_vectors.rs replays the file
--- through the code (`rlp::is_canonical`, `rlp::read`, `rlp::list`, `rlp::string`, `rlp::list_of`, `trie::ordered_root`): an encoding the definitions accept must be
+-- through the code (`rlp::is_canonical`, `rlp::read`, `rlp::list`, `rlp::string`, `rlp::list_of`; the file has no row for the trie): an encoding the definitions accept must be
 -- accepted, and read as the file says; an encoding they refuse (leading zeros, lengths not in their shortest form, truncated input, trailing bytes, lists too deep) must
 -- be refused.
 import OstiaRlp.Defs
