@@ -27,8 +27,10 @@ export interface UndoEvent {
   blocks: number;
   /** From the Advance being sent to Canton's last word on it, in seconds; null when either is not recorded. */
   answerSeconds: number | null;
-  /** Of the transactions in those blocks, how many are not final (or replaced by their sender) yet. */
+  /** Of the transactions in those blocks, how many are still waiting: not final, not replaced by their sender and not lost. */
   notFinal: number;
+  /** Of the transactions in those blocks, how many the builder said were lost (reth would not take them back) and that are not final. */
+  lost: number;
 }
 
 /** The newest events the row's value lists. */
@@ -76,7 +78,8 @@ function eventText(events: UndoEvent[]): string {
   const e = events.reduce((a, b) => (b.at >= a.at ? b : a));
   const when = events.length === 1 ? `1 event at ${clock(e.at)}` : `${events.length} events in the last day, the latest at ${clock(e.at)}`;
   const cause = e.answerSeconds === null ? "Canton did not answer" : `Canton did not answer in ${Math.round(e.answerSeconds)} s`;
-  const after = e.notFinal === 0 ? "all final" : `${plural(e.notFinal, "transaction", "transactions")} not final yet`;
+  const parts = [e.notFinal > 0 ? `${plural(e.notFinal, "transaction", "transactions")} not final yet` : null, e.lost > 0 ? `${plural(e.lost, "transaction", "transactions")} lost` : null].filter((x): x is string => x !== null);
+  const after = parts.length ? parts.join(", ") : "all final";
   return `${when}: ${cause}; ${plural(e.blocks, "block", "blocks")} re-run, ${after}`;
 }
 
@@ -86,6 +89,9 @@ export function softRow(m: SoftMeasures, limits: SoftLimits): HealthRow {
   if (unplanned > limits.undonePerDay) why.push(`${unplanned} block${unplanned === 1 ? "" : "s"} with transactions ${unplanned === 1 ? "was" : "were"} undone in the last day, not at a planned stop (the first is block ${m.undone.firstUnplanned})`);
   if (m.confirm.p99Ms !== null && m.confirm.p99Ms > limits.confirmP99Ms) why.push(`a block takes ${seconds(m.confirm.p99Ms)} s to be confirmed at the 99th percentile of the last hour, over the limit of ${seconds(limits.confirmP99Ms)} s`);
   if (m.rerunFailed.count > limits.rerunFailedPerDay) why.push(`${m.rerunFailed.count} transaction${m.rerunFailed.count === 1 ? "" : "s"} that ran more than once ended failed in the last day (the first is ${m.rerunFailed.first})`);
+  for (const e of [...m.cantonSide.events].sort((a, b) => a.at - b.at)) {
+    if (e.lost > 0) why.push(`${plural(e.lost, "transaction", "transactions")} of the undo at ${clock(e.at)} ${e.lost === 1 ? "was" : "were"} lost`);
+  }
   const repeated = m.cantonSide.events.length >= limits.undoEventsPerHour ? burst(m.cantonSide.events, limits.undoEventsPerHour) : null;
   if (repeated) why.push(`${repeated.count} undo events within one hour, the first at ${clock(repeated.first)} (the row is degraded from ${limits.undoEventsPerHour})`);
   const events = [...m.cantonSide.events].sort((a, b) => a.at - b.at);
@@ -96,8 +102,8 @@ export function softRow(m: SoftMeasures, limits: SoftLimits): HealthRow {
       undoneBlocksLastDay: m.undone.count, undoneAtPlannedStopLastDay: m.undone.atStop, undoneTakenBackLastDay: m.undone.takenBack, firstUndoneBlock: m.undone.first,
       inBlockToConfirmedMs: { p50: m.confirm.p50Ms, p99: m.confirm.p99Ms, transactions: m.confirm.count }, sentToInBlockP99Ms: m.sent.p99Ms,
       rerunFailedLastDay: m.rerunFailed.count, firstRerunFailed: m.rerunFailed.first,
-      undoneCantonSideLastDay: m.cantonSide.blocks, undoEventsLastDay: events.length,
-      undoEvents: events.slice(-SOFT_EVENTS_LISTED).map((e) => ({ at: new Date(e.at).toISOString(), blocks: e.blocks, answerSeconds: e.answerSeconds === null ? null : Math.round(e.answerSeconds), notFinal: e.notFinal })),
+      undoneCantonSideLastDay: m.cantonSide.blocks, undoEventsLastDay: events.length, undoLostTransactionsLastDay: events.reduce((n, e) => n + e.lost, 0),
+      undoEvents: events.slice(-SOFT_EVENTS_LISTED).map((e) => ({ at: new Date(e.at).toISOString(), blocks: e.blocks, answerSeconds: e.answerSeconds === null ? null : Math.round(e.answerSeconds), notFinal: e.notFinal, lost: e.lost })),
     },
     threshold: { undoneBlocksPerDay: limits.undonePerDay, confirmP99Ms: limits.confirmP99Ms, rerunFailedPerDay: limits.rerunFailedPerDay, undoEventsPerHour: limits.undoEventsPerHour },
     detail: [...why, ...(note ? [note] : [])].join("; ") || null,
@@ -132,11 +138,13 @@ export async function measureSoft(pool: Pool, nowMs: number): Promise<SoftMeasur
               min(a.number) filter (where not (${AT_STOP}) and not ${TAKEN_BACK} and ${CANTON_ROOT} is null) as first_unplanned
          ${undoneFrom}`, [nowMs, SOFT_DAY_MS, SOFT_SETTLE_MS]),
     // The events of those blocks: one per attempt that was the cause (a failed Advance), with the blocks it undid, when it was sent, how long Canton took to give up on it, and how many of the transactions of
-    // those blocks are not final yet (a transaction its sender replaced is not waited for).
+    // those blocks are not final yet (a transaction its sender replaced is not waited for), and how many the builder said were lost.
     pool.query(
       `select ro.attempt_id as root, e.blocks, coalesce(ro.submitted_at, ro.cut_at) as event_at, extract(epoch from (ro.answered_at - ro.submitted_at)) as answer_seconds,
               (select count(distinct x.tx_hash) from attempt_transactions x left join tx_lifecycle l on l.tx_hash = x.tx_hash
-                where x.attempt_id = any(e.ids) and x.left_out_reason is null and coalesce(l.state, '') not in ('final', 'replaced')) as not_final
+                where x.attempt_id = any(e.ids) and x.left_out_reason is null and coalesce(l.state, '') not in ('final', 'replaced', 'lost')) as not_final,
+              (select count(distinct x.tx_hash) from attempt_transactions x join tx_lifecycle l on l.tx_hash = x.tx_hash
+                where x.attempt_id = any(e.ids) and x.left_out_reason is null and l.state = 'lost') as lost
          from (select c.root, count(*) as blocks, array_agg(c.id) as ids
                  from (select ${CANTON_ROOT} as root, a.attempt_id as id ${undoneFrom} and ${CANTON_SIDE}) c group by c.root) e
          join block_attempts ro on ro.attempt_id = e.root
@@ -159,7 +167,7 @@ export async function measureSoft(pool: Pool, nowMs: number): Promise<SoftMeasur
         where l.attempts > 1 and t.status = 0 and l.final_at > ${at} - $2 * interval '1 millisecond' and l.final_at <= ${at}`, [nowMs, SOFT_DAY_MS]),
   ]);
   const u = undone.rows[0], t = times.rows[0], r = rerun.rows[0];
-  const undoEvents = events.rows.map((e) => ({ at: (e.event_at as Date).getTime(), blocks: Number(e.blocks), answerSeconds: e.answer_seconds === null ? null : Number(e.answer_seconds), notFinal: Number(e.not_final) }));
+  const undoEvents = events.rows.map((e) => ({ at: (e.event_at as Date).getTime(), blocks: Number(e.blocks), answerSeconds: e.answer_seconds === null ? null : Number(e.answer_seconds), notFinal: Number(e.not_final), lost: Number(e.lost) }));
   return {
     undone: { count: Number(u.n), first: u.first === null ? null : Number(u.first), atStop: Number(u.at_stop), takenBack: Number(u.taken_back), firstUnplanned: u.first_unplanned === null ? null : Number(u.first_unplanned) },
     confirm: { count: Number(t.n), p50Ms: whole(t.p50), p99Ms: whole(t.p99) },

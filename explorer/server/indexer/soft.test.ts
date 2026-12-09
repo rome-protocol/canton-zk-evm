@@ -20,7 +20,7 @@ describe("the row that watches soft confirmation", () => {
       undoneBlocksLastDay: 0, undoneAtPlannedStopLastDay: 0, undoneTakenBackLastDay: 0, firstUndoneBlock: null,
       inBlockToConfirmedMs: { p50: 9_700, p99: 13_700, transactions: 40 }, sentToInBlockP99Ms: 5_600,
       rerunFailedLastDay: 0, firstRerunFailed: null,
-      undoneCantonSideLastDay: 0, undoEventsLastDay: 0, undoEvents: [],
+      undoneCantonSideLastDay: 0, undoEventsLastDay: 0, undoLostTransactionsLastDay: 0, undoEvents: [],
     });
     expect(r.threshold).toEqual({ undoneBlocksPerDay: 0, confirmP99Ms: 60_000, rerunFailedPerDay: 0, undoEventsPerHour: 3 });
   });
