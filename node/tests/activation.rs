@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Rome Protocol
+//! The activation of frame transactions is read from the genesis' `ostiaFrames`, beside `ostiaMlDsa`: absent means never, a valid list is the node's rule sets, and every
+//! `ostia_frames::ConfigError` stops the node at its start with a message that names the field.
+mod common;
+
+use alloy_primitives::{Address, U256};
+use common::*;
+use ostia_node::{chain_spec_settings, FrameEvmFactory};
+use reth_chainspec::{ChainSpec, Genesis};
+use serde_json::{json, Value};
+
+fn mldsa() -> Value {
+    json!({"time": 0, "base44": 39168, "base65": 65720, "perWord": 42, "time87": 0, "base87": 112000})
+}
+
+fn rule_set(rev: u64, time: u64) -> Value {
+    json!({"rev": rev, "time": time, "mldsa65Gas": 66200, "mldsa87Gas": 112600})
+}
+
+/// A chain spec whose config has the given extra fields.
+fn spec(extra: Value) -> ChainSpec {
+    let mut config = json!({
+        "chainId": 770101, "homesteadBlock": 0, "eip150Block": 0, "eip155Block": 0, "eip158Block": 0, "byzantiumBlock": 0, "constantinopleBlock": 0,
+        "petersburgBlock": 0, "istanbulBlock": 0, "berlinBlock": 0, "londonBlock": 0, "mergeNetsplitBlock": 0, "shanghaiTime": 0, "cancunTime": 0,
+        "pragueTime": 0, "osakaTime": 0, "terminalTotalDifficulty": 0, "terminalTotalDifficultyPassed": true
+    });
+    for (k, v) in extra.as_object().unwrap() {
+        config[k] = v.clone();
+    }
+    let genesis: Genesis = serde_json::from_value(json!({
+        "config": config, "nonce": "0x0", "timestamp": "0x0", "extraData": "0x", "gasLimit": "0x1c9c380", "difficulty": "0x0",
+        "mixHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "coinbase": "0x0000000000000000000000000000000000000000",
+        "baseFeePerGas": "0x3b9aca00", "alloc": {}
+    }))
+    .unwrap();
+    ChainSpec::from(genesis)
+}
+
+fn refusal(extra: Value) -> String {
+    format!("{:#}", chain_spec_settings(&spec(extra)).expect_err("the node refuses to start"))
+}
+
+#[test]
+fn a_genesis_with_no_ostia_frames_has_no_frame_rules() {
+    let settings = chain_spec_settings(&spec(json!({"ostiaMlDsa": mldsa()}))).unwrap();
+    assert!(settings.frames.is_none());
+    assert!(settings.mldsa.is_some());
+    let settings = chain_spec_settings(&spec(json!({}))).unwrap();
+    assert!(settings.frames.is_none() && settings.mldsa.is_none());
+}
+
+#[test]
+fn a_valid_ostia_frames_is_read_beside_ostia_mldsa() {
+    let settings = chain_spec_settings(&spec(json!({"ostiaMlDsa": mldsa(), "ostiaFrames": [rule_set(1, 1000)]}))).unwrap();
+    let frames = settings.frames.expect("the rule sets");
+    assert_eq!(frames.len, 1);
+    assert_eq!((frames.entries[0].rev, frames.entries[0].time, frames.entries[0].mldsa65_gas, frames.entries[0].mldsa87_gas), (1, 1000, 66_200, 112_600));
+}
+
+#[test]
+fn the_factory_of_a_chain_serves_the_frame_rules_from_the_genesis_time() {
+    let chain = spec(json!({"ostiaMlDsa": mldsa(), "ostiaFrames": [rule_set(1, T)]}));
+    let factory = FrameEvmFactory::from_chain_spec(&chain).unwrap();
+    let key = key65(1);
+    // From the time of the first rule set a frame transaction runs and the claim-only verifier addresses are in the precompile set; before it, neither.
+    for (time, active) in [(T - 1, false), (T, true), (T + 1, true)] {
+        let mut evm = evm_at_with(&factory, time, &world65(&key, &[]));
+        assert_eq!(evm.precompiles().contains(&Address::new(ostia_frames::MLDSA65_VERIFIER)), active, "time {time}");
+        let result = run(&mut evm, signed(&key, vec![verify(), call(APP, 100_000)], 1));
+        match (active, result) {
+            (true, Ok(r)) => assert_eq!(statuses(&r.ext), [1, 1, 1]),
+            (false, Err(evm2::registry::HandlerError::UnsupportedTransactionType(6))) => {}
+            (_, other) => panic!("time {time}: {:?}", other.map(|r| statuses(&r.ext))),
+        }
+    }
+}
+
+#[test]
+fn the_factory_of_a_chain_without_ostia_frames_refuses_the_type_always() {
+    let chain = spec(json!({"ostiaMlDsa": mldsa()}));
+    let factory = FrameEvmFactory::from_chain_spec(&chain).unwrap();
+    let key = key65(1);
+    let mut evm = evm_at_with(&factory, u64::MAX, &world65(&key, &[]));
+    assert!(!evm.precompiles().contains(&Address::new(ostia_frames::MLDSA65_VERIFIER)));
+    let err = run(&mut evm, signed(&key, vec![verify(), call(APP, 100_000)], 1)).expect_err("never");
+    assert!(matches!(err, evm2::registry::HandlerError::UnsupportedTransactionType(6)), "{err:?}");
+    let _ = U256::ZERO;
+}
+
+#[test]
+fn every_config_error_of_ostia_frames_stops_the_node_and_names_the_field() {
+    // (what the genesis has, the error the core crate gives)
+    let cases: Vec<(&str, Value, Value, &str)> = vec![
+        ("not an array", mldsa(), json!({"rev": 1}), "NotAnArray"),
+        ("an entry that is not an object", mldsa(), json!([5]), "NotAnObject"),
+        ("a missing key", mldsa(), json!([{"rev": 1, "time": 1000, "mldsa65Gas": 66200}]), "MissingKey(\"mldsa87Gas\")"),
+        ("an unknown key", mldsa(), json!([{"rev": 1, "time": 1000, "mldsa65Gas": 66200, "mldsa87Gas": 112600, "extra": 1}]), "UnknownKey"),
+        ("a value that is not a number", mldsa(), json!([{"rev": 1, "time": "1000", "mldsa65Gas": 66200, "mldsa87Gas": 112600}]), "BadValue(\"time\")"),
+        ("more rule sets than the node holds", mldsa(), json!([rule_set(1, 10), rule_set(2, 20), rule_set(3, 30), rule_set(4, 40), rule_set(5, 50)]), "TooManyRuleSets"),
+        ("a revision the node does not know", mldsa(), json!([rule_set(2, 1000)]), "UnknownRev(2)"),
+        ("revisions that do not rise", mldsa(), json!([rule_set(1, 1000), rule_set(1, 2000)]), "RevNotIncreasing"),
+        ("times that do not rise", mldsa(), json!([rule_set(1, 1000), rule_set(2, 1000)]), "TimeNotIncreasing"),
+        ("no ostiaMlDsa", Value::Null, json!([rule_set(1, 1000)]), "NeedsMlDsa"),
+        ("an ostiaMlDsa with no ML-DSA-87", json!({"time": 0, "base44": 39168, "base65": 65720, "perWord": 42}), json!([rule_set(1, 1000)]), "NeedsMlDsa"),
+        ("a start before ostiaMlDsa.time", json!({"time": 5000, "base44": 39168, "base65": 65720, "perWord": 42, "time87": 5000, "base87": 112000}), json!([rule_set(1, 1000)]), "StartsBeforeMlDsaTime"),
+        ("a start before time87", json!({"time": 0, "base44": 39168, "base65": 65720, "perWord": 42, "time87": 5000, "base87": 112000}), json!([rule_set(1, 1000)]), "StartsBeforeTime87"),
+        ("an ML-DSA-65 gas below its cost", mldsa(), json!([{"rev": 1, "time": 1000, "mldsa65Gas": 1, "mldsa87Gas": 112600}]), "Mldsa65GasBelowCost"),
+        ("an ML-DSA-87 gas below its cost", mldsa(), json!([{"rev": 1, "time": 1000, "mldsa65Gas": 66200, "mldsa87Gas": 1}]), "Mldsa87GasBelowCost"),
+    ];
+    for (what, mldsa, frames, want) in cases {
+        let mut extra = json!({"ostiaFrames": frames});
+        if !mldsa.is_null() {
+            extra["ostiaMlDsa"] = mldsa;
+        }
+        let message = refusal(extra);
+        assert!(message.contains("ostiaFrames"), "{what}: the message names the field: {message}");
+        assert!(message.contains(want), "{what}: the message names the error {want}: {message}");
+    }
+}

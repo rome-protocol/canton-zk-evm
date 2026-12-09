@@ -45,6 +45,12 @@ impl FrameEvmFactory {
         self
     }
 
+    /// The factory a chain's genesis describes: its `ostiaMlDsa` and `ostiaFrames`. An invalid field is an error.
+    pub fn from_chain_spec(chain_spec: &reth_chainspec::ChainSpec) -> eyre::Result<Self> {
+        let settings = crate::chain_spec_settings(chain_spec)?;
+        Ok(Self::new(settings.mldsa))
+    }
+
     fn frame_settings(&self) -> FrameSettings {
         FrameSettings { frames: self.frames, mldsa: self.settings }
     }

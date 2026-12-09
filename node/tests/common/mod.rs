@@ -57,7 +57,11 @@ pub fn eoa(balance: u128) -> AccountInfo {
 
 /// An EVM the way the node builds one, at block time `time`, over the given accounts.
 pub fn evm_at(time: u64, accounts: &[(Address, AccountInfo)]) -> Evm<'static, OstiaTypes> {
-    let f = factory();
+    evm_at_with(&factory(), time, accounts)
+}
+
+/// The same with the given factory.
+pub fn evm_at_with(f: &FrameEvmFactory, time: u64, accounts: &[(Address, AccountInfo)]) -> Evm<'static, OstiaTypes> {
     let mut db = InMemoryDB::default();
     for (address, info) in accounts {
         db.insert_account_info(address, info.clone());
