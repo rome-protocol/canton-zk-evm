@@ -2,11 +2,12 @@
 second_limit_2599	ClaimFailed
 code_accepts_False	VerifyFailed
 test_ar3_	ClaimFailed
+enclosing_revert	NoPayer
 test_ar6_journaled_approval	VerifyFailed
 test_ar13_framedata_in_a_proof_frame	ClaimFailed
 execution_only_no_payer	NoPayer
 test_ar13_approve_scopes	VerifyFailed
-test_ar13_approve_not_target	VerifyFailed
+test_ar13_approve_not_target	NoPayer
 test_ar13_approve_memory_gas	VerifyFailed
 test_ar14_claim	ClaimFailed
 test_ar14_eoa_verify_reverts	VerifyFailed

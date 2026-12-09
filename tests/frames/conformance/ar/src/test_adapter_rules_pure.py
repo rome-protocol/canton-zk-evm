@@ -412,8 +412,8 @@ APPROVE_CASES = [
     pytest.param(3, 3, True, id="both"),
     pytest.param(0, 3, False, id="scope_0", marks=pytest.mark.exception_test),
     pytest.param(4, 3, False, id="scope_not_in_flags", marks=pytest.mark.exception_test),
-    pytest.param(1, 3, False, id="execution_only_no_payer", marks=pytest.mark.exception_test),
-    pytest.param(2, 3, False, id="payment_before_execution", marks=pytest.mark.exception_test),
+    pytest.param(2, 3, False, id="execution_only_no_payer", marks=pytest.mark.exception_test),
+    pytest.param(1, 3, False, id="payment_before_execution", marks=pytest.mark.exception_test),
 ]
 
 
