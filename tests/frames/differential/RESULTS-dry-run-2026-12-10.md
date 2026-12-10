@@ -41,4 +41,9 @@ The pre-check's model: predicted proof time = cost / 274,725,275 + 15 s; the bud
   record): the ML-DSA-65 candidate (132 sends, 74.0 s predicted) to 77 under 50.4 s (9 runs), the ML-DSA-87 candidate (98 sends) to 57 under 53.5 s, the mixed candidate (102) to 60 under 52.1 s; each kept block
   was predicted within its lowered budget (50.3, 53.2, 51.7 s) and the chain went on from it.
 - **Emulator time** is 13.5 s for a block of 132 ML-DSA-65 sends and 29.6 s for the `0x14` blocks on the build machine; the largest step count is 257 M, a quarter of the pre-check's ceiling of 1,000 M.
-- **Not measured here:** the proof time of any block (the GPU run), so the prediction of the model is not compared with a proof; direct calls to `0x12` and `0x13` in full blocks.
+- **Another price file, end to end.** A smoke run (27 blocks, one block of each load class) with other prices (`base65` 70,000, `mldsa65Gas` 70,500, `base87` 120,000, `mldsa87Gas` 120,700, `base44` 45,000,
+  `perWord` 10) built its own guest, and the engines agreed on all 27 blocks; the sends are still bound by the calldata floor (the same 132, 98 and 102 per block), and a full block of `0x14` calls cost
+  37.4 G (fewer calls at the higher gas).
+- **The real-block path, rehearsed:** `run.sh real` started a scratch node on a copy of that smoke run's state folder through `launch.sh` (`check.sh` passed), read two blocks with read-only calls, and checked them
+  under the two chain configs (before the rule set, and with it started); the engines agreed under both. No block of a live chain was run: there is no copy of one on the build machine.
+- **Not measured here:** real blocks of the TestNet (the scratch node on a copy of its state folder, which is the lead's to make; `run.sh real`), the proof time of any block (the GPU run), so the prediction of the model is not compared with a proof; direct calls to `0x12` and `0x13` in full blocks.
