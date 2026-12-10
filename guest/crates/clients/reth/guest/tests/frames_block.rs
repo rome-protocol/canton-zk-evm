@@ -630,3 +630,84 @@ fn write_the_blocks_as_zisk_inputs() {
     std::fs::write(dir.join("stock.hash"), format!("{:x}", s.block.header.hash_slow())).unwrap();
     write_raw(&dir, "stock", &s);
 }
+
+// ---- what the frame instructions cost in the zkVM ----
+
+/// The loop of a cost case: `body` over and over until the gas forwarded to it is gone.
+fn cost_loop(op: &str, helper: Address) -> Vec<u8> {
+    let body = match op {
+        "plain" => Asm::new().p1(1).p1(1).op(0x01).op(POP),
+        "txparam" => Asm::new().p1(0).op(TXPARAM).op(POP),
+        "frameparam" => Asm::new().p1(1).p1(0).op(FRAMEPARAM).op(POP),
+        "framedataload" => Asm::new().p1(0).p1(0).op(FRAMEDATALOAD).op(POP),
+        "framedatacopy" => Asm::new().p1(0).p1(0).p1(0).p1(0).op(FRAMEDATACOPY),
+        // `APPROVE` ends its call: the loop calls a contract that runs it (the approval is refused there, since the contract is not the frame's target).
+        "approve" => Asm::new().p1(0).p1(0).p1(0).p1(0).p1(0).addr(helper).op(GAS).op(CALL).op(POP),
+        _ => unreachable!("{op}"),
+    };
+    let mut code = vec![0x5b]; // JUMPDEST
+    code.extend(body.code());
+    code.extend(Asm::new().p1(0).op(0x56).code()); // PUSH1 0 JUMP
+    code
+}
+
+/// A cost block: a transaction of `frames` frames, the first the sender's VERIFY frame, which calls the loop of `op` with `loop_gas` and then approves; the others
+/// calls that stop at once.
+fn cost_block(op: &str, frames: usize, loop_gas: u64) -> (Built, u64) {
+    let (sender, looper, helper, idle) = (addr(SENDER), addr(0x71), addr(0x72), addr(0x73));
+    let mut gas_word = [0u8; 32];
+    gas_word[24..].copy_from_slice(&loop_gas.to_be_bytes());
+    let mut sender_code = Asm::new().p1(0).p1(0).p1(0).p1(0).p1(0).addr(looper).p32(&gas_word).op(CALL).op(POP).code();
+    sender_code.extend(approve_all());
+    let mut pre = State::new();
+    pre.insert(sender, Acct { nonce: 1, balance: eth(10u128.pow(20)), code: sender_code, ..Default::default() });
+    pre.insert(looper, Acct { nonce: 1, code: cost_loop(op, helper), ..Default::default() });
+    pre.insert(helper, Acct { nonce: 1, code: Asm::new().p1(0).p1(0).p1(0).op(APPROVE).code(), ..Default::default() });
+    pre.insert(idle, Acct { nonce: 1, ..Default::default() });
+
+    let mut frame_list = vec![F::new(Mode::Verify, 3, None, loop_gas + 200_000, &[])];
+    frame_list.extend((1..frames).map(|_| F::call(idle, 3_000)));
+    let tx = Tx::new(sender, 1, frame_list);
+
+    let mut chain = Chain::new();
+    for (a, acct) in &pre {
+        chain.account(*a, acct.nonce, acct.balance.to::<u128>(), &acct.code);
+    }
+    let out = chain.run(&tx).expect("a valid transaction");
+    let entries: Vec<_> = out.receipt.frames.iter().map(|f| (if f.status == 1 { Status::Success } else { Status::Failure }, f.gas_used, vec![0xc0])).collect();
+    assert!(entries.iter().all(|e| e.0 == Status::Success), "every frame succeeds");
+    assert!(out.receipt.frames[0].gas_used >= loop_gas, "the loop used the gas it was given");
+
+    let mut post = pre.clone();
+    let paid = U256::from(out.gas_used) * U256::from(BASE_FEE + 2);
+    let s = post.get_mut(&sender).unwrap();
+    s.nonce = 2;
+    s.balance -= paid;
+    post.insert(COINBASE, Acct { balance: U256::from(out.gas_used) * U256::from(2), ..Default::default() });
+    let expected = Expected { pre, post, txs: vec![frame_tx(&tx)], receipts: vec![payload(out.gas_used, sender, &entries)], logs: vec![], gas_used: out.gas_used };
+    (build(&expected, BLOCK_TIME), out.receipt.frames[0].gas_used)
+}
+
+/// The blocks of `tests/frames_zisk.sh`'s cost case: for each instruction (and a plain loop for comparison), at 1 and at 64 frames, the loop run at two gas
+/// figures, so that the emulator's cost of the difference is the cost of the loop's gas. `cost.tsv` lists name, instruction, frames, the loop's gas.
+#[test]
+#[ignore = "writes files for the zkVM run; needs FRAMES_ZISK_OUT"]
+fn write_the_cost_blocks_as_zisk_inputs() {
+    let dir = std::path::PathBuf::from(std::env::var("FRAMES_ZISK_OUT").expect("FRAMES_ZISK_OUT"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut list = String::new();
+    for op in ["plain", "txparam", "frameparam", "framedataload", "framedatacopy", "approve"] {
+        for frames in [1usize, 64] {
+            for loop_gas in [200_000u64, 600_000] {
+                let (built, used) = cost_block(op, frames, loop_gas);
+                let want = built.block.header.hash_slow();
+                let config = chain_config(RULES_TIME);
+                assert_eq!(validate(built.block.clone(), vec![None], built.witness.clone(), &config).expect("a valid block"), want);
+                let name = format!("cost-{op}-{frames}-{loop_gas}");
+                std::fs::write(dir.join(format!("{name}.bin")), zisk_input(built.block, vec![None], built.witness, &config)).unwrap();
+                list.push_str(&format!("{name}\t{op}\t{frames}\t{used}\n"));
+            }
+        }
+    }
+    std::fs::write(dir.join("cost.tsv"), list).unwrap();
+}
