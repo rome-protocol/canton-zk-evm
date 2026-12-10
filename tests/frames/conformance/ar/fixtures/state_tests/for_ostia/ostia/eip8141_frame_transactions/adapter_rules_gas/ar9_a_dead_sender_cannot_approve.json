@@ -1,0 +1,124 @@
+{
+  "tests/ostia/eip8141_frame_transactions/test_adapter_rules_gas.py::test_ar9_a_dead_sender_cannot_approve[fork_Ostia-state_test]": {
+    "env": {
+      "currentCoinbase": "0x2adc25665018aa1fe0e6bc666dac8fc2697ff9ba",
+      "currentGasLimit": "0x07270e00",
+      "currentNumber": "0x01",
+      "currentTimestamp": "0x03e8",
+      "currentRandom": "0x0000000000000000000000000000000000000000000000000000000000000000",
+      "currentDifficulty": "0x00",
+      "currentBaseFee": "0x07",
+      "currentExcessBlobGas": "0x00"
+    },
+    "pre": {
+      "0x81413f0cf12e9b6a49b1d0439e081c577d57ffff": {
+        "nonce": "0x01",
+        "balance": "0x00",
+        "code": "0x60083614600a575f5ffd5b5f3560c01c4211601657005b5f5ffd",
+        "storage": {}
+      },
+      "0x4e59b44847b379578588920ca78fbf26c0b4956c": {
+        "nonce": "0x01",
+        "balance": "0x00",
+        "code": "0x602036038060205f375f35905f80f55f5260205ff3",
+        "storage": {}
+      }
+    },
+    "transaction": {
+      "chainId": "0x01",
+      "nonce": "0x00",
+      "maxPriorityFeePerGas": "0x00",
+      "maxFee": "0x0de0b6b3a7640000",
+      "gasLimit": [
+        "0x01000000"
+      ],
+      "to": "0x00000000000000000000000000000000000000aa",
+      "value": [
+        "0x00"
+      ],
+      "data": [
+        "0x"
+      ],
+      "accessLists": [
+        []
+      ],
+      "frames": [
+        {
+          "mode": "0x01",
+          "flags": "0x03",
+          "gasLimit": "0x0f4240",
+          "stateGasLimit": "0x00",
+          "value": "0x00",
+          "data": "0x"
+        }
+      ],
+      "blobVersionedHashes": [],
+      "sender": "0xc0f6dc9e5836f54caadbf59cc69346c508e1992b"
+    },
+    "post": {
+      "Ostia": [
+        {
+          "hash": "0x41c1b228f174cd1a694e89788683ab5df7cae95e9b8c7e76b9ad5154bb590366",
+          "logs": "0x1dcc4de8dec75d7aab85b567b6ccd41ad312451b948a7413f0a142fd40d49347",
+          "txbytes": "0x06f101c08094c0f6dc9e5836f54caadbf59cc69346c508e1992bcccb010380c5830f4240808080ca880de0b6b3a764000080c0",
+          "indexes": {
+            "data": 0,
+            "gas": 0,
+            "value": 0
+          },
+          "state": {
+            "0x81413f0cf12e9b6a49b1d0439e081c577d57ffff": {
+              "nonce": "0x01",
+              "balance": "0x00",
+              "code": "0x60083614600a575f5ffd5b5f3560c01c4211601657005b5f5ffd",
+              "storage": {}
+            },
+            "0x4e59b44847b379578588920ca78fbf26c0b4956c": {
+              "nonce": "0x01",
+              "balance": "0x00",
+              "code": "0x602036038060205f375f35905f80f55f5260205ff3",
+              "storage": {}
+            }
+          },
+          "expectException": "TransactionException.TYPE_6_INVALID_FRAME_EXECUTION",
+          "expectRule": "VerifyFailed"
+        }
+      ]
+    },
+    "config": {
+      "blobSchedule": {
+        "Cancun": {
+          "target": "0x03",
+          "max": "0x06",
+          "baseFeeUpdateFraction": "0x32f0ed"
+        },
+        "Prague": {
+          "target": "0x06",
+          "max": "0x09",
+          "baseFeeUpdateFraction": "0x4c6964"
+        },
+        "Osaka": {
+          "target": "0x06",
+          "max": "0x09",
+          "baseFeeUpdateFraction": "0x4c6964"
+        },
+        "Ostia": {
+          "target": "0x06",
+          "max": "0x09",
+          "baseFeeUpdateFraction": "0x4c6964"
+        }
+      },
+      "chainid": "0x01"
+    },
+    "_info": {
+      "hash": "0xec94db930fe11fda6ba49d0f7d9875a4dc8d0863292f3e5c2288e5a3a39155cd",
+      "fixture-format": "state_test",
+      "comment": "`execution-specs` generated test",
+      "filling-transition-tool": "2.19.0",
+      "description": "The new-account charge of an `APPROVE` with payment is never taken in rule set 1: it needs a sender that is dead (no code, nonce 0, no\n    balance), and that account runs the default code in its VERIFY frame, which reverts, so nothing can approve for it and the transaction is\n    invalid.",
+      "url": "https://github.com/ethereum/execution-specs/blob/fe2dd431aaefe43ae392f863fe48739013166ec8/tests/ostia/eip8141_frame_transactions/test_adapter_rules_gas.py#L93",
+      "reference-spec": "https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8141.md",
+      "reference-spec-version": "d44d2fd4d748a6b5620529e377349d865e9fc7f0"
+    }
+  }
+}

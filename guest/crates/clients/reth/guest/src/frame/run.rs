@@ -329,11 +329,6 @@ impl<DB: Database, I> OstiaEvm<DB, I> {
             // A proof frame is charged its whole limit, whatever its verifier used.
             return Ok((ok, limit, 0));
         }
-        // A protocol verifier is claim-only: any other frame that targets one halts (AR1).
-        if protocol_verifier(rules, &target.0 .0).is_some() {
-            return Ok((false, limit, 0));
-        }
-
         // The entry access charge of the resolved target, from the frame's own limit, before the balance check and the dispatch (AR11).
         let cold = self.inner.ctx.journaled_state.load_account(target).map_err(EVMError::Database)?.is_cold;
         let entry = if cold { COLD_ACCOUNT_ACCESS } else { WARM_ACCESS };
@@ -359,6 +354,12 @@ impl<DB: Database, I> OstiaEvm<DB, I> {
                 return Ok((false, limit, 0));
             };
             left = l;
+        }
+
+        // A protocol verifier is claim-only: any other frame that targets one halts (AR1), after the entry charge and the value's steps (the
+        // EIP's order, as the node's).
+        if protocol_verifier(rules, &target.0 .0).is_some() {
+            return Ok((false, limit, 0));
         }
 
         // An account with no code, not a precompile: the default code (AR22).

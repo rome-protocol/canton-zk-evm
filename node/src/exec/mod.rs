@@ -238,6 +238,11 @@ const fn opcode_config<const BASE: u32>() -> OpcodeConfig<OstiaTypes> {
     if config.is_defined(op::TSTORE) {
         config.set_instruction::<ops::tstore>(op::TSTORE, 100);
     }
+    // The four calls: the stock ones, except that a protocol verifier's address holds no delegation that a call follows.
+    config.set_instruction::<ops::call>(op::CALL, 100);
+    config.set_instruction::<ops::callcode>(op::CALLCODE, 100);
+    config.set_instruction::<ops::delegatecall>(op::DELEGATECALL, 100);
+    config.set_instruction::<ops::staticcall>(op::STATICCALL, 100);
     config
 }
 

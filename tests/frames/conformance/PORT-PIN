@@ -1,0 +1,2 @@
+# The adapter vectors (ar/) are filled with the Ostia fork of the port (tests/frames/eels, PR 394) at this commit of its branch.
+PORT_COMMIT=1859316d (the port as merged into main, manifest 79c7e08f)

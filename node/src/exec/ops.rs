@@ -7,9 +7,10 @@
 //! The approval context (`sender_approved`, `payer`) lives in transient storage of the entry point's address, which no contract can reach as itself: transient
 //! storage is journaled with the call frames, so a revert of any enclosing call, or of the frame, discards an `APPROVE` exactly as the EIP says.
 
-use alloy_primitives::{Address, Bytes, U256};
+use alloy_primitives::{keccak256, Address, Bytes, B256, U256};
 use evm2::{
-    interpreter::{InstrStop, Word},
+    bytecode::Bytecode,
+    interpreter::{instructions::call_with, InstrStop, MessageKind, Word},
     utils::WordExt,
     DatabaseError, Evm,
 };
@@ -227,4 +228,68 @@ pub fn pure_halt(cx: _) -> Result {
 pub fn pure_trap(cx: _) -> Result {
     cx.state.host().ext_mut().pure_violation = true;
     Err(InstrStop::OpcodeNotFound)
+}
+
+/// The code an account that holds a delegation is shown with while a call to a protocol verifier is prepared: one byte that is not a delegation indicator, so the
+/// account stays non-empty (the charge for a value sent to it) and its delegate is neither read nor accessed.
+const MASK: [u8; 1] = [0x00];
+
+/// The stock call instruction of `kind`, with one change: a protocol verifier is an address, not an account, so a delegation held at its address is not followed
+/// (EIP-8141: a call to it halts in the callee "regardless of the code ... at that address"), and the access of the delegate is not charged. While the call is prepared
+/// (its charges, the account load and the warming), the account is shown with `MASK` for code; the code goes back before the child runs.
+fn call_of(stack: evm2::interpreter::StackMut<'_>, gas: &mut evm2::interpreter::Gas, state: &mut evm2::interpreter::InterpreterState<'_, '_, OstiaTypes>, kind: MessageKind) -> evm2::interpreter::Result {
+    let to = stack.peek(1).map(|w| w.to_address());
+    let mut masked: Option<(B256, Bytecode)> = None;
+    if let Some(to) = to {
+        let host = state.host();
+        if crate::evm::VERIFIERS.contains(&to) && host.precompiles().contains(&to) {
+            let mut account = host.state_mut().account(&to).map_err(db)?;
+            let code = account.load_code().map_err(db)?;
+            if code.eip7702_address().is_some() {
+                masked = Some((account.code_hash(), code));
+                account.set_code(keccak256(MASK), Bytecode::new_legacy(Bytes::from_static(&MASK)));
+            }
+        }
+    }
+    let restore = |state: &mut evm2::interpreter::InterpreterState<'_, '_, OstiaTypes>, masked: &mut Option<(B256, Bytecode)>| {
+        if let (Some((hash, code)), Some(to)) = (masked.take(), to) {
+            if let Ok(mut account) = state.host().state_mut().account(&to) {
+                account.set_code(hash, code);
+            }
+        }
+    };
+    let result = call_with(
+        stack,
+        gas,
+        state,
+        kind,
+        |_, state, _| {
+            restore(state, &mut masked);
+            Ok(())
+        },
+        |_, _, _, _| Ok(()),
+    );
+    // A call that failed before its child ran has not put the code back yet.
+    restore(state, &mut masked);
+    result
+}
+
+#[instruction(EvmTypes = OstiaTypes, no_stack_preamble, hooked)]
+pub fn call(cx: _) -> Result {
+    call_of(stack, cx.gas, cx.state, MessageKind::Call)
+}
+
+#[instruction(EvmTypes = OstiaTypes, no_stack_preamble, hooked)]
+pub fn callcode(cx: _) -> Result {
+    call_of(stack, cx.gas, cx.state, MessageKind::CallCode)
+}
+
+#[instruction(EvmTypes = OstiaTypes, no_stack_preamble, hooked)]
+pub fn delegatecall(cx: _) -> Result {
+    call_of(stack, cx.gas, cx.state, MessageKind::DelegateCall)
+}
+
+#[instruction(EvmTypes = OstiaTypes, no_stack_preamble, hooked)]
+pub fn staticcall(cx: _) -> Result {
+    call_of(stack, cx.gas, cx.state, MessageKind::StaticCall)
 }

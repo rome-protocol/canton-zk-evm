@@ -51,6 +51,8 @@ pub(crate) fn verify(settings: &FrameSettings, host: &mut Evm<'_, OstiaTypes>, t
     let mut db = InMemoryDB::default();
     db.insert_account_info(&PURE_CONTEXT_ADDRESS, AccountInfo { code: Some(Bytecode::new_legacy(Bytes::from_static(&[super::PURE_TRAP_OPCODE]))), nonce: 1, ..Default::default() });
     let mut pure = Evm::<OstiaTypes>::new_with_execution_config(config, spec, block, TxRegistry::new(), db, pure_precompiles(spec, settings.mldsa, time));
+    // The frame's own access sets hold the active precompiles from the start (AR2), as a transaction's do.
+    pure.warm_precompiles();
     let mut message = Message::<OstiaTypes> {
         kind: MessageKind::StaticCall,
         depth: pure.initial_call_depth(),
