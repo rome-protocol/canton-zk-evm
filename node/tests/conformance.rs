@@ -575,10 +575,10 @@ mod before_the_release {
             ..Default::default()
         };
         let txs = vec![
-            legacy(0, Address::with_last_byte(0x12), 1_000_000, vector("0x12")),
-            legacy(1, Address::with_last_byte(0x13), 1_000_000, vector("0x13")),
-            legacy(2, CALLER12, 1_000_000, vec![]),
-            legacy(3, CALLER13, 1_000_000, vec![]),
+            legacy(super::common::nz(0), Address::with_last_byte(0x12), 1_000_000, vector("0x12")),
+            legacy(super::common::nz(1), Address::with_last_byte(0x13), 1_000_000, vector("0x13")),
+            legacy(super::common::nz(2), CALLER12, 1_000_000, vec![]),
+            legacy(super::common::nz(3), CALLER13, 1_000_000, vec![]),
         ];
         OstiaBlock { header, body: BlockBody { transactions: txs, ommers: vec![], withdrawals: Some(Default::default()) } }
     }

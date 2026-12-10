@@ -173,7 +173,7 @@ fn zero_input(addr: u8, message: usize) -> Vec<u8> {
 
 /// One scenario: the caller contract is called by a type 0 transaction with `input`.
 fn call_caller(time: u64, addr: u8, kind: Kind, value: u8, call_gas: Option<u32>, input: &[u8]) -> Outcome {
-    let acc = accounts(&[(CALLER, code_account(&caller_code(addr, kind, value, call_gas), 1_000, 1))]);
+    let acc = accounts(&[(CALLER, code_account(&caller_code(addr, kind, value, call_gas), 1_000, nz(1)))]);
     let tx = legacy_call(TxKind::Call(CALLER), 600_000, 0, input);
     run(time, &acc, &tx, Address::with_last_byte(addr))
 }
@@ -262,7 +262,7 @@ fn a_valid_signature_through_every_kind_gives_word_one_and_a_wrong_one_word_zero
         checked += 1;
         let time = if addr == 0x14 { T_NEW } else { T_NEW - 1 };
         for kind in KINDS {
-            let acc = accounts(&[(CALLER, code_account(&caller_code(addr, kind, 0, None), 1_000, 1))]);
+            let acc = accounts(&[(CALLER, code_account(&caller_code(addr, kind, 0, None), 1_000, nz(1)))]);
             let tx = legacy_call(TxKind::Call(CALLER), 3_000_000, 0, &input);
             let out = run(time, &acc, &tx, Address::with_last_byte(addr));
             assert!(out.status && out.slot7 == U256::from(1), "{addr:#x} {kind:?}");
@@ -362,7 +362,7 @@ fn the_address_stays_warm_for_the_whole_transaction() {
     let seg = caller_code(0x13, Kind::StaticCall, 0, None);
     let mut twice = seg[..seg.len() - 1].to_vec();
     twice.extend_from_slice(&seg);
-    let acc = accounts(&[(CALLER, code_account(&twice, 1_000, 1))]);
+    let acc = accounts(&[(CALLER, code_account(&twice, 1_000, nz(1)))]);
     let tx = legacy_call(TxKind::Call(CALLER), 600_000, 0, &input);
     let second = |t: u64| run(t, &acc, &tx, Address::with_last_byte(0x13)).gas - call_caller(t, 0x13, Kind::StaticCall, 0, None, &input).gas;
     let before = second(T0 - 1);
