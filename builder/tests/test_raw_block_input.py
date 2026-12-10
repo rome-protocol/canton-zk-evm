@@ -1,7 +1,7 @@
 """The input tool is given reth's raw block (the reply of debug_getRawBlock), never the JSON of eth_getBlockByNumber: that JSON cannot hold a type 0x06
 transaction, so a block that has one could not get its input. The builder writes the reply as block.json (the tool reads it under the same name); the stand-in
 tools read the block hash and the transaction hashes from the raw block's own bytes. Run: python3 -m unittest discover -s builder/tests"""
-import json, sys, unittest
+import json, subprocess, sys, unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -52,6 +52,17 @@ class RawBlock(tb.Case):
         s = self.setup({ALICE: [tx(ALICE, 0)]})
         self.build(s)
         self.assertEqual([m for m, _ in s.reth.ws_calls].count("debug_getRawBlock"), 1)
+
+
+class StandIns(unittest.TestCase):
+    def test_the_stand_in_reads_the_raw_block_with_the_standard_library_only(self):
+        # the stand-in tools run under the system python, which has no websockets (builder.py imports it): -S leaves out site-packages
+        s = tb.Setup({ALICE: [tx(ALICE, 0)], BOB: [tx(BOB, 0, price=5)]})
+        self.addCleanup(s.close)
+        result = b.build_block(s.cfg)
+        (path,) = block_files(s)
+        out = subprocess.run([sys.executable, "-S", str(HERE / "fake_block.py"), str(path), "hash"], capture_output=True, text=True)
+        self.assertEqual((out.returncode, out.stdout.strip()), (0, result["blockHash"]), out.stderr)
 
 
 class RawBlockInPrecheck(tw.Checked, tb.Case):

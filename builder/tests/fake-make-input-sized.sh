@@ -8,7 +8,7 @@ python3 - "$1" "$4" "$(dirname "$0")" <<'PY'
 import json, os, sys
 sys.path.insert(0, sys.argv[3])
 import fake_block
-_, hashes, _ = fake_block.read(sys.argv[1])   # the transaction hashes of the raw block
+_, hashes = fake_block.read(sys.argv[1])   # the transaction hashes of the raw block
 plan = json.load(open(os.environ["FAKE_TX_PLAN"])) if os.environ.get("FAKE_TX_PLAN") else {}
 words, steps, cost = [], 0, 0
 for h in hashes:
