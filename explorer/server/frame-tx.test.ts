@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 import { keccak256, type Hex } from "viem";
-import { anchors, decodeFrameTx, feeTerms, FrameTxError, frameTxFromJson, otherTxFields, sigHash, txHash, txHashFromDigests } from "./frame-tx.ts";
+import { anchors, decodeFrameTx, feeTerms, FrameTxError, frameTxFromJson, otherTxFields, sigHash, staticCheck, txHash, txHashFromDigests } from "./frame-tx.ts";
 
 const FIXTURES = new URL("../test/fixtures/frames/", import.meta.url);
 const read = (name: string) => JSON.parse(readFileSync(new URL(name, FIXTURES), "utf8")) as never;
@@ -103,6 +103,18 @@ describe("where this reader differs from the core crate", () => {
 
   it("does not read a transaction of another type", () => {
     expect(code(() => decodeFrameTx(bytes("0x02c0")))).toBe("WrongType");
+  });
+});
+
+describe("the static rules, as the core crate applies them", () => {
+  it("name the same first broken rule as the crate for every static vector, and none for the ones that pass", () => {
+    expect(core.static.length).toBeGreaterThanOrEqual(53);
+    const got = core.static.map((v) => {
+      let broken: string | null;
+      try { broken = staticCheck(decodeFrameTx(bytes(v.tx))); } catch (e) { broken = (e as FrameTxError).code; }
+      return [v.name, broken];
+    });
+    expect(got).toEqual(core.static.map((v) => [v.name, v.expect.error ?? null]));
   });
 });
 
