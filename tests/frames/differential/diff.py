@@ -631,7 +631,8 @@ def report(records: list[dict], budgets: pc.Budgets) -> str:
             f"a block that costs more per gas than that cannot be proven in the budget when it is full. The pre-check also kills the emulator at {budgets.timeout:g} s: "
             f"{len(slow)} of the {len(records)} blocks ran longer than that on this machine (the verdict column counts them as `time`).\n",
             "Gas vs target is the gas used over the target of the block (half its limit); the base fee after the block is the change of the next block's base fee from this block's, the mean "
-            "over the class: a block that the pre-check cut is under-full, and the fee falls after it.\n", table(rows), ""]
+            "over the class: a cut block lowers the base fee only when it holds less than the target (half the limit). At 60 M the ML-DSA cuts stay over the target and the fee keeps rising; "
+            "the 0x14 cut is under the target and the fee falls.\n", table(rows), ""]
     disagree = [r for r in records if not r["agree"]]
     if disagree:
         text.append(f"## Blocks where the engines do not agree with the node: {len(disagree)}\n")

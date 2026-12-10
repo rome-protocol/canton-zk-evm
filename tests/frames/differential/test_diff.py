@@ -436,6 +436,18 @@ class FeeTest(unittest.TestCase):
         self.assertIn("base fee after the block", text)
         self.assertIn("0.70", text)      # the cut block's gas over the target
 
+    def test_the_fee_effect_of_a_cut_block_is_stated_the_same_in_the_report_and_the_readme(self):
+        rule = "a cut block lowers the base fee only when it holds less than the target (half the limit)"
+        outcome = "the ML-DSA cuts stay over the target and the fee keeps rising; the 0x14 cut is under the target and the fee falls"
+        text = diff.report([{"id": "load65-1", "class": "load65", "number": 1, "agree": True, "why": [], "txCount": 10, "gasUsed": 59_000_000, "gasLimit": 60_000_000, "baseFee": 1000,
+                             "cost": 20_000_000_000, "steps": 5_000_000, "predictedSeconds": 88.0, "unitsPerGas": 333.3, "verdict": "ok", "emuSeconds": 35.0}], pc.Budgets())
+        readme = (Path(__file__).parent / "README.md").read_text()
+        for where, doc in (("report", text), ("README", readme)):
+            flat = " ".join(doc.split()).lower()      # the README starts the sentence with a capital
+            self.assertIn(rule.lower(), flat, where)
+            self.assertIn(outcome.lower(), flat, where)
+            self.assertNotIn("is under-full", flat, where)
+
 
 class ScratchTest(unittest.TestCase):
     def make_copy(self, d: Path) -> Path:

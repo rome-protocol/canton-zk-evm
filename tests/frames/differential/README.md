@@ -53,7 +53,7 @@ budget whatever it costs). The run is made to its end whatever a block costs, so
 pre-check's budget is 28.85 G of cost for the block, which is **962 units for each gas at 30 M and 481 at 60 M**: a class that costs more per gas than that does not fit when it is full, and the pre-check cuts it. The
 report prints the allowance, each class's units per gas, and the emulator's wall time.
 
-**The fee market.** A block the pre-check cuts is under-full, and the base fee falls after it: the report has each class's gas over the target (half the limit) and the change of the next block's base fee.
+**The fee market.** A cut block lowers the base fee only when it holds less than the target (half the limit). At 60 M the ML-DSA cuts stay over the target and the fee keeps rising; the 0x14 cut is under the target and the fee falls. The report has each class's gas over the target (half the limit) and the change of the next block's base fee.
 
 **The pre-check's cut, live** (`--cut`, on by default in `run.sh`). The run ends with candidate blocks filled to the gas limit, one of each class (`cut65`, `cut87`, `cutmixed` and `0x14` calls). For each, the
 producer's pre-check runs on the node's own block, with its own functions (`precheck.evaluate`, `precheck.select`) and its own limits (the emulator timeout of 40 s, 64 tries, 300 s of search): over the budget, the
