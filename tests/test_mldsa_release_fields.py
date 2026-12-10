@@ -239,6 +239,12 @@ class Release(unittest.TestCase):
             "a first entry price that is text": lambda c: c["ostiaMlDsa"].update(base44="x"),
             "a first entry time that is text": lambda c: c["ostiaMlDsa"].update(time="x"),
             "a first entry price beyond 64 bits": lambda c: c["ostiaMlDsa"].update(perWord=2**64),
+            "a release price written as a float": lambda c: c["ostiaMlDsa"]["prices"][0].update(base87=float(c["ostiaMlDsa"]["prices"][0]["base87"])),
+            "the price of ML-DSA-87 before the release written as a float": lambda c: c["ostiaMlDsa"].update(base87=float(c["ostiaMlDsa"]["base87"])),
+            "the rule set's revision written as true": lambda c: c["ostiaFrames"][0].update(rev=True),
+            "a verifier gas written in exponent form": lambda c: c["ostiaFrames"][0].update(mldsa65Gas=3.77e4),
+            "the price list's time written as a float": lambda c: c["ostiaMlDsa"]["prices"][0].update(time=float(c["ostiaMlDsa"]["prices"][0]["time"])),
+            "the rule set's time written as a float": lambda c: c["ostiaFrames"][0].update(time=float(c["ostiaFrames"][0]["time"])),
         }.items():
             doc = json.loads(self.live_text)
             doc["config"]["ostiaMlDsa"], doc["config"]["ostiaFrames"] = self.released()

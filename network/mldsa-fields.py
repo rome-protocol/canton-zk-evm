@@ -89,6 +89,11 @@ def release_entries(t: int) -> tuple:
     return added, frames
 
 
+def canon(value) -> str:
+    """The value as JSON text, key order aside: it tells 56743 from 56743.0, 37700 from 3.77e4 and 1 from true, which Python's == does not."""
+    return json.dumps(value, sort_keys=True)
+
+
 def release_time(doc: dict):
     """The time T of the release in a genesis document, None when it has none of its parts; Bad when it is only part of it, or not exactly what release-add writes."""
     check_spelling(doc, FRAMES)
@@ -103,7 +108,7 @@ def release_time(doc: dict):
     if type(t) is not int:
         raise Bad(f"{KEY}.time87 is {t!r}, not a whole number")
     added, frames = release_entries(t)
-    if {k: obj[k] for k in ADDED} != added or set(obj) != {*KEYS, *ADDED} or config[FRAMES] != frames:
+    if canon({k: obj[k] for k in ADDED}) != canon(added) or set(obj) != {*KEYS, *ADDED} or canon(config[FRAMES]) != canon(frames):
         raise Bad(f"{KEY} and {FRAMES} are not the release this tool writes for T = {t}: one time, the release's prices and gas, one entry each")
     first = settings(without_release(doc))   # the entry in force before the release: the four keys, each an unsigned 64-bit whole number
     if not first["time"] < t < U64:
