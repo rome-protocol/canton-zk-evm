@@ -19,6 +19,7 @@ No reth, revm or alloy types, no `dyn`, no `String`, no unsafe code, no allocati
 | claims | `claim_set` and `ClaimSet::has` (`HASCLAIM`), `resolve_claim`, `eval_proof_frame` |
 | verifiers | `protocol_verifier`, `verifier_gas`, `verify_claim`: ML-DSA-65 at `0x7713` and ML-DSA-87 at `0x7714` |
 | opcodes | `OPS` (operands and fixed gas of the six opcodes), `txparam`, `frameparam`, `framedata` |
+| pure context | `pure_allows`, `PURE_CLASSES`, `PURE_STATICCALL`: the allow-list of the opcodes that run in a contract verifier's pure context, which both engines build their table from |
 | receipt | `encode_receipt`, `receipt_len`, `unroll_receipts` |
 | settings | `RuleEntry`, `Settings`, `Rules`, `rules_at` (the activation rule), `min_verifier_gas`; with the `config` feature `settings_from_config` and `settings_from_genesis` |
 
@@ -31,6 +32,10 @@ The EIP as written, except:
 - **No blob hashes.** `blob_versioned_hashes` must be empty. The hashes still decode and hash.
 - **Two ML-DSA protocol verifiers in place of the EIP's three.** `0x7713` (ML-DSA-65) and `0x7714` (ML-DSA-87) are claim-only addresses. `0x81a1` to `0x81a3` are ordinary accounts, so a claim to one of them does not hold, and the default code of an account with no code cannot approve.
 - **Empty `nonce_keys`.** A transaction with any is invalid.
+
+## The pure context
+
+A contract verifier runs in the pure context of the EIP. The list of what runs there is an allow-list (`pure_allows`), by class (`PURE_CLASSES`): arithmetic, comparison and bitwise, `KECCAK256`, `CALLVALUE` and call data, the verifier's own code, return data, stack and memory, jumps and `JUMPDEST`, `MCOPY` and `PUSH0`, `PUSH`, `DUP` and `SWAP`, `DUPN`, `SWAPN` and `EXCHANGE`, `RETURN`, `REVERT` and `INVALID`, and `STATICCALL` to an active precompile (the engine checks the target: the low twenty bytes of the address operand, as the call instruction takes it). Every other opcode halts the verifier, whether or not the base fork defines it: an instruction that a later fork adds halts there until the list names it. The list is what the EIP leaves of the opcodes of Amsterdam, the fork it is written on: the opcodes that read nothing outside their operands, memory, code, call data and return data and write no state (`tests/pure_context.rs` works it out from the EIP's ban list, on Amsterdam and on Osaka). `SLOTNUM` is on the ban list and halts; `DUPN`, `SWAPN` and `EXCHANGE` (EIP-8024, the same fork) are not, so they run on an Amsterdam base and halt on Osaka, which does not define them. The node's and the guest's tests replay one vector for each class, every opcode off the list, and the three on both bases.
 
 ## The two verifiers
 

@@ -8,7 +8,7 @@ use alloy_evm::Database;
 use alloy_primitives::{Address, Bytes, U256};
 use ostia_frames::{
     approve as core_approve, decode, framedata, frameparam, is_dead, txparam, Approval, ApproveInput, ApproveOutcome, Halt,
-    MLDSA65_VERIFIER, MLDSA87_VERIFIER, OPS, OP_APPROVE, OP_FRAMEDATACOPY, OP_FRAMEDATALOAD, OP_FRAMEPARAM, OP_HASCLAIM, OP_TXPARAM,
+    pure_allows, MLDSA65_VERIFIER, MLDSA87_VERIFIER, OPS, OP_APPROVE, OP_FRAMEDATACOPY, OP_FRAMEDATALOAD, OP_FRAMEPARAM, OP_HASCLAIM, OP_TXPARAM, PURE_STATICCALL,
 };
 use revm::{
     context::{BlockEnv, CfgEnv, Context, Journal, TxEnv},
@@ -53,12 +53,12 @@ fn from_core(v: ostia_frames::U256) -> U256 {
     U256::from_be_bytes(v.to_be_bytes())
 }
 
-/// The executing frame transaction, or a halt of the instruction: none is running, or the pure context is in force.
+/// The executing frame transaction, or a halt of the instruction: none is running. (In the pure context these instructions are not in the table.)
 macro_rules! active_or_halt {
     ($c:expr) => {
         match $c.host.chain.active.as_deref() {
-            Some(a) if !$c.host.chain.pure_ctx => a,
-            _ => {
+            Some(a) => a,
+            None => {
                 $c.interpreter.halt(InstructionResult::OpcodeNotFound);
                 return;
             }
@@ -140,10 +140,6 @@ fn approve_op<DB: Database>(c: Ictx<'_, DB>) {
         interp.halt(InstructionResult::OpcodeNotFound);
         return;
     };
-    if host.chain.pure_ctx {
-        interp.halt(InstructionResult::OpcodeNotFound);
-        return;
-    }
     popn!([offset, length, scope], interp);
     // The region becomes the return data, as RETURN's: its expansion is the instruction's only gas.
     let len = as_usize_or_fail!(interp, length);
@@ -238,43 +234,26 @@ pub fn apply_grant<J: JournalTr>(
 /// `GASPRICE` in a frame transaction returns the transaction's one value in every frame, which can be above 128 bits.
 fn gasprice_op<DB: Database>(c: Ictx<'_, DB>) {
     match c.host.chain.active.as_deref() {
-        Some(a) if !c.host.chain.pure_ctx => push!(c.interpreter, a.gas_price),
-        Some(_) => c.interpreter.halt(InstructionResult::OpcodeNotFound),
+        Some(a) => push!(c.interpreter, a.gas_price),
         None => Stock::<DB, 0x3a>::INSTRUCTION.execute(c),
     }
 }
 
-/// Each instruction the pure context bans, as the stock one outside it.
-fn banned_in_pure<const OP: usize, DB: Database>(c: Ictx<'_, DB>) {
-    if c.host.chain.pure_ctx {
-        c.interpreter.halt(InstructionResult::OpcodeNotFound);
-        return;
-    }
-    Stock::<DB, OP>::INSTRUCTION.execute(c)
+/// The instruction that stands in, in the pure context, for every opcode that is not on the core crate's allow-list: an exceptional halt.
+fn pure_halt<DB: Database>(c: Ictx<'_, DB>) {
+    c.interpreter.halt(InstructionResult::OpcodeNotFound);
 }
 
-/// `CALL`, `CALLCODE` and `DELEGATECALL`: halt in the pure context, and are `call_op` outside it.
-fn banned_call_in_pure<const OP: usize, DB: Database>(c: Ictx<'_, DB>) {
-    if c.host.chain.pure_ctx {
+/// `STATICCALL` in the pure context: only to an active precompile. The address is the low twenty bytes of the operand, as the call instruction takes it.
+fn pure_staticcall<DB: Database>(c: Ictx<'_, DB>) {
+    // Operands from the top: gas, address.
+    let allowed = c.interpreter.stack.data().iter().rev().nth(1).is_some_and(|a| {
+        let addr = Address::from_slice(&a.to_be_bytes::<32>()[12..]);
+        c.host.chain.precompiles.contains(&addr)
+    });
+    if !allowed {
         c.interpreter.halt(InstructionResult::OpcodeNotFound);
         return;
-    }
-    call_op::<DB, OP>(c)
-}
-
-/// `STATICCALL`: in the pure context only to an active precompile.
-fn staticcall_op<DB: Database>(c: Ictx<'_, DB>) {
-    if c.host.chain.pure_ctx {
-        // Operands from the top: gas, address.
-        let allowed = c.interpreter.stack.data().iter().rev().nth(1).is_some_and(|a| {
-            let b = a.to_be_bytes::<32>();
-            let addr = Address::from_slice(&b[12..]);
-            b[..12].iter().all(|x| *x == 0) && c.host.chain.precompiles.contains(&addr)
-        });
-        if !allowed {
-            c.interpreter.halt(InstructionResult::OpcodeNotFound);
-            return;
-        }
     }
     call_op::<DB, 0xfa>(c)
 }
@@ -379,7 +358,7 @@ fn verifier_call<DB: Database, const OP: usize>(mut c: Ictx<'_, DB>) {
 }
 
 /// The instruction table: the stock one, plus, once frame transactions are in force, the six instructions, `GASPRICE`
-/// and the pure-context gating. Before that the table is the stock one, so the blocks before it run as they did.
+/// and the calls that do not follow a delegation held at a verifier's address. Before that the table is the stock one, so the blocks before it run as they did.
 pub fn instructions<DB: Database>(spec: revm::primitives::hardfork::SpecId, frames_in_force: bool) -> EthInstructions<EthInterpreter, OstiaCtx<DB>> {
     let mut t = EthInstructions::new_mainnet_with_spec(spec);
     if !frames_in_force {
@@ -399,32 +378,26 @@ pub fn instructions<DB: Database>(spec: revm::primitives::hardfork::SpecId, fram
             t.insert_instruction($op, Instruction::new($f, g));
         }};
     }
-    // ADDRESS to CALLER, EXTCODESIZE, EXTCODECOPY, EXTCODEHASH, BLOCKHASH to SLOTNUM, SLOAD, TLOAD.
-    swap!(0x30, banned_in_pure::<0x30, DB>);
-    swap!(0x31, banned_in_pure::<0x31, DB>);
-    swap!(0x32, banned_in_pure::<0x32, DB>);
-    swap!(0x33, banned_in_pure::<0x33, DB>);
-    swap!(0x3b, banned_in_pure::<0x3b, DB>);
-    swap!(0x3c, banned_in_pure::<0x3c, DB>);
-    swap!(0x3f, banned_in_pure::<0x3f, DB>);
-    swap!(0x40, banned_in_pure::<0x40, DB>);
-    swap!(0x41, banned_in_pure::<0x41, DB>);
-    swap!(0x42, banned_in_pure::<0x42, DB>);
-    swap!(0x43, banned_in_pure::<0x43, DB>);
-    swap!(0x44, banned_in_pure::<0x44, DB>);
-    swap!(0x45, banned_in_pure::<0x45, DB>);
-    swap!(0x46, banned_in_pure::<0x46, DB>);
-    swap!(0x47, banned_in_pure::<0x47, DB>);
-    swap!(0x48, banned_in_pure::<0x48, DB>);
-    swap!(0x49, banned_in_pure::<0x49, DB>);
-    swap!(0x4a, banned_in_pure::<0x4a, DB>);
-    swap!(0x4b, banned_in_pure::<0x4b, DB>);
-    swap!(0x54, banned_in_pure::<0x54, DB>);
-    swap!(0x5c, banned_in_pure::<0x5c, DB>);
     swap!(0x3a, gasprice_op::<DB>);
-    swap!(0xf1, banned_call_in_pure::<0xf1, DB>);
-    swap!(0xf2, banned_call_in_pure::<0xf2, DB>);
-    swap!(0xf4, banned_call_in_pure::<0xf4, DB>);
-    swap!(0xfa, staticcall_op::<DB>);
+    // The four calls: the stock ones, except that a protocol verifier's address holds no delegation that a call follows.
+    swap!(0xf1, call_op::<DB, 0xf1>);
+    swap!(0xf2, call_op::<DB, 0xf2>);
+    swap!(0xf4, call_op::<DB, 0xf4>);
+    swap!(0xfa, call_op::<DB, 0xfa>);
+    t
+}
+
+/// The instruction table of the pure context of a contract verifier (EIP-8141, "Pure Context"): the stock one for the spec, with every opcode that is not on the core crate's
+/// allow-list (`ostia_frames::pure_allows`) replaced by a halt, whether or not the spec defines it, so that an instruction a later fork adds halts too. `STATICCALL` is on
+/// the list, to an active precompile only. A contract verifier runs with this table in place of the block's, and nothing else does.
+pub fn pure_instructions<DB: Database>(spec: revm::primitives::hardfork::SpecId) -> EthInstructions<EthInterpreter, OstiaCtx<DB>> {
+    let mut t = EthInstructions::new_mainnet_with_spec(spec);
+    for op in 0..=255u8 {
+        if !pure_allows(op) {
+            t.insert_instruction(op, Instruction::new(pure_halt::<DB>, 0));
+        }
+    }
+    let g = t.instruction_table[PURE_STATICCALL as usize].static_gas();
+    t.insert_instruction(PURE_STATICCALL, Instruction::new(pure_staticcall::<DB>, g));
     t
 }

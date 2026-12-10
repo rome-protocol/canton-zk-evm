@@ -328,6 +328,8 @@ Three things were open when the first remote GPU machine was added: whether `-i`
 
 ## Pre-check
 
+Where the ML-DSA precompiles (`0x12` to `0x14`) or the ML-DSA verifiers of frame transactions are active, the pre-check is what bounds the proving cost of a block: the gas of an ML-DSA call does not bound it (a block, or one transaction, of such calls can be far over the proof budget while within its gas). `tests/test_precheck_mldsa.py` runs a block and a single transaction full of such calls through it, with the cost the calls would have: the block is cut to what fits, the transaction that is over the budget on its own is left out, and the producer keeps making blocks.
+
 `--precheck` (also `CZE_PRECHECK=1`; off by default, and with it off the builder does what it always did; DevNet runs it on every block, with the default predicted proof time budget of 120 s) runs each block in the ZisK emulator, `ziskemu -X`, on the block's input, with the guest ELF the prover uses, before the block goes to a prover. The main test is the emulator's own cost figure (the `TOTAL` line of its `COST DISTRIBUTION` report): the block's proof time is predicted as `cost / cost-per-second + intercept`, and a block predicted over the budget is cut. The other budgets bound what the prediction cannot see.
 
 | Budget | Option | Default |

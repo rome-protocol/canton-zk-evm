@@ -21,6 +21,7 @@ mod fees;
 mod frameloop;
 mod hash;
 mod ops;
+mod pure;
 mod receipt;
 mod rlp;
 mod rules;
@@ -41,6 +42,7 @@ pub use fees::{block_gas_used, fees, fits_block, is_dead, settle, value_charge, 
 pub use frameloop::{Begin, End, FrameLoop, FrameResult, FrameUsed, Status};
 pub use hash::{sig_hash, tx_hash, tx_hash_from_digests};
 pub use ops::{framedata, frameparam, txparam, Halt, OpInfo, OPS};
+pub use pure::{pure_allows, PureClass, PURE_CLASSES, PURE_STATICCALL};
 pub use receipt::{encode_receipt, receipt_len, unroll_receipts, FrameReceipt};
 pub use rules::{min_verifier_gas, rules_at, RuleEntry, Rules, Settings, MAX_RULE_SETS};
 #[cfg(feature = "config")]

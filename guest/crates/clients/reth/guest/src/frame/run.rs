@@ -22,7 +22,7 @@ use ostia_frames::{
 use revm::{
     context::{result::{ExecutionResult, Output, SuccessReason}, LocalContextTr, TxEnv},
     context_interface::{
-        journaled_state::JournalCheckpoint,
+        journaled_state::{JournalCheckpoint, JournalLoadError},
         result::{EVMError, HaltReason, InvalidTransaction, ResultAndState, ResultGas},
         Cfg, ContextTr, JournalTr,
     },
@@ -35,7 +35,7 @@ use super::{
     chain::{entry_point, read_approval, Active},
     error::{adapter_name, rule_name, AdapterRule},
     evm::OstiaEvm,
-    ops::{apply_grant, approve_facts, OstiaCtx},
+    ops::{apply_grant, approve_facts, pure_instructions, OstiaCtx},
     receipt::{FrameEntry, FrameReceipt},
     tx::{keccak_parts, FrameTransaction},
 };
@@ -101,7 +101,6 @@ impl<DB: Database, I> OstiaEvm<DB, I> {
     fn reset(&mut self) {
         let ctx = &mut self.inner.ctx;
         ctx.chain.active = None;
-        ctx.chain.pure_ctx = false;
         ctx.journaled_state.discard_tx();
         ctx.local.clear();
         self.inner.frame_stack.clear();
@@ -296,7 +295,6 @@ impl<DB: Database, I> OstiaEvm<DB, I> {
             ctx.journaled_state.inner.transient_storage.retain(|(a, _), _| *a == ep);
             // `ORIGIN` is the frame's caller at every depth (AR4).
             ctx.tx.caller = if f.mode == Mode::Sender { sender } else { ep };
-            ctx.chain.pure_ctx = false;
         }
         let cp = self.inner.ctx.journaled_state.checkpoint();
         let logs_before = self.inner.ctx.journaled_state.logs().len();
@@ -330,7 +328,10 @@ impl<DB: Database, I> OstiaEvm<DB, I> {
             return Ok((ok, limit, 0));
         }
         // The entry access charge of the resolved target, from the frame's own limit, before the balance check and the dispatch (AR11).
-        let cold = self.inner.ctx.journaled_state.load_account(target).map_err(EVMError::Database)?.is_cold;
+        // A cold account that the limit cannot pay for is not read (a branch of the witness that a frame which cannot use it would cost the proof).
+        let Some(cold) = self.access(target, limit < COLD_ACCOUNT_ACCESS)? else {
+            return Ok((false, limit, 0));
+        };
         let entry = if cold { COLD_ACCOUNT_ACCESS } else { WARM_ACCESS };
         let Some(mut left) = limit.checked_sub(entry) else {
             return Ok((false, limit, 0));
@@ -371,7 +372,9 @@ impl<DB: Database, I> OstiaEvm<DB, I> {
         // delegation to a protocol verifier resolves to empty code (AR1); a delegate with no code is empty code.
         let mut known = (info.code_hash(), info.code.clone().unwrap_or_default());
         if let Some(delegate) = known.1.eip7702_address() {
-            let delegate_cold = self.inner.ctx.journaled_state.load_account(delegate).map_err(EVMError::Database)?.is_cold;
+            let Some(delegate_cold) = self.access(delegate, left < WARM_ACCESS + COLD_ADDITIONAL)? else {
+                return Ok((false, limit, 0));
+            };
             let charge = WARM_ACCESS + if delegate_cold { COLD_ADDITIONAL } else { 0 };
             let Some(l) = left.checked_sub(charge) else {
                 return Ok((false, limit, 0));
@@ -505,10 +508,21 @@ impl<DB: Database, I> OstiaEvm<DB, I> {
             scheme: CallScheme::Call,
             is_static: true,
         };
-        self.inner.ctx.chain.pure_ctx = true;
+        // The pure context is its own instruction table: the allow-list of the core crate, and nothing else, runs in it. It is in force for this call and no other.
+        let pure = pure_instructions::<DB>(self.inner.ctx.cfg.spec);
+        let normal = core::mem::replace(&mut self.inner.instruction, pure);
         let r = self.call(inputs);
-        self.inner.ctx.chain.pure_ctx = false;
+        self.inner.instruction = normal;
         Ok(r?.0.is_ok())
+    }
+
+    /// Loads an account's info, warming it, and says whether the access was cold; nothing is read when the access is cold and `skip_cold` (the frame cannot pay it): `None`.
+    fn access(&mut self, address: Address, skip_cold: bool) -> Result<Option<bool>, EVMError<DB::Error>> {
+        match self.inner.ctx.journaled_state.load_account_info_skip_cold_load(address, false, skip_cold) {
+            Ok(load) => Ok(Some(load.is_cold)),
+            Err(JournalLoadError::ColdLoadSkipped) => Ok(None),
+            Err(JournalLoadError::DBError(e)) => Err(EVMError::Database(e)),
+        }
     }
 
     /// One call, through revm's own frame loop, at depth 0.
