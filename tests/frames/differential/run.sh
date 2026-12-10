@@ -47,7 +47,7 @@ build_elf() { # GENESIS ELF
     return 0
   fi
   "$ROOT/prover/build-guest.sh" "$1" > "$2.build.txt" < /dev/null || { tail -n 20 "$2.build.txt" >&2; fail "the guest did not build for $1"; }
-  # shellcheck disable=SC1091
+  # shellcheck source=/dev/null
   built=$(cd "$ROOT" && . prover/common.sh && . prover/guest-env.sh && echo "$GUEST_ELF")
   cp "$built" "$2"
   cp "$built" "$cache/$key.elf"
