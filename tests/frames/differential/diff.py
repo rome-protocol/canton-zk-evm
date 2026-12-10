@@ -200,7 +200,10 @@ def plan(corpus: dict, load_blocks_call14: int, cut: bool) -> list[dict]:
             txs += [{"stock": "transfer"}, {"stock": "transfer"}]   # the older types beside the frame transactions
         if entry["id"] == "ci-02-self-paid":
             txs += [{"stock": "transfer"}, {"stock": "call14", "n": 1}]
-        add(entry["id"], entry["class"], "from", entry["mode"], time_, txs)
+        # The pool takes a frame transaction only when the head is at or after the rule set's time (it judges a transaction by the head it would be built on), so the first block
+        # from that time is built by the builder's own list call, as every block of the producer is; the pool serves the blocks after it.
+        mode = "list" if entry["id"] == "ci-01-first-send" else entry["mode"]
+        add(entry["id"], entry["class"], "from", mode, time_, txs)
         if entry["id"] == "ci-07-refused-cases":
             # Direct calls to 0x14 from a contract, valid and invalid, after time87.
             add("ci-08-direct-0x14", "ci", "from", "pool", next_time(), [{"stock": "probe", "addr": 0x14, "valid": True}, {"stock": "probe", "addr": 0x14, "valid": False}, {"stock": "call14", "n": 3}])

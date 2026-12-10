@@ -152,6 +152,8 @@ class PlanTest(unittest.TestCase):
         self.assertTrue(all(not x["included"] for x in before["txs"]))
         first = blocks["ci-01-first-send"]
         self.assertEqual(first["time"], self.corpus["times"]["frames"])
+        # The pool opens when the head is at the rule set's time, so this first block is the builder's own list call.
+        self.assertEqual(first["mode"], "list")
         self.assertEqual([x["raw"] for x in before["txs"]], [x["raw"] for x in first["txs"]])
 
     def test_the_classes_of_the_load_run_and_the_cut(self):
