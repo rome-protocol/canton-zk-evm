@@ -14,7 +14,8 @@
 //! - `load65-*`, `load87-*` and `mixed-*`: blocks filled to the gas limit with ML-DSA-65 sends, with ML-DSA-87 sends, and with a mix of every kind above.
 //!
 //! The ML-DSA prices are read from `tests/frames/differential/prices.json` (or the file `FRAMES_PRICES` names): the proof frames' limits and the genesis' settings follow them, so the
-//! final load run, which uses the release prices, only changes that file.
+//! final load run, which uses the release prices, only changes that file (the release's shape: today's prices as the first entry and a `prices` list with the release's, at the rule
+//! set's time, which is also the time ML-DSA-87 starts at).
 //!
 //! `cargo test --release --test frames_corpus` runs a small corpus through the node's block executor. `FRAMES_CORPUS_OUT=DIR cargo test --release --test frames_corpus write_corpus -- --ignored`
 //! writes the whole one (`FRAMES_LOAD_BLOCKS` blocks of each load class, 25 by default there; `FRAMES_GEN_BLOCKS` generated blocks, 20).
@@ -41,7 +42,8 @@ const ACCOUNT_VECTORS: &str = include_str!("../../accounts/test/vectors/frame-ac
 
 /// The block gas limit of the run unless `FRAMES_GAS_LIMIT` says another: TestNet's, 60,000,000 (the repository's own chain starts at 30,000,000).
 const DEFAULT_GAS_LIMIT: u64 = 60_000_000;
-/// The times of the corpus's chain: `0x12` and `0x13` from `T_MLDSA`, `0x14` from `T_87`, the frame rule set from `T_FRAMES`.
+/// The times of the corpus's chain: `0x12` and `0x13` from `T_MLDSA`, `0x14` from `T_87`, the frame rule set from `T_FRAMES`. With a prices file of the release's shape `0x14` starts at
+/// `T_FRAMES` too, where the new prices start.
 const T_MLDSA: u64 = 1_000;
 const T_87: u64 = 2_000;
 const T_FRAMES: u64 = 3_000;
@@ -63,7 +65,17 @@ const FAR_DEADLINE: u64 = 1 << 40;
 
 // ---- the prices ----
 
-/// The settings of the run: the ML-DSA prices of the chain (the keys of `ostiaMlDsa` and of an `ostiaFrames` entry) and the block gas limit.
+/// The prices of the chain from the release (the entry of `ostiaMlDsa`'s list): the prices file's `prices` list, which has this one entry and no time (it starts at `T_FRAMES`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ReleasePrices {
+    base44: u64,
+    base65: u64,
+    base87: u64,
+    per_word: u64,
+}
+
+/// The settings of the run: the ML-DSA prices of the chain (the keys of `ostiaMlDsa` and of an `ostiaFrames` entry) and the block gas limit. With the release's shape the keys are the
+/// first entry, in force until `T_FRAMES`, and `release` the prices from it; `mldsa65_gas` and `mldsa87_gas` are the verifiers' gas of rule set 1 either way.
 #[derive(Clone, Copy, Debug)]
 struct Prices {
     gas_limit: u64,
@@ -73,6 +85,29 @@ struct Prices {
     base87: u64,
     mldsa65_gas: u64,
     mldsa87_gas: u64,
+    release: Option<ReleasePrices>,
+}
+
+impl Prices {
+    /// The time ML-DSA-87 (`0x14`) starts at: its own, or with the release's shape the rule set's, which is the time the new prices start at (the reader's rule).
+    fn time87(&self) -> u64 {
+        if self.release.is_some() { T_FRAMES } else { T_87 }
+    }
+}
+
+/// The prices file's text (and the gas limit): today's shape, or the release's (a `prices` list of one entry without a time).
+fn parse_prices(text: &str, gas_limit: u64) -> Prices {
+    let v: Value = serde_json::from_str(text).expect("the prices file is JSON");
+    let n = |k: &str| v[k].as_u64().unwrap_or_else(|| panic!("the prices file has no number {k}"));
+    let release = v.get("prices").map(|list| {
+        let list = list.as_array().expect("the prices list is an array");
+        assert_eq!(list.len(), 1, "the prices list has one entry, the release's");
+        let e = list[0].as_object().expect("the release entry is an object");
+        assert!(e.keys().all(|k| ["base44", "base65", "base87", "perWord"].contains(&k.as_str())) && e.len() == 4, "the release entry has base44, base65, base87 and perWord, and no time");
+        let n = |k: &str| e[k].as_u64().unwrap_or_else(|| panic!("the release entry has no number {k}"));
+        ReleasePrices { base44: n("base44"), base65: n("base65"), base87: n("base87"), per_word: n("perWord") }
+    });
+    Prices { gas_limit, base44: n("base44"), base65: n("base65"), per_word: n("perWord"), base87: n("base87"), mldsa65_gas: n("mldsa65Gas"), mldsa87_gas: n("mldsa87Gas"), release }
 }
 
 fn prices() -> Prices {
@@ -80,20 +115,26 @@ fn prices() -> Prices {
         Ok(path) => std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("FRAMES_PRICES {path}: {e}")),
         Err(_) => DEFAULT_PRICES.to_string(),
     };
-    let v: Value = serde_json::from_str(&text).expect("the prices file is JSON");
-    let n = |k: &str| v[k].as_u64().unwrap_or_else(|| panic!("the prices file has no number {k}"));
     let gas_limit = match std::env::var("FRAMES_GAS_LIMIT") {
         Ok(v) => v.parse().unwrap_or_else(|_| panic!("FRAMES_GAS_LIMIT is a number")),
         Err(_) => DEFAULT_GAS_LIMIT,
     };
-    Prices { gas_limit, base44: n("base44"), base65: n("base65"), per_word: n("perWord"), base87: n("base87"), mldsa65_gas: n("mldsa65Gas"), mldsa87_gas: n("mldsa87Gas") }
+    parse_prices(&text, gas_limit)
 }
 
+/// The price schedule of the chain config the driver writes for these prices (`diff.py`'s `config_fields`), at the corpus's times.
+fn schedule_for(p: &Prices) -> ostia_frames::MlDsaSchedule {
+    let mldsa = ostia_mldsa::Settings { time: T_MLDSA, base44: p.base44, base65: p.base65, per_word: p.per_word, l87: Some(ostia_mldsa::Level87 { time87: p.time87(), base87: p.base87 }) };
+    let later: Vec<ostia_frames::PriceEntry> =
+        p.release.iter().map(|r| ostia_frames::PriceEntry { time: T_FRAMES, base44: r.base44, base65: r.base65, base87: r.base87, per_word: r.per_word }).collect();
+    ostia_frames::MlDsaSchedule::new(mldsa, &later).expect("the schedule")
+}
+
+/// The factory of the node's block executor for these prices.
 fn factory_for(p: &Prices) -> FrameEvmFactory {
-    let mldsa = ostia_mldsa::Settings { time: 0, base44: p.base44, base65: p.base65, per_word: p.per_word, l87: Some(ostia_mldsa::Level87 { time87: 0, base87: p.base87 }) };
     let mut entries = [ostia_frames::RuleEntry { rev: 0, time: 0, mldsa65_gas: 0, mldsa87_gas: 0 }; ostia_frames::MAX_RULE_SETS];
     entries[0] = ostia_frames::RuleEntry { rev: 1, time: T_FRAMES, mldsa65_gas: p.mldsa65_gas, mldsa87_gas: p.mldsa87_gas };
-    FrameEvmFactory::new(Some(mldsa)).with_frames(Some(ostia_frames::Settings { len: 1, entries }))
+    FrameEvmFactory::from_schedule(Some(schedule_for(p))).with_frames(Some(ostia_frames::Settings { len: 1, entries }))
 }
 
 // ---- levels, keys, accounts ----
@@ -918,8 +959,9 @@ fn corpus_files(pl: &Planner) -> (Value, Vec<(String, Value)>) {
         "about": "The corpus of the differential run and the load run, made by node/tests/frames_corpus.rs. Every transaction is a type 0x06 transaction of the test account; the node builds the blocks.",
         "chainId": CHAIN_ID,
         "gasLimit": p.gas_limit,
-        "times": { "mldsa": T_MLDSA, "mldsa87": T_87, "frames": T_FRAMES },
-        "prices": { "base44": p.base44, "base65": p.base65, "perWord": p.per_word, "base87": p.base87, "mldsa65Gas": p.mldsa65_gas, "mldsa87Gas": p.mldsa87_gas },
+        "times": { "mldsa": T_MLDSA, "mldsa87": p.time87(), "frames": T_FRAMES },
+        "prices": { "base44": p.base44, "base65": p.base65, "perWord": p.per_word, "base87": p.base87, "mldsa65Gas": p.mldsa65_gas, "mldsa87Gas": p.mldsa87_gas,
+                    "release": p.release.map(|r| json!({ "base44": r.base44, "base65": r.base65, "base87": r.base87, "perWord": r.per_word })) },
         "apps": { "counter": hex_of(counter().as_slice()), "store": hex_of(store().as_slice()), "reverter": hex_of(reverter().as_slice()), "logger": hex_of(logger().as_slice()), "sink": hex_of(sink().as_slice()), "factory": hex_of(factory_addr().as_slice()) },
         "estimatedGas": pl.est.iter().map(|((k, l), g)| (format!("{}-{}", k.name(), l.name()), json!(g))).collect::<serde_json::Map<_, _>>(),
         "alloc": alloc_json(&pl.alloc),
@@ -945,6 +987,101 @@ fn the_prices_file_is_the_live_settings_and_the_proof_limits_follow_it() {
     let moved = Prices { mldsa65_gas: p.mldsa65_gas + 1_000, ..p };
     assert_eq!(Level::L65.limit(&moved), Level::L65.limit(&p) + 1_000);
     assert_eq!(Level::L87.limit(&moved), Level::L87.limit(&p));
+}
+
+const RELEASE_PRICES: &str = include_str!("../../tests/frames/differential/prices-release.json");
+
+/// A send of `level` whose proof frame has this limit, from a claim account of the planner's.
+fn send_with_proof_limit(pl: &mut Planner, level: Level, limit: u64) -> (Address, Vec<u8>) {
+    let a = pl.sender(level, 0);
+    let proof = Proof { limit, ..Proof::new(level, SENDER_SEED, &pl.p) };
+    let rest = vec![verify_frame(3, None), call_frame(counter(), 0)];
+    (a, make_tx(a, &[proof], &rest, pl.nonce_of(a)))
+}
+
+#[test]
+fn the_release_prices_file_has_todays_prices_as_its_first_entry_and_the_release_from_the_rule_sets_time() {
+    let today = parse_prices(DEFAULT_PRICES, DEFAULT_GAS_LIMIT);
+    let release = parse_prices(RELEASE_PRICES, DEFAULT_GAS_LIMIT);
+    assert_eq!(today.release, None);
+    assert_eq!(today.time87(), T_87);
+    assert_eq!((release.base44, release.base65, release.per_word, release.base87), (today.base44, today.base65, today.per_word, today.base87));
+    assert_eq!(release.release, Some(ReleasePrices { base44: 23_906, base65: 37_287, base87: 56_743, per_word: 6 }));
+    assert_eq!((release.mldsa65_gas, release.mldsa87_gas), (37_700, 57_300));
+    // 0x14 starts where the new prices do and where the rule set does: one moment.
+    assert_eq!(release.time87(), T_FRAMES);
+    let (main, _) = corpus_files(&plan_with(release, 1, 1));
+    assert_eq!(main["times"], json!({ "mldsa": T_MLDSA, "mldsa87": T_FRAMES, "frames": T_FRAMES }));
+    assert_eq!(main["prices"]["release"], json!({ "base44": 23_906, "base65": 37_287, "base87": 56_743, "perWord": 6 }));
+}
+
+#[test]
+fn the_executor_runs_on_the_schedule_of_the_config_and_enforces_the_release_gas_of_the_rule_set() {
+    let release = parse_prices(RELEASE_PRICES, DEFAULT_GAS_LIMIT);
+    let today = parse_prices(DEFAULT_PRICES, DEFAULT_GAS_LIMIT);
+    let schedule = schedule_for(&release);
+    assert_eq!(schedule.at(T_FRAMES - 1).base65, 65_720);
+    assert_eq!(schedule.at(T_FRAMES).base65, 37_287);
+    assert_eq!(schedule.at(T_FRAMES).l87.map(|l| l.base87), Some(56_743));
+    assert_eq!(schedule.at(T_FRAMES).per_word, 6);
+    assert_eq!(schedule_for(&today).at(T_FRAMES + 1_000), schedule_for(&today).at(0), "today's shape has one entry");
+    // The executor enforces the verifier gas of rule set 1: a proof frame whose limit is the release's verifier gas and the warm access runs under the release's config and is refused under today's
+    // (its gas is below the 66,200 that config asks), and one gas less is refused under both.
+    for (level, today_gas, release_gas) in [(Level::L65, today.mldsa65_gas, release.mldsa65_gas), (Level::L87, today.mldsa87_gas, release.mldsa87_gas)] {
+        let mut pl = Planner::new(release);
+        let (sender, exact) = send_with_proof_limit(&mut pl, level, ENTRY_GAS + release_gas);
+        let (_, short) = send_with_proof_limit(&mut pl, level, ENTRY_GAS + release_gas - 1);
+        let world = pl.world(&BTreeMap::new(), &[]);
+        assert!(release_gas < today_gas);
+        assert!(try_block(&release, &world, &[(sender, exact.clone())]).is_ok(), "{level:?}: the release's gas is enough under the release's config");
+        assert!(try_block(&release, &world, &[(sender, short.clone())]).is_err(), "{level:?}: one gas less is not");
+        assert!(try_block(&today, &world, &[(sender, exact)]).is_err(), "{level:?}: the release's gas is not enough under today's config");
+    }
+}
+
+/// The chain config `diff.py config` writes for these prices and the corpus's times, as the chain config the reader takes.
+fn driver_config(prices_file: Option<&str>, p: &Prices) -> Value {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut cmd = std::process::Command::new("python3");
+    cmd.arg(root.join("tests/frames/differential/diff.py")).arg("config");
+    if let Some(f) = prices_file {
+        cmd.arg("--prices").arg(root.join("tests/frames/differential").join(f));
+    }
+    let out = cmd.args(["--mldsa", &T_MLDSA.to_string(), "--mldsa87", &p.time87().to_string(), "--frames", &T_FRAMES.to_string()]).output().expect("python3 runs diff.py");
+    assert!(out.status.success(), "diff.py config: {}", String::from_utf8_lossy(&out.stderr));
+    let mut config: Value = serde_json::from_slice(&out.stdout).expect("diff.py config prints JSON");
+    config["chainId"] = json!(CHAIN_ID);
+    config
+}
+
+#[test]
+fn the_config_the_driver_writes_is_one_the_reader_of_the_node_and_the_guest_takes_and_the_executors_schedule_is_its_schedule() {
+    for file in [None, Some("prices-release.json")] {
+        let p = if file.is_some() { parse_prices(RELEASE_PRICES, DEFAULT_GAS_LIMIT) } else { parse_prices(DEFAULT_PRICES, DEFAULT_GAS_LIMIT) };
+        let config = driver_config(file, &p);
+        let schedule = ostia_frames::mldsa_schedule_from_config(&config).expect("the schedule is valid").expect("ostiaMlDsa");
+        let rules = ostia_frames::settings_from_config(&config, Some(&schedule)).expect("the reader takes the rule sets").expect("ostiaFrames");
+        assert_eq!((rules.len, rules.entries[0].time, rules.entries[0].mldsa65_gas, rules.entries[0].mldsa87_gas), (1, T_FRAMES, p.mldsa65_gas, p.mldsa87_gas));
+        // The schedule the corpus's executor runs on is the reader's, at every time that matters.
+        let mine = schedule_for(&p);
+        for t in [0, T_MLDSA, T_87 - 1, T_87, T_FRAMES - 1, T_FRAMES, T_FRAMES + 1_000, u64::MAX] {
+            assert_eq!(schedule.at(t), mine.at(t), "{file:?} at {t}");
+        }
+        assert_eq!(config["ostiaMlDsa"].get("prices").is_some(), file.is_some());
+    }
+}
+
+#[test]
+fn the_release_verifier_gas_under_a_flat_config_is_what_the_reader_refused() {
+    // The flat file the run used to write for the release's numbers: today's prices from genesis and the release's verifier gas. The reader refuses it (a verifier's gas below its cost).
+    let release = parse_prices(RELEASE_PRICES, DEFAULT_GAS_LIMIT);
+    let mut config = driver_config(None, &release);
+    let g = &mut config["ostiaFrames"][0];
+    g["mldsa65Gas"] = json!(release.mldsa65_gas);
+    g["mldsa87Gas"] = json!(release.mldsa87_gas);
+    let schedule = ostia_frames::mldsa_schedule_from_config(&config).unwrap().unwrap();
+    assert!(schedule.prices().is_empty());
+    assert_eq!(ostia_frames::settings_from_config(&config, Some(&schedule)).err(), Some(ostia_frames::ConfigError::Mldsa65GasBelowCost));
 }
 
 #[test]

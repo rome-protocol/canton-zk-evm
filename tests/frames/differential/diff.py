@@ -19,8 +19,11 @@
                        the same export for blocks of a node that holds them (a scratch node on a copy of a data folder, never the live one): read-only calls.
   scratch  --state COPY --out DIR
                        the state folder of the scratch node of the real-block run: the copy's genesis.json and reth-data, and a jwt.hex generated now (the copy's own is never used).
-  real-genesis --genesis FILE --out DIR --frames-time T
-                       the two chain configs a real block runs under: the chain's own (before the rule set) and one with the first rule set started.
+  real-genesis --genesis FILE --out DIR [--prices FILE] --frames-time T
+                       the two chain configs a real block runs under: the chain's own (before the rule set) and one with the first rule set started. A prices file of the release's shape
+                       (a `prices` list) gives the second the list at T, and ML-DSA-87 from T.
+  config   --prices FILE --mldsa T --mldsa87 T --frames T
+                       prints the two Ostia fields of the chain config for these times and prices (what `genesis` writes; the node's tests read it with the reader the node and the guest use).
 
 Needs eth-account and websockets (demo/requirements.txt) for the commands that talk to the node or sign.
 """
@@ -49,17 +52,39 @@ TIME_STEP = 2
 
 # ---- the chain config ----
 
+PRICE_KEYS = ("base44", "base65", "perWord", "base87")
+
+
 def prices_of(path: Path | None) -> dict:
+    """The prices file. Two shapes. Today's: the live `ostiaMlDsa` prices (`base44`, `base65`, `perWord`, `base87`) and the verifiers' gas of the rule set (`mldsa65Gas`, `mldsa87Gas`). The
+    release's: the same, and a list `prices` of one entry (`base44`, `base65`, `base87`, `perWord`, and no time: it starts at the rule set's time, which is also the time ML-DSA-87
+    starts at), the prices of the chain from the release; the top-level prices are the first entry, in force until then."""
     p = json.loads((path or HERE / "prices.json").read_text())
-    for k in ("base44", "base65", "perWord", "base87", "mldsa65Gas", "mldsa87Gas"):
+    for k in (*PRICE_KEYS, "mldsa65Gas", "mldsa87Gas"):
         assert isinstance(p.get(k), int), f"the prices file has no number {k}"
+    if "prices" in p:
+        assert isinstance(p["prices"], list) and len(p["prices"]) == 1, "the prices list has one entry, the release's"
+        entry = p["prices"][0]
+        assert isinstance(entry, dict) and set(entry) == set(PRICE_KEYS), f"the release entry has exactly {PRICE_KEYS}, and no time (it starts at the rule set's time)"
+        assert all(isinstance(entry[k], int) for k in PRICE_KEYS), "the release entry's prices are numbers"
     return p
 
 
+def release_of(prices: dict) -> dict | None:
+    """The release's entry of a prices file (without its time), or None for today's shape."""
+    return {k: prices["prices"][0][k] for k in PRICE_KEYS} if "prices" in prices else None
+
+
 def config_fields(times: dict, prices: dict, frames: bool = True) -> dict:
-    """The chain config's two Ostia fields for the corpus's times and prices."""
-    fields = {"ostiaMlDsa": {"time": times["mldsa"], "base44": prices["base44"], "base65": prices["base65"], "perWord": prices["perWord"],
-                             "time87": times["mldsa87"], "base87": prices["base87"]}}
+    """The chain config's two Ostia fields for the corpus's times and prices. With the release's shape the first entry is today's prices, the list has the release's at the rule set's
+    time, and `time87` is that time too (the reader's rule: the list's first time, `time87` and rule set 1's time are one number; the corpus is made for it)."""
+    mldsa = {"time": times["mldsa"], "base44": prices["base44"], "base65": prices["base65"], "perWord": prices["perWord"], "time87": times["mldsa87"], "base87": prices["base87"]}
+    release = release_of(prices)
+    if release is not None:
+        assert frames, "a price list needs the rule set whose time it starts at"
+        assert times["mldsa87"] == times["frames"], "the corpus of the release's shape has ML-DSA-87 start at the rule set's time"
+        mldsa["prices"] = [{"time": times["frames"], **release}]
+    fields = {"ostiaMlDsa": mldsa}
     if frames:
         fields["ostiaFrames"] = [{"rev": 1, "time": times["frames"], "mldsa65Gas": prices["mldsa65Gas"], "mldsa87Gas": prices["mldsa87Gas"]}]
     return fields
@@ -193,8 +218,15 @@ def plan(corpus: dict, load_blocks_call14: int, cut: bool) -> list[dict]:
     add("stock-pre-2", "stock", "pre", "pool", t["mldsa"] // 2 + TIME_STEP, [{"stock": "transfer"}])
     # From ostiaMlDsa: 0x12 and 0x13 answer, 0x14 is a plain account until time87; each through the probe contract and as a transaction.
     add("mldsa-12-13", "mldsa", "mldsa", "pool", t["mldsa"] + TIME_STEP, [{"stock": "probe", "addr": 0x12}, {"stock": "probe", "addr": 0x13, "valid": True}, {"stock": "probe", "addr": 0x14}])
-    add("mldsa-before-87", "mldsa", "mldsa", "pool", t["mldsa87"] - TIME_STEP, [{"stock": "probe", "addr": 0x14, "valid": True}])
-    add("mldsa-at-87", "mldsa", "mldsa87", "pool", t["mldsa87"], [{"stock": "probe", "addr": 0x14, "valid": True}, {"stock": "probe", "addr": 0x14, "valid": False}, {"stock": "probe", "addr": 0x13, "valid": True}])
+    # With the release's shape (a price list) ML-DSA-87 starts at the rule set's time, which is also the time the new prices start at: 0x12 and 0x13 are called in a block before it (the
+    # prices of today, 0x14 a plain account) and in the first block from it (the release's prices, 0x14 answering), with the known answers of the three.
+    release = t["mldsa87"] == t["frames"]
+    if release:
+        add("mldsa-before-t", "mldsa", "mldsa", "pool", t["frames"] - 2 * TIME_STEP,
+            [{"stock": "probe", "addr": 0x12, "valid": True}, {"stock": "probe", "addr": 0x13, "valid": True}, {"stock": "probe", "addr": 0x14, "valid": True}])
+    else:
+        add("mldsa-before-87", "mldsa", "mldsa", "pool", t["mldsa87"] - TIME_STEP, [{"stock": "probe", "addr": 0x14, "valid": True}])
+        add("mldsa-at-87", "mldsa", "mldsa87", "pool", t["mldsa87"], [{"stock": "probe", "addr": 0x14, "valid": True}, {"stock": "probe", "addr": 0x14, "valid": False}, {"stock": "probe", "addr": 0x13, "valid": True}])
     by_id = {e["id"]: e for e in corpus["blocks"]}
     first = corpus_block(corpus, by_id["ci-01-first-send"])
     # A frame transaction before its rule set's time: the node leaves it out (the builder's call with the list), and the same transaction is in the first block of the rule set.
@@ -213,6 +245,10 @@ def plan(corpus: dict, load_blocks_call14: int, cut: bool) -> list[dict]:
         txs = [{k: x[k] for k in ("raw", "hash", "included", "label", "sender", "succeeds")} for x in b["txs"]]
         if entry["id"] == "ci-01-first-send":
             time_ = t["frames"]          # the first block from the rule set's time
+            if release:
+                # The block at the price change: the known answers of the four calls, at the release's prices, beside the first frame transaction.
+                txs += [{"stock": "probe", "addr": 0x12, "valid": True}, {"stock": "probe", "addr": 0x13, "valid": True}, {"stock": "probe", "addr": 0x14, "valid": True},
+                        {"stock": "probe", "addr": 0x14, "valid": False}]
         else:
             time_ = next_time()
         if entry["class"] == "gen":
@@ -807,9 +843,20 @@ def real_genesis(args) -> int:
             assert mldsa and "time" in mldsa, "the chain's config has no ostiaMlDsa: the first rule set needs it"
             t = args.frames_time
             assert t >= mldsa["time"], "the rule set may not start before ostiaMlDsa.time"
-            # The rule set needs ML-DSA-87 from its time or before: a level the chain does not have yet starts at the rule set's time (no block of the run calls 0x14).
-            mldsa["time87"] = min(mldsa.get("time87", t), t)
-            mldsa.setdefault("base87", prices["base87"])
+            release = release_of(prices)
+            if release is None:
+                # The rule set needs ML-DSA-87 from its time or before: a level the chain does not have yet starts at the rule set's time (no block of the run calls 0x14).
+                mldsa["time87"] = min(mldsa.get("time87", t), t)
+                mldsa.setdefault("base87", prices["base87"])
+            else:
+                # The release's shape: the copy's own prices stay as the first entry (the file's verifier gas is for the prices from the release, not for these), the list has the release's
+                # prices at the rule set's time, and ML-DSA-87 starts at that time too (the reader's rule). A copied block from that time that calls 0x12, 0x13 or 0x14 is priced by the
+                # release, so it does not match the chain's header (README).
+                assert t > mldsa["time"], "a price list starts after ostiaMlDsa.time"
+                assert "prices" not in mldsa, "the chain's config has a price list already"
+                mldsa["time87"] = t
+                mldsa.setdefault("base87", prices["base87"])
+                mldsa["prices"] = [{"time": t, **release}]
             v["config"]["ostiaFrames"] = [{"rev": 1, "time": t, "mldsa65Gas": prices["mldsa65Gas"], "mldsa87Gas": prices["mldsa87Gas"]}]
         (out / name).mkdir(parents=True, exist_ok=True)
         (out / name / "genesis.json").write_text(json.dumps(v, indent=2))
@@ -855,6 +902,11 @@ def scratch_state(copy: Path, out: Path) -> Path:
 def scratch_cmd(args) -> int:
     folder = scratch_state(Path(args.state), Path(args.out))
     print(f"scratch state folder {folder}: the copy's genesis.json and reth-data, and a new jwt.hex")
+    return 0
+
+
+def config_cmd(args) -> int:
+    print(json.dumps(config_fields({"mldsa": args.mldsa, "mldsa87": args.mldsa87, "frames": args.frames}, prices_of(Path(args.prices) if args.prices else None))))
     return 0
 
 
@@ -911,6 +963,11 @@ def main(argv=None) -> int:
     r.add_argument("--genesis")
     r.add_argument("--elf")
     r.add_argument("--emu")
+    cf = sub.add_parser("config")
+    cf.add_argument("--prices")
+    cf.add_argument("--mldsa", type=int, required=True)
+    cf.add_argument("--mldsa87", type=int, required=True)
+    cf.add_argument("--frames", type=int, required=True)
     pn = sub.add_parser("pins")
     pn.add_argument("pins")
     pn.add_argument("--image", required=True)
@@ -940,7 +997,7 @@ def main(argv=None) -> int:
     c.add_argument("--timeout", type=float, default=3600.0, help="the most wall time of one emulator run, in seconds")
     c.add_argument("--stop-on-disagree", action="store_true", default=True)
     a = ap.parse_args(argv)
-    return {"genesis": genesis_cmd, "run": run_plan, "check": check, "fetch": fetch_real, "real-genesis": real_genesis, "pins": pins_cmd, "scratch": scratch_cmd}[a.cmd](a)
+    return {"genesis": genesis_cmd, "run": run_plan, "check": check, "fetch": fetch_real, "real-genesis": real_genesis, "pins": pins_cmd, "scratch": scratch_cmd, "config": config_cmd}[a.cmd](a)
 
 
 if __name__ == "__main__":

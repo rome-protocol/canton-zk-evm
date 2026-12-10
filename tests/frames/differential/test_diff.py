@@ -126,7 +126,7 @@ class Call14Test(unittest.TestCase):
         self.assertEqual(diff.calls_for(1_000, 113_000, 27_000), 0)
 
 
-def fake_corpus(directory: Path, gas_limit: int = 60_000_000) -> dict:
+def fake_corpus(directory: Path, gas_limit: int = 60_000_000, times: dict | None = None) -> dict:
     """A corpus of the shape the Rust test writes, with the blocks the plan reads and a few transactions each."""
     (directory / "blocks").mkdir(parents=True)
     ids = [("ci-01-first-send", "ci"), ("ci-02-self-paid", "ci"), ("ci-07-refused-cases", "ci"), ("gen-000", "gen"), ("load65-000", "load65"), ("load65-001", "load65"),
@@ -138,7 +138,7 @@ def fake_corpus(directory: Path, gas_limit: int = 60_000_000) -> dict:
             txs[2]["included"] = False
         (directory / "blocks" / f"{id_}.json").write_text(json.dumps({"id": id_, "txs": txs}))
         entries.append({"id": id_, "class": cls, "mode": "list" if id_ == "ci-07-refused-cases" else "pool", "txs": 3, "file": f"blocks/{id_}.json"})
-    corpus = {"chainId": 770101, "gasLimit": gas_limit, "times": {"mldsa": 1000, "mldsa87": 2000, "frames": 3000}, "alloc": {"aa" * 20: {"balance": "0x1"}}, "blocks": entries}
+    corpus = {"chainId": 770101, "gasLimit": gas_limit, "times": times or {"mldsa": 1000, "mldsa87": 2000, "frames": 3000}, "alloc": {"aa" * 20: {"balance": "0x1"}}, "blocks": entries}
     (directory / "corpus.json").write_text(json.dumps(corpus))
     return diff.load_corpus(directory)
 
@@ -322,6 +322,188 @@ class GenesisTest(unittest.TestCase):
             diff.make_genesis(base, dict(corpus, gasLimit=0), {}, diff.prices_of(None))
 
 
+RELEASE_PRICES = Path(diff.HERE) / "prices-release.json"
+RELEASE_TIMES = {"mldsa": 1000, "mldsa87": 3000, "frames": 3000}
+
+
+def reader_rules(config: dict) -> list[str]:
+    """The rules of the chain config reader of the node and the guest (guest/frames/src/config.rs and schedule.rs) that a written config must keep, worked out here on their own:
+    what is wrong with the config (empty: nothing). The node's own tests read the same config with the reader itself (node/tests/frames_corpus.rs)."""
+    problems = []
+    mldsa, frames = config.get("ostiaMlDsa"), config.get("ostiaFrames")
+    prices = mldsa.get("prices", []) if mldsa else []
+    if prices and not frames:
+        return ["a price list needs a rule set"]
+    if not frames:
+        return problems
+    t = frames[0]["time"]
+    if prices:
+        if prices[0]["time"] != t:
+            problems.append("the list's first time is not rule set 1's time")
+        if mldsa.get("time87") != t:
+            problems.append("time87 is not rule set 1's time")
+    if t < mldsa["time"]:
+        problems.append("rule set 1 starts before ostiaMlDsa")
+    if t < mldsa["time87"]:
+        problems.append("rule set 1 starts before ML-DSA-87")
+    # The prices in force while rule set 1 is (it has no next one here): the ones at its start and those of every entry that starts later.
+    in_force = [{k: mldsa[k] for k in ("base44", "base65", "perWord", "base87")}]
+    for e in prices:
+        if e["time"] <= t:
+            in_force = [e]
+    in_force += [e for e in prices if e["time"] > t]
+    for m in in_force:
+        # the precompile's gas for one message word, and the keccak of the key (30 + 6 per word): 61 words for the 1,952-byte key, 81 for the 2,592-byte one
+        if frames[0]["mldsa65Gas"] < m["base65"] + m["perWord"] + 30 + 6 * 61:
+            problems.append("the ML-DSA-65 verifier's gas is below its cost")
+        if frames[0]["mldsa87Gas"] < m["base87"] + m["perWord"] + 30 + 6 * 81:
+            problems.append("the ML-DSA-87 verifier's gas is below its cost")
+    return problems
+
+
+class ReleaseShapeTest(unittest.TestCase):
+    def test_the_release_file_is_the_price_schedules_numbers_and_todays_are_the_first_entry(self):
+        p = diff.prices_of(RELEASE_PRICES)
+        vectors = json.loads((ROOT / "guest" / "mldsa" / "vectors" / "mldsa-prices.json").read_text())["settings"]
+        self.assertEqual(diff.release_of(p), {"base44": vectors["base44"], "base65": vectors["base65"], "base87": vectors["base87"], "perWord": vectors["perWord"]})
+        self.assertEqual(diff.release_of(p), {"base44": 23_906, "base65": 37_287, "base87": 56_743, "perWord": 6})
+        self.assertEqual((p["mldsa65Gas"], p["mldsa87Gas"]), (37_700, 57_300))
+        today = diff.prices_of(None)
+        self.assertEqual({k: p[k] for k in diff.PRICE_KEYS}, {k: today[k] for k in diff.PRICE_KEYS})      # the first entry is today's
+        self.assertIsNone(diff.release_of(today))
+
+    def test_a_list_that_is_not_one_entry_without_a_time_is_refused(self):
+        base = json.loads(RELEASE_PRICES.read_text())
+        entry = base["prices"][0]
+        for bad in ([], [entry, entry], [{**entry, "time": 5}], [{k: v for k, v in entry.items() if k != "base87"}], [{**entry, "base87": "x"}], entry):
+            with tempfile.TemporaryDirectory() as d:
+                f = Path(d) / "p.json"
+                f.write_text(json.dumps({**base, "prices": bad}))
+                with self.assertRaises(AssertionError, msg=str(bad)):
+                    diff.prices_of(f)
+
+    def test_the_release_config_has_the_list_and_the_three_times_are_one_number(self):
+        c = diff.config_fields(RELEASE_TIMES, diff.prices_of(RELEASE_PRICES))
+        self.assertEqual(c["ostiaMlDsa"], {"time": 1000, "base44": 39168, "base65": 65720, "perWord": 42, "time87": 3000, "base87": 112000,
+                                           "prices": [{"time": 3000, "base44": 23906, "base65": 37287, "base87": 56743, "perWord": 6}]})
+        self.assertEqual(c["ostiaFrames"], [{"rev": 1, "time": 3000, "mldsa65Gas": 37700, "mldsa87Gas": 57300}])
+        self.assertEqual({c["ostiaMlDsa"]["prices"][0]["time"], c["ostiaMlDsa"]["time87"], c["ostiaFrames"][0]["time"]}, {3000})
+        self.assertEqual(reader_rules(c), [])
+
+    def test_the_release_shape_needs_the_rule_set_and_a_corpus_made_for_it(self):
+        p = diff.prices_of(RELEASE_PRICES)
+        with self.assertRaises(AssertionError):
+            diff.config_fields(RELEASE_TIMES, p, frames=False)
+        with self.assertRaises(AssertionError):
+            diff.config_fields({"mldsa": 1000, "mldsa87": 2000, "frames": 3000}, p)
+
+    def test_todays_file_still_gives_todays_flat_config(self):
+        c = diff.config_fields({"mldsa": 1000, "mldsa87": 2000, "frames": 3000}, diff.prices_of(None))
+        self.assertNotIn("prices", c["ostiaMlDsa"])
+        self.assertEqual(c["ostiaMlDsa"]["time87"], 2000)
+        self.assertEqual(reader_rules(c), [])
+
+    def test_the_written_genesis_keeps_the_rules_of_the_price_schedule(self):
+        base = json.loads((ROOT / "network" / "genesis.json").read_text())
+        for prices, times in ((diff.prices_of(RELEASE_PRICES), RELEASE_TIMES), (diff.prices_of(None), {"mldsa": 1000, "mldsa87": 2000, "frames": 3000})):
+            corpus = {"chainId": 770101, "gasLimit": 60_000_000, "times": times, "alloc": {}}
+            g = diff.make_genesis(base, corpus, {}, prices)
+            self.assertEqual(reader_rules(g["config"]), [])
+            m, f = g["config"]["ostiaMlDsa"], g["config"]["ostiaFrames"][0]
+            if "prices" in m:
+                self.assertEqual({m["prices"][0]["time"], m["time87"], f["time"]}, {times["frames"]})
+            # neither verifier's gas is below its cost at the prices in force from the rule set's time
+            in_force = m["prices"][0] if "prices" in m else m
+            self.assertGreaterEqual(f["mldsa65Gas"], in_force["base65"] + in_force["perWord"] + 30 + 6 * 61)
+            self.assertGreaterEqual(f["mldsa87Gas"], in_force["base87"] + in_force["perWord"] + 30 + 6 * 81)
+
+    def test_the_rules_check_names_what_a_wrong_config_breaks(self):
+        good = diff.config_fields(RELEASE_TIMES, diff.prices_of(RELEASE_PRICES))
+        later = json.loads(json.dumps(good))
+        later["ostiaMlDsa"]["prices"][0]["time"] = 3100
+        self.assertIn("the list's first time is not rule set 1's time", reader_rules(later))
+        t87 = json.loads(json.dumps(good))
+        t87["ostiaMlDsa"]["time87"] = 2000
+        self.assertIn("time87 is not rule set 1's time", reader_rules(t87))
+        low = json.loads(json.dumps(good))
+        low["ostiaFrames"][0]["mldsa65Gas"] = 37_688
+        low["ostiaFrames"][0]["mldsa87Gas"] = 57_264
+        self.assertEqual(reader_rules(low), ["the ML-DSA-65 verifier's gas is below its cost", "the ML-DSA-87 verifier's gas is below its cost"])
+        # a release's verifier gas under today's prices, with no list: below the cost
+        flat = diff.config_fields({"mldsa": 1000, "mldsa87": 2000, "frames": 3000}, {**diff.prices_of(None), "mldsa65Gas": 37_700, "mldsa87Gas": 57_300})
+        self.assertEqual(len(reader_rules(flat)), 2)
+        self.assertEqual(reader_rules({"ostiaMlDsa": good["ostiaMlDsa"]}), ["a price list needs a rule set"])
+
+    def test_the_config_command_prints_the_fields(self):
+        import contextlib
+        import io
+        import argparse
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            diff.config_cmd(argparse.Namespace(prices=str(RELEASE_PRICES), mldsa=1000, mldsa87=3000, frames=3000))
+        self.assertEqual(json.loads(out.getvalue()), diff.config_fields(RELEASE_TIMES, diff.prices_of(RELEASE_PRICES)))
+
+
+class ReleasePlanTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.corpus = fake_corpus(Path(self.tmp.name), times=RELEASE_TIMES)
+        self.blocks = diff.plan(self.corpus, 2, True)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    @staticmethod
+    def probes(block):
+        return [(x["addr"], x.get("valid")) for x in block["txs"] if x.get("stock") == "probe"]
+
+    def test_the_times_rise_and_the_blocks_before_t_are_before_it(self):
+        times = [b["time"] for b in self.blocks]
+        self.assertEqual(times, sorted(set(times)))
+        t = RELEASE_TIMES["frames"]
+        before = [b for b in self.blocks if b["time"] < t]
+        self.assertEqual([b["id"] for b in before], ["stock-pre-1", "stock-pre-2", "mldsa-12-13", "mldsa-before-t", "frames-before-t"])
+        self.assertTrue(all(b["time"] >= t for b in self.blocks if b not in before))
+        self.assertFalse(any(b["phase"] == "mldsa87" for b in self.blocks), "ML-DSA-87 starts at T: no block between its time and the rule set's")
+
+    def test_0x12_and_0x13_are_called_in_a_block_before_t_and_in_a_block_from_it(self):
+        by_id = {b["id"]: b for b in self.blocks}
+        for id_ in ("mldsa-before-t", "ci-01-first-send"):
+            calls = self.probes(by_id[id_])
+            self.assertIn((0x12, True), calls, id_)
+            self.assertIn((0x13, True), calls, id_)
+        at_t = by_id["ci-01-first-send"]
+        self.assertEqual(at_t["time"], RELEASE_TIMES["frames"], "the block at T")
+        self.assertEqual(at_t["mode"], "list")
+
+    def test_0x14_is_a_plain_account_until_t_and_answers_from_it(self):
+        t = RELEASE_TIMES["frames"]
+        by_id = {b["id"]: b for b in self.blocks}
+        # the known answers of 0x14, valid and invalid, are in the block at T
+        calls = self.probes(by_id["ci-01-first-send"])
+        self.assertIn((0x14, True), calls)
+        self.assertIn((0x14, False), calls)
+        # before T the calls are to a plain account (the chain does not serve 0x14 yet): the plan only checks that it does not answer then
+        for b in self.blocks:
+            if b["time"] < t and b["class"] != "ci":
+                self.assertTrue(all(a != 0x14 or v in (None, True) for a, v in self.probes(b)))
+        self.assertTrue(any(a == 0x14 for b in self.blocks if b["time"] < t for a, _ in self.probes(b)))
+        # direct calls to 0x14 in the blocks of the load run come from T
+        self.assertTrue(all(b["time"] >= t for b in self.blocks if b["class"] == "call14"))
+
+    def test_the_flat_plan_is_the_one_of_before(self):
+        with tempfile.TemporaryDirectory() as d:
+            flat = diff.plan(fake_corpus(Path(d)), 2, True)
+        self.assertEqual([b["id"] for b in flat][:6], ["stock-pre-1", "stock-pre-2", "mldsa-12-13", "mldsa-before-87", "mldsa-at-87", "frames-before-t"])
+        self.assertEqual(self.probes(next(b for b in flat if b["id"] == "ci-01-first-send")), [])
+
+    def test_the_vectors_have_a_known_answer_of_each_address_valid_and_invalid(self):
+        vectors = json.loads((ROOT / "guest" / "mldsa" / "vectors" / "mldsa.json").read_text())
+        for addr in ("0x12", "0x13", "0x14"):
+            for valid in (True, False):
+                self.assertTrue(diff.known_answer(vectors, addr, valid)["input"])
+
+
 class PinsTest(unittest.TestCase):
     TEXT = "# a comment\nCHAIN_ID=770101\nGAS_CAP=30000000\nRETH_VERSION=2.11.0\nRETH_IMAGE=old@sha256:abc\nRETH_IMAGE_ID=sha256:def\n"
 
@@ -345,12 +527,12 @@ class PinsTest(unittest.TestCase):
 
 
 class RealGenesisTest(unittest.TestCase):
-    def make(self, config, frames_time):
+    def make(self, config, frames_time, prices=None):
         import argparse
         with tempfile.TemporaryDirectory() as d:
             g = Path(d) / "genesis.json"
             g.write_text(json.dumps({"config": config, "alloc": {}}))
-            diff.real_genesis(argparse.Namespace(genesis=str(g), out=d, prices=None, frames_time=frames_time))
+            diff.real_genesis(argparse.Namespace(genesis=str(g), out=d, prices=prices, frames_time=frames_time))
             return [json.loads((Path(d) / n / "genesis.json").read_text())["config"] for n in ("real-before-t", "real-from-t")]
 
     def test_a_chain_with_ostia_mldsa_runs_under_its_own_config_and_under_one_with_the_rule_set_started(self):
@@ -374,6 +556,32 @@ class RealGenesisTest(unittest.TestCase):
             self.make({"chainId": 1, "ostiaMlDsa": {"time": 100}}, 50)
         with self.assertRaises(AssertionError):
             self.make({"chainId": 1}, 150)
+
+    COPY = {"chainId": 1, "ostiaMlDsa": {"time": 100, "base44": 39_168, "base65": 65_720, "perWord": 42, "time87": 120, "base87": 112_000}}
+
+    def test_a_release_file_gives_the_from_t_config_the_release_shape_and_keeps_the_copys_prices_before_it(self):
+        before, after = self.make(self.COPY, 150, str(RELEASE_PRICES))
+        self.assertEqual(before, self.COPY)       # the chain's own config is the copy's, whatever the file says
+        m = after["ostiaMlDsa"]
+        self.assertEqual((m["base44"], m["base65"], m["perWord"], m["base87"], m["time"]), (39_168, 65_720, 42, 112_000, 100))    # the copy's own prices stay the first entry
+        self.assertEqual(m["prices"], [{"time": 150, "base44": 23_906, "base65": 37_287, "base87": 56_743, "perWord": 6}])
+        self.assertEqual(m["time87"], 150)         # at the rule set's time, as the reader needs
+        self.assertEqual(after["ostiaFrames"], [{"rev": 1, "time": 150, "mldsa65Gas": 37_700, "mldsa87Gas": 57_300}])
+        self.assertEqual({m["prices"][0]["time"], m["time87"], after["ostiaFrames"][0]["time"]}, {150})
+        self.assertEqual(reader_rules(after), [], "the verifier gas is not below the cost at the prices in force, so the reader takes the config")
+
+    def test_the_same_chain_under_todays_file_is_as_it_was(self):
+        before, after = self.make(self.COPY, 150)
+        self.assertNotIn("prices", after["ostiaMlDsa"])
+        self.assertEqual(after["ostiaMlDsa"]["time87"], 120)
+        self.assertEqual(after["ostiaFrames"][0]["mldsa65Gas"], 66_200)
+        self.assertEqual(reader_rules(after), [])
+
+    def test_the_release_shape_without_a_rule_set_after_the_chains_start_or_over_a_list_is_refused(self):
+        with self.assertRaises(AssertionError):
+            self.make(self.COPY, 100, str(RELEASE_PRICES))      # the list starts after ostiaMlDsa's own time
+        with self.assertRaises(AssertionError):
+            self.make({**self.COPY, "ostiaMlDsa": {**self.COPY["ostiaMlDsa"], "prices": [{"time": 130, "base44": 1, "base65": 1, "base87": 1, "perWord": 1}]}}, 150, str(RELEASE_PRICES))
 
     def test_fetch_reads_only_from_this_machine(self):
         import argparse

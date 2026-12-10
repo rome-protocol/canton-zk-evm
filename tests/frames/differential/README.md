@@ -9,7 +9,7 @@ block, that they agree, and records what a block costs in the zkVM.
 | The driver: genesis, the blocks on a node, the check, the cut, the report | `diff.py` (`test_diff.py` tests the parts that need no node) |
 | The run on the build machine | `run.sh` |
 | The proofs of the blocks (a GPU machine) | `prove.sh` |
-| The prices of the run | `prices.json` |
+| The prices of the run | `prices.json` (today's), `prices-release.json` (the release's shape) |
 | The flags of the node the run starts | `static.sh` |
 | The dry run at today's prices, at a gas limit of 30 M | `RESULTS-dry-run-2026-12-10.md` |
 | The dry run at today's prices, at TestNet's gas limit of 60 M | `RESULTS-dry-run-60M-2026-12-10.md` |
@@ -61,8 +61,18 @@ block is cut back to the longest prefix that fits, each try a block of exactly t
 after each candidate is built and checked like any other. A candidate that is within the real budget is cut under a lowered one (`--cut-control`) and is marked as that control in the record: it shows the cut
 where no block is over.
 
-**Prices.** `prices.json` has today's ML-DSA settings (`ostiaMlDsa`'s `base44`, `base65`, `perWord`, `base87`, an `ostiaFrames` entry's `mldsa65Gas`, `mldsa87Gas`). The corpus's proof frames' limits and the
-genesis follow them. The final load run uses the release prices from the ML-DSA price slice: `FRAMES_PRICES=<file of the same shape> tests/frames/differential/run.sh synthetic OUT`. Nothing else changes.
+**Prices.** A prices file has two shapes.
+
+- Today's (`prices.json`, the default): the live ML-DSA settings (`ostiaMlDsa`'s `base44`, `base65`, `perWord`, `base87`, an `ostiaFrames` entry's `mldsa65Gas`, `mldsa87Gas`). The chain has them from genesis, `0x12` and `0x13`
+  start at 1,000, `0x14` at 2,000 and the rule set at 3,000.
+- The release's (`prices-release.json`): the same keys, which are the first entry (today's prices), and a list `prices` of one entry without a time, the prices from the release (23,906 / 37,287 / 56,743, 6 per word),
+  with `mldsa65Gas` and `mldsa87Gas` the verifiers' gas from then (37,700 and 57,300). The config the run writes is the one the reader of the node and the guest takes: the list's time, `time87` and the rule set's time are one number
+  (3,000), so `0x14` is a plain account until then, the blocks before it are at today's prices, and the blocks from it at the release's. The plan follows: `0x12` and `0x13` are called in a block before 3,000
+  (`mldsa-12-13`, `mldsa-before-t`) and in the first block from it (`ci-01-first-send`, the block at the price change, with the known answers of `0x12`, `0x13` and `0x14` beside the first frame
+  transaction); the corpus's executor prices its blocks by the same schedule (`node/tests/frames_corpus.rs` reads the config `diff.py config` writes with the reader itself).
+
+The corpus's proof frames' limits and the genesis follow the file. The final load run uses the release's: `FRAMES_PRICES=tests/frames/differential/prices-release.json tests/frames/differential/run.sh synthetic OUT`. Another
+release's prices are another file of that shape.
 
 **Proving every block** needs a GPU machine, which this folder does not create or touch. `diff.py check` writes `OUT/prove/` (each block's input, `index.tsv`, the SHA-256 of the ELF); on a machine with the
 prover installed and started (`prover/install.sh`, `prover/start.sh`) the one command is
@@ -82,8 +92,13 @@ used, its `genesis.json` and its `reth-data`; the scratch node gets a `jwt.hex` 
 started at `FRAMES_REAL_FRAMES_TIME` (`diff.py real-genesis`), so that the blocks of types 0 to 4 are shown to run the same in the guest that has frame transactions. Each config checks a copy of the exported blocks of its own (`diff.py check
 --blocks-from`), so that the input files of one config are not the other's.
 
+With a prices file of the release's shape (`FRAMES_PRICES=.../prices-release.json`) the from-T config keeps the copy's own `ostiaMlDsa` prices as the first entry, has the list at `FRAMES_REAL_FRAMES_TIME` with the release's
+prices, `time87` at that time (the reader's rule), and the file's verifier gas (37,700 and 57,300). Under this config a copied block at or after that time that calls `0x12`, `0x13` or `0x14` is priced at the release's prices and
+does not match the chain's header, and a copied block before it that calls `0x14` on a chain where `0x14` is live is a call to a plain account, which does not match either. Such a range is checked with the time set after it,
+and the blocks that call `0x14` under `real-before-t`, the chain's own config.
+
 ## Not here
 
 - The Lean specification's run over the same frame transactions (item 6 of the design, last sentence) is out: the Lean work is paused until the build-out is done.
-- The final load run, which uses the release prices, follows the ML-DSA price slice. At today's prices the ML-DSA blocks are within the allowance at a gas limit of 30 M only; see the two records.
+- The final load run (a full run at the release's prices, `prices-release.json`) is made once the release's values are final; the short run at this shape is recorded in `RESULTS-release-shape-2026-12-10.md`. At today's prices the ML-DSA blocks are within the allowance at a gas limit of 30 M only; see the two records.
 - Every block proven needs the GPU run above.

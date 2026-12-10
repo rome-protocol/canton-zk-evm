@@ -11,7 +11,7 @@
 #   OSTIA_NODE_IMAGE   the node image: under test (synthetic), or the one that runs the copy (real; default: the pinned one): a local tag or a digest
 #   FRAMES_KEEP_STATE  1: the synthetic run leaves its state folder (a chain to read with `real`)
 #   FRAMES_GAS_LIMIT   the block gas limit of the run (default 60000000, TestNet's): the corpus, the genesis, the node's gas cap (GAS_CAP of the run's copy of PINS) and the 0x14 blocks follow it
-#   FRAMES_PRICES      a prices file (default: prices.json here, today's); the final load run names the release prices
+#   FRAMES_PRICES      a prices file (default: prices.json here, today's; prices-release.json is the release's shape); the final load run names the release prices
 #   FRAMES_LOAD_BLOCKS blocks of each load class (default 25), FRAMES_GEN_BLOCKS generated blocks (20), FRAMES_CALL14_BLOCKS blocks of direct calls to 0x14 (25)
 #   FRAMES_CUT=1       end the run with the pre-check's blocks (default 1); FRAMES_CUT_CONTROL=1 also cuts a candidate that is within the real budget, under a lowered one (default 1)
 #   PYTHON             a Python with eth-account and websockets (demo/requirements.txt)
