@@ -30,7 +30,7 @@ The allowance of the pre-check's budget is 28.85 G of cost for a block (a predic
 
 Every full block of the four groups is over the allowance, so the pre-check cuts every one of them. The ML-DSA sends cost what they did at today's prices: a send's gas is bound by the calldata floor, not by the verifier, so the
 release's lower prices do not put more sends in a block, and a full block of them is 12 to 22 per cent over the allowance. A direct call to `0x14` is priced at about half of today's gas, so a block holds twice the calls
-as before (four, at the per-transaction cap of 16,777,216 gas), and costs 155.66 G.
+as before (four from one sender: three at the per-transaction cap of 16,777,216 gas and a fourth of 9,711,178 gas that takes what is left of the block), and costs 155.66 G.
 
 The `call14` figure of 2,634.6 units for each gas is 1.3 per cent under 2,669.6 units for each gas, the ceiling the prices of the ML-DSA precompiles are set from (the highest cost for each gas among the precompiles the design names): it is close to
 the ceiling and under it.
@@ -48,8 +48,10 @@ is built and checked like any other. The target of the base fee is half the limi
 | `cut14` | 4 | 0 | 0 | 0 | 0.77 G | 1.3 | -12.50% | 1 send, agrees |
 
 - At 60 M a cut ML-DSA block still holds well over the target (1.63 to 1.77 times), so the base fee keeps rising after a cut, by 7.8 to 9.7 per cent a block; the cut does not give the fee a downward step.
-- Each of the four `0x14` candidates is a call of 16.7 M gas that is over the budget by itself (about 39 G of cost each, against 28.85 G), so the pre-check convicts each one and the cut block is empty: 0 gas,
-  under the target, the base fee falls by 12.5 per cent. A call to `0x14` is only within the budget when it holds at most about 10.9 M of gas (28.85 G / 2,634.6 units for each gas).
+- The four `0x14` candidates are four calls from one sender with consecutive nonces 58 to 61. Their gas limits are 16,777,216 three times and 9,711,178 for the last (the plan gives the last call what is left of the block).
+  The first call alone costs about 44 G (44.19 G, 284.9 M steps, a predicted 175.8 s) at about 16.5 M gas, which is over the budget by itself (28.85 G), so the pre-check convicts it on cost; the other three are held back as that sender's
+  later transactions (kept 0, convicted 1, waiting 3), and the cut block is empty: 0 gas, under the target, the base fee falls by 12.5 per cent. The fourth call (about 9.5 M gas) would fit the budget by itself. A call to `0x14` is only
+  within the budget when it holds at most about 10.9 M of gas (28.85 G / 2,634.6 units for each gas).
 - The chain goes on after every cut: the block after each cut is built by the node and agrees in both engines.
 
 ## The proof run
