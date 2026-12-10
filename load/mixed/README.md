@@ -148,6 +148,19 @@ Everything goes to the public RPC like any user, under its limit of 300 calls a 
 
 The hour that was run, and what it measured, is in [`RESULTS-2026-10-24.md`](RESULTS-2026-10-24.md).
 
+### An ML-DSA ramp
+
+Two more kinds of action, `mldsa65` and `mldsa87`, send type `0x06` (frame) transactions from ML-DSA-65 and ML-DSA-87 frame accounts, so a ramp can measure ML-DSA traffic on one prover. A send is a proof frame carrying the claim for the protocol verifier (`0x7713` for -65, `0x7714` for -87), a VERIFY frame that approves, and a SENDER frame that moves 1 wei to one of the test wallets; the proof signs the transaction's signature hash (the same shape as `Kind::Value` of `node/tests/frames_corpus.rs`, which the final load runs of `tests/frames/differential/` are made of, with a transfer in place of the counter call). `scripts/frame-tx.mjs` writes the bytes and the hashes and `node --test scripts/frame-tx.test.mjs` replays the core crate's vector file against it; `scripts/mldsa.mjs` makes the keys, the account addresses and the send.
+
+Both kinds are off: their weights in `mix.weights` are 0 and `mix.mldsa.walletsPerKind` is 0, so a mix that does not name them is drawn exactly as before (`node --test scripts/mix.test.mjs`). To run an ML-DSA ramp:
+
+1. In `config.json` set `mix.mldsa.walletsPerKind` (the accounts of each kind; each sends one transaction after another, so give a ramp as many as it has transactions in flight, 50 or more), `mix.mldsa.tromeEach` (what each account is funded with: a send costs its gas at the chain's price, so size it for the run) and `mix.mldsa.proofLimit` (the proof frame's gas limit: the verifier's gas of the chain's rule set, 37,700 and 57,300 at the frame transaction release, and 100 more for the entry). Set the weights: `"mldsa65": 1, "mldsa87": 1` and every other weight to 0 for an ML-DSA-only run, or any mix of them with the rest.
+2. `./run.sh load seed`. Besides the 200 wallets it deploys the CREATE2 factory of `accounts/frames/Create2Factory.yul` once, makes a key per ML-DSA wallet (`$RUN_DIR/keys/mldsa.json`, 0600, never printed), funds each account's address and makes the account through the factory (the keys and the accounts are kept for later runs; the account's code refuses a plain transfer, so it is funded first). `run.sh` mounts `accounts/test/vectors/` read-only for the creation code.
+3. `./run.sh load calibrate` sends one of each kind that has wallets and records its gas in `calibrate.json` like the others.
+4. Drive the run with the rate file as above (`LOAD_RATE_FILE`), or with the phases. `./run.sh load report <name>` counts the two kinds with the others (the table by kind, the gas by kind, the outcome classes).
+
+`e2e/mldsa-e2e.sh OUT` checks the whole path on the build machine against a scratch node (started only through `network/reth/launch.sh`, discovery off, with the frame transaction release in the genesis at time 1): it seeds a few wallets of each kind, sends 20 of each kind, and requires every receipt to show every frame succeeded and the explorer's reader (`explorer/server/frame-tx.ts`) to accept each transaction.
+
 ## An example run
 
 On Ostia DevNet (chain 770101), 24 October 2026. The deployer account is `0x5156D75f11D49990ae94Df0C92aFb7288be9FcBe`. It was funded with 20,000 tROME in one transfer, [`0x8f0926d20c71ff7f7be6a430f3e21da6b29dc3dd7f610257d21c179f8ac5ae58`](https://ostia.devnet.romeprotocol.xyz/tx/0x8f0926d20c71ff7f7be6a430f3e21da6b29dc3dd7f610257d21c179f8ac5ae58), sent from the faucet's account by Rome on the machine that runs the chain's services (the faucet service itself gives 1 tROME a day); the transfer went through the public RPC.

@@ -47,6 +47,7 @@ fi
 
 node_c() { docker run --rm ${LOAD_DOCKER_NETWORK:+--network "$LOAD_DOCKER_NETWORK"} --user "$UIDGID" -e HOME=/w/.home -e npm_config_cache=/w/.npm-cache -e RUN_DIR=/run-dir -e "RPC=$RPC" ${REDSTONE_WAIT_MIN:+-e REDSTONE_WAIT_MIN} ${ALLOW_PARTIAL:+-e ALLOW_PARTIAL} ${RESUBMIT_PARTIAL:+-e RESUBMIT_PARTIAL} ${LOAD_PHASES:+-e LOAD_PHASES} \
   ${RATE_IN:+-e "LOAD_RATE_FILE=$RATE_IN"} ${LOAD_MAX_MINUTES:+-e LOAD_MAX_MINUTES} ${LOAD_TIP_WEI:+-e LOAD_TIP_WEI} ${LOAD_RPC_PER_MIN:+-e LOAD_RPC_PER_MIN} ${LOAD_MAX_INFLIGHT:+-e LOAD_MAX_INFLIGHT} \
+  -e FRAME_ACCOUNT_VECTORS=/frame-account-vectors/frame-account.json -v "$ROOT/accounts/test/vectors:/frame-account-vectors:ro" \
   ${RATE_MOUNT:+-v "$RATE_MOUNT"} -v "$HERE:/w" -v "$RUN_DIR:/run-dir" -w /w "$EXPLORER_NODE_IMAGE" "$@"; }
 forge_c() { docker run --rm ${LOAD_DOCKER_NETWORK:+--network "$LOAD_DOCKER_NETWORK"} --user "$UIDGID" -e HOME=/w/.home -e FOUNDRY_PROFILE="${PROFILE:-default}" -v "$HERE:/w" -w /w --entrypoint forge "$FOUNDRY_IMAGE" "$@"; }
 

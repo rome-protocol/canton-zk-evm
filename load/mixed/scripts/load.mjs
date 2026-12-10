@@ -13,6 +13,9 @@ import { readRateFile, RATE_FILE_POLL_MS } from "./rate-file.mjs";
 import { Ledger, QuoteBook, RefillBudget, WrappedBooks, emptyRefillStats, refillCycle, refillGate, refillLine, planTopUp, refillEvents, pickWallet, readAllOnce, wtAllowed, wtDelta } from "./refill.mjs";
 import { classify, emptyTally, tallyLine, passes, reasonFromError, reasonFinder } from "./classify.mjs";
 import { rpc, rpcBatch, left, used, stats as rpcStats, setBudget, sleep, UA } from "./load-rpc.mjs";
+import { kindPicker } from "./mix.mjs";
+import { KINDS as MLDSA_KINDS, accountOf, frameSend, sendGas } from "./mldsa.mjs";
+import { mldsaKeysOf, seedMldsa } from "./mldsa-seed.mjs";
 
 const mode = process.argv[2];
 const M = cfg.mix;
@@ -62,6 +65,7 @@ if (mode === "seed") {
     });
     txs.push({ first: names[i], count: part.length, tx: state.steps[`seed-${i}`].tx, block: state.steps[`seed-${i}`].block });
   }
+  if (M.mldsa.walletsPerKind > 0) await seedMldsa(d, M);
   state.load = { wallets: n, seeded: txs, each: s };
   save();
   writeFileSync(`${RUN}/seed.json`, JSON.stringify(state.load, null, 2) + "\n");
@@ -72,6 +76,14 @@ if (mode === "seed") {
 // ---------------------------------------------------------------- shared by calibrate and run
 const W = wallets([...names, ...HOLDERS, "unverified"]);
 const pool = names.map((n) => W[n]);
+// ML-DSA wallets (mix.mldsa): each is its frame account's address and its key; they send type 0x06 transactions and are not topped up
+const mldsaPool = Object.fromEntries(MLDSA_KINDS.map((k) => [k, []]));
+if (M.mldsa.walletsPerKind > 0) {
+  if (!state.mldsa?.factory) throw new Error("the ML-DSA wallets are not seeded: run seed first");
+  for (const key of Object.values(mldsaKeysOf(M))) mldsaPool[key.kind].push({ address: accountOf(state.mldsa.factory, key), key });
+}
+const mldsaAll = MLDSA_KINDS.flatMap((k) => mldsaPool[k]);
+for (const k of MLDSA_KINDS) if (M.weights[k] > 0 && !mldsaPool[k].length) throw new Error(`mix.weights.${k} is above 0 but mix.mldsa.walletsPerKind is 0`);
 const holders = HOLDERS.map((n) => W[n]);
 function wallets_addr(n) { return W[n].address; }
 const A = {
@@ -246,6 +258,8 @@ function plan(kind, w) {
       else { approval(w, A.tUSD, A.router, out); tx({ to: A.router, data: F.router.encodeFunctionData("swapExactTokensForTokens", [U(20), E("999999"), [A.tUSD, A.tETH], w.address, deadline()]), gas: G.revert, sub: "swap: output below the minimum", expectRevert: true }); }
       break;
     }
+    case "mldsa65": case "mldsa87": // a value send from a frame account: the proof frame, the VERIFY frame and a SENDER frame
+      tx({ to: other(w).address, value: 1n, gas: sendGas(M.mldsa.proofLimit[kind]) }); break;
     default: throw new Error("unknown kind " + kind);
   }
   return out;
@@ -278,6 +292,7 @@ const findReason = reasonFinder(async (r) => {
 const reasonJobs = [];
 
 function signed(w, spec, nonce) {
+  if (w.key) return frameSend({ chainId: cfg.chainId, nonce, key: w.key, from: w.address, to: spec.to, value: spec.value, fees: feeSource.fees(), proofLimit: M.mldsa.proofLimit[spec.kind] });
   const t = ethers.Transaction.from({ type: 2, chainId: cfg.chainId, nonce, to: spec.to, data: spec.data, value: spec.value ?? 0n, gasLimit: spec.gas,
     ...feeSource.fees() });
   t.signature = w.signingKey.sign(t.unsignedHash);
@@ -351,7 +366,7 @@ if (mode === "calibrate") {
   EVENTS = null;
   await refreshFees();
   // fresh nonces, MPC keys, one prover set-up, one RedStone try
-  for (const w of [...pool.slice(0, 6), ...holders]) nonces.set(w.address, Number(await rpc("eth_getTransactionCount", [w.address, "pending"])));
+  for (const w of [...pool.slice(0, 6), ...holders, ...MLDSA_KINDS.flatMap((k) => mldsaPool[k].slice(0, 1))]) nonces.set(w.address, Number(await rpc("eth_getTransactionCount", [w.address, "pending"])));
   const { mpcKeys, proveTransfer } = await import("./merces-lib.mjs");
   const { pricePayload } = await import("./oracle.mjs");
   try { process.env.REDSTONE_WAIT_MIN = "0"; const p = await pricePayload(); payload = { hex: p.payload, at: Date.now() }; log("RedStone payload", p.bytes, "bytes"); } catch (e) { log("no RedStone payload:", e.message.slice(0, 100)); }
@@ -362,12 +377,12 @@ if (mode === "calibrate") {
   deposited.add(w.address);
   const result = {};
   const kinds = ["erc20Transfer", "erc20Approve", "wrap", "unwrap", "swapUsdToTrome", "swapTromeToUsd", "swapEthToUsd", "swapUsdToEth", "addLiquidity", "removeLiquidity",
-    "erc721Mint", "erc721Transfer", "erc1155Mint", "erc1155MintBatch", "erc1155Transfer", "erc1155BatchTransfer", "trexTransfer", "trexRefused", "vaultRecord", "mercesDeposit", "mercesTransfer", "revert"];
+    "erc721Mint", "erc721Transfer", "erc1155Mint", "erc1155MintBatch", "erc1155Transfer", "erc1155BatchTransfer", "trexTransfer", "trexRefused", "vaultRecord", "mercesDeposit", "mercesTransfer", "revert", ...MLDSA_KINDS.filter((k) => mldsaPool[k].length)];
   // wrap first so that the WtROME actions can run; mints first for the same reason
   const order = ["wrap", "erc721Mint", "erc1155Mint", "erc1155MintBatch", ...kinds.filter((k) => !["wrap", "erc721Mint", "erc1155Mint", "erc1155MintBatch"].includes(k))];
   for (const k of order) {
     for (let tries = 0; tries < 2; tries++) {
-      const w = k.startsWith("trex") ? holders[0] : pool[tries];
+      const w = k.startsWith("trex") ? holders[0] : MLDSA_KINDS.includes(k) ? mldsaPool[k][0] : pool[tries];
       if (k === "mercesTransfer") deposited.add(w.address);
       const specs = plan(k, w);
       if (!specs) { result[k] = "not possible yet"; continue; }
@@ -410,8 +425,9 @@ const rest = async (path) => {
 };
 
 // nonces of every sender, read once (200 wallets: the first minute's budget)
-for (let i = 0; i < pool.length + holders.length; i += 20) {
-  const part = [...pool, ...holders].slice(i, i + 20);
+const senders = [...pool, ...holders, ...mldsaAll];
+for (let i = 0; i < senders.length; i += 20) {
+  const part = senders.slice(i, i + 20);
   const res = await rpcBatch(part.map((w) => ["eth_getTransactionCount", [w.address, "pending"]]));
   part.forEach((w, j) => nonces.set(w.address, Number(res[j].result)));
 }
@@ -528,14 +544,13 @@ async function vaultRead() {
 // the mix
 const queue = [];
 let inflight = 0;
-const weights = Object.entries(M.weights);
-const totalW = weights.reduce((a, [, v]) => a + v, 0);
-const weighted = () => { let r = Math.random() * totalW; for (const [k, v] of weights) { if ((r -= v) < 0) return k; } return weights[0][0]; };
+const weighted = kindPicker(M.weights);
 const skipped = {};
 // a wallet sends only once its real balance has been read, and not while it is known low in what the action spends (until a top-up has gone out)
 const free = (list, kind) => pickWallet({ list, kind, busy, ledger, pick });
 const walletFor = (kind) => {
   if (kind.startsWith("trex")) return free(holders, kind);
+  if (MLDSA_KINDS.includes(kind)) return free(mldsaPool[kind], kind);
   if (kind === "mercesTransfer") { const l = pool.filter((w) => deposited.has(w.address)); return l.length ? free(l, kind) : null; }
   return free(pool, kind);
 };

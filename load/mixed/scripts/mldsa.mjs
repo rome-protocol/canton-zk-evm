@@ -1,0 +1,65 @@
+// ML-DSA frame sends for the load: a key and a frame account (accounts/frames/*.yul, made through Create2Factory.yul) per wallet, and the type 0x06 transaction that one of them sends.
+// A send is what the corpus of tests/frames/differential builds as a value send (node/tests/frames_corpus.rs): a proof frame with the claim for the protocol verifier (0x7713 for
+// ML-DSA-65, 0x7714 for ML-DSA-87), a VERIFY frame that approves, and a SENDER frame that moves a little value. The proof signs the transaction's signature hash (empty context).
+import { readFileSync, writeFileSync, existsSync, chmodSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { concat, getBytes, getCreate2Address, hexlify, keccak256, ZeroHash } from "ethers";
+import { ml_dsa65, ml_dsa87 } from "@noble/post-quantum/ml-dsa.js";
+import { MODE, encodeFrameTx, sigHash, txHash } from "./frame-tx.mjs";
+
+export const KINDS = ["mldsa65", "mldsa87"];
+const SIGNATURE_BYTES = { mldsa65: 3309, mldsa87: 4627 };
+const ALG = { mldsa65: ml_dsa65, mldsa87: ml_dsa87 };
+const VERIFIER = { mldsa65: "0x0000000000000000000000000000000000007713", mldsa87: "0x0000000000000000000000000000000000007714" };
+const VERIFY_LIMIT = 40_000n, SENDER_LIMIT = 100_000n;
+const OVERHEAD = 12_000n + 3n * 475n + 6_000n; // the transaction's base cost, its three frames and the one value move
+const VECTORS = process.env.FRAME_ACCOUNT_VECTORS || new URL("../../../accounts/test/vectors/frame-account.json", import.meta.url);
+
+/** The creation code of the CREATE2 factory (`which` "factory") or of a claim account ("mldsa65", "mldsa87"; its key hash goes after it). */
+export const initcode = (which) => JSON.parse(readFileSync(VECTORS, "utf8"))[which].initcode;
+
+/** The sum of a send's frame limits, given the proof frame's. */
+export const sendGas = (proofLimit) => Number(BigInt(proofLimit) + VERIFY_LIMIT + SENDER_LIMIT);
+
+/** The wallets' names for a kind: mldsa65-001, mldsa65-002, ... */
+export const namesOf = (kind, n) => Array.from({ length: n }, (_, i) => `${kind}-${String(i + 1).padStart(3, "0")}`);
+
+/** The ML-DSA keys of the named wallets, from `path` (seeds, 0600, never printed); with `create`, a wallet that has none gets a random seed. A wallet's kind is its name's prefix. */
+export function mldsaKeys(path, names, create = false) {
+  const seeds = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {};
+  let changed = false;
+  const keys = {};
+  for (const name of names) {
+    if (!seeds[name]) {
+      if (!create) throw new Error(`${name} has no key in ${path}: run seed first`);
+      seeds[name] = hexlify(randomBytes(32)); changed = true;
+    }
+    const kind = name.split("-")[0];
+    const pair = ALG[kind].keygen(getBytes(seeds[name]));
+    keys[name] = { name, kind, publicKey: pair.publicKey, signingKey: pair.secretKey, keyHash: keccak256(pair.publicKey) };
+  }
+  if (changed) { writeFileSync(path, JSON.stringify(seeds, null, 2), { mode: 0o600 }); chmodSync(path, 0o600); }
+  return keys;
+}
+
+/** What the factory is called with to make the wallet's frame account, and the address it gives it. */
+export const creationCode = (key) => concat([initcode(key.kind), key.keyHash]);
+export const accountOf = (factory, key) => getCreate2Address(factory, ZeroHash, keccak256(creationCode(key)));
+export const deployCall = (key) => concat([ZeroHash, creationCode(key)]);
+
+/**
+ * One send of the account `from` (the nonce is the account's own): `value` wei to `to`. `fees` is { maxFeePerGas, maxPriorityFeePerGas } per gas; the transaction's max fee is a total, so
+ * it is the per-gas figure times a bound on the gas the transaction may use (its frames' limits and the 40 gas a byte of data that the floor can charge).
+ * Returns { raw, hash, gas }, `gas` being the sum of the frames' limits.
+ */
+export function frameSend({ chainId, nonce, key, from, to, value, fees, proofLimit }) {
+  const proof = { mode: MODE.proof, flags: 0, target: VERIFIER[key.kind], execLimit: BigInt(proofLimit), data: "0x" };
+  const frames = [proof, { mode: MODE.verify, flags: 3, target: null, execLimit: VERIFY_LIMIT, data: "0x" }, { mode: MODE.sender, flags: 0, target: to, execLimit: SENDER_LIMIT, value, data: "0x" }];
+  const claim = concat([key.keyHash, ZeroHash]); // the claim's message word is zero: the proof covers the transaction's own signature hash
+  const gas = BigInt(sendGas(proofLimit));
+  const bytes = BigInt(64 + key.publicKey.length + SIGNATURE_BYTES[key.kind]);
+  const tx = { chainId: BigInt(chainId), nonce: BigInt(nonce), sender: from, frames, maxFee: fees.maxFeePerGas * (OVERHEAD + 40n * bytes + gas), maxPriorityFee: fees.maxPriorityFeePerGas };
+  proof.data = concat([claim, key.publicKey, new Uint8Array(SIGNATURE_BYTES[key.kind])]); // the signature hash holds the proof's length only: the signature goes in after it is signed
+  proof.data = concat([claim, key.publicKey, ALG[key.kind].sign(getBytes(sigHash(tx)), key.signingKey)]);
+  return { raw: encodeFrameTx(tx), hash: txHash(tx), gas };
+}
