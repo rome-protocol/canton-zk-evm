@@ -34,15 +34,13 @@ pub struct Active {
 pub struct FrameChain {
     /// `Some` while a frame transaction runs: the six instructions halt otherwise.
     pub active: Option<Box<Active>>,
-    /// True while a contract verifier runs in the pure context.
-    pub pure_ctx: bool,
     /// The addresses of the active precompiles: the only addresses a `STATICCALL` in the pure context may call.
     pub precompiles: Vec<Address>,
 }
 
 impl core::fmt::Debug for FrameChain {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("FrameChain").field("active", &self.active.is_some()).field("pure_ctx", &self.pure_ctx).finish()
+        f.debug_struct("FrameChain").field("active", &self.active.is_some()).finish()
     }
 }
 

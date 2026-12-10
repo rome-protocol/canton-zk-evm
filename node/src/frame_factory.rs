@@ -6,8 +6,13 @@
 
 use alloy_primitives::Address;
 use evm2::{
-    evm::precompile::PrecompileProvider,
-    Evm, Precompiles, SpecId,
+    evm::{
+        precompile::{PrecompileOutput, PrecompileProvider},
+        PrewarmSet,
+    },
+    interpreter::{GasTracker, Message},
+    precompiles::{MovePrecompileError, PrecompileId},
+    Evm, PrecompileError, Precompiles, SpecId,
 };
 use ostia_frames::MlDsaSchedule;
 use ostia_mldsa::Settings;
@@ -94,7 +99,41 @@ impl EvmFactory for FrameEvmFactory {
         let stock = CachedPrecompileProvider::new(Precompiles::<OstiaTypes>::base(spec), self.cache.clone(), spec, PrecompileCachePolicy::All, false);
         // The settings are read only for the addresses that are served; with none served they are never read.
         let settings = settings.unwrap_or(Settings { time: u64::MAX, base44: 0, base65: 0, per_word: 0, l87: None });
-        evm.set_precompiles(MlDsaPrecompiles { inner: stock, settings, served, verifiers: if verifiers { VERIFIERS.to_vec() } else { Vec::new() }, pure: false });
+        evm.set_precompiles(FramePrecompiles(MlDsaPrecompiles { inner: stock, settings, served, verifiers: if verifiers { VERIFIERS.to_vec() } else { Vec::new() }, pure: false }));
+    }
+}
+
+/// The precompiles of a block that holds frame transactions: `MlDsaPrecompiles`, with one change for an RPC state override (`movePrecompileToAddress`). A claim-only verifier
+/// address is not a precompile and a call to it halts in the callee, so a precompile moved onto it would never answer: the move is refused, as the other clients refuse it.
+/// The error is the one the trait has, a move of something that is not a precompile, naming the destination.
+pub(crate) struct FramePrecompiles(pub(crate) MlDsaPrecompiles<OstiaTypes>);
+
+impl PrecompileProvider<OstiaTypes> for FramePrecompiles {
+    fn addresses(&self) -> Vec<Address> {
+        self.0.addresses()
+    }
+
+    fn warm_addresses(&self, warm: &mut PrewarmSet) {
+        self.0.warm_addresses(warm)
+    }
+
+    fn precompile_ids(&self) -> Vec<(Address, PrecompileId)> {
+        self.0.precompile_ids()
+    }
+
+    fn contains(&self, address: &Address) -> bool {
+        self.0.contains(address)
+    }
+
+    fn move_precompiles(&mut self, moves: &[(Address, Address)]) -> Result<(), MovePrecompileError> {
+        if let Some((_, to)) = moves.iter().find(|(from, to)| from != to && self.0.verifiers.contains(to)) {
+            return Err(MovePrecompileError::NotAPrecompile(*to));
+        }
+        self.0.move_precompiles(moves)
+    }
+
+    fn execute(&mut self, evm: &mut Evm<'_, OstiaTypes>, message: &Message<OstiaTypes>, gas: &mut GasTracker) -> Option<Result<PrecompileOutput, PrecompileError>> {
+        self.0.execute(evm, message, gas)
     }
 }
 
