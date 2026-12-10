@@ -4,12 +4,13 @@
 # The differential run and the load run, on the build machine. See README.md.
 #
 #   tests/frames/differential/run.sh synthetic OUT    the corpus (the test account's CI cases, generated frame transactions, 100 load blocks and the pre-check's blocks) on the node image
-#   tests/frames/differential/run.sh real OUT         blocks of a scratch node that holds a copy of a chain's data (read-only calls): FRAMES_REAL_RPC (127.0.0.1), FRAMES_REAL_FROM,
-#                                                     FRAMES_REAL_TO, FRAMES_REAL_GENESIS (the genesis file of the chain) and FRAMES_REAL_FRAMES_TIME
+#   tests/frames/differential/run.sh real OUT         blocks of a scratch node that holds a copy of a chain's data (read-only calls): FRAMES_REAL_STATE (the copy: its genesis.json and its
+#                                                     reth-data are used, nothing else), FRAMES_REAL_FROM, FRAMES_REAL_TO and FRAMES_REAL_FRAMES_TIME
 #
 # Environment:
 #   OSTIA_NODE_IMAGE   the node image: under test (synthetic), or the one that runs the copy (real; default: the pinned one): a local tag or a digest
 #   FRAMES_KEEP_STATE  1: the synthetic run leaves its state folder (a chain to read with `real`)
+#   FRAMES_GAS_LIMIT   the block gas limit of the run (default 60000000, TestNet's): the corpus, the genesis, the node's gas cap (GAS_CAP of the run's copy of PINS) and the 0x14 blocks follow it
 #   FRAMES_PRICES      a prices file (default: prices.json here, today's); the final load run names the release prices
 #   FRAMES_LOAD_BLOCKS blocks of each load class (default 25), FRAMES_GEN_BLOCKS generated blocks (20), FRAMES_CALL14_BLOCKS blocks of direct calls to 0x14 (25)
 #   FRAMES_CUT=1       end the run with the pre-check's blocks (default 1); FRAMES_CUT_CONTROL=1 also cuts a candidate that is within the real budget, under a lowered one (default 1)
@@ -27,6 +28,8 @@ MODE=${1:?usage: run.sh synthetic|real OUT}
 OUT=$(mkdir -p "${2:?usage: run.sh synthetic|real OUT}" && cd "$2" && pwd)
 PY=${PYTHON:-python3}
 PRICES=${FRAMES_PRICES:-$HERE/prices.json}
+GAS_LIMIT=${FRAMES_GAS_LIMIT:-60000000}
+[[ $GAS_LIMIT =~ ^[1-9][0-9]*$ ]] || { echo "FAIL: FRAMES_GAS_LIMIT is a number, not '$GAS_LIMIT'" >&2; exit 1; }
 export ZISK_DIR=${ZISK_DIR:-$HOME/.zisk}
 export PATH=$ZISK_DIR/bin:$HOME/.cargo/bin:$PATH
 export LIBCRUX_DISABLE_SIMD128=1 LIBCRUX_DISABLE_SIMD256=1
@@ -66,8 +69,10 @@ prepare_repo() { # IMAGE
   mkdir -p "$WORK"
   cp -R "$ROOT/network" "$ROOT/gateway" "$WORK/"
   rm -rf "$WORK/gateway/tests"
-  sed -E "s|^RETH_IMAGE=.*|RETH_IMAGE=$1|" "$ROOT/PINS" > "$WORK/PINS"
+  # The node image under test and the gas cap of the run: launch.sh gives reth --builder.gaslimit and --rpc.gascap of GAS_CAP, which is the genesis's gas limit.
+  diffpy pins "$ROOT/PINS" --image "$1" --gas-limit "$GAS_LIMIT" > "$WORK/PINS"
   grep -q "^RETH_IMAGE=$1\$" "$WORK/PINS" || fail "could not put the image into PINS"
+  grep -q "^GAS_CAP=$GAS_LIMIT\$" "$WORK/PINS" || fail "could not put the gas cap into PINS"
 }
 cleanup() {
   local status=$?
@@ -83,9 +88,10 @@ case $MODE in
     : "${OSTIA_NODE_IMAGE:?set OSTIA_NODE_IMAGE to the node image to test}"
     LOAD=${FRAMES_LOAD_BLOCKS:-25}
     step "the corpus: the transactions and the accounts, made by the node's own tests"
-    ( cd "$ROOT/node" && FRAMES_PRICES=$PRICES FRAMES_CORPUS_OUT=$OUT/corpus FRAMES_LOAD_BLOCKS=$LOAD FRAMES_GEN_BLOCKS=${FRAMES_GEN_BLOCKS:-20} \
+    ( cd "$ROOT/node" && FRAMES_GAS_LIMIT=$GAS_LIMIT FRAMES_PRICES=$PRICES FRAMES_CORPUS_OUT=$OUT/corpus FRAMES_LOAD_BLOCKS=$LOAD FRAMES_GEN_BLOCKS=${FRAMES_GEN_BLOCKS:-20} \
         cargo test --release --locked --test frames_corpus write_corpus -- --ignored --nocapture 2>&1 | tail -n 3 )
     [ -s "$OUT/corpus/corpus.json" ] || fail "the corpus was not written"
+    [ "$(jq .gasLimit "$OUT/corpus/corpus.json")" = "$GAS_LIMIT" ] || fail "the corpus is not for the gas limit $GAS_LIMIT"
     step "the genesis"
     diffpy genesis "$OUT/chain" --corpus "$OUT/corpus" --prices "$PRICES"
     step "the guest ELF for that chain config"
@@ -122,15 +128,14 @@ case $MODE in
     echo "report: $OUT/REPORT.md; inputs for the prover: $OUT/prove (tests/frames/differential/prove.sh)"
     ;;
   real)
-    : "${FRAMES_REAL_STATE:?a copy of the state folder of the chain (genesis.json, jwt.hex, reth-data), never the live folder}" "${FRAMES_REAL_FROM:?first block}" "${FRAMES_REAL_TO:?last block}"
+    : "${FRAMES_REAL_STATE:?a copy of the state folder of the chain: its genesis.json and its reth-data (a new jwt.hex is made for the scratch node), never the live folder}" "${FRAMES_REAL_FROM:?first block}" "${FRAMES_REAL_TO:?last block}"
     : "${FRAMES_REAL_FRAMES_TIME:?the time the first rule set is taken to start at, for the second run}"
     IMAGE=${OSTIA_NODE_IMAGE:-$RETH_IMAGE}
-    STATE=$(cd "$FRAMES_REAL_STATE/.." && pwd)/$(basename "$FRAMES_REAL_STATE")
-    # The scratch node reads the copy in place: launch.sh looks for $STATE/reth.
+    COPY=$(cd "$FRAMES_REAL_STATE" && pwd)
+    # The scratch node's state folder, launch.sh's $STATE/reth: the copy's genesis.json and reth-data, and a jwt.hex generated now. The copy's own jwt.hex is not used.
     SCRATCH=$OUT/scratch
     rm -rf "$WORK" "$SCRATCH"
-    mkdir -p "$SCRATCH"
-    ln -s "$STATE" "$SCRATCH/reth"
+    diffpy scratch --state "$COPY" --out "$SCRATCH"
     STATE=$SCRATCH
     STOP_FLAG=--keep-data
     trap cleanup EXIT
@@ -144,11 +149,8 @@ case $MODE in
     for variant in real-before-t real-from-t; do
       step "the guest for $variant"
       build_elf "$OUT/$variant/genesis.json" "$OUT/$variant/guest.elf"
-      # Each variant checks the same exported blocks under its own chain config.
-      rm -rf "$OUT/$variant/blocks"
-      mkdir -p "$OUT/$variant/blocks"
-      for d in "$OUT"/blocks/*; do ln -s "$d" "$OUT/$variant/blocks/$(basename "$d")"; done
-      diffpy check --out "$OUT/$variant" --genesis "$OUT/$variant/genesis.json" --elf "$OUT/$variant/guest.elf" | tee "$OUT/$variant/check.log"
+      # Each variant checks the same exported blocks under its own chain config, in a copy of them of its own (the check writes each block's input beside it).
+      diffpy check --out "$OUT/$variant" --blocks-from "$OUT/blocks" --genesis "$OUT/$variant/genesis.json" --elf "$OUT/$variant/guest.elf" | tee "$OUT/$variant/check.log"
     done
     ;;
   *) fail "usage: run.sh synthetic|real OUT" ;;

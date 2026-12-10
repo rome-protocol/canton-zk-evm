@@ -104,16 +104,33 @@ class Call14Test(unittest.TestCase):
         self.assertLess(len(code), 24_576)      # EIP-170
         self.assertLess(len(code) - len(self.INPUT), 64)
 
+    def test_a_full_block_of_calls_is_as_many_transactions_as_the_cap_needs(self):
+        per, base = 113_000, 27_000
+        for limit, txs in ((30_000_000, 2), (60_000_000, 4)):
+            plan = diff.call14_plan(limit, per, base)
+            self.assertEqual(len(plan), txs, limit)
+            used = 0
+            for n, gas in plan:
+                needs = base + n * per
+                self.assertLessEqual(gas, diff.TX_GAS_CAP, "no transaction takes more than the cap")
+                self.assertGreaterEqual(gas, needs, "its limit covers the calls")
+                self.assertLessEqual(gas, limit - used - 1_000, "and fits what the block has left")
+                used += needs
+            self.assertLessEqual(used, int(limit * 0.995))
+            self.assertGreater(used, int(limit * 0.98), "the block is full")
+        # The last transaction's limit, the gas it needs and a margin, is over the cap when the calls fill the cap: it is cut to it.
+        self.assertTrue(all(gas <= diff.TX_GAS_CAP for _, gas in diff.call14_plan(60_000_000, 113_000, 27_000)))
+
     def test_how_many_calls_fit(self):
         self.assertEqual(diff.calls_for(16_000_000, 113_000, 27_000), 141)
         self.assertEqual(diff.calls_for(1_000, 113_000, 27_000), 0)
 
 
-def fake_corpus(directory: Path) -> dict:
+def fake_corpus(directory: Path, gas_limit: int = 60_000_000) -> dict:
     """A corpus of the shape the Rust test writes, with the blocks the plan reads and a few transactions each."""
     (directory / "blocks").mkdir(parents=True)
     ids = [("ci-01-first-send", "ci"), ("ci-02-self-paid", "ci"), ("ci-07-refused-cases", "ci"), ("gen-000", "gen"), ("load65-000", "load65"), ("load65-001", "load65"),
-           ("load87-000", "load87"), ("mixed-000", "mixed"), ("cut65-000", "cut65"), ("cutmixed-000", "cutmixed"), ("after-cut-000", "after")]
+           ("load87-000", "load87"), ("mixed-000", "mixed"), ("cut65-000", "cut65"), ("cut87-000", "cut87"), ("cutmixed-000", "cutmixed"), ("after-cut-000", "after")]
     entries = []
     for id_, cls in ids:
         txs = [{"label": f"{id_}-{i}", "raw": f"0x06{i:02x}{len(id_):02x}", "hash": f"0x{i:064x}", "sender": f"0x{i:040x}", "included": True, "succeeds": True} for i in range(3)]
@@ -121,7 +138,7 @@ def fake_corpus(directory: Path) -> dict:
             txs[2]["included"] = False
         (directory / "blocks" / f"{id_}.json").write_text(json.dumps({"id": id_, "txs": txs}))
         entries.append({"id": id_, "class": cls, "mode": "list" if id_ == "ci-07-refused-cases" else "pool", "txs": 3, "file": f"blocks/{id_}.json"})
-    corpus = {"chainId": 770101, "gasLimit": 30_000_000, "times": {"mldsa": 1000, "mldsa87": 2000, "frames": 3000}, "alloc": {"aa" * 20: {"balance": "0x1"}}, "blocks": entries}
+    corpus = {"chainId": 770101, "gasLimit": gas_limit, "times": {"mldsa": 1000, "mldsa87": 2000, "frames": 3000}, "alloc": {"aa" * 20: {"balance": "0x1"}}, "blocks": entries}
     (directory / "corpus.json").write_text(json.dumps(corpus))
     return diff.load_corpus(directory)
 
@@ -161,8 +178,8 @@ class PlanTest(unittest.TestCase):
         ids = [b["id"] for b in blocks]
         self.assertEqual([i for i in ids if i.startswith("load65")], ["load65-000", "load65-001"])
         self.assertEqual(sum(1 for b in blocks if b["class"] == "call14"), 2)
-        # The cut blocks come last, in the builder's own call, and a block that shows the chain goes on follows the last of them.
-        self.assertEqual([b["id"] for b in blocks[-5:]], ["cut65-000", "cutmixed-000", "after-cut-000", "cut14-000", "after-cut14"])
+        # The cut blocks come last, in the builder's own call, and a block that shows the chain goes on follows each of them.
+        self.assertEqual([b["id"] for b in blocks[-8:]], ["cut65-000", "after-cut65-000", "cut87-000", "after-cut87-000", "cutmixed-000", "after-cut-000", "cut14-000", "after-cut14"])
         self.assertTrue(all(b["mode"] == "list" for b in blocks if b["class"].startswith("cut")))
         without = diff.plan(self.corpus, 2, False)
         self.assertFalse(any(b["class"].startswith("cut") or b["class"] == "after" for b in without))
@@ -219,6 +236,18 @@ class VerdictTest(unittest.TestCase):
         self.assertEqual(diff.production_verdict(steps, b), pc.STEPS)
         self.assertEqual(diff.production_verdict(pc.Verdict(pc.GUEST), b), pc.GUEST)
 
+    def test_a_run_over_the_emulators_timeout_is_a_time_verdict_whatever_it_costs(self):
+        b = pc.Budgets()
+        self.assertEqual(b.timeout, 40.0)
+        cheap = dict(steps=10, cost=1_000_000_000, predicted=b.predicted_seconds(1_000_000_000))
+        self.assertEqual(diff.production_verdict(pc.Verdict(pc.OK, seconds=39.9, **cheap), b), pc.OK)
+        self.assertEqual(diff.production_verdict(pc.Verdict(pc.OK, seconds=40.1, **cheap), b), pc.TIME)
+        # The time is the pre-check's first verdict: a block over the cost budget that also ran long was never measured by the pre-check.
+        over = dict(steps=10, cost=40_000_000_000, predicted=b.predicted_seconds(40_000_000_000))
+        self.assertEqual(diff.production_verdict(pc.Verdict(pc.COST, seconds=60.0, **over), b), pc.TIME)
+        self.assertEqual(diff.production_verdict(pc.Verdict(pc.COST, seconds=30.0, **over), b), pc.COST)
+        self.assertEqual(diff.production_verdict(pc.Verdict(pc.OK, **cheap), b), pc.OK)      # no wall time recorded
+
     def test_lowered_budgets_cut_a_block_the_real_ones_keep(self):
         b = pc.Budgets()
         predicted = b.predicted_seconds(10_000_000_000)
@@ -273,6 +302,7 @@ class GenesisTest(unittest.TestCase):
         corpus = {"chainId": 770101, "gasLimit": 30_000_000, "times": {"mldsa": 1000, "mldsa87": 2000, "frames": 3000}, "alloc": {"e5" + "00" * 19: {"balance": "0x1"}}}
         g = diff.make_genesis(base, corpus, {"ff" * 20: {"balance": "0x2"}}, diff.prices_of(None))
         self.assertIn("ostiaFrames", g["config"])
+        self.assertEqual(g["gasLimit"], hex(30_000_000))
         self.assertEqual(len(g["alloc"]), len(base["alloc"]) + 2)
         self.assertNotIn("ostiaMlDsa", base["config"])      # the base is not changed
         with self.assertRaises(AssertionError):
@@ -280,6 +310,38 @@ class GenesisTest(unittest.TestCase):
         clash = next(iter(base["alloc"]))
         with self.assertRaises(AssertionError):
             diff.make_genesis(base, corpus, {clash: {"balance": "0x1"}}, diff.prices_of(None))
+
+
+    def test_the_genesis_has_the_corpus_gas_limit_and_the_base_is_not_changed(self):
+        base = json.loads((ROOT / "network" / "genesis.json").read_text())
+        corpus = {"chainId": 770101, "gasLimit": 60_000_000, "times": {"mldsa": 1000, "mldsa87": 2000, "frames": 3000}, "alloc": {}}
+        g = diff.make_genesis(base, corpus, {}, diff.prices_of(None))
+        self.assertEqual(int(g["gasLimit"], 16), 60_000_000)
+        self.assertEqual(int(base["gasLimit"], 16), 30_000_000)
+        with self.assertRaises(AssertionError):
+            diff.make_genesis(base, dict(corpus, gasLimit=0), {}, diff.prices_of(None))
+
+
+class PinsTest(unittest.TestCase):
+    TEXT = "# a comment\nCHAIN_ID=770101\nGAS_CAP=30000000\nRETH_VERSION=2.11.0\nRETH_IMAGE=old@sha256:abc\nRETH_IMAGE_ID=sha256:def\n"
+
+    def test_the_image_and_the_gas_cap_are_put_in_and_nothing_else_moves(self):
+        out = diff.pins_text(self.TEXT, "ostia-node:test", 60_000_000)
+        self.assertIn("GAS_CAP=60000000\n", out)
+        self.assertIn("RETH_IMAGE=ostia-node:test\n", out)
+        self.assertIn("RETH_IMAGE_ID=sha256:def\n", out)      # another key that starts the same is left alone
+        self.assertEqual(set(out.splitlines()) ^ set(self.TEXT.splitlines()), {"GAS_CAP=30000000", "GAS_CAP=60000000", "RETH_IMAGE=old@sha256:abc", "RETH_IMAGE=ostia-node:test"})
+
+    def test_a_missing_or_doubled_line_is_an_error(self):
+        with self.assertRaises(AssertionError):
+            diff.pins_text("RETH_IMAGE=a\n", "b", 1)
+        with self.assertRaises(AssertionError):
+            diff.pins_text(self.TEXT + "GAS_CAP=1\n", "b", 1)
+
+    def test_the_real_pins_take_it_and_the_nodes_command_has_the_gas_cap_of_the_run(self):
+        out = diff.pins_text((ROOT / "PINS").read_text(), "ostia-node:test", 60_000_000)
+        self.assertEqual(sum(1 for line in out.splitlines() if line.startswith("GAS_CAP=")), 1)
+        self.assertIn("GAS_CAP=60000000", out.splitlines())
 
 
 class RealGenesisTest(unittest.TestCase):
@@ -348,6 +410,98 @@ class ReportTest(unittest.TestCase):
         self.assertIn("28.85 G", text)
         self.assertIn("962 units of cost for each gas", text)
         self.assertIn("12.00 / 13.00 / 14.00", text)
+
+
+class FeeTest(unittest.TestCase):
+    def test_the_fee_moves_by_an_eighth_of_the_distance_from_the_target(self):
+        self.assertAlmostEqual(diff.fee_change(60_000_000, 60_000_000), 0.125)
+        self.assertAlmostEqual(diff.fee_change(30_000_000, 60_000_000), 0.0)
+        self.assertAlmostEqual(diff.fee_change(0, 60_000_000), -0.125)
+        # A 0x14 block cut to fit holds about 21 M of a 60 M limit: under the target of 30 M, so the fee falls by 3.75 per cent.
+        self.assertAlmostEqual(diff.fee_change(21_000_000, 60_000_000), -0.0375)
+
+    def test_a_blocks_effect_is_the_next_blocks_base_fee_over_its_own(self):
+        recs = [{"number": 5, "baseFee": 1000}, {"number": 6, "baseFee": 1125}, {"number": 7, "baseFee": 1080}, {"number": 9, "baseFee": 900}]
+        diff.with_fee_effect(recs)
+        self.assertEqual([r.get("feeAfter") for r in recs], [12.5, -4.0, None, None])
+
+    def test_the_report_says_the_limit_the_allowance_per_gas_the_timeout_and_the_fee(self):
+        def rec(i, cls, gas, base, secs):
+            return {"id": f"{cls}-{i}", "class": cls, "number": i, "agree": True, "why": [], "txCount": 10, "gasUsed": gas, "gasLimit": 60_000_000, "baseFee": base, "cost": 20_000_000_000,
+                    "steps": 5_000_000, "predictedSeconds": 88.0, "unitsPerGas": 333.3, "verdict": "ok", "emuSeconds": secs}
+        recs = [rec(1, "load65", 59_000_000, 1000, 35.0), rec(2, "cut65", 21_000_000, 985, 20.0), rec(3, "after", 21_000, 960, 50.0)]
+        text = diff.report(recs, pc.Budgets())
+        self.assertIn("At a gas limit of 60 M that is 481 units of cost for each gas", text)
+        self.assertIn("1 of the 3 blocks ran longer than that", text)
+        self.assertIn("base fee after the block", text)
+        self.assertIn("0.70", text)      # the cut block's gas over the target
+
+
+class ScratchTest(unittest.TestCase):
+    def make_copy(self, d: Path) -> Path:
+        copy = d / "copy"
+        (copy / "reth-data" / "db").mkdir(parents=True)
+        (copy / "reth-data" / "db" / "mdbx.dat").write_text("data")
+        (copy / "genesis.json").write_text('{"config": {"chainId": 1}}')
+        (copy / "jwt.hex").write_text("ab" * 32 + "\n")
+        (copy / "funding.key").write_text("not for the scratch node")
+        return copy
+
+    def test_the_scratch_node_gets_the_genesis_and_the_data_and_a_new_jwt_of_its_own(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            copy = self.make_copy(d)
+            folder = diff.scratch_state(copy, d / "scratch")
+            self.assertEqual(sorted(p.name for p in folder.iterdir()), ["genesis.json", "jwt.hex", "reth-data"])
+            self.assertEqual((folder / "genesis.json").read_text(), (copy / "genesis.json").read_text())
+            self.assertEqual((folder / "reth-data").resolve(), (copy / "reth-data").resolve())
+            jwt = (folder / "jwt.hex").read_text().strip()
+            self.assertRegex(jwt, r"^[0-9a-f]{64}$")
+            self.assertNotEqual(jwt, "ab" * 32)
+            self.assertFalse((folder / "jwt.hex").is_symlink())
+            self.assertEqual((folder / "jwt.hex").stat().st_mode & 0o777, 0o600)
+            self.assertEqual((copy / "jwt.hex").read_text(), "ab" * 32 + "\n")      # the copy's own is untouched
+            # A second call makes another secret.
+            again = (diff.scratch_state(copy, d / "scratch") / "jwt.hex").read_text().strip()
+            self.assertNotEqual(again, jwt)
+
+    def test_the_copy_needs_no_jwt_but_needs_a_genesis_and_data(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            copy = self.make_copy(d)
+            (copy / "jwt.hex").unlink()
+            diff.scratch_state(copy, d / "a")
+            (copy / "genesis.json").unlink()
+            with self.assertRaises(SystemExit):
+                diff.scratch_state(copy, d / "b")
+
+
+class TwoConfigsTest(unittest.TestCase):
+    def test_a_check_copies_the_blocks_and_the_prove_folder_holds_copies(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            blocks = d / "shared" / "blocks"
+            (blocks / "000000001-real").mkdir(parents=True)
+            (blocks / "000000001-real" / "header.json").write_text("{}")
+            first, second = d / "first", d / "second"
+            diff.copy_blocks(blocks, first / "blocks")
+            diff.copy_blocks(blocks, second / "blocks")
+            for variant, content in ((first, b"input of the before-T config"), (second, b"input of the from-T config")):
+                (variant / "blocks" / "000000001-real" / "input.bin").write_bytes(content)
+            rec = {"dir": "000000001-real", "number": 1, "hash": "0x" + "00" * 32, "class": "real"}
+            elf = d / "guest.elf"
+            elf.write_bytes(b"elf")
+            diff.pack_prove(first, [rec], str(elf))
+            # The second variant's make-input rewrites its own block's input in place; the first one's proof input is as it was.
+            (second / "blocks" / "000000001-real" / "input.bin").write_bytes(b"x" * 5)
+            self.assertEqual((first / "prove" / "000000001-real.bin").read_bytes(), b"input of the before-T config")
+            self.assertEqual((first / "blocks" / "000000001-real" / "input.bin").read_bytes(), b"input of the before-T config")
+            self.assertNotEqual(os.stat(first / "blocks" / "000000001-real" / "input.bin").st_ino, os.stat(second / "blocks" / "000000001-real" / "input.bin").st_ino)
+            self.assertNotEqual(os.stat(first / "prove" / "000000001-real.bin").st_ino, os.stat(first / "blocks" / "000000001-real" / "input.bin").st_ino)
+            self.assertFalse((first / "blocks" / "000000001-real").is_symlink())
+            # What was copied is the block as it was exported, and the source stays.
+            self.assertEqual((blocks / "000000001-real" / "header.json").read_text(), "{}")
+            self.assertFalse((blocks / "000000001-real" / "input.bin").exists())
 
 
 if __name__ == "__main__":

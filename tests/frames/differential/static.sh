@@ -23,6 +23,18 @@ grep -E '^[[:space:]]*launch\(\)' "$HERE/run.sh" | grep -q 'check.sh' || fail "t
 # The pool-less cases need no extra flag of the node: the run uses launch.sh's own command line, with no fee cap (the fee of a transaction of the last blocks is far above reth's default).
 grep -q 'CZE_RETH_TXFEECAP=0' "$HERE/run.sh" || fail "run.sh does not lift the fee cap"
 
+# 1b. The usage header names only settings the script reads, and the real-block run neither links the copy of a chain's state in as the node's state folder (its jwt.hex would be the node's)
+# nor shares the exported blocks between its two chain configs.
+while read -r name; do
+  grep -v '^[[:space:]]*#' "$HERE/run.sh" | grep -q "$name" || fail "the usage header of run.sh names $name, which the script never reads"
+done < <(grep -E '^#' "$HERE/run.sh" | grep -oE 'FRAMES_[A-Z0-9_]+' | sort -u)
+if grep -v '^[[:space:]]*#' "$HERE/run.sh" | grep -nE 'ln -s'; then
+  fail "run.sh links a folder in: the scratch node's state folder is made by diff.py scratch (a new jwt.hex), and each chain config checks its own copy of the blocks"
+fi
+grep -v '^[[:space:]]*#' "$HERE/run.sh" | grep -q 'diffpy scratch' || fail "run.sh does not make the scratch node's state folder with diff.py scratch"
+[ "$(grep -v '^[[:space:]]*#' "$HERE/run.sh" | grep -c -- '--blocks-from')" = 1 ] || fail "run.sh must check each chain config on a copy of the blocks (--blocks-from)"
+grep -v '^[[:space:]]*#' "$HERE/run.sh" | grep -q 'diffpy pins' || fail "run.sh does not put the run's gas cap into its copy of PINS"
+
 # 2. The command launch.sh builds for that environment.
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -41,4 +53,14 @@ while read -r p; do
 done < <(grep -oE -- '-p [^ ]+' <<<"$out" | cut -d' ' -f2)
 ! grep -q -- ':30303' <<<"$out" || fail "the p2p port is published"
 grep -q -- '-p 127.0.0.1:18945:8545' <<<"$out" || fail "the HTTP port is not the one run.sh uses"
+# 3. The run's gas limit reaches the node: with a gas limit of 60,000,000 the run's copy of PINS (diff.py pins, as run.sh makes it) gives reth that gas cap for the builder and for the RPC.
+ROOT60="$WORK/root60"
+mkdir -p "$ROOT60"
+cp -R "$ROOT/network" "$ROOT60/network"
+python3 "$HERE/diff.py" pins "$ROOT/PINS" --image "$RETH_IMAGE" --gas-limit 60000000 > "$ROOT60/PINS"
+out60=$(PATH="$WORK/bin:$PATH" CZE_STATE_DIR="$WORK/state" CZE_PERSIST=1 CZE_RETH_TXFEECAP=0 RETH_CONTAINER=cze-reth-frames-diff RETH_HTTP_PORT=18945 RETH_WS_PORT=18946 RETH_ENGINE_PORT=18951 \
+  LAUNCH_DRY_RUN=1 "$ROOT60/network/reth/launch.sh")
+for f in "--builder.gaslimit 60000000" "--rpc.gascap 60000000" --disable-discovery "--max-outbound-peers 0" "--max-inbound-peers 0"; do
+  grep -q -- " $f " <<<"$out60 " || fail "the node's command at a gas limit of 60,000,000 lacks $f"
+done
 echo "static: ok"

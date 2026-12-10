@@ -39,7 +39,8 @@ use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
 const DEFAULT_PRICES: &str = include_str!("../../tests/frames/differential/prices.json");
 const ACCOUNT_VECTORS: &str = include_str!("../../accounts/test/vectors/frame-account.json");
 
-const GAS_LIMIT: u64 = 30_000_000;
+/// The block gas limit of the run unless `FRAMES_GAS_LIMIT` says another: TestNet's, 60,000,000 (the repository's own chain starts at 30,000,000).
+const DEFAULT_GAS_LIMIT: u64 = 60_000_000;
 /// The times of the corpus's chain: `0x12` and `0x13` from `T_MLDSA`, `0x14` from `T_87`, the frame rule set from `T_FRAMES`.
 const T_MLDSA: u64 = 1_000;
 const T_87: u64 = 2_000;
@@ -62,9 +63,10 @@ const FAR_DEADLINE: u64 = 1 << 40;
 
 // ---- the prices ----
 
-/// The ML-DSA prices of the chain: the keys of `ostiaMlDsa` and of an `ostiaFrames` entry.
+/// The settings of the run: the ML-DSA prices of the chain (the keys of `ostiaMlDsa` and of an `ostiaFrames` entry) and the block gas limit.
 #[derive(Clone, Copy, Debug)]
 struct Prices {
+    gas_limit: u64,
     base44: u64,
     base65: u64,
     per_word: u64,
@@ -80,7 +82,11 @@ fn prices() -> Prices {
     };
     let v: Value = serde_json::from_str(&text).expect("the prices file is JSON");
     let n = |k: &str| v[k].as_u64().unwrap_or_else(|| panic!("the prices file has no number {k}"));
-    Prices { base44: n("base44"), base65: n("base65"), per_word: n("perWord"), base87: n("base87"), mldsa65_gas: n("mldsa65Gas"), mldsa87_gas: n("mldsa87Gas") }
+    let gas_limit = match std::env::var("FRAMES_GAS_LIMIT") {
+        Ok(v) => v.parse().unwrap_or_else(|_| panic!("FRAMES_GAS_LIMIT is a number")),
+        Err(_) => DEFAULT_GAS_LIMIT,
+    };
+    Prices { gas_limit, base44: n("base44"), base65: n("base65"), per_word: n("perWord"), base87: n("base87"), mldsa65_gas: n("mldsa65Gas"), mldsa87_gas: n("mldsa87Gas") }
 }
 
 fn factory_for(p: &Prices) -> FrameEvmFactory {
@@ -578,13 +584,14 @@ impl Planner {
         let mut used = 0u64;
         let (mut next65, mut next87, mut next_sponsor) = (base, base, base);
         let mut i = 0usize;
-        let margin = GAS_LIMIT / 200;
+        let gas_limit = self.p.gas_limit;
+        let margin = gas_limit / 200;
         loop {
             // The next kind that fits in what is left; stop when none of the kinds does.
             let mut chosen = None;
             for j in 0..kinds.len() {
                 let (kind, level) = kinds[(i + j) % kinds.len()];
-                if used + self.est[&(kind, level)] + margin / 10 <= GAS_LIMIT - margin / 5 {
+                if used + self.est[&(kind, level)] + margin / 10 <= gas_limit - margin / 5 {
                     chosen = Some((kind, level, (i + j) % kinds.len()));
                     break;
                 }
@@ -770,7 +777,11 @@ impl Planner {
 }
 
 fn plan(load_blocks: usize, gen_blocks: usize) -> Planner {
-    let mut p = Planner::new(prices());
+    plan_with(prices(), load_blocks, gen_blocks)
+}
+
+fn plan_with(settings: Prices, load_blocks: usize, gen_blocks: usize) -> Planner {
+    let mut p = Planner::new(settings);
     p.ci();
     p.generated(gen_blocks);
     p.load(load_blocks);
@@ -793,11 +804,11 @@ fn executor_config(p: &Prices) -> OstiaEvmConfig {
     OstiaEvmConfig::new(Arc::new(spec), factory_for(p))
 }
 
-fn header(time: u64) -> Header {
+fn header(time: u64, gas_limit: u64) -> Header {
     Header {
         number: 1,
         timestamp: time,
-        gas_limit: GAS_LIMIT,
+        gas_limit,
         base_fee_per_gas: Some(BASE_FEE),
         beneficiary: COINBASE,
         parent_beacon_block_root: Some(B256::ZERO),
@@ -819,7 +830,7 @@ fn try_block(p: &Prices, world: &[(Address, AccountInfo)], txs: &[(Address, Vec<
         db.insert_account_info(a, i.clone());
     }
     let config = executor_config(p);
-    let header = header(T_FRAMES + 1_000);
+    let header = header(T_FRAMES + 1_000, p.gas_limit);
     let env = config.evm_env(&header).unwrap();
     let evm = config.evm_with_env(db, env);
     let ctx = EthBlockExecutionCtx {
@@ -905,7 +916,7 @@ fn corpus_files(pl: &Planner) -> (Value, Vec<(String, Value)>) {
     let main = json!({
         "about": "The corpus of the differential run and the load run, made by node/tests/frames_corpus.rs. Every transaction is a type 0x06 transaction of the test account; the node builds the blocks.",
         "chainId": CHAIN_ID,
-        "gasLimit": GAS_LIMIT,
+        "gasLimit": p.gas_limit,
         "times": { "mldsa": T_MLDSA, "mldsa87": T_87, "frames": T_FRAMES },
         "prices": { "base44": p.base44, "base65": p.base65, "perWord": p.per_word, "base87": p.base87, "mldsa65Gas": p.mldsa65_gas, "mldsa87Gas": p.mldsa87_gas },
         "apps": { "counter": hex_of(counter().as_slice()), "store": hex_of(store().as_slice()), "reverter": hex_of(reverter().as_slice()), "logger": hex_of(logger().as_slice()), "sink": hex_of(sink().as_slice()), "factory": hex_of(factory_addr().as_slice()) },
@@ -969,10 +980,11 @@ fn every_block_of_the_corpus_runs_in_the_nodes_executor_and_the_load_blocks_are_
                 assert!(statuses.iter().any(|s| *s != 1), "{} {}: a frame fails or is skipped, got {statuses:?}", b.id, item.label);
             }
         }
-        assert!(run.gas_used <= GAS_LIMIT, "{}: {} gas is over the limit", b.id, run.gas_used);
+        let limit = pl.p.gas_limit;
+        assert!(run.gas_used <= limit, "{}: {} gas is over the limit", b.id, run.gas_used);
         if matches!(b.class.as_str(), "load65" | "load87" | "mixed" | "cut65" | "cut87" | "cutmixed") {
             // The most one transaction costs is about 600,000, so a block that is filled is within 2 per cent of the limit.
-            assert!(run.gas_used >= GAS_LIMIT / 100 * 98, "{}: {} gas is not near the limit {}", b.id, run.gas_used, GAS_LIMIT);
+            assert!(run.gas_used >= limit / 100 * 98, "{}: {} gas is not near the limit {}", b.id, run.gas_used, limit);
         }
     }
     // The classes are all there, and the mixed blocks hold more than one kind and both levels.
@@ -983,6 +995,28 @@ fn every_block_of_the_corpus_runs_in_the_nodes_executor_and_the_load_blocks_are_
     let labels: std::collections::BTreeSet<&str> = mixed.items.iter().map(|i| i.label.split('-').next().unwrap()).collect();
     assert!(labels.len() >= 5, "{labels:?}");
     assert!(mixed.items.iter().any(|i| i.label.contains("-87-")) && mixed.items.iter().any(|i| i.label.contains("-65-")));
+}
+
+#[test]
+fn the_gas_limit_is_a_setting_of_the_run_and_the_blocks_follow_it() {
+    // TestNet's limit is the default; the repository's own chain starts at 30,000,000.
+    assert_eq!(DEFAULT_GAS_LIMIT, 60_000_000);
+    let mut sizes = Vec::new();
+    for limit in [30_000_000u64, 60_000_000] {
+        let pl = plan_with(Prices { gas_limit: limit, ..prices() }, 1, 1);
+        let (main, _) = corpus_files(&pl);
+        assert_eq!(main["gasLimit"].as_u64(), Some(limit), "the corpus names the limit it was made for");
+        for class in ["load65", "load87", "mixed", "cut65", "cut87", "cutmixed"] {
+            let b = pl.blocks.iter().find(|b| b.class == class).unwrap();
+            let run = run_planned(&pl, b);
+            assert!(run.gas_used <= limit && run.gas_used >= limit / 100 * 98, "{} at {limit}: {} gas", b.id, run.gas_used);
+            if class == "load65" {
+                sizes.push(b.items.len());
+            }
+        }
+    }
+    // Twice the limit holds about twice the sends.
+    assert!(sizes[1] > sizes[0] * 19 / 10 && sizes[1] < sizes[0] * 21 / 10, "{sizes:?}");
 }
 
 #[test]

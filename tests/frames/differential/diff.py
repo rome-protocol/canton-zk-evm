@@ -5,16 +5,20 @@
 
   genesis  OUT --corpus DIR [--prices FILE] [--no-frames]
                        the chain's genesis: network/genesis.json with the corpus's accounts, a funded key (never printed), the probe contract and the
-                       0x14 caller, and ostiaMlDsa and ostiaFrames from the prices. Writes OUT/genesis.json, OUT/config.json and OUT/funding.key.
+                       0x14 caller, ostiaMlDsa and ostiaFrames from the prices, and the corpus's block gas limit. Writes OUT/genesis.json, OUT/config.json and OUT/funding.key.
+  pins     PINS --image IMAGE --gas-limit N
+                       prints the run's copy of PINS: the node image under test and the block gas cap of the run (the node's --builder.gaslimit and --rpc.gascap).
   run      --state DIR --corpus DIR --out DIR [--load N] [--only CLASS,...] [--cut]
                        builds the plan's blocks on the node that network/reth/launch.sh started (the ports are launch.sh's) and exports each block, its
                        witness and its header into OUT/blocks/. With --cut the last blocks of the run are the pre-check's: over-budget candidates, cut
                        by the producer's own functions (builder/precheck.py), and a block after each.
-  check    --out DIR --genesis FILE --elf FILE [--stop-on-disagree]
+  check    --out DIR --genesis FILE --elf FILE [--blocks-from DIR] [--stop-on-disagree]
                        for each exported block: the guest's input, the guest natively, and the guest in the emulator; the state root, the receipts root and
                        the gas used must be the node's. Writes OUT/results.jsonl and OUT/REPORT.md, and OUT/prove/ (the inputs and index.tsv for prove.sh).
   fetch    --rpc URL --from N --to M --out DIR
                        the same export for blocks of a node that holds them (a scratch node on a copy of a data folder, never the live one): read-only calls.
+  scratch  --state COPY --out DIR
+                       the state folder of the scratch node of the real-block run: the copy's genesis.json and reth-data, and a jwt.hex generated now (the copy's own is never used).
   real-genesis --genesis FILE --out DIR --frames-time T
                        the two chain configs a real block runs under: the chain's own (before the rule set) and one with the first rule set started.
 
@@ -35,7 +39,6 @@ ROOT = HERE.parent.parent.parent
 sys.path.insert(0, str(ROOT / "builder"))
 import precheck as pc  # noqa: E402  (the producer's own pre-check: the verdicts, the budgets and the cut)
 
-GAS_LIMIT = 30_000_000
 TX_GAS_CAP = 16_777_216           # EIP-7825, in force on Osaka
 BALANCE = 10**30
 STOCK_MAX_FEE = 10**19            # per gas: far above the base fee after 100 full blocks
@@ -66,7 +69,8 @@ def make_genesis(base: dict, corpus: dict, extra_alloc: dict, prices: dict, fram
     g = json.loads(json.dumps(base))
     g["config"].update(config_fields(corpus["times"], prices, frames))
     assert g["config"]["chainId"] == corpus["chainId"], "the corpus is for another chain id"
-    assert int(g["gasLimit"], 16) == corpus["gasLimit"] == GAS_LIMIT, "the corpus is for another gas limit"
+    assert isinstance(corpus["gasLimit"], int) and corpus["gasLimit"] > 0, "the corpus has no gas limit"
+    g["gasLimit"] = hex(corpus["gasLimit"])      # the run's block gas limit, the one the corpus was made for (the node's builder keeps it: PINS' GAS_CAP of the run)
     for source in (corpus["alloc"], extra_alloc):
         for address, account in source.items():
             assert address not in g["alloc"], f"{address} is in the genesis already"
@@ -143,6 +147,22 @@ def calls_for(budget_gas: int, per_call: int, base: int) -> int:
     return max(0, (budget_gas - base) // per_call)
 
 
+def call14_plan(gas_limit: int, per_call: int, base: int = 21_000 + 16 * 32 + 6_000, cap: int = TX_GAS_CAP) -> list[tuple[int, int]]:
+    """The transactions of a block of direct calls to 0x14: `(calls, gas limit)` of each. They fill the block to 99.5 per cent of `gas_limit`. A transaction may not take more than `cap`
+    (EIP-7825) of gas, so each takes the most that fits under it (the last one what is left); a gas limit is the gas the calls need and a margin, under the cap and under what the block
+    has left when the transaction comes (a block takes a transaction whose gas limit fits what is left)."""
+    budget = int(gas_limit * 0.995)
+    used = 0
+    out = []
+    while True:
+        n = calls_for(min(budget - used, cap), per_call, base)
+        if n == 0:
+            return out
+        needs = base + n * per_call
+        out.append((n, min(cap, needs + 200_000, gas_limit - used - 1_000)))
+        used += needs
+
+
 # ---- the plan ----
 
 STOCK_PRE = ["stock-pre-1", "stock-pre-2"]
@@ -216,11 +236,18 @@ def plan(corpus: dict, load_blocks_call14: int, cut: bool) -> list[dict]:
     for i in range(load_blocks_call14):
         add(f"call14-{i:03d}", "call14", "from", "pool", next_time(), [{"stock": "call14", "fill": True}])
     if cut:
+        # Each candidate is cut by the pre-check's own functions, and a block after it shows that the chain goes on: a transfer, and after the last of the corpus's candidates the corpus's own
+        # block of one send.
+        candidates = [e for e in corpus["blocks"] if e["class"] in ("cut65", "cut87", "cutmixed")]
+        for i, entry in enumerate(candidates):
+            b = corpus_block(corpus, entry)
+            add(entry["id"], entry["class"], "from", "list", next_time(), [{k: x[k] for k in ("raw", "hash", "included", "label", "sender", "succeeds")} for x in b["txs"]])
+            if i + 1 < len(candidates):
+                add(f"after-{entry['id']}", "after", "from", "pool", next_time(), [{"stock": "transfer"}])
         for entry in corpus["blocks"]:
-            if entry["class"] in ("cut65", "cut87", "cutmixed", "after"):
+            if entry["class"] == "after":
                 b = corpus_block(corpus, entry)
-                add(entry["id"], entry["class"], "from", "list" if entry["class"] != "after" else "pool", next_time(),
-                    [{k: x[k] for k in ("raw", "hash", "included", "label", "sender", "succeeds")} for x in b["txs"]])
+                add(entry["id"], "after", "from", "pool", next_time(), [{k: x[k] for k in ("raw", "hash", "included", "label", "sender", "succeeds")} for x in b["txs"]])
         add("cut14-000", "cut14", "from", "list", next_time(), [{"stock": "call14", "fill": True}])
         add("after-cut14", "after", "from", "pool", next_time(), [{"stock": "transfer"}])
     times = [b["time"] for b in blocks]
@@ -372,17 +399,7 @@ class Run:
         if not spec.get("fill"):
             return [self.stock.raw(CALLER14, spec["n"].to_bytes(32, "big"), gas=2_000_000)]
         per = self.calibrate14()
-        base = 21_000 + 16 * 32 + 6_000
-        # Two transactions fill the block: the first to the per-transaction cap, the second to what is left (the block takes a transaction whose gas limit fits what is left).
-        budget = int(GAS_LIMIT * 0.995)
-        first_gas = min(TX_GAS_CAP, budget)
-        n1 = calls_for(first_gas, per, base)
-        rest = budget - (base + n1 * per)
-        raws = [self.stock.raw(CALLER14, n1.to_bytes(32, "big"), gas=min(TX_GAS_CAP, base + n1 * per + 200_000))]
-        n2 = calls_for(min(rest, TX_GAS_CAP), per, base)
-        if n2 > 0:
-            raws.append(self.stock.raw(CALLER14, n2.to_bytes(32, "big"), gas=min(rest + 200_000, GAS_LIMIT - (base + n1 * per) - 1_000)))
-        return raws
+        return [self.stock.raw(CALLER14, n.to_bytes(32, "big"), gas=gas) for n, gas in call14_plan(self.corpus["gasLimit"], per)]
 
     def resolve(self, b: dict) -> list[dict]:
         """The block's transactions with their bytes: the corpus's own as they are and the stock ones signed now, in the order they were listed."""
@@ -428,7 +445,7 @@ def run_plan(args) -> int:
     cut_ctx = None
     if args.cut:
         cut_ctx = {"genesis": Path(args.genesis).resolve(), "elf": Path(args.elf).resolve(), "emu": args.emu or str(Path(os.environ.get("ZISK_DIR", Path.home() / ".zisk")) / "bin" / "ziskemu"),
-                   "cut_budgets": pc.Budgets(timeout=args.cut_timeout)}
+                   "cut_budgets": pc.Budgets(timeout=args.cut_timeout), "cut_seconds": args.cut_seconds}
     only = set(args.only.split(",")) if args.only else None
     problems_total = 0
     for seq, b in enumerate(blocks):
@@ -506,7 +523,7 @@ def check_one(d: Path, ctx: dict) -> dict:
     meta = json.loads((d / "meta.json").read_text())
     header = json.loads((d / "header.json").read_text())
     rec = {"id": meta["id"], "class": meta["class"], "phase": meta.get("phase"), "number": meta["number"], "txCount": meta["txCount"], "gasUsed": int(header["gasUsed"], 16),
-           "gasLimit": int(header["gasLimit"], 16), "hash": header["hash"], "stateRoot": header["stateRoot"], "receiptsRoot": header["receiptsRoot"], "dir": d.name}
+           "gasLimit": int(header["gasLimit"], 16), "baseFee": int(header.get("baseFeePerGas") or "0x0", 16), "hash": header["hash"], "stateRoot": header["stateRoot"], "receiptsRoot": header["receiptsRoot"], "dir": d.name}
     made = sh([str(ROOT / "prover" / "make-input.sh"), str(d / "block.rlp"), str(d / "witness.json"), str(ctx["genesis"]), str(d / "input.bin"), str(d / "slices")])
     if made.returncode != 0:
         rec.update(agree=False, why=[f"the input tool failed: {made.stderr.strip()[-300:]}"], verdict="input_tool")
@@ -540,14 +557,32 @@ def check_one(d: Path, ctx: dict) -> dict:
 
 def production_verdict(v: "pc.Verdict", budgets: "pc.Budgets") -> str:
     """The verdict the producer's pre-check (its default budgets) gives for the numbers the emulator measured: the run is made to its end whatever they are, so that the engines can
-    be compared, and this is what the pre-check would have done with the block."""
+    be compared, and this is what the pre-check would have done with the block. The pre-check kills the emulator at its timeout (`budgets.timeout`, 40 s) and the block is then over the
+    budget whatever it costs, so the wall time of the run is checked first (it depends on the machine: the record names it)."""
     if v.verdict not in (pc.OK, pc.COST, pc.STEPS):
         return v.verdict
+    if v.seconds is not None and v.seconds > budgets.timeout:
+        return pc.TIME
     if v.steps is not None and v.steps > budgets.max_steps:
         return pc.STEPS
     if v.predicted is not None and v.predicted > budgets.budget_seconds:
         return pc.COST
     return pc.OK
+
+
+def fee_change(gas_used: int, gas_limit: int) -> float:
+    """The change of the base fee after a block, as a fraction (EIP-1559 with the elasticity of 2 and the denominator of 8: the target is half the limit): a block under the target
+    lowers the fee, one over it raises it, a full one by an eighth."""
+    target = gas_limit // 2
+    return (gas_used - target) / target / 8
+
+
+def with_fee_effect(records: list[dict]) -> None:
+    """Adds to each record the base fee the next block (the next of the run) had, so that the report shows what the block did to the fee: `feeAfter`, the change in per cent."""
+    ordered = sorted((r for r in records if r.get("baseFee")), key=lambda r: r["number"])
+    for a, b in zip(ordered, ordered[1:]):
+        if b["number"] == a["number"] + 1:
+            a["feeAfter"] = round((b["baseFee"] / a["baseFee"] - 1) * 100, 2)
 
 
 def build_native(ctx_args) -> str:
@@ -567,25 +602,36 @@ def table(rows: list[list]) -> str:
 
 
 def report(records: list[dict], budgets: pc.Budgets) -> str:
+    with_fee_effect(records)
     classes: dict[str, list[dict]] = {}
     for r in records:
         classes.setdefault(r["class"], []).append(r)
-    rows = [["class", "blocks", "agree", "txs/block (min-max)", "gas fill (min)", "cost per block, G (min / mean / max)", "units per gas (max)", "predicted s (max)", "pre-check verdicts", "steps M (max)"]]
+    rows = [["class", "blocks", "agree", "txs/block (min-max)", "gas fill (min)", "cost per block, G (min / mean / max)", "units per gas (max)", "predicted s (max)", "emulator s (max)", "pre-check verdicts",
+             "steps M (max)", "gas vs target (mean)", "base fee after the block (mean)"]]
     for cls, rs in classes.items():
         costs = [r["cost"] for r in rs if r.get("cost")]
         verdicts: dict[str, int] = {}
         for r in rs:
             verdicts[r.get("verdict", "?")] = verdicts.get(r.get("verdict", "?"), 0) + 1
         fills = [r["gasUsed"] / r["gasLimit"] for r in rs]
+        vs_target = [r["gasUsed"] / (r["gasLimit"] // 2) for r in rs]
+        fees = [r["feeAfter"] for r in rs if "feeAfter" in r]
         rows.append([cls, len(rs), sum(1 for r in rs if r["agree"]), f"{min(r['txCount'] for r in rs)}-{max(r['txCount'] for r in rs)}", f"{min(fills):.1%}",
                      f"{min(costs) / 1e9:.2f} / {sum(costs) / len(costs) / 1e9:.2f} / {max(costs) / 1e9:.2f}" if costs else "-",
                      max((r.get("unitsPerGas", 0) for r in rs), default=0) or "-", max((r.get("predictedSeconds") or 0 for r in rs), default=0) or "-",
-                     ", ".join(f"{k} {v}" for k, v in sorted(verdicts.items())), f"{max((r.get('steps') or 0 for r in rs), default=0) / 1e6:.0f}" if any(r.get("steps") for r in rs) else "-"])
+                     max((r.get("emuSeconds") or 0 for r in rs), default=0) or "-",
+                     ", ".join(f"{k} {v}" for k, v in sorted(verdicts.items())), f"{max((r.get('steps') or 0 for r in rs), default=0) / 1e6:.0f}" if any(r.get("steps") for r in rs) else "-",
+                     f"{sum(vs_target) / len(vs_target):.2f}", f"{sum(fees) / len(fees):+.2f}%" if fees else "-"])
     budget_cost = (budgets.budget_seconds - budgets.cost_intercept) * budgets.cost_per_second
+    limit = records[0]["gasLimit"]
+    slow = [r for r in records if (r.get("emuSeconds") or 0) > budgets.timeout]
     text = [f"# Differential and load run\n", f"Blocks checked: {len(records)}; the engines agree with the node on {sum(1 for r in records if r['agree'])}.\n",
             f"The pre-check's model: predicted proof time = cost / {budgets.cost_per_second:,.0f} + {budgets.cost_intercept:g} s; the budget is {budgets.budget_seconds:g} s, which is a cost of {budget_cost / 1e9:.2f} G "
-            f"and at most {budgets.max_steps / 1e6:.0f} M emulator steps. At a gas limit of {records[0]['gasLimit'] / 1e6:.0f} M that is {budget_cost / records[0]['gasLimit']:.0f} units of cost for each gas: "
-            f"a block that costs more per gas than that cannot be proven in the budget when it is full.\n", table(rows), ""]
+            f"and at most {budgets.max_steps / 1e6:.0f} M emulator steps. At a gas limit of {limit / 1e6:.0f} M that is {budget_cost / limit:.0f} units of cost for each gas: "
+            f"a block that costs more per gas than that cannot be proven in the budget when it is full. The pre-check also kills the emulator at {budgets.timeout:g} s: "
+            f"{len(slow)} of the {len(records)} blocks ran longer than that on this machine (the verdict column counts them as `time`).\n",
+            "Gas vs target is the gas used over the target of the block (half its limit); the base fee after the block is the change of the next block's base fee from this block's, the mean "
+            "over the class: a block that the pre-check cut is under-full, and the fee falls after it.\n", table(rows), ""]
     disagree = [r for r in records if not r["agree"]]
     if disagree:
         text.append(f"## Blocks where the engines do not agree with the node: {len(disagree)}\n")
@@ -593,8 +639,17 @@ def report(records: list[dict], budgets: pc.Budgets) -> str:
     return "\n".join(text) + "\n"
 
 
+def copy_blocks(src: Path, dest: Path) -> None:
+    """The exported blocks of another run, copied (never linked) into this one's own folder: the check writes each block's input beside it, and two checks under different chain configs
+    must not write the same file."""
+    shutil.rmtree(dest, ignore_errors=True)
+    shutil.copytree(src, dest, symlinks=False)
+
+
 def check(args) -> int:
     out = Path(args.out)
+    if args.blocks_from:
+        copy_blocks(Path(args.blocks_from), out / "blocks")
     dirs = sorted(p for p in (out / "blocks").iterdir() if (p / "meta.json").is_file())
     ctx = {"genesis": Path(args.genesis).resolve(), "elf": Path(args.elf).resolve(), "emu": args.emu or str(Path(os.environ.get("ZISK_DIR", Path.home() / ".zisk")) / "bin" / "ziskemu"),
            "native": args.native or build_native(args), "budgets": pc.Budgets(),
@@ -611,7 +666,8 @@ def check(args) -> int:
             if not rec["agree"] and args.stop_on_disagree:
                 disagreed = rec
                 break
-    (out / "REPORT.md").write_text(report(records, ctx["budgets"]))
+    (out / "REPORT.md").write_text(report(records, ctx["budgets"]))      # also adds each record's effect on the base fee
+    (out / "results.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
     pack_prove(out, records, args.elf)
     if disagreed:
         print(f"STOPPED: the engines do not agree with the node on {disagreed['id']} (block {disagreed['number']}): {disagreed['why']}", file=sys.stderr)
@@ -632,7 +688,7 @@ def pack_prove(out: Path, records: list[dict], elf: str) -> None:
         dst = folder / f"{r['dir']}.bin"
         if dst.exists() or dst.is_symlink():
             dst.unlink()
-        os.link(src, dst)
+        shutil.copyfile(src, dst)      # a copy: a later check of the same blocks under another chain config rewrites the block's own input
         lines.append(f"{dst.name}\t{r['number']}\t{r['hash']}\t{r['class']}")
     (folder / "index.tsv").write_text("\n".join(lines) + "\n")
     (folder / "ELF.sha256").write_text(elf_sha + "\n")
@@ -695,7 +751,7 @@ def cut_live(run: "Run", b: dict, txs: list[dict], ctx: dict, out: Path, control
     if first.ok and not record["control"]:
         record.update(kept=len(items), waiting=0, convicted=0, checks=1, cut=False, budgetSeconds=state["budgets"].budget_seconds, trials=trials)
         return state["payload"], record
-    sel = pc.select(items, check, 64, dependents=lambda c, later: [t for t in later if t["from"] == c["from"]], max_seconds=3600)
+    sel = pc.select(items, check, 64, dependents=lambda c, later: [t for t in later if t["from"] == c["from"]], max_seconds=ctx["cut_seconds"])
     payload = tip_is(sel.kept)
     final = check(sel.kept) if sel.kept else pc.Verdict(pc.OK)
     record.update(kept=len(sel.kept), waiting=len(sel.waiting), convicted=len(sel.convicted), convictedReasons=[v.verdict for _, v in sel.convicted], checks=sel.checks, exhausted=sel.exhausted,
@@ -760,6 +816,47 @@ def real_genesis(args) -> int:
     return 0
 
 
+def pins_text(text: str, image: str, gas_limit: int) -> str:
+    """PINS with the node image under test and the run's block gas cap: the node is started by launch.sh, which gives reth --builder.gaslimit and --rpc.gascap of GAS_CAP. A line the file
+    does not have is an error."""
+    assert isinstance(gas_limit, int) and gas_limit > 0, "the gas limit is a positive number"
+    lines = text.splitlines()
+    for key, value in (("RETH_IMAGE", image), ("GAS_CAP", str(gas_limit))):
+        hits = [i for i, line in enumerate(lines) if line.startswith(key + "=")]
+        assert len(hits) == 1, f"PINS must have exactly one {key}= line"
+        lines[hits[0]] = f"{key}={value}"
+    return "\n".join(lines) + "\n"
+
+
+def pins_cmd(args) -> int:
+    sys.stdout.write(pins_text(Path(args.pins).read_text(), args.image, args.gas_limit))
+    return 0
+
+
+def scratch_state(copy: Path, out: Path) -> Path:
+    """The state folder of the scratch node that reads a copy of a chain's data: launch.sh looks for genesis.json, jwt.hex and reth-data in it. Only the copy's genesis and its reth-data
+    are used; the jwt.hex is generated here, so that the scratch node never holds the live chain's Engine secret. Returns the folder."""
+    import secrets
+    genesis, data = copy / "genesis.json", copy / "reth-data"
+    if not genesis.is_file() or not data.is_dir():
+        sys.exit(f"{copy} is not a copy of a state folder: it needs genesis.json and reth-data")
+    folder = out / "reth"
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir(parents=True)
+    shutil.copyfile(genesis, folder / "genesis.json")
+    (folder / "reth-data").symlink_to(data.resolve())
+    fd = os.open(folder / "jwt.hex", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(secrets.token_hex(32) + "\n")
+    return folder
+
+
+def scratch_cmd(args) -> int:
+    folder = scratch_state(Path(args.state), Path(args.out))
+    print(f"scratch state folder {folder}: the copy's genesis.json and reth-data, and a new jwt.hex")
+    return 0
+
+
 def genesis_cmd(args) -> int:
     from eth_account import Account
     import secrets
@@ -808,10 +905,18 @@ def main(argv=None) -> int:
     r.add_argument("--only")
     r.add_argument("--cut", action="store_true", help="end the run with the pre-check's blocks (needs --genesis and --elf)")
     r.add_argument("--cut-control", action="store_true", help="when a candidate is within the real budget, cut it under a lowered one (a control that shows the cut)")
-    r.add_argument("--cut-timeout", type=float, default=900.0)
+    r.add_argument("--cut-timeout", type=float, default=pc.DEFAULT_TIMEOUT, help="the emulator's timeout in a cut's tries (the producer's own, %g s)" % pc.DEFAULT_TIMEOUT)
+    r.add_argument("--cut-seconds", type=float, default=pc.DEFAULT_CUT_SECONDS, help="the most time a cut may search (the producer's own, %g s)" % pc.DEFAULT_CUT_SECONDS)
     r.add_argument("--genesis")
     r.add_argument("--elf")
     r.add_argument("--emu")
+    pn = sub.add_parser("pins")
+    pn.add_argument("pins")
+    pn.add_argument("--image", required=True)
+    pn.add_argument("--gas-limit", type=int, required=True)
+    sc = sub.add_parser("scratch")
+    sc.add_argument("--state", required=True)
+    sc.add_argument("--out", required=True)
     f = sub.add_parser("fetch")
     f.add_argument("--rpc", required=True)
     f.add_argument("--from", dest="start", type=int, required=True)
@@ -829,11 +934,12 @@ def main(argv=None) -> int:
     c.add_argument("--elf", required=True)
     c.add_argument("--emu")
     c.add_argument("--native")
+    c.add_argument("--blocks-from", help="copy the exported blocks of this run's folder into OUT/blocks first (the real-block run checks the same blocks under two chain configs, each in its own folder)")
     c.add_argument("--max-steps", type=int, default=10**12, help="the emulator's step cap for the run (the producer's own is %d: the verdict under it is computed from the measured steps)" % pc.DEFAULT_MAX_STEPS)
     c.add_argument("--timeout", type=float, default=3600.0, help="the most wall time of one emulator run, in seconds")
     c.add_argument("--stop-on-disagree", action="store_true", default=True)
     a = ap.parse_args(argv)
-    return {"genesis": genesis_cmd, "run": run_plan, "check": check, "fetch": fetch_real, "real-genesis": real_genesis}[a.cmd](a)
+    return {"genesis": genesis_cmd, "run": run_plan, "check": check, "fetch": fetch_real, "real-genesis": real_genesis, "pins": pins_cmd, "scratch": scratch_cmd}[a.cmd](a)
 
 
 if __name__ == "__main__":
