@@ -90,7 +90,7 @@ fn vector(class: &str) -> (Vec<u8>, bool) {
         "SWAP1 to SWAP16" => (deep(17, &[0x9f, 0x00]), true),
         "RETURN" => (vec![0x60, 0, 0x60, 0, 0xf3], true),
         "STATICCALL, to an active precompile" => (vec![0x60, 0, 0x60, 0, 0x60, 0, 0x60, 0, 0x60, 4, 0x61, 0xff, 0xff, 0xfa, 0x50, 0x00], true),
-        "DUPN, SWAPN and EXCHANGE" => (deep(30, &[0xe6, 0x00, 0xe7, 0x00, 0xe8, 0x00, 0x00]), true), // on Amsterdam only: Osaka does not define them
+        "DUPN, SWAPN and EXCHANGE" => (deep(DEEP, &[0xe6, 0x00, 0xe7, 0x00, 0xe8, 0x00, 0x00]), true), // on Amsterdam only: Osaka does not define them
         "REVERT and INVALID" => (vec![0x60, 0, 0x60, 0, 0xfd], false),
         other => panic!("a class with no vector: {other}"),
     };
@@ -143,13 +143,17 @@ fn every_opcode_that_is_not_on_the_list_halts_the_verifier() {
     }
 }
 
+/// The stack depth of the later fork's programs: the immediate 0 of `DUPN` and `SWAPN` names the 17th item in the EIP's current text and the 145th in the revision that the
+/// guest's interpreter implements, so the stack holds more than either.
+const DEEP: usize = 150;
+
 /// The opcodes a later fork adds, each with a program that runs it once on a deep stack: SLOTNUM (a block read, on the EIP's ban list) and DUPN, SWAPN, EXCHANGE.
 fn later_fork_programs() -> [(&'static str, Vec<u8>); 4] {
     [
         ("SLOTNUM", vec![0x4b, 0x50, 0x00]),
-        ("DUPN", deep(17, &[0xe6, 0x00, 0x50, 0x00])),
-        ("SWAPN", deep(18, &[0xe7, 0x00, 0x00])),
-        ("EXCHANGE", deep(30, &[0xe8, 0x00, 0x00])),
+        ("DUPN", deep(DEEP, &[0xe6, 0x00, 0x50, 0x00])),
+        ("SWAPN", deep(DEEP, &[0xe7, 0x00, 0x00])),
+        ("EXCHANGE", deep(DEEP, &[0xe8, 0x00, 0x00])),
     ]
 }
 

@@ -30,7 +30,11 @@ fn on_osaka_the_list_is_what_the_eip_leaves_of_osakas_opcodes() {
     // Osaka does not define DUPN, SWAPN or EXCHANGE: they are on the list and halt there as undefined opcodes, so the list and Osaka's opcodes meet in what the EIP leaves.
     for op in 0..=255u8 {
         let left = osaka_defines(op) && !eip_bans_reads_and_calls(op) && !changes_state(op);
-        assert_eq!(pure_allows(op) && osaka_defines(op), left, "opcode {op:#04x}");
+        assert_eq!(
+            pure_allows(op) && osaka_defines(op),
+            left,
+            "opcode {op:#04x}"
+        );
     }
 }
 
@@ -39,12 +43,19 @@ fn on_amsterdam_the_list_is_what_the_eip_leaves_of_amsterdams_opcodes() {
     // The EIP is written on Amsterdam: its base opcodes less its ban list, which names SLOTNUM and not DUPN, SWAPN or EXCHANGE.
     for op in 0..=255u8 {
         let left = amsterdam_defines(op) && !eip_bans_reads_and_calls(op) && !changes_state(op);
-        assert_eq!(pure_allows(op) && amsterdam_defines(op), left, "opcode {op:#04x}");
+        assert_eq!(
+            pure_allows(op) && amsterdam_defines(op),
+            left,
+            "opcode {op:#04x}"
+        );
     }
     // Every opcode on the list is one the base fork defines.
     for op in 0..=255u8 {
         if pure_allows(op) {
-            assert!(amsterdam_defines(op), "{op:#04x} is on the list and not defined on Amsterdam");
+            assert!(
+                amsterdam_defines(op),
+                "{op:#04x} is on the list and not defined on Amsterdam"
+            );
         }
     }
 }
