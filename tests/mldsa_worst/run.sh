@@ -44,5 +44,7 @@ done
 "$gen/mldsa-worst-gen-directed" "$work/cases-directed.bin" 20261212 "$work/directed" 200
 python3 "$here/search.py" "$work/cases-directed.bin" "$elf" "$work/directed.csv" "$workers"
 # 3. the tables
-for f in keys forms; do python3 "$here/analyze.py" "$work/$f.csv"; done
+python3 "$here/analyze.py" "$work/keys.csv" "$work/forms.csv" "$work/directed.csv"
 python3 "$here/analyze_directed.py" "$work/directed.csv"
+# 4. the tail allowance: the histograms of the directed search extrapolated to 2^40 tries
+python3 "$here/tail.py" "$work/directed"

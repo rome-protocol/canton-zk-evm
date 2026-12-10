@@ -16,9 +16,9 @@ const BASE65: u64 = 65_720;
 const BASE87: u64 = 112_000;
 const PER_WORD: u64 = 42;
 /// The prices from the release (README, "Gas by block time").
-const NEW_BASE44: u64 = 23_891;
-const NEW_BASE65: u64 = 37_262;
-const NEW_BASE87: u64 = 56_708;
+const NEW_BASE44: u64 = 23_906;
+const NEW_BASE65: u64 = 37_277;
+const NEW_BASE87: u64 = 56_738;
 const NEW_PER_WORD: u64 = 6;
 
 /// The price list the file is made for.

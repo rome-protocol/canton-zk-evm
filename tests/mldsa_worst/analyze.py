@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-# analyze.py OUT.csv: the worst case per level against rule (c): gas = ceil(units / 2669.6); the price of an input of w words = base0 + 6 * w.
+# analyze.py OUT.csv...: the worst case per level over all the files (the keys, the invalid forms and the directed cases) against rule (c): gas = ceil(units / 2669.6); the price of an input of w words = base0 + 6 * w.
 import csv, math, sys, collections
 RATIO = 2669.6
 BASE0 = {0x12: 23835, 0x13: 37196, 0x14: 56608}
 PER_WORD = 6
-rows = list(csv.DictReader(open(sys.argv[1])))
+# The tail allowance of each level, in gas: what a search of 2^40 key seeds and challenges would add to the highest cost this search found (tail.py extrapolates the histograms
+# of the directed search, data/*.hist, and rounds up to the next multiple of 5; README.md, "The tail allowance").
+TAIL = {0x12: 15, 0x13: 15, 0x14: 30}
+PERMUTATION = 16  # one more accelerated Keccak-f (41,513 units)
+rows = [r for path in sys.argv[1:] for r in csv.DictReader(open(path))]
 by = collections.defaultdict(list)
 for r in rows:
     by[int(r["addr"])].append(r)
@@ -39,4 +43,5 @@ for addr in (0x12, 0x13, 0x14):
             w = -(-m // 32)
             per_len[m] = max(per_len[m], math.ceil(u / RATIO) - (BASE0[addr] + PER_WORD * w))
     print("   class 2 worst excess by message length:", " ".join("%d:%d" % (k, v) for k, v in sorted(per_len.items())))
-    print("   one accelerated permutation = %.2f gas -> margin = %d + 16 = %d" % (perm, max(under, 0), max(under, 0) + 16))
+    margin = max(under, 0) + PERMUTATION + TAIL[addr]
+    print("   one accelerated permutation = %.2f gas -> margin = highest excess %d + %d (a permutation) + %d (the tail allowance) = %d; price at 0 B = %d + %d = %d" % (perm, max(under, 0), PERMUTATION, TAIL[addr], margin, BASE0[addr], margin, BASE0[addr] + margin))

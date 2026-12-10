@@ -56,7 +56,7 @@ The crate's `Settings` are one price list. A chain that changes the prices at a 
 
 ```json
 "ostiaMlDsa": {"time": 1800000000, "base44": 39168, "base65": 65720, "perWord": 42, "time87": 1800003600, "base87": 112000,
-               "prices": [{"time": 1800003600, "base44": 23891, "base65": 37262, "base87": 56708, "perWord": 6}]}
+               "prices": [{"time": 1800003600, "base44": 23906, "base65": 37277, "base87": 56738, "perWord": 6}]}
 ```
 
 A block is priced by the last entry whose `time` is not above its timestamp, and the node and the guest pass those settings to `run`, which is unchanged. `time` and `time87`, the moments at which the addresses start to exist, never change; only the prices do. With no list the schedule is the one entry, so every committed block replays exactly as before. The times are strictly increasing from `time`, there are at most four entries, and a list needs `time87` and `base87`. With an `ostiaFrames` rule set, the first entry's `time` is the rule set's `time` and `time87` is too (one moment for the release), and each rule set's verifier gas is judged against the prices in force while it is. `vectors/mldsa-prices.json` has the same vectors as `vectors/mldsa.json` at the prices of the release.
@@ -64,9 +64,31 @@ A block is priced by the last entry whose `time` is not above its timestamp, and
 | Gas | ML-DSA-44 | ML-DSA-65 | ML-DSA-87 | per 32-byte word |
 |---|---|---|---|---|
 | first entry (`0x12` and `0x13` live since 7 December 2026) | 39,168 | 65,720 | 112,000 (never served) | 42 |
-| from the EIP-8141 release | 23,891 | 37,262 | 56,708 | 6 |
+| from the EIP-8141 release | 23,906 | 37,277 | 56,738 | 6 |
 
-The prices of the release are a measurement, with a stated margin. Method: the ZisK cost units of one check at 0 bytes of message on the build with libcrux-sha3's Keccak-f routed to ZisK's accelerator (`../README.md`), divided by 2,669.6 cost units per gas (KZG point evaluation, the highest cost per gas among the six precompiles the design names), rounded up: 23,835 for ML-DSA-44, 37,196 for -65 and 56,608 for -87; and 6 gas for each 32-byte word, which is the larger of 6 and 13,688 / 2,669.6 = 5.13. The margin of each level is the highest cost found by a worst-case search above that figure plus the 6 gas of each message word, in gas (units divided by 2,669.6, rounded up), plus 16 gas for one more accelerated permutation (41,513 units): 56 for -44, 66 for -65 and 100 for -87. The search ran the check in `ziskemu` on the routed build over 41,154 cases (13,718 for each level): random keys with valid signatures (2,800 for each level, at 0 and 32 bytes), valid signatures at 41 message lengths around the SHAKE block boundaries (0, 1, 31, 32, 33, 69 to 73, 135 to 137, 205 to 208, 271 to 273, 341 to 343, 1,000 to 1,025, 100 KB and others), and invalid forms (a flipped bit in each part, a random challenge, the largest hint section, a wrong key or message, all zeros or random bytes). It also searched for the keys and challenges that make the check do the most work: the matrix of a key is drawn from SHAKE128 of its first 32 bytes and a challenge's polynomial from SHAKE256 of its first bytes, with rejection sampling, so a search over 2^24 to 2^26 key seeds and 2^29 to 2^30 challenges (counted natively) picked the worst, and the check was run on them. The highest excess was 40 gas at -44, 50 at -65 and 84 at -87, all with the worst key and the worst challenge together; with those margins no case of the search costs more than its price (the smallest slack is 16 gas). The cost differs from key to key by up to 104 gas at -87, so the margin is a measured bound, not a proof: a search with more effort finds a key that costs more, and the producer's pre-check, not gas, is what bounds the work of a block (`../../node/README.md`).
+The prices of the release are a measurement, with a stated margin and a stated tail allowance. Each price is the base at 0 bytes of message plus the margin:
+
+| | ML-DSA-44 | ML-DSA-65 | ML-DSA-87 |
+|---|---|---|---|
+| base at 0 B (rule below) | 23,835 | 37,196 | 56,608 |
+| highest excess the search found | 40 | 50 | 84 |
+| one more accelerated permutation | 16 | 16 | 16 |
+| tail allowance | 15 | 15 | 30 |
+| margin | 71 | 81 | 130 |
+| **price from the release** | **23,906** | **37,277** | **56,738** |
+
+**Method.** The ZisK cost units of one check at 0 bytes of message on the build with libcrux-sha3's Keccak-f routed to ZisK's accelerator (`../README.md`), divided by 2,669.6 cost units per gas (KZG point evaluation, the highest cost per gas among the six precompiles the design names), rounded up: 23,835 for ML-DSA-44, 37,196 for -65 and 56,608 for -87; and 6 gas for each 32-byte word, which is the larger of 6 and 13,688 / 2,669.6 = 5.13. The margin of each level is the highest cost found by a worst-case search above that figure plus the 6 gas of each message word, in gas (units divided by 2,669.6, rounded up), plus 16 gas for one more accelerated permutation (41,513 units), plus the tail allowance below: 71 for -44 (40 + 16 + 15), 81 for -65 (50 + 16 + 15) and 130 for -87 (84 + 16 + 30).
+
+**The search.** It ran the check in `ziskemu` on the routed build over 41,154 cases (13,718 for each level): random keys with valid signatures (2,800 for each level, at 0 and 32 bytes), valid signatures at 41 message lengths around the SHAKE block boundaries (0, 1, 31, 32, 33, 69 to 73, 135 to 137, 205 to 208, 271 to 273, 341 to 343, 1,000 to 1,025, 100 KB and others), and invalid forms (a flipped bit in each part, a random challenge, the largest hint section, a wrong key or message, all zeros or random bytes). It also searched for the keys and challenges that make the check do the most work: the matrix of a key is drawn from SHAKE128 of its first 32 bytes and a challenge's polynomial from SHAKE256 of its first bytes, with rejection sampling, so a search over 17.6 to 61 million key seeds and 724 to 900 million challenges (counted natively) picked the worst, and the check was run on them. The highest excess was 40 gas at -44, 50 at -65 and 84 at -87, all with the worst key and the worst challenge together; at the new prices no case of the search costs more than its price (the smallest slack is 31 gas at -44 and -65 and 46 at -87: the 16 gas of the permutation and the tail allowance). The cost differs from key to key by up to 104 gas at -87.
+
+**The tail allowance.** The search is a measurement, and a longer search over key seeds finds a key that costs a little more. The allowance covers what a search of 2^40 key seeds and challenges (over a thousand times the largest search above, work an attacker can count natively) would add, so that no key such a search could find is cheaper to prove per gas than the rule allows. Its basis is the histograms of the directed search (`../../tests/mldsa_worst/data/`: for each level and each input, how many random tries had each score, the score of a key seed being the extra 24-byte chunks that ExpandA draws over its matrix entries and the score of a challenge the bytes SampleInBall rejects), and `../../tests/mldsa_worst/tail.py` works it out:
+
+1. The tail of the histogram, from its mode up, over the scores with at least 100 tries, is fitted by a parabola in the logarithm of the count (weighted by the counts: the log of a Poisson count has variance 1 / count). The tail of a sum of many small rejection counts is shaped like a normal one, and a parabola in the logarithm is that shape.
+2. The fit gives the expected count of each score in 2^40 tries. The highest score whose expected tail count (that score and above) is at least 1 is the highest the search would find. Key seeds: the search found at most 14, 21 and 30 extra chunks (at -44, -65 and -87) and the extrapolation gives 17, 24 and 36, that is 3, 3 and 6 steps. Challenges: the extrapolation is not above what the search found at any level (the challenge tail adds nothing).
+3. A step of the key seed is an extra 24-byte chunk, 12,300 cost units (the highest slope of cost against score in the directed run, 12,233, rounded up; 12,081, 7,951 and 12,233 measured at the three levels), 4.61 gas: 13.8, 13.8 and 27.6 gas.
+4. Rounded up to the next multiple of 5 gas: 15, 15 and 30.
+
+It is an extrapolation, not a proof: one more step is 4.6 gas, and the rounding leaves 1.2, 1.2 and 2.4 gas over the extrapolated figure. The producer's pre-check, not gas, is what bounds the work of a block (`../../node/README.md`).
 
 ## Test vectors
 

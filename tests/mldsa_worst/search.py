@@ -5,7 +5,7 @@
 import csv, os, struct, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-EMU = os.path.expanduser("~/.zisk/bin/ziskemu")
+EMU = os.path.join(os.environ.get("ZISK_DIR", os.path.expanduser("~/.zisk")), "bin", "ziskemu")
 
 def u32(x): return struct.pack("<I", x)
 def u64(x): return struct.pack("<Q", x)

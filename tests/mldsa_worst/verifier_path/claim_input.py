@@ -34,7 +34,8 @@ def keccak256(m):
 assert keccak256(b"").hex() == "c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"
 out, level, n = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 g65, g87, b44, b65, b87, pw = [int(x) for x in sys.argv[4:10]]
-root = os.environ.get("KR_ROOT", os.path.expanduser("~/px/repo"))
+# the repository root (this file is tests/mldsa_worst/verifier_path/claim_input.py), unless KR_ROOT says another checkout
+root = os.environ.get("KR_ROOT", os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..")))
 vec = json.load(open(root + "/guest/mldsa/vectors/mldsa.json"))
 addr, pk_len, fixed = (0x13, 1952, 5261) if level == 65 else (0x14, 2592, 7219)
 for v in vec["vectors"]:

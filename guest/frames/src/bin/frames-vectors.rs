@@ -1943,7 +1943,7 @@ fn section_ops() -> String {
 }
 
 fn main() {
-    let settings = "\"settings\": {\"time\": 0, \"base44\": 23891, \"base65\": 37262, \"perWord\": 6, \"time87\": 0, \"base87\": 56708, \"mldsa65Gas\": 37700, \"mldsa87Gas\": 57300}";
+    let settings = "\"settings\": {\"time\": 0, \"base44\": 23906, \"base65\": 37277, \"perWord\": 6, \"time87\": 0, \"base87\": 56738, \"mldsa65Gas\": 37700, \"mldsa87Gas\": 57300}";
     // `claims` writes the ML-DSA-65 claims and `claims87` the ML-DSA-87 claims (real signatures, large); no argument writes the rest.
     match std::env::args().nth(1).as_deref() {
         Some("claims") => {
