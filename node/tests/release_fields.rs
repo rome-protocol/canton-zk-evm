@@ -104,7 +104,7 @@ fn the_node_refuses_a_release_that_is_not_one_moment_or_that_is_priced_too_low()
         let err = format!("{:#}", chain_spec_settings(&spec(&doc)).expect_err("the node refuses to start"));
         assert!(err.contains(word), "{word}: {err}");
     };
-    refuses(&|c| c["ostiaMlDsa"]["time87"] = json!(T + 1), "Time87NotRuleSetTime");
+    refuses(&|c| c["ostiaMlDsa"]["time87"] = json!(T - 1), "Time87NotRuleSetTime");
     refuses(&|c| c["ostiaMlDsa"]["prices"][0]["time"] = json!(T + 1), "PriceTimeNotRuleSetTime");
     refuses(&|c| c["ostiaFrames"][0]["mldsa65Gas"] = json!(1), "Mldsa65GasBelowCost");
     refuses(&|c| c["ostiaFrames"][0]["mldsa87Gas"] = json!(1), "Mldsa87GasBelowCost");

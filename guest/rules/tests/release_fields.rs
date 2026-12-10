@@ -133,7 +133,7 @@ fn edited(edit: impl Fn(&mut Value)) -> (Result<Option<ostia_frames::MlDsaSchedu
 
 #[test]
 fn the_guests_readers_refuse_a_release_that_is_not_one_moment_or_that_is_priced_too_low() {
-    let (_, frames) = edited(|c| c["ostiaMlDsa"]["time87"] = json!(T + 1));
+    let (_, frames) = edited(|c| c["ostiaMlDsa"]["time87"] = json!(T - 1));
     assert!(frames.unwrap_err().contains(&format!("{:?}", ConfigError::Time87NotRuleSetTime)));
     let (_, frames) = edited(|c| c["ostiaMlDsa"]["prices"][0]["time"] = json!(T + 1));
     assert!(frames.unwrap_err().contains(&format!("{:?}", ConfigError::PriceTimeNotRuleSetTime)));
