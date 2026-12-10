@@ -1,0 +1,9 @@
+{
+  "about": "The ML-DSA prices of the differential run and the load run: today's live settings (ostiaMlDsa's base44, base65, perWord, base87 and an ostiaFrames entry's mldsa65Gas and mldsa87Gas). The final load run is made with the release prices, by FRAMES_PRICES=<file of this shape>.",
+  "base44": 39168,
+  "base65": 65720,
+  "perWord": 42,
+  "base87": 112000,
+  "mldsa65Gas": 66200,
+  "mldsa87Gas": 112600
+}

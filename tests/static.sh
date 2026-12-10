@@ -330,6 +330,15 @@ test_stage=$(awk '/^FROM build AS test$/ {t=1; next} /^FROM / {t=0} t' "$ROOT/no
 grep -qE '^COPY node/tests (\./)?tests/?$' <<<"$test_stage" || fail "the test stage of node/Dockerfile does not copy node/tests"
 grep -q 'Running tests/' <<<"$test_stage" || fail "the test stage of node/Dockerfile does not require every integration test binary to have run"
 grep -q 'pipefail' <<<"$test_stage" || fail "the test stage of node/Dockerfile does not fail when cargo test fails (no pipefail)"
+# Every file outside node/ that the node's tests read is in the test stage's context (node/Dockerfile.dockerignore) and copied into the stage, and a change to it runs the node's tests (the paths of
+# node.yml): the include_str!("../../...") files, the driver's `config` command the corpus test runs, and what the driver imports. The core crates guest/mldsa and guest/frames are copied whole.
+need="tests/frames/differential/diff.py builder/precheck.py $(grep -ho 'include_str!("\.\./\.\./[^"]*")' "$ROOT"/node/tests/*.rs | sed -E 's|include_str!\("\.\./\.\./(.*)"\)|\1|' | grep -vE '^guest/(mldsa|frames)/' | sort -u | tr '\n' ' ')"
+for f in $need; do
+  [ -f "$ROOT/$f" ] || fail "the node's tests read $f, which is not in the repository"
+  grep -qxF "!$f" "$ROOT/node/Dockerfile.dockerignore" || fail "node/Dockerfile.dockerignore does not let $f into the build context, and the node's tests read it"
+  grep -qF "$f" <<<"$test_stage" || fail "the test stage of node/Dockerfile does not copy $f, and the node's tests read it"
+  [ "$(grep -cF "\"$f\"" "$ROOT/.github/workflows/node.yml")" = 2 ] || fail ".github/workflows/node.yml does not list $f in the paths of both triggers, and the node's tests read it"
+done
 # The node's chain test starts the node only through network/reth/launch.sh (peer discovery off, no peers) and checks every start with network/reth/check.sh: no Docker run of its own, no reth command line of its own.
 ! grep -nE 'docker (run|create)|reth node|--bootnodes|--trusted-peers|--max-peers' "$ROOT/node/tests/chain.sh" "$ROOT/node/tests/with-image.sh" || fail "node/tests starts a node or a container itself: it must go through network/reth/launch.sh"
 grep -q 'repo/network/reth/launch\.sh' "$ROOT/node/tests/chain.sh" || fail "node/tests/chain.sh does not start the node through launch.sh"

@@ -16,6 +16,8 @@ ACTION = "./.github/actions/pinned-images"
 NO_PULL = {
     "tests/static.sh", "tests/network_static.sh", "tests/demo_static.sh", "tests/demo_explorer_static.sh", "tests/ci_images_static.py",
     "tests/persist_scripts.sh", "tests/network_checks.sh", "tests/refuses_missing_flag.sh", "tests/pinned_images.sh",
+    "tests/frames/differential/static.sh",   # launch.sh's dry run with a stand-in docker, and greps of the run script
+    "tests/frames/differential/run.sh", "tests/frames/differential/prove.sh", "tests/frames/differential/diff.py", "tests/frames/differential/test_diff.py",   # run on the build machine and the prover's, never by a workflow (a job only gives them to shellcheck)
     "tests/demo_sidecar.py",   # a stand-in server: it names tests/demo_rehearsal.sh in its text, and pulls nothing
     "network/sync_reth.py",   # talks to reth and Canton over HTTP; it names network/restart.sh, which runs it, in its text, and pulls nothing
 }

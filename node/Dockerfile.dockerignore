@@ -6,6 +6,11 @@
 !guest/frames-proved
 !tests/frames/conformance
 !prover/check-libcrux-portable.sh
+!accounts/test/vectors/frame-account.json
+!tests/frames/differential/prices.json
+!tests/frames/differential/prices-release.json
+!tests/frames/differential/diff.py
+!builder/precheck.py
 node/target
 guest/mldsa/target
 guest/frames/target

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds the prover input for one block, in the guest's own layout, with the guest crate's own types.
 #
-# Usage: make-input.sh <block> <witness.json> <genesis.json> <out.bin>
+# Usage: make-input.sh <block> <witness.json> <genesis.json> <out.bin> [<slices-prefix>]
+#   With a prefix the guest's two stdin slices are also written, as <prefix>.public and <prefix>.witness (the native run of the guest reads them).
 #
 # Builds the small tool in prover/make-input against the guest crate by path (needs Rust; the first build takes a few minutes), and runs it. The tool's
 # lock file is tracked and the build is `cargo build --locked`: the versions it is built with come from that file, never from the machine's history or
