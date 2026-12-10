@@ -1,4 +1,7 @@
-# The dry run at today's prices, 2026-12-10
+# The dry run at today's prices, 2026-12-10, at a gas limit of 30 M
+
+This record is at a block gas limit of 30,000,000, the repository's own chain. TestNet's block gas limit is 60,000,000: the run at that limit is `RESULTS-dry-run-60M-2026-12-10.md`, and the statements below
+that a block is within the budget hold at 30 M only.
 
 `run.sh synthetic` at commit `3f62045d` (this branch merged with `main` at `6838e918`: the node image and the guest are built from that tree), on the node image of that tree (reth 2.11.0 with the
 frame transaction pool and payload builder), with `prices.json` as it is (`base44` 39,168, `base65` 65,720, `perWord` 42, `base87` 112,000, `mldsa65Gas` 66,200, `mldsa87Gas` 112,600), the chain's gas limit of 30,000,000 and the guest
@@ -30,8 +33,8 @@ The pre-check's model: predicted proof time = cost / 274,725,275 + 15 s; the bud
 - **The engines agree on every block:** 140 blocks (the load run's 100 are blocks 35 to 134, consecutive), each natively and in the emulator: the block hash, the state root, the receipts root and the gas used
   are the node's. Before the first rule set (types 0 to 4, the probe's calls to `0x12`, `0x13`, `0x14`), at its time, and after it.
 - **Near-gas-limit blocks.** 132 ML-DSA-65 sends fill a block to 99.6% (16.3 G of cost, 107 M emulator steps, 0.77 MB of input); 98 ML-DSA-87 sends to 99.6% (17.7 G, 115 M steps); 102 mixed sends to 99.4%
-  (17.0 G, 111 M). The empty block costs 0.57 G, so a send costs about 119 M (ML-DSA-65), 175 M (ML-DSA-87) and 161 M (mixed average) units. All three are within the pre-check's budget of 28.85 G (74 to 79 s
-  predicted of 120 s) and under the 962 units of cost for each gas that a full block of 30 M gas can carry (544, 592 and 570).
+  (17.0 G, 111 M). The empty block costs 0.57 G, so a send costs about 119 M (ML-DSA-65), 175 M (ML-DSA-87) and 161 M (mixed average) units. At a gas limit of 30 M all three are within the pre-check's budget of 28.85 G (74 to 79 s
+  predicted of 120 s) and under the 962 units of cost for each gas that a full block of 30 M gas can carry (544, 592 and 570); at 60 M the allowance is 481 units for each gas, and each of the three is over it.
 - **Direct calls to `0x14` are over the budget when a block is full:** 2 transactions of the caller (147 and 114 calls) fill 98.4% of the gas (29.5 M) and cost 40.1 G (257 M steps), 1,357 units for each gas and a
   predicted 160.8 s. The pre-check's verdict for each of the 25 blocks is `cost`. A call costs about 151 M units against a gas of 112,000 (a vector's gas; the call's own cost with the copy of its input is about
   112,800), so a full block of them is 1.39 times the budget; at the chain's gas limit a call would have to be priced at about 157,000 gas for a full block to fit.
@@ -46,4 +49,4 @@ The pre-check's model: predicted proof time = cost / 274,725,275 + 15 s; the bud
   37.4 G (fewer calls at the higher gas).
 - **The real-block path, rehearsed:** `run.sh real` started a scratch node on a copy of that smoke run's state folder through `launch.sh` (`check.sh` passed), read two blocks with read-only calls, and checked them
   under the two chain configs (before the rule set, and with it started); the engines agreed under both. No block of a live chain was run: there is no copy of one on the build machine.
-- **Not measured here:** real blocks of the TestNet (the scratch node on a copy of its state folder, which is the lead's to make; `run.sh real`), the proof time of any block (the GPU run), so the prediction of the model is not compared with a proof; direct calls to `0x12` and `0x13` in full blocks.
+- **Not measured here:** real blocks of the TestNet (the scratch node on a copy of its state folder; `run.sh real`), the proof time of any block (the GPU run), so the prediction of the model is not compared with a proof; direct calls to `0x12` and `0x13` in full blocks.

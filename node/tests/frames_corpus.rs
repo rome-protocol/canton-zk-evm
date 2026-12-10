@@ -21,7 +21,7 @@
 
 mod common;
 
-use alloy_consensus::{transaction::Recovered, Header};
+use alloy_consensus::{transaction::Recovered, Header, Transaction as _};
 use alloy_primitives::{hex, keccak256, Address, Bytes, B256, U256};
 use common::*;
 use evm2::{bytecode::Bytecode, evm::{AccountInfo, InMemoryDB}};
@@ -434,6 +434,9 @@ struct Planner {
     fresh_used: u16,
     /// The gas of each kind of transaction at each level, measured by the node's own executor: the second of two in one block, so that the counter's slot is not new.
     est: BTreeMap<(Kind, Level), u64>,
+    /// The block gas each kind of transaction reserves (its gas limit to the block): a block refuses a transaction whose reservation is above the gas it has left, whatever the
+    /// transaction then uses.
+    reserve: BTreeMap<(Kind, Level), u64>,
     blocks: Vec<Block>,
 }
 
@@ -447,7 +450,7 @@ impl Planner {
         alloc.insert(sink(), Acct::default());
         alloc.insert(factory_addr(), Acct { balance: 0, nonce: 1, code: factory_runtime() });
         alloc.insert(Address::new(ostia_frames::EXPIRY_VERIFIER), Acct { balance: 0, nonce: 1, code: EXPIRY_RUNTIME.to_vec() });
-        let mut planner = Self { p, alloc, nonces: BTreeMap::new(), deployed: BTreeMap::new(), fresh_used: 0, est: BTreeMap::new(), blocks: Vec::new() };
+        let mut planner = Self { p, alloc, nonces: BTreeMap::new(), deployed: BTreeMap::new(), fresh_used: 0, est: BTreeMap::new(), reserve: BTreeMap::new(), blocks: Vec::new() };
         planner.calibrate();
         planner
     }
@@ -543,6 +546,8 @@ impl Planner {
                 let run = try_block(&self.p, &self.world(&BTreeMap::new(), &[]), &items.iter().map(|i| (i.sender, i.raw.clone())).collect::<Vec<_>>())
                     .unwrap_or_else(|(i, e)| panic!("calibration of {kind:?} at {level:?}: transaction {i} is refused: {e:?}"));
                 self.est.insert((kind, level), run.per_tx[1]);
+                let tx = FrameTransaction::from_envelope_bytes(Bytes::from(items[1].raw.clone())).expect("the calibration transaction decodes");
+                self.reserve.insert((kind, level), tx.gas_limit());
             }
         }
         // The calibration accounts are not part of the plan.
@@ -591,7 +596,7 @@ impl Planner {
             let mut chosen = None;
             for j in 0..kinds.len() {
                 let (kind, level) = kinds[(i + j) % kinds.len()];
-                if used + self.est[&(kind, level)] + margin / 10 <= gas_limit - margin / 5 {
+                if used + self.est[&(kind, level)] + margin / 10 <= gas_limit - margin / 5 && used + self.reserve[&(kind, level)] <= gas_limit {
                     chosen = Some((kind, level, (i + j) % kinds.len()));
                     break;
                 }
