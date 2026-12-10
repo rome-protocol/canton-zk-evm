@@ -474,9 +474,7 @@ impl Planner {
     fn fresh(&mut self, level: Level) -> (Address, [u8; 32]) {
         let k = self.fresh_used;
         self.fresh_used += 1;
-        let mut salt = B256::ZERO.0;
-        salt[0] = level.tag();
-        salt[30..].copy_from_slice(&k.to_be_bytes());
+        let salt = keccak256(format!("fresh account {} at level {}", k, level.name())).0;
         let key = level.signer(SENDER_SEED);
         let a = create2(factory_addr(), salt, &creation(level, key.key_hash()));
         self.alloc.insert(a, Acct { balance: BALANCE, nonce: 0, code: Vec::new() });
@@ -1053,17 +1051,20 @@ fn a_deploying_send_creates_the_account_at_its_create2_address() {
 }
 
 #[test]
-fn the_fresh_account_salt_layout_is_the_level_tag_then_the_counter() {
+fn the_fresh_accounts_have_distinct_salts_and_distinct_create2_addresses() {
     let mut pl = Planner::new(prices());
-    let (_, s65) = pl.fresh(Level::L65);
-    let (_, s87) = pl.fresh(Level::L87);
-    let want65 = B256::ZERO.0;
-    let mut want87 = B256::ZERO.0;
-    want87[0] = 1;
-    want87[31] = 1;
-    assert_eq!(s65, want65);
-    assert_eq!(s87, want87);
-    assert_eq!((Level::L65.tag(), Level::L87.tag()), (0, 1));
+    let mut salts = std::collections::BTreeSet::new();
+    let mut addrs = std::collections::BTreeSet::new();
+    for level in [Level::L65, Level::L87] {
+        for _ in 0..3 {
+            let (a, salt) = pl.fresh(level);
+            assert!(salts.insert(salt), "a salt is used once");
+            assert!(addrs.insert(a), "an address is used once");
+            let key = level.signer(SENDER_SEED);
+            assert_eq!(a, create2(factory_addr(), salt, &creation(level, key.key_hash())), "the address is the factory's CREATE2 address of the salt");
+        }
+    }
+    assert_eq!(salts.len(), 6);
 }
 
 #[test]
