@@ -18,7 +18,7 @@ use ostia_node::{
     node::{
         engine::{OstiaEngineTypes, OstiaEngineValidator},
         pool::{OstiaPooledTransaction, OstiaPooledVariant},
-        rpc::{rpc_receipt, OstiaRpcReceipt},
+        rpc::{rpc_receipt, OstiaRpcReceipt, OstiaRpcTxConverter},
     },
     FrameTransaction, OstiaBlock, OstiaEvmConfig, OstiaNode, OstiaPrimitives, OstiaReceipt, OstiaTx,
 };
@@ -29,6 +29,7 @@ use reth_evm::{ConfigureEngineEvm, ConvertTx, ExecutableTxIterator, ExecutableTx
 use reth_node_api::NodeTypes;
 use reth_payload_primitives::PayloadTypes;
 use reth_primitives_traits::{SealedBlock, TransactionMeta};
+use reth_rpc_convert::transaction::RpcTxConverter;
 use reth_transaction_pool::PoolTransaction;
 use std::sync::Arc;
 
@@ -178,14 +179,11 @@ fn rpc_block_fixture() -> serde_json::Value {
     use alloy_rpc_types_eth::BlockTransactions;
     let (frame, stock) = (value_frame_tx(), type_2());
     let block = block_of(vec![OstiaTx::Frame(frame.clone()), stock.clone()]);
-    let header = alloy_rpc_types_eth::Header::from_consensus(block.clone_sealed_header().into(), None, Some(U256::from(1_024)));
-    let rpc_tx = |tx: OstiaTx, signer: Address, index: u64| alloy_rpc_types_eth::Transaction {
-        inner: Recovered::new_unchecked(tx, signer),
-        block_hash: Some(block.hash()),
-        block_number: Some(1),
-        block_timestamp: Some(BLOCK_TIME),
-        transaction_index: Some(index),
-        effective_gas_price: Some(BASE_FEE as u128),
+    let header = alloy_rpc_types_eth::Header::from_consensus(block.clone_sealed_header().into(), None, Some(U256::from(block.rlp_length())));
+    // Each transaction is what the node's own converter makes of it, as `eth_getBlockByNumber(n, true)` does: its gas price is what it pays at the block's base fee.
+    let rpc_tx = |tx: OstiaTx, signer: Address, index: u64| {
+        let info = alloy_rpc_types_eth::TransactionInfo { block_hash: Some(block.hash()), block_number: Some(1), index: Some(index), base_fee: Some(BASE_FEE), block_timestamp: Some(BLOCK_TIME), ..Default::default() };
+        OstiaRpcTxConverter.convert_rpc_tx(tx, signer, info).expect("the node's converter takes its own transaction")
     };
     let txs = vec![rpc_tx(OstiaTx::Frame(frame.clone()), SENDER, 0), rpc_tx(stock.clone(), OTHER, 1)];
     let rpc = alloy_rpc_types_eth::Block::new(header, BlockTransactions::Full(txs)).with_withdrawals(Some(Default::default()));
