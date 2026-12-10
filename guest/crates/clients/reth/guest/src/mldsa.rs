@@ -171,7 +171,7 @@ mod tests {
         use revm::context::TxEnv;
         use revm::primitives::TxKind;
         let mut evm = f.create_evm(EmptyDB::default(), env_at(U256::from(time)));
-        let tx = TxEnv { gas_limit: 1_000_000, kind: TxKind::Call(Address::with_last_byte(addr)), data: vec![0u8; len].into(), ..Default::default() };
+        let tx = TxEnv { chain_id: Some(770101), gas_limit: 1_000_000, kind: TxKind::Call(Address::with_last_byte(addr)), data: vec![0u8; len].into(), ..Default::default() };
         let out = evm.transact_raw(tx).expect("the transaction is valid").result;
         assert!(out.is_success(), "{addr:#x} at {time}: {out:?}");
         out.gas_used()
