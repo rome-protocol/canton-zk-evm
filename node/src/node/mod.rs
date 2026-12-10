@@ -3,13 +3,16 @@
 //! The node on its own primitives: reth's node builder with [`OstiaPrimitives`] (the five Ethereum transaction types and type `0x06`), the node's EVM
 //! ([`OstiaEvmConfig`]), engine types, RPC types and pool, and reth's own network, consensus and Engine API.
 //!
-//! This is reth's `EthereumNode` with the primitives replaced. What is left for the next part of the build is named where it is stubbed: the pool's rules for a frame
-//! transaction (`pool`) and the payload builder (`payload`).
+//! This is reth's `EthereumNode` with the primitives replaced: its pool takes a frame transaction under the rules of `frame_pool` (through the validator in `validator`),
+//! and its payload builder (`payload`) builds a block from the pool.
 
 pub mod engine;
+pub mod frame_pool;
 pub mod payload;
 pub mod pool;
 pub mod rpc;
+pub mod testing;
+pub mod validator;
 
 use crate::{config::OstiaEvmConfig, frame_factory::FrameEvmFactory, primitives::{OstiaPrimitives, OstiaTx}};
 use engine::{OstiaEngineTypes, OstiaEngineValidator};
@@ -18,7 +21,6 @@ use reth_chainspec::{ChainSpec, ChainSpecProvider};
 use reth_ethereum_consensus::EthBeaconConsensus;
 use reth_ethereum_payload_builder as _;
 use reth_node_api::{AddOnsContext, FullNodeComponents, FullNodeTypes, NodeAddOns, NodeTypes};
-use reth_rpc::TestingApi;
 use reth_rpc_api::servers::TestingApiServer;
 use reth_rpc_eth_api::helpers::config::{EthConfigApiServer, EthConfigHandler};
 use reth_rpc_server_types::RethRpcModule;
@@ -127,7 +129,7 @@ impl OstiaNode {
             .node_types::<N>()
             .pool(OstiaPoolBuilder)
             .executor(OstiaFrameExecutorBuilder)
-            .payload(payload::OstiaPayloadServiceBuilder)
+            .payload(payload::payload_service())
             .network(EthereumNetworkBuilder::default())
             .consensus(OstiaConsensusBuilder)
     }
@@ -173,7 +175,7 @@ where
         self.inner
             .launch_add_ons_with(ctx, move |container| {
                 container.modules.merge_if_module_configured(RethRpcModule::Eth, eth_config.into_rpc())?;
-                let mut testing = TestingApi::new(container.registry.eth_api().clone(), container.registry.evm_config().clone(), desired_gas_limit, engine_handle);
+                let mut testing = testing::OstiaTestingApi::new(container.registry.eth_api().clone(), container.registry.evm_config().clone(), desired_gas_limit, engine_handle);
                 if skip_invalid {
                     testing = testing.with_skip_invalid_transactions();
                 }

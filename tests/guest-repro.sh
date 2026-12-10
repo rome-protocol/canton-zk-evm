@@ -16,10 +16,13 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
 
 # write_lock FILE [mldsa-version] [libcrux-ml-dsa-version]: a lock with the packages the ML-DSA lock check reads.
+# The guest's lock holds libcrux-sha3 as the vendored copy (a path package: no source, no checksum); the other locks hold the crates.io crate.
 write_lock() {
+  local sha3_checksum='checksum = "90b0cf80f6519037036d7a6ccfb9e0e38364584f185c03ee53a09f593578fa32"'
+  case $1 in *stateless-validator-reth*) sha3_checksum='dependencies = []' ;; esac
   printf '%s\n' '# lock' '' '[[package]]' 'name = "libcrux-ml-dsa"' "version = \"${3:-0.0.12}\"" 'source = "registry+https://github.com/rust-lang/crates.io-index"' \
     'checksum = "dd80cac96e7f4a231afcb3369332c3f0718dfba76cf03312506f4388c9de91fa"' '' '[[package]]' 'name = "libcrux-sha3"' 'version = "0.0.12"' \
-    'checksum = "90b0cf80f6519037036d7a6ccfb9e0e38364584f185c03ee53a09f593578fa32"' '' '[[package]]' 'name = "ostia-mldsa"' "version = \"${2:-0.1.0}\"" > "$1"
+    "$sha3_checksum" '' '[[package]]' 'name = "ostia-mldsa"' "version = \"${2:-0.1.0}\"" > "$1"
 }
 
 # make_tree DIR: a small copy of the repository with what build-guest.sh needs, and the stand-ins.
@@ -228,6 +231,11 @@ sed 's/dd80cac96e7f/ffffffffffff/' "$L" > "$WORK/lock.badsum"
 rc=0; out=$("$CHECK" "$WORK/lock.badsum" "$G" "$WORK/a/node/Cargo.lock" 2>&1) || rc=$?
 [ "$rc" -ne 0 ] || fail "a guest lock with another libcrux-ml-dsa checksum passed the lock check: $out"
 grep -q 'libcrux-ml-dsa 0.0.12 (ffffffffffff' <<<"$out" || fail "no reason given for the checksum difference: $out"
+# the guest's lock with libcrux-sha3 from crates.io (the routing off) is refused: the guest must hold the vendored copy.
+sed 's/^dependencies = \[\]$/checksum = "90b0cf80f6519037036d7a6ccfb9e0e38364584f185c03ee53a09f593578fa32"/' "$L" > "$WORK/lock.cratesio"
+rc=0; out=$("$CHECK" "$WORK/lock.cratesio" "$G" "$WORK/a/node/Cargo.lock" 2>&1) || rc=$?
+[ "$rc" -ne 0 ] || fail "a guest lock with the crates.io libcrux-sha3 passed the lock check: $out"
+grep -q 'must hold the vendored copy' <<<"$out" || fail "no reason given for the crates.io libcrux-sha3: $out"
 { cat "$L"; printf '\n%s\n' '[[package]]' 'name = "libcrux-extra"' 'version = "0.0.1"' 'checksum = "00"'; } > "$WORK/lock.extra"
 rc=0; out=$("$CHECK" "$WORK/lock.extra" "$G" "$WORK/a/node/Cargo.lock" 2>&1) || rc=$?
 [ "$rc" -ne 0 ] || fail "a guest lock with an extra libcrux-* package passed the lock check: $out"

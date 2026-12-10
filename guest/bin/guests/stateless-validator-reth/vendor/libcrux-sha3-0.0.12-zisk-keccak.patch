@@ -1,0 +1,36 @@
+--- a/src/generic_keccak.rs
++++ b/src/generic_keccak.rs
+@@ -236,7 +236,20 @@
+     }
+ 
+     #[inline(always)]
++    #[allow(unsafe_code)]
+     fn keccakf1600(&mut self) {
++        // Changed by Rome Protocol (canton-zk-evm): inside ZisK's zkVM the portable one-lane state of 64-bit words is permuted by ZisK's keccak-f accelerator,
++        // the one every KECCAK256 uses. On any other target, and for any other state, this function is the crate's own.
++        #[cfg(any(all(target_os = "zkvm", target_vendor = "zisk"), all(target_arch = "riscv64", target_os = "none")))]
++        if N == 1 && core::mem::size_of::<T>() == 8 && core::mem::align_of::<T>() == 8 {
++            unsafe extern "C" {
++                fn syscall_keccak_f(state: *mut [u64; 25]);
++            }
++            // SAFETY: `self.st` is 25 words of 8 bytes, 8-byte aligned (checked above), valid and exclusively borrowed through `&mut self`, which is what the
++            // accelerator's call takes; it permutes them in place in the lane order this crate uses (index 5 * row + column), as tests/keccak_route_zisk.sh checks.
++            unsafe { syscall_keccak_f(self.st.as_mut_ptr().cast::<[u64; 25]>()) };
++            return;
++        }
+         for i in 0..24 {
+             let t = self.theta();
+             self.rho(t);
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -3,7 +3,9 @@
+ //! A SHA3 implementation with optional simd optimisations.
+ 
+ #![no_std]
+-#![forbid(unsafe_code)]
++// Changed by Rome Protocol (canton-zk-evm): `deny`, not `forbid`, so that `keccakf1600` in generic_keccak.rs, the one function marked `allow(unsafe_code)`, can call
++// ZisK's keccak-f accelerator. Any other unsafe code is still refused by the compiler.
++#![deny(unsafe_code)]
+ #![deny(missing_docs)]
+ 
+ mod simd;
