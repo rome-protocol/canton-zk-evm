@@ -49,10 +49,30 @@ fn the_same_claim_is_verified_once_and_a_different_one_again() {
 
     // What the verdict depends on is in the key: the same claim with the proof frame's limit one under the level's gas is its own entry and fails, though the claim
     // with enough gas still holds.
+    let n = claim_verifications();
     let tight = signed(&Short(&key), vec![verify(), call(APP, 100_000)], 1);
     let err = run(&mut evm_at(T, &world), tight).expect_err("one gas short");
     assert!(rule_text(err).contains("ClaimFailed"));
-    run(&mut evm_at(T, &world), raw).expect("the claim with enough gas still holds");
+    assert_eq!(claim_verifications(), n, "a frame whose gas is under the configured gas is refused before the ML-DSA check, and is not a verification");
+    run(&mut evm_at(T, &world), raw.clone()).expect("the claim with enough gas still holds");
+    assert_eq!(claim_verifications(), n, "and it is answered from the table");
+
+    // A verdict that took no ML-DSA check is not kept: more of them than the table holds push nothing out. Proofs of the right length whose public key does not hash to
+    // `key`, and frames whose gas is under the configured gas, each one distinct.
+    let n = claim_verifications();
+    for i in 0..300u32 {
+        let wrong_key = signed(&Cheap { key: &key, wrong_key: Some(i), short: false }, vec![verify(), call(APP, 100_000)], 1);
+        let err = run(&mut evm_at(T, &world), wrong_key).expect_err("a public key that is not the claim's");
+        assert!(rule_text(err).contains("ClaimFailed"));
+        let short = signed(&Cheap { key: &key, wrong_key: None, short: true }, vec![verify(), call(APP, 100_000 + u64::from(i))], 1);
+        let err = run(&mut evm_at(T, &world), short).expect_err("one gas short");
+        assert!(rule_text(err).contains("ClaimFailed"));
+    }
+    assert_eq!(claim_verifications(), n, "none of them reached the ML-DSA check");
+    run(&mut evm_at(T, &world), raw).expect("the honest claim still holds");
+    assert_eq!(claim_verifications(), n, "and its verdict was still in the table");
+    run(&mut evm_at(T, &world), forged.clone()).expect_err("the forged claim fails");
+    assert_eq!(claim_verifications(), n, "as was the forged claim's");
 }
 
 /// The key of the test, with a proof frame whose limit is one gas short.
@@ -70,5 +90,38 @@ impl Signer for Short<'_> {
     }
     fn limit(&self) -> u64 {
         self.0.limit() - 1
+    }
+}
+
+/// A claim that is refused before the ML-DSA check, and costs nothing to make: the signature is zeros. With `wrong_key`, the claimed key is another one; with `short`,
+/// the proof frame's limit is one gas short.
+struct Cheap<'a> {
+    key: &'a Key65,
+    wrong_key: Option<u32>,
+    short: bool,
+}
+
+impl Signer for Cheap<'_> {
+    fn verifier(&self) -> alloy_primitives::Address {
+        self.key.verifier()
+    }
+    fn pk(&self) -> Vec<u8> {
+        self.key.pk()
+    }
+    fn sign(&self, _: &[u8]) -> Vec<u8> {
+        vec![0; self.key.sign(&[0; 32]).len()]
+    }
+    fn limit(&self) -> u64 {
+        self.key.limit() - u64::from(self.short)
+    }
+    fn key_hash(&self) -> [u8; 32] {
+        match self.wrong_key {
+            Some(i) => {
+                let mut h = [0xee; 32];
+                h[..4].copy_from_slice(&i.to_be_bytes());
+                h
+            }
+            None => self.key.key_hash(),
+        }
     }
 }

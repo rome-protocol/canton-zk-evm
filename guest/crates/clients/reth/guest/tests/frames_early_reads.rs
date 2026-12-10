@@ -133,3 +133,57 @@ fn a_proof_frame_that_cannot_pay_a_contract_verifiers_access_does_not_read_the_v
         assert_eq!(seen.of(verifier), reads, "limit {limit}: reads of the verifier");
     }
 }
+
+const WARM: u64 = 100;
+
+#[test]
+fn a_frame_whose_target_is_warm_runs_on_less_than_the_cold_charge_and_pays_the_warm_access() {
+    let far = addr(0x5c);
+    for limit in [WARM, 500, COLD - 1] {
+        let mut c = plain_chain();
+        c.account(far, 1, 0, &big_code());
+        // The second frame warms the target; the third is to the same account with a limit under the cold charge.
+        let tx = Tx::new(addr(SENDER), 1, vec![F::verify(), F::call(far, 100_000), F::call(far, limit)]);
+        let (out, seen) = run_counting(&c, &tx);
+        let frames = out.expect("valid");
+        assert!(frames[2].0, "limit {limit}: the frame runs");
+        assert_eq!(frames[2].1, WARM, "limit {limit}: charged the warm access and nothing else");
+        assert_eq!(seen.of(far), 1, "limit {limit}: the target is read once, by the frame that warmed it");
+    }
+    // The control: one gas under the warm access is a frame that cannot pay it.
+    let mut c = plain_chain();
+    c.account(far, 1, 0, &big_code());
+    let (out, _) = run_counting(&c, &Tx::new(addr(SENDER), 1, vec![F::verify(), F::call(far, 100_000), F::call(far, WARM - 1)]));
+    let frames = out.expect("valid");
+    assert!(!frames[2].0);
+    assert_eq!(frames[2].1, WARM - 1);
+}
+
+#[test]
+fn a_frame_whose_delegate_is_warm_runs_on_less_than_the_cold_charge_left_after_its_target() {
+    let (account, delegate) = (addr(0x5a), addr(0x5d));
+    // The delegate is warmed by an earlier frame; the target is cold. What is left of the limit after the target's cold access is under the delegate's cold charge, and the
+    // delegate is warm: the frame runs and pays the target's cold access and the delegate's warm one.
+    for limit in [COLD + WARM, COLD + 500, 2 * COLD - 1] {
+        let mut c = plain_chain();
+        c.delegated(account, delegate, 0);
+        c.account(delegate, 1, 0, &big_code());
+        let tx = Tx::new(addr(SENDER), 1, vec![F::verify(), F::call(delegate, 100_000), F::call(account, limit)]);
+        let (out, seen) = run_counting(&c, &tx);
+        let frames = out.expect("valid");
+        assert!(frames[2].0, "limit {limit}: the frame runs");
+        assert_eq!(frames[2].1, COLD + WARM, "limit {limit}: the target cold, the delegate warm");
+        assert_eq!(seen.of(delegate), 1, "limit {limit}: the delegate is read once, by the frame that warmed it");
+    }
+    // Target and delegate both warmed by an earlier frame: the second frame pays two warm accesses.
+    for limit in [2 * WARM, 500, COLD - 1] {
+        let mut c = plain_chain();
+        c.delegated(account, delegate, 0);
+        c.account(delegate, 1, 0, &big_code());
+        let tx = Tx::new(addr(SENDER), 1, vec![F::verify(), F::call(account, 100_000), F::call(account, limit)]);
+        let (out, _) = run_counting(&c, &tx);
+        let frames = out.expect("valid");
+        assert!(frames[2].0, "limit {limit}: the frame runs");
+        assert_eq!(frames[2].1, 2 * WARM, "limit {limit}: two warm accesses");
+    }
+}

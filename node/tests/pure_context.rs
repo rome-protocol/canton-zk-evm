@@ -104,6 +104,28 @@ fn every_class_of_the_allow_list_has_a_vector_that_runs() {
     assert!(!holds(&[0xfe]), "INVALID ends the verifier");
 }
 
+/// A STATICCALL whose address word has `upper` in its upper twelve bytes and `low` (a twenty-byte address) in its lower twenty: both engines take the lower twenty bytes
+/// as the address, as the call instruction does.
+fn staticcall_through_word(upper: u8, low: u16) -> Vec<u8> {
+    let mut code = vec![0x60, 0, 0x60, 0, 0x60, 0, 0x60, 0, 0x7f];
+    code.extend_from_slice(&[upper; 12]);
+    code.extend_from_slice(&[0; 18]);
+    code.extend_from_slice(&low.to_be_bytes());
+    code.extend_from_slice(&[0x61, 0xff, 0xff, 0xfa, 0x50, 0x00]);
+    code
+}
+
+#[test]
+fn a_staticcall_takes_the_low_twenty_bytes_of_the_address_word() {
+    // A precompile reached through a word with the upper bytes set holds (the stock instruction ignores them), and a non-precompile reached the same way fails.
+    assert!(holds(&staticcall_through_word(0x01, 4)), "the identity precompile through a word with upper bytes set");
+    assert!(holds(&staticcall_through_word(0xff, 2)), "SHA-256 through a word with upper bytes set");
+    assert!(!holds(&staticcall_through_word(0x01, 0xdead)), "a non-precompile through a word with upper bytes set");
+    // The controls: the plain words.
+    assert!(holds(&staticcall_through_word(0, 4)));
+    assert!(!holds(&staticcall_through_word(0, 0xdead)));
+}
+
 #[test]
 fn every_opcode_that_is_not_on_the_list_halts_the_verifier() {
     for op in 0..=255u8 {
