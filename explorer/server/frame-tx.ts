@@ -6,8 +6,8 @@ import { isHexBytes } from "./hex.ts";
  * The sender is the transaction's own field: nothing is recovered from a signature, because a frame transaction has none.
  *
  * It follows the frame crate's `decode` rule for rule, error for error (the crate's vector file is replayed in frame-tx.test.ts). It differs in one way, and only
- * toward being more permissive: it does not apply the static rules or the profile (a frame count of 0, a state limit, a blob hash, a mode that is not allowed
- * with a flag), which the node decides. It computes no hash for a transaction with nonce keys, as the crate does not.
+ * toward being more permissive: `decodeFrameTx` does not apply the static rules or the profile (a frame count of 0, a state limit, a blob hash, a mode that is not allowed
+ * with a flag), which the node decides; `staticCheck` applies them, for a caller that wants to refuse such a transaction before it spends anything. It computes no hash for a transaction with nonce keys, as the crate does not.
  */
 
 export const FRAME_TX_TYPE = 0x06;
@@ -212,6 +212,65 @@ export interface Anchors { intrinsic: bigint; floor: bigint; standard: bigint; m
 const tokens = (d: Uint8Array): bigint => { let t = 0n; for (const b of d) t += b === 0 ? 1n : 4n; return t; };
 const fit = (v: bigint): bigint => { if (v > MAX_U64) throw new FrameTxError("Overflow"); return v; };
 
+const EXPIRY_VERIFIER = "0x81413f0cf12e9b6a49b1d0439e081c577d57ffff";
+const EXPIRY_DATA_LENGTH = 8;
+const APPROVE_EXECUTION = 0x2, APPROVE_SCOPE_MASK = 0x3, ATOMIC_BATCH_FLAG = 0x4;
+const TX_MAX_GAS_LIMIT = 16_777_216n;
+
+/**
+ * The frame crate's static rules and the profile's (`static_checks`), in its order: the name of the first one the transaction breaks, or null when it breaks none. It reads the fields
+ * alone (no state, no proof), so it is cheap; the node applies the same rules before it takes a transaction, and this lets a caller refuse such a transaction before it spends anything.
+ */
+export function staticCheck(tx: FrameTx): string | null {
+  if (tx.nonceKeysLen !== 0) return "NonceKeysNotEmpty";
+  if (tx.nonce === MAX_U64) return "NonceTooHigh";
+  if (tx.frames.length === 0 || tx.frames.length > MAX_FRAMES) return "FrameCount";
+  try {
+    const blobs = new Cursor(tx.blobRaw);
+    while (blobs.buf.length > 0) { const h = blobs.str(); if (h.length !== 32 || h[0] !== 0x01) return "BadBlobHash"; }
+  } catch {
+    return "BadBlobHash";
+  }
+  if (tx.blobCount !== 0) return "BlobsNotEmpty";
+  let totalGas = 0n, expirySeen = false;
+  for (const [i, f] of tx.frames.entries()) {
+    if (f.mode !== 2 && f.value !== 0n) return "ValueOnNonSender";
+    totalGas += f.execLimit + f.stateLimit;
+    if (totalGas >= 1n << 64n) return "TotalFrameGasOverflow";
+    if (f.mode === 3) {
+      if (i !== 0 && tx.frames[i - 1]!.mode !== 3) return "ProofNotLeading";
+      if (f.flags !== 0) return "ProofFlags";
+      if (f.stateLimit !== 0n) return "ProofStateGas";
+      if (f.data.length < 64) return "ProofDataShort";
+      if (f.data.subarray(0, 32).every((b) => b === 0)) return "ProofKeyZero";
+    } else if ((f.flags & ~(APPROVE_SCOPE_MASK | ATOMIC_BATCH_FLAG)) !== 0) return "FlagsReserved";
+    if ((f.flags & APPROVE_EXECUTION) !== 0 && f.target !== null && f.target !== tx.sender) return "ApproveExecutionTarget";
+    if ((f.flags & ATOMIC_BATCH_FLAG) !== 0) {
+      if (f.mode === 1) return "AtomicOnVerify";
+      const next = tx.frames[i + 1];
+      if (next === undefined) return "AtomicLast";
+      if (next.mode === 1) return "AtomicBeforeVerify";
+    }
+    const inBatch = (f.flags & ATOMIC_BATCH_FLAG) !== 0 || (i > 0 && (tx.frames[i - 1]!.flags & ATOMIC_BATCH_FLAG) !== 0);
+    if (inBatch && (f.flags & APPROVE_SCOPE_MASK) !== 0) return "ApproveScopeInBatch";
+    if (f.mode === 1 && f.target === EXPIRY_VERIFIER) {
+      if (expirySeen) return "ExpiryMultiple";
+      expirySeen = true;
+      if (f.flags !== 0) return "ExpiryFlags";
+      if (f.value !== 0n) return "ExpiryValue";
+      if (f.stateLimit !== 0n) return "ExpiryState";
+      if (f.data.length !== EXPIRY_DATA_LENGTH) return "ExpiryDataLength";
+    }
+    if (f.stateLimit !== 0n) return "StateLimitNotZero";
+  }
+  try {
+    if (anchors(tx).maxGas > TX_MAX_GAS_LIMIT) return "GasCapExceeded";
+  } catch {
+    return "GasCapExceeded";
+  }
+  return null;
+}
+
 /** The gas anchors of a transaction from its fields alone, in one dimension (the frame crate's `anchors`). `maxGas` is what must fit the block and what the fee terms use. */
 export function anchors(tx: FrameTx): Anchors {
   let dataWeight = 0n, dataBytes = 0n, values = 0n, execSum = 0n;
@@ -244,6 +303,8 @@ export function feeTerms(tx: FrameTx, maxGas: bigint, baseFee: bigint): FeeTerms
 const QUANTITY = /^0x(0|[1-9a-f][0-9a-f]*)$/i;
 const ADDRESS = /^0x[0-9a-f]{40}$/i;
 const q = (v: unknown, what: string): bigint => { if (typeof v === "string" && QUANTITY.test(v)) return BigInt(v); throw new Error(`${what} is not a quantity`); };
+/** A frame's mode or flags: the node writes them as JSON numbers (a `u8` of its own type); a hex quantity is read too. */
+const small = (v: unknown, what: string): bigint => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? BigInt(v) : q(v, what));
 const hexBytes = (v: unknown): Uint8Array => { if (typeof v === "string" && /^0x([0-9a-f]{2})*$/i.test(v)) return Buffer.from(v.slice(2), "hex"); throw new Error("a frame's data is not a byte string"); };
 
 export interface FrameTxView { from: string; nonce: number; /** The gas the transaction may use: the node's `gas` when it gives one, else the anchors' `maxGas`. */ gas: number; /** What its frames move. */ value: bigint; maxPriorityFeePerGas: bigint | null }
@@ -261,9 +322,9 @@ export function frameTxFromJson(t: Record<string, unknown>): FrameTxView {
     const target = f.target;
     if (target !== null && target !== undefined && !(typeof target === "string" && ADDRESS.test(target))) throw new Error("a frame's target is not an address");
     return {
-      mode: Number(q(f.mode, "a frame's mode")), flags: f.flags === undefined ? 0 : Number(q(f.flags, "a frame's flags")),
-      target: typeof target === "string" ? target.toLowerCase() : null, execLimit: q(f.executionGas ?? f.gasLimit ?? "0x0", "a frame's gas"),
-      stateLimit: f.stateGas === undefined ? 0n : q(f.stateGas, "a frame's state gas"), value: f.value === undefined ? 0n : q(f.value, "a frame's value"), data: f.data === undefined ? new Uint8Array() : hexBytes(f.data),
+      mode: Number(small(f.mode, "a frame's mode")), flags: f.flags === undefined ? 0 : Number(small(f.flags, "a frame's flags")),
+      target: typeof target === "string" ? target.toLowerCase() : null, execLimit: f.gasLimit === undefined ? 0n : q(f.gasLimit, "a frame's gas"),
+      stateLimit: f.stateGasLimit === undefined ? 0n : q(f.stateGasLimit, "a frame's state gas"), value: f.value === undefined ? 0n : q(f.value, "a frame's value"), data: f.data === undefined ? new Uint8Array() : hexBytes(f.data),
     };
   });
   const own = t.gas === undefined || t.gas === null ? null : Number(q(t.gas, "gas"));

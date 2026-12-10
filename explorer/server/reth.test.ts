@@ -294,7 +294,7 @@ describe("reads as of one block, for verifyproxycontract", () => {
 describe("a type 0x06 (frame) transaction, and one of a type the explorer does not know", () => {
   const FRAME = {
     hash: H("e"), type: "0x6", chainId: "0x1", nonce: "0x5", from: A("1"), maxPriorityFeePerGas: "0x3", maxFee: "0x2540be400", blockNumber: null, blockHash: null, transactionIndex: null,
-    frames: [{ mode: "0x2", flags: "0x0", target: A("3"), executionGas: "0x5208", stateGas: "0x0", value: "0x5", data: "0x" }],
+    frames: [{ mode: 2, flags: 0, target: A("3"), gasLimit: "0x5208", stateGasLimit: "0x0", value: "0x5", data: "0x" }],
   };
 
   it("reads a transaction that is in the pool, by its sender field, with the gas it may use and the value its frames move", async () => {

@@ -3,7 +3,7 @@ import type { Tracker } from "./tracker.ts";
 import { isHexBytes } from "./hex.ts";
 import { createHeavyLimiter, isHeavy, MAX_IN_FLIGHT } from "./rpc-heavy.ts";
 import type { CheckedCall, LegCheck } from "./leg-check.ts";
-import { anchors, decodeFrameTx, feeTerms, FRAME_TX_TYPE, txHash as frameTxHash, type FrameTx } from "./frame-tx.ts";
+import { anchors, decodeFrameTx, feeTerms, FRAME_TX_TYPE, staticCheck, txHash as frameTxHash, type FrameTx } from "./frame-tx.ts";
 
 /** The caller of a default frame: the EIP's entry point. */
 const ENTRY_POINT = "0x" + "00".repeat(19) + "aa";
@@ -42,6 +42,15 @@ export const MAX_QUEUED_PER_CLIENT = 32;
 export const SWEEP_SENDERS_PER_TICK = 16;
 /** How long a transaction waits for the nonce before it, in milliseconds. After that it is forgotten, as a queued transaction is on a node. */
 export const QUEUE_TTL_MS = 10 * 60 * 1000;
+
+/**
+ * The most type 0x06 sends that one client may have in its own lane for one sender at a time (running or waiting). A frame transaction's sender is a field nobody signed for, so a
+ * client can send one that names any account: each client has its own lane for each sender, so that a client's sends naming an account neither wait for another client's nor
+ * count against another client's, and a send past the cap is refused at once.
+ */
+export const MAX_FRAME_JOBS_PER_CLIENT = 1;
+/** The most leg checks running at one time, from all senders together: a check is a trace on the block producer's reth, and the builder's own service takes 4 at once. */
+export const MAX_LEG_CHECKS = 4;
 
 /** The most calls in one batch. */
 export const MAX_BATCH = 20;
@@ -91,6 +100,10 @@ export interface PublicRpcOptions {
   queueTtlMs?: number;
   /** The longest all the leg checks of one transaction may take together; past it the rest go unasked and the send goes on. Default: the check's own timeout today (3 s). */
   legCheckDeadlineMs?: number;
+  /** The most type 0x06 sends one client may have in its own lane for one sender at a time. */
+  maxFrameJobsPerClient?: number;
+  /** The most leg checks running at one time, from all senders together. A call that finds none free goes on unchecked, as when the check is busy. */
+  legCheckConcurrency?: number;
 }
 
 interface RpcError { code: number; message: string; data?: unknown }
@@ -134,7 +147,7 @@ export function clientKey(ip: string): string {
 export function createPublicRpc(o: PublicRpcOptions): PublicRpc {
   const { rethUrl, timeoutMs, chainId, tracker, now = Date.now, finalizedTtlMs = 500, maxInFlight = MAX_IN_FLIGHT, heavyConcurrency = 8, heavyQueue = 16 } = o;
   const { maxNonceAhead = MAX_NONCE_AHEAD, maxQueued = MAX_QUEUED, maxQueuedBytes = MAX_QUEUED_BYTES, queueTtlMs = QUEUE_TTL_MS } = o;
-  const { maxQueuedPerClient = MAX_QUEUED_PER_CLIENT, sweepSendersPerTick = SWEEP_SENDERS_PER_TICK, legCheckDeadlineMs = 3000 } = o;
+  const { maxQueuedPerClient = MAX_QUEUED_PER_CLIENT, sweepSendersPerTick = SWEEP_SENDERS_PER_TICK, legCheckDeadlineMs = 3000, maxFrameJobsPerClient = MAX_FRAME_JOBS_PER_CLIENT, legCheckConcurrency = MAX_LEG_CHECKS } = o;
   const { minTipWei: minTip = 0n } = o;
   const heavy = createHeavyLimiter(heavyConcurrency, heavyQueue);
   let inFlight = 0;
@@ -286,15 +299,21 @@ export function createPublicRpc(o: PublicRpcOptions): PublicRpc {
 
   /** The tail of each sender's chain of sends, by recovered address. */
   const lanes = new Map<string, Promise<void>>();
+  /** The tail of each client's chain of type 0x06 sends for each sender, by client and sender: a lane of its own, apart from the account's. */
+  const frameLanes = new Map<string, Promise<void>>();
+  /** The type 0x06 sends in each of those lanes (running or waiting). */
+  const frameJobs = new Map<string, number>();
+  /** The leg checks running now. */
+  let legChecks = 0;
 
   /** Runs `job` after the sender's earlier sends: one sender's sends go through reth one after another, in the order they arrive. */
-  function inLane<T>(from: string, job: () => Promise<T>): Promise<T> {
-    const before = lanes.get(from) ?? Promise.resolve();
+  function inLane<T>(from: string, job: () => Promise<T>, own: Map<string, Promise<void>> = lanes): Promise<T> {
+    const before = own.get(from) ?? Promise.resolve();
     const mine = before.then(job);
     const tail = mine.then(() => undefined, () => undefined);
-    lanes.set(from, tail);
+    own.set(from, tail);
     void tail.then(() => {
-      if (lanes.get(from) === tail) lanes.delete(from);
+      if (own.get(from) === tail) own.delete(from);
     });
     return mine;
   }
@@ -454,12 +473,33 @@ export function createPublicRpc(o: PublicRpcOptions): PublicRpc {
     if (minTip > 0n && terms.tipPerGas < minTip) {
       return err(-32000, `transaction underpriced: this transaction pays a tip of ${terms.tipPerGas} wei per gas, and this RPC takes at least ${minTip} wei per gas. Sign it again with a max priority fee per gas of at least ${minTip} wei, and a max fee that leaves room for it above what the base fee needs for the gas it may use.`);
     }
+    // The static rules read the fields alone: a transaction that breaks one is refused here, before it takes a place in the sender's lane or any check is asked about it.
+    const broken = staticCheck(tx);
+    if (broken !== null) return err(-32000, `This transaction breaks a rule of frame transactions (${broken}), so no block would take it. Fix it and send it again.`);
     const sender = tx.sender;
     const calls: CheckedCall[] = tx.frames.filter((f) => f.mode === 0 || f.mode === 2).map((f) => ({
       from: f.mode === 2 ? sender : ENTRY_POINT, to: f.target ?? sender, data: "0x" + Buffer.from(f.data).toString("hex"), value: "0x" + f.value.toString(16), gas: "0x" + f.execLimit.toString(16),
     }));
     const send: Sendable = { hash, nonce: Number(tx.nonce), calls, need: 0n, frame: true };
-    return inLane(sender, () => sendLocked(raw, send, sender, client));
+    // A client's sends naming one account run one after another in that client's own lane for the account, and the lane holds a few at a time: a sender is a field anyone can
+    // write, so a client's sends must not queue without bound, and another client's sends naming the account neither wait for them nor count against them. The account's own
+    // signed sends stay in the account's lane, which these never join; one of these waits for the account's lane as it stands when it arrives.
+    const key = `${client}\u0000${sender}`;
+    const mine = frameJobs.get(key) ?? 0;
+    if (mine >= maxFrameJobsPerClient) {
+      return err(-32005, `This client already has a frame transaction for the account ${sender} being checked. Try again in a few seconds.`);
+    }
+    frameJobs.set(key, mine + 1);
+    const account = lanes.get(sender) ?? Promise.resolve();
+    try {
+      return await inLane(key, async () => {
+        await account;
+        return sendLocked(raw, send, sender, client);
+      }, frameLanes);
+    } finally {
+      const left = (frameJobs.get(key) ?? 1) - 1;
+      if (left > 0) frameJobs.set(key, left); else frameJobs.delete(key);
+    }
   }
 
   async function sendLocked(raw: string, tx: Sendable, from: string, client: string): Promise<Up> {
@@ -493,7 +533,9 @@ export function createPublicRpc(o: PublicRpcOptions): PublicRpc {
     }
     const sent = await forward(lower, hash, from, nonce, raw);
     // The nonce it took may be the one the waiting transactions of the sender wait for.
-    if ("result" in sent || ("error" in sent && REFUSED_ANSWER.test(sent.error.message))) await release(from, nonce + 1).catch((e) => console.error(`rpc: cannot send on the waiting transactions of ${from}: ${(e as Error).message}`));
+    // The account's held transactions are the account's lane's: a frame send, which is not in that lane, releases them there.
+    const released = () => (tx.frame ? inLane(from, () => release(from, nonce + 1)) : release(from, nonce + 1));
+    if ("result" in sent || ("error" in sent && REFUSED_ANSWER.test(sent.error.message))) await released().catch((e) => console.error(`rpc: cannot send on the waiting transactions of ${from}: ${(e as Error).message}`));
     return sent;
   }
 
@@ -508,7 +550,14 @@ export function createPublicRpc(o: PublicRpcOptions): PublicRpc {
     const run = (async (): Promise<string | null> => {
       for (const call of calls) {
         if (over) return null;
-        const reason = await check(call);
+        if (legChecks >= legCheckConcurrency) return null; // all the slots are taken: the call goes on unchecked, as when the check is busy
+        legChecks++;
+        let reason: string | null;
+        try {
+          reason = await check(call);
+        } finally {
+          legChecks--;
+        }
         if (reason && !over) return reason;
       }
       return null;
