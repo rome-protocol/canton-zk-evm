@@ -38,6 +38,8 @@ COPY tests/frames/conformance /tests/frames/conformance
 COPY accounts/test/vectors/frame-account.json /accounts/test/vectors/frame-account.json
 COPY tests/frames/differential/prices.json tests/frames/differential/prices-release.json tests/frames/differential/diff.py /tests/frames/differential/
 COPY builder/precheck.py /builder/precheck.py
+# release_fields.rs runs the genesis fields tool (python3 of the build image) on the chain's genesis and reads the result with the node's reader.
+COPY network/mldsa-fields.py network/genesis.json /network/
 RUN cargo test --release --locked 2>&1 | tee /tmp/test.log \
  && for f in tests/*.rs; do grep -q "Running tests/$(basename "$f")" /tmp/test.log || { echo "the integration test $f did not run" >&2; exit 1; }; done
 

@@ -27,6 +27,8 @@ jobs:
         run: tests/persist_scripts.sh
       - name: "The genesis field ostiaMlDsa: added, removed and checked"
         run: python3 -m unittest discover -s tests -p 'test_mldsa_fields.py' -v
+      - name: "The genesis fields of the frame transaction release: added, removed and checked, with the merged prices and gas"
+        run: python3 -m unittest discover -s tests -p 'test_mldsa_release_fields.py' -v
       - name: The proposal script, against a fake Ledger API
         run: python3 -m unittest discover -s tests -p 'test_propose.py' -v
       - name: Setting Ostia up on an existing participant, against a fake participant

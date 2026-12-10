@@ -1305,6 +1305,18 @@ class Reprove(Case):
             self.assertFalse(host.up, f"the scratch reth is still up after block {n}")
         self.assertTrue(all(s.closed for s in self.sockets), "a WebSocket was left open")
 
+    def test_the_input_tool_is_given_the_raw_block(self):
+        host = ScratchHost(self.dir / "scratch")
+        host.dir.mkdir()
+        r = self.reprover(host)
+        r(N + 3, self.block(N + 3))
+        asked = [m["method"] for sock in self.sockets for m in sock.out]
+        self.assertIn("debug_getRawBlock", asked)
+        self.assertNotIn("eth_getBlockByNumber", asked)   # its JSON cannot hold a type 0x06 transaction
+        # the file the tool reads is the reply of debug_getRawBlock (the stand-in socket answers with the method's name)
+        saved = json.loads((self.dir / "work" / f"reprove-{N + 3}" / "block.json").read_text())
+        self.assertEqual(saved, {"m": "debug_getRawBlock"})
+
     def test_a_block_before_the_scratch_data_starts_again_from_nothing(self):
         host = ScratchHost(self.dir / "scratch")
         host.dir.mkdir()

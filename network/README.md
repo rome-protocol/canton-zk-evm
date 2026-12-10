@@ -411,6 +411,38 @@ network/mldsa-fields.py remove <genesis>                                        
 
 `tests/demo_mldsa_switch.sh` (the CI job `mldsa-switch` in `.github/workflows/demo.yml`) runs the switch on the local network: real reth on the node image started through `launch.sh` (discovery off), Canton, the builder, the real sidecar for the legs and a stand-in for the proof. A chain starts on key A with no field; at N it is switched to key B with `ostiaMlDsa` at T a few minutes ahead (the field added to the genesis copy, reth restarted on its data with the same head and genesis hash, both sidecars on key B, the program proposed and accepted). A block before T calls `0x12` and `0x13` from a contract and gets what a plain account gives; the first block at or after T gets the precompiles' answers and gas. The guest, built from the same genesis and run in the ZisK emulator on those two blocks, gives the block hashes reth made. Unit tests of the fields tool: `python3 -m unittest tests/test_mldsa_fields.py`.
 
+## The frame transaction release
+
+The release that turns on the frame transaction (type `0x06`), ML-DSA-87 at `0x14` and the new ML-DSA prices does it at one moment T, chosen at the release: the price list's new entry, `time87` (when `0x14` starts) and the first rule set of `ostiaFrames` all start at T. `network/mldsa-fields.py` writes the genesis fields of it, on a genesis that already holds the four-key `ostiaMlDsa` in force (see "Activating ML-DSA"):
+
+```sh
+network/mldsa-fields.py release-add    <genesis> --time T                                  # the price entry, time87 and base87, and ostiaFrames, all at T
+network/mldsa-fields.py release-check  <genesis> --present [--time T] [--base <genesis before the release>]
+network/mldsa-fields.py release-remove <genesis>                                           # the way back: the same bytes as before release-add
+```
+
+What `release-add` writes, in `config`:
+
+```json
+"ostiaMlDsa": { "time": <as it was>, "base44": <as it was>, "base65": <as it was>, "perWord": <as it was>,
+                "time87": T, "base87": 112000,
+                "prices": [ { "time": T, "base44": 23906, "base65": 37287, "base87": 56743, "perWord": 6 } ] },
+"ostiaFrames": [ { "rev": 1, "time": T, "mldsa65Gas": 37700, "mldsa87Gas": 57300 } ]
+```
+
+The settings in force stay as the first entry, so every block before T is priced and served exactly as before. The prices of the new entry (23,906, 37,287 and 56,743 as the base of ML-DSA-44, -65 and -87, and 6 gas for each 32-byte word) and the verifiers' gas of rule set 1 (37,700 and 57,300) are the release's values; the tool holds them as constants, and `tests/test_mldsa_release_fields.py` compares them with the vector files and the vector tool of the core crates (`guest/mldsa/vectors/mldsa-prices.json`, `guest/frames/vectors/frames.json`, `tests/frames/differential/prices-release.json`, `guest/mldsa/src/bin/mldsa-vectors.rs`). `base87` of the first entry is the price of ML-DSA-87 that the reader wants beside `time87`; no block is priced by it, because `0x14` does not exist before T.
+
+The tool refuses to write:
+
+- a genesis with no `ostiaMlDsa` (the release adds to the settings in force), with an `ostiaMlDsa` of more than the four keys, or with `ostiaFrames` (or a misspelling of it) already in it;
+- a T that is not after `ostiaMlDsa.time` (the price list's times start above the first entry's, and rule set 1 may not start before `time87`), and a T that is not an unsigned 64-bit whole number.
+
+`release-remove` takes out `time87`, `base87`, `prices` and `ostiaFrames`, and only when they are exactly what `release-add` writes (one time, the release's prices and gas, one entry each): a genesis that was edited by hand since is refused, not repaired. The plain `remove` refuses a genesis that has the release, so the field of the settings in force is never taken out from under `ostiaFrames`. Both write the file with the layout of the repository's genesis files, through a temporary file and a rename, and keep its mode.
+
+The node and the guest read the result with their own readers, which refuse what the tool never writes (a `time87`, a price entry or a rule set at another time, a verifier gas below its cost under the prices in force, a price list with no rule set): `node/tests/release_fields.rs` and `guest/rules/tests/release_fields.rs` run the tool and read its file with them. The tool does not touch `network/genesis.json`; the release's T goes into the chain's live genesis copy at the release, and the order of the steps is the one of "Activating ML-DSA" (the guest is built from the genesis with the fields, and the field is not part of the genesis hash).
+
+Unit tests of the tool: `python3 -m unittest tests/test_mldsa_release_fields.py`.
+
 ## Switching the proof kind
 
 A chain that runs on the PLONK proof of each block (a wrapped proof of 1,344 bytes in `proofHex`) can move to the plain STARK proof of each block, with no wrap, from a block N. From N the proof is not on the ledger: the `Advance` carries its SHA-256, and the proof is in an archive and in the confirmers' sidecars (`daml/README.md`, "Package 0.9.0, the per-block part"). The move is a chain upgrade of the kind this README already describes: a package upgrade (see "Upgrading a running chain's package"), a program switch (see "Replacing the program of a chain that runs") and key ranges in the sidecars and the explorer, in an order in which every step but the last changes no behaviour and has a way back. **After block N there is one way: forward.** Daml refuses a block with no proof hash once the chain's `hashChain` is set, and only a package upgrade that drops that rule goes back.
@@ -552,6 +584,7 @@ The Canton side is tested without a GPU:
 tests/network_static.sh      # reth only through launch.sh; the extension only on the two confirming participants; the recorded smoke result
 tests/network_checks.sh      # the damlc pin check, the DAR's id, and the stop on a programVK that is not the recorded one
 python3 -m unittest discover -s tests -p 'test_mldsa_fields.py'   # network/mldsa-fields.py: the genesis field ostiaMlDsa, added, removed and checked
+python3 -m unittest discover -s tests -p 'test_mldsa_release_fields.py'   # the genesis fields of the frame transaction release
 python3 -m unittest discover -s tests -p 'test_propose.py'   # the proposal and anchor scripts, against a fake Ledger API and a fake reth
 tests/persist_scripts.sh     # down.sh and restart.sh act on the containers persist.env names; a failed --wipe is reported, against a fake Docker
 python3 -m unittest discover -s tests -p 'test_replay_from_canton.py'   # rebuild reth from Canton's block records and re-check a range, against a fake Ledger API and a fake reth
