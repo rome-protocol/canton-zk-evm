@@ -31,7 +31,7 @@ fn replay(text: &str, at_least: usize) {
         let got = ostia_frames::sig_hash(&tx, guest_reth::frame::tx::keccak_parts).unwrap();
         assert_eq!(B256::from(got), want, "{name}: the signature hash");
         // Run it through the handler, as the guest runs a transaction of a block.
-        use alloy_evm::{Evm, EvmFactory};
+        use alloy_evm::EvmFactory;
         let mut evm = factory().create_evm(chain.db.clone(), env_at(T));
         let err = match evm.transact_frame_tx(&ftx, sender, 0) {
             Ok(_) => panic!("{name}: the sender has no code, so its VERIFY frame cannot approve"),
