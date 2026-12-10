@@ -48,7 +48,29 @@ The four keys, and `time87` and `base87` together or neither; or no `ostiaMlDsa`
 | 1 KB | 40,512 | 67,064 | 113,344 |
 | 100 KB | 173,568 | 200,120 | 246,400 |
 
+The table is the gas of the first entry above (the keys of `ostiaMlDsa` as they are). `0x14` is not served with them until `time87`.
+
+### Gas by block time
+
+The crate's `Settings` are one price list. A chain that changes the prices at a moment says so in a list `prices` inside `ostiaMlDsa`, which the crate's own reader refuses as an unknown key: it is read by the `ostia-frames` crate (`MlDsaSchedule`, `mldsa_schedule_from_config`), which keeps the first entry as the settings above and each later entry as `{"time", "base44", "base65", "base87", "perWord"}`:
+
+```json
+"ostiaMlDsa": {"time": 1800000000, "base44": 39168, "base65": 65720, "perWord": 42, "time87": 1800003600, "base87": 112000,
+               "prices": [{"time": 1800003600, "base44": 23891, "base65": 37262, "base87": 56708, "perWord": 6}]}
+```
+
+A block is priced by the last entry whose `time` is not above its timestamp, and the node and the guest pass those settings to `run`, which is unchanged. `time` and `time87`, the moments at which the addresses start to exist, never change; only the prices do. With no list the schedule is the one entry, so every committed block replays exactly as before. The times are strictly increasing from `time`, there are at most four entries, and a list needs `time87` and `base87`. With an `ostiaFrames` rule set, the first entry's `time` is the rule set's `time` and `time87` is too (one moment for the release), and each rule set's verifier gas is judged against the prices in force while it is. `vectors/mldsa-prices.json` has the same vectors as `vectors/mldsa.json` at the prices of the release.
+
+| Gas | ML-DSA-44 | ML-DSA-65 | ML-DSA-87 | per 32-byte word |
+|---|---|---|---|---|
+| first entry (`0x12` and `0x13` live since 7 December 2026) | 39,168 | 65,720 | 112,000 (never served) | 42 |
+| from the EIP-8141 release | 23,891 | 37,262 | 56,708 | 6 |
+
+The prices of the release are a measurement, with a stated margin. Method: the ZisK cost units of one check at 0 bytes of message on the build with libcrux-sha3's Keccak-f routed to ZisK's accelerator (`../README.md`), divided by 2,669.6 cost units per gas (KZG point evaluation, the highest cost per gas among the six precompiles the design names), rounded up: 23,835 for ML-DSA-44, 37,196 for -65 and 56,608 for -87; and 6 gas for each 32-byte word, which is the larger of 6 and 13,688 / 2,669.6 = 5.13. The margin of each level is the highest cost found by a worst-case search above that figure plus the 6 gas of each message word, in gas (units divided by 2,669.6, rounded up), plus 16 gas for one more accelerated permutation (41,513 units): 56 for -44, 66 for -65 and 100 for -87. The search ran the check in `ziskemu` on the routed build over 41,154 cases (13,718 for each level): random keys with valid signatures (2,800 for each level, at 0 and 32 bytes), valid signatures at 41 message lengths around the SHAKE block boundaries (0, 1, 31, 32, 33, 69 to 73, 135 to 137, 205 to 208, 271 to 273, 341 to 343, 1,000 to 1,025, 100 KB and others), and invalid forms (a flipped bit in each part, a random challenge, the largest hint section, a wrong key or message, all zeros or random bytes). It also searched for the keys and challenges that make the check do the most work: the matrix of a key is drawn from SHAKE128 of its first 32 bytes and a challenge's polynomial from SHAKE256 of its first bytes, with rejection sampling, so a search over 2^24 to 2^26 key seeds and 2^29 to 2^30 challenges (counted natively) picked the worst, and the check was run on them. The highest excess was 40 gas at -44, 50 at -65 and 84 at -87, all with the worst key and the worst challenge together; with those margins no case of the search costs more than its price (the smallest slack is 16 gas). The cost differs from key to key by up to 104 gas at -87, so the margin is a measured bound, not a proof: a search with more effort finds a key that costs more, and the producer's pre-check, not gas, is what bounds the work of a block (`../../node/README.md`).
+
 ## Test vectors
+
+`vectors/mldsa-prices.json` is `vectors/mldsa.json` with the gas of the prices of the release (its `settings` are the release's); the inputs and the answers are the same. It is made by `mldsa-vectors prices`, and `PINS` records its SHA-256 (`MLDSA_PRICES_VECTORS_SHA256`). The crate's tests, the node's and the guest adapter's replay both files.
 
 `vectors/mldsa.json` holds the `settings` it was made for (`base44`, `base65`, `base87`, `perWord`) and a list of vectors with the fields `addr` (`"0x12"`, `"0x13"` or `"0x14"`), `input` (hex), `output` (hex, the 32-byte word) and `gas`. It covers, for the three levels: valid signatures with messages of 0, 1, 31, 32, 33, 69, 70, 71 (around the end of SHAKE256's first 136-byte block, which ends at message byte 70), 1,024 and 102,400 bytes; a flipped bit in the signature (start, middle, end), in the message, a wrong key, an all-zero key and signature; malformed inputs (empty, 1 byte, 100 bytes, one byte short of the fixed part); and each level's valid input given to the other two addresses. The node's and the guest's tests replay the file.
 
@@ -93,7 +115,7 @@ A seed file holds the 32-byte seed as 64 hex characters and must be mode 600 (th
 - `tests/differential.rs`: the answers match a second implementation, fips204 0.5.0 (all three levels), on every file vector and on mutated copies of the valid ones.
 - `tests/config.rs`: the settings parser.
 - `tests/edges.rs`: replays `vectors/mldsa-edges.json`, which the Lean spec writes (`../../formal/`): gas at edge lengths and settings up to `u64::MAX` (with and without ML-DSA-87), unknown addresses, `0x14` with no ML-DSA-87 in the settings, and `run` with gas limits one short, exact and `u64::MAX`. The node's and the guest's tests replay it too, and `PINS` records its SHA-256 (`MLDSA_EDGES_SHA256`).
-- `fuzz/`: a cargo-fuzz target over key, signature and message of any bytes for the three levels, never a panic (`../../formal/README.md`, "Fuzzing `verify`", has the command and the record of a run). Not part of `cargo test`.
+- `fuzz/`: a cargo-fuzz target over key, signature and message of any bytes for the three levels, never a panic (`../../formal/README.md`, "Fuzzing `verify`", has the command and the record of a run). Not part of `cargo test`; the CI job `fuzz` runs it for 300 seconds on 4 workers from the vectors as seeds, on a pull request that is ready for review and on `main`.
 - `../../formal/`: a Lean proof, for every input, that `run`, `gas`, `active`, `active87` and `serves` never fail and return exactly what the spec says, for the three addresses (`formal/README.md`).
 - `benches/native.rs`: `cargo bench --bench native` times `run` on valid inputs at 0 B, 32 B, 1 KB and 100 KB of message for the three levels.
 

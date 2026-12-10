@@ -1497,7 +1497,7 @@ struct Lvl {
 const L65: Lvl = Lvl {
     tag: "65",
     own: V65,
-    limit: 66_300,
+    limit: 37_800,
     pk_len: 1952,
     sig_len: 3309,
     other: V87,
@@ -1507,7 +1507,7 @@ const L65: Lvl = Lvl {
 const L87: Lvl = Lvl {
     tag: "87",
     own: V87,
-    limit: 112_700,
+    limit: 57_400,
     pk_len: 2592,
     sig_len: 4627,
     other: V65,
