@@ -244,13 +244,12 @@ fn pure_halt<DB: Database>(c: Ictx<'_, DB>) {
     c.interpreter.halt(InstructionResult::OpcodeNotFound);
 }
 
-/// `STATICCALL` in the pure context: only to an active precompile.
+/// `STATICCALL` in the pure context: only to an active precompile. The address is the low twenty bytes of the operand, as the call instruction takes it.
 fn pure_staticcall<DB: Database>(c: Ictx<'_, DB>) {
     // Operands from the top: gas, address.
     let allowed = c.interpreter.stack.data().iter().rev().nth(1).is_some_and(|a| {
-        let b = a.to_be_bytes::<32>();
-        let addr = Address::from_slice(&b[12..]);
-        b[..12].iter().all(|x| *x == 0) && c.host.chain.precompiles.contains(&addr)
+        let addr = Address::from_slice(&a.to_be_bytes::<32>()[12..]);
+        c.host.chain.precompiles.contains(&addr)
     });
     if !allowed {
         c.interpreter.halt(InstructionResult::OpcodeNotFound);

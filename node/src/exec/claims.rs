@@ -2,10 +2,12 @@
 // Copyright 2026 Rome Protocol
 //! The verdict of a protocol verifier's claim, remembered: the same claim is verified once in the node.
 //!
-//! The builder checks a proof frame's claim when it builds a block (and the pool, when it simulates the frames), and the engine checks it again when it imports the block.
+//! The builder checks a proof frame's claim when it builds a block, and the engine checks it again when it imports the block.
 //! The check is a pure function of the verifier, the frame's gas, the verifier's configured gas and the claim's key, message and proof, so its verdict can be kept: a
-//! bounded table of the most recent claims whose proof is as long as the level's, so that cheap failures never push an honest claim out. A hit gives the verdict a miss
-//! would have given, and nothing a block shows (gas, status, refusal) depends on which it was. The guest never uses this table: it verifies every claim it runs.
+//! bounded table of the most recent claims for which the ML-DSA check ran. A claim that is refused before it (a proof of another length, a frame whose gas is under the
+//! configured gas, a public key that does not hash to `key`) costs next to nothing to refuse, so its verdict is answered without the table and never pushes out a verdict
+//! the table exists for. A hit gives the verdict a miss would have given, and nothing a block shows (gas, status, refusal) depends on which it was. The guest never uses
+//! this table: it verifies every claim it runs.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{
@@ -14,11 +16,15 @@ use std::sync::{
 };
 
 use ostia_frames::{
-    protocol_verifier, resolve_claim, verifier_gas, FrameTx, Keccak, ProofEval, Rules, Verifier, Word, PROOF_LEN_65, PROOF_LEN_87,
+    protocol_verifier, resolve_claim, verifier_gas, FrameTx, Keccak, ProofEval, Rules, Verifier, Word, PROOF_LEN_65, PROOF_LEN_87, WARM_ACCESS_GAS,
 };
 
 /// How many verdicts are kept (a proof is 5,261 or 7,219 bytes).
 const CAPACITY: usize = 256;
+
+/// The length of the public key at the start of a proof (FIPS 204): ML-DSA-65 and ML-DSA-87.
+const KEY_LEN_65: usize = 1952;
+const KEY_LEN_87: usize = 2592;
 
 /// Everything the verdict depends on.
 #[derive(PartialEq, Eq, Hash)]
@@ -40,34 +46,35 @@ struct Table {
 static TABLE: OnceLock<Mutex<Table>> = OnceLock::new();
 static VERIFICATIONS: AtomicU64 = AtomicU64::new(0);
 
-/// How many claims this process has verified for real (a verdict taken from the table is not one).
+/// How many claims this process has verified with the ML-DSA check (a verdict taken from the table, and a claim refused before the check, are not counted).
 pub fn claim_verifications() -> u64 {
     VERIFICATIONS.load(Ordering::Relaxed)
 }
 
 /// `ostia_frames::eval_proof_frame`, with the verdict of a protocol verifier's claim kept.
 pub(crate) fn eval_proof_frame(rules: &Rules, tx: &FrameTx<'_>, i: usize, sig_hash: &Word, keccak: Keccak) -> ProofEval {
-    let verify = || {
-        VERIFICATIONS.fetch_add(1, Ordering::Relaxed);
-        ostia_frames::eval_proof_frame(rules, tx, i, sig_hash, keccak)
-    };
-    let Some(frame) = tx.frames().get(i) else { return verify() };
-    let Some(v) = protocol_verifier(rules, &tx.resolved_target(i)) else { return ostia_frames::eval_proof_frame(rules, tx, i, sig_hash, keccak) };
+    // The verdict, which is always the core crate's; the table only decides whether it is worth keeping.
+    let decide = || ostia_frames::eval_proof_frame(rules, tx, i, sig_hash, keccak);
+    let Some(frame) = tx.frames().get(i) else { return decide() };
+    let Some(v) = protocol_verifier(rules, &tx.resolved_target(i)) else { return decide() };
     let (key, msg, proof) = resolve_claim(frame, sig_hash);
-    let (level, proof_len) = match v {
-        Verifier::MlDsa65 => (65, PROOF_LEN_65),
-        Verifier::MlDsa87 => (87, PROOF_LEN_87),
+    let (level, proof_len, key_len) = match v {
+        Verifier::MlDsa65 => (65, PROOF_LEN_65, KEY_LEN_65),
+        Verifier::MlDsa87 => (87, PROOF_LEN_87, KEY_LEN_87),
     };
-    if frame.data.len() < 64 || proof.len() != proof_len {
-        // Refused before any signature work: nothing to save.
-        return verify();
+    let configured_gas = verifier_gas(rules, v);
+    // Refused before the ML-DSA check: nothing to save, and nothing worth a place in the table.
+    let gas_covers = frame.exec_limit.checked_sub(WARM_ACCESS_GAS).is_some_and(|after| after >= configured_gas);
+    if frame.data.len() < 64 || proof.len() != proof_len || !gas_covers || keccak(&[&proof[..key_len]]) != key {
+        return decide();
     }
-    let k = Key { level, exec_limit: frame.exec_limit, configured_gas: verifier_gas(rules, v), key, msg, proof: proof.to_vec() };
+    let k = Key { level, exec_limit: frame.exec_limit, configured_gas, key, msg, proof: proof.to_vec() };
     let table = TABLE.get_or_init(Default::default);
     if let Some(holds) = table.lock().unwrap_or_else(|e| e.into_inner()).verdicts.get(&k) {
         return if *holds { ProofEval::Holds } else { ProofEval::Fails };
     }
-    let verdict = verify();
+    VERIFICATIONS.fetch_add(1, Ordering::Relaxed);
+    let verdict = decide();
     let holds = match verdict {
         ProofEval::Holds => true,
         ProofEval::Fails => false,
