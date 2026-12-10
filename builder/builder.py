@@ -17,7 +17,7 @@ not known whether it committed ("committed": null; reth is left where it is: an 
 README.md), 1 on any other failure (reth is moved
 back too, where it had moved). One JSON line on stdout says which, whatever the failure.
 """
-import argparse, base64, contextlib, fcntl, functools, hashlib, hmac, http.client, http.server, ipaddress, itertools, json, math, os, re, shutil, signal, socket, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
+import argparse, base64, contextlib, fcntl, functools, hashlib, hmac, http.client, http.server, importlib.util, ipaddress, itertools, json, math, os, re, shutil, signal, socket, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 from dataclasses import dataclass, field
 from typing import NamedTuple
 from datetime import datetime, timedelta, timezone
@@ -6826,6 +6826,32 @@ def parse_participants(items) -> tuple:
     return tuple(dict.fromkeys(found))
 
 
+def release_in_genesis(path: str) -> bool:
+    """True when the genesis at `path` carries the frame transaction release: the price list of config.ostiaMlDsa, or config.ostiaFrames (network/mldsa-fields.py,
+    whose release_time is the rule for "the release is there"; a genesis that holds only a part of it, or something else than that tool writes, counts too).
+    A genesis that cannot be read, or has no config, has none of it: the builder reads it only when it makes an input."""
+    try:
+        doc = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return False
+    if not isinstance(doc, dict) or not isinstance(doc.get("config"), dict):
+        return False
+    spec = importlib.util.spec_from_file_location("mldsa_fields", ROOT / "network" / "mldsa-fields.py")
+    fields = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fields)
+    try:
+        return fields.release_time(doc) is not None
+    except fields.Bad:
+        return True
+
+
+def check_precheck_required(args, cfg: Config) -> None:
+    """With the release in the genesis the pre-check is what bounds the proving work of a block (the gas of an ML-DSA call does not), so the builder does not start without it."""
+    if not args.precheck and release_in_genesis(cfg.genesis):
+        raise BuilderError(f"bad arguments: the genesis {cfg.genesis} carries the frame transaction release (config.ostiaFrames, config.ostiaMlDsa.prices): the builder needs "
+                           "--precheck (or CZE_PRECHECK=1) there, since the pre-check, not gas, bounds the proving work of a block")
+
+
 def precheck_setup(args) -> "pc.Precheck":
     """The pre-check's emulator and budgets from the arguments. A missing emulator or guest file, or a budget below 1, is a bad-arguments error at start."""
     for name in ("max_steps", "max_input_bytes", "max_codes", "max_code_bytes"):
@@ -6988,6 +7014,7 @@ def main() -> int:
             cfg.prover_input_dir = Path(args.prover_input_dir)
         cfg.max_block_tx_bytes = args.max_block_tx_bytes
         cfg.head_from_commit = args.head_from_commit
+        check_precheck_required(args, cfg)
         if args.precheck:
             cfg.precheck = precheck_setup(args)
         cfg.target_gas_limit = args.target_gas_limit or 0
