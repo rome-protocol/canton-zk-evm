@@ -17,7 +17,7 @@ not known whether it committed ("committed": null; reth is left where it is: an 
 README.md), 1 on any other failure (reth is moved
 back too, where it had moved). One JSON line on stdout says which, whatever the failure.
 """
-import argparse, base64, contextlib, fcntl, functools, hashlib, hmac, http.client, http.server, ipaddress, itertools, json, math, os, re, shutil, signal, socket, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
+import argparse, base64, contextlib, fcntl, functools, hashlib, hmac, http.client, http.server, importlib.util, ipaddress, itertools, json, math, os, re, shutil, signal, socket, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 from dataclasses import dataclass, field
 from typing import NamedTuple
 from datetime import datetime, timedelta, timezone
@@ -108,9 +108,21 @@ class InputToolError(BuilderError):
 
 
 class InputToolUnavailable(InputToolError):
-    """The input tool could not do its work: it is missing or cannot start, its toolchain is missing (`cargo: command not found`), it was killed, or it
-    stopped with any code but 1. That says nothing about the block, so no transaction is blamed for it: the block fails and is tried again.
-    Only the tool's own refusal of a block (exit code 1, `InputToolError`) is a verdict on the block."""
+    """The input of a block could not be made, and that says nothing about the block: the input tool is missing or cannot start, its toolchain is missing
+    (`cargo: command not found`), it was killed, it stopped with any code but 1 (its own setup, reading or writing a file, usage), or the node failed to give it the
+    block or the witness (any error of the node but the answer that the witness is too big, or no block at all). No transaction is blamed for it: the block fails and
+    is tried again. Only the tool's own refusal of a block (exit code 1, `InputToolError`) and the node's answer that the witness is too big are verdicts on the block."""
+
+
+class RethError(BuilderError):
+    """reth answered a call with an error. `code` and `reason` are the answer's own."""
+    def __init__(self, message: str, code=None, reason=""):
+        super().__init__(message)
+        self.code, self.reason = code, reason
+
+    def reply_too_big(self) -> bool:
+        """reth's answer that a reply is over its size limit (code -32008, `Response is too big`): for the execution witness, the block is too big to prove."""
+        return self.code == OVERSIZED_REPLY_CODE and "too big" in str(self.reason).lower()
 
 
 class ProvingError(BuilderError):
@@ -747,7 +759,8 @@ class Reth:
         self.ws.send(json.dumps({"jsonrpc": "2.0", "id": self.next_id, "method": method, "params": params}))
         reply = json.loads(self.ws.recv())
         if "error" in reply:
-            raise BuilderError(f"{method} failed: {reply['error']}")
+            error = reply["error"] if isinstance(reply["error"], dict) else {}
+            raise RethError(f"{method} failed: {reply['error']}", error.get("code"), error.get("message", ""))
         return reply["result"]
 
     def call_many(self, method: str, params_list: list, limit: int | None = None) -> list:
@@ -1021,6 +1034,7 @@ def with_frame_sender(t: dict, raw) -> dict:
 
 
 MIN_TX_GAS = 21000   # the least gas any transaction uses
+OVERSIZED_REPLY_CODE = -32008   # the code of reth's (jsonrpsee's) answer "Response is too big": a reply over the node's size limit
 WS_REQUEST_BYTES = 10_000_000   # the most a request to reth's WebSocket port may hold: reth refuses one over 15 MB (a batch of fetches is split by this; the offered raw hex stays under it)
 
 
@@ -4014,14 +4028,28 @@ def precheck_cut(cfg: Config, reth: Reth, chain: dict, head: str, exclude: set, 
 
     def make_input() -> tuple:
         block, witness, out = folder / "block.json", folder / "witness.json", folder / "input.bin"
+
+        def read(method: str, what: str, big_is_over_budget: bool = False):
+            """What the node answers. Its answer that the reply is too big, for the witness, is a verdict on the block; nothing at all, or any other
+            error of the node, is a failure of the service."""
+            try:
+                got = reth.call(method, [hex(n)])
+            except RethError as e:
+                if big_is_over_budget and e.reply_too_big():   # the witness does not fit a reply of the node: the block is too big to prove
+                    raise pc.InputToolFailed(str(e)) from e
+                raise InputToolUnavailable(f"the node could not give the {what}: {str(e)[-200:]}") from e
+            if got is None:
+                raise InputToolUnavailable(f"the node has no {what} for block {n}")
+            return got
+
         try:
-            block.write_text(json.dumps(reth.call("debug_getRawBlock", [hex(n)])))   # the raw block: the JSON of eth_getBlockByNumber cannot hold a type 0x06 transaction
-            witness.write_text(json.dumps(reth.call("debug_executionWitness", [hex(n)])))
+            block.write_text(json.dumps(read("debug_getRawBlock", "raw block")))   # the raw block: the JSON of eth_getBlockByNumber cannot hold a type 0x06 transaction
+            witness.write_text(json.dumps(read("debug_executionWitness", "execution witness", big_is_over_budget=True)))
             run(cfg.make_input_cmd, str(block), str(witness), cfg.genesis, str(out))
-        except InputToolUnavailable as e:   # the tool is broken, not the block: no verdict, nobody is convicted; the block fails and is tried again
+        except InputToolUnavailable as e:   # the service is broken, not the block: no verdict, nobody is convicted; the block fails and is tried again
             attempt.event("precheck_failed", why="the input tool failed", detail=str(e)[-200:])
             raise
-        except BuilderError as e:   # the input tool refuses the block (for example reth: the execution witness is too big): over budget
+        except InputToolError as e:   # the input tool refuses the block (it ends with exit code 1): over budget
             raise pc.InputToolFailed(str(e)) from e
         return out, witness
 
@@ -6826,6 +6854,32 @@ def parse_participants(items) -> tuple:
     return tuple(dict.fromkeys(found))
 
 
+def release_in_genesis(path: str) -> bool:
+    """True when the genesis at `path` carries the frame transaction release: the price list of config.ostiaMlDsa, or config.ostiaFrames (network/mldsa-fields.py,
+    whose release_time is the rule for "the release is there"; a genesis that holds only a part of it, or something else than that tool writes, counts too).
+    A genesis that cannot be read, or has no config, has none of it: the builder reads it only when it makes an input."""
+    try:
+        doc = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return False
+    if not isinstance(doc, dict) or not isinstance(doc.get("config"), dict):
+        return False
+    spec = importlib.util.spec_from_file_location("mldsa_fields", ROOT / "network" / "mldsa-fields.py")
+    fields = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fields)
+    try:
+        return fields.release_time(doc) is not None
+    except fields.Bad:
+        return True
+
+
+def check_precheck_required(args, cfg: Config) -> None:
+    """With the release in the genesis the pre-check is what bounds the proving work of a block (the gas of an ML-DSA call does not), so the builder does not start without it."""
+    if not args.precheck and release_in_genesis(cfg.genesis):
+        raise BuilderError(f"bad arguments: the genesis {cfg.genesis} carries the frame transaction release (config.ostiaFrames, config.ostiaMlDsa.prices): the builder needs "
+                           "--precheck (or CZE_PRECHECK=1) there, since the pre-check, not gas, bounds the proving work of a block")
+
+
 def precheck_setup(args) -> "pc.Precheck":
     """The pre-check's emulator and budgets from the arguments. A missing emulator or guest file, or a budget below 1, is a bad-arguments error at start."""
     for name in ("max_steps", "max_input_bytes", "max_codes", "max_code_bytes"):
@@ -6988,6 +7042,7 @@ def main() -> int:
             cfg.prover_input_dir = Path(args.prover_input_dir)
         cfg.max_block_tx_bytes = args.max_block_tx_bytes
         cfg.head_from_commit = args.head_from_commit
+        check_precheck_required(args, cfg)
         if args.precheck:
             cfg.precheck = precheck_setup(args)
         cfg.target_gas_limit = args.target_gas_limit or 0
