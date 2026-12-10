@@ -13,6 +13,7 @@ block, that they agree, and records what a block costs in the zkVM.
 | The flags of the node the run starts | `static.sh` |
 | The dry run at today's prices, at a gas limit of 30 M | `RESULTS-dry-run-2026-12-10.md` |
 | The dry run at today's prices, at TestNet's gas limit of 60 M | `RESULTS-dry-run-60M-2026-12-10.md` |
+| A short run on the release's shape (the engines agree, the block at the price change included) | `RESULTS-release-shape-2026-12-10.md` |
 
 ## What a run does
 
