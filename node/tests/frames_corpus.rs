@@ -532,7 +532,8 @@ impl Planner {
                     let sponsor = if kind == Kind::Sponsored { Some(self.pre_account(ROLE_SPONSOR, Level::L65, 60_000 + i)) } else { None };
                     items.push(self.tx(kind, level, sender, salt, sponsor, "calibration"));
                 }
-                let run = run_block(&self.p, &self.world(&BTreeMap::new(), &[]), &items.iter().map(|i| (i.sender, i.raw.clone())).collect::<Vec<_>>());
+                let run = try_block(&self.p, &self.world(&BTreeMap::new(), &[]), &items.iter().map(|i| (i.sender, i.raw.clone())).collect::<Vec<_>>())
+                    .unwrap_or_else(|(i, e)| panic!("calibration of {kind:?} at {level:?}: transaction {i} is refused: {e:?}"));
                 self.est.insert((kind, level), run.per_tx[1]);
             }
         }
