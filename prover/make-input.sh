@@ -16,8 +16,10 @@ set -euo pipefail
 
 TOOL=$ROOT/prover/make-input
 
-# The builder reads the exit code: 1 is the tool's own refusal of a block (a verdict on the block); anything else, this script's 70 included, is a tool that
-# could not work (no toolchain, no network, a build error), and the builder blames no transaction for it. Each setup step ends the script with 70 if it fails.
+# The builder reads the exit code: 1 is the tool's own refusal of a block (a verdict on the block: it does not decode, has bytes after its end, does not encode
+# again to the bytes it was read from, or a key cannot be recovered); anything else is a tool that could not work and says nothing about the block, and the
+# builder blames no transaction for it: this script's 70 (no toolchain, no network, a build error), and the tool's own 74 (usage, a file that cannot be read or
+# written, JSON that does not parse, a block file that holds no block, such as the reply `null`). Each setup step ends the script with 70 if it fails.
 setup() { "$@" || { echo "make-input.sh: setup failed: $*" >&2; exit 70; }; }
 setup "$ROOT/prover/check-make-input-lock.sh"
 
