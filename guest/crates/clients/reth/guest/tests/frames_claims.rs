@@ -8,11 +8,29 @@
 mod common;
 use alloy_primitives::{hex, Address, Bytes, B256};
 use common::*;
-use guest_reth::frame::tx::FrameTransaction;
+use guest_reth::frame::{tx::FrameTransaction, OstiaGuestFactory};
+use ostia_frames::{RuleEntry, Settings};
 use serde_json::Value;
+
+/// The EVM the file's own `settings` describe: the ML-DSA prices and the rule set's verifier gas that its proof frames were made for.
+fn factory_of(doc: &Value) -> OstiaGuestFactory {
+    let s = &doc["settings"];
+    let n = |k: &str| s[k].as_u64().unwrap_or_else(|| panic!("settings.{k}"));
+    let mldsa = ostia_mldsa::Settings {
+        time: n("time"),
+        base44: n("base44"),
+        base65: n("base65"),
+        per_word: n("perWord"),
+        l87: Some(ostia_mldsa::Level87 { time87: n("time87"), base87: n("base87") }),
+    };
+    let entry = RuleEntry { rev: 1, time: T, mldsa65_gas: n("mldsa65Gas"), mldsa87_gas: n("mldsa87Gas") };
+    let blank = RuleEntry { rev: 0, time: 0, mldsa65_gas: 0, mldsa87_gas: 0 };
+    OstiaGuestFactory::new(Some(mldsa)).with_frames(Some(Settings { len: 1, entries: [entry, blank, blank, blank] }))
+}
 
 fn replay(text: &str, at_least: usize) {
     let doc: Value = serde_json::from_str(text).expect("the vector file is JSON");
+    let factory = factory_of(&doc);
     let rows = doc["claims"].as_array().expect("claims");
     assert!(rows.len() >= at_least, "{} rows", rows.len());
     let mut holds = 0;
@@ -32,7 +50,7 @@ fn replay(text: &str, at_least: usize) {
         assert_eq!(B256::from(got), want, "{name}: the signature hash");
         // Run it through the handler, as the guest runs a transaction of a block.
         use alloy_evm::EvmFactory;
-        let mut evm = factory().create_evm(chain.db.clone(), env_at(T));
+        let mut evm = factory.create_evm(chain.db.clone(), env_at(T));
         let err = match evm.transact_frame_tx(&ftx, sender, 0) {
             Ok(_) => panic!("{name}: the sender has no code, so its VERIFY frame cannot approve"),
             Err(revm::context_interface::result::EVMError::Transaction(revm::context_interface::result::InvalidTransaction::Str(s))) => s.to_string(),
