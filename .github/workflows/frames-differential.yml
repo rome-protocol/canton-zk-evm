@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-      - run: shellcheck -x tests/frames/differential/run.sh tests/frames/differential/prove.sh tests/frames/differential/static.sh
+      - run: shellcheck -x tests/frames/differential/run.sh tests/frames/differential/prove.sh tests/frames/differential/pack-prove.sh tests/frames/differential/static.sh
       - run: python3 -m py_compile tests/frames/differential/diff.py
       - name: The driver's own tests (the 0x14 caller on a tiny EVM, the plan, the comparison of the engines, the verdicts, the genesis)
         run: python3 -m unittest discover -s tests/frames/differential -p 'test_diff.py' -v

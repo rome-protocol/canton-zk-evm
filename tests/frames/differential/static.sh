@@ -19,21 +19,24 @@ grep -q 'network/reth/launch.sh' "$HERE/run.sh" || fail "run.sh does not start t
 grep -q 'network/reth/check.sh' "$HERE/run.sh" || fail "run.sh does not check the node with check.sh"
 # Every call of launch.sh is in the function that calls check.sh right after it.
 [ "$(grep -v '^[[:space:]]*#' "$HERE/run.sh" | grep -c 'network/reth/launch.sh')" = 1 ] || fail "run.sh must call launch.sh in one place, the launch function"
-grep -E '^[[:space:]]*launch\(\)' "$HERE/run.sh" | grep -q 'check.sh' || fail "the launch function of run.sh does not call check.sh"
+LAUNCHFN=$(grep -E '^[[:space:]]*launch\(\)' "$HERE/run.sh")
+grep -q 'check.sh' <<<"$LAUNCHFN" || fail "the launch function of run.sh does not call check.sh"
 # The pool-less cases need no extra flag of the node: the run uses launch.sh's own command line, with no fee cap (the fee of a transaction of the last blocks is far above reth's default).
 grep -q 'CZE_RETH_TXFEECAP=0' "$HERE/run.sh" || fail "run.sh does not lift the fee cap"
 
+# (A `grep -q` at the end of a pipe under pipefail fails now and then, when grep leaves before the first command has written all: the code of run.sh is read once, into RUNCODE.)
+RUNCODE=$(grep -v '^[[:space:]]*#' "$HERE/run.sh")
 # 1b. The usage header names only settings the script reads, and the real-block run neither links the copy of a chain's state in as the node's state folder (its jwt.hex would be the node's)
 # nor shares the exported blocks between its two chain configs.
 while read -r name; do
-  grep -v '^[[:space:]]*#' "$HERE/run.sh" | grep -q "$name" || fail "the usage header of run.sh names $name, which the script never reads"
+  grep -q "$name" <<<"$RUNCODE" || fail "the usage header of run.sh names $name, which the script never reads"
 done < <(grep -E '^#' "$HERE/run.sh" | grep -oE 'FRAMES_[A-Z0-9_]+' | sort -u)
 if grep -v '^[[:space:]]*#' "$HERE/run.sh" | grep -nE 'ln -s'; then
   fail "run.sh links a folder in: the scratch node's state folder is made by diff.py scratch (a new jwt.hex), and each chain config checks its own copy of the blocks"
 fi
-grep -v '^[[:space:]]*#' "$HERE/run.sh" | grep -q 'diffpy scratch' || fail "run.sh does not make the scratch node's state folder with diff.py scratch"
+grep -q 'diffpy scratch' <<<"$RUNCODE" || fail "run.sh does not make the scratch node's state folder with diff.py scratch"
 [ "$(grep -v '^[[:space:]]*#' "$HERE/run.sh" | grep -c -- '--blocks-from')" = 1 ] || fail "run.sh must check each chain config on a copy of the blocks (--blocks-from)"
-grep -v '^[[:space:]]*#' "$HERE/run.sh" | grep -q 'diffpy pins' || fail "run.sh does not put the run's gas cap into its copy of PINS"
+grep -q 'diffpy pins' <<<"$RUNCODE" || fail "run.sh does not put the run's gas cap into its copy of PINS"
 
 # 2. The command launch.sh builds for that environment.
 WORK=$(mktemp -d)
@@ -86,4 +89,54 @@ fi
 # The corpus step is given the absolute path.
 # shellcheck disable=SC2016
 grep -q 'FRAMES_PRICES=\$PRICES' "$HERE/run.sh" || fail "run.sh does not give the corpus step the resolved prices file"
+# 5. prove.sh: it takes the prover lock for each block, refuses to start without one, and checks the packed inputs against their hashes (a fake prove-one.sh, no prover; needs flock).
+if command -v flock > /dev/null; then
+  P="$WORK/prove"
+  mkdir -p "$P/tests/frames/differential" "$P/prover" "$P/out/prove" "$P/run/prove"
+  cp "$HERE/prove.sh" "$HERE/pack-prove.sh" "$P/tests/frames/differential/"
+  cat > "$P/prover/prove-one.sh" <<'FAKE'
+#!/usr/bin/env bash
+# The fake prover: records whether the lock was held while it ran.
+if flock -n "$FAKE_LOCK" true; then echo "lock free" >> "$FAKE_LOG"; else echo "lock held" >> "$FAKE_LOG"; fi
+mkdir -p "$(dirname "$2")"; echo proof > "$2"
+FAKE
+  chmod +x "$P/prover/prove-one.sh"
+  printf 'elf' > "$P/out/guest.elf"
+  sha256sum "$P/out/guest.elf" | cut -d' ' -f1 > "$P/out/prove/ELF.sha256"
+  for b in a b c; do printf 'input-%s' "$b" > "$P/out/prove/$b.bin"; done
+  printf 'a.bin\t1\t0xaa\tload65\nb.bin\t2\t0xbb\tcall14\nc.bin\t3\t0xcc\tci\n' > "$P/out/prove/index.tsv"
+  export FAKE_LOCK="$P/lock" FAKE_LOG="$P/log"
+  PROVE=$P/tests/frames/differential/prove.sh
+  if env -u OSTIA_PROVER_LOCK -u CZE_PROVER_LOCK "$PROVE" "$P/out" > /dev/null 2>&1; then fail "prove.sh ran with no prover lock named"; fi
+  if OSTIA_PROVER_LOCK=relative-lock "$PROVE" "$P/out" > /dev/null 2>&1; then fail "prove.sh took a lock that is not an absolute path"; fi
+  [ ! -e "$P/log" ] || fail "prove.sh proved a block before it had a lock"
+  # a lock held by someone else: it waits, gives up with 75 and proves nothing
+  ( flock "$FAKE_LOCK" sleep 6 ) & holder=$!
+  sleep 1
+  rc=0; OSTIA_PROVER_LOCK="$FAKE_LOCK" OSTIA_PROVER_LOCK_WAIT=1 "$PROVE" "$P/out" > /dev/null 2>&1 || rc=$?
+  wait "$holder"
+  [ "$rc" = 75 ] || fail "prove.sh did not give up with 75 on a lock that stays held (exit $rc)"
+  [ ! -e "$P/log" ] || fail "prove.sh proved a block while the lock was held by another"
+  # the lock free: every block is proved while this script holds it, and it is free again at the end
+  OSTIA_PROVER_LOCK="$FAKE_LOCK" "$PROVE" "$P/out" > /dev/null || fail "prove.sh failed on a free lock"
+  [ "$(sort -u "$P/log")" = "lock held" ] || fail "a block was proved with the lock free: $(cat "$P/log")"
+  [ "$(wc -l < "$P/log")" = 3 ] || fail "prove.sh did not prove the three blocks: $(cat "$P/log")"
+  flock -n "$FAKE_LOCK" true || fail "prove.sh left the lock held"
+  # packed inputs: the 100-block package shape (two classes of three here), checked before the first proof
+  "$P/tests/frames/differential/pack-prove.sh" "$P/out" "$P/pack" load65 call14 > /dev/null || fail "pack-prove.sh failed"
+  [ "$(wc -l < "$P/pack/prove/index.tsv")" = 2 ] || fail "pack-prove.sh kept the wrong blocks"
+  [ -s "$P/pack/prove/inputs.sha256" ] || fail "pack-prove.sh wrote no hash index"
+  [ -s "$P/pack/prove/inputs.sha256.sha256" ] || fail "pack-prove.sh wrote no hash of the index"
+  rm -f "$P/log"
+  OSTIA_PROVER_LOCK="$FAKE_LOCK" "$PROVE" "$P/pack" > /dev/null || fail "prove.sh failed on a packed folder"
+  [ "$(wc -l < "$P/log")" = 2 ] || fail "prove.sh did not prove the two packed blocks"
+  printf 'x' >> "$P/pack/prove/a.bin"
+  rm -f "$P/log"
+  if OSTIA_PROVER_LOCK="$FAKE_LOCK" "$PROVE" "$P/pack" > /dev/null 2>&1; then fail "prove.sh proved a packed input that differs from its hash"; fi
+  [ ! -e "$P/log" ] || fail "prove.sh proved a block before the hash check passed"
+  printf 'a.bin\t1\t0xaa\tload65\nb.bin\t2\t0xbb\tcall14\nz.bin\t9\t0xzz\tload87\n' > "$P/pack/prove/index.tsv"
+  head -c -1 "$P/pack/prove/a.bin" > "$P/pack/prove/a.new" && mv "$P/pack/prove/a.new" "$P/pack/prove/a.bin"
+  if OSTIA_PROVER_LOCK="$FAKE_LOCK" "$PROVE" "$P/pack" > /dev/null 2>&1; then fail "prove.sh took an index line that has no hash"; fi
+  OSTIA_PROVER_LOCK_NONE=1 "$PROVE" "$P/out" > /dev/null || fail "prove.sh refused OSTIA_PROVER_LOCK_NONE=1 on an idle prover"
+fi
 echo "static: ok"
