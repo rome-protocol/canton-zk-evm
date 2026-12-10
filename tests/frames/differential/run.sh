@@ -8,7 +8,8 @@
 #                                                     FRAMES_REAL_TO, FRAMES_REAL_GENESIS (the genesis file of the chain) and FRAMES_REAL_FRAMES_TIME
 #
 # Environment:
-#   OSTIA_NODE_IMAGE   the node image under test (synthetic): a local tag or a digest
+#   OSTIA_NODE_IMAGE   the node image: under test (synthetic), or the one that runs the copy (real; default: the pinned one): a local tag or a digest
+#   FRAMES_KEEP_STATE  1: the synthetic run leaves its state folder (a chain to read with `real`)
 #   FRAMES_PRICES      a prices file (default: prices.json here, today's); the final load run names the release prices
 #   FRAMES_LOAD_BLOCKS blocks of each load class (default 25), FRAMES_GEN_BLOCKS generated blocks (20), FRAMES_CALL14_BLOCKS blocks of direct calls to 0x14 (25)
 #   FRAMES_CUT=1       end the run with the pre-check's blocks (default 1); FRAMES_CUT_CONTROL=1 also cuts a candidate that is within the real budget, under a lowered one (default 1)
@@ -53,6 +54,30 @@ build_elf() { # GENESIS ELF
   echo "guest ELF for $1: $(sha256sum "$2" | cut -d' ' -f1)"
 }
 
+export RETH_CONTAINER=${RETH_CONTAINER:-cze-reth-frames-diff}
+export RETH_HTTP_PORT=${RETH_HTTP_PORT:-18945} RETH_WS_PORT=${RETH_WS_PORT:-18946} RETH_ENGINE_PORT=${RETH_ENGINE_PORT:-18951}
+# No cap on what one transaction may pay: a full block raises the base fee by an eighth, so the fee of a transaction of the last blocks is far above reth's default cap.
+export CZE_RETH_TXFEECAP=0
+wait_for_node() { for _ in $(seq 1 90); do curl -sf -H 'content-type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' "http://127.0.0.1:$RETH_HTTP_PORT" > /dev/null 2>&1 && return 0; sleep 1; done; fail "the node does not answer"; }
+# The one place a node is started: launch.sh (discovery off, no peers), and check.sh on the running container.
+launch() { env CZE_STATE_DIR="$STATE/reth" CZE_PERSIST=1 "$@" "$WORK/network/reth/launch.sh" > /dev/null; wait_for_node; "$WORK/network/reth/check.sh" "$RETH_CONTAINER"; }
+# The scripts of the repository with the image under test as the node's image.
+prepare_repo() { # IMAGE
+  mkdir -p "$WORK"
+  cp -R "$ROOT/network" "$ROOT/gateway" "$WORK/"
+  rm -rf "$WORK/gateway/tests"
+  sed -E "s|^RETH_IMAGE=.*|RETH_IMAGE=$1|" "$ROOT/PINS" > "$WORK/PINS"
+  grep -q "^RETH_IMAGE=$1\$" "$WORK/PINS" || fail "could not put the image into PINS"
+}
+cleanup() {
+  local status=$?
+  [ "$status" = 0 ] || docker logs --tail 40 "$RETH_CONTAINER" >&2 2>&1 || true
+  CZE_STATE_DIR=$STATE/reth "$WORK/network/reth/stop.sh" "${STOP_FLAG:---wipe-persistent}" > /dev/null 2>&1 || true
+  return 0
+}
+STATE=$OUT/state
+WORK=$OUT/repo
+
 case $MODE in
   synthetic)
     : "${OSTIA_NODE_IMAGE:?set OSTIA_NODE_IMAGE to the node image to test}"
@@ -66,28 +91,12 @@ case $MODE in
     step "the guest ELF for that chain config"
     build_elf "$OUT/chain/genesis.json" "$OUT/guest.elf"
 
-    export RETH_CONTAINER=${RETH_CONTAINER:-cze-reth-frames-diff}
-    export RETH_HTTP_PORT=${RETH_HTTP_PORT:-18945} RETH_WS_PORT=${RETH_WS_PORT:-18946} RETH_ENGINE_PORT=${RETH_ENGINE_PORT:-18951}
-    # No cap on what one transaction may pay: a full block raises the base fee by an eighth, so the fee of a transaction of the last blocks is far above reth's default cap.
-    export CZE_RETH_TXFEECAP=0
-    STATE=$OUT/state
-    WORK=$OUT/repo
-    cleanup() {
-      local status=$?
-      [ "$status" = 0 ] || docker logs --tail 40 "$RETH_CONTAINER" >&2 2>&1 || true
-      CZE_STATE_DIR=$STATE/reth "$WORK/network/reth/stop.sh" --wipe-persistent > /dev/null 2>&1 || true
-      return 0
-    }
+    [ "${FRAMES_KEEP_STATE:-0}" = 1 ] && STOP_FLAG=--keep-data
     trap cleanup EXIT
     rm -rf "$WORK" "$STATE" "$OUT/blocks" "$OUT/prove"
-    mkdir -p "$WORK" "$STATE"
-    cp -R "$ROOT/network" "$ROOT/gateway" "$WORK/"
-    rm -rf "$WORK/gateway/tests"
-    sed -E "s|^RETH_IMAGE=.*|RETH_IMAGE=$OSTIA_NODE_IMAGE|" "$ROOT/PINS" > "$WORK/PINS"
-    grep -q "^RETH_IMAGE=$OSTIA_NODE_IMAGE\$" "$WORK/PINS" || fail "could not put the image into PINS"
+    mkdir -p "$STATE"
+    prepare_repo "$OSTIA_NODE_IMAGE"
     cp "$OUT/chain/funding.key" "$STATE/funding.key"
-    wait_for_node() { for _ in $(seq 1 90); do curl -sf -H 'content-type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' "http://127.0.0.1:$RETH_HTTP_PORT" > /dev/null 2>&1 && return 0; sleep 1; done; fail "the node does not answer"; }
-    launch() { env CZE_STATE_DIR="$STATE/reth" CZE_PERSIST=1 "$@" "$WORK/network/reth/launch.sh" > /dev/null; wait_for_node; "$WORK/network/reth/check.sh" "$RETH_CONTAINER"; }
 
     step "the node: first on the repository's own chain config, then on the config that has the two Ostia fields (the chain test's way)"
     launch CZE_GENESIS_FILE="$OUT/chain/launch-genesis.json"
@@ -105,7 +114,7 @@ case $MODE in
       [ "${FRAMES_CUT_CONTROL:-1}" = 1 ] && CUTFLAGS+=(--cut-control)
     fi
     diffpy run --state "$STATE" --corpus "$OUT/corpus" --out "$OUT" --load "${FRAMES_CALL14_BLOCKS:-25}" "${CUTFLAGS[@]}" | tee "$OUT/run.log"
-    CZE_STATE_DIR=$STATE/reth "$WORK/network/reth/stop.sh" --wipe-persistent
+    CZE_STATE_DIR=$STATE/reth "$WORK/network/reth/stop.sh" "${STOP_FLAG:---wipe-persistent}"
     trap - EXIT
 
     step "the check: the guest natively and in the emulator on every block"
@@ -113,15 +122,28 @@ case $MODE in
     echo "report: $OUT/REPORT.md; inputs for the prover: $OUT/prove (tests/frames/differential/prove.sh)"
     ;;
   real)
-    : "${FRAMES_REAL_RPC:?the HTTP address of the scratch node (127.0.0.1)}" "${FRAMES_REAL_FROM:?first block}" "${FRAMES_REAL_TO:?last block}"
-    : "${FRAMES_REAL_GENESIS:?the genesis file of the chain}" "${FRAMES_REAL_FRAMES_TIME:?a time at or before the first block, for the run with the rule set started}"
-    step "the blocks (read-only calls to the scratch node)"
-    diffpy fetch --rpc "$FRAMES_REAL_RPC" --from "$FRAMES_REAL_FROM" --to "$FRAMES_REAL_TO" --out "$OUT"
-    diffpy real-genesis --genesis "$FRAMES_REAL_GENESIS" --out "$OUT" --prices "$PRICES" --frames-time "$FRAMES_REAL_FRAMES_TIME"
+    : "${FRAMES_REAL_STATE:?a copy of the state folder of the chain (genesis.json, jwt.hex, reth-data), never the live folder}" "${FRAMES_REAL_FROM:?first block}" "${FRAMES_REAL_TO:?last block}"
+    : "${FRAMES_REAL_FRAMES_TIME:?the time the first rule set is taken to start at, for the second run}"
+    IMAGE=${OSTIA_NODE_IMAGE:-$RETH_IMAGE}
+    STATE=$(cd "$FRAMES_REAL_STATE/.." && pwd)/$(basename "$FRAMES_REAL_STATE")
+    # The scratch node reads the copy in place: launch.sh looks for $STATE/reth.
+    SCRATCH=$OUT/scratch
+    rm -rf "$WORK" "$SCRATCH"
+    mkdir -p "$SCRATCH"
+    ln -s "$STATE" "$SCRATCH/reth"
+    STATE=$SCRATCH
+    STOP_FLAG=--keep-data
+    trap cleanup EXIT
+    prepare_repo "$IMAGE"
+    step "a scratch node on the copy (launch.sh: discovery off, no peers), read with read-only calls"
+    launch CZE_RESUME=1
+    diffpy fetch --rpc "http://127.0.0.1:$RETH_HTTP_PORT" --from "$FRAMES_REAL_FROM" --to "$FRAMES_REAL_TO" --out "$OUT"
+    CZE_STATE_DIR=$STATE/reth "$WORK/network/reth/stop.sh" --keep-data
+    trap - EXIT
+    diffpy real-genesis --genesis "$FRAMES_REAL_STATE/genesis.json" --out "$OUT" --prices "$PRICES" --frames-time "$FRAMES_REAL_FRAMES_TIME"
     for variant in real-before-t real-from-t; do
       step "the guest for $variant"
       build_elf "$OUT/$variant/genesis.json" "$OUT/$variant/guest.elf"
-      mkdir -p "$OUT/$variant"
       # Each variant checks the same exported blocks under its own chain config.
       rm -rf "$OUT/$variant/blocks"
       mkdir -p "$OUT/$variant/blocks"

@@ -745,14 +745,15 @@ def real_genesis(args) -> int:
     out = Path(args.out)
     for name, frames in (("real-before-t", False), ("real-from-t", True)):
         v = json.loads(json.dumps(g))
+        v["config"].pop("ostiaFrames", None)       # before the first rule set, whatever the genesis says
         if frames:
-            mldsa = v["config"].get("ostiaMlDsa", {})
+            mldsa = v["config"].get("ostiaMlDsa")
+            assert mldsa and "time" in mldsa, "the chain's config has no ostiaMlDsa: the first rule set needs it"
             t = args.frames_time
-            if "time" in mldsa:
-                assert t >= mldsa["time"], "the rule set may not start before ostiaMlDsa.time"
-            mldsa.setdefault("time87", max(t, mldsa.get("time", 0)))
+            assert t >= mldsa["time"], "the rule set may not start before ostiaMlDsa.time"
+            # The rule set needs ML-DSA-87 from its time or before: a level the chain does not have yet starts at the rule set's time (no block of the run calls 0x14).
+            mldsa["time87"] = min(mldsa.get("time87", t), t)
             mldsa.setdefault("base87", prices["base87"])
-            v["config"]["ostiaMlDsa"] = mldsa
             v["config"]["ostiaFrames"] = [{"rev": 1, "time": t, "mldsa65Gas": prices["mldsa65Gas"], "mldsa87Gas": prices["mldsa87Gas"]}]
         (out / name).mkdir(parents=True, exist_ok=True)
         (out / name / "genesis.json").write_text(json.dumps(v, indent=2))

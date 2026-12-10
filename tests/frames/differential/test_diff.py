@@ -282,6 +282,44 @@ class GenesisTest(unittest.TestCase):
             diff.make_genesis(base, corpus, {clash: {"balance": "0x1"}}, diff.prices_of(None))
 
 
+class RealGenesisTest(unittest.TestCase):
+    def make(self, config, frames_time):
+        import argparse
+        with tempfile.TemporaryDirectory() as d:
+            g = Path(d) / "genesis.json"
+            g.write_text(json.dumps({"config": config, "alloc": {}}))
+            diff.real_genesis(argparse.Namespace(genesis=str(g), out=d, prices=None, frames_time=frames_time))
+            return [json.loads((Path(d) / n / "genesis.json").read_text())["config"] for n in ("real-before-t", "real-from-t")]
+
+    def test_a_chain_with_ostia_mldsa_runs_under_its_own_config_and_under_one_with_the_rule_set_started(self):
+        before, after = self.make({"chainId": 1, "ostiaMlDsa": {"time": 100, "base44": 1, "base65": 2, "perWord": 3}}, 150)
+        self.assertNotIn("ostiaFrames", before)
+        self.assertNotIn("time87", before["ostiaMlDsa"])
+        self.assertEqual(after["ostiaFrames"][0]["time"], 150)
+        self.assertEqual(after["ostiaMlDsa"]["time87"], 150)       # the level the rule set needs starts with it
+        self.assertEqual(after["ostiaMlDsa"]["time"], 100)
+
+    def test_the_before_config_drops_a_rule_set_and_an_earlier_level_stays(self):
+        cfg = {"chainId": 1, "ostiaMlDsa": {"time": 100, "base44": 1, "base65": 2, "perWord": 3, "time87": 120, "base87": 9}, "ostiaFrames": [{"rev": 1, "time": 500, "mldsa65Gas": 1, "mldsa87Gas": 2}]}
+        before, after = self.make(cfg, 150)
+        self.assertNotIn("ostiaFrames", before)
+        self.assertEqual(after["ostiaMlDsa"]["time87"], 120)
+        self.assertEqual(after["ostiaMlDsa"]["base87"], 9)
+        self.assertEqual(after["ostiaFrames"][0]["time"], 150)
+
+    def test_a_rule_set_before_ostia_mldsa_or_a_chain_without_it_is_refused(self):
+        with self.assertRaises(AssertionError):
+            self.make({"chainId": 1, "ostiaMlDsa": {"time": 100}}, 50)
+        with self.assertRaises(AssertionError):
+            self.make({"chainId": 1}, 150)
+
+    def test_fetch_reads_only_from_this_machine(self):
+        import argparse
+        with self.assertRaises(SystemExit) as e:
+            diff.fetch_real(argparse.Namespace(rpc="http://203.0.113.9:8545", start=1, end=2, out="x", phase="real"))
+        self.assertIn("this machine", str(e.exception))
+
+
 class InclusionTest(unittest.TestCase):
     def txs(self):
         return [{"raw": "0xAA", "included": True, "label": "a"}, {"raw": "0xbb", "included": False, "label": "b"}, {"raw": "0xcc", "included": True, "label": "c"}]

@@ -63,9 +63,11 @@ with `OUT/` copied there (`OUT/prove/`, `OUT/guest.elf`). It proves the blocks o
 
 ## Real blocks
 
-`run.sh real OUT` reads blocks, with their witnesses, from a scratch node that holds a copy of a chain's data (read-only calls over the loopback; `diff.py fetch` refuses any other address). Each block
-is checked under two chain configs: the chain's own (before the first rule set), and the same with a rule set that has started (`diff.py real-genesis`), so the blocks of types 0 to 4 are shown to run the
-same in the guest that has frame transactions.
+`run.sh real OUT` reads blocks, with their witnesses, from a copy of a chain's state folder (`genesis.json`, `jwt.hex`, `reth-data`): `FRAMES_REAL_STATE`, `FRAMES_REAL_FROM`, `FRAMES_REAL_TO`,
+`FRAMES_REAL_FRAMES_TIME`. A scratch node is started on the copy, only through `launch.sh` (discovery off, no peers, `check.sh` after the start), and read with read-only calls over the loopback
+(`diff.py fetch` refuses any other address). It must be a copy, never the live folder, and the node must be able to give the witness of the blocks asked for (reth answers
+`debug_executionWitness` only for blocks whose state it holds). Each block is checked under two chain configs: the chain's own (before the first rule set), and the same with a rule set that has
+started at `FRAMES_REAL_FRAMES_TIME` (`diff.py real-genesis`), so that the blocks of types 0 to 4 are shown to run the same in the guest that has frame transactions.
 
 ## Not here
 
