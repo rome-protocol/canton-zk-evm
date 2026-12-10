@@ -746,7 +746,7 @@ class Reprover:
                 raise JobError(f"the scratch reth could not replay block {number}: {err.strip()[-300:]}")
             ws = self.connect(f"ws://127.0.0.1:{self.ws_port}")
             reth = b.Reth(SimpleNamespace(), ws)
-            (folder / "block.json").write_text(json.dumps(reth.call("eth_getBlockByNumber", [hex(number), True])))
+            (folder / "block.json").write_text(json.dumps(reth.call("debug_getRawBlock", [hex(number)])))   # the raw block, as the builder's own input step writes it
             (folder / "witness.json").write_text(json.dumps(reth.call("debug_executionWitness", [hex(number)])))
         finally:
             if ws is not None and hasattr(ws, "close"):

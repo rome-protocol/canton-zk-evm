@@ -339,6 +339,12 @@ for f in $need; do
   grep -qF "$f" <<<"$test_stage" || fail "the test stage of node/Dockerfile does not copy $f, and the node's tests read it"
   [ "$(grep -cF "\"$f\"" "$ROOT/.github/workflows/node.yml")" = 2 ] || fail ".github/workflows/node.yml does not list $f in the paths of both triggers, and the node's tests read it"
 done
+# release_fields.rs runs the genesis fields tool on the chain's genesis (both read from ../network): they are in the context, copied into the stage, and a change to either runs the node's tests.
+for f in network/mldsa-fields.py network/genesis.json; do
+  grep -qxF "!$f" "$ROOT/node/Dockerfile.dockerignore" || fail "node/Dockerfile.dockerignore does not let $f into the build context, and node/tests/release_fields.rs reads it"
+  grep -qF "$f" <<<"$test_stage" || fail "the test stage of node/Dockerfile does not copy $f, and node/tests/release_fields.rs reads it"
+  [ "$(grep -cF "\"$f\"" "$ROOT/.github/workflows/node.yml")" = 2 ] || fail ".github/workflows/node.yml does not list $f in the paths of both triggers, and node/tests/release_fields.rs reads it"
+done
 # The node's chain test starts the node only through network/reth/launch.sh (peer discovery off, no peers) and checks every start with network/reth/check.sh: no Docker run of its own, no reth command line of its own.
 ! grep -nE 'docker (run|create)|reth node|--bootnodes|--trusted-peers|--max-peers' "$ROOT/node/tests/chain.sh" "$ROOT/node/tests/with-image.sh" || fail "node/tests starts a node or a container itself: it must go through network/reth/launch.sh"
 grep -q 'repo/network/reth/launch\.sh' "$ROOT/node/tests/chain.sh" || fail "node/tests/chain.sh does not start the node through launch.sh"

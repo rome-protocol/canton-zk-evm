@@ -4,13 +4,15 @@
 # not in it takes 100 steps and 3 cost units a step): the steps and the costs are summed over the block's transactions, and the first abort or sleep of any of them applies.
 set -euo pipefail
 "$(dirname "$0")/fake-make-input.sh" "$@"
-python3 - "$1" "$4" <<'PY'
+python3 - "$1" "$4" "$(dirname "$0")" <<'PY'
 import json, os, sys
-block = json.load(open(sys.argv[1]))
+sys.path.insert(0, sys.argv[3])
+import fake_block
+_, hashes = fake_block.read(sys.argv[1])   # the transaction hashes of the raw block
 plan = json.load(open(os.environ["FAKE_TX_PLAN"])) if os.environ.get("FAKE_TX_PLAN") else {}
 words, steps, cost = [], 0, 0
-for t in block["transactions"]:
-    p = plan.get(t["hash"], {})
+for h in hashes:
+    p = plan.get(h, {})
     steps += p.get("steps", 100)
     cost += p.get("cost", 3 * p.get("steps", 100))
     for k in ("abort", "sleep"):

@@ -141,14 +141,6 @@
   ],
   [
    "reth",
-   "eth_getBlockByNumber",
-   [
-    "0x5",
-    true
-   ]
-  ],
-  [
-   "reth",
    "debug_executionWitness",
    [
     "0x5"
@@ -409,14 +401,6 @@
    "debug_getRawBlock",
    [
     "0x6"
-   ]
-  ],
-  [
-   "reth",
-   "eth_getBlockByNumber",
-   [
-    "0x6",
-    true
    ]
   ],
   [

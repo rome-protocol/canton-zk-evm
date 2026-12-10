@@ -11,6 +11,8 @@
 !tests/frames/differential/prices-release.json
 !tests/frames/differential/diff.py
 !builder/precheck.py
+!network/mldsa-fields.py
+!network/genesis.json
 node/target
 guest/mldsa/target
 guest/frames/target

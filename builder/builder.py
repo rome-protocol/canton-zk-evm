@@ -133,7 +133,7 @@ class Config:
     fee_recipient: str
     genesis: str
     work_dir: str
-    make_input_cmd: str    # <block.json> <witness.json> <genesis.json> <out.bin>
+    make_input_cmd: str    # <block.json: the reply of debug_getRawBlock> <witness.json> <genesis.json> <out.bin>
     prove_cmd: str         # <input.bin> <out-folder>; leaves <out-folder>/wrapped-proof.hex
     read_as: tuple = ()    # more parties whose contracts the builder may read (--read-as); the builder never acts as them
     venues: tuple = ()     # the venue parties whose trades may name an allocation the builder cannot see, only a disclosed one (--venue)
@@ -4015,7 +4015,7 @@ def precheck_cut(cfg: Config, reth: Reth, chain: dict, head: str, exclude: set, 
     def make_input() -> tuple:
         block, witness, out = folder / "block.json", folder / "witness.json", folder / "input.bin"
         try:
-            block.write_text(json.dumps(reth.call("eth_getBlockByNumber", [hex(n), True])))
+            block.write_text(json.dumps(reth.call("debug_getRawBlock", [hex(n)])))   # the raw block: the JSON of eth_getBlockByNumber cannot hold a type 0x06 transaction
             witness.write_text(json.dumps(reth.call("debug_executionWitness", [hex(n)])))
             run(cfg.make_input_cmd, str(block), str(witness), cfg.genesis, str(out))
         except InputToolUnavailable as e:   # the tool is broken, not the block: no verdict, nobody is convicted; the block fails and is tried again
@@ -4146,7 +4146,8 @@ def build(cfg: Config, reth: Reth, chain: dict, head: str, exclude: set, prove_e
                   legs=len(legs), rebuilds=rebuilds, left_out=left_out, tx_bytes=sum((len(r) - 2) // 2 for _, r in pairs),
                   max_tx_bytes=cfg.max_block_tx_bytes, **pinned(cfg), **targeting(cfg, int(chain["gasCap"])), **packing)
 
-    raw = bytes.fromhex(reth.call("debug_getRawBlock", [payload["blockNumber"]])[2:])
+    raw_reply = reth.call("debug_getRawBlock", [payload["blockNumber"]])
+    raw = bytes.fromhex(raw_reply[2:])
     header, txs = split_block(raw)
     if "0x" + keccak256(header).hex() != block_hash:
         raise BuilderError("the block's header does not hash to its block hash")
@@ -4168,7 +4169,7 @@ def build(cfg: Config, reth: Reth, chain: dict, head: str, exclude: set, prove_e
             checked_input = False
         shutil.rmtree(reuse["folder"], ignore_errors=True)
     if not checked_input:
-        (attempt_dir / "block.json").write_text(json.dumps(reth.call("eth_getBlockByNumber", [payload["blockNumber"], True])))
+        (attempt_dir / "block.json").write_text(json.dumps(raw_reply))   # the input tool reads reth's raw block: the same bytes the header and the transactions were cut from
         (attempt_dir / "witness.json").write_text(json.dumps(reth.call("debug_executionWitness", [payload["blockNumber"]])))
     # The gateway's proofs are read while this block is reth's tip, before the prover runs.
     account_nodes, storage_nodes = gateway_proofs(reth, chain, payload["blockNumber"])

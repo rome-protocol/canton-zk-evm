@@ -508,7 +508,7 @@ class Stop(Modes):
         s.reth.pool[ALICE] = [tx(ALICE, 0)]
         self.wait_for(lambda: len(p.flight) == 1)
         s.reth.pool[BOB] = [tx(BOB, 0)]
-        self.wait_for(lambda: len(self.cuts(s)) == 2)
+        self.wait_for(lambda: len(p.flight) == 2)   # the second block is built: the cut is journaled before the build reads the pool, and CAROL's transaction must wait for the next cut
         s.reth.pool[CAROL] = [tx(CAROL, 0)]
         run.join(60)
         self.assertFalse(run.is_alive())
