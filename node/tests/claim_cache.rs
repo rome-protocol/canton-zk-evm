@@ -86,9 +86,9 @@ fn the_same_claim_is_verified_once_and_a_different_one_again() {
     run(&mut evm_at(T, &world), raw).expect("the claim under the first settings still holds");
     assert_eq!(claim_verifications(), n + 1, "each settings has its own entry, and both are remembered");
 
-    // The settings in force are those of the block's time: a claim verified in a block before a price change is verified again in a block after it, and not again in
+    // The settings in force are those of the block's time (prices no earlier case used, so the entry is new): a claim verified in a block before a price change is verified again in a block after it, and not again in
     // another block under the same prices.
-    let schedule = MlDsaSchedule::new(mldsa_settings(), &[PriceEntry { time: T + 10, base44: 39_168, base65: 65_720, base87: 112_000, per_word: 43 }]).expect("a schedule");
+    let schedule = MlDsaSchedule::new(mldsa_settings(), &[PriceEntry { time: T + 10, base44: 39_168, base65: 65_720, base87: 112_000, per_word: 44 }]).expect("a schedule");
     let scheduled = FrameEvmFactory::from_schedule(Some(schedule)).with_frames(Some(frame_settings()));
     let again = signed(&key, vec![verify(), call(APP, 100_000)], 1);
     run(&mut evm_at_with(&scheduled, T, &world), again.clone()).expect("a block before the price change");
