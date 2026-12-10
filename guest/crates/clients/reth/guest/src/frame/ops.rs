@@ -8,7 +8,7 @@ use alloy_evm::Database;
 use alloy_primitives::{Address, Bytes, U256};
 use ostia_frames::{
     approve as core_approve, decode, framedata, frameparam, is_dead, txparam, Approval, ApproveInput, ApproveOutcome, Halt,
-    OPS, OP_APPROVE, OP_FRAMEDATACOPY, OP_FRAMEDATALOAD, OP_FRAMEPARAM, OP_HASCLAIM, OP_TXPARAM,
+    MLDSA65_VERIFIER, MLDSA87_VERIFIER, OPS, OP_APPROVE, OP_FRAMEDATACOPY, OP_FRAMEDATALOAD, OP_FRAMEPARAM, OP_HASCLAIM, OP_TXPARAM,
 };
 use revm::{
     context::{BlockEnv, CfgEnv, Context, Journal, TxEnv},
@@ -253,6 +253,15 @@ fn banned_in_pure<const OP: usize, DB: Database>(c: Ictx<'_, DB>) {
     Stock::<DB, OP>::INSTRUCTION.execute(c)
 }
 
+/// `CALL`, `CALLCODE` and `DELEGATECALL`: halt in the pure context, and are `call_op` outside it.
+fn banned_call_in_pure<const OP: usize, DB: Database>(c: Ictx<'_, DB>) {
+    if c.host.chain.pure_ctx {
+        c.interpreter.halt(InstructionResult::OpcodeNotFound);
+        return;
+    }
+    call_op::<DB, OP>(c)
+}
+
 /// `STATICCALL`: in the pure context only to an active precompile.
 fn staticcall_op<DB: Database>(c: Ictx<'_, DB>) {
     if c.host.chain.pure_ctx {
@@ -267,7 +276,106 @@ fn staticcall_op<DB: Database>(c: Ictx<'_, DB>) {
             return;
         }
     }
-    Stock::<DB, 0xfa>::INSTRUCTION.execute(c)
+    call_op::<DB, 0xfa>(c)
+}
+
+/// A call instruction: the stock one, but a call to a protocol verifier does not follow a delegation held at its address.
+fn call_op<DB: Database, const OP: usize>(c: Ictx<'_, DB>) {
+    // Operands from the top: gas, address.
+    let to = c.interpreter.stack.data().iter().rev().nth(1).map(|a| Address::from_slice(&a.to_be_bytes::<32>()[12..]));
+    if to.is_some_and(|a| a == Address::from(MLDSA65_VERIFIER) || a == Address::from(MLDSA87_VERIFIER)) {
+        return verifier_call::<DB, OP>(c);
+    }
+    Stock::<DB, OP>::INSTRUCTION.execute(c)
+}
+
+/// A protocol verifier is an address, not an account: a delegation designation held at it is not followed, so the call neither reads nor
+/// charges the access of the delegate, and the callee (the verifier's own address, which the precompile provider halts) consumes the gas
+/// forwarded. The stock `CALL`, `CALLCODE`, `DELEGATECALL` and `STATICCALL` of revm, with the one change that the target's code is not loaded.
+fn verifier_call<DB: Database, const OP: usize>(mut c: Ictx<'_, DB>) {
+    use revm::{
+        context_interface::host::LoadError,
+        interpreter::{
+            instructions::contract::get_memory_input_and_out_ranges, interpreter_action::FrameInput, CallInput, CallInputs, CallScheme,
+            CallValue,
+        },
+    };
+    let has_value = OP == 0xf1 || OP == 0xf2;
+    let (local_gas_limit, to, value) = if has_value {
+        popn!([gas, to, value], c.interpreter);
+        (gas, to, value)
+    } else {
+        popn!([gas, to], c.interpreter);
+        (gas, to, U256::ZERO)
+    };
+    let to = Address::from_slice(&to.to_be_bytes::<32>()[12..]);
+    let local_gas_limit = u64::try_from(local_gas_limit).unwrap_or(u64::MAX);
+    let has_transfer = !value.is_zero();
+    if OP == 0xf1 && c.interpreter.runtime_flag.is_static && has_transfer {
+        c.interpreter.halt(InstructionResult::CallNotAllowedInsideStatic);
+        return;
+    }
+    let Some((input, return_memory_offset)) = get_memory_input_and_out_ranges(c.interpreter, c.host.gas_params()) else {
+        return;
+    };
+    macro_rules! spend {
+        ($cost:expr) => {
+            if !c.interpreter.gas.record_cost($cost) {
+                c.interpreter.halt_oog();
+                return;
+            }
+        };
+    }
+    if has_transfer {
+        spend!(c.host.gas_params().transfer_value_cost());
+    }
+    let additional_cold = c.host.gas_params().cold_account_additional_cost();
+    let remaining = c.interpreter.gas.remaining();
+    let account = match c.host.load_account_info_skip_cold_load(to, false, remaining < additional_cold) {
+        Ok(a) => a,
+        Err(LoadError::ColdLoadSkipped) => {
+            c.interpreter.halt_oog();
+            return;
+        }
+        Err(LoadError::DBError) => {
+            c.interpreter.halt_fatal();
+            return;
+        }
+    };
+    let mut cost = 0;
+    if account.is_cold {
+        cost += additional_cold;
+    }
+    if OP == 0xf1 && account.is_empty {
+        cost += c.host.gas_params().new_account_cost(true, has_transfer);
+    }
+    spend!(cost);
+    let reduced = c.host.gas_params().call_stipend_reduction(c.interpreter.gas.remaining());
+    let mut gas_limit = core::cmp::min(reduced, local_gas_limit);
+    spend!(gas_limit);
+    if has_transfer {
+        gas_limit = gas_limit.saturating_add(c.host.gas_params().call_stipend());
+    }
+    let this = c.interpreter.input.target_address();
+    let (target_address, caller, value, scheme, is_static) = match OP {
+        0xf1 => (to, this, CallValue::Transfer(value), CallScheme::Call, c.interpreter.runtime_flag.is_static),
+        0xf2 => (this, this, CallValue::Transfer(value), CallScheme::CallCode, c.interpreter.runtime_flag.is_static),
+        0xf4 => (this, c.interpreter.input.caller_address(), CallValue::Apparent(c.interpreter.input.call_value()), CallScheme::DelegateCall, c.interpreter.runtime_flag.is_static),
+        _ => (to, this, CallValue::Transfer(U256::ZERO), CallScheme::StaticCall, true),
+    };
+    c.interpreter.bytecode.set_action(InterpreterAction::NewFrame(FrameInput::Call(Box::new(CallInputs {
+        input: CallInput::SharedBuffer(input),
+        gas_limit,
+        target_address,
+        caller,
+        bytecode_address: to,
+        known_bytecode: (revm::primitives::KECCAK_EMPTY, revm::bytecode::Bytecode::default()),
+        value,
+        scheme,
+        is_static,
+        return_memory_offset,
+        reservoir: c.interpreter.gas.reservoir(),
+    }))));
 }
 
 /// The instruction table: the stock one, plus, once frame transactions are in force, the six instructions, `GASPRICE`
@@ -314,9 +422,9 @@ pub fn instructions<DB: Database>(spec: revm::primitives::hardfork::SpecId, fram
     swap!(0x54, banned_in_pure::<0x54, DB>);
     swap!(0x5c, banned_in_pure::<0x5c, DB>);
     swap!(0x3a, gasprice_op::<DB>);
-    swap!(0xf1, banned_in_pure::<0xf1, DB>);
-    swap!(0xf2, banned_in_pure::<0xf2, DB>);
-    swap!(0xf4, banned_in_pure::<0xf4, DB>);
+    swap!(0xf1, banned_call_in_pure::<0xf1, DB>);
+    swap!(0xf2, banned_call_in_pure::<0xf2, DB>);
+    swap!(0xf4, banned_call_in_pure::<0xf4, DB>);
     swap!(0xfa, staticcall_op::<DB>);
     t
 }

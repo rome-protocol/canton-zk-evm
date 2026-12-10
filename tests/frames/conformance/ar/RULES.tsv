@@ -1,0 +1,21 @@
+# substring of the test id, a tab, the rule of the core crate an invalid vector is refused for (the first line that matches decides)
+second_limit_2599	ClaimFailed
+code_accepts_False	VerifyFailed
+test_ar3_	ClaimFailed
+enclosing_revert	NoPayer
+test_ar6_journaled_approval	VerifyFailed
+test_ar13_framedata_in_a_proof_frame	ClaimFailed
+execution_only_no_payer	NoPayer
+test_ar13_approve_scopes	VerifyFailed
+test_ar13_approve_not_target	NoPayer
+test_ar13_approve_memory_gas	VerifyFailed
+test_ar14_claim	ClaimFailed
+test_ar14_eoa_verify_reverts	VerifyFailed
+test_ar11_entry_charge_oog	VerifyFailed
+test_ar7_type2_from_contract	SenderNotEoa
+test_ar2_verifier_precompile_warm	ClaimFailed
+test_ar4_origin_in_a_verify_frame	VerifyFailed
+test_ar9_a_dead_sender	VerifyFailed
+test_ar12_gasprice_in_a_verify_frame	VerifyFailed
+test_ar13_approve_by_a_non_sender	ApproveExecutionTarget
+test_ar13_second_approval	VerifyFailed

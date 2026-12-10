@@ -168,3 +168,25 @@ pub fn validate(
     let recovered = guest_reth::verify_signatures(block, spec.clone(), keys).map_err(|e| format!("{e:?}"))?;
     guest_reth::validate_block_stateless_for(recovered, witness, spec, config).map_err(|e| format!("{e:?}"))
 }
+
+fn frame_of(bytes: &[u8]) -> Vec<u8> {
+    // One frame of a ZisK input: an 8-byte little-endian length, the bytes, zeros up to an 8-byte boundary.
+    let mut out = (bytes.len() as u64).to_le_bytes().to_vec();
+    out.extend_from_slice(bytes);
+    out.resize(8 + bytes.len().next_multiple_of(8), 0);
+    out
+}
+
+/// The input of the guest's ELF for a block: the public input (the block, the chain config, the keys) and the witness.
+pub fn zisk_input(
+    block: OstiaBlock,
+    keys: Vec<Option<stateless_reth::UncompressedPublicKey>>,
+    witness: ExecutionWitness,
+    config: &alloy_genesis::ChainConfig,
+) -> Vec<u8> {
+    let public = guest_reth::RethInputPublic { block, chain_config: config.clone(), public_keys: keys }.serialize().unwrap();
+    let witness = guest_reth::RethInputWitness::new(witness).serialize().unwrap();
+    let mut out = frame_of(&public);
+    out.extend_from_slice(&frame_of(&witness));
+    out
+}

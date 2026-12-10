@@ -4,6 +4,7 @@
 !guest/mldsa
 !guest/frames
 !guest/frames-proved
+!tests/frames/conformance
 !prover/check-libcrux-portable.sh
 !accounts/test/vectors/frame-account.json
 !tests/frames/differential/prices.json
