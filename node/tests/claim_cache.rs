@@ -6,7 +6,7 @@
 mod common;
 
 use common::*;
-use ostia_node::exec::claim_verifications;
+use ostia_node::{exec::claim_verifications, FrameEvmFactory};
 
 #[test]
 fn the_same_claim_is_verified_once_and_a_different_one_again() {
@@ -69,10 +69,41 @@ fn the_same_claim_is_verified_once_and_a_different_one_again() {
         assert!(rule_text(err).contains("ClaimFailed"));
     }
     assert_eq!(claim_verifications(), n, "none of them reached the ML-DSA check");
-    run(&mut evm_at(T, &world), raw).expect("the honest claim still holds");
+    run(&mut evm_at(T, &world), raw.clone()).expect("the honest claim still holds");
     assert_eq!(claim_verifications(), n, "and its verdict was still in the table");
     run(&mut evm_at(T, &world), forged.clone()).expect_err("the forged claim fails");
     assert_eq!(claim_verifications(), n, "as was the forged claim's");
+
+    // The ML-DSA settings in force are part of the key: the same claim under other settings is verified again, whether the other settings change what the check costs...
+    let n = claim_verifications();
+    let mut dearer = mldsa_settings();
+    dearer.per_word += 1;
+    let under_dearer = FrameEvmFactory::new(Some(dearer)).with_frames(Some(frame_settings()));
+    run(&mut evm_at_with(&under_dearer, T, &world), raw.clone()).expect("the claim holds under the other settings");
+    assert_eq!(claim_verifications(), n + 1, "the same claim under other ML-DSA settings is verified again");
+    run(&mut evm_at_with(&under_dearer, T, &world), raw.clone()).expect("and again");
+    run(&mut evm_at(T, &world), raw).expect("the claim under the first settings still holds");
+    assert_eq!(claim_verifications(), n + 1, "each settings has its own entry, and both are remembered");
+
+    // ...or whether the level is served at all: ML-DSA-87 claim holds with the level and fails without it, and neither answer is taken for the other.
+    let key87 = key87(42);
+    let world87 = vec![
+        (SENDER, code_account(&test_account_code(key87.verifier(), key87.key_hash()), 1_000_000_000_000_000_000, 1)),
+        (COINBASE, eoa(0)),
+        (APP, code_account(STORE, 0, 1)),
+    ];
+    let raw87 = signed(&key87, vec![verify(), call(APP, 100_000)], 1);
+    let n = claim_verifications();
+    run(&mut evm_at(T, &world87), raw87.clone()).expect("the ML-DSA-87 claim holds where the level is served");
+    assert_eq!(claim_verifications(), n + 1);
+    let mut without_87 = mldsa_settings();
+    without_87.l87 = None;
+    let under_none = FrameEvmFactory::new(Some(without_87)).with_frames(Some(frame_settings()));
+    let err = run(&mut evm_at_with(&under_none, T, &world87), raw87.clone()).expect_err("the level is not served");
+    assert!(rule_text(err).contains("ClaimFailed"));
+    assert_eq!(claim_verifications(), n + 2, "the verdict of the first settings is not the verdict of the second");
+    run(&mut evm_at(T, &world87), raw87).expect("the first settings still hold");
+    assert_eq!(claim_verifications(), n + 2, "and each verdict is remembered under its own settings");
 }
 
 /// The key of the test, with a proof frame whose limit is one gas short.

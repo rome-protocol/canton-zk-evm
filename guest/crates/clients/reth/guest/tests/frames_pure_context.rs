@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
 //! The pure context of a contract verifier is an allow-list taken from the core crate (`ostia_frames::pure_allows`): one vector for each class of opcode that runs, the
-//! opcodes that must halt, and the opcodes a later fork adds (run on Amsterdam, where they exist), which halt too. The node replays the same vectors.
+//! opcodes that must halt, and the opcodes a later fork adds (run on Amsterdam, where they exist): DUPN, SWAPN and EXCHANGE run, as the EIP's pure context admits them,
+//! and SLOTNUM, which its ban list names, halts. On Osaka, where the three do not exist, they halt. The node replays the same vectors.
 
 mod common;
 use alloy_evm::{EvmEnv, EvmFactory};
@@ -77,6 +78,7 @@ fn vector(class: &str) -> (Vec<u8>, bool) {
         "SWAP1 to SWAP16" => (deep(17, &[0x9f, 0x00]), true),
         "RETURN" => (vec![0x60, 0, 0x60, 0, 0xf3], true),
         "STATICCALL, to an active precompile" => (vec![0x60, 0, 0x60, 0, 0x60, 0, 0x60, 0, 0x60, 4, 0x61, 0xff, 0xff, 0xfa, 0x50, 0x00], true),
+        "DUPN, SWAPN and EXCHANGE" => (deep(30, &[0xe6, 0x00, 0xe7, 0x00, 0xe8, 0x00, 0x00]), true), // on Amsterdam only: Osaka does not define them
         "REVERT and INVALID" => (vec![0x60, 0, 0x60, 0, 0xfd], false),
         other => panic!("a class with no vector: {other}"),
     }
@@ -85,6 +87,9 @@ fn vector(class: &str) -> (Vec<u8>, bool) {
 #[test]
 fn every_class_of_the_allow_list_has_a_vector_that_runs() {
     for class in PURE_CLASSES {
+        if class.first == 0xe6 {
+            continue; // Osaka does not define them: `on_osaka_dupn_swapn_and_exchange_halt_as_undefined_opcodes`, and the Amsterdam test runs the class
+        }
         let (code, ok) = vector(class.name);
         assert_eq!(holds(&code), ok, "{}", class.name);
     }
@@ -123,20 +128,31 @@ fn every_opcode_that_is_not_on_the_list_halts_the_verifier() {
     }
 }
 
-#[test]
-fn the_opcodes_a_later_fork_adds_halt_in_the_pure_context() {
-    // On Amsterdam: SLOTNUM, DUPN, SWAPN and EXCHANGE exist in the base fork. A deny-list of Osaka's instructions would run the last three; the allow-list halts all four.
-    for (name, code) in [
+/// The opcodes a later fork adds, each with a program that runs it once on a deep stack: SLOTNUM (a block read, on the EIP's ban list) and DUPN, SWAPN, EXCHANGE.
+fn later_fork_programs() -> [(&'static str, Vec<u8>); 4] {
+    [
         ("SLOTNUM", vec![0x4b, 0x50, 0x00]),
         ("DUPN", deep(17, &[0xe6, 0x00, 0x50, 0x00])),
         ("SWAPN", deep(18, &[0xe7, 0x00, 0x00])),
         ("EXCHANGE", deep(30, &[0xe8, 0x00, 0x00])),
-    ] {
-        assert!(!holds_on(SpecId::AMSTERDAM, &code), "{name} halts on Amsterdam");
+    ]
+}
+
+#[test]
+fn on_amsterdam_dupn_swapn_and_exchange_run_and_slotnum_halts() {
+    for (name, code) in later_fork_programs() {
+        assert_eq!(holds_on(SpecId::AMSTERDAM, &code), name != "SLOTNUM", "{name} on Amsterdam");
     }
-    // The control: the same pure context on Amsterdam still runs what is on the list.
+    // The control: the same pure context on Amsterdam still runs what is on the list, and the class of the three runs as one program.
     for class in PURE_CLASSES {
         let (code, ok) = vector(class.name);
         assert_eq!(holds_on(SpecId::AMSTERDAM, &code), ok, "{} on Amsterdam", class.name);
+    }
+}
+
+#[test]
+fn on_osaka_dupn_swapn_and_exchange_halt_as_undefined_opcodes() {
+    for (name, code) in later_fork_programs() {
+        assert!(!holds_on(SpecId::OSAKA, &code), "{name} halts on Osaka");
     }
 }
