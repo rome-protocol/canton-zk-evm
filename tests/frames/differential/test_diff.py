@@ -308,6 +308,7 @@ class ReportTest(unittest.TestCase):
         self.assertIn("the engines agree with the node on 2", text)
         self.assertIn("load87-3 (block 3)", text)
         self.assertIn("28.85 G", text)
+        self.assertIn("962 units of cost for each gas", text)
         self.assertIn("12.00 / 13.00 / 14.00", text)
 
 

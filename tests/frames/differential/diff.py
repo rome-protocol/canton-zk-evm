@@ -585,7 +585,8 @@ def report(records: list[dict], budgets: pc.Budgets) -> str:
     budget_cost = (budgets.budget_seconds - budgets.cost_intercept) * budgets.cost_per_second
     text = [f"# Differential and load run\n", f"Blocks checked: {len(records)}; the engines agree with the node on {sum(1 for r in records if r['agree'])}.\n",
             f"The pre-check's model: predicted proof time = cost / {budgets.cost_per_second:,.0f} + {budgets.cost_intercept:g} s; the budget is {budgets.budget_seconds:g} s, which is a cost of {budget_cost / 1e9:.2f} G "
-            f"and at most {budgets.max_steps / 1e6:.0f} M emulator steps.\n", table(rows), ""]
+            f"and at most {budgets.max_steps / 1e6:.0f} M emulator steps. At a gas limit of {records[0]['gasLimit'] / 1e6:.0f} M that is {budget_cost / records[0]['gasLimit']:.0f} units of cost for each gas: "
+            f"a block that costs more per gas than that cannot be proven in the budget when it is full.\n", table(rows), ""]
     disagree = [r for r in records if not r["agree"]]
     if disagree:
         text.append(f"## Blocks where the engines do not agree with the node: {len(disagree)}\n")
