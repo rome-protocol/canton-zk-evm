@@ -118,10 +118,7 @@ impl Level {
         }
     }
     fn tag(self) -> u8 {
-        match self {
-            Level::L65 => 0,
-            Level::L87 => 1,
-        }
+        u8::from(self == Level::L87)
     }
     /// The proof frame's limit: the verifier's gas and the warm access.
     fn limit(self, p: &Prices) -> u64 {
@@ -477,7 +474,7 @@ impl Planner {
     fn fresh(&mut self, level: Level) -> (Address, [u8; 32]) {
         let k = self.fresh_used;
         self.fresh_used += 1;
-        let mut salt = [0u8; 32];
+        let mut salt = B256::ZERO.0;
         salt[0] = level.tag();
         salt[30..].copy_from_slice(&k.to_be_bytes());
         let key = level.signer(SENDER_SEED);
@@ -701,7 +698,8 @@ impl Planner {
         // An EOA's frame transaction: no proof frame, no code, so the default code runs in its VERIFY frame and cannot approve.
         let eoa = addr_of(ROLE_NEG, 0, 7);
         self.alloc.insert(eoa, Acct { balance: BALANCE, nonce: 0, code: Vec::new() });
-        items.push(Item { raw: make_tx(eoa, &[], &send(), 0), sender: eoa, label: "eoa-default-code".into(), included: false, succeeds: false });
+        let eoa_nonce = self.alloc[&eoa].nonce;
+        items.push(Item { raw: make_tx(eoa, &[], &send(), eoa_nonce), sender: eoa, label: "eoa-default-code".into(), included: false, succeeds: false });
         // The same valid send a second time: the account's nonce has moved by the first.
         let again = Item { included: false, label: "same-send-twice".into(), ..items[0].clone() };
         items.push(again);
@@ -1052,6 +1050,20 @@ fn a_deploying_send_creates_the_account_at_its_create2_address() {
     assert_eq!(run.statuses[0], vec![1, 1, 1, 1], "proof, deploy, verify and call all succeed");
     // The second send from it is at nonce 2: the creation made it 1 and the approval 2 (design 3.3).
     assert_eq!(pl.nonce_of(a), 2);
+}
+
+#[test]
+fn the_fresh_account_salt_layout_is_the_level_tag_then_the_counter() {
+    let mut pl = Planner::new(prices());
+    let (_, s65) = pl.fresh(Level::L65);
+    let (_, s87) = pl.fresh(Level::L87);
+    let want65 = B256::ZERO.0;
+    let mut want87 = B256::ZERO.0;
+    want87[0] = 1;
+    want87[31] = 1;
+    assert_eq!(s65, want65);
+    assert_eq!(s87, want87);
+    assert_eq!((Level::L65.tag(), Level::L87.tag()), (0, 1));
 }
 
 #[test]
