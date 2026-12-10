@@ -38,6 +38,7 @@ These files pin what the one-block producer does today. A later change to the bu
 - A payment with no `DvpTerms` (or a deposit with no `DepositRequest`) reads the venue trades (or the funded claims) before it is left out, so `skipped` has one more read of `VenueTrade`.
 - Every list read of Canton's contracts is a page of at most 200 (`maxPageSize`); a list of up to 200 is one request, so each `active-contracts` call in these files only gained `"maxPageSize": 200`.
 - A report of a block that carried legs names, in `legParties`, the parties other than the chain's own whose participants must confirm each leg's transaction (the builder holds those parties back after a confirmation timeout). Only `commit` and `skipped` have a leg.
+- The input tool is given reth's raw block (`debug_getRawBlock`, read once, for the header the builder checks and for `block.json`), so a block with a type `0x06` transaction can get its input: the read of `eth_getBlockByNumber` with the transactions, which the raw read replaced, is gone from every attempt that reaches the prove stage.
 - Work that only adds new behaviour beside the one-block path changes nothing in these files.
 
 Any other change in a file means the one-block producer behaves differently, which is a defect to fix in the code, not a reason to regenerate.
