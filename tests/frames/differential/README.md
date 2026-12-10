@@ -72,7 +72,8 @@ where no block is over.
   (`mldsa-12-13`, `mldsa-before-t`) and in the first block from it (`ci-01-first-send`, the block at the price change, with the known answers of `0x12`, `0x13` and `0x14` beside the first frame
   transaction); the corpus's executor prices its blocks by the same schedule (`node/tests/frames_corpus.rs` reads the config `diff.py config` writes with the reader itself).
 
-The corpus's proof frames' limits and the genesis follow the file. The final load run uses the release's: `FRAMES_PRICES=tests/frames/differential/prices-release.json tests/frames/differential/run.sh synthetic OUT`. Another
+The corpus's proof frames' limits and the genesis follow the file. The final load run uses the release's: `FRAMES_PRICES=tests/frames/differential/prices-release.json tests/frames/differential/run.sh synthetic OUT`, from the repository root.
+`run.sh` turns `FRAMES_PRICES` into an absolute path before any step uses it (the corpus test runs in `node/`) and stops if it is not a file; `run.sh prices` prints the path it would use, and `static.sh` checks it from the root and from `node/`. Another
 release's prices are another file of that shape.
 
 **Proving every block** needs a GPU machine, which this folder does not create or touch. `diff.py check` writes `OUT/prove/` (each block's input, `index.tsv`, the SHA-256 of the ELF); on a machine with the
@@ -101,5 +102,5 @@ and the blocks that call `0x14` under `real-before-t`, the chain's own config.
 ## Not here
 
 - The Lean specification's run over the same frame transactions (item 6 of the design, last sentence) is out: the Lean work is paused until the build-out is done.
-- The final load run (a full run at the release's prices, `prices-release.json`) is made once the release's values are final; the short run at this shape is recorded in `RESULTS-release-shape-2026-12-10.md`. At today's prices the ML-DSA blocks are within the allowance at a gas limit of 30 M only; see the two records.
+- The final load run (a full run at the release's prices, `prices-release.json`: 100 load blocks, the cut, a node image built from the head that is to merge) is not made yet. The release's values are in `main` (the ML-DSA price schedule), and the short run at this shape is recorded in `RESULTS-release-shape-2026-12-10.md`; the full run waits for the final head of this branch (it is made once, on the head that is to merge, with a node image built from it, so that its record names that commit) and, for the proof of its blocks, for the GPU run below. At today's prices the ML-DSA blocks are within the allowance at a gas limit of 30 M only; see the two records.
 - Every block proven needs the GPU run above.

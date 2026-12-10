@@ -4,6 +4,7 @@
 # The differential run and the load run, on the build machine. See README.md.
 #
 #   tests/frames/differential/run.sh synthetic OUT    the corpus (the test account's CI cases, generated frame transactions, 100 load blocks and the pre-check's blocks) on the node image
+#   tests/frames/differential/run.sh prices           print the absolute path of the prices file the run would use (a relative FRAMES_PRICES is taken from the directory the command is run in)
 #   tests/frames/differential/run.sh real OUT         blocks of a scratch node that holds a copy of a chain's data (read-only calls): FRAMES_REAL_STATE (the copy: its genesis.json and its
 #                                                     reth-data are used, nothing else), FRAMES_REAL_FROM, FRAMES_REAL_TO and FRAMES_REAL_FRAMES_TIME
 #
@@ -11,7 +12,8 @@
 #   OSTIA_NODE_IMAGE   the node image: under test (synthetic), or the one that runs the copy (real; default: the pinned one): a local tag or a digest
 #   FRAMES_KEEP_STATE  1: the synthetic run leaves its state folder (a chain to read with `real`)
 #   FRAMES_GAS_LIMIT   the block gas limit of the run (default 60000000, TestNet's): the corpus, the genesis, the node's gas cap (GAS_CAP of the run's copy of PINS) and the 0x14 blocks follow it
-#   FRAMES_PRICES      a prices file (default: prices.json here, today's; prices-release.json is the release's shape); the final load run names the release prices
+#   FRAMES_PRICES      a prices file, a path from the directory the command is run in or an absolute one, which must be a file (default: prices.json here, today's; prices-release.json is the release's shape);
+#                      the final load run names the release prices
 #   FRAMES_LOAD_BLOCKS blocks of each load class (default 25), FRAMES_GEN_BLOCKS generated blocks (20), FRAMES_CALL14_BLOCKS blocks of direct calls to 0x14 (25)
 #   FRAMES_CUT=1       end the run with the pre-check's blocks (default 1); FRAMES_CUT_CONTROL=1 also cuts a candidate that is within the real budget, under a lowered one (default 1)
 #   PYTHON             a Python with eth-account and websockets (demo/requirements.txt)
@@ -24,16 +26,20 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
 # shellcheck disable=SC1091
 . "$ROOT/PINS"
+fail() { echo "FAIL: $*" >&2; exit 1; }
 MODE=${1:?usage: run.sh synthetic|real OUT}
+# The prices file as an absolute path, before any step uses it: the corpus test runs in node/, where a path from the directory of the command would name another file.
+PRICES=${FRAMES_PRICES:-$HERE/prices.json}
+[ -f "$PRICES" ] || fail "FRAMES_PRICES is not a file: '$PRICES'"
+PRICES=$(cd "$(dirname "$PRICES")" && pwd)/$(basename "$PRICES")
+if [ "$MODE" = prices ]; then echo "$PRICES"; exit 0; fi
 OUT=$(mkdir -p "${2:?usage: run.sh synthetic|real OUT}" && cd "$2" && pwd)
 PY=${PYTHON:-python3}
-PRICES=${FRAMES_PRICES:-$HERE/prices.json}
 GAS_LIMIT=${FRAMES_GAS_LIMIT:-60000000}
 [[ $GAS_LIMIT =~ ^[1-9][0-9]*$ ]] || { echo "FAIL: FRAMES_GAS_LIMIT is a number, not '$GAS_LIMIT'" >&2; exit 1; }
 export ZISK_DIR=${ZISK_DIR:-$HOME/.zisk}
 export PATH=$ZISK_DIR/bin:$HOME/.cargo/bin:$PATH
 export LIBCRUX_DISABLE_SIMD128=1 LIBCRUX_DISABLE_SIMD256=1
-fail() { echo "FAIL: $*" >&2; exit 1; }
 step() { echo "--- $*"; }
 diffpy() { "$PY" "$HERE/diff.py" "$@"; }
 
@@ -153,5 +159,5 @@ case $MODE in
       diffpy check --out "$OUT/$variant" --blocks-from "$OUT/blocks" --genesis "$OUT/$variant/genesis.json" --elf "$OUT/$variant/guest.elf" | tee "$OUT/$variant/check.log"
     done
     ;;
-  *) fail "usage: run.sh synthetic|real OUT" ;;
+  *) fail "usage: run.sh synthetic|real OUT (or run.sh prices)" ;;
 esac

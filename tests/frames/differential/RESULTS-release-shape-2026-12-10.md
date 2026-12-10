@@ -2,7 +2,7 @@
 
 `run.sh synthetic` at commit `06bfe5eaa417e37289a1fadd48fc50c7ce28b9fc` of this branch (the head with the ML-DSA price schedule merged in, and the prices file's release shape), on a node image built from that tree
 (the node's own code and the guest both changed with the price schedule, so the earlier records, made at `d94e4402` and before, do not cover them), with
-`FRAMES_PRICES=tests/frames/differential/prices-release.json`, `FRAMES_GAS_LIMIT=60000000`, 3 blocks of each load class (`FRAMES_LOAD_BLOCKS=3`), 3 generated blocks, 2 blocks of direct calls to `0x14`, and
+`FRAMES_PRICES` the absolute path of `tests/frames/differential/prices-release.json` in the checkout (the run was started from the checkout's root; `run.sh` now also takes the relative path, from the root, and turns it into that path), `FRAMES_GAS_LIMIT=60000000`, 3 blocks of each load class (`FRAMES_LOAD_BLOCKS=3`), 3 generated blocks, 2 blocks of direct calls to `0x14`, and
 no cut (`FRAMES_CUT=0`): the run shows that the engines agree on the release's chain config, it is not the final load run.
 
 The chain config of the run (`chain/config.json`):

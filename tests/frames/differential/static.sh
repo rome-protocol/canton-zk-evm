@@ -63,4 +63,27 @@ out60=$(PATH="$WORK/bin:$PATH" CZE_STATE_DIR="$WORK/state" CZE_PERSIST=1 CZE_RET
 for f in "--builder.gaslimit 60000000" "--rpc.gascap 60000000" --disable-discovery "--max-outbound-peers 0" "--max-inbound-peers 0"; do
   grep -q -- " $f " <<<"$out60 " || fail "the node's command at a gas limit of 60,000,000 lacks $f"
 done
+# 4. The prices file: run.sh turns FRAMES_PRICES into an absolute path before any step uses it (the corpus test runs in node/, so a path from the directory of the command would name another
+# file there) and fails if it is not a file. The command the README gives, with the relative path, names the same file from the repository root and from another directory.
+want="$HERE/prices-release.json"
+[ -f "$want" ] || fail "prices-release.json is missing"
+got=$(cd "$ROOT" && FRAMES_PRICES=tests/frames/differential/prices-release.json "$HERE/run.sh" prices) || fail "run.sh prices failed on the relative path"
+[ "$got" = "$want" ] || fail "FRAMES_PRICES from the repository root is '$got', not '$want'"
+got=$(cd "$ROOT/node" && FRAMES_PRICES=../tests/frames/differential/prices-release.json "$HERE/run.sh" prices) || fail "run.sh prices failed on a path from node/"
+[ "$got" = "$want" ] || fail "FRAMES_PRICES from node/ is '$got', not '$want'"
+got=$(cd "$ROOT/node" && FRAMES_PRICES=$want "$HERE/run.sh" prices) || fail "run.sh prices failed on an absolute path"
+[ "$got" = "$want" ] || fail "an absolute FRAMES_PRICES changed: '$got'"
+got=$(cd "$ROOT/node" && env -u FRAMES_PRICES "$HERE/run.sh" prices) || fail "run.sh prices failed on the default"
+[ "$got" = "$HERE/prices.json" ] || fail "the default prices file is '$got'"
+# A path that is not a file stops the run before anything starts (the same path from node/ is the case that failed in the corpus step).
+if (cd "$ROOT" && FRAMES_PRICES=node/tests/frames/differential/prices-release.json "$HERE/run.sh" prices) > /dev/null 2>&1; then
+  fail "run.sh accepts a FRAMES_PRICES that is not a file"
+fi
+if (cd "$ROOT" && FRAMES_PRICES=tests/frames/differential "$HERE/run.sh" synthetic "$WORK/none") > /dev/null 2>&1; then
+  fail "run.sh accepts a folder as FRAMES_PRICES"
+fi
+[ ! -e "$WORK/none" ] || fail "run.sh made its output folder before it checked the prices file"
+# The corpus step is given the absolute path.
+# shellcheck disable=SC2016
+grep -q 'FRAMES_PRICES=\$PRICES' "$HERE/run.sh" || fail "run.sh does not give the corpus step the resolved prices file"
 echo "static: ok"
