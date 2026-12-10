@@ -1631,7 +1631,7 @@ index 3f0e321..4b87281 100644
 -        state_gas_left=StateGas(unused_state_gas),
 -        state_gas_used=int(state_gas_used),
 diff --git a/src/ethereum/forks/ostia/vm/gas.py b/src/ethereum/forks/ostia/vm/gas.py
-index 0eb791a..40fac0a 100644
+index 0eb791a..3662ed4 100644
 --- a/src/ethereum/forks/ostia/vm/gas.py
 +++ b/src/ethereum/forks/ostia/vm/gas.py
 @@ -92,0 +93,4 @@ class GasCosts:

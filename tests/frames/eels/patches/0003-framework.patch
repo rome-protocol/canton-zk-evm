@@ -80,7 +80,7 @@ index 10ebef4..53525f7 100644
 -    BogotaEIPs = _BogotaEIPsSentinel()  # type: ignore[misc]
 +    OstiaEIPs = _OstiaEIPsSentinel()  # type: ignore[misc]
 diff --git a/packages/testing/src/execution_testing/forks/forks/eips/ostia/eip_8141.py b/packages/testing/src/execution_testing/forks/forks/eips/ostia/eip_8141.py
-index 439a480..6d464d0 100644
+index 439a480..c7c7522 100644
 --- a/packages/testing/src/execution_testing/forks/forks/eips/ostia/eip_8141.py
 +++ b/packages/testing/src/execution_testing/forks/forks/eips/ostia/eip_8141.py
 @@ -2 +2 @@
@@ -419,7 +419,7 @@ index f730b13..ed8e734 100644
 +
 +
 diff --git a/packages/testing/src/execution_testing/test_types/transaction_types.py b/packages/testing/src/execution_testing/test_types/transaction_types.py
-index f31dca2..4b37cb3 100644
+index f31dca2..ffa8104 100644
 --- a/packages/testing/src/execution_testing/test_types/transaction_types.py
 +++ b/packages/testing/src/execution_testing/test_types/transaction_types.py
 @@ -36,0 +37,2 @@ from execution_testing.base_types import (

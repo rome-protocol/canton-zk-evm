@@ -244,7 +244,7 @@ index 5617d11..3c3ad4d 100644
 +    del sender
 +    return Frame.proof(SIGNER_FOR_VERIFIER[Address(verifier)], **overrides)
 diff --git a/tests/ostia/eip8141_frame_transactions/spec.py b/tests/ostia/eip8141_frame_transactions/spec.py
-index 0229c2e..bce376f 100644
+index 0229c2e..5f189d9 100644
 --- a/tests/ostia/eip8141_frame_transactions/spec.py
 +++ b/tests/ostia/eip8141_frame_transactions/spec.py
 @@ -6,0 +7,2 @@ from execution_testing import (
