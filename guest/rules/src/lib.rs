@@ -95,27 +95,27 @@ pub fn check(config: &ChainConfig) -> Result<(), String> {
     }
 }
 
-/// The settings in `config`'s `ostiaMlDsa` field, read by the core crate's own parser (the node's too): `Ok(None)` if the field is
-/// absent (the precompiles never exist), an error if it is not exactly the four whole numbers `time`, `base44`, `base65`, `perWord`.
-pub fn mldsa_settings(config: &ChainConfig) -> Result<Option<ostia_mldsa::Settings>, String> {
+/// The schedule in `config`'s `ostiaMlDsa` field (the settings, and the list of later prices if it has one), read by the frames crate's own parser (the node's too):
+/// `Ok(None)` if the field is absent (the precompiles never exist), an error if it is not valid.
+pub fn mldsa_schedule(config: &ChainConfig) -> Result<Option<ostia_frames::MlDsaSchedule>, String> {
     let Some(value) = config.extra_fields.get("ostiaMlDsa") else {
         return Ok(None);
     };
     let mut wrapped = serde_json::Map::new();
     wrapped.insert("ostiaMlDsa".to_string(), value.clone());
-    ostia_mldsa::settings_from_config(&Value::Object(wrapped))
+    ostia_frames::mldsa_schedule_from_config(&Value::Object(wrapped))
         .map_err(|e| format!("the chain config's ostiaMlDsa is not valid: {e:?}"))
 }
 
 /// The rule sets in `config`'s `ostiaFrames` field, read by the core crate's own parser (the node's too) against the config's `ostiaMlDsa`
 /// settings: `Ok(None)` if the field is absent (a type `0x06` transaction is then invalid in every block), an error if it is not valid.
 pub fn frames_settings(config: &ChainConfig) -> Result<Option<ostia_frames::Settings>, String> {
-    let mldsa = mldsa_settings(config)?;
-    let Some(value) = config.extra_fields.get("ostiaFrames") else {
-        return Ok(None);
-    };
+    let mldsa = mldsa_schedule(config)?;
+    // Called with the field absent too: a price list in `ostiaMlDsa` needs a rule set, and the parser says so.
     let mut wrapped = serde_json::Map::new();
-    wrapped.insert("ostiaFrames".to_string(), value.clone());
+    if let Some(value) = config.extra_fields.get("ostiaFrames") {
+        wrapped.insert("ostiaFrames".to_string(), value.clone());
+    }
     ostia_frames::settings_from_config(&Value::Object(wrapped), mldsa.as_ref())
         .map_err(|e| format!("the chain config's ostiaFrames is not valid: {e:?}"))
 }

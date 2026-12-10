@@ -101,6 +101,11 @@ mod config {
     use super::*;
     use serde_json::{json, Value};
 
+    /// The one-entry schedule of these settings: a chain with no price list.
+    fn sc(m: &ostia_mldsa::Settings) -> MlDsaSchedule {
+        MlDsaSchedule::single(*m)
+    }
+
     fn good() -> Value {
         json!({"ostiaFrames": [{"rev": 1, "time": 1000, "mldsa65Gas": 66200, "mldsa87Gas": 112600}]})
     }
@@ -110,7 +115,7 @@ mod config {
             time: 10,
             ..mldsa()
         };
-        settings_from_config(v, Some(&m))
+        settings_from_config(v, Some(&sc(&m)))
     }
 
     #[test]
@@ -197,14 +202,14 @@ mod config {
             ..mldsa()
         };
         assert_eq!(
-            settings_from_config(&good(), Some(&late)),
+            settings_from_config(&good(), Some(&sc(&late))),
             Err(ConfigError::StartsBeforeMlDsaTime)
         );
         let exact = ostia_mldsa::Settings {
             time: 1000,
             ..mldsa()
         };
-        assert!(settings_from_config(&good(), Some(&exact)).is_ok());
+        assert!(settings_from_config(&good(), Some(&sc(&exact))).is_ok());
     }
 
     #[test]
@@ -215,7 +220,7 @@ mod config {
             ..mldsa()
         };
         assert_eq!(
-            settings_from_config(&good(), Some(&no87)),
+            settings_from_config(&good(), Some(&sc(&no87))),
             Err(ConfigError::NeedsMlDsa)
         );
         let at = |time87| ostia_mldsa::Settings {
@@ -226,17 +231,17 @@ mod config {
             ..mldsa()
         };
         assert_eq!(
-            settings_from_config(&good(), Some(&at(1001))),
+            settings_from_config(&good(), Some(&sc(&at(1001)))),
             Err(ConfigError::StartsBeforeTime87)
         );
-        assert!(settings_from_config(&good(), Some(&at(1000))).is_ok());
+        assert!(settings_from_config(&good(), Some(&sc(&at(1000)))).is_ok());
         // An entry that starts before `time` and one that starts before `time87` are told apart.
         let both = ostia_mldsa::Settings {
             time: 1001,
             ..at(1001)
         };
         assert_eq!(
-            settings_from_config(&good(), Some(&both)),
+            settings_from_config(&good(), Some(&sc(&both))),
             Err(ConfigError::StartsBeforeMlDsaTime)
         );
     }
@@ -264,7 +269,7 @@ mod config {
             ..mldsa()
         };
         assert_eq!(
-            settings_from_config(&good(), Some(&high)),
+            settings_from_config(&good(), Some(&sc(&high))),
             Err(ConfigError::Mldsa87GasBelowCost)
         );
     }
@@ -285,20 +290,20 @@ mod config {
         let g = json!({"config": {"ostiaMlDsa": {}, "ostiaFrames": [
             {"rev": 1, "time": 1000, "mldsa65Gas": 66200, "mldsa87Gas": 112600}]}});
         let m = mldsa();
-        let s = settings_from_genesis(&g.to_string(), Some(&m))
+        let s = settings_from_genesis(&g.to_string(), Some(&sc(&m)))
             .unwrap()
             .unwrap();
         assert_eq!(s.entries[0].time, 1000);
         assert_eq!(
-            settings_from_genesis("{}", Some(&m)),
+            settings_from_genesis("{}", Some(&sc(&m))),
             Err(ConfigError::NotAConfig)
         );
         assert_eq!(
-            settings_from_genesis("nope", Some(&m)),
+            settings_from_genesis("nope", Some(&sc(&m))),
             Err(ConfigError::NotAConfig)
         );
         assert_eq!(
-            settings_from_genesis(r#"{"config":{}}"#, Some(&m)),
+            settings_from_genesis(r#"{"config":{}}"#, Some(&sc(&m))),
             Ok(None)
         );
     }

@@ -35,24 +35,31 @@ use reth_evm_ethereum::EthBlockExecutionCtx;
 const KECCAK_EMPTY: B256 = alloy_primitives::b256!("c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470");
 
 fn mldsa_settings() -> ostia_mldsa::Settings {
-    mldsa_settings_at(0)
+    mldsa_schedule_at(0).at(0)
 }
 
-/// The ML-DSA settings of a fixture's network: `0x12` and `0x13` from time 0, and `0x14` from `time87`, which is the time of the first rule set (0x14 is part
-/// of that release: before it, a call to `0x14` is a call to an account with no code).
-fn mldsa_settings_at(time87: u64) -> ostia_mldsa::Settings {
-    ostia_mldsa::Settings { time: 0, base44: 39_168, base65: 65_720, per_word: 42, l87: Some(ostia_mldsa::Level87 { time87, base87: 112_000 }) }
+/// The ML-DSA schedule of a fixture's network: `0x12` and `0x13` from time 0, and `0x14` from `time87`, which is the time of the first rule set (0x14 is part
+/// of that release: before it, a call to `0x14` is a call to an account with no code). The prices of the release (the fixtures' fork) apply from that time: a network
+/// whose release is at time 0 has them from the start, and a network with a transition (the fork's time) has the first entry's prices before it.
+fn mldsa_schedule_at(time87: u64) -> ostia_frames::MlDsaSchedule {
+    let release = ostia_frames::PriceEntry { time: time87, base44: 23_906, base65: 37_287, base87: 56_743, per_word: 6 };
+    if time87 == 0 {
+        let s = ostia_mldsa::Settings { time: 0, base44: release.base44, base65: release.base65, per_word: release.per_word, l87: Some(ostia_mldsa::Level87 { time87, base87: release.base87 }) };
+        return ostia_frames::MlDsaSchedule::single(s);
+    }
+    let first = ostia_mldsa::Settings { time: 0, base44: 39_168, base65: 65_720, per_word: 42, l87: Some(ostia_mldsa::Level87 { time87, base87: 112_000 }) };
+    ostia_frames::MlDsaSchedule::new(first, &[release]).expect("the schedule of the fixture network")
 }
 
 fn frame_settings(time: u64) -> ostia_frames::Settings {
     let mut entries = [ostia_frames::RuleEntry { rev: 0, time: 0, mldsa65_gas: 0, mldsa87_gas: 0 }; ostia_frames::MAX_RULE_SETS];
-    entries[0] = ostia_frames::RuleEntry { rev: 1, time, mldsa65_gas: 66_200, mldsa87_gas: 112_600 };
+    entries[0] = ostia_frames::RuleEntry { rev: 1, time, mldsa65_gas: 37_700, mldsa87_gas: 57_300 };
     ostia_frames::Settings { len: 1, entries }
 }
 
 fn config_for(chain_id: u64, frames: u64) -> OstiaEvmConfig {
     let spec = ChainSpecBuilder::mainnet().chain(Chain::from_id(chain_id)).osaka_activated().build();
-    let factory = FrameEvmFactory::new(Some(mldsa_settings_at(frames))).with_frames(Some(frame_settings(frames)));
+    let factory = FrameEvmFactory::from_schedule(Some(mldsa_schedule_at(frames))).with_frames(Some(frame_settings(frames)));
     OstiaEvmConfig::new(Arc::new(spec), factory)
 }
 
@@ -165,6 +172,17 @@ struct Executed {
 /// A block through the executor: its pre-execution changes, each transaction with its sender, the end of the block. The error is the text
 /// of the executor's refusal of the block.
 fn execute(config: &OstiaEvmConfig, block: &OstiaBlock, world: &World, hashes: &BTreeMap<u64, B256>) -> Result<Executed, String> {
+    execute_signed_by(config, block, world, hashes, |tx| tx.recover_signer().map_err(|e| format!("sender: {e}")))
+}
+
+/// The same with the sender of each transaction given by `signer` (a test's blocks need no real signatures).
+fn execute_signed_by(
+    config: &OstiaEvmConfig,
+    block: &OstiaBlock,
+    world: &World,
+    hashes: &BTreeMap<u64, B256>,
+    signer: impl Fn(&OstiaTx) -> Result<alloy_primitives::Address, String>,
+) -> Result<Executed, String> {
     let header = &block.header;
     let env = config.evm_env(header).map_err(|e| format!("{e:?}"))?;
     let evm = config.evm_with_env(database(world, hashes), env);
@@ -180,8 +198,8 @@ fn execute(config: &OstiaEvmConfig, block: &OstiaBlock, world: &World, hashes: &
     let mut executor = config.block_executor_factory().create_executor(evm, ctx);
     executor.apply_pre_execution_changes().map_err(|e| format!("{e}"))?;
     for tx in &block.body.transactions {
-        let signer = tx.recover_signer().map_err(|e| format!("sender: {e}"))?;
-        executor.execute_transaction(Recovered::new_unchecked(tx.clone(), signer)).map_err(|e| format!("{e}"))?;
+        let sender = signer(tx)?;
+        executor.execute_transaction(Recovered::new_unchecked(tx.clone(), sender)).map_err(|e| format!("{e}"))?;
     }
     let output = executor.finish().map_err(|e| format!("{e}"))?;
     let receipts = output.result.receipts;
@@ -467,4 +485,138 @@ fn a_refusal_must_be_for_the_rule_of_the_case() {
 #[test]
 fn the_invalid_blocks_are_what_the_node_builds() {
     blocks::check_or_write();
+}
+
+// ---- a block before the release replays unchanged under the price list ----
+
+mod before_the_release {
+    use super::*;
+    use alloy_consensus::{Signed, TxLegacy};
+    use alloy_primitives::{Address, Signature, TxKind};
+    use ostia_frames::{MlDsaSchedule, PriceEntry};
+    use ostia_mldsa::{Level87, Settings};
+
+    /// 0x12 and 0x13 start here, at the first entry's prices.
+    const T0: u64 = 1_000;
+    /// The release: the price entry (and 0x14) start here.
+    const RELEASE: u64 = 3_000;
+    /// A block between the two.
+    const BEFORE: u64 = 2_000;
+    const SENDER: Address = Address::new([0x11; 20]);
+    const CALLER: Address = Address::new([0xa1; 20]);
+    const COINBASE: Address = Address::new([0xc0; 20]);
+    const FUNDS: u128 = 1_000_000_000_000_000_000;
+
+    fn first() -> Settings {
+        Settings { time: T0, base44: 39_168, base65: 65_720, per_word: 42, l87: Some(Level87 { time87: RELEASE, base87: 112_000 }) }
+    }
+
+    fn release() -> PriceEntry {
+        PriceEntry { time: RELEASE, base44: 23_906, base65: 37_287, base87: 56_743, per_word: 6 }
+    }
+
+    /// The genesis without the price list, and the genesis with it (the release later): the same chain otherwise.
+    fn config(prices: bool) -> OstiaEvmConfig {
+        let schedule = if prices { MlDsaSchedule::new(first(), &[release()]).unwrap() } else { MlDsaSchedule::single(first()) };
+        let spec = ChainSpecBuilder::mainnet().chain(Chain::from_id(super::common::CHAIN_ID)).osaka_activated().build();
+        OstiaEvmConfig::new(Arc::new(spec), FrameEvmFactory::from_schedule(Some(schedule)).with_frames(Some(frame_settings(RELEASE))))
+    }
+
+    /// The first vector of `mldsa.json` at `addr` that holds a valid signature: its input.
+    fn vector(addr: &str) -> Vec<u8> {
+        let doc: serde_json::Value = serde_json::from_str(include_str!("../../guest/mldsa/vectors/mldsa.json")).unwrap();
+        let v = doc["vectors"].as_array().unwrap().iter().find(|v| v["addr"] == addr && v["output"].as_str().unwrap().ends_with("01")).expect("a valid vector");
+        alloy_primitives::hex::decode(v["input"].as_str().unwrap()).unwrap()
+    }
+
+    /// A contract that calls the precompile at `addr` with `n` zero bytes of memory as its input (the call has no calldata of its own, so the calldata floor does not bind: the
+    /// transaction costs what the precompile is priced at): `PUSH1 0, PUSH1 0, PUSH2 n, PUSH1 0, PUSH1 0, PUSH1 addr, GAS, CALL, POP, STOP`.
+    fn caller_code(addr: u8, n: u16) -> Vec<u8> {
+        vec![0x60, 0x00, 0x60, 0x00, 0x61, (n >> 8) as u8, n as u8, 0x60, 0x00, 0x60, 0x00, 0x60, addr, 0x5a, 0xf1, 0x50, 0x00]
+    }
+
+    /// What a transaction to such a contract uses: 21,000, six pushes (18), GAS (2), the CALL's warm access (100) and the memory it expands (3 per word and the square of the
+    /// words over 512), the precompile's gas, and the POP (2).
+    fn used_via(price: u64, n: u64) -> u64 {
+        let words = n.div_ceil(32);
+        21_000 + 18 + 2 + 100 + 3 * words + words * words / 512 + price + 2
+    }
+
+    const CALLER12: Address = Address::new([0xa2; 20]);
+    const CALLER13: Address = Address::new([0xa3; 20]);
+    /// The input length of the contracts' calls: the fixed part of the level and one message word (as in the vectors).
+    const LEN12: u64 = 1312 + 2420 + 32;
+    const LEN13: u64 = 1952 + 3309 + 32;
+
+    fn legacy(nonce: u64, to: Address, gas: u64, input: Vec<u8>) -> OstiaTx {
+        let tx = TxLegacy { chain_id: Some(super::common::CHAIN_ID), nonce, gas_price: 100, gas_limit: gas, to: TxKind::Call(to), value: U256::ZERO, input: input.into() };
+        OstiaTx::Eth(alloy_consensus::EthereumTxEnvelope::Legacy(Signed::new_unhashed(tx, Signature::new(U256::from(1), U256::from(2), false))))
+    }
+
+    fn world() -> World {
+        let mut w = World::new();
+        w.insert(SENDER, Acct { balance: U256::from(FUNDS), ..Default::default() });
+        w.insert(CALLER12, Acct { nonce: 1, code: caller_code(0x12, LEN12 as u16), ..Default::default() });
+        w.insert(CALLER13, Acct { nonce: 1, code: caller_code(0x13, LEN13 as u16), ..Default::default() });
+        w
+    }
+
+    /// A block at `time` with a valid signature sent straight to 0x12 and to 0x13 (the calldata floor binds), and the two contracts' calls to them (the precompile's price binds).
+    fn block(time: u64) -> OstiaBlock {
+        let header = Header {
+            number: 1,
+            timestamp: time,
+            gas_limit: 30_000_000,
+            base_fee_per_gas: Some(7),
+            beneficiary: COINBASE,
+            parent_beacon_block_root: Some(B256::ZERO),
+            excess_blob_gas: Some(0),
+            blob_gas_used: Some(0),
+            ..Default::default()
+        };
+        let txs = vec![
+            legacy(super::common::nz(0), Address::with_last_byte(0x12), 1_000_000, vector("0x12")),
+            legacy(super::common::nz(1), Address::with_last_byte(0x13), 1_000_000, vector("0x13")),
+            legacy(super::common::nz(2), CALLER12, 1_000_000, vec![]),
+            legacy(super::common::nz(3), CALLER13, 1_000_000, vec![]),
+        ];
+        OstiaBlock { header, body: BlockBody { transactions: txs, ommers: vec![], withdrawals: Some(Default::default()) } }
+    }
+
+    fn run(prices: bool, time: u64) -> Executed {
+        execute_signed_by(&config(prices), &block(time), &world(), &BTreeMap::new(), |_| Ok(SENDER)).expect("the block is valid")
+    }
+
+    #[test]
+    fn a_block_before_the_release_gives_the_same_receipts_gas_and_state_root_under_the_price_list() {
+        let (plain, listed) = (run(false, BEFORE), run(true, BEFORE));
+        assert_eq!(plain.receipts, listed.receipts);
+        assert_eq!(plain.gas_used, listed.gas_used);
+        assert_eq!(plain.receipts_root, listed.receipts_root);
+        assert_eq!(plain.state_root, listed.state_root);
+        assert_eq!(plain.world, listed.world);
+        assert_eq!(plain.bloom, listed.bloom);
+        // The calls did run, at the first entry's prices: every transaction succeeded, and the two contract calls cost 21,000 and the call's own steps and the first entry's price
+        // (the floor does not bind them).
+        assert!(plain.receipts.iter().all(TxReceipt::status));
+        let cumulative: Vec<u64> = plain.receipts.iter().map(TxReceipt::cumulative_gas_used).collect();
+        let (via12, via13) = (cumulative[2] - cumulative[1], cumulative[3] - cumulative[2]);
+        assert_eq!(via12, used_via(ostia_mldsa::gas(0x12, &first(), LEN12 as usize), LEN12));
+        assert_eq!(via13, used_via(ostia_mldsa::gas(0x13, &first(), LEN13 as usize), LEN13));
+        // The direct calls: the intrinsic gas and the price, or the calldata floor if that is higher.
+        for (i, (addr, input)) in [(0x12u8, vector("0x12")), (0x13, vector("0x13"))].into_iter().enumerate() {
+            let (zeros, ones) = (input.iter().filter(|b| **b == 0).count() as u64, input.iter().filter(|b| **b != 0).count() as u64);
+            let price = ostia_mldsa::gas(addr, &first(), input.len());
+            let want = (21_000 + 4 * zeros + 16 * ones + price).max(21_000 + 10 * (zeros + 4 * ones));
+            assert_eq!(cumulative[i] - if i == 0 { 0 } else { cumulative[i - 1] }, want, "the direct call to {addr:#x}");
+        }
+    }
+
+    #[test]
+    fn the_same_block_from_the_release_is_priced_by_the_entry() {
+        // The control: the list is not ignored. From the release the block with the list costs less than without it.
+        let (plain, listed) = (run(false, RELEASE), run(true, RELEASE));
+        assert!(listed.gas_used < plain.gas_used, "{} not below {}", listed.gas_used, plain.gas_used);
+        assert_ne!(plain.state_root, listed.state_root);
+    }
 }

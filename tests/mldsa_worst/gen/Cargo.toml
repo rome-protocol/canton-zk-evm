@@ -1,0 +1,21 @@
+[package]
+name = "mldsa-worst-gen"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa44", "mldsa65", "mldsa87"] }
+
+[[bin]]
+name = "mldsa-worst-gen-directed"
+path = "src/directed.rs"
+
+[[bin]]
+name = "mldsa-worst-gen"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3

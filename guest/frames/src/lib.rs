@@ -24,6 +24,7 @@ mod ops;
 mod receipt;
 mod rlp;
 mod rules;
+mod schedule;
 mod tx;
 mod u256;
 
@@ -42,6 +43,9 @@ pub use hash::{sig_hash, tx_hash, tx_hash_from_digests};
 pub use ops::{framedata, frameparam, txparam, Halt, OpInfo, OPS};
 pub use receipt::{encode_receipt, receipt_len, unroll_receipts, FrameReceipt};
 pub use rules::{min_verifier_gas, rules_at, RuleEntry, Rules, Settings, MAX_RULE_SETS};
+#[cfg(feature = "config")]
+pub use schedule::{mldsa_schedule_from_config, mldsa_schedule_from_genesis, ScheduleConfigError};
+pub use schedule::{MlDsaSchedule, PriceEntry, ScheduleError, MAX_PRICE_ENTRIES};
 pub use tx::{decode, encode, encoded_len, Address, Frame, FrameTx, Mode};
 pub use u256::{Word, U256};
 

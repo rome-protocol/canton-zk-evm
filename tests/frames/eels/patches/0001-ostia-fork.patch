@@ -1631,22 +1631,22 @@ index 3f0e321..4b87281 100644
 -        state_gas_left=StateGas(unused_state_gas),
 -        state_gas_used=int(state_gas_used),
 diff --git a/src/ethereum/forks/ostia/vm/gas.py b/src/ethereum/forks/ostia/vm/gas.py
-index 0eb791a..40fac0a 100644
+index 0eb791a..f0a6f0c 100644
 --- a/src/ethereum/forks/ostia/vm/gas.py
 +++ b/src/ethereum/forks/ostia/vm/gas.py
 @@ -92,0 +93,4 @@ class GasCosts:
-+    PRECOMPILE_MLDSA44_BASE: Final[Uint] = Uint(39168)
-+    PRECOMPILE_MLDSA65_BASE: Final[Uint] = Uint(65720)
-+    PRECOMPILE_MLDSA87_BASE: Final[Uint] = Uint(112000)
-+    PRECOMPILE_MLDSA_PER_WORD: Final[Uint] = Uint(42)
++    PRECOMPILE_MLDSA44_BASE: Final[Uint] = Uint(23906)
++    PRECOMPILE_MLDSA65_BASE: Final[Uint] = Uint(37287)
++    PRECOMPILE_MLDSA87_BASE: Final[Uint] = Uint(56743)
++    PRECOMPILE_MLDSA_PER_WORD: Final[Uint] = Uint(6)
 @@ -110,0 +115,7 @@ class GasCosts:
 +    TX_VALUE_COST: Final[Uint] = Uint(6000)
 +    TX_FRAME_INTRINSIC: Final[Uint] = Uint(12000)
 +    TX_PER_FRAME: Final[Uint] = Uint(475)
 +
 +    # Frames (rule set 1): the ML-DSA protocol verifiers
-+    PROTOCOL_VERIFIER_MLDSA65: Final[Uint] = Uint(66200)
-+    PROTOCOL_VERIFIER_MLDSA87: Final[Uint] = Uint(112600)
++    PROTOCOL_VERIFIER_MLDSA65: Final[Uint] = Uint(37700)
++    PROTOCOL_VERIFIER_MLDSA87: Final[Uint] = Uint(57300)
 @@ -196,0 +208,7 @@ class GasCosts:
 +    # Frame transaction opcodes
 +    OPCODE_TXPARAM: Final[Uint] = BASE

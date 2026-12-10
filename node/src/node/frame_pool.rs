@@ -315,7 +315,7 @@ pub fn replacement_underpriced(existing: (U256, U256), replacement: (U256, U256)
 /// The checks that read no state and run no verifier: the activation, the chain id, the static rules, the validation prefix and its declared gas, in that order. Before the
 /// first rule set's time (or with no `ostiaFrames`) the type is not a transaction type. Returns the rule set the transaction is checked under.
 pub fn check_shape(tx: &FrameTransaction, settings: &ChainSettings, chain_id: u64, timestamp: u64) -> Result<(Rules, Anchors, Prefix), Refusal> {
-    let rules = ostia_frames::rules_at(settings.frames.as_ref(), settings.mldsa.as_ref(), timestamp).ok_or(Refusal::NotActive)?;
+    let rules = ostia_frames::rules_at(settings.frames.as_ref(), settings.mldsa.map(|m| m.at(timestamp)).as_ref(), timestamp).ok_or(Refusal::NotActive)?;
     let have = Transaction::chain_id(tx).unwrap_or(u64::MAX);
     if have != chain_id {
         return Err(Refusal::ChainId { have, want: chain_id });
@@ -697,7 +697,7 @@ pub struct Revalidation {
 /// transaction in its base-fee subpool until the fee falls.
 pub fn revalidate<S: StateView, M: Simulator>(txs: &[FrameTransaction], tracking: &mut Tracking, sweep: Sweep, env: &Env<'_, S, M>) -> Revalidation {
     let head = env.head;
-    let rev = ostia_frames::rules_at(env.settings.frames.as_ref(), env.settings.mldsa.as_ref(), head.timestamp).map(|rules| rules.entry.rev);
+    let rev = ostia_frames::rules_at(env.settings.frames.as_ref(), env.settings.mldsa.map(|m| m.at(head.timestamp)).as_ref(), head.timestamp).map(|rules| rules.entry.rev);
     let expired: HashMap<B256, u64> = tracking.expired(head.timestamp).into_iter().collect();
     let mut kept: Vec<Pending> = Vec::new();
     let mut report = Revalidation::default();
