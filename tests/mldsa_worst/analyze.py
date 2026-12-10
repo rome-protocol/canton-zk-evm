@@ -4,9 +4,12 @@ import csv, math, sys, collections
 RATIO = 2669.6
 BASE0 = {0x12: 23835, 0x13: 37196, 0x14: 56608}
 PER_WORD = 6
-# The tail allowance of each level, in gas: what a search of 2^40 key seeds and challenges would add to the highest cost this search found (tail.py extrapolates the histograms
-# of the directed search, data/*.hist, and rounds up to the next multiple of 5; README.md, "The tail allowance").
-TAIL = {0x12: 15, 0x13: 15, 0x14: 30}
+# The tail allowance of each level, in gas: what a search of 2^40 key seeds and challenges would add to the highest cost this search found. tail.py works it out from the exact
+# distributions of the two scores (checked against data/*.hist) and rounds up to the next multiple of 5 (README.md, "The tail allowance"): 15, 25 and 35.
+import os
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import tail
+TAIL = {addr: tail.allowance(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))[level][0] for addr, level in ((0x12, 44), (0x13, 65), (0x14, 87))}
 PERMUTATION = 16  # one more accelerated Keccak-f (41,513 units)
 rows = [r for path in sys.argv[1:] for r in csv.DictReader(open(path))]
 by = collections.defaultdict(list)
