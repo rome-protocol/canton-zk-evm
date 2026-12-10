@@ -97,9 +97,9 @@ const LEN13: u64 = 1952 + 3309 + 32;
 fn expected(price_of: impl Fn(u8, u64) -> u64) -> (Expected, Vec<Option<UncompressedPublicKey>>) {
     let k = key();
     let (from, pk) = address_of(&k);
-    let valid12 = vectors("0x12").into_iter().find(|v| v.1 == 1).unwrap().0;
-    let valid13 = vectors("0x13").into_iter().find(|v| v.1 == 1).unwrap().0;
-    assert_eq!((valid12.len() as u64, valid13.len() as u64), (LEN12, LEN13));
+    // valid signatures over a 32-byte message, as the contracts' calls have an input of that length
+    let valid12 = vectors("0x12").into_iter().find(|v| v.1 == 1 && v.0.len() as u64 == LEN12).unwrap().0;
+    let valid13 = vectors("0x13").into_iter().find(|v| v.1 == 1 && v.0.len() as u64 == LEN13).unwrap().0;
     // (to, calldata, gas the transaction uses)
     let calls: Vec<(Address, Vec<u8>, u64)> = vec![
         (Address::with_last_byte(0x12), valid12.clone(), used(price_of(0x12, LEN12), &valid12)),
