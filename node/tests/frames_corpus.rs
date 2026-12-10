@@ -518,6 +518,7 @@ impl Planner {
     /// The gas of each kind at each level, by the node's executor.
     fn calibrate(&mut self) {
         let saved = (self.alloc.clone(), self.nonces.clone(), self.deployed.clone(), self.fresh_used);
+        let mut account = 60_000u16;
         for level in [Level::L65, Level::L87] {
             for kind in ALL_KINDS {
                 // Two of the kind in one block, the second measured; each from an account of its own.
@@ -527,11 +528,12 @@ impl Planner {
                         let (a, s) = self.fresh(level);
                         (a, Some(s))
                     } else {
-                        (self.pre_account(ROLE_SENDER, level, 60_000 + i), None)
+                        (self.pre_account(ROLE_SENDER, level, account + i), None)
                     };
-                    let sponsor = if kind == Kind::Sponsored { Some(self.pre_account(ROLE_SPONSOR, Level::L65, 60_000 + i)) } else { None };
+                    let sponsor = if kind == Kind::Sponsored { Some(self.pre_account(ROLE_SPONSOR, Level::L65, account + i)) } else { None };
                     items.push(self.tx(kind, level, sender, salt, sponsor, "calibration"));
                 }
+                account += 2;
                 let run = try_block(&self.p, &self.world(&BTreeMap::new(), &[]), &items.iter().map(|i| (i.sender, i.raw.clone())).collect::<Vec<_>>())
                     .unwrap_or_else(|(i, e)| panic!("calibration of {kind:?} at {level:?}: transaction {i} is refused: {e:?}"));
                 self.est.insert((kind, level), run.per_tx[1]);
