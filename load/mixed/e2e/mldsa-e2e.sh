@@ -4,7 +4,7 @@
 #   load/mixed/e2e/mldsa-e2e.sh OUT      OSTIA_NODE_IMAGE = the node image (a local tag or a digest); PYTHON = a Python with eth-account and websockets (demo/requirements.txt)
 #
 # The scratch node is started only through network/reth/launch.sh (peer discovery off, no peers) and network/reth/check.sh runs on it after each start. Its genesis is
-# network/genesis.json with one funded key and the frame transaction release (network/mldsa-fields.py release-add) at time 1, so the release is in force from the first block.
+# network/genesis.json with one funded key, today's ML-DSA settings at time 1 and the frame transaction release (network/mldsa-fields.py release-add) at time 2, so the release is in force from the first block (block times start at 2).
 # CHECK_WALLETS (default 4) wallets of each kind are seeded and CHECK_SENDS (default 20) sends of each kind are sent; every receipt must show every frame succeeded.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -37,14 +37,15 @@ step "the kit's packages, and a funded key"
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/w/.home -e npm_config_cache=/w/.npm-cache -v "$ROOT/load/mixed:/w" -w /w "$EXPLORER_NODE_IMAGE" npm ci --ignore-scripts --no-audit --no-fund > /dev/null
 ( umask 077; openssl rand -hex 32 > "$RUN/keys/distributor.key" )
 FUNDED=$(kit e2e/check.mjs address)
-step "the node: first on the repository's own chain config, then with the release at time 1"
+step "the node: first on the repository's own chain config, then with the release at time 2"
 cp -R "$ROOT/network" "$ROOT/gateway" "$WORK/"
 rm -rf "$WORK/gateway/tests"
 "$PY" "$ROOT/tests/frames/differential/diff.py" pins "$ROOT/PINS" --image "$OSTIA_NODE_IMAGE" --gas-limit "$GAS_LIMIT" > "$WORK/PINS"
 jq --arg a "${FUNDED#0x}" '.alloc[$a] = {balance: "0xc9f2c9cd04674edea40000000"}' "$ROOT/network/genesis.json" > "$OUT/genesis.json"
 launch CZE_GENESIS_FILE="$OUT/genesis.json"
 CZE_STATE_DIR=$STATE/reth "$WORK/network/reth/stop.sh" --keep-data
-"$PY" "$ROOT/network/mldsa-fields.py" release-add "$STATE/reth/genesis.json" --time 1
+"$PY" "$ROOT/network/mldsa-fields.py" add "$STATE/reth/genesis.json" --time 1 --base44 39168 --base65 65720 --per-word 42
+"$PY" "$ROOT/network/mldsa-fields.py" release-add "$STATE/reth/genesis.json" --time 2
 launch CZE_RESUME=1
 step "blocks every second or two, and the sends"
 "$PY" "$HERE/mine.py" "$STATE" "$OUT/STOP" &

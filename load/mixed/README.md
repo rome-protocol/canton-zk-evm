@@ -159,7 +159,7 @@ Both kinds are off: their weights in `mix.weights` are 0 and `mix.mldsa.walletsP
 3. `./run.sh load calibrate` sends one of each kind that has wallets and records its gas in `calibrate.json` like the others.
 4. Drive the run with the rate file as above (`LOAD_RATE_FILE`), or with the phases. `./run.sh load report <name>` counts the two kinds with the others (the table by kind, the gas by kind, the outcome classes).
 
-`e2e/mldsa-e2e.sh OUT` checks the whole path on the build machine against a scratch node (started only through `network/reth/launch.sh`, discovery off, with the frame transaction release in the genesis at time 1): it seeds a few wallets of each kind, sends 20 of each kind, and requires every receipt to show every frame succeeded and the explorer's reader (`explorer/server/frame-tx.ts`) to accept each transaction.
+`e2e/mldsa-e2e.sh OUT` checks the whole path on the build machine against a scratch node (started only through `network/reth/launch.sh`, discovery off, with the frame transaction release in the genesis at time 2): it seeds a few wallets of each kind, sends 20 of each kind, and requires every receipt to show every frame succeeded and the explorer's reader (`explorer/server/frame-tx.ts`) to accept each transaction.
 
 ## An example run
 
