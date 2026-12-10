@@ -177,6 +177,11 @@ mod tests {
         out.gas_used()
     }
 
+    /// What a transaction to the precompile with `len` zero bytes is charged: the intrinsic gas and the precompile's, or the calldata floor (10 gas for each zero byte, EIP-7623) if that is higher.
+    fn charged(price: u64, len: usize) -> u64 {
+        (21_000 + 4 * len as u64 + price).max(21_000 + 10 * len as u64)
+    }
+
     #[test]
     fn each_block_is_priced_by_the_entry_of_its_time() {
         let f = OstiaGuestFactory::from_schedule(Some(schedule()));
@@ -189,7 +194,7 @@ mod tests {
                         continue;
                     }
                     let want = ostia_mldsa::gas(addr, &schedule().at(time), len);
-                    assert_eq!(gas_of_a_transaction_to(&f, addr, len, time), 21_000 + 4 * len as u64 + want, "{addr:#x}, {message} message bytes, at {time}");
+                    assert_eq!(gas_of_a_transaction_to(&f, addr, len, time), charged(want, len), "{addr:#x}, {message} message bytes, at {time}");
                 }
             }
         }
@@ -199,7 +204,7 @@ mod tests {
     fn the_old_prices_before_the_release_and_the_new_ones_from_it() {
         let f = OstiaGuestFactory::from_schedule(Some(schedule()));
         let len = 5261 + 32;
-        let at = |time| gas_of_a_transaction_to(&f, ADDR_MLDSA65, len, time) - 21_000 - 4 * len as u64;
+        let at = |time| gas_of_a_transaction_to(&f, ADDR_MLDSA65, len, time) - 21_000 - 4 * len as u64; // above the floor at this length
         assert_eq!(at(T), 65_720 + 42);
         assert_eq!(at(T87 - 1), 65_720 + 42);
         assert_eq!(at(T87), 37_400 + 6);

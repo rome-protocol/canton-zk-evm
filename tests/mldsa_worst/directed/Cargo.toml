@@ -1,0 +1,15 @@
+[package]
+name = "mldsa-worst-directed"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+sha3 = "=0.10.9"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
