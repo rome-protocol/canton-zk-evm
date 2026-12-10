@@ -13,6 +13,7 @@
 !builder/precheck.py
 !network/mldsa-fields.py
 !network/genesis.json
+!explorer/test/fixtures/frames/node-rpc-block.json
 node/target
 guest/mldsa/target
 guest/frames/target

@@ -65,11 +65,29 @@ class FrameReader(unittest.TestCase):
 
 
 def json_frame_tx(sender=SENDER, nonce=0, mpf="0x1", max_fee="0x2540be400", frame_gas="0x10000", **extra) -> dict:
-    """A pending frame transaction as the pool shows it (execution-apis' shape): no gas, no input, no per-gas fee; the max fee is a total."""
+    """A pending frame transaction as the pool shows it, with the node's frame fields (mode and flags are numbers, the gas limits quantities) but no gas: no input, no per-gas fee; the max fee is a total."""
     return {"type": "0x6", "hash": "0x" + "c1" * 32, "chainId": "0x1", "nonce": hex(nonce), "from": sender, "maxPriorityFeePerGas": mpf, "maxFee": max_fee,
-            "frames": [{"mode": "0x1", "flags": "0x3", "target": None, "executionGas": frame_gas, "stateGas": "0x0", "value": "0x0", "data": "0x"},
-                       {"mode": "0x2", "flags": "0x0", "target": "0x" + "33" * 20, "executionGas": "0x5208", "stateGas": "0x0", "value": "0x5", "data": "0x1234"}],
+            "frames": [{"mode": 1, "flags": 3, "target": None, "gasLimit": frame_gas, "stateGasLimit": "0x0", "value": "0x0", "data": "0x"},
+                       {"mode": 2, "flags": 0, "target": "0x" + "33" * 20, "gasLimit": "0x5208", "stateGasLimit": "0x0", "value": "0x5", "data": "0x1234"}],
             "blobVersionedHashes": [], **extra}
+
+
+NODE_BLOCK = json.loads((VECTORS / "node-rpc-block.json").read_text())
+
+
+class NodeJson(unittest.TestCase):
+    """The block the node's own serializer gives (node/tests/node_types.rs writes the fixture): the builder reads its frame transaction's frames."""
+
+    def test_reads_the_frames_and_the_anchors_give_the_nodes_gas(self):
+        tx, expect = NODE_BLOCK["block"]["transactions"][0], NODE_BLOCK["expect"]
+        got = frames.frames_of_json(tx)
+        self.assertEqual([(f.mode, f.flags, f.exec_limit, f.state_limit) for f in got], [(f["mode"], f["flags"], f["gasLimit"], f["stateGasLimit"]) for f in expect["frames"]])
+        self.assertEqual(sum(f.value for f in got), int(expect["value"]))
+        self.assertGreater(int(expect["value"]), 0)
+        self.assertEqual(frames.anchors(tx["from"], got).max_gas, expect["gas"])
+        self.assertEqual(b.gas_of({k: v for k, v in tx.items() if k != "gas"}), expect["gas"])
+        self.assertEqual(b.gas_of(tx), expect["gas"])
+        self.assertEqual(tx["from"], expect["from"])
 
 
 class PendingFrameTransactions(unittest.TestCase):

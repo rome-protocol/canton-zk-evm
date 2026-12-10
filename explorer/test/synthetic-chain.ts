@@ -170,7 +170,7 @@ export function makeBlock(number: number, parentHash: string, shape: BlockShape,
     serialized.push(raw);
     const gas = Number(anchors(frameTx).maxGas), used = 21000;
     cumulative += used;
-    const view = frameTxFromJson({ from: frameTx.sender, nonce: "0x" + frameTx.nonce.toString(16), frames: frameTx.frames.map((x) => ({ mode: "0x" + x.mode.toString(16), flags: "0x" + x.flags.toString(16), target: x.target, executionGas: "0x" + x.execLimit.toString(16), value: "0x" + x.value.toString(16), data: "0x" + Buffer.from(x.data).toString("hex") })) });
+    const view = frameTxFromJson({ from: frameTx.sender, nonce: "0x" + frameTx.nonce.toString(16), frames: frameTx.frames.map((x) => ({ mode: x.mode, flags: x.flags, target: x.target, gasLimit: "0x" + x.execLimit.toString(16), stateGasLimit: "0x" + x.stateLimit.toString(16), value: "0x" + x.value.toString(16), data: "0x" + Buffer.from(x.data).toString("hex") })) });
     const statuses = spec.statuses(frameTx.frames.length);
     txs.push({ hash, type: 6, from: view.from, to: null, nonce: view.nonce, value: view.value, gas, gasPrice: null, maxFeePerGas: null, maxPriorityFeePerGas: frameTx.maxPriorityFeePerGas, input: "0x", accessList: null, authorizationList: null });
     receipts.push({ transactionHash: hash, status: statuses.includes(0) ? 0 : 1, gasUsed: used, cumulativeGasUsed: cumulative, effectiveGasPrice: 8n, contractAddress: null, logs: [], payer: spec.payer ?? view.from, frameStatuses: statuses });

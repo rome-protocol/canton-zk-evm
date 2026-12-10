@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 import { keccak256, type Hex } from "viem";
-import { anchors, decodeFrameTx, feeTerms, FrameTxError, frameTxFromJson, sigHash, txHash, txHashFromDigests } from "./frame-tx.ts";
+import { anchors, decodeFrameTx, feeTerms, FrameTxError, frameTxFromJson, otherTxFields, sigHash, txHash, txHashFromDigests } from "./frame-tx.ts";
 
 const FIXTURES = new URL("../test/fixtures/frames/", import.meta.url);
 const read = (name: string) => JSON.parse(readFileSync(new URL(name, FIXTURES), "utf8")) as never;
@@ -106,13 +106,13 @@ describe("where this reader differs from the core crate", () => {
   });
 });
 
-describe("a type 0x06 transaction as the node's JSON-RPC gives it", () => {
+describe("a type 0x06 transaction as the node's JSON-RPC gives it (a frame's mode and flags are numbers, its gas limits quantities)", () => {
   const tx = {
     type: "0x6", chainId: "0x1", nonce: "0x0", from: "0x1111111111111111111111111111111111111111",
     frames: [
-      { mode: "0x3", flags: "0x0", target: "0x0000000000000000000000000000000000007713", executionGas: "0x10000", stateGas: "0x0", value: "0x0", data: "0x" + "01".repeat(64) + "ab".repeat(100) },
-      { mode: "0x1", flags: "0x3", target: null, executionGas: "0x10000", stateGas: "0x0", value: "0x0", data: "0x" },
-      { mode: "0x2", flags: "0x0", target: "0x2222222222222222222222222222222222222222", executionGas: "0x5208", stateGas: "0x0", value: "0x5", data: "0x1234" },
+      { mode: 3, flags: 0, target: "0x0000000000000000000000000000000000007713", gasLimit: "0x10000", stateGasLimit: "0x0", value: "0x0", data: "0x" + "01".repeat(64) + "ab".repeat(100) },
+      { mode: 1, flags: 3, target: null, gasLimit: "0x10000", stateGasLimit: "0x0", value: "0x0", data: "0x" },
+      { mode: 2, flags: 0, target: "0x2222222222222222222222222222222222222222", gasLimit: "0x5208", stateGasLimit: "0x0", value: "0x5", data: "0x1234" },
     ],
     maxPriorityFeePerGas: "0x1", maxFee: "0x2540be400", blobVersionedHashes: [],
   };
@@ -143,4 +143,49 @@ describe("a type 0x06 transaction as the node's JSON-RPC gives it", () => {
   it("uses the node's own `gas` when it gives one", () => {
     expect(frameTxFromJson({ ...tx, gas: "0x1234" }).gas).toBe(0x1234);
   });
+
+  it("reads a mode and flags given as numbers, and also as quantities", () => {
+    const quantities = { ...tx, frames: tx.frames.map((f) => ({ ...f, mode: "0x" + f.mode.toString(16), flags: "0x" + f.flags.toString(16) })) };
+    expect(frameTxFromJson(quantities)).toEqual(frameTxFromJson(tx));
+  });
+
+  it("refuses a mode or flags that is neither a number nor a quantity", () => {
+    for (const bad of ["x", "3", -1, 1.5, null, {}]) {
+      expect(() => frameTxFromJson({ ...tx, frames: [{ ...tx.frames[0], mode: bad }] })).toThrow(/mode/);
+      expect(() => frameTxFromJson({ ...tx, frames: [{ ...tx.frames[0], flags: bad }] })).toThrow(/flags/);
+    }
+  });
+
+  it("reads a frame's gas limits from `gasLimit` and `stateGasLimit`, and refuses ones that are not quantities", () => {
+    const [first] = tx.frames;
+    expect(frameTxFromJson({ ...tx, gas: "0x1", frames: [{ ...first, mode: 2, gasLimit: "0x5208", stateGasLimit: "0x7" }] }).gas).toBe(1);
+    const without = frameTxFromJson({ ...tx, frames: [{ ...first, mode: 2, data: "0x", gasLimit: "0x5208" }] }).gas;
+    expect(without).toBe(12_000 + 475 + 0x5208);
+    expect(() => frameTxFromJson({ ...tx, frames: [{ ...first, gasLimit: 21000 }] })).toThrow(/gas/);
+    expect(() => frameTxFromJson({ ...tx, frames: [{ ...first, stateGasLimit: "7" }] })).toThrow(/state gas/);
+  });
 });
+
+describe("the node's own block JSON (node/tests/node_types.rs writes the fixture from its serializer)", () => {
+  const fixture = JSON.parse(readFileSync(new URL("node-rpc-block.json", FIXTURES), "utf8")) as {
+    block: { transactions: Record<string, unknown>[] }; expect: { from: string; nonce: number; gas: number; value: string; frames: { mode: number; flags: number; gasLimit: number; stateGasLimit: number }[] };
+  };
+  const tx = fixture.block.transactions[0]!;
+
+  it("gives the sender, nonce, gas and value of the frame transaction", () => {
+    const v = frameTxFromJson(tx);
+    expect(v).toMatchObject({ from: fixture.expect.from, nonce: fixture.expect.nonce, gas: fixture.expect.gas, value: BigInt(fixture.expect.value) });
+    expect(v.value).toBeGreaterThan(0n);
+    expect(otherTxFields(tx, 6)).toMatchObject({ from: fixture.expect.from, to: null, nonce: fixture.expect.nonce, gas: fixture.expect.gas, input: "0x" });
+  });
+
+  it("has the frames' modes and limits the node wrote, and the anchors of its own `input` give the node's gas", () => {
+    expect((tx.frames as Record<string, unknown>[]).map((f) => [f.mode, f.flags])).toEqual(fixture.expect.frames.map((f) => [f.mode, f.flags]));
+    const decoded = decodeFrameTx(Buffer.from((tx.input as string).slice(2), "hex"));
+    expect(decoded.frames.map((f) => [f.mode, f.flags, Number(f.execLimit), Number(f.stateLimit)])).toEqual(fixture.expect.frames.map((f) => [f.mode, f.flags, f.gasLimit, f.stateGasLimit]));
+    expect(Number(anchors(decoded).maxGas)).toBe(fixture.expect.gas);
+    const { gas, ...noGas } = tx;
+    expect(frameTxFromJson(noGas).gas).toBe(fixture.expect.gas);
+  });
+});
+

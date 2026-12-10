@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { startFakeReth, type FakeReth } from "../../test/fake-reth.ts";
 import { RethError } from "../reth.ts";
@@ -130,12 +131,12 @@ describe("the indexer's reads from reth", () => {
 });
 
 describe("a type 0x06 (frame) transaction, and one of a type this indexer does not know, in reth's answers", () => {
-  // The shape of execution-apis' frame transaction: a sender in `from`, frames, a total max fee, and no gas, value, input, `to` or v, r, s.
+  // The shape of the node's frame transaction (node/src/frame_tx.rs): a sender in `from`, frames with their mode and flags as numbers, a total max fee, and no value, `to` or v, r, s.
   const frameTx = {
     hash: H("c4"), type: "0x6", chainId: "0x1", nonce: "0x5", from: A("11"), maxPriorityFeePerGas: "0x3", maxFee: "0x2540be400", blobVersionedHashes: [],
     frames: [
-      { mode: "0x1", flags: "0x3", target: null, executionGas: "0x10000", stateGas: "0x0", value: "0x0", data: "0x" },
-      { mode: "0x2", flags: "0x0", target: A("33"), executionGas: "0x5208", stateGas: "0x0", value: "0x5", data: "0x1234" },
+      { mode: 1, flags: 3, target: null, gasLimit: "0x10000", stateGasLimit: "0x0", value: "0x0", data: "0x" },
+      { mode: 2, flags: 0, target: A("33"), gasLimit: "0x5208", stateGasLimit: "0x0", value: "0x5", data: "0x1234" },
     ],
   };
   const frameReceipt = {
@@ -178,5 +179,22 @@ describe("a type 0x06 (frame) transaction, and one of a type this indexer does n
   it("still stops on a transaction of a known type whose fields are wrong", async () => {
     reth = await startFakeReth({ eth_getBlockByNumber: () => rawBlock({ transactions: [{ ...rawBlock().transactions[0], gas: "nope" }] }) });
     await expect(createFinalReads(reth.url, 2000).block(5)).rejects.toThrow(RethError);
+  });
+});
+
+describe("a block as the node itself answers eth_getBlockByNumber (the fixture the node's own test writes from its serializer)", () => {
+  const fixture = JSON.parse(readFileSync(new URL("../../test/fixtures/frames/node-rpc-block.json", import.meta.url), "utf8")) as {
+    block: { number: string; transactions: Record<string, unknown>[] };
+    expect: { hash: string; from: string; nonce: number; gas: number; value: string; stockHash: string };
+  };
+
+  it("reads the block: the frame transaction's sender, nonce, gas and value, and the stock transaction beside it", async () => {
+    reth = await startFakeReth({ eth_getBlockByNumber: () => fixture.block });
+    const b = await createFinalReads(reth.url, 2000).block(Number(fixture.block.number));
+    expect(b!.transactions).toHaveLength(2);
+    const e = fixture.expect;
+    expect(b!.transactions[0]).toMatchObject({ hash: e.hash, type: 6, from: e.from, to: null, nonce: e.nonce, gas: e.gas, value: BigInt(e.value), input: "0x" });
+    expect(BigInt(e.value)).toBeGreaterThan(0n);
+    expect(b!.transactions[1]).toMatchObject({ hash: e.stockHash, type: 2 });
   });
 });

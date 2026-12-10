@@ -5,6 +5,8 @@ It reads the bytes by the frame crate's `decode`, rule for rule and error for er
 in one way, and only toward being more permissive: it does not apply the static rules or the profile (a frame count of 0, a state limit, a blob hash), which the
 node decides."""
 
+import re
+
 FRAME_TX_TYPE = 0x06
 MAX_FRAMES = 64
 INTRINSIC, PER_FRAME, VALUE_COST, STANDARD_TOKEN, FLOOR_TOKEN = 12_000, 475, 6_000, 4, 10
@@ -205,11 +207,25 @@ def anchors(sender: str, frames: list) -> Anchors:
     return Anchors(intrinsic, floor, standard, top)
 
 
+def _small(v, what: str) -> int:
+    """A frame's mode or flags: the node writes them as JSON numbers; a hex quantity is read too."""
+    if isinstance(v, int) and not isinstance(v, bool) and v >= 0:
+        return v
+    return _quantity(v, what)
+
+
+def _quantity(v, what: str) -> int:
+    if isinstance(v, str) and re.fullmatch(r"0x(0|[1-9a-fA-F][0-9a-fA-F]*)", v):
+        return int(v, 16)
+    raise ValueError(f"{what} is not a quantity")
+
+
 def frames_of_json(t: dict) -> list:
-    """The frames of a pending frame transaction as the pool's JSON gives them (`mode`, `flags`, `target`, `executionGas`, `stateGas`, `value`, `data`, each a hex quantity)."""
+    """The frames of a frame transaction as the node's JSON gives them: `mode` and `flags` (JSON numbers, or quantities), `target`, `gasLimit` and `stateGasLimit` (quantities), `value` (a quantity) and `data`."""
     out = []
     for f in t.get("frames") or []:
         target = f.get("target")
-        out.append(Frame(int(f["mode"], 16), int(f.get("flags", "0x0"), 16), target.lower() if target else None, int(f.get("executionGas", "0x0"), 16),
-                         int(f.get("stateGas", "0x0"), 16), int(f.get("value", "0x0"), 16), bytes.fromhex(f.get("data", "0x")[2:])))
+        out.append(Frame(_small(f.get("mode"), "a frame's mode"), _small(f.get("flags", 0), "a frame's flags"), target.lower() if target else None,
+                         _quantity(f.get("gasLimit", "0x0"), "a frame's gas limit"), _quantity(f.get("stateGasLimit", "0x0"), "a frame's state gas limit"),
+                         _quantity(f.get("value", "0x0"), "a frame's value"), bytes.fromhex(f.get("data", "0x")[2:])))
     return out

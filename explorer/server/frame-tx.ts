@@ -244,6 +244,8 @@ export function feeTerms(tx: FrameTx, maxGas: bigint, baseFee: bigint): FeeTerms
 const QUANTITY = /^0x(0|[1-9a-f][0-9a-f]*)$/i;
 const ADDRESS = /^0x[0-9a-f]{40}$/i;
 const q = (v: unknown, what: string): bigint => { if (typeof v === "string" && QUANTITY.test(v)) return BigInt(v); throw new Error(`${what} is not a quantity`); };
+/** A frame's mode or flags: the node writes them as JSON numbers (a `u8` of its own type); a hex quantity is read too. */
+const small = (v: unknown, what: string): bigint => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? BigInt(v) : q(v, what));
 const hexBytes = (v: unknown): Uint8Array => { if (typeof v === "string" && /^0x([0-9a-f]{2})*$/i.test(v)) return Buffer.from(v.slice(2), "hex"); throw new Error("a frame's data is not a byte string"); };
 
 export interface FrameTxView { from: string; nonce: number; /** The gas the transaction may use: the node's `gas` when it gives one, else the anchors' `maxGas`. */ gas: number; /** What its frames move. */ value: bigint; maxPriorityFeePerGas: bigint | null }
@@ -261,9 +263,9 @@ export function frameTxFromJson(t: Record<string, unknown>): FrameTxView {
     const target = f.target;
     if (target !== null && target !== undefined && !(typeof target === "string" && ADDRESS.test(target))) throw new Error("a frame's target is not an address");
     return {
-      mode: Number(q(f.mode, "a frame's mode")), flags: f.flags === undefined ? 0 : Number(q(f.flags, "a frame's flags")),
-      target: typeof target === "string" ? target.toLowerCase() : null, execLimit: q(f.executionGas ?? f.gasLimit ?? "0x0", "a frame's gas"),
-      stateLimit: f.stateGas === undefined ? 0n : q(f.stateGas, "a frame's state gas"), value: f.value === undefined ? 0n : q(f.value, "a frame's value"), data: f.data === undefined ? new Uint8Array() : hexBytes(f.data),
+      mode: Number(small(f.mode, "a frame's mode")), flags: f.flags === undefined ? 0 : Number(small(f.flags, "a frame's flags")),
+      target: typeof target === "string" ? target.toLowerCase() : null, execLimit: f.gasLimit === undefined ? 0n : q(f.gasLimit, "a frame's gas"),
+      stateLimit: f.stateGasLimit === undefined ? 0n : q(f.stateGasLimit, "a frame's state gas"), value: f.value === undefined ? 0n : q(f.value, "a frame's value"), data: f.data === undefined ? new Uint8Array() : hexBytes(f.data),
     };
   });
   const own = t.gas === undefined || t.gas === null ? null : Number(q(t.gas, "gas"));

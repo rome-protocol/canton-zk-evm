@@ -164,6 +164,64 @@ fn the_rpc_shows_a_frame_transaction_by_its_fields() {
     assert_eq!(back.inner.signer(), SENDER);
 }
 
+/// The block as `eth_getBlockByNumber(n, true)` answers it for a block that holds a frame transaction (one that moves a value) and a stock one, made by the node's own types, with
+/// what the explorer and the builder must read from it. `OSTIA_WRITE_FIXTURE=1 cargo test --test node_types` writes the file.
+const BLOCK_FIXTURE: &str = include_str!("../../explorer/test/fixtures/frames/node-rpc-block.json");
+
+fn value_frame_tx() -> FrameTransaction {
+    let key = key65(1);
+    FrameTransaction::from_envelope_bytes(Bytes::from(signed(&key, vec![verify(), call(APP, 100_000).value(5), call(OTHER, 30_000).value(7)], nz(1)))).unwrap()
+}
+
+fn rpc_block_fixture() -> serde_json::Value {
+    use alloy_consensus::Transaction as ConsensusTx;
+    use alloy_rpc_types_eth::BlockTransactions;
+    let (frame, stock) = (value_frame_tx(), type_2());
+    let block = block_of(vec![OstiaTx::Frame(frame.clone()), stock.clone()]);
+    let header = alloy_rpc_types_eth::Header::from_consensus(block.clone_sealed_header().into(), None, Some(U256::from(1_024)));
+    let rpc_tx = |tx: OstiaTx, signer: Address, index: u64| alloy_rpc_types_eth::Transaction {
+        inner: Recovered::new_unchecked(tx, signer),
+        block_hash: Some(block.hash()),
+        block_number: Some(1),
+        block_timestamp: Some(BLOCK_TIME),
+        transaction_index: Some(index),
+        effective_gas_price: Some(BASE_FEE as u128),
+    };
+    let txs = vec![rpc_tx(OstiaTx::Frame(frame.clone()), SENDER, 0), rpc_tx(stock.clone(), OTHER, 1)];
+    let rpc = alloy_rpc_types_eth::Block::new(header, BlockTransactions::Full(txs)).with_withdrawals(Some(Default::default()));
+    let frames = frame.with_fields(|tx| tx.frames().iter().map(|f| (f.mode as u8, f.flags, f.exec_limit, f.state_limit, f.value.to_be_bytes())).collect::<Vec<_>>());
+    let value = frames.iter().fold(U256::ZERO, |sum, f| sum + U256::from_be_bytes(f.4));
+    serde_json::json!({
+        "about": "A block as the node's eth_getBlockByNumber(n, true) answers it: a frame transaction (type 0x06) and a stock one. Made by node/tests/node_types.rs (OSTIA_WRITE_FIXTURE=1 cargo test --test node_types); the explorer's and the builder's tests read it.",
+        "block": serde_json::to_value(&rpc).unwrap(),
+        "expect": {
+            "hash": frame.tx_hash(),
+            "from": SENDER,
+            "nonce": ConsensusTx::nonce(&frame),
+            "gas": ConsensusTx::gas_limit(&frame),
+            "value": value.to_string(),
+            "frames": frames.iter().map(|f| serde_json::json!({ "mode": f.0, "flags": f.1, "gasLimit": f.2, "stateGasLimit": f.3 })).collect::<Vec<_>>(),
+            "stockHash": alloy_primitives::keccak256(stock.encoded_2718()),
+        },
+    })
+}
+
+#[test]
+fn the_block_fixture_of_the_explorer_and_the_builder_is_what_the_nodes_rpc_gives() {
+    let made = rpc_block_fixture();
+    if std::env::var_os("OSTIA_WRITE_FIXTURE").is_some() {
+        std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/../explorer/test/fixtures/frames/node-rpc-block.json"), serde_json::to_string_pretty(&made).unwrap() + "\n").unwrap();
+        return;
+    }
+    let have: serde_json::Value = serde_json::from_str(BLOCK_FIXTURE).expect("the fixture is JSON");
+    assert_eq!(have, made, "explorer/test/fixtures/frames/node-rpc-block.json is not what the node's RPC gives: OSTIA_WRITE_FIXTURE=1 cargo test --test node_types writes it");
+    // The numbers a reader has to take: a frame's mode and flags are JSON numbers, its gas limits are quantities.
+    let first = &made["block"]["transactions"][0]["frames"][0];
+    assert!(first["mode"].is_number() && first["flags"].is_number(), "mode and flags are numbers");
+    assert!(first["gasLimit"].is_string() && first["stateGasLimit"].is_string(), "the gas limits are quantities");
+    assert!(first.get("executionGas").is_none() && first.get("stateGas").is_none());
+}
+
 #[test]
 fn the_rpc_shows_a_stock_transaction_as_reth_does() {
     let OstiaTx::Eth(stock) = type_2() else { unreachable!() };
