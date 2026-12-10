@@ -342,4 +342,5 @@ grep -q 'offline\.sh' "$ROOT/node/tests/chain.sh" || fail "node/tests/chain.sh d
 python3 "$ROOT/tests/ci_images_static.py" || fail "a workflow job uses a pinned image without the pinned-images step"
 # A new push cancels the run before it; a draft runs the fast checks, and ready_for_review runs the gated jobs again; the nightlies stay off ordinary pushes; formal.yml covers what the proofs pin.
 python3 "$ROOT/tests/ci_triggers_static.py" || fail "the triggers of a workflow are wrong (tests/ci_triggers_static.py)"
+python3 "$ROOT/tests/mldsa_worst/test_tail.py" >/dev/null 2>&1 || fail "the ML-DSA tail allowance or the prices made from it changed: run tests/mldsa_worst/test_tail.py (tests/mldsa_worst/README.md)"
 echo "static checks passed"

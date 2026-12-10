@@ -55,7 +55,7 @@ fn config(release: u64, prices: bool) -> alloy_genesis::ChainConfig {
     let mut c = chain_config(release);
     let mut mldsa = serde_json::json!({ "time": 0, "base44": 39168, "base65": 65720, "perWord": 42, "time87": release, "base87": 112000 });
     if prices {
-        mldsa["prices"] = serde_json::json!([{ "time": release, "base44": 23906, "base65": 37277, "base87": 56738, "perWord": 6 }]);
+        mldsa["prices"] = serde_json::json!([{ "time": release, "base44": 23906, "base65": 37287, "base87": 56743, "perWord": 6 }]);
     }
     c.extra_fields.insert("ostiaMlDsa".into(), mldsa);
     c
@@ -146,7 +146,7 @@ fn first_entry_price(addr: u8, len: u64) -> u64 {
 
 /// The price of the release.
 fn release_price(addr: u8, len: u64) -> u64 {
-    let s = ostia_mldsa::Settings { time: 0, base44: 23_906, base65: 37_277, per_word: 6, l87: None };
+    let s = ostia_mldsa::Settings { time: 0, base44: 23_906, base65: 37_287, per_word: 6, l87: None };
     ostia_mldsa::gas(addr, &s, len as usize)
 }
 

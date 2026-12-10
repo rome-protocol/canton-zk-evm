@@ -42,7 +42,7 @@ fn mldsa_settings() -> ostia_mldsa::Settings {
 /// of that release: before it, a call to `0x14` is a call to an account with no code). The prices of the release (the fixtures' fork) apply from that time: a network
 /// whose release is at time 0 has them from the start, and a network with a transition (the fork's time) has the first entry's prices before it.
 fn mldsa_schedule_at(time87: u64) -> ostia_frames::MlDsaSchedule {
-    let release = ostia_frames::PriceEntry { time: time87, base44: 23_906, base65: 37_277, base87: 56_738, per_word: 6 };
+    let release = ostia_frames::PriceEntry { time: time87, base44: 23_906, base65: 37_287, base87: 56_743, per_word: 6 };
     if time87 == 0 {
         let s = ostia_mldsa::Settings { time: 0, base44: release.base44, base65: release.base65, per_word: release.per_word, l87: Some(ostia_mldsa::Level87 { time87, base87: release.base87 }) };
         return ostia_frames::MlDsaSchedule::single(s);
@@ -512,7 +512,7 @@ mod before_the_release {
     }
 
     fn release() -> PriceEntry {
-        PriceEntry { time: RELEASE, base44: 23_906, base65: 37_277, base87: 56_738, per_word: 6 }
+        PriceEntry { time: RELEASE, base44: 23_906, base65: 37_287, base87: 56_743, per_word: 6 }
     }
 
     /// The genesis without the price list, and the genesis with it (the release later): the same chain otherwise.
