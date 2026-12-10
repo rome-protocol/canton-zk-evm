@@ -32,7 +32,7 @@ type Seen = Record<string, unknown[][]>;
 
 interface Setup { rpc: PublicRpc; seen: Seen; tracked: unknown[][]; clock: { now: number }; call: (method: string, ...params: unknown[]) => Promise<{ result?: unknown; error?: { code: number; message: string } }> }
 
-async function boot(over: Record<string, unknown> = {}, opts: { rate?: number; sends?: { sendsPerHour?: number; sendBurst?: number }; ttl?: number; timeoutMs?: number; maxInFlight?: number; admit?: () => string | null; trackThrows?: boolean; order?: string[]; pub?: { minTipWei?: bigint; maxNonceAhead?: number; maxQueued?: number; maxQueuedBytes?: number; maxQueuedPerClient?: number; sweepSendersPerTick?: number; queueTtlMs?: number; legCheck?: LegCheck; legCheckDeadlineMs?: number; maxFrameJobsPerLane?: number; maxFrameJobsPerClient?: number; legCheckConcurrency?: number }; tracker?: { admit: (raw: string, hash: string, from: string) => string | null; track: (...a: never[]) => unknown } } = {}): Promise<Setup> {
+async function boot(over: Record<string, unknown> = {}, opts: { rate?: number; sends?: { sendsPerHour?: number; sendBurst?: number }; ttl?: number; timeoutMs?: number; maxInFlight?: number; admit?: () => string | null; trackThrows?: boolean; order?: string[]; pub?: { minTipWei?: bigint; maxNonceAhead?: number; maxQueued?: number; maxQueuedBytes?: number; maxQueuedPerClient?: number; sweepSendersPerTick?: number; queueTtlMs?: number; legCheck?: LegCheck; legCheckDeadlineMs?: number; maxFrameJobsPerClient?: number; legCheckConcurrency?: number }; tracker?: { admit: (raw: string, hash: string, from: string) => string | null; track: (...a: never[]) => unknown } } = {}): Promise<Setup> {
   const seen: Seen = {};
   const rec = (m: string, f: unknown) => (p: unknown[]) => { (seen[m] ??= []).push(p); opts.order?.push(m); return typeof f === "function" ? (f as (p: unknown[]) => unknown)(p) : f; };
   const handlers: Record<string, unknown> = {
@@ -1447,7 +1447,7 @@ describe("a type 0x06 (frame) transaction sent through the public RPC", () => {
       };
     };
 
-    it("do not hold the account's own send behind twenty checks: one client's twenty sends at its next nonce get one check, the rest are refused at once, and its own send is answered within three deadlines", async () => {
+    it("do not hold the account's own send behind twenty checks: one client's twenty sends at its next nonce get one check, the rest are refused at once, and its own send is answered within one deadline", async () => {
       let asked = 0;
       const slow: LegCheck = async () => { asked++; await sleep(DEADLINE * 2); return null; };
       const { rpc, seen } = await boot({ ...withBase("0x7"), eth_getTransactionCount: "0x5", ...SENDS }, { pub: { legCheck: slow, legCheckDeadlineMs: DEADLINE } });
@@ -1457,7 +1457,7 @@ describe("a type 0x06 (frame) transaction sent through the public RPC", () => {
       const started = Date.now();
       const own = await send(await signed({ nonce: 5 }), "9.9.9.2");
       expect(own.result).toBeDefined();
-      expect(Date.now() - started).toBeLessThan(DEADLINE * 3 + 300); // twenty checks of one deadline each would hold it for 4 s
+      expect(Date.now() - started).toBeLessThan(DEADLINE + 250); // twenty checks of one deadline each would hold it for 4 s
       const answers = await Promise.all(forged);
       const refused = answers.filter((a) => a.error?.code === -32005);
       expect(refused).toHaveLength(19);
@@ -1469,21 +1469,51 @@ describe("a type 0x06 (frame) transaction sent through the public RPC", () => {
       expect(seen.eth_sendRawTransaction).toHaveLength(2); // the one that was checked and the account's own
     }, 15000);
 
-    it("hold at most two jobs of one account in its lane, from all clients together, and the lane is free again when they are done", async () => {
+    it("keep the sends of one client from holding up another's: three other clients each keep a frame send naming the account in flight, and the account's own frame send and signed send are each answered within one deadline", async () => {
+      const slow: LegCheck = async () => { await sleep(DEADLINE * 2); return null; };
+      const { rpc, seen } = await boot({ ...withBase("0x7"), eth_getTransactionCount: "0x5", ...SENDS }, { pub: { legCheck: slow, legCheckDeadlineMs: DEADLINE, legCheckConcurrency: 16 } });
+      const send = sender(rpc);
+      const others = [1, 2, 3].map((i) => send(named(V, 5n, i), "9.9.9." + i));
+      await sleep(30);
+      const ownFrame = send(named(V, 5n, 9), "9.9.9.7");
+      const ownSigned = send(await signed({ nonce: 5 }), "9.9.9.8");
+      const [frame, plain] = await Promise.all([ownFrame, ownSigned]);
+      expect(frame.error).toBeUndefined();
+      expect(frame.result).toBeDefined();
+      expect(frame.took).toBeLessThan(DEADLINE + 250);
+      expect(plain.error).toBeUndefined();
+      expect(plain.result).toBeDefined();
+      expect(plain.took).toBeLessThan(DEADLINE + 250);
+      for (const a of await Promise.all(others)) expect(a.result).toBeDefined(); // no count across clients refuses a send
+      expect(seen.eth_sendRawTransaction).toHaveLength(5);
+    }, 15000);
+
+    it("run one client's frame sends for one account one after another in the client's own lane for it, refuse a second at once, and keep another account's lane and another client's lane apart", async () => {
       const slow: LegCheck = async () => { await sleep(DEADLINE * 2); return null; };
       const { rpc } = await boot({ ...withBase("0x7"), eth_getTransactionCount: "0x5", ...SENDS }, { pub: { legCheck: slow, legCheckDeadlineMs: DEADLINE } });
       const send = sender(rpc);
       const first = send(named(V, 5n, 1), "9.9.9.1"), second = send(named(V, 5n, 2), "9.9.9.2");
       await sleep(30);
-      const third = await send(named(V, 5n, 3), "9.9.9.3");
+      const third = await send(named(V, 5n, 3), "9.9.9.1"); // the first client's second one for this account
       expect(third.error).toMatchObject({ code: -32005 });
       expect(third.took).toBeLessThan(DEADLINE);
-      const elsewhere = send(named(OTHER_SENDER(1), 5n, 4), "9.9.9.3"); // another account's lane is its own
+      const elsewhere = send(named(OTHER_SENDER(1), 5n, 4), "9.9.9.1"); // the same client, another account
       expect((await first).result).toBeDefined();
       expect((await second).result).toBeDefined();
       expect((await elsewhere).result).toBeDefined();
-      expect((await send(named(V, 5n, 5), "9.9.9.3")).result).toBeDefined();
+      expect((await send(named(V, 5n, 5), "9.9.9.1")).result).toBeDefined(); // the lane is free again
     }, 15000);
+
+    it("send on the account's held transactions when a frame send is forwarded", async () => {
+      let count = 5;
+      const { rpc, seen } = await boot({ ...withBase("0x7"), eth_getTransactionCount: () => "0x" + count.toString(16), eth_sendRawTransaction: (p: unknown[]) => { count++; return (p[0] as string).startsWith("0x06") ? frameTxHash(decodeFrameTx(Buffer.from((p[0] as string).slice(2), "hex"))) : keccak256(p[0] as Hex); } });
+      const send = sender(rpc);
+      const held = await signed({ nonce: 6 });
+      expect((await send(held, "9.9.9.1")).result).toBe(keccak256(held)); // held for nonce 5
+      const frame = named(V, 5n, 1);
+      expect((await send(frame, "9.9.9.2")).result).toBeDefined();
+      expect(seen.eth_sendRawTransaction).toEqual([[frame], [held]]);
+    });
 
     it("run at most legCheckConcurrency checks at one time, from all accounts together, and the sends that find none free go on unchecked", async () => {
       let running = 0, most = 0, asked = 0;
