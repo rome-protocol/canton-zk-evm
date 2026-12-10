@@ -25,6 +25,9 @@ DEPOSIT, WITHDRAWAL, PAYMENT = 1, 2, 3
 
 class RpcError(Exception):
     """An error answer to a call on reth's port."""
+    def __init__(self, message, code=-32000):
+        super().__init__(message)
+        self.code = code
 
 
 class Raw(bytes):
@@ -186,7 +189,7 @@ class FakeReth:
         except KeyError as e:
             return {"jsonrpc": "2.0", "id": req["id"], "error": {"code": -32601, "message": f"unknown {e}"}}
         except RpcError as e:
-            return {"jsonrpc": "2.0", "id": req["id"], "error": {"code": -32000, "message": str(e)}}
+            return {"jsonrpc": "2.0", "id": req["id"], "error": {"code": e.code, "message": str(e)}}
 
     def became_head(self, block_hash):
         """What reth 2.5.2 does when a block becomes head: its transactions leave the pool as mined (and a sender left with none
