@@ -4,7 +4,7 @@
 # The directed search counts, for random key seeds (rho: the extra 24-byte SHAKE128 chunks ExpandA needs over its k*l matrix entries) and for random challenges (c-tilde: the
 # bytes SampleInBall rejects), a score per try and writes the histogram of the scores (directed/*.hist of run.sh; the ones the prices were made from are in data/). The emulator
 # ran the best seeds and challenges the search found, so the margin covers the highest score found, S_found. A longer search finds a higher one. This script extrapolates the
-# histogram to a search of 2^40 tries (what an attacker with a few thousand core-hours counts natively) and prices the difference:
+# histogram to a search of 2^40 tries (what a few thousand core-hours count natively) and prices the difference:
 #
 #   1. the tail of the histogram, from its mode up, over the scores with at least 100 tries, is fitted by a parabola in the logarithm of the count (weights = the counts: the
 #      variance of the log of a Poisson count is 1 / count). The tail of a sum of many small rejection counts is shaped like a normal one, which a parabola in the log is;
