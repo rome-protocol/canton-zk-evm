@@ -258,8 +258,10 @@ function plan(kind, w) {
       else { approval(w, A.tUSD, A.router, out); tx({ to: A.router, data: F.router.encodeFunctionData("swapExactTokensForTokens", [U(20), E("999999"), [A.tUSD, A.tETH], w.address, deadline()]), gas: G.revert, sub: "swap: output below the minimum", expectRevert: true }); }
       break;
     }
-    case "mldsa65": case "mldsa87": // a value send from a frame account: the proof frame, the VERIFY frame and a SENDER frame
-      tx({ to: other(w).address, value: 1n, gas: sendGas(M.mldsa.proofLimit[kind]) }); break;
+    case "mldsa65": case "mldsa87": { // a value send from a frame account: the proof frame, the VERIFY frame and a SENDER frame. The node's pool holds one pending transaction per frame sender, so the account stays busy until its send is final
+      const release = () => busy.delete(w.address);
+      tx({ to: other(w).address, value: 1n, gas: sendGas(M.mldsa.proofLimit[kind]), hold: true, undo: release, done: release }); break;
+    }
     default: throw new Error("unknown kind " + kind);
   }
   return out;
@@ -581,7 +583,7 @@ function generate() {
 async function dispatchOne(phase) {
   if (!queue.length && !generate()) return;
   const it = queue.shift();
-  if (it.last) busy.delete(it.w.address);
+  if (it.last && !it.spec.hold) busy.delete(it.w.address);
   inflight++;
   send(it.w, it.spec, phase).finally(() => { inflight--; });
 }
