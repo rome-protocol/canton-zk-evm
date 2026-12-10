@@ -110,6 +110,12 @@ FAKE
   if env -u OSTIA_PROVER_LOCK -u CZE_PROVER_LOCK "$PROVE" "$P/out" > /dev/null 2>&1; then fail "prove.sh ran with no prover lock named"; fi
   if OSTIA_PROVER_LOCK=relative-lock "$PROVE" "$P/out" > /dev/null 2>&1; then fail "prove.sh took a lock that is not an absolute path"; fi
   [ ! -e "$P/log" ] || fail "prove.sh proved a block before it had a lock"
+  # a lock file that does not exist yet (flock would make it, and a wrong path or machine would pass): refused, nothing proved, nothing created
+  if OSTIA_PROVER_LOCK="$P/no-such-lock" "$PROVE" "$P/out" > /dev/null 2>&1; then fail "prove.sh took a lock file that does not exist"; fi
+  [ ! -e "$P/no-such-lock" ] && [ ! -e "$P/no-such-lock.want" ] || fail "prove.sh made a lock file that did not exist"
+  [ ! -e "$P/log" ] || fail "prove.sh proved a block with a lock file that does not exist"
+  if OSTIA_PROVER_LOCK="$P" "$PROVE" "$P/out" > /dev/null 2>&1; then fail "prove.sh took a folder as the lock file"; fi
+  : > "$FAKE_LOCK"
   # a lock held by someone else: it waits, gives up with 75 and proves nothing
   ( flock "$FAKE_LOCK" sleep 6 ) & holder=$!
   sleep 1
@@ -122,6 +128,32 @@ FAKE
   [ "$(sort -u "$P/log")" = "lock held" ] || fail "a block was proved with the lock free: $(cat "$P/log")"
   [ "$(wc -l < "$P/log")" = 3 ] || fail "prove.sh did not prove the three blocks: $(cat "$P/log")"
   flock -n "$FAKE_LOCK" true || fail "prove.sh left the lock held"
+  # a waiting live proof holds <lock>.want (builder/provers.py ProverLock): no block starts while it is held, and the run goes on when it is free
+  rm -f "$P/log"
+  ( flock "$FAKE_LOCK.want" sleep 4 ) & holder=$!
+  sleep 1
+  rc=0; OSTIA_PROVER_LOCK="$FAKE_LOCK" OSTIA_PROVER_LOCK_WAIT=1 "$PROVE" "$P/out" > /dev/null 2>&1 || rc=$?
+  [ "$rc" = 75 ] || fail "prove.sh did not give up with 75 on a .want that stays held (exit $rc)"
+  [ ! -e "$P/log" ] || fail "prove.sh started a block while the .want of the lock was held"
+  OSTIA_PROVER_LOCK="$FAKE_LOCK" "$PROVE" "$P/out" > /dev/null || fail "prove.sh failed once the .want was free"
+  wait "$holder"
+  [ "$(wc -l < "$P/log")" = 3 ] || fail "prove.sh did not prove the three blocks after the .want was free: $(cat "$P/log")"
+  # held again between two blocks (the fake prover of the second block takes it for a moment): the next block waits for it
+  rm -f "$P/log" "$P/out/prove/results.tsv"
+  cat > "$P/prover/prove-one.sh" <<'FAKE2'
+#!/usr/bin/env bash
+# The fake prover of the second test: after its block it makes a live proof wait, which holds <lock>.want for 2 s.
+if flock -n "$FAKE_LOCK" true; then echo "lock free" >> "$FAKE_LOG"; else echo "lock held" >> "$FAKE_LOG"; fi
+date +%s >> "$FAKE_LOG.times"
+( flock "$FAKE_LOCK.want" sleep 2 ) > /dev/null 2>&1 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &   # without the descriptors of the main lock, which flock leaves open in its command
+sleep 0.2
+mkdir -p "$(dirname "$2")"; echo proof > "$2"
+FAKE2
+  OSTIA_PROVER_LOCK="$FAKE_LOCK" "$PROVE" "$P/out" > /dev/null || fail "prove.sh failed with a live proof waiting between blocks"
+  wait
+  [ "$(wc -l < "$P/log")" = 3 ] || fail "prove.sh did not prove the three blocks with a live proof waiting: $(cat "$P/log")"
+  t1=$(sed -n 1p "$P/log.times"); t2=$(sed -n 2p "$P/log.times")
+  [ $((t2 - t1)) -ge 2 ] || fail "the second block started $((t2 - t1)) s after the first, while a live proof held the .want for 2 s"
   # packed inputs: the 100-block package shape (two classes of three here), checked before the first proof
   "$P/tests/frames/differential/pack-prove.sh" "$P/out" "$P/pack" load65 call14 > /dev/null || fail "pack-prove.sh failed"
   [ "$(wc -l < "$P/pack/prove/index.tsv")" = 2 ] || fail "pack-prove.sh kept the wrong blocks"
