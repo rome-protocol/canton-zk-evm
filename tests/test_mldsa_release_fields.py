@@ -28,6 +28,13 @@ def code_values():
     return prices, frames, release, consts
 
 
+def set_t(config, t):
+    """The release's one moment, set to t in its three places."""
+    config["ostiaMlDsa"]["time87"] = t
+    config["ostiaMlDsa"]["prices"][0]["time"] = t
+    config["ostiaFrames"][0]["time"] = t
+
+
 class Release(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
@@ -194,6 +201,62 @@ class Release(unittest.TestCase):
             code, _, err = self.release()
             self.assertNotEqual(code, 0, name)
             self.assertEqual(self.path.read_text(), text, name)
+
+    def test_the_four_keys_in_another_order_are_taken_and_given_back(self):
+        # check and the settings reader take the four keys in any order, so the release is added to, checked on and removed from such an entry as well
+        doc = self.doc()
+        entry = doc["config"]["ostiaMlDsa"]
+        doc["config"]["ostiaMlDsa"] = {"base44": entry["base44"], "time": entry["time"], "base65": entry["base65"], "perWord": entry["perWord"]}
+        text = json.dumps(doc, indent=2) + "\n"
+        self.path.write_text(text)
+        self.assertEqual(run("check", self.path, "--present")[0], 0)
+        code, out, err = self.release()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out), {"time": T})
+        self.assertEqual(run("release-check", self.path, "--present", "--time", T)[0], 0)
+        code, _, err = run("release-remove", self.path)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.path.read_text(), text)
+        self.assertEqual(run("remove", self.path)[0], 0)
+
+    def test_a_refused_release_never_leaves_the_file_changed(self):
+        doc = self.doc()
+        doc["config"]["ostiaMlDsa"] = {"base44": LIVE["base44"], "time": LIVE["time"], "base65": LIVE["base65"], "perWord": LIVE["perWord"]}
+        text = json.dumps(doc, indent=2) + "\n"
+        self.path.write_text(text)
+        for t in (0, LIVE["time"]):
+            self.assertNotEqual(self.release(t)[0], 0, t)
+            self.assertEqual(self.path.read_text(), text, t)
+
+    # The check reads the release in full: the first entry and T, not only the added parts
+
+    def test_check_refuses_a_release_that_release_add_does_not_write(self):
+        for name, edit in {
+            "T below the first entry's time": lambda c: set_t(c, 100),
+            "T at the first entry's time": lambda c: set_t(c, LIVE["time"]),
+            "T negative in all three places": lambda c: set_t(c, -5),
+            "T beyond 64 bits": lambda c: set_t(c, 2**64),
+            "a first entry price that is text": lambda c: c["ostiaMlDsa"].update(base44="x"),
+            "a first entry time that is text": lambda c: c["ostiaMlDsa"].update(time="x"),
+            "a first entry price beyond 64 bits": lambda c: c["ostiaMlDsa"].update(perWord=2**64),
+        }.items():
+            doc = json.loads(self.live_text)
+            doc["config"]["ostiaMlDsa"], doc["config"]["ostiaFrames"] = self.released()
+            edit(doc["config"])
+            text = json.dumps(doc, indent=2) + "\n"
+            self.path.write_text(text)
+            for cmd in (("release-check", self.path, "--present"), ("release-remove", self.path)):
+                code, _, err = run(*cmd)
+                self.assertNotEqual(code, 0, f"{name}: {cmd[0]}")
+                self.assertTrue(err.startswith("mldsa-fields:"), f"{name}: {err}")
+            self.assertEqual(self.path.read_text(), text, name)
+
+    def released(self):
+        """ostiaMlDsa and ostiaFrames of the genesis as release-add writes them for T (read back from the tool)."""
+        self.path.write_text(self.live_text)
+        self.assertEqual(self.release()[0], 0)
+        config = self.doc()["config"]
+        return config["ostiaMlDsa"], config["ostiaFrames"]
 
     def test_a_file_that_is_not_a_genesis_is_refused(self):
         for text in ("not json", "[]", "{}"):

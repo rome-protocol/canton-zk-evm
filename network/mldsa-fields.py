@@ -11,7 +11,7 @@ The genesis fields of the frame transaction release (network/README.md, "The fra
   mldsa-fields.py release-add GENESIS --time T      write the release's price entry, time87 and ostiaFrames, all at T (refuses a genesis that has any of them)
   mldsa-fields.py release-remove GENESIS            take exactly what release-add wrote out again (refuses anything else)
   mldsa-fields.py release-check GENESIS [--present|--absent] [--base BASE] [--time T]
-                                                    prints {"time": T} (null when there is no release) and exits 0 if the release is exactly what release-add writes
+                                                    prints {"time": T} (null when there is no release) and exits 0 if the release is exactly what release-add writes, the first entry and T included
 
 The object has exactly the four keys time, base44, base65, perWord, each an unsigned 64-bit whole number: all four or none, in this spelling (the node and
 the guest stop on anything else; a misspelled key of config is refused here too, since it would be read as "no settings"). `--base BASE` checks that the
@@ -103,8 +103,11 @@ def release_time(doc: dict):
     if type(t) is not int:
         raise Bad(f"{KEY}.time87 is {t!r}, not a whole number")
     added, frames = release_entries(t)
-    if {k: obj[k] for k in ADDED} != added or [k for k in obj] != [*KEYS, *ADDED] or config[FRAMES] != frames:
+    if {k: obj[k] for k in ADDED} != added or set(obj) != {*KEYS, *ADDED} or config[FRAMES] != frames:
         raise Bad(f"{KEY} and {FRAMES} are not the release this tool writes for T = {t}: one time, the release's prices and gas, one entry each")
+    first = settings(without_release(doc))   # the entry in force before the release: the four keys, each an unsigned 64-bit whole number
+    if not first["time"] < t < U64:
+        raise Bad(f"T = {t} is not after {KEY}.time = {first['time']} and below 2^64: the price list starts above the first entry's time")
     return t
 
 
@@ -196,10 +199,12 @@ def main(argv) -> int:
             if a.time <= existing["time"]:
                 raise Bad(f"T = {a.time} is not after {KEY}.time = {existing['time']}: the price list starts above the first entry's time")
             added, frames = release_entries(a.time)
-            doc["config"][KEY].update(added)
-            doc["config"][FRAMES] = frames
-            write(a.genesis, doc)
-            print(json.dumps({"time": release_time(doc)}))
+            new = json.loads(json.dumps(doc))
+            new["config"][KEY].update(added)
+            new["config"][FRAMES] = frames
+            t = release_time(new)   # the document is checked in full before anything is written: a failure leaves the file as it was
+            write(a.genesis, new)
+            print(json.dumps({"time": t}))
         elif a.cmd == "release-remove":
             if release_time(doc) is None:
                 raise Bad(f"{a.genesis} has no release (no {FRAMES}, and no time87, base87 and prices in {KEY})")
