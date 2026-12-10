@@ -6,6 +6,7 @@
 mod common;
 
 use common::*;
+use ostia_frames::{MlDsaSchedule, PriceEntry};
 use ostia_node::{exec::claim_verifications, FrameEvmFactory};
 
 #[test]
@@ -84,6 +85,18 @@ fn the_same_claim_is_verified_once_and_a_different_one_again() {
     run(&mut evm_at_with(&under_dearer, T, &world), raw.clone()).expect("and again");
     run(&mut evm_at(T, &world), raw).expect("the claim under the first settings still holds");
     assert_eq!(claim_verifications(), n + 1, "each settings has its own entry, and both are remembered");
+
+    // The settings in force are those of the block's time: a claim verified in a block before a price change is verified again in a block after it, and not again in
+    // another block under the same prices.
+    let schedule = MlDsaSchedule::new(mldsa_settings(), &[PriceEntry { time: T + 10, base44: 39_168, base65: 65_720, base87: 112_000, per_word: 43 }]).expect("a schedule");
+    let scheduled = FrameEvmFactory::from_schedule(Some(schedule)).with_frames(Some(frame_settings()));
+    let again = signed(&key, vec![verify(), call(APP, 100_000)], 1);
+    run(&mut evm_at_with(&scheduled, T, &world), again.clone()).expect("a block before the price change");
+    let n = claim_verifications();
+    run(&mut evm_at_with(&scheduled, T + 10, &world), again.clone()).expect("a block at the price change");
+    assert_eq!(claim_verifications(), n + 1, "the same claim in a block under other prices is verified again");
+    run(&mut evm_at_with(&scheduled, T + 11, &world), again).expect("a later block under the same prices");
+    assert_eq!(claim_verifications(), n + 1, "and a block under the same prices answers from the table");
 
     // ...or whether the level is served at all: ML-DSA-87 claim holds with the level and fails without it, and neither answer is taken for the other.
     let key87 = key87(42);
