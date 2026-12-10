@@ -3,11 +3,13 @@
 //! The pure context of a contract verifier (EIP-8141, "Pure Context"): which instructions run in it.
 //!
 //! The list is an allow-list. An instruction that is not on it halts the verifier, so an instruction that a later fork adds halts in the pure context until this list
-//! names it, in the node and in the guest alike (the EIP: an instruction added by a later EIP halts there unless that EIP permits it). Both engines build the table of
-//! the pure context from [`pure_allows`] and from nothing else.
+//! names it, in the node and in the guest alike. Both engines build the table of the pure context from [`pure_allows`] and from nothing else.
 //!
-//! On Osaka the list is every instruction that reads nothing outside its own operands, memory, code, call data and return data, and writes no state. Where an
-//! instruction would halt in any case (a state write in a call that cannot change state), the list leaves it out: the verifier fails the same way.
+//! The list is what the EIP leaves of the opcodes of Amsterdam, the fork it is written on: every instruction that reads nothing outside its own operands, memory, code,
+//! call data and return data, and writes no state. `SLOTNUM` is a block read and is on the EIP's ban list, so it halts; `DUPN`, `SWAPN` and `EXCHANGE` (EIP-8024, scheduled
+//! in the same fork) touch the stack only and are not on it, so they run. Where the base fork does not define an opcode (Osaka has none of the three), the engine's table
+//! halts it as it halts any undefined opcode. Where an instruction would halt in any case (a state write in a call that cannot change state), the list leaves it out:
+//! the verifier fails the same way.
 
 /// A run of opcodes of one kind that the pure context permits.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -26,7 +28,7 @@ const fn class(name: &'static str, first: u8, last: u8) -> PureClass {
 pub const PURE_STATICCALL: u8 = 0xfa;
 
 /// The instructions that run in the pure context, by kind.
-pub const PURE_CLASSES: [PureClass; 16] = [
+pub const PURE_CLASSES: [PureClass; 17] = [
     class("STOP", 0x00, 0x00),
     class("arithmetic", 0x01, 0x0b),
     class("comparison and bitwise", 0x10, 0x1e),
@@ -40,6 +42,7 @@ pub const PURE_CLASSES: [PureClass; 16] = [
     class("PUSH1 to PUSH32", 0x60, 0x7f),
     class("DUP1 to DUP16", 0x80, 0x8f),
     class("SWAP1 to SWAP16", 0x90, 0x9f),
+    class("DUPN, SWAPN and EXCHANGE", 0xe6, 0xe8),
     class("RETURN", 0xf3, 0xf3),
     class(
         "STATICCALL, to an active precompile",
