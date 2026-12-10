@@ -46,5 +46,5 @@ python3 "$here/search.py" "$work/cases-directed.bin" "$elf" "$work/directed.csv"
 # 3. the tables
 python3 "$here/analyze.py" "$work/keys.csv" "$work/forms.csv" "$work/directed.csv"
 python3 "$here/analyze_directed.py" "$work/directed.csv"
-# 4. the tail allowance: the histograms of the directed search extrapolated to 2^40 tries
+# 4. the tail allowance: the exact distributions of the two scores taken to 2^40 tries, the histograms of the directed search as their check
 python3 "$here/tail.py" "$work/directed"
