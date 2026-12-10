@@ -2,7 +2,7 @@
 // Copyright 2026 Rome Protocol
 //! The node's engine types over [`OstiaPrimitives`]: the built payload, the payload types, the envelopes of the Engine API and the validator that turns an
 //! `ExecutionData` into the node's block (a transaction of type `0x06` in it is decoded by the envelope's own decoder). reth's own (`reth-ethereum-engine-primitives`)
-//! are written for its stock block, so this is their copy for ours; the node's blocks never hold a blob, so no blob sidecar is kept.
+//! are written for its stock block, so this is their copy for ours; a block's blob sidecars ride with the built payload, as reth's do.
 
 use crate::primitives::{OstiaBlock, OstiaPrimitives};
 use alloy_eips::eip7685::Requests;
@@ -13,6 +13,7 @@ use alloy_rpc_types_engine::{
     ExecutionPayloadV3, ExecutionPayloadV4, PayloadAttributes, PraguePayloadFields,
 };
 use reth_chainspec::{EthChainSpec, EthereumHardforks};
+use reth_payload_builder::BlobSidecars;
 use reth_engine_primitives::{EngineApiValidator, EngineTypes, PayloadValidator};
 use reth_ethereum_payload_builder::EthereumExecutionPayloadValidator;
 use reth_payload_primitives::{
@@ -29,11 +30,18 @@ pub struct OstiaBuiltPayload {
     fees: U256,
     requests: Option<Requests>,
     block_access_list: Option<Bytes>,
+    sidecars: BlobSidecars,
 }
 
 impl OstiaBuiltPayload {
     pub const fn new(block: Arc<RecoveredBlock<OstiaBlock>>, fees: U256, requests: Option<Requests>, block_access_list: Option<Bytes>) -> Self {
-        Self { block, fees, requests, block_access_list }
+        Self { block, fees, requests, block_access_list, sidecars: BlobSidecars::Empty }
+    }
+
+    /// Sets the blob sidecars of the block's blob transactions (the blobs bundle of the envelopes).
+    pub fn with_sidecars(mut self, sidecars: impl Into<BlobSidecars>) -> Self {
+        self.sidecars = sidecars.into();
+        self
     }
 
     /// The built block with its senders.
@@ -87,6 +95,26 @@ impl BuiltPayload for OstiaBuiltPayload {
 pub enum PayloadConversionError {
     #[error("missing block access list")]
     MissingBlockAccessList,
+    #[error("the payload holds EIP-7594 sidecars, which the envelope of this version cannot carry")]
+    UnexpectedEip7594Sidecars,
+    #[error("the payload holds EIP-4844 sidecars, which the envelope of this version cannot carry")]
+    UnexpectedEip4844Sidecars,
+}
+
+fn bundle_v1(sidecars: BlobSidecars) -> Result<BlobsBundleV1, PayloadConversionError> {
+    match sidecars {
+        BlobSidecars::Empty => Ok(BlobsBundleV1::empty()),
+        BlobSidecars::Eip4844(sidecars) => Ok(BlobsBundleV1::from(sidecars)),
+        BlobSidecars::Eip7594(_) => Err(PayloadConversionError::UnexpectedEip7594Sidecars),
+    }
+}
+
+fn bundle_v2(sidecars: BlobSidecars) -> Result<BlobsBundleV2, PayloadConversionError> {
+    match sidecars {
+        BlobSidecars::Empty => Ok(BlobsBundleV2::empty()),
+        BlobSidecars::Eip7594(sidecars) => Ok(BlobsBundleV2::from(sidecars)),
+        BlobSidecars::Eip4844(_) => Err(PayloadConversionError::UnexpectedEip4844Sidecars),
+    }
 }
 
 impl From<OstiaBuiltPayload> for ExecutionPayloadV1 {
@@ -104,33 +132,35 @@ impl From<OstiaBuiltPayload> for ExecutionPayloadEnvelopeV2 {
     }
 }
 
-impl From<OstiaBuiltPayload> for ExecutionPayloadEnvelopeV3 {
-    fn from(value: OstiaBuiltPayload) -> Self {
+impl TryFrom<OstiaBuiltPayload> for ExecutionPayloadEnvelopeV3 {
+    type Error = PayloadConversionError;
+
+    fn try_from(value: OstiaBuiltPayload) -> Result<Self, Self::Error> {
         let fees = value.fees;
+        let blobs_bundle = bundle_v1(value.sidecars.clone())?;
         let (hash, block) = value.into_block();
-        Self { execution_payload: ExecutionPayloadV3::from_block_unchecked(hash, &block), block_value: fees, should_override_builder: false, blobs_bundle: BlobsBundleV1::empty() }
+        Ok(Self { execution_payload: ExecutionPayloadV3::from_block_unchecked(hash, &block), block_value: fees, should_override_builder: false, blobs_bundle })
     }
 }
 
-impl From<OstiaBuiltPayload> for ExecutionPayloadEnvelopeV4 {
-    fn from(mut value: OstiaBuiltPayload) -> Self {
+impl TryFrom<OstiaBuiltPayload> for ExecutionPayloadEnvelopeV4 {
+    type Error = PayloadConversionError;
+
+    fn try_from(mut value: OstiaBuiltPayload) -> Result<Self, Self::Error> {
         let execution_requests = value.requests.take().unwrap_or_default();
-        Self { execution_requests, envelope_inner: value.into() }
+        Ok(Self { execution_requests, envelope_inner: value.try_into()? })
     }
 }
 
-impl From<OstiaBuiltPayload> for ExecutionPayloadEnvelopeV5 {
-    fn from(value: OstiaBuiltPayload) -> Self {
+impl TryFrom<OstiaBuiltPayload> for ExecutionPayloadEnvelopeV5 {
+    type Error = PayloadConversionError;
+
+    fn try_from(value: OstiaBuiltPayload) -> Result<Self, Self::Error> {
         let fees = value.fees;
         let execution_requests = value.requests.clone().unwrap_or_default();
+        let blobs_bundle = bundle_v2(value.sidecars.clone())?;
         let (hash, block) = value.into_block();
-        Self {
-            execution_payload: ExecutionPayloadV3::from_block_unchecked(hash, &block),
-            block_value: fees,
-            should_override_builder: false,
-            blobs_bundle: BlobsBundleV2::empty(),
-            execution_requests,
-        }
+        Ok(Self { execution_payload: ExecutionPayloadV3::from_block_unchecked(hash, &block), block_value: fees, should_override_builder: false, blobs_bundle, execution_requests })
     }
 }
 
@@ -141,14 +171,9 @@ impl TryFrom<OstiaBuiltPayload> for ExecutionPayloadEnvelopeV6 {
         let fees = value.fees;
         let execution_requests = value.requests.clone().unwrap_or_default();
         let bal = value.block_access_list.clone().ok_or(PayloadConversionError::MissingBlockAccessList)?;
+        let blobs_bundle = bundle_v2(value.sidecars.clone())?;
         let (hash, block) = value.into_block();
-        Ok(Self {
-            execution_payload: ExecutionPayloadV4::from_block_unchecked_with_bal(hash, &block, bal),
-            block_value: fees,
-            should_override_builder: false,
-            blobs_bundle: BlobsBundleV2::empty(),
-            execution_requests,
-        })
+        Ok(Self { execution_payload: ExecutionPayloadV4::from_block_unchecked_with_bal(hash, &block, bal), block_value: fees, should_override_builder: false, blobs_bundle, execution_requests })
     }
 }
 

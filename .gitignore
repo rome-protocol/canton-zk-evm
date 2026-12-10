@@ -20,3 +20,8 @@ apps/twin/build/
 apps/twin/dist/
 formal/.lake/
 tests/frames/conformance/full/
+
+# The Keccak-f routing test (tests/keccak_route_zisk.sh): its lock is the guest's, copied in when the test builds, and the crates it makes.
+guest/keccak-route/Cargo.lock
+guest/keccak-route/f1600/Cargo.lock
+guest/keccak-route/f1600/gen/

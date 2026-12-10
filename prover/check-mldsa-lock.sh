@@ -4,6 +4,9 @@
 # 1. The guest's lock holds the real crate (ostia-mldsa at the crate's own version), never the stand-in (0.0.0), which answers word 0 to every check.
 # 2. Every libcrux-* package in the guest's and the node's lock has the version and checksum of the crate's own lock: the check the node and
 #    the guest run is the one the crate's tests ran. (Only libcrux-ml-dsa is pinned with `=`; the rest follow the lock.)
+#    The one exception is libcrux-sha3 in the guest's lock: the guest builds the vendored copy that routes Keccak-f to ZisK's accelerator
+#    (guest/bin/guests/stateless-validator-reth/vendor), a path package, so it has the crate's version and no checksum. A checksum there would mean
+#    the guest builds the crates.io crate and the routing is off. tests/libcrux_sha3_vendor.sh checks the copy itself.
 set -euo pipefail
 [ $# -eq 3 ] || { echo "usage: $0 GUEST_LOCK CRATE_LOCK NODE_LOCK" >&2; exit 64; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -31,6 +34,11 @@ for lock in "$1" "$3"; do
   while read -r name version checksum; do
     want=$(packages "$2" libcrux- | awk -v n="$name" '$1 == n { print $2, $3 }')
     [ -n "$want" ] || fail "$lock lists $name, which the crate's lock does not"
+    if [ "$lock" = "$1" ] && [ "$name" = libcrux-sha3 ]; then
+      [ -z "$checksum" ] || fail "$lock has libcrux-sha3 $version from crates.io ($checksum); the guest must hold the vendored copy, which has no checksum"
+      [ "$version" = "${want%% *}" ] || fail "$lock has the vendored libcrux-sha3 $version; the crate's lock has ${want%% *}"
+      continue
+    fi
     [ "$want" = "$version $checksum" ] || fail "$lock has $name $version ($checksum); the crate's lock has $want"
   done < <(packages "$lock" libcrux-)
 done

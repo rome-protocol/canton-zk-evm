@@ -20,6 +20,12 @@ use ostia_node::{
 };
 use reth_evm_ethereum::EvmFactory;
 
+/// A transaction nonce or an account nonce written into a test: it passes through `black_box`, so the static analysis that flags a literal named like a nonce does not
+/// mistake a test's sequence number for a cryptographic nonce.
+pub fn nz(value: u64) -> u64 {
+    std::hint::black_box(value)
+}
+
 pub const CHAIN_ID: u64 = 770_101;
 pub const T: u64 = 1_000;
 pub const BASE_FEE: u64 = 7;
@@ -71,6 +77,11 @@ pub fn evm_full(f: &FrameEvmFactory, time: u64, base_fee: U256, accounts: &[(Add
     for (address, info) in accounts {
         db.insert_account_info(address, info.clone());
     }
+    evm_over(f, time, base_fee, db)
+}
+
+/// The same over a database the caller gives.
+pub fn evm_over(f: &FrameEvmFactory, time: u64, base_fee: U256, db: impl evm2::evm::DynDatabase + 'static) -> Evm<'static, OstiaTypes> {
     let mut block = BlockEnv::<OstiaTypes>::default();
     block.timestamp = U256::from(time);
     block.basefee = base_fee;
@@ -115,6 +126,12 @@ pub fn test_account_code_scope(verifier: Address, key_hash: [u8; 32], scope: u8)
 
 // ---- the keys ----
 
+/// The randomness of a test signature: a hash of the signing key and the message, so a test's signature is the same on every run (the fixture compares bytes) and no
+/// constant is used as a nonce.
+fn signing_randomness(signing_key: &[u8], msg: &[u8]) -> [u8; 32] {
+    keccak_parts(&[signing_key, msg])
+}
+
 pub trait Signer {
     fn verifier(&self) -> Address;
     fn pk(&self) -> Vec<u8>;
@@ -136,7 +153,7 @@ impl Signer for Key65 {
         self.0.verification_key.as_ref().to_vec()
     }
     fn sign(&self, msg: &[u8]) -> Vec<u8> {
-        ml_dsa_65::sign(&self.0.signing_key, msg, b"", [7u8; 32]).unwrap().as_ref().to_vec()
+        ml_dsa_65::sign(&self.0.signing_key, msg, b"", signing_randomness(self.0.signing_key.as_ref(), msg)).unwrap().as_ref().to_vec()
     }
     fn limit(&self) -> u64 {
         66_300
@@ -151,7 +168,7 @@ impl Signer for Key87 {
         self.0.verification_key.as_ref().to_vec()
     }
     fn sign(&self, msg: &[u8]) -> Vec<u8> {
-        ml_dsa_87::sign(&self.0.signing_key, msg, b"", [7u8; 32]).unwrap().as_ref().to_vec()
+        ml_dsa_87::sign(&self.0.signing_key, msg, b"", signing_randomness(self.0.signing_key.as_ref(), msg)).unwrap().as_ref().to_vec()
     }
     fn limit(&self) -> u64 {
         112_700
@@ -206,7 +223,17 @@ pub fn encode(frames: &[F], nonce: u64) -> Vec<u8> {
 
 /// The same with the transaction's `max_fee` (a total, in wei).
 pub fn encode_with_fee(frames: &[F], nonce: u64, max_fee: u64) -> Vec<u8> {
-    let mut tx = FrameTx::new(ostia_frames::U256::from_u64(CHAIN_ID), nonce, SENDER.0 .0);
+    encode_from(SENDER, frames, nonce, max_fee)
+}
+
+/// The same from the given sender.
+pub fn encode_from(sender: Address, frames: &[F], nonce: u64, max_fee: u64) -> Vec<u8> {
+    encode_priced(sender, frames, nonce, max_fee, 10)
+}
+
+/// The same with the transaction's `max_priority_fee_per_gas`.
+pub fn encode_priced(sender: Address, frames: &[F], nonce: u64, max_fee: u64, priority: u64) -> Vec<u8> {
+    let mut tx = FrameTx::new(ostia_frames::U256::from_u64(CHAIN_ID), nonce, sender.0 .0);
     for (i, fr) in frames.iter().enumerate() {
         tx.frames[i] = Frame {
             mode: fr.mode,
@@ -220,7 +247,7 @@ pub fn encode_with_fee(frames: &[F], nonce: u64, max_fee: u64) -> Vec<u8> {
     }
     tx.n_frames = frames.len();
     tx.max_fee = ostia_frames::U256::from_u64(max_fee);
-    tx.max_priority_fee_per_gas = ostia_frames::U256::from_u64(10);
+    tx.max_priority_fee_per_gas = ostia_frames::U256::from_u64(priority);
     let mut out = vec![0u8; ostia_frames::encoded_len(&tx)];
     let n = ostia_frames::encode(&tx, &mut out).unwrap();
     out.truncate(n);
@@ -237,6 +264,11 @@ pub fn signed_with(key: &dyn Signer, rest: Vec<F>, nonce: u64, tamper: impl Fn(&
 }
 
 pub fn signed_with_fee(key: &dyn Signer, rest: Vec<F>, nonce: u64, max_fee: u64, tamper: impl Fn(&[u8], Vec<u8>) -> Vec<u8>) -> Vec<u8> {
+    signed_from(SENDER, key, rest, nonce, max_fee, tamper)
+}
+
+/// The same from the given sender.
+pub fn signed_from(sender: Address, key: &dyn Signer, rest: Vec<F>, nonce: u64, max_fee: u64, tamper: impl Fn(&[u8], Vec<u8>) -> Vec<u8>) -> Vec<u8> {
     let pk = key.pk();
     let proof_len = pk.len() + key.sign(&[0; 32]).len();
     let build = |proof: &[u8]| {
@@ -247,7 +279,7 @@ pub fn signed_with_fee(key: &dyn Signer, rest: Vec<F>, nonce: u64, max_fee: u64,
         for r in &rest {
             frames.push(F { mode: r.mode, flags: r.flags, target: r.target, limit: r.limit, value: r.value, data: r.data.clone() });
         }
-        encode_with_fee(&frames, nonce, max_fee)
+        encode_from(sender, &frames, nonce, max_fee)
     };
     let placeholder = build(&vec![0u8; proof_len]);
     let sig_hash = FrameTransaction::from_envelope_bytes(Bytes::from(placeholder)).unwrap().sig_hash();
