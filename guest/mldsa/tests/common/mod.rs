@@ -24,7 +24,16 @@ pub struct Vector {
 
 /// vectors/mldsa.json: the settings it was made for, and the vectors.
 pub fn load_vectors() -> (Settings, Vec<Vector>) {
-    let doc: Value = serde_json::from_str(include_str!("../../vectors/mldsa.json")).unwrap();
+    load_file(include_str!("../../vectors/mldsa.json"))
+}
+
+/// vectors/mldsa-prices.json: the same inputs and answers, with the settings and the gas of the prices from the release.
+pub fn load_price_vectors() -> (Settings, Vec<Vector>) {
+    load_file(include_str!("../../vectors/mldsa-prices.json"))
+}
+
+fn load_file(text: &str) -> (Settings, Vec<Vector>) {
+    let doc: Value = serde_json::from_str(text).unwrap();
     let st = &doc["settings"];
     let settings = Settings {
         time: 0,

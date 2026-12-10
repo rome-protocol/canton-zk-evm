@@ -214,7 +214,7 @@ impl<Client, Evm> std::fmt::Debug for OstiaValidator<Client, Evm> {
 impl<Client, Evm> OstiaValidator<Client, Evm> {
     /// `policy` is the node's `--txpool.minimum-priority-fee` and `--rpc.txfeecap`, and `price_bump` the pool's replacement bump in percent.
     pub fn new(stock: EthTransactionValidator<Client, OstiaPooledTransaction, Evm>, settings: ChainSettings, max_tx_input_bytes: usize, policy: FeePolicy, price_bump: u128) -> Self {
-        let factory = FrameEvmFactory::new(settings.mldsa).with_frames(settings.frames);
+        let factory = FrameEvmFactory::from_schedule(settings.mldsa).with_frames(settings.frames);
         Self { stock, settings, max_tx_input_bytes, policy, price_bump, factory, book: Arc::default() }
     }
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
 use alloy_genesis::ChainConfig;
-use cze_rules::{canonical_encoding, chain_config, check, frames_settings, mldsa_settings, rules_hash, CHAIN_ID};
+use cze_rules::{canonical_encoding, chain_config, check, frames_settings, mldsa_schedule, rules_hash, CHAIN_ID};
 use ostia_mldsa::{Level87, Settings};
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
@@ -117,6 +117,11 @@ fn with_mldsa(value: serde_json::Value) -> ChainConfig {
 
 fn settings_json() -> serde_json::Value {
     serde_json::json!({ "time": 1_800_000_000u64, "base44": 39168, "base65": 65720, "perWord": 42 })
+}
+
+/// The first entry of the schedule: the settings of the config's own keys (these tests have no price list).
+fn mldsa_settings(config: &ChainConfig) -> Result<Option<Settings>, String> {
+    Ok(mldsa_schedule(config)?.map(|s| *s.base()))
 }
 
 #[test]
@@ -358,7 +363,7 @@ fn the_guest_reads_ostia_frames_with_the_crates_parser() {
     let cases = [frames_json(), serde_json::json!([]), serde_json::json!({}), serde_json::json!([{ "rev": 1 }])];
     for case in cases {
         let ours = frames_settings(&with_frames(case.clone()));
-        let theirs = ostia_frames::settings_from_config(&serde_json::json!({ "ostiaFrames": case }), Some(&mldsa));
+        let theirs = ostia_frames::settings_from_config(&serde_json::json!({ "ostiaFrames": case }), Some(&ostia_frames::MlDsaSchedule::single(mldsa)));
         assert_eq!(ours.is_ok(), theirs.is_ok(), "{case}");
         if let (Ok(a), Ok(b)) = (ours, theirs) {
             assert_eq!(a, b, "{case}");

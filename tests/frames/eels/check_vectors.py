@@ -11,7 +11,7 @@ For every claim in `guest/frames/vectors/claims65.json` and `claims87.json` it
 decodes the transaction with the fork, compares the signature hash, and decides
 whether the first proof frame's claim holds as the fork's protocol verifier
 does (the frame's gas covers the warm access and the verifier's cost, and the
-check accepts the proof). For every vector of `guest/mldsa/vectors/mldsa.json`
+check accepts the proof). For every vector of `guest/mldsa/vectors/mldsa-prices.json`
 it runs the fork's ML-DSA precompile on the input and compares the output word
 and the gas. A difference is a difference between the Python spec and the Rust
 rules, and fails the run.
@@ -212,7 +212,7 @@ def check_mldsa(root: Path) -> int:
     Run the fork's precompile at each vector's address: the output word and
     the gas used must be the vector's, and so must the bare check.
     """
-    data = json.loads((root / "guest/mldsa/vectors/mldsa.json").read_text())
+    data = json.loads((root / "guest/mldsa/vectors/mldsa-prices.json").read_text())
     failures = 0
     checked = 0
     start_gas = Uint(10**9)

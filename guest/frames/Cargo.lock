@@ -490,6 +490,7 @@ name = "ostia-mldsa"
 version = "0.1.0"
 dependencies = [
  "libcrux-ml-dsa",
+ "serde_json",
 ]
 
 [[package]]

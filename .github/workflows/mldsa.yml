@@ -2,6 +2,7 @@ name: mldsa
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths: ["guest/mldsa/**", ".github/workflows/mldsa.yml", "rust-toolchain.toml"]
   push:
     branches: [main]
@@ -11,9 +12,10 @@ permissions:
   contents: read
 
 # A new push to a pull request cancels the run of the one before it; runs of main, of a schedule and by hand are never cancelled (each has a group of its own).
+# Marking a draft ready does not cancel the run of the draft at the same head (it waits): a cancelled job would stay in the check rollup of that head.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' }}
 
 jobs:
   test:
@@ -45,6 +47,10 @@ jobs:
         run: |
           cargo run --locked --release --features vectors --bin mldsa-vectors > "$RUNNER_TEMP/mldsa.json"
           cmp "$RUNNER_TEMP/mldsa.json" vectors/mldsa.json
+      - name: Make vectors/mldsa-prices.json again and compare
+        run: |
+          cargo run --locked --release --features vectors --bin mldsa-vectors -- prices > "$RUNNER_TEMP/mldsa-prices.json"
+          cmp "$RUNNER_TEMP/mldsa-prices.json" vectors/mldsa-prices.json
       - name: Make vectors/claims.json again and compare
         run: |
           cargo run --locked --release --features signer --bin pq-claim-signer -- vectors > "$RUNNER_TEMP/claims.json"
@@ -66,4 +72,34 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-      - run: shellcheck guest/mldsa/tests/data/acvp-fetch.sh
+      - run: shellcheck guest/mldsa/tests/data/acvp-fetch.sh guest/mldsa/fuzz/seed.sh
+
+  # The fuzz target of `verify` (guest/mldsa/fuzz, formal/README.md "Fuzzing `verify`"), bounded: the 72 vectors as seeds, 4 workers for 300 seconds, debug assertions on. A crash, a
+  # timeout or an out-of-memory fails the job and the crash files are kept. This is evidence of the run, not a proof, as the README says; the long runs are by hand.
+  fuzz:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: guest/mldsa
+    env:
+      LIBCRUX_DISABLE_SIMD128: "1"
+      LIBCRUX_DISABLE_SIMD256: "1"
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - name: The nightly toolchain and cargo-fuzz, at the versions the README records
+        run: |
+          rustup toolchain install nightly-2026-11-25 --profile minimal
+          cargo install cargo-fuzz --locked --version 0.13.2
+      - name: Seed corpus
+        run: fuzz/seed.sh "$RUNNER_TEMP/corpus"
+      - name: Fuzz verify for 300 seconds on 4 workers
+        run: cargo +nightly-2026-11-25 fuzz run verify --debug-assertions "$RUNNER_TEMP/corpus" -- -max_total_time=300 -max_len=16384 -jobs=4 -workers=4
+      - name: Keep the crash files, if any
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mldsa-fuzz-crashes
+          path: guest/mldsa/fuzz/artifacts
+          if-no-files-found: ignore

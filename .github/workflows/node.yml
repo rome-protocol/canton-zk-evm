@@ -41,6 +41,7 @@ jobs:
         run: |
           set -a; . ./PINS; set +a
           echo "$MLDSA_VECTORS_SHA256  guest/mldsa/vectors/mldsa.json" | sha256sum -c -
+          echo "$MLDSA_PRICES_VECTORS_SHA256  guest/mldsa/vectors/mldsa-prices.json" | sha256sum -c -
           echo "$MLDSA_EDGES_SHA256  guest/mldsa/vectors/mldsa-edges.json" | sha256sum -c -
       - name: The libcrux check fails where a build script turns SIMD code on
         run: tests/libcrux_portable.sh

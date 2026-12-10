@@ -26,7 +26,7 @@ const NUMBER: u64 = 100;
 const MAX_SIZE: usize = 128 * 1024;
 
 fn settings() -> ChainSettings {
-    ChainSettings { mldsa: Some(mldsa_settings()), frames: Some(frame_settings()) }
+    ChainSettings { mldsa: Some(ostia_frames::MlDsaSchedule::single(mldsa_settings())), frames: Some(frame_settings()) }
 }
 
 fn head() -> Head {
@@ -204,8 +204,8 @@ fn an_ml_dsa_87_self_paid_send_fits_and_a_sponsored_first_send_over_the_limit_is
 fn before_the_first_rule_set_the_pool_refuses_the_type() {
     let tx = plain(vec![self_verify(), call(APP, 100_000)]);
     assert_eq!(check_stateless(&tx, &settings(), CHAIN_ID, T - 1).unwrap_err(), Refusal::NotActive);
-    assert!(check_stateless(&tx, &ChainSettings { mldsa: Some(mldsa_settings()), frames: None }, CHAIN_ID, NOW).is_err(), "no ostiaFrames: not a transaction type");
-    assert_eq!(check_stateless(&tx, &ChainSettings { mldsa: Some(mldsa_settings()), frames: None }, CHAIN_ID, NOW).unwrap_err(), Refusal::NotActive);
+    assert!(check_stateless(&tx, &ChainSettings { mldsa: Some(ostia_frames::MlDsaSchedule::single(mldsa_settings())), frames: None }, CHAIN_ID, NOW).is_err(), "no ostiaFrames: not a transaction type");
+    assert_eq!(check_stateless(&tx, &ChainSettings { mldsa: Some(ostia_frames::MlDsaSchedule::single(mldsa_settings())), frames: None }, CHAIN_ID, NOW).unwrap_err(), Refusal::NotActive);
     assert!(check_stateless(&tx, &settings(), CHAIN_ID, T).is_ok());
 }
 
@@ -368,7 +368,7 @@ fn a_transaction_that_passes_everything_is_admitted_with_what_the_pool_keeps() {
     assert_eq!(admission.sender_code_hash, Some(alloy_primitives::B256::repeat_byte(9)));
     assert_eq!(admission.payer_balance, U256::from(10u128.pow(18)));
     assert_eq!(admission.sender_balance, U256::from(10u128.pow(18)));
-    assert_eq!(admission.anchors.execution_reservation, tx.anchors(&ostia_frames::rules_at(settings().frames.as_ref(), settings().mldsa.as_ref(), NOW).unwrap()).unwrap().execution_reservation);
+    assert_eq!(admission.anchors.execution_reservation, tx.anchors(&ostia_frames::rules_at(settings().frames.as_ref(), settings().mldsa.map(|m| m.at(NOW)).as_ref(), NOW).unwrap()).unwrap().execution_reservation);
 }
 
 #[test]

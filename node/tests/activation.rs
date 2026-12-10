@@ -119,3 +119,67 @@ fn every_config_error_of_ostia_frames_stops_the_node_and_names_the_field() {
         assert!(message.contains(want), "{what}: the message names the error {want}: {message}");
     }
 }
+
+fn price(time: u64) -> Value {
+    json!({"time": time, "base44": 24000, "base65": 37400, "base87": 56800, "perWord": 6})
+}
+
+/// `ostiaMlDsa` with the new prices from 1000, which is `time87` and the first rule set's time.
+fn mldsa_with_prices() -> Value {
+    let mut v = mldsa();
+    v["time87"] = json!(1000);
+    v["prices"] = json!([price(1000)]);
+    v
+}
+
+fn rule_set_gas(time: u64, g65: u64, g87: u64) -> Value {
+    json!({"rev": 1, "time": time, "mldsa65Gas": g65, "mldsa87Gas": g87})
+}
+
+#[test]
+fn a_genesis_without_a_price_list_has_the_one_entry_it_always_had() {
+    let settings = chain_spec_settings(&spec(json!({"ostiaMlDsa": mldsa()}))).unwrap();
+    let schedule = settings.mldsa.unwrap();
+    assert!(schedule.prices().is_empty());
+    for t in [0, 1000, u64::MAX] {
+        assert_eq!(schedule.at(t), *schedule.base());
+    }
+}
+
+#[test]
+fn a_price_list_is_read_with_the_rule_set_and_prices_the_blocks_by_time() {
+    let extra = json!({"ostiaMlDsa": mldsa_with_prices(), "ostiaFrames": [rule_set_gas(1000, 38_000, 57_500)]});
+    let settings = chain_spec_settings(&spec(extra)).unwrap();
+    let schedule = settings.mldsa.unwrap();
+    assert_eq!(schedule.at(999).base65, 65_720);
+    assert_eq!(schedule.at(1000).base65, 37_400);
+    assert_eq!(schedule.at(1000).per_word, 6);
+    assert_eq!(schedule.at(1000).l87.unwrap().base87, 56_800);
+}
+
+#[test]
+fn the_price_list_is_refused_where_it_is_not_valid_and_the_node_does_not_start() {
+    let frames = json!([rule_set_gas(1000, 38_000, 57_500)]);
+    let with = |mldsa: Value, frames: Value| refusal(json!({"ostiaMlDsa": mldsa, "ostiaFrames": frames}));
+    // a price list needs a rule set at its time
+    let m = refusal(json!({"ostiaMlDsa": mldsa_with_prices()}));
+    assert!(m.contains("PricesNeedRuleSet"), "{m}");
+    let m = with(mldsa_with_prices(), json!([rule_set_gas(2000, 38_000, 57_500)]));
+    assert!(m.contains("PriceTimeNotRuleSetTime"), "{m}");
+    let mut late = mldsa_with_prices();
+    late["time87"] = json!(500);
+    let m = with(late, frames.clone());
+    assert!(m.contains("Time87NotRuleSetTime"), "{m}");
+    // the verifier gas is judged against the new prices
+    let m = with(mldsa_with_prices(), json!([rule_set_gas(1000, 37_801, 57_500)]));
+    assert!(m.contains("Mldsa65GasBelowCost"), "{m}");
+    // an entry that is not valid names the field
+    let mut bad = mldsa_with_prices();
+    bad["prices"] = json!([{"time": 1000, "base44": 1}]);
+    let m = with(bad, frames.clone());
+    assert!(m.contains("ostiaMlDsa") && m.contains("PriceMissingKey"), "{m}");
+    let mut bad = mldsa_with_prices();
+    bad["prices"] = json!([price(1000), price(1000)]);
+    let m = with(bad, frames);
+    assert!(m.contains("ostiaMlDsa") && m.contains("TimeNotIncreasing"), "{m}");
+}

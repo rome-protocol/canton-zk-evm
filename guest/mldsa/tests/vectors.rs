@@ -114,3 +114,67 @@ fn without_the_level_in_the_settings_0x14_is_unknown_for_every_vector() {
     }
     assert!(n >= 20, "{n} vectors at 0x14");
 }
+
+// vectors/mldsa-prices.json: the same inputs and answers as mldsa.json, at the prices from the release.
+#[test]
+fn the_prices_file_has_the_same_inputs_and_answers_and_the_gas_of_the_new_prices() {
+    let (old, old_vectors) = load_vectors();
+    let (new, new_vectors) = load_price_vectors();
+    assert_eq!(old_vectors.len(), new_vectors.len());
+    // Not the old prices: a file that repeated the old gas would test nothing.
+    assert_ne!(
+        (old.base44, old.base65, old.l87, old.per_word),
+        (new.base44, new.base65, new.l87, new.per_word)
+    );
+    assert!(
+        new.base44 < old.base44
+            && new.base65 < old.base65
+            && new.l87.unwrap().base87 < old.l87.unwrap().base87
+            && new.per_word < old.per_word
+    );
+    let mut differ = 0;
+    for (i, (o, n)) in old_vectors.iter().zip(&new_vectors).enumerate() {
+        assert_eq!(
+            (o.addr, &o.input, &o.output),
+            (n.addr, &n.input, &n.output),
+            "vector {i}"
+        );
+        differ += usize::from(o.gas != n.gas);
+        // The gas worked out from the settings of its file, not by calling the crate: base, and the per-word price for each 32 bytes of message.
+        let msg = n.input.len().saturating_sub(fixed_len(n.addr)) as u64;
+        let base = match n.addr {
+            ADDR_MLDSA44 => new.base44,
+            ADDR_MLDSA65 => new.base65,
+            _ => new.l87.unwrap().base87,
+        };
+        assert_eq!(n.gas, base + new.per_word * msg.div_ceil(32), "vector {i}");
+    }
+    assert_eq!(
+        differ,
+        new_vectors.len(),
+        "every vector is priced differently"
+    );
+}
+
+#[test]
+fn every_price_vector_gives_its_word_and_its_gas_and_one_less_gas_fails() {
+    let (settings, vectors) = load_price_vectors();
+    for (i, v) in vectors.iter().enumerate() {
+        let (used, out) = run(v.addr, &settings, &v.input, u64::MAX).unwrap();
+        assert_eq!(
+            (out.to_vec(), used),
+            (v.output.clone(), v.gas),
+            "vector {i}"
+        );
+        assert_eq!(
+            run(v.addr, &settings, &v.input, v.gas - 1),
+            Err(Error::OutOfGas),
+            "vector {i}"
+        );
+        assert_eq!(
+            run(v.addr, &settings, &v.input, v.gas).map(|(g, o)| (g, o.to_vec())),
+            Ok((v.gas, v.output.clone())),
+            "vector {i}"
+        );
+    }
+}

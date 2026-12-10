@@ -34,14 +34,22 @@ pub fn to_state(w: &World) -> State {
 }
 
 /// The chain config the fixture's network needs: the guest's, with the fixture's chain id, the ML-DSA settings (`0x12` and `0x13` from time 0, and
-/// `0x14` from `time87`, which is the fixture's time: `0x14` comes with the first rule set) and the first frame rule set at the fixture's time.
+/// `0x14` from `time87`, which is the fixture's time: `0x14` comes with the first rule set) and the first frame rule set at the fixture's time. The prices of the
+/// release (the fixtures' fork) apply from that time: a network whose release is at time 0 has them from the start, and one with a transition (the fork's time)
+/// has the first entry's prices before it and the price list's entry from it.
 pub fn config_for(chain_id: u64, frames: u64) -> alloy_genesis::ChainConfig {
     let mut c = block::chain_config(frames);
     c.chain_id = chain_id;
-    c.extra_fields.insert(
-        "ostiaMlDsa".into(),
-        serde_json::json!({ "time": 0, "base44": 39168, "base65": 65720, "perWord": 42, "time87": frames, "base87": 112000 }),
-    );
+    let mldsa = if frames == 0 {
+        serde_json::json!({ "time": 0, "base44": 23906, "base65": 37287, "perWord": 6, "time87": 0, "base87": 56743 })
+    } else {
+        serde_json::json!({
+            "time": 0, "base44": 39168, "base65": 65720, "perWord": 42, "time87": frames, "base87": 112000,
+            "prices": [{ "time": frames, "base44": 23906, "base65": 37287, "base87": 56743, "perWord": 6 }]
+        })
+    };
+    c.extra_fields.insert("ostiaMlDsa".into(), mldsa);
+    c.extra_fields.insert("ostiaFrames".into(), serde_json::json!([{ "rev": 1, "time": frames, "mldsa65Gas": 37700, "mldsa87Gas": 57300 }]));
     c
 }
 
@@ -69,9 +77,9 @@ fn run_block(block: OstiaBlock, witness: alloy_rpc_types_debug::ExecutionWitness
     let keys = guest_reth::recover_keys(&block.body.transactions).map_err(|e| format!("keys: {e:#}"))?;
     let spec = guest_reth::get_chain_spec(config);
     let recovered = guest_reth::verify_signatures(block, spec.clone(), keys).map_err(|e| format!("{e:?}"))?;
-    let settings = cze_rules::mldsa_settings(config).expect("the chain config's ostiaMlDsa is valid");
+    let settings = cze_rules::mldsa_schedule(config).expect("the chain config's ostiaMlDsa is valid");
     let frames = cze_rules::frames_settings(config).expect("the chain config's ostiaFrames is valid");
-    let evm_config = OstiaEvmConfig::new(spec.clone(), OstiaGuestFactory::new(settings).with_frames(frames));
+    let evm_config = OstiaEvmConfig::new(spec.clone(), OstiaGuestFactory::from_schedule(settings).with_frames(frames));
     let out = stateless_reth::stateless_validation_recovered_with_trie::<SparseState, _, _>(recovered, witness, spec, evm_config)
         .map_err(|e| format!("{e:?}"))?;
     Ok((out.block_hash, out.execution_output.state))

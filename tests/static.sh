@@ -85,7 +85,7 @@ done
 [[ ${FOLD_LEAN_VECTORS_SHA256:-} =~ ^[0-9a-f]{64}$ ]] || fail "FOLD_LEAN_VECTORS_SHA256 is missing from PINS or is not a SHA-256"
 [ "$(sha256sum "$ROOT/fold/vectors/acc-lean.json" | cut -d' ' -f1)" = "$FOLD_LEAN_VECTORS_SHA256" ] || fail "fold/vectors/acc-lean.json is not the pinned FOLD_LEAN_VECTORS_SHA256: make it again with formal/OstiaFold/Vectors.lean (formal/README.md)"
 # The two vector files that the node and the guest adapters replay: each is the file PINS records.
-for pair in MLDSA_VECTORS_SHA256:mldsa.json MLDSA_EDGES_SHA256:mldsa-edges.json; do
+for pair in MLDSA_VECTORS_SHA256:mldsa.json MLDSA_PRICES_VECTORS_SHA256:mldsa-prices.json MLDSA_EDGES_SHA256:mldsa-edges.json; do
   var=${pair%%:*}; f=$ROOT/guest/mldsa/vectors/${pair##*:}
   [[ ${!var:-} =~ ^[0-9a-f]{64}$ ]] || fail "$var is missing from PINS or is not a SHA-256"
   [ "$(sha256sum "$f" | cut -d' ' -f1)" = "${!var}" ] || fail "guest/mldsa/vectors/${pair##*:} is not the file PINS records ($var)"
@@ -342,4 +342,5 @@ grep -q 'offline\.sh' "$ROOT/node/tests/chain.sh" || fail "node/tests/chain.sh d
 python3 "$ROOT/tests/ci_images_static.py" || fail "a workflow job uses a pinned image without the pinned-images step"
 # A new push cancels the run before it; a draft runs the fast checks, and ready_for_review runs the gated jobs again; the nightlies stay off ordinary pushes; formal.yml covers what the proofs pin.
 python3 "$ROOT/tests/ci_triggers_static.py" || fail "the triggers of a workflow are wrong (tests/ci_triggers_static.py)"
+python3 "$ROOT/tests/mldsa_worst/test_tail.py" >/dev/null 2>&1 || fail "the ML-DSA tail allowance or the prices made from it changed: run tests/mldsa_worst/test_tail.py (tests/mldsa_worst/README.md)"
 echo "static checks passed"
