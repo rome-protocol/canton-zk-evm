@@ -14,6 +14,8 @@ block, that they agree, and records what a block costs in the zkVM.
 | The dry run at today's prices, at a gas limit of 30 M | `RESULTS-dry-run-2026-12-10.md` |
 | The dry run at today's prices, at TestNet's gas limit of 60 M | `RESULTS-dry-run-60M-2026-12-10.md` |
 | A short run on the release's shape (the engines agree, the block at the price change included) | `RESULTS-release-shape-2026-12-10.md` |
+| The final load run: 100 load blocks at the release's prices and 60 M, the pre-check's cut, the package of the inputs for the proof run | `RESULTS-final-load-2026-12-10.md` (`RESULTS-final-load-index.tsv`, `RESULTS-final-load-inputs.sha256`, `RESULTS-final-producer-shape-inputs.sha256`) |
+| The differential run on 536 real TestNet blocks, before the first rule set and from a test time | `RESULTS-final-real-blocks-2026-12-10.md` (`real-final-blocks.tsv`) |
 
 ## What a run does
 
@@ -102,5 +104,4 @@ and the blocks that call `0x14` under `real-before-t`, the chain's own config.
 ## Not here
 
 - The Lean specification's run over the same frame transactions (item 6 of the design, last sentence) is out: the Lean work is paused until the build-out is done.
-- The final load run (a full run at the release's prices, `prices-release.json`: 100 load blocks, the cut, a node image built from the head that is to merge) is not made yet. The release's values are in `main` (the ML-DSA price schedule), and the short run at this shape is recorded in `RESULTS-release-shape-2026-12-10.md`; the full run waits for the final head of this branch (it is made once, on the head that is to merge, with a node image built from it, so that its record names that commit) and, for the proof of its blocks, for the GPU run below. At today's prices the ML-DSA blocks are within the allowance at a gas limit of 30 M only; see the two records.
-- Every block proven needs the GPU run above.
+- The proof of the 100 load blocks (`RESULTS-final-load-2026-12-10.md`) is the one run left: it needs a prover machine and the prover's lock, and is made by the operator of that machine.
