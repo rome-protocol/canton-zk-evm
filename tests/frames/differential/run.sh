@@ -34,12 +34,23 @@ step() { echo "--- $*"; }
 diffpy() { "$PY" "$HERE/diff.py" "$@"; }
 
 # The guest ELF for a genesis: one ELF for each chain config, because the program refuses any other (cze-rules).
+# The ELF depends on the chain config only (the accounts of the genesis are not in it), so a build is kept by the hash of the config and used again by a run with the same config
+# (FRAMES_ELF_CACHE, default ~/.cache/frames-diff-elf; the key also holds the git hashes of guest/, prover/ and PINS).
 build_elf() { # GENESIS ELF
+  local cache=${FRAMES_ELF_CACHE:-$HOME/.cache/frames-diff-elf} key
+  key=$( { jq -S .config "$1"; git -C "$ROOT" rev-parse HEAD:guest HEAD:prover HEAD:PINS; } | sha256sum | cut -d' ' -f1)
+  mkdir -p "$cache"
+  if [ -s "$cache/$key.elf" ]; then
+    cp "$cache/$key.elf" "$2"
+    echo "guest ELF for $1 from the cache: $(sha256sum "$2" | cut -d' ' -f1)"
+    return 0
+  fi
   "$ROOT/prover/build-guest.sh" "$1" > "$2.build.txt" < /dev/null || { tail -n 20 "$2.build.txt" >&2; fail "the guest did not build for $1"; }
   # shellcheck disable=SC1091
   built=$(cd "$ROOT" && . prover/common.sh && . prover/guest-env.sh && echo "$GUEST_ELF")
   cp "$built" "$2"
-  echo "guest ELF for $(basename "$(dirname "$1")")/$(basename "$1"): $(sha256sum "$2" | cut -d' ' -f1)"
+  cp "$built" "$cache/$key.elf"
+  echo "guest ELF for $1: $(sha256sum "$2" | cut -d' ' -f1)"
 }
 
 case $MODE in
