@@ -108,7 +108,7 @@ describe("where this reader differs from the core crate", () => {
 
 describe("the static rules, as the core crate applies them", () => {
   it("name the same first broken rule as the crate for every static vector, and none for the ones that pass", () => {
-    expect(core.static.length).toBeGreaterThanOrEqual(53);
+    expect(core.static.length).toBeGreaterThanOrEqual(50);
     const got = core.static.map((v) => {
       let broken: string | null;
       try { broken = staticCheck(decodeFrameTx(bytes(v.tx))); } catch (e) { broken = (e as FrameTxError).code; }

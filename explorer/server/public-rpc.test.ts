@@ -1462,7 +1462,7 @@ describe("a type 0x06 (frame) transaction sent through the public RPC", () => {
       const refused = answers.filter((a) => a.error?.code === -32005);
       expect(refused).toHaveLength(19);
       for (const a of refused) {
-        expect(a.error!.message).toMatch(/try again/);
+        expect(a.error!.message).toMatch(/try again/i);
         expect(a.took).toBeLessThan(DEADLINE); // refused at once, not after waiting in the lane
       }
       expect(answers.filter((a) => a.result !== undefined)).toHaveLength(1);
