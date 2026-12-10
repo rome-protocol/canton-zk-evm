@@ -525,9 +525,11 @@ impl<DB: Database, I> OstiaEvm<DB, I> {
         }
     }
 
-    /// One call, through revm's own frame loop, at depth 0.
+    /// One call, through revm's own frame loop, at depth 0. Every frame, a proof frame to a contract verifier included, starts with empty memory, as the
+    /// node's: revm clears the shared buffer once for a transaction, so the buffer is emptied here (no interpreter is live) and a frame does not see what the one before it left.
     fn call(&mut self, inputs: CallInputs) -> Result<(revm::interpreter::InstructionResult, revm::interpreter::Gas), EVMError<DB::Error>> {
         let ctx = &mut self.inner.ctx;
+        ctx.local.shared_memory_buffer().borrow_mut().clear();
         let mut memory = SharedMemory::new_with_buffer(ctx.local.shared_memory_buffer().clone());
         memory.set_memory_limit(ctx.cfg().memory_limit());
         let init = FrameInit { depth: 0, memory, frame_input: FrameInput::Call(Box::new(inputs)) };

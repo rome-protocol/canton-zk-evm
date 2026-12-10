@@ -1,0 +1,178 @@
+{
+  "tests/ostia/eip8141_frame_transactions/test_adapter_frame_memory.py::test_a_verify_frame_after_a_contract_verifier_starts_with_empty_memory[fork_Ostia-state_test]": {
+    "env": {
+      "currentCoinbase": "0x2adc25665018aa1fe0e6bc666dac8fc2697ff9ba",
+      "currentGasLimit": "0x07270e00",
+      "currentNumber": "0x01",
+      "currentTimestamp": "0x03e8",
+      "currentRandom": "0x0000000000000000000000000000000000000000000000000000000000000000",
+      "currentDifficulty": "0x00",
+      "currentBaseFee": "0x07",
+      "currentExcessBlobGas": "0x00"
+    },
+    "pre": {
+      "0x81413f0cf12e9b6a49b1d0439e081c577d57ffff": {
+        "nonce": "0x01",
+        "balance": "0x00",
+        "code": "0x60083614600a575f5ffd5b5f3560c01c4211601657005b5f5ffd",
+        "storage": {}
+      },
+      "0x4e59b44847b379578588920ca78fbf26c0b4956c": {
+        "nonce": "0x01",
+        "balance": "0x00",
+        "code": "0x602036038060205f375f35905f80f55f5260205ff3",
+        "storage": {}
+      },
+      "0xd75b9bf7df56ee18f87027908029951f08c4b60c": {
+        "nonce": "0x01",
+        "balance": "0x00",
+        "code": "0x67112233445566778860005267112233445566778860805200",
+        "storage": {}
+      },
+      "0x9de9ae91e12f514c5508db50c295b6312f34cc73": {
+        "nonce": "0x00",
+        "balance": "0x033b2e3c9fd0803ce8000000",
+        "code": "0x5915600a5760006000fd5b600360006000aa",
+        "storage": {}
+      }
+    },
+    "transaction": {
+      "chainId": "0x01",
+      "nonce": "0x00",
+      "maxPriorityFeePerGas": "0x00",
+      "maxFee": "0x0de0b6b3a7640000",
+      "gasLimit": [
+        "0x01000000"
+      ],
+      "to": "0x00000000000000000000000000000000000000aa",
+      "value": [
+        "0x00"
+      ],
+      "data": [
+        "0x"
+      ],
+      "accessLists": [
+        []
+      ],
+      "frames": [
+        {
+          "mode": "0x03",
+          "flags": "0x00",
+          "target": "0xd75b9bf7df56ee18f87027908029951f08c4b60c",
+          "gasLimit": "0x030d40",
+          "stateGasLimit": "0x00",
+          "value": "0x00",
+          "data": "0x00000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "mode": "0x01",
+          "flags": "0x03",
+          "gasLimit": "0x0f4240",
+          "stateGasLimit": "0x00",
+          "value": "0x00",
+          "data": "0x"
+        }
+      ],
+      "blobVersionedHashes": [],
+      "sender": "0x9de9ae91e12f514c5508db50c295b6312f34cc73"
+    },
+    "post": {
+      "Ostia": [
+        {
+          "hash": "0x1504f4b6159e6edcf0624bb3fa322cb85a5f1cde88779ce0f0d40b15b0773e0d",
+          "logs": "0x1dcc4de8dec75d7aab85b567b6ccd41ad312451b948a7413f0a142fd40d49347",
+          "receipt": {
+            "transactionHash": "0xfa6b466282f97024c1df1fc4c057269748d481a14a7ddd4a3e0a3566ebe99ec7",
+            "type": "0x06",
+            "cumulativeGasUsed": "0x034162",
+            "bloom": "0x00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+            "logs": [],
+            "payer": "0x9de9ae91e12f514c5508db50c295b6312f34cc73",
+            "frameReceipts": [
+              {
+                "status": "0x01",
+                "gasUsed": "0x030d40",
+                "stateGasUsed": "0x00",
+                "logs": []
+              },
+              {
+                "status": "0x01",
+                "gasUsed": "0x80",
+                "stateGasUsed": "0x00",
+                "logs": []
+              }
+            ],
+            "rlp": "0x06ea83034162949de9ae91e12f514c5508db50c295b6312f34cc73d0c801c583030d4080c0c601c3818080c0"
+          },
+          "txbytes": "0x06f89401c080949de9ae91e12f514c5508db50c295b6312f34cc73f86ef860038094d75b9bf7df56ee18f87027908029951f08c4b60cc583030d408080b84000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000cb010380c5830f4240808080ca880de0b6b3a764000080c0",
+          "indexes": {
+            "data": 0,
+            "gas": 0,
+            "value": 0
+          },
+          "state": {
+            "0x81413f0cf12e9b6a49b1d0439e081c577d57ffff": {
+              "nonce": "0x01",
+              "balance": "0x00",
+              "code": "0x60083614600a575f5ffd5b5f3560c01c4211601657005b5f5ffd",
+              "storage": {}
+            },
+            "0x4e59b44847b379578588920ca78fbf26c0b4956c": {
+              "nonce": "0x01",
+              "balance": "0x00",
+              "code": "0x602036038060205f375f35905f80f55f5260205ff3",
+              "storage": {}
+            },
+            "0xd75b9bf7df56ee18f87027908029951f08c4b60c": {
+              "nonce": "0x01",
+              "balance": "0x00",
+              "code": "0x67112233445566778860005267112233445566778860805200",
+              "storage": {}
+            },
+            "0x9de9ae91e12f514c5508db50c295b6312f34cc73": {
+              "nonce": "0x01",
+              "balance": "0x033b2e3c9fd0803ce7e93652",
+              "code": "0x5915600a5760006000fd5b600360006000aa",
+              "storage": {}
+            }
+          }
+        }
+      ]
+    },
+    "config": {
+      "blobSchedule": {
+        "Cancun": {
+          "target": "0x03",
+          "max": "0x06",
+          "baseFeeUpdateFraction": "0x32f0ed"
+        },
+        "Prague": {
+          "target": "0x06",
+          "max": "0x09",
+          "baseFeeUpdateFraction": "0x4c6964"
+        },
+        "Osaka": {
+          "target": "0x06",
+          "max": "0x09",
+          "baseFeeUpdateFraction": "0x4c6964"
+        },
+        "Ostia": {
+          "target": "0x06",
+          "max": "0x09",
+          "baseFeeUpdateFraction": "0x4c6964"
+        }
+      },
+      "chainid": "0x01"
+    },
+    "_info": {
+      "hash": "0x0ddce52e54b1e0e577b924612f34a3d7d099f458451f5adb344f878f59d944a5",
+      "fixture-format": "state_test",
+      "comment": "`execution-specs` generated test",
+      "filling-transition-tool": "2.19.0",
+      "description": "A proof frame to a contract verifier that writes memory at offsets 0 and 0x80 and holds its claim, then a VERIFY frame whose sender code\n    reverts unless `MSIZE` is 0. The transaction is valid: the verifier's memory is not the VERIFY frame's.",
+      "url": "https://github.com/ethereum/execution-specs/blob/fe2dd431aaefe43ae392f863fe48739013166ec8/tests/ostia/eip8141_frame_transactions/test_adapter_frame_memory.py#L67",
+      "reference-spec": "https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8141.md",
+      "reference-spec-version": "d44d2fd4d748a6b5620529e377349d865e9fc7f0"
+    }
+  }
+}
