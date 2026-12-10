@@ -172,6 +172,17 @@ struct Executed {
 /// A block through the executor: its pre-execution changes, each transaction with its sender, the end of the block. The error is the text
 /// of the executor's refusal of the block.
 fn execute(config: &OstiaEvmConfig, block: &OstiaBlock, world: &World, hashes: &BTreeMap<u64, B256>) -> Result<Executed, String> {
+    execute_signed_by(config, block, world, hashes, |tx| tx.recover_signer().map_err(|e| format!("sender: {e}")))
+}
+
+/// The same with the sender of each transaction given by `signer` (a test's blocks need no real signatures).
+fn execute_signed_by(
+    config: &OstiaEvmConfig,
+    block: &OstiaBlock,
+    world: &World,
+    hashes: &BTreeMap<u64, B256>,
+    signer: impl Fn(&OstiaTx) -> Result<alloy_primitives::Address, String>,
+) -> Result<Executed, String> {
     let header = &block.header;
     let env = config.evm_env(header).map_err(|e| format!("{e:?}"))?;
     let evm = config.evm_with_env(database(world, hashes), env);
@@ -187,8 +198,8 @@ fn execute(config: &OstiaEvmConfig, block: &OstiaBlock, world: &World, hashes: &
     let mut executor = config.block_executor_factory().create_executor(evm, ctx);
     executor.apply_pre_execution_changes().map_err(|e| format!("{e}"))?;
     for tx in &block.body.transactions {
-        let signer = tx.recover_signer().map_err(|e| format!("sender: {e}"))?;
-        executor.execute_transaction(Recovered::new_unchecked(tx.clone(), signer)).map_err(|e| format!("{e}"))?;
+        let sender = signer(tx)?;
+        executor.execute_transaction(Recovered::new_unchecked(tx.clone(), sender)).map_err(|e| format!("{e}"))?;
     }
     let output = executor.finish().map_err(|e| format!("{e}"))?;
     let receipts = output.result.receipts;
@@ -474,4 +485,123 @@ fn a_refusal_must_be_for_the_rule_of_the_case() {
 #[test]
 fn the_invalid_blocks_are_what_the_node_builds() {
     blocks::check_or_write();
+}
+
+// ---- a block before the release replays unchanged under the price list ----
+
+mod before_the_release {
+    use super::*;
+    use alloy_consensus::{Signed, TxLegacy};
+    use alloy_primitives::{Address, Signature, TxKind};
+    use ostia_frames::{MlDsaSchedule, PriceEntry};
+    use ostia_mldsa::{Level87, Settings};
+
+    /// 0x12 and 0x13 start here, at the first entry's prices.
+    const T0: u64 = 1_000;
+    /// The release: the price entry (and 0x14) start here.
+    const RELEASE: u64 = 3_000;
+    /// A block between the two.
+    const BEFORE: u64 = 2_000;
+    const SENDER: Address = Address::new([0x11; 20]);
+    const CALLER: Address = Address::new([0xa1; 20]);
+    const COINBASE: Address = Address::new([0xc0; 20]);
+    const FUNDS: u128 = 1_000_000_000_000_000_000;
+
+    fn first() -> Settings {
+        Settings { time: T0, base44: 39_168, base65: 65_720, per_word: 42, l87: Some(Level87 { time87: RELEASE, base87: 112_000 }) }
+    }
+
+    fn release() -> PriceEntry {
+        PriceEntry { time: RELEASE, base44: 23_891, base65: 37_262, base87: 56_708, per_word: 6 }
+    }
+
+    /// The genesis without the price list, and the genesis with it (the release later): the same chain otherwise.
+    fn config(prices: bool) -> OstiaEvmConfig {
+        let schedule = if prices { MlDsaSchedule::new(first(), &[release()]).unwrap() } else { MlDsaSchedule::single(first()) };
+        let spec = ChainSpecBuilder::mainnet().chain(Chain::from_id(super::common::CHAIN_ID)).osaka_activated().build();
+        OstiaEvmConfig::new(Arc::new(spec), FrameEvmFactory::from_schedule(Some(schedule)).with_frames(Some(frame_settings(RELEASE))))
+    }
+
+    /// The first vector of `mldsa.json` at `addr` that holds a valid signature: (input, gas at the first entry).
+    fn vector(addr: &str) -> Vec<u8> {
+        let doc: serde_json::Value = serde_json::from_str(include_str!("../../guest/mldsa/vectors/mldsa.json")).unwrap();
+        let v = doc["vectors"].as_array().unwrap().iter().find(|v| v["addr"] == addr && v["output"].as_str().unwrap().ends_with("01")).expect("a valid vector");
+        alloy_primitives::hex::decode(v["input"].as_str().unwrap()).unwrap()
+    }
+
+    /// A contract that copies its calldata, calls 0x13 with it (all the gas, no value) and stores the success in slot 7 and the answer's word in slot 8.
+    fn caller_code() -> Vec<u8> {
+        let mut c = vec![0x36, 0x5f, 0x5f, 0x37, 0x60, 0x20, 0x61, 0x20, 0x00, 0x36, 0x5f, 0x60, 0x00, 0x60, 0x13, 0x5a, 0xf1];
+        c.extend_from_slice(&[0x60, 0x07, 0x55, 0x61, 0x20, 0x00, 0x51, 0x60, 0x08, 0x55, 0x00]);
+        c
+    }
+
+    fn legacy(nonce: u64, to: Address, gas: u64, input: Vec<u8>) -> OstiaTx {
+        let tx = TxLegacy { chain_id: Some(super::common::CHAIN_ID), nonce, gas_price: 100, gas_limit: gas, to: TxKind::Call(to), value: U256::ZERO, input: input.into() };
+        OstiaTx::Eth(alloy_consensus::EthereumTxEnvelope::Legacy(Signed::new_unhashed(tx, Signature::new(U256::from(1), U256::from(2), false))))
+    }
+
+    fn world() -> World {
+        let mut w = World::new();
+        w.insert(SENDER, Acct { balance: U256::from(FUNDS), ..Default::default() });
+        w.insert(CALLER, Acct { code: caller_code(), ..Default::default() });
+        w
+    }
+
+    /// A block at `time` with a direct call to 0x12, a call to 0x13 through a contract, and a direct call to 0x13.
+    fn block(time: u64) -> OstiaBlock {
+        let header = Header {
+            number: 1,
+            timestamp: time,
+            gas_limit: 30_000_000,
+            base_fee_per_gas: Some(7),
+            beneficiary: COINBASE,
+            parent_beacon_block_root: Some(B256::ZERO),
+            excess_blob_gas: Some(0),
+            blob_gas_used: Some(0),
+            ..Default::default()
+        };
+        let txs = vec![
+            legacy(0, Address::with_last_byte(0x12), 1_000_000, vector("0x12")),
+            legacy(1, CALLER, 1_000_000, vector("0x13")),
+            legacy(2, Address::with_last_byte(0x13), 1_000_000, vector("0x13")),
+        ];
+        OstiaBlock { header, body: BlockBody { transactions: txs, ommers: vec![], withdrawals: Some(Default::default()) } }
+    }
+
+    fn run(prices: bool, time: u64) -> Executed {
+        execute_signed_by(&config(prices), &block(time), &world(), &BTreeMap::new(), |_| Ok(SENDER)).expect("the block is valid")
+    }
+
+    #[test]
+    fn a_block_before_the_release_gives_the_same_receipts_gas_and_state_root_under_the_price_list() {
+        let (plain, listed) = (run(false, BEFORE), run(true, BEFORE));
+        assert_eq!(plain.receipts, listed.receipts);
+        assert_eq!(plain.gas_used, listed.gas_used);
+        assert_eq!(plain.receipts_root, listed.receipts_root);
+        assert_eq!(plain.state_root, listed.state_root);
+        assert_eq!(plain.world, listed.world);
+        assert_eq!(plain.bloom, listed.bloom);
+        // The calls did run, at the first entry's prices: the contract stored its success and the word of the answer (1: a valid signature), and every transaction succeeded.
+        let caller = &plain.world[&CALLER];
+        assert_eq!(caller.storage.get(&U256::from(7)), Some(&U256::from(1)));
+        assert_eq!(caller.storage.get(&U256::from(8)), Some(&U256::from(1)));
+        assert!(plain.receipts.iter().all(TxReceipt::status));
+        // The gas of the direct call to 0x12: its input, the intrinsic gas and the first entry's price (or the calldata floor, if that is higher).
+        let input = vector("0x12");
+        let (zeros, ones) = (input.iter().filter(|b| **b == 0).count() as u64, input.iter().filter(|b| **b != 0).count() as u64);
+        let price = ostia_mldsa::gas(0x12, &first(), input.len());
+        let intrinsic = 21_000 + 4 * zeros + 16 * ones;
+        let floor = 21_000 + 10 * (zeros + 4 * ones);
+        let want = (intrinsic + price).max(floor);
+        assert_eq!(TxReceipt::cumulative_gas_used(&plain.receipts[0]), want);
+    }
+
+    #[test]
+    fn the_same_block_from_the_release_is_priced_by_the_entry() {
+        // The control: the list is not ignored. From the release the block with the list costs less than without it.
+        let (plain, listed) = (run(false, RELEASE), run(true, RELEASE));
+        assert!(listed.gas_used < plain.gas_used, "{} not below {}", listed.gas_used, plain.gas_used);
+        assert_ne!(plain.state_root, listed.state_root);
+    }
 }

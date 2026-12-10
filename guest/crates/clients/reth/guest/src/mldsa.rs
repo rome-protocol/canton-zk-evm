@@ -171,7 +171,7 @@ mod tests {
         use revm::context::TxEnv;
         use revm::primitives::TxKind;
         let mut evm = f.create_evm(EmptyDB::default(), env_at(U256::from(time)));
-        let tx = TxEnv { chain_id: Some(770101), gas_limit: 1_000_000, kind: TxKind::Call(Address::with_last_byte(addr)), data: vec![0u8; len].into(), ..Default::default() };
+        let tx = TxEnv { chain_id: Some(770101), gas_limit: 8_000_000, kind: TxKind::Call(Address::with_last_byte(addr)), data: vec![0u8; len].into(), ..Default::default() };
         let out = evm.transact_raw(tx).expect("the transaction is valid").result;
         assert!(out.is_success(), "{addr:#x} at {time}: {out:?}");
         out.gas_used()
@@ -232,6 +232,7 @@ mod tests {
     }
 
     const VECTORS: &str = include_str!("../../../../../mldsa/vectors/mldsa.json");
+    const PRICES: &str = include_str!("../../../../../mldsa/vectors/mldsa-prices.json");
     const PINS: &str = include_str!("../../../../../../PINS");
 
     fn pinned(key: &str) -> &'static str {
@@ -270,6 +271,68 @@ mod tests {
             assert_eq!(oog, PrecompileOutput::halt(PrecompileHalt::OutOfGas, 3), "vector {i}");
         }
         assert!(valid > 10, "the file holds valid signatures: the check is not a stand-in");
+    }
+
+    /// The vectors of a vector file: address, input, word, gas.
+    fn vectors_of(text: &str) -> Vec<(u8, Vec<u8>, Vec<u8>, u64)> {
+        let doc: serde_json::Value = serde_json::from_str(text).unwrap();
+        doc["vectors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| {
+                let addr = u8::from_str_radix(v["addr"].as_str().unwrap().trim_start_matches("0x"), 16).unwrap();
+                let hex = |k: &str| alloy_primitives::hex::decode(v[k].as_str().unwrap()).unwrap();
+                (addr, hex("input"), hex("output"), v["gas"].as_u64().unwrap())
+            })
+            .collect()
+    }
+
+    fn prices_of(text: &str) -> PriceEntry {
+        let doc: serde_json::Value = serde_json::from_str(text).unwrap();
+        let get = |k: &str| doc["settings"][k].as_u64().unwrap();
+        PriceEntry { time: 0, base44: get("base44"), base65: get("base65"), base87: get("base87"), per_word: get("perWord") }
+    }
+
+    /// The release's time in the schedule of the next test.
+    const RELEASE: u64 = T87 + 1_000;
+
+    /// The schedule of the two vector files: the first entry is `mldsa.json`'s settings (0x12 and 0x13 from `T`, 0x14 from `T87`, both before the release), the price entry at
+    /// `RELEASE` is `mldsa-prices.json`'s.
+    fn file_schedule() -> MlDsaSchedule {
+        let old = prices_of(VECTORS);
+        let base = Settings { time: T, base44: old.base44, base65: old.base65, per_word: old.per_word, l87: Some(Level87 { time87: T87, base87: old.base87 }) };
+        MlDsaSchedule::new(base, &[PriceEntry { time: RELEASE, ..prices_of(PRICES) }]).unwrap()
+    }
+
+    // The price change through the adapter: the schedule's first entry is `mldsa.json`'s settings and its entry at the release is `mldsa-prices.json`'s. Every vector of
+    // `mldsa.json` just before the release gives its word and its (old) gas, every vector of `mldsa-prices.json` at the release, just after it and at `u64::MAX` gives its
+    // word and its (new) gas, and one gas less halts out of gas: through the call the precompile makes, and (for the gas) through the factory's EVM.
+    #[test]
+    fn the_vector_files_replay_across_the_price_change() {
+        let schedule = file_schedule();
+        let f = OstiaGuestFactory::from_schedule(Some(schedule));
+        let (old, new) = (vectors_of(VECTORS), vectors_of(PRICES));
+        assert!(old.len() > 60 && old.len() == new.len());
+        assert!(old.iter().zip(&new).all(|(o, n)| o.0 == n.0 && o.1 == n.1 && o.2 == n.2), "the same inputs and words");
+        assert!(old.iter().zip(&new).any(|(o, n)| o.3 > n.3), "the price falls");
+        let replay = |vectors: &[(u8, Vec<u8>, Vec<u8>, u64)], time: u64, through_the_evm: bool| {
+            let s = schedule.at(time);
+            for (i, (addr, input, want, gas)) in vectors.iter().enumerate() {
+                assert!(ostia_mldsa::serves(*addr, Some(&s), time), "{addr:#x} is served at {time}");
+                let ok = call(*addr, &s, input, *gas, 3).unwrap();
+                assert_eq!(ok, PrecompileOutput::new(*gas, Bytes::from(want.clone()), 3), "vector {i} at {time}");
+                let oog = call(*addr, &s, input, gas - 1, 3).unwrap();
+                assert_eq!(oog, PrecompileOutput::halt(PrecompileHalt::OutOfGas, 3), "vector {i} at {time}");
+                if through_the_evm {
+                    assert_eq!(gas_of_a_transaction_to(&f, *addr, input.len(), time), charged(*gas, input.len()), "vector {i} at {time}: a transaction to {addr:#x}");
+                }
+            }
+        };
+        replay(&old, RELEASE - 1, true);
+        replay(&new, RELEASE, true);
+        replay(&new, RELEASE + 1, false);
+        replay(&new, u64::MAX, true);
     }
 
     const EDGES: &str = include_str!("../../../../../mldsa/vectors/mldsa-edges.json");
