@@ -38,16 +38,16 @@ fn evm_on(spec: SpecId, accounts: &[(Address, evm2::evm::AccountInfo)]) -> Evm<'
 fn holds_on(spec: SpecId, code: &[u8]) -> bool {
     let key_hash = [7u8; 32];
     let accounts = vec![
-        (SENDER, code_account(&test_account_code(VERIFIER, key_hash), 1_000_000_000_000_000_000, 1)),
+        (SENDER, code_account(&test_account_code(VERIFIER, key_hash), 1_000_000_000_000_000_000, nz(1))),
         (COINBASE, eoa(0)),
-        (APP, code_account(STORE, 0, 1)),
-        (VERIFIER, code_account(code, 0, 1)),
+        (APP, code_account(STORE, 0, nz(1))),
+        (VERIFIER, code_account(code, 0, nz(1))),
     ];
     let mut evm = evm_on(spec, &accounts);
     let mut data = key_hash.to_vec();
     data.extend_from_slice(&[0; 32]);
     data.extend_from_slice(&[1, 2, 3, 4, 5]);
-    let raw = encode(&[f(Mode::Proof, 0, Some(VERIFIER), 400_000, &data), verify(), call(APP, 100_000)], 1);
+    let raw = encode(&[f(Mode::Proof, 0, Some(VERIFIER), 400_000, &data), verify(), call(APP, 100_000)], nz(1));
     match run(&mut evm, raw) {
         Ok(_) => true,
         Err(e) => {

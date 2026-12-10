@@ -84,8 +84,8 @@ fn a_frame_that_cannot_pay_a_cold_access_does_not_read_its_target() {
     let key = key65(1);
     let far = Address::new([0x5c; 20]);
     for (limit, reads, status) in [(COLD - 1, 0, 0u8), (COLD, 1, 1)] {
-        let (mut evm, seen) = counting_evm(&world65(&key, &[(far, code_account(&big_code(), 0, 1))]));
-        let result = run(&mut evm, signed(&key, vec![verify(), call(far, limit)], 1)).expect("the transaction is valid whatever the frame does");
+        let (mut evm, seen) = counting_evm(&world65(&key, &[(far, code_account(&big_code(), 0, nz(1)))]));
+        let result = run(&mut evm, signed(&key, vec![verify(), call(far, limit)], nz(1))).expect("the transaction is valid whatever the frame does");
         assert_eq!(statuses(&result.ext), [1, 1, status], "limit {limit}");
         assert_eq!(seen.of(far), reads, "limit {limit}: reads of the target");
         if status == 0 {
@@ -100,14 +100,14 @@ fn a_frame_that_cannot_pay_a_delegates_access_does_not_read_the_delegate() {
     let (account, delegate) = (Address::new([0x5a; 20]), Address::new([0x5d; 20]));
     let world = |extra: &mut Vec<(Address, AccountInfo)>| {
         extra.push((account, delegating(delegate, 0)));
-        extra.push((delegate, code_account(&big_code(), 0, 1)));
+        extra.push((delegate, code_account(&big_code(), 0, nz(1))));
     };
     // The target's own access is 2,600 and the delegate's another 2,600: one gas short of both pays the first and not the second.
     for (limit, reads, status) in [(2 * COLD - 1, 0, 0u8), (2 * COLD, 1, 1)] {
         let mut extra = Vec::new();
         world(&mut extra);
         let (mut evm, seen) = counting_evm(&world65(&key, &extra));
-        let result = run(&mut evm, signed(&key, vec![verify(), call(account, limit)], 1)).expect("valid");
+        let result = run(&mut evm, signed(&key, vec![verify(), call(account, limit)], nz(1))).expect("valid");
         assert_eq!(statuses(&result.ext), [1, 1, status], "limit {limit}");
         assert_eq!(seen.of(delegate), reads, "limit {limit}: reads of the delegate");
         if status == 0 {
@@ -122,16 +122,16 @@ fn a_proof_frame_that_cannot_pay_a_contract_verifiers_access_does_not_read_the_v
     let key_hash = [7u8; 32];
     for (limit, reads, holds) in [(COLD - 1, 0, false), (COLD + 100, 1, true)] {
         let accounts = vec![
-            (SENDER, code_account(&test_account_code(verifier, key_hash), 1_000_000_000_000_000_000, 1)),
+            (SENDER, code_account(&test_account_code(verifier, key_hash), 1_000_000_000_000_000_000, nz(1))),
             (COINBASE, eoa(0)),
-            (APP, code_account(STORE, 0, 1)),
-            (verifier, code_account(&big_code(), 0, 1)),
+            (APP, code_account(STORE, 0, nz(1))),
+            (verifier, code_account(&big_code(), 0, nz(1))),
         ];
         let (mut evm, seen) = counting_evm(&accounts);
         let mut data = key_hash.to_vec();
         data.extend_from_slice(&[0; 32]);
         data.extend_from_slice(&[1]);
-        let raw = encode(&[f(Mode::Proof, 0, Some(verifier), limit, &data), verify(), call(APP, 100_000)], 1);
+        let raw = encode(&[f(Mode::Proof, 0, Some(verifier), limit, &data), verify(), call(APP, 100_000)], nz(1));
         let result = run(&mut evm, raw);
         assert_eq!(result.is_ok(), holds, "limit {limit}");
         assert_eq!(seen.of(verifier), reads, "limit {limit}: reads of the verifier");
@@ -145,16 +145,16 @@ fn a_frame_whose_target_is_warm_runs_on_less_than_the_cold_charge_and_pays_the_w
     let key = key65(1);
     let far = Address::new([0x5c; 20]);
     for limit in [WARM, 500, COLD - 1] {
-        let (mut evm, seen) = counting_evm(&world65(&key, &[(far, code_account(&big_code(), 0, 1))]));
+        let (mut evm, seen) = counting_evm(&world65(&key, &[(far, code_account(&big_code(), 0, nz(1)))]));
         // The second frame warms the target; the third is to the same account with a limit under the cold charge.
-        let result = run(&mut evm, signed(&key, vec![verify(), call(far, 100_000), call(far, limit)], 1)).expect("valid");
+        let result = run(&mut evm, signed(&key, vec![verify(), call(far, 100_000), call(far, limit)], nz(1))).expect("valid");
         assert_eq!(statuses(&result.ext), [1, 1, 1, 1], "limit {limit}: the frame runs");
         assert_eq!(result.ext.frames[3].gas_used, WARM, "limit {limit}: charged the warm access and nothing else");
         assert_eq!(seen.of(far), 1, "limit {limit}: the target is read once, by the frame that warmed it");
     }
     // The control: one gas under the warm access is a frame that cannot pay it.
-    let (mut evm, _) = counting_evm(&world65(&key, &[(far, code_account(&big_code(), 0, 1))]));
-    let result = run(&mut evm, signed(&key, vec![verify(), call(far, 100_000), call(far, WARM - 1)], 1)).expect("valid");
+    let (mut evm, _) = counting_evm(&world65(&key, &[(far, code_account(&big_code(), 0, nz(1)))]));
+    let result = run(&mut evm, signed(&key, vec![verify(), call(far, 100_000), call(far, WARM - 1)], nz(1))).expect("valid");
     assert_eq!(statuses(&result.ext), [1, 1, 1, 0]);
     assert_eq!(result.ext.frames[3].gas_used, WARM - 1);
 }
@@ -163,12 +163,12 @@ fn a_frame_whose_target_is_warm_runs_on_less_than_the_cold_charge_and_pays_the_w
 fn a_frame_whose_delegate_is_warm_runs_on_less_than_the_cold_charge_left_after_its_target() {
     let key = key65(1);
     let (account, delegate) = (Address::new([0x5a; 20]), Address::new([0x5d; 20]));
-    let accounts = [(account, delegating(delegate, 0)), (delegate, code_account(&big_code(), 0, 1))];
+    let accounts = [(account, delegating(delegate, 0)), (delegate, code_account(&big_code(), 0, nz(1)))];
     // The delegate is warmed by an earlier frame; the target is cold. What is left of the limit after the target's cold access is under the delegate's cold charge, and the
     // delegate is warm: the frame runs and pays the target's cold access and the delegate's warm one.
     for limit in [COLD + WARM, COLD + 500, 2 * COLD - 1] {
         let (mut evm, seen) = counting_evm(&world65(&key, &accounts));
-        let result = run(&mut evm, signed(&key, vec![verify(), call(delegate, 100_000), call(account, limit)], 1)).expect("valid");
+        let result = run(&mut evm, signed(&key, vec![verify(), call(delegate, 100_000), call(account, limit)], nz(1))).expect("valid");
         assert_eq!(statuses(&result.ext), [1, 1, 1, 1], "limit {limit}: the frame runs");
         assert_eq!(result.ext.frames[3].gas_used, COLD + WARM, "limit {limit}: the target cold, the delegate warm");
         assert_eq!(seen.of(delegate), 1, "limit {limit}: the delegate is read once, by the frame that warmed it");
@@ -176,7 +176,7 @@ fn a_frame_whose_delegate_is_warm_runs_on_less_than_the_cold_charge_left_after_i
     // A delegate warmed by being a delegate: the same account twice; the second frame pays two warm accesses.
     for limit in [2 * WARM, 500, COLD - 1] {
         let (mut evm, _) = counting_evm(&world65(&key, &accounts));
-        let result = run(&mut evm, signed(&key, vec![verify(), call(account, 100_000), call(account, limit)], 1)).expect("valid");
+        let result = run(&mut evm, signed(&key, vec![verify(), call(account, 100_000), call(account, limit)], nz(1))).expect("valid");
         assert_eq!(statuses(&result.ext), [1, 1, 1, 1], "limit {limit}: the frame runs");
         assert_eq!(result.ext.frames[3].gas_used, 2 * WARM, "limit {limit}: two warm accesses");
     }

@@ -13,7 +13,7 @@ use ostia_node::{exec::claim_verifications, FrameEvmFactory};
 fn the_same_claim_is_verified_once_and_a_different_one_again() {
     let key = key65(41);
     let world = world65(&key, &[]);
-    let raw = signed(&key, vec![verify(), call(APP, 100_000)], 1);
+    let raw = signed(&key, vec![verify(), call(APP, 100_000)], nz(1));
 
     let before = claim_verifications();
     // The builder.
@@ -30,14 +30,14 @@ fn the_same_claim_is_verified_once_and_a_different_one_again() {
     assert_eq!(built.ext.frames[0].gas_used, imported.ext.frames[0].gas_used, "a hit costs what a miss costs");
 
     // Another message (another nonce, so another signature hash) is another claim.
-    let other = signed(&key, vec![verify(), call(APP, 100_000)], 2);
+    let other = signed(&key, vec![verify(), call(APP, 100_000)], nz(2));
     let mut later = world65(&key, &[]);
     later[0].1.nonce = 2;
     run(&mut evm_at(T, &later), other).expect("valid");
     assert_eq!(claim_verifications(), before + 2);
 
     // A claim that fails is cached too, and fails again from the cache with the same refusal.
-    let forged = signed_with(&key, vec![verify(), call(APP, 100_000)], 1, |_, mut sig| {
+    let forged = signed_with(&key, vec![verify(), call(APP, 100_000)], nz(1), |_, mut sig| {
         sig[2016] ^= 1;
         sig
     });
@@ -51,7 +51,7 @@ fn the_same_claim_is_verified_once_and_a_different_one_again() {
     // What the verdict depends on is in the key: the same claim with the proof frame's limit one under the level's gas is its own entry and fails, though the claim
     // with enough gas still holds.
     let n = claim_verifications();
-    let tight = signed(&Short(&key), vec![verify(), call(APP, 100_000)], 1);
+    let tight = signed(&Short(&key), vec![verify(), call(APP, 100_000)], nz(1));
     let err = run(&mut evm_at(T, &world), tight).expect_err("one gas short");
     assert!(rule_text(err).contains("ClaimFailed"));
     assert_eq!(claim_verifications(), n, "a frame whose gas is under the configured gas is refused before the ML-DSA check, and is not a verification");
@@ -62,10 +62,10 @@ fn the_same_claim_is_verified_once_and_a_different_one_again() {
     // `key`, and frames whose gas is under the configured gas, each one distinct.
     let n = claim_verifications();
     for i in 0..300u32 {
-        let wrong_key = signed(&Cheap { key: &key, wrong_key: Some(i), short: false }, vec![verify(), call(APP, 100_000)], 1);
+        let wrong_key = signed(&Cheap { key: &key, wrong_key: Some(i), short: false }, vec![verify(), call(APP, 100_000)], nz(1));
         let err = run(&mut evm_at(T, &world), wrong_key).expect_err("a public key that is not the claim's");
         assert!(rule_text(err).contains("ClaimFailed"));
-        let short = signed(&Cheap { key: &key, wrong_key: None, short: true }, vec![verify(), call(APP, 100_000 + u64::from(i))], 1);
+        let short = signed(&Cheap { key: &key, wrong_key: None, short: true }, vec![verify(), call(APP, 100_000 + u64::from(i))], nz(1));
         let err = run(&mut evm_at(T, &world), short).expect_err("one gas short");
         assert!(rule_text(err).contains("ClaimFailed"));
     }
@@ -90,7 +90,7 @@ fn the_same_claim_is_verified_once_and_a_different_one_again() {
     // another block under the same prices.
     let schedule = MlDsaSchedule::new(mldsa_settings(), &[PriceEntry { time: T + 10, base44: 39_168, base65: 65_720, base87: 112_000, per_word: 44 }]).expect("a schedule");
     let scheduled = FrameEvmFactory::from_schedule(Some(schedule)).with_frames(Some(frame_settings()));
-    let again = signed(&key, vec![verify(), call(APP, 100_000)], 1);
+    let again = signed(&key, vec![verify(), call(APP, 100_000)], nz(1));
     run(&mut evm_at_with(&scheduled, T, &world), again.clone()).expect("a block before the price change");
     let n = claim_verifications();
     run(&mut evm_at_with(&scheduled, T + 10, &world), again.clone()).expect("a block at the price change");
@@ -101,11 +101,11 @@ fn the_same_claim_is_verified_once_and_a_different_one_again() {
     // ...or whether the level is served at all: ML-DSA-87 claim holds with the level and fails without it, and neither answer is taken for the other.
     let key87 = key87(42);
     let world87 = vec![
-        (SENDER, code_account(&test_account_code(key87.verifier(), key87.key_hash()), 1_000_000_000_000_000_000, 1)),
+        (SENDER, code_account(&test_account_code(key87.verifier(), key87.key_hash()), 1_000_000_000_000_000_000, nz(1))),
         (COINBASE, eoa(0)),
-        (APP, code_account(STORE, 0, 1)),
+        (APP, code_account(STORE, 0, nz(1))),
     ];
-    let raw87 = signed(&key87, vec![verify(), call(APP, 100_000)], 1);
+    let raw87 = signed(&key87, vec![verify(), call(APP, 100_000)], nz(1));
     let n = claim_verifications();
     run(&mut evm_at(T, &world87), raw87.clone()).expect("the ML-DSA-87 claim holds where the level is served");
     assert_eq!(claim_verifications(), n + 1);
