@@ -56,6 +56,15 @@ struct Fr {
     data: Vec<u8>,
 }
 
+/// The proof frame's limit that holds under the replay's rule set (the verifiers' gas of the release, 37,700 and 57,300) and not one gas less: the gas and the warm access of 100.
+fn release_limit(key: &dyn Signer) -> u64 {
+    if key.verifier() == alloy_primitives::Address::new(ostia_frames::MLDSA65_VERIFIER) {
+        37_800
+    } else {
+        57_400
+    }
+}
+
 fn fr(mode: Mode, flags: u8, target: Option<Address>, limit: u64) -> Fr {
     Fr { mode, flags, target, limit, state_limit: 0, data: vec![] }
 }
@@ -111,7 +120,7 @@ struct Proof<'a> {
 impl<'a> Proof<'a> {
     fn of(key: &'a dyn Signer) -> Self {
         let proof_len = key.pk().len() + key.sign(&[0; 32]).len();
-        Self { key, claim_key: key.key_hash(), target: key.verifier(), limit: key.limit(), proof_len, flip_a_bit: false, proof_of: None }
+        Self { key, claim_key: key.key_hash(), target: key.verifier(), limit: release_limit(key), proof_len, flip_a_bit: false, proof_of: None }
     }
 }
 

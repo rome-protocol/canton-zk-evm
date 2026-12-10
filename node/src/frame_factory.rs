@@ -14,6 +14,7 @@ use evm2::{
     precompiles::{MovePrecompileError, PrecompileId},
     Evm, PrecompileError, Precompiles, SpecId,
 };
+use ostia_frames::MlDsaSchedule;
 use ostia_mldsa::Settings;
 use reth_evm::precompile_cache::{CachedPrecompileProvider, PrecompileCacheMap, PrecompileCachePolicy};
 use reth_evm_ethereum::EvmFactory;
@@ -32,7 +33,7 @@ impl PureViolation for FrameCtx {
 /// The node's EVM factory on its own primitives.
 #[derive(Debug, Clone)]
 pub struct FrameEvmFactory {
-    settings: Option<Settings>,
+    settings: Option<MlDsaSchedule>,
     frames: Option<ostia_frames::Settings>,
     /// The result cache of the stock precompiles once the provider is swapped (the factory's own cache is behind the provider that the swap replaces).
     cache: PrecompileCacheMap<SpecId>,
@@ -41,6 +42,11 @@ pub struct FrameEvmFactory {
 impl FrameEvmFactory {
     /// With the genesis' `ostiaMlDsa` settings and none for frames.
     pub fn new(settings: Option<Settings>) -> Self {
+        Self::from_schedule(settings.map(MlDsaSchedule::single))
+    }
+
+    /// With the genesis' `ostiaMlDsa` price schedule and none for frames.
+    pub fn from_schedule(settings: Option<MlDsaSchedule>) -> Self {
         Self { settings, frames: None, cache: PrecompileCacheMap::default() }
     }
 
@@ -53,7 +59,7 @@ impl FrameEvmFactory {
     /// The factory a chain's genesis describes: its `ostiaMlDsa` and `ostiaFrames`. An invalid field is an error.
     pub fn from_chain_spec(chain_spec: &reth_chainspec::ChainSpec) -> eyre::Result<Self> {
         let settings = crate::chain_spec_settings(chain_spec)?;
-        Ok(Self::new(settings.mldsa).with_frames(settings.frames))
+        Ok(Self::from_schedule(settings.mldsa).with_frames(settings.frames))
     }
 
     fn frame_settings(&self) -> FrameSettings {
@@ -83,15 +89,16 @@ impl EvmFactory for FrameEvmFactory {
 
     fn configure_evm(&self, evm: &mut Evm<'_, OstiaTypes>) {
         let time = u64::try_from(evm.block().timestamp).unwrap_or(u64::MAX);
-        let served = self.settings.map(|s| served_at(&s, time)).unwrap_or_default();
-        let verifiers = ostia_frames::rules_at(self.frames.as_ref(), self.settings.as_ref(), time).is_some();
+        let settings = self.settings.map(|m| m.at(time));
+        let served = settings.map(|s| served_at(&s, time)).unwrap_or_default();
+        let verifiers = ostia_frames::rules_at(self.frames.as_ref(), settings.as_ref(), time).is_some();
         if served.is_empty() && !verifiers {
             return;
         }
         let spec = evm.spec_id();
         let stock = CachedPrecompileProvider::new(Precompiles::<OstiaTypes>::base(spec), self.cache.clone(), spec, PrecompileCachePolicy::All, false);
         // The settings are read only for the addresses that are served; with none served they are never read.
-        let settings = self.settings.unwrap_or(Settings { time: u64::MAX, base44: 0, base65: 0, per_word: 0, l87: None });
+        let settings = settings.unwrap_or(Settings { time: u64::MAX, base44: 0, base65: 0, per_word: 0, l87: None });
         evm.set_precompiles(FramePrecompiles(MlDsaPrecompiles { inner: stock, settings, served, verifiers: if verifiers { VERIFIERS.to_vec() } else { Vec::new() }, pure: false }));
     }
 }
@@ -131,7 +138,8 @@ impl PrecompileProvider<OstiaTypes> for FramePrecompiles {
 }
 
 /// The precompiles of the pure-context EVM of a contract verifier at block time `time`: the active ones, and a record of any call to another account.
-pub(crate) fn pure_precompiles(spec: SpecId, settings: Option<Settings>, time: u64) -> impl PrecompileProvider<OstiaTypes> + 'static {
+pub(crate) fn pure_precompiles(spec: SpecId, settings: Option<MlDsaSchedule>, time: u64) -> impl PrecompileProvider<OstiaTypes> + 'static {
+    let settings = settings.map(|m| m.at(time));
     let served: Vec<Address> = settings.map(|s| served_at(&s, time)).unwrap_or_default();
     let stock = CachedPrecompileProvider::new(Precompiles::<OstiaTypes>::base(spec), PrecompileCacheMap::default(), spec, PrecompileCachePolicy::All, false);
     let settings = settings.unwrap_or(Settings { time: u64::MAX, base44: 0, base65: 0, per_word: 0, l87: None });

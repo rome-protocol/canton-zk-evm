@@ -39,6 +39,16 @@ value that is not an unsigned 64-bit number stops the node at its start. With no
 chain that has none exactly as before. Adding the field to a genesis does not change the
 genesis hash, so a node restarts with it on old data and keeps its head (`tests/chain.sh`, step 2).
 
+**Prices by block time.** `ostiaMlDsa` may also carry a list `prices` of later entries, each `{"time", "base44", "base65", "base87", "perWord"}` (`guest/mldsa/README.md`,
+"Gas by block time"). The node reads it with the `ostia-frames` crate (`MlDsaSchedule`), which also takes the first entry from the keys above, and `configure_evm`
+passes `ostia_mldsa::run` the settings of the block's own timestamp: the entry with the greatest `time` not above it. Which addresses exist and when does not change
+with the prices (`time`, `time87`). A genesis with no list is the single entry it always was, and every block replays exactly as before. A list that is not valid, or
+that does not start at the first `ostiaFrames` rule set's time (with `time87`), stops the node at its start. `OstiaEvmFactory::from_schedule` and
+`FrameEvmFactory::from_schedule` take the schedule; `new` takes one entry. A precompile address that cannot happen (the provider is asked for an address it did not
+serve) is answered with the EVM's fatal error, as the guest's adapter does, not a panic. `tests/mldsa_evm.rs` runs 0x12, 0x13 and 0x14 as contract code reaches them
+(CALL, STATICCALL, DELEGATECALL, CALLCODE, a value, a transaction sent to them, initcode, the exact gas and one less, cold before the activation and warm after it) at
+the old and the new prices, on both families of the node.
+
 Two limits, both reth's: the swap is made when the EVM is built, so a merged "big block" that crosses T inside one EVM keeps the set it started with (the Ostia
 node builds none); and the evm2 JIT is refused at start (`--jit`), because jitted bytecode has no place in a consensus node.
 
@@ -68,7 +78,7 @@ CI runs the same test on reth's own image first and requires it to fail.
 
 ## Frame transactions (type `0x06`)
 
-`FrameEvmFactory` runs EIP-8141 frame transactions on evm2 from the first rule set of the genesis' `ostiaFrames` (`[{"rev": 1, "time": T, "mldsa65Gas": 66200, "mldsa87Gas": 112600}]`). Before `T` the registry refuses the type and a
+`FrameEvmFactory` runs EIP-8141 frame transactions on evm2 from the first rule set of the genesis' `ostiaFrames` (`[{"rev": 1, "time": T, "mldsa65Gas": 66200, "mldsa87Gas": 112600}]` on the first prices; 37,700 and 57,300 on the prices of the release, which a price list in `ostiaMlDsa` starts at the same `T`). Before `T` the registry refuses the type and a
 block runs as it always did. There is no fork of evm2: the node owns an evm2 type family whose registry carries the frame handler.
 
 - **One transaction, one journal.** The frames of a transaction run in one evm2 transaction, with a checkpoint for each frame and one for each atomic batch, so that `SSTORE`'s original value, the set of accounts created, the refund counter and

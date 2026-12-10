@@ -34,7 +34,7 @@ the gas is one number, and the rules of Ostia's profile are in:
   EIP-161's sense (no code, nonce 0, balance 0): for value sent to one, after the balance check and before its code runs, and at an
   `APPROVE` with payment when `tx.sender` is dead;
 - `blob_versioned_hashes` must be empty;
-- two protocol verifiers, ML-DSA-65 at `0x7713` (gas 66,200) and ML-DSA-87 at `0x7714` (112,600), in place of the EIP's three (`0x81a1`
+- two protocol verifiers, ML-DSA-65 at `0x7713` (gas 37,700) and ML-DSA-87 at `0x7714` (57,300), in place of the EIP's three (`0x81a1`
   to `0x81a3` are ordinary accounts, so the default code of an account without code cannot approve);
 - the ML-DSA checks of EIP-8355 as precompiles at `0x12`, `0x13` and `0x14` (`vm/precompiled_contracts/mldsa.py`);
 - the two changes the EIP made after the EELS pin: the proof commit flag is gone (its bit is reserved), and `nonce_keys` is in the
@@ -49,7 +49,7 @@ arithmetic:
   static rules and with which intrinsic cost, calldata floor, standard gas limit and maximum gas (52), the fee budget (9) and the
   settlement (9);
 - `claims65.json` and `claims87.json` (36): the signature hash of each transaction and whether the first proof frame's claim holds;
-- `guest/mldsa/vectors/mldsa.json` (72): the output word and the gas of each vector through the fork's precompiles;
+- `guest/mldsa/vectors/mldsa-prices.json` (72): the output word and the gas of each vector through the fork's precompiles (the prices of the release);
 - the framework's form of the test account is the bytes of `accounts/test/vectors/frame-account.json`.
 
 A difference fails the run. There is none, but one thing is worth knowing: three transactions that the Rust codec refuses (a nonce of

@@ -21,6 +21,7 @@ use evm2::{
     precompiles::{MovePrecompileError, PrecompileHalt, PrecompileId},
     BaseEvmTypes, Evm, PrecompileError, Precompiles, SpecId,
 };
+use ostia_frames::MlDsaSchedule;
 use ostia_mldsa::{Error, Settings, ADDR_MLDSA44, ADDR_MLDSA65, ADDR_MLDSA87};
 use reth_chainspec::ChainSpec;
 use reth_ethereum_primitives::EthPrimitives;
@@ -42,7 +43,7 @@ pub(crate) fn served_at(settings: &Settings, time: u64) -> Vec<Address> {
 #[derive(Debug, Clone)]
 pub struct OstiaEvmFactory {
     inner: RethEvmFactory,
-    settings: Option<Settings>,
+    settings: Option<MlDsaSchedule>,
     /// The result cache of the stock precompiles once the provider is swapped (reth's own cache is behind
     /// the provider that the swap replaces). The addresses of the crate never go through it.
     cache: PrecompileCacheMap<SpecId>,
@@ -50,6 +51,11 @@ pub struct OstiaEvmFactory {
 
 impl OstiaEvmFactory {
     pub fn new(settings: Option<Settings>) -> Self {
+        Self::from_schedule(settings.map(MlDsaSchedule::single))
+    }
+
+    /// With the genesis' price schedule: each block is priced by the entry of its time.
+    pub fn from_schedule(settings: Option<MlDsaSchedule>) -> Self {
         Self { inner: RethEvmFactory::default(), settings, cache: PrecompileCacheMap::default() }
     }
 }
@@ -79,8 +85,9 @@ impl EvmFactory for OstiaEvmFactory {
 
     fn configure_evm(&self, evm: &mut Evm<'_, BaseEvmTypes>) {
         self.inner.configure_evm(evm);
-        let Some(settings) = self.settings else { return };
+        let Some(schedule) = self.settings else { return };
         let time = u64::try_from(evm.block().timestamp).unwrap_or(u64::MAX);
+        let settings = schedule.at(time);
         let served = served_at(&settings, time);
         if served.is_empty() {
             return;
@@ -202,7 +209,8 @@ impl<T: EvmTypes<EvmExt: PureViolation>> PrecompileProvider<T> for MlDsaPrecompi
                 gas.spend_all();
                 Err(PrecompileHalt::OutOfGas.into())
             }
-            Err(Error::UnknownAddress) => unreachable!("only served addresses reach here, and a served address has its settings"),
+            // Only served addresses reach here, and a served address has its settings, so this cannot happen; the guest's adapter answers it the same way.
+            Err(Error::UnknownAddress) => Err(PrecompileError::Fatal("ml-dsa: unknown address".into())),
         })
     }
 }
@@ -224,7 +232,7 @@ where
         // Both fields are read, and an invalid one stops the node, whichever primitives it runs: a chain that holds an `ostiaFrames` this node cannot read is refused here,
         // not left to a block that would hold a type `0x06` transaction.
         let settings = crate::chain_spec_settings(&chain_spec)?.mldsa;
-        let mut evm_config = EthEvmConfig::new_with_evm_factory(chain_spec, OstiaEvmFactory::new(settings));
+        let mut evm_config = EthEvmConfig::new_with_evm_factory(chain_spec, OstiaEvmFactory::from_schedule(settings));
         if let Some(cache) = ctx.sender_recovery_cache() {
             evm_config = evm_config.with_sender_recovery_cache(cache.clone());
         }
@@ -236,6 +244,7 @@ where
 mod tests {
     use super::*;
     use alloy_primitives::U256;
+    use ostia_frames::PriceEntry;
     use ostia_mldsa::Level87;
     use evm2::{
         env::BlockEnv,
@@ -283,8 +292,15 @@ mod tests {
         }
     }
 
+    const PRICES: &str = include_str!("../../guest/mldsa/vectors/mldsa-prices.json");
+
     fn vectors() -> Vec<(u8, Vec<u8>, Vec<u8>, u64)> {
-        let doc: serde_json::Value = serde_json::from_str(VECTORS).unwrap();
+        vectors_of(VECTORS)
+    }
+
+    /// The vectors of a vector file: address, input, word, gas.
+    fn vectors_of(text: &str) -> Vec<(u8, Vec<u8>, Vec<u8>, u64)> {
+        let doc: serde_json::Value = serde_json::from_str(text).unwrap();
         let unhex = |s: &str| (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect::<Vec<u8>>();
         doc["vectors"]
             .as_array()
@@ -414,6 +430,110 @@ mod tests {
             assert!(matches!(err, PrecompileError::Halt(PrecompileHalt::OutOfGas)), "vector {i}: {err:?}");
             assert_eq!(tracker.remaining(), 0, "vector {i}: an out-of-gas call spends all its gas");
         }
+    }
+
+    /// The prices of a vector file's `settings`.
+    fn prices_of(text: &str) -> PriceEntry {
+        let doc: serde_json::Value = serde_json::from_str(text).unwrap();
+        let get = |k: &str| doc["settings"][k].as_u64().unwrap();
+        PriceEntry { time: 0, base44: get("base44"), base65: get("base65"), base87: get("base87"), per_word: get("perWord") }
+    }
+
+    /// The release's time in the schedule of the next tests.
+    const RELEASE: u64 = 3_000;
+
+    /// The schedule of the two vector files: the first entry is `mldsa.json`'s settings (0x12 and 0x13 from `T`, 0x14 from `T87`, both before the release), the price entry at
+    /// `RELEASE` is `mldsa-prices.json`'s.
+    fn file_schedule() -> MlDsaSchedule {
+        let old = prices_of(VECTORS);
+        let base = Settings { time: T, base44: old.base44, base65: old.base65, per_word: old.per_word, l87: Some(Level87 { time87: T87, base87: old.base87 }) };
+        MlDsaSchedule::new(base, &[PriceEntry { time: RELEASE, ..prices_of(PRICES) }]).unwrap()
+    }
+
+    /// The provider the factory builds for a block at `time` (`configure_evm`'s own steps: the block's settings from the schedule, the addresses it serves).
+    fn provider_at(schedule: &MlDsaSchedule, time: u64) -> MlDsaPrecompiles {
+        let settings = schedule.at(time);
+        MlDsaPrecompiles {
+            inner: CachedPrecompileProvider::new(Precompiles::base(SPEC), PrecompileCacheMap::default(), SPEC, PrecompileCachePolicy::All, false),
+            served: served_at(&settings, time),
+            settings,
+            verifiers: Vec::new(),
+            pure: false,
+        }
+    }
+
+    /// Every vector of the list: its word and its gas through the provider; exactly that gas and 7 more leave 7, and one gas less runs out of gas and spends it all.
+    fn replay(provider: &mut MlDsaPrecompiles, vectors: &[(u8, Vec<u8>, Vec<u8>, u64)], what: &str) {
+        assert!(vectors.len() > 60, "{what}: the file holds its vectors");
+        for (i, (addr, input, want, gas)) in vectors.iter().enumerate() {
+            let address = Address::with_last_byte(*addr);
+            let (got, left) = call(provider, address, input.clone(), gas + 7);
+            assert_eq!(got.expect("served").expect("answers").bytes(), want.as_slice(), "{what}, vector {i}");
+            assert_eq!(left, 7, "{what}, vector {i}: gas");
+            let (got, left) = call(provider, address, input.clone(), gas - 1);
+            assert!(matches!(got.expect("served").unwrap_err(), PrecompileError::Halt(PrecompileHalt::OutOfGas)), "{what}, vector {i}");
+            assert_eq!(left, 0, "{what}, vector {i}: an out-of-gas call spends all its gas");
+        }
+    }
+
+    // The price change through the node's provider: the schedule's first entry is `mldsa.json`'s settings and its entry at the release is `mldsa-prices.json`'s. Every vector of
+    // `mldsa.json` just before the release gives its word and its (old) gas, every vector of `mldsa-prices.json` at the release, just after it and at `u64::MAX` gives its word and
+    // its (new) gas, and one gas less runs out of gas. The two files hold the same inputs and words.
+    #[test]
+    fn the_vector_files_replay_across_the_price_change() {
+        let schedule = file_schedule();
+        let (old, new) = (vectors_of(VECTORS), vectors_of(PRICES));
+        assert_eq!(old.len(), new.len());
+        assert!(old.iter().zip(&new).all(|(o, n)| o.0 == n.0 && o.1 == n.1 && o.2 == n.2), "the same inputs and words");
+        assert!(old.iter().zip(&new).any(|(o, n)| o.3 > n.3), "the price falls");
+        replay(&mut provider_at(&schedule, RELEASE - 1), &old, "mldsa.json at T - 1");
+        for time in [RELEASE, RELEASE + 1, u64::MAX] {
+            replay(&mut provider_at(&schedule, time), &new, &format!("mldsa-prices.json at {time}"));
+        }
+        // The factory serves the same addresses in the EVM it builds at those times.
+        let factory = OstiaEvmFactory::from_schedule(Some(schedule));
+        for time in [RELEASE - 1, RELEASE, u64::MAX] {
+            assert!(ADDRESSES.iter().all(|a| evm_at(&factory, time).precompiles().contains(a)), "time {time}");
+        }
+    }
+
+    // Each file's gas is the other's at the wrong time: no vector of one file is charged as the other's at its own side of the release.
+    #[test]
+    fn a_file_replayed_at_the_other_side_of_the_release_gives_its_other_gas() {
+        let schedule = file_schedule();
+        let (old, new) = (vectors_of(VECTORS), vectors_of(PRICES));
+        let mut before = provider_at(&schedule, RELEASE - 1);
+        let mut after = provider_at(&schedule, RELEASE);
+        for (o, n) in old.iter().zip(&new) {
+            let address = Address::with_last_byte(o.0);
+            let (got, left) = call(&mut before, address, o.1.clone(), u64::MAX);
+            assert!(got.unwrap().is_ok());
+            assert_eq!(u64::MAX - left, o.3);
+            let (got, left) = call(&mut after, address, o.1.clone(), u64::MAX);
+            assert!(got.unwrap().is_ok());
+            assert_eq!(u64::MAX - left, n.3);
+        }
+    }
+
+    // B14: an address that `served` holds and the settings do not cover is not an answer and not a panic: it is the EVM's fatal error, as in the guest's adapter.
+    #[test]
+    fn an_address_the_settings_do_not_cover_is_fatal_not_a_panic() {
+        let mut provider = MlDsaPrecompiles {
+            inner: CachedPrecompileProvider::new(Precompiles::base(SPEC), PrecompileCacheMap::default(), SPEC, PrecompileCachePolicy::All, false),
+            served: ADDRESSES.to_vec(),
+            settings: settings_no87(),
+            verifiers: Vec::new(),
+            pure: false,
+        };
+        let (got, _) = call(&mut provider, Address::with_last_byte(0x14), vec![], u64::MAX);
+        assert!(matches!(got, Some(Err(PrecompileError::Fatal(_)))), "{got:?}");
+        // The covered addresses answer.
+        let (got, _) = call(&mut provider, Address::with_last_byte(0x12), vec![], u64::MAX);
+        assert!(matches!(got, Some(Ok(_))), "{got:?}");
+        // With 0x14 covered it answers.
+        let mut covered = provider_at(&MlDsaSchedule::single(settings()), T87);
+        let (got, _) = call(&mut covered, Address::with_last_byte(0x14), vec![], u64::MAX);
+        assert!(matches!(got, Some(Ok(_))), "{got:?}");
     }
 
     const EDGES: &str = include_str!("../../guest/mldsa/vectors/mldsa-edges.json");

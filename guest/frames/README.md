@@ -41,9 +41,9 @@ A contract verifier runs in the pure context of the EIP. The list of what runs t
 
 Input `key (32) || msg (32) || proof`. `key` is the keccak-256 of the public key. The proof is the public key followed by the signature: exactly 5,261 bytes at ML-DSA-65 (1,952 + 3,309) and 7,219 at ML-DSA-87 (2,592 + 4,627). The claim holds if and only if the proof has that length, the keccak of its first bytes is `key`, the ML-DSA check of FIPS 204 with the empty context over the 32-byte `msg` accepts (through `ostia_mldsa::run`, libcrux-ml-dsa 0.0.12 unmodified), and the frame's gas after its entry access (100) covers the configured gas. A proof frame is charged its whole limit whatever the verifier used.
 
-The gas of each verifier is a value of the chain config (`ostiaFrames`), never a constant, and may not be below the cost of the precompile it runs plus the keccak of the key: 66,158 for ML-DSA-65 on the live settings.
+The gas of each verifier is a value of the chain config (`ostiaFrames`), never a constant, and may not be below the cost of the precompile it runs plus the keccak of the key: 66,158 for ML-DSA-65 on the first entry of `ostiaMlDsa` (the live settings), and 37,689 on the prices of the release (37,287 + 6 + 396). The reader judges each rule set against the prices in force at its time and against every later price entry that starts before the next rule set.
 
-ML-DSA-87 runs through `ostia_mldsa::run` at address `0x14`, which that crate serves when its settings carry `time87` and `base87`. With settings that carry neither, no claim to `0x7714` holds (fail closed), and the config reader refuses an `ostiaFrames` entry on such settings. The gas of `0x7714` may not be below `0x14`'s gas for the 7,251-byte input plus the keccak of the key: 112,558 on the live settings (112,600 is set).
+ML-DSA-87 runs through `ostia_mldsa::run` at address `0x14`, which that crate serves when its settings carry `time87` and `base87`. With settings that carry neither, no claim to `0x7714` holds (fail closed), and the config reader refuses an `ostiaFrames` entry on such settings. The gas of `0x7714` may not be below `0x14`'s gas for the 7,251-byte input plus the keccak of the key: 112,558 on the first entry of `ostiaMlDsa` (112,600 is set there), and 57,265 on the prices of the release (56,743 + 6 + 516).
 
 ## Settings
 
@@ -53,6 +53,8 @@ ML-DSA-87 runs through `ostia_mldsa::run` at address `0x14`, which that crate se
 
 At most four entries, strictly increasing in `rev` and in `time`; each entry has exactly these four keys. A block uses the entry with the greatest `time` not above its timestamp; before the first `time`, or with no field, a type `0x06` transaction is not a transaction type: `rules_at` returns `None`. The field needs `ostiaMlDsa` with its `time87` and `base87` (the verifiers run on its settings), and an entry may not start before `ostiaMlDsa.time` or `ostiaMlDsa.time87`. Both engines stop on any `ConfigError`, so they stop alike.
 
+A price list in `ostiaMlDsa` (`ostia_mldsa` prices by block time, `guest/mldsa/README.md`, "Gas by block time") is read beside the field: the new prices, `time87` and rule set 1 all start at the same moment, so the first price entry's `time` and `time87` must equal the first rule set's `time` (`PriceTimeNotRuleSetTime`, `Time87NotRuleSetTime`), and a price list with no rule set is refused (`PricesNeedRuleSet`). The reader takes the schedule (`MlDsaSchedule`, `schedule.rs`) and judges each rule set's verifier gas against the prices in force while it is. `rules_at` is given the settings of the block, `MlDsaSchedule::at(timestamp)`; the engines call it so.
+
 ## Vectors
 
 | File | What |
@@ -60,7 +62,7 @@ At most four entries, strictly increasing in `rev` and in `time`; each entry has
 | `vectors/eip8141-transaction-hash-vectors.json` | The EIP's five hash vectors at the pinned revision, unchanged. SHA-256 `3a5360d7a05b1139e922e84ea5a9d1f4efe0c6f032a3a99df54b395c5316200d`. |
 | `vectors/frames.json` | Transactions and the answers the rules must give: hashes, malformed encodings, static rules, fees, settlement, the whole approval table, scripted frame loops, receipts, the activation rule, the values of the opcodes. |
 | `vectors/claims65.json` | ML-DSA-65 proof frames with real signatures: valid, wrong key hash, short and long proofs, too little gas, another message, the other level's proof, flipped bits, and targets that are not protocol verifiers. |
-| `vectors/claims87.json` | The same cases for ML-DSA-87 at `0x7714` (proof of 7,219 bytes, limit 112,700), with real signatures. |
+| `vectors/claims87.json` | The same cases for ML-DSA-87 at `0x7714` (proof of 7,219 bytes), with real signatures. |
 
 `src/bin/frames-vectors.rs` writes the last three. Every expected value is worked out there from its own RLP writer and plain arithmetic, not by calling the crate:
 

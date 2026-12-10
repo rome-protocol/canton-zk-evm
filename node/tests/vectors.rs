@@ -62,9 +62,19 @@ fn the_vector_files_receipts_are_the_bytes_of_the_nodes_receipt() {
     }
 }
 
-/// The claims of one file through the handler. The vectors' sender has no code.
+/// The factory of a vector file's own settings (its prices and its verifier gas), with the first rule set at `T`.
+fn factory_of(settings: &Value) -> ostia_node::FrameEvmFactory {
+    let get = |k: &str| settings[k].as_u64().unwrap();
+    let mldsa = ostia_mldsa::Settings { time: 0, base44: get("base44"), base65: get("base65"), per_word: get("perWord"), l87: Some(ostia_mldsa::Level87 { time87: 0, base87: get("base87") }) };
+    let mut entries = [ostia_frames::RuleEntry { rev: 0, time: 0, mldsa65_gas: 0, mldsa87_gas: 0 }; ostia_frames::MAX_RULE_SETS];
+    entries[0] = ostia_frames::RuleEntry { rev: 1, time: T, mldsa65_gas: get("mldsa65Gas"), mldsa87_gas: get("mldsa87Gas") };
+    ostia_node::FrameEvmFactory::new(Some(mldsa)).with_frames(Some(ostia_frames::Settings { len: 1, entries }))
+}
+
+/// The claims of one file through the handler, under the settings the file was made for. The vectors' sender has no code.
 fn replay_claims(text: &str, at_least: usize) {
     let claims = doc(text);
+    let factory = factory_of(&claims["settings"]);
     let rows = claims["claims"].as_array().unwrap();
     assert!(rows.len() >= at_least);
     for row in rows {
@@ -72,7 +82,7 @@ fn replay_claims(text: &str, at_least: usize) {
         let tx = FrameTransaction::from_envelope_bytes(Bytes::from(unhex(row["tx"].as_str().unwrap()))).unwrap();
         // The sender is at the transaction's own nonce: the start check comes before any frame, and the claim is what is under test.
         let sender = AccountInfo { balance: alloy_primitives::U256::from(1_000_000_000_000_000_000u128), nonce: tx.with_fields(|t| t.nonce), ..Default::default() };
-        let mut evm = evm_at(T, &[(SENDER, sender), (COINBASE, eoa(0))]);
+        let mut evm = evm_at_with(&factory, T, &[(SENDER, sender), (COINBASE, eoa(0))]);
         assert_eq!(tx.sig_hash(), B256::from_slice(&unhex(row["sigHash"].as_str().unwrap())), "{name}");
         let err = evm
             .transact(&alloy_consensus::transaction::Recovered::new_unchecked(ostia_node::exec::OstiaEnvelope::Frame(tx), SENDER))

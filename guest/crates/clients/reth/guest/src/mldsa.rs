@@ -158,7 +158,81 @@ mod tests {
         assert!(call(ADDR_MLDSA87, &S, &[], u64::MAX, 0).is_ok());
     }
 
+    use ostia_frames::{MlDsaSchedule, PriceEntry};
+
+    /// The first entry S (0x12 and 0x13 from T, 0x14 from T87) and new prices from T87, the moment of the release.
+    fn schedule() -> MlDsaSchedule {
+        MlDsaSchedule::new(S, &[PriceEntry { time: T87, base44: 24_000, base65: 37_400, base87: 56_800, per_word: 6 }]).unwrap()
+    }
+
+    /// A transaction straight to the precompile at `addr` with `len` zero bytes, at block time `time` of the factory's schedule: its gas is the intrinsic gas
+    /// (21,000 and 4 for each zero byte) and the precompile's.
+    fn gas_of_a_transaction_to(f: &OstiaGuestFactory, addr: u8, len: usize, time: u64) -> u64 {
+        use revm::context::TxEnv;
+        use revm::primitives::TxKind;
+        let mut evm = f.create_evm(EmptyDB::default(), env_at(U256::from(time)));
+        let tx = TxEnv { chain_id: Some(770101), gas_limit: 8_000_000, kind: TxKind::Call(Address::with_last_byte(addr)), data: vec![0u8; len].into(), ..Default::default() };
+        let out = evm.transact_raw(tx).expect("the transaction is valid").result;
+        assert!(out.is_success(), "{addr:#x} at {time}: {out:?}");
+        out.gas_used()
+    }
+
+    /// What a transaction to the precompile with `len` zero bytes is charged: the intrinsic gas and the precompile's, or the calldata floor (10 gas for each zero byte, EIP-7623) if that is higher.
+    fn charged(price: u64, len: usize) -> u64 {
+        (21_000 + 4 * len as u64 + price).max(21_000 + 10 * len as u64)
+    }
+
+    #[test]
+    fn each_block_is_priced_by_the_entry_of_its_time() {
+        let f = OstiaGuestFactory::from_schedule(Some(schedule()));
+        for addr in [ADDR_MLDSA44, ADDR_MLDSA65, ADDR_MLDSA87] {
+            let fixed = ostia_mldsa::sizes(addr).map(|(pk, sig)| pk + sig).unwrap();
+            for message in [0usize, 1, 32, 33, 1024] {
+                let len = fixed + message;
+                for time in [T, T + 1, T87 - 1, T87, T87 + 1, u64::MAX] {
+                    if !ostia_mldsa::serves(addr, Some(&S), time) {
+                        continue;
+                    }
+                    let want = ostia_mldsa::gas(addr, &schedule().at(time), len);
+                    assert_eq!(gas_of_a_transaction_to(&f, addr, len, time), charged(want, len), "{addr:#x}, {message} message bytes, at {time}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_old_prices_before_the_release_and_the_new_ones_from_it() {
+        let f = OstiaGuestFactory::from_schedule(Some(schedule()));
+        let len = 5261 + 32;
+        let at = |time| gas_of_a_transaction_to(&f, ADDR_MLDSA65, len, time) - 21_000 - 4 * len as u64; // above the floor at this length
+        assert_eq!(at(T), 65_720 + 42);
+        assert_eq!(at(T87 - 1), 65_720 + 42);
+        assert_eq!(at(T87), 37_400 + 6);
+        // 0x14 starts with the new prices, at the release.
+        assert_eq!(gas_of_a_transaction_to(&f, ADDR_MLDSA87, 7219 + 32, T87) - 21_000 - 4 * (7219 + 32), 56_800 + 6);
+        assert!(!present_at(&f, T87 - 1).2);
+    }
+
+    fn present_at(f: &OstiaGuestFactory, time: u64) -> (bool, bool, bool, bool) {
+        present(f, U256::from(time))
+    }
+
+    #[test]
+    fn a_factory_made_from_one_entry_is_the_factory_of_those_settings() {
+        // `new` is the one-entry schedule: the same EVM at every time.
+        let a = OstiaGuestFactory::new(Some(S));
+        let b = OstiaGuestFactory::from_schedule(Some(MlDsaSchedule::single(S)));
+        for time in [0, T - 1, T, T87, u64::MAX] {
+            assert_eq!(present(&a, U256::from(time)), present(&b, U256::from(time)));
+            if time >= T {
+                let len = 5261 + 33;
+                assert_eq!(gas_of_a_transaction_to(&a, ADDR_MLDSA65, len, time), gas_of_a_transaction_to(&b, ADDR_MLDSA65, len, time));
+            }
+        }
+    }
+
     const VECTORS: &str = include_str!("../../../../../mldsa/vectors/mldsa.json");
+    const PRICES: &str = include_str!("../../../../../mldsa/vectors/mldsa-prices.json");
     const PINS: &str = include_str!("../../../../../../PINS");
 
     fn pinned(key: &str) -> &'static str {
@@ -197,6 +271,68 @@ mod tests {
             assert_eq!(oog, PrecompileOutput::halt(PrecompileHalt::OutOfGas, 3), "vector {i}");
         }
         assert!(valid > 10, "the file holds valid signatures: the check is not a stand-in");
+    }
+
+    /// The vectors of a vector file: address, input, word, gas.
+    fn vectors_of(text: &str) -> Vec<(u8, Vec<u8>, Vec<u8>, u64)> {
+        let doc: serde_json::Value = serde_json::from_str(text).unwrap();
+        doc["vectors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| {
+                let addr = u8::from_str_radix(v["addr"].as_str().unwrap().trim_start_matches("0x"), 16).unwrap();
+                let hex = |k: &str| alloy_primitives::hex::decode(v[k].as_str().unwrap()).unwrap();
+                (addr, hex("input"), hex("output"), v["gas"].as_u64().unwrap())
+            })
+            .collect()
+    }
+
+    fn prices_of(text: &str) -> PriceEntry {
+        let doc: serde_json::Value = serde_json::from_str(text).unwrap();
+        let get = |k: &str| doc["settings"][k].as_u64().unwrap();
+        PriceEntry { time: 0, base44: get("base44"), base65: get("base65"), base87: get("base87"), per_word: get("perWord") }
+    }
+
+    /// The release's time in the schedule of the next test.
+    const RELEASE: u64 = T87 + 1_000;
+
+    /// The schedule of the two vector files: the first entry is `mldsa.json`'s settings (0x12 and 0x13 from `T`, 0x14 from `T87`, both before the release), the price entry at
+    /// `RELEASE` is `mldsa-prices.json`'s.
+    fn file_schedule() -> MlDsaSchedule {
+        let old = prices_of(VECTORS);
+        let base = Settings { time: T, base44: old.base44, base65: old.base65, per_word: old.per_word, l87: Some(Level87 { time87: T87, base87: old.base87 }) };
+        MlDsaSchedule::new(base, &[PriceEntry { time: RELEASE, ..prices_of(PRICES) }]).unwrap()
+    }
+
+    // The price change through the adapter: the schedule's first entry is `mldsa.json`'s settings and its entry at the release is `mldsa-prices.json`'s. Every vector of
+    // `mldsa.json` just before the release gives its word and its (old) gas, every vector of `mldsa-prices.json` at the release, just after it and at `u64::MAX` gives its
+    // word and its (new) gas, and one gas less halts out of gas: through the call the precompile makes, and (for the gas) through the factory's EVM.
+    #[test]
+    fn the_vector_files_replay_across_the_price_change() {
+        let schedule = file_schedule();
+        let f = OstiaGuestFactory::from_schedule(Some(schedule));
+        let (old, new) = (vectors_of(VECTORS), vectors_of(PRICES));
+        assert!(old.len() > 60 && old.len() == new.len());
+        assert!(old.iter().zip(&new).all(|(o, n)| o.0 == n.0 && o.1 == n.1 && o.2 == n.2), "the same inputs and words");
+        assert!(old.iter().zip(&new).any(|(o, n)| o.3 > n.3), "the price falls");
+        let replay = |vectors: &[(u8, Vec<u8>, Vec<u8>, u64)], time: u64, through_the_evm: bool| {
+            let s = schedule.at(time);
+            for (i, (addr, input, want, gas)) in vectors.iter().enumerate() {
+                assert!(ostia_mldsa::serves(*addr, Some(&s), time), "{addr:#x} is served at {time}");
+                let ok = call(*addr, &s, input, *gas, 3).unwrap();
+                assert_eq!(ok, PrecompileOutput::new(*gas, Bytes::from(want.clone()), 3), "vector {i} at {time}");
+                let oog = call(*addr, &s, input, gas - 1, 3).unwrap();
+                assert_eq!(oog, PrecompileOutput::halt(PrecompileHalt::OutOfGas, 3), "vector {i} at {time}");
+                if through_the_evm {
+                    assert_eq!(gas_of_a_transaction_to(&f, *addr, input.len(), time), charged(*gas, input.len()), "vector {i} at {time}: a transaction to {addr:#x}");
+                }
+            }
+        };
+        replay(&old, RELEASE - 1, true);
+        replay(&new, RELEASE, true);
+        replay(&new, RELEASE + 1, false);
+        replay(&new, u64::MAX, true);
     }
 
     const EDGES: &str = include_str!("../../../../../mldsa/vectors/mldsa-edges.json");

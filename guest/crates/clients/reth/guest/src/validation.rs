@@ -47,9 +47,9 @@ pub fn validate_block_stateless_for(
 ) -> Result<B256, StatelessValidationError> {
     // canton-zk-evm change: the EVM factory adds the ML-DSA precompiles from the chain config's time, and frame transactions
     // from the time of its first `ostiaFrames` rule set (see README.md).
-    let settings = cze_rules::mldsa_settings(config).expect("The chain config's ostiaMlDsa is not valid");
+    let settings = cze_rules::mldsa_schedule(config).expect("The chain config's ostiaMlDsa is not valid");
     let frames = cze_rules::frames_settings(config).expect("The chain config's ostiaFrames is not valid");
-    let evm_config = OstiaEvmConfig::new(chain_spec.clone(), OstiaGuestFactory::new(settings).with_frames(frames));
+    let evm_config = OstiaEvmConfig::new(chain_spec.clone(), OstiaGuestFactory::from_schedule(settings).with_frames(frames));
 
     // Perform stateless validation
     let out = stateless_validation_recovered_with_trie::<SparseState, _, _>(recovered_block, witness, chain_spec, evm_config)?;
