@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
 //! The ML-DSA price schedule: the settings of a block by its timestamp, the list in `ostiaMlDsa`, and its rules against `ostiaFrames`.
-mod common;
-use common::*;
 use ostia_frames::*;
 use ostia_mldsa::{Level87, Settings};
 
@@ -50,8 +48,19 @@ fn the_prices_change_at_their_time_and_nothing_else_does() {
     }
     for t in [1000, 1001, u64::MAX] {
         let at = s.at(t);
-        assert_eq!((at.base44, at.base65, at.per_word), (24_000, 37_400, 6), "time {t}");
-        assert_eq!(at.l87, Some(Level87 { time87: 1000, base87: 56_800 }), "time {t}");
+        assert_eq!(
+            (at.base44, at.base65, at.per_word),
+            (24_000, 37_400, 6),
+            "time {t}"
+        );
+        assert_eq!(
+            at.l87,
+            Some(Level87 {
+                time87: 1000,
+                base87: 56_800
+            }),
+            "time {t}"
+        );
         // The moments at which the addresses start to exist are the first entry's.
         assert_eq!(at.time, 100);
         for addr in [0x12, 0x13, 0x14] {
@@ -68,10 +77,29 @@ fn the_prices_change_at_their_time_and_nothing_else_does() {
 fn gas_before_and_from_the_time() {
     let s = MlDsaSchedule::new(base(), &[new_prices(1000)]).unwrap();
     // (address, fixed part, message bytes) at the old and the new price
-    for (addr, fixed, old, new) in [(0x12u8, 3732usize, 39_168u64, 24_000u64), (0x13, 5261, 65_720, 37_400), (0x14, 7219, 112_000, 56_800)] {
-        for (msg, words) in [(0usize, 0u64), (1, 1), (32, 1), (33, 2), (1024, 32), (102_400, 3200)] {
-            assert_eq!(ostia_mldsa::gas(addr, &s.at(999), fixed + msg), old + 42 * words, "{addr:#x} {msg} before");
-            assert_eq!(ostia_mldsa::gas(addr, &s.at(1000), fixed + msg), new + 6 * words, "{addr:#x} {msg} from");
+    for (addr, fixed, old, new) in [
+        (0x12u8, 3732usize, 39_168u64, 24_000u64),
+        (0x13, 5261, 65_720, 37_400),
+        (0x14, 7219, 112_000, 56_800),
+    ] {
+        for (msg, words) in [
+            (0usize, 0u64),
+            (1, 1),
+            (32, 1),
+            (33, 2),
+            (1024, 32),
+            (102_400, 3200),
+        ] {
+            assert_eq!(
+                ostia_mldsa::gas(addr, &s.at(999), fixed + msg),
+                old + 42 * words,
+                "{addr:#x} {msg} before"
+            );
+            assert_eq!(
+                ostia_mldsa::gas(addr, &s.at(1000), fixed + msg),
+                new + 6 * words,
+                "{addr:#x} {msg} from"
+            );
         }
     }
 }
@@ -107,12 +135,23 @@ fn the_list_is_checked() {
         Err(ScheduleError::TimeNotIncreasing)
     );
     assert!(MlDsaSchedule::new(base(), &[new_prices(101)]).is_ok());
-    let five: Vec<PriceEntry> = (0..MAX_PRICE_ENTRIES as u64 + 1).map(|i| new_prices(1000 + i)).collect();
-    assert_eq!(MlDsaSchedule::new(base(), &five), Err(ScheduleError::TooManyPrices));
+    let five: Vec<PriceEntry> = (0..MAX_PRICE_ENTRIES as u64 + 1)
+        .map(|i| new_prices(1000 + i))
+        .collect();
+    assert_eq!(
+        MlDsaSchedule::new(base(), &five),
+        Err(ScheduleError::TooManyPrices)
+    );
     assert!(MlDsaSchedule::new(base(), &five[..MAX_PRICE_ENTRIES]).is_ok());
     // The entries carry a price of ML-DSA-87: a chain without it has no list.
-    let no87 = Settings { l87: None, ..base() };
-    assert_eq!(MlDsaSchedule::new(no87, &[new_prices(1000)]), Err(ScheduleError::Needs87));
+    let no87 = Settings {
+        l87: None,
+        ..base()
+    };
+    assert_eq!(
+        MlDsaSchedule::new(no87, &[new_prices(1000)]),
+        Err(ScheduleError::Needs87)
+    );
     assert!(MlDsaSchedule::new(no87, &[]).is_ok());
 }
 
@@ -165,23 +204,31 @@ mod config {
         assert_eq!(read(&json!({})), Ok(None));
         assert_eq!(
             read(&json!(5)),
-            Err(ScheduleConfigError::Base(ostia_mldsa::ConfigError::NotAConfig))
+            Err(ScheduleConfigError::Base(
+                ostia_mldsa::ConfigError::NotAConfig
+            ))
         );
         assert_eq!(
             read(&json!({"ostiaMlDsa": 5})),
-            Err(ScheduleConfigError::Base(ostia_mldsa::ConfigError::NotAnObject))
+            Err(ScheduleConfigError::Base(
+                ostia_mldsa::ConfigError::NotAnObject
+            ))
         );
         let mut v = with_prices(json!([price(1000)]));
         v["ostiaMlDsa"].as_object_mut().unwrap().remove("base65");
         assert_eq!(
             read(&v),
-            Err(ScheduleConfigError::Base(ostia_mldsa::ConfigError::MissingKey("base65")))
+            Err(ScheduleConfigError::Base(
+                ostia_mldsa::ConfigError::MissingKey("base65")
+            ))
         );
         let mut v = with_prices(json!([price(1000)]));
         v["ostiaMlDsa"]["extra"] = json!(1);
         assert_eq!(
             read(&v),
-            Err(ScheduleConfigError::Base(ostia_mldsa::ConfigError::UnknownKey))
+            Err(ScheduleConfigError::Base(
+                ostia_mldsa::ConfigError::UnknownKey
+            ))
         );
     }
 
@@ -215,29 +262,48 @@ mod config {
                 "base87" => "base87",
                 _ => "perWord",
             };
-            assert_eq!(read(&with_prices(json!([p]))), Err(ScheduleConfigError::PriceMissingKey(want)));
+            assert_eq!(
+                read(&with_prices(json!([p]))),
+                Err(ScheduleConfigError::PriceMissingKey(want))
+            );
         }
         let mut p = price(1000);
         p["extra"] = json!(1);
-        assert_eq!(read(&with_prices(json!([p]))), Err(ScheduleConfigError::PriceUnknownKey));
+        assert_eq!(
+            read(&with_prices(json!([p]))),
+            Err(ScheduleConfigError::PriceUnknownKey)
+        );
         for bad in [json!("1"), json!(-1), json!(1.5), json!(null)] {
             let mut p = price(1000);
             p["base65"] = bad;
-            assert_eq!(read(&with_prices(json!([p]))), Err(ScheduleConfigError::PriceBadValue("base65")));
+            assert_eq!(
+                read(&with_prices(json!([p]))),
+                Err(ScheduleConfigError::PriceBadValue("base65"))
+            );
         }
-        assert_eq!(read(&with_prices(json!({}))), Err(ScheduleConfigError::PricesNotAnArray));
-        assert_eq!(read(&with_prices(json!([5]))), Err(ScheduleConfigError::PriceNotAnObject));
+        assert_eq!(
+            read(&with_prices(json!({}))),
+            Err(ScheduleConfigError::PricesNotAnArray)
+        );
+        assert_eq!(
+            read(&with_prices(json!([5]))),
+            Err(ScheduleConfigError::PriceNotAnObject)
+        );
     }
 
     #[test]
     fn the_list_is_checked_as_a_whole() {
         assert_eq!(
             read(&with_prices(json!([price(1000), price(1000)]))),
-            Err(ScheduleConfigError::Schedule(ScheduleError::TimeNotIncreasing))
+            Err(ScheduleConfigError::Schedule(
+                ScheduleError::TimeNotIncreasing
+            ))
         );
         assert_eq!(
             read(&with_prices(json!([price(100)]))),
-            Err(ScheduleConfigError::Schedule(ScheduleError::TimeNotIncreasing))
+            Err(ScheduleConfigError::Schedule(
+                ScheduleError::TimeNotIncreasing
+            ))
         );
         let five = json!([price(1), price(2), price(3), price(4), price(5)]);
         assert_eq!(
@@ -248,13 +314,23 @@ mod config {
         let o = v["ostiaMlDsa"].as_object_mut().unwrap();
         o.remove("time87");
         o.remove("base87");
-        assert_eq!(read(&v), Err(ScheduleConfigError::Schedule(ScheduleError::Needs87)));
+        assert_eq!(
+            read(&v),
+            Err(ScheduleConfigError::Schedule(ScheduleError::Needs87))
+        );
     }
 
     #[test]
     fn from_a_genesis_file() {
         let g = json!({"config": with_prices(json!([price(1000)]))});
-        assert_eq!(mldsa_schedule_from_genesis(&g.to_string()).unwrap().unwrap().prices().len(), 1);
+        assert_eq!(
+            mldsa_schedule_from_genesis(&g.to_string())
+                .unwrap()
+                .unwrap()
+                .prices()
+                .len(),
+            1
+        );
         assert!(mldsa_schedule_from_genesis("nope").is_err());
         assert!(mldsa_schedule_from_genesis("{}").is_err());
         assert_eq!(mldsa_schedule_from_genesis(r#"{"config":{}}"#), Ok(None));
@@ -266,7 +342,9 @@ mod config {
     }
 
     fn release(mldsa: Value, frames: Option<Value>) -> Result<Option<Settings_>, ConfigError> {
-        let m = mldsa_schedule_from_config(&json!({ "ostiaMlDsa": mldsa })).unwrap().unwrap();
+        let m = mldsa_schedule_from_config(&json!({ "ostiaMlDsa": mldsa }))
+            .unwrap()
+            .unwrap();
         let mut c = json!({});
         if let Some(f) = frames {
             c["ostiaFrames"] = f;
@@ -306,8 +384,14 @@ mod config {
             Err(ConfigError::Time87NotRuleSetTime)
         );
         // A price list with no rule set.
-        assert_eq!(release(mldsa_at_release(), None), Err(ConfigError::PricesNeedRuleSet));
-        assert_eq!(release(mldsa_at_release(), Some(json!([]))), Err(ConfigError::PricesNeedRuleSet));
+        assert_eq!(
+            release(mldsa_at_release(), None),
+            Err(ConfigError::PricesNeedRuleSet)
+        );
+        assert_eq!(
+            release(mldsa_at_release(), Some(json!([]))),
+            Err(ConfigError::PricesNeedRuleSet)
+        );
         // No list: the check does not apply, as before.
         assert!(release(field(), Some(frames(1000, 66_200, 112_600))).is_ok());
         assert_eq!(release(field(), None), Ok(None));
@@ -316,9 +400,9 @@ mod config {
     #[test]
     fn the_verifier_gas_is_judged_against_the_prices_in_force() {
         // At 1000 the prices are the new ones: 0x13 for the 5,293-byte input costs 37,400 + 6, and the key's hash 30 + 6 * 61 = 396, so 37,802.
-        assert!(release(mldsa_at_release(), Some(frames(1000, 37_802, 57_100))).is_ok());
+        assert!(release(mldsa_at_release(), Some(frames(1000, 37_802, 57_322))).is_ok());
         assert_eq!(
-            release(mldsa_at_release(), Some(frames(1000, 37_801, 57_100))),
+            release(mldsa_at_release(), Some(frames(1000, 37_801, 57_322))),
             Err(ConfigError::Mldsa65GasBelowCost)
         );
         // 0x14: 56,800 + 6, and the key's hash 30 + 6 * 81 = 516, so 57,322.

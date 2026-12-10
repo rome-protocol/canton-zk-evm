@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
-//! Writes vectors/mldsa.json to stdout: signed valid, invalid and malformed inputs for 0x12, 0x13 and
+//! Writes vectors/mldsa.json (no argument) or vectors/mldsa-prices.json (`prices`) to stdout: signed valid, invalid and malformed inputs for 0x12, 0x13 and
 //! 0x14 from a fixed public seed, with the expected output and gas worked out here from the
 //! construction and the settings, not by calling the crate. CI makes the file again and fails on
-//! any difference. `cargo run --release --features vectors --bin mldsa-vectors > vectors/mldsa.json`
+//! any difference. The two files hold the same inputs and answers, and the gas of each price list (the first entry of `ostiaMlDsa`, and the prices from the release).
+//! `cargo run --release --features vectors --bin mldsa-vectors > vectors/mldsa.json`
+//! `cargo run --release --features vectors --bin mldsa-vectors -- prices > vectors/mldsa-prices.json`
 use libcrux_ml_dsa::{ml_dsa_44, ml_dsa_65, ml_dsa_87};
 use std::fmt::Write;
 
@@ -13,6 +15,31 @@ const BASE44: u64 = 39_168;
 const BASE65: u64 = 65_720;
 const BASE87: u64 = 112_000;
 const PER_WORD: u64 = 42;
+/// The prices from the release (README, "Gas by block time").
+const NEW_BASE44: u64 = 23_891;
+const NEW_BASE65: u64 = 37_262;
+const NEW_BASE87: u64 = 56_708;
+const NEW_PER_WORD: u64 = 6;
+
+/// The price list the file is made for.
+struct Prices {
+    base44: u64,
+    base65: u64,
+    base87: u64,
+    per_word: u64,
+}
+const FIRST: Prices = Prices {
+    base44: BASE44,
+    base65: BASE65,
+    base87: BASE87,
+    per_word: PER_WORD,
+};
+const RELEASE: Prices = Prices {
+    base44: NEW_BASE44,
+    base65: NEW_BASE65,
+    base87: NEW_BASE87,
+    per_word: NEW_PER_WORD,
+};
 
 struct Rng(u64);
 impl Rng {
@@ -46,26 +73,22 @@ struct Level {
     addr: u8,
     pk_len: usize,
     sig_len: usize,
-    base: u64,
 }
 const L44: Level = Level {
     addr: 0x12,
     pk_len: 1312,
     sig_len: 2420,
-    base: BASE44,
 };
 const L65: Level = Level {
     addr: 0x13,
     pk_len: 1952,
     sig_len: 3309,
-    base: BASE65,
 };
 
 const L87: Level = Level {
     addr: 0x14,
     pk_len: 2592,
     sig_len: 4627,
-    base: BASE87,
 };
 
 #[allow(clippy::large_enum_variant)]
@@ -133,12 +156,17 @@ fn hex(b: &[u8]) -> String {
     s
 }
 
-struct Out(Vec<String>);
+struct Out(Vec<String>, &'static Prices);
 impl Out {
     /// `valid`: the expected word is 1. Gas worked out from the construction.
     fn push(&mut self, l: &Level, input: &[u8], valid: bool) {
         let msg = input.len().saturating_sub(l.pk_len + l.sig_len) as u64;
-        let gas = l.base + PER_WORD * msg.div_ceil(32);
+        let base = match l.addr {
+            0x12 => self.1.base44,
+            0x13 => self.1.base65,
+            _ => self.1.base87,
+        };
+        let gas = base + self.1.per_word * msg.div_ceil(32);
         let mut word = [0u8; 32];
         word[31] = u8::from(valid);
         self.0.push(format!(
@@ -157,7 +185,12 @@ fn cat(pk: &[u8], sig: &[u8], msg: &[u8]) -> Vec<u8> {
 
 fn main() {
     let mut rng = Rng(SEED);
-    let mut out = Out(Vec::new());
+    let prices = match std::env::args().nth(1).as_deref() {
+        None => &FIRST,
+        Some("prices") => &RELEASE,
+        Some(_) => panic!("usage: mldsa-vectors [prices]"),
+    };
+    let mut out = Out(Vec::new(), prices);
     // Level 44 first, then 65, then 87; each keeps one valid input to give to the other levels' addresses.
     let levels = [&L44, &L65, &L87];
     let mut cross: Vec<Vec<u8>> = Vec::new();
@@ -222,7 +255,8 @@ fn main() {
 
     println!("{{");
     println!(
-        "  \"settings\": {{\"base44\": {BASE44}, \"base65\": {BASE65}, \"base87\": {BASE87}, \"perWord\": {PER_WORD}}},"
+        "  \"settings\": {{\"base44\": {}, \"base65\": {}, \"base87\": {}, \"perWord\": {}}},",
+        prices.base44, prices.base65, prices.base87, prices.per_word
     );
     println!("  \"vectors\": [");
     println!("{}", out.0.join(",\n"));

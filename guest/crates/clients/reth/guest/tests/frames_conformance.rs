@@ -34,14 +34,22 @@ pub fn to_state(w: &World) -> State {
 }
 
 /// The chain config the fixture's network needs: the guest's, with the fixture's chain id, the ML-DSA settings (`0x12` and `0x13` from time 0, and
-/// `0x14` from `time87`, which is the fixture's time: `0x14` comes with the first rule set) and the first frame rule set at the fixture's time.
+/// `0x14` from `time87`, which is the fixture's time: `0x14` comes with the first rule set) and the first frame rule set at the fixture's time. The prices of the
+/// release (the fixtures' fork) apply from that time: a network whose release is at time 0 has them from the start, and one with a transition (the fork's time)
+/// has the first entry's prices before it and the price list's entry from it.
 pub fn config_for(chain_id: u64, frames: u64) -> alloy_genesis::ChainConfig {
     let mut c = block::chain_config(frames);
     c.chain_id = chain_id;
-    c.extra_fields.insert(
-        "ostiaMlDsa".into(),
-        serde_json::json!({ "time": 0, "base44": 39168, "base65": 65720, "perWord": 42, "time87": frames, "base87": 112000 }),
-    );
+    let mldsa = if frames == 0 {
+        serde_json::json!({ "time": 0, "base44": 23891, "base65": 37262, "perWord": 6, "time87": 0, "base87": 56708 })
+    } else {
+        serde_json::json!({
+            "time": 0, "base44": 39168, "base65": 65720, "perWord": 42, "time87": frames, "base87": 112000,
+            "prices": [{ "time": frames, "base44": 23891, "base65": 37262, "base87": 56708, "perWord": 6 }]
+        })
+    };
+    c.extra_fields.insert("ostiaMlDsa".into(), mldsa);
+    c.extra_fields.insert("ostiaFrames".into(), serde_json::json!([{ "rev": 1, "time": frames, "mldsa65Gas": 37700, "mldsa87Gas": 57300 }]));
     c
 }
 

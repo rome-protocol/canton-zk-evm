@@ -35,24 +35,31 @@ use reth_evm_ethereum::EthBlockExecutionCtx;
 const KECCAK_EMPTY: B256 = alloy_primitives::b256!("c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470");
 
 fn mldsa_settings() -> ostia_mldsa::Settings {
-    mldsa_settings_at(0)
+    mldsa_schedule_at(0).at(0)
 }
 
-/// The ML-DSA settings of a fixture's network: `0x12` and `0x13` from time 0, and `0x14` from `time87`, which is the time of the first rule set (0x14 is part
-/// of that release: before it, a call to `0x14` is a call to an account with no code).
-fn mldsa_settings_at(time87: u64) -> ostia_mldsa::Settings {
-    ostia_mldsa::Settings { time: 0, base44: 39_168, base65: 65_720, per_word: 42, l87: Some(ostia_mldsa::Level87 { time87, base87: 112_000 }) }
+/// The ML-DSA schedule of a fixture's network: `0x12` and `0x13` from time 0, and `0x14` from `time87`, which is the time of the first rule set (0x14 is part
+/// of that release: before it, a call to `0x14` is a call to an account with no code). The prices of the release (the fixtures' fork) apply from that time: a network
+/// whose release is at time 0 has them from the start, and a network with a transition (the fork's time) has the first entry's prices before it.
+fn mldsa_schedule_at(time87: u64) -> ostia_frames::MlDsaSchedule {
+    let release = ostia_frames::PriceEntry { time: time87, base44: 23_891, base65: 37_262, base87: 56_708, per_word: 6 };
+    if time87 == 0 {
+        let s = ostia_mldsa::Settings { time: 0, base44: release.base44, base65: release.base65, per_word: release.per_word, l87: Some(ostia_mldsa::Level87 { time87, base87: release.base87 }) };
+        return ostia_frames::MlDsaSchedule::single(s);
+    }
+    let first = ostia_mldsa::Settings { time: 0, base44: 39_168, base65: 65_720, per_word: 42, l87: Some(ostia_mldsa::Level87 { time87, base87: 112_000 }) };
+    ostia_frames::MlDsaSchedule::new(first, &[release]).expect("the schedule of the fixture network")
 }
 
 fn frame_settings(time: u64) -> ostia_frames::Settings {
     let mut entries = [ostia_frames::RuleEntry { rev: 0, time: 0, mldsa65_gas: 0, mldsa87_gas: 0 }; ostia_frames::MAX_RULE_SETS];
-    entries[0] = ostia_frames::RuleEntry { rev: 1, time, mldsa65_gas: 66_200, mldsa87_gas: 112_600 };
+    entries[0] = ostia_frames::RuleEntry { rev: 1, time, mldsa65_gas: 37_700, mldsa87_gas: 57_300 };
     ostia_frames::Settings { len: 1, entries }
 }
 
 fn config_for(chain_id: u64, frames: u64) -> OstiaEvmConfig {
     let spec = ChainSpecBuilder::mainnet().chain(Chain::from_id(chain_id)).osaka_activated().build();
-    let factory = FrameEvmFactory::new(Some(mldsa_settings_at(frames))).with_frames(Some(frame_settings(frames)));
+    let factory = FrameEvmFactory::from_schedule(Some(mldsa_schedule_at(frames))).with_frames(Some(frame_settings(frames)));
     OstiaEvmConfig::new(Arc::new(spec), factory)
 }
 

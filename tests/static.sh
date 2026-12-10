@@ -85,7 +85,7 @@ done
 [[ ${FOLD_LEAN_VECTORS_SHA256:-} =~ ^[0-9a-f]{64}$ ]] || fail "FOLD_LEAN_VECTORS_SHA256 is missing from PINS or is not a SHA-256"
 [ "$(sha256sum "$ROOT/fold/vectors/acc-lean.json" | cut -d' ' -f1)" = "$FOLD_LEAN_VECTORS_SHA256" ] || fail "fold/vectors/acc-lean.json is not the pinned FOLD_LEAN_VECTORS_SHA256: make it again with formal/OstiaFold/Vectors.lean (formal/README.md)"
 # The two vector files that the node and the guest adapters replay: each is the file PINS records.
-for pair in MLDSA_VECTORS_SHA256:mldsa.json MLDSA_EDGES_SHA256:mldsa-edges.json; do
+for pair in MLDSA_VECTORS_SHA256:mldsa.json MLDSA_PRICES_VECTORS_SHA256:mldsa-prices.json MLDSA_EDGES_SHA256:mldsa-edges.json; do
   var=${pair%%:*}; f=$ROOT/guest/mldsa/vectors/${pair##*:}
   [[ ${!var:-} =~ ^[0-9a-f]{64}$ ]] || fail "$var is missing from PINS or is not a SHA-256"
   [ "$(sha256sum "$f" | cut -d' ' -f1)" = "${!var}" ] || fail "guest/mldsa/vectors/${pair##*:} is not the file PINS records ($var)"

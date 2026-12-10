@@ -55,6 +55,7 @@ jobs:
         run: |
           set -a; . ../../../../PINS; set +a
           echo "$MLDSA_VECTORS_SHA256  ../../../mldsa/vectors/mldsa.json" | sha256sum -c -
+          echo "$MLDSA_PRICES_VECTORS_SHA256  ../../../mldsa/vectors/mldsa-prices.json" | sha256sum -c -
           echo "$MLDSA_EDGES_SHA256  ../../../mldsa/vectors/mldsa-edges.json" | sha256sum -c -
 
   # Every case of the port's fixtures (tests/frames/eels), replayed in the guest, with none skipped. Nothing to do until the fixtures are in the repository.

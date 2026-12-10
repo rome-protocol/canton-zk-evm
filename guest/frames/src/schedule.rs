@@ -149,11 +149,9 @@ mod parse {
     ) -> Result<Option<MlDsaSchedule>, ScheduleConfigError> {
         let genesis: Value = serde_json::from_str(genesis_json)
             .map_err(|_| ScheduleConfigError::Base(ostia_mldsa::ConfigError::NotAConfig))?;
-        mldsa_schedule_from_config(
-            genesis
-                .get("config")
-                .ok_or(ScheduleConfigError::Base(ostia_mldsa::ConfigError::NotAConfig))?,
-        )
+        mldsa_schedule_from_config(genesis.get("config").ok_or(ScheduleConfigError::Base(
+            ostia_mldsa::ConfigError::NotAConfig,
+        ))?)
     }
 
     /// The schedule in a chain config object: `Ok(None)` when it has no `ostiaMlDsa`. The keys other than `prices` are read by the ML-DSA crate's own
