@@ -107,9 +107,10 @@ fn an_output_path_that_cannot_be_written_ends_with_the_setup_code() {
     let dir = Dir::new("unwritable");
     let (block, genesis) = block_and_genesis();
     let (block, witness, genesis) = (dir.file("block", &hex_of(&block)), dir.file("witness.json", WITNESS), dir.file("genesis.json", &genesis));
-    let no_folder = dir.path("no/such/folder/input.bin");
+    // a folder that is a file: nothing can be made under it
+    let no_folder = format!("{block}/input.bin");
     assert_eq!(run(&[&block, &witness, &genesis, &no_folder]).0, SETUP, "the input");
-    let prefix = dir.path("no/such/folder/slices");
+    let prefix = format!("{block}/slices");
     assert_eq!(run(&[&block, &witness, &genesis, &dir.path("input.bin"), &prefix]).0, SETUP, "the slices");
 }
 
