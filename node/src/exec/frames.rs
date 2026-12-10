@@ -111,6 +111,7 @@ pub(crate) fn execute(
     // The context is the handler's to release, on success and on error.
     host.ext_mut().active = None;
     host.ext_mut().tstore_slots.clear();
+    host.ext_mut().validation = None;
     result
 }
 
@@ -141,6 +142,10 @@ fn run(settings: &FrameSettings, host: &mut Evm<'_, OstiaTypes>, tx: &FrameTrans
         let frame = txd.frames()[i];
         match act(host).lp.begin_frame(&txd, i).map_err(rule)? {
             Begin::Skip => {
+                // A frame of the validation prefix that does not run leaves the prefix unapproved.
+                if host.ext().validation.is_some_and(|validation| i < validation.len) {
+                    return Err(HandlerError::external(super::validate::ValidationRule::PrefixFrameFailed(i)));
+                }
                 outcomes.push(FrameOutcome { status: 2, gas_used: 0, logs: Vec::new() });
                 continue;
             }
@@ -168,6 +173,10 @@ fn run(settings: &FrameSettings, host: &mut Evm<'_, OstiaTypes>, tx: &FrameTrans
         let result = if run.ok { FrameResult::Success } else { FrameResult::Failure };
         let end = act(host).lp.end_frame(&txd, i, result, run.gas_used).map_err(rule)?;
         let gas_used = act(host).lp.gas_used(i).unwrap_or(run.gas_used);
+        // A frame of the validation prefix that fails refuses the transaction (EIP-8141, "Validation Trace Rules"); the deploy frame is no exception.
+        if !run.ok && host.ext().validation.is_some() {
+            return Err(HandlerError::external(super::validate::ValidationRule::PrefixFrameFailed(i)));
+        }
         outcomes.push(FrameOutcome { status: run.ok as u8, gas_used, logs: run.logs });
         if run.ok {
             refund_counter = refund_counter.saturating_add(run.refund);
@@ -190,6 +199,34 @@ fn run(settings: &FrameSettings, host: &mut Evm<'_, OstiaTypes>, tx: &FrameTrans
             }
         }
         clear_transient(host);
+
+        // A simulation of the validation prefix ends after its last frame, which must have set the payer with the sender approved: no frame after the prefix runs
+        // (EIP-8141, "Mempool", rules 3, 4 and 7).
+        if run.ok {
+            if let Some(validation) = host.ext().validation {
+                let approval = act(host).lp.approval();
+                if i + 1 < validation.len {
+                    if approval.payer.is_some() {
+                        return Err(HandlerError::external(super::validate::ValidationRule::PayerBeforeLastFrame(i)));
+                    }
+                } else {
+                    let payer = match approval.payer {
+                        Some(payer) if approval.sender_approved => payer,
+                        _ => return Err(HandlerError::external(super::validate::ValidationRule::PrefixDoesNotApprove)),
+                    };
+                    if validation.deploy && host.state_mut().account(&sender)?.is_empty_code_hash() {
+                        return Err(HandlerError::external(super::validate::ValidationRule::DeployInstallsNoCode));
+                    }
+                    return Ok(TxResult::<OstiaTypes> {
+                        status: true,
+                        stop: InstrStop::Stop,
+                        output: Bytes::new(),
+                        ext: FrameTxExt { payer: Address::from(payer), frames: outcomes },
+                        ..TxResult::<OstiaTypes>::default()
+                    });
+                }
+            }
+        }
     }
 
     let (payer, used) = {
@@ -229,6 +266,10 @@ fn clear_transient(host: &mut Evm<'_, OstiaTypes>) {
 
 fn proof_frame(settings: &FrameSettings, host: &mut Evm<'_, OstiaTypes>, txd: &ostia_frames::FrameTx<'_>, i: usize, rules: &Rules, sig_hash: &[u8; 32]) -> HandlerResult<FrameRun> {
     let limit = txd.frames()[i].exec_limit;
+    // The pool checked the claims once, before it simulated: the simulation charges the frame its limit and does not run the verifier again.
+    if host.ext().validation.is_some_and(|validation| validation.claims_verified) {
+        return Ok(FrameRun { ok: true, gas_used: limit, refund: 0, logs: Vec::new() });
+    }
     let holds = match ostia_frames::eval_proof_frame(rules, txd, i, sig_hash, keccak_parts) {
         ProofEval::Holds => true,
         ProofEval::Fails => false,

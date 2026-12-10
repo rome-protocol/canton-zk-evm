@@ -1,0 +1,23 @@
+[package]
+name = "keccak-route-guest"
+description = "A ZisK guest that runs the ML-DSA check, the SHA-3 and SHAKE known answers and the NIST vectors, to show that routing libcrux-sha3's Keccak-f to ZisK's accelerator changes no answer (tests/keccak_route_zisk.sh)."
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+# Its own workspace, like ../mldsa. The routed build adds a [patch.crates-io] for libcrux-sha3 (tests/keccak_route_zisk.sh writes it into a copy);
+# this file is the plain build, which uses the crates.io crate. The script copies the guest's lock file in before it builds, so every version is the guest's.
+[workspace]
+
+[dependencies]
+ziskos = "=1.4.0-alpha"
+ostia-mldsa = { path = "../mldsa", default-features = false, features = ["acvp"] }
+libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa44", "mldsa65", "mldsa87", "acvp"] }
+libcrux-sha3 = "=0.0.12"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"

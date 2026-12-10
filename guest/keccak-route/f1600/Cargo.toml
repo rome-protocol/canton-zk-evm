@@ -1,0 +1,22 @@
+[package]
+name = "keccak-route-f1600"
+description = "A ZisK guest that runs libcrux-sha3's own Keccak-f[1600], the same function routed to ZisK's accelerator, and the accelerator itself on the same states (tests/keccak_route_zisk.sh)."
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+# Its own workspace. The two crates under gen/ are made by tests/keccak_route_zisk.sh and are not in the repository: gen/soft is the crates.io libcrux-sha3 0.0.12,
+# gen/routed is the vendored copy, and each has one added function that calls the crate's own Keccak-f (the `hook` function of tests/keccak_route_zisk.sh).
+[workspace]
+
+[dependencies]
+ziskos = "=1.4.0-alpha"
+libcrux-sha3-soft = { path = "gen/soft" }
+libcrux-sha3-routed = { path = "gen/routed" }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"

@@ -81,6 +81,21 @@ impl FrameTransaction {
         })
     }
 
+    /// The transaction's `max_fee`, a total in wei.
+    pub fn max_fee(&self) -> U256 {
+        self.max_fee
+    }
+
+    /// The transaction's `max_priority_fee_per_gas`.
+    pub fn max_priority_fee(&self) -> U256 {
+        self.max_priority_fee_per_gas
+    }
+
+    /// The most the transaction may take: its `max_fee` (a total) and the frames' value.
+    pub fn max_cost(&self) -> U256 {
+        self.max_fee.saturating_add(self.value)
+    }
+
     /// The EIP-2718 bytes: the type byte and the payload.
     pub fn as_bytes(&self) -> &Bytes {
         &self.bytes
