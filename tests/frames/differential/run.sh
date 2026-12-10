@@ -92,7 +92,8 @@ case $MODE in
     step "the node: first on the repository's own chain config, then on the config that has the two Ostia fields (the chain test's way)"
     launch CZE_GENESIS_FILE="$OUT/chain/launch-genesis.json"
     CZE_STATE_DIR=$STATE/reth "$WORK/network/reth/stop.sh" --keep-data
-    cp "$OUT/chain/genesis.json" "$STATE/reth/genesis.json"
+    # The node's own copy of the genesis (make-state.sh put the gateway's code into it) gets the config that has the two Ostia fields; the accounts stay as they are.
+    jq --slurpfile c "$OUT/chain/config.json" '.config = $c[0]' "$STATE/reth/genesis.json" > "$STATE/reth/genesis.new" && mv "$STATE/reth/genesis.new" "$STATE/reth/genesis.json"
     launch CZE_RESUME=1
     GENESIS_HASH=$(curl -sf -H 'content-type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"eth_getBlockByNumber","params":["0x0",false]}' "http://127.0.0.1:$RETH_HTTP_PORT" | jq -r .result.hash)
     echo "genesis $GENESIS_HASH"
