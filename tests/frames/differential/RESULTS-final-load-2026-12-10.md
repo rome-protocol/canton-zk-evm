@@ -32,6 +32,9 @@ Every full block of the four groups is over the allowance, so the pre-check cuts
 release's lower prices do not put more sends in a block, and a full block of them is 12 to 22 per cent over the allowance. A direct call to `0x14` is priced at about half of today's gas, so a block holds twice the calls
 as before (four, at the per-transaction cap of 16,777,216 gas), and costs 155.66 G.
 
+The `call14` figure of 2,634.6 units for each gas is 1.3 per cent under 2,669.6 units for each gas, the ceiling the prices of the ML-DSA precompiles are set from (the highest cost for each gas among the precompiles the design names): it is close to
+the ceiling and under it.
+
 ## What the pre-check cuts, and what a cut block holds against the base fee's target
 
 One candidate of each group, filled to the gas limit, goes through the producer's `precheck.evaluate` and `precheck.select` and is cut to what fits; what is kept is the block the node goes on from, and a block after it
@@ -58,20 +61,35 @@ The inputs of the 100 load blocks are packed in a folder `prove.sh` takes as it 
 - The blocks the producer would have made after the cut (the four cut blocks and the four after them: `RESULTS-final-producer-shape-inputs.sha256`) are packed apart (SHA-256 of the index
   `12630a98c9975f2d058d872e7a1a6cc27c4d355190a0d14f9d68f13deadf9869`).
 
-The one command, from a checkout of the repository on the machine with the prover installed and started (`prover/install.sh`, `prover/start.sh`), with the packed folder copied to it:
+The one command. It runs **on the machine where the builder runs** (on TestNet, the chain host), not on the prover's GPU host: a `flock` excludes only the processes of one machine, and the builder's `--prover-lock` file is on the
+builder's machine (the leaf jobs and the checkpointer's folds take it there), so a lock file on the prover's host would be taken by nothing else and the run would meet the live leaves on the GPU. From a checkout of the repository
+there, with the packed folder copied to it:
 
-    OSTIA_PROVER_LOCK=<the prover's lock file> tests/frames/differential/prove.sh <the packed folder>
+    OSTIA_PROVER_LOCK=<the builder's --prover-lock file> ZISK_COORDINATOR_URL=<the prover's coordinator> CZE_PROOF_KIND=stark tests/frames/differential/prove.sh <the packed folder>
 
-`prove.sh` checks every input and the ELF against the hashes before the first proof, takes the lock file for each block's proof (`flock`, up to `OSTIA_PROVER_LOCK_WAIT` seconds, default 3,600, and exit 75 if it cannot), refuses to start
-with no lock named (`OSTIA_PROVER_LOCK_NONE=1` for a prover that serves nothing else), writes each block's proof time to `prove/results.tsv`, and stops at a block whose proof fails, naming it (`prove.sh <folder> <line>` goes on from that line).
-`static.sh` runs it against a fake prover: the lock is held while each block is proved and free between blocks, a held lock makes it give up with 75 and prove nothing, an input that differs from its hash stops it
-before the first proof.
+- `CZE_PROOF_KIND=stark` is the kind TestNet proves (Blake3 STARK, no wrap): the default of `prove-one.sh` is `plonk`, which asks for a PLONK wrap that a prover with no PLONK key cannot give.
+- `prove-one.sh` on that machine needs this checkout (`PINS`), ZisK's client `cargo-zisk` for the prover's key family (`prover/install.sh`; a STARK run needs no PLONK key, Node or snarkjs: `cargo-zisk verify` reads the key family's key) and a route to
+  the coordinator. The builder's prove command (`CZE_PROVE_CMD`) is `prove-one.sh` with the same coordinator setting by default, so a machine that runs the builder's leaf jobs has most of it already; the key family for `cargo-zisk verify` is the part to check.
+- `prove.sh` refuses a lock file that does not exist on the machine it runs on, checks every input and the ELF against the hashes before the first proof, waits before each block until `<lock>.want` is free (a live leaf that waits for the
+  lock holds it, and the checkpointer starts no fold while it is held, so a waiting leaf is next and does not lose the race to the next block), takes the lock for the block's proof (`flock`, up to `OSTIA_PROVER_LOCK_WAIT` seconds for each of the two,
+  default 3,600, and exit 75 if it cannot), refuses to start with no lock named (`OSTIA_PROVER_LOCK_NONE=1` for a prover that serves nothing else), writes each block's proof time to `prove/results.tsv`, and stops at a block whose proof fails,
+  naming it (`prove.sh <folder> <line>` goes on from that line). `static.sh` runs it against a fake prover: the lock is held while each block is proved and free between blocks, a lock file that does not exist is refused, a held lock or a
+  held `.want` makes it give up with 75 and prove nothing, a live leaf's `.want` taken between two blocks holds the next block back, and an input that differs from its hash stops it before the first proof.
 
 The order is `load65`, `load87`, `mixed`, `call14`. The pre-check's model predicts about 132 s for a `load65` block, 142 s for `load87`, 138 s for `mixed` and **582 s for a `call14` block**, which is over the
-coordinator's own phase limit of 300 s that stopped the 75,000-transfer block of `docs/METRICS.md` (the largest block proven there took 283.8 s); the 25 `call14` blocks, at the end, may fail for that reason. The cut blocks are within
-the budget.
+coordinator's own phase limit of 300 s that stopped the 75,000-transfer block of `docs/METRICS.md` (the largest block proven there took 283.8 s); the 25 `call14` blocks, at the end, may fail for that reason, and the run stops at the
+first one. Proving them one by one again on a prover that serves a chain would repeat the failing jobs, which a prover's own supervision may count and answer with a restart of its worker: the `call14` blocks are a decision for whoever runs it,
+taken before the run reaches them. The cut blocks are within the budget.
 
-**GPU memory.** Not measured for this guest (no GPU was used for this record). From `docs/METRICS.md` (ZisK 1.3.1-alpha): the GPU's memory in use peaks at 93.2 GiB by `nvidia-smi` on a 96 GB card, about the same at every block size from 1 transfer
-to 62,500, because the prover takes one large buffer sized to the card, so the figure is the card's, not the block's; the least the PLONK wrap needs on its own is 30,054,767,337 bytes (about 28.0 GiB), from the prover's log line
-`Final snark prover GPU requirement`. Host memory is what grows with the block (49 GB at 1,000 transfers to 122 GB at 62,500). The ELF of this run is a program of its own (another chain config than the live one's): registering it
-(`cargo-zisk remote setup`, one time, about 79 s in the measurement of `docs/METRICS.md`) is the part of the run that has not been measured on a prover that serves a chain.
+**How long it takes, and what it does to the chain.** The 100 blocks take 25 x (132 + 142 + 138 + 582) s = 24,850 s, about 6.9 hours, by those predictions, plus the program's registration with the prover (`cargo-zisk remote setup`, one time,
+about 79 s in the measurement of `docs/METRICS.md`; it is not measured on a prover that serves a chain), and the proof checks. The run holds the lock for each block's whole proof, so every live leaf that falls due during a block waits for that block: about
+130 to 140 s during an ML-DSA block and about 580 s during a `call14` block. The builder's leaf job gives up waiting for the lock after 300 s and asks again, so a `call14` block is a wait of more than one try; the checkpointer's folds wait the same
+way. A waiting leaf is served first, so the chain moves about one leaf for each block of this run while it goes, not at its own pace. The time of the run is chosen with that: the run and the chain's live proving share the one GPU, one at a time, for those 6.9 hours. The 75 ML-DSA blocks come first and take
+25 x (132 + 142 + 138) s = 10,300 s, about 2.9 hours; the 25 `call14` blocks are the other 4.0 hours.
+
+**GPU memory.** Not measured for this guest, and not measured for a prover with no wrap (no GPU was used for this record). The run makes no second GPU process: `prove-one.sh` is a client of the coordinator, and the jobs go to the worker that is
+already running, whose GPU buffer was reserved when it started. So the run needs no GPU memory of its own, and the figure that counts is the running worker's. For ZisK 1.4.0 with no wrap, the figure is derived, from two things: an earlier measurement of the leaf worker of the TestNet prover's shape
+(ZisK 1.4.0, a 97,887 MiB card; not recorded in this repository, and whether it had the wrap loaded is not recorded here) found it reserving 94,963 to 95,019 MiB (about 92.7 GiB) in every run, and `docs/METRICS.md` (ZisK 1.3.1-alpha) shows the same for every block size, 93.2 GiB in use by `nvidia-smi` on a 96 GB card from 1 transfer to 62,500, because the
+prover takes one large buffer sized to the card and not to the block. That 93.2 GiB was measured with the wrap loaded; the 28.0 GiB (30,054,767,337 bytes, the prover's log line `Final snark prover GPU requirement`) is what the PLONK wrap needs on its
+own, and does not apply to a STARK job on a worker started with no wrap (`CZE_PROVER_SNARK=0`), which loads no SNARK key. Whether the buffer of a worker with no wrap is smaller than those 94,963 to 95,019 MiB, which were reserved at the card's size, is not known here; a bigger block
+(more steps, a `call14` block of 1,002 M steps) changes the host's memory, not the GPU's (49 GB at 1,000 transfers to 122 GB at 62,500 in `docs/METRICS.md`).

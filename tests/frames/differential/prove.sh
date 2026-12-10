@@ -5,14 +5,18 @@
 #
 #   tests/frames/differential/prove.sh OUT [FIRST_LINE]
 #
-# The prover lock. A prover that also serves a live chain is shared through one flock file (the builder's --prover-lock): OSTIA_PROVER_LOCK (or CZE_PROVER_LOCK) names it, an absolute path in an
-# existing folder, and each block's proof is made while this script holds it, one block at a time, so a live proof waits for one block at most and never meets this run on the GPU. The wait for
-# the lock is OSTIA_PROVER_LOCK_WAIT seconds (default 3600) for each block. With no lock named the script refuses to start; OSTIA_PROVER_LOCK_NONE=1 says the prover is idle and serves nothing else.
+# The prover lock. A prover that also serves a live chain is shared through one flock file, the builder's --prover-lock (builder/provers.py ProverLock), and a flock excludes only processes of ONE machine:
+# so this script runs on the machine where the builder runs (the chain host), with OSTIA_PROVER_LOCK (or CZE_PROVER_LOCK) naming the builder's lock file, an absolute path of a file that already exists
+# (flock makes a missing file, so a wrong path or machine would pass without a word: the script refuses it), and ZISK_COORDINATOR_URL naming the prover's coordinator. Before each block the script waits for
+# <lock>.want to be free (a live proof that waits for the lock holds it, and the checkpointer starts no fold while it is held: the same rule), then makes the block's proof while it holds the lock, one block at a
+# time, so a live proof waits for the block in hand at most, and the next one is the live proof. The wait for each of the two is OSTIA_PROVER_LOCK_WAIT seconds (default 3600). With no lock named the
+# script refuses to start; OSTIA_PROVER_LOCK_NONE=1 says the prover is idle and serves nothing else.
 # If OUT/prove/inputs.sha256 exists (tests/frames/differential/pack-prove.sh writes it), every input and the ELF are checked against it before the first proof, and so is the file against inputs.sha256.sha256.
 #
-# Needs a machine with the prover installed and started (prover/install.sh, prover/start.sh: a coordinator and a GPU worker), and ZISK_COORDINATOR_URL if the coordinator is not on
-# this machine. It starts nothing and creates no machine. The guest ELF is the one the run was made for (OUT/guest.elf); its SHA-256 must be the one the run recorded.
-# CZE_PROOF_KIND (plonk by default, or stark) is prove-one.sh's. A block whose proof fails stops the run, with the block named; FIRST_LINE continues from a line of index.tsv.
+# Needs, on the machine it runs on, what prover/prove-one.sh needs: this checkout (PINS), ZisK's client `cargo-zisk` (prover/install.sh with the key family of the prover, which `cargo-zisk verify` reads;
+# for CZE_PROOF_KIND=stark no PLONK key, Node or snarkjs), and a coordinator it can reach (ZISK_COORDINATOR_URL; the default is one on the same machine, which a chain host has not). The prover itself (a
+# coordinator and a GPU worker: prover/start.sh) is started already, and this script starts nothing and creates no machine. The guest ELF is the one the run was made for (OUT/guest.elf); its SHA-256 must
+# be the one the run recorded. CZE_PROOF_KIND (plonk by default, or stark) is prove-one.sh's: a TestNet prover with no PLONK key needs CZE_PROOF_KIND=stark. A block whose proof fails stops the run, with the block named; FIRST_LINE continues from a line of index.tsv.
 # Writes OUT/prove/results.tsv: the file, the block number, the block hash, the class, the seconds and the exit code of each proof.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -29,7 +33,7 @@ export CZE_GUEST_ELF=$OUT/guest.elf
 LOCK=${OSTIA_PROVER_LOCK:-${CZE_PROVER_LOCK:-}}
 if [ -n "$LOCK" ]; then
   case $LOCK in *[[:space:]]*) echo "FAIL: OSTIA_PROVER_LOCK must be one path with no spaces, not '$LOCK'" >&2; exit 1 ;; /*) ;; *) echo "FAIL: OSTIA_PROVER_LOCK must be an absolute path, not '$LOCK'" >&2; exit 1 ;; esac
-  [ -d "$(dirname "$LOCK")" ] || { echo "FAIL: the folder of the prover lock ($(dirname "$LOCK")) does not exist" >&2; exit 1; }
+  [ -f "$LOCK" ] || { echo "FAIL: the prover lock file $LOCK does not exist on this machine: run this on the machine of the builder whose --prover-lock it is (flock would make a missing file, and exclude nothing)" >&2; exit 1; }
 elif [ "${OSTIA_PROVER_LOCK_NONE:-0}" != 1 ]; then
   echo "FAIL: no prover lock named: set OSTIA_PROVER_LOCK to the lock file of the prover (OSTIA_PROVER_LOCK_NONE=1 if the prover is idle)" >&2; exit 1
 fi
@@ -49,8 +53,13 @@ while IFS=$'\t' read -r file number hash class; do
   [ "$n" -ge "$FIRST" ] || continue
   started=$(date +%s)
   rc=0
+  : > "$OUT/prove/$file.log"
   if [ -n "$LOCK" ]; then
-    flock -w "${OSTIA_PROVER_LOCK_WAIT:-3600}" -E 75 "$LOCK" "$ROOT/prover/prove-one.sh" "$OUT/prove/$file" "$OUT/prove/proofs/$file" > "$OUT/prove/$file.log" 2>&1 || rc=$?
+    # a live proof that waits holds <lock>.want: let it have the lock before this block takes it
+    flock -w "${OSTIA_PROVER_LOCK_WAIT:-3600}" -E 75 "$LOCK.want" true > "$OUT/prove/$file.log" 2>&1 || rc=$?
+    if [ "$rc" = 0 ]; then
+      flock -w "${OSTIA_PROVER_LOCK_WAIT:-3600}" -E 75 "$LOCK" "$ROOT/prover/prove-one.sh" "$OUT/prove/$file" "$OUT/prove/proofs/$file" > "$OUT/prove/$file.log" 2>&1 || rc=$?
+    fi
   else
     "$ROOT/prover/prove-one.sh" "$OUT/prove/$file" "$OUT/prove/proofs/$file" > "$OUT/prove/$file.log" 2>&1 || rc=$?
   fi

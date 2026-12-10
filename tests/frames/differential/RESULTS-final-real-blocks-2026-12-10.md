@@ -39,6 +39,15 @@ The copy holds 164,071 blocks with transactions and 13,508,854 transactions (13,
 different kinds of block, not a sample drawn at random. The emulator's cost of a block here is at most 12.8 G (the 2,857-transaction blocks, 213 units for each gas against the allowance of 481), and every block is
 within the pre-check's budget.
 
+## What the two configs do and do not show
+
+- **Before T under `real-from-t`.** The 9 blocks before block 149,631 (`pre-heavy-a` to `-e`, the seven 60 M blocks among them, and `pre-type1`) are before the time T of `real-from-t`, so the rule set is not active for them: under that config
+  they run as under `real-before-t`, and they show the new code on 60 M blocks with rule set 1 off. They do not show it with the rule set on; the blocks from 149,631 on (the other 527) do, at the gas of today's chain (up to 6.9 M a block), and the 60 M blocks with the rule set on are
+  the synthetic run's (`RESULTS-final-load-2026-12-10.md`).
+  The two blocks that call `0x14` were checked with T after them, so they too ran with the rule set not live (next section).
+- **Who compares.** The comparison with the committed headers is the guest's (block hash, state root, receipts root and gas used, as above). The node's re-run of a block only produces the execution witness the guest is given; the node does not
+  compare, and a block's agreement is the guest's.
+
 ## The two blocks that call `0x14`
 
 On the committed chain `0x14` is a plain account (the chain's config has no `time87`), and two blocks of the range, 149,683 and 149,865, call it from a contract. Under `real-before-t` they agree, as does the rest of the

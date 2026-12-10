@@ -78,13 +78,16 @@ The corpus's proof frames' limits and the genesis follow the file. The final loa
 `run.sh` turns `FRAMES_PRICES` into an absolute path before any step uses it (the corpus test runs in `node/`) and stops if it is not a file; `run.sh prices` prints the path it would use, and `static.sh` checks it from the root and from `node/`. Another
 release's prices are another file of that shape.
 
-**Proving every block** needs a GPU machine, which this folder does not create or touch. `diff.py check` writes `OUT/prove/` (each block's input, `index.tsv`, the SHA-256 of the ELF); on a machine with the
-prover installed and started (`prover/install.sh`, `prover/start.sh`) the one command is
+**Proving every block** needs a prover with a GPU, which this folder does not create or touch. `diff.py check` writes `OUT/prove/` (each block's input, `index.tsv`, the SHA-256 of the ELF); `pack-prove.sh` packs the inputs
+of the classes of a run with the hash of each. A prover that also serves a live chain is shared through the builder's lock file (`--prover-lock`), and a `flock` excludes only the processes of one machine, so the command
+runs **on the machine where the builder runs**, not on the prover's GPU host, with the builder's lock file and the prover's coordinator named:
 
-    tests/frames/differential/prove.sh OUT
+    OSTIA_PROVER_LOCK=<the builder's --prover-lock file> ZISK_COORDINATOR_URL=<the prover's coordinator> CZE_PROOF_KIND=<stark or plonk> tests/frames/differential/prove.sh <the packed folder> [FIRST_LINE]
 
-with `OUT/` copied there (`OUT/prove/`, `OUT/guest.elf`). It proves the blocks one after the other with `prover/prove-one.sh` (`CZE_PROOF_KIND` as there), records each block's proof time in
-`OUT/prove/results.tsv`, and stops at a block whose proof fails.
+That machine needs a checkout of this repository, ZisK's client `cargo-zisk` for the prover's key family (`prover/install.sh`; a STARK run needs no PLONK key, Node or snarkjs) and a route to the coordinator. The prover is started
+already (`prover/start.sh`); the script starts nothing. `prove.sh` refuses a lock file that does not exist on the machine it runs on. Before each block it waits for `<lock>.want` to be free (a live proof that waits holds it, and the
+checkpointer starts no fold while it is held), then proves the block with `prover/prove-one.sh` while it holds the lock (`CZE_PROOF_KIND` as there; plonk is the default and a prover with no PLONK key needs `stark`), records each block's proof time in
+`OUT/prove/results.tsv`, and stops at a block whose proof fails. The time of the whole run, and what it does to a chain that shares the prover, are in the record of the run (`RESULTS-final-load-2026-12-10.md`).
 
 ## Real blocks
 
