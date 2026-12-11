@@ -236,7 +236,6 @@ fn the_receipt_payload_is_the_eips_shape_and_a_stock_receipt_is_alloys() {
     let payload = FramePayload { cumulative_gas_used: 21_000, payer: Address::repeat_byte(0x11), frame_receipts: vec![FrameReceiptItem { status: 1, gas_used: FrameGasUsed { execution: 21_000, state: 0 }, logs: vec![] }] };
     let r = FrameReceipt::new(payload);
     let want = unhex(&format!("06e1825208{}{}c8c701c482520880c0", "94", "11".repeat(20)));
-    assert_eq!(r.encoded_2718(), want);
     let ours = OstiaReceipt::Frame(r);
     let mut via_trait = Vec::new();
     use alloy_consensus::{Eip2718EncodableReceipt, TxReceipt};

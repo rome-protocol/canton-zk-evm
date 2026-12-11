@@ -5,11 +5,12 @@
 //! refused first).
 mod common;
 
-use alloy_primitives::{Address, Bytes, Log, B256};
+use alloy_consensus::Eip2718EncodableReceipt;
+use alloy_primitives::{Address, Bloom, Bytes, Log, B256};
 use alloy_rlp::Decodable;
 use common::*;
 use evm2::evm::AccountInfo;
-use ostia_node::{FrameGasUsed, FramePayload, FrameReceipt, FrameReceiptItem, FrameTransaction};
+use ostia_node::{FrameGasUsed, FramePayload, FrameReceipt, FrameReceiptItem, FrameTransaction, OstiaReceipt};
 use serde_json::Value;
 
 fn unhex(s: &str) -> Vec<u8> {
@@ -58,7 +59,9 @@ fn the_vector_files_receipts_are_the_bytes_of_the_nodes_receipt() {
             payer: Address::from_slice(&unhex(row["payer"].as_str().unwrap())),
             frame_receipts,
         };
-        assert_eq!(FrameReceipt::new(payload).encoded_2718(), unhex(row["expect"].as_str().unwrap()), "{}", row["name"]);
+        let mut got = Vec::new();
+        OstiaReceipt::Frame(FrameReceipt::new(payload)).eip2718_encode_with_bloom(&Bloom::ZERO, &mut got);
+        assert_eq!(got, unhex(row["expect"].as_str().unwrap()), "{}", row["name"]);
     }
 }
 
