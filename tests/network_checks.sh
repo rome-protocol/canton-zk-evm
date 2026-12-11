@@ -576,5 +576,6 @@ side stop 127.0.0.1:18085 >/dev/null
 # Missing runtime code: refused, not skipped.
 mkdir -p "$WORK/norepo/network" "$WORK/norepo/gateway"
 cp "$ROOT/network/make-state.sh" "$ROOT/network/genesis.json" "$WORK/norepo/network/"; cp "$ROOT/PINS" "$WORK/norepo/"
+cp "$ROOT/network/mldsa-fields.py" "$WORK/norepo/network/"
 CZE_STATE_DIR=$WORK/g5 "$WORK/norepo/network/make-state.sh" >/dev/null 2>&1 && fail "make-state.sh went on without the gateway's runtime code"
 echo "network checks passed"
