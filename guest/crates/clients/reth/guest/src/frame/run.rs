@@ -24,7 +24,7 @@ use revm::{
     context_interface::{
         journaled_state::{JournalCheckpoint, JournalLoadError},
         result::{EVMError, HaltReason, InvalidTransaction, ResultAndState, ResultGas},
-        Cfg, ContextTr, JournalTr,
+        Cfg, ContextTr, Host, JournalTr,
     },
     handler::{EthFrame, Handler, MainnetHandler, PrecompileProvider, FrameResult},
     interpreter::{interpreter_action::FrameInit, CallInput, CallInputs, CallScheme, CallValue, FrameInput, SharedMemory},
