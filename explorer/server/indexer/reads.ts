@@ -129,7 +129,7 @@ function receipt(v: unknown): FinalReceipt {
   const frames = frameReceiptFacts(r);
   return {
     ...(frames.statuses ? { payer: frames.payer, frameStatuses: frames.statuses } : {}),
-    transactionHash: hash(r.transactionHash), status: r.status === undefined && frames.status !== null ? frames.status : num(r.status), gasUsed: num(r.gasUsed), cumulativeGasUsed: num(r.cumulativeGasUsed ?? r.gasUsed),
+    transactionHash: hash(r.transactionHash), status: num(r.status), gasUsed: num(r.gasUsed), cumulativeGasUsed: num(r.cumulativeGasUsed ?? r.gasUsed),
     effectiveGasPrice: big(r.effectiveGasPrice), contractAddress: orNull(r.contractAddress, address),
     logs: list(r.logs).map((l) => ({ address: address(obj(l).address), topics: list(obj(l).topics).map(hash), data: data(obj(l).data) })),
   };

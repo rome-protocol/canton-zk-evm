@@ -1,6 +1,6 @@
 import { decodeAbiParameters } from "viem";
 import { isHexBytes } from "./hex.ts";
-import { frameReceiptFacts, otherTxFields } from "./frame-tx.ts";
+import { otherTxFields } from "./frame-tx.ts";
 /**
  * The explorer's whole view of reth: its HTTP RPC, and only the methods below. reth's HTTP port serves the eth, net and
  * web3 methods, so the pool (txpool) is out of reach; the explorer never touches the builder's WebSocket or Engine ports.
@@ -139,14 +139,8 @@ function tx(v: unknown): Tx {
 
 function receipt(v: unknown): Receipt {
   const r = obj(v);
-  let frames: ReturnType<typeof frameReceiptFacts>;
-  try {
-    frames = frameReceiptFacts(r);
-  } catch (e) {
-    throw new RethError(`reth sent a receipt that cannot be read: ${(e as Error).message}`);
-  }
   return {
-    transactionHash: hash(r.transactionHash), success: (r.status === undefined && frames.status !== null ? frames.status : num(r.status)) === 1, gasUsed: num(r.gasUsed), effectiveGasPrice: big(r.effectiveGasPrice),
+    transactionHash: hash(r.transactionHash), success: num(r.status) === 1, gasUsed: num(r.gasUsed), effectiveGasPrice: big(r.effectiveGasPrice),
     contractAddress: orNull(r.contractAddress, address),
     logs: list(r.logs).map((l) => ({ address: address(obj(l).address), topics: list(obj(l).topics).map(hash), data: data(obj(l).data) })),
   };

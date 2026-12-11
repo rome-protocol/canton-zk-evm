@@ -163,7 +163,7 @@ fn rpc_frame_receipt(f: &FrameReceipt, rpc_log: &mut impl FnMut(alloy_primitives
     let logs: Vec<Log> = frame_receipts.iter().flat_map(|r| r.logs.iter().cloned()).collect();
     let logs_bloom = alloy_primitives::logs_bloom(logs.iter().map(|l| &l.inner));
     OstiaRpcReceipt::Frame(RpcFrameReceiptEnvelope {
-        ty: 6,
+        ty: ostia_frames::FRAME_TX_TYPE,
         status: u8::from(f.all_succeeded()),
         cumulative_gas_used: payload.cumulative_gas_used,
         logs_bloom,

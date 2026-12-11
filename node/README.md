@@ -78,7 +78,7 @@ CI runs the same test on reth's own image first and requires it to fail.
 
 ## Frame transactions (type `0x06`)
 
-`FrameEvmFactory` runs EIP-8141 frame transactions on evm2 from the first rule set of the genesis' `ostiaFrames` (`[{"rev": 1, "time": T, "mldsa65Gas": 66200, "mldsa87Gas": 112600}]` on the first prices; 37,700 and 57,300 on the prices of the release, which a price list in `ostiaMlDsa` starts at the same `T`). Before `T` the registry refuses the type and a
+`FrameEvmFactory` runs EIP-8141 frame transactions on evm2 from the first rule set of the genesis' `ostiaFrames` (`[{"rev": 1, "time": T, "mldsa65Gas": 66200, "mldsa87Gas": 112600}]` on the first prices; 37,800 and 57,300 on the prices of the release, which a price list in `ostiaMlDsa` starts at the same `T`). Before `T` the registry refuses the type and a
 block runs as it always did. There is no fork of evm2: the node owns an evm2 type family whose registry carries the frame handler.
 
 - **One transaction, one journal.** The frames of a transaction run in one evm2 transaction, with a checkpoint for each frame and one for each atomic batch, so that `SSTORE`'s original value, the set of accounts created, the refund counter and

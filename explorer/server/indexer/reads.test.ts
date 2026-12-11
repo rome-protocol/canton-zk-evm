@@ -131,45 +131,6 @@ describe("the indexer's reads from reth", () => {
 });
 
 describe("a type 0x06 (frame) transaction, and one of a type this indexer does not know, in reth's answers", () => {
-  // The shape of the node's frame transaction (node/src/frame_tx.rs): a sender in `from`, frames with their mode and flags as numbers, a total max fee, and no value, `to` or v, r, s.
-  const frameTx = {
-    hash: H("c4"), type: "0x6", chainId: "0x1", nonce: "0x5", from: A("11"), maxPriorityFeePerGas: "0x3", maxFee: "0x2540be400", blobVersionedHashes: [],
-    frames: [
-      { mode: 1, flags: 3, target: null, gasLimit: "0x10000", stateGasLimit: "0x0", value: "0x0", data: "0x" },
-      { mode: 2, flags: 0, target: A("33"), gasLimit: "0x5208", stateGasLimit: "0x0", value: "0x5", data: "0x1234" },
-    ],
-  };
-  const frameReceipt = {
-    transactionHash: H("c4"), gasUsed: "0xa410", cumulativeGasUsed: "0xa410", effectiveGasPrice: "0xa", contractAddress: null, to: null, payer: A("22"), logs: [],
-    frameReceipts: [
-      { status: "0x1", gasUsed: "0x5208", executionGasUsed: "0x5208", stateGasUsed: "0x0", logs: [] },
-      { status: "0x0", gasUsed: "0x5208", executionGasUsed: "0x5208", stateGasUsed: "0x0", logs: [] },
-    ],
-  };
-
-  it("reads the block: the sender from the field, the gas it may use, what its frames move, and no input or `to`", async () => {
-    reth = await startFakeReth({ eth_getBlockByNumber: () => rawBlock({ transactions: [rawBlock().transactions[0], frameTx] }) });
-    const b = await createFinalReads(reth.url, 2000).block(5);
-    expect(b!.transactions).toHaveLength(2);
-    expect(b!.transactions[1]).toMatchObject({ hash: H("c4"), type: 6, from: A("11"), to: null, nonce: 5, value: 5n, input: "0x", gasPrice: null, maxFeePerGas: null, maxPriorityFeePerGas: 3n });
-    // 12,000 + 2 * 475 + 6,000 (a value to another account) + 4 * 2 bytes * 4 tokens + the frames' 0x10000 + 0x5208
-    expect(b!.transactions[1]!.gas).toBe(12_000 + 950 + 6_000 + 32 + 0x10000 + 0x5208);
-  });
-
-  it("reads the receipt: a status of 1 only when no frame failed, the payer and each frame's status", async () => {
-    reth = await startFakeReth({ eth_getBlockReceipts: () => [frameReceipt, { ...frameReceipt, status: "0x1", frameReceipts: [frameReceipt.frameReceipts[0]] }] });
-    const [failed, fine] = (await createFinalReads(reth.url, 2000).receipts(5))!;
-    expect(failed).toMatchObject({ status: 0, payer: A("22"), frameStatuses: [1, 0], effectiveGasPrice: 10n, gasUsed: 0xa410 });
-    expect(fine).toMatchObject({ status: 1, frameStatuses: [1] });
-  });
-
-  it("reads a receipt whose frames ran, failed and were skipped (0x1, 0x0, 0x2) as status 0 with frameStatuses [1, 0, 2]", async () => {
-    const skipped = { ...frameReceipt, frameReceipts: [...frameReceipt.frameReceipts, { status: "0x2", gasUsed: "0x0", executionGasUsed: "0x0", stateGasUsed: "0x0", logs: [] }] };
-    reth = await startFakeReth({ eth_getBlockReceipts: () => [skipped] });
-    const [r] = (await createFinalReads(reth.url, 2000).receipts(5))!;
-    expect(r).toMatchObject({ status: 0, payer: A("22"), frameStatuses: [1, 0, 2] });
-  });
-
   it("reads a transaction of a type it does not know from its sender, with the fields it has, and does not stop", async () => {
     const odd = { hash: H("c5"), type: "0x9", from: A("44"), nonce: "0x1", somethingNew: { a: 1 } };
     reth = await startFakeReth({ eth_getBlockByNumber: () => rawBlock({ transactions: [odd] }) });
@@ -184,7 +145,7 @@ describe("a type 0x06 (frame) transaction, and one of a type this indexer does n
 
 describe("a block as the node itself answers eth_getBlockByNumber (the fixture the node's own test writes from its serializer)", () => {
   const fixture = JSON.parse(readFileSync(new URL("../../test/fixtures/frames/node-rpc-block.json", import.meta.url), "utf8")) as {
-    block: { number: string; transactions: Record<string, unknown>[] };
+    block: { number: string; transactions: Record<string, unknown>[] }; receipts: Record<string, unknown>[];
     expect: { hash: string; from: string; nonce: number; gas: number; value: string; stockHash: string };
   };
 
@@ -193,8 +154,25 @@ describe("a block as the node itself answers eth_getBlockByNumber (the fixture t
     const b = await createFinalReads(reth.url, 2000).block(Number(fixture.block.number));
     expect(b!.transactions).toHaveLength(2);
     const e = fixture.expect;
-    expect(b!.transactions[0]).toMatchObject({ hash: e.hash, type: 6, from: e.from, to: null, nonce: e.nonce, gas: e.gas, value: BigInt(e.value), input: "0x" });
+    expect(b!.transactions[0]).toMatchObject({ hash: e.hash, type: 6, from: e.from, to: null, nonce: e.nonce, gas: e.gas, value: BigInt(e.value), input: "0x", gasPrice: null, maxFeePerGas: null, maxPriorityFeePerGas: 10n });
     expect(BigInt(e.value)).toBeGreaterThan(0n);
     expect(b!.transactions[1]).toMatchObject({ hash: e.stockHash, type: 2 });
+  });
+
+  it("reads the receipts: the frame transaction's status, payer and each frame's status, and the stock receipt beside it with neither", async () => {
+    reth = await startFakeReth({ eth_getBlockReceipts: () => fixture.receipts });
+    const [frame, stock] = (await createFinalReads(reth.url, 2000).receipts(Number(fixture.block.number)))!;
+    expect(frame).toMatchObject({ status: 1, payer: fixture.expect.from, frameStatuses: [1, 1, 1] });
+    expect(stock).toMatchObject({ status: 1 });
+    expect(stock).not.toHaveProperty("payer");
+    expect(stock).not.toHaveProperty("frameStatuses");
+  });
+
+  it("reads a receipt whose frames ran, failed and were skipped (0x1, 0x0, 0x2) as status 0 with frameStatuses [1, 0, 2]", async () => {
+    const [first] = fixture.receipts;
+    const frameReceipts = (first!.frameReceipts as Record<string, unknown>[]).map((f, i) => ({ ...f, status: ["0x1", "0x0", "0x2"][i] }));
+    reth = await startFakeReth({ eth_getBlockReceipts: () => [{ ...first, status: "0x0", frameReceipts }] });
+    const [r] = (await createFinalReads(reth.url, 2000).receipts(Number(fixture.block.number)))!;
+    expect(r).toMatchObject({ status: 0, payer: fixture.expect.from, frameStatuses: [1, 0, 2] });
   });
 });

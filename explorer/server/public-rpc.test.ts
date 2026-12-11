@@ -32,7 +32,7 @@ type Seen = Record<string, unknown[][]>;
 
 interface Setup { rpc: PublicRpc; seen: Seen; tracked: unknown[][]; clock: { now: number }; call: (method: string, ...params: unknown[]) => Promise<{ result?: unknown; error?: { code: number; message: string } }> }
 
-async function boot(over: Record<string, unknown> = {}, opts: { rate?: number; sends?: { sendsPerHour?: number; sendBurst?: number }; ttl?: number; timeoutMs?: number; maxInFlight?: number; admit?: () => string | null; trackThrows?: boolean; order?: string[]; pub?: { minTipWei?: bigint; maxNonceAhead?: number; maxQueued?: number; maxQueuedBytes?: number; maxQueuedPerClient?: number; sweepSendersPerTick?: number; queueTtlMs?: number; legCheck?: LegCheck; legCheckDeadlineMs?: number; maxFrameJobsPerClient?: number; legCheckConcurrency?: number }; tracker?: { admit: (raw: string, hash: string, from: string) => string | null; track: (...a: never[]) => unknown } } = {}): Promise<Setup> {
+async function boot(over: Record<string, unknown> = {}, opts: { rate?: number; sends?: { sendsPerHour?: number; sendBurst?: number }; ttl?: number; timeoutMs?: number; maxInFlight?: number; admit?: () => string | null; trackThrows?: boolean; order?: string[]; pub?: { minTipWei?: bigint; maxNonceAhead?: number; maxQueued?: number; maxQueuedBytes?: number; maxQueuedPerClient?: number; sweepSendersPerTick?: number; queueTtlMs?: number; legCheck?: LegCheck; legCheckDeadlineMs?: number; legCheckConcurrency?: number }; tracker?: { admit: (raw: string, hash: string, from: string) => string | null; track: (...a: never[]) => unknown } } = {}): Promise<Setup> {
   const seen: Seen = {};
   const rec = (m: string, f: unknown) => (p: unknown[]) => { (seen[m] ??= []).push(p); opts.order?.push(m); return typeof f === "function" ? (f as (p: unknown[]) => unknown)(p) : f; };
   const handlers: Record<string, unknown> = {
@@ -1278,7 +1278,7 @@ describe("what one client can hold back", () => {
 });
 
 describe("a type 0x06 (frame) transaction sent through the public RPC", () => {
-  const vectors = JSON.parse(readFileSync(new URL("../test/fixtures/frames/frames.json", import.meta.url), "utf8")) as {
+  const vectors = JSON.parse(readFileSync(new URL("../../guest/frames/vectors/frames.json", import.meta.url), "utf8")) as {
     hash: { name: string; tx: Hex; txHash: Hex }[]; fees: { name: string; tx: Hex }[]; static: { name: string; tx: Hex }[]; decode: { name: string; tx: Hex }[];
   };
   const pick = (list: { name: string; tx: Hex }[], name: string): Hex => list.find((v) => v.name === name)!.tx;
@@ -1302,7 +1302,7 @@ describe("a type 0x06 (frame) transaction sent through the public RPC", () => {
   });
 
   it("refuses a transaction for another chain, with the same words as for any other type", async () => {
-    const eipNoProofs = JSON.parse(readFileSync(new URL("../test/fixtures/frames/eip8141-transaction-hash-vectors.json", import.meta.url), "utf8"))[0].rawTransaction as string;
+    const eipNoProofs = JSON.parse(readFileSync(new URL("../../guest/frames/vectors/eip8141-transaction-hash-vectors.json", import.meta.url), "utf8"))[0].rawTransaction as string;
     const { call, seen } = await boot(NONCE5);
     expect((await call("eth_sendRawTransaction", eipNoProofs)).error).toMatchObject({ code: -32000, message: `This transaction is signed for chain 1. This chain is ${CHAIN}.` });
     expect(seen.eth_sendRawTransaction).toBeUndefined();
