@@ -150,8 +150,8 @@ export function makeBlock(number: number, parentHash: string, shape: BlockShape,
     const subs: TraceFrame[] = kind === 3 ? [0, 1, 2].map((i) => ({ traceAddress: [i], type: "call", callType: "staticcall", from: to as string, to: hex(0xe000 + i), value: 0n, gas: 5000, gasUsed: 100, input: "0x", error: null, created: null })) : [];
     traces.push({ transactionHash: hash, output: failed ? reason : "0x", calls: 1 + subs.length, error: failed ? "Reverted" : null, frames: [top, ...subs] });
   }
-  const vectors = JSON.parse(readFileSync(new URL("./fixtures/frames/eip8141-transaction-hash-vectors.json", import.meta.url), "utf8")) as { name: string; rawTransaction: string }[];
-  const crate = JSON.parse(readFileSync(new URL("./fixtures/frames/frames.json", import.meta.url), "utf8")) as { static: { name: string; tx: string }[] };
+  const vectors = JSON.parse(readFileSync(new URL("../../guest/frames/vectors/eip8141-transaction-hash-vectors.json", import.meta.url), "utf8")) as { name: string; rawTransaction: string }[];
+  const crate = JSON.parse(readFileSync(new URL("../../guest/frames/vectors/frames.json", import.meta.url), "utf8")) as { static: { name: string; tx: string }[] };
   const decoded = (hex: string) => decodeFrameTx(Buffer.from(hex.slice(2), "hex"));
   const noProofs = shape.frameTxs || shape.frameVariants?.length ? decoded(vectors[0]!.rawTransaction) : null;
   const OTHER = "0x" + "22".repeat(20);
@@ -170,7 +170,7 @@ export function makeBlock(number: number, parentHash: string, shape: BlockShape,
     serialized.push(raw);
     const gas = Number(anchors(frameTx).maxGas), used = 21000;
     cumulative += used;
-    const view = frameTxFromJson({ from: frameTx.sender, nonce: "0x" + frameTx.nonce.toString(16), frames: frameTx.frames.map((x) => ({ mode: x.mode, flags: x.flags, target: x.target, gasLimit: "0x" + x.execLimit.toString(16), stateGasLimit: "0x" + x.stateLimit.toString(16), value: "0x" + x.value.toString(16), data: "0x" + Buffer.from(x.data).toString("hex") })) });
+    const view = frameTxFromJson({ from: frameTx.sender, nonce: "0x" + frameTx.nonce.toString(16), gas: "0x" + gas.toString(16), frames: frameTx.frames.map((x) => ({ value: "0x" + x.value.toString(16) })) });
     const statuses = spec.statuses(frameTx.frames.length);
     txs.push({ hash, type: 6, from: view.from, to: null, nonce: view.nonce, value: view.value, gas, gasPrice: null, maxFeePerGas: null, maxPriorityFeePerGas: frameTx.maxPriorityFeePerGas, input: "0x", accessList: null, authorizationList: null });
     receipts.push({ transactionHash: hash, status: statuses.includes(0) ? 0 : 1, gasUsed: used, cumulativeGasUsed: cumulative, effectiveGasPrice: 8n, contractAddress: null, logs: [], payer: spec.payer ?? view.from, frameStatuses: statuses });

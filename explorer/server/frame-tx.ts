@@ -1,4 +1,4 @@
-import { keccak256, type Hex } from "viem";
+import { keccak256, toRlp, type Hex } from "viem";
 import { isHexBytes } from "./hex.ts";
 
 /**
@@ -14,7 +14,6 @@ export const FRAME_TX_TYPE = 0x06;
 const MAX_FRAMES = 64;
 const INTRINSIC = 12_000n, PER_FRAME = 475n, VALUE_COST = 6_000n, STANDARD_TOKEN = 4n, FLOOR_TOKEN = 10n;
 const MAX_U64 = (1n << 64n) - 1n;
-const MAX_U256 = (1n << 256n) - 1n;
 
 /** `code` is the frame crate's error name: "WrongType", "Rlp(Truncated)", "InvalidMode", ... */
 export class FrameTxError extends Error {
@@ -156,35 +155,29 @@ export function decodeFrameTx(envelope: Uint8Array): FrameTx {
 // ---- RLP writing, for the hashes ----
 
 const cat = (parts: Uint8Array[]): Uint8Array => Buffer.concat(parts);
-function header(base: number, n: number): Uint8Array {
-  if (n < 56) return Uint8Array.of(base + n);
-  const be = n.toString(16).padStart(Math.ceil(n.toString(16).length / 2) * 2, "0");
-  return cat([Uint8Array.of(base + 55 + be.length / 2), Buffer.from(be, "hex")]);
-}
-const bytes = (d: Uint8Array): Uint8Array => (d.length === 1 && d[0]! < 0x80 ? d : cat([header(0x80, d.length), d]));
-const list = (items: Uint8Array[]): Uint8Array => { const body = cat(items); return cat([header(0xc0, body.length), body]); };
+/** An integer's bytes with no leading zero (none for 0), for `toRlp`. */
 function uint(v: bigint): Uint8Array {
-  if (v === 0n) return bytes(new Uint8Array());
+  if (v === 0n) return new Uint8Array();
   const h = v.toString(16);
-  return bytes(Buffer.from(h.length % 2 ? "0" + h : h, "hex"));
+  return Buffer.from(h.length % 2 ? "0" + h : h, "hex");
 }
-const addr = (a: string): Uint8Array => bytes(Buffer.from(a.slice(2), "hex"));
 
 /** The claim (the first 64 bytes) and the proof (the rest) of a proof frame's data. */
 const split = (d: Uint8Array): [Uint8Array, Uint8Array] => [d.subarray(0, Math.min(d.length, 64)), d.subarray(Math.min(d.length, 64))];
 
 function encode(tx: FrameTx, elide: boolean): Uint8Array {
   if (tx.nonceKeysLen !== 0) throw new FrameTxError("NonceKeysNotEmpty");
-  if (tx.frames.length > MAX_FRAMES) throw new FrameTxError("FrameCount");
   const frames = tx.frames.map((f) => {
-    let data: Uint8Array;
+    let data: Uint8Array | Uint8Array[];
     if (elide && f.mode === 3) {
       const [claim, proof] = split(f.data);
-      data = list([bytes(claim), uint(BigInt(proof.length))]);
-    } else data = bytes(f.data);
-    return list([uint(BigInt(f.mode)), uint(BigInt(f.flags)), f.target === null ? bytes(new Uint8Array()) : addr(f.target), list([uint(f.execLimit), uint(f.stateLimit)]), uint(f.value), data]);
+      data = [claim, uint(BigInt(proof.length))];
+    } else data = f.data;
+    return [uint(BigInt(f.mode)), uint(BigInt(f.flags)), f.target === null ? new Uint8Array() : Buffer.from(f.target.slice(2), "hex"), [uint(f.execLimit), uint(f.stateLimit)], uint(f.value), data];
   });
-  return cat([Uint8Array.of(FRAME_TX_TYPE), list([uint(tx.chainId), list([]), uint(tx.nonce), addr(tx.sender), list(frames), list([uint(tx.maxFee), uint(tx.maxPriorityFeePerGas)]), list([tx.blobRaw])])]);
+  const blobs: Uint8Array[] = [], items = new Cursor(tx.blobRaw);
+  while (items.buf.length > 0) blobs.push(items.str());
+  return cat([Uint8Array.of(FRAME_TX_TYPE), toRlp([uint(tx.chainId), [], uint(tx.nonce), Buffer.from(tx.sender.slice(2), "hex"), frames, [uint(tx.maxFee), uint(tx.maxPriorityFeePerGas)], blobs], "bytes")]);
 }
 
 /** The transaction as its bytes, `0x06 || rlp(payload)` (for tests that build a transaction from another). */
@@ -224,13 +217,9 @@ const TX_MAX_GAS_LIMIT = 16_777_216n;
 export function staticCheck(tx: FrameTx): string | null {
   if (tx.nonceKeysLen !== 0) return "NonceKeysNotEmpty";
   if (tx.nonce === MAX_U64) return "NonceTooHigh";
-  if (tx.frames.length === 0 || tx.frames.length > MAX_FRAMES) return "FrameCount";
-  try {
-    const blobs = new Cursor(tx.blobRaw);
-    while (blobs.buf.length > 0) { const h = blobs.str(); if (h.length !== 32 || h[0] !== 0x01) return "BadBlobHash"; }
-  } catch {
-    return "BadBlobHash";
-  }
+  if (tx.frames.length === 0) return "FrameCount";
+  const blobs = new Cursor(tx.blobRaw);
+  while (blobs.buf.length > 0) { const h = blobs.str(); if (h.length !== 32 || h[0] !== 0x01) return "BadBlobHash"; }
   if (tx.blobCount !== 0) return "BlobsNotEmpty";
   let totalGas = 0n, expirySeen = false;
   for (const [i, f] of tx.frames.entries()) {
@@ -292,7 +281,7 @@ export interface FeeTerms { requiredMaxFee: bigint; maxPriorityFee: bigint; /** 
 export function feeTerms(tx: FrameTx, maxGas: bigint, baseFee: bigint): FeeTerms {
   if (maxGas === 0n) throw new FrameTxError("Overflow");
   const required = maxGas * baseFee;
-  if (required > MAX_U256 || required > tx.maxFee) throw new FrameTxError("InsufficientMaxFee");
+  if (required > tx.maxFee) throw new FrameTxError("InsufficientMaxFee");
   const headroom = tx.maxFee - required, wanted = tx.maxPriorityFeePerGas * maxGas;
   const maxPriorityFee = wanted < headroom ? wanted : headroom;
   return { requiredMaxFee: required, maxPriorityFee, tipPerGas: maxPriorityFee / maxGas };
@@ -303,38 +292,6 @@ export function feeTerms(tx: FrameTx, maxGas: bigint, baseFee: bigint): FeeTerms
 const QUANTITY = /^0x(0|[1-9a-f][0-9a-f]*)$/i;
 const ADDRESS = /^0x[0-9a-f]{40}$/i;
 const q = (v: unknown, what: string): bigint => { if (typeof v === "string" && QUANTITY.test(v)) return BigInt(v); throw new Error(`${what} is not a quantity`); };
-/** A frame's mode or flags: the node writes them as JSON numbers (a `u8` of its own type); a hex quantity is read too. */
-const small = (v: unknown, what: string): bigint => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? BigInt(v) : q(v, what));
-const hexBytes = (v: unknown): Uint8Array => { if (typeof v === "string" && /^0x([0-9a-f]{2})*$/i.test(v)) return Buffer.from(v.slice(2), "hex"); throw new Error("a frame's data is not a byte string"); };
-
-export interface FrameTxView { from: string; nonce: number; /** The gas the transaction may use: the node's `gas` when it gives one, else the anchors' `maxGas`. */ gas: number; /** What its frames move. */ value: bigint; maxPriorityFeePerGas: bigint | null }
-
-/**
- * What the explorer shows of a type 0x06 transaction that the node gives as JSON (no gas, input or value of its own): the sender (`from`, or `sender`), the nonce, the
- * gas the transaction may use and the value its frames move. Throws an Error when the JSON has no sender or its frames cannot be read.
- */
-export function frameTxFromJson(t: Record<string, unknown>): FrameTxView {
-  const from = t.from ?? t.sender;
-  if (typeof from !== "string" || !ADDRESS.test(from)) throw new Error("a frame transaction has no sender");
-  const sender = from.toLowerCase();
-  const frames = (Array.isArray(t.frames) ? t.frames : []).map((x: unknown): Frame => {
-    const f = (typeof x === "object" && x !== null ? x : {}) as Record<string, unknown>;
-    const target = f.target;
-    if (target !== null && target !== undefined && !(typeof target === "string" && ADDRESS.test(target))) throw new Error("a frame's target is not an address");
-    return {
-      mode: Number(small(f.mode, "a frame's mode")), flags: f.flags === undefined ? 0 : Number(small(f.flags, "a frame's flags")),
-      target: typeof target === "string" ? target.toLowerCase() : null, execLimit: f.gasLimit === undefined ? 0n : q(f.gasLimit, "a frame's gas"),
-      stateLimit: f.stateGasLimit === undefined ? 0n : q(f.stateGasLimit, "a frame's state gas"), value: f.value === undefined ? 0n : q(f.value, "a frame's value"), data: f.data === undefined ? new Uint8Array() : hexBytes(f.data),
-    };
-  });
-  const own = t.gas === undefined || t.gas === null ? null : Number(q(t.gas, "gas"));
-  const tx: FrameTx = { chainId: 0n, nonceKeysLen: 0, nonce: 0n, sender, frames, maxFee: 0n, maxPriorityFeePerGas: 0n, blobCount: 0, blobRaw: new Uint8Array() };
-  const gas = own ?? Number(anchors(tx).maxGas);
-  return {
-    from: sender, nonce: Number(q(t.nonce, "the nonce")), gas, value: frames.reduce((s, f) => s + f.value, 0n),
-    maxPriorityFeePerGas: t.maxPriorityFeePerGas === undefined || t.maxPriorityFeePerGas === null ? null : q(t.maxPriorityFeePerGas, "the priority fee"),
-  };
-}
 
 /** The fields of a transaction of a type the explorer has no fixed shape for (a frame transaction, or one it does not know yet), as `tx` shows them for any transaction. */
 export interface OtherTxFields {
@@ -345,14 +302,25 @@ export interface OtherTxFields {
 const optional = (v: unknown, what: string): bigint | null => (v === undefined || v === null ? null : q(v, what));
 
 /**
+ * What the explorer shows of a type 0x06 transaction that the node gives as JSON (no input or value of its own): the sender (`from`), the nonce, the `gas` and the value its
+ * frames move. Throws an Error when the JSON has no sender, or a nonce, `gas` or frame value that is not readable.
+ */
+export function frameTxFromJson(t: Record<string, unknown>): OtherTxFields {
+  const from = t.from;
+  if (typeof from !== "string" || !ADDRESS.test(from)) throw new Error("a frame transaction has no sender");
+  const value = (Array.isArray(t.frames) ? t.frames : []).reduce((sum: bigint, x: unknown) => sum + (optional((x as Record<string, unknown> | null)?.value, "a frame's value") ?? 0n), 0n);
+  return {
+    from: from.toLowerCase(), to: null, nonce: Number(q(t.nonce, "the nonce")), value, gas: Number(q(t.gas, "gas")), input: "0x",
+    gasPrice: null, maxFeePerGas: null, maxPriorityFeePerGas: optional(t.maxPriorityFeePerGas, "the priority fee"),
+  };
+}
+
+/**
  * A frame transaction's fields come from its frames (no `to`, input or per-gas max fee: its max fee is a total). Any other type is read from its sender and the fields it
  * has: a type the explorer does not know must never stop it, so a field that is missing is 0 or empty, and a field that is there is checked.
  */
 export function otherTxFields(t: Record<string, unknown>, type: number): OtherTxFields {
-  if (type === FRAME_TX_TYPE) {
-    const v = frameTxFromJson(t);
-    return { from: v.from, to: null, nonce: v.nonce, value: v.value, gas: v.gas, input: "0x", gasPrice: null, maxFeePerGas: null, maxPriorityFeePerGas: v.maxPriorityFeePerGas };
-  }
+  if (type === FRAME_TX_TYPE) return frameTxFromJson(t);
   const from = t.from ?? t.sender;
   if (typeof from !== "string" || !ADDRESS.test(from)) throw new Error("a transaction of an unknown type has no sender");
   const to = t.to;
@@ -365,10 +333,9 @@ export function otherTxFields(t: Record<string, unknown>, type: number): OtherTx
   };
 }
 
-/** What a receipt says of a frame transaction: the payer, each frame's status, and the one status JSON-RPC derives (1 when no frame has status 0). All null for a receipt with no frame results. */
-export function frameReceiptFacts(r: Record<string, unknown>): { payer: string | null; statuses: number[] | null; status: number | null } {
+/** What a receipt says of a frame transaction: the payer and each frame's status. The statuses are null for a receipt with no frame results. */
+export function frameReceiptFacts(r: Record<string, unknown>): { payer: string | null; statuses: number[] | null } {
   const payer = typeof r.payer === "string" && ADDRESS.test(r.payer) ? r.payer.toLowerCase() : null;
-  if (!Array.isArray(r.frameReceipts)) return { payer, statuses: null, status: null };
-  const statuses = r.frameReceipts.map((f: unknown) => Number(q((f as Record<string, unknown> | null)?.status, "a frame's status")));
-  return { payer, statuses, status: statuses.includes(0) ? 0 : 1 };
+  if (!Array.isArray(r.frameReceipts)) return { payer, statuses: null };
+  return { payer, statuses: r.frameReceipts.map((f: unknown) => Number(q((f as Record<string, unknown> | null)?.status, "a frame's status"))) };
 }
