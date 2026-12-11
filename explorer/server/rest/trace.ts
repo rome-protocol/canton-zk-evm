@@ -5,6 +5,7 @@ import { RethError } from "../reth.ts";
 
 /** The most frames served for one transaction; the answer says when it is cut. */
 export const MAX_FRAMES = 5000;
+const ZERO = "0x" + "0".repeat(40);
 
 export interface CallFrame {
   traceAddress: number[]; type: "call" | "create" | "suicide"; callType: string; from: string; to: string | null; value: string; gas: number | null; gasUsed: number | null; input: string; error: string | null;
@@ -25,10 +26,12 @@ export async function traceOf(reth: Pick<Reth, "rpc">, hash: string): Promise<Tr
   } catch (e) {
     throw new RethError(`trace_transaction: ${(e as Error).message}`);
   }
+  // A frame transaction's frames run below an empty parent (from and to both 0x0, no input): no signed transaction comes from 0x0, so that entry is left out.
+  const kept = parsed.filter((f) => !(f.traceAddress.length === 0 && f.from === ZERO && f.to === ZERO && f.input === "0x"));
   return {
-    frames: parsed.slice(0, MAX_FRAMES).map((f) => ({
+    frames: kept.slice(0, MAX_FRAMES).map((f) => ({
       traceAddress: f.traceAddress, type: f.type, callType: f.callType, from: f.from, to: f.to, value: f.value.toString(), gas: f.gas, gasUsed: f.gasUsed, input: f.input, error: f.error, created: f.created?.address ?? null,
     })),
-    truncated: parsed.length > MAX_FRAMES,
+    truncated: kept.length > MAX_FRAMES,
   };
 }
