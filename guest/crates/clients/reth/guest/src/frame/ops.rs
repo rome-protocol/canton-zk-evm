@@ -7,7 +7,7 @@
 use alloy_evm::Database;
 use alloy_primitives::{Address, Bytes, U256};
 use ostia_frames::{
-    approve as core_approve, decode, framedata, frameparam, is_dead, txparam, Approval, ApproveInput, ApproveOutcome, Halt,
+    approve as core_approve, framedata, frameparam, is_dead, txparam, Approval, ApproveInput, ApproveOutcome, Halt,
     pure_allows, MLDSA65_VERIFIER, MLDSA87_VERIFIER, OPS, OP_APPROVE, OP_FRAMEDATACOPY, OP_FRAMEDATALOAD, OP_FRAMEPARAM, OP_HASCLAIM, OP_TXPARAM, PURE_STATICCALL,
 };
 use revm::{
@@ -45,12 +45,13 @@ impl<DB: Database, const OP: usize> Stock<DB, OP> {
     const INSTRUCTION: Instruction<EthInterpreter, OstiaCtx<DB>> = instruction_table::<EthInterpreter, OstiaCtx<DB>>()[OP];
 }
 
+/// Both integers are four little-endian `u64` limbs: the limbs are moved, not converted through bytes.
 fn to_core(v: U256) -> ostia_frames::U256 {
-    ostia_frames::U256::from_be_bytes(&v.to_be_bytes::<32>())
+    ostia_frames::U256(*v.as_limbs())
 }
 
 fn from_core(v: ostia_frames::U256) -> U256 {
-    U256::from_be_bytes(v.to_be_bytes())
+    U256::from_limbs(v.0)
 }
 
 /// The executing frame transaction, or a halt of the instruction: none is running. (In the pure context these instructions are not in the table.)
@@ -69,8 +70,7 @@ macro_rules! active_or_halt {
 fn txparam_op<DB: Database>(c: Ictx<'_, DB>) {
     let a = active_or_halt!(c);
     popn!([param], c.interpreter);
-    let tx = decode(&a.raw).expect("the transaction decoded when it began");
-    match txparam(&tx, a.cur, &a.sig_hash, &to_core(param)) {
+    match txparam(a.tx(), a.cur, &a.sig_hash, &to_core(param)) {
         Ok(v) => push!(c.interpreter, from_core(v)),
         Err(Halt) => c.interpreter.halt(InstructionResult::OpcodeNotFound),
     }
@@ -79,8 +79,7 @@ fn txparam_op<DB: Database>(c: Ictx<'_, DB>) {
 fn frameparam_op<DB: Database>(c: Ictx<'_, DB>) {
     let a = active_or_halt!(c);
     popn!([index, param], c.interpreter);
-    let tx = decode(&a.raw).expect("the transaction decoded when it began");
-    match frameparam(&tx, &a.lp, a.cur, &to_core(index), &to_core(param)) {
+    match frameparam(a.tx(), &a.lp, a.cur, &to_core(index), &to_core(param)) {
         Ok(v) => push!(c.interpreter, from_core(v)),
         Err(Halt) => c.interpreter.halt(InstructionResult::OpcodeNotFound),
     }
@@ -96,8 +95,7 @@ fn hasclaim_op<DB: Database>(c: Ictx<'_, DB>) {
 fn framedataload_op<DB: Database>(c: Ictx<'_, DB>) {
     let a = active_or_halt!(c);
     popn!([offset, index], c.interpreter);
-    let tx = decode(&a.raw).expect("the transaction decoded when it began");
-    let data = match framedata(&tx, a.cur, &to_core(index)) {
+    let data = match framedata(a.tx(), a.cur, &to_core(index)) {
         Ok(d) => d,
         Err(Halt) => {
             c.interpreter.halt(InstructionResult::OpcodeNotFound);
@@ -117,8 +115,7 @@ fn framedataload_op<DB: Database>(c: Ictx<'_, DB>) {
 fn framedatacopy_op<DB: Database>(c: Ictx<'_, DB>) {
     let a = active_or_halt!(c);
     popn!([memory_offset, data_offset, len, index], c.interpreter);
-    let tx = decode(&a.raw).expect("the transaction decoded when it began");
-    let data = match framedata(&tx, a.cur, &to_core(index)) {
+    let data = match framedata(a.tx(), a.cur, &to_core(index)) {
         Ok(d) => d,
         Err(Halt) => {
             c.interpreter.halt(InstructionResult::OpcodeNotFound);
@@ -152,7 +149,7 @@ fn approve_op<DB: Database>(c: Ictx<'_, DB>) {
         output = interp.memory.slice_len(off, len).to_vec().into();
     }
 
-    let tx = decode(&active.raw).expect("the transaction decoded when it began");
+    let tx = active.tx();
     let cur = active.cur;
     let frame_flags = tx.frames()[cur].flags;
     let resolved = tx.resolved_target(cur);

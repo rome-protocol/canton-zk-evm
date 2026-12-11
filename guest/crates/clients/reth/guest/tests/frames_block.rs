@@ -630,3 +630,154 @@ fn write_the_blocks_as_zisk_inputs() {
     std::fs::write(dir.join("stock.hash"), format!("{:x}", s.block.header.hash_slow())).unwrap();
     write_raw(&dir, "stock", &s);
 }
+
+// ---- what the frame instructions cost in the zkVM ----
+
+/// A nonce written into a test passes through `black_box`, so that a test's sequence number is not read as a cryptographic nonce (as `nz` in the node's tests).
+fn nz(value: u64) -> u64 {
+    std::hint::black_box(value)
+}
+
+/// The cases that run in a loop, each at two figures of gas: `body` over and over until the gas forwarded to the loop is gone.
+const LOOPS: [&str; 7] = ["plain", "txparam", "frameparam", "framedataload", "framedatacopy", "approve", "hasclaim"];
+/// The cases that run straight through, with no loop, each at two lengths: one instruction (with the fewest pushes it allows) repeated, in a transaction of 9 frames.
+const RUNS: [&str; 5] = ["run-txparam", "run-frameparam", "run-framedataload", "run-framedatacopy", "run-add"];
+/// What the proof frames of the `hasclaim` case claim: one key, and messages that are `CLAIM_MSG` with the frame's number as the last byte. The loop asks for the
+/// message with a last byte of 0, which none of them has, so the lookup compares words that differ in their last byte only.
+const CLAIM_KEY: [u8; 32] = [1; 32];
+const CLAIM_MSG: [u8; 32] = [2; 32];
+/// The gas forwarded to a straight run, far above what it uses.
+const RUN_GAS: u64 = 600_000;
+
+fn cost_loop(op: &str, helper: Address, verifier: Address) -> Vec<u8> {
+    let body = match op {
+        "plain" => Asm::new().p1(1).p1(1).op(0x01).op(POP),
+        "txparam" => Asm::new().p1(0).op(TXPARAM).op(POP),
+        "frameparam" => Asm::new().p1(1).p1(0).op(FRAMEPARAM).op(POP),
+        "framedataload" => Asm::new().p1(0).p1(0).op(FRAMEDATALOAD).op(POP),
+        "framedatacopy" => Asm::new().p1(0).p1(0).p1(0).p1(0).op(FRAMEDATACOPY),
+        // `APPROVE` ends its call: the loop calls a contract that runs it (the approval is refused there, since the contract is not the frame's target).
+        "approve" => Asm::new().p1(0).p1(0).p1(0).p1(0).p1(0).addr(helper).op(GAS).op(CALL).op(POP),
+        "hasclaim" => {
+            let mut v = [0u8; 32];
+            v[12..].copy_from_slice(verifier.as_slice());
+            let mut asked = CLAIM_MSG;
+            asked[31] = 0;
+            Asm::new().p32(&asked).p32(&CLAIM_KEY).p32(&v).op(HASCLAIM).op(POP)
+        }
+        _ => unreachable!("{op}"),
+    };
+    let mut code = vec![0x5b]; // JUMPDEST
+    code.extend(body.code());
+    code.extend(Asm::new().p1(0).op(0x56).code()); // PUSH1 0 JUMP
+    code
+}
+
+/// `n` repeats of one instruction, each result the operand of the next, so that the run needs no more pushes than the instruction takes: `TXPARAM` of 9 in a
+/// transaction of 9 frames is 9; `FRAMEPARAM` of frame 0's flags (3) is 3, the param of the next; `FRAMEDATALOAD` of the empty data of frame 0 is 0, the index
+/// of the next. `FRAMEDATACOPY` leaves nothing and takes four. `ADD` of zero is the stock instruction for comparison.
+fn cost_run(op: &str, n: usize) -> Vec<u8> {
+    let (head, unit) = match op {
+        "run-txparam" => (Asm::new().p1(9), Asm::new().op(TXPARAM)),
+        "run-frameparam" => (Asm::new().p1(3), Asm::new().op(0x5f).op(FRAMEPARAM)),
+        "run-framedataload" => (Asm::new().op(0x5f), Asm::new().op(0x5f).op(FRAMEDATALOAD)),
+        "run-framedatacopy" => (Asm::new(), Asm::new().op(0x5f).op(0x5f).op(0x5f).op(0x5f).op(FRAMEDATACOPY)),
+        "run-add" => (Asm::new().op(0x5f), Asm::new().op(0x5f).op(0x01)),
+        _ => unreachable!("{op}"),
+    };
+    let mut code = head.code();
+    for _ in 0..n {
+        code.extend(unit.0.iter());
+    }
+    code.push(STOP);
+    code
+}
+
+/// A cost block: a transaction of `frames` frames, the sender's VERIFY frame in it calls the code of `op` (a loop given `size` gas, or a run of `size` repeats) and
+/// then approves; the other frames are calls that stop at once. For `hasclaim` they are proof frames to a verifier whose code is `STOP`, all with the same
+/// verifier and key and each with its own message (`CLAIM_MSG` ending in the frame's number), and the VERIFY frame is the last. Returns the block and the gas the VERIFY frame used.
+fn cost_block(op: &str, frames: usize, size: u64) -> (Built, u64) {
+    let (sender, looper, helper, idle, verifier) = (addr(SENDER), addr(0x71), addr(0x72), addr(0x73), addr(0x74));
+    let run = RUNS.contains(&op);
+    let (code, gas) = if run { (cost_run(op, size as usize), RUN_GAS) } else { (cost_loop(op, helper, verifier), size) };
+    let mut gas_word = [0u8; 32];
+    gas_word[24..].copy_from_slice(&gas.to_be_bytes());
+    let mut sender_code = Asm::new().p1(0).p1(0).p1(0).p1(0).p1(0).addr(looper).p32(&gas_word).op(CALL).op(POP).code();
+    sender_code.extend(approve_all());
+    let mut pre = State::new();
+    pre.insert(sender, Acct { nonce: nz(1), balance: eth(10u128.pow(20)), code: sender_code, ..Default::default() });
+    pre.insert(looper, Acct { nonce: nz(1), code, ..Default::default() });
+    pre.insert(helper, Acct { nonce: nz(1), code: Asm::new().p1(0).p1(0).p1(0).op(APPROVE).code(), ..Default::default() });
+    pre.insert(idle, Acct { nonce: nz(1), ..Default::default() });
+    pre.insert(verifier, Acct { nonce: nz(1), code: vec![STOP], ..Default::default() });
+
+    let verify = F::new(Mode::Verify, 3, None, gas + 200_000, &[]);
+    let (verify_at, frame_list) = if op == "hasclaim" {
+        let mut list: Vec<F> = (1..frames)
+            .map(|i| {
+                let mut msg = CLAIM_MSG;
+                msg[31] = i as u8;
+                let mut data = CLAIM_KEY.to_vec();
+                data.extend_from_slice(&msg);
+                F::new(Mode::Proof, 0, Some(verifier), 3_000, &data)
+            })
+            .collect();
+        list.push(verify);
+        (frames - 1, list)
+    } else {
+        let mut list = vec![verify];
+        list.extend((1..frames).map(|_| F::call(idle, 3_000)));
+        (0, list)
+    };
+    let tx = Tx::new(sender, nz(1), frame_list);
+
+    let mut chain = Chain::new();
+    for (a, acct) in &pre {
+        chain.account(*a, acct.nonce, acct.balance.to::<u128>(), &acct.code);
+    }
+    let out = chain.run(&tx).expect("a valid transaction");
+    let entries: Vec<_> = out.receipt.frames.iter().map(|f| (if f.status == 1 { Status::Success } else { Status::Failure }, f.gas_used, vec![0xc0])).collect();
+    assert!(entries.iter().all(|e| e.0 == Status::Success), "every frame succeeds");
+    let used = out.receipt.frames[verify_at].gas_used;
+    // A loop uses all the gas it is given; a run that does not stop on a halt (which would use all of it) uses less.
+    assert!(if run { used < RUN_GAS } else { used >= gas }, "the case ran as written: {op} used {used}");
+
+    let mut post = pre.clone();
+    let paid = U256::from(out.gas_used) * U256::from(BASE_FEE + 2);
+    let s = post.get_mut(&sender).unwrap();
+    s.nonce = nz(2);
+    s.balance -= paid;
+    post.insert(COINBASE, Acct { balance: U256::from(out.gas_used) * U256::from(2), ..Default::default() });
+    let expected = Expected { pre, post, txs: vec![frame_tx(&tx)], receipts: vec![payload(out.gas_used, sender, &entries)], logs: vec![], gas_used: out.gas_used };
+    (build(&expected, BLOCK_TIME), used)
+}
+
+/// The blocks of `tests/frames_zisk.sh`'s cost case, each at two sizes, so that the emulator's cost of the difference is the cost of the gas of the difference:
+/// the loops of each instruction (and a plain loop for comparison) at 1 and at 64 frames, run at two figures of gas; the straight runs at 9 frames, of two
+/// lengths. `cost.tsv` lists name, case, frames, the gas the VERIFY frame used.
+#[test]
+#[ignore = "writes files for the zkVM run; needs FRAMES_ZISK_OUT"]
+fn write_the_cost_blocks_as_zisk_inputs() {
+    let dir = std::path::PathBuf::from(std::env::var("FRAMES_ZISK_OUT").expect("FRAMES_ZISK_OUT"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut cases = vec![];
+    for op in LOOPS {
+        for frames in [1usize, 64] {
+            cases.extend([(op, frames, 200_000u64), (op, frames, 600_000)]);
+        }
+    }
+    for op in RUNS {
+        cases.extend([(op, 9usize, 1_000u64), (op, 9, 4_000)]);
+    }
+    let mut list = String::new();
+    for (op, frames, size) in cases {
+        let (built, used) = cost_block(op, frames, size);
+        let want = built.block.header.hash_slow();
+        let config = chain_config(RULES_TIME);
+        assert_eq!(validate(built.block.clone(), vec![None], built.witness.clone(), &config).expect("a valid block"), want);
+        let name = format!("cost-{op}-{frames}-{size}");
+        std::fs::write(dir.join(format!("{name}.bin")), zisk_input(built.block, vec![None], built.witness, &config)).unwrap();
+        list.push_str(&format!("{name}\t{op}\t{frames}\t{used}\n"));
+    }
+    std::fs::write(dir.join("cost.tsv"), list).unwrap();
+}

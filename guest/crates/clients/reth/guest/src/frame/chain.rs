@@ -6,13 +6,16 @@
 //! whose `ADDRESS` is `ENTRY_POINT` reads that address's transient storage, and no code is ever there.
 
 use alloy_primitives::{Address, Bytes, B256, U256};
-use ostia_frames::{Approval, ClaimSet, FrameLoop, ENTRY_POINT};
+use ostia_frames::{Approval, ClaimSet, FrameLoop, FrameTx, ENTRY_POINT};
 use revm::context_interface::JournalTr;
 
 /// The running frame transaction.
 pub struct Active {
-    /// `0x06 || rlp(payload)`: decoded again where the core crate needs the transaction.
-    pub raw: Bytes,
+    /// `0x06 || rlp(payload)`: the bytes `tx` borrows from. Never read: the unsafe lifetime of `tx` (in `run.rs`) depends on this field keeping the buffer alive.
+    pub(super) _raw: Bytes,
+    /// The transaction, decoded once when it began (the node's `ActiveTx` does the same). It borrows from `raw`, which this struct keeps and never replaces:
+    /// read it through `tx()`, which shortens the lifetime.
+    pub(super) tx: FrameTx<'static>,
     /// The signature hash.
     pub sig_hash: [u8; 32],
     /// The claims of the proof frames, for `HASCLAIM`.
@@ -27,6 +30,13 @@ pub struct Active {
     pub max_cost: U256,
     /// The transaction's sender.
     pub sender: Address,
+}
+
+impl Active {
+    /// The transaction's fields, as decoded when it began.
+    pub fn tx(&self) -> &FrameTx<'_> {
+        &self.tx
+    }
 }
 
 /// The EVM context's chain value.

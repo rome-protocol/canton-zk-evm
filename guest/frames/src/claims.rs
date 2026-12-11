@@ -10,7 +10,7 @@ use ostia_frames_proved::verifier::{self, word_at, Crypto};
 
 pub use ostia_frames_proved::verifier::Verifier;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct Claim {
     /// The verifier's address, left-padded.
     pub verifier: Word,
@@ -19,7 +19,7 @@ pub struct Claim {
     pub msg: Word,
 }
 
-/// The claims of a transaction's proof frames, built once after its signature hash.
+/// The claims of a transaction's proof frames, built once after its signature hash; `claims[..len]` is sorted, for `has`.
 pub struct ClaimSet {
     claims: [Claim; MAX_FRAMES],
     len: usize,
@@ -65,6 +65,7 @@ pub fn claim_set(tx: &FrameTx<'_>, sig_hash: &Word) -> ClaimSet {
         };
         set.len += 1;
     }
+    set.claims[..set.len].sort_unstable();
     set
 }
 
@@ -72,9 +73,12 @@ impl ClaimSet {
     /// `HASCLAIM`: whole-word match against some proof frame. It depends only on the set, not on
     /// order, count or proofs. A verifier word with any of its upper 12 bytes set matches nothing.
     pub fn has(&self, verifier: &Word, key: &Word, msg: &Word) -> bool {
-        self.claims[..self.len]
-            .iter()
-            .any(|c| c.verifier == *verifier && c.key == *key && c.msg == *msg)
+        let asked = Claim {
+            verifier: *verifier,
+            key: *key,
+            msg: *msg,
+        };
+        self.claims[..self.len].binary_search(&asked).is_ok()
     }
 }
 

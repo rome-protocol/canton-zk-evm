@@ -159,8 +159,12 @@ impl<DB: Database, I> OstiaEvm<DB, I> {
         let claims = claim_set(&tx, &sig);
         let fees = fees(&tx, &anchors, &base_fee).map_err(rule)?;
 
+        // SAFETY: `tx` borrows only from the buffer of `raw`. `Bytes::clone` shares that buffer, so the clone kept in `Active::_raw`, which is never replaced or
+        // mutated, keeps it alive for as long as the `Active` lives, and `Active::tx()` hands the transaction out with the lifetime of a borrow of the `Active`.
+        let decoded = unsafe { core::mem::transmute::<FrameTx<'_>, FrameTx<'static>>(tx) };
         self.inner.ctx.chain.active = Some(Box::new(Active {
-            raw: raw.clone(),
+            _raw: raw.clone(),
+            tx: decoded,
             sig_hash: sig,
             claims,
             lp: FrameLoop::new(),
