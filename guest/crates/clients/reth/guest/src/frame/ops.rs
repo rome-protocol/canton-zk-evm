@@ -45,12 +45,13 @@ impl<DB: Database, const OP: usize> Stock<DB, OP> {
     const INSTRUCTION: Instruction<EthInterpreter, OstiaCtx<DB>> = instruction_table::<EthInterpreter, OstiaCtx<DB>>()[OP];
 }
 
+/// Both integers are four little-endian `u64` limbs: the limbs are moved, not converted through bytes.
 fn to_core(v: U256) -> ostia_frames::U256 {
-    ostia_frames::U256::from_be_bytes(&v.to_be_bytes::<32>())
+    ostia_frames::U256(*v.as_limbs())
 }
 
 fn from_core(v: ostia_frames::U256) -> U256 {
-    U256::from_be_bytes(v.to_be_bytes())
+    U256::from_limbs(v.0)
 }
 
 /// The executing frame transaction, or a halt of the instruction: none is running. (In the pure context these instructions are not in the table.)
