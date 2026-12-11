@@ -47,6 +47,7 @@ BALANCE = 10**30
 STOCK_MAX_FEE = 10**19            # per gas: far above the base fee after 100 full blocks
 PROBE = "0x00000000000000000000000000000000000a11ce"
 CALLER14 = "0x00000000000000000000000000000000000ca114"
+CALLER_0B = {0x12: "0x00000000000000000000000000000000c0ffee12", 0x13: "0x00000000000000000000000000000000c0ffee13", 0x14: "0x00000000000000000000000000000000c0ffee14"}   # call the valid input at a message of 0 bytes
 TIME_STEP = 2
 
 
@@ -109,15 +110,15 @@ OP = {"STOP": 0x00, "SUB": 0x03, "ISZERO": 0x15, "CALLDATALOAD": 0x35, "CODECOPY
       "PUSH0": 0x5F, "DUP1": 0x80, "SWAP1": 0x90, "STATICCALL": 0xFA, "REVERT": 0xFD}
 
 
-def call14_loop(input_bytes: bytes) -> bytes:
-    """Runtime code: calldata word 0 is n; n times it copies `input_bytes` (a 0x14 input) from its own code into memory and calls 0x14 on it, and reverts if a call fails.
-    The input follows the code."""
+def call14_loop(input_bytes: bytes, addr: int = 0x14) -> bytes:
+    """Runtime code: calldata word 0 is n; n times it copies `input_bytes` (an input of the precompile at `addr`) from its own code into memory and calls `addr` on it, and reverts if a
+    call fails. The input follows the code."""
     program = [
         "PUSH0", "CALLDATALOAD",
         ("LABEL", "loop"), "JUMPDEST",
         "DUP1", "ISZERO", ("JUMP2", "end"), "JUMPI",
         ("PUSH2", len(input_bytes)), ("OFFSET",), "PUSH0", "CODECOPY",
-        ("PUSH1", 0x20), "PUSH0", ("PUSH2", len(input_bytes)), "PUSH0", ("PUSH1", 0x14), "GAS", "STATICCALL",
+        ("PUSH1", 0x20), "PUSH0", ("PUSH2", len(input_bytes)), "PUSH0", ("PUSH1", addr), "GAS", "STATICCALL",
         "ISZERO", ("JUMP2", "fail"), "JUMPI",
         ("PUSH1", 1), "SWAP1", "SUB",
         ("JUMP2", "loop"), "JUMP",
@@ -159,6 +160,12 @@ def known_answer(vectors: dict, addr: str, valid: bool) -> dict:
         if v["addr"] == addr and len(v["input"]) // 2 == FULL_INPUT[addr] and v["output"].endswith("1") == valid:
             return v
     raise AssertionError(f"no {'valid' if valid else 'invalid'} vector of {addr} at {FULL_INPUT[addr]} bytes")
+
+
+def zero_message_input(vectors: dict, addr: str) -> bytes:
+    """The valid input of the core crate's file at a message of 0 bytes (the full input less its 32-byte message): the price of the address is then its base."""
+    (v,) = [v for v in vectors["vectors"] if v["addr"] == addr and len(v["input"]) // 2 == FULL_INPUT[addr] - 32 and v["output"].endswith("1")]
+    return bytes.fromhex(v["input"])
 
 
 def valid_14_input(vectors: dict) -> tuple[bytes, int]:
@@ -239,7 +246,7 @@ def plan(corpus: dict, load_blocks_call14: int, cut: bool) -> list[dict]:
         return now
 
     for entry in corpus["blocks"]:
-        if entry["class"] not in ("ci", "gen"):
+        if entry["class"] not in ("ci", "gen", "pf"):
             continue
         b = corpus_block(corpus, entry)
         txs = [{k: x[k] for k in ("raw", "hash", "included", "label", "sender", "succeeds")} for x in b["txs"]]
@@ -262,6 +269,10 @@ def plan(corpus: dict, load_blocks_call14: int, cut: bool) -> list[dict]:
         if entry["id"] == "ci-07-refused-cases":
             # Direct calls to 0x14 from a contract, valid and invalid, after time87.
             add("ci-08-direct-0x14", "ci", "from", "pool", next_time(), [{"stock": "probe", "addr": 0x14, "valid": True}, {"stock": "probe", "addr": 0x14, "valid": False}, {"stock": "call14", "n": 3}])
+    # The prices in a real block: n calls to each precompile on the valid input at a message of 0 bytes, for n = 0 and 10 (a per-call figure is the difference of the two blocks).
+    for addr in CALLER_0B:
+        for n in (0, 10):
+            add(f"price-{addr:x}-n{n}", "price", "from", "pool", next_time(), [{"stock": "callzero", "addr": addr, "n": n}])
     ordinary = [e for e in corpus["blocks"] if e["class"] in ("load65", "load87", "mixed")]
     for cls in ("load65", "load87", "mixed"):
         for entry in [e for e in ordinary if e["class"] == cls]:
@@ -451,6 +462,8 @@ class Run:
                 raws = [self.probe_raw(x)]
             elif kind == "call14":
                 raws = self.call14_raws(x)
+            elif kind == "callzero":
+                raws = [self.stock.raw(CALLER_0B[x["addr"]], x["n"].to_bytes(32, "big"), gas=2_000_000)]
             else:
                 raise AssertionError(kind)
             out.extend({"raw": r, "hash": hash_of(r), "included": True, "label": f"{kind}", "succeeds": True} for r in raws)
@@ -926,7 +939,9 @@ def genesis_cmd(args) -> int:
     probe = load_module(ROOT / "node" / "tests" / "probe.py", "probe")
     vectors = json.loads((ROOT / "guest" / "mldsa" / "vectors" / "mldsa.json").read_text())
     input14, _ = valid_14_input(vectors)
+    zero = {caller.removeprefix("0x"): {"balance": "0x0", "nonce": "0x1", "code": "0x" + call14_loop(zero_message_input(vectors, hex(addr)), addr).hex()} for addr, caller in CALLER_0B.items()}
     extra = {
+        **zero,
         account.address.lower().removeprefix("0x"): {"balance": hex(BALANCE)},
         PROBE.removeprefix("0x"): {"balance": "0x0", "nonce": "0x1", "code": "0x" + probe.code().hex()},
         CALLER14.removeprefix("0x"): {"balance": "0x0", "nonce": "0x1", "code": "0x" + call14_loop(input14).hex()},

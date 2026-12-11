@@ -745,6 +745,24 @@ impl Planner {
         self.push("ci-07-refused-cases".into(), "ci", "list", start, items);
     }
 
+    /// The sends of the price measurement, one to a block, each from an account of its own: the send of the CI path with its proof frame once and with 1 + 10 copies of it (the same
+    /// claim and length). The pool's verification gas limit refuses the longer one, so these blocks are the builder's list call's.
+    fn proof_frames(&mut self) {
+        let p = self.p;
+        for level in [Level::L65, Level::L87] {
+            for (i, n) in [0usize, 10].into_iter().enumerate() {
+                let start = self.snapshot();
+                let sender = self.sender(level, 4_000 + i as u16);
+                let nonce = self.nonce_of(sender);
+                let proofs: Vec<Proof> = (0..=n).map(|_| Proof::new(level, SENDER_SEED, &p)).collect();
+                let raw = make_tx(sender, &proofs, &[verify_frame(3, None), call_frame(counter(), 0)], nonce);
+                self.nonces.insert(sender, nonce + 1);
+                let item = Item { raw, sender, label: format!("send-{}-{}-proofs", level.name(), 1 + n), included: true, succeeds: true };
+                self.push(format!("pf{}-n{n}", level.name()), "pf", "list", start, vec![item]);
+            }
+        }
+    }
+
     /// Generated blocks: a seeded choice of kind, level and size.
     fn generated(&mut self, n: usize) {
         let mut seed = 0x9e37_79b9_7f4a_7c15u64;
@@ -825,6 +843,7 @@ fn plan(load_blocks: usize, gen_blocks: usize) -> Planner {
 fn plan_with(settings: Prices, load_blocks: usize, gen_blocks: usize) -> Planner {
     let mut p = Planner::new(settings);
     p.ci();
+    p.proof_frames();
     p.generated(gen_blocks);
     p.load(load_blocks);
     p.cut();
@@ -1174,6 +1193,27 @@ fn each_refused_case_is_an_invalid_transaction_to_the_executor_and_the_valid_twi
         }
     }
     assert!(b.items.iter().filter(|i| !i.included).count() >= 9, "every refused case of the design is offered");
+}
+
+#[test]
+fn the_proof_frame_blocks_hold_one_send_with_one_and_with_eleven_proof_frames_and_the_executor_runs_them() {
+    let pl = plan(0, 0);
+    let blocks: Vec<&Block> = pl.blocks.iter().filter(|b| b.class == "pf").collect();
+    assert_eq!(blocks.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), ["pf65-n0", "pf65-n10", "pf87-n0", "pf87-n10"]);
+    for b in blocks {
+        assert_eq!(b.mode, "list", "{}: the pool's verification gas limit refuses eleven proof frames", b.id);
+        let [item] = b.items.as_slice() else { panic!("{}: one send", b.id) };
+        let tx = ostia_frames::decode(&item.raw).unwrap();
+        let frames = &tx.frames[..tx.n_frames];
+        let proofs: Vec<&Frame> = frames.iter().filter(|f| f.mode == Mode::Proof).collect();
+        let level = if b.id.starts_with("pf65") { Level::L65 } else { Level::L87 };
+        assert_eq!(proofs.len(), if b.id.ends_with("n10") { 11 } else { 1 }, "{}", b.id);
+        assert!(frames[..proofs.len()].iter().all(|f| f.mode == Mode::Proof), "{}: the proof frames lead", b.id);
+        assert!(proofs.iter().all(|f| f.target == Some(level.verifier().0 .0) && f.data == proofs[0].data), "{}: the same claim and length each time", b.id);
+        let run = run_planned(&pl, b);
+        assert_eq!(run.statuses[0].len(), frames.len(), "{}", b.id);
+        assert!(run.statuses[0].iter().all(|s| *s == 1), "{}: every frame succeeds, got {:?}", b.id, run.statuses[0]);
+    }
 }
 
 #[test]

@@ -16,6 +16,7 @@ block, that they agree, and records what a block costs in the zkVM.
 | A short run on the release's shape (the engines agree, the block at the price change included) | `RESULTS-release-shape-2026-12-10.md` |
 | The final load run: 100 load blocks at the release's prices and 60 M, the pre-check's cut, the package of the inputs for the proof run | `RESULTS-final-load-2026-12-10.md` (`RESULTS-final-load-index.tsv`, `RESULTS-final-load-inputs.sha256`, `RESULTS-final-producer-shape-inputs.sha256`) |
 | The differential run on 536 real TestNet blocks, before the first rule set and from a test time | `RESULTS-final-real-blocks-2026-12-10.md` (`real-final-blocks.tsv`) |
+| The ML-DSA prices measured in real blocks on the final guest: the cost of one call to `0x12`, `0x13`, `0x14` and of one proof frame to `0x7713`, `0x7714`, against each price | `RESULTS-real-block-prices-2026-12-11.md` |
 
 ## What a run does
 
@@ -34,6 +35,7 @@ block, that they agree, and records what a block costs in the zkVM.
    - a block before the first rule set that is offered a frame transaction (the builder's own list call): the node leaves it out, and the same transaction is in the first block from the rule set's time;
    - from the rule set's time: the corpus, through the pool and the payload builder (`eth_sendRawTransaction`, a forkchoice update with attributes, `engine_getPayloadV5`), and the refused cases through the
      builder's list call (`testing_buildBlockV1`, started with `--testing.skip-invalid-transactions`);
+   - the price blocks (`price-12-n0`, `price-12-n10`, and the same for `0x13` and `0x14`: a caller of the valid input at a message of 0 bytes, 0 and 10 calls) and the four sends of the `pf*` class (a send with its proof frame once and 1 + 10 times, the builder's list call), from which the cost of one call and of one proof frame is read as the difference of two blocks;
    - 25 blocks of direct calls to `0x14`, as many transactions of the caller as the cap of 16,777,216 gas on one transaction needs to fill the gas limit (two at 30 M, four at 60 M), sized by the node's own gas estimate;
    - each block is exported: `debug_getRawBlock`, `debug_executionWitness`, the header.
 4. **The check** (`diff.py check`): for each block the input of the guest (`prover/make-input.sh`, which also writes the two slices), the guest natively (`guest-reth`'s example `native_run`: what `run`
