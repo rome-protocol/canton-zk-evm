@@ -54,6 +54,19 @@ jobs:
       - name: The load kit's RPC budget is first come, first served, so the refill is never starved
         run: node --test load/mixed/scripts/limiter.test.mjs
 
+  load-frames:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: ./.github/actions/pinned-images
+        with:
+          images: EXPLORER_NODE_IMAGE
+      - name: The load kit's frame transactions match the core crate's vectors, its ML-DSA sends are signed over the signature hash, and a mix with weight 0 for them is unchanged
+        run: |
+          set -a; . ./PINS; set +a
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/repo" -w /repo/load/mixed "$EXPLORER_NODE_IMAGE" \
+            sh -c "npm ci --ignore-scripts --no-audit --no-fund && node --test scripts/frame-tx.test.mjs scripts/mldsa.test.mjs scripts/mix.test.mjs"
+
   refuses-missing-flag:
     runs-on: ubuntu-latest
     steps:

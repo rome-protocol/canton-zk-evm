@@ -76,7 +76,9 @@
       "erc1155MintBatch": 4,
       "erc1155Transfer": 3,
       "erc1155BatchTransfer": 2,
-      "trexTransfer": 6
+      "trexTransfer": 6,
+      "mldsa65": 0,
+      "mldsa87": 0
     },
     "perMinute": {
       "trexRefused": 1,
@@ -113,6 +115,14 @@
         "minutes": 20
       }
     ],
+    "mldsa": {
+      "walletsPerKind": 0,
+      "tromeEach": "5",
+      "proofLimit": {
+        "mldsa65": 37800,
+        "mldsa87": 57400
+      }
+    },
     "rpcCallsPerMinute": 285,
     "drainMinutes": 10,
     "gasLimit": {

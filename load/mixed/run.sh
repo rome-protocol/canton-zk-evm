@@ -26,7 +26,7 @@ RUN_DIR=${RUN_DIR:-$HERE/runs/$(date -u +%F)}
 mkdir -p -m 0700 "$RUN_DIR" "$RUN_DIR/keys"
 RUN_DIR=$(cd "$RUN_DIR" && pwd)
 mkdir -p .home .npm-cache
-UA="Rome Protocol rome@romeprotocol.com"
+UA="Rome Protocol"
 UIDGID="$(id -u):$(id -g)"
 CHAIN_ID=$(grep -o '"chainId": *[0-9]*' config.json | grep -o '[0-9]*$')
 RPC=${RPC:-$(grep -o '"rpc": *"[^"]*"' config.json | cut -d'"' -f4)}
@@ -47,6 +47,7 @@ fi
 
 node_c() { docker run --rm ${LOAD_DOCKER_NETWORK:+--network "$LOAD_DOCKER_NETWORK"} --user "$UIDGID" -e HOME=/w/.home -e npm_config_cache=/w/.npm-cache -e RUN_DIR=/run-dir -e "RPC=$RPC" ${REDSTONE_WAIT_MIN:+-e REDSTONE_WAIT_MIN} ${ALLOW_PARTIAL:+-e ALLOW_PARTIAL} ${RESUBMIT_PARTIAL:+-e RESUBMIT_PARTIAL} ${LOAD_PHASES:+-e LOAD_PHASES} \
   ${RATE_IN:+-e "LOAD_RATE_FILE=$RATE_IN"} ${LOAD_MAX_MINUTES:+-e LOAD_MAX_MINUTES} ${LOAD_TIP_WEI:+-e LOAD_TIP_WEI} ${LOAD_RPC_PER_MIN:+-e LOAD_RPC_PER_MIN} ${LOAD_MAX_INFLIGHT:+-e LOAD_MAX_INFLIGHT} \
+  -e FRAME_ACCOUNT_VECTORS=/frame-account-vectors/frame-account.json -v "$ROOT/accounts/test/vectors:/frame-account-vectors:ro" \
   ${RATE_MOUNT:+-v "$RATE_MOUNT"} -v "$HERE:/w" -v "$RUN_DIR:/run-dir" -w /w "$EXPLORER_NODE_IMAGE" "$@"; }
 forge_c() { docker run --rm ${LOAD_DOCKER_NETWORK:+--network "$LOAD_DOCKER_NETWORK"} --user "$UIDGID" -e HOME=/w/.home -e FOUNDRY_PROFILE="${PROFILE:-default}" -v "$HERE:/w" -w /w --entrypoint forge "$FOUNDRY_IMAGE" "$@"; }
 
@@ -55,7 +56,7 @@ forge_c_in() { local wd=$1; shift; docker run --rm ${LOAD_DOCKER_NETWORK:+--netw
 case ${1:-} in
   build)
     node_c npm ci --ignore-scripts --no-audit --no-fund --user-agent="$UA"
-    # forge would download its compilers under its own User-Agent: fetch them with the project contact instead, checked against the server's sha256 list
+    # forge would download its compilers under its own User-Agent: fetch them under the kit's own User-Agent instead, checked against the server's sha256 list
     node_c node scripts/solc-fetch.mjs 0.5.16 0.6.6 0.8.17
     rm -rf contracts/gen
     forge_c build --offline

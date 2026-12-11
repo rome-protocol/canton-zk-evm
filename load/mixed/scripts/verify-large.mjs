@@ -7,7 +7,7 @@ import { cfg } from "./lib.mjs";
 
 const [address, target, file, compiler, runs, evm, ctor] = process.argv.slice(2);
 if (!address || !target || !file || !compiler || !runs || !evm) { console.error("usage: verify-large.mjs <address> <path:Name> <std.json> <compiler> <runs> <evm> <ctor-args|->"); process.exit(2); }
-const UA = "Rome Protocol rome@romeprotocol.com";
+const UA = "Rome Protocol";
 const body = JSON.stringify({
   address, codeFormat: "solidity-standard-json-input", sourceCode: JSON.stringify(JSON.parse(readFileSync(file, "utf8"))), contractName: target, compilerVersion: compiler,
   optimizationUsed: "1", runs, evmVersion: evm, constructorArguments: !ctor || ctor === "-" ? undefined : ctor.replace(/^0x/, ""),

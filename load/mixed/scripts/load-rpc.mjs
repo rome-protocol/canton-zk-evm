@@ -3,7 +3,7 @@
 import { RPC } from "./lib.mjs";
 import { createLimiter } from "./limiter.mjs";
 
-export const UA = "Rome Protocol rome@romeprotocol.com";
+export const UA = "Rome Protocol";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export { sleep };
 

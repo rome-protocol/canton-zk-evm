@@ -96,7 +96,7 @@ rep.merces = { proofs: by("proof").length, proofMs: stat(by("proof").map((x) => 
 rep.run = { name: NAME, start: lines[0] && new Date(lines[0].t).toISOString(), end: end && new Date(end.t).toISOString(), wallets: end?.wallets, skipped: end?.skipped };
 
 // Canton: what the ledger records for each block of the run
-const get = async (path) => { for (let i = 0; i < 5; i++) { const r = await fetch(cfg.explorer + path, { headers: { "user-agent": "Rome Protocol rome@romeprotocol.com" } }); if (r.status === 429) { await new Promise((x) => setTimeout(x, 1500)); continue; } return r.ok ? r.json() : null; } return null; };
+const get = async (path) => { for (let i = 0; i < 5; i++) { const r = await fetch(cfg.explorer + path, { headers: { "user-agent": "Rome Protocol" } }); if (r.status === 429) { await new Promise((x) => setTimeout(x, 1500)); continue; } return r.ok ? r.json() : null; } return null; };
 const found = (o, re, path = "", out = {}) => { if (o && typeof o === "object") for (const [k, v] of Object.entries(o)) { if (v && typeof v === "object") found(v, re, `${path}.${k}`, out); else if (re.test(k) && v != null) out[`${path}.${k}`.slice(1)] = v; } return out; };
 const arg = [], traffic = [], fields = new Set(), perTx = [];
 for (const b of used) {

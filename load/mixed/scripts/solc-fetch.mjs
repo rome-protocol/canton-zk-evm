@@ -1,4 +1,4 @@
-// Fetches the solc compilers that forge would otherwise download itself (from the Solidity binaries server, under Foundry's own User-Agent), sending the project contact instead.
+// Fetches the solc compilers that forge would otherwise download itself (from the Solidity binaries server, under Foundry's own User-Agent), sending the kit's own User-Agent instead.
 //   node scripts/solc-fetch.mjs 0.5.16 0.6.6 0.8.17
 // Each binary is checked against the sha256 of the server's own list and placed where forge looks for it ($HOME/.svm/<version>/solc-<version>); `forge build --offline` then needs no download.
 // The server's linux-amd64 builds only: elsewhere the step stops and says so.
@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync, existsSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
 
-const UA = "Rome Protocol rome@romeprotocol.com";
+const UA = "Rome Protocol";
 const BASE = "https://binaries.soliditylang.org/linux-amd64";
 if (process.platform !== "linux" || process.arch !== "x64") { console.error(`solc-fetch: only linux x64 is supported here (this is ${process.platform} ${process.arch}); the binaries server has no build for it that this kit checks.`); process.exit(1); }
 const versions = process.argv.slice(2);
