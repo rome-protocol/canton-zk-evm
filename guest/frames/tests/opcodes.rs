@@ -364,7 +364,11 @@ fn hasclaim_agrees_with_a_scan_of_the_claims() {
     }
     let repeat = datas[5].clone();
     datas[6] = repeat;
-    let mut frames: Vec<Frame<'_>> = datas.iter().enumerate().map(|(i, d)| frame(Mode::Proof, 0, Some([(i % 2) as u8 + 1; 20]), 3_000, d)).collect();
+    let mut frames: Vec<Frame<'_>> = datas
+        .iter()
+        .enumerate()
+        .map(|(i, d)| frame(Mode::Proof, 0, Some([(i % 2) as u8 + 1; 20]), 3_000, d))
+        .collect();
     frames.push(frame(Mode::Verify, 3, None, 40_000, &[]));
     let tx = tx_of(&frames);
     let set = claim_set(&tx, &sig);
@@ -391,5 +395,8 @@ fn hasclaim_agrees_with_a_scan_of_the_claims() {
         assert_eq!(set.has(&c.verifier, &c.key, &c.msg), claims.contains(c));
     }
     assert!(claims.iter().all(|c| set.has(&c.verifier, &c.key, &c.msg)));
-    assert!(!claim_set(&tx_of(&[frame(Mode::Verify, 3, None, 40_000, &[])]), &sig).has(&[0; 32], &[0; 32], &[0; 32]));
+    assert!(
+        !claim_set(&tx_of(&[frame(Mode::Verify, 3, None, 40_000, &[])]), &sig)
+            .has(&[0; 32], &[0; 32], &[0; 32])
+    );
 }
