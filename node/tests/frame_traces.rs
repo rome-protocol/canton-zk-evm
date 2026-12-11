@@ -127,9 +127,7 @@ fn start() -> (Node, u16) {
     std::fs::write(dir.join("genesis.json"), genesis().to_string()).unwrap();
     let http = free_port();
     let args = node_args(&dir, http);
-    for flag in ["--disable-discovery", "--max-outbound-peers", "--max-inbound-peers"] {
-        assert!(args.iter().any(|a| a == flag), "{flag}");
-    }
+    assert!(args.iter().any(|a| a == "--disable-discovery"), "--disable-discovery");
     for (flag, value) in [("--nat", "none"), ("--max-outbound-peers", "0"), ("--max-inbound-peers", "0"), ("--addr", "127.0.0.1")] {
         let at = args.iter().position(|a| a == flag).unwrap();
         assert_eq!(args[at + 1], value, "{flag}");
