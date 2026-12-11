@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -174,7 +175,8 @@ class ZeroMessageCallerTest(unittest.TestCase):
         run.stock = Stock()
         for addr, caller in diff.CALLER_0B.items():
             for n in (0, 10):
-                (tx,) = run.resolve({"txs": [{"stock": "callzero", "addr": addr, "n": n}]})
+                with unittest.mock.patch.object(diff, "hash_of", lambda raw: raw):       # the hash needs a library the static check does not install
+                    (tx,) = run.resolve({"txs": [{"stock": "callzero", "addr": addr, "n": n}]})
                 self.assertEqual(run.stock.sent[-1], (caller, n))
                 self.assertTrue(tx["included"])
         self.assertEqual(len(run.stock.sent), 6)
