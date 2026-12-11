@@ -50,14 +50,10 @@ def size(base):
             lines += int(added) - int(deleted)
     new = sum(1 for row in git("diff", "-M", "--name-status", base, "HEAD").splitlines() if row.startswith("A\t") and counted(row[2:]))
     pub, pattern = 0, None
-    inside = False
     for row in git("diff", "--no-renames", "-U0", base, "HEAD").split("\n"):
         if m := re.fullmatch(r"diff --git a/(.+) b/\1", row):
             pattern = PUB.get(m[1].rsplit(".", 1)[-1]) if counted(m[1]) else None
-            inside = False
-        elif row.startswith("@@"):
-            inside = True
-        elif inside and pattern and row[:1] in ("+", "-") and pattern.match(row[1:]):
+        elif pattern and row[:1] in ("+", "-") and pattern.match(row[1:]):
             pub += 1 if row[0] == "+" else -1
     return [lines, new, pub]
 
@@ -91,11 +87,8 @@ def crates(base):
         d = os.path.dirname(path)
         while d and not os.path.exists(os.path.join(d, "Cargo.toml")):
             d = os.path.dirname(d)
-        try:
-            if d and "vendor" not in d.split("/") and "package" in tomllib.loads(pathlib.Path(d, "Cargo.toml").read_text()):
-                found.add(d)
-        except ValueError:
-            pass
+        if d and "vendor" not in d.split("/") and "package" in tomllib.loads(pathlib.Path(d, "Cargo.toml").read_text()):
+            found.add(d)
     if ".github/size-report/clippy.toml" in paths:
         found |= set(R9)
     return sorted(found)
