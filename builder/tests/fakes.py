@@ -313,7 +313,7 @@ class FakeReth:
                     stopped.add(t["from"])
                     continue
                 nonces[t["from"]] = nonces.get(t["from"], 0) + 1
-            limit = int(t["gas"], 16) if "gas" in t else t["_used"]   # a frame transaction has no gas of its own in the pool's JSON
+            limit = int(t["gas"], 16)
             if limit > self.gas_limit - used:
                 if not self.skip_invalid:
                     raise RpcError(f"transaction gas limit {limit} is more than blocks available gas {self.gas_limit - used}")
