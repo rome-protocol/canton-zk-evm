@@ -118,9 +118,8 @@ fn a_frame_that_recurses_until_its_gas_runs_out_ends_at_the_same_depth() {
     let mut tx = Tx::new(addr(SENDER), chain.nonce(addr(SENDER)), vec![proof_frame(Level::L65), F::verify(), F::call(addr(0x62), 10_000_000)]);
     sign(&mut tx, &pq, 0);
     let out = chain.run(&tx).expect("valid");
-    eprintln!("RECORD recurse: {:?} {:?}", chain.storage(addr(0x62), 0), out.receipt.frames.iter().map(|f| (f.status, f.gas_used)).collect::<Vec<_>>());
     // The same constants in node/tests/frames_exec.rs.
-    assert_eq!(chain.storage(addr(0x62), 0), U256::from(0u64), "the levels the frame reached");
+    assert_eq!(chain.storage(addr(0x62), 0), U256::from(386u64), "the levels the frame reached");
     let frames: Vec<(u8, u64)> = out.receipt.frames.iter().map(|f| (f.status, f.gas_used)).collect();
-    assert_eq!(frames[2], (1, 0));
+    assert_eq!(frames[2], (1, 154_345));
 }

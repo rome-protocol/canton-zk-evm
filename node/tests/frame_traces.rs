@@ -37,7 +37,14 @@ const BLOCK_A: Block = Block {
     receipt_gas_used: "0x37654",
     frame_statuses: ["0x1", "0x1", "0x1", "0x1"],
 };
-const BLOCK_B: Block = Block { state_root: "", receipts_root: "", gas_used: "", receipt_status: "", receipt_gas_used: "", frame_statuses: ["", "", "", ""] };
+const BLOCK_B: Block = Block {
+    state_root: "0x692ea47c15fe6fc05a0bc5286916a20bfb6ab281fb58764cfc95c38a9b00fbba",
+    receipts_root: "0xa0e7b28954269b138e531a184d052d94038c92d6d1b1c05918d6b7ac701b6dcf",
+    gas_used: "0x37654",
+    receipt_status: "0x0",
+    receipt_gas_used: "0x37654",
+    frame_statuses: ["0x1", "0x1", "0x1", "0x0"],
+};
 
 fn free_port() -> u16 {
     TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
@@ -167,7 +174,6 @@ fn assert_block(name: &str, expected: &Block, block: &Value, receipt: &Value) {
         receipt["gasUsed"].as_str().unwrap(),
         frame_statuses.as_slice(),
     );
-    eprintln!("RECORD {name}: {got:?}");
     let want = (expected.state_root, expected.receipts_root, expected.gas_used, expected.receipt_status, expected.receipt_gas_used, expected.frame_statuses.as_slice());
     assert_eq!(got, want, "{name}: the block and its receipt");
 }

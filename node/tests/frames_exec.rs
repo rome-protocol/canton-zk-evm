@@ -458,9 +458,8 @@ fn a_frame_that_recurses_until_its_gas_runs_out_ends_at_the_same_depth() {
     let recurse = Address::new([0x66; 20]);
     let mut evm = evm_at(T, &world65(&key, &[(recurse, code_account(RECURSE, 0, 1))]));
     let result = run(&mut evm, signed(&key, vec![verify(), call(recurse, 10_000_000)], nz(1))).expect("a valid send");
-    eprintln!("RECORD recurse: {:?} {:?} {:?}", slot(&mut evm, recurse, 0), statuses(&result.ext), result.ext.frames[2].gas_used);
     // The same constants in guest/crates/clients/reth/guest/tests/frames_evm.rs.
-    assert_eq!(slot(&mut evm, recurse, 0), U256::from(0u64), "the levels the frame reached");
+    assert_eq!(slot(&mut evm, recurse, 0), U256::from(386u64), "the levels the frame reached");
     assert_eq!(statuses(&result.ext), [1, 1, 1]);
-    assert_eq!(result.ext.frames[2].gas_used, 0);
+    assert_eq!(result.ext.frames[2].gas_used, 154_345);
 }
