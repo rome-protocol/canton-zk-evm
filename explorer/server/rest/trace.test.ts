@@ -27,4 +27,12 @@ describe("traceOf", () => {
     expect(await traceOf(reth, H(1))).not.toBeNull();
     expect(n).toBe(3);
   });
+
+  it("leaves out the empty root of a frame transaction and serves the frames under it", async () => {
+    const zero = "0x" + "0".repeat(40);
+    const empty = { ...raw, action: { ...raw.action, from: zero, to: zero, input: "0x" }, subtraces: 2 };
+    const child = (n: number) => ({ ...raw, traceAddress: [n] });
+    const reth = { rpc: async () => [empty, child(0), child(1)] } as never;
+    expect((await traceOf(reth, H(2)))?.frames.map((f) => f.traceAddress)).toEqual([[0], [1]]);
+  });
 });

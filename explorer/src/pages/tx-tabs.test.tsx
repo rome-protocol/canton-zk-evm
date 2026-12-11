@@ -222,6 +222,11 @@ describe("the Internal calls tab", () => {
     expect(screen.getByText(/2 internal calls under the top-level call/)).toHaveTextContent("traced by reth after block 3 was final");
   });
 
+  it("counts every call of a trace that has no top-level call as an internal call", async () => {
+    await open({ labels, txTrace: () => reply({ frames: [frame({ traceAddress: [0], from: SENDER, to: DISPERSE }), frame({ traceAddress: [1], from: DISPERSE, to: T })], truncated: false }) }, tx(), "?tab=internal");
+    expect(await screen.findByText(/2 internal calls under the top-level call/)).toBeInTheDocument();
+  });
+
   it("counts the calls under the top level on the tab, and gives no count where the block is not derived", async () => {
     await open({ txDetail: () => reply(txDetail({ callCount: 4 })) });
     await waitFor(() => expect(tab(/^Internal calls/)).toHaveTextContent("Internal calls4"));
