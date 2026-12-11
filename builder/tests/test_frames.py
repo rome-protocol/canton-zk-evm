@@ -13,7 +13,7 @@ import frames
 import test_builder as tb
 from fakes import HEAD_HASH, raw_of, tx
 
-VECTORS = HERE.parent.parent / "explorer" / "test" / "fixtures" / "frames"
+VECTORS = HERE.parent.parent / "guest" / "frames" / "vectors"
 CORE = json.loads((VECTORS / "frames.json").read_text())
 EIP = json.loads((VECTORS / "eip8141-transaction-hash-vectors.json").read_text())
 ALICE, BOB = "0x" + "a1" * 20, "0x" + "b2" * 20
@@ -72,7 +72,7 @@ def json_frame_tx(sender=SENDER, nonce=0, mpf="0x1", max_fee="0x2540be400", fram
             "blobVersionedHashes": [], **extra}
 
 
-NODE_BLOCK = json.loads((VECTORS / "node-rpc-block.json").read_text())
+NODE_BLOCK = json.loads((HERE.parent.parent / "explorer" / "test" / "fixtures" / "frames" / "node-rpc-block.json").read_text())
 
 
 class NodeJson(unittest.TestCase):
@@ -88,6 +88,9 @@ class NodeJson(unittest.TestCase):
         self.assertEqual(b.gas_of({k: v for k, v in tx.items() if k != "gas"}), expect["gas"])
         self.assertEqual(b.gas_of(tx), expect["gas"])
         self.assertEqual(tx["from"], expect["from"])
+        pending = NODE_BLOCK["pending"]
+        self.assertEqual(b.gas_of(pending), expect["gas"])
+        self.assertEqual(b.price(pending), int(pending["maxFee"], 16) // expect["gas"])
 
 
 class PendingFrameTransactions(unittest.TestCase):
