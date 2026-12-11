@@ -76,7 +76,7 @@ The prices of the release are a measurement, with a stated margin and a stated t
 | tail allowance | 15 | 25 | 35 |
 | margin | 71 | 91 | 135 |
 | price from the search | 23,906 | 37,287 | 56,743 |
-| one call in a real block (rule above) | 23,986 | 37,289 | 56,695 |
+| one call in a real block (rule below) | 23,986 | 37,289 | 56,695 |
 | **price from the release** | **24,057** | **37,380** | **56,743** |
 
 The cost of one call in a real block is in `../../tests/frames/differential/RESULTS-real-block-prices-2026-12-11.md`: the call's cost in units divided by 2,669.6, rounded up.
