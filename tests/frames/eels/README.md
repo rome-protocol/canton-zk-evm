@@ -34,7 +34,7 @@ the gas is one number, and the rules of Ostia's profile are in:
   EIP-161's sense (no code, nonce 0, balance 0): for value sent to one, after the balance check and before its code runs, and at an
   `APPROVE` with payment when `tx.sender` is dead;
 - `blob_versioned_hashes` must be empty;
-- two protocol verifiers, ML-DSA-65 at `0x7713` (gas 37,700) and ML-DSA-87 at `0x7714` (57,300), in place of the EIP's three (`0x81a1`
+- two protocol verifiers, ML-DSA-65 at `0x7713` (gas 37,800) and ML-DSA-87 at `0x7714` (57,300), in place of the EIP's three (`0x81a1`
   to `0x81a3` are ordinary accounts, so the default code of an account without code cannot approve);
 - the ML-DSA checks of EIP-8355 as precompiles at `0x12`, `0x13` and `0x14` (`vm/precompiled_contracts/mldsa.py`);
 - the two changes the EIP made after the EELS pin: the proof commit flag is gone (its bit is reserved), and `nonce_keys` is in the
