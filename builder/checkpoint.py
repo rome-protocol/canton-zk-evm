@@ -707,7 +707,7 @@ class Reprover:
         http_port, ws_port, engine_port = ports
         self.ws_port = ws_port
         self.env = {"CZE_STATE_DIR": str(self.dir), "RETH_CONTAINER": "cze-reth-reprove", "RETH_HTTP_PORT": str(http_port), "RETH_WS_PORT": str(ws_port),
-                    "RETH_ENGINE_PORT": str(engine_port), "CZE_PERSIST": "1"}
+                    "RETH_ENGINE_PORT": str(engine_port), "CZE_PERSIST": "1", "CZE_GENESIS_FILE": genesis}
 
     def has_data(self) -> bool:
         """reth-data holds files: launch.sh resumes only on data, and refuses to start fresh on it."""
@@ -718,9 +718,12 @@ class Reprover:
 
     def launch(self) -> None:
         resume = (self.dir / "jwt.hex").exists() and self.has_data()
-        code, _, err = self.run(["bash", str(ROOT / "network/reth/launch.sh")], {**self.env, **({"CZE_RESUME": "1"} if resume else {})}, 600)
-        if code != 0:
-            raise JobError(f"the scratch reth did not start: {err.strip()[-300:]}")
+        # launch.sh runs make-state.sh on a fresh start only: on a resume the folder's genesis.json is brought to the chain's copy first, as the live node's is edited at a switch
+        # (the settings are not part of the genesis hash).
+        for script in (["network/make-state.sh"] if resume else []) + ["network/reth/launch.sh"]:
+            code, _, err = self.run(["bash", str(ROOT / script)], {**self.env, **({"CZE_RESUME": "1"} if resume else {})}, 600)
+            if code != 0:
+                raise JobError(f"the scratch reth did not start: {err.strip()[-300:]}")
 
     def stop(self, *flags: str) -> None:
         self.run(["bash", str(ROOT / "network/reth/stop.sh"), *flags], self.env, 600)

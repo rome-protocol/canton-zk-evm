@@ -221,7 +221,7 @@ All from the environment.
 | `CZE_LEDGER_TOKEN_FILE` | A file holding the token. It is read again on every Ledger call, so a token that is renewed needs no restart. Replaces `CZE_LEDGER_TOKEN` when set. |
 | `RETH_WS_PORT`, `RETH_ENGINE_PORT` | Ports of the reth that `network/reth/launch.sh` started, as there (8546 and 8551). |
 | `CZE_STATE_DIR` | Where `jwt.hex` is, as for `launch.sh` (default `./state`). Work files go to `$CZE_STATE_DIR/builder` unless `CZE_WORK_DIR` says otherwise. |
-| `CZE_GENESIS` | The genesis file given to `make-input.sh` (default `network/genesis.json`). |
+| `CZE_GENESIS` | The genesis file given to `make-input.sh` (default `network/genesis.json`). It is also the genesis the re-prove's scratch reth starts on: the chain's own copy, with the gateway and, after the release, the release's fields. |
 | `CZE_MAKE_INPUT_CMD` | Default `prover/make-input.sh`. Called with `<block.json> <witness.json> <genesis.json> <out.bin>`; `block.json` holds the reply of `debug_getRawBlock` (as a JSON string), which the tool reads under that name. |
 | `CZE_PROVE_CMD` | Default `prover/prove-one.sh`. Called with `<input.bin> <out-folder>` and `CZE_PROOF_KIND` set in its environment to `plonk` or `stark` (see "STARK blocks"); it must leave `<out-folder>/wrapped-proof.hex` for `plonk`, and `<out-folder>/proof.stark` and `<out-folder>/proof.sha256` for `stark`. |
 | `CZE_STARK_FROM` | The same as `--stark-from` (see "STARK blocks"). Unset: PLONK until the chain record says otherwise. |
