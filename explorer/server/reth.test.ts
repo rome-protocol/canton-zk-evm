@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
 import { encodeAbiParameters } from "viem";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -292,28 +293,30 @@ describe("reads as of one block, for verifyproxycontract", () => {
 });
 
 describe("a type 0x06 (frame) transaction, and one of a type the explorer does not know", () => {
-  const FRAME = {
-    hash: H("e"), type: "0x6", chainId: "0x1", nonce: "0x5", from: A("1"), maxPriorityFeePerGas: "0x3", maxFee: "0x2540be400", blockNumber: null, blockHash: null, transactionIndex: null,
-    frames: [{ mode: 2, flags: 0, target: A("3"), gasLimit: "0x5208", stateGasLimit: "0x0", value: "0x5", data: "0x" }],
+  // What the node itself answers (node/tests/node_types.rs writes the fixture from its serializer).
+  const fixture = JSON.parse(readFileSync(new URL("../test/fixtures/frames/node-rpc-block.json", import.meta.url), "utf8")) as {
+    block: { transactions: Record<string, unknown>[] }; pending: Record<string, unknown>; receipts: Record<string, unknown>[];
+    expect: { hash: string; from: string; nonce: number; gas: number; value: string };
   };
 
   it("reads a transaction that is in the pool, by its sender field, with the gas it may use and the value its frames move", async () => {
-    const r = await reth({ eth_getTransactionByHash: FRAME });
-    expect(await r.transaction(H("e"))).toMatchObject({ hash: H("e"), type: 6, from: A("1"), to: null, nonce: 5, value: 5n, input: "0x", gas: 12_000 + 475 + 6_000 + 0x5208, blockNumber: null });
+    const r = await reth({ eth_getTransactionByHash: fixture.pending });
+    const e = fixture.expect;
+    expect(await r.transaction(e.hash)).toMatchObject({ hash: e.hash, type: 6, from: e.from, to: null, nonce: e.nonce, value: BigInt(e.value), input: "0x", gas: e.gas, blockNumber: null });
   });
 
   it("reads a block's full transactions when one is a frame transaction", async () => {
-    const r = await reth({ eth_getBlockByNumber: () => ({ ...RAW_BLOCK, transactions: [RAW_TX, { ...FRAME, blockNumber: "0x4b3", blockHash: H("a"), transactionIndex: "0x1" }] }) });
-    const b = await r.block(1203, true);
-    expect(b!.transactions.map((t) => t.type)).toEqual([2, 6]);
+    const r = await reth({ eth_getBlockByNumber: () => fixture.block });
+    const b = await r.block(1, true);
+    expect(b!.transactions.map((t) => t.type)).toEqual([6, 2]);
   });
 
   it("reads a transaction of a type it does not know from its sender, and a receipt that names a payer and frames", async () => {
     const r = await reth({
       eth_getTransactionByHash: { hash: H("e"), type: "0x9", from: A("1"), nonce: "0x2", blockNumber: "0x4b3", blockHash: H("a"), transactionIndex: "0x0" },
-      eth_getTransactionReceipt: { transactionHash: H("e"), gasUsed: "0x5208", effectiveGasPrice: "0x1", contractAddress: null, logs: [], payer: A("2"), frameReceipts: [{ status: "0x1" }, { status: "0x1" }] },
+      eth_getTransactionReceipt: fixture.receipts[0],
     });
     expect(await r.transaction(H("e"))).toMatchObject({ type: 9, from: A("1"), to: null, value: 0n, gas: 0, input: "0x" });
-    expect(await r.receipt(H("e"))).toMatchObject({ success: true, gasUsed: 21000 });
+    expect(await r.receipt(H("e"))).toMatchObject({ success: true, gasUsed: Number(fixture.receipts[0]!.gasUsed) });
   });
 });

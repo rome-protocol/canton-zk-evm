@@ -41,7 +41,7 @@ describe("the transaction hashes in a block record", () => {
 });
 
 describe("the hashes of a type 0x06 (frame) transaction and of a type this indexer does not know", () => {
-  const eip = JSON.parse(readFileSync(new URL("../../test/fixtures/frames/eip8141-transaction-hash-vectors.json", import.meta.url), "utf8")) as { name: string; rawTransaction: string; txHash: string }[];
+  const eip = JSON.parse(readFileSync(new URL("../../../guest/frames/vectors/eip8141-transaction-hash-vectors.json", import.meta.url), "utf8")) as { name: string; rawTransaction: string; txHash: string }[];
   const typedList = (...contents: string[]) => list(...contents);
 
   it("is the EIP's transaction hash, not the Keccak of its bytes, for each of the EIP's five vectors, among transactions of other types", () => {
