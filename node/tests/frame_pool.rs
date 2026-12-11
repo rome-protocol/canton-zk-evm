@@ -10,8 +10,8 @@ use common::*;
 use ostia_frames::Mode;
 use ostia_node::{
     node::frame_pool::{
-        admit, check_fee_policy, check_stateless, recognize_prefix, replacement_underpriced, revalidate, AccountView, AdmitError, Env, FeePolicy, Head, Sweep, Pending, PrefixRule,
-        Refusal, Revalidation, Shape, SimFailure, Simulator, StateView, Tracked, Tracking, MAX_VERIFY_GAS,
+        admit, check_claims, check_fee_policy, check_shape, recognize_prefix, replacement_underpriced, revalidate, AccountView, AdmitError, Env, FeePolicy, Head, Sweep, Pending, PrefixRule,
+        Refusal, Revalidation, SimFailure, Simulator, StateView, Tracked, Tracking, MAX_VERIFY_GAS,
     },
     node::validator::FrameBook,
     exec::validate::PrefixReport,
@@ -42,8 +42,15 @@ fn plain(frames: Vec<F>) -> FrameTransaction {
     parse(encode(&frames, nz(1)))
 }
 
+/// The checks that read no state: the shape, then the proof frames' claims.
+fn check_stateless(tx: &FrameTransaction, settings: &ChainSettings, chain_id: u64, timestamp: u64) -> Result<ostia_node::node::frame_pool::Prefix, Refusal> {
+    let (rules, _, prefix) = check_shape(tx, settings, chain_id, timestamp)?;
+    check_claims(tx, &rules)?;
+    Ok(prefix)
+}
+
 fn pure(tx: &FrameTransaction) -> Result<ostia_node::node::frame_pool::Prefix, Refusal> {
-    check_stateless(tx, &settings(), CHAIN_ID, NOW).map(|(_, prefix)| prefix)
+    check_stateless(tx, &settings(), CHAIN_ID, NOW)
 }
 
 fn prefix_rule(tx: &FrameTransaction) -> PrefixRule {
@@ -75,7 +82,7 @@ fn expiry(deadline: u64) -> F {
 fn a_self_verify_prefix_is_recognized_and_the_sender_pays() {
     let tx = plain(vec![self_verify(), call(APP, 100_000)]);
     let prefix = pure(&tx).unwrap();
-    assert_eq!(prefix.shape, Shape::SelfVerify);
+    assert_eq!(prefix.deploy_frame, None);
     assert_eq!(prefix.payer, SENDER);
     assert_eq!(prefix.len, 1);
     assert_eq!(prefix.verify_gas, 40_000);
@@ -86,7 +93,7 @@ fn a_self_verify_prefix_is_recognized_and_the_sender_pays() {
 fn a_deploy_then_self_verify_prefix_is_recognized() {
     let tx = plain(vec![deploy(), self_verify(), call(APP, 100_000)]);
     let prefix = pure(&tx).unwrap();
-    assert_eq!(prefix.shape, Shape::DeploySelfVerify);
+    assert_eq!(prefix.deploy_frame, Some(0));
     assert_eq!((prefix.payer, prefix.len, prefix.verify_gas), (SENDER, 2, 140_000));
 }
 
@@ -94,7 +101,7 @@ fn a_deploy_then_self_verify_prefix_is_recognized() {
 fn an_only_verify_then_pay_prefix_is_paid_by_the_pay_frames_target() {
     let tx = plain(vec![only_verify(), pay(Some(SPONSOR)), call(APP, 100_000)]);
     let prefix = pure(&tx).unwrap();
-    assert_eq!(prefix.shape, Shape::OnlyVerifyPay);
+    assert_eq!(prefix.deploy_frame, None);
     assert_eq!((prefix.payer, prefix.len, prefix.verify_gas), (SPONSOR, 2, 70_000));
     // A pay frame with no target is the sender.
     let tx = plain(vec![only_verify(), pay(None), call(APP, 100_000)]);
@@ -105,7 +112,7 @@ fn an_only_verify_then_pay_prefix_is_paid_by_the_pay_frames_target() {
 fn a_deploy_then_only_verify_then_pay_prefix_is_recognized() {
     let tx = plain(vec![deploy(), only_verify(), pay(Some(SPONSOR)), call(APP, 100_000)]);
     let prefix = pure(&tx).unwrap();
-    assert_eq!(prefix.shape, Shape::DeployOnlyVerifyPay);
+    assert_eq!(prefix.deploy_frame, Some(0));
     assert_eq!((prefix.payer, prefix.len), (SPONSOR, 3));
 }
 
@@ -114,7 +121,7 @@ fn proof_frames_and_the_expiry_frame_are_skipped_when_the_prefix_is_matched_and_
     let key = key65(1);
     let tx = parse(signed(&key, vec![expiry(NOW + 100), self_verify(), call(APP, 100_000)], nz(1)));
     let prefix = pure(&tx).unwrap();
-    assert_eq!(prefix.shape, Shape::SelfVerify);
+    assert_eq!(prefix.deploy_frame, None);
     assert_eq!(prefix.expiry, Some(NOW + 100));
     assert_eq!(prefix.len, 3, "the proof, the expiry and the VERIFY frame");
     assert_eq!(prefix.verify_gas, key.limit() + 10_000 + 40_000, "proof frames count against MAX_VERIFY_GAS");
@@ -364,10 +371,10 @@ fn a_transaction_that_passes_everything_is_admitted_with_what_the_pool_keeps() {
     let w = world();
     let admission = admit_in(&tx, &w).expect("admitted");
     assert_eq!(admission.prefix.payer, SENDER);
-    assert_eq!(admission.sender_nonce, 1);
-    assert_eq!(admission.sender_code_hash, Some(alloy_primitives::B256::repeat_byte(9)));
-    assert_eq!(admission.payer_balance, U256::from(10u128.pow(18)));
-    assert_eq!(admission.sender_balance, U256::from(10u128.pow(18)));
+    assert_eq!(admission.deps.sender.nonce, 1);
+    assert_eq!(admission.deps.sender.code_hash, Some(alloy_primitives::B256::repeat_byte(9)));
+    assert_eq!(admission.deps.payer.balance, U256::from(10u128.pow(18)));
+    assert_eq!(admission.deps.sender.balance, U256::from(10u128.pow(18)));
     assert_eq!(admission.anchors.execution_reservation, tx.anchors(&ostia_frames::rules_at(settings().frames.as_ref(), settings().mldsa.map(|m| m.at(NOW)).as_ref(), NOW).unwrap()).unwrap().execution_reservation);
 }
 
@@ -411,8 +418,8 @@ fn a_sponsor_without_code_is_refused_and_a_sponsor_with_code_is_the_payer() {
     w.accounts.insert(SPONSOR, contract(nz(1), 10u128.pow(18)));
     let admission = admit_in(&tx, &w).expect("a sponsor with code");
     assert_eq!(admission.prefix.payer, SPONSOR);
-    assert_eq!(admission.payer_balance, U256::from(10u128.pow(18)));
-    assert_eq!(admission.sender_balance, U256::from(10u128.pow(18)), "the sender's own balance is kept too: the pool compares a sender's balance with the sender's cost");
+    assert_eq!(admission.deps.payer.balance, U256::from(10u128.pow(18)));
+    assert_eq!(admission.deps.sender.balance, U256::from(10u128.pow(18)), "the sender's own balance is kept too: the pool compares a sender's balance with the sender's cost");
 }
 
 #[test]
@@ -471,7 +478,8 @@ fn an_expiry_frame_needs_code_at_the_expiry_verifier_and_a_deadline_not_passed()
 fn recognize_prefix_reads_the_decoded_transaction() {
     let tx = plain(vec![self_verify(), call(APP, 100_000)]);
     let prefix = tx.with_fields(|fields| recognize_prefix(fields)).unwrap();
-    assert_eq!(prefix.shape, Shape::SelfVerify);
+    assert_eq!(prefix.deploy_frame, None);
+    assert_eq!((prefix.payer, prefix.len), (SENDER, 1));
 }
 
 // ---- the simulation of the validation prefix (AR32, AR35) ----
@@ -925,21 +933,22 @@ fn a_full_sweep_a_rule_set_change_and_a_missed_pass_check_the_transaction_again(
 }
 
 #[test]
-fn the_expiry_index_drops_a_passed_deadline_without_reading_the_state() {
+fn a_passed_deadline_is_dropped_without_reading_the_state() {
     let tx = plain(vec![expiry(NOW + 5), self_verify(), call(APP, 100_000)]);
     let mut w = world();
     w.accounts.insert(Address::new(ostia_frames::EXPIRY_VERIFIER), contract(nz(1), 0));
     let sim = Sim::approves();
     let admission = admit(&tx, &env(&w, &sim, &[])).expect("admitted");
     let mut tracking = tracked_of(&tx, &admission);
-    assert!(tracking.expired(NOW + 5).is_empty(), "a deadline at the time has not passed");
-    assert_eq!(tracking.expired(NOW + 6), vec![(tx.tx_hash(), NOW + 5)]);
+    let boundary = Env { head: Head { timestamp: NOW + 5, number: NUMBER + 1, ..head() }, ..env(&w, &sim, &[]) };
+    let report = revalidate(std::slice::from_ref(&tx), &mut tracking, AFTER_LAST_SWEEP, &boundary);
+    assert!(report.removed.is_empty(), "a deadline at the time has not passed");
     let broken = World { fail: true, ..world() };
     let later = Env { head: Head { timestamp: NOW + 6, number: NUMBER + 1, ..head() }, ..env(&broken, &sim, &[]) };
     let report = revalidate(std::slice::from_ref(&tx), &mut tracking, AFTER_LAST_SWEEP, &later);
     assert_eq!(report.removed, vec![(0, Refusal::Expired { deadline: NOW + 5, now: NOW + 6 })]);
     assert_eq!(broken.reads.get(), 0, "no state was read");
-    assert!(tracking.is_empty() && tracking.expired(NOW + 6).is_empty(), "and the index forgot it");
+    assert!(tracking.get(&tx.tx_hash()).is_none(), "and the pool forgot it");
 }
 
 #[test]
@@ -1066,12 +1075,12 @@ fn a_sweep_forgets_the_transactions_the_pool_no_longer_holds() {
         let admission = admit(tx, &env(&w, &sim, &[])).unwrap();
         guard.record(Pending::of(tx, admission.prefix.payer), Tracked::of(&admission, NUMBER));
     }
-    assert_eq!(guard.tracking().len(), 2);
+    assert!(guard.tracking().get(&a.tx_hash()).is_some() && guard.tracking().get(&b.tx_hash()).is_some());
     // The pool holds only `a`; `b` was refused at insert, and its record has expired.
     drop(guard);
     book.release(&b.tx_hash());
     let mut guard = book.lock();
     guard.finish_sweep(&sealed(11, 0x11, 0x10), &[a.tx_hash()].into_iter().collect());
-    assert_eq!(guard.tracking().len(), 1);
+    assert!(guard.tracking().get(&b.tx_hash()).is_none());
     assert!(guard.tracking().get(&a.tx_hash()).is_some());
 }
