@@ -439,8 +439,8 @@ class ReleaseShapeTest(unittest.TestCase):
         p = diff.prices_of(RELEASE_PRICES)
         vectors = json.loads((ROOT / "guest" / "mldsa" / "vectors" / "mldsa-prices.json").read_text())["settings"]
         self.assertEqual(diff.release_of(p), {"base44": vectors["base44"], "base65": vectors["base65"], "base87": vectors["base87"], "perWord": vectors["perWord"]})
-        self.assertEqual(diff.release_of(p), {"base44": 23_906, "base65": 37_287, "base87": 56_743, "perWord": 6})
-        self.assertEqual((p["mldsa65Gas"], p["mldsa87Gas"]), (37_700, 57_300))
+        self.assertEqual(diff.release_of(p), {"base44": 24_057, "base65": 37_380, "base87": 56_743, "perWord": 6})
+        self.assertEqual((p["mldsa65Gas"], p["mldsa87Gas"]), (37_800, 57_300))
         today = diff.prices_of(None)
         self.assertEqual({k: p[k] for k in diff.PRICE_KEYS}, {k: today[k] for k in diff.PRICE_KEYS})      # the first entry is today's
         self.assertIsNone(diff.release_of(today))
@@ -458,8 +458,8 @@ class ReleaseShapeTest(unittest.TestCase):
     def test_the_release_config_has_the_list_and_the_three_times_are_one_number(self):
         c = diff.config_fields(RELEASE_TIMES, diff.prices_of(RELEASE_PRICES))
         self.assertEqual(c["ostiaMlDsa"], {"time": 1000, "base44": 39168, "base65": 65720, "perWord": 42, "time87": 3000, "base87": 112000,
-                                           "prices": [{"time": 3000, "base44": 23906, "base65": 37287, "base87": 56743, "perWord": 6}]})
-        self.assertEqual(c["ostiaFrames"], [{"rev": 1, "time": 3000, "mldsa65Gas": 37700, "mldsa87Gas": 57300}])
+                                           "prices": [{"time": 3000, "base44": 24057, "base65": 37380, "base87": 56743, "perWord": 6}]})
+        self.assertEqual(c["ostiaFrames"], [{"rev": 1, "time": 3000, "mldsa65Gas": 37800, "mldsa87Gas": 57300}])
         self.assertEqual({c["ostiaMlDsa"]["prices"][0]["time"], c["ostiaMlDsa"]["time87"], c["ostiaFrames"][0]["time"]}, {3000})
         self.assertEqual(reader_rules(c), [])
 
@@ -499,7 +499,7 @@ class ReleaseShapeTest(unittest.TestCase):
         t87["ostiaMlDsa"]["time87"] = 2000
         self.assertIn("time87 is not rule set 1's time", reader_rules(t87))
         low = json.loads(json.dumps(good))
-        low["ostiaFrames"][0]["mldsa65Gas"] = 37_688
+        low["ostiaFrames"][0]["mldsa65Gas"] = 37_781
         low["ostiaFrames"][0]["mldsa87Gas"] = 57_264
         self.assertEqual(reader_rules(low), ["the ML-DSA-65 verifier's gas is below its cost", "the ML-DSA-87 verifier's gas is below its cost"])
         # a release's verifier gas under today's prices, with no list: below the cost
@@ -637,9 +637,9 @@ class RealGenesisTest(unittest.TestCase):
         self.assertEqual(before, self.COPY)       # the chain's own config is the copy's, whatever the file says
         m = after["ostiaMlDsa"]
         self.assertEqual((m["base44"], m["base65"], m["perWord"], m["base87"], m["time"]), (39_168, 65_720, 42, 112_000, 100))    # the copy's own prices stay the first entry
-        self.assertEqual(m["prices"], [{"time": 150, "base44": 23_906, "base65": 37_287, "base87": 56_743, "perWord": 6}])
+        self.assertEqual(m["prices"], [{"time": 150, "base44": 24_057, "base65": 37_380, "base87": 56_743, "perWord": 6}])
         self.assertEqual(m["time87"], 150)         # at the rule set's time, as the reader needs
-        self.assertEqual(after["ostiaFrames"], [{"rev": 1, "time": 150, "mldsa65Gas": 37_700, "mldsa87Gas": 57_300}])
+        self.assertEqual(after["ostiaFrames"], [{"rev": 1, "time": 150, "mldsa65Gas": 37_800, "mldsa87Gas": 57_300}])
         self.assertEqual({m["prices"][0]["time"], m["time87"], after["ostiaFrames"][0]["time"]}, {150})
         self.assertEqual(reader_rules(after), [], "the verifier gas is not below the cost at the prices in force, so the reader takes the config")
 
