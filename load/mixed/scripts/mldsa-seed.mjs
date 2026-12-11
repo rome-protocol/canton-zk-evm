@@ -22,7 +22,7 @@ export async function seedMldsa(d, M) {
     await d.sendTransaction({ to: accountOf(factory, k), value: ethers.parseEther(M.mldsa.tromeEach), gasLimit: 30_000, nonce: nonce++ });
     last = await d.sendTransaction({ to: factory, data: deployCall(k), gasLimit: 200_000, nonce: nonce++ });
   }
-  const rc = await done(`fund and make ${todo.length} frame accounts`, Promise.resolve(last));
+  const rc = await done(`fund and make ${todo.length} frame accounts`, last);
   for (const k of todo) {
     if ((await provider.getCode(accountOf(factory, k))).length <= 2) throw new Error(`${k.name}: the frame account was not made`);
     state.steps[`mldsa-${k.name}`] = { tx: rc.hash, block: rc.blockNumber };

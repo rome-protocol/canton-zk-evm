@@ -5,7 +5,7 @@
 #
 # The scratch node is started only through network/reth/launch.sh (peer discovery off, no peers) and network/reth/check.sh runs on it after each start. Its genesis is
 # network/genesis.json with one funded key, today's ML-DSA settings at time 1 and the frame transaction release (network/mldsa-fields.py release-add) at time 2, so the release is in force from the first block (block times start at 2).
-# CHECK_WALLETS (default 4) wallets of each kind are seeded and CHECK_SENDS (default 20) sends of each kind are sent; every receipt must show every frame succeeded.
+# 4 wallets of each kind are seeded and 20 sends of each kind are sent; every receipt must show every frame succeeded.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)

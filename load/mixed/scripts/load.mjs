@@ -78,9 +78,7 @@ const W = wallets([...names, ...HOLDERS, "unverified"]);
 const pool = names.map((n) => W[n]);
 // ML-DSA wallets (mix.mldsa): each is its frame account's address and its key; they send type 0x06 transactions and are not topped up
 const mldsaPool = Object.fromEntries(MLDSA_KINDS.map((k) => [k, []]));
-if (M.mldsa.walletsPerKind > 0) {
-  for (const key of Object.values(mldsaKeysOf(M))) mldsaPool[key.kind].push({ address: accountOf(state.mldsa.factory, key), key });
-}
+for (const key of Object.values(mldsaKeysOf(M))) mldsaPool[key.kind].push({ address: accountOf(state.mldsa.factory, key), key });
 const mldsaAll = MLDSA_KINDS.flatMap((k) => mldsaPool[k]);
 for (const k of MLDSA_KINDS) if (M.weights[k] > 0 && !mldsaPool[k].length) throw new Error(`mix.weights.${k} is above 0 but mix.mldsa.walletsPerKind is 0`);
 const holders = HOLDERS.map((n) => W[n]);

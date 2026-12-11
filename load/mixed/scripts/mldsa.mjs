@@ -52,7 +52,7 @@ export const deployCall = (key) => concat([ZeroHash, creationCode(key)]);
  * Returns { raw, hash }.
  */
 export function frameSend({ chainId, nonce, key, from, to, value, fees, proofLimit }) {
-  const proof = { mode: MODE.proof, flags: 0, target: VERIFIER[key.kind], execLimit: BigInt(proofLimit), data: "0x" };
+  const proof = { mode: MODE.proof, flags: 0, target: VERIFIER[key.kind], execLimit: BigInt(proofLimit) };
   const frames = [proof, { mode: MODE.verify, flags: 3, target: null, execLimit: VERIFY_LIMIT, data: "0x" }, { mode: MODE.sender, flags: 0, target: to, execLimit: SENDER_LIMIT, value, data: "0x" }];
   const claim = concat([key.keyHash, ZeroHash]); // the claim's message word is zero: the proof covers the transaction's own signature hash
   const bytes = BigInt(64 + key.publicKey.length + ALG[key.kind].lengths.signature);

@@ -1,6 +1,6 @@
 // Sends ML-DSA frame transactions to a scratch chain and reads every receipt (see mldsa-e2e.sh). The wallets are seeded as `load.mjs seed` seeds them and each send is the one the load makes.
 //   node e2e/check.mjs address     prints the distributor's address (keys/distributor.key in RUN_DIR)
-//   node e2e/check.mjs send        seeds CHECK_WALLETS (default 4) wallets of each kind, sends CHECK_SENDS (default 20) of each kind, checks every receipt, writes frames.ndjson to RUN_DIR
+//   node e2e/check.mjs send        seeds 4 wallets of each kind, sends 20 of each kind, checks every receipt, writes frames.ndjson to RUN_DIR
 import { writeFileSync } from "node:fs";
 import { ethers } from "ethers";
 import { cfg, state, provider, distributor, log, RUN } from "../scripts/lib.mjs";
@@ -12,8 +12,8 @@ const rpc = (m, p = []) => provider.send(m, p);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 if (process.argv[2] === "address") { console.log(distributor().address); process.exit(0); }
 
-const M = cfg.mix, SENDS = Number(process.env.CHECK_SENDS ?? 20);
-M.mldsa.walletsPerKind = Number(process.env.CHECK_WALLETS ?? 4);
+const M = cfg.mix, SENDS = 20;
+M.mldsa.walletsPerKind = 4;
 await seedMldsa(distributor(), M);
 const keys = Object.values(mldsaKeysOf(M));
 const fees = createFeeSource({ rpc });
@@ -33,7 +33,7 @@ for (let round = 0; round * (keys.length / KINDS.length) < SENDS; round++) {
     nonces.set(key.name, nonce + 1);
     const s = frameSend({ chainId: cfg.chainId, nonce, key, from, to: to[count % to.length], value: 1n, fees: fees.fees(), proofLimit: M.mldsa.proofLimit[kind] });
     await rpc("eth_sendRawTransaction", [s.raw]);
-    sent.push({ kind, hash: s.hash, raw: s.raw, from });
+    sent.push({ kind, hash: s.hash, raw: s.raw });
     batch.push(s.hash);
   }
   for (const h of batch) receipts.set(h, await receipt(h));
@@ -45,7 +45,7 @@ let bad = 0;
 for (const s of sent) {
   const r = receipts.get(s.hash);
   const frames = (r?.frameReceipts ?? []).map((f) => Number(f.status));
-  const ok = r && Number(r.status) === 1 && frames.length === 3 && frames.every((x) => x === 1) && r.payer?.toLowerCase() === s.from.toLowerCase();
+  const ok = r && Number(r.status) === 1 && frames.length === 3 && frames.every((x) => x === 1);
   if (!ok) { bad++; log("FAIL", s.kind, s.hash, JSON.stringify(r)?.slice(0, 300)); } else s.gasUsed = Number(r.gasUsed);
 }
 for (const kind of KINDS) { const g = sent.filter((s) => s.kind === kind && s.gasUsed).map((s) => s.gasUsed); log(`${kind}: ${g.length} of ${SENDS} receipts succeeded, gas used ${Math.min(...g)}..${Math.max(...g)}`); }

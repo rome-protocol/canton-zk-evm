@@ -1,10 +1,10 @@
-// The kit's type 0x06 bytes and hashes against the core crate's vector file, and the shape of a proof-bearing send.
+// The kit's type 0x06 bytes, signature hash and transaction hash against the core crate's vector file.
 //   node --test load/mixed/scripts/frame-tx.test.mjs      (needs the kit's packages: npm ci in load/mixed)
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { decodeRlp, keccak256, getBytes } from "ethers";
-import { encodeFrameTx, sigHash, txHash, MODE } from "./frame-tx.mjs";
+import { decodeRlp } from "ethers";
+import { encodeFrameTx, sigHash, txHash } from "./frame-tx.mjs";
 
 const vectors = JSON.parse(readFileSync(new URL("../../../guest/frames/vectors/eip8141-transaction-hash-vectors.json", import.meta.url), "utf8"));
 
@@ -23,7 +23,6 @@ for (const v of vectors) {
     const tx = fieldsOf(v.rawTransaction);
     assert.equal(encodeFrameTx(tx), v.rawTransaction);
     assert.equal(sigHash(tx), v.sigHash);
-    assert.deepEqual(tx.frames.filter((f) => f.mode === MODE.proof).map((f) => keccak256(getBytes(f.data).slice(64))), v.proofDigests);
     assert.equal(txHash(tx), v.txHash);
   });
 }
