@@ -426,11 +426,11 @@ What `release-add` writes, in `config`:
 ```json
 "ostiaMlDsa": { "time": <as it was>, "base44": <as it was>, "base65": <as it was>, "perWord": <as it was>,
                 "time87": T, "base87": 112000,
-                "prices": [ { "time": T, "base44": 23906, "base65": 37287, "base87": 56743, "perWord": 6 } ] },
-"ostiaFrames": [ { "rev": 1, "time": T, "mldsa65Gas": 37700, "mldsa87Gas": 57300 } ]
+                "prices": [ { "time": T, "base44": 24057, "base65": 37380, "base87": 56743, "perWord": 6 } ] },
+"ostiaFrames": [ { "rev": 1, "time": T, "mldsa65Gas": 37800, "mldsa87Gas": 57300 } ]
 ```
 
-The settings in force stay as the first entry, so every block before T is priced and served exactly as before. The prices of the new entry (23,906, 37,287 and 56,743 as the base of ML-DSA-44, -65 and -87, and 6 gas for each 32-byte word) and the verifiers' gas of rule set 1 (37,700 and 57,300) are the release's values; the tool holds them as constants, and `tests/test_mldsa_release_fields.py` compares them with the vector files and the vector tool of the core crates (`guest/mldsa/vectors/mldsa-prices.json`, `guest/frames/vectors/frames.json`, `tests/frames/differential/prices-release.json`, `guest/mldsa/src/bin/mldsa-vectors.rs`). `base87` of the first entry is the price of ML-DSA-87 that the reader wants beside `time87`; no block is priced by it, because `0x14` does not exist before T.
+The settings in force stay as the first entry, so every block before T is priced and served exactly as before. The prices of the new entry (24,057, 37,380 and 56,743 as the base of ML-DSA-44, -65 and -87, and 6 gas for each 32-byte word) and the verifiers' gas of rule set 1 (37,800 and 57,300) are the release's values; the tool holds them as constants, and `tests/test_mldsa_release_fields.py` compares them with the vector files and the vector tool of the core crates (`guest/mldsa/vectors/mldsa-prices.json`, `guest/frames/vectors/frames.json`, `tests/frames/differential/prices-release.json`, `guest/mldsa/src/bin/mldsa-vectors.rs`). `base87` of the first entry is the price of ML-DSA-87 that the reader wants beside `time87`; no block is priced by it, because `0x14` does not exist before T.
 
 The tool refuses to write:
 

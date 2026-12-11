@@ -70,8 +70,8 @@ where no block is over.
 
 - Today's (`prices.json`, the default): the live ML-DSA settings (`ostiaMlDsa`'s `base44`, `base65`, `perWord`, `base87`, an `ostiaFrames` entry's `mldsa65Gas`, `mldsa87Gas`). The chain has them from genesis, `0x12` and `0x13`
   start at 1,000, `0x14` at 2,000 and the rule set at 3,000.
-- The release's (`prices-release.json`): the same keys, which are the first entry (today's prices), and a list `prices` of one entry without a time, the prices from the release (23,906 / 37,287 / 56,743, 6 per word),
-  with `mldsa65Gas` and `mldsa87Gas` the verifiers' gas from then (37,700 and 57,300). The config the run writes is the one the reader of the node and the guest takes: the list's time, `time87` and the rule set's time are one number
+- The release's (`prices-release.json`): the same keys, which are the first entry (today's prices), and a list `prices` of one entry without a time, the prices from the release (24,057 / 37,380 / 56,743, 6 per word),
+  with `mldsa65Gas` and `mldsa87Gas` the verifiers' gas from then (37,800 and 57,300). The config the run writes is the one the reader of the node and the guest takes: the list's time, `time87` and the rule set's time are one number
   (3,000), so `0x14` is a plain account until then, the blocks before it are at today's prices, and the blocks from it at the release's. The plan follows: `0x12` and `0x13` are called in a block before 3,000
   (`mldsa-12-13`, `mldsa-before-t`) and in the first block from it (`ci-01-first-send`, the block at the price change, with the known answers of `0x12`, `0x13` and `0x14` beside the first frame
   transaction); the corpus's executor prices its blocks by the same schedule (`node/tests/frames_corpus.rs` reads the config `diff.py config` writes with the reader itself).
@@ -102,7 +102,7 @@ started at `FRAMES_REAL_FRAMES_TIME` (`diff.py real-genesis`), so that the block
 --blocks-from`), so that the input files of one config are not the other's.
 
 With a prices file of the release's shape (`FRAMES_PRICES=.../prices-release.json`) the from-T config keeps the copy's own `ostiaMlDsa` prices as the first entry, has the list at `FRAMES_REAL_FRAMES_TIME` with the release's
-prices, `time87` at that time (the reader's rule), and the file's verifier gas (37,700 and 57,300). Under this config a copied block at or after that time that calls `0x12`, `0x13` or `0x14` is priced at the release's prices and
+prices, `time87` at that time (the reader's rule), and the file's verifier gas (37,800 and 57,300). Under this config a copied block at or after that time that calls `0x12`, `0x13` or `0x14` is priced at the release's prices and
 does not match the chain's header, and a copied block before it that calls `0x14` on a chain where `0x14` is live is a call to a plain account, which does not match either. Such a range is checked with the time set after it,
 and the blocks that call `0x14` under `real-before-t`, the chain's own config.
 
