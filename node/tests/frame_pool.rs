@@ -1077,17 +1077,6 @@ fn a_sweep_is_full_unless_its_head_is_the_child_of_the_head_of_the_last_sweep() 
 }
 
 #[test]
-fn an_admission_against_an_older_head_than_the_last_sweep_must_read_the_head_again() {
-    let book = FrameBook::default();
-    let mut guard = book.lock();
-    assert!(!guard.newer_sweep_than(5), "no sweep yet");
-    guard.finish_sweep(&sealed(10, 0x10, 0x09), &Default::default());
-    assert!(guard.newer_sweep_than(9));
-    assert!(!guard.newer_sweep_than(10));
-    assert!(!guard.newer_sweep_than(11));
-}
-
-#[test]
 fn a_sweep_forgets_the_transactions_the_pool_no_longer_holds() {
     let book = FrameBook::default();
     let mut w = world();

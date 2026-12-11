@@ -395,19 +395,13 @@ where
             let all = view.all_transactions();
             all.pending.iter().chain(all.queued.iter()).filter_map(|tx| tx.transaction.frame_pending()).collect()
         });
-        // A transaction the pool takes in, includes, replaces or drops is no longer one that the validator admitted and waits for: its own view counts it, or it counts no more.
+        // A transaction the pool takes in is no longer one that the validator admitted and waits for: its own view counts it.
         let mut events = transaction_pool.all_transactions_event_listener();
         let released = book.clone();
         ctx.task_executor().spawn_task(async move {
             while let Some(event) = events.next().await {
-                match event {
-                    FullTransactionEvent::Pending(hash)
-                    | FullTransactionEvent::Queued(hash, _)
-                    | FullTransactionEvent::Mined { tx_hash: hash, .. }
-                    | FullTransactionEvent::Discarded(hash)
-                    | FullTransactionEvent::Invalid(hash) => released.release(&hash),
-                    FullTransactionEvent::Replaced { transaction, .. } => released.release(transaction.hash()),
-                    FullTransactionEvent::Propagated(_) => {}
+                if let FullTransactionEvent::Pending(hash) | FullTransactionEvent::Queued(hash, _) = event {
+                    released.release(&hash);
                 }
             }
         });

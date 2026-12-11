@@ -348,9 +348,6 @@ pub fn recognize_prefix(tx: &FrameTx<'_>) -> Result<Prefix, Refusal> {
     let mut deploy_frame = None;
     if frames.get(i).is_some_and(|f| f.mode == Mode::Default) {
         deploy_frame = Some(i);
-        if frames[i].flags & ATOMIC_BATCH_FLAG != 0 {
-            return Err(Refusal::Prefix(PrefixRule::AtomicInPrefix));
-        }
         i += 1;
         if frames.get(i).is_some_and(|f| f.mode == Mode::Default) {
             return Err(Refusal::Prefix(PrefixRule::DeployNotFirst));
