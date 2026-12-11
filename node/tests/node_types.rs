@@ -18,7 +18,7 @@ use ostia_node::{
     node::{
         engine::{OstiaEngineTypes, OstiaEngineValidator},
         pool::{OstiaPooledTransaction, OstiaPooledVariant},
-        rpc::{rpc_receipt, OstiaRpcReceipt, OstiaRpcTxConverter},
+        rpc::{rpc_converter, rpc_receipt, OstiaRpcReceipt, OstiaRpcTxConverter},
     },
     FrameTransaction, OstiaBlock, OstiaEvmConfig, OstiaNode, OstiaPrimitives, OstiaReceipt, OstiaTx,
 };
@@ -166,7 +166,8 @@ fn the_rpc_shows_a_frame_transaction_by_its_fields() {
 }
 
 /// The block as `eth_getBlockByNumber(n, true)` answers it for a block that holds a frame transaction (one that moves a value) and a stock one, made by the node's own types, with
-/// what the explorer and the builder must read from it. `OSTIA_WRITE_FIXTURE=1 cargo test --test node_types` writes the file.
+/// what the explorer and the builder must read from it; the block's receipts (`eth_getBlockReceipts`, `eth_getTransactionReceipt`: their logs and gas are given by the test, not executed);
+/// and the frame transaction as the pool shows it (`txpool_content`, `eth_getTransactionByHash` while it is pending). `OSTIA_WRITE_FIXTURE=1 cargo test --test node_types` writes the file.
 const BLOCK_FIXTURE: &str = include_str!("../../explorer/test/fixtures/frames/node-rpc-block.json");
 
 fn value_frame_tx() -> FrameTransaction {
@@ -189,9 +190,37 @@ fn rpc_block_fixture() -> serde_json::Value {
     let rpc = alloy_rpc_types_eth::Block::new(header, BlockTransactions::Full(txs)).with_withdrawals(Some(Default::default()));
     let frames = frame.with_fields(|tx| tx.frames().iter().map(|f| (f.mode as u8, f.flags, f.exec_limit, f.state_limit, f.value.to_be_bytes())).collect::<Vec<_>>());
     let value = frames.iter().fold(U256::ZERO, |sum, f| sum + U256::from_be_bytes(f.4));
+    // The receipts are what eth_getTransactionReceipt answers: reth's own conversion over the block's receipts, which the test chooses (no execution).
+    let log = |address: Address, topic: u8, data: &[u8]| alloy_primitives::Log::new_unchecked(address, vec![B256::repeat_byte(topic)], Bytes::copy_from_slice(data));
+    let item = |execution: u64, logs| ostia_node::FrameReceiptItem { status: 1, gas_used: ostia_node::FrameGasUsed { execution, state: 0 }, logs };
+    let payload = ostia_node::FramePayload {
+        cumulative_gas_used: 91_000,
+        payer: SENDER,
+        frame_receipts: vec![item(21_000, vec![]), item(40_000, vec![log(APP, 0xa1, b"one")]), item(30_000, vec![log(OTHER, 0xa2, b"two")])],
+    };
+    let primitive = vec![
+        OstiaReceipt::Frame(ostia_node::FrameReceipt::new(payload)),
+        OstiaReceipt::Eth(alloy_consensus::EthereumReceipt { tx_type: TxType::Eip1559, success: true, cumulative_gas_used: 112_000, logs: vec![log(OTHER, 0xa3, b"three")] }),
+    ];
+    let recovered = reth_primitives_traits::RecoveredBlock::new_sealed(block, vec![SENDER, OTHER]);
+    let converter = rpc_converter(spec());
+    let receipts = [frame.tx_hash(), alloy_primitives::keccak256(stock.encoded_2718())]
+        .iter()
+        .zip(&primitive)
+        .map(|(hash, receipt)| {
+            let tx = recovered.find_indexed(*hash).expect("the block holds the transaction");
+            let rpc = reth_rpc_eth_types::block::convert_transaction_receipt(&recovered, &primitive, tx, receipt, &converter);
+            serde_json::to_value(rpc.expect("the block holds the receipt").expect("the node's converter takes its own receipt")).unwrap()
+        })
+        .collect::<Vec<_>>();
+    // The pool's view of the frame transaction, as reth's txpool_content makes it for each one: no block, no index.
+    let pending = reth_rpc_convert::RpcConvert::fill_pending(&converter, OstiaPooledTransaction::recover_raw_transaction(frame.as_bytes()).expect("a frame transaction is a pooled transaction").clone_into_consensus())
+        .expect("the node's converter takes its own transaction");
     serde_json::json!({
-        "about": "A block as the node's eth_getBlockByNumber(n, true) answers it: a frame transaction (type 0x06) and a stock one. Made by node/tests/node_types.rs (OSTIA_WRITE_FIXTURE=1 cargo test --test node_types); the explorer's and the builder's tests read it.",
+        "about": "A block as the node's eth_getBlockByNumber(n, true) answers it: a frame transaction (type 0x06) and a stock one. It also holds the block's receipts (eth_getBlockReceipts, eth_getTransactionReceipt; their logs and gas are given by the test, not executed) and the frame transaction as the pool shows it (txpool_content, eth_getTransactionByHash while pending). Made by node/tests/node_types.rs (OSTIA_WRITE_FIXTURE=1 cargo test --test node_types); the explorer's and the builder's tests read the block and expect.",
         "block": serde_json::to_value(&rpc).unwrap(),
+        "receipts": receipts,
+        "pending": serde_json::to_value(&pending).unwrap(),
         "expect": {
             "hash": frame.tx_hash(),
             "from": SENDER,
@@ -218,6 +247,24 @@ fn the_block_fixture_of_the_explorer_and_the_builder_is_what_the_nodes_rpc_gives
     assert!(first["mode"].is_number() && first["flags"].is_number(), "mode and flags are numbers");
     assert!(first["gasLimit"].is_string() && first["stateGasLimit"].is_string(), "the gas limits are quantities");
     assert!(first.get("executionGas").is_none() && first.get("stateGas").is_none());
+    // The frame receipt's logs are numbered across frames (an empty frame takes none), the top level holds all of them in frame order, and the bloom is of them.
+    let frame_receipt = &made["receipts"][0];
+    let frames = &frame_receipt["frameReceipts"];
+    assert_eq!(frames[0]["logs"], serde_json::json!([]));
+    assert_eq!(frames[1]["logs"][0]["logIndex"], "0x0");
+    assert_eq!(frames[2]["logs"][0]["logIndex"], "0x1");
+    let both: Vec<_> = frames[1]["logs"].as_array().unwrap().iter().chain(frames[2]["logs"].as_array().unwrap()).collect();
+    assert_eq!(frame_receipt["logs"].as_array().unwrap().iter().collect::<Vec<_>>(), both);
+    assert_ne!(frame_receipt["logsBloom"], serde_json::json!(alloy_primitives::Bloom::ZERO), "the bloom is of the logs");
+    // A stock receipt goes the same way, and its log is numbered after the frame transaction's.
+    assert_eq!(made["receipts"][1]["type"], "0x2");
+    assert_eq!(made["receipts"][1]["logs"][0]["logIndex"], "0x2");
+    // The pool's view: the sender and the fee fields of a pending transaction, which is in no block.
+    let pending = &made["pending"];
+    assert_eq!(pending["from"], serde_json::json!(SENDER));
+    assert_eq!(pending["gas"], serde_json::json!(U256::from(alloy_consensus::Transaction::gas_limit(&value_frame_tx()))));
+    assert_eq!(pending["maxFeePerGas"], serde_json::json!(U256::from(alloy_consensus::Transaction::max_fee_per_gas(&value_frame_tx()))));
+    assert!(pending["blockHash"].is_null() && pending["blockNumber"].is_null());
 }
 
 #[test]

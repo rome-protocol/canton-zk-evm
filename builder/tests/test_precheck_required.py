@@ -70,7 +70,7 @@ class Start(tw.Checked, tb.Case):
         self.assertEqual((code, out["committed"]), (0, True), out)
 
     def test_a_genesis_with_only_a_part_of_the_release_is_refused_too(self):
-        for name, doc in (("ostiaFrames", genesis(ostiaFrames=[{"rev": 1, "time": T, "mldsa65Gas": 37700, "mldsa87Gas": 57300}])),
+        for name, doc in (("ostiaFrames", genesis(ostiaFrames=[{"rev": 1, "time": T, "mldsa65Gas": 37800, "mldsa87Gas": 57300}])),
                           ("ostiaMlDsa.prices", genesis(release=True))):
             if name == "ostiaMlDsa.prices":
                 del doc["config"][fields.FRAMES]

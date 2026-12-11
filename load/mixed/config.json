@@ -119,7 +119,7 @@
       "walletsPerKind": 0,
       "tromeEach": "5",
       "proofLimit": {
-        "mldsa65": 37800,
+        "mldsa65": 37900,
         "mldsa87": 57400
       }
     },

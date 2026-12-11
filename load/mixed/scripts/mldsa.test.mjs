@@ -14,7 +14,7 @@ const keyFile = () => join(mkdtempSync(join(tmpdir(), "mldsa-")), "mldsa.json");
 const fees = { maxFeePerGas: 3_000_000_000n, maxPriorityFeePerGas: 1_000_000_000n };
 const FACTORY = "0x00000000000000000000000000000000000000fa", TO = "0x00000000000000000000000000000000000000b0";
 
-for (const [kind, verifier, alg, limit] of [["mldsa65", "0x0000000000000000000000000000000000007713", ml_dsa65, 37_800], ["mldsa87", "0x0000000000000000000000000000000000007714", ml_dsa87, 57_400]]) {
+for (const [kind, verifier, alg, limit] of [["mldsa65", "0x0000000000000000000000000000000000007713", ml_dsa65, 37_900], ["mldsa87", "0x0000000000000000000000000000000000007714", ml_dsa87, 57_400]]) {
   test(`${kind}: a send is a proof frame for ${verifier.slice(-4)}, a VERIFY frame and a SENDER frame, and the proof is a valid signature of the signature hash`, () => {
     const key = mldsaKeys(keyFile(), namesOf(kind, 1), true)[`${kind}-001`];
     const from = accountOf(FACTORY, key);

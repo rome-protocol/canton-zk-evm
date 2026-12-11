@@ -10,29 +10,16 @@
 
 use crate::{
     activation::ChainSettings,
-    exec::validate::{PrefixReport, TraceViolation},
+    exec::validate::{PrefixReport, SimError, TraceViolation},
     frame_tx::{keccak_parts, FrameTransaction},
 };
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::HashMap;
 use alloy_consensus::Transaction;
 use alloy_primitives::{Address, B256, U256};
 use ostia_frames::{Anchors, FrameTx, Mode, Rules, APPROVE_EXECUTION, APPROVE_PAYMENT, APPROVE_SCOPE_MASK, ATOMIC_BATCH_FLAG, EXPIRY_DATA_LENGTH, EXPIRY_VERIFIER};
 
 /// The most execution gas the validation prefix may declare (EIP-8141's `MAX_VERIFY_GAS`).
 pub const MAX_VERIFY_GAS: u64 = 300_000;
-
-/// The shape of a validation prefix: the four the pool recognizes, each after any number of proof frames (and one expiry frame).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Shape {
-    /// `VERIFY(sender, scope 3)`.
-    SelfVerify,
-    /// `deploy, VERIFY(sender, scope 3)`.
-    DeploySelfVerify,
-    /// `VERIFY(sender, scope 2), VERIFY(payer, scope 1)`.
-    OnlyVerifyPay,
-    /// `deploy, VERIFY(sender, scope 2), VERIFY(payer, scope 1)`.
-    DeployOnlyVerifyPay,
-}
 
 /// The structural rule of the validation prefix that a transaction breaks.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, thiserror::Error)]
@@ -111,7 +98,6 @@ pub enum Refusal {
 /// The validation prefix of a transaction.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Prefix {
-    pub shape: Shape,
     /// Who pays: the sender, or the target of the paying VERIFY frame.
     pub payer: Address,
     /// The number of frames in the prefix, the proof frames included.
@@ -147,7 +133,6 @@ pub trait StateView {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Head {
     pub number: u64,
-    pub hash: B256,
     pub timestamp: u64,
     pub base_fee: u64,
     pub gas_limit: u64,
@@ -190,10 +175,6 @@ impl Deps {
 pub struct Admission {
     pub prefix: Prefix,
     pub anchors: Anchors,
-    pub sender_nonce: u64,
-    pub sender_code_hash: Option<B256>,
-    pub payer_balance: U256,
-    pub sender_balance: U256,
     /// What the check read, to compare with a later head.
     pub deps: Deps,
     /// The rule set (its `rev`) the transaction was checked under, and so the one its claims hold under.
@@ -241,20 +222,12 @@ impl Pending {
     }
 }
 
-/// Why a simulation of the validation prefix did not accept it.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum SimFailure {
-    Refused(Refusal),
-    /// The simulation could not run.
-    Internal(String),
-}
-
 /// The simulation of a validation prefix (EIP-8141, "Validation Trace Rules"): it accepts a prefix that approves a payer without breaking a trace rule.
 ///
 /// The pool checks the proof frames' claims before it simulates, once for a transaction, so a simulation takes them as holding: it runs the other frames and does not run
 /// the verifiers again. It reports the slots of the sender's storage that the prefix read.
 pub trait Simulator {
-    fn simulate(&self, tx: &FrameTransaction, prefix: &Prefix) -> Result<PrefixReport, SimFailure>;
+    fn simulate(&self, tx: &FrameTransaction, prefix: &Prefix) -> Result<PrefixReport, SimError>;
 }
 
 /// What the pool admits against: the head, the chain's settings, the state, the simulator and the frame transactions the pool holds.
@@ -352,13 +325,6 @@ pub fn check_claims(tx: &FrameTransaction, rules: &Rules) -> Result<usize, Refus
     })
 }
 
-/// The checks that read no state: [`check_shape`], then the proof frames' claims.
-pub fn check_stateless(tx: &FrameTransaction, settings: &ChainSettings, chain_id: u64, timestamp: u64) -> Result<(Anchors, Prefix), Refusal> {
-    let (rules, anchors, prefix) = check_shape(tx, settings, chain_id, timestamp)?;
-    check_claims(tx, &rules)?;
-    Ok((anchors, prefix))
-}
-
 /// The validation prefix of a decoded transaction: the proof frames, at most one expiry frame, at most one deploy frame, and then one of the two approving shapes.
 /// A rule of the EIP's structure (E:1011-1022) that the shape does not already hold is named in the refusal.
 pub fn recognize_prefix(tx: &FrameTx<'_>) -> Result<Prefix, Refusal> {
@@ -379,14 +345,12 @@ pub fn recognize_prefix(tx: &FrameTx<'_>) -> Result<Prefix, Refusal> {
     if frames[i..].iter().any(is_expiry) {
         return Err(Refusal::Prefix(PrefixRule::ExpiryNotFirst));
     }
-    let mut deploy = false;
     let mut deploy_frame = None;
     if frames.get(i).is_some_and(|f| f.mode == Mode::Default) {
         deploy_frame = Some(i);
         if frames[i].flags & ATOMIC_BATCH_FLAG != 0 {
             return Err(Refusal::Prefix(PrefixRule::AtomicInPrefix));
         }
-        deploy = true;
         i += 1;
         if frames.get(i).is_some_and(|f| f.mode == Mode::Default) {
             return Err(Refusal::Prefix(PrefixRule::DeployNotFirst));
@@ -395,9 +359,9 @@ pub fn recognize_prefix(tx: &FrameTx<'_>) -> Result<Prefix, Refusal> {
     let Some(approve) = frames.get(i).filter(|f| f.mode == Mode::Verify) else {
         return Err(Refusal::Prefix(PrefixRule::Unrecognized));
     };
-    let (shape, payer, len) = match approve.flags & APPROVE_SCOPE_MASK {
+    let (payer, len) = match approve.flags & APPROVE_SCOPE_MASK {
         // Approve and pay: the sender's own VERIFY frame (the static rules hold its target to the sender or none).
-        scope if scope == APPROVE_EXECUTION | APPROVE_PAYMENT => (if deploy { Shape::DeploySelfVerify } else { Shape::SelfVerify }, tx.sender, i + 1),
+        scope if scope == APPROVE_EXECUTION | APPROVE_PAYMENT => (tx.sender, i + 1),
         APPROVE_EXECUTION => {
             let Some(pay) = frames.get(i + 1) else {
                 return Err(Refusal::Prefix(PrefixRule::Unrecognized));
@@ -405,7 +369,7 @@ pub fn recognize_prefix(tx: &FrameTx<'_>) -> Result<Prefix, Refusal> {
             if pay.mode != Mode::Verify || pay.flags != APPROVE_PAYMENT {
                 return Err(Refusal::Prefix(PrefixRule::PayFlags));
             }
-            (if deploy { Shape::DeployOnlyVerifyPay } else { Shape::OnlyVerifyPay }, pay.target.unwrap_or(tx.sender), i + 2)
+            (pay.target.unwrap_or(tx.sender), i + 2)
         }
         _ => return Err(Refusal::Prefix(PrefixRule::Unrecognized)),
     };
@@ -416,7 +380,7 @@ pub fn recognize_prefix(tx: &FrameTx<'_>) -> Result<Prefix, Refusal> {
         return Err(Refusal::Prefix(PrefixRule::VerifyAfterPrefix));
     }
     let verify_gas = frames[..len].iter().fold(0u64, |sum, f| sum.saturating_add(f.exec_limit));
-    Ok(Prefix { shape, payer: Address::from(payer), len, verify_gas, expiry, expiry_frame, deploy_frame })
+    Ok(Prefix { payer: Address::from(payer), len, verify_gas, expiry, expiry_frame, deploy_frame })
 }
 
 /// What the frame transactions the pool holds (except `skip`) ask of an account's balance: the `max_fee` of those it pays for and the value of those it sends.
@@ -470,18 +434,13 @@ fn admit_at<S: StateView, M: Simulator>(tx: &FrameTransaction, env: &Env<'_, S, 
     if let Some(deadline) = prefix.expiry.filter(|deadline| *deadline < head.timestamp) {
         return Err(Refusal::Expired { deadline, now: head.timestamp }.into());
     }
-    let max_fee = tx.with_fields(|fields| {
-        let max_fee = U256::from_be_bytes(fields.max_fee.to_be_bytes());
-        if !new {
-            return Ok(max_fee);
-        }
-        match ostia_frames::fees(fields, &anchors, &ostia_frames::U256::from_u64(head.base_fee)) {
-            Ok(_) => Ok(max_fee),
+    let max_fee = tx.max_fee();
+    if new {
+        tx.with_fields(|fields| match ostia_frames::fees(fields, &anchors, &ostia_frames::U256::from_u64(head.base_fee)) {
+            Ok(_) => Ok(()),
             Err(ostia_frames::Error::InsufficientMaxFee) => Err(Refusal::MaxFee { max_fee, required: U256::from(head.base_fee) * U256::from(anchors.execution_reservation) }),
             Err(other) => Err(Refusal::Static(other)),
-        }
-    })?;
-    if new {
+        })?;
         check_fee_policy(tx, &env.policy, env.local)?;
     }
     let sender = tx.sender();
@@ -503,7 +462,7 @@ fn admit_at<S: StateView, M: Simulator>(tx: &FrameTransaction, env: &Env<'_, S, 
     if tx.nonce() != sender_account.nonce {
         return Err(Refusal::Nonce { have: tx.nonce(), want: sender_account.nonce }.into());
     }
-    let deploys = matches!(prefix.shape, Shape::DeploySelfVerify | Shape::DeployOnlyVerifyPay);
+    let deploys = prefix.deploy_frame.is_some();
     if !deploys && !sender_account.has_code {
         return Err(Refusal::SenderNoCode.into());
     }
@@ -540,8 +499,9 @@ fn admit_at<S: StateView, M: Simulator>(tx: &FrameTransaction, env: &Env<'_, S, 
     // The validation prefix runs, on the head's state, and must approve a payer without breaking a trace rule. The claims were checked above.
     let report = match env.sim.simulate(tx, &prefix) {
         Ok(report) => report,
-        Err(SimFailure::Refused(refusal)) => return Err(refusal.into()),
-        Err(SimFailure::Internal(text)) => return Err(AdmitError::Simulation(text)),
+        Err(SimError::Trace(violation)) => return Err(Refusal::Trace(violation).into()),
+        Err(SimError::Prefix(text)) => return Err(Refusal::PrefixFails(text).into()),
+        Err(SimError::Internal(text)) => return Err(AdmitError::Simulation(text)),
     };
     let mut storage = Vec::with_capacity(report.storage_reads.len());
     for slot in report.storage_reads {
@@ -569,10 +529,6 @@ fn admit_at<S: StateView, M: Simulator>(tx: &FrameTransaction, env: &Env<'_, S, 
     Ok(Admission {
         prefix,
         anchors,
-        sender_nonce: sender_account.nonce,
-        sender_code_hash: sender_account.code_hash,
-        payer_balance: payer_account.balance,
-        sender_balance: sender_account.balance,
         deps: Deps { sender: sender_account, payer: payer_account, storage },
         rule_rev: rules.entry.rev,
         claim_checks,
@@ -607,58 +563,28 @@ impl Tracked {
     }
 }
 
-/// The frame transactions the pool has admitted, with what each read and the rule set it was checked under, and an index of the expiry deadlines.
+/// The frame transactions the pool has admitted, with what each read and the rule set it was checked under.
 #[derive(Default, Debug)]
 pub struct Tracking {
     entries: HashMap<B256, Tracked>,
-    expiry: BTreeMap<u64, HashSet<B256>>,
 }
 
 impl Tracking {
     pub fn insert(&mut self, hash: B256, tracked: Tracked) {
-        self.remove(&hash);
-        if let Some(deadline) = tracked.expiry {
-            self.expiry.entry(deadline).or_default().insert(hash);
-        }
         self.entries.insert(hash, tracked);
     }
 
     pub fn remove(&mut self, hash: &B256) {
-        if let Some(old) = self.entries.remove(hash) {
-            if let Some(deadline) = old.expiry {
-                if let Some(hashes) = self.expiry.get_mut(&deadline) {
-                    hashes.remove(hash);
-                    if hashes.is_empty() {
-                        self.expiry.remove(&deadline);
-                    }
-                }
-            }
-        }
+        self.entries.remove(hash);
     }
 
     pub fn get(&self, hash: &B256) -> Option<&Tracked> {
         self.entries.get(hash)
     }
 
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    /// The transactions whose deadline is below `now`, with the deadline, read from the index with no state read.
-    pub fn expired(&self, now: u64) -> Vec<(B256, u64)> {
-        self.expiry.range(..now).flat_map(|(deadline, hashes)| hashes.iter().map(|hash| (*hash, *deadline))).collect()
-    }
-
     /// Forgets every transaction `keep` refuses.
     pub fn retain(&mut self, keep: impl Fn(&B256) -> bool) {
-        let gone: Vec<B256> = self.entries.keys().filter(|hash| !keep(hash)).copied().collect();
-        for hash in gone {
-            self.remove(&hash);
-        }
+        self.entries.retain(|hash, _| keep(hash));
     }
 
     fn touch(&mut self, hash: &B256, head: u64) {
@@ -690,7 +616,7 @@ pub struct Revalidation {
 }
 
 /// Which of `txs` (the frame transactions the pool holds, oldest first) no longer satisfy the pool's rules at the new head (EIP-8141, "Revalidation"). A transaction past its
-/// deadline goes without a state read, from the expiry index. One that the head did not touch stays, with no simulation: the state it read (see [`Deps`]) is as it was, its rule
+/// deadline goes without a state read. One that the head did not touch stays, with no simulation: the state it read (see [`Deps`]) is as it was, its rule
 /// set is the one in force, and it was seen by the last sweep. Any other is admitted again against the head's state and the ones kept before it, so that when a payer's balance
 /// fell, the oldest transactions stay and the later ones that it can no longer cover go; its claims are not verified again under the rule set they were verified under. A sweep that
 /// is `full` checks them all again. A transaction whose check could not run (the state or the simulation failed) stays. A rise of the base fee removes none: reth holds such a
@@ -698,17 +624,16 @@ pub struct Revalidation {
 pub fn revalidate<S: StateView, M: Simulator>(txs: &[FrameTransaction], tracking: &mut Tracking, sweep: Sweep, env: &Env<'_, S, M>) -> Revalidation {
     let head = env.head;
     let rev = ostia_frames::rules_at(env.settings.frames.as_ref(), env.settings.mldsa.map(|m| m.at(head.timestamp)).as_ref(), head.timestamp).map(|rules| rules.entry.rev);
-    let expired: HashMap<B256, u64> = tracking.expired(head.timestamp).into_iter().collect();
     let mut kept: Vec<Pending> = Vec::new();
     let mut report = Revalidation::default();
     for (index, tx) in txs.iter().enumerate() {
         let hash = tx.tx_hash();
-        if let Some(deadline) = expired.get(&hash) {
-            report.removed.push((index, Refusal::Expired { deadline: *deadline, now: head.timestamp }));
+        let tracked = tracking.get(&hash).cloned();
+        if let Some(deadline) = tracked.as_ref().and_then(|tracked| tracked.expiry).filter(|deadline| *deadline < head.timestamp) {
+            report.removed.push((index, Refusal::Expired { deadline, now: head.timestamp }));
             tracking.remove(&hash);
             continue;
         }
-        let tracked = tracking.get(&hash).cloned();
         if let Some(tracked) = tracked.as_ref().filter(|tracked| !sweep.full && Some(tracked.rule_rev) == rev && sweep.previous.is_none_or(|previous| tracked.checked >= previous)) {
             if tracked.reservation > head.gas_limit {
                 report.removed.push((index, Refusal::GasLimit { gas: tracked.reservation, limit: head.gas_limit }));
@@ -722,7 +647,7 @@ pub fn revalidate<S: StateView, M: Simulator>(txs: &[FrameTransaction], tracking
                 continue;
             }
         }
-        let round = Env { policy: FeePolicy::default(), local: false, pending: &kept, ..*env };
+        let round = Env { pending: &kept, ..*env };
         match admit_at(tx, &round, Stage::Held { claims_rev: tracked.as_ref().map(|tracked| tracked.rule_rev) }) {
             Ok(admission) => {
                 report.rechecked += 1;

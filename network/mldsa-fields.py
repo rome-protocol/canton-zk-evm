@@ -27,8 +27,8 @@ FRAMES = "ostiaFrames"
 # The release (the values of the merged code: guest/mldsa/vectors/mldsa-prices.json, guest/frames/vectors/frames.json and tests/frames/differential/prices-release.json;
 # tests/test_mldsa_release_fields.py compares them with these). The prices start at T, with 0x14 and rule set 1. BEFORE_BASE87 is the first entry's price of ML-DSA-87:
 # the reader wants one beside time87, and no block is ever priced by it (0x14 does not exist before T).
-RELEASE_PRICES = {"base44": 23906, "base65": 37287, "base87": 56743, "perWord": 6}
-RELEASE_GAS = {"mldsa65Gas": 37700, "mldsa87Gas": 57300}
+RELEASE_PRICES = {"base44": 24057, "base65": 37380, "base87": 56743, "perWord": 6}
+RELEASE_GAS = {"mldsa65Gas": 37800, "mldsa87Gas": 57300}
 BEFORE_BASE87 = 112000
 ADDED = ("time87", "base87", "prices")
 U64 = 2**64

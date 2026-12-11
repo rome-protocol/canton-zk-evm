@@ -31,7 +31,7 @@ NODE_RUNTIME_IMAGE_ID=sha256:cf7c9dcedc058a74762f2e1f01f6254e2376f3752452ddb347c
 MLDSA_CRATE_TAG=ostia-mldsa-v0.1.0
 MLDSA_VECTORS_SHA256=7e4466d0af509469ac2a284f86e16c56e6e0d84b1b98bb97d57de7496a127305
 # The same vectors with the gas of the prices from the EIP-8141 release (guest/mldsa/vectors/mldsa-prices.json, made by `mldsa-vectors prices`): the same inputs and answers as the file above, the new base gas and 6 per word. The node's and the guest adapter's tests replay it beside the file above.
-MLDSA_PRICES_VECTORS_SHA256=eea9ab0470f2137a968b5500621c632b2d19dca4bd7b57926dfc0eb6b7d3407c
+MLDSA_PRICES_VECTORS_SHA256=374aa8c1560e1c165566fe2b0392391e5072bb8aff9f0983773716b3fe62eebc
 # The test traces of the model of the Daml chain (formal/OstiaChain; daml/vectors/zk-chain-v1.json): the Daml test replays them against the real templates (daml/test/src/Zk/ChainModelTest.daml), and tests/static.sh checks the file and the Daml data made from it against this value.
 ZK_CHAIN_VECTORS_SHA256=a425e9344069a1f9ac17944d37f0668cc8f9671466bd54fe374eab5e9730bab1
 # The lines of daml/src/Zk/Chain.daml that the model reads (the chain's creation, the tag, the seed and the link, the ratchet and the proof hash checks, the hash chain block of Advance and its records, SetChangeDelay, the window lines of Checkpoint, AddFoldKey, withLog): the SHA-256 of those lines as tests/static.sh's `chain_model_lines` prints them. A change to any of them fails tests/static.sh, so the model, its traces and its proofs are looked at (formal/README.md).
