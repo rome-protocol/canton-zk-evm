@@ -443,7 +443,7 @@ fn the_starting_call_depth_is_restored_after_a_frame_transaction() {
     let sent = run(&mut evm, signed(&trusted, vec![verify(), call(APP, 100_000)], nz(1))).expect("a valid send");
     assert_eq!(statuses(&sent.ext), [1, 1, 1]);
     assert_eq!(evm.initial_call_depth(), 0, "after a valid transaction");
-    // A claim of another key: the VERIFY frame fails inside the frame loop and the transaction is refused.
+    // A signature of a key the account does not trust: the VERIFY frame fails inside the frame loop and the transaction is refused.
     let err = run(&mut evm, signed(&other, vec![verify(), call(APP, 100_000)], nz(2))).expect_err("nothing approves");
     assert!(rule_text(err).contains("VerifyFailed"));
     assert_eq!(evm.initial_call_depth(), 0, "after a refused transaction");
