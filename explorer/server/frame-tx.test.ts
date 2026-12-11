@@ -132,7 +132,7 @@ describe("the node's own block JSON (node/tests/node_types.rs writes the fixture
     expect(Number(anchors(decoded).maxGas)).toBe(fixture.expect.gas);
   });
 
-  it("refuses a frame transaction with no sender, no nonce (or one that is not a quantity), or no gas of its own", () => {
+  it("refuses a frame transaction with no sender, no nonce (or one that is not a quantity), no gas of its own, no frames, or a frame with no value", () => {
     const { from, ...noFrom } = tx;
     expect(() => frameTxFromJson(noFrom)).toThrow(/sender/);
     const { nonce, ...noNonce } = tx;
@@ -141,6 +141,11 @@ describe("the node's own block JSON (node/tests/node_types.rs writes the fixture
     expect(() => frameTxFromJson({ ...tx, nonce: "1" })).toThrow(/nonce/);
     const { gas, ...noGas } = tx;
     expect(() => frameTxFromJson(noGas)).toThrow(/gas/);
+    const { frames, ...noFrames } = tx;
+    expect(() => frameTxFromJson(noFrames)).toThrow();
+    const frame = (tx.frames as Record<string, unknown>[])[0]!;
+    const { value, ...noValue } = frame;
+    expect(() => frameTxFromJson({ ...tx, frames: [noValue] })).toThrow(/value/);
   });
 });
 

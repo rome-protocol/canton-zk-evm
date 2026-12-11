@@ -303,12 +303,12 @@ const optional = (v: unknown, what: string): bigint | null => (v === undefined |
 
 /**
  * What the explorer shows of a type 0x06 transaction that the node gives as JSON (no input or value of its own): the sender (`from`), the nonce, the `gas` and the value its
- * frames move. Throws an Error when the JSON has no sender, or a nonce, `gas` or frame value that is not readable.
+ * frames move. Throws an Error when the JSON has no sender, no `frames`, or a nonce, `gas` or frame value that is not readable.
  */
 export function frameTxFromJson(t: Record<string, unknown>): OtherTxFields {
   const from = t.from;
   if (typeof from !== "string" || !ADDRESS.test(from)) throw new Error("a frame transaction has no sender");
-  const value = (Array.isArray(t.frames) ? t.frames : []).reduce((sum: bigint, x: unknown) => sum + (optional((x as Record<string, unknown> | null)?.value, "a frame's value") ?? 0n), 0n);
+  const value = (t.frames as Record<string, unknown>[]).reduce((sum, f) => sum + q(f.value, "a frame's value"), 0n);
   return {
     from: from.toLowerCase(), to: null, nonce: Number(q(t.nonce, "the nonce")), value, gas: Number(q(t.gas, "gas")), input: "0x",
     gasPrice: null, maxFeePerGas: null, maxPriorityFeePerGas: optional(t.maxPriorityFeePerGas, "the priority fee"),

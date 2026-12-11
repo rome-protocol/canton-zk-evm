@@ -154,7 +154,7 @@ describe("a block as the node itself answers eth_getBlockByNumber (the fixture t
     const b = await createFinalReads(reth.url, 2000).block(Number(fixture.block.number));
     expect(b!.transactions).toHaveLength(2);
     const e = fixture.expect;
-    expect(b!.transactions[0]).toMatchObject({ hash: e.hash, type: 6, from: e.from, to: null, nonce: e.nonce, gas: e.gas, value: BigInt(e.value), input: "0x" });
+    expect(b!.transactions[0]).toMatchObject({ hash: e.hash, type: 6, from: e.from, to: null, nonce: e.nonce, gas: e.gas, value: BigInt(e.value), input: "0x", gasPrice: null, maxFeePerGas: null, maxPriorityFeePerGas: 10n });
     expect(BigInt(e.value)).toBeGreaterThan(0n);
     expect(b!.transactions[1]).toMatchObject({ hash: e.stockHash, type: 2 });
   });
