@@ -1,0 +1,58 @@
+name: size-report
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels the run of the one before it; runs of main are never cancelled (each has a group of its own).
+# Marking a draft ready does not cancel the run of the draft at the same head (it waits): a cancelled job would stay in the check rollup of that head.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' }}
+
+jobs:
+  # One table in the job summary: the size of the change, then (not on a draft) the lint counts of the crates it touches and of the explorer. It reports only: no count and no tool outcome fails it.
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 0
+      - name: cargo-machete
+        if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+        continue-on-error: true
+        run: cargo install cargo-machete --locked --version 0.9.2
+      - uses: ./.github/actions/pinned-images
+        if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+        continue-on-error: true
+        with:
+          images: EXPLORER_NODE_IMAGE
+      - name: tsc and knip in the explorer, from the lockfile
+        if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+        continue-on-error: true
+        run: |
+          set -a; . ./PINS; set +a
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/repo" -v "$RUNNER_TEMP:/out" -w /repo/explorer "$EXPLORER_NODE_IMAGE" \
+            sh -c 'npm ci --ignore-scripts \
+              && { t=$(npx tsc --noEmit --pretty false -p tsconfig.check.json); s=$?; printf "%s\nexit=%s\n" "$t" "$s" > /out/tsc.txt; } \
+              && { k=$(npx --yes knip@6.55.0 --reporter json); printf "%s\n" "$k" > /out/knip.json; }'
+      - name: The table
+        continue-on-error: true
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+          LINT: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && '1' || '' }}
+          TSC_OUT: ${{ runner.temp }}/tsc.txt
+          KNIP_OUT: ${{ runner.temp }}/knip.json
+        run: python3 .github/size-report/report.py "$BASE"
+
+  # The script's own tests: the counts on a fixture diff, the failure paths, clippy on a generated workspace and the readers of recorded tool outputs.
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - run: python3 -m unittest discover -s .github/size-report -v

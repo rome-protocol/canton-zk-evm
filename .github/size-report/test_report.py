@@ -149,9 +149,9 @@ class Clippy(Fixture):
         put(self.root, {
             "Cargo.toml": '[workspace]\nmembers = ["a", "b"]\nresolver = "2"\n',
             "a/Cargo.toml": pkg("a", 'b = { path = "../b" }\n'),
-            "a/src/lib.rs": "mod private {\n    pub fn hidden() {}\n}\n\npub use b::long_b;\n" + long_fn("long_a", 61) + branchy_fn("branchy", 16),
+            "a/src/lib.rs": "mod private {\n    pub fn hidden() {}\n}\n\npub use b::long_b;\n" + long_fn("long_a", 63) + branchy_fn("branchy", 16),
             "b/Cargo.toml": pkg("b"),
-            "b/src/lib.rs": long_fn("long_b", 61),
+            "b/src/lib.rs": long_fn("long_b", 63),
         })
         subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=self.root, check=True, capture_output=True)
 
