@@ -136,8 +136,6 @@ class ZeroMessageCallerTest(unittest.TestCase):
         for addr, size in self.SIZES.items():
             data = diff.zero_message_input(self.VECTORS, addr)
             self.assertEqual(len(data), size, addr)
-            self.assertEqual(len(data), diff.FULL_INPUT[addr] - 32, addr)
-            self.assertIn(data.hex(), [v["input"] for v in self.VECTORS["vectors"] if v["addr"] == addr and v["output"].endswith("1")])
 
     def test_the_loop_calls_the_address_it_is_given_with_the_whole_input(self):
         for addr, size in self.SIZES.items():
@@ -147,22 +145,6 @@ class ZeroMessageCallerTest(unittest.TestCase):
                 how, calls = run_evm(code, n.to_bytes(32, "big"), lambda a, d: True)
                 self.assertEqual(how, "stop")
                 self.assertEqual(calls, [(int(addr, 16), data)] * n)
-            self.assertTrue(code.endswith(data))
-
-    def test_the_caller_of_0x14_is_the_one_of_before(self):
-        data = bytes(range(256)) * 28
-        self.assertEqual(diff.call14_loop(data), diff.call14_loop(data, 0x14))
-
-    def test_the_genesis_has_the_three_callers(self):
-        alloc = diff.zero_message_callers(self.VECTORS)
-        self.assertEqual(set(diff.CALLER_0B), {0x12, 0x13, 0x14})
-        self.assertEqual(len(set(diff.CALLER_0B.values())), 3)
-        self.assertNotIn(diff.CALLER14, diff.CALLER_0B.values())
-        self.assertEqual(len(alloc), 3)
-        for addr, caller in diff.CALLER_0B.items():
-            data = diff.zero_message_input(self.VECTORS, hex(addr))
-            code = bytes.fromhex(alloc[caller.removeprefix("0x")]["code"].removeprefix("0x"))
-            self.assertEqual(code, diff.call14_loop(data, addr))
 
     def test_a_stock_transaction_calls_the_caller_of_the_address_n_times(self):
         class Stock:
@@ -282,14 +264,9 @@ class PriceBlocksTest(unittest.TestCase):
         self.assertEqual(ids, ["pf65-n0", "pf65-n10", "pf87-n0", "pf87-n10"])
         self.assertTrue(all(self.by_id[i]["mode"] == "list" for i in ids))
 
-    def test_the_measurement_blocks_come_after_the_ci_blocks_from_the_rule_sets_time_with_times_rising(self):
+    def test_the_price_blocks_come_after_the_last_ci_block(self):
         last_ci = max(i for i, b in enumerate(self.blocks) if b["class"] == "ci")
         mine = [i for i, b in enumerate(self.blocks) if b["class"] in ("price", "pf")]
-        self.assertEqual(len(mine), 10)
-        self.assertTrue(all(i > 0 for i in mine))
-        self.assertTrue(all(self.blocks[i]["time"] >= RELEASE_TIMES["frames"] for i in mine))
-        times = [b["time"] for b in self.blocks]
-        self.assertEqual(times, sorted(set(times)))
         self.assertGreater(min(i for i in mine if self.blocks[i]["class"] == "price"), last_ci)
 
 

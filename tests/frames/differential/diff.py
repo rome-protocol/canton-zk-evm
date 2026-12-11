@@ -168,11 +168,6 @@ def zero_message_input(vectors: dict, addr: str) -> bytes:
     return bytes.fromhex(v["input"])
 
 
-def zero_message_callers(vectors: dict) -> dict:
-    """The genesis accounts of the callers of 0x12, 0x13 and 0x14 on the valid input at a message of 0 bytes."""
-    return {caller.removeprefix("0x"): {"balance": "0x0", "nonce": "0x1", "code": "0x" + call14_loop(zero_message_input(vectors, hex(addr)), addr).hex()} for addr, caller in CALLER_0B.items()}
-
-
 def valid_14_input(vectors: dict) -> tuple[bytes, int]:
     """A valid 0x14 input of the core crate's file: its bytes and its gas."""
     v = known_answer(vectors, "0x14", True)
@@ -945,7 +940,7 @@ def genesis_cmd(args) -> int:
     vectors = json.loads((ROOT / "guest" / "mldsa" / "vectors" / "mldsa.json").read_text())
     input14, _ = valid_14_input(vectors)
     extra = {
-        **zero_message_callers(vectors),
+        **{caller.removeprefix("0x"): {"balance": "0x0", "nonce": "0x1", "code": "0x" + call14_loop(zero_message_input(vectors, hex(addr)), addr).hex()} for addr, caller in CALLER_0B.items()},
         account.address.lower().removeprefix("0x"): {"balance": hex(BALANCE)},
         PROBE.removeprefix("0x"): {"balance": "0x0", "nonce": "0x1", "code": "0x" + probe.code().hex()},
         CALLER14.removeprefix("0x"): {"balance": "0x0", "nonce": "0x1", "code": "0x" + call14_loop(input14).hex()},
