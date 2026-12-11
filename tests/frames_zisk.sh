@@ -8,8 +8,10 @@
 #   stock.bin           a block of types 0 to 4 after the rule set's time: accepted, its hash is stock.hash
 #   bad-claim.bin       a forged signature: must stop, with the rule's name in the panic text
 #   bad-not-active.bin  a frame transaction before the rule set's time: must stop, as NotActive
-# And the cost case: a loop of each frame instruction (and of an ordinary opcode, for comparison) in a transaction of 1 and of 64 frames, each run at two
-# gas figures. The emulator's cost of the difference over the difference in gas must not pass the ceiling of 2,669.6 units per gas that gas is priced at.
+# And the cost case: each frame instruction (HASCLAIM included) in a loop, and an ordinary loop for comparison, in a transaction of 1 and of 64 frames, each run at
+# two gas figures; and each instruction but APPROVE and HASCLAIM as a straight run with no loop (one instruction repeated, with the fewest pushes it allows, in a
+# transaction of 9 frames), with one stock instruction run the same way, each at two lengths. The emulator's cost of the difference over the difference in gas
+# must not pass the ceiling of 2,669.6 units per gas that gas is priced at; every case is printed, and the case is refused if any is over.
 # Each of them is also made by prover/make-input.sh from the block's RLP (<name>.block, as debug_getRawBlock returns it) and its witness
 # (<name>.witness.json) with the genesis below, and the emulator runs those: the made input must be byte for byte the test's own.
 # Not run by CI (the emulator is not installed there); the build machine runs it.
@@ -79,10 +81,10 @@ for line in open(f"{out}/cost.tsv"):
     name, op, frames, used = line.rstrip("\n").split("\t")
     cases.setdefault((op, int(frames)), []).append((int(used), total(name)))
 over = []
-print("instruction     frames  units per gas (ceiling %.1f)" % CEILING)
+print("case              frames  units per gas (ceiling %.1f)" % CEILING)
 for (op, frames), ((g0, u0), (g1, u1)) in cases.items():
     rate = (u1 - u0) / (g1 - g0)
-    print("%-15s %6d  %.1f" % (op, frames, rate))
+    print("%-17s %6d  %.1f" % (op, frames, rate))
     if rate > CEILING:
         over.append((op, frames))
 if over:
