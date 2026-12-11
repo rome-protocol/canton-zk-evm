@@ -82,8 +82,8 @@ fn a_block_with_a_frame_transaction_and_a_type_2_transaction() {
     let extra = [
         (OTHER, eoa(1_000_000_000_000_000_000)),
         (Address::new([0x55; 20]), eoa(0)),
-        (LOGGER, code_account(LOG_STORE, 0, 1)),
-        (REVERTER, code_account(REVERT, 0, 1)),
+        (LOGGER, code_account(LOG_STORE, 0, nz(1))),
+        (REVERTER, code_account(REVERT, 0, nz(1))),
     ];
     for (address, info) in world65(&key, &extra) {
         db.insert_account_info(&address, info);
@@ -112,7 +112,7 @@ fn a_block_with_a_frame_transaction_and_a_type_2_transaction() {
     let second = FrameTransaction::from_envelope_bytes(Bytes::from(signed(
         &key,
         vec![verify(), call(LOGGER, 100_000), call(APP, 100_000).flags(4), call(REVERTER, 50_000).flags(4), call(APP, 100_000)],
-        2,
+        nz(2),
     )))
     .unwrap();
     executor.execute_transaction(Recovered::new_unchecked(OstiaTx::Frame(second), SENDER)).unwrap();
