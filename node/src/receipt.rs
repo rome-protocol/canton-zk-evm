@@ -12,8 +12,6 @@ use alloy_consensus::{
 use alloy_primitives::{logs_bloom, Address, Bloom, Log};
 use alloy_rlp::{BufMut, Decodable, Encodable, RlpDecodable, RlpEncodable};
 
-pub const FRAME_RECEIPT_TYPE: u8 = 0x06;
-
 /// What the frame used, in the two dimensions: `[execution, state]` (`state` is 0 in rule set 1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, RlpEncodable, RlpDecodable, serde::Serialize, serde::Deserialize)]
 pub struct FrameGasUsed {
@@ -55,31 +53,9 @@ impl FrameReceipt {
         &self.payload
     }
 
-    pub fn payer(&self) -> Address {
-        self.payload.payer
-    }
-
     /// The payload carries no transaction-level status; the RPC's single status is 1 when no frame has status 0.
     pub fn all_succeeded(&self) -> bool {
         self.payload.frame_receipts.iter().all(|f| f.status != 0)
-    }
-
-    /// `0x06 || rlp(payload)`.
-    pub fn encoded_2718(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(1 + self.payload.length());
-        out.push(FRAME_RECEIPT_TYPE);
-        self.payload.encode(&mut out);
-        out
-    }
-
-    /// Reads `0x06 || rlp(payload)`.
-    pub fn decode_2718(buf: &mut &[u8]) -> alloy_rlp::Result<Self> {
-        let (&ty, rest) = buf.split_first().ok_or(alloy_rlp::Error::InputTooShort)?;
-        if ty != FRAME_RECEIPT_TYPE {
-            return Err(alloy_rlp::Error::Custom("not a type 0x06 receipt"));
-        }
-        *buf = rest;
-        Ok(Self::new(FramePayload::decode(buf)?))
     }
 }
 
@@ -94,7 +70,7 @@ impl Typed2718 for OstiaReceipt {
     fn ty(&self) -> u8 {
         match self {
             Self::Eth(r) => r.ty(),
-            Self::Frame(_) => FRAME_RECEIPT_TYPE,
+            Self::Frame(_) => ostia_frames::FRAME_TX_TYPE,
         }
     }
 }
@@ -164,14 +140,14 @@ impl Eip2718EncodableReceipt for OstiaReceipt {
         match self {
             Self::Eth(r) => r.eip2718_encode_with_bloom(bloom, out),
             Self::Frame(f) => {
-                out.put_u8(FRAME_RECEIPT_TYPE);
+                out.put_u8(ostia_frames::FRAME_TX_TYPE);
                 f.payload.encode(out);
             }
         }
     }
 }
 
-/// The plain (untyped) receipt decoding has no type byte, so it reads the receipts of types 0 to 4 only; a type `0x06` receipt goes through `FrameReceipt::decode_2718`.
+/// The plain (untyped) receipt decoding has no type byte, so it reads the receipts of types 0 to 4 only.
 impl RlpDecodableReceipt for OstiaReceipt {
     fn rlp_decode_with_bloom(buf: &mut &[u8]) -> alloy_rlp::Result<ReceiptWithBloom<Self>> {
         let ReceiptWithBloom { receipt, logs_bloom } = <EthereumReceipt<TxType> as RlpDecodableReceipt>::rlp_decode_with_bloom(buf)?;
@@ -231,7 +207,7 @@ impl reth_codecs::Compact for OstiaReceipt {
                 let mut payload = Vec::with_capacity(f.payload.length());
                 f.payload.encode(&mut payload);
                 buf.put_u8(flags);
-                buf.put_u8(FRAME_RECEIPT_TYPE);
+                buf.put_u8(ostia_frames::FRAME_TX_TYPE);
                 buf.put_slice(&payload);
                 2 + payload.len()
             }
@@ -242,7 +218,7 @@ impl reth_codecs::Compact for OstiaReceipt {
         if buf.first().is_some_and(|flags| is_frame_flags(*flags)) {
             let end = len.min(buf.len());
             let mut body = &buf[2..end];
-            assert_eq!(buf[1], FRAME_RECEIPT_TYPE, "a stored type 0x06 receipt names its type");
+            assert_eq!(buf[1], ostia_frames::FRAME_TX_TYPE, "a stored type 0x06 receipt names its type");
             let payload = FramePayload::decode(&mut body).expect("a stored type 0x06 receipt decodes");
             (Self::Frame(FrameReceipt::new(payload)), &buf[end..])
         } else {

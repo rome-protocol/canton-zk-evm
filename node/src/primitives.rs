@@ -2,17 +2,16 @@
 // Copyright 2026 Rome Protocol
 //! The node's primitives: the transaction envelope (the five Ethereum types and type `0x06`), its blocks and its receipts.
 //!
-//! The database format (`Compact`) of the envelope and of the type is reth's own, byte for byte, for types 0 to 4. A type `0x06` transaction uses the extended
+//! The database format (`Compact`) of the envelope is reth's own, byte for byte, for types 0 to 4. A type `0x06` transaction uses the extended
 //! identifier of the type (3, then the byte 6) and a flag bit that no stock row has (bit 4 of the first byte; the stock layout uses bits 0 to 3), followed by the
 //! EIP-2718 bytes.
 
 use alloy_consensus::{
     crypto::RecoveryError,
     transaction::{SignerRecoverable, TxHashRef},
-    EthereumTxEnvelope, InMemorySize, TransactionEnvelope, TxEip4844, TxType, Typed2718,
+    EthereumTxEnvelope, InMemorySize, TransactionEnvelope, TxEip4844,
 };
 use alloy_eips::eip2718::Decodable2718;
-use alloy_eips::eip2718::Encodable2718;
 use alloy_primitives::{Address, B256};
 use reth_primitives_traits::NodePrimitives;
 
@@ -78,40 +77,6 @@ impl SignerRecoverable for OstiaTx {
     }
 }
 
-impl InMemorySize for OstiaTxType {
-    fn size(&self) -> usize {
-        core::mem::size_of::<Self>()
-    }
-}
-
-/// The stock layout of the type: an identifier of 2 bits for types 0 to 2, and 3 with the type in the next byte for any other.
-impl reth_codecs::Compact for OstiaTxType {
-    fn to_compact<B>(&self, buf: &mut B) -> usize
-    where
-        B: bytes::BufMut + AsMut<[u8]>,
-    {
-        match self.ty() {
-            0 => 0,
-            1 => 1,
-            2 => 2,
-            other => {
-                buf.put_u8(other);
-                3
-            }
-        }
-    }
-
-    fn from_compact(mut buf: &[u8], identifier: usize) -> (Self, &[u8]) {
-        use bytes::Buf;
-        let ty = match identifier {
-            0 | 1 | 2 => identifier as u8,
-            3 => buf.get_u8(),
-            other => panic!("Unknown identifier for the transaction type: {other}"),
-        };
-        (Self::try_from(ty).expect("a stored transaction type"), buf)
-    }
-}
-
 /// Bit 4 of the first byte of a row: set for a type `0x06` transaction and never for a stock one (whose flags use bits 0 to 3).
 const FRAME_ROW_FLAG: u8 = 0b1_0000;
 /// The extended identifier in the flags' two type bits (bits 1 and 2).
@@ -126,7 +91,7 @@ impl reth_codecs::Compact for OstiaTx {
             Self::Eth(t) => t.to_compact(buf),
             Self::Frame(f) => {
                 buf.put_u8(FRAME_ROW_FLAG | EXTENDED_TYPE_BITS);
-                buf.put_u8(6);
+                buf.put_u8(ostia_frames::FRAME_TX_TYPE);
                 buf.put_slice(f.as_bytes());
                 2 + f.as_bytes().len()
             }
@@ -136,7 +101,7 @@ impl reth_codecs::Compact for OstiaTx {
     fn from_compact(buf: &[u8], len: usize) -> (Self, &[u8]) {
         if buf.first().is_some_and(|flags| flags & FRAME_ROW_FLAG != 0) {
             let end = len.min(buf.len());
-            assert_eq!(buf[1], 6, "a stored type 0x06 transaction names its type");
+            assert_eq!(buf[1], ostia_frames::FRAME_TX_TYPE, "a stored type 0x06 transaction names its type");
             let tx = FrameTransaction::decode_2718_exact(&buf[2..end]).expect("a stored type 0x06 transaction decodes");
             (Self::Frame(tx), &buf[end..])
         } else {
@@ -144,16 +109,6 @@ impl reth_codecs::Compact for OstiaTx {
             (Self::Eth(tx), rest)
         }
     }
-}
-
-/// The stock transaction type of a type 0 to 4 transaction.
-pub fn eth_tx_type(ty: u8) -> Option<TxType> {
-    TxType::try_from(ty).ok()
-}
-
-/// The transaction's own EIP-2718 bytes, as the block's transaction trie holds them.
-pub fn encoded_2718(tx: &OstiaTx) -> Vec<u8> {
-    tx.encoded_2718()
 }
 
 // The same (de)compression reth gives the stock transaction and receipt: the `Compact` row, as it is.

@@ -94,15 +94,6 @@ impl FailedBuilds {
     pub fn forget(&self, hash: &TxHash) {
         self.0.lock().expect("the count is never held across a panic").counts.remove(hash);
     }
-
-    /// How many transactions have a count.
-    pub fn len(&self) -> usize {
-        self.0.lock().expect("the count is never held across a panic").counts.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
 }
 
 /// Whether the executor's refusal of a frame transaction is one that counts as a failed build: the transaction itself cannot run (its validation prefix does not approve, or
@@ -458,8 +449,3 @@ where
 
 /// The payload service: reth's basic payload job generator over the node's payload builder.
 pub type OstiaPayloadServiceBuilder = BasicPayloadServiceBuilder<OstiaPayloadBuilderBuilder>;
-
-/// The payload service builder of the node.
-pub const fn payload_service() -> OstiaPayloadServiceBuilder {
-    BasicPayloadServiceBuilder::new(OstiaPayloadBuilderBuilder)
-}

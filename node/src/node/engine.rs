@@ -44,29 +44,9 @@ impl OstiaBuiltPayload {
         self
     }
 
-    /// The built block with its senders.
-    pub fn into_block_arc(self) -> Arc<RecoveredBlock<OstiaBlock>> {
-        self.block
-    }
-
     fn into_block(self) -> (alloy_primitives::B256, OstiaBlock) {
         let hash = self.block.hash();
         (hash, Arc::unwrap_or_clone(self.block).into_block())
-    }
-
-    fn into_execution_data(self) -> ExecutionData {
-        let Self { block, requests, block_access_list, .. } = self;
-        let hash = block.hash();
-        let block = Arc::unwrap_or_clone(block).into_block();
-        let (payload, sidecar) = ExecutionPayload::from_block_unchecked_with_extras(hash, &block, block_access_list);
-        let sidecar = match (requests, block.header.parent_beacon_block_root) {
-            (Some(requests), Some(root)) => ExecutionPayloadSidecar::v4(
-                CancunPayloadFields { parent_beacon_block_root: root, versioned_hashes: block.body.blob_versioned_hashes_iter().copied().collect() },
-                PraguePayloadFields::new(requests),
-            ),
-            _ => sidecar,
-        };
-        ExecutionData::new(payload, sidecar)
     }
 }
 
@@ -179,7 +159,18 @@ impl TryFrom<OstiaBuiltPayload> for ExecutionPayloadEnvelopeV6 {
 
 impl From<OstiaBuiltPayload> for ExecutionData {
     fn from(value: OstiaBuiltPayload) -> Self {
-        value.into_execution_data()
+        let OstiaBuiltPayload { block, requests, block_access_list, .. } = value;
+        let hash = block.hash();
+        let block = Arc::unwrap_or_clone(block).into_block();
+        let (payload, sidecar) = ExecutionPayload::from_block_unchecked_with_extras(hash, &block, block_access_list);
+        let sidecar = match (requests, block.header.parent_beacon_block_root) {
+            (Some(requests), Some(root)) => ExecutionPayloadSidecar::v4(
+                CancunPayloadFields { parent_beacon_block_root: root, versioned_hashes: block.body.blob_versioned_hashes_iter().copied().collect() },
+                PraguePayloadFields::new(requests),
+            ),
+            _ => sidecar,
+        };
+        ExecutionData::new(payload, sidecar)
     }
 }
 
