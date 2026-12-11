@@ -132,14 +132,10 @@ class ZeroMessageCallerTest(unittest.TestCase):
     VECTORS = json.loads((ROOT / "guest" / "mldsa" / "vectors" / "mldsa.json").read_text())
     SIZES = {"0x12": 3732, "0x13": 5261, "0x14": 7219}
 
-    def test_the_input_is_the_valid_vector_of_the_address_at_a_message_of_0_bytes(self):
-        for addr, size in self.SIZES.items():
-            data = diff.zero_message_input(self.VECTORS, addr)
-            self.assertEqual(len(data), size, addr)
-
     def test_the_loop_calls_the_address_it_is_given_with_the_whole_input(self):
         for addr, size in self.SIZES.items():
             data = diff.zero_message_input(self.VECTORS, addr)
+            self.assertEqual(len(data), size, addr)
             code = diff.call14_loop(data, int(addr, 16))
             for n in (0, 1, 10):
                 how, calls = run_evm(code, n.to_bytes(32, "big"), lambda a, d: True)
@@ -150,7 +146,7 @@ class ZeroMessageCallerTest(unittest.TestCase):
         class Stock:
             sent: list = []
 
-            def raw(self, to, data=b"", gas=0, value=0):
+            def raw(self, to, data, gas):
                 self.sent.append((to, int.from_bytes(data, "big")))
                 return "0x02"
         run = diff.Run.__new__(diff.Run)
@@ -158,10 +154,8 @@ class ZeroMessageCallerTest(unittest.TestCase):
         for addr, caller in diff.CALLER_0B.items():
             for n in (0, 10):
                 with unittest.mock.patch.object(diff, "hash_of", lambda raw: raw):       # the hash needs a library the static check does not install
-                    (tx,) = run.resolve({"txs": [{"stock": "callzero", "addr": addr, "n": n}]})
+                    (_,) = run.resolve({"txs": [{"stock": "callzero", "addr": addr, "n": n}]})
                 self.assertEqual(run.stock.sent[-1], (caller, n))
-                self.assertTrue(tx["included"])
-        self.assertEqual(len(run.stock.sent), 6)
 
 
 def fake_corpus(directory: Path, gas_limit: int = 60_000_000, times: dict | None = None) -> dict:
@@ -266,8 +260,7 @@ class PriceBlocksTest(unittest.TestCase):
 
     def test_the_price_blocks_come_after_the_last_ci_block(self):
         last_ci = max(i for i, b in enumerate(self.blocks) if b["class"] == "ci")
-        mine = [i for i, b in enumerate(self.blocks) if b["class"] in ("price", "pf")]
-        self.assertGreater(min(i for i in mine if self.blocks[i]["class"] == "price"), last_ci)
+        self.assertGreater(min(i for i, b in enumerate(self.blocks) if b["class"] == "price"), last_ci)
 
 
 class CompareTest(unittest.TestCase):

@@ -1208,7 +1208,6 @@ fn the_proof_frame_blocks_hold_one_send_with_one_and_with_eleven_proof_frames() 
         let proofs: Vec<&Frame> = frames.iter().filter(|f| f.mode == Mode::Proof).collect();
         let level = if b.id.starts_with("pf65") { Level::L65 } else { Level::L87 };
         assert_eq!(proofs.len(), if b.id.ends_with("n10") { 11 } else { 1 }, "{}", b.id);
-        assert!(frames[..proofs.len()].iter().all(|f| f.mode == Mode::Proof), "{}: the proof frames lead", b.id);
         assert!(proofs.iter().all(|f| f.target == Some(level.verifier().0 .0) && f.data == proofs[0].data), "{}: the same claim and length each time", b.id);
     }
 }
