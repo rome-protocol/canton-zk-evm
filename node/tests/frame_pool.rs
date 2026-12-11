@@ -11,10 +11,10 @@ use ostia_frames::Mode;
 use ostia_node::{
     node::frame_pool::{
         admit, check_claims, check_fee_policy, check_shape, recognize_prefix, replacement_underpriced, revalidate, AccountView, AdmitError, Env, FeePolicy, Head, Sweep, Pending, PrefixRule,
-        Refusal, Revalidation, SimFailure, Simulator, StateView, Tracked, Tracking, MAX_VERIFY_GAS,
+        Refusal, Revalidation, Simulator, StateView, Tracked, Tracking, MAX_VERIFY_GAS,
     },
     node::validator::FrameBook,
-    exec::validate::PrefixReport,
+    exec::validate::{PrefixReport, SimError},
     ChainSettings, FrameTransaction,
 };
 use std::{cell::Cell, collections::HashMap};
@@ -30,7 +30,7 @@ fn settings() -> ChainSettings {
 }
 
 fn head() -> Head {
-    Head { number: NUMBER, hash: alloy_primitives::B256::repeat_byte(0xab), timestamp: NOW, base_fee: BASE_FEE, gas_limit: 30_000_000 }
+    Head { number: NUMBER, timestamp: NOW, base_fee: BASE_FEE, gas_limit: 30_000_000 }
 }
 
 fn parse(raw: Vec<u8>) -> FrameTransaction {
@@ -320,7 +320,7 @@ fn world() -> World {
 
 /// A simulator that gives the answer it holds and counts its runs.
 struct Sim {
-    answer: Result<PrefixReport, SimFailure>,
+    answer: Result<PrefixReport, SimError>,
     runs: Cell<usize>,
 }
 
@@ -332,13 +332,13 @@ impl Sim {
     fn reading(slots: &[u64]) -> Self {
         Self { answer: Ok(PrefixReport { storage_reads: slots.iter().map(|s| U256::from(*s)).collect() }), runs: Cell::new(0) }
     }
-    fn refuses(refusal: Refusal) -> Self {
-        Self { answer: Err(SimFailure::Refused(refusal)), runs: Cell::new(0) }
+    fn refuses(error: SimError) -> Self {
+        Self { answer: Err(error), runs: Cell::new(0) }
     }
 }
 
 impl Simulator for Sim {
-    fn simulate(&self, _tx: &FrameTransaction, _prefix: &ostia_node::node::frame_pool::Prefix) -> Result<PrefixReport, SimFailure> {
+    fn simulate(&self, _tx: &FrameTransaction, _prefix: &ostia_node::node::frame_pool::Prefix) -> Result<PrefixReport, SimError> {
         self.runs.set(self.runs.get() + 1);
         self.answer.clone()
     }
@@ -488,7 +488,7 @@ fn recognize_prefix_reads_the_decoded_transaction() {
 fn the_prefix_is_simulated_after_the_state_checks_and_a_refusal_of_it_is_the_pools() {
     let tx = plain(vec![self_verify(), call(APP, 100_000)]);
     let w = world();
-    let sim = Sim::refuses(Refusal::PrefixFails("VerifyFailed".into()));
+    let sim = Sim::refuses(SimError::Prefix("VerifyFailed".into()));
     assert_eq!(refused(admit(&tx, &env(&w, &sim, &[]))), Refusal::PrefixFails("VerifyFailed".into()));
     assert_eq!(sim.runs.get(), 1);
     // A transaction the cheaper checks refuse never reaches the simulation.
@@ -498,7 +498,7 @@ fn the_prefix_is_simulated_after_the_state_checks_and_a_refusal_of_it_is_the_poo
     assert!(matches!(refused(admit(&tx, &env(&poor, &sim, &[]))), Refusal::PayerBalance { .. }));
     assert_eq!(sim.runs.get(), 0);
     // A simulation that could not run is an error of the pool, not a refusal of the transaction.
-    let sim = Sim { answer: Err(SimFailure::Internal("no state".into())), runs: Cell::new(0) };
+    let sim = Sim { answer: Err(SimError::Internal("no state".into())), runs: Cell::new(0) };
     assert!(matches!(admit(&tx, &env(&w, &sim, &[])), Err(AdmitError::Simulation(text)) if text == "no state"));
 }
 
