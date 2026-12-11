@@ -66,7 +66,7 @@ mod tests {
 
     #[test]
     fn nothing_is_added_before_the_time_the_first_two_are_from_it_and_0x14_from_time87() {
-        let f = OstiaGuestFactory::new(Some(S));
+        let f = OstiaGuestFactory::from_schedule(Some(MlDsaSchedule::single(S)));
         assert_eq!(present(&f, U256::from(T - 1)), (false, false, false, true));
         assert_eq!(present(&f, U256::from(T)), (true, true, false, true));
         assert_eq!(present(&f, U256::from(T + 1)), (true, true, false, true));
@@ -78,7 +78,7 @@ mod tests {
 
     #[test]
     fn without_time87_and_base87_0x14_is_never_added() {
-        let f = OstiaGuestFactory::new(Some(NO87));
+        let f = OstiaGuestFactory::from_schedule(Some(MlDsaSchedule::single(NO87)));
         assert_eq!(present(&f, U256::from(T - 1)), (false, false, false, true));
         assert_eq!(present(&f, U256::from(T)), (true, true, false, true));
         assert_eq!(present(&f, U256::from(T87)), (true, true, false, true));
@@ -89,7 +89,7 @@ mod tests {
     fn a_time87_before_the_time_starts_at_its_own_time() {
         // The config reader refuses it; the factory follows `serves` and nothing else.
         let early = Settings { l87: Some(Level87 { time87: 5, base87: 1 }), ..S };
-        let f = OstiaGuestFactory::new(Some(early));
+        let f = OstiaGuestFactory::from_schedule(Some(MlDsaSchedule::single(early)));
         assert_eq!(present(&f, U256::from(5)), (false, false, true, true));
         assert_eq!(present(&f, U256::from(T)), (true, true, true, true));
     }
@@ -98,14 +98,14 @@ mod tests {
     fn it_is_the_block_time_not_the_block_number() {
         let mut env = env_at(U256::from(T - 1));
         env.block_env.number = U256::from(u64::MAX);
-        let f = OstiaGuestFactory::new(Some(S));
+        let f = OstiaGuestFactory::from_schedule(Some(MlDsaSchedule::single(S)));
         let evm = f.create_evm(EmptyDB::default(), env);
         assert!(evm.precompiles().get(&Address::with_last_byte(0x12)).is_none());
     }
 
     #[test]
     fn without_settings_the_stock_set_is_never_changed() {
-        let f = OstiaGuestFactory::new(None);
+        let f = OstiaGuestFactory::from_schedule(None);
         assert_eq!(present(&f, U256::from(T)), (false, false, false, true));
         assert_eq!(present(&f, U256::MAX), (false, false, false, true));
     }
@@ -113,7 +113,7 @@ mod tests {
     #[test]
     fn the_stock_precompile_addresses_are_the_same_before_the_time() {
         let stock = EthEvmFactory::default().create_evm(EmptyDB::default(), env_at(U256::from(T - 1)));
-        let ours = OstiaGuestFactory::new(Some(S)).create_evm(EmptyDB::default(), env_at(U256::from(T - 1)));
+        let ours = OstiaGuestFactory::from_schedule(Some(MlDsaSchedule::single(S))).create_evm(EmptyDB::default(), env_at(U256::from(T - 1)));
         for b in 0..=0xffu8 {
             let a = Address::with_last_byte(b);
             assert_eq!(stock.precompiles().get(&a).is_some(), ours.precompiles().get(&a).is_some(), "{b:#x}");
@@ -122,7 +122,7 @@ mod tests {
 
     #[test]
     fn the_inspector_path_adds_them_too() {
-        let f = OstiaGuestFactory::new(Some(S));
+        let f = OstiaGuestFactory::from_schedule(Some(MlDsaSchedule::single(S)));
         let evm = f.create_evm_with_inspector(EmptyDB::default(), env_at(U256::from(T)), NoOpInspector);
         assert!(evm.precompiles().get(&Address::with_last_byte(0x13)).is_some());
         assert!(evm.precompiles().get(&Address::with_last_byte(0x14)).is_none());
@@ -215,20 +215,6 @@ mod tests {
 
     fn present_at(f: &OstiaGuestFactory, time: u64) -> (bool, bool, bool, bool) {
         present(f, U256::from(time))
-    }
-
-    #[test]
-    fn a_factory_made_from_one_entry_is_the_factory_of_those_settings() {
-        // `new` is the one-entry schedule: the same EVM at every time.
-        let a = OstiaGuestFactory::new(Some(S));
-        let b = OstiaGuestFactory::from_schedule(Some(MlDsaSchedule::single(S)));
-        for time in [0, T - 1, T, T87, u64::MAX] {
-            assert_eq!(present(&a, U256::from(time)), present(&b, U256::from(time)));
-            if time >= T {
-                let len = 5261 + 33;
-                assert_eq!(gas_of_a_transaction_to(&a, ADDR_MLDSA65, len, time), gas_of_a_transaction_to(&b, ADDR_MLDSA65, len, time));
-            }
-        }
     }
 
     const VECTORS: &str = include_str!("../../../../../mldsa/vectors/mldsa.json");
@@ -382,7 +368,7 @@ mod tests {
                     assert!(got.is_err(), "row {i}: {row}");
                     // The factory adds nothing at this address, at a time when every level the settings carry is served: the EVM has what the stock one has.
                     let stock = EthEvmFactory::default().create_evm(EmptyDB::default(), env_at(U256::from(T87)));
-                    let ours = OstiaGuestFactory::new(Some(s)).create_evm(EmptyDB::default(), env_at(U256::from(T87)));
+                    let ours = OstiaGuestFactory::from_schedule(Some(MlDsaSchedule::single(s))).create_evm(EmptyDB::default(), env_at(U256::from(T87)));
                     let a = Address::with_last_byte(addr);
                     assert_eq!(stock.precompiles().get(&a).is_some(), ours.precompiles().get(&a).is_some(), "row {i}: {row}");
                 }

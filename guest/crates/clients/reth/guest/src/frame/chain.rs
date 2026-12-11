@@ -28,8 +28,6 @@ pub struct Active {
     pub gas_price: U256,
     /// What `APPROVE` with payment takes from the payer.
     pub max_cost: U256,
-    /// The transaction's sender.
-    pub sender: Address,
 }
 
 impl Active {

@@ -16,8 +16,8 @@ use alloy_evm::Database;
 use alloy_primitives::{Address, Bytes, Log, U256, KECCAK256_EMPTY};
 use ostia_frames::{
     check_start, claim_set, decode, default_code, eval_proof_frame, fees, is_dead, protocol_verifier, resolve_claim, settle, sig_hash,
-    fits_block, static_checks, unroll_receipts, value_charge, ApproveInput, ApproveOutcome, Begin, DefaultCode, End, FrameLoop, FrameReceipt as CoreReceipt, FrameResult as LoopResult,
-    FrameTx, Mode, ProofEval, Rules, Status, ATOMIC_BATCH_FLAG, FRAME_TX_TYPE,
+    fits_block, static_checks, value_charge, ApproveOutcome, Begin, DefaultCode, End, FrameLoop, FrameResult as LoopResult,
+    FrameTx, Mode, ProofEval, Rules, ATOMIC_BATCH_FLAG, FRAME_TX_TYPE, WARM_ACCESS_GAS,
 };
 use revm::{
     context::{result::{ExecutionResult, Output, SuccessReason}, LocalContextTr, TxEnv},
@@ -33,16 +33,12 @@ use revm::{
 
 use super::{
     chain::{entry_point, read_approval, Active},
-    error::{adapter_name, rule_name, AdapterRule},
+    error::AdapterRule,
     evm::OstiaEvm,
-    ops::{apply_grant, approve_facts, pure_instructions, OstiaCtx},
+    ops::{apply_grant, approve_decision, pure_instructions, OstiaCtx},
     receipt::{FrameEntry, FrameReceipt},
     tx::{keccak_parts, FrameTransaction},
 };
-
-const WARM_ACCESS: u64 = 100;
-const COLD_ACCOUNT_ACCESS: u64 = 2_600;
-const COLD_ADDITIONAL: u64 = COLD_ACCOUNT_ACCESS - WARM_ACCESS;
 
 fn to_core(v: U256) -> ostia_frames::U256 {
     ostia_frames::U256::from_be_bytes(&v.to_be_bytes::<32>())
@@ -78,11 +74,11 @@ struct Batch {
 
 /// An error of the core crate as the invalid-transaction error that names the rule.
 fn rule<E>(e: ostia_frames::Error) -> EVMError<E> {
-    EVMError::Transaction(InvalidTransaction::Str(rule_name(&e).into()))
+    EVMError::Transaction(InvalidTransaction::Str(format!("{e:?}").into()))
 }
 
 fn adapter<E>(r: AdapterRule) -> EVMError<E> {
-    EVMError::Transaction(InvalidTransaction::Str(adapter_name(r).into()))
+    EVMError::Transaction(InvalidTransaction::Str(format!("{r:?}").into()))
 }
 
 impl<DB: Database, I> OstiaEvm<DB, I> {
@@ -118,9 +114,6 @@ impl<DB: Database, I> OstiaEvm<DB, I> {
         let Some(rules) = self.frames else {
             return Err(adapter(AdapterRule::NotActive));
         };
-        if let Some(e) = ftx.decode_error() {
-            return Err(rule(e));
-        }
         let raw = ftx.raw().clone();
         let tx = decode(&raw).map_err(rule)?;
         if Address::from(tx.sender) != sender {
@@ -171,7 +164,6 @@ impl<DB: Database, I> OstiaEvm<DB, I> {
             cur: 0,
             gas_price: from_core(fees.gas_price),
             max_cost: from_core(fees.max_cost),
-            sender,
         }));
 
         let n = tx.frames().len();
@@ -214,7 +206,9 @@ impl<DB: Database, I> OstiaEvm<DB, I> {
                     let b = batch.take().expect("a batch is open when one unrolls");
                     self.inner.ctx.journaled_state.checkpoint_revert(b.cp);
                     refund = b.refund;
-                    self.unroll_logs(&mut frame_logs[..=i], first_frame);
+                    for l in frame_logs[..=i].iter_mut().skip(first_frame) {
+                        l.clear();
+                    }
                 }
             }
         }
@@ -234,11 +228,7 @@ impl<DB: Database, I> OstiaEvm<DB, I> {
         let mut logs = Vec::new();
         for (u, l) in used.iter().zip(frame_logs) {
             entries.push(FrameEntry {
-                status: match u.status {
-                    Status::Failure => 0,
-                    Status::Success => 1,
-                    Status::Skipped => 2,
-                },
+                status: u.status as u8,
                 gas_used: u.gas_used,
                 log_count: l.len(),
             });
@@ -261,32 +251,6 @@ impl<DB: Database, I> OstiaEvm<DB, I> {
             output: Output::Call(Bytes::new()),
         };
         Ok(FrameOutcome { result: ResultAndState::new(result, state), receipt, gas_used })
-    }
-
-    /// After an unroll: the logs of the frames from `first_frame` to the failed one (the last of `frame_logs`) go, as the core crate's
-    /// `unroll_receipts` decides for the receipt's frames: the frame's log list becomes the empty one.
-    fn unroll_logs(&self, frame_logs: &mut [Vec<Log>], first_frame: usize) {
-        let lists: Vec<Vec<u8>> = frame_logs
-            .iter()
-            .map(|logs| {
-                let mut out = Vec::new();
-                alloy_rlp::encode_list::<Log, Log>(logs, &mut out);
-                out
-            })
-            .collect();
-        let used = self.active().lp.used();
-        let mut receipts: Vec<CoreReceipt<'_>> = lists
-            .iter()
-            .zip(used)
-            .map(|(l, u)| CoreReceipt { status: u.status, gas_used_execution: u.gas_used, gas_used_state: 0, logs_rlp: l })
-            .collect();
-        unroll_receipts(&mut receipts, first_frame);
-        let emptied: Vec<bool> = receipts.iter().map(|r| r.logs_rlp == [0xc0]).collect();
-        for (logs, empty) in frame_logs.iter_mut().zip(emptied) {
-            if empty {
-                logs.clear();
-            }
-        }
     }
 
     /// One frame, under its own journal checkpoint: committed if the frame held, taken back if not.
@@ -333,10 +297,11 @@ impl<DB: Database, I> OstiaEvm<DB, I> {
         }
         // The entry access charge of the resolved target, from the frame's own limit, before the balance check and the dispatch (AR11).
         // A cold account that the limit cannot pay for is not read (a branch of the witness that a frame which cannot use it would cost the proof).
-        let Some(cold) = self.access(target, limit < COLD_ACCOUNT_ACCESS)? else {
+        let cold_additional = self.inner.ctx.gas_params().cold_account_additional_cost();
+        let Some(cold) = self.access(target, limit < WARM_ACCESS_GAS + cold_additional)? else {
             return Ok((false, limit, 0));
         };
-        let entry = if cold { COLD_ACCOUNT_ACCESS } else { WARM_ACCESS };
+        let entry = WARM_ACCESS_GAS + if cold { cold_additional } else { 0 };
         let Some(mut left) = limit.checked_sub(entry) else {
             return Ok((false, limit, 0));
         };
@@ -376,10 +341,10 @@ impl<DB: Database, I> OstiaEvm<DB, I> {
         // delegation to a protocol verifier resolves to empty code (AR1); a delegate with no code is empty code.
         let mut known = (info.code_hash(), info.code.clone().unwrap_or_default());
         if let Some(delegate) = known.1.eip7702_address() {
-            let Some(delegate_cold) = self.access(delegate, left < WARM_ACCESS + COLD_ADDITIONAL)? else {
+            let Some(delegate_cold) = self.access(delegate, left < WARM_ACCESS_GAS + cold_additional)? else {
                 return Ok((false, limit, 0));
             };
-            let charge = WARM_ACCESS + if delegate_cold { COLD_ADDITIONAL } else { 0 };
+            let charge = WARM_ACCESS_GAS + if delegate_cold { cold_additional } else { 0 };
             let Some(l) = left.checked_sub(charge) else {
                 return Ok((false, limit, 0));
             };
@@ -442,26 +407,11 @@ impl<DB: Database, I> OstiaEvm<DB, I> {
                 Ok((true, limit - left, 0))
             }
             DefaultCode::Approve(scope) => {
-                let (resolved, sender, max_cost) = {
-                    let a = self.active();
-                    (tx.resolved_target(i), a.sender, a.max_cost)
-                };
-                let journal = &mut self.inner.ctx.journaled_state;
-                let approval = read_approval(journal);
-                let (payer_balance, sender_dead) = approve_facts(journal, Address::from(resolved), sender).map_err(EVMError::Database)?;
-                let outcome = ostia_frames::approve(
-                    &approval,
-                    &ApproveInput {
-                        scope: ostia_frames::U256::from_u64(scope as u64),
-                        address: resolved,
-                        frame_flags: f.flags,
-                        resolved_target: resolved,
-                        sender: sender.0 .0,
-                        payer_balance: to_core(payer_balance),
-                        sender_dead,
-                        max_cost: to_core(max_cost),
-                    },
-                );
+                let ctx = &mut self.inner.ctx;
+                let active = ctx.chain.active.as_deref().expect("a frame transaction is running");
+                let max_cost = active.max_cost;
+                let outcome = approve_decision(&mut ctx.journaled_state, active, ostia_frames::U256::from_u64(scope as u64), target).map_err(EVMError::Database)?;
+                let journal = &mut ctx.journaled_state;
                 match outcome {
                     ApproveOutcome::Revert => Ok((false, limit - left, 0)),
                     ApproveOutcome::Grant { next, extra_gas, increment_sender_nonce, collect_max_cost } => {
@@ -469,7 +419,7 @@ impl<DB: Database, I> OstiaEvm<DB, I> {
                         let Some(l) = left.checked_sub(extra_gas) else {
                             return Ok((false, limit, 0));
                         };
-                        apply_grant(journal, &next, Address::from(resolved), sender, max_cost, increment_sender_nonce, collect_max_cost)
+                        apply_grant(journal, &next, target, Address::from(tx.sender), max_cost, increment_sender_nonce, collect_max_cost)
                             .map_err(EVMError::Database)?;
                         Ok((true, limit - l, 0))
                     }
@@ -481,7 +431,7 @@ impl<DB: Database, I> OstiaEvm<DB, I> {
     /// A contract verifier in a proof frame (AR15, AR3): called in the pure context on `key || msg || proof`; the claim holds
     /// if and only if the call succeeds. Its entry access is always cold (AR2); the frame warms nothing for a later one.
     fn contract_verifier(&mut self, tx: &FrameTx<'_>, i: usize, target: Address, limit: u64, sig: &[u8; 32]) -> Result<bool, EVMError<DB::Error>> {
-        let Some(left) = limit.checked_sub(COLD_ACCOUNT_ACCESS) else {
+        let Some(left) = limit.checked_sub(WARM_ACCESS_GAS + self.inner.ctx.gas_params().cold_account_additional_cost()) else {
             return Ok(false);
         };
         // An active precompile is not a verifier: it does not take `key || msg || proof`.

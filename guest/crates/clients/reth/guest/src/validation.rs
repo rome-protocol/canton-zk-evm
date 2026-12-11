@@ -28,17 +28,7 @@ pub fn verify_signatures(
     Ok(recovered_block)
 }
 
-/// Performs stateless validation of a block using pre-verified signatures.
-pub fn validate_block_stateless(
-    recovered_block: RecoveredBlock<OstiaBlock>,
-    witness: ExecutionWitness,
-    chain_spec: Arc<ChainSpec>,
-) -> Result<B256, StatelessValidationError> {
-    // The settings are the built-in config's; `run` has already checked that the input's config is that one.
-    validate_block_stateless_for(recovered_block, witness, chain_spec, &cze_rules::chain_config())
-}
-
-/// The same for the settings of `config`, which the guest takes from its built-in chain config (the tests give their own).
+/// Performs stateless validation of a block using pre-verified signatures, with the settings of `config`: the input's, which `run` has already checked.
 pub fn validate_block_stateless_for(
     recovered_block: RecoveredBlock<OstiaBlock>,
     witness: ExecutionWitness,

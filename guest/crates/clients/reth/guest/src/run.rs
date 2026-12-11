@@ -6,7 +6,7 @@ use revm::install_crypto;
 use guest_common::chain::chain_name;
 
 use super::{
-    extract_block_info, get_chain_spec, validate_block_stateless, verify_signatures,
+    extract_block_info, get_chain_spec, validate_block_stateless_for, verify_signatures,
     CustomEvmCrypto, RethInputPublic, RethInputWitness,
 };
 
@@ -49,7 +49,7 @@ pub fn run() {
 
     // Validate the block
     let execution_witness = witness.witness().clone();
-    let block_hash = validate_block_stateless(block, execution_witness, chain_spec)
+    let block_hash = validate_block_stateless_for(block, execution_witness, chain_spec, &chain_config)
         .expect("Block validation failed");
 
     // Commit to block hash as the output

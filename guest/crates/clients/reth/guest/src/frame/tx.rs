@@ -57,8 +57,6 @@ struct Summary {
     chain_id: Option<ChainId>,
     nonce: u64,
     gas_limit: u64,
-    max_fee_per_gas: u128,
-    max_priority_fee_per_gas: u128,
 }
 
 // The bytes are the transaction: everything else is read from them.
@@ -79,8 +77,6 @@ impl FrameTransaction {
                     chain_id: tx.chain_id.to_u64(),
                     nonce: tx.nonce,
                     gas_limit,
-                    max_fee_per_gas: u128_of(&tx.max_fee),
-                    max_priority_fee_per_gas: u128_of(&tx.max_priority_fee_per_gas),
                 };
                 Self { sender: Address::from(tx.sender), hash, summary, raw, decode_error: None }
             }
@@ -103,20 +99,6 @@ impl FrameTransaction {
     pub fn sender(&self) -> Address {
         self.sender
     }
-
-    /// The error that the core crate's decoder gave, if the bytes do not decode.
-    pub fn decode_error(&self) -> Option<RuleError> {
-        self.decode_error
-    }
-}
-
-fn u128_of(v: &ostia_frames::U256) -> u128 {
-    let b = v.to_be_bytes();
-    if b[..16].iter().any(|x| *x != 0) {
-        u128::MAX
-    } else {
-        u128::from_be_bytes(b[16..].try_into().expect("16 bytes"))
-    }
 }
 
 /// A block's transaction.
@@ -131,16 +113,6 @@ pub enum OstiaTx {
 impl From<TransactionSigned> for OstiaTx {
     fn from(tx: TransactionSigned) -> Self {
         Self::Eth(tx)
-    }
-}
-
-impl OstiaTx {
-    /// The frame transaction, if it is one.
-    pub fn as_frame(&self) -> Option<&FrameTransaction> {
-        match self {
-            Self::Frame(f) => Some(f),
-            Self::Eth(_) => None,
-        }
     }
 }
 
@@ -193,14 +165,14 @@ impl Transaction for OstiaTx {
     fn max_fee_per_gas(&self) -> u128 {
         match self {
             Self::Eth(tx) => tx.max_fee_per_gas(),
-            Self::Frame(f) => f.summary.max_fee_per_gas,
+            Self::Frame(_) => 0,
         }
     }
 
     fn max_priority_fee_per_gas(&self) -> Option<u128> {
         match self {
             Self::Eth(tx) => tx.max_priority_fee_per_gas(),
-            Self::Frame(f) => Some(f.summary.max_priority_fee_per_gas),
+            Self::Frame(_) => None,
         }
     }
 
@@ -214,14 +186,14 @@ impl Transaction for OstiaTx {
     fn priority_fee_or_price(&self) -> u128 {
         match self {
             Self::Eth(tx) => tx.priority_fee_or_price(),
-            Self::Frame(f) => f.summary.max_priority_fee_per_gas,
+            Self::Frame(_) => 0,
         }
     }
 
     fn effective_gas_price(&self, base_fee: Option<u64>) -> u128 {
         match self {
             Self::Eth(tx) => tx.effective_gas_price(base_fee),
-            Self::Frame(f) => f.summary.max_fee_per_gas,
+            Self::Frame(_) => 0,
         }
     }
 
@@ -415,7 +387,7 @@ mod tests {
     #[test]
     fn a_frame_transaction_that_does_not_decode_keeps_its_bytes_and_names_the_error() {
         let tx = FrameTransaction::new(Bytes::from_static(&[0x06, 0xc0]));
-        assert!(tx.decode_error().is_some());
+        assert!(tx.decode_error.is_some());
         assert_eq!(tx.raw().as_ref(), &[0x06, 0xc0]);
         assert_eq!(tx.sender(), Address::ZERO);
     }

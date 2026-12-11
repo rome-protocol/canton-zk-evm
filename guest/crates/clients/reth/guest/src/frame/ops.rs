@@ -21,7 +21,7 @@ use revm::{
     },
 };
 
-use super::chain::{read_approval, write_approval, FrameChain};
+use super::chain::{read_approval, write_approval, Active, FrameChain};
 
 /// The EVM context of the guest.
 pub type OstiaCtx<DB> = Context<BlockEnv, TxEnv, CfgEnv, DB, Journal<DB>, FrameChain>;
@@ -150,16 +150,13 @@ fn approve_op<DB: Database>(c: Ictx<'_, DB>) {
     }
 
     let tx = active.tx();
-    let cur = active.cur;
-    let frame_flags = tx.frames()[cur].flags;
-    let resolved = tx.resolved_target(cur);
+    let resolved = tx.resolved_target(active.cur);
     let sender = Address::from(tx.sender);
     let max_cost = active.max_cost;
     let address = interp.input.target_address();
 
     let journal = &mut host.journaled_state;
-    let approval = read_approval(journal);
-    let (payer_balance, sender_dead) = match approve_facts(journal, Address::from(resolved), sender) {
+    let outcome = match approve_decision(journal, active, to_core(scope), address) {
         Ok(x) => x,
         Err(e) => {
             *host.error() = Err(e.into());
@@ -167,19 +164,6 @@ fn approve_op<DB: Database>(c: Ictx<'_, DB>) {
             return;
         }
     };
-    let outcome = core_approve(
-        &approval,
-        &ApproveInput {
-            scope: to_core(scope),
-            address: address.0 .0,
-            frame_flags,
-            resolved_target: resolved,
-            sender: sender.0 .0,
-            payer_balance: to_core(payer_balance),
-            sender_dead,
-            max_cost: to_core(max_cost),
-        },
-    );
     match outcome {
         ApproveOutcome::Revert => {
             interp.bytecode.set_action(InterpreterAction::new_return(InstructionResult::Revert, Bytes::new(), interp.gas));
@@ -198,12 +182,34 @@ fn approve_op<DB: Database>(c: Ictx<'_, DB>) {
     }
 }
 
-/// The balance of the frame's resolved target, and whether the sender is dead (EIP-161: no code, nonce 0, balance 0).
-pub fn approve_facts<J: JournalTr>(journal: &mut J, resolved: Address, sender: Address) -> Result<(U256, bool), <J::Database as revm::context_interface::Database>::Error> {
-    let payer_balance = journal.load_account(resolved)?.data.info.balance;
+/// The core crate's decision for an approval by `address` in the executing frame: its facts are the approval context, the balance of the frame's resolved target, and
+/// whether the sender is dead (EIP-161: no code, nonce 0, balance 0).
+pub(super) fn approve_decision<J: JournalTr>(
+    journal: &mut J,
+    active: &Active,
+    scope: ostia_frames::U256,
+    address: Address,
+) -> Result<ApproveOutcome, <J::Database as revm::context_interface::Database>::Error> {
+    let tx = active.tx();
+    let resolved = tx.resolved_target(active.cur);
+    let sender = Address::from(tx.sender);
+    let approval = read_approval(journal);
+    let payer_balance = journal.load_account(Address::from(resolved))?.data.info.balance;
     let s = journal.load_account_with_code(sender)?.data;
-    let dead = is_dead(s.info.nonce, &to_core(s.info.balance), !s.info.is_empty_code_hash());
-    Ok((payer_balance, dead))
+    let sender_dead = is_dead(s.info.nonce, &to_core(s.info.balance), !s.info.is_empty_code_hash());
+    Ok(core_approve(
+        &approval,
+        &ApproveInput {
+            scope,
+            address: address.0 .0,
+            frame_flags: tx.frames()[active.cur].flags,
+            resolved_target: resolved,
+            sender: tx.sender,
+            payer_balance: to_core(payer_balance),
+            sender_dead,
+            max_cost: to_core(active.max_cost),
+        },
+    ))
 }
 
 /// The effects of a granted approval, journaled: the sender's nonce, the payer's balance, the approval context.

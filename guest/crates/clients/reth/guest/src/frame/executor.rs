@@ -15,11 +15,10 @@ use alloy_evm::{
         BlockExecutionError, BlockExecutionResult, BlockExecutor, BlockExecutorFactory, BlockValidationError, ExecutableTx,
         GasOutput, OnStateHook, StateChangePostBlockSource, StateChangeSource, StateDB, SystemCaller, TxResult,
     },
-    eth::{dao_fork, eip6110, spec::EthExecutorSpec, EthBlockExecutionCtx},
+    eth::{eip6110, spec::EthExecutorSpec, EthBlockExecutionCtx},
     Evm, EvmFactory, RecoveredTx,
 };
 use alloy_eips::{eip7685::Requests, Encodable2718};
-use alloy_hardforks::EthereumHardfork;
 use reth_ethereum_primitives::Receipt as EthReceipt;
 use revm::{
     context::Block,
@@ -192,20 +191,9 @@ where
             Requests::default()
         };
 
-        let mut balance_increments =
+        let balance_increments =
             post_block_balance_increments(&self.spec, self.evm.block(), self.ctx.ommers, self.ctx.withdrawals.as_deref());
 
-        // Irregular state change at Ethereum DAO hardfork.
-        if self.spec.ethereum_fork_activation(EthereumHardfork::Dao).transitions_at_block(self.evm.block().number().saturating_to()) {
-            let drained_balance: u128 = self
-                .evm
-                .db_mut()
-                .drain_balances(dao_fork::DAO_HARDFORK_ACCOUNTS)
-                .map_err(|_| BlockValidationError::IncrementBalanceFailed)?
-                .into_iter()
-                .sum();
-            *balance_increments.entry(dao_fork::DAO_HARDFORK_BENEFICIARY).or_default() += drained_balance;
-        }
         self.evm.db_mut().increment_balances(balance_increments.clone()).map_err(|_| BlockValidationError::IncrementBalanceFailed)?;
 
         // Call the state hook with the changes due to balance increments.

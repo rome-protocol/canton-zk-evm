@@ -1917,7 +1917,6 @@ dependencies = [
  "alloy-eips 2.0.5",
  "alloy-evm 0.33.3 (registry+https://github.com/rust-lang/crates.io-index)",
  "alloy-genesis",
- "alloy-hardforks",
  "alloy-primitives",
  "alloy-rlp",
  "alloy-rpc-types-debug",

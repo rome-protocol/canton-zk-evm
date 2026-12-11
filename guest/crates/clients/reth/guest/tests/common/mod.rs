@@ -13,7 +13,7 @@ use guest_reth::frame::{
     OstiaGuestFactory,
 };
 use libcrux_ml_dsa::{ml_dsa_65, ml_dsa_87};
-use ostia_frames::{encode, encoded_len, sig_hash, Frame, FrameTx, Mode, RuleEntry, Settings};
+use ostia_frames::{encode, encoded_len, sig_hash, Frame, FrameTx, MlDsaSchedule, Mode, RuleEntry, Settings};
 use revm::{
     bytecode::Bytecode,
     context::{BlockEnv, CfgEnv},
@@ -48,7 +48,7 @@ pub fn frame_settings() -> Settings {
 }
 
 pub fn factory() -> OstiaGuestFactory {
-    OstiaGuestFactory::new(Some(mldsa_settings())).with_frames(Some(frame_settings()))
+    OstiaGuestFactory::from_schedule(Some(MlDsaSchedule::single(mldsa_settings()))).with_frames(Some(frame_settings()))
 }
 
 pub fn env_at(timestamp: u64) -> EvmEnv {
