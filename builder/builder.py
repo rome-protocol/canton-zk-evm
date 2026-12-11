@@ -1002,25 +1002,14 @@ def resend(reth: Reth, pairs: list) -> list:
     return lost
 
 
-def is_frame_json(t: dict) -> bool:
-    return str(t.get("type", "")).lower() in ("0x6", "0x06")
-
-
 def gas_of(t: dict) -> int:
-    """The gas limit of a pending transaction. A frame transaction has none of its own in the pool's JSON unless the node gives one: it is the most its frames may use."""
-    if t.get("gas") is not None:
-        return int(t["gas"], 16)
-    sender = str(t.get("from") or t.get("sender") or "").lower()
-    return frames.anchors(sender, frames.frames_of_json(t)).max_gas
+    """The gas limit of a pending transaction."""
+    return int(t["gas"], 16)
 
 
 def price(t: dict) -> int:
-    """What a pending transaction offers for each unit of gas, to put them in order. A frame transaction's max fee is a total for the gas it may use."""
-    per_gas = t.get("maxFeePerGas") or t.get("gasPrice")
-    if per_gas is None and t.get("maxFee") is not None:
-        gas = gas_of(t)
-        return int(t["maxFee"], 16) // gas if gas else 0
-    return int(per_gas or "0x0", 16)
+    """What a pending transaction offers for each unit of gas, to put them in order."""
+    return int(t.get("maxFeePerGas") or t.get("gasPrice") or "0x0", 16)
 
 
 def with_frame_sender(t: dict, raw) -> dict:
