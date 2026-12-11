@@ -81,12 +81,18 @@ for line in open(f"{out}/cost.tsv"):
     name, op, frames, used = line.rstrip("\n").split("\t")
     cases.setdefault((op, int(frames)), []).append((int(used), total(name)))
 over = []
+rates = {}
 print("case              frames  units per gas (ceiling %.1f)" % CEILING)
 for (op, frames), ((g0, u0), (g1, u1)) in cases.items():
     rate = (u1 - u0) / (g1 - g0)
+    rates[(op, frames)] = rate
     print("%-17s %6d  %.1f" % (op, frames, rate))
     if rate > CEILING:
         over.append((op, frames))
+# The cost of an instruction does not grow with the number of frames (or claims) in the transaction: at 64 frames it is within 5% of its cost at 1.
+grows = [op for (op, frames), rate in rates.items() if frames == 64 and rate > 1.05 * rates[(op, 1)]]
+if grows:
+    raise SystemExit("the cost grows with the number of frames: %s" % grows)
 if over:
     raise SystemExit("over the ceiling: %s" % over)
 PY
