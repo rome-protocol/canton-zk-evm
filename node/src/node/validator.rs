@@ -40,13 +40,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// How long a transaction the validator admitted is counted as pending before the pool holds it. The pool announces what it holds, takes in, includes or removes (see
+/// How long a transaction the validator admitted is counted as pending before the pool holds it. The pool announces each transaction it takes in, as pending or queued (see
 /// [`FrameBook::release`]), and the validator also hears of an included block at once: this is the backstop for one thing no event reports, a transaction the pool refuses
 /// when it inserts it (a full pool, a price rule of its own). Validation and insertion follow each other at once, so it is short.
 const PROVISIONAL_TTL: Duration = Duration::from_secs(2);
-
-/// How many times a validation reads the head again, when a sweep of the revalidation ran at a newer one while it read.
-const MAX_HEAD_ATTEMPTS: usize = 3;
 
 /// What one lock covers: the admissions and the sweeps of the revalidation are one at a time, so two transactions that name the same payer cannot both sweep on the same view
 /// of the pool, and a sweep sees the transactions an admission recorded.
@@ -85,8 +82,7 @@ impl FrameBook {
         BookGuard { book: self, core: self.core.lock().expect("the lock is never held across a panic") }
     }
 
-    /// The transaction is no longer counted as admitted and not yet held: the pool holds it now (its own view counts it), it was included, replaced or dropped, or the pool
-    /// refused it.
+    /// The transaction is no longer counted as admitted and not yet held: the pool holds it now (its own view counts it), or it was included.
     pub fn release(&self, hash: &TxHash) {
         self.admitted.lock().expect("the lock is never held across a panic").remove(hash);
     }
@@ -111,11 +107,6 @@ impl BookGuard<'_> {
     /// What the book keeps for the revalidation.
     pub fn tracking(&mut self) -> &mut Tracking {
         &mut self.core.tracking
-    }
-
-    /// Whether a sweep of the revalidation ran at a newer head than `number`: an admission that read an older head must read again.
-    pub fn newer_sweep_than(&self, number: u64) -> bool {
-        self.core.last_sweep.is_some_and(|(last, _)| last > number)
     }
 
     /// What the sweep at `head` looks at: everything when it is not the child of the head of the last sweep (or the same head), or when there was none.
@@ -253,56 +244,49 @@ where
         };
         // One lock for the check and the record of what it admits, and for a sweep of the revalidation.
         let mut book = self.book.lock();
-        for _ in 0..MAX_HEAD_ATTEMPTS {
-            let (header, state) = match self.pinned() {
-                Ok(pinned) => pinned,
-                Err(e) => return error(e),
-            };
-            // A sweep that ran at a newer head than this one has not seen this transaction: read the head again.
-            if book.newer_sweep_than(header.number()) {
-                continue;
-            }
-            let head = Head { number: header.number(), timestamp: header.timestamp(), base_fee: header.base_fee_per_gas().unwrap_or_default(), gas_limit: header.gas_limit() };
-            let evm_state = (&state).into_evm_state_provider();
-            let sim = StateSim { validator: self, state: &evm_state, header: header.header() };
-            let pending = book.held();
-            let env = Env {
-                head,
-                settings: &self.settings,
-                chain_id: self.stock.chain_id(),
-                max_size: self.max_tx_input_bytes,
-                price_bump: self.price_bump,
-                policy: self.policy,
-                local: origin.is_local(),
-                state: &Pinned(state.as_ref()),
-                sim: &sim,
-                pending: &pending,
-            };
-            return match frame_pool::admit(&frame, &env) {
-                Ok(admission) => {
-                    book.record(Pending::of(&frame, admission.prefix.payer), Tracked::of(&admission, head.number));
-                    transaction.set_payer(admission.prefix.payer);
-                    // The pool compares a sender's balance with the cost of the sender's transactions, now and at each new head: the balance given is the sender's. A sender
-                    // that pays for itself costs `max_fee` and the value; a sponsored one costs its sender only the value (the sponsor's `max_fee` was checked above).
-                    if admission.prefix.payer != frame.sender() {
-                        transaction.set_cost(Transaction::value(&frame));
-                    }
-                    TransactionValidationOutcome::Valid {
-                        balance: admission.deps.sender.balance,
-                        state_nonce: admission.deps.sender.nonce,
-                        bytecode_hash: admission.deps.sender.code_hash,
-                        transaction: ValidTransaction::Valid(transaction),
-                        // Ostia has no public mempool: nothing is announced to a peer.
-                        propagate: false,
-                        authorities: None,
-                    }
+        let (header, state) = match self.pinned() {
+            Ok(pinned) => pinned,
+            Err(e) => return error(e),
+        };
+        let head = Head { number: header.number(), timestamp: header.timestamp(), base_fee: header.base_fee_per_gas().unwrap_or_default(), gas_limit: header.gas_limit() };
+        let evm_state = (&state).into_evm_state_provider();
+        let sim = StateSim { validator: self, state: &evm_state, header: header.header() };
+        let pending = book.held();
+        let env = Env {
+            head,
+            settings: &self.settings,
+            chain_id: self.stock.chain_id(),
+            max_size: self.max_tx_input_bytes,
+            price_bump: self.price_bump,
+            policy: self.policy,
+            local: origin.is_local(),
+            state: &Pinned(state.as_ref()),
+            sim: &sim,
+            pending: &pending,
+        };
+        match frame_pool::admit(&frame, &env) {
+            Ok(admission) => {
+                book.record(Pending::of(&frame, admission.prefix.payer), Tracked::of(&admission, head.number));
+                transaction.set_payer(admission.prefix.payer);
+                // The pool compares a sender's balance with the cost of the sender's transactions, now and at each new head: the balance given is the sender's. A sender
+                // that pays for itself costs `max_fee` and the value; a sponsored one costs its sender only the value (the sponsor's `max_fee` was checked above).
+                if admission.prefix.payer != frame.sender() {
+                    transaction.set_cost(Transaction::value(&frame));
                 }
-                Err(AdmitError::Refused(refusal)) => TransactionValidationOutcome::Invalid(transaction, InvalidPoolTransactionError::Other(Box::new(FrameRefusal(refusal)))),
-                Err(AdmitError::State(e)) => error(e),
-                Err(AdmitError::Simulation(text)) => TransactionValidationOutcome::Error(hash, Box::new(std::io::Error::other(text))),
-            };
+                TransactionValidationOutcome::Valid {
+                    balance: admission.deps.sender.balance,
+                    state_nonce: admission.deps.sender.nonce,
+                    bytecode_hash: admission.deps.sender.code_hash,
+                    transaction: ValidTransaction::Valid(transaction),
+                    // Ostia has no public mempool: nothing is announced to a peer.
+                    propagate: false,
+                    authorities: None,
+                }
+            }
+            Err(AdmitError::Refused(refusal)) => TransactionValidationOutcome::Invalid(transaction, InvalidPoolTransactionError::Other(Box::new(FrameRefusal(refusal)))),
+            Err(AdmitError::State(e)) => error(e),
+            Err(AdmitError::Simulation(text)) => TransactionValidationOutcome::Error(hash, Box::new(std::io::Error::other(text))),
         }
-        TransactionValidationOutcome::Error(hash, Box::new(std::io::Error::other("the head moved while the transaction was checked: send it again")))
     }
 
     /// The frame transactions among `txs` (what the pool holds) that no longer satisfy the pool's rules at the latest head, as the hashes to remove. See
@@ -342,7 +326,6 @@ where
             .into_iter()
             .map(|(index, refusal)| {
                 tracing::debug!(target: "txpool", hash = ?frames[index].1, %refusal, "dropping a frame transaction that no longer satisfies the pool's rules");
-                self.book.release(&frames[index].1);
                 frames[index].1
             })
             .collect()

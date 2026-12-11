@@ -102,6 +102,8 @@ libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["m
 alloy-genesis = { version = "2", default-features = false }
 # The state root of the fixtures' accounts, in the replay of the execution-spec fixtures (the version reth's lock holds).
 alloy-trie = { version = "0.9", default-features = false }
+# reth's in-memory provider (blocks, headers and state by hash), for the tests of the node's validator over a chain whose head the test moves.
+reth-provider = { git = "https://github.com/paradigmxyz/reth", rev = "b9abbcc1b982755baa9021e6874e2e58936ca65f", default-features = false, features = ["test-utils"] }
 
 [patch."https://github.com/alloy-rs/evm2"]
 evm2 = { git = "https://github.com/DaniPopes/evm2", rev = "66687c18b34d3bdbb899f5eb7605070615c03475" }

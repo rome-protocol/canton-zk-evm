@@ -158,6 +158,22 @@ fn an_atomic_flag_in_the_prefix_is_refused() {
 }
 
 #[test]
+fn an_atomic_deploy_frame_is_refused_by_the_prefix_rules_whatever_follows_it() {
+    // The static rules take these (the atomic frame is followed by a frame that is not a VERIFY frame), so the prefix is what refuses them.
+    for frames in [vec![deploy().flags(4), deploy(), self_verify(), call(APP, 100_000)], vec![deploy().flags(4), call(APP, 100_000), self_verify(), call(APP, 100_000)]] {
+        let tx = plain(frames);
+        assert!(matches!(pure(&tx), Err(Refusal::Prefix(_))), "{:?}", pure(&tx));
+    }
+}
+
+#[test]
+fn an_atomic_flag_in_the_validation_prefix_is_refused_by_the_prefix_recognizer() {
+    // A direct call, with no static rules before it: a VERIFY frame that approves and pays and has the atomic flag.
+    let tx = plain(vec![f(Mode::Verify, 3 | 4, None, 40_000, &[]), call(APP, 100_000)]);
+    assert_eq!(tx.with_fields(recognize_prefix), Err(Refusal::Prefix(PrefixRule::AtomicInPrefix)));
+}
+
+#[test]
 fn a_verify_frame_after_the_prefix_is_refused() {
     assert_eq!(prefix_rule(&plain(vec![self_verify(), f(Mode::Verify, 3, None, 20_000, &[]), call(APP, 100_000)])), PrefixRule::VerifyAfterPrefix);
 }
@@ -1053,17 +1069,6 @@ fn a_sweep_is_full_unless_its_head_is_the_child_of_the_head_of_the_last_sweep() 
 }
 
 #[test]
-fn an_admission_against_an_older_head_than_the_last_sweep_must_read_the_head_again() {
-    let book = FrameBook::default();
-    let mut guard = book.lock();
-    assert!(!guard.newer_sweep_than(5), "no sweep yet");
-    guard.finish_sweep(&sealed(10, 0x10, 0x09), &Default::default());
-    assert!(guard.newer_sweep_than(9));
-    assert!(!guard.newer_sweep_than(10));
-    assert!(!guard.newer_sweep_than(11));
-}
-
-#[test]
 fn a_sweep_forgets_the_transactions_the_pool_no_longer_holds() {
     let book = FrameBook::default();
     let mut w = world();
@@ -1076,7 +1081,7 @@ fn a_sweep_forgets_the_transactions_the_pool_no_longer_holds() {
         guard.record(Pending::of(tx, admission.prefix.payer), Tracked::of(&admission, NUMBER));
     }
     assert!(guard.tracking().get(&a.tx_hash()).is_some() && guard.tracking().get(&b.tx_hash()).is_some());
-    // The pool holds only `a`; `b` was refused at insert, and its record has expired.
+    // The pool holds only `a`; `b` was refused at insert, and its record is released here.
     drop(guard);
     book.release(&b.tx_hash());
     let mut guard = book.lock();
