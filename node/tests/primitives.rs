@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
-//! The node's primitives: the database format (`Compact`) of the transaction envelope, of the type and of the receipt is reth's own for types 0 to 4, byte for byte,
+//! The node's primitives: the database format (`Compact`) of the transaction envelope and of the receipt is reth's own for types 0 to 4, byte for byte,
 //! and a type `0x06` row is told apart from every stock row. The EIP's transaction-hash vectors through the node's own transaction type.
 
 use alloy_consensus::{
@@ -12,7 +12,7 @@ use alloy_eips::{
     eip7702::{Authorization, SignedAuthorization},
 };
 use alloy_primitives::{Address, Bytes, Log, LogData, Signature, TxKind, B256, U256};
-use ostia_node::{FrameGasUsed, FramePayload, FrameReceipt, FrameReceiptItem, FrameTransaction, OstiaReceipt, OstiaTx, OstiaTxType};
+use ostia_node::{FrameGasUsed, FramePayload, FrameReceipt, FrameReceiptItem, FrameTransaction, OstiaReceipt, OstiaTx};
 use reth_codecs::Compact;
 
 const HASH_VECTORS: &str = include_str!("../../guest/frames/vectors/eip8141-transaction-hash-vectors.json");
@@ -166,24 +166,6 @@ fn a_type_0x06_receipt_row_followed_by_other_bytes_leaves_them() {
     assert_eq!(rest, [0xde, 0xad]);
 }
 
-#[test]
-fn the_type_compact_is_the_stock_one_for_types_0_to_4_and_the_extended_identifier_for_6() {
-    for (tx_type, ty) in [(TxType::Legacy, 0u8), (TxType::Eip2930, 1), (TxType::Eip1559, 2), (TxType::Eip4844, 3), (TxType::Eip7702, 4)] {
-        let ours = OstiaTxType::try_from(ty).unwrap();
-        let (mut a, mut b) = (Vec::new(), Vec::new());
-        assert_eq!(ours.to_compact(&mut a), tx_type.to_compact(&mut b), "type {ty}");
-        assert_eq!(a, b, "type {ty}");
-        let (back, rest) = OstiaTxType::from_compact(&a, ours.to_compact(&mut Vec::new()));
-        assert!(rest.is_empty());
-        assert_eq!(back, ours);
-    }
-    let frame = OstiaTxType::try_from(6u8).unwrap();
-    let mut buf = Vec::new();
-    assert_eq!(frame.to_compact(&mut buf), 3);
-    assert_eq!(buf, [6]);
-    assert_eq!(OstiaTxType::from_compact(&buf, 3).0, frame);
-}
-
 fn hash_vectors() -> Vec<serde_json::Value> {
     serde_json::from_str::<serde_json::Value>(HASH_VECTORS).unwrap().as_array().unwrap().clone()
 }
@@ -236,7 +218,6 @@ fn the_receipt_payload_is_the_eips_shape_and_a_stock_receipt_is_alloys() {
     let payload = FramePayload { cumulative_gas_used: 21_000, payer: Address::repeat_byte(0x11), frame_receipts: vec![FrameReceiptItem { status: 1, gas_used: FrameGasUsed { execution: 21_000, state: 0 }, logs: vec![] }] };
     let r = FrameReceipt::new(payload);
     let want = unhex(&format!("06e1825208{}{}c8c701c482520880c0", "94", "11".repeat(20)));
-    assert_eq!(r.encoded_2718(), want);
     let ours = OstiaReceipt::Frame(r);
     let mut via_trait = Vec::new();
     use alloy_consensus::{Eip2718EncodableReceipt, TxReceipt};

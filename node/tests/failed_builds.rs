@@ -60,7 +60,11 @@ fn many_failing_transactions_does_not_reset_the_counts_of_the_ones_the_pool_hold
     for n in 1..=6_000u32 {
         assert!(!failed.record(hash(n), held));
     }
-    assert!(failed.len() > 4_096, "the pool holds them all, so all are counted: {}", failed.len());
+    // The pool holds them all, so all are counted: each keeps its count (its next two failed builds give false, then true).
+    for n in 1..=6_000u32 {
+        assert!(!failed.record(hash(n), held), "{n}");
+        assert!(failed.record(hash(n), held), "{n}");
+    }
     assert!(failed.record(first, held), "the first one's third failed build still drops it");
 }
 
@@ -70,8 +74,14 @@ fn the_counts_of_transactions_the_pool_no_longer_holds_are_forgotten_when_the_ta
     for n in 1..=4_096u32 {
         assert!(!failed.record(hash(n), held));
     }
-    assert_eq!(failed.len(), 4_096);
     // The pool holds none of them any more: the next record makes room.
     assert!(!failed.record(hash(9_999), |_| false));
-    assert_eq!(failed.len(), 1, "only the new one is counted");
+    // Each one is forgotten (three fresh records give false, false, true), and only the new one is counted.
+    for n in 1..=4_096u32 {
+        assert!(!failed.record(hash(n), held), "{n}");
+        assert!(!failed.record(hash(n), held), "{n}");
+        assert!(failed.record(hash(n), held), "{n}");
+    }
+    assert!(!failed.record(hash(9_999), held));
+    assert!(failed.record(hash(9_999), held));
 }

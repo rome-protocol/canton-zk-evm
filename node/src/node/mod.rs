@@ -120,21 +120,6 @@ pub fn cli_components(chain_spec: Arc<ChainSpec>) -> eyre::Result<(OstiaEvmConfi
     Ok((OstiaEvmConfig::new(chain_spec, factory), consensus))
 }
 
-impl OstiaNode {
-    pub fn components<N>() -> ComponentsBuilder<N, OstiaPoolBuilder, payload::OstiaPayloadServiceBuilder, EthereumNetworkBuilder, OstiaFrameExecutorBuilder, OstiaConsensusBuilder>
-    where
-        N: FullNodeTypes<Types = OstiaNode>,
-    {
-        ComponentsBuilder::default()
-            .node_types::<N>()
-            .pool(OstiaPoolBuilder)
-            .executor(OstiaFrameExecutorBuilder)
-            .payload(payload::payload_service())
-            .network(EthereumNetworkBuilder::default())
-            .consensus(OstiaConsensusBuilder)
-    }
-}
-
 /// The add-ons: reth's RPC servers (`eth_`, `debug_`, `trace_` and the rest) and the Engine API over the node's types, `eth_config` (EIP-7910, merged into the `eth`
 /// module as reth's own add-ons do), and the `testing_` namespace, which the builder uses to build each block from the transactions it sends (it is served only where
 /// `--http.api` or `--ws.api` names it).
@@ -219,7 +204,13 @@ where
     type AddOns = OstiaAddOns<NodeAdapter<N>>;
 
     fn components_builder(&self) -> Self::ComponentsBuilder {
-        Self::components()
+        ComponentsBuilder::default()
+            .node_types::<N>()
+            .pool(OstiaPoolBuilder)
+            .executor(OstiaFrameExecutorBuilder)
+            .payload(payload::OstiaPayloadServiceBuilder::new(payload::OstiaPayloadBuilderBuilder))
+            .network(EthereumNetworkBuilder::default())
+            .consensus(OstiaConsensusBuilder)
     }
 
     fn add_ons(&self) -> Self::AddOns {
