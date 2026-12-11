@@ -19,6 +19,7 @@ MAKE_INPUT=$ROOT/prover/make-input.sh
 ZISK_DIR=${ZISK_DIR:-$HOME/.zisk}
 EMU=${CZE_ZISKEMU:-$ZISK_DIR/bin/ziskemu}
 OUT=${FRAMES_ZISK_OUT:-$(mktemp -d)}
+GUEST_DIR=$ROOT/guest/bin/guests/stateless-validator-reth
 export PATH=$ZISK_DIR/bin:$PATH
 export LIBCRUX_DISABLE_SIMD128=1 LIBCRUX_DISABLE_SIMD256=1
 
@@ -59,7 +60,7 @@ for bad in bad-claim:ClaimFailed bad-not-active:NotActive; do
 done
 
 # The cost case. The blocks are the guest crate's test `write_the_cost_blocks_as_zisk_inputs`; the cost is the TOTAL of the emulator's -X report.
-( cd "$ROOT/guest/bin/guests/stateless-validator-reth" && FRAMES_ZISK_OUT=$OUT cargo test --locked -p guest-reth --test frames_block -- --ignored write_the_cost_blocks_as_zisk_inputs )
+( cd "$GUEST_DIR" && FRAMES_ZISK_OUT=$OUT cargo test --locked -p guest-reth --test frames_block -- --ignored write_the_cost_blocks_as_zisk_inputs )
 while IFS=$'\t' read -r name _; do
   "$EMU" -e "$ELF" -i "$OUT/$name.bin" --max-input-mem 536870912 -X > "$OUT/$name.report" 2>&1 || { tail -n 30 "$OUT/$name.report"; echo "the emulator failed on $name.bin" >&2; exit 1; }
 done < "$OUT/cost.tsv"
