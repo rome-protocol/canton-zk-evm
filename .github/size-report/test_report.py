@@ -121,14 +121,17 @@ class FailurePaths(Fixture):
         super().setUp()
         commit(self.root, "base", {"a.rs": "fn a() {}\n"})
 
+    def script(self, base, **env):
+        clean = {k: v for k, v in os.environ.items() if k not in ("LINT", "TSC_OUT", "KNIP_OUT", "GITHUB_STEP_SUMMARY")}
+        return subprocess.run([sys.executable, os.path.join(HERE, "report.py"), base], capture_output=True, text=True, env=clean | env)
+
     def test_a_base_that_does_not_resolve_gives_error_cells_and_exit_status_0(self):
-        r = subprocess.run([sys.executable, os.path.join(HERE, "report.py"), "no-such-rev"], capture_output=True, text=True, env={k: v for k, v in os.environ.items() if k != "LINT"})
+        r = self.script("no-such-rev")
         self.assertEqual(r.returncode, 0)
         self.assertEqual(r.stdout, size_table("error", "error", "error", "error"))
 
     def test_missing_tsc_and_knip_outputs_give_error_cells_and_exit_status_0(self):
-        env = {k: v for k, v in os.environ.items() if k not in ("TSC_OUT", "KNIP_OUT")} | {"LINT": "1"}
-        r = subprocess.run([sys.executable, os.path.join(HERE, "report.py"), "HEAD"], capture_output=True, text=True, env=env)
+        r = self.script("HEAD", LINT="1")
         self.assertEqual(r.returncode, 0)
         explorer = "".join(f"| {n} | explorer | error |\n" for n in ["tsc exactOptionalPropertyTypes", "knip unused files", "knip unused exports", "knip unused dependencies"])
         self.assertEqual(r.stdout, size_table(0, 0, 0, 0) + explorer)
