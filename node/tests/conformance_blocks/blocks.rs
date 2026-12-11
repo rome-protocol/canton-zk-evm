@@ -56,10 +56,10 @@ struct Fr {
     data: Vec<u8>,
 }
 
-/// The proof frame's limit that holds under the replay's rule set (the verifiers' gas of the release, 37,700 and 57,300) and not one gas less: the gas and the warm access of 100.
+/// The proof frame's limit that holds under the replay's rule set (the verifiers' gas of the release, 37,800 and 57,300) and not one gas less: the gas and the warm access of 100.
 fn release_limit(key: &dyn Signer) -> u64 {
     if key.verifier() == alloy_primitives::Address::new(ostia_frames::MLDSA65_VERIFIER) {
-        37_800
+        37_900
     } else {
         57_400
     }

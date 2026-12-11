@@ -1,12 +1,12 @@
 {
-  "about": "The release shape of the ML-DSA prices (the ML-DSA price schedule): the first entry is today's live settings, the list `prices` has the entry that starts at the frame transaction release (the rule set's time, which is also the time ML-DSA-87 starts at), and mldsa65Gas and mldsa87Gas are the verifiers' gas of rule set 1, in force from that time (37,700 and 57,300). Use: FRAMES_PRICES=tests/frames/differential/prices-release.json tests/frames/differential/run.sh synthetic OUT",
+  "about": "The release shape of the ML-DSA prices (the ML-DSA price schedule): the first entry is today's live settings, the list `prices` has the entry that starts at the frame transaction release (the rule set's time, which is also the time ML-DSA-87 starts at), and mldsa65Gas and mldsa87Gas are the verifiers' gas of rule set 1, in force from that time (37,800 and 57,300). Use: FRAMES_PRICES=tests/frames/differential/prices-release.json tests/frames/differential/run.sh synthetic OUT",
   "base44": 39168,
   "base65": 65720,
   "perWord": 42,
   "base87": 112000,
   "prices": [
-    { "base44": 23906, "base65": 37287, "base87": 56743, "perWord": 6 }
+    { "base44": 24057, "base65": 37380, "base87": 56743, "perWord": 6 }
   ],
-  "mldsa65Gas": 37700,
+  "mldsa65Gas": 37800,
   "mldsa87Gas": 57300
 }
