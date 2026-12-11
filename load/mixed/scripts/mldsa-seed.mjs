@@ -4,8 +4,7 @@ import { ethers } from "ethers";
 import { state, save, step, done, log, provider, RUN } from "./lib.mjs";
 import { KINDS, namesOf, mldsaKeys, accountOf, deployCall, initcode } from "./mldsa.mjs";
 
-export const mldsaNames = (M) => KINDS.flatMap((k) => namesOf(k, M.mldsa.walletsPerKind));
-export const mldsaKeysOf = (M, create = false) => mldsaKeys(`${RUN}/keys/mldsa.json`, mldsaNames(M), create);
+export const mldsaKeysOf = (M, create = false) => mldsaKeys(`${RUN}/keys/mldsa.json`, KINDS.flatMap((k) => namesOf(k, M.mldsa.walletsPerKind)), create);
 
 export async function seedMldsa(d, M) {
   const keys = mldsaKeysOf(M, true);

@@ -7,7 +7,7 @@ const { requestDataPackages, getSignersForDataServiceId } = require("@redstone-f
 const { DataPackagesWrapper } = require("@redstone-finance/evm-connector");
 
 // RedStone's gateways see this on every request.
-axios.defaults.headers.common["User-Agent"] = "Rome Protocol rome@romeprotocol.com";
+axios.defaults.headers.common["User-Agent"] = "Rome Protocol";
 
 export const DATA_SERVICE = "redstone-primary-prod"; // what PrimaryProdDataServiceConsumerBase checks
 export const UNIQUE_SIGNERS = 3; // what it asks for: 3 of its 5 public signers

@@ -9,7 +9,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { cfg, RUN, state, artifact } from "./lib.mjs";
 
-const UA = "Rome Protocol rome@romeprotocol.com";
+const UA = "Rome Protocol";
 const meta = (c) => {
   const [file, name] = c.contract.split(":");
   const m = artifact(file, name).metadata;

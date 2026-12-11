@@ -26,7 +26,7 @@ RUN_DIR=${RUN_DIR:-$HERE/runs/$(date -u +%F)}
 mkdir -p -m 0700 "$RUN_DIR" "$RUN_DIR/keys"
 RUN_DIR=$(cd "$RUN_DIR" && pwd)
 mkdir -p .home .npm-cache
-UA="Rome Protocol rome@romeprotocol.com"
+UA="Rome Protocol"
 UIDGID="$(id -u):$(id -g)"
 CHAIN_ID=$(grep -o '"chainId": *[0-9]*' config.json | grep -o '[0-9]*$')
 RPC=${RPC:-$(grep -o '"rpc": *"[^"]*"' config.json | cut -d'"' -f4)}
@@ -56,7 +56,7 @@ forge_c_in() { local wd=$1; shift; docker run --rm ${LOAD_DOCKER_NETWORK:+--netw
 case ${1:-} in
   build)
     node_c npm ci --ignore-scripts --no-audit --no-fund --user-agent="$UA"
-    # forge would download its compilers under its own User-Agent: fetch them with the project contact instead, checked against the server's sha256 list
+    # forge would download its compilers under its own User-Agent: fetch them under the kit's own User-Agent instead, checked against the server's sha256 list
     node_c node scripts/solc-fetch.mjs 0.5.16 0.6.6 0.8.17
     rm -rf contracts/gen
     forge_c build --offline

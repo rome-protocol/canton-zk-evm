@@ -34,7 +34,7 @@ rm -rf "$WORK" "$STATE" "$RUN" "$OUT/STOP"
 mkdir -p "$STATE" "$RUN/keys" "$WORK"
 trap cleanup EXIT
 step "the kit's packages, and a funded key"
-docker run --rm --user "$(id -u):$(id -g)" -e HOME=/w/.home -e npm_config_cache=/w/.npm-cache -v "$ROOT/load/mixed:/w" -w /w "$EXPLORER_NODE_IMAGE" npm ci --ignore-scripts --no-audit --no-fund > /dev/null
+docker run --rm --user "$(id -u):$(id -g)" -e HOME=/w/.home -e npm_config_cache=/w/.npm-cache -v "$ROOT/load/mixed:/w" -w /w "$EXPLORER_NODE_IMAGE" npm ci --ignore-scripts --no-audit --no-fund --user-agent="Rome Protocol" > /dev/null
 ( umask 077; openssl rand -hex 32 > "$RUN/keys/distributor.key" )
 FUNDED=$(kit e2e/check.mjs address)
 step "the node: first on the repository's own chain config, then with the release at time 2"
@@ -53,5 +53,5 @@ kit e2e/check.mjs send
 touch "$OUT/STOP"; wait
 step "the explorer's reader on every transaction sent"
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e npm_config_cache=/tmp/.npm -v "$ROOT:/repo" -v "$RUN:/run-dir:ro" -w /repo/explorer "$EXPLORER_NODE_IMAGE" \
-  sh -c 'npm ci --omit=dev --ignore-scripts --no-audit --no-fund > /dev/null && node ../load/mixed/e2e/static.mjs /run-dir/frames.ndjson'
+  sh -c 'npm ci --omit=dev --ignore-scripts --no-audit --no-fund --user-agent="Rome Protocol" > /dev/null && node ../load/mixed/e2e/static.mjs /run-dir/frames.ndjson'
 echo "PASS"

@@ -4,8 +4,8 @@
 //   frame  { mode, flags, target (null: the sender), execLimit, stateLimit?, value?, data }
 import { encodeRlp, keccak256, toBeHex, getBytes, hexlify, concat } from "ethers";
 
-export const FRAME_TX_TYPE = "0x06";
-export const MODE = { default: 0, verify: 1, sender: 2, proof: 3 };
+const FRAME_TX_TYPE = "0x06";
+export const MODE = { verify: 1, sender: 2, proof: 3 };
 const num = (v) => (BigInt(v ?? 0) === 0n ? "0x" : toBeHex(v));
 
 /** A proof frame's data is the claim (its first 64 bytes) and then the proof; the signature hash holds the claim and the proof's length only. */

@@ -49,6 +49,4 @@ for (const s of sent) {
   if (!ok) { bad++; log("FAIL", s.kind, s.hash, JSON.stringify(r)?.slice(0, 300)); } else s.gasUsed = Number(r.gasUsed);
 }
 for (const kind of KINDS) { const g = sent.filter((s) => s.kind === kind && s.gasUsed).map((s) => s.gasUsed); log(`${kind}: ${g.length} of ${SENDS} receipts succeeded, gas used ${Math.min(...g)}..${Math.max(...g)}`); }
-const recipients = await Promise.all(to.map((a) => rpc("eth_getBalance", [a, "latest"])));
-log(`recipients hold ${recipients.map((b) => BigInt(b)).reduce((a, b) => a + b, 0n)} wei in all; expected ${BigInt(SENDS * KINDS.length)}`);
 process.exit(bad ? 1 : 0);
