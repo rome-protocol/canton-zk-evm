@@ -434,3 +434,32 @@ fn a_contract_verifier_that_calls_its_own_pure_context_address_halts_and_the_cla
     let err = contract_verified(Some(&staticcall_code(Address::new(ostia_frames::MLDSA65_VERIFIER))), VERIFIER).expect_err("a claim-only verifier address is no precompile");
     assert!(rule_text(err).contains("ClaimFailed"));
 }
+
+#[test]
+fn the_starting_call_depth_is_restored_after_a_frame_transaction() {
+    let (trusted, other) = (key65(1), key65(2));
+    let mut evm = evm_at(T, &world65(&trusted, &[]));
+    assert_eq!(evm.initial_call_depth(), 0);
+    let sent = run(&mut evm, signed(&trusted, vec![verify(), call(APP, 100_000)], nz(1))).expect("a valid send");
+    assert_eq!(statuses(&sent.ext), [1, 1, 1]);
+    assert_eq!(evm.initial_call_depth(), 0, "after a valid transaction");
+    // A signature of a key the account does not trust: the VERIFY frame fails inside the frame loop and the transaction is refused.
+    let err = run(&mut evm, signed(&other, vec![verify(), call(APP, 100_000)], nz(2))).expect_err("nothing approves");
+    assert!(rule_text(err).contains("VerifyFailed"));
+    assert_eq!(evm.initial_call_depth(), 0, "after a refused transaction");
+}
+
+/// `slot 0 = slot 0 + 1`, then `CALL(gas, ADDRESS, 0, 0, 0, 0, 0)` with all the gas, then `STOP`: it calls itself until its gas runs out.
+const RECURSE: &[u8] = &[0x60, 0x00, 0x54, 0x60, 0x01, 0x01, 0x60, 0x00, 0x55, 0x60, 0x00, 0x60, 0x00, 0x60, 0x00, 0x60, 0x00, 0x60, 0x00, 0x30, 0x5a, 0xf1, 0x00];
+
+#[test]
+fn a_frame_that_recurses_until_its_gas_runs_out_ends_at_the_same_depth() {
+    let key = key65(1);
+    let recurse = Address::new([0x66; 20]);
+    let mut evm = evm_at(T, &world65(&key, &[(recurse, code_account(RECURSE, 0, 1))]));
+    let result = run(&mut evm, signed(&key, vec![verify(), call(recurse, 10_000_000)], nz(1))).expect("a valid send");
+    // The same constants in guest/crates/clients/reth/guest/tests/frames_evm.rs.
+    assert_eq!(slot(&mut evm, recurse, 0), U256::from(386u64), "the levels the frame reached");
+    assert_eq!(statuses(&result.ext), [1, 1, 1]);
+    assert_eq!(result.ext.frames[2].gas_used, 154_345);
+}
