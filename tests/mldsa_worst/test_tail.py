@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # The tail allowance and the prices it makes: tail.py's figures from the exact distributions, the histograms of the search as their check, and the price of each level in
-# guest/mldsa/vectors/mldsa-prices.json = the 0 B price + the highest excess the emulator showed + one accelerated permutation + the allowance.
+# guest/mldsa/vectors/mldsa-prices.json is at least the 0 B price + the highest excess the emulator showed + one accelerated permutation + the allowance.
 import json, os, sys, unittest
 
 here = os.path.dirname(os.path.abspath(__file__))

@@ -503,7 +503,7 @@ class ReleaseShapeTest(unittest.TestCase):
         low["ostiaFrames"][0]["mldsa87Gas"] = 57_264
         self.assertEqual(reader_rules(low), ["the ML-DSA-65 verifier's gas is below its cost", "the ML-DSA-87 verifier's gas is below its cost"])
         # a release's verifier gas under today's prices, with no list: below the cost
-        flat = diff.config_fields({"mldsa": 1000, "mldsa87": 2000, "frames": 3000}, {**diff.prices_of(None), "mldsa65Gas": 37_700, "mldsa87Gas": 57_300})
+        flat = diff.config_fields({"mldsa": 1000, "mldsa87": 2000, "frames": 3000}, {**diff.prices_of(None), "mldsa65Gas": 37_800, "mldsa87Gas": 57_300})
         self.assertEqual(len(reader_rules(flat)), 2)
         self.assertEqual(reader_rules({"ostiaMlDsa": good["ostiaMlDsa"]}), ["a price list needs a rule set"])
 
