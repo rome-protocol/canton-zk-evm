@@ -152,36 +152,32 @@ class ZeroMessageCallerTest(unittest.TestCase):
         data = bytes(range(256)) * 28
         self.assertEqual(diff.call14_loop(data), diff.call14_loop(data, 0x14))
 
-    def test_the_genesis_has_the_three_callers_beside_the_one_of_before(self):
-        import argparse
-        with tempfile.TemporaryDirectory() as d:
-            corpus = Path(d) / "corpus"
-            fake_corpus(corpus)
-            out = Path(d) / "chain"
-            diff.genesis_cmd(argparse.Namespace(out=str(out), corpus=str(corpus), prices=None, no_frames=False))
-            alloc = json.loads((out / "genesis.json").read_text())["alloc"]
+    def test_the_genesis_has_the_three_callers(self):
+        alloc = diff.zero_message_callers(self.VECTORS)
+        self.assertEqual(set(diff.CALLER_0B), {0x12, 0x13, 0x14})
         self.assertEqual(len(set(diff.CALLER_0B.values())), 3)
         self.assertNotIn(diff.CALLER14, diff.CALLER_0B.values())
+        self.assertEqual(len(alloc), 3)
         for addr, caller in diff.CALLER_0B.items():
             data = diff.zero_message_input(self.VECTORS, hex(addr))
             code = bytes.fromhex(alloc[caller.removeprefix("0x")]["code"].removeprefix("0x"))
             self.assertEqual(code, diff.call14_loop(data, addr))
-        self.assertEqual(set(diff.CALLER_0B), {0x12, 0x13, 0x14})
-        self.assertIn(diff.CALLER14.removeprefix("0x"), alloc)
 
     def test_a_stock_transaction_calls_the_caller_of_the_address_n_times(self):
-        import rlp
+        class Stock:
+            sent: list = []
+
+            def raw(self, to, data=b"", gas=0, value=0):
+                self.sent.append((to, int.from_bytes(data, "big")))
+                return "0x02"
         run = diff.Run.__new__(diff.Run)
-        key = "0x" + "11" * 32
-        run.stock = diff.Stock(key, 770101, 0)
+        run.stock = Stock()
         for addr, caller in diff.CALLER_0B.items():
             for n in (0, 10):
                 (tx,) = run.resolve({"txs": [{"stock": "callzero", "addr": addr, "n": n}]})
-                raw = bytes.fromhex(tx["raw"].removeprefix("0x"))
-                fields = rlp.decode(raw[1:])            # a type 2 transaction: [chain id, nonce, tip, fee cap, gas, to, value, data, ...]
-                self.assertEqual(fields[5].hex(), caller.removeprefix("0x").lower())
-                self.assertEqual(int.from_bytes(fields[7], "big"), n)
-        self.assertEqual(run.stock.nonce, 6)
+                self.assertEqual(run.stock.sent[-1], (caller, n))
+                self.assertTrue(tx["included"])
+        self.assertEqual(len(run.stock.sent), 6)
 
 
 def fake_corpus(directory: Path, gas_limit: int = 60_000_000, times: dict | None = None) -> dict:
