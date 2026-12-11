@@ -11,7 +11,8 @@
 # And the cost case: each frame instruction (HASCLAIM included) in a loop, and an ordinary loop for comparison, in a transaction of 1 and of 64 frames, each run at
 # two gas figures; and each instruction but APPROVE and HASCLAIM as a straight run with no loop (one instruction repeated, with the fewest pushes it allows, in a
 # transaction of 9 frames), with one stock instruction run the same way, each at two lengths. The emulator's cost of the difference over the difference in gas
-# must not pass the ceiling of 2,669.6 units per gas that gas is priced at; every case is printed, and the case is refused if any is over.
+# must not pass the ceiling of 2,669.6 units per gas that gas is priced at, and a loop at 64 frames must not cost more than 5% above the same loop at 1 frame;
+# every case is printed, and the case is refused if any is over.
 # Each of them is also made by prover/make-input.sh from the block's RLP (<name>.block, as debug_getRawBlock returns it) and its witness
 # (<name>.witness.json) with the genesis below, and the emulator runs those: the made input must be byte for byte the test's own.
 # Not run by CI (the emulator is not installed there); the build machine runs it.
