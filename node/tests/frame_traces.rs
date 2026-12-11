@@ -160,6 +160,7 @@ fn assert_block(name: &str, expected: &Block, block: &Value, receipt: &Value) {
         receipt["gasUsed"].as_str().unwrap(),
         frame_statuses.as_slice(),
     );
+    eprintln!("RECORD {name}: {got:?}");
     let want = (expected.state_root, expected.receipts_root, expected.gas_used, expected.receipt_status, expected.receipt_gas_used, expected.frame_statuses.as_slice());
     assert_eq!(got, want, "{name}: the block and its receipt");
 }
