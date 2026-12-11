@@ -221,6 +221,20 @@ fn when_the_frame_that_ends_a_batch_fails_the_whole_batch_is_unrolled_with_its_l
 }
 
 #[test]
+fn an_unrolled_batch_clears_only_its_own_frames_logs_and_keeps_an_earlier_frames() {
+    let mut c = batch_chain();
+    let t = tx(vec![call(0x61, 50_000), call(0x62, 50_000).with_flags(0x4), call(0x63, 50_000)]);
+    let out = c.run(&t).unwrap();
+    let statuses: Vec<u8> = out.receipt.frames.iter().map(|f| f.status).collect();
+    assert_eq!(statuses, vec![1, 1, 1, 0]);
+    assert_eq!(c.storage(addr(0x61), 0), U256::from(5));
+    assert_eq!(c.storage(addr(0x62), 0), U256::ZERO);
+    assert_eq!(out.receipt.frames.iter().map(|f| f.log_count).collect::<Vec<_>>(), vec![0, 1, 0, 0]);
+    assert_eq!(out.receipt.logs.len(), 1);
+    assert_eq!(out.receipt.logs[0].address, addr(0x61));
+}
+
+#[test]
 fn when_a_frame_of_a_batch_fails_the_rest_of_the_batch_is_skipped_with_status_2_and_no_gas() {
     let mut c = batch_chain();
     let t = tx(vec![call(0x63, 50_000).with_flags(0x4), call(0x61, 50_000).with_flags(0x4), call(0x62, 50_000)]);
