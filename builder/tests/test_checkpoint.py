@@ -1209,15 +1209,17 @@ class Lost(Case):
         digest = r(N + 3, block)
         self.assertRegex(digest, r"^[0-9a-f]{64}$")
         kinds = [Path(argv[1] if argv[0] in ("bash", sys.executable) else argv[0]).name for argv, _ in calls]
-        self.assertEqual(kinds[0], "launch.sh")
-        self.assertEqual(kinds[1], "replay_from_canton.py")
-        replay = calls[1][0]
+        self.assertEqual(kinds[0], "make-state.sh", "a resume starts from the chain's genesis, which launch.sh does not make then")
+        self.assertEqual(calls[0][1]["CZE_GENESIS_FILE"], "genesis.json")
+        self.assertEqual(kinds[1], "launch.sh")
+        self.assertEqual(kinds[2], "replay_from_canton.py")
+        replay = calls[2][0]
         self.assertEqual(replay[replay.index("--from") + 1:replay.index("--from") + 2], [str(N + 3)])
-        self.assertEqual(calls[1][1]["CZE_STATE_DIR"], str(folder))
-        self.assertEqual(calls[0][1]["CZE_RESUME"], "1")
-        self.assertEqual(kinds[2], "stop.sh", "the scratch reth is stopped before the input is made and the proof runs")
-        self.assertEqual(calls[2][0][-1], "--keep-data")
-        self.assertEqual(kinds[3], "fake-make-input")
+        self.assertEqual(calls[2][1]["CZE_STATE_DIR"], str(folder))
+        self.assertEqual(calls[1][1]["CZE_RESUME"], "1")
+        self.assertEqual(kinds[3], "stop.sh", "the scratch reth is stopped before the input is made and the proof runs")
+        self.assertEqual(calls[3][0][-1], "--keep-data")
+        self.assertEqual(kinds[4], "fake-make-input")
 
 
 class ScratchHost:
@@ -1230,6 +1232,8 @@ class ScratchHost:
     def run(self, argv, env, timeout):
         name = Path(argv[1] if argv[0] in ("bash", sys.executable) else argv[0]).name
         data = self.dir / "reth-data"
+        if name == "make-state.sh":
+            return 0, "", ""
         if name == "launch.sh":
             self.log.append("launch")
             if self.up:
@@ -1267,6 +1271,26 @@ class ScratchHost:
             Path(argv[-1]).write_text("0x" + sha("block") + "\n")
             return 0, "", ""
         raise AssertionError(argv)
+
+
+class ChainHost(ScratchHost):
+    """A scratch reth whose replay fails unless the folder's genesis.json is the chain's copy (a block with a type 0x06 transaction), and whose make-state.sh is the real one."""
+
+    def __init__(self, folder: Path, chain: Path):
+        super().__init__(folder)
+        self.chain = chain
+
+    def run(self, argv, env, timeout):
+        name = Path(argv[1] if argv[0] in ("bash", sys.executable) else argv[0]).name
+        if name == "make-state.sh" or (name == "launch.sh" and env.get("CZE_RESUME") != "1"):   # launch.sh runs make-state.sh on a fresh start
+            done = subprocess.run(["bash", str(cp.ROOT / "network/make-state.sh")], capture_output=True, text=True, env={**os.environ, **env})
+            if done.returncode != 0:
+                return 1, "", done.stderr
+            if name == "make-state.sh":
+                return 0, "", ""
+        if name == "replay_from_canton.py" and json.loads((self.dir / "genesis.json").read_text()) != json.loads(self.chain.read_text()):
+            return 1, "", "the block holds a type 0x06 transaction that the chain settings do not allow"
+        return super().run(argv, env, timeout)
 
 
 class Reprove(Case):
@@ -1340,32 +1364,35 @@ class Reprove(Case):
         r.run = run
         r(N + 3, self.block(N + 3))   # and the next one starts
 
-    def test_a_block_after_the_release_replays_on_the_chains_own_genesis(self):
-        """The chain's copy is make-state's output, then the ML-DSA settings, then the release's fields. The scratch reth starts on it and replays a block that holds a
-        type 0x06 transaction, which reth accepts only under the chain settings that carry the release."""
+    def chain_genesis(self):
+        """The chain's copy: make-state's output, then the ML-DSA settings, then the release's fields."""
         fields, made = cp.ROOT / "network/mldsa-fields.py", self.dir / "chain-state"
         subprocess.run(["bash", str(cp.ROOT / "network/make-state.sh")], check=True, capture_output=True, env={**os.environ, "CZE_STATE_DIR": str(made)})
         chain = self.dir / "chain-genesis.json"
         shutil.copy(made / "genesis.json", chain)
         subprocess.run([sys.executable, str(fields), "add", str(chain), "--time", "100", "--base44", "112000", "--base65", "150000", "--per-word", "6"], check=True, capture_output=True)
         subprocess.run([sys.executable, str(fields), "release-add", str(chain), "--time", "1793188800"], check=True, capture_output=True)
+        return chain
 
-        class ChainHost(ScratchHost):
-            def run(self, argv, env, timeout):
-                name = Path(argv[1] if argv[0] in ("bash", sys.executable) else argv[0]).name
-                if name == "launch.sh" and env.get("CZE_RESUME") != "1":   # a fresh start runs make-state.sh, as launch.sh does
-                    done = subprocess.run(["bash", str(cp.ROOT / "network/make-state.sh")], capture_output=True, text=True, env={**os.environ, **env})
-                    if done.returncode != 0:
-                        return 1, "", done.stderr
-                if name == "replay_from_canton.py" and json.loads((self.dir / "genesis.json").read_text()) != json.loads(chain.read_text()):
-                    return 1, "", "the block holds a type 0x06 transaction that the chain settings do not allow"
-                return super().run(argv, env, timeout)
-
-        host = ChainHost(self.dir / "scratch")
+    def test_a_block_after_the_release_replays_on_the_chains_own_genesis(self):
+        """The scratch reth starts on the chain's copy and replays a block that holds a type 0x06 transaction, which reth accepts only under the chain settings that
+        carry the release."""
+        chain = self.chain_genesis()
+        host = ChainHost(self.dir / "scratch", chain)
         host.dir.mkdir()
         r = self.reprover(host, str(chain))
         self.assertRegex(r(N + 3, self.block(N + 3)), r"^[0-9a-f]{64}$")
-        self.assertEqual(json.loads((host.dir / "genesis.json").read_text()), json.loads(chain.read_text()))
+
+    def test_a_scratch_folder_made_before_the_release_replays_on_the_chains_genesis(self):
+        """launch.sh runs no make-state.sh on a resume, so the folder's genesis.json is brought to the chain's copy before it."""
+        chain = self.chain_genesis()
+        host = ChainHost(self.dir / "scratch", chain)
+        host.dir.mkdir()
+        subprocess.run(["bash", str(cp.ROOT / "network/make-state.sh")], check=True, capture_output=True, env={**os.environ, "CZE_STATE_DIR": str(host.dir)})
+        (host.dir / "reth-data").mkdir()
+        (host.dir / "reth-data" / "db").write_text("0")
+        r = self.reprover(host, str(chain))
+        self.assertRegex(r(N + 3, self.block(N + 3)), r"^[0-9a-f]{64}$")
 
     def test_it_resumes_only_where_reth_data_is_there(self):
         host = ScratchHost(self.dir / "scratch")

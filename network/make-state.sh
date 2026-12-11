@@ -6,7 +6,7 @@
 # no funded accounts, so the copy is identical and carries no keys or addresses of ours.
 # CZE_GENESIS_FILE names another genesis to copy instead. The demo uses it for a copy that
 # also funds its own per-run test key (demo/evm.py genesis); the chain settings stay the same.
-# A chain's own copy (this script's output, and after the release also the release's fields: mldsa-fields.py release-check) is accepted as it is; the
+# A chain's own copy (this script's output, with the ML-DSA settings, and after the release also the release's fields: mldsa-fields.py check and release-check) is accepted as it is; the
 # checkpointer's re-prove starts its scratch reth on it.
 #
 # Whichever genesis is copied, the copy also holds the gateway: its runtime code (gateway/Gateway.bin-runtime) at GATEWAY_ADDRESS
@@ -22,14 +22,12 @@ mkdir -p "$STATE"
 [ -s "$STATE/jwt.hex" ] || openssl rand -hex 32 > "$STATE/jwt.hex"
 
 GENESIS=${CZE_GENESIS_FILE:-$ROOT/network/genesis.json}
-# Whatever genesis is used, the chain settings are the pinned ones, or the pinned ones plus the release's fields: the guest refuses blocks under any other.
-if jq -e --slurpfile base "$ROOT/network/genesis.json" '.config == $base[0].config' "$GENESIS" >/dev/null; then
-  :
-elif jq -e --slurpfile base "$ROOT/network/genesis.json" '.config | del(.ostiaMlDsa, .ostiaFrames) == $base[0].config' "$GENESIS" >/dev/null \
-  && "$ROOT/network/mldsa-fields.py" release-check "$GENESIS" --present >/dev/null 2>&1; then
-  :
-else
-  echo "FAIL: the genesis $GENESIS has chain settings other than network/genesis.json's, with or without the release's fields" >&2; exit 1
+# Whatever genesis is used, the chain settings are the pinned ones, or the pinned ones plus the ML-DSA settings and the release's fields: the guest refuses blocks under any other.
+FIELDS=$ROOT/network/mldsa-fields.py
+if ! { jq -e --slurpfile base "$ROOT/network/genesis.json" '.config | del(.ostiaMlDsa, .ostiaFrames) == $base[0].config' "$GENESIS" >/dev/null \
+  && "$FIELDS" release-check "$GENESIS" >/dev/null 2>&1 \
+  && { "$FIELDS" check "$GENESIS" >/dev/null 2>&1 || "$FIELDS" release-check "$GENESIS" --present >/dev/null 2>&1; }; }; then
+  echo "FAIL: the genesis $GENESIS has chain settings other than network/genesis.json's, with or without the ML-DSA settings and the release's fields" >&2; exit 1
 fi
 # shellcheck disable=SC1091
 . "$ROOT/PINS"

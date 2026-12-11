@@ -718,9 +718,12 @@ class Reprover:
 
     def launch(self) -> None:
         resume = (self.dir / "jwt.hex").exists() and self.has_data()
-        code, _, err = self.run(["bash", str(ROOT / "network/reth/launch.sh")], {**self.env, **({"CZE_RESUME": "1"} if resume else {})}, 600)
-        if code != 0:
-            raise JobError(f"the scratch reth did not start: {err.strip()[-300:]}")
+        # launch.sh runs make-state.sh on a fresh start only: on a resume the folder's genesis.json is brought to the chain's copy first, as the live node's is edited at a switch
+        # (the settings are not part of the genesis hash).
+        for script in (["network/make-state.sh"] if resume else []) + ["network/reth/launch.sh"]:
+            code, _, err = self.run(["bash", str(ROOT / script)], {**self.env, **({"CZE_RESUME": "1"} if resume else {})}, 600)
+            if code != 0:
+                raise JobError(f"the scratch reth did not start: {err.strip()[-300:]}")
 
     def stop(self, *flags: str) -> None:
         self.run(["bash", str(ROOT / "network/reth/stop.sh"), *flags], self.env, 600)
