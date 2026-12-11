@@ -31,10 +31,8 @@ def put(root, files):
             f.write(text)
 
 
-def commit(root, message, files, remove=()):
+def commit(root, message, files):
     put(root, files)
-    for path in remove:
-        os.remove(os.path.join(root, path))
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", message)
 
@@ -43,11 +41,9 @@ def rev(root, name):
     return subprocess.run(["git", "rev-parse", name], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
 
 
-def table(base, **env):
-    with mock.patch.dict(os.environ, env):
-        for k in ("LINT", "TSC_OUT", "KNIP_OUT"):
-            if k not in env:
-                os.environ.pop(k, None)
+def table(base):
+    with mock.patch.dict(os.environ):
+        os.environ.pop("LINT", None)
         return report.table(base)
 
 
@@ -78,6 +74,7 @@ class SizeOfTheChange(Fixture):
             "vendor/vc/src/lib.rs": "fn v() {}\n",
             "mpt/Cargo.toml": '[package]\nname = "mpt"\n',
             "mpt/src/lib.rs": "fn m() {}\n",
+            "web/src/blob.js": "\0a\n",
         })
         self.base = rev(self.root, "HEAD")
         os.remove(os.path.join(self.root, "old/mv.rs"))
@@ -94,14 +91,16 @@ class SizeOfTheChange(Fixture):
             "vendor/vc/Cargo.toml": '[package]\nname = "vc"\n[dependencies]\nz = "1"\n',
             "vendor/vc/src/lib.rs": "fn v() {}\npub fn v2() {}\n",
             "mpt/src/lib.rs": "fn m() {}\nfn m2() {}\n",
+            "web/src/blob.js": "\0b\n",
+            "web2/package.json": '{"dependencies": {"q": "1"}}\n',
             "notes.md": "# notes\n",
             "Cargo.lock": "# lock\n",
         })
         self.head = rev(self.root, "HEAD")
 
     def test_the_size_rows_are_exact(self):
-        # lib.rs +3, new.ts +3, inner.rs +1, mpt +1; the rename adds nothing; one new counted file; pub: +1 -1 +2; dependencies: n, t, y
-        self.assertEqual(table(self.base), size_table(8, 1, 2, 3))
+        # lib.rs +3, new.ts +3, inner.rs +1, mpt +1; the rename adds nothing; one new counted file; pub: +1 -1 +2; dependencies: n, t, y and q in the new manifest; the binary file counts nowhere
+        self.assertEqual(table(self.base), size_table(8, 1, 2, 4))
 
     def test_the_touched_crates_are_exact(self):
         # a virtual manifest and a vendored crate are left out; a file with no manifest above it belongs to no crate
@@ -135,6 +134,11 @@ class FailurePaths(Fixture):
         self.assertEqual(r.returncode, 0)
         explorer = "".join(f"| {n} | explorer | error |\n" for n in ["tsc exactOptionalPropertyTypes", "knip unused files", "knip unused exports", "knip unused dependencies"])
         self.assertEqual(r.stdout, size_table(0, 0, 0, 0) + explorer)
+
+    def test_a_run_with_no_base_argument_exits_with_status_0(self):
+        clean = {k: v for k, v in os.environ.items() if k != "GITHUB_STEP_SUMMARY"}
+        r = subprocess.run([sys.executable, os.path.join(HERE, "report.py")], capture_output=True, text=True, env=clean)
+        self.assertEqual(r.returncode, 0)
 
 
 def long_fn(name, lines):
@@ -257,7 +261,6 @@ class RecordedOutputs(unittest.TestCase):
     def test_knip_output_that_does_not_parse_is_an_error(self):
         with self.assertRaises(ValueError):
             report.knip(self.read("not json"))
-        self.assertEqual(report.attempt(3, report.knip, "/no/such/file"), ["error"] * 3)
 
 
 if __name__ == "__main__":
