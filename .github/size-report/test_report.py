@@ -73,7 +73,7 @@ class SizeOfTheChange(Fixture):
             "vendor/vc/Cargo.toml": '[package]\nname = "vc"\n',
             "vendor/vc/src/lib.rs": "fn v() {}\n",
             "mpt/Cargo.toml": '[package]\nname = "mpt"\n',
-            "mpt/tests/moved.rs": "pub fn moved() {}\n",
+            "mpt/tests/moved.rs": "    pub fn moved() {}\n",
             "web/src/blob.js": "\0a\n",
         })
         self.base = rev(self.root, "HEAD")
@@ -91,7 +91,7 @@ class SizeOfTheChange(Fixture):
             "ws/inner.rs": "fn w() {}\nfn w2() {}\n",
             "vendor/vc/Cargo.toml": '[package]\nname = "vc"\n[dependencies]\nz = "1"\n',
             "vendor/vc/src/lib.rs": "fn v() {}\npub fn v2() {}\n",
-            "src2/moved.rs": "pub fn moved() {}\n",
+            "src2/moved.rs": "    pub fn moved() {}\n",
             "web/src/blob.js": "\0b\n",
             "web2/package.json": '{"dependencies": {"q": "1"}}\n',
             "notes.md": "# notes\n",
