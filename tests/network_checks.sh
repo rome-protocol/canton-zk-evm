@@ -222,6 +222,35 @@ for key in "0x$(tr a-f A-F <<<"${GATEWAY_ADDRESS#0x}")" "${GATEWAY_ADDRESS#0x}";
   CZE_STATE_DIR=$WORK/g4b CZE_GENESIS_FILE=$WORK/spelled.json "$ROOT/network/make-state.sh" >/dev/null 2>&1 && fail "make-state.sh accepted a genesis that holds the gateway's address spelled $key"
   [ ! -e "$WORK/g4b/genesis.json" ] || fail "make-state.sh wrote a genesis it had refused ($key)"
 done
+# A chain's own copy is make-state's output (the plain copy P), and after the release also the release's fields (R): both are accepted and come out as they went in.
+P=$WORK/g1/genesis.json
+FIELDS=$ROOT/network/mldsa-fields.py
+cp "$P" "$WORK/rel.json"
+"$FIELDS" add "$WORK/rel.json" --time 100 --base44 112000 --base65 150000 --per-word 6 >/dev/null
+"$FIELDS" release-add "$WORK/rel.json" --time 1793188800 >/dev/null
+for copy in rel.json g1/genesis.json; do
+  rm -rf "$WORK/g6"
+  CZE_STATE_DIR=$WORK/g6 CZE_GENESIS_FILE=$WORK/$copy "$ROOT/network/make-state.sh" || fail "make-state.sh refused the chain's own genesis $copy"
+  [ "$(jq -S . "$WORK/g6/genesis.json")" = "$(jq -S . "$WORK/$copy")" ] || fail "make-state.sh changed the chain's own genesis $copy"
+done
+# Nothing else is accepted: another key or value in config, a changed or missing part of the release, only the first four keys, another gateway account.
+refused() {   # name, a jq filter that makes the refused genesis from the one given as $3 (rel.json or g1/genesis.json)
+  jq --arg a "$GATEWAY_ADDRESS" "$2" "$WORK/$3" > "$WORK/refused.json"
+  rm -rf "$WORK/g7"
+  CZE_STATE_DIR=$WORK/g7 CZE_GENESIS_FILE=$WORK/refused.json "$ROOT/network/make-state.sh" >/dev/null 2>&1 && fail "make-state.sh accepted a chain genesis with $1"
+  [ ! -e "$WORK/g7/genesis.json" ] || fail "make-state.sh wrote a genesis it had refused ($1)"
+}
+refused "another key in config" '.config.fooTime = 1' rel.json
+refused "a changed price in ostiaFrames" '.config.ostiaFrames[0].mldsa65Gas += 1' rel.json
+refused "ostiaFrames missing" 'del(.config.ostiaFrames)' rel.json
+refused "another osakaTime" '.config.osakaTime = 1793188800' rel.json
+# shellcheck disable=SC2016
+refused "the gateway's address also spelled with capitals and funded" '.alloc["0x" + ($a[2:] | ascii_upcase)] = {"balance": "0x5"}' rel.json
+# shellcheck disable=SC2016
+refused "a funded gateway" '.alloc[$a].balance = "0x1"' rel.json
+# shellcheck disable=SC2016
+refused "storage at the gateway" '.alloc[$a].storage = {"0x00": "0x01"}' rel.json
+refused "only the first four keys of ostiaMlDsa" '.config.ostiaMlDsa = {time: 100, base44: 112000, base65: 150000, perWord: 6}' g1/genesis.json
 # --- network/external/sidecar.sh: the keys and the ZisK release come from the record it is given (restart.sh gives it the chain's own guest.txt)
 T=$WORK/sc; mkdir -p "$T/network/external" "$T/sidecar/target/release" "$T/fbin"
 cp "$ROOT/network/external/sidecar.sh" "$T/network/external/"; cp "$ROOT/network/sidecar-keys.sh" "$T/network/"; cp "$ROOT/PINS" "$T/"

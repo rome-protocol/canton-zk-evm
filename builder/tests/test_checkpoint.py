@@ -1,6 +1,6 @@
 """The checkpointer (checkpoint.py): windows by block time, the fold schedule and the back-fill pace, the traffic gate, retries and alarms, re-proving a lost leaf,
 and the state file. Against a fake Canton (the same four methods), a fake fold command and a fake archive. Run: python3 -m unittest discover -s builder/tests"""
-import hashlib, http.server, io, json, os, re, sys, tempfile, threading, time, unittest
+import hashlib, http.server, io, json, os, re, shutil, subprocess, sys, tempfile, threading, time, unittest
 from contextlib import redirect_stderr
 from pathlib import Path
 
@@ -1270,7 +1270,7 @@ class ScratchHost:
 
 
 class Reprove(Case):
-    def reprover(self, host):
+    def reprover(self, host, genesis="genesis.json"):
         class Ws:
             def __init__(self):
                 self.out, self.closed = [], False
@@ -1290,7 +1290,7 @@ class Reprove(Case):
         original = cp.b.stark_proof_check
         cp.b.stark_proof_check = lambda cfg, h: (lambda stark: None)
         self.addCleanup(setattr, cp.b, "stark_proof_check", original)
-        return cp.Reprover(str(host.dir), "builder::1220" + "ab" * 32, str(HERE / "fake-prove.sh"), "fake-make-input", "genesis.json", str(HERE / "fake-proof-facts.sh"),
+        return cp.Reprover(str(host.dir), "builder::1220" + "ab" * 32, str(HERE / "fake-prove.sh"), "fake-make-input", genesis, str(HERE / "fake-proof-facts.sh"),
                            cp.Archive(str(HERE / "fake-archive-put.sh")), "", None, self.dir / "work", 7, run=host.run, connect=connect)
 
     def block(self, n):
@@ -1339,6 +1339,33 @@ class Reprove(Case):
         self.assertFalse(host.up)
         r.run = run
         r(N + 3, self.block(N + 3))   # and the next one starts
+
+    def test_a_block_after_the_release_replays_on_the_chains_own_genesis(self):
+        """The chain's copy is make-state's output, then the ML-DSA settings, then the release's fields. The scratch reth starts on it and replays a block that holds a
+        type 0x06 transaction, which reth accepts only under the chain settings that carry the release."""
+        fields, made = cp.ROOT / "network/mldsa-fields.py", self.dir / "chain-state"
+        subprocess.run(["bash", str(cp.ROOT / "network/make-state.sh")], check=True, capture_output=True, env={**os.environ, "CZE_STATE_DIR": str(made)})
+        chain = self.dir / "chain-genesis.json"
+        shutil.copy(made / "genesis.json", chain)
+        subprocess.run([sys.executable, str(fields), "add", str(chain), "--time", "100", "--base44", "112000", "--base65", "150000", "--per-word", "6"], check=True, capture_output=True)
+        subprocess.run([sys.executable, str(fields), "release-add", str(chain), "--time", "1793188800"], check=True, capture_output=True)
+
+        class ChainHost(ScratchHost):
+            def run(self, argv, env, timeout):
+                name = Path(argv[1] if argv[0] in ("bash", sys.executable) else argv[0]).name
+                if name == "launch.sh" and env.get("CZE_RESUME") != "1":   # a fresh start runs make-state.sh, as launch.sh does
+                    done = subprocess.run(["bash", str(cp.ROOT / "network/make-state.sh")], capture_output=True, text=True, env={**os.environ, **env})
+                    if done.returncode != 0:
+                        return 1, "", done.stderr
+                if name == "replay_from_canton.py" and json.loads((self.dir / "genesis.json").read_text()) != json.loads(chain.read_text()):
+                    return 1, "", "the block holds a type 0x06 transaction that the chain settings do not allow"
+                return super().run(argv, env, timeout)
+
+        host = ChainHost(self.dir / "scratch")
+        host.dir.mkdir()
+        r = self.reprover(host, str(chain))
+        self.assertRegex(r(N + 3, self.block(N + 3)), r"^[0-9a-f]{64}$")
+        self.assertEqual(json.loads((host.dir / "genesis.json").read_text()), json.loads(chain.read_text()))
 
     def test_it_resumes_only_where_reth_data_is_there(self):
         host = ScratchHost(self.dir / "scratch")

@@ -707,7 +707,7 @@ class Reprover:
         http_port, ws_port, engine_port = ports
         self.ws_port = ws_port
         self.env = {"CZE_STATE_DIR": str(self.dir), "RETH_CONTAINER": "cze-reth-reprove", "RETH_HTTP_PORT": str(http_port), "RETH_WS_PORT": str(ws_port),
-                    "RETH_ENGINE_PORT": str(engine_port), "CZE_PERSIST": "1"}
+                    "RETH_ENGINE_PORT": str(engine_port), "CZE_PERSIST": "1", "CZE_GENESIS_FILE": genesis}
 
     def has_data(self) -> bool:
         """reth-data holds files: launch.sh resumes only on data, and refuses to start fresh on it."""
