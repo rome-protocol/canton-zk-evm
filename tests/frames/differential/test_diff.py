@@ -126,6 +126,64 @@ class Call14Test(unittest.TestCase):
         self.assertEqual(diff.calls_for(1_000, 113_000, 27_000), 0)
 
 
+class ZeroMessageCallerTest(unittest.TestCase):
+    """The callers of 0x12, 0x13 and 0x14 that the price measurement uses: the valid vector at a message of 0 bytes, called n times."""
+    VECTORS = json.loads((ROOT / "guest" / "mldsa" / "vectors" / "mldsa.json").read_text())
+    SIZES = {"0x12": 3732, "0x13": 5261, "0x14": 7219}
+
+    def test_the_input_is_the_valid_vector_of_the_address_at_a_message_of_0_bytes(self):
+        for addr, size in self.SIZES.items():
+            data = diff.zero_message_input(self.VECTORS, addr)
+            self.assertEqual(len(data), size, addr)
+            self.assertEqual(len(data), diff.FULL_INPUT[addr] - 32, addr)
+            self.assertIn(data.hex(), [v["input"] for v in self.VECTORS["vectors"] if v["addr"] == addr and v["output"].endswith("1")])
+
+    def test_the_loop_calls_the_address_it_is_given_with_the_whole_input(self):
+        for addr, size in self.SIZES.items():
+            data = diff.zero_message_input(self.VECTORS, addr)
+            code = diff.call14_loop(data, int(addr, 16))
+            for n in (0, 1, 10):
+                how, calls = run_evm(code, n.to_bytes(32, "big"), lambda a, d: True)
+                self.assertEqual(how, "stop")
+                self.assertEqual(calls, [(int(addr, 16), data)] * n)
+            self.assertTrue(code.endswith(data))
+
+    def test_the_caller_of_0x14_is_the_one_of_before(self):
+        data = bytes(range(256)) * 28
+        self.assertEqual(diff.call14_loop(data), diff.call14_loop(data, 0x14))
+
+    def test_the_genesis_has_the_three_callers_beside_the_one_of_before(self):
+        import argparse
+        with tempfile.TemporaryDirectory() as d:
+            corpus = Path(d) / "corpus"
+            fake_corpus(corpus)
+            out = Path(d) / "chain"
+            diff.genesis_cmd(argparse.Namespace(out=str(out), corpus=str(corpus), prices=None, no_frames=False))
+            alloc = json.loads((out / "genesis.json").read_text())["alloc"]
+        self.assertEqual(len(set(diff.CALLER_0B.values())), 3)
+        self.assertNotIn(diff.CALLER14, diff.CALLER_0B.values())
+        for addr, caller in diff.CALLER_0B.items():
+            data = diff.zero_message_input(self.VECTORS, hex(addr))
+            code = bytes.fromhex(alloc[caller.removeprefix("0x")]["code"].removeprefix("0x"))
+            self.assertEqual(code, diff.call14_loop(data, addr))
+        self.assertEqual(set(diff.CALLER_0B), {0x12, 0x13, 0x14})
+        self.assertIn(diff.CALLER14.removeprefix("0x"), alloc)
+
+    def test_a_stock_transaction_calls_the_caller_of_the_address_n_times(self):
+        import rlp
+        run = diff.Run.__new__(diff.Run)
+        key = "0x" + "11" * 32
+        run.stock = diff.Stock(key, 770101, 0)
+        for addr, caller in diff.CALLER_0B.items():
+            for n in (0, 10):
+                (tx,) = run.resolve({"txs": [{"stock": "callzero", "addr": addr, "n": n}]})
+                raw = bytes.fromhex(tx["raw"].removeprefix("0x"))
+                fields = rlp.decode(raw[1:])            # a type 2 transaction: [chain id, nonce, tip, fee cap, gas, to, value, data, ...]
+                self.assertEqual(fields[5].hex(), caller.removeprefix("0x").lower())
+                self.assertEqual(int.from_bytes(fields[7], "big"), n)
+        self.assertEqual(run.stock.nonce, 6)
+
+
 def fake_corpus(directory: Path, gas_limit: int = 60_000_000, times: dict | None = None) -> dict:
     """A corpus of the shape the Rust test writes, with the blocks the plan reads and a few transactions each."""
     (directory / "blocks").mkdir(parents=True)
@@ -188,6 +246,53 @@ class PlanTest(unittest.TestCase):
         blocks = {b["id"]: b for b in diff.plan(self.corpus, 0, False)}
         self.assertEqual(sum(1 for x in blocks["gen-000"]["txs"] if "stock" in x), 2)
         self.assertTrue(any(x.get("stock") == "call14" for x in blocks["ci-02-self-paid"]["txs"]))
+
+
+class PriceBlocksTest(unittest.TestCase):
+    """The blocks that measure the prices in a real block: two blocks of each precompile (n = 0 and 10 calls) and the corpus's four sends with 1 and 11 proof frames."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.corpus = fake_corpus(Path(self.tmp.name), times=RELEASE_TIMES)
+        entries = []
+        for level in ("65", "87"):
+            for n in (0, 10):
+                id_ = f"pf{level}-n{n}"
+                txs = [{"label": id_, "raw": "0x06ab", "hash": "0x" + "00" * 32, "sender": "0x" + "00" * 20, "included": True, "succeeds": True}]
+                (Path(self.corpus["_dir"]) / "blocks" / f"{id_}.json").write_text(json.dumps({"id": id_, "txs": txs}))
+                entries.append({"id": id_, "class": "pf", "mode": "list", "txs": 1, "file": f"blocks/{id_}.json"})
+        raw = json.loads((Path(self.corpus["_dir"]) / "corpus.json").read_text())
+        raw["blocks"][3:3] = entries            # after the ci blocks, as the corpus writes them
+        (Path(self.corpus["_dir"]) / "corpus.json").write_text(json.dumps(raw))
+        self.blocks = diff.plan(diff.load_corpus(Path(self.corpus["_dir"])), 2, True)
+        self.by_id = {b["id"]: b for b in self.blocks}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_each_precompile_has_a_block_of_0_calls_and_a_block_of_10_calls(self):
+        for addr in (0x12, 0x13, 0x14):
+            for n in (0, 10):
+                b = self.by_id[f"price-{addr:x}-n{n}"]
+                self.assertEqual(b["class"], "price")
+                self.assertEqual(b["mode"], "pool")
+                self.assertEqual(b["txs"], [{"stock": "callzero", "addr": addr, "n": n}])
+        self.assertEqual(sum(1 for b in self.blocks if b["class"] == "price"), 6)
+
+    def test_each_level_has_a_send_with_one_proof_frame_and_a_send_with_eleven_in_the_builders_list_call(self):
+        ids = [b["id"] for b in self.blocks if b["class"] == "pf"]
+        self.assertEqual(ids, ["pf65-n0", "pf65-n10", "pf87-n0", "pf87-n10"])
+        self.assertTrue(all(self.by_id[i]["mode"] == "list" for i in ids))
+
+    def test_the_measurement_blocks_come_after_the_ci_blocks_from_the_rule_sets_time_with_times_rising(self):
+        last_ci = max(i for i, b in enumerate(self.blocks) if b["class"] == "ci")
+        mine = [i for i, b in enumerate(self.blocks) if b["class"] in ("price", "pf")]
+        self.assertEqual(len(mine), 10)
+        self.assertTrue(all(i > 0 for i in mine))
+        self.assertTrue(all(self.blocks[i]["time"] >= RELEASE_TIMES["frames"] for i in mine))
+        times = [b["time"] for b in self.blocks]
+        self.assertEqual(times, sorted(set(times)))
+        self.assertGreater(min(i for i in mine if self.blocks[i]["class"] == "price"), last_ci)
 
 
 class CompareTest(unittest.TestCase):
