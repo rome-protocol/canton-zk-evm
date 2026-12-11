@@ -1025,13 +1025,13 @@ fn the_release_prices_file_has_todays_prices_as_its_first_entry_and_the_release_
     assert_eq!(today.release, None);
     assert_eq!(today.time87(), T_87);
     assert_eq!((release.base44, release.base65, release.per_word, release.base87), (today.base44, today.base65, today.per_word, today.base87));
-    assert_eq!(release.release, Some(ReleasePrices { base44: 23_906, base65: 37_287, base87: 56_743, per_word: 6 }));
-    assert_eq!((release.mldsa65_gas, release.mldsa87_gas), (37_700, 57_300));
+    assert_eq!(release.release, Some(ReleasePrices { base44: 24_057, base65: 37_380, base87: 56_743, per_word: 6 }));
+    assert_eq!((release.mldsa65_gas, release.mldsa87_gas), (37_800, 57_300));
     // 0x14 starts where the new prices do and where the rule set does: one moment.
     assert_eq!(release.time87(), T_FRAMES);
     let (main, _) = corpus_files(&plan_with(release, 1, 1));
     assert_eq!(main["times"], json!({ "mldsa": T_MLDSA, "mldsa87": T_FRAMES, "frames": T_FRAMES }));
-    assert_eq!(main["prices"]["release"], json!({ "base44": 23_906, "base65": 37_287, "base87": 56_743, "perWord": 6 }));
+    assert_eq!(main["prices"]["release"], json!({ "base44": 24_057, "base65": 37_380, "base87": 56_743, "perWord": 6 }));
 }
 
 #[test]
@@ -1040,7 +1040,7 @@ fn the_executor_runs_on_the_schedule_of_the_config_and_enforces_the_release_gas_
     let today = parse_prices(DEFAULT_PRICES, DEFAULT_GAS_LIMIT);
     let schedule = schedule_for(&release);
     assert_eq!(schedule.at(T_FRAMES - 1).base65, 65_720);
-    assert_eq!(schedule.at(T_FRAMES).base65, 37_287);
+    assert_eq!(schedule.at(T_FRAMES).base65, 37_380);
     assert_eq!(schedule.at(T_FRAMES).l87.map(|l| l.base87), Some(56_743));
     assert_eq!(schedule.at(T_FRAMES).per_word, 6);
     assert_eq!(schedule_for(&today).at(T_FRAMES + 1_000), schedule_for(&today).at(0), "today's shape has one entry");

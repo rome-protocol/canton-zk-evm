@@ -1497,7 +1497,7 @@ struct Lvl {
 const L65: Lvl = Lvl {
     tag: "65",
     own: V65,
-    limit: 37_800,
+    limit: 37_900,
     pk_len: 1952,
     sig_len: 3309,
     other: V87,
@@ -1943,7 +1943,7 @@ fn section_ops() -> String {
 }
 
 fn main() {
-    let settings = "\"settings\": {\"time\": 0, \"base44\": 23906, \"base65\": 37287, \"perWord\": 6, \"time87\": 0, \"base87\": 56743, \"mldsa65Gas\": 37700, \"mldsa87Gas\": 57300}";
+    let settings = "\"settings\": {\"time\": 0, \"base44\": 24057, \"base65\": 37380, \"perWord\": 6, \"time87\": 0, \"base87\": 56743, \"mldsa65Gas\": 37800, \"mldsa87Gas\": 57300}";
     // `claims` writes the ML-DSA-65 claims and `claims87` the ML-DSA-87 claims (real signatures, large); no argument writes the rest.
     match std::env::args().nth(1).as_deref() {
         Some("claims") => {

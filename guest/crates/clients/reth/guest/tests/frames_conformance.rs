@@ -41,15 +41,15 @@ pub fn config_for(chain_id: u64, frames: u64) -> alloy_genesis::ChainConfig {
     let mut c = block::chain_config(frames);
     c.chain_id = chain_id;
     let mldsa = if frames == 0 {
-        serde_json::json!({ "time": 0, "base44": 23906, "base65": 37287, "perWord": 6, "time87": 0, "base87": 56743 })
+        serde_json::json!({ "time": 0, "base44": 24057, "base65": 37380, "perWord": 6, "time87": 0, "base87": 56743 })
     } else {
         serde_json::json!({
             "time": 0, "base44": 39168, "base65": 65720, "perWord": 42, "time87": frames, "base87": 112000,
-            "prices": [{ "time": frames, "base44": 23906, "base65": 37287, "base87": 56743, "perWord": 6 }]
+            "prices": [{ "time": frames, "base44": 24057, "base65": 37380, "base87": 56743, "perWord": 6 }]
         })
     };
     c.extra_fields.insert("ostiaMlDsa".into(), mldsa);
-    c.extra_fields.insert("ostiaFrames".into(), serde_json::json!([{ "rev": 1, "time": frames, "mldsa65Gas": 37700, "mldsa87Gas": 57300 }]));
+    c.extra_fields.insert("ostiaFrames".into(), serde_json::json!([{ "rev": 1, "time": frames, "mldsa65Gas": 37800, "mldsa87Gas": 57300 }]));
     c
 }
 
