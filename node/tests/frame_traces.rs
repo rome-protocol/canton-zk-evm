@@ -29,7 +29,14 @@ struct Block {
     receipt_gas_used: &'static str,
     frame_statuses: [&'static str; 4],
 }
-const BLOCK_A: Block = Block { state_root: "", receipts_root: "", gas_used: "", receipt_status: "", receipt_gas_used: "", frame_statuses: ["", "", "", ""] };
+const BLOCK_A: Block = Block {
+    state_root: "0x5b57c329d18514323bc30b6327e22bd449965d555d909f3398ccb4e0a26e7385",
+    receipts_root: "0xdbf33a4ff55a1b31a84d1fb7d62c371eea1117b236e02a817cdc323b5ab9f4a4",
+    gas_used: "0x37654",
+    receipt_status: "0x1",
+    receipt_gas_used: "0x37654",
+    frame_statuses: ["0x1", "0x1", "0x1", "0x1"],
+};
 const BLOCK_B: Block = Block { state_root: "", receipts_root: "", gas_used: "", receipt_status: "", receipt_gas_used: "", frame_statuses: ["", "", "", ""] };
 
 fn free_port() -> u16 {
