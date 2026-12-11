@@ -43,7 +43,7 @@ pub use frameloop::{Begin, End, FrameLoop, FrameResult, FrameUsed, Status};
 pub use hash::{sig_hash, tx_hash, tx_hash_from_digests};
 pub use ops::{framedata, frameparam, txparam, Halt, OpInfo, OPS};
 pub use pure::{pure_allows, PureClass, PURE_CLASSES, PURE_STATICCALL};
-pub use receipt::{encode_receipt, receipt_len, unroll_receipts, FrameReceipt};
+pub use receipt::{encode_receipt, receipt_len, FrameReceipt};
 pub use rules::{min_verifier_gas, rules_at, RuleEntry, Rules, Settings, MAX_RULE_SETS};
 #[cfg(feature = "config")]
 pub use schedule::{mldsa_schedule_from_config, mldsa_schedule_from_genesis, ScheduleConfigError};

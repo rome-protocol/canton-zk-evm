@@ -7,7 +7,7 @@
 
 use alloy_evm::{precompiles::PrecompilesMap, Database, EvmEnv, EvmFactory};
 use ostia_frames::MlDsaSchedule;
-use ostia_mldsa::{Settings, ADDR_MLDSA44, ADDR_MLDSA65, ADDR_MLDSA87};
+use ostia_mldsa::{ADDR_MLDSA44, ADDR_MLDSA65, ADDR_MLDSA87};
 use revm::{
     context::{BlockEnv, TxEnv},
     context_interface::result::{EVMError, HaltReason},
@@ -28,11 +28,6 @@ pub struct OstiaGuestFactory {
 }
 
 impl OstiaGuestFactory {
-    /// With the chain's ML-DSA settings, and no frame rule set.
-    pub fn new(settings: Option<Settings>) -> Self {
-        Self::from_schedule(settings.map(MlDsaSchedule::single))
-    }
-
     /// With the chain's ML-DSA price schedule (`ostiaMlDsa` with its price list), and no frame rule set. Each block is priced by the entry of its time.
     pub fn from_schedule(settings: Option<MlDsaSchedule>) -> Self {
         Self { settings, frames: None }
@@ -44,7 +39,7 @@ impl OstiaGuestFactory {
         self
     }
 
-    fn build<DB: Database, I>(&self, db: DB, env: EvmEnv, inspector: I, inspect: bool) -> OstiaEvm<DB, I> {
+    fn build<DB: Database, I>(&self, db: DB, env: EvmEnv, inspector: I) -> OstiaEvm<DB, I> {
         // A block time as u64; a time above u64 (not a real block) counts as the largest.
         let time = u64::try_from(env.block_env.timestamp).unwrap_or(u64::MAX);
         let mut precompiles = PrecompilesMap::from_static(Precompiles::new(PrecompileSpecId::from_spec_id(env.cfg_env.spec)));
@@ -57,7 +52,7 @@ impl OstiaGuestFactory {
             precompiles.extend_precompiles(served);
         }
         let frames = ostia_frames::rules_at(self.frames.as_ref(), settings.as_ref(), time);
-        OstiaEvm::new(db, env, inspector, inspect, precompiles, frames)
+        OstiaEvm::new(db, env, inspector, precompiles, frames)
     }
 }
 
@@ -72,10 +67,10 @@ impl EvmFactory for OstiaGuestFactory {
     type Precompiles = PrecompilesMap;
 
     fn create_evm<DB: Database>(&self, db: DB, evm_env: EvmEnv) -> Self::Evm<DB, NoOpInspector> {
-        self.build(db, evm_env, NoOpInspector, false)
+        self.build(db, evm_env, NoOpInspector)
     }
 
     fn create_evm_with_inspector<DB: Database, I: Inspector<Self::Context<DB>>>(&self, db: DB, evm_env: EvmEnv, inspector: I) -> Self::Evm<DB, I> {
-        self.build(db, evm_env, inspector, true)
+        self.build(db, evm_env, inspector)
     }
 }

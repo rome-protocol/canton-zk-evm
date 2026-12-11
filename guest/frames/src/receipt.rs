@@ -17,9 +17,6 @@ pub struct FrameReceipt<'a> {
     pub logs_rlp: &'a [u8],
 }
 
-/// The RLP of an empty log list.
-const NO_LOGS: &[u8] = &[0xc0];
-
 fn frame_payload(f: &FrameReceipt<'_>) -> (usize, usize) {
     let gas = uint_len(f.gas_used_execution) + uint_len(f.gas_used_state);
     (gas, uint_len(f.status as u64) + 1 + gas + f.logs_rlp.len())
@@ -111,14 +108,4 @@ pub fn encode_receipt(
         w.put(f.logs_rlp)?;
     }
     Ok(w.at)
-}
-
-/// After `End::Unroll`: the frames from `first_frame` to the end of the slice keep their status
-/// and execution gas, with empty logs and zero state gas. The caller passes the frames up to and
-/// including the one that failed.
-pub fn unroll_receipts(frames: &mut [FrameReceipt<'_>], first_frame: usize) {
-    for f in frames.iter_mut().skip(first_frame) {
-        f.logs_rlp = NO_LOGS;
-        f.gas_used_state = 0;
-    }
 }

@@ -9,7 +9,7 @@ mod common;
 use alloy_primitives::{hex, Address, Bytes, B256};
 use common::*;
 use guest_reth::frame::{tx::FrameTransaction, OstiaGuestFactory};
-use ostia_frames::{RuleEntry, Settings};
+use ostia_frames::{MlDsaSchedule, RuleEntry, Settings};
 use serde_json::Value;
 
 /// The EVM the file's own `settings` describe: the ML-DSA prices and the rule set's verifier gas that its proof frames were made for.
@@ -25,7 +25,7 @@ fn factory_of(doc: &Value) -> OstiaGuestFactory {
     };
     let entry = RuleEntry { rev: 1, time: T, mldsa65_gas: n("mldsa65Gas"), mldsa87_gas: n("mldsa87Gas") };
     let blank = RuleEntry { rev: 0, time: 0, mldsa65_gas: 0, mldsa87_gas: 0 };
-    OstiaGuestFactory::new(Some(mldsa)).with_frames(Some(Settings { len: 1, entries: [entry, blank, blank, blank] }))
+    OstiaGuestFactory::from_schedule(Some(MlDsaSchedule::single(mldsa))).with_frames(Some(Settings { len: 1, entries: [entry, blank, blank, blank] }))
 }
 
 fn replay(text: &str, at_least: usize) {

@@ -197,21 +197,14 @@ impl Encodable for OstiaReceipt {
     fn encode(&self, out: &mut dyn BufMut) {
         match self {
             Self::Eth(r) => r.encode(out),
-            Self::Frame(r) => {
-                let bytes = r.encoded();
-                Header { list: false, payload_length: bytes.len() }.encode(out);
-                out.put_slice(&bytes);
-            }
+            Self::Frame(_) => self.rlp_encode_with_bloom(&Bloom::ZERO, out),
         }
     }
 
     fn length(&self) -> usize {
         match self {
             Self::Eth(r) => r.length(),
-            Self::Frame(r) => {
-                let n = r.encoded().len();
-                Header { list: false, payload_length: n }.length() + n
-            }
+            Self::Frame(_) => self.rlp_encoded_length_with_bloom(&Bloom::ZERO),
         }
     }
 }

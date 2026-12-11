@@ -13,7 +13,7 @@ use revm::{
     handler::{instructions::EthInstructions, EthFrame},
     interpreter::interpreter::EthInterpreter,
     primitives::hardfork::SpecId,
-    Context, ExecuteEvm, InspectEvm, Inspector, SystemCallEvm,
+    Context, ExecuteEvm, Inspector, SystemCallEvm,
 };
 
 use super::{
@@ -29,7 +29,6 @@ pub type Inner<DB, I> = RevmEvm<OstiaCtx<DB>, I, EthInstructions<EthInterpreter,
 #[expect(missing_debug_implementations)]
 pub struct OstiaEvm<DB: Database, I> {
     pub(super) inner: Inner<DB, I>,
-    inspect: bool,
     /// The rule set in force at this block's time, if frame transactions are.
     pub(super) frames: Option<Rules>,
 }
@@ -37,7 +36,7 @@ pub struct OstiaEvm<DB: Database, I> {
 impl<DB: Database, I> OstiaEvm<DB, I> {
     /// A new EVM for a block: `precompiles` is the stock set with the ML-DSA ones the chain's settings give this block's
     /// time; `frames` is the rule set in force at the block's time, if one is.
-    pub fn new(db: DB, env: EvmEnv, inspector: I, inspect: bool, precompiles: PrecompilesMap, frames: Option<Rules>) -> Self {
+    pub fn new(db: DB, env: EvmEnv, inspector: I, precompiles: PrecompilesMap, frames: Option<Rules>) -> Self {
         let spec = env.cfg_env.spec;
         let ctx = Context::<BlockEnv, TxEnv, CfgEnv, DB, revm::context::Journal<DB>, FrameChain>::new(db, spec)
             .with_block(env.block_env)
@@ -49,22 +48,7 @@ impl<DB: Database, I> OstiaEvm<DB, I> {
             precompiles: OstiaPrecompiles::new(precompiles, frames.is_some()),
             frame_stack: FrameStack::new_prealloc(8),
         };
-        Self { inner, inspect, frames }
-    }
-
-    /// The EVM context.
-    pub fn ctx(&self) -> &OstiaCtx<DB> {
-        &self.inner.ctx
-    }
-
-    /// The EVM context, mutable.
-    pub fn ctx_mut(&mut self) -> &mut OstiaCtx<DB> {
-        &mut self.inner.ctx
-    }
-
-    /// The rule set in force, if any.
-    pub fn frame_rules(&self) -> Option<&Rules> {
-        self.frames.as_ref()
+        Self { inner, frames }
     }
 }
 
@@ -99,11 +83,7 @@ where
             // A frame transaction carries its frames, which a `TxEnv` cannot: it runs through `transact_frame_tx`.
             return Err(EVMError::Custom("a frame transaction runs through transact_frame_tx".to_string()));
         }
-        if self.inspect {
-            self.inner.inspect_tx(tx)
-        } else {
-            self.inner.transact(tx)
-        }
+        self.inner.transact(tx)
     }
 
     fn transact_system_call(&mut self, caller: Address, contract: Address, data: Bytes) -> Result<ResultAndState<HaltReason>, Self::Error> {
@@ -115,9 +95,7 @@ where
         (journaled_state.database, EvmEnv { block_env, cfg_env })
     }
 
-    fn set_inspector_enabled(&mut self, enabled: bool) {
-        self.inspect = enabled;
-    }
+    fn set_inspector_enabled(&mut self, _enabled: bool) {}
 
     fn components(&self) -> (&DB, &I, &PrecompilesMap) {
         (&self.inner.ctx.journaled_state.database, &self.inner.inspector, &self.inner.precompiles.map)

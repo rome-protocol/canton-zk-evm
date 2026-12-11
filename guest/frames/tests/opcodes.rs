@@ -305,45 +305,6 @@ fn c18_buffer_too_small() {
     );
 }
 
-#[test]
-fn c18_unroll_receipts() {
-    let log = vec![0xc1, 0x80];
-    let mut fr = vec![
-        FrameReceipt {
-            status: Status::Success,
-            gas_used_execution: 1,
-            gas_used_state: 0,
-            logs_rlp: &[0xc0],
-        },
-        FrameReceipt {
-            status: Status::Success,
-            gas_used_execution: 2,
-            gas_used_state: 0,
-            logs_rlp: &log,
-        },
-        FrameReceipt {
-            status: Status::Failure,
-            gas_used_execution: 3,
-            gas_used_state: 0,
-            logs_rlp: &log,
-        },
-    ];
-    unroll_receipts(&mut fr, 1);
-    assert_eq!(fr[0].logs_rlp, [0xc0]);
-    for f in &fr[1..] {
-        assert_eq!(f.logs_rlp, [0xc0]);
-        assert_eq!(f.gas_used_state, 0);
-    }
-    assert_eq!(
-        (fr[1].status, fr[1].gas_used_execution),
-        (Status::Success, 2)
-    );
-    assert_eq!(
-        (fr[2].status, fr[2].gas_used_execution),
-        (Status::Failure, 3)
-    );
-}
-
 /// `HASCLAIM` answers as a scan of the claims does, for a full set of proof frames in which many keys share their last byte and some claims are repeated: every claim
 /// is found, and a claim that differs from one in a single byte of its verifier, key or message is not.
 #[test]

@@ -20,7 +20,7 @@ No reth, revm or alloy types, no `dyn`, no `String`, no unsafe code, no allocati
 | verifiers | `protocol_verifier`, `verifier_gas`, `verify_claim`: ML-DSA-65 at `0x7713` and ML-DSA-87 at `0x7714` |
 | opcodes | `OPS` (operands and fixed gas of the six opcodes), `txparam`, `frameparam`, `framedata` |
 | pure context | `pure_allows`, `PURE_CLASSES`, `PURE_STATICCALL`: the allow-list of the opcodes that run in a contract verifier's pure context, which both engines build their table from |
-| receipt | `encode_receipt`, `receipt_len`, `unroll_receipts` |
+| receipt | `encode_receipt`, `receipt_len` |
 | settings | `RuleEntry`, `Settings`, `Rules`, `rules_at` (the activation rule), `min_verifier_gas`; with the `config` feature `settings_from_config` and `settings_from_genesis` |
 
 ## The profile (rule set 1)
