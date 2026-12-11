@@ -12,7 +12,7 @@ use revm::context_interface::JournalTr;
 /// The running frame transaction.
 pub struct Active {
     /// `0x06 || rlp(payload)`: the bytes `tx` borrows from.
-    pub raw: Bytes,
+    pub(super) raw: Bytes,
     /// The transaction, decoded once when it began (the node's `ActiveTx` does the same). It borrows from `raw`, which this struct keeps and never replaces:
     /// read it through `tx()`, which shortens the lifetime.
     pub(super) tx: FrameTx<'static>,
