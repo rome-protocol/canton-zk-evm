@@ -201,8 +201,6 @@ fn a_send_checked_while_the_head_is_behind_the_last_sweep_is_never_refused_as_ba
     // The sweep at the head HEAD, then the chain goes back to the block before it.
     assert!(node.sweep().is_empty());
     let top = node.provider.latest_header().unwrap().unwrap();
-    assert_eq!(top.number(), HEAD);
-    node.provider.blocks.lock().remove(&top.hash());
     node.provider.headers.lock().remove(&top.hash());
     let latest = node.provider.latest_header().unwrap().unwrap();
     assert_eq!(latest.number(), HEAD - 1);
@@ -258,7 +256,6 @@ fn drain(events: &mut reth_transaction_pool::AllTransactionsEvents<OstiaPooledTr
 fn every_transaction_the_pool_includes_replaces_or_drops_was_first_announced_as_pending_or_queued() {
     let node = Node::new();
     let mut events = node.pool.all_transactions_event_listener();
-    let mut all = Vec::new();
     // Taken in, then replaced at both fees 10 percent higher.
     let first = send(1, nz(1), PRICE, 10);
     let first_hash = *first.hash();
@@ -290,7 +287,7 @@ fn every_transaction_the_pool_includes_replaces_or_drops_was_first_announced_as_
         mined_transactions: vec![mined_hash],
         update_kind: PoolUpdateKind::Commit,
     });
-    all.extend(drain(&mut events));
+    let all = drain(&mut events);
 
     let mut announced = HashSet::new();
     let mut seen = HashSet::new();

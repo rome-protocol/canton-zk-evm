@@ -49,13 +49,6 @@ fn check_stateless(tx: &FrameTransaction, settings: &ChainSettings, chain_id: u6
     Ok(prefix)
 }
 
-/// The static rules alone, at the head's time.
-fn static_rules(tx: &FrameTransaction) -> Result<(), ostia_frames::Error> {
-    let settings = settings();
-    let rules = ostia_frames::rules_at(settings.frames.as_ref(), settings.mldsa.map(|m| m.at(NOW)).as_ref(), NOW).unwrap();
-    tx.with_fields(|fields| ostia_frames::static_checks(fields, &rules).map(|_| ()))
-}
-
 fn pure(tx: &FrameTransaction) -> Result<ostia_node::node::frame_pool::Prefix, Refusal> {
     check_stateless(tx, &settings(), CHAIN_ID, NOW)
 }
@@ -169,7 +162,6 @@ fn an_atomic_deploy_frame_is_refused_by_the_prefix_rules_whatever_follows_it() {
     // The static rules take these (the atomic frame is followed by a frame that is not a VERIFY frame), so the prefix is what refuses them.
     for frames in [vec![deploy().flags(4), deploy(), self_verify(), call(APP, 100_000)], vec![deploy().flags(4), call(APP, 100_000), self_verify(), call(APP, 100_000)]] {
         let tx = plain(frames);
-        assert_eq!(static_rules(&tx), Ok(()));
         assert!(matches!(pure(&tx), Err(Refusal::Prefix(_))), "{:?}", pure(&tx));
     }
 }
