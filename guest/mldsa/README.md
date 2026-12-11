@@ -66,7 +66,7 @@ A block is priced by the last entry whose `time` is not above its timestamp, and
 | first entry (`0x12` and `0x13` live since 7 December 2026) | 39,168 | 65,720 | 112,000 (never served) | 42 |
 | from the EIP-8141 release | 24,057 | 37,380 | 56,743 | 6 |
 
-The prices of the release are a measurement, with a stated margin and a stated tail allowance. Each price is the search's (the base at 0 bytes of message plus the margin); where one call in a real block on the final guest costs more than that, the price is that cost plus the same margin (24,057 = 23,986 + 71 and 37,380 = 37,289 + 91); `0x14` is within the search's price, so it stays at 56,743:
+The prices of the release are a measurement, with a stated margin and a stated tail allowance. Each price is the search's (the base at 0 bytes of message plus the margin); where one call in a real block on the final guest costs more than that, the price is that cost plus the same margin:
 
 | | ML-DSA-44 | ML-DSA-65 | ML-DSA-87 |
 |---|---|---|---|
