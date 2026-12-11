@@ -3,7 +3,7 @@
 The prices of the EIP-8141 release (`guest/mldsa/README.md`, "Gas by block time") are the cost of one check in ZisK's emulator on the build with libcrux-sha3's Keccak-f routed to the
 accelerator (`guest/README.md`), divided by 2,669.6 cost units per gas, plus a margin. The margin comes from this search: the highest cost found above the price at the input's
 length (the 0 B figure plus 6 gas for each message word), converted to gas and rounded up, plus 16 gas for one more accelerated permutation (41,513 units), plus a tail allowance
-for what a longer key search would find (below): 40 + 16 + 15 = 71 at ML-DSA-44, 50 + 16 + 25 = 91 at -65 and 84 + 16 + 35 = 135 at -87, so the prices are 23,906, 37,287 and 56,743.
+for what a longer key search would find (below): 40 + 16 + 15 = 71 at ML-DSA-44, 50 + 16 + 25 = 91 at -65 and 84 + 16 + 35 = 135 at -87, so the search gives 23,906, 37,287 and 56,743. The prices of the release are 24,057, 37,380 and 56,743 (raised where one call in a real block cost more, see `../../guest/mldsa/README.md`), and `test_tail.py` checks they are at or above the search's.
 
 `run.sh` runs it; it needs ZisK and the work folder of `tests/keccak_route_zisk.sh --measure` (the routed build). What it does:
 
