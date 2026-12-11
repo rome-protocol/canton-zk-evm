@@ -49,6 +49,13 @@ fn check_stateless(tx: &FrameTransaction, settings: &ChainSettings, chain_id: u6
     Ok(prefix)
 }
 
+/// The static rules alone, at the head's time.
+fn static_rules(tx: &FrameTransaction) -> Result<(), ostia_frames::Error> {
+    let settings = settings();
+    let rules = ostia_frames::rules_at(settings.frames.as_ref(), settings.mldsa.map(|m| m.at(NOW)).as_ref(), NOW).unwrap();
+    tx.with_fields(|fields| ostia_frames::static_checks(fields, &rules).map(|_| ()))
+}
+
 fn pure(tx: &FrameTransaction) -> Result<ostia_node::node::frame_pool::Prefix, Refusal> {
     check_stateless(tx, &settings(), CHAIN_ID, NOW)
 }
@@ -155,6 +162,23 @@ fn an_atomic_flag_in_the_prefix_is_refused() {
     // The static rules refuse an atomic frame before a VERIFY frame; the prefix has no atomic frame either way.
     let tx = plain(vec![deploy().flags(4), self_verify(), call(APP, 100_000)]);
     assert!(matches!(pure(&tx), Err(Refusal::Static(ostia_frames::Error::AtomicBeforeVerify))), "{:?}", pure(&tx));
+}
+
+#[test]
+fn an_atomic_deploy_frame_is_refused_by_the_prefix_rules_whatever_follows_it() {
+    // The static rules take these (the atomic frame is followed by a frame that is not a VERIFY frame), so the prefix is what refuses them.
+    for frames in [vec![deploy().flags(4), deploy(), self_verify(), call(APP, 100_000)], vec![deploy().flags(4), call(APP, 100_000), self_verify(), call(APP, 100_000)]] {
+        let tx = plain(frames);
+        assert_eq!(static_rules(&tx), Ok(()));
+        assert!(matches!(pure(&tx), Err(Refusal::Prefix(_))), "{:?}", pure(&tx));
+    }
+}
+
+#[test]
+fn an_atomic_flag_in_the_validation_prefix_is_refused_by_the_prefix_recognizer() {
+    // A direct call, with no static rules before it: a VERIFY frame that approves and pays and has the atomic flag.
+    let tx = plain(vec![f(Mode::Verify, 3 | 4, None, 40_000, &[]), call(APP, 100_000)]);
+    assert_eq!(tx.with_fields(recognize_prefix), Err(Refusal::Prefix(PrefixRule::AtomicInPrefix)));
 }
 
 #[test]
@@ -1076,7 +1100,7 @@ fn a_sweep_forgets_the_transactions_the_pool_no_longer_holds() {
         guard.record(Pending::of(tx, admission.prefix.payer), Tracked::of(&admission, NUMBER));
     }
     assert!(guard.tracking().get(&a.tx_hash()).is_some() && guard.tracking().get(&b.tx_hash()).is_some());
-    // The pool holds only `a`; `b` was refused at insert, and its record has expired.
+    // The pool holds only `a`; `b` was refused at insert, and its record is released here.
     drop(guard);
     book.release(&b.tx_hash());
     let mut guard = book.lock();

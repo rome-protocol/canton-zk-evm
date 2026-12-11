@@ -224,6 +224,11 @@ fn ar32_write_outside_deploy() {
     call_value.extend(push20(APP));
     call_value.extend_from_slice(&[0x61, 0xff, 0xff, 0xf1, 0x50]);
     assert_eq!(violation(simulate(&world(approver(&call_value), &[]), send())), TraceViolation::WriteOutsideDeploy(0xf1));
+    // CALLCODE with value.
+    let mut callcode_value = vec![0x60, 0x00, 0x60, 0x00, 0x60, 0x00, 0x60, 0x00, 0x60, 0x01];
+    callcode_value.extend(push20(APP));
+    callcode_value.extend_from_slice(&[0x61, 0xff, 0xff, 0xf2, 0x50]);
+    assert_eq!(violation(simulate(&world(approver(&callcode_value), &[]), send())), TraceViolation::WriteOutsideDeploy(0xf2));
 }
 
 #[test]
@@ -244,6 +249,14 @@ fn ar32_call_to_eoa() {
     let mut extcodesize = push20(eoa_address);
     extcodesize.extend_from_slice(&[0x3b, 0x50]);
     assert_eq!(violation(simulate(&accounts(&extcodesize), send())), TraceViolation::CallTarget(eoa_address));
+    // EXTCODECOPY (size, offset and destination 0) and EXTCODEHASH of an EOA.
+    let mut extcodecopy = vec![0x60, 0x00, 0x60, 0x00, 0x60, 0x00];
+    extcodecopy.extend(push20(eoa_address));
+    extcodecopy.push(0x3c);
+    assert_eq!(violation(simulate(&accounts(&extcodecopy), send())), TraceViolation::CallTarget(eoa_address));
+    let mut extcodehash = push20(eoa_address);
+    extcodehash.extend_from_slice(&[0x3f, 0x50]);
+    assert_eq!(violation(simulate(&accounts(&extcodehash), send())), TraceViolation::CallTarget(eoa_address));
     // A call to a precompile (identity, 0x04) and to the sender itself are allowed, and so is EXTCODESIZE of a contract.
     let mut call_identity = vec![0x60, 0x00, 0x60, 0x00, 0x60, 0x00, 0x60, 0x00, 0x60, 0x04, 0x61, 0xff, 0xff, 0xfa, 0x50];
     assert_eq!(simulate(&accounts(&call_identity), send()), Ok(()));
