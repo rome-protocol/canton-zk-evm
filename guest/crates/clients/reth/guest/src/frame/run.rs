@@ -409,9 +409,7 @@ impl<DB: Database, I> OstiaEvm<DB, I> {
             DefaultCode::Approve(scope) => {
                 let ctx = &mut self.inner.ctx;
                 let active = ctx.chain.active.as_deref().expect("a frame transaction is running");
-                let max_cost = active.max_cost;
                 let outcome = approve_decision(&mut ctx.journaled_state, active, ostia_frames::U256::from_u64(scope as u64), target).map_err(EVMError::Database)?;
-                let journal = &mut ctx.journaled_state;
                 match outcome {
                     ApproveOutcome::Revert => Ok((false, limit - left, 0)),
                     ApproveOutcome::Grant { next, extra_gas, increment_sender_nonce, collect_max_cost } => {
@@ -419,7 +417,7 @@ impl<DB: Database, I> OstiaEvm<DB, I> {
                         let Some(l) = left.checked_sub(extra_gas) else {
                             return Ok((false, limit, 0));
                         };
-                        apply_grant(journal, &next, target, Address::from(tx.sender), max_cost, increment_sender_nonce, collect_max_cost)
+                        apply_grant(&mut ctx.journaled_state, &next, target, Address::from(tx.sender), active.max_cost, increment_sender_nonce, collect_max_cost)
                             .map_err(EVMError::Database)?;
                         Ok((true, limit - l, 0))
                     }

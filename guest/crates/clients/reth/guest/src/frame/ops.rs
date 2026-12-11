@@ -155,8 +155,7 @@ fn approve_op<DB: Database>(c: Ictx<'_, DB>) {
     let max_cost = active.max_cost;
     let address = interp.input.target_address();
 
-    let journal = &mut host.journaled_state;
-    let outcome = match approve_decision(journal, active, to_core(scope), address) {
+    let outcome = match approve_decision(&mut host.journaled_state, active, to_core(scope), address) {
         Ok(x) => x,
         Err(e) => {
             *host.error() = Err(e.into());

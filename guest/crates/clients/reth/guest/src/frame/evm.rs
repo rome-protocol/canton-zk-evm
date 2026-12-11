@@ -50,7 +50,6 @@ impl<DB: Database, I> OstiaEvm<DB, I> {
         };
         Self { inner, frames }
     }
-
 }
 
 impl<DB, I> Evm for OstiaEvm<DB, I>
