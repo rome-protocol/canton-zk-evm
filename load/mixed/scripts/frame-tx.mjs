@@ -9,7 +9,7 @@ export const MODE = { verify: 1, sender: 2, proof: 3 };
 const num = (v) => (BigInt(v ?? 0) === 0n ? "0x" : toBeHex(v));
 
 /** A proof frame's data is the claim (its first 64 bytes) and then the proof; the signature hash holds the claim and the proof's length only. */
-const proofLen = (data) => Math.max(getBytes(data).length - 64, 0);
+const proofLen = (data) => getBytes(data).length - 64;
 const frameItem = (f, elide) => [
   num(f.mode), num(f.flags), f.target ?? "0x", [num(f.execLimit), num(f.stateLimit)], num(f.value),
   elide && f.mode === MODE.proof ? [hexlify(getBytes(f.data).slice(0, 64)), num(proofLen(f.data))] : f.data,

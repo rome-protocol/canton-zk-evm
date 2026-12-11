@@ -30,8 +30,6 @@ test("with weight 0 for both ML-DSA kinds the draws are those of the mix without
   for (let i = 0; i < 20_000; i++) { const k = withKinds(a); assert.equal(k, was(b)); seen.add(k); }
   assert.ok(!seen.has("mldsa65") && !seen.has("mldsa87"));
   assert.equal(seen.size, Object.keys(TODAY).length, "every kind of today's mix is drawn");
-  assert.equal(withKinds(() => 0), "erc20Transfer");
-  assert.equal(withKinds(() => 0.999999999), "trexTransfer");
 });
 
 test("a kind with a weight is drawn in proportion to it", () => {

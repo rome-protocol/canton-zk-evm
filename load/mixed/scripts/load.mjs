@@ -79,7 +79,6 @@ const pool = names.map((n) => W[n]);
 // ML-DSA wallets (mix.mldsa): each is its frame account's address and its key; they send type 0x06 transactions and are not topped up
 const mldsaPool = Object.fromEntries(MLDSA_KINDS.map((k) => [k, []]));
 if (M.mldsa.walletsPerKind > 0) {
-  if (!state.mldsa?.factory) throw new Error("the ML-DSA wallets are not seeded: run seed first");
   for (const key of Object.values(mldsaKeysOf(M))) mldsaPool[key.kind].push({ address: accountOf(state.mldsa.factory, key), key });
 }
 const mldsaAll = MLDSA_KINDS.flatMap((k) => mldsaPool[k]);

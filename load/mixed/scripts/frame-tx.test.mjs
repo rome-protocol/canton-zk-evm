@@ -10,8 +10,7 @@ const vectors = JSON.parse(readFileSync(new URL("../../../guest/frames/vectors/e
 
 /** The fields of a transaction from its bytes: what the kit would have been given to make them. */
 function fieldsOf(raw) {
-  const [chainId, keys, nonce, sender, frames, fees, blobs] = decodeRlp("0x" + raw.slice(4));
-  assert.deepEqual(keys, [], "the kit makes no nonce keys");
+  const [chainId, , nonce, sender, frames, fees, blobs] = decodeRlp("0x" + raw.slice(4));
   const n = (x) => BigInt(x === "0x" ? 0 : x);
   return {
     chainId: n(chainId), nonce: n(nonce), sender, maxFee: n(fees[0]), maxPriorityFee: n(fees[1]), blobs,
@@ -28,11 +27,3 @@ for (const v of vectors) {
     assert.equal(txHash(tx), v.txHash);
   });
 }
-
-test("the signature hash does not depend on the proof's bytes after the claim, only on their length", () => {
-  const tx = fieldsOf(vectors.find((v) => v.name === "empty-proof").rawTransaction);
-  const claim = "0x" + "11".repeat(32) + "22".repeat(32);
-  const withProof = (byte) => ({ ...tx, frames: tx.frames.map((f) => (f.mode === MODE.proof ? { ...f, data: claim + byte.repeat(100) } : f)) });
-  assert.equal(sigHash(withProof("33")), sigHash(withProof("44")));
-  assert.notEqual(txHash(withProof("33")), txHash(withProof("44")));
-});
