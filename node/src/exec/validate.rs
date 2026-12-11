@@ -10,7 +10,13 @@
 use alloy_consensus::transaction::Recovered;
 use alloy_primitives::{Address, U256};
 use evm2::{
-    interpreter::{GasTracker, InstrStop, Interpreter, Message, MessageResult},
+    interpreter::{
+        op::{
+            BALANCE, BASEFEE, BLOBBASEFEE, BLOCKHASH, CALL, CALLCODE, COINBASE, CREATE, CREATE2, DELEGATECALL, DIFFICULTY as PREVRANDAO, EXTCODECOPY, EXTCODEHASH, EXTCODESIZE, GAS, GASLIMIT, GASPRICE,
+            INVALID, NUMBER, SELFBALANCE, SELFDESTRUCT, SLOAD, SLOTNUM, SSTORE, STATICCALL, TIMESTAMP,
+        },
+        GasTracker, InstrStop, Interpreter, Message, MessageResult,
+    },
     registry::HandlerError,
     utils::WordExt,
     Evm, Inspector, InspectorConfig, OpcodeSet,
@@ -20,33 +26,7 @@ use ostia_frames::EXPIRY_VERIFIER;
 use super::{frames::RuleError, OstiaEnvelope, OstiaTypes};
 use crate::frame_tx::FrameTransaction;
 
-const GASPRICE: u8 = 0x3a;
-const BLOCKHASH: u8 = 0x40;
-const COINBASE: u8 = 0x41;
-const TIMESTAMP: u8 = 0x42;
-const NUMBER: u8 = 0x43;
-const PREVRANDAO: u8 = 0x44;
-const GASLIMIT: u8 = 0x45;
-const BASEFEE: u8 = 0x48;
-const BLOBBASEFEE: u8 = 0x4a;
-const SLOTNUM: u8 = 0x4b;
-const BALANCE: u8 = 0x31;
-const SELFBALANCE: u8 = 0x47;
-const EXTCODESIZE: u8 = 0x3b;
-const EXTCODECOPY: u8 = 0x3c;
-const EXTCODEHASH: u8 = 0x3f;
-const SLOAD: u8 = 0x54;
-const SSTORE: u8 = 0x55;
-const GAS: u8 = 0x5a;
-const CREATE: u8 = 0xf0;
-const CALL: u8 = 0xf1;
-const CALLCODE: u8 = 0xf2;
-const DELEGATECALL: u8 = 0xf4;
-const CREATE2: u8 = 0xf5;
 const SETDELEGATE: u8 = 0xf6;
-const STATICCALL: u8 = 0xfa;
-const INVALID: u8 = 0xfe;
-const SELFDESTRUCT: u8 = 0xff;
 
 /// The trace rule that a validation prefix broke.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, thiserror::Error)]
@@ -277,17 +257,11 @@ pub fn simulate_prefix(evm: &mut Evm<'_, OstiaTypes>, tx: &FrameTransaction, pla
     evm.ext_mut().begin_validation(plan.deploy.is_some(), plan.len, plan.claims_verified);
     let mut rules = TraceRules::new(plan);
     let recovered = Recovered::new_unchecked(OstiaEnvelope::Frame(tx.clone()), plan.sender);
-    let payer = {
-        let outcome = evm.transact_with_inspector(&recovered, &mut rules);
-        match outcome {
-            Ok(executed) => {
-                let payer = executed.result().ext.payer;
-                let _ = executed.discard();
-                Ok(payer)
-            }
-            Err(e) => Err(e),
-        }
-    };
+    let payer = evm.transact_with_inspector(&recovered, &mut rules).map(|executed| {
+        let payer = executed.result().ext.payer;
+        let _ = executed.discard();
+        payer
+    });
     evm.ext_mut().end_validation();
     // A failure of the node's own state or code outranks everything else: it says nothing of the transaction.
     if let Some(fault) = rules.fault {
@@ -307,10 +281,8 @@ pub fn simulate_prefix(evm: &mut Evm<'_, OstiaTypes>, tx: &FrameTransaction, pla
         Err(HandlerError::External(e)) => {
             if let Some(rule) = e.downcast_ref::<RuleError>() {
                 Err(SimError::Prefix(format!("{:?}", rule.0)))
-            } else if let Some(rule) = e.downcast_ref::<ValidationRule>() {
-                Err(SimError::Prefix(rule.to_string()))
             } else {
-                Err(SimError::Internal(e.to_string()))
+                Err(SimError::Prefix(e.to_string()))
             }
         }
         Err(other) => Err(SimError::Prefix(other.to_string())),
