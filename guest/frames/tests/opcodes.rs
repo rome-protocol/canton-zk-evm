@@ -343,3 +343,53 @@ fn c18_unroll_receipts() {
         (Status::Failure, 3)
     );
 }
+
+/// `HASCLAIM` answers as a scan of the claims does, for a full set of proof frames in which many keys share their last byte and some claims are repeated: every claim
+/// is found, and a claim that differs from one in a single byte of its verifier, key or message is not.
+#[test]
+fn hasclaim_agrees_with_a_scan_of_the_claims() {
+    let sig = [9u8; 32];
+    let mut datas: Vec<Vec<u8>> = Vec::new();
+    for i in 0..MAX_FRAMES - 1 {
+        let mut key = [0u8; 32];
+        key[0] = (i / 4) as u8;
+        key[31] = (i % 4) as u8;
+        let mut msg = [0u8; 32];
+        if i % 3 == 0 {
+            msg[31] = (i % 5) as u8 + 1;
+        }
+        let mut d = key.to_vec();
+        d.extend_from_slice(&msg);
+        datas.push(d);
+    }
+    let repeat = datas[5].clone();
+    datas[6] = repeat;
+    let mut frames: Vec<Frame<'_>> = datas.iter().enumerate().map(|(i, d)| frame(Mode::Proof, 0, Some([(i % 2) as u8 + 1; 20]), 3_000, d)).collect();
+    frames.push(frame(Mode::Verify, 3, None, 40_000, &[]));
+    let tx = tx_of(&frames);
+    let set = claim_set(&tx, &sig);
+    let claims: Vec<Claim> = frames[..MAX_FRAMES - 1]
+        .iter()
+        .map(|f| {
+            let (key, msg, _) = resolve_claim(f, &sig);
+            let mut verifier = [0u8; 32];
+            verifier[12..].copy_from_slice(&f.target.unwrap());
+            Claim { verifier, key, msg }
+        })
+        .collect();
+    let mut asked = claims.clone();
+    for c in &claims {
+        for at in [0usize, 11, 12, 31] {
+            let (mut v, mut k, mut m) = (*c, *c, *c);
+            v.verifier[at] ^= 1;
+            k.key[at] ^= 1;
+            m.msg[at] ^= 1;
+            asked.extend([v, k, m]);
+        }
+    }
+    for c in &asked {
+        assert_eq!(set.has(&c.verifier, &c.key, &c.msg), claims.contains(c));
+    }
+    assert!(claims.iter().all(|c| set.has(&c.verifier, &c.key, &c.msg)));
+    assert!(!claim_set(&tx_of(&[frame(Mode::Verify, 3, None, 40_000, &[])]), &sig).has(&[0; 32], &[0; 32], &[0; 32]));
+}

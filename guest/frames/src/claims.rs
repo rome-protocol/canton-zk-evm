@@ -10,7 +10,7 @@ use ostia_frames_proved::verifier::{self, word_at, Crypto};
 
 pub use ostia_frames_proved::verifier::Verifier;
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Claim {
     /// The verifier's address, left-padded.
     pub verifier: Word,
@@ -19,10 +19,20 @@ pub struct Claim {
     pub msg: Word,
 }
 
-/// The claims of a transaction's proof frames, built once after its signature hash; `claims[..len]` is sorted, for `has`.
+/// The slots of a claim set's index: twice the most claims there can be, a power of two.
+const SLOTS: usize = 2 * MAX_FRAMES;
+
+/// The claims of a transaction's proof frames, built once after its signature hash, each once, with an index for `has`.
 pub struct ClaimSet {
     claims: [Claim; MAX_FRAMES],
     len: usize,
+    /// Open addressing over `claims`, from `first_slot` on: the position in `claims` plus one, or 0 for an empty slot.
+    index: [u8; SLOTS],
+}
+
+/// Where the search for a claim begins: the last bytes of its key and message, which are hashes.
+fn first_slot(key: &Word, msg: &Word) -> usize {
+    (key[31] ^ msg[31]) as usize % SLOTS
 }
 
 /// `(key, msg, proof)` of a proof frame, a zero `msg` replaced by the signature hash.
@@ -52,20 +62,25 @@ pub fn claim_set(tx: &FrameTx<'_>, sig_hash: &Word) -> ClaimSet {
     let mut set = ClaimSet {
         claims: [empty; MAX_FRAMES],
         len: 0,
+        index: [0; SLOTS],
     };
     for (i, f) in tx.frames().iter().enumerate() {
         if f.mode != Mode::Proof {
             continue;
         }
         let (key, msg, _) = resolve_claim(f, sig_hash);
-        set.claims[set.len] = Claim {
-            verifier: pad(&tx.resolved_target(i)),
-            key,
-            msg,
-        };
+        let verifier = pad(&tx.resolved_target(i));
+        if set.has(&verifier, &key, &msg) {
+            continue;
+        }
+        set.claims[set.len] = Claim { verifier, key, msg };
         set.len += 1;
+        let mut slot = first_slot(&key, &msg);
+        while set.index[slot] != 0 {
+            slot = (slot + 1) % SLOTS;
+        }
+        set.index[slot] = set.len as u8;
     }
-    set.claims[..set.len].sort_unstable();
     set
 }
 
@@ -73,8 +88,15 @@ impl ClaimSet {
     /// `HASCLAIM`: whole-word match against some proof frame. It depends only on the set, not on
     /// order, count or proofs. A verifier word with any of its upper 12 bytes set matches nothing.
     pub fn has(&self, verifier: &Word, key: &Word, msg: &Word) -> bool {
-        let asked = Claim { verifier: *verifier, key: *key, msg: *msg };
-        self.claims[..self.len].binary_search(&asked).is_ok()
+        let mut slot = first_slot(key, msg);
+        while self.index[slot] != 0 {
+            let c = &self.claims[self.index[slot] as usize - 1];
+            if c.verifier == *verifier && c.key == *key && c.msg == *msg {
+                return true;
+            }
+            slot = (slot + 1) % SLOTS;
+        }
+        false
     }
 }
 
