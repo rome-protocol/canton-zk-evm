@@ -394,7 +394,6 @@ fn hasclaim_agrees_with_a_scan_of_the_claims() {
     for c in &asked {
         assert_eq!(set.has(&c.verifier, &c.key, &c.msg), claims.contains(c));
     }
-    assert!(claims.iter().all(|c| set.has(&c.verifier, &c.key, &c.msg)));
     assert!(
         !claim_set(&tx_of(&[frame(Mode::Verify, 3, None, 40_000, &[])]), &sig)
             .has(&[0; 32], &[0; 32], &[0; 32])

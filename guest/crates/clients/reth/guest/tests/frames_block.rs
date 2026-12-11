@@ -642,10 +642,10 @@ fn nz(value: u64) -> u64 {
 const LOOPS: [&str; 7] = ["plain", "txparam", "frameparam", "framedataload", "framedatacopy", "approve", "hasclaim"];
 /// The cases that run straight through, with no loop, each at two lengths: one instruction (with the fewest pushes it allows) repeated, in a transaction of 9 frames.
 const RUNS: [&str; 5] = ["run-txparam", "run-frameparam", "run-framedataload", "run-framedatacopy", "run-add"];
-/// What the proof frames of the `hasclaim` case claim, and the message that the loop asks for, which none of them has.
+/// What the proof frames of the `hasclaim` case claim: one key, and messages that are `CLAIM_MSG` with the frame's number as the last byte. The loop asks for the
+/// message with a last byte of 0, which none of them has, so the lookup compares words that differ in their last byte only.
 const CLAIM_KEY: [u8; 32] = [1; 32];
 const CLAIM_MSG: [u8; 32] = [2; 32];
-const ASKED_MSG: [u8; 32] = [3; 32];
 /// The gas forwarded to a straight run, far above what it uses.
 const RUN_GAS: u64 = 600_000;
 
@@ -661,7 +661,9 @@ fn cost_loop(op: &str, helper: Address, verifier: Address) -> Vec<u8> {
         "hasclaim" => {
             let mut v = [0u8; 32];
             v[12..].copy_from_slice(verifier.as_slice());
-            Asm::new().p32(&ASKED_MSG).p32(&CLAIM_KEY).p32(&v).op(HASCLAIM).op(POP)
+            let mut asked = CLAIM_MSG;
+            asked[31] = 0;
+            Asm::new().p32(&asked).p32(&CLAIM_KEY).p32(&v).op(HASCLAIM).op(POP)
         }
         _ => unreachable!("{op}"),
     };
@@ -693,7 +695,7 @@ fn cost_run(op: &str, n: usize) -> Vec<u8> {
 
 /// A cost block: a transaction of `frames` frames, the sender's VERIFY frame in it calls the code of `op` (a loop given `size` gas, or a run of `size` repeats) and
 /// then approves; the other frames are calls that stop at once. For `hasclaim` they are proof frames to a verifier whose code is `STOP`, all with the same
-/// verifier and key, and the VERIFY frame is the last. Returns the block and the gas the VERIFY frame used.
+/// verifier and key and each with its own message (`CLAIM_MSG` ending in the frame's number), and the VERIFY frame is the last. Returns the block and the gas the VERIFY frame used.
 fn cost_block(op: &str, frames: usize, size: u64) -> (Built, u64) {
     let (sender, looper, helper, idle, verifier) = (addr(SENDER), addr(0x71), addr(0x72), addr(0x73), addr(0x74));
     let run = RUNS.contains(&op);
@@ -711,9 +713,15 @@ fn cost_block(op: &str, frames: usize, size: u64) -> (Built, u64) {
 
     let verify = F::new(Mode::Verify, 3, None, gas + 200_000, &[]);
     let (verify_at, frame_list) = if op == "hasclaim" {
-        let mut data = CLAIM_KEY.to_vec();
-        data.extend_from_slice(&CLAIM_MSG);
-        let mut list: Vec<F> = (1..frames).map(|_| F::new(Mode::Proof, 0, Some(verifier), 3_000, &data)).collect();
+        let mut list: Vec<F> = (1..frames)
+            .map(|i| {
+                let mut msg = CLAIM_MSG;
+                msg[31] = i as u8;
+                let mut data = CLAIM_KEY.to_vec();
+                data.extend_from_slice(&msg);
+                F::new(Mode::Proof, 0, Some(verifier), 3_000, &data)
+            })
+            .collect();
         list.push(verify);
         (frames - 1, list)
     } else {
