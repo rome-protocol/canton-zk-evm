@@ -82,7 +82,7 @@ class SizeOfTheChange(Fixture):
         commit(self.root, "head", {
             "crate1/Cargo.toml": ('[package]\nname = "c1"\n[dependencies]\na = "1"\nv = "2"\nm = "1"\nn = "1"\n'
                                   "[target.'cfg(unix)'.dependencies]\nt = \"1\"\n"),
-            "crate1/src/lib.rs": "fn keep1() {}\nfn keep2() {}\npub fn added() {}\npub(crate) fn hidden() {}\nfn extra1() {}\nfn extra2() {}\nfn extra3() {}\n",
+            "crate1/src/lib.rs": "fn keep1() {}\nfn keep2() {}\n    pub fn added() {}\npub(crate) fn hidden() {}\nfn extra1() {}\nfn extra2() {}\nfn extra3() {}\n",
             "crate1/tests/t.rs": "pub fn t() {}\nfn t2() {}\nfn t3() {}\nfn t4() {}\n",
             "web/package.json": '{"dependencies": {"x": "1"}, "devDependencies": {"y": "1"}}\n',
             "web/src/new.ts": "export const a = 1;\nexport function b() {}\nconst c = 3;\n",
@@ -162,14 +162,15 @@ class Clippy(Fixture):
         subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=self.root, check=True, capture_output=True)
 
     def test_the_thresholds_apply_to_a_listed_crate_and_never_count_a_sibling(self):
-        self.assertEqual(report.clippy("a", True), [1, 1, 1])
+        with mock.patch.object(report, "R9", ("a",)):
+            self.assertEqual(report.clippy("a"), [1, 1, 1])
 
     def test_an_unlisted_crate_gets_the_default_thresholds(self):
-        self.assertEqual(report.clippy("a", False), [0, 0, 1])
+        self.assertEqual(report.clippy("a"), [0, 0, 1])
 
     def test_a_crate_that_does_not_compile_gives_three_error_cells(self):
         put(self.root, {"a/src/lib.rs": "pub fn broken( {\n"})
-        self.assertEqual(report.attempt(3, report.clippy, "a", True), ["error"] * 3)
+        self.assertEqual(report.attempt(3, report.clippy, "a"), ["error"] * 3)
 
 
 MACHETE = """Analyzing dependencies of crates in guest...

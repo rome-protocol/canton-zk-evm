@@ -93,10 +93,10 @@ def crates(base):
         found |= set(R9)
     return sorted(found)
 
-def clippy(crate, thresholds):
+def clippy(crate):
     target = tempfile.mkdtemp()
     env = {**os.environ, "CARGO_TARGET_DIR": target}
-    if thresholds:
+    if crate in R9:
         env["CLIPPY_CONF_DIR"] = HERE
     try:
         run(["rustup", "component", "add", "clippy"], cwd=crate, check=True)
@@ -151,7 +151,7 @@ def table(base):
     if os.environ.get("LINT") == "1":
         for crate in attempt(0, crates, base):
             rows += [(name, crate) for name in (*CODES, "unused dependencies")]
-            cells += attempt(3, clippy, crate, crate in R9) + attempt(1, machete, crate)
+            cells += attempt(3, clippy, crate) + attempt(1, machete, crate)
         rows += [("tsc exactOptionalPropertyTypes", "explorer"), ("knip unused files", "explorer"), ("knip unused exports", "explorer"), ("knip unused dependencies", "explorer")]
         cells += attempt(1, lambda p: [tsc(p)], os.environ.get("TSC_OUT", "")) + attempt(3, knip, os.environ.get("KNIP_OUT", ""))
     return "| Check | Where | Count |\n|---|---|---|\n" + "".join(f"| {a} | {b} | {c} |\n" for (a, b), c in zip(rows, cells))
