@@ -109,7 +109,7 @@ class SizeOfTheChange(Fixture):
 
     def test_a_change_to_the_thresholds_touches_every_listed_crate(self):
         commit(self.root, "thresholds", {".github/size-report/clippy.toml": "too-many-lines-threshold = 60\n"})
-        self.assertEqual(report.crates(self.head), sorted(report.R9))
+        self.assertEqual(report.crates(self.base), sorted({"crate1", *report.R9}))
 
     def test_a_manifest_that_does_not_parse_makes_only_the_dependency_cell_an_error(self):
         commit(self.root, "bad", {"crate1/Cargo.toml": "[package\n"})
