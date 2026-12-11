@@ -1,0 +1,14 @@
+# The fold key of the TestNet chain after its ML-DSA switch: the guest is built from the switched genesis, so it has its own program key (see 3e036233.PINS for the one before).
+# Read by prover/fold-setup.sh after fold/PINS, when FOLD_KEY_PINS names it: it sets the key, the guest's ELF and what the setup gives for them. Everything else stays fold/PINS'.
+FOLD_PROGRAM_VK=0x4f89e7d94023dda117f7df614564344286d19f2eb4e5c67181580d84c294cf2a
+FOLD_ELF_SHA256=9e67af7e6fd00761dc1407420f4efc07edb4d9c6037c792d5e7a50d34bdc4316
+# What the setup gives for this key (prover/fold-setup.sh): the recurser's id, the fold root (the circuit's key, SPEC.md section 4), and the SHA-256 of its files.
+FOLD_RECURSER_ID=bb06b68610c8e5981aa00ac8ccce311df90b5621b84c6264f9a00e077851e4da
+FOLD_ROOT=0xf693ade521c17ea20b0ea99a0883e5788fd82c3cef27ff57753835dff013c5af
+FOLD_CONST_SHA256=c3074afe9ab601bba331ab26d59e2444f49de1104a9569e9688b8182c095ff6c
+FOLD_VK_JSON_SHA256=4376c6a3ee6964645cbd8ec4ef6c0721953060127ae46fd2f4361c406ecbbd26
+FOLD_VK_BIN_SHA256=922dd1ecb41347e5370a9103efcbde0a35ac865e6f43b147a269508541309c57
+FOLD_EXEC_SHA256=e15595b4024a5e400f30c210ad9e6766960132feaeb0bbaed5dd6cde491c3431
+FOLD_DAT_SHA256=9e273a704357138df14bd4ddf20edc857759e12110f4bca346ae889211ca5f46
+FOLD_SO_SHA256=5f1c19377bfca8923986c58cb925cb26fb57aaadc494f5e0c4c3c9ee5cee6c18
+FOLD_MANIFEST_SHA256=47449f12c0eff638caf6d2a102e06759ac2b94c5870102b2a8d57fc7c2b80194
