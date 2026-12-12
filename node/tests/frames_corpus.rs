@@ -9,7 +9,7 @@
 //! - `ci-*`: the steps of the test account's CI path (design section 4), at both levels: the first send that deploys the account from a DEFAULT frame through a CREATE2 factory, a
 //!   self-paid send, an atomic batch, a sponsored send, a batch that rolls back, a send with an expiry frame, and one block that is offered the refused cases beside a valid send
 //!   (a forged proof, a wrong key hash, a claim over another message, a short proof, the other level's proof, a claim to `0x81a1`, an EOA's frame transaction, a wrong nonce and
-//!   the same send twice), which the node must leave out;
+//!   the same send twice), which the node must leave out, and one block with a send to a contract verifier that calls SHA-256 and ML-DSA-65;
 //! - `gen-*`: blocks of generated frame transactions (sends, batches, sponsored sends, value transfers, calls that revert, logs, expiry frames, deploys), from a fixed seed;
 //! - `load65-*`, `load87-*` and `mixed-*`: blocks filled to the gas limit with ML-DSA-65 sends, with ML-DSA-87 sends, and with a mix of every kind above.
 //!
@@ -58,6 +58,8 @@ const CALL_LIMIT: u64 = 100_000;
 /// The deploy frame's limit: the claim account's creation needs 44,940 (accounts/README.md), and a little more is a margin.
 const DEPLOY_LIMIT: u64 = 50_000;
 const EXPIRY_LIMIT: u64 = 30_000;
+/// The proof frame's limit of a contract verifier that calls SHA-256 and ML-DSA-65.
+const CONTRACT_VERIFIER_LIMIT: u64 = 300_000;
 /// The canonical runtime code of the expiry verifier (EIP-8141): what a genesis puts at its address.
 const EXPIRY_RUNTIME: &[u8] = &[0x60, 0x08, 0x36, 0x14, 0x60, 0x0a, 0x57, 0x5f, 0x5f, 0xfd, 0x5b, 0x5f, 0x35, 0x60, 0xc0, 0x1c, 0x42, 0x11, 0x60, 0x16, 0x57, 0x00, 0x5b, 0x5f, 0x5f, 0xfd];
 /// A deadline no block of the corpus reaches.
@@ -197,6 +199,7 @@ const ROLE_SPONSOR: u8 = 2;
 const ROLE_APP: u8 = 3;
 const ROLE_NEG: u8 = 5;
 const ROLE_FACTORY: u8 = 6;
+const ROLE_VERIFIER: u8 = 7;
 
 fn counter() -> Address {
     addr_of(ROLE_APP, 0, 1)
@@ -694,6 +697,25 @@ impl Planner {
             }
         }
         self.refused_block();
+        self.contract_verifier_block();
+    }
+
+    /// One block with a send whose proof frame is to a contract verifier that calls SHA-256 and ML-DSA-65 (the builder's list call: the pool refuses contract verifiers), so that the
+    /// witness holds both precompiles' accounts.
+    fn contract_verifier_block(&mut self) {
+        let start = self.snapshot();
+        let (verifier, sender) = (addr_of(ROLE_VERIFIER, 0, 0), addr_of(ROLE_VERIFIER, 0, 1));
+        let key_hash = [7u8; 32];
+        let (input, answer) = mldsa65_vector();
+        self.alloc.insert(verifier, Acct { balance: 0, nonce: 1, code: mldsa65_checked(&staticcall_empty(2), answer) });
+        self.alloc.insert(sender, Acct { balance: BALANCE, nonce: 1, code: test_account_code(verifier, key_hash) });
+        let mut data = key_hash.to_vec();
+        data.extend_from_slice(&[0; 32]);
+        data.extend_from_slice(&input);
+        let raw = encode_big(sender, &[f(Mode::Proof, 0, Some(verifier), CONTRACT_VERIFIER_LIMIT, &data), verify_frame(3, None), call_frame(counter(), 0)], 1);
+        self.nonces.insert(sender, 2);
+        let item = Item { raw, sender, label: "send-to-a-contract-verifier".into(), included: true, succeeds: true };
+        self.push("ci-09-contract-verifier".into(), "ci", "list", start, vec![item]);
     }
 
     /// One block offered a valid send and, beside it, each refused case (each from an account of its own).
