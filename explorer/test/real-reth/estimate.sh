@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The public RPC's estimate on a real reth: starts reth only through network/reth/launch.sh (peer discovery off), checks it with network/reth/check.sh,
-# runs explorer/test/real-reth/public-rpc-estimate.test.ts against it (in the pinned Node image), and stops it.
+# runs explorer/test/real-reth/public-rpc-estimate.test.ts (which also pays a Quantum Safe account's real code through the faucet) against it (in the pinned Node image), and stops it.
 # Needs Docker, curl, jq and openssl. The caller's key is made for this run, kept in a throwaway folder (mode 0600) and deleted at the end.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -38,5 +38,5 @@ rpc eth_chainId >/dev/null || { echo "FAIL: reth does not answer" >&2; exit 1; }
 "$ROOT/network/reth/check.sh"
 node_image env \
   EXPLORER_TEST_EST_HTTP="http://127.0.0.1:$RETH_HTTP_PORT" EXPLORER_TEST_EST_WS="ws://127.0.0.1:$RETH_WS_PORT" EXPLORER_TEST_EST_ENGINE="http://127.0.0.1:$RETH_ENGINE_PORT" \
-  EXPLORER_TEST_EST_JWT=/state/reth/jwt.hex EXPLORER_TEST_EST_KEY=/state/caller.key \
+  EXPLORER_TEST_EST_JWT=/state/reth/jwt.hex EXPLORER_TEST_EST_KEY=/state/caller.key EXPLORER_TEST_EST_FAUCET_KEY=/state/faucet.key \
   npx vitest run test/real-reth/public-rpc-estimate.test.ts

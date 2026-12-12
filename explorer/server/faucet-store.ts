@@ -148,20 +148,21 @@ const hexOf = (b: Buffer | null, prefix: boolean): string | null => (b === null 
 interface Row {
   ticket: string; address: Buffer; client_key: Buffer; state: string; reason: string | null; batch_id: string | null; nonce: string | null; tx_hash: Buffer | null;
   signed_raw: Buffer | null; requested_at: Date; final_block: string | null; tries: number; sent_nonce: string | null; watching: boolean; updated_at: Date;
-  amount: string; builder_account: Buffer | null; asn: string | null;
+  amount: string; builder_account: Buffer | null; asn: string | null; gas: number | null;
 }
-const COLUMNS = "ticket, address, client_key, state, reason, batch_id, nonce, tx_hash, signed_raw, requested_at, final_block, tries, sent_nonce, watching, updated_at, amount, builder_account, asn";
+const COLUMNS = "ticket, address, client_key, state, reason, batch_id, nonce, tx_hash, signed_raw, requested_at, final_block, tries, sent_nonce, watching, updated_at, amount, builder_account, asn, gas";
 
-/** A builder grant carries its account hash and its amount; a plain request carries neither, and has the faucet's amount. */
-function ticketOf(r: Row): Ticket {
+/** A builder grant carries its account hash and its amount; a plain request carries neither, and has the faucet's amount, unless its row says another (a Quantum Safe account's). */
+function ticketOf(r: Row, amountWei: bigint): Ticket {
   return {
-    ...(r.builder_account ? { account: r.builder_account.toString("hex"), amount: r.amount } : {}),
+    ...(r.builder_account ? { account: r.builder_account.toString("hex"), amount: r.amount } : r.amount !== amountWei.toString() ? { amount: r.amount } : {}),
     id: idOf(r.ticket), to: "0x" + r.address.toString("hex"), ip: r.client_key.length ? r.client_key.toString("hex") : null, at: r.requested_at.getTime(),
     status: r.state as TicketStatus, hash: hexOf(r.tx_hash, true), block: r.final_block === null ? null : Number(r.final_block), reason: r.reason, tries: r.tries,
     // The column keeps the payout's nonce for good; the ticket carries it only while the batch is signed and not yet sent.
     nonce: r.nonce === null || (r.state !== "queued" && r.signed_raw === null) ? null : Number(r.nonce), raw: hexOf(r.signed_raw, true), sentNonce: r.sent_nonce === null ? null : Number(r.sent_nonce), watch: r.watching,
     batch: r.batch_id === null ? null : Number(r.batch_id),
     ...(r.asn !== null ? { asn: Number(r.asn) } : {}),
+    ...(r.gas !== null ? { gas: r.gas } : {}),
   };
 }
 
@@ -169,8 +170,8 @@ function ticketOf(r: Row): Ticket {
 const signature = (t: Ticket): string => JSON.stringify([t.status, t.hash ?? null, t.block ?? null, t.reason ?? null, t.tries, t.nonce ?? null, t.raw ?? null, t.sentNonce ?? null, t.watch === true, t.batch ?? null]);
 
 const INSERT = `
-  insert into faucet_requests (ticket, address, client_key, amount, state, reason, batch_id, nonce, tx_hash, signed_raw, counts, requested_at, sent_at, final_at, final_block, tries, sent_nonce, watching, builder_account, asn, updated_at)
-  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, case when $5 in ('sent', 'final') then $13::timestamptz end, case when $5 = 'final' then $13::timestamptz end, $14, $15, $16, $17, $18, $19, now())
+  insert into faucet_requests (ticket, address, client_key, amount, state, reason, batch_id, nonce, tx_hash, signed_raw, counts, requested_at, sent_at, final_at, final_block, tries, sent_nonce, watching, builder_account, asn, gas, updated_at)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, case when $5 in ('sent', 'final') then $13::timestamptz end, case when $5 = 'final' then $13::timestamptz end, $14, $15, $16, $17, $18, $19, $20, now())
   on conflict (ticket) do`;
 /**
  * A row only moves forward: queued, then sent, then final or failed. An instance that lost the lead may still be writing what it knew when it lost it, and
@@ -197,7 +198,7 @@ export function databaseFaucetStore(pool: Pool, amountWei: bigint, now: () => nu
   async function put(c: PoolClient, t: Ticket, keepExisting = false): Promise<[string, string, boolean]> {
     const done = await c.query(INSERT + (keepExisting ? " nothing" : UPDATE), [
       uuidOf(t.id), bytes(t.to), bytes(t.ip) ?? Buffer.alloc(0), (t.amount ?? amountWei.toString()), t.status, t.reason, t.batch ?? null, t.nonce ?? t.sentNonce ?? null, bytes(t.hash), bytes(t.raw),
-      t.status !== "failed", new Date(t.at), new Date(now()), t.status === "final" ? t.block : null, t.tries, t.sentNonce ?? null, t.watch === true, bytes(t.account), t.asn ?? null,
+      t.status !== "failed", new Date(t.at), new Date(now()), t.status === "final" ? t.block : null, t.tries, t.sentNonce ?? null, t.watch === true, bytes(t.account), t.asn ?? null, t.gas ?? null,
     ]);
     return [t.id, signature(t), (done.rowCount ?? 0) > 0];
   }
@@ -229,7 +230,7 @@ export function databaseFaucetStore(pool: Pool, amountWei: bigint, now: () => nu
           order by requested_at, nonce nulls last, ticket`,
         [w.max],
       );
-      const tickets = rows.map(ticketOf);
+      const tickets = rows.map((r) => ticketOf(r, amountWei));
       for (const t of tickets) written.set(t.id, signature(t));
       cursor = rows.reduce<Date | null>((m, r) => (m === null || r.updated_at > m ? r.updated_at : m), null) ?? (await pool.query<{ now: Date }>("select now() as now")).rows[0]!.now;
       // The limits are what the requests that count say, inside their windows.
@@ -305,7 +306,7 @@ export function databaseFaucetStore(pool: Pool, amountWei: bigint, now: () => nu
         [cursor ?? new Date(0), late],
       );
       for (const r of rows) if (cursor === null || r.updated_at > cursor) cursor = r.updated_at;
-      const fresh = rows.map(ticketOf).filter((t) => written.get(t.id) !== signature(t));
+      const fresh = rows.map((r) => ticketOf(r, amountWei)).filter((t) => written.get(t.id) !== signature(t));
       for (const t of fresh) written.set(t.id, signature(t));
       return fresh;
     },
@@ -314,18 +315,18 @@ export function databaseFaucetStore(pool: Pool, amountWei: bigint, now: () => nu
       const { rows } = await pool.query<Row>(`select ${COLUMNS} from faucet_requests where ticket = $1`, [uuidOf(id)]);
       if (!rows[0]) return null;
       // A found row is only shown, never held, so it is not marked as written: the leader's catch-up must still see it.
-      return ticketOf(rows[0]);
+      return ticketOf(rows[0], amountWei);
     },
     async queued() {
       const { rows } = await pool.query<Row>(`select ${COLUMNS} from faucet_requests where state = 'queued' order by requested_at, ticket`);
-      return rows.map(ticketOf);
+      return rows.map((r) => ticketOf(r, amountWei));
     },
     async unsettled(known) {
       const { rows } = await pool.query<Row>(
         `select ${COLUMNS} from faucet_requests where state in ('queued', 'sent') or ticket = any($1::uuid[]) order by requested_at, nonce nulls last, ticket`,
         [known.filter((id) => /^[0-9a-f]{24}$/.test(id)).map(uuidOf)],
       );
-      const tickets = rows.map(ticketOf);
+      const tickets = rows.map((r) => ticketOf(r, amountWei));
       for (const t of tickets) written.set(t.id, signature(t));
       return tickets;
     },

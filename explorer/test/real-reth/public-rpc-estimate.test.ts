@@ -10,14 +10,19 @@
  *   3. A block holds a call again. The estimate through the public RPC (no block) includes the write, and a call in the next block that has exactly that gas succeeds: status 1.
  *
  * It also checks that reth takes the block overrides of an estimate at all, since the public RPC relies on that.
+ *
+ * And the faucet's payout to an address that holds code: a Quantum Safe account's real code (the 83 bytes on Ostia TestNet, estimate-fixture.ts) is in the genesis. A plain 21,000-gas transfer to it fails
+ * (status 0); the faucet, which signs the payout with reth's estimate for the transfer, is paid in a built block with status 1, and the account's balance grows by the amount.
  */
 import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { keccak256, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it } from "vitest";
+import { createFaucet } from "../../server/faucet.ts";
 import { createPublicRpc } from "../../server/public-rpc.ts";
-import { CONTRACT } from "./estimate-fixture.ts";
+import { createReth } from "../../server/reth.ts";
+import { ACCOUNT, ACCOUNT_CODE, CONTRACT } from "./estimate-fixture.ts";
 
 const HTTP = process.env.EXPLORER_TEST_EST_HTTP ?? "";
 const ZERO32 = "0x" + "00".repeat(32), ZERO20 = "0x" + "00".repeat(20);
@@ -116,5 +121,42 @@ describe.skipIf(!HTTP)("the public RPC's estimate, on a real reth", () => {
     const [done] = await block([await call(exact)]);
     expect(done!.status, "the estimate in the next block's context").toBe("0x1");
     expect(BigInt(done!.gasUsed)).toBeLessThanOrEqual(exact);
+  });
+
+  describe("the faucet's payout to a Quantum Safe account's real code", () => {
+    const COIN = 10n ** 18n;
+    const faucetKey = () => `0x${readFileSync(process.env.EXPLORER_TEST_EST_FAUCET_KEY ?? "", "utf8").trim()}` as Hex;
+    const balanceOf = async (a: string) => BigInt(await post(HTTP, "eth_getBalance", [a, "latest"]));
+
+    it("the account holds the code that the public TestNet's account holds", async () => {
+      expect(await post(HTTP, "eth_getCode", [ACCOUNT, "latest"])).toBe(ACCOUNT_CODE);
+    });
+
+    it("a plain 21,000-gas transfer to it fails: the code runs, and 21,000 gas does not cover it", async () => {
+      const chainId = Number(BigInt(await post(HTTP, "eth_chainId", [])));
+      const raw = await caller().signTransaction({ type: "eip1559", chainId, nonce: nonce++, to: ACCOUNT as Hex, value: 1n, gas: 21_000n, maxFeePerGas: 10n ** 10n, maxPriorityFeePerGas: 10n ** 9n });
+      const [receipt] = await block([raw]);
+      expect(receipt!.status).toBe("0x0");
+    });
+
+    it("the faucet pays it: status 1 in the built block, and the balance grew by the amount", async () => {
+      const sent: Hex[] = [];
+      const real = createReth(HTTP, 30_000);
+      const reth = { ...real, sendRaw: async (raw: string) => { sent.push(raw as Hex); return keccak256(raw as Hex); } };
+      const faucet = createFaucet({
+        key: faucetKey(), chainId: Number(BigInt(await post(HTTP, "eth_chainId", []))), amountWei: COIN, perAddressSeconds: 86400, perIpSeconds: 600, maxPerHour: 100, batch: 10, queueMax: 100,
+        stateFile: null, captcha: null, reth,
+      });
+      await faucet.ready();
+      const before = await balanceOf(ACCOUNT);
+      const answer = await faucet.request(ACCOUNT, { ip: "203.0.113.7" });
+      expect(answer.status).toBe(202);
+      await faucet.process();
+      expect(sent).toHaveLength(1);
+      const [receipt] = await block(sent);
+      expect(receipt!.status).toBe("0x1");
+      expect(await balanceOf(ACCOUNT)).toBe(before + COIN);
+      await faucet.close();
+    });
   });
 });

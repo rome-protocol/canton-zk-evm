@@ -537,3 +537,23 @@ describe("the buy worker's status file", () => {
     expect(load({ PAID_PATH_FILE: "/run/explorer/buy/buy-status.json" }).paidPathFile).toBe("/run/explorer/buy/buy-status.json");
   });
 });
+
+describe("FAUCET_QUANTUM_AMOUNT", () => {
+  const withDb = { EXPLORER_DATABASE_URL: "postgres://u@h/d" };
+  it("is off, with no amount at all, when it is not set or is empty", () => {
+    expect(load(withDb).faucet.quantumAmountWei).toBeUndefined();
+    expect(load({ ...withDb, FAUCET_QUANTUM_AMOUNT: "" }).faucet.quantumAmountWei).toBeUndefined();
+    expect(load().faucet.quantumAmountWei).toBeUndefined();
+  });
+  it("is a number of coins, as the builder amount is", () => {
+    expect(load({ ...withDb, FAUCET_QUANTUM_AMOUNT: "5" }).faucet.quantumAmountWei).toBe(5n * 10n ** 18n);
+    expect(load({ ...withDb, FAUCET_QUANTUM_AMOUNT: "2.5" }).faucet.quantumAmountWei).toBe(25n * 10n ** 17n);
+    for (const bad of ["lots", "0", "-1"]) expect(() => load({ ...withDb, FAUCET_QUANTUM_AMOUNT: bad })).toThrow(/FAUCET_QUANTUM_AMOUNT/);
+  });
+  it("stops the server, naming it, when there is no database or the Quantum Safe page is off, and starts with both", () => {
+    expect(() => load({ FAUCET_QUANTUM_AMOUNT: "5" })).toThrow(ConfigError);
+    expect(() => load({ FAUCET_QUANTUM_AMOUNT: "5" })).toThrow(/FAUCET_QUANTUM_AMOUNT.*database/);
+    expect(() => load({ ...withDb, FAUCET_QUANTUM_AMOUNT: "5", EXPLORER_QUANTUM: "0" })).toThrow(/FAUCET_QUANTUM_AMOUNT.*Quantum Safe/);
+    expect(load({ ...withDb, FAUCET_QUANTUM_AMOUNT: "5" }).faucet.quantumAmountWei).toBe(5n * 10n ** 18n);
+  });
+});
