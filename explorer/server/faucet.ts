@@ -51,7 +51,7 @@ export interface FaucetOptions {
   clientKeyHash?: (clientKey: string) => string;
   /** The builder grant (a GitHub account gets a larger amount), or null/absent for none. */
   builder?: BuilderOptions | null;
-  /** A plain request whose address is a Quantum Safe account (made and indexed) gets `amountWei` instead of `amountWei` above; every other rule of a plain request applies. Null or absent: off. */
+  /** A plain request whose address is a Quantum Safe account (made and indexed) gets its own `amountWei` instead of the faucet's; every other rule of a plain request applies. Null or absent: off. */
   quantum?: { amountWei: bigint; accounts: Pick<QuantumRest, "accountsAmong"> } | null;
   /**
    * The page pass (FAUCET_PAGE_PASS=1): the Faucet page is given a one-time pass when it opens (`pagePass()`), hands it to the human check's widget as its cData and sends it with the claim. A plain request
@@ -960,7 +960,7 @@ export function createFaucet(o: FaucetOptions): Faucet {
       const refused = await human(caller.captcha as string, caller.ip, caller.pagePass);
       if (refused) return counted(refused);
     }
-    // A Quantum Safe account's plain request is paid the quantum amount. Asked here, after the checks that turn requests away and before the balance is read, so a refused request makes no lookup.
+    // A Quantum Safe account's plain request is paid the quantum amount. Asked here, after the checks that turn requests away and before the balance is read, so a request that the first checks refuse makes no lookup.
     let quantumAmount: bigint | undefined;
     if (grantee === undefined && quantum) {
       try {

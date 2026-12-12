@@ -4,6 +4,7 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { checkRequired, makeDatabase, TEST_URL, type TestDatabase } from "./db/testing.ts";
 import { ensurePartitions } from "./db/partitions.ts";
 import { createFaucet, type Faucet, type FaucetAnswer, type FaucetOptions } from "./faucet.ts";
+import type { BuilderOptions } from "./faucet-builder.ts";
 import { clientHasher, databaseFaucetStore } from "./faucet-store.ts";
 import type { Leader } from "./leader.ts";
 import { createQuantumRest } from "./rest/quantum-rest.ts";
@@ -11,7 +12,7 @@ import { createQuantumRest } from "./rest/quantum-rest.ts";
 checkRequired();
 
 const COIN = 10n ** 18n;
-const QUANTUM = 5n * COIN;
+const QUANTUM = 5n * COIN, BUILDER = 100n * COIN;
 const KEY = generatePrivateKey();
 const FAUCET = privateKeyToAccount(KEY).address.toLowerCase();
 const addr = (n: number) => "0x" + n.toString(16).padStart(40, "0");
@@ -67,7 +68,7 @@ async function faucet(over: Partial<FaucetOptions> = {}): Promise<Faucet> {
 }
 
 const paid = (): { to: string | null | undefined; value: bigint | undefined }[] => raws.map((r) => { const t = parseTransaction(r as Hex); return { to: t.to, value: t.value }; });
-const tickets = async (): Promise<Map<string, { amount?: string | null }>> => {
+const tickets = async (): Promise<Map<string, { amount?: string | null; account?: string | null }>> => {
   const state = await databaseFaucetStore(db!.pool, COIN, () => clock.now).load({ now: clock.now, addressMs: DAY * 1000, ipMs: 600_000, max: 100 });
   return new Map(state.tickets.map((t) => [t.to, t]));
 };
@@ -95,14 +96,16 @@ describe.skipIf(!TEST_URL)("the faucet's quantum amount", () => {
     expect(lookups).toBe(1);
   });
 
-  it("pays an address with no account, and a plain address, the plain amount, and their tickets carry no amount of their own", async () => {
+  it("pays an address with no account, and a plain address, the plain amount, and their tickets carry no amount of their own, in the run that pays a made account the quantum amount", async () => {
     const f = await faucet();
-    const a = await f.request(addr(10), { ip: "1.1.1.1" }), b = await f.request(addr(11), { ip: "1.1.1.2" });
+    const a = await f.request(addr(10), { ip: "1.1.1.1" }), b = await f.request(addr(11), { ip: "1.1.1.2" }), c = await f.request(addr(1), { ip: "1.1.1.3" });
     expect(a).toMatchObject({ status: 202, body: { amount: COIN.toString() } });
     expect(b).toMatchObject({ status: 202, body: { amount: COIN.toString() } });
+    expect(c).toMatchObject({ status: 202, body: { amount: QUANTUM.toString() } });
     await f.process();
-    expect(paid()).toEqual([{ to: addr(10), value: COIN }, { to: addr(11), value: COIN }]);
-    expect([...(await tickets()).values()].map((t) => t.amount)).toEqual([undefined, undefined]);
+    expect(paid()).toEqual([{ to: addr(10), value: COIN }, { to: addr(11), value: COIN }, { to: addr(1), value: QUANTUM }]);
+    await f.flush();
+    expect([...(await tickets()).values()].map((t) => t.amount)).toEqual([undefined, undefined, QUANTUM.toString()]);
   });
 
   it("keeps the amount of a quantum ticket in its row, and of nothing else", async () => {
@@ -119,7 +122,8 @@ describe.skipIf(!TEST_URL)("the faucet's quantum amount", () => {
     it("once per address: also after a transfer the indexer wrote, and a second request later", async () => {
       const f = await faucet({ oncePerAddress: true });
       const q1 = await f.request(addr(1), { ip: "1.1.1.1" }), p1 = await f.request(addr(10), { ip: "1.1.1.2" });
-      expect([q1.status, p1.status]).toEqual([202, 202]);
+      expect(q1).toMatchObject({ status: 202, body: { amount: QUANTUM.toString() } });
+      expect(p1).toMatchObject({ status: 202, body: { amount: COIN.toString() } });
       lookups = 0;
       const q2 = await f.request(addr(1), { ip: "2.2.2.1" }), p2 = await f.request(addr(10), { ip: "2.2.2.2" });
       expect(q2).toEqual(p2);
@@ -138,7 +142,9 @@ describe.skipIf(!TEST_URL)("the faucet's quantum amount", () => {
 
     it("the window of an address, when once-per-address is off", async () => {
       const f = await faucet();
-      await f.request(addr(1), { ip: "1.1.1.1" }); await f.request(addr(10), { ip: "1.1.1.2" });
+      const q0 = await f.request(addr(1), { ip: "1.1.1.1" });
+      expect(q0).toMatchObject({ status: 202, body: { amount: QUANTUM.toString() } });
+      await f.request(addr(10), { ip: "1.1.1.2" });
       lookups = 0;
       const q = await f.request(addr(1), { ip: "2.2.2.1" }), p = await f.request(addr(10), { ip: "2.2.2.2" });
       expect(q).toEqual(p);
@@ -148,7 +154,7 @@ describe.skipIf(!TEST_URL)("the faucet's quantum amount", () => {
 
     it("per client address, whichever of the two asked first", async () => {
       const f = await faucet();
-      expect((await f.request(addr(1), { ip: "1.1.1.1" })).status).toBe(202);
+      expect(await f.request(addr(1), { ip: "1.1.1.1" })).toMatchObject({ status: 202, body: { amount: QUANTUM.toString() } });
       const afterQuantum = await f.request(addr(10), { ip: "1.1.1.1" });
       expect((await f.request(addr(11), { ip: "2.2.2.2" })).status).toBe(202);
       lookups = 0;
@@ -160,7 +166,7 @@ describe.skipIf(!TEST_URL)("the faucet's quantum amount", () => {
 
     it("the hourly cap: a quantum request uses it up, and one over it is refused without a look", async () => {
       const f = await faucet({ maxPerHour: 1 });
-      expect((await f.request(addr(1), { ip: "1.1.1.1" })).status).toBe(202);
+      expect(await f.request(addr(1), { ip: "1.1.1.1" })).toMatchObject({ status: 202, body: { amount: QUANTUM.toString() } });
       const afterQuantum = await f.request(addr(10), { ip: "2.2.2.2" });
       expect(afterQuantum).toMatchObject({ status: 429, body: { reason: "hour" } });
       clock.now += 3600_000;
@@ -187,18 +193,19 @@ describe.skipIf(!TEST_URL)("the faucet's quantum amount", () => {
     });
   });
 
-  it("pays the quantum amount after a restart on the same tables, when the leader takes another instance's request, and through find()", async () => {
+  it("pays the quantum amount when the leader takes another instance's request from the database, and shows it through find()", async () => {
+    // The leader and an instance that will only be asked for a ticket are both running before the request is made, so neither read it at its start.
+    const lead = await faucet();
+    const other = await faucet({ leader: follower });
     const first = await faucet({ leader: follower });
     const a = await first.request(addr(1), { ip: "1.1.1.1" });
     const id = idOf(a);
     await first.flush();
-    // Another instance that leads, started before the request was made, takes it from the database.
-    const lead = await faucet();
+    expect(lead.ticket(id)).toBeNull();
     await lead.process();
     expect(paid()).toEqual([{ to: addr(1), value: QUANTUM }]);
     expect(lead.ticket(id)).toMatchObject({ amount: QUANTUM.toString() });
-    // An instance that has never held it shows it from the database.
-    const other = await faucet({ leader: follower });
+    expect(other.ticket(id)).toBeNull();
     expect(await other.find(id)).toMatchObject({ amount: QUANTUM.toString() });
   });
 
@@ -210,6 +217,30 @@ describe.skipIf(!TEST_URL)("the faucet's quantum amount", () => {
     expect(second.ticket(idOf(a))).toMatchObject({ amount: QUANTUM.toString(), status: "queued" });
     await second.process();
     expect(paid()).toEqual([{ to: addr(2), value: QUANTUM }]);
+  });
+
+  it("pays a builder grant to a made Quantum Safe account the builder amount, as a builder ticket, and makes no lookup", async () => {
+    const bearer = "access_" + "token";
+    const github: typeof fetch = async (url) => {
+      const u = String(url);
+      if (u === "https://github.com/login/oauth/access_token") return Response.json({ [bearer]: "tok" });
+      if (u === "https://api.github.com/user") return Response.json({ id: 77, created_at: new Date(clock.now - 90 * DAY * 1000).toISOString() });
+      throw new Error(`the fake GitHub was asked for ${u}`);
+    };
+    const options: BuilderOptions = {
+      clientId: "Iv1.testclient", clientSecret: "s3cret-" + Math.random().toString(36).slice(2), redirectUrl: "https://explorer.example.org/api/faucet/github/callback",
+      key: Buffer.alloc(32, 7), amountWei: BUILDER, perAccountSeconds: 7 * DAY, minAccountAgeDays: 30, maxPerDay: 200,
+    };
+    const f = await faucet({ builder: options, fetch: github });
+    const start = f.builderStart(addr(3), "1.1.1.1")!;
+    const state = new URL(start.location).searchParams.get("state")!;
+    await f.builderCallback(new URLSearchParams({ code: "c", state }), "1.1.1.1", start.setCookie!.split(";")[0]);
+    expect(f.queued()).toBe(1);
+    await f.process();
+    expect(paid()).toEqual([{ to: addr(3), value: BUILDER }]);
+    await f.flush();
+    expect((await tickets()).get(addr(3))).toMatchObject({ amount: BUILDER.toString(), account: expect.any(String) });
+    expect(lookups).toBe(0);
   });
 
   it("shows the quantum amount in its settings when it is set, and no key when it is not", async () => {
