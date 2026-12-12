@@ -377,7 +377,7 @@ pub fn mldsa65_checked(prefix: &[u8], answer: u8) -> Vec<u8> {
 
 /// The first valid ML-DSA-65 input of the vectors, and its answer.
 pub fn mldsa65_vector() -> (Vec<u8>, u8) {
-    let vectors: serde_json::Value = serde_json::from_str(include_str!("../../guest/mldsa/vectors/mldsa.json")).unwrap();
+    let vectors: serde_json::Value = serde_json::from_str(include_str!("../../../guest/mldsa/vectors/mldsa.json")).unwrap();
     let unhex = |s: &str| (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect::<Vec<u8>>();
     vectors["vectors"]
         .as_array()
