@@ -9,7 +9,7 @@ import { T, V1 } from "../test/ml-dsa.ts";
 interface Vector { address: string; name: string; input: string; output: string; gas?: number }
 const FILE = JSON.parse(readFileSync(new URL("../test/fixtures/precompile-vectors.json", import.meta.url), "utf8")) as { vectors: Vector[] };
 const vectors = FILE.vectors;
-// The known-answer vectors are the 12-07 measurements, so they are held at a head before the release time T; the rest is read at T, when ML-DSA-87 exists.
+// The prices are read at T, when ML-DSA-87 exists; BEFORE is the set served before it. The known-answer vectors cover the set served at T.
 const BEFORE = mlDsaAt(V1, T - 1), AFTER = mlDsaAt(V1, T);
 const bytes = (h: string) => Buffer.from(h.slice(2), "hex");
 const word = (n: bigint) => "0x" + n.toString(16).padStart(64, "0");
@@ -67,7 +67,7 @@ describe("the precompiles the node serves", () => {
 
 describe("the known-answer vectors (test/fixtures/precompile-vectors.json)", () => {
   it("hold at least one for every precompile the node serves, and none for another address", () => {
-    const served = new Set(precompilesFor(BEFORE).map((p) => BigInt(p.address)));
+    const served = new Set(precompilesFor(AFTER).map((p) => BigInt(p.address)));
     for (const a of served) expect(vectors.some((v) => BigInt(v.address) === a), `a vector for ${a.toString(16)}`).toBe(true);
     for (const v of vectors) expect(served.has(BigInt(v.address)), v.name).toBe(true);
   });
@@ -101,11 +101,11 @@ describe("the known-answer vectors (test/fixtures/precompile-vectors.json)", () 
     expect(e.output).toBe("0x000000000000000000000000" + rec.slice(2).toLowerCase());
   });
 
-  it("have the ML-DSA gas of the formula: the base, and 42 for each 32-byte word of the message after the key and the signature", () => {
-    for (const [addr, key, sig, base] of [[0x12, 1312, 2420, 39168], [0x13, 1952, 3309, 65720]] as const) {
+  it("have the ML-DSA gas of the formula: the base, and the per-word price for each 32-byte word of the message after the key and the signature (0x12 and 0x13 as measured on 12-07, 0x14 at the release price)", () => {
+    for (const [addr, key, sig, base, perWord] of [[0x12, 1312, 2420, 39168, 42], [0x13, 1952, 3309, 65720, 42], [0x14, 2592, 4627, 56743, 6]] as const) {
       for (const v of of(addr)) {
         const message = bytes(v.input).length - key - sig;
-        expect(v.gas, v.name).toBe(base + 42 * Math.ceil(message / 32));
+        expect(v.gas, v.name).toBe(base + perWord * Math.ceil(message / 32));
       }
       expect(of(addr).map((v) => v.output)).toEqual([word(1n), word(0n)]);
     }
