@@ -278,6 +278,17 @@ describe("the wallet", () => {
   });
 });
 
+describe("a wallet that does not sign", () => {
+  it("shows that it did not sign and sends no claim when the wallet answers personal_sign with something other than a signature", async () => {
+    wallet(ADDRESS, { sign: async () => null });
+    const client = fake();
+    const user = await open(client);
+    await ask(user);
+    expect(await screen.findByRole("alert")).toHaveTextContent("The wallet did not sign.");
+    expect(client.claim).not.toHaveBeenCalled();
+  });
+});
+
 describe("when the faucet is off", () => {
   it("says so and offers no form", async () => {
     await open(fake({ info: info({ on: false, address: null, balance: null }) }));

@@ -258,14 +258,19 @@ describe("a regular claim", () => {
   it("refuses a signature of another key, a malformed one, and one for another address's message", async () => {
     const f = await faucet();
     const who = person(), other = person();
-    const message = messageOf(f, who.address);
-    const good = await who.signMessage({ message });
-    const flipped = good.slice(0, 10) + (good[10] === "a" ? "b" : "a") + good.slice(11);
     const others = await other.signMessage({ message: messageOf(f, other.address) });
-    const forged = [await other.signMessage({ message }), "0x" + "00".repeat(65), "0x" + "11".repeat(64), good.slice(0, -2), flipped, others];
-    for (const signature of forged) {
+    const refused: ((m: string) => Promise<string>)[] = [
+      (m) => other.signMessage({ message: m }),
+      async () => "0x" + "00".repeat(65),
+      async () => "0x" + "11".repeat(64),
+      async (m) => (await who.signMessage({ message: m })).slice(0, -2),
+      async (m) => { const good = await who.signMessage({ message: m }); return good.slice(0, 10) + (good[10] === "a" ? "b" : "a") + good.slice(11); },
+      async () => others,
+    ];
+    for (const make of refused) {
       const m = messageOf(f, who.address);
-      expect(await f.claim({ message: signature === good ? message : m, signature }, { ip: nextIp() }), signature).toEqual({ status: 403, body: { error: SIGNATURE_WORDS, reason: "signature" } });
+      const signature = await make(m);
+      expect(await f.claim({ message: m, signature }, { ip: nextIp() }), signature).toEqual({ status: 403, body: { error: SIGNATURE_WORDS, reason: "signature" } });
     }
     expect(f.queued()).toBe(0);
     // The signature of an EOA key over the message of a Quantum Safe account is no proof either.
@@ -318,6 +323,16 @@ describe("a quantum claim", () => {
     }
     expect(f.queued()).toBe(0);
     expect(calls).toHaveLength(answers.length);
+  });
+
+  it("is refused as a signature, with no call to reth, when the signature is not hex, has an odd length, has no 0x, or is empty", async () => {
+    const f = await faucet();
+    const good = quantumBody(f).signature;
+    for (const signature of ["0x" + "zz".repeat(3329), good.slice(0, -1), good.slice(2), "", "0x"]) {
+      expect(await f.claim({ message: messageOf(f, MADE, "quantum"), signature }, { ip: nextIp() }), signature.slice(0, 8)).toEqual({ status: 403, body: { error: SIGNATURE_WORDS, reason: "signature" } });
+    }
+    expect(calls).toEqual([]);
+    expect(f.queued()).toBe(0);
   });
 
   it("is refused as a signature, with no call to reth, for an address that is not a Quantum Safe account", async () => {
