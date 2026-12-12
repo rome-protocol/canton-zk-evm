@@ -101,6 +101,15 @@ class Blocks(Checked, tb.Case):
         (built,) = self.lines(s, "built")
         self.assertEqual(built["put_back_retries"], 1)
 
+    def test_a_failure_after_the_send_again_does_not_list_the_transaction_sent_again_as_lost(self):
+        ts, plan = self.three()
+        s = self.checked(self.setup({t["from"]: [t] for t in ts}, prover_fails=True), plan)
+        s.reth.node_after_move_back = b.SEND_AGAIN
+        with self.assertRaises(b.BuilderError) as raised:
+            self.block(s)
+        self.assertIn(ts[2]["hash"], self.in_pool(s))
+        self.assertNotIn(ts[2]["hash"], {x["transaction"] for x in getattr(raised.exception, "lost_transactions", [])})
+
     def test_a_transaction_the_node_still_refuses_is_lost_with_its_answer_after_one_more_send(self):
         ts, plan = self.three()
         s = self.checked(self.setup({t["from"]: [t] for t in ts}), plan)
