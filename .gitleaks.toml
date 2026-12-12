@@ -49,6 +49,13 @@ regexTarget = "match"
 regexes = ['''^key":"[0-9a-f]{64}"$''']
 
 [[allowlists]]
+description = "The direct-signing account's address vectors: each entry's public ML-DSA key and its keccak256 hash (the line holds only that hex value), not secrets. Only that file and lines of exactly that shape are allowed"
+condition = "AND"
+paths = ['''accounts/test/vectors/direct-account\.json''']
+regexTarget = "line"
+regexes = ['''^\s*"(publicKey|keyHash)": "0x[0-9a-f]+",$''']
+
+[[allowlists]]
 description = "A parameter id in a test of EELS that the port's patch shows (`eoa_key`, in a line of EELS's own source): the generic key rule takes it as a keyword and the text after it as the value, not a secret. Only that file and that exact match are allowed"
 condition = "AND"
 paths = ['''tests/frames/eels/patches/0004-tests\.patch''']
