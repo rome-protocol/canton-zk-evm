@@ -146,6 +146,7 @@ class FakeReth:
         self.bad_log_data = None   # bytes to put in place of the first log's data
         self.head = HEAD_HASH   # the block reth's head is at: a forkchoice that fails leaves it where it was
         self.refuse_resend = False   # eth_sendRawTransaction answers an error for every transaction
+        self.node_after_move_back = None   # the node's sentence: eth_sendRawTransaction answers it (code -32603) while the head's number is below the highest block reth knows, as the node's validator does after a silent move back
         self.crash_on_send = False   # the first eth_sendRawTransaction breaks the WebSocket handler (close code 1011), as a dropped connection would
         self.no_state_for_genesis = False   # a persistent reth cannot move back to the genesis block once a block is built: the forkchoice to it is an error
         self.enforce_nonces = False   # a transaction whose nonce is not its sender's next one (counting every block back from the parent) is left out with its sender's later ones, as reth's skip-invalid does
@@ -220,6 +221,8 @@ class FakeReth:
             raise RuntimeError("the connection broke")
         if self.refuse_resend:
             raise RpcError("refused")
+        if self.node_after_move_back and self.blocks[self.head]["number"] < max(x["number"] for x in self.blocks.values()):
+            raise RpcError(self.node_after_move_back, code=-32603)
         if hash_ in self.chain_txs():   # in any block on the head's chain: the head's state has the transaction, so the nonce is used
             raise RpcError("nonce too low")
         if any(t["hash"] == hash_ for ts in self.pool.values() for t in ts):
