@@ -77,6 +77,7 @@ async function faucet(over: Over = {}): Promise<Faucet> {
       baseFeePerGas: "0x7", miner: "0x" + "00".repeat(20), stateRoot: "0x" + "ef".repeat(32), transactions: [],
     }),
     eth_gasPrice: "0x3b9aca07",
+    eth_getCode: "0x",
     eth_maxPriorityFeePerGas: "0x3b9aca00",
     eth_getBalance: () => "0x" + state.balance.toString(16),
     eth_getTransactionByHash: (p: unknown[]) => {

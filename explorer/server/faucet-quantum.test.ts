@@ -13,6 +13,8 @@ checkRequired();
 
 const COIN = 10n ** 18n;
 const QUANTUM = 5n * COIN, BUILDER = 100n * COIN;
+/** What a transfer to a made account takes on the chain (eth_estimateGas on the public TestNet for the real factory account). */
+const NEEDS = 21202n;
 const KEY = generatePrivateKey();
 const FAUCET = privateKeyToAccount(KEY).address.toLowerCase();
 const addr = (n: number) => "0x" + n.toString(16).padStart(40, "0");
@@ -46,7 +48,9 @@ afterEach(async () => { vi.restoreAllMocks(); await db?.drop(); db = undefined; 
 function reth(over: Record<string, unknown> = {}): FaucetOptions["reth"] {
   return {
     balance: async () => 10n ** 24n, nonce: async () => 0, gasPrice: async () => 1n, priorityFee: async () => 1n,
-    sendRaw: async (raw: Hex) => { raws.push(raw); return keccak256(raw); }, transaction: async () => null, ...over,
+    sendRaw: async (raw: Hex) => { raws.push(raw); return keccak256(raw); }, transaction: async () => null,
+    // A made account is a contract (an ERC-1967 proxy), whose receive takes 21,202 gas on the chain; every other address holds no code.
+    code: async (a: string) => (MADE.includes(a) ? "0x6080604052" : "0x"), estimateGas: async () => NEEDS, ...over,
   } as unknown as FaucetOptions["reth"];
 }
 const verifier = (success: boolean): typeof fetch => (async () => new Response(JSON.stringify({ success }))) as typeof fetch;
@@ -94,6 +98,15 @@ describe.skipIf(!TEST_URL)("the faucet's quantum amount", () => {
     expect(paid()).toEqual([{ to: addr(1), value: QUANTUM }]);
     expect(f.ticket(idOf(a))).toMatchObject({ amount: QUANTUM.toString(), status: "sent" });
     expect(lookups).toBe(1);
+  });
+
+  it("signs the payout to a made account with enough gas for its receive: at 21,000 the chain's transfer runs out of gas and the account gets nothing", async () => {
+    const f = await faucet();
+    await f.request(addr(1), { ip: "1.1.1.1" });
+    await f.process();
+    const gas = parseTransaction(raws[0] as Hex).gas!;
+    expect(gas).toBeGreaterThanOrEqual(NEEDS);
+    expect(gas).toBe((NEEDS * 6n) / 5n);
   });
 
   it("pays an address with no account, and a plain address, the plain amount, and their tickets carry no amount of their own, in the run that pays a made account the quantum amount", async () => {

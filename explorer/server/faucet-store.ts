@@ -148,9 +148,9 @@ const hexOf = (b: Buffer | null, prefix: boolean): string | null => (b === null 
 interface Row {
   ticket: string; address: Buffer; client_key: Buffer; state: string; reason: string | null; batch_id: string | null; nonce: string | null; tx_hash: Buffer | null;
   signed_raw: Buffer | null; requested_at: Date; final_block: string | null; tries: number; sent_nonce: string | null; watching: boolean; updated_at: Date;
-  amount: string; builder_account: Buffer | null; asn: string | null;
+  amount: string; builder_account: Buffer | null; asn: string | null; gas: number | null;
 }
-const COLUMNS = "ticket, address, client_key, state, reason, batch_id, nonce, tx_hash, signed_raw, requested_at, final_block, tries, sent_nonce, watching, updated_at, amount, builder_account, asn";
+const COLUMNS = "ticket, address, client_key, state, reason, batch_id, nonce, tx_hash, signed_raw, requested_at, final_block, tries, sent_nonce, watching, updated_at, amount, builder_account, asn, gas";
 
 /** A builder grant carries its account hash and its amount; a plain request carries neither, and has the faucet's amount, unless its row says another (a Quantum Safe account's). */
 function ticketOf(r: Row, amountWei: bigint): Ticket {
@@ -162,6 +162,7 @@ function ticketOf(r: Row, amountWei: bigint): Ticket {
     nonce: r.nonce === null || (r.state !== "queued" && r.signed_raw === null) ? null : Number(r.nonce), raw: hexOf(r.signed_raw, true), sentNonce: r.sent_nonce === null ? null : Number(r.sent_nonce), watch: r.watching,
     batch: r.batch_id === null ? null : Number(r.batch_id),
     ...(r.asn !== null ? { asn: Number(r.asn) } : {}),
+    ...(r.gas !== null ? { gas: r.gas } : {}),
   };
 }
 
@@ -169,8 +170,8 @@ function ticketOf(r: Row, amountWei: bigint): Ticket {
 const signature = (t: Ticket): string => JSON.stringify([t.status, t.hash ?? null, t.block ?? null, t.reason ?? null, t.tries, t.nonce ?? null, t.raw ?? null, t.sentNonce ?? null, t.watch === true, t.batch ?? null]);
 
 const INSERT = `
-  insert into faucet_requests (ticket, address, client_key, amount, state, reason, batch_id, nonce, tx_hash, signed_raw, counts, requested_at, sent_at, final_at, final_block, tries, sent_nonce, watching, builder_account, asn, updated_at)
-  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, case when $5 in ('sent', 'final') then $13::timestamptz end, case when $5 = 'final' then $13::timestamptz end, $14, $15, $16, $17, $18, $19, now())
+  insert into faucet_requests (ticket, address, client_key, amount, state, reason, batch_id, nonce, tx_hash, signed_raw, counts, requested_at, sent_at, final_at, final_block, tries, sent_nonce, watching, builder_account, asn, gas, updated_at)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, case when $5 in ('sent', 'final') then $13::timestamptz end, case when $5 = 'final' then $13::timestamptz end, $14, $15, $16, $17, $18, $19, $20, now())
   on conflict (ticket) do`;
 /**
  * A row only moves forward: queued, then sent, then final or failed. An instance that lost the lead may still be writing what it knew when it lost it, and
@@ -197,7 +198,7 @@ export function databaseFaucetStore(pool: Pool, amountWei: bigint, now: () => nu
   async function put(c: PoolClient, t: Ticket, keepExisting = false): Promise<[string, string, boolean]> {
     const done = await c.query(INSERT + (keepExisting ? " nothing" : UPDATE), [
       uuidOf(t.id), bytes(t.to), bytes(t.ip) ?? Buffer.alloc(0), (t.amount ?? amountWei.toString()), t.status, t.reason, t.batch ?? null, t.nonce ?? t.sentNonce ?? null, bytes(t.hash), bytes(t.raw),
-      t.status !== "failed", new Date(t.at), new Date(now()), t.status === "final" ? t.block : null, t.tries, t.sentNonce ?? null, t.watch === true, bytes(t.account), t.asn ?? null,
+      t.status !== "failed", new Date(t.at), new Date(now()), t.status === "final" ? t.block : null, t.tries, t.sentNonce ?? null, t.watch === true, bytes(t.account), t.asn ?? null, t.gas ?? null,
     ]);
     return [t.id, signature(t), (done.rowCount ?? 0) > 0];
   }

@@ -475,6 +475,7 @@ table faucet_requests
   column updated_at timestamp with time zone not null default now()
   column builder_account bytea
   column asn bigint
+  column gas integer
   constraint faucet_requests_batch_id_fkey FOREIGN KEY (batch_id) REFERENCES faucet_batches(batch_id)
   constraint faucet_requests_pkey PRIMARY KEY (ticket)
   CREATE INDEX faucet_requests_address_requested_at_idx ON public.faucet_requests USING btree (address, requested_at DESC)

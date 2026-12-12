@@ -12,6 +12,10 @@ import type { Tracker } from "./tracker.ts";
 
 /** A plain transfer of the native coin costs exactly this much gas. */
 export const FAUCET_GAS = 21000n;
+/** A payout to a recipient that holds code (a Quantum Safe account is a contract whose receive needs more than a plain transfer) takes its gas from reth's estimate for that transfer, times this fraction. */
+const GAS_MARGIN = { num: 6n, den: 5n };
+/** The most gas reth may estimate for such a payout. A request whose transfer is estimated above it is refused, as when the faucet is empty. */
+export const FAUCET_GAS_CAP = 100_000n;
 
 const ADDRESS = /^0x[0-9a-f]{40}$/;
 
@@ -69,7 +73,7 @@ export interface FaucetOptions {
     /** The action the widget carries, which the check must say. Empty or absent: not checked. */
     action?: string;
   } | null;
-  reth: Pick<Reth, "balance" | "nonce" | "gasPrice" | "priorityFee" | "sendRaw" | "transaction"> & Partial<Pick<Reth, "block" | "rpc" | "balanceAt">>;
+  reth: Pick<Reth, "balance" | "nonce" | "gasPrice" | "priorityFee" | "sendRaw" | "transaction"> & Partial<Pick<Reth, "block" | "rpc" | "balanceAt" | "code" | "estimateGas">>;
   /** Takes each sent transfer, and says where it is. Without one, a ticket never gets past "sent". */
   tracker?: Pick<Tracker, "track" | "state"> & Partial<Pick<Tracker, "admit">>;
   /** How often the worker looks at the queue. */
@@ -206,6 +210,8 @@ export interface Ticket {
   batch?: number | null;
   /** A builder grant: the keyed hash of the GitHub account it was given to (never the account itself), and its amount in wei as a decimal string. A plain request has neither, except that a Quantum Safe account's has its amount. */
   account?: string | null; amount?: string | null;
+  /** The gas the payout is signed with, when it is not 21,000 (the recipient holds code): read at the request, kept with the ticket, so a restart pays the same. 0 when reth could not be asked at the request: the worker asks it when the batch is made, and counts 21,000 until then. */
+  gas?: number | null;
   /** The IPv6 /48 the request came from (hashed like `ip`), for the per-network count. A file keeps it with the ticket; the database does not, so after a restart on the database the count starts empty. */
   net?: string | null;
   /** The AS number the plain request came from, kept with the ticket so the per-network count survives a restart (a file keeps it in the ticket, the database in a column). Null or absent when the address had none or no limit by network is on. */
@@ -603,7 +609,26 @@ export function createFaucet(o: FaucetOptions): Faucet {
     ).finally(() => { viewing = null; }));
   }
   const amountOf = (t: Pick<Ticket, "amount">): bigint => (t.amount ? BigInt(t.amount) : o.amountWei);
-  const cost = (gasPrice: bigint, amount: bigint = o.amountWei) => amount + FAUCET_GAS * gasPrice * 2n;
+  const gasOf = (t: Pick<Ticket, "gas">): bigint => (t.gas ? BigInt(t.gas) : FAUCET_GAS);
+  const cost = (gasPrice: bigint, amount: bigint = o.amountWei, gas: bigint = FAUCET_GAS) => amount + gas * gasPrice * 2n;
+
+  /**
+   * The gas a payout of `amount` to `to` is signed with: exactly 21,000 for a recipient with no code, and for one with code reth's estimate for that transfer
+   * times 6/5 (never under 21,000). "cannot" when the transfer cannot be paid (the estimate is above the cap, or reth says it fails), "down" when reth cannot say.
+   */
+  async function gasFor(to: string, amount: bigint): Promise<bigint | "cannot" | "down"> {
+    if (!o.reth.code || !o.reth.estimateGas) return FAUCET_GAS;
+    try {
+      if ((await o.reth.code(to)) === "0x") return FAUCET_GAS;
+      const estimate = await o.reth.estimateGas(address!, to, amount);
+      if (estimate > FAUCET_GAS_CAP) return "cannot";
+      const gas = (estimate * GAS_MARGIN.num) / GAS_MARGIN.den;
+      return gas > FAUCET_GAS ? gas : FAUCET_GAS;
+    } catch (e) {
+      if (e instanceof RethError && e.answered) return "cannot";
+      return "down";
+    }
+  }
 
   /** The tracker no longer follows this transfer, and reth may still mine it: the faucet follows it by hash from here on. */
   function late(t: Ticket, nonce?: number): void {
@@ -734,11 +759,20 @@ export function createFaucet(o: FaucetOptions): Faucet {
       }
     }
     const maxFeePerGas = gasPrice * 2n;
-    const batch = queue.filter((t) => !t.claiming).slice(0, o.batch);
+    let batch = queue.filter((t) => !t.claiming).slice(0, o.batch);
+    // A request taken while reth could not be asked for its gas (`gas` 0) is asked now. If reth still cannot say, the batch waits for the next pass.
+    for (const t of batch) {
+      if (t.gas !== 0) continue;
+      const found = await gasFor(t.to, amountOf(t));
+      if (found === "down") return;
+      if (found === "cannot") { queue.splice(queue.indexOf(t), 1); fail(t, "The faucet cannot send to this address."); continue; }
+      t.gas = found === FAUCET_GAS ? null : Number(found);
+    }
+    batch = batch.filter((t) => t.status === "queued");
     if (!batch.length) return;
     // As many from the front of the batch as the balance pays for, each at its own amount.
     let afford = 0, left = balance;
-    for (const t of batch) { const c = cost(gasPrice, amountOf(t)); if (left < c) break; left -= c; afford++; }
+    for (const t of batch) { const c = cost(gasPrice, amountOf(t), gasOf(t)); if (left < c) break; left -= c; afford++; }
     // The coins are gone: the requests that cannot be paid are told so, and may ask again once the faucet is filled.
     for (const t of batch.slice(afford)) { queue.splice(queue.indexOf(t), 1); fail(t, "The faucet ran out of coins before this request was sent."); }
     const going = batch.slice(0, afford);
@@ -747,7 +781,7 @@ export function createFaucet(o: FaucetOptions): Faucet {
     try {
       for (const [i, t] of going.entries()) {
         const raw = await account.signTransaction({
-          type: "eip1559", chainId: o.chainId, nonce: nonce + i, to: t.to as Hex, value: amountOf(t), gas: FAUCET_GAS, maxFeePerGas, maxPriorityFeePerGas: tip < maxFeePerGas ? tip : maxFeePerGas,
+          type: "eip1559", chainId: o.chainId, nonce: nonce + i, to: t.to as Hex, value: amountOf(t), gas: gasOf(t), maxFeePerGas, maxPriorityFeePerGas: tip < maxFeePerGas ? tip : maxFeePerGas,
         });
         t.raw = raw; t.hash = keccak256(raw); t.nonce = nonce + i;
       }
@@ -928,8 +962,8 @@ export function createFaucet(o: FaucetOptions): Faucet {
   /** What the queued and the open requests will take, each at its own amount. */
   const owed = (gasPrice: bigint): bigint => {
     let sum = 0n;
-    for (const t of queue) sum += cost(gasPrice, amountOf(t));
-    for (const t of open) sum += cost(gasPrice, amountOf(t));
+    for (const t of queue) sum += cost(gasPrice, amountOf(t), gasOf(t));
+    for (const t of open) sum += cost(gasPrice, amountOf(t), gasOf(t));
     return sum;
   };
 
@@ -970,14 +1004,19 @@ export function createFaucet(o: FaucetOptions): Faucet {
         return answer(503, "The faucet cannot read its database right now, so this request was turned away, not lost: nothing was taken from you. Try again in a moment.", { "Retry-After": "5" });
       }
     }
+    const amount = grantee !== undefined ? builder!.amountWei : quantumAmount ?? o.amountWei;
+    // The gas the payout needs, from the chain, for a recipient that holds code. Asked after the checks that turn requests away, like the account lookup.
+    const found = await gasFor(to, amount);
+    if (found === "cannot") return answer(503, "The faucet cannot send to this address.");
+    // While reth cannot be reached the request is kept, as it is for the balance: its gas is read when its batch is made.
+    const gas = found === "down" ? FAUCET_GAS : found;
     const seen = await chain();
     // Time has passed while the check and the balance were read: the limits are looked at again, and nothing awaits between that look and the ticket.
     const t = now();
     const late = limited(to, ip, t, grantee, net, asn);
     if (late) return counted(late);
-    const amount = grantee !== undefined ? builder!.amountWei : quantumAmount ?? o.amountWei;
-    if (seen && seen.balance < owed(seen.gasPrice) + cost(seen.gasPrice, amount)) return answer(503, "The faucet is empty.", undefined, "empty");
-    const ticket: Ticket = { id: randomBytes(12).toString("hex"), to, ip: ip ?? null, at: t, status: "queued", hash: null, block: null, reason: null, tries: 0, ...(net !== undefined ? { net } : {}), ...(asn !== null ? { asn } : {}), ...(grantee !== undefined ? { account: grantee, amount: amount.toString() } : quantumAmount !== undefined ? { amount: amount.toString() } : {}) };
+    if (seen && seen.balance < owed(seen.gasPrice) + cost(seen.gasPrice, amount, gas)) return answer(503, "The faucet is empty.", undefined, "empty");
+    const ticket: Ticket = { id: randomBytes(12).toString("hex"), to, ip: ip ?? null, at: t, status: "queued", hash: null, block: null, reason: null, tries: 0, ...(net !== undefined ? { net } : {}), ...(asn !== null ? { asn } : {}), ...(found === "down" ? { gas: 0 } : gas !== FAUCET_GAS ? { gas: Number(gas) } : {}), ...(grantee !== undefined ? { account: grantee, amount: amount.toString() } : quantumAmount !== undefined ? { amount: amount.toString() } : {}) };
     tickets.set(ticket.id, ticket);
     queue.push(ticket);
     if (grantee !== undefined) { builderAccounts.set(grantee, t); builderAddresses.set(to, t); builderDaily.push(t); } else addresses.set(to, t);
