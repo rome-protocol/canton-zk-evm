@@ -4,12 +4,13 @@ import { describe, expect, it, vi } from "vitest";
 import type { PrecompileRow } from "../api.ts";
 import { REST_FIELDS } from "../../server/rest/fields.ts";
 import { PRECOMPILE_DOCS, precompilesFor } from "../../server/precompiles.ts";
-import { quantumFor } from "../../server/quantum.ts";
+import { mlDsaAt } from "../../server/quantum.ts";
+import { T, V1 } from "../../test/ml-dsa.ts";
 import { addr, addressDetail, fakeApi, labelsOf, renderApp, reply, route, status, tx, type Reply } from "../test-utils.tsx";
 import { quantumSignature } from "./signature.test.tsx";
 
 /** The answer of /api/precompiles as Ostia TestNet's node gives it: the server's own list, with the docs link. */
-export const precompileRows = (): PrecompileRow[] => precompilesFor(quantumFor(770101)).map((p) => ({ ...p, docsUrl: PRECOMPILE_DOCS }));
+export const precompileRows = (): PrecompileRow[] => precompilesFor(mlDsaAt(V1, T)).map((p) => ({ ...p, docsUrl: PRECOMPILE_DOCS }));
 const ML65 = "0x0000000000000000000000000000000000000013";
 
 async function open(path = "/contracts?view=precompiles", answer: () => Reply = () => reply({ items: precompileRows() })) {
@@ -47,13 +48,13 @@ describe("the Precompiles view of the Contracts page", () => {
     await open();
     const t = await table();
     const rows = within(t).getAllByRole("row").slice(1);
-    expect(rows).toHaveLength(20);
+    expect(rows).toHaveLength(21);
     expect(rows.map((r) => r.id)).toEqual(precompileRows().map((p) => p.address));
     const ecrecover = rowOf(t, "ecrecover");
     expect(ecrecover).toHaveTextContent("0x01");
     expect(ecrecover).toHaveTextContent("Recovers the address that signed");
     expect(ecrecover).toHaveTextContent("3,000");
-    expect(screen.getByText("20 precompiles served by the node")).toBeInTheDocument();
+    expect(screen.getByText("21 precompiles served by the node")).toBeInTheDocument();
   });
 
   it("answers quantum-safe yes for the hashes and ML-DSA, no for ecrecover, BN254, BLS12-381, KZG and P-256, and not applicable for identity and modexp", async () => {
@@ -75,8 +76,11 @@ describe("the Precompiles view of the Contracts page", () => {
       expect(within(r).getByText("To be disabled").closest("[data-status]")).toHaveAttribute("data-status", "to be disabled");
       expect(r).toHaveTextContent("a future upgrade will disable it");
     }
-    expect(rowOf(t, "ML-DSA-65")).toHaveTextContent("Live since");
-    expect(rowOf(t, "ML-DSA-65")).toHaveTextContent("65,720 + 42 per 32-byte word of the message");
+    expect(rowOf(t, "ML-DSA-65")).toHaveTextContent("Live since 2026-12-07T13:42:00Z. This price since 2026-12-12T09:00:00Z.");
+    expect(rowOf(t, "ML-DSA-44")).toHaveTextContent("24,057 + 6 per 32-byte word of the message");
+    expect(rowOf(t, "ML-DSA-65")).toHaveTextContent("37,380 + 6 per 32-byte word of the message");
+    expect(rowOf(t, "ML-DSA-87")).toHaveTextContent("56,743 + 6 per 32-byte word of the message");
+    expect(rowOf(t, "ML-DSA-87")).toHaveTextContent("Live since 2026-12-12T09:00:00Z.");
   });
 
   it("links the docs page", async () => {

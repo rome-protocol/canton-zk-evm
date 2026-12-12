@@ -358,10 +358,10 @@ export function createApi({ config, reth, ledger, chain, tracker, rest, accounts
   const statsRestRoutes = stats && statsRoutes({ stats, now });
   const rwaRestRoutes = rwa && rwaRoutes({ rwa });
   const quantumMakeUrl = config.swapUrl ? makeUrlFor(config.swapUrl) : config.quantum?.makeUrl ?? null;
-  const quantumRestRoutes = quantum && config.quantum && quantumRoutes({ quantum, deployment: config.quantum, makeUrl: quantumMakeUrl! });
+  const quantumRestRoutes = quantum && config.quantum && quantumRoutes({ quantum, deployment: config.quantum, mlDsa: config.mlDsa, reth, makeUrl: quantumMakeUrl! });
   // What a transaction is signed with (read from the node when asked; a bundle's operations are checked against the factory's accounts where the chain has the deployment), and the precompiles the node serves.
   const signatureRestRoutes = signatureRoutes({ reth, chainId: config.chainId, ...(quantum && config.quantum ? { quantum: { deployment: config.quantum, rest: quantum } } : {}) });
-  const precompileRestRoutes = precompileRoutes({ quantum: config.quantum });
+  const precompileRestRoutes = precompileRoutes({ quantum: config.quantum, mlDsa: config.mlDsa, reth });
   /** What the routes that came first may be cached for: what they hold can still change, so a few seconds (the list of attempts, one second). */
   const RULES: Record<string, Rule | undefined> = { block: "composite", tx: "composite", address: "composite", "in-flight": "list", "openapi.json": "composite" };
   const legacy = router([

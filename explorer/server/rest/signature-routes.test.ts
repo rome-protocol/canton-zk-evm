@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { encodeFunctionData } from "viem";
+import { decodeFrameTx, encodeFrameTx } from "../frame-tx.ts";
 import { RethError } from "../reth.ts";
 import { ACCOUNT_CREATED, quantumFor, USER_OPERATION_EVENT } from "../quantum.ts";
 import { REAL } from "../signature.test.ts";
@@ -213,10 +215,98 @@ describe("what the route refuses", () => {
 });
 
 describe("GET /api/txs/{hash}/signature on a type 0x06 (frame) transaction", () => {
-  it("says it has no ECDSA signature of its own, as not found, and not that the node's answer is bad", async () => {
-    const frame = { hash: HASH, type: "0x6", from: "0x" + "11".repeat(20), nonce: "0x0", frames: [], maxFee: "0x1", maxPriorityFeePerGas: "0x1" };
-    const a = await get(build(nodeWith(frame, null)));
-    expect(a.status).toBe(404);
-    expect(body(a).error).toMatch(/no ECDSA signature of its own/);
+  // The frame crate's own signed transactions (guest/frames/vectors), read in place: each is one ML-DSA proof frame, then a verify frame.
+  interface Claim { name: string; tx: string; sigHash: string }
+  const claims = (file: string) => (JSON.parse(readFileSync(new URL(`../../../guest/frames/vectors/${file}`, import.meta.url), "utf8")) as { claims: Claim[] }).claims;
+  const c = (file: string, name: string) => claims(file).find((x) => x.name === name)!;
+  const V65 = "0x0000000000000000000000000000000000007713", V87 = "0x0000000000000000000000000000000000007714";
+  const frameTx = (claim: Claim) => ({ hash: HASH, type: "0x6", from: "0x" + "11".repeat(20), input: claim.tx });
+  const receipt = (...statuses: string[]) => ({ frameReceipts: statuses.map((status) => ({ status })) });
+  const answer = async (claim: Claim, rcpt: unknown = receipt("0x1", "0x1")) => body(await get(build(nodeWith(frameTx(claim), rcpt))));
+  /** The frame's data as the vector holds it: key hash (32), message (32), public key, signature. */
+  const data = (claim: Claim) => { const f = decodeFrameTx(Buffer.from(claim.tx.slice(2), "hex")).frames[0]!; return "0x" + Buffer.from(f.data).toString("hex"); };
+
+  it("lists the ML-DSA-65 proof frame with its verifier, key, signature and signed hash, its frame's outcome from the receipt, and says quantum-safe yes", async () => {
+    const claim = c("claims65.json", "c16-65-valid");
+    const a = await get(build(nodeWith(frameTx(claim), receipt("0x1", "0x1"))));
+    expect(a.status).toBe(200);
+    expect(a.headers?.["cache-control"]).toBe(CACHE_CONTROL.composite);
+    const b = body(a);
+    expect(keys(b)).toEqual([...F.signature].sort());
+    expect(b).toMatchObject({ hash: HASH, quantumSafe: true, transaction: null, bundle: null });
+    expect(b.proofs).toHaveLength(1);
+    expect(keys(b.proofs[0])).toEqual([...F.signatureProof].sort());
+    const raw = data(claim);
+    expect(b.proofs[0]).toEqual({
+      frame: 0, scheme: "ML-DSA-65", verifier: V65, publicKeyBytes: 1952, signatureBytes: 3309, signedHash: claim.sigHash, status: 1,
+      publicKey: "0x" + raw.slice(2 + 128, 2 + 128 + 1952 * 2), signature: "0x" + raw.slice(2 + 128 + 1952 * 2),
+    });
+  });
+
+  it("lists the ML-DSA-87 proof frame with its sizes, 2,592 and 4,627 bytes, and says yes", async () => {
+    const claim = c("claims87.json", "c16-87-valid");
+    const b = await answer(claim);
+    const raw = data(claim);
+    expect(b.quantumSafe).toBe(true);
+    expect(b.proofs).toEqual([{
+      frame: 0, scheme: "ML-DSA-87", verifier: V87, publicKeyBytes: 2592, signatureBytes: 4627, signedHash: claim.sigHash, status: 1,
+      publicKey: "0x" + raw.slice(2 + 128, 2 + 128 + 2592 * 2), signature: "0x" + raw.slice(2 + 128 + 2592 * 2),
+    }]);
+  });
+
+  it("gives the message of the claim as the signed hash, and says yes only when it is the transaction's own signature hash: an explicit message is not", async () => {
+    const explicit = await answer(c("claims65.json", "c16-65-explicit-message-signed"));
+    expect(explicit.proofs[0]).toMatchObject({ signedHash: "0x" + "5a".repeat(32), status: 1 });
+    expect(explicit.quantumSafe).toBe(false);
+    const other = await answer(c("claims87.json", "c16-87-other-message"));
+    expect(other.proofs[0].signedHash).toBe("0x" + "6b".repeat(32));
+    expect(other.quantumSafe).toBe(false);
+  });
+
+  it("says the frame's status is not known, and the headline not known yet, without a receipt", async () => {
+    const b = await answer(c("claims65.json", "c16-65-valid"), null);
+    expect(b.proofs[0].status).toBeNull();
+    expect(b.quantumSafe).toBeNull();
+    // a receipt with no frame results is the same
+    expect((await answer(c("claims65.json", "c16-65-valid"), {})).quantumSafe).toBeNull();
+  });
+
+  it("says no when the proof's frame failed or was skipped, and gives that frame's own status, not another's", async () => {
+    const claim = c("claims65.json", "c16-65-valid");
+    for (const [status, word] of [["0x0", 0], ["0x2", 2]] as const) {
+      const b = await answer(claim, receipt(status, "0x1"));
+      expect([b.proofs[0].status, b.quantumSafe]).toEqual([word, false]);
+    }
+    expect((await answer(claim, receipt("0x1", "0x0"))).quantumSafe).toBe(true);
+  });
+
+  it("has no proof, and says no, for a proof frame that does not go to an ML-DSA verifier", async () => {
+    for (const [file, name] of [["claims65.json", "c16-65-target-is-a-contract"], ["claims65.json", "c16-65-target-is-0x81a1"], ["claims87.json", "c16-87-target-is-a-precompile-address"]] as const) {
+      const b = await answer(c(file, name));
+      expect([name, b.proofs, b.quantumSafe]).toEqual([name, [], false]);
+    }
+  });
+
+  it("has no proof, and says no, for a frame to a verifier that is not a proof frame (a sender frame, mode 2), whatever its data holds", async () => {
+    const claim = c("claims65.json", "c16-65-valid");
+    const tx = decodeFrameTx(Buffer.from(claim.tx.slice(2), "hex"));
+    const sender = { ...tx, frames: tx.frames.map((f, i) => (i === 0 ? { ...f, mode: 2 } : f)) };
+    const b = await answer({ ...claim, tx: "0x" + Buffer.from(encodeFrameTx(sender)).toString("hex") });
+    expect([b.proofs, b.quantumSafe]).toEqual([[], false]);
+  });
+
+  it("says the node's answer cannot be read for an input that is not a frame transaction, and for no input", async () => {
+    const valid = c("claims65.json", "c16-65-valid");
+    // Buffer.from(hex, "hex") stops at the first character that is not hex and drops an odd last digit: a valid envelope with a tail must not be answered.
+    for (const input of ["0x06c0", "0x02c0", "0x", "nope", undefined, valid.tx + "zz", valid.tx + "0"]) {
+      const a = await get(build(nodeWith({ ...frameTx(valid), input }, null)));
+      expect([a.status, body(a).error, a.headers]).toEqual([502, "the node's answer cannot be read", undefined]);
+    }
+  });
+
+  it("leaves another type's answer as it was, with proofs null", async () => {
+    expect(body(await get(build(real))).proofs).toBeNull();
+    expect(body(await get(build(real, null))).proofs).toBeNull();
+    expect(body(await get(build(nodeWith({ ...REAL.transaction, to: "0x" + "cc".repeat(20), input: "0x" }, null)))).proofs).toBeNull();
   });
 });

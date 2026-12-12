@@ -1,6 +1,7 @@
 /**
  * The reads behind `GET /api/quantum`: how many post-quantum accounts the factory made and how many operations of those accounts the EntryPoint ran (and how many succeeded), with the newest of each and
- * the transaction it is in. Everything is read from what the indexer keeps (`pq_accounts`, `pq_ops`, counted from the logs by server/indexer/quantum.ts); no chain or ledger is read here, and nothing here writes.
+ * the transaction it is in, and the ML-DSA frame accounts and their frame transactions. Everything is read from what the indexer keeps (`pq_accounts`, `pq_ops`, counted from the logs, and `pq_frame_txs`, counted from the transactions' bytes,
+ * by server/indexer/quantum.ts); no chain or ledger is read here, and nothing here writes.
  */
 import { hex, hexOrNull } from "./chain-rest.ts";
 import { STANDARD_BLOCK_KEY, STANDARD_COUNT_KEY, STANDARD_READY_KEY } from "../indexer/standard-accounts.ts";
@@ -13,16 +14,19 @@ type Query = (sql: string, values?: unknown[]) => Promise<Row[]>;
 export const QUANTUM_LIST_MAX = 10;
 
 export interface QuantumAccount { account: string; owner: string; block: number; timestamp: number | null; txHash: string | null }
+export interface QuantumFrameAccount { account: string; scheme: "ML-DSA-65" | "ML-DSA-87"; block: number; txHash: string | null }
 export interface QuantumOperation { userOpHash: string; sender: string; success: boolean; block: number; timestamp: number | null; txHash: string | null }
 export interface QuantumActivity {
   /** The block the accounts and operations are counted to; null before the first pass. */
   through: number | null;
   /**
-   * `count` is the Quantum Safe accounts (the factory's). `standard` is the standard accounts: the addresses that have sent at least one transaction (an ordinary account an ECDSA key controls; a contract never sends one),
-   * a counter the indexer keeps from the first block (migration-free, in `meta`), counted to the block `standardThrough`; null until its first pass has reached the newest block, so a partial count is never shown.
-   * `quantumShare` is the Quantum Safe share of both together (count / (count + standard)); null where `standard` is null or both are 0.
+   * `count` is the Quantum Safe accounts (the factory's). `total` is every quantum-safe account: the factory's and the ML-DSA frame accounts, each address once. `standard` is the standard accounts: the addresses that have sent at least one
+   * transaction other than a frame transaction (an ordinary account an ECDSA key controls; a contract never sends one), a counter the indexer keeps from the first block (in `meta`), counted to the block `standardThrough`; null until its first pass
+   * has reached the newest block, so a partial count is never shown. `quantumShare` is the quantum-safe share of both together (total / (total + standard)); null where `standard` is null or both are 0.
    */
-  accounts: { count: number; items: QuantumAccount[]; standard: number | null; standardThrough: number | null; quantumShare: number | null };
+  accounts: { count: number; total: number; items: QuantumAccount[]; standard: number | null; standardThrough: number | null; quantumShare: number | null };
+  /** The ML-DSA frame accounts (the senders of a frame transaction approved by an ML-DSA proof frame; `items` are the newest ten by their first transaction) and those transactions. */
+  frames: { accounts: { count: number; items: QuantumFrameAccount[] }; transactions: { count: number } };
   /** `last24h` counts the operations in blocks of the last 24 hours (by the block's time). */
   operations: { count: number; succeeded: number; last24h: number; items: QuantumOperation[] };
   /** The transactions that carry at least one operation of a Quantum Safe account (`withQuantum`), and the chain's transactions (`total`, and `share` as a fraction, null where the explorer cannot say the total). */
@@ -35,7 +39,7 @@ export const DAY_MS = 86_400_000;
 export function createQuantumRest(query: Query, now: () => number = Date.now) {
   async function activity(limit = QUANTUM_LIST_MAX): Promise<QuantumActivity> {
     const since = new Date(now() - DAY_MS).toISOString();
-    const [[m], [a], [o], accounts, operations, [day], [carrying], total, standardRows] = await Promise.all([
+    const [[m], [a], [o], accounts, operations, [day], [carrying], total, standardRows, [frameCounts], frameAccounts] = await Promise.all([
       query("select value from meta where key = 'quantum_block'"),
       query("select count(*)::text as n from pq_accounts"),
       query("select count(*)::text as n, (count(*) filter (where success))::text as ok from pq_ops"),
@@ -58,17 +62,34 @@ export function createQuantumRest(query: Query, now: () => number = Date.now) {
       query("select count(*)::text as n from (select distinct block_number, tx_index from pq_ops) d"),
       txTotal((sql) => query(sql)).catch(() => null),
       query("select key, value from meta where key = any($1::text[])", [[STANDARD_COUNT_KEY, STANDARD_BLOCK_KEY, STANDARD_READY_KEY]]),
+      query(
+        `select (select count(distinct sender) from pq_frame_txs)::text as accounts, (select count(*) from pq_frame_txs)::text as txs,
+                (select count(*) from (select account from pq_accounts union select sender from pq_frame_txs) u)::text as total`,
+      ),
+      // The newest accounts by the block of their first transaction (the sender index finds the first of each).
+      query(
+        `select f.sender, f.scheme, f.block_number, t.hash
+         from (select * from (select distinct on (sender) sender, scheme, block_number, tx_index from pq_frame_txs order by sender, block_number, tx_index) first
+                order by block_number desc, tx_index desc limit $1) f
+           left join transactions t on t.block_number = f.block_number and t.tx_index = f.tx_index
+         order by f.block_number desc, f.tx_index desc`,
+        [limit],
+      ),
     ]);
     const kept = new Map(standardRows.map((r) => [String(r.key), String(r.value)]));
     const standard = kept.has(STANDARD_READY_KEY) && kept.has(STANDARD_COUNT_KEY) ? Number(kept.get(STANDARD_COUNT_KEY)) : null;
-    const quantum = Number(a?.n ?? 0);
+    const quantum = Number(a?.n ?? 0), all = Number(frameCounts?.total ?? 0);
     const withQuantum = Number(carrying?.n ?? 0);
     return {
       through: m?.value == null ? null : Number(m.value),
       accounts: {
-        count: quantum, standard, standardThrough: standard === null || !kept.has(STANDARD_BLOCK_KEY) ? null : Number(kept.get(STANDARD_BLOCK_KEY)),
-        quantumShare: standard === null || quantum + standard === 0 ? null : quantum / (quantum + standard),
+        count: quantum, total: all, standard, standardThrough: standard === null || !kept.has(STANDARD_BLOCK_KEY) ? null : Number(kept.get(STANDARD_BLOCK_KEY)),
+        quantumShare: standard === null || all + standard === 0 ? null : all / (all + standard),
         items: accounts.map((r): QuantumAccount => ({ account: hex(r.account), owner: hex(r.owner), block: Number(r.block_number), timestamp: r.ts == null ? null : Number(r.ts), txHash: hexOrNull(r.hash ?? null) })),
+      },
+      frames: {
+        accounts: { count: Number(frameCounts?.accounts ?? 0), items: frameAccounts.map((r): QuantumFrameAccount => ({ account: hex(r.sender), scheme: r.scheme, block: Number(r.block_number), txHash: hexOrNull(r.hash ?? null) })) },
+        transactions: { count: Number(frameCounts?.txs ?? 0) },
       },
       operations: {
         count: Number(o?.n ?? 0), succeeded: Number(o?.ok ?? 0), last24h: Number(day?.n ?? 0),

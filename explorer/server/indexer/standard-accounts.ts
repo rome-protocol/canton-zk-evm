@@ -10,7 +10,7 @@ export const STANDARD_BLOCK_KEY = "standard_accounts_block";
 export const STANDARD_READY_KEY = "standard_accounts_ready";
 
 /**
- * Counts the standard accounts: the addresses that have sent at least one transaction (an ordinary account controlled by an ECDSA key; a contract, a Quantum Safe account included, never sends one itself).
+ * Counts the standard accounts: the addresses that have sent at least one transaction other than a frame transaction (an ordinary account whose transactions an ECDSA key signs; a frame transaction has no ECDSA signature of its own).
  * An address is counted once, in the pass whose blocks hold its first transaction (no earlier transaction of the sender exists), so the count is kept by adding each pass's new senders to `meta`
  * in the same database transaction as the cursor: a pass that stops anywhere is run again from the cursor, and nothing is counted twice. The first passes walk the chain from its first block in batches (the backfill), each bounded by `batch` blocks;
  * a later pass counts the blocks after the cursor up to the newest block. `reindexRange` forgets all of it (`resetQuantum`), and the next passes count it again. Returns the blocks passed over; 0 when there is nothing to count (or a reindex holds the index).
@@ -31,8 +31,8 @@ export async function standardOnce(pool: Pick<Pool, "connect" | "query">, batch 
     }
     // Senders in the blocks of the pass that sent nothing in an earlier block: the probe is the (from_address, block_number) index, one seek for each distinct sender.
     const [added] = (await c.query(
-      `select count(*)::text as n from (select distinct from_address from transactions where block_number > $1 and block_number <= $2) s
-       where not exists (select 1 from transactions t where t.from_address = s.from_address and t.block_number <= $1)`,
+      `select count(*)::text as n from (select distinct from_address from transactions where type <> 6 and block_number > $1 and block_number <= $2) s
+       where not exists (select 1 from transactions t where t.type <> 6 and t.from_address = s.from_address and t.block_number <= $1)`,
       [from, to],
     )).rows;
     await c.query(
