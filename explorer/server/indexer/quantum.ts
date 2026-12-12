@@ -95,7 +95,7 @@ export async function frameOnce(pool: Pick<Pool, "connect" | "query">, batch = Q
     for (const r of (await c.query("select number, txs from block_records where number = any($1::bigint[])", [[...new Set(sent.map((r) => Number(r.block_number)))]])).rows) lists.set(Number(r.number), transactionBytes(r.txs));
     const found = sent.flatMap((r) => {
       const tx = decodeFrameTx(lists.get(Number(r.block_number))![r.tx_index]!), own = sigHash(tx);
-      const proof = frameProofs(tx).find((p) => p.signedHash === own);
+      const proof = frameProofs(tx, own).find((p) => p.signedHash === own);
       return proof ? [{ block: r.block_number, index: r.tx_index, sender: r.from_address, scheme: proof.scheme }] : [];
     });
     await c.query(

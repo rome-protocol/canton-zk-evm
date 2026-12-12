@@ -93,7 +93,7 @@ export function signatureRoutes({ reth, chainId, quantum }: SignatureRouteDeps) 
     try {
       const tx = decodeFrameTx(Buffer.from(input.slice(2), "hex"));
       own = sigHash(tx);
-      proofs = frameProofs(tx);
+      proofs = frameProofs(tx, own);
     } catch (e) {
       if (e instanceof FrameTxError) return unreadable;
       throw e;
