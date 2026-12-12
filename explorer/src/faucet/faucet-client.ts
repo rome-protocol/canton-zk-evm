@@ -23,6 +23,8 @@ export interface FaucetInfo {
   beingProven?: number | null;
   /** The builder grant (sign in with GitHub for a larger amount): on or off, and its amount (smallest unit), period, minimum account age and daily cap. Absent from a server that does not say it. */
   builder?: { on: boolean; amount: string | null; perAccountSeconds: number | null; minAccountAgeDays: number | null; maxPerDay: number | null };
+  /** What a Quantum Safe account gets (smallest unit), when the faucet gives it another amount: on or off, and the amount. Absent otherwise. */
+  quantum?: { on: boolean; amount: string };
   /** The human check, when the faucet asks for one: the script to load and the key to give it. */
   captcha?: { siteKey: string; scriptUrl: string; widgetClass: string; action?: string | null } | null;
   /** The one-time pass this opening of the page is given, when the faucet asks for one: the widget's cData, and sent back with the claim. Absent when the faucet asks for none. */

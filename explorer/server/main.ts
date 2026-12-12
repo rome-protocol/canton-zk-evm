@@ -40,7 +40,17 @@ try {
   const ledger = ledgerFromConfig(config);
   const index = createFinalBlocks(chain);
   const tracker = createTracker({ reth, index, file: config.tracker.file, ...storage.tracker, max: config.tracker.max, maxBytes: config.tracker.maxBytes, maxPerSender: config.tracker.perSender, maxPendingMs: config.tracker.maxPendingMinutes * 60000, pollMs: config.pollMs });
-  const faucet = createFaucet({ ...config.faucet, captcha: config.captcha, key: loadFaucetKey(config.faucet.keyFile), builder: loadBuilder(config.faucet.keyFile ? config.faucet.github : null, config.faucet.clientKeyFile, loadClientKey), network: asn && { asnOf: (ip) => asn.lookup(ip), blocked: new Set(config.faucet.blockedAsns), perHour: config.faucet.perAsnPerHour }, ...storage.faucet, chainId: config.chainId, reth, tracker });
+  // The Quantum Safe page: where the chain has a post-quantum deployment (and EXPLORER_QUANTUM is not 0), read from the accounts and operations the indexer counts; otherwise the route does not exist.
+  const quantum = config.quantum && storage.pool
+    ? createQuantumRest(async (sql, values) => {
+      try {
+        return (await storage.pool!.query(sql, values)).rows;
+      } catch (e) {
+        throw new ChainDbError(`the database cannot be read: ${(e as Error).message}`);
+      }
+    })
+    : undefined;
+  const faucet = createFaucet({ ...config.faucet, captcha: config.captcha, key: loadFaucetKey(config.faucet.keyFile), builder: loadBuilder(config.faucet.keyFile ? config.faucet.github : null, config.faucet.clientKeyFile, loadClientKey), ...(quantum && config.faucet.quantumAmountWei !== undefined ? { quantum: { amountWei: config.faucet.quantumAmountWei, accounts: quantum } } : {}), network: asn && { asnOf: (ip) => asn.lookup(ip), blocked: new Set(config.faucet.blockedAsns), perHour: config.faucet.perAsnPerHour }, ...storage.faucet, chainId: config.chainId, reth, tracker });
   const rpc = config.publicRpc.on
     ? { handler: createPublicRpc({ rethUrl: config.rethUrl, timeoutMs: config.rpcTimeoutMs, chainId: config.chainId, ratePerMinute: config.publicRpc.ratePerMinute, minTipWei: config.publicRpc.minTipWei, sendsPerHour: config.publicRpc.sendsPerHour, sendBurst: config.publicRpc.sendBurst, heavyConcurrency: config.publicRpc.heavyConcurrency, heavyQueue: config.publicRpc.heavyQueue, tracker, legCheck: config.publicRpc.legCheckUrl ? createLegCheck(config.publicRpc.legCheckUrl) : undefined }), ipHeader: config.publicRpc.trustedIpHeader }
     : undefined;
@@ -61,16 +71,6 @@ try {
           throw new ChainDbError(`the database cannot be read: ${(e as Error).message}`);
         }
       },
-    })
-    : undefined;
-  // The Quantum Safe page: where the chain has a post-quantum deployment (and EXPLORER_QUANTUM is not 0), read from the accounts and operations the indexer counts; otherwise the route does not exist.
-  const quantum = config.quantum && storage.pool
-    ? createQuantumRest(async (sql, values) => {
-      try {
-        return (await storage.pool!.query(sql, values)).rows;
-      } catch (e) {
-        throw new ChainDbError(`the database cannot be read: ${(e as Error).message}`);
-      }
     })
     : undefined;
   // The proof route (PROOF_SOURCE): a block's STARK proof by its hash, from the archive; off without a source.

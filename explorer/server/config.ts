@@ -154,6 +154,8 @@ export interface Config {
     /** The key that client addresses are hashed with before they are stored. Required with a database and a faucet: a file that only its owner can read. */
     clientKeyFile: string | null;
     amountWei: bigint;
+    /** What a plain request from a Quantum Safe account gets (FAUCET_QUANTUM_AMOUNT, in coins), instead of `amountWei`. Absent when the setting is not set. Needs the database and the Quantum Safe page. */
+    quantumAmountWei?: bigint;
     perAddressSeconds: number;
     /** One drip per address, ever (FAUCET_ONCE_PER_ADDRESS=1). The window above then does not apply to plain requests. Off by default. */
     oncePerAddress: boolean;
@@ -471,6 +473,21 @@ function quantumSettings(env: Env, chainId: number): QuantumDeployment | null {
   }
 }
 
+/** FAUCET_QUANTUM_AMOUNT, parsed as the builder amount is. It reads the accounts the indexer counts, so it needs the database and the Quantum Safe page. */
+function quantumAmount(env: Env, database: PoolConfig | null, quantum: QuantumDeployment | null): bigint | undefined {
+  if (!env.FAUCET_QUANTUM_AMOUNT) return undefined;
+  let amountWei: bigint;
+  try {
+    amountWei = parseEther(env.FAUCET_QUANTUM_AMOUNT);
+    if (amountWei <= 0n) throw new Error();
+  } catch {
+    throw new ConfigError(`FAUCET_QUANTUM_AMOUNT must be a number of coins above zero such as 5, not "${env.FAUCET_QUANTUM_AMOUNT}"`);
+  }
+  if (!database) throw new ConfigError("FAUCET_QUANTUM_AMOUNT needs the explorer's database, which holds the Quantum Safe accounts: set EXPLORER_DATABASE_URL, or EXPLORER_DB_PASSWORD_FILE with its parts");
+  if (!quantum) throw new ConfigError("FAUCET_QUANTUM_AMOUNT needs the Quantum Safe page, which this chain does not have or EXPLORER_QUANTUM=0 turned off");
+  return amountWei;
+}
+
 /** FAUCET_BLOCKED_ASNS: AS numbers of whole digits, 1 to 4294967295, separated by commas, each once. */
 function blockedAsns(env: Env): number[] {
   const raw = env.FAUCET_BLOCKED_ASNS;
@@ -552,6 +569,7 @@ export function loadConfig(env: Env = process.env, readFile: ReadFile = (p) => r
   }
   if (!env.READER_PARTY) throw new ConfigError("READER_PARTY must be set to the Canton party id of the reader: the explorer reads Canton as that party only");
   const chainId = whole(env, "CHAIN_ID", 770101, 1);
+  const database = databaseSettings(env, readFile), quantum = quantumSettings(env, chainId);
   return {
     host: env.EXPLORER_HOST || "127.0.0.1",
     port: whole(env, "EXPLORER_PORT", 8088, 1),
@@ -562,7 +580,7 @@ export function loadConfig(env: Env = process.env, readFile: ReadFile = (p) => r
     lostSince: lostSince(env),
     logos: parseTokenLogos(env.EXPLORER_TOKEN_LOGOS, console.error, logoIds(env)),
     rwa: rwaSettings(env),
-    quantum: quantumSettings(env, chainId),
+    quantum,
     twinRegistryUrl: env.TWIN_REGISTRY_URL?.trim() ? url(env, "TWIN_REGISTRY_URL", "") : null,
     swapUrl: relatedAppUrl(env, "SWAP_URL"),
     bridgeUrl: relatedAppUrl(env, "BRIDGE_URL"),
@@ -590,7 +608,7 @@ export function loadConfig(env: Env = process.env, readFile: ReadFile = (p) => r
       trustedIpHeader: header(env, "TRUSTED_IP_HEADER"),
       legCheckUrl: env.LEG_CHECK_URL?.trim() ? url(env, "LEG_CHECK_URL", "") : null,
     },
-    database: databaseSettings(env, readFile),
+    database,
     tracker: {
       file: env.TRACKER_FILE || null,
       max: whole(env, "TRACKER_MAX", 10000, 10),
@@ -602,6 +620,7 @@ export function loadConfig(env: Env = process.env, readFile: ReadFile = (p) => r
       keyFile: env.FAUCET_KEY_FILE || null,
       clientKeyFile: env.FAUCET_CLIENT_KEY_FILE || null,
       amountWei,
+      quantumAmountWei: quantumAmount(env, database, quantum),
       perAddressSeconds: whole(env, "FAUCET_PER_ADDRESS_SECONDS", 86400, 1),
       oncePerAddress: flag(env, "FAUCET_ONCE_PER_ADDRESS"),
       swapUrl: relatedAppUrl(env, "FAUCET_SWAP_URL") ?? relatedAppUrl(env, "SWAP_URL"),
