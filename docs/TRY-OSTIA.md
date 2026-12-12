@@ -21,7 +21,7 @@ In MetaMask or another wallet, add a custom network with these values. The gas p
 
 ## Get tROME
 
-Open `https://ostia.testnet.romeprotocol.xyz/faucet`, paste your address and ask. The faucet gives 1 tROME to an address once; the faucet page shows its limits. Requests go through the faucet page, which asks for a human check; a plain request to the API from a terminal is refused.
+Open `https://ostia.testnet.romeprotocol.xyz/faucet`, paste your address and ask. The faucet gives 1 tROME to an address once, and 5 tROME to a Quantum Safe account (made on the Swap's Quantum Safe page) with the other limits the same; the faucet page shows its limits. Requests go through the faucet page, which asks for a human check; a plain request to the API from a terminal is refused.
 
 The payout is sent in the next block, so it arrives when that block is final (see below). One tROME pays for hundreds of ordinary transactions at today's gas price.
 

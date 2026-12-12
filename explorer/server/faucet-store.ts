@@ -152,10 +152,10 @@ interface Row {
 }
 const COLUMNS = "ticket, address, client_key, state, reason, batch_id, nonce, tx_hash, signed_raw, requested_at, final_block, tries, sent_nonce, watching, updated_at, amount, builder_account, asn";
 
-/** A builder grant carries its account hash and its amount; a plain request carries neither, and has the faucet's amount. */
-function ticketOf(r: Row): Ticket {
+/** A builder grant carries its account hash and its amount; a plain request carries neither, and has the faucet's amount, unless its row says another (a Quantum Safe account's). */
+function ticketOf(r: Row, amountWei: bigint): Ticket {
   return {
-    ...(r.builder_account ? { account: r.builder_account.toString("hex"), amount: r.amount } : {}),
+    ...(r.builder_account ? { account: r.builder_account.toString("hex"), amount: r.amount } : r.amount !== amountWei.toString() ? { amount: r.amount } : {}),
     id: idOf(r.ticket), to: "0x" + r.address.toString("hex"), ip: r.client_key.length ? r.client_key.toString("hex") : null, at: r.requested_at.getTime(),
     status: r.state as TicketStatus, hash: hexOf(r.tx_hash, true), block: r.final_block === null ? null : Number(r.final_block), reason: r.reason, tries: r.tries,
     // The column keeps the payout's nonce for good; the ticket carries it only while the batch is signed and not yet sent.
@@ -229,7 +229,7 @@ export function databaseFaucetStore(pool: Pool, amountWei: bigint, now: () => nu
           order by requested_at, nonce nulls last, ticket`,
         [w.max],
       );
-      const tickets = rows.map(ticketOf);
+      const tickets = rows.map((r) => ticketOf(r, amountWei));
       for (const t of tickets) written.set(t.id, signature(t));
       cursor = rows.reduce<Date | null>((m, r) => (m === null || r.updated_at > m ? r.updated_at : m), null) ?? (await pool.query<{ now: Date }>("select now() as now")).rows[0]!.now;
       // The limits are what the requests that count say, inside their windows.
@@ -305,7 +305,7 @@ export function databaseFaucetStore(pool: Pool, amountWei: bigint, now: () => nu
         [cursor ?? new Date(0), late],
       );
       for (const r of rows) if (cursor === null || r.updated_at > cursor) cursor = r.updated_at;
-      const fresh = rows.map(ticketOf).filter((t) => written.get(t.id) !== signature(t));
+      const fresh = rows.map((r) => ticketOf(r, amountWei)).filter((t) => written.get(t.id) !== signature(t));
       for (const t of fresh) written.set(t.id, signature(t));
       return fresh;
     },
@@ -314,18 +314,18 @@ export function databaseFaucetStore(pool: Pool, amountWei: bigint, now: () => nu
       const { rows } = await pool.query<Row>(`select ${COLUMNS} from faucet_requests where ticket = $1`, [uuidOf(id)]);
       if (!rows[0]) return null;
       // A found row is only shown, never held, so it is not marked as written: the leader's catch-up must still see it.
-      return ticketOf(rows[0]);
+      return ticketOf(rows[0], amountWei);
     },
     async queued() {
       const { rows } = await pool.query<Row>(`select ${COLUMNS} from faucet_requests where state = 'queued' order by requested_at, ticket`);
-      return rows.map(ticketOf);
+      return rows.map((r) => ticketOf(r, amountWei));
     },
     async unsettled(known) {
       const { rows } = await pool.query<Row>(
         `select ${COLUMNS} from faucet_requests where state in ('queued', 'sent') or ticket = any($1::uuid[]) order by requested_at, nonce nulls last, ticket`,
         [known.filter((id) => /^[0-9a-f]{24}$/.test(id)).map(uuidOf)],
       );
-      const tickets = rows.map(ticketOf);
+      const tickets = rows.map((r) => ticketOf(r, amountWei));
       for (const t of tickets) written.set(t.id, signature(t));
       return tickets;
     },

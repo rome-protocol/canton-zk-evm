@@ -57,6 +57,24 @@ describe("the form", () => {
     expect(limits).toHaveTextContent("The coins count only when the block holding them is final on Canton");
   });
 
+  it("adds one line about a Quantum Safe account when the faucet gives it another amount, and none when that is absent or off", async () => {
+    const five = "5000000000000000000";
+    const line = "A Quantum Safe account gets 5 tROME instead, once it is made (its first swap on the Swap's Quantum Safe page makes it). The other limits are the same.";
+    const limitsOf = () => screen.getByRole("heading", { name: "The limits, in plain words" }).closest("section")!;
+    await open(fake({ info: info({ quantum: { on: true, amount: five } }) }));
+    await screen.findByRole("heading", { level: 1, name: "Faucet" });
+    expect(limitsOf()).toHaveTextContent(line);
+    expect(limitsOf()).toHaveTextContent("Each request sends 1 tROME.");
+    cleanup();
+    await open(fake({ info: info({ quantum: { on: false, amount: five } }) }));
+    await screen.findByRole("heading", { level: 1, name: "Faucet" });
+    expect(limitsOf()).not.toHaveTextContent("Quantum Safe");
+    cleanup();
+    await open(fake());
+    await screen.findByRole("heading", { level: 1, name: "Faucet" });
+    expect(limitsOf()).not.toHaveTextContent("Quantum Safe");
+  });
+
   it("says once, with no day, when the faucet gives each address its coins once", async () => {
     await open(fake({ info: info({ oncePerAddress: true, swapUrl: "https://swap.example/" }) }));
     await screen.findByRole("heading", { level: 1, name: "Faucet" });

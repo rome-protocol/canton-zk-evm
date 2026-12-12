@@ -6,6 +6,7 @@ import { ConfigError } from "./config.ts";
 import { alwaysLeader, type Leader } from "./leader.ts";
 import { createSignIn, type BuilderInfo, type BuilderOptions, type BuilderRedirect, type SignIn } from "./faucet-builder.ts";
 import { fileFaucetStore, type ClaimRefusal, type FaucetState, type FaucetStore, type Refused } from "./faucet-store.ts";
+import type { QuantumRest } from "./rest/quantum-rest.ts";
 import { RethError, type Reth } from "./reth.ts";
 import type { Tracker } from "./tracker.ts";
 
@@ -50,6 +51,8 @@ export interface FaucetOptions {
   clientKeyHash?: (clientKey: string) => string;
   /** The builder grant (a GitHub account gets a larger amount), or null/absent for none. */
   builder?: BuilderOptions | null;
+  /** A plain request whose address is a Quantum Safe account (made and indexed) gets `amountWei` instead of `amountWei` above; every other rule of a plain request applies. Null or absent: off. */
+  quantum?: { amountWei: bigint; accounts: Pick<QuantumRest, "accountsAmong"> } | null;
   /**
    * The page pass (FAUCET_PAGE_PASS=1): the Faucet page is given a one-time pass when it opens (`pagePass()`), hands it to the human check's widget as its cData and sends it with the claim. A plain request
    * is accepted only with a pass that is signed by this faucet, younger than `pagePassSeconds`, never used, and equal to the cData the check says its token carried. It needs the human check and the faucet's key,
@@ -106,6 +109,8 @@ export interface FaucetInfo {
   captcha: { siteKey: string; scriptUrl: string; widgetClass: string; action: string | null } | null;
   /** The builder grant: on or off, and its amount (wei), period and limits. No secret is in it. */
   builder: BuilderInfo;
+  /** Present only when the quantum amount is set: whether the faucet is on, and the amount (wei) a Quantum Safe account gets. */
+  quantum?: { on: boolean; amount: string };
 }
 
 /** Who is asking, and the proof that it is a person, when the faucet wants one. */
@@ -199,7 +204,7 @@ export interface Ticket {
   watch?: boolean;
   /** The batch it was signed in, once the store has numbered it. */
   batch?: number | null;
-  /** A builder grant: the keyed hash of the GitHub account it was given to (never the account itself), and its amount in wei as a decimal string. A plain request has neither. */
+  /** A builder grant: the keyed hash of the GitHub account it was given to (never the account itself), and its amount in wei as a decimal string. A plain request has neither, except that a Quantum Safe account's has its amount. */
   account?: string | null; amount?: string | null;
   /** The IPv6 /48 the request came from (hashed like `ip`), for the per-network count. A file keeps it with the ticket; the database does not, so after a restart on the database the count starts empty. */
   net?: string | null;
@@ -307,6 +312,7 @@ export function createFaucet(o: FaucetOptions): Faucet {
   const builder = o.builder ?? null;
   const builderMs = (builder?.perAccountSeconds ?? 0) * 1000;
   const builderAccounts = new Map<string, number>(), builderAddresses = new Map<string, number>();
+  const quantum = o.quantum ?? null;
   let builderDaily: number[] = [];
   const tickets = new Map<string, Ticket>();
   const queue: Ticket[] = [];
@@ -954,14 +960,24 @@ export function createFaucet(o: FaucetOptions): Faucet {
       const refused = await human(caller.captcha as string, caller.ip, caller.pagePass);
       if (refused) return counted(refused);
     }
+    // A Quantum Safe account's plain request is paid the quantum amount. Asked here, after the checks that turn requests away and before the balance is read, so a refused request makes no lookup.
+    let quantumAmount: bigint | undefined;
+    if (grantee === undefined && quantum) {
+      try {
+        if ((await quantum.accounts.accountsAmong([to])).accounts.has(to)) quantumAmount = quantum.amountWei;
+      } catch (e) {
+        console.error(`faucet: cannot read the database: ${(e as Error).message}`);
+        return answer(503, "The faucet cannot read its database right now, so this request was turned away, not lost: nothing was taken from you. Try again in a moment.", { "Retry-After": "5" });
+      }
+    }
     const seen = await chain();
     // Time has passed while the check and the balance were read: the limits are looked at again, and nothing awaits between that look and the ticket.
     const t = now();
     const late = limited(to, ip, t, grantee, net, asn);
     if (late) return counted(late);
-    const amount = grantee === undefined ? o.amountWei : builder!.amountWei;
+    const amount = grantee !== undefined ? builder!.amountWei : quantumAmount ?? o.amountWei;
     if (seen && seen.balance < owed(seen.gasPrice) + cost(seen.gasPrice, amount)) return answer(503, "The faucet is empty.", undefined, "empty");
-    const ticket: Ticket = { id: randomBytes(12).toString("hex"), to, ip: ip ?? null, at: t, status: "queued", hash: null, block: null, reason: null, tries: 0, ...(net !== undefined ? { net } : {}), ...(asn !== null ? { asn } : {}), ...(grantee !== undefined ? { account: grantee, amount: amount.toString() } : {}) };
+    const ticket: Ticket = { id: randomBytes(12).toString("hex"), to, ip: ip ?? null, at: t, status: "queued", hash: null, block: null, reason: null, tries: 0, ...(net !== undefined ? { net } : {}), ...(asn !== null ? { asn } : {}), ...(grantee !== undefined ? { account: grantee, amount: amount.toString() } : quantumAmount !== undefined ? { amount: amount.toString() } : {}) };
     tickets.set(ticket.id, ticket);
     queue.push(ticket);
     if (grantee !== undefined) { builderAccounts.set(grantee, t); builderAddresses.set(to, t); builderDaily.push(t); } else addresses.set(to, t);
@@ -1063,6 +1079,7 @@ export function createFaucet(o: FaucetOptions): Faucet {
         builder: builder
           ? { on: account !== null, amount: builder.amountWei.toString(), perAccountSeconds: builder.perAccountSeconds, minAccountAgeDays: builder.minAccountAgeDays, maxPerDay: builder.maxPerDay }
           : { on: false, amount: null, perAccountSeconds: null, minAccountAgeDays: null, maxPerDay: null },
+        ...(quantum ? { quantum: { on: account !== null, amount: quantum.amountWei.toString() } } : {}),
       };
     },
 
