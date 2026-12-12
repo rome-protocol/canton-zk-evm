@@ -1,11 +1,11 @@
 /**
  * The precompiles the chain's node serves, for the Precompiles page and `GET /api/precompiles`. The set is read from the node's rules (node/src/evm.rs): reth's stock set for the Osaka fork (the chain's
- * genesis starts every fork through Osaka), and on top of it ML-DSA-44 at 0x12 and ML-DSA-65 at 0x13 from the block time the genesis names (`ostiaMlDsa`). Each one was called on the chain with a known
+ * genesis starts every fork through Osaka), and on top of it ML-DSA-44 at 0x12, ML-DSA-65 at 0x13 and ML-DSA-87 at 0x14 from the block times the genesis names (`ostiaMlDsa`). Each one was called on the chain with a known
  * answer (test/fixtures/precompile-vectors.json, replayed by `PRECOMPILE_RPC=<url> npx vitest run server/precompiles.test.ts`).
  *
- * The ML-DSA rows take their gas and their start from the chain's post-quantum deployment (server/quantum.ts); a chain with none does not serve them, so the list has no row for them.
+ * The ML-DSA rows take their gas and their start from the chain's own `ostiaMlDsa` settings, as they are at the head of the chain (server/quantum.ts `mlDsaAt`); a chain with none does not serve them, so the list has no row for them.
  */
-import type { QuantumDeployment } from "./quantum.ts";
+import type { QuantumPrecompile } from "./quantum.ts";
 
 export interface Precompile {
   /** 0x and 40 hex digits, lower case. */
@@ -55,15 +55,17 @@ const STOCK: readonly Precompile[] = [
   { address: at(0x100), name: "P256VERIFY", what: "Checks an ECDSA signature on the secp256r1 (P-256) curve, the curve of passkeys and secure enclaves (EIP-7951).", gas: "6,900", quantumSafe: false, why: SHOR, status: "live", statusNote: null },
 ];
 
-const mlDsaRow = (p: QuantumDeployment["precompiles"][number], since: string): Precompile => ({
-  address: p.address.toLowerCase(), name: p.name,
+const mlDsaGas = (base: number, perWord: number) => `${base.toLocaleString("en-US")} + ${perWord} per 32-byte word of the message`;
+
+const mlDsaRow = (p: QuantumPrecompile): Precompile => ({
+  address: p.address, name: p.name,
   what: `Checks an ${p.name} signature (FIPS 204) over a message: the input is the public key, the signature and the message; it answers 1 for a valid signature and 0 for an invalid one.`,
-  gas: `${p.baseGas.toLocaleString("en-US")} + ${p.perWordGas} per 32-byte word of the message`,
-  quantumSafe: true, why: "ML-DSA is a post-quantum signature scheme, built to resist a large quantum computer.", status: "live", statusNote: `Live since ${since}.`,
+  gas: mlDsaGas(p.baseGas, p.perWordGas),
+  quantumSafe: true, why: "ML-DSA is a post-quantum signature scheme, built to resist a large quantum computer.", status: "live",
+  statusNote: `Live since ${p.liveSince}. This price since ${p.priceSince}.${p.later.map((l) => ` From ${l.since}: ${mlDsaGas(l.baseGas, l.perWordGas)}.`).join("")}`,
 });
 
-/** The precompiles the node serves on a chain, in address order: the stock set, and the ML-DSA pair where the chain has its post-quantum deployment. */
-export function precompilesFor(quantum: QuantumDeployment | null): Precompile[] {
-  const own = quantum ? quantum.precompiles.map((p) => mlDsaRow(p, quantum.precompilesLiveSince)) : [];
-  return [...STOCK, ...own].sort((a, b) => (BigInt(a.address) < BigInt(b.address) ? -1 : 1));
+/** The precompiles the node serves on a chain, in address order: the stock set, and the ML-DSA rows in force at the head (`mlDsaAt`; none where the chain has no ML-DSA settings). */
+export function precompilesFor(mlDsa: QuantumPrecompile[]): Precompile[] {
+  return [...STOCK, ...mlDsa.map(mlDsaRow)].sort((a, b) => (BigInt(a.address) < BigInt(b.address) ? -1 : 1));
 }

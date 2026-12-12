@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { keccak256, serializeTransaction } from "viem";
 import { readFileSync } from "node:fs";
 import { IndexerStop } from "./errors.ts";
-import { transactionHashes } from "./rlp.ts";
+import { transactionBytes, transactionHashes } from "./rlp.ts";
 
 const SIG = { r: ("0x" + "11".repeat(32)) as `0x${string}`, s: ("0x" + "22".repeat(32)) as `0x${string}` };
 const to = ("0x" + "ab".repeat(20)) as `0x${string}`;
@@ -21,6 +21,18 @@ const list = (...items: string[]) => {
   const head = n < 56 ? Buffer.from([0xc0 + n]) : n < 256 ? Buffer.from([0xf8, n]) : Buffer.from([0xf9, n >> 8, n & 255]);
   return Buffer.concat([head, body]).toString("hex");
 };
+
+describe("the transactions in a block record", () => {
+  const hex = (b: Uint8Array) => "0x" + Buffer.from(b).toString("hex");
+  it("are the bytes that are hashed, in order: a legacy one whole, a typed one by its content", () => {
+    expect(transactionBytes(Buffer.from(list(legacy, typed, legacy), "hex")).map(hex)).toEqual([legacy, typed, legacy]);
+    expect(transactionBytes(new Uint8Array())).toEqual([]);
+  });
+  it("are refused, as an Error, when the list cannot be read", () => {
+    expect(() => transactionBytes(Buffer.from("01", "hex"))).toThrow(/not one RLP list/);
+    expect(() => transactionBytes(Buffer.from(list(typed).slice(0, -2), "hex"))).toThrow(/RLP ends/);
+  });
+});
 
 describe("the transaction hashes in a block record", () => {
   it("is empty for a block with no transactions", () => {
