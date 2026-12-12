@@ -751,6 +751,7 @@ class Reth:
     def __init__(self, cfg: Config, ws):
         self.cfg, self.ws, self.next_id = cfg, ws, 0
         self.imported: list = []   # the (hash, raw transaction) pairs of the block the builder last made reth's head
+        self.send_again: dict = {}   # hash -> raw of the transactions the node refused with SEND_AGAIN when they were put back; build() sends them once more when its block is head
         self.packed: dict = {}     # how the last build's transactions were chosen: `packed` (gas_used or gas_limits), and `offered`; `pack_reason` when gas_limits is a fallback
 
     def call(self, method: str, params: list):
@@ -987,6 +988,7 @@ def put_back(reth: Reth, number: int | None = None) -> list:
 
 
 RESENT_ALREADY = ("already known", "known transaction", "nonce too low", "already imported")   # reth's answers that mean the transaction is not lost
+SEND_AGAIN = "the head moved while the transaction was checked: send it again"   # the node's frame validator after a move back: it holds until a block of the unwound height is head again
 
 
 def resend(reth: Reth, pairs: list) -> list:
@@ -999,6 +1001,8 @@ def resend(reth: Reth, pairs: list) -> list:
         except BuilderError as e:
             if not any(m in str(e).lower() for m in RESENT_ALREADY):
                 lost.append({"transaction": hash_, "error": str(e)})
+                if SEND_AGAIN in str(e):
+                    reth.send_again[hash_] = raw
     return lost
 
 
@@ -4170,9 +4174,14 @@ def build(cfg: Config, reth: Reth, chain: dict, head: str, exclude: set, prove_e
         return {"skipped": True, "number": n, "leftOut": left_out, **({"lostTransactions": lost} if lost else {})}
     block_hash = payload["blockHash"]
     leg_txs = list(dict.fromkeys(e.tx for e in events))
+    again, reth.send_again = reth.send_again, {}   # refused after a move back; a block of this height is head now: one more send, but not of the block's own
+    held = {t["hash"] for t in chosen}
+    sent = [(h, raw) for h, raw in again.items() if h not in held]
+    lost[:] = [x for x in lost if x["transaction"] not in again] + resend(reth, sent)
     attempt.event("built", block_hash=block_hash, parent_hash=head, tx_hashes=[t["hash"] for t in chosen], gas_used=int(payload["gasUsed"], 16),
                   legs=len(legs), rebuilds=rebuilds, left_out=left_out, tx_bytes=sum((len(r) - 2) // 2 for _, r in pairs),
-                  max_tx_bytes=cfg.max_block_tx_bytes, **pinned(cfg), **targeting(cfg, int(chain["gasCap"])), **packing)
+                  max_tx_bytes=cfg.max_block_tx_bytes, **pinned(cfg), **targeting(cfg, int(chain["gasCap"])), **packing,
+                  **({"put_back_retries": len(sent)} if sent else {}))
 
     raw_reply = reth.call("debug_getRawBlock", [payload["blockNumber"]])
     raw = bytes.fromhex(raw_reply[2:])

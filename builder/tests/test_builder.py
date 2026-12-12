@@ -1011,6 +1011,17 @@ class Rebuilding(LegCase):
         self.assertEqual((result["legs"], result["transactions"]), (1, [honest["hash"]]))
         self.assertEqual(self.attached(s, "PaymentLeg"), {"terms": "terms-1"})
 
+    def test_a_left_out_transaction_the_node_refused_after_the_move_back_is_sent_again_when_the_rebuilt_block_is_head(self):
+        s = self.setup({ALICE: [], BOB: []}, terms=[TERMS])
+        honest = self.leg_tx(s, PAY, ALICE, price=9)
+        bad = self.leg_tx(s, Leg(PAYMENT, "ff" * 32, TKA, PAYEE, 10), BOB, price=1)   # no terms
+        s.reth.pool[ALICE], s.reth.pool[BOB] = [honest], [bad]
+        s.reth.node_after_move_back = b.SEND_AGAIN
+        result = self.build(s)
+        self.assertEqual(result["transactions"], [honest["hash"]])
+        self.assertEqual(self.in_pool(s), {bad["hash"]})
+        self.assertNotIn("lostTransactions", result)
+
     def test_a_pool_that_refuses_the_resend_still_leaves_out_the_left_out_senders_later_transactions(self):
         s = self.setup({ALICE: [], BOB: []}, terms=[TERMS])
         bad = self.leg_tx(s, Leg(PAYMENT, "ff" * 32, TKA, PAYEE, 10), ALICE, 0, price=9)   # no terms
@@ -2456,6 +2467,10 @@ class Pieces(unittest.TestCase):
         signature = "Leg(" + ",".join(p.split()[0] for p in params.split(",")) + ")"
         self.assertEqual(signature, "Leg(uint8,bytes32,address,address,uint256,string)")
         self.assertEqual(b.LEG_TOPIC, "0x" + keccak256(signature.encode()).hex())
+
+    def test_the_send_again_answer_is_the_nodes_sentence(self):
+        source = (HERE.parent.parent / "node" / "src" / "node" / "validator.rs").read_text()
+        self.assertIn(b.SEND_AGAIN, source)
 
     def test_a_leg_event_is_read_back_as_it_was_written(self):
         for leg in (PAY, DEP, WD, Leg(WITHDRAWAL, WD_ID, WTKB, PAYEE, 1, "x" * 100 + "\u00e9")):

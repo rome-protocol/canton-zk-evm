@@ -89,6 +89,39 @@ class Blocks(Checked, tb.Case):
         self.assertEqual(verdicts, [(3, "steps"), (1, "ok"), (2, "ok"), (1, "ok")])   # the last: the transaction after the cut, alone
         self.assertNotIn("lostTransactions", result)
 
+    def test_a_transaction_the_node_refuses_after_the_move_back_is_sent_again_when_the_block_is_head(self):
+        ts, plan = self.three()
+        s = self.checked(self.setup({t["from"]: [t] for t in ts}), plan)
+        s.reth.node_after_move_back = b.SEND_AGAIN
+        result = self.block(s)
+        self.assertTrue(result["committed"], result)
+        self.assertEqual(result["transactions"], [t["hash"] for t in ts[:2]])
+        self.assertEqual(self.in_pool(s), {ts[2]["hash"]})
+        self.assertNotIn("lostTransactions", result)
+        (built,) = self.lines(s, "built")
+        self.assertEqual(built["put_back_retries"], 1)
+
+    def test_a_transaction_the_node_still_refuses_is_lost_with_its_answer_after_one_more_send(self):
+        ts, plan = self.three()
+        s = self.checked(self.setup({t["from"]: [t] for t in ts}), plan)
+        s.reth.node_after_move_back = b.SEND_AGAIN
+        send, third = s.reth.send_raw, hash_of(raw_of(ts[2]))
+        sends = []
+
+        def refuse_the_third(raw):
+            sends.append((hash_of(raw), s.reth.head))
+            if hash_of(raw) == third:
+                raise RpcError(b.SEND_AGAIN, code=-32603)
+            return send(raw)
+        s.reth.send_raw = refuse_the_third
+        result = self.block(s)
+        (entry,) = result["lostTransactions"]
+        self.assertEqual(entry["transaction"], ts[2]["hash"])
+        self.assertIn(b.SEND_AGAIN, entry["error"])
+        after = [x for x in sends if x[0] == third and x[1] != HEAD_HASH and x[1] == s.reth.head]
+        self.assertEqual(len(after), 1)   # one send once the prefix block is head
+        self.assertEqual(self.lines(s, "built")[0]["put_back_retries"], 1)
+
     def test_a_single_transaction_over_the_budget_is_left_out_with_a_reason(self):
         s, ts, result = self.run_three(steps=(300, 0, 0))
         self.assertTrue(result["committed"], result)
