@@ -14,6 +14,8 @@ import type { Tracker } from "./tracker.ts";
 export const FAUCET_GAS = 21000n;
 /** A payout to a recipient that holds code (a Quantum Safe account is a contract whose receive needs more than a plain transfer) takes its gas from reth's estimate for that transfer, times this fraction. */
 const GAS_MARGIN = { num: 6n, den: 5n };
+/** reth's refusal of an estimate for a sender that cannot pay the value (answered as "EVM error: OutOfFunds" on the public TestNet). */
+const OUT_OF_FUNDS = /OutOfFunds|insufficient funds/i;
 /** The most gas reth may estimate for such a payout. A request whose transfer is estimated above it is refused, as when the faucet is empty. */
 export const FAUCET_GAS_CAP = 100_000n;
 
@@ -612,11 +614,15 @@ export function createFaucet(o: FaucetOptions): Faucet {
   const gasOf = (t: Pick<Ticket, "gas">): bigint => (t.gas ? BigInt(t.gas) : FAUCET_GAS);
   const cost = (gasPrice: bigint, amount: bigint = o.amountWei, gas: bigint = FAUCET_GAS) => amount + gas * gasPrice * 2n;
 
+  /** True when the faucet's last balance reading is below the amount itself. */
+  const short = async (amount: bigint): Promise<boolean> => { const v = await chain(); return v !== null && v.balance < amount; };
+
   /**
    * The gas a payout of `amount` to `to` is signed with: exactly 21,000 for a recipient with no code, and for one with code reth's estimate for that transfer
-   * times 6/5 (never under 21,000). "cannot" when the transfer cannot be paid (the estimate is above the cap, or reth says it fails), "down" when reth cannot say.
+   * times 6/5 (never under 21,000). "cannot" when the transfer cannot be paid (the estimate is above the cap, or reth says it fails), "empty" when reth refuses the estimate
+   * because the faucet holds too little for the transfer (that is the empty faucet's answer, not a refusal of the address), "down" when reth cannot say.
    */
-  async function gasFor(to: string, amount: bigint): Promise<bigint | "cannot" | "down"> {
+  async function gasFor(to: string, amount: bigint): Promise<bigint | "cannot" | "empty" | "down"> {
     if (!o.reth.code || !o.reth.estimateGas) return FAUCET_GAS;
     try {
       if ((await o.reth.code(to)) === "0x") return FAUCET_GAS;
@@ -625,7 +631,7 @@ export function createFaucet(o: FaucetOptions): Faucet {
       const gas = (estimate * GAS_MARGIN.num) / GAS_MARGIN.den;
       return gas > FAUCET_GAS ? gas : FAUCET_GAS;
     } catch (e) {
-      if (e instanceof RethError && e.answered) return "cannot";
+      if (e instanceof RethError && e.answered) return OUT_OF_FUNDS.test(e.message) || (await short(amount)) ? "empty" : "cannot";
       return "down";
     }
   }
@@ -765,7 +771,7 @@ export function createFaucet(o: FaucetOptions): Faucet {
       if (t.gas !== 0) continue;
       const found = await gasFor(t.to, amountOf(t));
       if (found === "down") return;
-      if (found === "cannot") { queue.splice(queue.indexOf(t), 1); fail(t, "The faucet cannot send to this address."); continue; }
+      if (found === "cannot" || found === "empty") { queue.splice(queue.indexOf(t), 1); fail(t, found === "empty" ? "The faucet ran out of coins before this request was sent." : "The faucet cannot send to this address."); continue; }
       t.gas = found === FAUCET_GAS ? null : Number(found);
     }
     batch = batch.filter((t) => t.status === "queued");
@@ -1007,6 +1013,7 @@ export function createFaucet(o: FaucetOptions): Faucet {
     const amount = grantee !== undefined ? builder!.amountWei : quantumAmount ?? o.amountWei;
     // The gas the payout needs, from the chain, for a recipient that holds code. Asked after the checks that turn requests away, like the account lookup.
     const found = await gasFor(to, amount);
+    if (found === "empty") return answer(503, "The faucet is empty.", undefined, "empty");
     if (found === "cannot") return answer(503, "The faucet cannot send to this address.");
     // While reth cannot be reached the request is kept, as it is for the balance: its gas is read when its batch is made.
     const gas = found === "down" ? FAUCET_GAS : found;

@@ -156,6 +156,46 @@ describe("the gas of a payout", () => {
 
 });
 
+describe("a faucet that holds too little", () => {
+  /** reth refuses an estimate from a sender that cannot pay the value: -32003 "EVM error: OutOfFunds". */
+  const refuses = () => async (_from: string, _to: string, value: bigint) => {
+    if (value > balance) throw new RethError('eth_estimateGas: reth answered "EVM error: OutOfFunds"', true);
+    return 21202n;
+  };
+  it("gives the empty answer (503, reason empty, no ticket) to an address with code, as it does to one without", async () => {
+    balance = COIN / 2n;
+    const f = await faucet({ reth: reth({ estimateGas: refuses() }) });
+    expect(await f.request(addr(10), { ip: "1.1.1.1" })).toMatchObject({ status: 503, body: { error: "The faucet is empty.", reason: "empty" } });
+    expect(await f.request(addr(1), { ip: "1.1.1.2" })).toMatchObject({ status: 503, body: { error: "The faucet is empty.", reason: "empty" } });
+    expect(f.queued()).toBe(0);
+    expect(raws).toEqual([]);
+    // Filled, the same address is paid.
+    balance = 10n ** 24n;
+    clock.now += 6000;
+    expect((await f.request(addr(1), { ip: "1.1.1.3" })).status).toBe(202);
+  });
+
+  it("the worker fails a request kept with no gas with the ran-out reason, not 'cannot send', and its address gets its turn back", async () => {
+    let up = false;
+    const f = await faucet({ reth: reth({ code: async (a: string) => { if (!up) throw new RethError("down"); return hasCode(a) ? "0x6080" : "0x"; }, estimateGas: refuses() }) });
+    const a = await f.request(addr(1), { ip: "1.1.1.1" });
+    expect(a.status).toBe(202);
+    up = true;
+    balance = COIN / 2n;
+    await f.process();
+    expect(raws).toEqual([]);
+    expect(f.ticket(answerOf(a).ticket)).toMatchObject({ status: "failed", reason: "The faucet ran out of coins before this request was sent." });
+    balance = 10n ** 24n;
+    clock.now += 6000;
+    expect((await f.request(addr(1), { ip: "1.1.1.9" })).status).toBe(202);
+  });
+
+  it("a revert of the transfer with a full faucet is still 'cannot send'", async () => {
+    const f = await faucet({ reth: reth({ estimateGas: async () => { throw new RethError('eth_estimateGas: reth answered "execution reverted"', true); } }) });
+    expect(await f.request(addr(1), { ip: "1.1.1.1" })).toMatchObject({ status: 503, body: { error: "The faucet cannot send to this address." } });
+  });
+});
+
 describe("the balance check uses the payout's own gas", () => {
   const gp = 10n ** 9n;
   it("a request that the faucet pays at 21,000 but not at its own gas is refused as empty", async () => {
