@@ -706,13 +706,13 @@ impl Planner {
         let start = self.snapshot();
         let (verifier, sender) = (addr_of(ROLE_VERIFIER, 0, 0), addr_of(ROLE_VERIFIER, 0, 1));
         let key_hash = [7u8; 32];
-        let (input, answer) = mldsa65_vector();
-        self.alloc.insert(verifier, Acct { balance: 0, nonce: 1, code: mldsa65_checked(&staticcall_empty(2), answer) });
+        let input = mldsa65_vector();
+        self.alloc.insert(verifier, Acct { balance: 0, nonce: 1, code: mldsa65_checked(&staticcall_empty(2)) });
         self.alloc.insert(sender, Acct { balance: BALANCE, nonce: 1, code: test_account_code(verifier, key_hash) });
         let mut data = key_hash.to_vec();
         data.extend_from_slice(&[0; 32]);
         data.extend_from_slice(&input);
-        let raw = encode_big(sender, &[f(Mode::Proof, 0, Some(verifier), CONTRACT_VERIFIER_LIMIT, &data), verify_frame(3, None), call_frame(counter(), 0)], 1);
+        let raw = encode_big(sender, &[f(Mode::Proof, 0, Some(verifier), CONTRACT_VERIFIER_LIMIT, &data), verify_frame(3, None), call_frame(counter(), 0)], nz(1));
         self.nonces.insert(sender, 2);
         let item = Item { raw, sender, label: "send-to-a-contract-verifier".into(), included: true, succeeds: true };
         self.push("ci-09-contract-verifier".into(), "ci", "list", start, vec![item]);

@@ -213,8 +213,8 @@ fn a_contract_verifier_that_calls_sha_256_reads_its_account() {
 
 #[test]
 fn a_contract_verifier_that_calls_ml_dsa_65_reads_its_account() {
-    let (input, answer) = mldsa65_vector();
-    let (_, seen) = verifier_reads(&mldsa65_checked(&[], answer), &input);
+    let input = mldsa65_vector();
+    let (_, seen) = verifier_reads(&mldsa65_checked(&[]), &input);
     assert!(seen.of(Address::with_last_byte(0x13)) >= 1, "ML-DSA-65 is read");
     assert_eq!(seen.of(Address::with_last_byte(0x12)), 0, "ML-DSA-44 is not called, so it is not read");
     assert_eq!(seen.of(Address::new([0xfe; 20])), 0);
