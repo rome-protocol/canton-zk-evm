@@ -1,5 +1,8 @@
 import type { Pool, PoolClient } from "pg";
+import { decodeFrameTx, sigHash } from "../frame-tx.ts";
 import { ACCOUNT_CREATED, USER_OPERATION_EVENT, type QuantumDeployment } from "../quantum.ts";
+import { frameProofs } from "../signature.ts";
+import { transactionBytes } from "./rlp.ts";
 import { REINDEX_KEY } from "./reindex.ts";
 import { STANDARD_BLOCK_KEY, STANDARD_COUNT_KEY, STANDARD_READY_KEY } from "./standard-accounts.ts";
 
@@ -65,8 +68,53 @@ export async function quantumOnce(pool: Pick<Pool, "connect" | "query">, d: Quan
   }
 }
 
-/** Forgets the accounts and operations, the standard accounts' count (standard-accounts.ts) and the blocks they are counted to, so that they are counted again from the factory's first event (the next pass of `quantumOnce`). */
+/** The cursor of `frameOnce`: the block the frame transactions are counted to. */
+const FRAME_BLOCK_KEY = "frame_block";
+
+/**
+ * Records the successful frame transactions (type 0x06) that carry an ML-DSA proof frame over their own signature hash, into `pq_frame_txs`: the sender and the scheme of the first such proof. The frames are in no column, so each transaction is read from its
+ * bytes in `block_records.txs`, at its place in the block, and decoded with `decodeFrameTx`; `frameProofs` (server/signature.ts) is the one rule of what a proof is. The first passes walk the chain from its first block in batches of `batch` blocks (the backfill), a later
+ * pass the blocks after the cursor `meta.frame_block` up to the newest block, rows and cursor in one transaction, so a pass that stops anywhere is run again from the cursor. `reindexRange` forgets all of it (`resetQuantum`). Returns the blocks passed over;
+ * 0 when there is nothing to count (or a reindex holds the index).
+ */
+export async function frameOnce(pool: Pick<Pool, "connect" | "query">, batch = QUANTUM_BATCH_BLOCKS): Promise<{ blocks: number }> {
+  const [state] = (await pool.query("select (select max(number) from blocks) as head, (select value from meta where key = $1) as done", [FRAME_BLOCK_KEY])).rows;
+  if (state.head === null) return { blocks: 0 };
+  const from = state.done === null ? -1 : Number(state.done);
+  const to = Math.min(Number(state.head), from + batch);
+  if (to <= from) return { blocks: 0 };
+  const c = await pool.connect();
+  try {
+    await c.query("begin");
+    if (!(await c.query("select pg_try_advisory_xact_lock_shared($1) as ok", [REINDEX_KEY])).rows[0].ok) {
+      await c.query("rollback");
+      return { blocks: 0 };
+    }
+    const sent = (await c.query("select block_number, tx_index, from_address from transactions where type = 6 and status = 1 and block_number > $1 and block_number <= $2 order by block_number, tx_index", [from, to])).rows;
+    const lists = new Map<number, Uint8Array[]>();
+    for (const r of (await c.query("select number, txs from block_records where number = any($1::bigint[])", [[...new Set(sent.map((r) => Number(r.block_number)))]])).rows) lists.set(Number(r.number), transactionBytes(r.txs));
+    const found = sent.flatMap((r) => {
+      const tx = decodeFrameTx(lists.get(Number(r.block_number))![r.tx_index]!), own = sigHash(tx);
+      const proof = frameProofs(tx, own).find((p) => p.signedHash === own);
+      return proof ? [{ block: r.block_number, index: r.tx_index, sender: r.from_address, scheme: proof.scheme }] : [];
+    });
+    await c.query(
+      "insert into pq_frame_txs (block_number, tx_index, sender, scheme) select * from unnest($1::bigint[], $2::int[], $3::bytea[], $4::text[])",
+      [found.map((f) => f.block), found.map((f) => f.index), found.map((f) => f.sender), found.map((f) => f.scheme)],
+    );
+    await c.query("insert into meta (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value", [FRAME_BLOCK_KEY, String(to)]);
+    await c.query("commit");
+    return { blocks: to - from };
+  } catch (e) {
+    await c.query("rollback").catch(() => undefined);
+    throw e;
+  } finally {
+    c.release();
+  }
+}
+
+/** Forgets the accounts and operations, the frame transactions, the standard accounts' count (standard-accounts.ts) and the blocks they are counted to, so that they are counted again from the factory's first event (the next pass of `quantumOnce`) and from the first block (`frameOnce`). */
 export async function resetQuantum(c: Pick<PoolClient, "query">): Promise<void> {
   // One statement: a reindex asks for this once for every block it writes.
-  await c.query("with a as (delete from pq_ops), b as (delete from pq_accounts) delete from meta where key = any($1::text[])", [["quantum_block", STANDARD_COUNT_KEY, STANDARD_BLOCK_KEY, STANDARD_READY_KEY]]);
+  await c.query("with a as (delete from pq_ops), b as (delete from pq_accounts), d as (delete from pq_frame_txs) delete from meta where key = any($1::text[])", [["quantum_block", FRAME_BLOCK_KEY, STANDARD_COUNT_KEY, STANDARD_BLOCK_KEY, STANDARD_READY_KEY]]);
 }

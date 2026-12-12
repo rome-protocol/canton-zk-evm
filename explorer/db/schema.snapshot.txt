@@ -664,6 +664,15 @@ table pq_accounts
   CREATE INDEX pq_accounts_place_idx ON public.pq_accounts USING btree (block_number DESC, log_index DESC)
   CREATE UNIQUE INDEX pq_accounts_pkey ON public.pq_accounts USING btree (account)
 
+table pq_frame_txs
+  column block_number bigint not null
+  column tx_index integer not null
+  column sender bytea not null
+  column scheme text not null
+  constraint pq_frame_txs_pkey PRIMARY KEY (block_number, tx_index)
+  CREATE INDEX pq_frame_txs_sender_idx ON public.pq_frame_txs USING btree (sender, block_number, tx_index)
+  CREATE UNIQUE INDEX pq_frame_txs_pkey ON public.pq_frame_txs USING btree (block_number, tx_index)
+
 table pq_ops
   column block_number bigint not null
   column log_index integer not null

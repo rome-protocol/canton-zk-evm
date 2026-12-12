@@ -163,7 +163,7 @@ function uint(v: bigint): Uint8Array {
 }
 
 /** The claim (the first 64 bytes) and the proof (the rest) of a proof frame's data. */
-const split = (d: Uint8Array): [Uint8Array, Uint8Array] => [d.subarray(0, Math.min(d.length, 64)), d.subarray(Math.min(d.length, 64))];
+export const split = (d: Uint8Array): [Uint8Array, Uint8Array] => [d.subarray(0, Math.min(d.length, 64)), d.subarray(Math.min(d.length, 64))];
 
 function encode(tx: FrameTx, elide: boolean): Uint8Array {
   if (tx.nonceKeysLen !== 0) throw new FrameTxError("NonceKeysNotEmpty");

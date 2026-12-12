@@ -9,7 +9,7 @@ import { MAX_HEAVY_PLACES } from "./rpc-heavy.ts";
 import { checkSource } from "./proof-route.ts";
 import { listLogoIds, parseTokenLogos, type TokenLogos } from "./token-logos.ts";
 import { parseRwa, RwaSettingError, type RwaConfig } from "./rwa/settings.ts";
-import { parseQuantum, QuantumSettingError, type QuantumDeployment } from "./quantum.ts";
+import { parseQuantum, QuantumSettingError, type MlDsaEntry, type MlDsaSettings, type QuantumDeployment } from "./quantum.ts";
 
 /** OWN_ADDRESSES: pairs "0x<40 hex>=name" separated by commas. A pair that is not one stops the server at start, with a message that names the setting. */
 export function ownAddresses(env: Record<string, string | undefined>): Record<string, string> {
@@ -94,6 +94,8 @@ export interface Config {
   rwa: RwaConfig;
   /** The chain's post-quantum deployment, which the Quantum Safe page shows and the indexer counts (EXPLORER_QUANTUM, see server/quantum.ts): on where the chain has one unless it is set to 0; null when off. */
   quantum: QuantumDeployment | null;
+  /** The chain's ML-DSA settings (`ostiaMlDsa` of GENESIS_FILE, the genesis reth runs), read once at start: where the ML-DSA precompiles and their prices come from; null when GENESIS_FILE is not set or the genesis has none. */
+  mlDsa: MlDsaSettings | null;
   /** A file with a notice for the pages (OSTIA_NOTICE_FILE, see server/notice.ts); null when not set, and then there is never a notice. */
   noticeFile: string | null;
   /** The builder's status file (PRODUCER_STATUS_FILE, see server/minimums.ts), read for the least a deposit may be; null when not set, and then there is no minimum. */
@@ -471,6 +473,28 @@ function quantumSettings(env: Env, chainId: number): QuantumDeployment | null {
   }
 }
 
+/** `ostiaMlDsa` of the genesis GENESIS_FILE names (`config.ostiaMlDsa`, see guest/mldsa and guest/frames): its keys are the first price entry and its `prices` the later ones. A file that cannot be read stops the server, naming the setting. */
+function mlDsaSettings(env: Env, readFile: ReadFile): MlDsaSettings | null {
+  const file = env.GENESIS_FILE?.trim();
+  if (!file) return null;
+  let raw: Record<string, unknown> | undefined;
+  try {
+    raw = (JSON.parse(readFile(file)) as { config?: { ostiaMlDsa?: Record<string, unknown> } }).config?.ostiaMlDsa;
+  } catch {
+    throw new ConfigError(`GENESIS_FILE ${file} cannot be read`);
+  }
+  if (raw === undefined) return null;
+  const uint = (o: Record<string, unknown>, key: string): number => {
+    const v = o[key];
+    if (typeof v === "number" && Number.isSafeInteger(v) && v >= 0) return v;
+    throw new ConfigError(`GENESIS_FILE ${file}: ostiaMlDsa ${key} must be a whole number`);
+  };
+  const orNull = (o: Record<string, unknown>, key: string): number | null => (o[key] === undefined ? null : uint(o, key));
+  const entry = (o: Record<string, unknown>, base87: number | null): MlDsaEntry => ({ time: uint(o, "time"), base44: uint(o, "base44"), base65: uint(o, "base65"), base87, perWord: uint(o, "perWord") });
+  const prices = (raw.prices ?? []) as Record<string, unknown>[];
+  return { time: uint(raw, "time"), time87: orNull(raw, "time87"), entries: [entry(raw, orNull(raw, "base87")), ...prices.map((p) => entry(p, uint(p, "base87")))] };
+}
+
 /** FAUCET_BLOCKED_ASNS: AS numbers of whole digits, 1 to 4294967295, separated by commas, each once. */
 function blockedAsns(env: Env): number[] {
   const raw = env.FAUCET_BLOCKED_ASNS;
@@ -563,6 +587,7 @@ export function loadConfig(env: Env = process.env, readFile: ReadFile = (p) => r
     logos: parseTokenLogos(env.EXPLORER_TOKEN_LOGOS, console.error, logoIds(env)),
     rwa: rwaSettings(env),
     quantum: quantumSettings(env, chainId),
+    mlDsa: mlDsaSettings(env, readFile),
     twinRegistryUrl: env.TWIN_REGISTRY_URL?.trim() ? url(env, "TWIN_REGISTRY_URL", "") : null,
     swapUrl: relatedAppUrl(env, "SWAP_URL"),
     bridgeUrl: relatedAppUrl(env, "BRIDGE_URL"),

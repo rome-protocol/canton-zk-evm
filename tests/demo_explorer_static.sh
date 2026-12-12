@@ -185,7 +185,9 @@ has "$indexer" "-e PINS_FILE=/run/explorer/guest.txt" "the indexer reads the run
 has "$indexer" "-e EXPLORER_DB_PASSWORD_FILE=/run/explorer/explorer-db.env" "the indexer reads the run's database"
 has "$indexer" "-v $S/genesis.json:/run/explorer/genesis.json:ro" "the indexer gets the genesis reth runs, read-only"
 has "$indexer" "-e GENESIS_FILE=/run/explorer/genesis.json" "the indexer reads its genesis from the mount"
-lacks "$(grep -- '--name cze-explorer ' <<<"$withck")" "GENESIS_FILE" "the explorer is not given the genesis"
+explorer=$(grep -- '--name cze-explorer ' <<<"$withck")
+has "$explorer" "-v $S/genesis.json:/run/explorer/genesis.json:ro" "the explorer gets the genesis reth runs, read-only"
+has "$explorer" "-e GENESIS_FILE=/run/explorer/genesis.json" "the explorer reads the chain's ML-DSA settings from the mount"
 has "$indexer" "--read-only" "the indexer's filesystem"
 has "$indexer" "--cap-drop ALL" "the indexer's capabilities"
 has "$indexer" "--network host" "the indexer reads the chain's local ports"

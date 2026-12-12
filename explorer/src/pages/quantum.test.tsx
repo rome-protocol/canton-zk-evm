@@ -5,23 +5,22 @@ import { describe, expect, it } from "vitest";
 import type { QuantumOverview } from "../api.ts";
 import { REST_FIELDS } from "../../server/rest/fields.ts";
 import { addr, addressDetail, fakeApi, hash, renderApp, reply, route, status, type Reply } from "../test-utils.tsx";
+import { mlDsaAt } from "../../server/quantum.ts";
+import { T, V1 } from "../../test/ml-dsa.ts";
 import { percent, proofFacts } from "./QuantumParts.tsx";
 
 export const ENTRY_POINT = "0x3727f1a34a72c573f3420713197e5df5e2cf19d2", FACTORY = "0xb7773d6f5bef02e3bf84c5e406f6561368c0558d", VALIDATOR = "0x650732b07cdb78ecb0fc10c9040a0dd594a6f15b";
 
-/** The answer of /api/quantum as Ostia TestNet's deployment gives it: two accounts, three operations (two of them succeeded). */
+/** The answer of /api/quantum as Ostia TestNet's deployment gives it at the release time T: two accounts of the factory and one frame account, three operations (two of them succeeded), the ML-DSA precompiles in force at T. */
 export const quantumOverview = (over: Partial<QuantumOverview> = {}): QuantumOverview => ({
   through: 21, entryPoint: ENTRY_POINT, factory: FACTORY, validator: VALIDATOR, bundlerUrl: "https://ostia.testnet.romeprotocol.xyz/bundler", docsUrl: "https://docs.rome.builders/canton-zk-evm/quantum-safety",
   makeUrl: "https://swap.ostia.testnet.romeprotocol.xyz/quantum-safe",
-  precompiles: [
-    { address: "0x0000000000000000000000000000000000000012", name: "ML-DSA-44", baseGas: 39168, perWordGas: 42 },
-    { address: "0x0000000000000000000000000000000000000013", name: "ML-DSA-65", baseGas: 65720, perWordGas: 42 },
-  ],
-  precompilesLiveSince: "2026-12-07T13:42:00Z",
-  accounts: { count: 2, items: [
+  precompiles: mlDsaAt(V1, T), precompilesLiveSince: "2026-12-07T13:42:00Z",
+  accounts: { count: 2, total: 3, items: [
     { account: addr(0xa2), owner: addr(0xb1), block: 20, timestamp: 1796650000, txHash: hash(0xf2) },
     { account: addr(0xa1), owner: addr(0xb2), block: 10, timestamp: null, txHash: null },
-  ], standard: 6, standardThrough: 21, quantumShare: 0.25 },
+  ], standard: 6, standardThrough: 21, quantumShare: 3 / 9 },
+  frames: { accounts: { count: 1, items: [{ account: addr(0xc1), scheme: "ML-DSA-87", block: 22, txHash: hash(0xf4) }] }, transactions: { count: 4 } },
   operations: { count: 3, succeeded: 2, last24h: 2, items: [
     { userOpHash: hash(0x07), sender: addr(0xa2), success: true, block: 21, timestamp: 1796650008, txHash: hash(0xf3) },
     { userOpHash: hash(0x06), sender: addr(0xa1), success: false, block: 15, timestamp: 1796649000, txHash: hash(0xf1) },
@@ -53,8 +52,13 @@ describe("the recorded answer", () => {
     const q = quantumOverview();
     expect(Object.keys(q).sort()).toEqual([...REST_FIELDS.quantum].sort());
     expect(Object.keys(q.precompiles[0]!).sort()).toEqual([...REST_FIELDS.quantumPrecompile].sort());
+    expect(Object.keys(mlDsaAt(V1, T - 1)[0]!.later[0]!).sort()).toEqual([...REST_FIELDS.quantumPrecompileLater].sort());
     expect(Object.keys(q.accounts).sort()).toEqual([...REST_FIELDS.quantumAccounts].sort());
     expect(Object.keys(q.accounts.items[0]!).sort()).toEqual([...REST_FIELDS.quantumAccount].sort());
+    expect(Object.keys(q.frames).sort()).toEqual([...REST_FIELDS.quantumFrames].sort());
+    expect(Object.keys(q.frames.accounts).sort()).toEqual([...REST_FIELDS.quantumFrameAccounts].sort());
+    expect(Object.keys(q.frames.accounts.items[0]!).sort()).toEqual([...REST_FIELDS.quantumFrameAccount].sort());
+    expect(Object.keys(q.frames.transactions).sort()).toEqual([...REST_FIELDS.quantumFrameTransactions].sort());
     expect(Object.keys(q.operations).sort()).toEqual([...REST_FIELDS.quantumOperations].sort());
     expect(Object.keys(q.operations.items[0]!).sort()).toEqual([...REST_FIELDS.quantumOperation].sort());
   });
@@ -100,7 +104,7 @@ describe("the Quantum Safe page: the status", () => {
     const table = await statusTable();
     const yes = (name: RegExp | string) => expect(rowOf(table, name)).toHaveTextContent(/Yes/);
     const no = (name: RegExp | string) => { expect(rowOf(table, name)).toHaveTextContent(/No/); expect(rowOf(table, name)).not.toHaveTextContent(/Yes/); };
-    yes("Block proofs"); yes(/ML-DSA-44 precompile/); yes(/ML-DSA-65 precompile/); yes("Quantum Safe accounts"); yes("Public bundler");
+    yes("Block proofs"); yes(/ML-DSA-44 precompile/); yes(/ML-DSA-65 precompile/); yes(/ML-DSA-87 precompile/); yes("Quantum Safe accounts"); yes("Public bundler");
     no("Ordinary wallet accounts"); no(/BN254 precompiles/);
   });
 
@@ -128,15 +132,28 @@ describe("the Quantum Safe page: the status", () => {
     expect(row).not.toHaveTextContent("Yes");
   });
 
-  it("gives each precompile's address, gas and the day it went live", async () => {
+  it("gives each precompile's address, the gas in force at the head, when it went live and when that price began, from the chain's own settings: 0x14 and 24,057 at T", async () => {
     await open();
     const table = await statusTable();
     expect(rowOf(table, /ML-DSA-44 precompile/)).toHaveTextContent("0x12");
-    expect(rowOf(table, /ML-DSA-44 precompile/)).toHaveTextContent("39,168 gas + 42 per 32-byte word");
-    expect(rowOf(table, /ML-DSA-44 precompile/)).toHaveTextContent("Live since 07 Dec 2026, 13:42:00 UTC");
+    expect(rowOf(table, /ML-DSA-44 precompile/)).toHaveTextContent("24,057 gas + 6 per 32-byte word");
+    expect(rowOf(table, /ML-DSA-44 precompile/)).toHaveTextContent("Live since 07 Dec 2026, 13:42:00 UTC. This price since 12 Dec 2026, 09:00:00 UTC.");
     expect(rowOf(table, /ML-DSA-65 precompile/)).toHaveTextContent("0x13");
-    expect(rowOf(table, /ML-DSA-65 precompile/)).toHaveTextContent("65,720 gas + 42 per 32-byte word");
+    expect(rowOf(table, /ML-DSA-65 precompile/)).toHaveTextContent("37,380 gas + 6 per 32-byte word");
+    expect(rowOf(table, /ML-DSA-87 precompile/)).toHaveTextContent("0x14");
+    expect(rowOf(table, /ML-DSA-87 precompile/)).toHaveTextContent("56,743 gas + 6 per 32-byte word");
+    expect(rowOf(table, /ML-DSA-87 precompile/)).toHaveTextContent("Live since 12 Dec 2026, 09:00:00 UTC. This price since 12 Dec 2026, 09:00:00 UTC.");
+    expect(within(rowOf(table, /ML-DSA-87 precompile/)).getByRole("link", { name: "0x14" })).toHaveAttribute("href", "/contracts?view=precompiles#0x0000000000000000000000000000000000000014");
   });
+
+  it("before T gives the 12-07 prices, with no 0x14, and names the prices that begin later", async () => {
+    await open({ quantum: { precompiles: mlDsaAt(V1, T - 1) } });
+    const table = await statusTable();
+    expect(rowOf(table, /ML-DSA-65 precompile/)).toHaveTextContent("65,720 gas + 42 per 32-byte word");
+    expect(rowOf(table, /ML-DSA-65 precompile/)).toHaveTextContent("This price since 07 Dec 2026, 13:42:00 UTC. From 12 Dec 2026, 09:00:00 UTC: 37,380 gas + 6 per 32-byte word of the message.");
+    expect(within(table).queryByRole("rowheader", { name: /ML-DSA-87/ })).toBeNull();
+  });
+
 
   it("links the EntryPoint, the factory and the validator to their pages, and the bundler to its address", async () => {
     await open();
@@ -185,15 +202,16 @@ describe("the Quantum Safe page: the activity", () => {
     expect(screen.getByText("through block 21")).toBeInTheDocument();
   });
 
-  it("counts the quantum-safe accounts against the standard accounts, with the share of both together, says what a standard account is, and the block it is counted to", async () => {
+  it("counts the quantum-safe accounts (the factory's and the frame accounts) against the standard accounts, with the share of both together, says what a standard account is, and the block it is counted to", async () => {
     await open();
     const accounts = await screen.findByRole("group", { name: "Accounts" });
-    expect(within(accounts).getByText("Quantum-safe accounts").nextElementSibling).toHaveTextContent("2");
+    expect(within(accounts).getByText("Quantum-safe accounts").nextElementSibling).toHaveTextContent("3");
+    expect(within(accounts).getByText("Quantum-safe accounts").parentElement).toHaveTextContent("made by the account factory: 2 · ML-DSA frame accounts: 1");
     expect(within(accounts).getByText("Standard accounts").nextElementSibling).toHaveTextContent("6");
-    expect(within(accounts).getByText("Quantum-safe share").nextElementSibling).toHaveTextContent("25.0%");
+    expect(within(accounts).getByText("Quantum-safe share").nextElementSibling).toHaveTextContent("33.3%");
     expect(within(accounts).getByText("Quantum-safe share").parentElement).toHaveTextContent("of quantum-safe and standard accounts together");
     const def = document.querySelector(".pq-def")!;
-    expect(def).toHaveTextContent("A standard account is an address that has sent at least one transaction: an ordinary account controlled by an ECDSA key");
+    expect(def).toHaveTextContent("A standard account is an address that has sent at least one transaction: an ordinary account whose transactions an ECDSA key signs");
     expect(def).toHaveTextContent("Standard accounts are counted through block 21.");
     // the three labels are explained in a balloon that leads to the Swap's Quantum Safe page
     const help = screen.getByRole("button", { name: "About the account labels" });
@@ -203,7 +221,7 @@ describe("the Quantum Safe page: the activity", () => {
   });
 
   it("gives no count of standard accounts and no share until the explorer has counted them, and never a partial number", async () => {
-    await open({ quantum: { accounts: { count: 2, items: [], standard: null, standardThrough: null, quantumShare: null } } });
+    await open({ quantum: { accounts: { count: 2, total: 2, items: [], standard: null, standardThrough: null, quantumShare: null } } });
     const accounts = await screen.findByRole("group", { name: "Accounts" });
     expect(within(accounts).getByText("Quantum-safe accounts").nextElementSibling).toHaveTextContent("2");
     expect(within(accounts).getByText("Standard accounts").nextElementSibling).toHaveTextContent("—");
@@ -246,10 +264,22 @@ describe("the Quantum Safe page: the activity", () => {
     expect(within(rows[0]!).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual([`/address/${addr(0xa2)}`, `/tx/${hash(0xf3)}`, "/block/21"]);
   });
 
+  it("counts the ML-DSA frame accounts and frame transactions, and lists the newest frame accounts with their scheme, first transaction and block", async () => {
+    await open();
+    const tiles = await screen.findByRole("group", { name: "Frame accounts" });
+    expect(within(tiles).getByText("ML-DSA frame accounts").nextElementSibling).toHaveTextContent("1");
+    expect(within(tiles).getByText("ML-DSA frame transactions").nextElementSibling).toHaveTextContent("4");
+    const table = screen.getByRole("table", { name: "Newest ML-DSA frame accounts" });
+    const row = within(table).getAllByRole("row")[1]!;
+    expect(row).toHaveTextContent("ML-DSA-87");
+    expect(within(row).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual([`/address/${addr(0xc1)}`, `/tx/${hash(0xf4)}`, "/block/22"]);
+  });
+
   it("says plainly that nothing has happened yet", async () => {
-    await open({ quantum: { through: null, accounts: { count: 0, items: [], standard: null, standardThrough: null, quantumShare: null }, operations: { count: 0, succeeded: 0, last24h: 0, items: [] } } });
+    await open({ quantum: { through: null, accounts: { count: 0, total: 0, items: [], standard: null, standardThrough: null, quantumShare: null }, frames: { accounts: { count: 0, items: [] }, transactions: { count: 0 } }, operations: { count: 0, succeeded: 0, last24h: 0, items: [] } } });
     expect(await screen.findByText("No Quantum Safe account has been made yet.")).toBeInTheDocument();
     expect(screen.getByText("No operation of a Quantum Safe account has run yet.")).toBeInTheDocument();
+    expect(screen.getByText("No ML-DSA frame account has sent a frame transaction yet.")).toBeInTheDocument();
     expect(screen.queryByText(/through block/)).toBeNull();
   });
 
@@ -328,9 +358,9 @@ describe("the home page's summary", () => {
   it("gives the accounts, the ML-DSA-signed operations with the last 24 hours, and the share of all transactions, and links the page", async () => {
     await open({}, "/");
     const card = within(await screen.findByRole("region", { name: "Quantum Safe" }));
-    expect(card.getByText("Quantum-safe accounts").nextElementSibling).toHaveTextContent("2");
+    expect(card.getByText("Quantum-safe accounts").nextElementSibling).toHaveTextContent("3");
     expect(card.getByText("Standard accounts").nextElementSibling).toHaveTextContent("6");
-    expect(card.getByText("Quantum-safe share").nextElementSibling).toHaveTextContent("25.0% · of both together");
+    expect(card.getByText("Quantum-safe share").nextElementSibling).toHaveTextContent("33.3% · of both together");
     expect(card.getByText("ML-DSA-signed operations").nextElementSibling).toHaveTextContent("3 · 2 in 24 h");
     expect(card.getByText("Share of all transactions").nextElementSibling).toHaveTextContent("0.25%");
     expect(card.getByRole("link", { name: "Details" })).toHaveAttribute("href", "/quantum-safe");

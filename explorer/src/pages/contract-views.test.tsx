@@ -8,9 +8,10 @@ import { App } from "../App.tsx";
 import { addr, contractItem, fakeApi, labelsOf, page, reply, route, status } from "../test-utils.tsx";
 import type { PrecompileRow } from "../api.ts";
 import { PRECOMPILE_DOCS, precompilesFor } from "../../server/precompiles.ts";
-import { quantumFor } from "../../server/quantum.ts";
+import { mlDsaAt } from "../../server/quantum.ts";
+import { T, V1 } from "../../test/ml-dsa.ts";
 
-const precompileRows = (): PrecompileRow[] => precompilesFor(quantumFor(770101)).map((p) => ({ ...p, docsUrl: PRECOMPILE_DOCS }));
+const precompileRows = (): PrecompileRow[] => precompilesFor(mlDsaAt(V1, T)).map((p) => ({ ...p, docsUrl: PRECOMPILE_DOCS }));
 
 const Where = () => { const l = useLocation(); return <output data-testid="where">{l.pathname + l.search + l.hash}</output>; };
 /** The whole app at a route, with the router's address on the page, so a test can read where a click went. */

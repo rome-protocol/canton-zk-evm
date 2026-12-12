@@ -668,22 +668,28 @@ export interface RwaBacking {
 export const getRwa = async (a: string) => (await call(`/api/rwa/${encodeURIComponent(a)}`, [200])).body as RwaView;
 export const getRwaBacking = async (a: string) => (await call(`/api/rwa/${encodeURIComponent(a)}/backing`, [200])).body as RwaBacking;
 
-/** A post-quantum signature check the chain has as a precompile: its gas is `baseGas` plus `perWordGas` for each 32-byte word of the message. */
-export interface QuantumPrecompile { address: string; name: string; baseGas: number; perWordGas: number }
+/** A post-quantum signature check the chain has as a precompile: its gas now is `baseGas` plus `perWordGas` for each 32-byte word of the message. It went live at `liveSince` and this price began at `priceSince` (ISO times, UTC); `later` are the prices that begin after now. */
+export interface QuantumPrecompile { address: string; name: string; baseGas: number; perWordGas: number; liveSince: string; priceSince: string; later: { since: string; baseGas: number; perWordGas: number }[] }
 /** An account the post-quantum factory made, with the transaction that made it (null where the explorer has not stored it); `timestamp` is the block's time in seconds. */
 export interface QuantumAccount { account: string; owner: string; block: number; timestamp: number | null; txHash: string | null }
+/** An ML-DSA frame account: the sender of a frame transaction approved by an ML-DSA proof frame, with the scheme, block and transaction of its first one. */
+export interface QuantumFrameAccount { account: string; scheme: "ML-DSA-65" | "ML-DSA-87"; block: number; txHash: string | null }
 /** An operation of such an account that the EntryPoint ran, with its transaction. */
 export interface QuantumOperation { userOpHash: string; sender: string; success: boolean; block: number; timestamp: number | null; txHash: string | null }
 /** The answer of `/api/quantum`: the chain's post-quantum deployment, and the accounts and operations the indexer counted up to the block `through` (null before its first pass). */
 export interface QuantumOverview {
   through: number | null;
   entryPoint: string; factory: string; validator: string; bundlerUrl: string; docsUrl: string; makeUrl: string;
-  precompiles: QuantumPrecompile[]; precompilesLiveSince: string;
+  /** The ML-DSA precompiles in force at the chain's head; `precompilesLiveSince` is when the first of them went live (null where the chain has none). */
+  precompiles: QuantumPrecompile[]; precompilesLiveSince: string | null;
   /**
-   * `count` is the Quantum Safe accounts; `standard` the standard accounts (addresses that have sent at least one transaction: an ordinary account an ECDSA key controls), counted by the indexer to the block `standardThrough`
-   * and null until its first pass has reached the newest block; `quantumShare` the fraction of both together that is Quantum Safe, null where `standard` is null or both are 0.
+   * `count` is the Quantum Safe accounts the factory made; `total` all quantum-safe accounts, those and the ML-DSA frame accounts; `standard` the standard accounts (addresses that have sent at least one transaction other than a frame transaction:
+   * an ordinary account an ECDSA key controls), counted by the indexer to the block `standardThrough` and null until its first pass has reached the newest block; `quantumShare` the fraction of `total` and `standard` together that is
+   * quantum-safe, null where `standard` is null or both are 0.
    */
-  accounts: { count: number; items: QuantumAccount[]; standard: number | null; standardThrough: number | null; quantumShare: number | null };
+  accounts: { count: number; total: number; items: QuantumAccount[]; standard: number | null; standardThrough: number | null; quantumShare: number | null };
+  /** The ML-DSA frame accounts (`items` are the newest ten by their first transaction) and the frame transactions approved by an ML-DSA proof frame. */
+  frames: { accounts: { count: number; items: QuantumFrameAccount[] }; transactions: { count: number } };
   /** `last24h` is the operations in blocks of the last 24 hours. */
   operations: { count: number; succeeded: number; last24h: number; items: QuantumOperation[] };
   /** The transactions that carry at least one operation of a Quantum Safe account, against all of the chain's; `total` and `share` (a fraction) are null where the explorer cannot say the total. */
@@ -706,12 +712,17 @@ export interface SignatureOperation {
   /** Whether the operation's execution succeeded; null where there is no event. */
   success: boolean | null;
 }
-/** What a transaction is signed with: its own ECDSA signature, and the operations of a bundle (null when the transaction is not a `handleOps` call on the chain's EntryPoint). */
+/** An ML-DSA proof frame of a frame transaction: the frame's place, its scheme and verifier, the public key and the signature (hex, with their sizes), the hash the signature is over, and the frame's outcome from the receipt (1 succeeded; null where there is no receipt). */
+export interface SignatureProof {
+  frame: number; scheme: "ML-DSA-65" | "ML-DSA-87"; verifier: string; publicKey: string; publicKeyBytes: number; signature: string; signatureBytes: number; signedHash: string; status: number | null;
+}
+/** What a transaction is signed with: its own ECDSA signature (null for a frame transaction), the operations of a bundle (null when the transaction is not a `handleOps` call on the chain's EntryPoint) and the proof frames of a frame transaction (null for any other). */
 export interface TxSignature {
-  /** True when an operation carries an ML-DSA-65 signature from a Quantum Safe account; null (not known yet) when none does and an account is not counted yet. */
+  /** True when an operation carries an ML-DSA-65 signature from a Quantum Safe account, or a proof frame over a frame transaction's own signature hash succeeded; null (not known yet) when none does and an account is not counted or there is no receipt yet. */
   hash: string; quantumSafe: boolean | null;
-  transaction: { scheme: string; quantumSafe: false; signer: string; type: number; yParity: number | null; v: string; r: string; s: string };
+  transaction: { scheme: string; quantumSafe: false; signer: string; type: number; yParity: number | null; v: string; r: string; s: string } | null;
   bundle: { entryPoint: string; validator: string; through: number | null; operationCount: number; truncated: boolean; operations: SignatureOperation[] } | null;
+  proofs: SignatureProof[] | null;
 }
 export const getTxSignature = async (hash: string) => (await call(`/api/txs/${encodeURIComponent(hash)}/signature`, [200])).body as TxSignature;
 

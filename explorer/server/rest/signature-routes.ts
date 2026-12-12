@@ -5,13 +5,18 @@
  * What it says, and no more: the transaction's own signature is ECDSA (secp256k1) and so not quantum-safe. A user operation whose sender is a Quantum Safe account (one the factory made, counted by the indexer,
  * or made by this very transaction: its receipt holds the factory's AccountCreated for the sender, never the init code alone) is signed with ML-DSA-65; the EntryPoint wrote its `UserOperationEvent` only after the account's validator accepted that signature, so an operation with the event
  * was checked on the chain. The headline is "quantum-safe: yes" when any operation carries an ML-DSA-65 signature from a Quantum Safe account, null (not known yet) when none does and any account is not counted yet, and no otherwise; the bundle itself was sent with an ordinary key.
+ *
+ * A frame transaction (type 0x06) has no ECDSA signature: its ML-DSA proof frames (to the protocol verifiers 0x7713 and 0x7714) are read from the raw envelope the node gives as `input`, with each frame's outcome from the receipt. An account's own approval logic
+ * is not visible, so the headline is a proxy: yes when a proof is over this transaction's signature hash and its frame succeeded, null when such a proof has no receipt yet, and no otherwise.
  */
 import type { Answer } from "../api.ts";
 import type { QuantumDeployment } from "../quantum.ts";
 import { ACCOUNT_CREATED, USER_OPERATION_EVENT } from "../quantum.ts";
 import type { Reth } from "../reth.ts";
 import { RethError } from "../reth.ts";
-import { ML_DSA_65_SIGNATURE_BYTES, decodeHandleOps, ecdsaOf, userOpHashOf, type PackedOp } from "../signature.ts";
+import { decodeFrameTx, FrameTxError, frameReceiptFacts, sigHash } from "../frame-tx.ts";
+import { isHexBytes } from "../hex.ts";
+import { ML_DSA_65_SIGNATURE_BYTES, decodeHandleOps, ecdsaOf, frameProofs, userOpHashOf, type FrameProof, type PackedOp } from "../signature.ts";
 import { cached } from "./cache.ts";
 import { REST_FIELDS as F, pick } from "./fields.ts";
 import type { QuantumRest } from "./quantum-rest.ts";
@@ -70,6 +75,37 @@ function headline(operations: { quantumSafe: boolean; quantumAccount: boolean | 
 }
 
 export function signatureRoutes({ reth, chainId, quantum }: SignatureRouteDeps) {
+  /** The receipt as the node gives it; null while the transaction waits or when the node cannot be read for it. */
+  async function receiptOf(hash: string): Promise<unknown> {
+    try {
+      return await reth.rpc("eth_getTransactionReceipt", [hash]);
+    } catch (e) {
+      if (!(e instanceof RethError)) throw e;
+      return null;
+    }
+  }
+
+  /** A frame transaction: its ML-DSA proof frames (decoded from the raw envelope, `input`), each with the outcome of its frame. */
+  async function frameSignature(hash: string, input: unknown): Promise<Answer> {
+    const unreadable = fail(502, "the node's answer cannot be read");
+    if (typeof input !== "string" || !isHexBytes(input, { upper: true })) return unreadable;
+    let own: string, proofs: FrameProof[];
+    try {
+      const tx = decodeFrameTx(Buffer.from(input.slice(2), "hex"));
+      own = sigHash(tx);
+      proofs = frameProofs(tx, own);
+    } catch (e) {
+      if (e instanceof FrameTxError) return unreadable;
+      throw e;
+    }
+    const receipt = await receiptOf(hash);
+    const statuses = receipt !== null && typeof receipt === "object" ? frameReceiptFacts(receipt as Record<string, unknown>).statuses : null;
+    const listed = proofs.map((p) => ({ ...p, publicKeyBytes: (p.publicKey.length - 2) / 2, signatureBytes: (p.signature.length - 2) / 2, status: statuses?.[p.frame] ?? null }));
+    const mine = listed.filter((p) => p.signedHash === own);
+    const quantumSafe = mine.some((p) => p.status === 1) ? true : mine.some((p) => p.status === null) ? null : false;
+    return cached({ status: 200, body: pick({ hash, quantumSafe, transaction: null, bundle: null, proofs: listed.map((p) => pick(p, F.signatureProof)) }, F.signature) }, "composite");
+  }
+
   async function signature(hash: string): Promise<Answer> {
     if (!HASH.test(hash)) return fail(400, "A transaction is named by its 0x hash.");
     let tx: unknown;
@@ -81,8 +117,7 @@ export function signatureRoutes({ reth, chainId, quantum }: SignatureRouteDeps) 
     }
     if (tx === null || typeof tx !== "object") return fail(404, "The node holds no such transaction.");
     const t = tx as Record<string, unknown>;
-    // A frame transaction (type 0x06) has a sender and no signature of its own: there is nothing to read, and it is not the node's fault.
-    if (t.type === "0x6" || t.type === "0x06") return fail(404, "A frame transaction has no ECDSA signature of its own.");
+    if (t.type === "0x6" || t.type === "0x06") return frameSignature(hash, t.input);
     const from = typeof t.from === "string" && ADDRESS.test(t.from) ? t.from.toLowerCase() : null;
     const own = ecdsaOf(t);
     if (from === null || own === null) return fail(502, "the node's answer has no signature");
@@ -90,16 +125,11 @@ export function signatureRoutes({ reth, chainId, quantum }: SignatureRouteDeps) 
     const transaction = { scheme: "ECDSA (secp256k1)", quantumSafe: false, signer: from, type, ...own };
 
     const ops = quantum && typeof t.to === "string" && t.to.toLowerCase() === quantum.deployment.entryPoint && typeof t.input === "string" ? decodeHandleOps(t.input) : null;
-    if (!quantum || !ops) return cached({ status: 200, body: pick({ hash, quantumSafe: false, transaction: pick(transaction, F.signatureTransaction), bundle: null }, F.signature) }, "composite");
+    if (!quantum || !ops) return cached({ status: 200, body: pick({ hash, quantumSafe: false, transaction: pick(transaction, F.signatureTransaction), bundle: null, proofs: null }, F.signature) }, "composite");
 
     const { deployment, rest } = quantum;
     // The receipt gives the EntryPoint's events (nothing before the transaction is in a block), and the index says which senders the factory made.
-    let receipt: unknown = null;
-    try {
-      receipt = await reth.rpc("eth_getTransactionReceipt", [hash]);
-    } catch (e) {
-      if (!(e instanceof RethError)) throw e;
-    }
+    const receipt = await receiptOf(hash);
     const events = eventsOf(receipt, deployment.entryPoint);
     const made = createdBy(receipt, deployment.factory);
     // One lookup over the distinct senders of EVERY operation: the headline is worked out over all of them, and only the first SIGNATURE_OPS_MAX are listed.
@@ -129,7 +159,7 @@ export function signatureRoutes({ reth, chainId, quantum }: SignatureRouteDeps) 
     });
     const operations = all.slice(0, SIGNATURE_OPS_MAX);
     const body = pick({
-      hash, quantumSafe: headline(all), transaction: pick(transaction, F.signatureTransaction),
+      hash, quantumSafe: headline(all), transaction: pick(transaction, F.signatureTransaction), proofs: null,
       bundle: pick({ entryPoint: deployment.entryPoint, validator: deployment.validator, through: known.through, operationCount: ops.length, truncated: ops.length > operations.length, operations: operations.map((o) => pick(o, F.signatureOperation)) }, F.signatureBundle),
     }, F.signature);
     // A transaction in a block never changes; one still waiting has no receipt and may.
