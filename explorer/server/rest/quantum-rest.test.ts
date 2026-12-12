@@ -5,6 +5,7 @@ import { CACHE_CONTROL } from "./cache.ts";
 import { REST_FIELDS as F } from "./fields.ts";
 import { createQuantumRest, DAY_MS, QUANTUM_LIST_MAX } from "./quantum-rest.ts";
 import { quantumRoutes } from "./quantum-routes.ts";
+import { T, V1 } from "../../test/ml-dsa.ts";
 import { quantumFor } from "../quantum.ts";
 
 const b = (n: number, len = 20) => Buffer.alloc(len, n);
@@ -18,6 +19,11 @@ describe("the Quantum Safe counts, from the rows the indexer keeps", () => {
       return standardRows;
     }
     if (sql.includes("from meta")) return [{ value: "42" }];
+    if (sql.includes("count(distinct sender)")) return [{ accounts: "3", txs: "7", total: "4" }];
+    if (sql.includes("distinct on (sender)")) {
+      expect(values).toEqual([QUANTUM_LIST_MAX]);
+      return [{ sender: b(0xc2), scheme: "ML-DSA-87", block_number: "38", hash: b(0xf5, 32) }, { sender: b(0xc1), scheme: "ML-DSA-65", block_number: "35", hash: null }];
+    }
     // The count of the last 24 hours is cut at the first block of that day by time, a day before `NOW`.
     if (sql.includes("from pq_ops where block_number >=")) {
       expect(values).toEqual([new Date(NOW - DAY_MS).toISOString()]);
@@ -43,10 +49,14 @@ describe("the Quantum Safe counts, from the rows the indexer keeps", () => {
   it("gives the block they are counted to, the counts and the newest of each with their transactions", async () => {
     expect(await rest.activity()).toEqual({
       through: 42,
-      accounts: { count: 2, standard: 6, standardThrough: 40, quantumShare: 0.25, items: [
+      accounts: { count: 2, total: 4, standard: 6, standardThrough: 40, quantumShare: 0.4, items: [
         { account: hexOf(0xa2), owner: hexOf(0xb1), block: 40, timestamp: 1796650000, txHash: hexOf(0xf2, 32) },
         { account: hexOf(0xa1), owner: hexOf(0xb1), block: 30, timestamp: null, txHash: null },
       ] },
+      frames: { accounts: { count: 3, items: [
+        { account: hexOf(0xc2), scheme: "ML-DSA-87", block: 38, txHash: hexOf(0xf5, 32) },
+        { account: hexOf(0xc1), scheme: "ML-DSA-65", block: 35, txHash: null },
+      ] }, transactions: { count: 7 } },
       operations: { count: 5, succeeded: 4, last24h: 3, items: [
         { userOpHash: hexOf(7, 32), sender: hexOf(0xa2), success: true, block: 41, timestamp: 1796650008, txHash: hexOf(0xf3, 32) },
         { userOpHash: hexOf(6, 32), sender: hexOf(0xa1), success: false, block: 31, timestamp: 1796649000, txHash: hexOf(0xf1, 32) },
@@ -65,12 +75,15 @@ describe("the Quantum Safe counts, from the rows the indexer keeps", () => {
 
   it("has a share of 0 when no account is quantum-safe yet, and none where both counts are 0", async () => {
     const make = (q: string, standard: string) => createQuantumRest(async (sql) => {
+      if (sql.includes("count(distinct sender)")) return [{ accounts: "0", txs: "0", total: q }];
       if (sql.includes("select key, value from meta")) return [{ key: "standard_accounts", value: standard }, { key: "standard_accounts_block", value: "9" }, { key: "standard_accounts_ready", value: "1" }];
       if (sql.includes("from pq_accounts") && !sql.includes("order")) return [{ n: q }];
       if (sql.includes("from meta")) return [{ value: "42" }];
       return sql.includes("count(*)") ? [{ n: "0", ok: "0" }] : [];
     });
     expect((await make("0", "5").activity()).accounts).toMatchObject({ count: 0, standard: 5, quantumShare: 0 });
+    // the share counts every quantum-safe account, the frame accounts too: 3 of 3 + 9
+    expect((await make("3", "9").activity()).accounts).toMatchObject({ total: 3, standard: 9, quantumShare: 0.25 });
     expect((await make("0", "0").activity()).accounts).toMatchObject({ count: 0, standard: 0, quantumShare: null });
   });
 
@@ -88,15 +101,17 @@ describe("the Quantum Safe counts, from the rows the indexer keeps", () => {
 
   it("says no block and no activity before the indexer has made its first pass", async () => {
     const empty = createQuantumRest(async (sql) => (sql.includes("count(*)") ? [{ n: "0", ok: "0" }] : []));
-    expect(await empty.activity()).toEqual({ through: null, accounts: { count: 0, items: [], standard: null, standardThrough: null, quantumShare: null }, operations: { count: 0, succeeded: 0, last24h: 0, items: [] }, transactions: { withQuantum: 0, total: null, share: null } });
+    expect(await empty.activity()).toEqual({ through: null, accounts: { count: 0, total: 0, items: [], standard: null, standardThrough: null, quantumShare: null }, frames: { accounts: { count: 0, items: [] }, transactions: { count: 0 } }, operations: { count: 0, succeeded: 0, last24h: 0, items: [] }, transactions: { withQuantum: 0, total: null, share: null } });
   });
 });
 
 describe("GET /api/quantum", () => {
   const deployment = quantumFor(770101)!;
-  const activity = { through: 42, accounts: { count: 1, standard: 3, standardThrough: 40, quantumShare: 0.25, items: [{ account: hexOf(0xa1), owner: hexOf(0xb1), block: 3, timestamp: 5, txHash: null }] }, operations: { count: 1, succeeded: 1, last24h: 1, items: [{ userOpHash: hexOf(7, 32), sender: hexOf(0xa1), success: true, block: 4, timestamp: 6, txHash: hexOf(0xf1, 32) }] }, transactions: { withQuantum: 1, total: 10, share: 0.1 } };
-  const routes = quantumRoutes({ quantum: { activity: async () => activity }, deployment, makeUrl: "https://swap.example/" });
-  const get = async () => routes(["api", "quantum"], new URLSearchParams())!();
+  const activity = { through: 42, accounts: { count: 1, total: 2, standard: 6, standardThrough: 40, quantumShare: 0.25, items: [{ account: hexOf(0xa1), owner: hexOf(0xb1), block: 3, timestamp: 5, txHash: null }] }, frames: { accounts: { count: 1, items: [{ account: hexOf(0xc1), scheme: "ML-DSA-65" as const, block: 9, txHash: hexOf(0xf2, 32) }] }, transactions: { count: 4 } }, operations: { count: 1, succeeded: 1, last24h: 1, items: [{ userOpHash: hexOf(7, 32), sender: hexOf(0xa1), success: true, block: 4, timestamp: 6, txHash: hexOf(0xf1, 32) }] }, transactions: { withQuantum: 1, total: 10, share: 0.1 } };
+  const headAt = (timestamp: number) => ({ block: async (id: string) => (id === "latest" ? { timestamp } : null) }) as never;
+  const routesAt = (reth: never, mlDsa: typeof V1 | null = V1) => quantumRoutes({ quantum: { activity: async () => activity }, deployment, mlDsa, reth, makeUrl: "https://swap.example/" });
+  const routes = routesAt(headAt(T));
+  const get = async (r = routes) => r(["api", "quantum"], new URLSearchParams())!();
   const keys = (o: object) => Object.keys(o).sort();
 
   it("is the one route", () => {
@@ -112,10 +127,38 @@ describe("GET /api/quantum", () => {
     expect(keys(body.precompiles[0])).toEqual([...F.quantumPrecompile].sort());
     expect(keys(body.accounts)).toEqual([...F.quantumAccounts].sort());
     expect(keys(body.accounts.items[0])).toEqual([...F.quantumAccount].sort());
+    expect(keys(body.frames)).toEqual([...F.quantumFrames].sort());
+    expect(keys(body.frames.accounts)).toEqual([...F.quantumFrameAccounts].sort());
+    expect(keys(body.frames.accounts.items[0])).toEqual([...F.quantumFrameAccount].sort());
+    expect(keys(body.frames.transactions)).toEqual([...F.quantumFrameTransactions].sort());
+    expect(body.frames).toEqual({ accounts: { count: 1, items: [{ account: hexOf(0xc1), scheme: "ML-DSA-65", block: 9, txHash: hexOf(0xf2, 32) }] }, transactions: { count: 4 } });
+    expect(body.accounts).toMatchObject({ count: 1, total: 2, standard: 6, quantumShare: 0.25 });
     expect(keys(body.operations)).toEqual([...F.quantumOperations].sort());
     expect(keys(body.operations.items[0])).toEqual([...F.quantumOperation].sort());
     expect(keys(body.transactions)).toEqual([...F.quantumTransactions].sort());
     expect(body).toMatchObject({ through: 42, entryPoint: deployment.entryPoint, factory: deployment.factory, validator: deployment.validator, makeUrl: "https://swap.example/", docsUrl: deployment.docsUrl, bundlerUrl: deployment.bundlerUrl });
+  });
+
+  it("lists the ML-DSA precompiles in force at the head's time from the chain's settings: the 12-07 prices and the scheduled ones before T, the release's and 0x14 at T", async () => {
+    const at = async (t: number) => (await get(routesAt(headAt(t)))).body as { precompilesLiveSince: string; precompiles: Record<string, unknown>[] };
+    const before = await at(T - 1);
+    expect(before.precompilesLiveSince).toBe("2026-12-07T13:42:00Z");
+    expect(before.precompiles.map((p) => [p.address, p.baseGas, p.perWordGas, p.liveSince, p.priceSince, p.later])).toEqual([
+      ["0x0000000000000000000000000000000000000012", 39168, 42, "2026-12-07T13:42:00Z", "2026-12-07T13:42:00Z", [{ since: "2026-12-12T09:00:00Z", baseGas: 24057, perWordGas: 6 }]],
+      ["0x0000000000000000000000000000000000000013", 65720, 42, "2026-12-07T13:42:00Z", "2026-12-07T13:42:00Z", [{ since: "2026-12-12T09:00:00Z", baseGas: 37380, perWordGas: 6 }]],
+    ]);
+    const after = await at(T);
+    expect(after.precompilesLiveSince).toBe("2026-12-07T13:42:00Z");
+    expect(after.precompiles.map((p) => [String(p.address).slice(-2), p.baseGas, p.perWordGas, p.liveSince, p.priceSince, p.later])).toEqual([
+      ["12", 24057, 6, "2026-12-07T13:42:00Z", "2026-12-12T09:00:00Z", []], ["13", 37380, 6, "2026-12-07T13:42:00Z", "2026-12-12T09:00:00Z", []], ["14", 56743, 6, "2026-12-12T09:00:00Z", "2026-12-12T09:00:00Z", []],
+    ]);
+  });
+
+  it("lists no ML-DSA precompile and no start time without settings, and says the node cannot be read when the head's time cannot be", async () => {
+    const none = (await get(routesAt(headAt(T), null))).body as { precompilesLiveSince: string | null; precompiles: unknown[] };
+    expect(none).toMatchObject({ precompilesLiveSince: null, precompiles: [] });
+    const a = await get(routesAt({ block: async () => { throw new Error("down"); } } as never));
+    expect([a.status, a.body]).toEqual([502, { error: "the node cannot be read right now" }]);
   });
 });
 

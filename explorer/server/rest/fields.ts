@@ -168,16 +168,23 @@ export const REST_FIELDS = {
   twinLine: ["token", "symbol", "name", "decimals", "supply", "vaultBalance", "matched", "locks", "releases", "through"],
   twinCanton: ["token", "symbol", "name", "decimals", "instrumentAdmin", "instrumentId", "custody", "custodyDecimals", "holdings", "openReceipts", "openPayouts", "supply", "supplyBlock", "matched", "ledgerOffset", "readAt"],
   /** The Quantum Safe page: the chain's post-quantum deployment and what the indexer counted of its accounts and operations (`through` is the block they are counted to). */
-  quantum: ["through", "entryPoint", "factory", "validator", "bundlerUrl", "docsUrl", "makeUrl", "precompilesLiveSince", "precompiles", "accounts", "operations", "transactions"],
-  quantumPrecompile: ["address", "name", "baseGas", "perWordGas"],
-  quantumAccounts: ["count", "standard", "standardThrough", "quantumShare", "items"],
+  quantum: ["through", "entryPoint", "factory", "validator", "bundlerUrl", "docsUrl", "makeUrl", "precompilesLiveSince", "precompiles", "accounts", "frames", "operations", "transactions"],
+  quantumPrecompile: ["address", "name", "baseGas", "perWordGas", "liveSince", "priceSince", "later"],
+  quantumPrecompileLater: ["since", "baseGas", "perWordGas"],
+  quantumAccounts: ["count", "total", "standard", "standardThrough", "quantumShare", "items"],
   quantumAccount: ["account", "owner", "block", "timestamp", "txHash"],
+  /** The ML-DSA frame accounts (a frame transaction approved by an ML-DSA proof frame), and those transactions. */
+  quantumFrames: ["accounts", "transactions"],
+  quantumFrameAccounts: ["count", "items"],
+  quantumFrameAccount: ["account", "scheme", "block", "txHash"],
+  quantumFrameTransactions: ["count"],
   quantumOperations: ["count", "succeeded", "last24h", "items"],
   /** The transactions that carry an operation of a Quantum Safe account, against all of the chain's. */
   quantumTransactions: ["withQuantum", "total", "share"],
   quantumOperation: ["userOpHash", "sender", "success", "block", "timestamp", "txHash"],
   /** What a transaction is signed with (`GET /api/txs/{hash}/signature`): the headline word, the transaction's own ECDSA signature, and the user operations of a `handleOps` bundle. */
-  signature: ["hash", "quantumSafe", "transaction", "bundle"],
+  signature: ["hash", "quantumSafe", "transaction", "bundle", "proofs"],
+  signatureProof: ["frame", "scheme", "verifier", "publicKey", "publicKeyBytes", "signature", "signatureBytes", "signedHash", "status"],
   signatureTransaction: ["scheme", "quantumSafe", "signer", "type", "yParity", "v", "r", "s"],
   signatureBundle: ["entryPoint", "validator", "through", "operationCount", "truncated", "operations"],
   signatureOperation: ["index", "sender", "quantumAccount", "createdHere", "scheme", "quantumSafe", "signatureBytes", "signature", "userOpHash", "checkedOnChain", "success"],

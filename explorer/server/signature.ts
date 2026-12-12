@@ -3,12 +3,33 @@
  * user operation in its input. A Quantum Safe account signs its operations with ML-DSA-65 (3,309 bytes, over the operation's hash) and signs no ECDSA message; the bundle that carries them is sent by the
  * bundler with an ordinary key, so the transaction's own signature is ECDSA whatever it carries.
  */
-import { concat, decodeFunctionData, encodeAbiParameters, keccak256, stringToBytes, type Hex } from "viem";
+import { concat, decodeFunctionData, encodeAbiParameters, keccak256, stringToBytes, toHex, type Hex } from "viem";
+import { sigHash, type FrameTx } from "./frame-tx.ts";
 
 /** The first four bytes of `handleOps((address,uint256,bytes,bytes,bytes32,uint256,bytes32,bytes,bytes)[],address)`, the same in EntryPoint v0.7 to v0.9. */
 export const HANDLE_OPS_SELECTOR = "0x765e827f";
 /** An ML-DSA-65 signature (FIPS 204) is 3,309 bytes. */
 export const ML_DSA_65_SIGNATURE_BYTES = 3309;
+
+/** The two protocol verifiers of a frame transaction (guest/frames), by address: the scheme, and the size of its public key and its signature (guest/mldsa). */
+const PROOF_VERIFIERS: Readonly<Record<string, { scheme: "ML-DSA-65" | "ML-DSA-87"; key: number; signature: number }>> = {
+  "0x0000000000000000000000000000000000007713": { scheme: "ML-DSA-65", key: 1952, signature: ML_DSA_65_SIGNATURE_BYTES },
+  "0x0000000000000000000000000000000000007714": { scheme: "ML-DSA-87", key: 2592, signature: 4627 },
+};
+
+/** An ML-DSA proof frame of a frame transaction: its claim (the data's `key hash || message || public key || signature`, guest/frames `resolve_claim`), the message resolved (32 zero bytes mean the transaction's signature hash) and the proof's parts. */
+export interface FrameProof { frame: number; scheme: "ML-DSA-65" | "ML-DSA-87"; verifier: string; publicKey: string; signature: string; signedHash: string }
+
+/** The proof frames of a frame transaction that go to an ML-DSA protocol verifier (0x7713 or 0x7714), in frame order. */
+export function frameProofs(tx: FrameTx): FrameProof[] {
+  const own = sigHash(tx);
+  return tx.frames.flatMap((f, frame) => {
+    const verifier = f.target, v = verifier === null ? undefined : PROOF_VERIFIERS[verifier];
+    if (f.mode !== 3 || verifier === null || !v) return [];
+    const message = f.data.subarray(32, 64), at = 64 + v.key;
+    return [{ frame, scheme: v.scheme, verifier, publicKey: toHex(f.data.subarray(64, at)), signature: toHex(f.data.subarray(at, at + v.signature)), signedHash: message.every((b) => b === 0) ? own : toHex(message) }];
+  });
+}
 
 const PACKED = [
   { name: "sender", type: "address" }, { name: "nonce", type: "uint256" }, { name: "initCode", type: "bytes" }, { name: "callData", type: "bytes" },

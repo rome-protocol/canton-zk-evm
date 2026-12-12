@@ -24,6 +24,7 @@
 #   READER_PARTY      the reader party's id, from <state>/canton/parties.env
 #   PINS_FILE         the pins to expect, from <state>/net/guest.txt (else the recorded session's, which the image carries)
 #   FAUCET_KEY_FILE   the faucet's key, from <state>/faucet/key (else the faucet is off)
+#   GENESIS_FILE      the genesis reth runs, from <state>/genesis.json: the explorer reads its `ostiaMlDsa` at start (the ML-DSA precompiles on the Precompiles and Quantum Safe pages), the indexer seeds the chain's contracts from it
 # And these are passed on when they are set: EXPLORER_HOST, EXPLORER_PORT, RETH_RPC_URL, LEDGER_URL, CHAIN_NAME, NETWORK_NAME, TWIN_REGISTRY_URL, SWAP_URL, BRIDGE_URL, PROOF_SOURCE, PROOF_ALLOW, OWN_ADDRESSES, LOST_SINCE, EXPLORER_TOKEN_LOGOS, EXPLORER_RWA, EXPLORER_RWA_ASSETS, EXPLORER_QUANTUM (both containers: 0 turns the Quantum Safe page and the indexer's count of it off), COIN_SYMBOL, RPC_TIMEOUT_MS,
 # POLL_MS, FAUCET_AMOUNT, FAUCET_PER_ADDRESS_SECONDS, FAUCET_PER_IP_SECONDS, FAUCET_ONCE_PER_ADDRESS, FAUCET_SWAP_URL, FAUCET_PER_NET_MAX, FAUCET_MAX_PER_HOUR, the limits by network FAUCET_BLOCKED_ASNS and FAUCET_PER_ASN_PER_HOUR (and their data file, FAUCET_ASN_DATA, mounted read-only like the keys), the page pass FAUCET_PAGE_PASS and FAUCET_PAGE_PASS_SECONDS, FAUCET_BATCH, FAUCET_QUEUE_MAX, the builder grant's FAUCET_GITHUB_CLIENT_ID, FAUCET_GITHUB_REDIRECT_URL and FAUCET_BUILDER_* (its client secret is a file, FAUCET_GITHUB_CLIENT_SECRET_FILE, mounted read-only like the keys), the human check's CAPTCHA_VERIFY_URL, CAPTCHA_SCRIPT_URL, CAPTCHA_SITE_KEY, CAPTCHA_WIDGET_CLASS, CAPTCHA_HOSTNAMES and CAPTCHA_ACTION (and CAPTCHA_SECRET, which is taken from the environment and never put on the command), and the public RPC's settings: PUBLIC_RPC (1 turns on POST /rpc),
 # RPC_RATE_PER_MINUTE, RPC_MIN_TIP_WEI, RPC_SEND_PER_HOUR, RPC_SEND_BURST, RPC_HEAVY_CONCURRENCY, RPC_HEAVY_QUEUE, LEG_CHECK_URL, TRUSTED_IP_HEADER, TRACKER_MAX, TRACKER_MAX_BYTES, TRACKER_PER_SENDER, TRACKER_MAX_PENDING_MINUTES. For setup: FAUCET_FUND and CZE_GENESIS_FILE.
@@ -181,6 +182,7 @@ explorer_args() {
     [ -f "$ckey" ] || ckey=
   fi
   [ -z "$ckey" ] || mount_file FAUCET_CLIENT_KEY_FILE "$ckey"
+  genesis_args
   # The builder grant's client secret: a file mounted read-only, like the keys. The explorer refuses it unless only its owner can read it.
   [ -z "${FAUCET_GITHUB_CLIENT_SECRET_FILE:-}" ] || mount_file FAUCET_GITHUB_CLIENT_SECRET_FILE "$FAUCET_GITHUB_CLIENT_SECRET_FILE"
   # The IP-to-AS data file the limits by network read (FAUCET_BLOCKED_ASNS, FAUCET_PER_ASN_PER_HOUR): mounted read-only. The explorer refuses to start without it when either limit is set.
@@ -198,15 +200,20 @@ explorer_args() {
   [ -z "${CAPTCHA_SECRET:-}" ] || ARGS+=(-e CAPTCHA_SECRET)
 }
 
+# The genesis reth runs (network/make-state.sh's), read-only, for the container being built in ARGS: the indexer seeds the chain's contracts from it at its first start, and the explorer reads its `ostiaMlDsa`
+# once at start (the ML-DSA precompiles and their prices). GENESIS_FILE names another.
+genesis_args() {
+  local genesis=${GENESIS_FILE:-}
+  [ -n "$genesis" ] || genesis=$STATE/genesis.json
+  [ -f "$genesis" ] || fail "GENESIS_FILE is not set, and $STATE/genesis.json (the genesis reth runs) is not there: the indexer seeds the chain's contracts from it, and the explorer reads the ML-DSA prices from it"
+  mount_file GENESIS_FILE "$genesis"
+}
+
 # The indexer's container, in ARGS (also without the database's settings).
 indexer_args() {
   ARGS=(run -d --name "$INDEXER_NAME" "${HARDEN[@]}" --network host -e "CHAIN_ID=$CHAIN_ID" -e "GATEWAY_ADDRESS=$GATEWAY_ADDRESS")
   chain_args
-  # The genesis reth runs (network/make-state.sh's), whose contracts the indexer seeds at its first start; GENESIS_FILE names another.
-  local genesis=${GENESIS_FILE:-}
-  [ -n "$genesis" ] || genesis=$STATE/genesis.json
-  [ -f "$genesis" ] || fail "GENESIS_FILE is not set, and $STATE/genesis.json (the genesis reth runs) is not there: the indexer seeds the chain's contracts from it"
-  mount_file GENESIS_FILE "$genesis"
+  genesis_args
   # The producer's work folder (the builder's CZE_WORK_DIR, default <state>/builder), read-only: the indexer reads its journal/ folder and status.json and never writes
   # there. The folder is mounted, not the status file, because the producer replaces that file by a rename. Without the folder the lifecycle stays blank and the health says so.
   local work; work=$(producer_dir)

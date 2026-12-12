@@ -1,32 +1,53 @@
 import { describe, expect, it } from "vitest";
 import { quantumFor } from "../quantum.ts";
+import { T, V1 } from "../../test/ml-dsa.ts";
 import { CACHE_CONTROL } from "./cache.ts";
 import { REST_FIELDS as F } from "./fields.ts";
 import { precompileRoutes } from "./precompile-routes.ts";
 
-const get = async (quantum: ReturnType<typeof quantumFor>) => precompileRoutes({ quantum })(["api", "precompiles"], new URLSearchParams())!();
+const headAt = (timestamp: number) => ({ block: async (id: string) => (id === "latest" ? { timestamp } : null) }) as never;
+const unreadable = { block: async () => { throw new Error("down"); } } as never;
+const get = async (mlDsa: typeof V1 | null, reth: never, quantum = quantumFor(770101)) => precompileRoutes({ quantum, mlDsa, reth })(["api", "precompiles"], new URLSearchParams())!();
 const keys = (o: object) => Object.keys(o).sort();
+const rows = (a: { body: unknown }) => (a.body as { items: { address: string; gas: string; statusNote: string | null }[] }).items;
 
 describe("GET /api/precompiles", () => {
   it("is the one route", () => {
-    expect(precompileRoutes({ quantum: null }).paths).toEqual(["/api/precompiles"]);
+    expect(precompileRoutes({ quantum: null, mlDsa: null, reth: headAt(T) }).paths).toEqual(["/api/precompiles"]);
   });
 
-  it("lists the stock set and ML-DSA where the chain has the deployment, in exactly the fields of its allowlists, cached for a few seconds", async () => {
-    const a = await get(quantumFor(770101));
+  it("lists the stock set and the ML-DSA rows in force at the head, in exactly the fields of its allowlists, cached for a few seconds", async () => {
+    const a = await get(V1, headAt(T));
     expect(a.status).toBe(200);
     expect(a.headers?.["cache-control"]).toBe(CACHE_CONTROL.composite);
     const body = a.body as { items: Record<string, unknown>[] };
     expect(keys(body)).toEqual([...F.precompiles].sort());
-    expect(body.items).toHaveLength(20);
+    expect(body.items).toHaveLength(21);
     for (const p of body.items) expect(keys(p)).toEqual([...F.precompile].sort());
-    expect(body.items.map((p) => p.address).slice(-3)).toEqual(["0x0000000000000000000000000000000000000012", "0x0000000000000000000000000000000000000013", "0x0000000000000000000000000000000000000100"]);
+    expect(body.items.map((p) => p.address).slice(-4)).toEqual(["0x0000000000000000000000000000000000000012", "0x0000000000000000000000000000000000000013", "0x0000000000000000000000000000000000000014", "0x0000000000000000000000000000000000000100"]);
     expect(body.items[0]).toMatchObject({ name: "ecrecover", quantumSafe: false, status: "live", docsUrl: "https://docs.rome.builders/canton-zk-evm/quantum-safety" });
   });
 
-  it("has no ML-DSA on a chain without the deployment", async () => {
-    const body = (await get(null)).body as { items: { address: string }[] };
-    expect(body.items).toHaveLength(18);
-    expect(body.items.some((p) => /1[23]$/.test(p.address) && p.address.length === 42 && p.address.endsWith("0012"))).toBe(false);
+  it("gives the release's prices and 0x14 at the head's time T, and the 12-07 prices with no 0x14 one second before", async () => {
+    const at = rows(await get(V1, headAt(T)));
+    expect(at.filter((p) => /1[234]$/.test(p.address) && p.address.length === 42 && p.address.slice(2, 40) === "0".repeat(38)).map((p) => [p.address.slice(-2), p.gas])).toEqual([
+      ["12", "24,057 + 6 per 32-byte word of the message"], ["13", "37,380 + 6 per 32-byte word of the message"], ["14", "56,743 + 6 per 32-byte word of the message"],
+    ]);
+    const before = rows(await get(V1, headAt(T - 1)));
+    expect(before).toHaveLength(20);
+    expect(before.find((p) => p.address.endsWith("0013"))).toMatchObject({ gas: "65,720 + 42 per 32-byte word of the message", statusNote: expect.stringContaining("From 2026-12-12T09:00:00Z: 37,380 + 6 per 32-byte word of the message.") });
+    expect(before.some((p) => p.address.endsWith("0014"))).toBe(false);
+  });
+
+  it("has no ML-DSA on a chain without settings, and asks the node nothing", async () => {
+    const body = rows(await get(null, unreadable, null));
+    expect(body).toHaveLength(18);
+    expect(body.some((p) => p.address.endsWith("0012"))).toBe(false);
+  });
+
+  it("says the node cannot be read when the head's time cannot be", async () => {
+    const a = await get(V1, unreadable);
+    expect(a.status).toBe(502);
+    expect(a.body).toEqual({ error: "the node cannot be read right now" });
   });
 });

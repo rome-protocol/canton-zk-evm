@@ -1,7 +1,7 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { ApiError, getAddressDetail, type QuantumAccount, type QuantumOperation, type QuantumOverview } from "../api.ts";
+import { ApiError, getAddressDetail, type QuantumAccount, type QuantumFrameAccount, type QuantumOperation, type QuantumOverview } from "../api.ts";
 import { CardHead, ErrorCard, LoadingCard } from "../components/Cards.tsx";
 import { HashLink } from "../components/HashLink.tsx";
 import { Icon } from "../components/Icon.tsx";
@@ -45,7 +45,8 @@ function Status({ d }: { d: QuantumOverview }) {
             : <Row name="Block proofs" yes={false}>Blocks are proven with a wrapped PLONK proof, which rests on pairings that a large quantum computer could break.</Row>}
           {d.precompiles.map((p) => (
             <Row key={p.address} name={<>{p.name} precompile <Link className="mono" to={`/contracts?view=precompiles#${p.address}`} title="Its row in the list of precompiles">{hexAddress(p.address)}</Link></>} yes>
-              Checks an {p.name} signature: {gas(p)}. Answers 1 for a valid signature and 0 for an invalid one. Live since {liveSince(d.precompilesLiveSince)}.
+              Checks an {p.name} signature: {gas(p)}. Answers 1 for a valid signature and 0 for an invalid one. Live since {liveSince(p.liveSince)}. This price since {liveSince(p.priceSince)}.
+              {p.later.map((l) => <Fragment key={l.since}> From {liveSince(l.since)}: {gas(l)}.</Fragment>)}
             </Row>
           ))}
           <Row name="Quantum Safe accounts" yes>
@@ -87,6 +88,22 @@ function Accounts({ rows, now }: { rows: QuantumAccount[]; now: number }) {
   );
 }
 
+function FrameAccounts({ rows }: { rows: QuantumFrameAccount[] }) {
+  return rows.length === 0 ? <p className="muted small chart-msg">No ML-DSA frame account has sent a frame transaction yet.</p> : (
+    <div className="scroll"><table className="tbl" aria-label="Newest ML-DSA frame accounts">
+      <thead><tr><th>Account</th><th>Scheme</th><th>First transaction</th><th>Block</th></tr></thead>
+      <tbody>{rows.map((a) => (
+        <tr key={a.account}>
+          <td><HashLink value={a.account} to={`/address/${a.account}`} /></td>
+          <td>{a.scheme}</td>
+          <td>{txCell(a.txHash)}</td>
+          <td><Link className="num" to={`/block/${a.block}`}>{a.block}</Link></td>
+        </tr>
+      ))}</tbody>
+    </table></div>
+  );
+}
+
 function Operations({ rows, now }: { rows: QuantumOperation[]; now: number }) {
   return rows.length === 0 ? <p className="muted small chart-msg">No operation of a Quantum Safe account has run yet.</p> : (
     <div className="scroll"><table className="tbl" aria-label="Newest Quantum Safe operations">
@@ -108,19 +125,23 @@ function Operations({ rows, now }: { rows: QuantumOperation[]; now: number }) {
 /** What the indexer counted: the accounts the factory made and the operations they ran, and the newest of each. */
 function Activity({ d }: { d: QuantumOverview }) {
   const now = useNow();
-  const { accounts, operations, transactions } = d;
+  const { accounts, frames, operations, transactions } = d;
   const share = transactions.share;
   return (
     <>
       <div className="pq-tiles pq-tiles-3" role="group" aria-label="Accounts">
-        <div className="pq-tile"><span className="pq-k">Quantum-safe accounts</span><span className="pq-v">{count(accounts.count)}</span><span className="pq-s">made by the account factory</span></div>
+        <div className="pq-tile"><span className="pq-k">Quantum-safe accounts</span><span className="pq-v">{count(accounts.total)}</span><span className="pq-s">made by the account factory: {count(accounts.count)} · ML-DSA frame accounts: {count(frames.accounts.count)}</span></div>
         <div className="pq-tile"><span className="pq-k">Standard accounts</span><span className="pq-v" data-standard={accounts.standard === null ? "unknown" : "known"}>{accounts.standard === null ? "—" : count(accounts.standard)}</span><span className="pq-s">{accounts.standard === null ? "the explorer has not counted them yet" : "have sent a transaction with an ECDSA key"}</span></div>
         <div className="pq-tile"><span className="pq-k">Quantum-safe share</span><span className="pq-v" data-quantum-share={accounts.quantumShare === null ? "unknown" : "known"}>{accounts.quantumShare === null ? "—" : percent(accounts.quantumShare)}</span><span className="pq-s">{accounts.quantumShare === null ? "needs the standard accounts counted" : "of quantum-safe and standard accounts together"}</span></div>
       </div>
       <p className="pq-def muted small">
-        A <b>quantum-safe</b> account is one the account factory made: only an ML-DSA-65 key moves it. A <b>standard</b> account is an address that has sent at least one transaction: an ordinary account controlled by an ECDSA key (a contract, a quantum-safe account included, never sends a transaction itself).
+        A <b>quantum-safe</b> account is one the account factory made (only an ML-DSA-65 key moves it) or an ML-DSA frame account (the sender of a frame transaction that an ML-DSA proof frame signed). A <b>standard</b> account is an address that has sent at least one transaction: an ordinary account controlled by an ECDSA key (a contract, a quantum-safe account included, never sends a transaction itself, and a frame account holds no ECDSA key, so its frame transactions are not counted).
         {accounts.standardThrough !== null && <> Standard accounts are counted through block {count(accounts.standardThrough)}.</>} <AccountTypeHelp />
       </p>
+      <div className="pq-tiles pq-tiles-3" role="group" aria-label="Frame accounts">
+        <div className="pq-tile"><span className="pq-k">ML-DSA frame accounts</span><span className="pq-v">{count(frames.accounts.count)}</span><span className="pq-s">senders of a frame transaction with an ML-DSA proof</span></div>
+        <div className="pq-tile"><span className="pq-k">ML-DSA frame transactions</span><span className="pq-v">{count(frames.transactions.count)}</span><span className="pq-s">that succeeded</span></div>
+      </div>
       <div className="pq-tiles" role="group" aria-label="Counts">
         <div className="pq-tile"><span className="pq-k">ML-DSA-signed operations</span><span className="pq-v">{count(operations.count)}</span><span className="pq-s">{count(operations.succeeded)} succeeded</span></div>
         <div className="pq-tile"><span className="pq-k">Operations, last 24 hours</span><span className="pq-v">{count(operations.last24h)}</span><span className="pq-s">by the block's time</span></div>
@@ -129,6 +150,10 @@ function Activity({ d }: { d: QuantumOverview }) {
       <section className="card" aria-label="Newest accounts">
         <CardHead as="h2" title="Accounts made" sub="newest first" info="One row for each account the factory made. The factory writes an AccountCreated event when it makes one." />
         <Accounts rows={accounts.items} now={now} />
+      </section>
+      <section className="card" aria-label="Newest frame accounts">
+        <CardHead as="h2" title="Frame accounts" sub="newest first" info="One row for each account whose frame transaction carried an ML-DSA proof frame (to the ML-DSA-65 verifier 0x7713 or the ML-DSA-87 verifier 0x7714) over the transaction's own hash, and succeeded. The row is its first such transaction." />
+        <FrameAccounts rows={frames.accounts.items} />
       </section>
       <section className="card" aria-label="Newest operations">
         <CardHead as="h2" title="Operations" sub="newest first" info="One row for each operation of a Quantum Safe account that the EntryPoint ran. The result is the EntryPoint's own: an operation that failed was still signed and paid for." />

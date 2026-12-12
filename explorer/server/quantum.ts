@@ -1,17 +1,28 @@
 /**
- * The Quantum Safe page's facts: the post-quantum deployment of a chain (the ML-DSA precompiles, the ERC-4337 EntryPoint, the account factory and the validator, the public bundler) and the setting that
+ * The Quantum Safe page's facts: the post-quantum deployment of a chain (the ERC-4337 EntryPoint, the account factory and the validator, the public bundler) and the setting that
  * turns the page on. The facts are the chain's own, checked on the chain; the page shows them and counts what the indexer has read of the factory's and the EntryPoint's events (migration 0061).
  * A chain with no deployment named here has no page, and no part of it runs.
  */
 import { toEventSelector } from "viem";
+import type { Reth } from "./reth.ts";
+
+/** One entry of the chain's ML-DSA prices: the first is the keys of `ostiaMlDsa` itself, the later ones are its `prices`. `base87` is null where the chain has no ML-DSA-87 price. */
+export interface MlDsaEntry { time: number; base44: number; base65: number; base87: number | null; perWord: number }
+/** `ostiaMlDsa` of the genesis reth runs: when the addresses start (`time` for 0x12 and 0x13, `time87` for 0x14, null for none) and the price entries in order of time. */
+export interface MlDsaSettings { time: number; time87: number | null; entries: MlDsaEntry[] }
 
 export interface QuantumPrecompile {
   /** The precompile's address, 0x and 40 hex digits. */
   address: string;
   name: string;
-  /** The gas of a call: `baseGas` plus `perWordGas` for each 32-byte word of the input. */
+  /** The gas of a call in force at the head: `baseGas` plus `perWordGas` for each 32-byte word of the message. */
   baseGas: number;
   perWordGas: number;
+  /** When the precompile went live, and when this price began: ISO times (UTC). */
+  liveSince: string;
+  priceSince: string;
+  /** The prices that begin after the head, in order. */
+  later: { since: string; baseGas: number; perWordGas: number }[];
 }
 
 export interface QuantumDeployment {
@@ -23,9 +34,6 @@ export interface QuantumDeployment {
   validator: string;
   /** The public bundler that carries post-quantum operations. */
   bundlerUrl: string;
-  precompiles: QuantumPrecompile[];
-  /** When the precompiles went live on the chain, an ISO time (UTC). */
-  precompilesLiveSince: string;
   /** The page that explains it all. */
   docsUrl: string;
   /** Where a person makes a key and an account: the Swap's Quantum Safe page (a key is kept per website, so there is one place for it). The Swap's own address (SWAP_URL) is used, with that page, when the deployment sets it. */
@@ -39,11 +47,6 @@ const DEPLOYMENTS: Readonly<Record<number, QuantumDeployment>> = {
     factory: "0xb7773d6f5bef02e3bf84c5e406f6561368c0558d",
     validator: "0x650732b07cdb78ecb0fc10c9040a0dd594a6f15b",
     bundlerUrl: "https://ostia.testnet.romeprotocol.xyz/bundler",
-    precompiles: [
-      { address: "0x0000000000000000000000000000000000000012", name: "ML-DSA-44", baseGas: 39_168, perWordGas: 42 },
-      { address: "0x0000000000000000000000000000000000000013", name: "ML-DSA-65", baseGas: 65_720, perWordGas: 42 },
-    ],
-    precompilesLiveSince: "2026-12-07T13:42:00Z",
     docsUrl: "https://docs.rome.builders/canton-zk-evm/quantum-safety",
     makeUrl: "https://swap.ostia.testnet.romeprotocol.xyz/quantum-safe",
   },
@@ -54,6 +57,35 @@ export const makeUrlFor = (swapUrl: string): string => new URL("quantum-safe", s
 
 /** The post-quantum deployment of a chain, or null when none is known for it. */
 export const quantumFor = (chainId: number): QuantumDeployment | null => DEPLOYMENTS[chainId] ?? null;
+
+export const iso = (t: number): string => new Date(t * 1000).toISOString().replace(".000Z", "Z");
+const LEVELS = [
+  { address: "0x0000000000000000000000000000000000000012", name: "ML-DSA-44", base: (e: MlDsaEntry) => e.base44 },
+  { address: "0x0000000000000000000000000000000000000013", name: "ML-DSA-65", base: (e: MlDsaEntry) => e.base65 },
+  { address: "0x0000000000000000000000000000000000000014", name: "ML-DSA-87", base: (e: MlDsaEntry) => e.base87 },
+];
+
+/**
+ * The ML-DSA precompiles at time `t`, from the chain's own `ostiaMlDsa` (guest/frames `MlDsaSchedule::at`, guest/mldsa `active` and `active87`): a block is priced by the last entry whose time is not above its own. 0x12 and 0x13 exist from `time`,
+ * 0x14 from `time87`. Each row carries the price in force at `t`, when the precompile and that price began, and the prices that begin after `t`.
+ */
+export function mlDsaAt(s: MlDsaSettings | null, t: number): QuantumPrecompile[] {
+  if (s === null) return [];
+  const now = s.entries.reduce((last, e) => (e.time <= t ? e : last));
+  return LEVELS.flatMap((l, i) => {
+    const liveSince = i === 2 ? s.time87 : s.time, baseGas = l.base(now);
+    if (liveSince === null || t < liveSince || baseGas === null) return [];
+    const later = s.entries.filter((e) => e.time > t).flatMap((e) => { const b = l.base(e); return b === null ? [] : [{ since: iso(e.time), baseGas: b, perWordGas: e.perWord }]; });
+    return [{ address: l.address, name: l.name, baseGas, perWordGas: now.perWord, liveSince: iso(liveSince), priceSince: iso(now.time), later }];
+  });
+}
+
+/** The ML-DSA precompiles in force at the head of the chain (reth's newest block, read now); null when reth cannot be read. */
+export async function mlDsaAtHead(s: MlDsaSettings | null, reth: Pick<Reth, "block">): Promise<QuantumPrecompile[] | null> {
+  if (s === null) return [];
+  const head = await reth.block("latest").then((b) => b, () => null);
+  return head === null ? null : mlDsaAt(s, head.timestamp);
+}
 
 /** `AccountCreated(address indexed account, address indexed owner, bytes32 keyHash)` of the factory. */
 export const ACCOUNT_CREATED = toEventSelector("AccountCreated(address,address,bytes32)");

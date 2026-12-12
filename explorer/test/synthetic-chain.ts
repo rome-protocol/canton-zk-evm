@@ -50,8 +50,8 @@ export interface BlockShape {
   at?: string;
   /** This many type 0x06 (frame) transactions after the others: the EIP's first hash vector with this block's number as its nonce (a hash of its own in every block), a sender of 0x1111…, no `to`, no input. Each has a receipt with a payer and one status per frame. */
   frameTxs?: number;
-  /** The crate's other frame transactions, after the plain ones: `proofs` (proof frames, the payer another account), `batch` (an atomic batch) and `skipped` (the batch's second frame failed, so its third has status 2: statuses [1, 0, 2]). Each takes the block's number as its nonce. */
-  frameVariants?: ("proofs" | "batch" | "skipped")[];
+  /** The crate's other frame transactions, after the plain ones: `proofs` (proof frames, the payer another account), `batch` (an atomic batch) and `skipped` (the batch's second frame failed, so its third has status 2: statuses [1, 0, 2]). The ML-DSA ones are the crate's claims vectors, each from a sender of its own: `claim65` and `claim87` (a valid proof frame to 0x7713 and to 0x7714, sender 0x1111… and 0x2222…), `claim65-failed` (the same as `claim65` from 0x4444…, every frame failed) `claim65-contract` (a proof frame to a contract, not a verifier, from 0x3333…) and `claim65-explicit` (a valid proof frame over an explicit message, not the transaction's own hash, from 0x5555…). Each takes the block's number as its nonce. */
+  frameVariants?: ("proofs" | "batch" | "skipped" | "claim65" | "claim87" | "claim65-failed" | "claim65-contract" | "claim65-explicit")[];
   /** The block is proven with the STARK: its record names the proof by the SHA-256 that this block's number makes, and holds no proof bytes. */
   stark?: boolean;
 }
@@ -155,11 +155,18 @@ export function makeBlock(number: number, parentHash: string, shape: BlockShape,
   const decoded = (hex: string) => decodeFrameTx(Buffer.from(hex.slice(2), "hex"));
   const noProofs = shape.frameTxs || shape.frameVariants?.length ? decoded(vectors[0]!.rawTransaction) : null;
   const OTHER = "0x" + "22".repeat(20);
+  const claim = (file: string, name: string, sender: string) => ({ ...decoded((JSON.parse(readFileSync(new URL(`../../guest/frames/vectors/${file}`, import.meta.url), "utf8")) as { claims: { name: string; tx: string }[] }).claims.find((x) => x.name === name)!.tx), sender });
+  const all = (n: number, status: number) => Array.from({ length: n }, () => status);
   // The crate's other transactions, each with the receipt that shows what it adds: proof frames paid by another account, an atomic batch, and the same batch with its second frame failed, so its third was skipped (statuses [1, 0, 2]).
   const variants = {
     proofs: { base: () => decoded(vectors.find((v) => v.name === "mixed")!.rawTransaction), payer: OTHER, statuses: (n: number) => Array.from({ length: n }, () => 1) },
     batch: { base: () => decoded(crate.static.find((x) => x.name === "c11-a-batch")!.tx), payer: null, statuses: (n: number) => Array.from({ length: n }, () => 1) },
     skipped: { base: () => decoded(crate.static.find((x) => x.name === "c11-a-batch")!.tx), payer: null, statuses: (n: number) => Array.from({ length: n }, (_, i) => (i === 0 ? 1 : i === 1 ? 0 : 2)) },
+    claim65: { base: () => claim("claims65.json", "c16-65-valid", "0x" + "11".repeat(20)), payer: null, statuses: (n: number) => all(n, 1) },
+    claim87: { base: () => claim("claims87.json", "c16-87-valid", "0x" + "22".repeat(20)), payer: null, statuses: (n: number) => all(n, 1) },
+    "claim65-failed": { base: () => claim("claims65.json", "c16-65-valid", "0x" + "44".repeat(20)), payer: null, statuses: (n: number) => all(n, 0) },
+    "claim65-contract": { base: () => claim("claims65.json", "c16-65-target-is-a-contract", "0x" + "33".repeat(20)), payer: null, statuses: (n: number) => all(n, 1) },
+    "claim65-explicit": { base: () => claim("claims65.json", "c16-65-explicit-message-signed", "0x" + "55".repeat(20)), payer: null, statuses: (n: number) => all(n, 1) },
   };
   const wanted = [...Array.from({ length: shape.frameTxs ?? 0 }, () => "plain" as const), ...(shape.frameVariants ?? [])];
   for (const [f, kind] of wanted.entries()) {

@@ -33,7 +33,7 @@ import type { ExportedRecord, RecordsHeader } from "./records.ts";
 import { REINDEX_KEY } from "./reindex.ts";
 import { registeredLegsHealth, registeredLegsOnce } from "./registered-legs.ts";
 import { twinTotalsOnce } from "./twin-totals.ts";
-import { quantumOnce } from "./quantum.ts";
+import { frameOnce, quantumOnce } from "./quantum.ts";
 import { standardOnce } from "./standard-accounts.ts";
 import type { QuantumDeployment } from "../quantum.ts";
 import { checkLegs, legsOf, stage1, type Stage1Input } from "./stage1.ts";
@@ -611,6 +611,8 @@ export function createIndexer(o: IndexerOptions) {
           while (running && (await quantumOnce(o.pool, o.quantum)).blocks > 0) { /* the next batch */ }
           // The standard accounts (the Quantum Safe page's other half of the count) are counted the same way, from the first block, in batches.
           while (running && (await standardOnce(o.pool)).blocks > 0) { /* the next batch */ }
+          // The frame transactions approved by an ML-DSA proof frame (the page's frame accounts), counted from the first block in the same way.
+          while (running && (await frameOnce(o.pool)).blocks > 0) { /* the next batch */ }
           failing = "";
         } catch (e) {
           if (failing !== (e as Error).message) log(`indexer (post-quantum accounts): ${(e as Error).message}`);

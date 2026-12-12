@@ -12,7 +12,7 @@ const SNAPSHOT = new URL("../../db/schema.snapshot.txt", import.meta.url);
 const TABLES = [
   "abi_fragments", "addresses", "attempt_transactions", "block_attempts", "block_records", "blocks", "bytecodes", "canton_funded_claims", "canton_gateway_tokens", "canton_participants",
   "canton_parties", "canton_registry", "canton_synchronizers", "canton_templates", "canton_twins", "canton_updates", "canton_venue_cursor", "canton_venue_trades", "canton_view_dirty", "canton_view_hist", "canton_view_hour", "checkpoints", "coin_balance_history", "contracts", "cursors",
-  "faucet_batches", "faucet_daily_counts", "faucet_page_passes", "faucet_refusals", "faucet_refusals_since", "faucet_requests", "gateway_held", "gateway_holdings", "gateway_legs", "gateway_offers", "gateway_payouts", "gateway_receipts", "gateway_tokens", "health_checks", "internal_calls", "logs", "meta", "nft_owners", "pool_samples", "pq_accounts", "pq_ops",
+  "faucet_batches", "faucet_daily_counts", "faucet_page_passes", "faucet_refusals", "faucet_refusals_since", "faucet_requests", "gateway_held", "gateway_holdings", "gateway_legs", "gateway_offers", "gateway_payouts", "gateway_receipts", "gateway_tokens", "health_checks", "internal_calls", "logs", "meta", "nft_owners", "pool_samples", "pq_accounts", "pq_frame_txs", "pq_ops",
   "producer_runs", "proofs", "proxies", "schema_migrations", "stats_day", "stats_dirty", "stats_hour", "stats_minute", "token_balances",
   "token_transfers", "tokens", "tracked_transactions", "transactions", "twin_legs", "twin_totals", "tx_hashes", "tx_lifecycle", "tx_traces", "verification_jobs",
   "verified_sources",
@@ -75,6 +75,15 @@ describe.skipIf(!TEST_URL)("the migration runner, on the pinned PostgreSQL", () 
       const now = await describeSchema(pool);
       if (process.env.UPDATE_SNAPSHOT === "1") writeFileSync(SNAPSHOT, now);
       expect(now).toBe(readFileSync(SNAPSHOT, "utf8"));
+    });
+  });
+
+  it("removes the standard accounts' counters in migration 0062, so that they are counted again without the frame senders, and keeps every other row of meta", async () => {
+    await withDatabase(async (pool) => {
+      await migrate(pool, loadMigrations().slice(0, 61));
+      await pool.query("insert into meta (key, value) values ('standard_accounts', '6'), ('standard_accounts_block', '40'), ('standard_accounts_ready', '1'), ('quantum_block', '40')");
+      expect((await migrate(pool)).applied).toEqual(loadMigrations().slice(61).map((m) => m.version));
+      expect((await pool.query("select key from meta order by key")).rows).toEqual([{ key: "quantum_block" }]);
     });
   });
 
