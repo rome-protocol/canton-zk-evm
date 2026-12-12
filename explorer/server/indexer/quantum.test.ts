@@ -30,12 +30,12 @@ const inDb = (fn: (pool: Pool) => Promise<void>) => withDatabase(async (pool) =>
   try { await fn(pool); } finally { for (const i of opened.splice(0)) await i.close().catch(() => undefined); }
 });
 
-async function setUp(pool: Pool, shapes: BlockShape[]) {
+async function setUp(pool: Pool, shapes: BlockShape[], more: Partial<Parameters<typeof createIndexer>[0]> = {}) {
   await migrate(pool);
   const chain = makeChain(shapes);
   chain.reads.rethHead = shapes.length;
   chain.ledger.ledgerHead = shapes.length;
-  const indexer = createIndexer({ pool, reads: chain.reads, ledger: chain.ledger, pins: PINS, chainId: CHAIN_ID, gateway: GATEWAY, derive: "inline" });
+  const indexer = createIndexer({ pool, reads: chain.reads, ledger: chain.ledger, pins: PINS, chainId: CHAIN_ID, gateway: GATEWAY, derive: "inline", ...more });
   opened.push(indexer);
   await indexer.open();
   await indexer.runOnce();
@@ -215,6 +215,19 @@ describe.skipIf(!TEST_URL)("the ML-DSA frame transactions", () => {
       expect(await frameCursor(pool)).toBe("4");
       // the failed transaction and the one with a proof frame to a contract are on the chain, as frame transactions
       expect((await pool.query("select encode(from_address, 'hex') as s from transactions where type = 6 order by block_number, tx_index")).rows.map((r) => r.s)).toEqual([S65, S87, SFAILED, SCONTRACT, SEXPLICIT]);
+    });
+  });
+
+  it("is recorded by the running indexer itself, on its post-quantum timer, from the chain's frame transactions", async () => {
+    await inDb(async (pool) => {
+      await setUp(pool, FRAMES, { quantum: DEPLOYMENT, quantumMs: 50, pollMs: 20 });
+      const halt = opened.at(-1)!.start();
+      try {
+        for (let i = 0; i < 100 && !(await framesOf(pool)).length; i++) await new Promise((ok) => setTimeout(ok, 50));
+        expect(await framesOf(pool)).toEqual([[1, 1, S65, "ML-DSA-65"], [2, 1, S87, "ML-DSA-87"]]);
+      } finally {
+        await halt();
+      }
     });
   });
 
