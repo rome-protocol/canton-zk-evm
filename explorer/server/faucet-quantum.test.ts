@@ -247,6 +247,7 @@ describe.skipIf(!TEST_URL)("the faucet's quantum amount", () => {
     expect(await (await faucet()).info()).toMatchObject({ on: true, amount: COIN.toString(), quantum: { on: true, amount: QUANTUM.toString() } });
     const off = await (await faucet({ quantum: null })).info();
     expect("quantum" in off).toBe(false);
+    expect((await (await faucet({ key: null })).info()).quantum).toEqual({ on: false, amount: QUANTUM.toString() });
   });
 
   it("with the setting unset, an account is paid the plain amount, with no look and no amount on its ticket", async () => {
