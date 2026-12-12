@@ -3,6 +3,8 @@ import { Link, useLocation } from "react-router-dom";
 import { ago, at as instant, clock, secs } from "../block-times.ts";
 import { BridgeLink } from "../components/BridgeLink.tsx";
 import { BuilderGrant, builderOf, builderWords, formatDays, readBuilderResult, type BuilderResult } from "./builder.tsx";
+import { signChallenge } from "./sign.ts";
+import { noWalletWords, useWallet } from "../wallet.ts";
 import { createFaucetClient, type CoinResult, type FaucetClient, type FaucetInfo, type RecentSend, type Ticket, type TxTimes } from "./faucet-client.ts";
 import { formatCoin, formatCount, formatMoment, formatPeriod, formatTiny, formatWait, shortHash } from "./format.ts";
 import { HelpLine, OutLink, StillStuck } from "../components/Help.tsx";
@@ -16,17 +18,20 @@ export interface FaucetPageProps {
   coin: { symbol: string; decimals: number };
   /** The chain's name and id, for the line under the title. */
   chain?: { name: string | null; id: number };
+  /** The least tip a send through the explorer pays, in wei (`rpcMinTipWei` of the status answer): a fee is the base fee and this tip, times the gas. Absent: no tip. */
+  tip?: string;
   /** How often a request's progress is read, in milliseconds. A test gives its own. */
   pollMs?: number;
 }
+
+/** A plain transfer of the coin takes exactly this much gas. */
+const TRANSFER_GAS = 21000n;
 
 /** How many payouts the list shows. */
 const RECENT = 6;
 /** A reason from the server is cut to this many characters. */
 const REASON_MAX = 300;
 const DEFAULT_CLIENT = createFaucetClient();
-const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
-const NOT_AN_ADDRESS = "That is not an address. An address is 0x and 40 hex digits.";
 
 type Loaded = { state: "loading" } | { state: "failed"; message: string } | { state: "ready"; info: FaucetInfo };
 
@@ -72,12 +77,13 @@ function CopyButton({ value, what }: { value: string; what: string }) {
  * The faucet's page: a form that asks for the chain's test coin, and every way a request can end. It is the page's content only. The
  * explorer's header, footer and the route around it come from the shell. It must be rendered inside a router, for the links.
  */
-export function FaucetPage({ client = DEFAULT_CLIENT, coin, chain, pollMs = 2000 }: FaucetPageProps) {
+export function FaucetPage({ client = DEFAULT_CLIENT, coin, chain, tip, pollMs = 2000 }: FaucetPageProps) {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
-  const [address, setAddress] = useState("");
+  const wallet = useWallet(undefined);
+  const account = wallet.account;
   const [sending, setSending] = useState(false);
   const [cooling, setCooling] = useState(false);
-  const [result, setResult] = useState<CoinResult | { kind: "invalid" } | null>(null);
+  const [result, setResult] = useState<CoinResult | null>(null);
   const [sentTo, setSentTo] = useState<string | null>(null);
   /** Counts the times the human check's widget was drawn again, because its token was used. */
   const [widgetRun, setWidgetRun] = useState(0);
@@ -97,7 +103,7 @@ export function FaucetPage({ client = DEFAULT_CLIENT, coin, chain, pollMs = 2000
   const [commitMs, setCommitMs] = useState<number | null>(null);
   const [second, setSecond] = useState(() => Date.now());
   const alive = useRef(true);
-  const field = useId(), notice = useId();
+  const notice = useId(), regularTitle = useId(), quantumTitle = useId();
   /** What the sign-in with GitHub sent the page back with, shown once: the address is cleaned of it, so a reload shows nothing. */
   const [builderResult, setBuilderResult] = useState<BuilderResult | null>(null);
   const location = useLocation();
@@ -192,20 +198,21 @@ export function FaucetPage({ client = DEFAULT_CLIENT, coin, chain, pollMs = 2000
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const typed = address.trim();
-    if (sending) return;
+    if (sending || account === null) return;
     setResult(null);
-    if (!ADDRESS.test(typed)) { setResult({ kind: "invalid" }); return; }
     setSending(true);
     // The check's script puts its answer in a field of the form whose name ends in -response.
     const token = (event.currentTarget.querySelector('[name$="-response"]') as HTMLInputElement | null)?.value || undefined;
     setWatch(null);
     setTimes(null);
-    const answer = pagePass ? await client.request(typed, token, pagePass) : await client.request(typed, token);
+    // The wallet signs the message the faucet makes for the address, and the claim carries the signature.
+    const signed = await signChallenge(client, account);
+    const answer: CoinResult = "error" in signed ? { kind: "problem", message: signed.error }
+      : pagePass ? await client.claim(signed.message, signed.signature, token, pagePass) : await client.claim(signed.message, signed.signature, token);
     if (!alive.current) return;
     setResult(answer);
     if (answer.kind === "queued") {
-      setSentTo(typed);
+      setSentTo(account);
       setAskedAt(Date.now());
       setWatch({ id: answer.ticket, ticket: null, asked: { position: answer.position, amount: answer.amount }, reachable: true, gone: false });
     }
@@ -250,40 +257,62 @@ export function FaucetPage({ client = DEFAULT_CLIENT, coin, chain, pollMs = 2000
     </div>
   );
 
+  /** What a transfer of `gas` costs at today's price: the newest block's base fee and the least tip, times the gas. Null while the base fee is not read. */
+  function cost(gas: bigint): string | null {
+    return fee === null ? null : `${formatTiny(((BigInt(fee) + BigInt(tip ?? "0")) * gas).toString(), coin.decimals)} ${coin.symbol}`;
+  }
+
   function body() {
     if (loaded.state === "loading") return <p className="muted">Looking up the faucet…</p>;
     if (loaded.state === "failed") return <Alert tone="bad" icon="bad" role="alert">{loaded.message}</Alert>;
     const { info } = loaded;
-    const window = formatPeriod(info.perAddressSeconds);
-    const invalid = result?.kind === "invalid";
-    const disabled = sending || cooling || (sentTo !== null && address.trim() === sentTo && !failed);
-    const again = askedAt !== null && sentTo !== null && address.trim() === sentTo && result?.kind === "queued" && !failed;
+    const disabled = sending || cooling || (sentTo !== null && account === sentTo && !failed);
+    const again = askedAt !== null && sentTo !== null && account === sentTo && result?.kind === "queued" && !failed;
+    const plain = cost(TRANSFER_GAS);
+    const quantum = info.quantum?.on ? info.quantum : null;
+    const toQuantum = quantum?.transferGas ? cost(BigInt(quantum.transferGas)) : null;
 
     return (
       <>
         <p className="lead">
-          The faucet sends <b>{amount}</b> to an address, {info.oncePerAddress ? "once" : info.perAddressSeconds === 86400 ? "once a day" : `once every ${window}`}.
-          {fee !== null && <> At today's fees a plain transfer costs about {formatTiny((BigInt(fee) * 21000n).toString(), coin.decimals)} {coin.symbol}.</>}
+          The faucet sends <b>{amount}</b> to an address you show is yours, {info.oncePerAddress ? "once" : info.perAddressSeconds === 86400 ? "once a day" : `once every ${formatDays(info.perAddressSeconds)}`}.
         </p>
         {info.on ? (
-          <form className="ff" onSubmit={submit} noValidate>
-            <label className="small muted" htmlFor={field}>Your address</label>
-            <input
-              id={field} name="address" className="input mono" type="text" placeholder="0x…" value={address}
-              autoComplete="off" autoCapitalize="off" spellCheck={false}
-              aria-invalid={invalid} aria-describedby={result && result.kind !== "queued" ? notice : undefined}
-              onChange={(e) => { setAddress(e.target.value); if (invalid) setResult(null); }}
-            />
-            {info.captcha && <div key={widgetRun} className={info.captcha.widgetClass} data-sitekey={info.captcha.siteKey} {...(info.captcha.action ? { "data-action": info.captcha.action } : {})} {...(pagePass ? { "data-cdata": pagePass } : {})} />}
-            <div className="ff-row">
-              <button type="submit" className="btn primary" disabled={disabled}><Icon name="drop" size={14} /> {sending ? "Sending…" : `Request ${amount}`}</button>
-              {again && <span className="small muted">{info.oncePerAddress ? "Taken. Each address gets its coins once." : <>Taken. You can ask again for this address after {formatMoment(askedAt! + info.perAddressSeconds * 1000)}.</>}</span>}
-            </div>
-          </form>
+          <>
+            <section className="fsec" aria-labelledby={regularTitle}>
+              <h3 id={regularTitle}>Regular wallet</h3>
+              <p className="small">A regular wallet gets <b>{amount}</b>.</p>
+              <p className="small muted">Connect a wallet such as MetaMask. It signs a message that names your address, which shows the address is yours. Signing costs nothing and sends no transaction.</p>
+              {plain !== null && <p className="small muted">At today's fees a plain transfer costs about {plain}.</p>}
+              {account === null ? (
+                wallet.available
+                  ? <button type="button" className="btn primary" onClick={() => void wallet.connect()}>Connect wallet</button>
+                  : <p className="small muted">{noWalletWords()}</p>
+              ) : (
+                <form className="ff" onSubmit={submit} noValidate>
+                  <p className="small">Connected: <span className="mono" title={account}>{shortHash(account)}</span></p>
+                  {info.captcha && <div key={widgetRun} className={info.captcha.widgetClass} data-sitekey={info.captcha.siteKey} {...(info.captcha.action ? { "data-action": info.captcha.action } : {})} {...(pagePass ? { "data-cdata": pagePass } : {})} />}
+                  <div className="ff-row">
+                    <button type="submit" className="btn primary" disabled={disabled}><Icon name="drop" size={14} /> {sending ? "Sending…" : `Request ${amount}`}</button>
+                    {again && <span className="small muted">{info.oncePerAddress ? "Taken. Each address gets its coins once." : <>Taken. You can ask again for this address after {formatMoment(askedAt! + info.perAddressSeconds * 1000)}.</>}</span>}
+                  </div>
+                </form>
+              )}
+              {wallet.error && <p className="small" role="alert">{wallet.error}</p>}
+              <BuilderGrant info={info} client={client} account={account} coin={coin} />
+            </section>
+            {quantum && (
+              <section className="fsec" aria-labelledby={quantumTitle}>
+                <h3 id={quantumTitle}>Quantum Safe account</h3>
+                <p className="small">A Quantum Safe account gets <b>{formatCoin(quantum.amount, coin.decimals)} {coin.symbol}</b>. Its claim is made on the Swap's Quantum Safe page, where the account's key is: the account signs the faucet's message there with its own post-quantum key.{quantum.url && <> <OutLink href={quantum.url}>Open the Quantum Safe page</OutLink></>}</p>
+                <p className="small muted">The account must be made already. Its first send makes it, so fund that first send with coins from a regular wallet.</p>
+                {toQuantum !== null && <p className="small muted">At today's fees a transfer to a Quantum Safe account costs about {toQuantum}.</p>}
+              </section>
+            )}
+          </>
         ) : (
           <Alert tone="muted" icon="note" role="status"><b>The faucet is off.</b> It runs only when the explorer is given the faucet's key.</Alert>
         )}
-        {info.on && <BuilderGrant info={info} address={address} coin={coin} />}
         {builderResult && (() => { const w = builderWords(builderResult, info, coin); return <Alert tone={w.tone} icon={w.tone === "ok" ? "ok" : w.tone === "wait" ? "note" : "bad"} role={w.tone === "ok" ? "status" : "alert"}>{w.text}</Alert>; })()}
         {result && result.kind !== "queued" && outcome(result, notice)}
         <p className="small muted fnote">Blocks are made only while the chain's builder runs.</p>
@@ -300,12 +329,13 @@ export function FaucetPage({ client = DEFAULT_CLIENT, coin, chain, pollMs = 2000
         <ul className="cbody lim">
           <li><Icon name="drop" /><span>Each request sends <b>{amount}</b>.</span></li>
           <li><Icon name="clock" /><span>One request per <b>address</b>{info.oncePerAddress ? ", ever" : <> every {formatPeriod(info.perAddressSeconds)}</>}.</span></li>
-          {info.perIpSeconds ? <li><Icon name="globe" /><span>One request per <b>network address</b> every {formatPeriod(info.perIpSeconds)}.</span></li> : null}
+          {info.perIpSeconds ? <li><Icon name="globe" /><span>One request per <b>network address</b> every {formatDays(info.perIpSeconds)}.</span></li> : null}
           {info.maxPerHour ? <li><Icon name="people" /><span>At most <b>{formatCount(info.maxPerHour)} requests an hour</b> for everyone together. When that is reached, the page says when to try again.</span></li> : null}
           <li><Icon name="cube" /><span>Requests are sent in order{info.batch ? <>, up to {formatCount(info.batch)} in one block</> : ""}. A burst waits for the blocks after. The coins count only when the block holding them is final on Canton, and this page says when.</span></li>
-          {(() => { const b = builderOf(info); return b ? <li><Icon name="people" /><span>With a GitHub sign-in, an account at least <b>{b.minAccountAgeDays ?? 0} days old</b> gets <b>{formatCoin(b.amount, coin.decimals)} {coin.symbol}</b> once every {formatDays(b.perAccountSeconds ?? 0)}, for each account and for each address{b.maxPerDay ? <>, and at most {formatCount(b.maxPerDay)} a day for everyone together</> : null}. Only the account's age is checked, and the account is kept as a hash, never by name.</span></li> : null; })()}
-          {info.quantum?.on && <li><Icon name="shield" /><span>A Quantum Safe account gets <b>{formatCoin(info.quantum.amount, coin.decimals)} {coin.symbol}</b> instead, once it is made (its first swap on the Swap's Quantum Safe page makes it). The other limits are the same.</span></li>}
-          {info.captcha && <li><Icon name="shield" /><span>The human check keeps scripts from emptying the faucet. It is the only thing the faucet asks of you.</span></li>}
+          {(() => { const b = builderOf(info); return b ? <li><Icon name="people" /><span>With your wallet connected and a GitHub sign-in, an account at least <b>{b.minAccountAgeDays ?? 0} days old</b> gets <b>{formatCoin(b.amount, coin.decimals)} {coin.symbol}</b> once every {formatDays(b.perAccountSeconds ?? 0)}, for each account and for each address{b.maxPerDay ? <>, and at most {formatCount(b.maxPerDay)} a day for everyone together</> : null}. Only the account's age is checked, and the account is kept as a hash, never by name.</span></li> : null; })()}
+          {info.quantum?.on && <li><Icon name="shield" /><span>A Quantum Safe account gets <b>{formatCoin(info.quantum.amount, coin.decimals)} {coin.symbol}</b> instead, once it is made (its first send makes it), and claims on the Swap's Quantum Safe page. The other limits are the same.</span></li>}
+          <li><Icon name="shield" /><span>Your wallet signs a message that names the address, once for each request. It shows the address is yours, costs nothing and sends no transaction.</span></li>
+          {info.captcha && <li><Icon name="shield" /><span>The human check keeps scripts from emptying the faucet.</span></li>}
         </ul>
       </section>
     );
@@ -475,23 +505,18 @@ export function FaucetPage({ client = DEFAULT_CLIENT, coin, chain, pollMs = 2000
     );
   }
 
-  function outcome(r: CoinResult | { kind: "invalid" }, id: string) {
+  function outcome(r: CoinResult, id: string) {
     switch (r.kind) {
       case "limit":
       case "full":
         return <Alert tone="wait" icon="note" role="alert" id={id}><b>{r.message}</b> {retry(r.waitSeconds)}</Alert>;
       case "once":
         return <Alert tone="wait" icon="note" role="alert" id={id}><b>{r.message}</b>{r.swapUrl && <> <OutLink href={r.swapUrl}>Open the Swap</OutLink></>}</Alert>;
-      case "blocked": {
-        // The sentence about the GitHub sign-in is the link to it, when the answer carries one.
-        const offer = "Builders can get tROME with GitHub sign-in.", at = r.message.indexOf(offer);
-        return <Alert tone="wait" icon="note" role="alert" id={id}><b>{at > 0 ? r.message.slice(0, at).trim() : r.message}</b>{r.signIn && at > 0 && <> <a href={r.signIn}>{offer}</a></>}</Alert>;
-      }
+      case "blocked":
+        return <Alert tone="wait" icon="note" role="alert" id={id}><b>{r.message}</b></Alert>;
       case "captcha":
       case "problem":
         return <><Alert tone="bad" icon="bad" role="alert" id={id}>{r.message}</Alert><StillStuck error={r.message} /></>;
-      case "invalid":
-        return <Alert tone="bad" icon="bad" role="alert" id={id}>{NOT_AN_ADDRESS}</Alert>;
       case "queued":
         return null;
     }

@@ -302,8 +302,11 @@ describe("the Faucet route", () => {
     const calls = faucetApi({ on: true, address: FAUCET, balance: "999997000000000000000000" });
     renderApp("/faucet");
     expect(await screen.findByText("tROME is this chain's test coin. It has no value.")).toBeInTheDocument();
-    expect(document.querySelector(".lead")).toHaveTextContent("The faucet sends 1 tROME to an address, once a day.");
-    expect(screen.getByRole("button", { name: "Request 1 tROME" })).toBeEnabled();
+    expect(document.querySelector(".lead")).toHaveTextContent("The faucet sends 1 tROME to an address you show is yours, once a day.");
+    // This browser has no wallet, so the page says so where the form would be; there is no typed address.
+    expect(screen.getByRole("heading", { name: "Regular wallet" })).toBeInTheDocument();
+    expect(screen.getByText(/No wallet was found in this browser/)).toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).toBeNull();
     const line = screen.getByRole("link", { name: /^0xfafa/ }).closest("div")!;
     expect(line).toHaveTextContent("Address");
     expect(screen.getByRole("heading", { name: "The faucet" }).closest("section")).toHaveTextContent("Balance999,997 tROME");

@@ -1,10 +1,11 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { keccak256, type Hex } from "viem";
+import { keccak256, recoverMessageAddress, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { ConfigError } from "./config.ts";
 import { alwaysLeader, type Leader } from "./leader.ts";
-import { createSignIn, type BuilderInfo, type BuilderOptions, type BuilderRedirect, type SignIn } from "./faucet-builder.ts";
+import { backTo, createSignIn, type BuilderInfo, type BuilderOptions, type BuilderRedirect, type SignIn } from "./faucet-builder.ts";
+import { claimKey, ERC1271_MAGIC, isValidSignatureCall, issueChallenge, readChallenge } from "./faucet-claim.ts";
 import { fileFaucetStore, type ClaimRefusal, type FaucetState, type FaucetStore, type Refused } from "./faucet-store.ts";
 import type { QuantumRest } from "./rest/quantum-rest.ts";
 import { RethError, type Reth } from "./reth.ts";
@@ -147,6 +148,12 @@ export interface Faucet {
   pagePass(): string | null;
   /** Takes a request for coin, if the limits allow, and answers with a ticket. Never throws: every outcome is an answer. */
   request(address: unknown, caller?: FaucetCaller): Promise<FaucetAnswer>;
+  /** A message for the address to sign, to claim as `kind` ("regular": an account an ECDSA key holds; "quantum": a Quantum Safe account). 400 for a bad address or kind, 503 when the faucet is off. */
+  challenge(address: unknown, kind: unknown): FaucetAnswer;
+  /** A claim: `{message, signature}`, the message from `challenge` and the address's signature over it. The proof is read first, and then the request goes on as `request` does, with every limit in its order. Never throws. */
+  claim(body: unknown, caller?: FaucetCaller): Promise<FaucetAnswer>;
+  /** Like `builderStart`, for a person who has signed: the sign-in starts only for the address a good regular signature names, and every other case is sent back to the Faucet page. Null when the builder grant is off. Never throws. */
+  builderStartSigned(message: unknown, signature: unknown, ip?: string): Promise<BuilderRedirect | null>;
   /** Where a person who wants a builder grant for this address is sent first: GitHub's sign-in, or the Faucet page with a plain result. Null when the builder grant is off. */
   builderStart(address: unknown, ip?: string): BuilderRedirect | null;
   /** Where GitHub's return is answered: the Faucet page, with the result. `cookie` is the request's Cookie header, which must be the one the sign-in started with. Null when the builder grant is off. Never throws. */
@@ -239,18 +246,21 @@ const NO_SENDER = "0x0000000000000000000000000000000000000000";
 const KNOWN = /already known|known transaction|already imported|already in the pool/i;
 
 /** A refusal also says which limit was hit, so a page can word it without reading the message. */
-type Reason = "address" | "once" | "ip" | "net" | "hour" | "queue" | "captcha" | "checks" | "empty" | "account" | "builder-address" | "day" | "network-blocked" | "network-hour" | "page-pass";
+type Reason = "address" | "once" | "ip" | "net" | "hour" | "queue" | "captcha" | "checks" | "empty" | "account" | "builder-address" | "day" | "network-blocked" | "network-hour" | "page-pass" | "challenge" | "signature";
 const answer = (status: number, error: string, headers?: Record<string, string>, reason?: Reason): FaucetAnswer => ({
   status, body: { error, ...(reason ? { reason } : {}) }, ...(headers ? { headers } : {}),
 });
 const ONCE_WORDS = "This address already got its tROME from the faucet. Get more on the Swap.";
 const BLOCKED_WORDS = "The faucet is not available from your network.";
-const BLOCKED_BUILDER_WORDS = "Builders can get tROME with GitHub sign-in.";
+const BLOCKED_BUILDER_WORDS = 'Builders can get tROME with the "Sign in with GitHub" button on this page.';
 const PAGE_PASS_WORDS = "Open the faucet page and try again.";
 /** A page pass is 22 characters of random, the time it was issued in seconds (10 digits), and 43 characters of signature; all of [A-Za-z0-9_-], so it fits the widget's cData (255). */
 const PASS = /^[A-Za-z0-9_-]{22}\d{10}[A-Za-z0-9_-]{43}$/;
 /** A pass dated this far ahead of the clock (another instance's) is still taken. */
 const PASS_SKEW_MS = 60_000;
+const CHALLENGE_WORDS = "Open the faucet page, connect your wallet and sign the message there.";
+const SIGNATURE_WORDS = "That signature does not belong to this address. Sign the message with the wallet that holds the address.";
+const CLAIM_DOWN_WORDS = "The faucet cannot check the signature right now, so this claim was turned away, not lost: nothing was taken from you. Sign again in a moment.";
 const NETWORK_HOUR_WORDS = "Your network has had its share of the faucet this hour. Try again later.";
 const seconds = (ms: number) => String(Math.max(1, Math.ceil(ms / 1000)));
 const days = (s: number) => (s % 86400 === 0 ? `${s / 86400} day${s === 86400 ? "" : "s"}` : period(s));
@@ -912,19 +922,10 @@ export function createFaucet(o: FaucetOptions): Faucet {
         if (!pagePassOn) return null;
         // The token must carry the pass the claim carries, and the pass is used up here, in one step with its check, so two claims with one pass cannot both go on.
         const p = readPass(pagePass);
-        if (!p || said.cdata !== pagePass || usedPasses.has(p.id)) { checkFailed(key, now()); return pagePassRefused(); }
-        usedPasses.set(p.id, p.expiresAt);
-        if (store?.usePass) {
-          let first: boolean;
-          try {
-            first = await store.usePass(p.id, p.expiresAt);
-          } catch (e) {
-            usedPasses.delete(p.id);
-            console.error(`faucet: cannot write the page pass: ${(e as Error).message}`);
-            return answer(503, "The faucet cannot save requests right now, so this one was turned away, not lost: nothing was taken from you. Try again in a moment.", { "Retry-After": "5" });
-          }
-          if (!first) { checkFailed(key, now()); return pagePassRefused(); }
-        } else void save();
+        if (!p || said.cdata !== pagePass) { checkFailed(key, now()); return pagePassRefused(); }
+        const first = await useUp(p.id, p.expiresAt);
+        if (first === "down") return answer(503, "The faucet cannot save requests right now, so this one was turned away, not lost: nothing was taken from you. Try again in a moment.", { "Retry-After": "5" });
+        if (!first) { checkFailed(key, now()); return pagePassRefused(); }
         return null;
       }
       checkFailed(key, now());
@@ -987,8 +988,7 @@ export function createFaucet(o: FaucetOptions): Faucet {
     // The network of a plain request, from the data on the host. A builder grant is not limited by network, so it is not looked up.
     const asn = grantee === undefined && network ? network.asnOf(caller.ip) : null;
     if (asn !== null && network!.blocked.has(asn)) {
-      const link = builder ? `/api/faucet/github/start?address=${to}` : undefined;
-      return counted({ status: 403, body: { error: builder ? `${BLOCKED_WORDS} ${BLOCKED_BUILDER_WORDS}` : BLOCKED_WORDS, reason: "network-blocked", ...(link ? { signIn: link } : {}) } });
+      return counted({ status: 403, body: { error: builder ? `${BLOCKED_WORDS} ${BLOCKED_BUILDER_WORDS}` : BLOCKED_WORDS, reason: "network-blocked" } });
     }
     if (grantee === undefined) {
       const missing = hasToken(caller.captcha, caller.ip, caller.pagePass);
@@ -1054,6 +1054,56 @@ export function createFaucet(o: FaucetOptions): Faucet {
     save();
     if (started && !running) void process().catch((e) => console.error(`faucet: ${(e as Error).message}`));
     return { status: 202, body: { ticket: ticket.id, position: queue.indexOf(ticket) + 1, to, amount: amount.toString() } };
+  }
+
+  // --- the signed claim: the proof that the claimer controls the address comes first, and the request then goes through `submit` as it always did
+  const challengeKey = o.key ? claimKey(o.key) : null;
+
+  /** Uses up a page pass or a message's nonce for good until `expiresAt`. True for the first use, false for a later one, "down" when the store cannot say. */
+  async function useUp(nonce: string, expiresAt: number): Promise<boolean | "down"> {
+    if (usedPasses.has(nonce)) return false;
+    usedPasses.set(nonce, expiresAt);
+    if (!store?.usePass) { void save(); return true; }
+    try {
+      return await store.usePass(nonce, expiresAt);
+    } catch (e) {
+      usedPasses.delete(nonce);
+      console.error(`faucet: cannot write a use: ${(e as Error).message}`);
+      return "down";
+    }
+  }
+
+  /** The address a signed claim proves, or the refusal. Regular: the signer of the message is the address. Quantum: the address is a Quantum Safe account that accepts the signature through its own ERC-1271 check. */
+  async function proven(message: unknown, signature: unknown, regularOnly: boolean): Promise<{ to: string } | FaucetAnswer> {
+    const c = typeof signature === "string" ? readChallenge(message, challengeKey!, o.chainId, now()) : null;
+    if (!c || (c.kind === "quantum" && !quantum)) return answer(403, CHALLENGE_WORDS, undefined, "challenge");
+    const first = await useUp(c.nonce, c.expiresAt);
+    if (first === "down") return answer(503, CLAIM_DOWN_WORDS, { "Retry-After": "5" });
+    if (!first) return answer(403, CHALLENGE_WORDS, undefined, "challenge");
+    const refused = answer(403, SIGNATURE_WORDS, undefined, "signature");
+    if (!/^0x([0-9a-fA-F]{2})+$/.test(signature as string)) return refused;
+    if (c.kind === "regular") {
+      try {
+        return (await recoverMessageAddress({ message: message as string, signature: signature as Hex })).toLowerCase() === c.address ? { to: c.address } : refused;
+      } catch {
+        return refused;
+      }
+    }
+    if (regularOnly) return refused;
+    try {
+      if (!(await quantum!.accounts.accountsAmong([c.address])).accounts.has(c.address)) return refused;
+    } catch (e) {
+      console.error(`faucet: cannot read the database: ${(e as Error).message}`);
+      return answer(503, CLAIM_DOWN_WORDS, { "Retry-After": "5" });
+    }
+    try {
+      const said = await o.reth.rpc!("eth_call", [{ to: c.address, data: isValidSignatureCall(message as string, signature as Hex) }, "latest"]);
+      return typeof said === "string" && said.length === 66 && said.toLowerCase().startsWith(ERC1271_MAGIC) ? { to: c.address } : refused;
+    } catch (e) {
+      if (e instanceof RethError && e.answered) return refused;
+      console.error(`faucet: ${(e as Error).message}`);
+      return answer(503, CLAIM_DOWN_WORDS, { "Retry-After": "5" });
+    }
   }
 
   /** The sign-in with GitHub, when the builder grant is on. It hands an account it has read to the same submit as a plain request. */
@@ -1149,6 +1199,28 @@ export function createFaucet(o: FaucetOptions): Faucet {
     },
 
     request: (raw, caller = {}) => submit(raw, caller),
+
+    challenge(raw, kind) {
+      if (!address) return answer(503, "The faucet is off.");
+      const to = typeof raw === "string" ? raw.toLowerCase() : "";
+      if (!ADDRESS.test(to)) return answer(400, "That is not an address. An address is 0x and 40 hex digits.");
+      if (kind !== "regular" && !(kind === "quantum" && quantum)) return answer(400, 'The kind is "regular", or "quantum" where the faucet gives Quantum Safe accounts their own amount.');
+      return { status: 200, body: { message: issueChallenge(challengeKey!, to, kind, o.chainId, now()) } };
+    },
+
+    async claim(body, caller = {}) {
+      if (!address) return answer(503, "The faucet is off.");
+      const given = typeof body === "object" && body !== null ? (body as { message?: unknown; signature?: unknown }) : {};
+      const done = await proven(given.message, given.signature, false);
+      return "to" in done ? submit(done.to, caller) : done;
+    },
+
+    async builderStartSigned(message, signature, ip) {
+      if (!signIn) return null;
+      const done = await proven(message, signature, true);
+      if ("to" in done) return signIn.start(done.to, ip);
+      return { location: backTo(done.status === 503 ? "problem" : "signature") };
+    },
 
     builderStart: (address, ip) => (signIn ? signIn.start(address, ip) : null),
     builderCallback: async (query, ip, cookie) => (signIn ? signIn.callback(query, ip, cookie) : null),

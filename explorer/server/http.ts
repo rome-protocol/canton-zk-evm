@@ -22,9 +22,11 @@ const TYPES: Record<string, string> = {
 /** The icons sit at the site's root, where browsers ask for them unprompted; one name is not versioned, so they are kept for a day. */
 const ICONS = new Set(["/favicon.ico", "/favicon-32.png", "/apple-touch-icon.png"]);
 
-/** The biggest request body the server reads. The faucet's is one address. */
+/** The biggest request body the server reads. */
 /** Room for a human check's token, which can be a few thousand characters. */
 const MAX_BODY = 8192;
+/** A claim from a Quantum Safe account holds its 3,309-byte signature in hex besides the message and the human check's token. */
+const FAUCET_BODY_MAX = 16384;
 /** The one POST that takes a contract's source: up to 500 KB of it and its JSON around it. */
 const VERIFY_BODY_MAX = 600 * 1024;
 
@@ -70,6 +72,9 @@ const CORS = { "access-control-allow-origin": "*", "access-control-allow-methods
 /** One transaction's record, `GET /api/tx/<hash>`, is read from a browser page on another origin (an app that follows its own transaction), by any origin. */
 const TX_RECORD = /^\/api\/tx\/[^/]+$/;
 const TX_CORS = { "access-control-allow-origin": "*" };
+
+/** The faucet's routes are used from a browser page on another origin (the Swap's Quantum Safe page signs a claim there), by any origin; the gates are the signature, the human check and the page pass, not the origin. */
+const FAUCET_ROUTE = /^\/api\/faucet(?:\/challenge|\/ticket\/[^/]+)?$/;
 
 /** The Etherscan door is read from a browser too (ethers' EtherscanProvider), by any origin, as Etherscan's own API is. */
 const ETHERSCAN_CORS = { "access-control-allow-origin": "*", "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-allow-headers": "content-type", "access-control-max-age": "86400" };
@@ -205,14 +210,15 @@ export function createHttpServer(api: Api, dist: string, rpc?: RpcDoor, ipHeader
         if (wait !== null) return void res.writeHead(302, { location: backTo("busy", { wait }), "cache-control": "no-store", "referrer-policy": "no-referrer" }).end();
       }
       // The pages' REST routes share one rate per client, and `/healthz` is in it: it answers the same as `/api/status` (reth and Canton on every call), so it must not be a way round the limit. The rate is far above any proxy's probe. A faucet request (`POST /api/faucet`) has the faucet's own limits, and the live stream its own count; `GET /api/faucet` and the ticket route read from reth, so they take a token like the rest.
-      const cors = TX_RECORD.test(pathname) && (method === "GET" || method === "HEAD") ? TX_CORS : {};
+      if (method === "OPTIONS" && FAUCET_ROUTE.test(pathname)) return void res.writeHead(204, ETHERSCAN_CORS).end();
+      const cors = FAUCET_ROUTE.test(pathname) || (TX_RECORD.test(pathname) && (method === "GET" || method === "HEAD")) ? TX_CORS : {};
       if ((pathname.startsWith("/api/") && !(method === "POST" && pathname === "/api/faucet")) || pathname === "/healthz") {
         const wait = limits.rest.take(clientIp(req, ipHeader));
         if (wait !== null) return void res.writeHead(429, { ...JSON_TYPE, ...cors, "cache-control": "no-store", ...retryAfter(wait) }).end(JSON.stringify({ error: REST_REFUSED(wait) }));
       }
       if (pathname.startsWith("/api/") || pathname === "/healthz") {
-        const sent = method === "POST" ? await readBody(req, pathname === "/api/verify" ? VERIFY_BODY_MAX : MAX_BODY) : undefined;
-        if (sent === null) return void res.writeHead(413, { "content-type": "application/json", connection: "close" }).end(JSON.stringify({ error: "That request is too big." }));
+        const sent = method === "POST" ? await readBody(req, pathname === "/api/verify" ? VERIFY_BODY_MAX : pathname === "/api/faucet" ? FAUCET_BODY_MAX : MAX_BODY) : undefined;
+        if (sent === null) return void res.writeHead(413, { "content-type": "application/json", connection: "close", ...cors }).end(JSON.stringify({ error: "That request is too big." }));
         const { status, body, headers } = await api(method, target, sent, clientIp(req, ipHeader), req.headers.cookie, req.headers["sec-fetch-site"], req.headers["sec-fetch-mode"]);
         const text = textOf(body);
         // An answer that names its cache rule (and a validator) may be cached; it is revalidated cheaply with If-None-Match. Anything else is never cached.

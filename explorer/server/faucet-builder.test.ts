@@ -3,12 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseTransaction, type Hex } from "viem";
-import { generatePrivateKey } from "viem/accounts";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { ConfigError } from "./config.ts";
 import { checkRequired, makeDatabase, TEST_URL, type TestDatabase } from "./db/testing.ts";
 import { createFaucet, type Faucet, type FaucetOptions } from "./faucet.ts";
 import { accountHash, loadBuilder, loadSecretFile, type BuilderOptions, type BuilderRedirect } from "./faucet-builder.ts";
-import { clientHasher, databaseFaucetStore, loadClientKey } from "./faucet-store.ts";
+import { clientHasher, databaseFaucetStore, fileFaucetStore, loadClientKey } from "./faucet-store.ts";
 
 checkRequired();
 
@@ -680,5 +680,57 @@ describe("the settings' files", () => {
     expect(built.key.equals(Buffer.from("ab".repeat(32), "hex"))).toBe(true);
     chmodSync(secretFile, 0o644);
     expect(() => loadBuilder(github, keyFile, loadClientKey)).toThrow(/must be readable by its owner only/);
+  });
+});
+
+describe("a signed start of the builder grant", () => {
+  const MAGIC_ACCOUNT = "0xceeba37c4636a87f2c853a17b71135352db90748";
+  const quantum = { amountWei: 5n * COIN, accounts: { accountsAmong: async () => ({ through: 1, accounts: new Set([MAGIC_ACCOUNT]) }) } };
+  const holder = () => privateKeyToAccount(generatePrivateKey());
+  const messageOf = (f: Faucet, to: string, kind = "regular") => (f.challenge(to, kind).body as { message: string }).message;
+  const sign = async (f: Faucet, who = holder()) => { const message = messageOf(f, who.address); return { who, message, signature: await who.signMessage({ message }) }; };
+
+  it("starts GitHub's sign-in for the address the signature names, and the grant goes to that address", async () => {
+    const r = await rig({ quantum });
+    const { who, message, signature } = await sign(r.f);
+    const to = (await r.f.builderStartSigned(message, signature, "1.1.1.1"))!;
+    expect(to.location).toContain("https://github.com/login/oauth/authorize");
+    const state = remember(to);
+    r.gh.signIn("code-1", 4242, 90);
+    expect(query(await cb(r.f, "code-1", state))).toMatchObject({ builder: "queued" });
+    await r.f.process();
+    expect(sent.map((x) => parseTransaction(x).to)).toEqual([who.address.toLowerCase()]);
+  });
+
+  it("sends a start with no signature, a bad one, another wallet's, a spent message or a quantum message back to the page as signature", async () => {
+    const r = await rig({ quantum });
+    const a = await sign(r.f), b = await sign(r.f);
+    const other = holder();
+    const quantumMessage = messageOf(r.f, MAGIC_ACCOUNT, "quantum");
+    const cases: [unknown, unknown][] = [
+      [undefined, undefined], [null, null], [a.message, undefined], ["", ""], [messageOf(r.f, holder().address), "0x" + "00".repeat(65)],
+      [b.message, await other.signMessage({ message: b.message })], [quantumMessage, "0x" + "00".repeat(20) + "ab".repeat(3309)], ["nonsense", a.signature],
+    ];
+    for (const [message, signature] of cases) {
+      const to = (await r.f.builderStartSigned(message, signature, "1.1.1.1"))!;
+      expect(to).toEqual({ location: "/faucet?builder=signature" });
+    }
+    // The message a signature was refused for is spent; the good one of the first wallet was never used and still starts.
+    expect((await r.f.builderStartSigned(b.message, b.signature, "1.1.1.1"))).toEqual({ location: "/faucet?builder=signature" });
+    expect((await r.f.builderStartSigned(a.message, a.signature, "1.1.1.1"))!.location).toContain("github.com");
+    expect((await r.f.builderStartSigned(a.message, a.signature, "1.1.1.1"))).toEqual({ location: "/faucet?builder=signature" });
+  });
+
+  it("sends a start back to the page as problem when the store cannot save the message's use", async () => {
+    const store = { ...fileFaucetStore(join(dir, "state.json")), usePass: async () => { throw new Error("the database is down"); } };
+    const r = await rig({ store });
+    const { message, signature } = await sign(r.f);
+    expect(await r.f.builderStartSigned(message, signature, "1.1.1.1")).toEqual({ location: "/faucet?builder=problem" });
+  });
+
+  it("is null when the builder grant is off, and says off to the page as before", async () => {
+    const r = await rig({}, null);
+    const { message, signature } = await sign(r.f);
+    expect(await r.f.builderStartSigned(message, signature, "1.1.1.1")).toBeNull();
   });
 });
