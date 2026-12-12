@@ -56,6 +56,43 @@ describe("the http server", () => {
     expect((await get(`/api/tx/${hash}`, { method: "POST", body: "{}" })).headers.get("access-control-allow-origin")).toBeNull();
   });
 
+  it("lets any page use the faucet's routes: the info, the challenge, the claim and the ticket, with the header on every answer, refusals included", async () => {
+    const challenge = `/api/faucet/challenge?address=0x${"ab".repeat(20)}&kind=regular`;
+    for (const [path, init] of [["/api/faucet", undefined], [challenge, undefined], ["/api/faucet", { method: "POST", body: "{}" }], ["/api/faucet/ticket/abc", undefined]] as const) {
+      const r = await get(path, init as RequestInit | undefined);
+      expect(`${path} ${r.headers.get("access-control-allow-origin")}`).toBe(`${path} *`);
+    }
+    const big = await get("/api/faucet", { method: "POST", body: "x".repeat(16385) });
+    expect(big.status).toBe(413);
+    expect(big.headers.get("access-control-allow-origin")).toBe("*");
+  });
+
+  it("answers the browser's preflight for the faucet's routes with 204, the methods GET, POST and OPTIONS, the content-type header and a day, and for no other route", async () => {
+    for (const path of ["/api/faucet", "/api/faucet/challenge", "/api/faucet/ticket/abc"]) {
+      const r = await get(path, { method: "OPTIONS" });
+      expect(r.status, path).toBe(204);
+      expect(r.headers.get("access-control-allow-origin")).toBe("*");
+      expect(r.headers.get("access-control-allow-methods")).toBe("GET, POST, OPTIONS");
+      expect(r.headers.get("access-control-allow-headers")).toBe("content-type");
+      expect(r.headers.get("access-control-max-age")).toBe("86400");
+    }
+    for (const path of ["/api/status", "/api/faucet/github/start", "/api/faucet/github/callback", "/api/faucet/ticket", "/api/faucet/ticket/a/b", "/api/faucet/other", "/api/faucetx"]) {
+      const r = await get(path, { method: "OPTIONS" });
+      expect(`${path} ${r.status === 204} ${r.headers.get("access-control-allow-origin")}`).toBe(`${path} false null`);
+    }
+    for (const path of ["/api/faucet/github/start", "/api/faucet/ticket", "/api/faucet/other"]) expect((await get(path)).headers.get("access-control-allow-origin")).toBeNull();
+  });
+
+  it("reads a claim of 12,000 bytes (a Quantum Safe account's signature is 6,658 hex digits), refuses 16,385 with 413, and leaves every other POST at 8,192", async () => {
+    const claim = await get("/api/faucet", { method: "POST", body: "x".repeat(12000) });
+    expect(claim.status).toBe(200);
+    expect(((await claim.json()) as { received: string }).received).toHaveLength(12000);
+    expect((await get("/api/faucet", { method: "POST", body: "x".repeat(16384) })).status).toBe(200);
+    expect((await get("/api/faucet", { method: "POST", body: "x".repeat(16385) })).status).toBe(413);
+    expect((await get("/api/verify/x", { method: "POST", body: "x".repeat(8192) })).status).toBe(200);
+    for (const path of ["/api/other", "/api/faucet/ticket/abc"]) expect((await get(path, { method: "POST", body: "x".repeat(8193) })).status, path).toBe(413);
+  });
+
   it("gives a page the same header when the record is not there, and on an answer that has not changed", async () => {
     const miss = await get("/api/tx/missing");
     expect(miss.status).toBe(404);

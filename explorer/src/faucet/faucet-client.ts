@@ -23,8 +23,11 @@ export interface FaucetInfo {
   beingProven?: number | null;
   /** The builder grant (sign in with GitHub for a larger amount): on or off, and its amount (smallest unit), period, minimum account age and daily cap. Absent from a server that does not say it. */
   builder?: { on: boolean; amount: string | null; perAccountSeconds: number | null; minAccountAgeDays: number | null; maxPerDay: number | null };
-  /** What a Quantum Safe account gets (smallest unit), when the faucet gives it another amount: on or off, and the amount. Absent otherwise. */
-  quantum?: { on: boolean; amount: string };
+  /**
+   * What a Quantum Safe account gets (smallest unit), when the faucet gives it another amount: on or off, and the amount. `url` is the Swap's Quantum Safe page, where the account's key signs its claim, or null;
+   * `transferGas` is the gas of a transfer of that amount to a Quantum Safe account (a decimal string), or null when the explorer cannot say. Absent otherwise.
+   */
+  quantum?: { on: boolean; amount: string; url?: string | null; transferGas?: string | null };
   /** The human check, when the faucet asks for one: the script to load and the key to give it. */
   captcha?: { siteKey: string; scriptUrl: string; widgetClass: string; action?: string | null } | null;
   /** The one-time pass this opening of the page is given, when the faucet asks for one: the widget's cData, and sent back with the claim. Absent when the faucet asks for none. */
@@ -50,7 +53,7 @@ export type CoinResult =
   | { kind: "queued"; ticket: string; position: number; to: string; amount: string }
   | { kind: "limit"; which: "address" | "ip" | "hour" | "checks"; waitSeconds: number | null; message: string }
   | { kind: "once"; message: string; swapUrl: string | null }
-  | { kind: "blocked"; message: string; signIn: string | null }
+  | { kind: "blocked"; message: string }
   | { kind: "full"; waitSeconds: number | null; message: string }
   | { kind: "captcha"; message: string }
   | { kind: "problem"; message: string };
@@ -64,11 +67,16 @@ export interface RecentSend { hash: string; to: string; block: number; timestamp
 /** What the transaction route says of a request's transfer: its nonce and the times it was taken into the pool, began to be proven, and became final. Each is null where it is not served. */
 export interface TxTimes { nonce: number | null; acceptedAt: string | null; proofStartedAt: string | null; finalAt: string | null }
 
+/** What asking for a message to sign gives: the message, or what to show instead. */
+export type ChallengeResult = { kind: "message"; message: string } | { kind: "problem"; message: string };
+
 export interface FaucetClient {
   /** Throws an Error with a message fit to show when the faucet's information cannot be read. */
   info(): Promise<FaucetInfo>;
-  /** Never throws: every outcome is a result. `captcha` is the human check's token, when the faucet asks for one, and `pagePass` the page's pass, when the faucet gave one. */
-  request(address: string, captcha?: string, pagePass?: string): Promise<CoinResult>;
+  /** The message the wallet of this address signs to claim as a regular wallet. Never throws. */
+  challenge(address: string): Promise<ChallengeResult>;
+  /** Never throws: every outcome is a result. `message` is what `challenge` gave and `signature` the wallet's signature of it; `captcha` is the human check's token, when the faucet asks for one, and `pagePass` the page's pass, when the faucet gave one. */
+  claim(message: string, signature: string, captcha?: string, pagePass?: string): Promise<CoinResult>;
   /** Never throws. */
   ticket(id: string): Promise<TicketResult>;
   /** The newest final payouts from the faucet's address, newest first; null when they cannot be read just now. Never throws. */
@@ -115,8 +123,14 @@ export function createFaucetClient(fetchFn: typeof fetch = (...args) => fetch(..
       return answer.body as unknown as FaucetInfo;
     },
 
-    async request(address, captcha, pagePass) {
-      const answer = await read(fetchFn, "/api/faucet", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ address, ...(captcha ? { captcha } : {}), ...(pagePass ? { pagePass } : {}) }) });
+    async challenge(address) {
+      const answer = await read(fetchFn, `/api/faucet/challenge?address=${encodeURIComponent(address)}&kind=regular`);
+      if (!answer) return { kind: "problem", message: UNREACHABLE };
+      return answer.status === 200 && typeof answer.body.message === "string" ? { kind: "message", message: answer.body.message } : { kind: "problem", message: message(answer.body, UNREADABLE) };
+    },
+
+    async claim(signed, signature, captcha, pagePass) {
+      const answer = await read(fetchFn, "/api/faucet", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: signed, signature, ...(captcha ? { captcha } : {}), ...(pagePass ? { pagePass } : {}) }) });
       if (!answer) return { kind: "problem", message: UNREACHABLE };
       const { status, body, wait } = answer;
       if (status === 202) {
@@ -128,10 +142,7 @@ export function createFaucetClient(fetchFn: typeof fetch = (...args) => fetch(..
         // The answer to an address that already got its coins has no wait. A link is kept only if it is an https address.
         return { kind: "once", message: message(body, "This address already got its coins from the faucet."), swapUrl: typeof body.swapUrl === "string" && /^https:\/\//.test(body.swapUrl) ? body.swapUrl : null };
       }
-      if (status === 403 && body.reason === "network-blocked") {
-        // The way to the GitHub sign-in is kept only as the explorer's own start path.
-        return { kind: "blocked", message: message(body, "The faucet is not available from your network."), signIn: typeof body.signIn === "string" && /^\/api\/faucet\/github\/start\?address=0x[0-9a-f]{40}$/.test(body.signIn) ? body.signIn : null };
-      }
+      if (status === 403 && body.reason === "network-blocked") return { kind: "blocked", message: message(body, "The faucet is not available from your network.") };
       if (status === 429) {
         const which = body.reason === "net" ? "ip" : body.reason === "address" || body.reason === "ip" || body.reason === "checks" ? body.reason : "hour";   // a network's limit is a per-client one, as the page words it
         return { kind: "limit", which, waitSeconds: wait, message: message(body, "Try again later.") };
