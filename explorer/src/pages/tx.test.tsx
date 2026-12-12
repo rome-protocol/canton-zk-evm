@@ -765,11 +765,12 @@ describe("the transaction page, for a type 0x06 (frame) transaction", () => {
     expect(row("Status")).toHaveTextContent("Success");
   });
 
-  it("does not ask for an ECDSA signature the transaction does not have, and shows no signature line or card for it", async () => {
+  it("asks for the signature of a frame transaction, which the server reads from its proof frames, and shows the signature line and card for it", async () => {
     const calls = await open(frame());
     await screen.findByText("Type", { selector: "dt" });
-    expect(calls.some((c) => c.includes("/signature"))).toBe(false);
-    expect(screen.queryByText("Quantum-safe signature:")).toBeNull();
-    expect(screen.queryByRole("heading", { name: /Signature/ })).toBeNull();
+    await waitFor(() => expect(calls.some((c) => c.includes("/signature"))).toBe(true));
+    expect(screen.getByText("Quantum-safe signature:")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Signature" })).toBeInTheDocument();
   });
+
 });

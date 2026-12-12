@@ -31,27 +31,30 @@ function frameHash(content: Uint8Array): string {
 }
 
 /**
- * The hashes of the transactions in a block record's `txsHex`, in order. The field is the RLP list of the block's transactions, as the block
- * holds it: a legacy transaction is a list of its own and is hashed whole; a typed transaction (EIP-2718) is a byte string whose content is
- * the type byte and the payload, and that content is what is hashed, except for a type 0x06 (frame) transaction, whose hash is the EIP's (the hash of its signature
+ * The transactions in a block record's `txsHex` (an RLP list, as the block holds it), in order, each as the bytes that are hashed: a legacy transaction is a list of its own and is taken whole; a typed
+ * transaction (EIP-2718) is a byte string whose content is the type byte and the payload. An empty field is a block with no transactions. Throws an Error when the list cannot be read.
+ */
+export function transactionBytes(txs: Uint8Array): Uint8Array[] {
+  if (txs.length === 0) return [];
+  const top = item(txs, 0);
+  if (!top.list || top.end !== txs.length) throw new Error("it is not one RLP list");
+  const out: Uint8Array[] = [];
+  for (let at = top.payload; at < top.end; ) {
+    const it = item(txs, at);
+    out.push(txs.subarray(it.list ? it.start : it.payload, it.end));
+    at = it.end;
+  }
+  return out;
+}
+
+/**
+ * The hashes of the transactions in a block record's `txsHex`, in order (`transactionBytes`), each the hash of its bytes, except for a type 0x06 (frame) transaction, whose hash is the EIP's (the hash of its signature
  * hash and its proofs' digests), which reth also gives. A type 0x06 that cannot be read is hashed as any other, so it does not match reth's hash and the block stops at C3.
- * An empty field is a block with no transactions.
  */
 export function transactionHashes(txsHex: string, number: number): string[] {
-  if (txsHex === "") return [];
-  const bytes = Uint8Array.from(Buffer.from(txsHex, "hex"));
-  const hashes: string[] = [];
   try {
-    const top = item(bytes, 0);
-    if (!top.list || top.end !== bytes.length) throw new Error("it is not one RLP list");
-    for (let at = top.payload; at < top.end; ) {
-      const it = item(bytes, at);
-      const content = bytes.subarray(it.list ? it.start : it.payload, it.end);
-      hashes.push(!it.list && content[0] === FRAME_TX_TYPE ? frameHash(content) : keccak256(content));
-      at = it.end;
-    }
+    return transactionBytes(Uint8Array.from(Buffer.from(txsHex, "hex"))).map((b) => (b[0] === FRAME_TX_TYPE ? frameHash(b) : keccak256(b)));
   } catch (e) {
     throw new IndexerStop("C3", `block ${number}: the record's transaction list cannot be read (${(e as Error).message})`, number);
   }
-  return hashes;
 }
