@@ -183,8 +183,7 @@ describe("the challenge", () => {
     }
   });
 
-  it("is used up once across two instances on the database, and kept across a restart", async () => {
-    if (!TEST_URL) return;
+  it.skipIf(!TEST_URL)("is used up once across two instances on the database, and kept across a restart", async () => {
     db = await makeDatabase(true);
     const a = await withDatabase(), b = await withDatabase();
     const who = person();
@@ -219,8 +218,7 @@ describe("the challenge", () => {
     }
   });
 
-  it("says 503 with a wait of 5 seconds when the store cannot save the use, and then takes the same message when it can", async () => {
-    if (!TEST_URL) return;
+  it.skipIf(!TEST_URL)("says 503 with a wait of 5 seconds when the store cannot save the use, and then takes the same message when it can", async () => {
     db = await makeDatabase(true);
     const real = databaseFaucetStore(db.pool, COIN, () => clock.now);
     let fail = true;
@@ -231,8 +229,7 @@ describe("the challenge", () => {
     expect(await f.claim(body, { ip: nextIp() })).toMatchObject({ status: 202 });
   });
 
-  it("is not counted in the refusal log: the new reasons have no column", async () => {
-    if (!TEST_URL) return;
+  it.skipIf(!TEST_URL)("is not counted in the refusal log: the new reasons have no column", async () => {
     db = await makeDatabase(true);
     const f = await withDatabase();
     const who = person();
@@ -395,8 +392,7 @@ describe("every limit holds for a signed claim", () => {
     expect(await claimAs(f, who)).toEqual({ status: 429, body: { error: "This address already got its tROME from the faucet. Get more on the Swap.", reason: "once", swapUrl: "https://swap.example/" } });
   });
 
-  it("once per address, with the indexer's check on the database: a transfer from the faucet's wallet to the address refuses it", async () => {
-    if (!TEST_URL) return;
+  it.skipIf(!TEST_URL)("once per address, with the indexer's check on the database: a transfer from the faucet's wallet to the address refuses it", async () => {
     db = await makeDatabase(true);
     await ensurePartitions(db.pool, { head: 0 });
     const f = await withDatabase({ oncePerAddress: true });
