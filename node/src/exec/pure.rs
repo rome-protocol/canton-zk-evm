@@ -66,5 +66,10 @@ pub(crate) fn verify(settings: &FrameSettings, host: &mut Evm<'_, OstiaTypes>, t
         ..Message::<OstiaTypes>::default()
     };
     let result = pure.execute_message(&mut message)?;
+    // The guest's verifier loads each active precompile it calls from the block's state: read it here too, so that it is in the block's witness.
+    let active = pure.precompiles().addresses();
+    for (address, _) in pure.state().loaded_accounts().filter(|(address, _)| active.contains(address)) {
+        host.state_mut().account(address)?;
+    }
     Ok(result.stop.is_success() && !pure.ext().pure_violation)
 }
