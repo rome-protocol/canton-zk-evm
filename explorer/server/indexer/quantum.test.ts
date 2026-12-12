@@ -11,7 +11,7 @@ import { createQuantumRest } from "../rest/quantum-rest.ts";
 import { createIndexer, type Indexer } from "./indexer.ts";
 import { frameOnce, quantumOnce } from "./quantum.ts";
 import { standardOnce } from "./standard-accounts.ts";
-import { reindexRange } from "./reindex.ts";
+import { REINDEX_KEY, reindexRange } from "./reindex.ts";
 
 const FACTORY = "0x" + "f1".repeat(20), ENTRY = "0x" + "e1".repeat(20), VALIDATOR = "0x" + "c1".repeat(20);
 const A = "0x" + "a1".repeat(20), B = "0x" + "a2".repeat(20), OTHER = "0x" + "a3".repeat(20), OWNER = "0x" + "b1".repeat(20);
@@ -244,6 +244,25 @@ describe.skipIf(!TEST_URL)("the ML-DSA frame transactions", () => {
       expect(await framesOf(pool)).toHaveLength(2);
       expect(await frameOnce(pool)).toEqual({ blocks: 0 });
       expect(await framesOf(pool)).toHaveLength(2);
+    });
+  });
+
+  it("records nothing while a reindex holds the index, and records the frame transactions once the reindex lets go", async () => {
+    await inDb(async (pool) => {
+      await setUp(pool, FRAMES);
+      const reindexing = await pool.connect();
+      try {
+        await reindexing.query("select pg_advisory_lock($1)", [REINDEX_KEY]);
+        expect(await frameOnce(pool)).toEqual({ blocks: 0 });
+        expect(await framesOf(pool)).toEqual([]);
+        expect(await frameCursor(pool)).toBeNull();
+      } finally {
+        await reindexing.query("select pg_advisory_unlock($1)", [REINDEX_KEY]);
+        reindexing.release();
+      }
+      expect(await frameOnce(pool)).toEqual({ blocks: 4 + 1 });
+      expect(await framesOf(pool)).toEqual([[1, 1, S65, "ML-DSA-65"], [2, 1, S87, "ML-DSA-87"]]);
+      expect(await frameCursor(pool)).toBe("4");
     });
   });
 

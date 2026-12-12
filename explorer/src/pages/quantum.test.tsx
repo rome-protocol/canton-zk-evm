@@ -211,7 +211,7 @@ describe("the Quantum Safe page: the activity", () => {
     expect(within(accounts).getByText("Quantum-safe share").nextElementSibling).toHaveTextContent("33.3%");
     expect(within(accounts).getByText("Quantum-safe share").parentElement).toHaveTextContent("of quantum-safe and standard accounts together");
     const def = document.querySelector(".pq-def")!;
-    expect(def).toHaveTextContent("A standard account is an address that has sent at least one transaction: an ordinary account controlled by an ECDSA key");
+    expect(def).toHaveTextContent("A standard account is an address that has sent at least one transaction: an ordinary account whose transactions an ECDSA key signs");
     expect(def).toHaveTextContent("Standard accounts are counted through block 21.");
     // the three labels are explained in a balloon that leads to the Swap's Quantum Safe page
     const help = screen.getByRole("button", { name: "About the account labels" });

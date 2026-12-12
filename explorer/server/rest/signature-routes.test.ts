@@ -296,8 +296,10 @@ describe("GET /api/txs/{hash}/signature on a type 0x06 (frame) transaction", () 
   });
 
   it("says the node's answer cannot be read for an input that is not a frame transaction, and for no input", async () => {
-    for (const input of ["0x06c0", "0x02c0", "0x", "nope", undefined]) {
-      const a = await get(build(nodeWith({ ...frameTx(c("claims65.json", "c16-65-valid")), input }, null)));
+    const valid = c("claims65.json", "c16-65-valid");
+    // Buffer.from(hex, "hex") stops at the first character that is not hex and drops an odd last digit: a valid envelope with a tail must not be answered.
+    for (const input of ["0x06c0", "0x02c0", "0x", "nope", undefined, valid.tx + "zz", valid.tx + "0"]) {
+      const a = await get(build(nodeWith({ ...frameTx(valid), input }, null)));
       expect([a.status, body(a).error, a.headers]).toEqual([502, "the node's answer cannot be read", undefined]);
     }
   });

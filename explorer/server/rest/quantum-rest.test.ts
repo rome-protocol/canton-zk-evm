@@ -5,7 +5,7 @@ import { CACHE_CONTROL } from "./cache.ts";
 import { REST_FIELDS as F } from "./fields.ts";
 import { createQuantumRest, DAY_MS, QUANTUM_LIST_MAX } from "./quantum-rest.ts";
 import { quantumRoutes } from "./quantum-routes.ts";
-import { T, V1 } from "../../test/ml-dsa.ts";
+import { T, V1, V1_GENESIS } from "../../test/ml-dsa.ts";
 import { quantumFor } from "../quantum.ts";
 
 const b = (n: number, len = 20) => Buffer.alloc(len, n);
@@ -167,10 +167,11 @@ describe("the Quantum Safe page in the API", () => {
   const down = async () => { throw new Error("down"); };
   const rest = createQuantumRest(async (sql) => (sql.includes("count(*)") ? [{ n: "0", ok: "0" }] : []));
   /** An explorer whose reth, Canton and database cannot be read, which is enough for the status and for a route that reads only its own rows. */
-  const boot = (env: Record<string, string>, withRest: boolean) => {
+  const boot = (env: Record<string, string>, withRest: boolean, head?: { genesis: string; timestamp: number }) => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const config = loadConfig({ READER_PARTY: "reader::1220" + "ab".repeat(32), PINS_FILE: "guest.txt", ...env }, () => pins);
-    return createApi({ config, reth: { block: async () => undefined } as never, ledger: { ledgerEnd: down } as never, chain: { head: down, latest: down, indexer: down, indexFacts: down } as never, ...(withRest ? { quantum: rest } : {}) });
+    const config = loadConfig({ READER_PARTY: "reader::1220" + "ab".repeat(32), PINS_FILE: "guest.txt", ...env }, (file) => (head && file === env.GENESIS_FILE ? head.genesis : pins));
+    const reth = head ? { block: async (id: string) => (id === "latest" ? { timestamp: head.timestamp } : null) } : { block: async () => undefined };
+    return createApi({ config, reth: reth as never, ledger: { ledgerEnd: down } as never, chain: { head: down, latest: down, indexer: down, indexFacts: down } as never, ...(withRest ? { quantum: rest } : {}) });
   };
 
   it("has the page where the chain has a deployment and the page is on: the status says so, and the route answers", async () => {
@@ -179,6 +180,20 @@ describe("the Quantum Safe page in the API", () => {
     const a = await api("GET", "/api/quantum");
     expect(a.status).toBe(200);
     expect(a.body).toMatchObject({ through: null, entryPoint: quantumFor(770101)!.entryPoint, makeUrl: quantumFor(770101)!.makeUrl, accounts: { count: 0, items: [], standard: null, standardThrough: null, quantumShare: null }, operations: { last24h: 0 }, transactions: { withQuantum: 0, total: null, share: null } });
+  });
+
+  it("lists the ML-DSA precompiles from the genesis the explorer is given, in both /api/quantum and /api/precompiles, at the head's time", async () => {
+    const genesis = JSON.stringify({ config: { ostiaMlDsa: V1_GENESIS }, alloc: {} });
+    const api = boot({ GENESIS_FILE: "genesis.json" }, true, { genesis, timestamp: T });
+    const quantum = (await api("GET", "/api/quantum")).body as { precompiles: { address: string; baseGas: number; perWordGas: number }[] };
+    const precompiles = (await api("GET", "/api/precompiles")).body as { items: { address: string; gas: string }[] };
+    expect(quantum.precompiles.map((p) => [p.address.slice(-2), p.baseGas, p.perWordGas])).toEqual([["12", 24057, 6], ["13", 37380, 6], ["14", 56743, 6]]);
+    expect(precompiles.items.filter((p) => /^0x0{38}1[234]$/.test(p.address)).map((p) => [p.address.slice(-2), p.gas])).toEqual([
+      ["12", "24,057 + 6 per 32-byte word of the message"], ["13", "37,380 + 6 per 32-byte word of the message"], ["14", "56,743 + 6 per 32-byte word of the message"],
+    ]);
+    // without a genesis the explorer lists no ML-DSA precompile
+    const none = (await boot({}, true)("GET", "/api/quantum")).body as { precompiles: unknown[] };
+    expect(none.precompiles).toEqual([]);
   });
 
   it("uses the Swap's own address for the button where the deployment names it", async () => {

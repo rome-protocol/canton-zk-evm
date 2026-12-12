@@ -10,7 +10,7 @@ export const STANDARD_BLOCK_KEY = "standard_accounts_block";
 export const STANDARD_READY_KEY = "standard_accounts_ready";
 
 /**
- * Counts the standard accounts: the addresses that have sent at least one transaction other than a frame transaction (an ordinary account controlled by an ECDSA key; a contract, a Quantum Safe account included, never sends one itself, and the sender of a frame transaction holds no ECDSA key).
+ * Counts the standard accounts: the addresses that have sent at least one transaction other than a frame transaction (an ordinary account whose transactions an ECDSA key signs; a frame transaction has no ECDSA signature of its own).
  * An address is counted once, in the pass whose blocks hold its first transaction (no earlier transaction of the sender exists), so the count is kept by adding each pass's new senders to `meta`
  * in the same database transaction as the cursor: a pass that stops anywhere is run again from the cursor, and nothing is counted twice. The first passes walk the chain from its first block in batches (the backfill), each bounded by `batch` blocks;
  * a later pass counts the blocks after the cursor up to the newest block. `reindexRange` forgets all of it (`resetQuantum`), and the next passes count it again. Returns the blocks passed over; 0 when there is nothing to count (or a reindex holds the index).

@@ -12,6 +12,6 @@ comment on table pq_frame_txs is 'successful frame transactions with an ML-DSA p
 -- The first transaction of each sender, in the order of the page's list.
 create index pq_frame_txs_sender_idx on pq_frame_txs (sender, block_number, tx_index);
 
--- The standard accounts' count (server/indexer/standard-accounts.ts) now leaves out the senders of frame transactions, which hold no ECDSA key. It is a counter derived from `transactions`, so its three keys are removed here and the next
+-- The standard accounts' count (server/indexer/standard-accounts.ts) now leaves out frame transactions, which have no ECDSA signature of its own. It is a counter derived from `transactions`, so its three keys are removed here and the next
 -- passes count it again from the first block (as a reindex does, `resetQuantum`). No indexed row is deleted.
 delete from meta where key in ('standard_accounts', 'standard_accounts_block', 'standard_accounts_ready');

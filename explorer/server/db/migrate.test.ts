@@ -78,7 +78,7 @@ describe.skipIf(!TEST_URL)("the migration runner, on the pinned PostgreSQL", () 
     });
   });
 
-  it("removes the standard accounts' counters in migration 0062, so that they are counted again without the frame senders, and keeps every other row of meta", async () => {
+  it("removes the standard accounts' counters in migration 0062, so that they are counted again without the frame transactions, and keeps every other row of meta", async () => {
     await withDatabase(async (pool) => {
       await migrate(pool, loadMigrations().slice(0, 61));
       await pool.query("insert into meta (key, value) values ('standard_accounts', '6'), ('standard_accounts_block', '40'), ('standard_accounts_ready', '1'), ('quantum_block', '40')");

@@ -135,7 +135,7 @@ function Activity({ d }: { d: QuantumOverview }) {
         <div className="pq-tile"><span className="pq-k">Quantum-safe share</span><span className="pq-v" data-quantum-share={accounts.quantumShare === null ? "unknown" : "known"}>{accounts.quantumShare === null ? "—" : percent(accounts.quantumShare)}</span><span className="pq-s">{accounts.quantumShare === null ? "needs the standard accounts counted" : "of quantum-safe and standard accounts together"}</span></div>
       </div>
       <p className="pq-def muted small">
-        A <b>quantum-safe</b> account is one the account factory made (only an ML-DSA-65 key moves it) or an ML-DSA frame account (the sender of a frame transaction that an ML-DSA proof frame signed). A <b>standard</b> account is an address that has sent at least one transaction: an ordinary account controlled by an ECDSA key (a contract, a quantum-safe account included, never sends a transaction itself, and a frame account holds no ECDSA key, so its frame transactions are not counted).
+        A <b>quantum-safe</b> account is one the account factory made (only an ML-DSA-65 key moves it) or an ML-DSA frame account (the sender of a frame transaction that an ML-DSA proof frame signed). A <b>standard</b> account is an address that has sent at least one transaction: an ordinary account whose transactions an ECDSA key signs (a frame transaction has no ECDSA signature of its own, so frame transactions are not counted here).
         {accounts.standardThrough !== null && <> Standard accounts are counted through block {count(accounts.standardThrough)}.</>} <AccountTypeHelp />
       </p>
       <div className="pq-tiles pq-tiles-3" role="group" aria-label="Frame accounts">
