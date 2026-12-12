@@ -65,7 +65,7 @@ export interface BuilderInfo {
 /** The places the sign-in sends a person back to the Faucet page, and what each one means. */
 export type BuilderOutcome =
   | "queued" | "young" | "account" | "address" | "day" | "ip" | "hour" | "queue" | "empty"
-  | "state" | "denied" | "github" | "busy" | "bad" | "off" | "origin" | "problem";
+  | "state" | "denied" | "github" | "busy" | "bad" | "off" | "origin" | "problem" | "signature";
 
 /** What the faucet answers the sign-in with after it has looked at its limits. */
 export interface GrantAnswer { status: number; body: unknown; headers?: Record<string, string> }

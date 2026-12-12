@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { keccak256, type Hex } from "viem";
-import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
 import { createApi, FIELDS, NOT_FOUND } from "./api.ts";
 import { createChainDb, type ChainDb } from "./chain-db.ts";
 import { TEST_URL, checkRequired, makeDatabase, type TestDatabase } from "./db/testing.ts";
@@ -9,6 +9,7 @@ import { createLedger } from "./ledger.ts";
 import { createFaucet, type FaucetOptions } from "./faucet.ts";
 import type { FaucetStore } from "./faucet-store.ts";
 import type { BuilderOptions } from "./faucet-builder.ts";
+import type { QuantumRest } from "./rest/quantum-rest.ts";
 import { createTracker } from "./tracker.ts";
 import type { Tracked } from "./tracker.ts";
 import { ALLOWED_METHODS, createReth, RethError } from "./reth.ts";
@@ -52,13 +53,15 @@ function handlers(chain: FakeChain, finalized: () => number) {
     eth_sendRawTransaction: (p: unknown[]) => keccak256(p[0] as Hex),
     eth_getTransactionCount: () => "0x3",
     eth_getCode: (p: unknown[]) => (chain.tokens.has(p[0] as string) ? "0x6080" : "0x"),
+    // What the chain says a transfer to a Quantum Safe account takes (the public TestNet's answer for the real factory's account).
+    eth_estimateGas: "0x52d2",
   };
 }
 
 /** Adds a `leaked` field to every object it holds, as a careless pass-through of the index's or the config's own objects would send it on. */
 const leaky = <T>(x: T): T => (Array.isArray(x) ? (x.map(leaky) as T) : x && typeof x === "object" ? ({ ...Object.fromEntries(Object.entries(x).map(([k, v]) => [k, leaky(v)])), leaked: "x" } as T) : x);
 
-interface Options { proofs?: boolean; pagePassFetch?: typeof fetch; pinsText?: string; tracker?: ReturnType<typeof createTracker>; leak?: boolean; faucet?: boolean; store?: FaucetStore; indexed?: number; empty?: boolean; finalized?: number | "unreadable"; missFirstBlockRead?: boolean; checksWritten?: boolean; builder?: BuilderOptions; githubFetch?: typeof fetch; quantum?: FaucetOptions["quantum"] }
+interface Options { proofs?: boolean; pagePassFetch?: typeof fetch; pinsText?: string; tracker?: ReturnType<typeof createTracker>; leak?: boolean; faucet?: boolean; store?: FaucetStore; indexed?: number; empty?: boolean; finalized?: number | "unreadable"; missFirstBlockRead?: boolean; checksWritten?: boolean; builder?: BuilderOptions; githubFetch?: typeof fetch; quantum?: FaucetOptions["quantum"]; quantumRest?: QuantumRest; swapUrl?: string; estimateFails?: boolean; estimated?: unknown[] }
 
 /**
  * `indexed` is the newest block the database holds, for an indexer that is behind Canton; `empty` is a database the indexer has not written to at all.
@@ -70,12 +73,13 @@ const writeFreshChecks = (pool: import("pg").Pool, age = "0 seconds") =>
   pool.query(`insert into health_checks (check_id, status, changed_at, checked_at) select c, 'ok', now() - interval '${age}', now() - interval '${age}' from unnest($1::text[]) as c
     on conflict (check_id) do update set status = 'ok', checked_at = excluded.checked_at, changed_at = excluded.changed_at`, [REFRESHED]);
 
-async function boot(chain: FakeChain, { proofs = false, tracker, leak = false, faucet = false, store, indexed = Infinity, empty = false, finalized, missFirstBlockRead = false, checksWritten = true, pinsText = settings, builder, githubFetch, pagePassFetch, quantum }: Options = {}) {
+async function boot(chain: FakeChain, { proofs = false, tracker, leak = false, faucet = false, store, indexed = Infinity, empty = false, finalized, missFirstBlockRead = false, checksWritten = true, pinsText = settings, builder, githubFetch, pagePassFetch, quantum, quantumRest, swapUrl, estimateFails = false, estimated }: Options = {}) {
   let finalizedAt = 0;
   const base = handlers(chain, () => finalizedAt);
-  reth = await startFakeReth(finalized === "unreadable" ? { ...base, eth_getBlockByNumber: (p: unknown[]) => { if (p[0] === "finalized") throw new Error("finalized is not served"); return base.eth_getBlockByNumber(p); } } : base);
+  const served = estimateFails ? { ...base, eth_estimateGas: () => { throw new Error("execution reverted"); } } : estimated ? { ...base, eth_estimateGas: (p: unknown[]) => { estimated.push(p[0]); return "0x52d2"; } } : base;
+  reth = await startFakeReth(finalized === "unreadable" ? { ...served, eth_getBlockByNumber: (p: unknown[]) => { if (p[0] === "finalized") throw new Error("finalized is not served"); return base.eth_getBlockByNumber(p); } } : served);
   ledger = await startFakeLedger(chain.items);
-  const real = loadConfig({ READER_PARTY: FAKE_READER, PINS_FILE: "guest.txt" }, () => pinsText);
+  const real = loadConfig({ READER_PARTY: FAKE_READER, PINS_FILE: "guest.txt", ...(swapUrl ? { SWAP_URL: swapUrl } : {}) }, () => pinsText);
   const config = leak ? leaky(real) : real;
   const r = createReth(reth.url, 2000), l = createLedger(ledger.url, 2000, FAKE_READER);
   const db = await makeDatabase(true);
@@ -99,7 +103,7 @@ async function boot(chain: FakeChain, { proofs = false, tracker, leak = false, f
   const key = faucet ? FAUCET_KEY : null;
   const faucetTracker = { track: (_raw: string, _hash: string, _from: string, _nonce: number, _via?: string) => {}, state: (_hash: string): Tracked | undefined => undefined };
   const faucetOf = createFaucet({ key, chainId: real.chainId, ...real.faucet, captcha: null, reth: r, ...(quantum ? { quantum } : {}), ...(builder ? { builder, fetch: githubFetch } : {}), ...(pagePassFetch ? { pagePass: true, fetch: pagePassFetch, captcha: { secret: "s", verifyUrl: "https://check.example/verify", scriptUrl: "https://check.example/api.js", siteKey: "k", widgetClass: "c" } } : {}), ...(store ? { store } : {}), tracker: { track: (...a) => faucetTracker.track(...a), state: (h) => faucetTracker.state(h) } });
-  const api = createApi({ config, ...(proofs ? { proofs: true } : {}), reth: r, ledger: l, chain: chainDb, tracker, faucet: faucetOf });
+  const api = createApi({ config, ...(proofs ? { proofs: true } : {}), reth: r, ledger: l, chain: chainDb, tracker, faucet: faucetOf, ...(quantumRest ? { quantum: quantumRest } : {}) });
   return { api, pool: db.pool, get: (target: string) => api("GET", target), faucet: faucetOf, tracker: faucetTracker };
 }
 
@@ -559,24 +563,38 @@ describe.skipIf(!TEST_URL)("fields", () => {
 });
 
 describe.skipIf(!TEST_URL)("the faucet routes", () => {
-  const ask = (api: Awaited<ReturnType<typeof boot>>["api"], address: unknown, ip?: string, extra: object = {}) => api("POST", "/api/faucet", JSON.stringify({ address, ...extra }), ip);
+  type Api = Awaited<ReturnType<typeof boot>>["api"];
+  /** A person with a wallet: keys made for the test. `bob` and `alice` are their addresses. */
+  const BOBKEY = privateKeyToAccount(generatePrivateKey()), ALICEKEY = privateKeyToAccount(generatePrivateKey());
+  const bob = BOBKEY.address.toLowerCase(), alice = ALICEKEY.address.toLowerCase();
+  const challengeOf = async (api: Api, who: PrivateKeyAccount) => ((await api("GET", `/api/faucet/challenge?address=${who.address}&kind=regular`)).body as { message: string }).message;
+  /** A claim a wallet makes: the message the faucet gave and the wallet's personal_sign of it, sent as the page sends it. */
+  const ask = async (api: Api, who: PrivateKeyAccount, ip?: string, extra: object = {}) => {
+    const message = await challengeOf(api, who);
+    return api("POST", "/api/faucet", JSON.stringify({ message, signature: await who.signMessage({ message }), ...extra }), ip);
+  };
+  /** The start of the builder grant a signed-in wallet's page sends the browser to. */
+  const startOf = async (api: Api, who: PrivateKeyAccount) => {
+    const message = await challengeOf(api, who);
+    return `/api/faucet/github/start?message=${encodeURIComponent(message)}&signature=${await who.signMessage({ message })}`;
+  };
 
   it("takes a request with 202 and answers with a ticket, its place in line, the address and the amount, and nothing else", async () => {
     const { api } = await boot(chain(), { faucet: true });
-    const answer = await ask(api, BOB);
+    const answer = await ask(api, BOBKEY);
     expect(answer.status).toBe(202);
     same(answer.body, FIELDS.faucetQueued);
-    expect(answer.body).toMatchObject({ position: 1, to: BOB, amount: (10n ** 18n).toString() });
+    expect(answer.body).toMatchObject({ position: 1, to: bob, amount: (10n ** 18n).toString() });
     expect((answer.body as Obj).ticket).toMatch(/^[0-9a-f]{24}$/);
   });
 
   it("answers a ticket's status with exactly its fields: queued with a place, then sent with the transaction, then final with the block", async () => {
     const { api, faucet, tracker } = await boot(chain(), { faucet: true });
-    const id = ((await ask(api, BOB)).body as Obj).ticket as string;
+    const id = ((await ask(api, BOBKEY)).body as Obj).ticket as string;
     const queued = await api("GET", `/api/faucet/ticket/${id}`);
     expect(queued.status).toBe(200);
     same(queued.body, FIELDS.faucetTicket);
-    expect(queued.body).toEqual({ ticket: id, status: "queued", position: 1, to: BOB, amount: (10n ** 18n).toString(), hash: null, state: null, block: null, reason: null });
+    expect(queued.body).toEqual({ ticket: id, status: "queued", position: 1, to: bob, amount: (10n ** 18n).toString(), hash: null, state: null, block: null, reason: null });
     let tracked: Tracked | undefined;
     tracker.track = (_raw, _hash, from, nonce) => { tracked = { state: "pending", reason: null, from, nonce, block: null, updateId: null, attempts: 1 }; };
     tracker.state = () => tracked;
@@ -611,26 +629,40 @@ describe.skipIf(!TEST_URL)("the faucet routes", () => {
 
   it("answers 429 with Retry-After for an address that was served and for a client that asked a moment ago, saying which", async () => {
     const { api } = await boot(chain(), { faucet: true });
-    await ask(api, BOB, "9.9.9.9");
-    const again = await ask(api, BOB, "8.8.8.8");
+    await ask(api, BOBKEY, "9.9.9.9");
+    const again = await ask(api, BOBKEY, "8.8.8.8");
     expect(again).toMatchObject({ status: 429, headers: { "Retry-After": expect.stringMatching(/^\d+$/) } });
     expect(Object.keys(again.body as object)).toEqual(["error", "reason"]);
     expect(again.body).toMatchObject({ reason: "address" });
-    const close = await ask(api, ALICE, "9.9.9.9");
+    const close = await ask(api, ALICEKEY, "9.9.9.9");
     expect(close).toMatchObject({ status: 429, body: { reason: "ip" } });
   });
 
-  it("answers 400 to a body that is not JSON, to no address, and to a bad address", async () => {
+  it("answers 400 to a body that is not JSON, and 403 with the reason challenge, in words that send the person to the page, to one with no signature or only an address", async () => {
     const { api } = await boot(chain(), { faucet: true });
-    for (const body of ["not json", "", "[]", "null", "5", "{}", JSON.stringify({ address: 5 }), JSON.stringify({ address: "0x12" })]) {
-      expect((await api("POST", "/api/faucet", body)).status).toBe(400);
-    }
+    for (const body of ["not json", ""]) expect((await api("POST", "/api/faucet", body)).status).toBe(400);
     expect((await api("POST", "/api/faucet")).status).toBe(400);
+    for (const body of ["[]", "null", "5", "{}", JSON.stringify({ address: bob }), JSON.stringify({ address: 5 }), JSON.stringify({ message: "x" }), JSON.stringify({ message: await challengeOf(api, BOBKEY) })]) {
+      expect(await api("POST", "/api/faucet", body), body).toEqual({ status: 403, body: { error: "Open the faucet page, connect your wallet and sign the message there.", reason: "challenge" } });
+    }
+    expect((await api("GET", "/api/faucet")).body).toMatchObject({ queue: 0 });
+  });
+
+  it("gives a message to sign at GET /api/faucet/challenge, with exactly its field, and answers 400 for a bad address or kind, 405 to other methods, and 503 while the faucet is off", async () => {
+    const { api } = await boot(chain(), { faucet: true });
+    const made = await api("GET", `/api/faucet/challenge?address=${BOBKEY.address}&kind=regular`);
+    expect(made.status).toBe(200);
+    same(made.body, FIELDS.faucetChallenge);
+    expect((made.body as Obj).message).toContain(`\nAddress: ${bob}\nKind: regular\nChain ID: `);
+    for (const q of ["", "?address=0x12&kind=regular", `?address=${bob}`, `?address=${bob}&kind=quantum`, `?address=${bob}&kind=other`]) expect((await api("GET", `/api/faucet/challenge${q}`)).status, q).toBe(400);
+    expect((await api("POST", "/api/faucet/challenge", "{}")).status).toBe(405);
+    expect((await api("GET", "/api/faucet/challenge/x")).status).toBe(404);
+    expect((await (await boot(chain())).api("GET", `/api/faucet/challenge?address=${bob}&kind=regular`)).status).toBe(503);
   });
 
   it("answers 503 when the faucet is off, whatever is asked", async () => {
     const { api } = await boot(chain());
-    expect((await ask(api, BOB)).status).toBe(503);
+    expect((await api("POST", "/api/faucet", JSON.stringify({ message: "x", signature: "0x00" }))).status).toBe(503);
     expect((await api("POST", "/api/faucet", "not json")).status).toBe(503);
     expect((await api("POST", "/api/faucet")).body).toEqual({ error: "The faucet is off." });
   });
@@ -643,7 +675,7 @@ describe.skipIf(!TEST_URL)("the faucet routes", () => {
 
     it("redirects the start to GitHub, and the return to the Faucet page with the ticket, and never sends the one-time return on as a referrer", async () => {
       const { api, get } = await boot(chain(), { faucet: true, builder, githubFetch: github });
-      const start = await api("GET", `/api/faucet/github/start?address=${BOB}`);
+      const start = await api("GET", await startOf(api, BOBKEY));
       expect(start.status).toBe(302);
       expect(start.headers).toMatchObject({ "referrer-policy": "no-referrer" });
       const to = new URL(start.headers!.location!);
@@ -662,7 +694,7 @@ describe.skipIf(!TEST_URL)("the faucet routes", () => {
       expect(place.pathname).toBe("/faucet");
       expect(place.searchParams.get("builder")).toBe("queued");
       const ticket = (await get(`/api/faucet/ticket/${place.searchParams.get("ticket")}`)).body as Obj;
-      expect(ticket).toMatchObject({ status: "queued", to: BOB, amount: (100n * 10n ** 18n).toString() });
+      expect(ticket).toMatchObject({ status: "queued", to: bob, amount: (100n * 10n ** 18n).toString() });
       expect(JSON.stringify([start, back, ticket])).not.toContain(builder.clientSecret);
       const info = (await get("/api/faucet")).body as Obj;
       expect(info.builder).toEqual({ on: true, amount: (100n * 10n ** 18n).toString(), perAccountSeconds: 604800, minAccountAgeDays: 30, maxPerDay: 200 });
@@ -670,7 +702,7 @@ describe.skipIf(!TEST_URL)("the faucet routes", () => {
 
     it("starts only from this site's own page: Sec-Fetch-Site must be same-origin or none, or absent, and any other value goes back to the page with a code", async () => {
       const { api } = await boot(chain(), { faucet: true, builder, githubFetch: github });
-      const start = (site?: string) => api("GET", `/api/faucet/github/start?address=${BOB}`, undefined, "5.5.5.5", undefined, site);
+      const start = async (site?: string) => api("GET", await startOf(api, BOBKEY), undefined, "5.5.5.5", undefined, site);
       for (const site of [undefined, "same-origin", "none"]) {
         const ok = await start(site);
         expect(new URL(ok.headers!.location!).origin, String(site)).toBe("https://github.com");
@@ -688,7 +720,7 @@ describe.skipIf(!TEST_URL)("the faucet routes", () => {
 
     it("starts only for a visit: a Sec-Fetch-Mode that is present and is not navigate (an image, a frame, a script) is turned away with a code and no cookie", async () => {
       const { api } = await boot(chain(), { faucet: true, builder, githubFetch: github });
-      const start = (mode?: string, site?: string) => api("GET", `/api/faucet/github/start?address=${BOB}`, undefined, "5.5.5.5", undefined, site, mode);
+      const start = async (mode?: string, site?: string) => api("GET", await startOf(api, BOBKEY), undefined, "5.5.5.5", undefined, site, mode);
       for (const mode of [undefined, "navigate"]) expect(new URL((await start(mode)).headers!.location!).origin, String(mode)).toBe("https://github.com");
       expect(new URL((await start("navigate", "same-origin")).headers!.location!).origin).toBe("https://github.com");
       for (const mode of ["no-cors", "cors", "same-origin", "websocket", "nested-navigate", "", "Navigate"]) {
@@ -703,7 +735,7 @@ describe.skipIf(!TEST_URL)("the faucet routes", () => {
 
     it("answers the two routes at their exact path only: another spelling (case, percent-encoding, a slash after) is a 404 that never reaches the sign-in", async () => {
       const { api, faucet } = await boot(chain(), { faucet: true, builder, githubFetch: github });
-      const started = vi.spyOn(faucet, "builderStart"), returned = vi.spyOn(faucet, "builderCallback");
+      const started = vi.spyOn(faucet, "builderStartSigned"), returned = vi.spyOn(faucet, "builderCallback");
       for (const path of [
         "/api/faucet/github/CALLBACK?code=a&state=b", "/api/faucet/github/%63allback?code=a&state=b", "/api/faucet/github/Callback?code=a&state=b", "/api/Faucet/github/callback?code=a&state=b",
         "/api/faucet/GITHUB/callback?code=a&state=b", "/api/faucet/%67ithub/callback?code=a&state=b", "/api/faucet/github/callback/?code=a&state=b",
@@ -723,7 +755,9 @@ describe.skipIf(!TEST_URL)("the faucet routes", () => {
     it("sends a state that is no good back to the page, and takes only GET", async () => {
       const { api } = await boot(chain(), { faucet: true, builder, githubFetch: github });
       expect((await api("GET", "/api/faucet/github/callback?code=abc&state=nope")).headers!.location).toBe("/faucet?builder=state");
-      expect((await api("GET", "/api/faucet/github/start?address=zzz")).headers!.location).toBe("/faucet?builder=bad");
+      expect((await api("GET", "/api/faucet/github/start?address=zzz")).headers!.location).toBe("/faucet?builder=signature");
+      expect((await api("GET", `/api/faucet/github/start?address=${bob}`)).headers!.location).toBe("/faucet?builder=signature");
+      expect((await api("GET", (await startOf(api, BOBKEY)).replace(/signature=0x[0-9a-f]{2}/, "signature=0x00"))).headers!.location).toBe("/faucet?builder=signature");
       expect((await api("POST", "/api/faucet/github/start", "{}")).status).toBe(405);
       expect((await api("GET", "/api/faucet/github/other")).status).toBe(404);
     });
@@ -762,11 +796,11 @@ describe.skipIf(!TEST_URL)("the faucet routes", () => {
 
     it("is read from the body of a claim as `pagePass`, and refuses a claim without one in plain words", async () => {
       const { api, get } = await boot(chain(), { faucet: true, pagePassFetch: solved((t) => t) });
-      const post = (body: object) => api("POST", "/api/faucet", JSON.stringify(body), "9.9.9.9");
-      expect(await post({ address: BOB, captcha: "x" })).toMatchObject({ status: 403, body: { error: "Open the faucet page and try again.", reason: "page-pass" } });
+      const post = (who: PrivateKeyAccount, body: object) => ask(api, who, "9.9.9.9", body);
+      expect(await post(BOBKEY, { captcha: "x" })).toMatchObject({ status: 403, body: { error: "Open the faucet page and try again.", reason: "page-pass" } });
       const given = ((await get("/api/faucet")).body as { pagePass: string }).pagePass;
-      expect(await post({ address: BOB, captcha: given, pagePass: given })).toMatchObject({ status: 202 });
-      expect(await post({ address: ALICE, captcha: given, pagePass: given })).toMatchObject({ status: 403, body: { reason: "page-pass" } });
+      expect(await post(BOBKEY, { captcha: given, pagePass: given })).toMatchObject({ status: 202 });
+      expect(await post(ALICEKEY, { captcha: given, pagePass: given })).toMatchObject({ status: 403, body: { reason: "page-pass" } });
     });
 
     it("is not in the answer when the setting is off", async () => {
@@ -811,14 +845,49 @@ describe.skipIf(!TEST_URL)("the faucet routes", () => {
   it("shows the quantum amount in GET /api/faucet when it is set, and no quantum key when it is not", async () => {
     const quantum = { amountWei: 5n * 10n ** 18n, accounts: { accountsAmong: async () => ({ through: null, accounts: new Set<string>() }) } };
     const on = (await (await boot(chain(), { faucet: true, quantum })).api("GET", "/api/faucet")).body as Obj;
-    expect(on.quantum).toEqual({ on: true, amount: (5n * 10n ** 18n).toString() });
+    // The link is the Swap's Quantum Safe page (the default Swap), and with no account to ask the chain about there is no gas figure.
+    expect(on.quantum).toEqual({ on: true, amount: (5n * 10n ** 18n).toString(), url: "https://swap.ostia.testnet.romeprotocol.xyz/quantum-safe", transferGas: null });
     const off = (await (await boot(chain(), { faucet: true })).api("GET", "/api/faucet")).body as Obj;
     expect(off.quantum).toBeUndefined();
   });
 
+  describe("what the page needs to word the Quantum Safe account's transfer", () => {
+    const MADE = "0x" + "ce".repeat(20);
+    const quantum = { amountWei: 5n * 10n ** 18n, accounts: { accountsAmong: async () => ({ through: null, accounts: new Set<string>() }) } };
+    const rest = (items: { account: string }[]) => ({ activity: async () => ({ accounts: { items } }), accountsAmong: quantum.accounts.accountsAmong }) as unknown as QuantumRest;
+
+    it("gives the link to the Swap's Quantum Safe page and reth's estimate of a transfer of the quantum amount to the newest account, as a decimal string", async () => {
+      const { api } = await boot(chain(), { faucet: true, quantum, quantumRest: rest([{ account: MADE }]), swapUrl: "https://swap.example.org" });
+      expect(((await api("GET", "/api/faucet")).body as Obj).quantum).toEqual({ on: true, amount: (5n * 10n ** 18n).toString(), url: "https://swap.example.org/quantum-safe", transferGas: "21202" });
+    });
+
+    it("asks reth for the estimate with the faucet's address, the account and the quantum amount", async () => {
+      const estimated: unknown[] = [];
+      const { api } = await boot(chain(), { faucet: true, quantum, quantumRest: rest([{ account: MADE }]), estimated });
+      await api("GET", "/api/faucet");
+      expect(estimated).toEqual([{ from: FAUCET_ADDRESS, to: MADE, value: "0x" + (5n * 10n ** 18n).toString(16) }]);
+    });
+
+    it("says null for the gas when reth cannot estimate it, when no account is made yet, or when the accounts cannot be read, and still answers", async () => {
+      for (const o of [{ quantumRest: rest([{ account: MADE }]), estimateFails: true }, { quantumRest: rest([]) }, { quantumRest: ({ activity: async () => { throw new Error("database down"); } }) as unknown as QuantumRest }]) {
+        const { api } = await boot(chain(), { faucet: true, quantum, ...o });
+        const a = await api("GET", "/api/faucet");
+        expect(a.status).toBe(200);
+        expect((a.body as Obj).quantum).toMatchObject({ on: true, transferGas: null });
+        await reth?.close(); await ledger?.close();
+      }
+    });
+
+    it("asks reth for no estimate, and shows no quantum key, when the faucet gives no quantum amount", async () => {
+      const { api } = await boot(chain(), { faucet: true, quantumRest: rest([{ account: MADE }]) });
+      expect(((await api("GET", "/api/faucet")).body as Obj).quantum).toBeUndefined();
+      expect(reth!.calls).not.toContain("eth_estimateGas");
+    });
+  });
+
   it("never lets the key into an answer", async () => {
     const { api } = await boot(chain(), { faucet: true });
-    const text = JSON.stringify([await ask(api, BOB), await ask(api, BOB), await api("GET", "/api/faucet"), await api("GET", "/api/status")]);
+    const text = JSON.stringify([await ask(api, BOBKEY), await ask(api, BOBKEY), await api("GET", "/api/faucet"), await api("GET", "/api/status")]);
     expect(text).not.toContain(FAUCET_KEY.slice(2));
   });
 });
@@ -885,8 +954,10 @@ describe.skipIf(!TEST_URL)("what the server touches", () => {
   it("calls only listed methods on reth and only the ledger end on Canton: the block records are the indexer's to read", async () => {
     const { get, api } = await boot(chain(), { faucet: true });
     ledger!.requests.length = 0; // what the test's own fixture read is not the server's
-    await api("POST", "/api/faucet", JSON.stringify({ address: BOB }));
-    for (const t of ["/api/faucet", "/api/status", "/api/block/2", "/api/block/3", "/api/block/0", `/api/tx/${txHash(2, 0)}`, `/api/address/${TOKEN}`, `/api/search?q=${hashOf(1)}`]) await get(t);
+    const who = privateKeyToAccount(generatePrivateKey());
+    const message = ((await api("GET", `/api/faucet/challenge?address=${who.address}&kind=regular`)).body as { message: string }).message;
+    await api("POST", "/api/faucet", JSON.stringify({ message, signature: await who.signMessage({ message }) }));
+    for (const t of ["/api/faucet", "/api/faucet/challenge?address=" + BOB + "&kind=regular", "/api/status", "/api/block/2", "/api/block/3", "/api/block/0", `/api/tx/${txHash(2, 0)}`, `/api/address/${TOKEN}`, `/api/search?q=${hashOf(1)}`]) await get(t);
     expect(reth!.calls.length).toBeGreaterThan(5);
     for (const m of reth!.calls) expect(ALLOWED_METHODS.has(m)).toBe(true);
     const seen = ledger!.requests.map((r) => `${r.method} ${r.path}`);
