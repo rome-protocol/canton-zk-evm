@@ -7,6 +7,7 @@
 !tests/frames/conformance
 !prover/check-libcrux-portable.sh
 !accounts/test/vectors/frame-account.json
+!accounts/test/vectors/direct-account.json
 !tests/frames/differential/prices.json
 !tests/frames/differential/prices-release.json
 !tests/frames/differential/diff.py

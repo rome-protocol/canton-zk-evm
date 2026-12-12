@@ -65,7 +65,7 @@ jobs:
         run: |
           set -a; . ./PINS; set +a
           docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/repo" -w /repo/load/mixed "$EXPLORER_NODE_IMAGE" \
-            sh -c "npm ci --ignore-scripts --no-audit --no-fund && node --test scripts/frame-tx.test.mjs scripts/mldsa.test.mjs scripts/mix.test.mjs"
+            sh -c "npm ci --ignore-scripts --no-audit --no-fund && node --test scripts/frame-tx.test.mjs scripts/mldsa.test.mjs scripts/mix.test.mjs && node scripts/direct-account.mjs --check"
 
   refuses-missing-flag:
     runs-on: ubuntu-latest
