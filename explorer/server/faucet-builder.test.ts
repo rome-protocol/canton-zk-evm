@@ -8,7 +8,7 @@ import { ConfigError } from "./config.ts";
 import { checkRequired, makeDatabase, TEST_URL, type TestDatabase } from "./db/testing.ts";
 import { createFaucet, type Faucet, type FaucetOptions } from "./faucet.ts";
 import { accountHash, loadBuilder, loadSecretFile, type BuilderOptions, type BuilderRedirect } from "./faucet-builder.ts";
-import { clientHasher, databaseFaucetStore, loadClientKey } from "./faucet-store.ts";
+import { clientHasher, databaseFaucetStore, fileFaucetStore, loadClientKey } from "./faucet-store.ts";
 
 checkRequired();
 
@@ -719,6 +719,13 @@ describe("a signed start of the builder grant", () => {
     expect((await r.f.builderStartSigned(b.message, b.signature, "1.1.1.1"))).toEqual({ location: "/faucet?builder=signature" });
     expect((await r.f.builderStartSigned(a.message, a.signature, "1.1.1.1"))!.location).toContain("github.com");
     expect((await r.f.builderStartSigned(a.message, a.signature, "1.1.1.1"))).toEqual({ location: "/faucet?builder=signature" });
+  });
+
+  it("sends a start back to the page as problem when the store cannot save the message's use", async () => {
+    const store = { ...fileFaucetStore(join(dir, "state.json")), usePass: async () => { throw new Error("the database is down"); } };
+    const r = await rig({ store });
+    const { message, signature } = await sign(r.f);
+    expect(await r.f.builderStartSigned(message, signature, "1.1.1.1")).toEqual({ location: "/faucet?builder=problem" });
   });
 
   it("is null when the builder grant is off, and says off to the page as before", async () => {

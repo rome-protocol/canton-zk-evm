@@ -61,7 +61,7 @@ function handlers(chain: FakeChain, finalized: () => number) {
 /** Adds a `leaked` field to every object it holds, as a careless pass-through of the index's or the config's own objects would send it on. */
 const leaky = <T>(x: T): T => (Array.isArray(x) ? (x.map(leaky) as T) : x && typeof x === "object" ? ({ ...Object.fromEntries(Object.entries(x).map(([k, v]) => [k, leaky(v)])), leaked: "x" } as T) : x);
 
-interface Options { proofs?: boolean; pagePassFetch?: typeof fetch; pinsText?: string; tracker?: ReturnType<typeof createTracker>; leak?: boolean; faucet?: boolean; store?: FaucetStore; indexed?: number; empty?: boolean; finalized?: number | "unreadable"; missFirstBlockRead?: boolean; checksWritten?: boolean; builder?: BuilderOptions; githubFetch?: typeof fetch; quantum?: FaucetOptions["quantum"]; quantumRest?: QuantumRest; swapUrl?: string; estimateFails?: boolean }
+interface Options { proofs?: boolean; pagePassFetch?: typeof fetch; pinsText?: string; tracker?: ReturnType<typeof createTracker>; leak?: boolean; faucet?: boolean; store?: FaucetStore; indexed?: number; empty?: boolean; finalized?: number | "unreadable"; missFirstBlockRead?: boolean; checksWritten?: boolean; builder?: BuilderOptions; githubFetch?: typeof fetch; quantum?: FaucetOptions["quantum"]; quantumRest?: QuantumRest; swapUrl?: string; estimateFails?: boolean; estimated?: unknown[] }
 
 /**
  * `indexed` is the newest block the database holds, for an indexer that is behind Canton; `empty` is a database the indexer has not written to at all.
@@ -73,10 +73,10 @@ const writeFreshChecks = (pool: import("pg").Pool, age = "0 seconds") =>
   pool.query(`insert into health_checks (check_id, status, changed_at, checked_at) select c, 'ok', now() - interval '${age}', now() - interval '${age}' from unnest($1::text[]) as c
     on conflict (check_id) do update set status = 'ok', checked_at = excluded.checked_at, changed_at = excluded.changed_at`, [REFRESHED]);
 
-async function boot(chain: FakeChain, { proofs = false, tracker, leak = false, faucet = false, store, indexed = Infinity, empty = false, finalized, missFirstBlockRead = false, checksWritten = true, pinsText = settings, builder, githubFetch, pagePassFetch, quantum, quantumRest, swapUrl, estimateFails = false }: Options = {}) {
+async function boot(chain: FakeChain, { proofs = false, tracker, leak = false, faucet = false, store, indexed = Infinity, empty = false, finalized, missFirstBlockRead = false, checksWritten = true, pinsText = settings, builder, githubFetch, pagePassFetch, quantum, quantumRest, swapUrl, estimateFails = false, estimated }: Options = {}) {
   let finalizedAt = 0;
   const base = handlers(chain, () => finalizedAt);
-  const served = estimateFails ? { ...base, eth_estimateGas: () => { throw new Error("execution reverted"); } } : base;
+  const served = estimateFails ? { ...base, eth_estimateGas: () => { throw new Error("execution reverted"); } } : estimated ? { ...base, eth_estimateGas: (p: unknown[]) => { estimated.push(p[0]); return "0x52d2"; } } : base;
   reth = await startFakeReth(finalized === "unreadable" ? { ...served, eth_getBlockByNumber: (p: unknown[]) => { if (p[0] === "finalized") throw new Error("finalized is not served"); return base.eth_getBlockByNumber(p); } } : served);
   ledger = await startFakeLedger(chain.items);
   const real = loadConfig({ READER_PARTY: FAKE_READER, PINS_FILE: "guest.txt", ...(swapUrl ? { SWAP_URL: swapUrl } : {}) }, () => pinsText);
@@ -862,9 +862,10 @@ describe.skipIf(!TEST_URL)("the faucet routes", () => {
     });
 
     it("asks reth for the estimate with the faucet's address, the account and the quantum amount", async () => {
-      const { api } = await boot(chain(), { faucet: true, quantum, quantumRest: rest([{ account: MADE }]) });
+      const estimated: unknown[] = [];
+      const { api } = await boot(chain(), { faucet: true, quantum, quantumRest: rest([{ account: MADE }]), estimated });
       await api("GET", "/api/faucet");
-      expect(reth!.calls).toContain("eth_estimateGas");
+      expect(estimated).toEqual([{ from: FAUCET_ADDRESS, to: MADE, value: "0x" + (5n * 10n ** 18n).toString(16) }]);
     });
 
     it("says null for the gas when reth cannot estimate it, when no account is made yet, or when the accounts cannot be read, and still answers", async () => {

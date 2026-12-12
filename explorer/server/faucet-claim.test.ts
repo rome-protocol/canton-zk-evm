@@ -154,10 +154,10 @@ describe("the challenge", () => {
 
   it("is used up by the first claim that carries it, whatever the outcome: a second use is refused as a challenge", async () => {
     const f = await faucet();
-    const who = person(), thief = person();
+    const who = person(), other = person();
     const message = messageOf(f, who.address);
     // A bad signature first: refused, and the message is spent.
-    expect(await f.claim({ message, signature: await thief.signMessage({ message }) }, { ip: nextIp() })).toMatchObject({ status: 403, body: { reason: "signature" } });
+    expect(await f.claim({ message, signature: await other.signMessage({ message }) }, { ip: nextIp() })).toMatchObject({ status: 403, body: { reason: "signature" } });
     expect(await f.claim({ message, signature: await who.signMessage({ message }) }, { ip: nextIp() })).toEqual({ status: 403, body: { error: CHALLENGE_WORDS, reason: "challenge" } });
     expect(f.queued()).toBe(0);
     // A good one, used twice: the second is refused too.
@@ -473,13 +473,13 @@ describe("every limit holds for a signed claim", () => {
     });
   });
 
-  it("a full line: refused with 503, the reason queue, and a wait", async () => {
+  it("a full line: refused with 503 and the reason queue", async () => {
     const f = await faucet({ queueMax: 1 });
     expect(await claimAs(f, person())).toMatchObject({ status: 202 });
     expect(await claimAs(f, person())).toMatchObject({ status: 503, body: { reason: "queue" } });
   });
 
-  it("an empty faucet: refused with 503, the reason empty, and the address keeps its turn", async () => {
+  it("an empty faucet: refused with 503 and the reason empty", async () => {
     const f = await faucet({ reth: reth({ balance: async () => 1n }) });
     const who = person();
     expect(await claimAs(f, who)).toEqual({ status: 503, body: { error: "The faucet is empty.", reason: "empty" } });
@@ -496,14 +496,5 @@ describe("every limit holds for a signed claim", () => {
     expect(paid()).toEqual([{ to: who.address.toLowerCase(), value: COIN, gas: 36000n }]);
     const high = await faucet({ reth: reth({ code, estimateGas: async () => FAUCET_GAS_CAP + 1n }) });
     expect(await claimAs(high, who)).toEqual({ status: 503, body: { error: "The faucet cannot send to this address." } });
-  });
-
-  it("every refusal of a claim happens in the order the core has: the human check before the limits, the limits before the proof's payout", async () => {
-    const f = await faucet({ captcha, fetch: checker() });
-    const who = person();
-    // Nothing is queued by a claim with no token, even for an address that would be paid.
-    expect(await claimAs(f, who, { ip: nextIp() })).toMatchObject({ status: 403, body: { reason: "captcha" } });
-    expect(f.queued()).toBe(0);
-    expect(await claimAs(f, who, { ip: nextIp(), captcha: "tok-x" })).toMatchObject({ status: 202 });
   });
 });

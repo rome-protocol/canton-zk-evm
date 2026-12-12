@@ -922,19 +922,10 @@ export function createFaucet(o: FaucetOptions): Faucet {
         if (!pagePassOn) return null;
         // The token must carry the pass the claim carries, and the pass is used up here, in one step with its check, so two claims with one pass cannot both go on.
         const p = readPass(pagePass);
-        if (!p || said.cdata !== pagePass || usedPasses.has(p.id)) { checkFailed(key, now()); return pagePassRefused(); }
-        usedPasses.set(p.id, p.expiresAt);
-        if (store?.usePass) {
-          let first: boolean;
-          try {
-            first = await store.usePass(p.id, p.expiresAt);
-          } catch (e) {
-            usedPasses.delete(p.id);
-            console.error(`faucet: cannot write the page pass: ${(e as Error).message}`);
-            return answer(503, "The faucet cannot save requests right now, so this one was turned away, not lost: nothing was taken from you. Try again in a moment.", { "Retry-After": "5" });
-          }
-          if (!first) { checkFailed(key, now()); return pagePassRefused(); }
-        } else void save();
+        if (!p || said.cdata !== pagePass) { checkFailed(key, now()); return pagePassRefused(); }
+        const first = await useUp(p.id, p.expiresAt);
+        if (first === "down") return answer(503, "The faucet cannot save requests right now, so this one was turned away, not lost: nothing was taken from you. Try again in a moment.", { "Retry-After": "5" });
+        if (!first) { checkFailed(key, now()); return pagePassRefused(); }
         return null;
       }
       checkFailed(key, now());
@@ -1068,9 +1059,8 @@ export function createFaucet(o: FaucetOptions): Faucet {
   // --- the signed claim: the proof that the claimer controls the address comes first, and the request then goes through `submit` as it always did
   const challengeKey = o.key ? claimKey(o.key) : null;
 
-  /** Uses up a message's nonce, whatever the claim's outcome. It shares the used page passes' store. True for the first use, false for a later one, "down" when the store cannot say. */
+  /** Uses up a page pass or a message's nonce for good until `expiresAt`. True for the first use, false for a later one, "down" when the store cannot say. */
   async function useUp(nonce: string, expiresAt: number): Promise<boolean | "down"> {
-    forget(now());
     if (usedPasses.has(nonce)) return false;
     usedPasses.set(nonce, expiresAt);
     if (!store?.usePass) { void save(); return true; }
@@ -1078,7 +1068,7 @@ export function createFaucet(o: FaucetOptions): Faucet {
       return await store.usePass(nonce, expiresAt);
     } catch (e) {
       usedPasses.delete(nonce);
-      console.error(`faucet: cannot write the claim's nonce: ${(e as Error).message}`);
+      console.error(`faucet: cannot write a use: ${(e as Error).message}`);
       return "down";
     }
   }

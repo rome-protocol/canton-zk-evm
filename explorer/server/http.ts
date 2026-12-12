@@ -22,7 +22,7 @@ const TYPES: Record<string, string> = {
 /** The icons sit at the site's root, where browsers ask for them unprompted; one name is not versioned, so they are kept for a day. */
 const ICONS = new Set(["/favicon.ico", "/favicon-32.png", "/apple-touch-icon.png"]);
 
-/** The biggest request body the server reads. The faucet's is one address. */
+/** The biggest request body the server reads. */
 /** Room for a human check's token, which can be a few thousand characters. */
 const MAX_BODY = 8192;
 /** A claim from a Quantum Safe account holds its 3,309-byte signature in hex besides the message and the human check's token. */
