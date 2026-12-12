@@ -55,6 +55,15 @@ describe.skipIf(!HAS_BASH)("explorer/run.sh start", () => {
     }
   });
 
+  it("mounts the genesis reth runs read-only into the explorer as it does into the indexer, with GENESIS_FILE naming it inside, for the ML-DSA prices", () => {
+    const mount = ` -v ${join(state, "genesis.json")}:/run/explorer/genesis.json:ro -e GENESIS_FILE=/run/explorer/genesis.json`;
+    expect(start()).toContain(mount);
+    expect(indexerCommand().cmd).toContain(mount);
+    const other = join(state, "other-genesis.json");
+    writeFileSync(other, '{"alloc":{}}\n');
+    expect(start({ GENESIS_FILE: other })).toContain(` -v ${other}:/run/explorer/other-genesis.json:ro -e GENESIS_FILE=/run/explorer/other-genesis.json`);
+  });
+
   it("passes LOST_SINCE on to the explorer when it is set, and not otherwise", () => {
     expect(start()).not.toContain("LOST_SINCE");
     expect(start({ LOST_SINCE: "2026-11-17T00:00:00Z" })).toContain(" -e LOST_SINCE=2026-11-17T00:00:00Z");
@@ -359,7 +368,7 @@ describe.skipIf(!HAS_BASH)("explorer/run.sh workers and api", () => {
     expect(l.some((x) => /^docker rm .*-f/.test(x))).toBe(false);
   });
 
-  it("workers and api check the files they are given before anything runs, as start does, and each needs only its own", () => {
+  it("workers and api check the files they are given before anything runs, as start does, and each needs only its own (the faucet's key for the API, both the genesis)", () => {
     const missingKey = { FAUCET_KEY_FILE: join(state, "no-such-key") };
     const a = dry(["api"], missingKey);
     expect(a.status).toBe(1);
@@ -369,7 +378,9 @@ describe.skipIf(!HAS_BASH)("explorer/run.sh workers and api", () => {
     const w = dry(["workers"]);
     expect(w.status).toBe(1);
     expect(w.lines).toEqual([]);
-    expect(dry(["api"]).status).toBe(0); // the API does not read the genesis
+    const g = dry(["api"]);
+    expect(g.status).toBe(1); // the API reads the genesis too, for the ML-DSA prices (ostiaMlDsa)
+    expect(g.lines).toEqual([]);
   });
 
   it("stop is as it was, and the usage line names every command", () => {

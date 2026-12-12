@@ -284,8 +284,8 @@ export function Tx() {
   // The block holds the times, the proof and the record's facts; a transaction in no block has none to read.
   const blockQ = useQuery({ queryKey: ["block-summary", String(n)], queryFn: () => getBlockSummary(String(n)), enabled: n !== undefined, retry: false, staleTime: 5_000, refetchInterval: t && t.status !== "final" && n !== undefined ? 2000 : false });
   const detailQ = useQuery({ queryKey: ["tx-detail", hash], queryFn: () => getTxDetail(hash), enabled: t?.status === "final", retry: false, staleTime: 10_000 });
-  // What it is signed with is read from the node when the page asks, for every transaction the explorer has seen but a frame transaction, which has no ECDSA signature of its own.
-  const sig = useQuery({ queryKey: ["tx-signature", hash], queryFn: () => getTxSignature(hash), enabled: t !== undefined && t.value !== null && t.type !== 6, retry: false, staleTime: 30_000 });
+  // What it is signed with is read from the node when the page asks, for every transaction the explorer has seen (a frame transaction's proof frames included).
+  const sig = useQuery({ queryKey: ["tx-signature", hash], queryFn: () => getTxSignature(hash), enabled: t !== undefined && t.value !== null, retry: false, staleTime: 30_000 });
   const wait = unready(q, "Reading the transaction…");
   if (wait || !t) return wait;
   const read: BlockRead = n === undefined ? "none" : blockQ.isError ? "failed" : blockQ.data ? "read" : "reading";
@@ -296,7 +296,7 @@ export function Tx() {
       <div className="ptitle"><h1>Transaction</h1><Chip status={t.status} label={t.status === "final" ? "Final on Canton" : undefined} /><Result t={t} /></div>
       <div className="bighash"><HashLink value={t.hash} full /></div>
       <Stage t={t} />
-      {t.value !== null && t.type !== 6 && <SignatureLine q={sig} />}
+      {t.value !== null && <SignatureLine q={sig} />}
       {t.value === null && <Unseen t={t} />}
       {t.value !== null && t.status !== "final" && <NotFinal t={t} />}
       {t.value !== null && <TxFinal t={t} block={blockQ.data} read={read} index={detail.data?.index ?? null} />}
@@ -334,7 +334,7 @@ function Body({ t, coin, detail, block, read, st, sig }: { sig: UseQueryResult<T
     <>
       <LegsPanel title="Canton side" info="The gateway legs this transaction caused, on the gateway or on a registered gateway. A payment that settled a swap shows both sides of the swap; a lock or a release shows the twin." legs={t.legs} total={t.legs.length} payer={t.from} txBlock={t.block?.number} />
       {final && <TransfersCard hash={t.hash} />}
-      {t.type !== 6 && <SignatureCard q={sig} />}
+      <SignatureCard q={sig} />
       {t.status !== "waiting" && <InputCard t={t} />}
     </>
   );
