@@ -123,7 +123,7 @@ export function InternalTab({ t, coin, callCount }: { t: ApiTxSeen; coin: Coin |
   if (!q.data) return <p className="muted" aria-busy="true">Reading the internal calls…</p>;
   const truncated = q.data.truncated;
   const sym = coin?.symbol ?? "coin";
-  const inner = truncated && callCount != null ? callCount : Math.max(frames.length - 1, 0);
+  const inner = truncated && callCount != null ? callCount : frames.filter((f) => f.traceAddress.length > 0).length;
   const rest = list.length - shown.length;
   const pick = (v: View) => { setView(v); setLimit(PAGE); };
   return (
