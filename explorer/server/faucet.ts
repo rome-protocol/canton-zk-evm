@@ -252,7 +252,7 @@ const answer = (status: number, error: string, headers?: Record<string, string>,
 });
 const ONCE_WORDS = "This address already got its tROME from the faucet. Get more on the Swap.";
 const BLOCKED_WORDS = "The faucet is not available from your network.";
-const BLOCKED_BUILDER_WORDS = "Builders can get tROME with GitHub sign-in.";
+const BLOCKED_BUILDER_WORDS = 'Builders can get tROME with the "Sign in with GitHub" button on this page.';
 const PAGE_PASS_WORDS = "Open the faucet page and try again.";
 /** A page pass is 22 characters of random, the time it was issued in seconds (10 digits), and 43 characters of signature; all of [A-Za-z0-9_-], so it fits the widget's cData (255). */
 const PASS = /^[A-Za-z0-9_-]{22}\d{10}[A-Za-z0-9_-]{43}$/;
@@ -997,8 +997,7 @@ export function createFaucet(o: FaucetOptions): Faucet {
     // The network of a plain request, from the data on the host. A builder grant is not limited by network, so it is not looked up.
     const asn = grantee === undefined && network ? network.asnOf(caller.ip) : null;
     if (asn !== null && network!.blocked.has(asn)) {
-      const link = builder ? `/api/faucet/github/start?address=${to}` : undefined;
-      return counted({ status: 403, body: { error: builder ? `${BLOCKED_WORDS} ${BLOCKED_BUILDER_WORDS}` : BLOCKED_WORDS, reason: "network-blocked", ...(link ? { signIn: link } : {}) } });
+      return counted({ status: 403, body: { error: builder ? `${BLOCKED_WORDS} ${BLOCKED_BUILDER_WORDS}` : BLOCKED_WORDS, reason: "network-blocked" } });
     }
     if (grantee === undefined) {
       const missing = hasToken(caller.captcha, caller.ip, caller.pagePass);

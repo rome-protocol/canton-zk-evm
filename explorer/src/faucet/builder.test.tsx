@@ -137,6 +137,21 @@ describe("the offer", () => {
     expect(screen.queryByText(/Building on Ostia\?/)).toBeNull();
   });
 
+  it("names the Sign in with GitHub button when the network is blocked, and that button starts a signed sign-in for the connected wallet", async () => {
+    const user = userEvent.setup();
+    wallet();
+    const c = client();
+    const words = 'The faucet is not available from your network. Builders can get tROME with the "Sign in with GitHub" button on this page.';
+    c.claim.mockResolvedValueOnce({ kind: "blocked", message: words } as never);
+    open(c);
+    await waitFor(() => expect(screen.getByRole("button", { name: /Request/ })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: /Request/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(words);
+    expect(screen.queryByRole("link", { name: /Builders can get/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Sign in with GitHub" }));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith(builderStartPath(MESSAGE, SIGNATURE)));
+  });
+
   it("says the grant's rule among the limits, only when it is on", async () => {
     open(client());
     const limits = (await screen.findByRole("heading", { name: "The limits, in plain words" })).closest("section")!;

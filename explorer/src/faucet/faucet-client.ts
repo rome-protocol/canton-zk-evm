@@ -53,7 +53,7 @@ export type CoinResult =
   | { kind: "queued"; ticket: string; position: number; to: string; amount: string }
   | { kind: "limit"; which: "address" | "ip" | "hour" | "checks"; waitSeconds: number | null; message: string }
   | { kind: "once"; message: string; swapUrl: string | null }
-  | { kind: "blocked"; message: string; signIn: string | null }
+  | { kind: "blocked"; message: string }
   | { kind: "full"; waitSeconds: number | null; message: string }
   | { kind: "captcha"; message: string }
   | { kind: "problem"; message: string };
@@ -142,10 +142,7 @@ export function createFaucetClient(fetchFn: typeof fetch = (...args) => fetch(..
         // The answer to an address that already got its coins has no wait. A link is kept only if it is an https address.
         return { kind: "once", message: message(body, "This address already got its coins from the faucet."), swapUrl: typeof body.swapUrl === "string" && /^https:\/\//.test(body.swapUrl) ? body.swapUrl : null };
       }
-      if (status === 403 && body.reason === "network-blocked") {
-        // The way to the GitHub sign-in is kept only as the explorer's own start path.
-        return { kind: "blocked", message: message(body, "The faucet is not available from your network."), signIn: typeof body.signIn === "string" && /^\/api\/faucet\/github\/start\?address=0x[0-9a-f]{40}$/.test(body.signIn) ? body.signIn : null };
-      }
+      if (status === 403 && body.reason === "network-blocked") return { kind: "blocked", message: message(body, "The faucet is not available from your network.") };
       if (status === 429) {
         const which = body.reason === "net" ? "ip" : body.reason === "address" || body.reason === "ip" || body.reason === "checks" ? body.reason : "hour";   // a network's limit is a per-client one, as the page words it
         return { kind: "limit", which, waitSeconds: wait, message: message(body, "Try again later.") };

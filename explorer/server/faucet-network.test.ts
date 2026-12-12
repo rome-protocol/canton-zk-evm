@@ -19,7 +19,7 @@ const T0 = Date.UTC(2026, 11, 1, 12, 0, 0);
 const addr = (n: number) => "0x" + n.toString(16).padStart(40, "0");
 const BLOCKED = "The faucet is not available from your network.";
 const HOURLY = "Your network has had its share of the faucet this hour. Try again later.";
-const OFFER = "Builders can get tROME with GitHub sign-in.";
+const OFFER = 'Builders can get tROME with the "Sign in with GitHub" button on this page.';
 // Two networks, one of them IPv6, and addresses the data does not hold (3.x.x.x).
 const NETS = parseAsnCsv(["1.0.0.0,1.0.0.255,64500,One", "2.0.0.0,2.0.0.255,64501,Two", "2001:db8::,2001:db8:ffff:ffff:ffff:ffff:ffff:ffff,64510,Six"].join("\n"), "FAUCET_ASN_DATA test", { ms: T0 });
 const net = (over: { blocked?: number[]; perHour?: number } = {}): NonNullable<FaucetOptions["network"]> => ({ asnOf: (ip) => NETS.lookup(ip), blocked: new Set(over.blocked ?? []), perHour: over.perHour ?? 0 });
@@ -119,11 +119,9 @@ describe.each(stores)("the limits by network, with the %s store", (store) => {
       expect(await f.request(addr(50), { ip: "1.0.0.5" })).toMatchObject({ status: 403, body: { reason: "network-blocked" } });
     });
 
-    it("names the GitHub sign-in when the builder grant is on, and links it to the address asked for", async () => {
+    it("names the page's Sign in with GitHub button when the builder grant is on, and carries no link, since a link cannot hold the wallet's signature", async () => {
       const f = await make({ network: net({ blocked: [64500] }), builder: builder() });
-      expect(await f.request(addr(1), { ip: "1.0.0.5" })).toEqual({
-        status: 403, body: { error: `${BLOCKED} ${OFFER}`, reason: "network-blocked", signIn: `/api/faucet/github/start?address=${addr(1)}` },
-      });
+      expect(await f.request(addr(1), { ip: "1.0.0.5" })).toEqual({ status: 403, body: { error: `${BLOCKED} ${OFFER}`, reason: "network-blocked" } });
     });
 
     it("does not stop a builder grant: the sign-in and its return work from a blocked network, and the grant is paid", async () => {

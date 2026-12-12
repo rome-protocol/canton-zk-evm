@@ -58,6 +58,22 @@ const ask = async (user: ReturnType<typeof userEvent.setup>) => {
 const loaded = () => screen.findByRole("heading", { name: "Regular wallet" });
 
 describe("the form", () => {
+  it("says the regular wallet's amount in its section with no wallet connected, with no wallet in the browser, and with one connected", async () => {
+    wallet(null);
+    await open(fake());
+    expect((await loaded()).closest("section")).toHaveTextContent("A regular wallet gets 1 tROME.");
+    expect(screen.getByRole("button", { name: "Connect wallet" })).toBeInTheDocument();
+    cleanup();
+    delete (window as { ethereum?: unknown }).ethereum;
+    await open(fake());
+    expect((await loaded()).closest("section")).toHaveTextContent("A regular wallet gets 1 tROME.");
+    cleanup();
+    wallet();
+    await open(fake());
+    await screen.findByRole("button", { name: "Request 1 tROME" });
+    expect((await loaded()).closest("section")).toHaveTextContent("A regular wallet gets 1 tROME.");
+  });
+
   it("shows what the faucet gives and how often, with the limits in plain words", async () => {
     await open(fake());
     expect(await screen.findByRole("heading", { level: 1, name: "Faucet" })).toBeInTheDocument();
@@ -542,26 +558,15 @@ describe("the faucet turns a request away", () => {
     expect(within(alert).queryByRole("link")).toBeNull();
   });
 
-  it("says a blocked network has no faucet, and links the GitHub sign-in sentence when the answer carries it", async () => {
-    const offer = "Builders can get tROME with GitHub sign-in.";
-    const message = `The faucet is not available from your network. ${offer}`;
-    const signIn = `/api/faucet/github/start?address=0x${"ab".repeat(20)}`;
-    const user = await open(fake({ request: { kind: "blocked", message, signIn } }));
+  it("says a blocked network has no faucet, in the answer's words and with no link", async () => {
+    const message = "The faucet is not available from your network. Builders can get tROME with the \"Sign in with GitHub\" button on this page.";
+    const user = await open(fake({ request: { kind: "blocked", message } }));
     await ask(user);
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(message);
     expect(alert).not.toHaveTextContent(/try again/i);
-    expect(within(alert).getByRole("link", { name: offer })).toHaveAttribute("href", signIn);
-    expect(screen.getByRole("button", { name: /Request/ })).toBeEnabled();
-  });
-
-  it("says a blocked network has no faucet, with no link when the builder grant is off", async () => {
-    const message = "The faucet is not available from your network.";
-    const user = await open(fake({ request: { kind: "blocked", message, signIn: null } }));
-    await ask(user);
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(message);
     expect(within(alert).queryByRole("link")).toBeNull();
+    expect(screen.getByRole("button", { name: /Request/ })).toBeEnabled();
   });
 
   it("names DB-IP, with a link, only when a limit by network is on", async () => {

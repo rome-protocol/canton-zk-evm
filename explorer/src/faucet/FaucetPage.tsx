@@ -281,6 +281,7 @@ export function FaucetPage({ client = DEFAULT_CLIENT, coin, chain, tip, pollMs =
           <>
             <section className="fsec" aria-labelledby={regularTitle}>
               <h3 id={regularTitle}>Regular wallet</h3>
+              <p className="small">A regular wallet gets <b>{amount}</b>.</p>
               <p className="small muted">Connect a wallet such as MetaMask. It signs a message that names your address, which shows the address is yours. Signing costs nothing and sends no transaction.</p>
               {plain !== null && <p className="small muted">At today's fees a plain transfer costs about {plain}.</p>}
               {account === null ? (
@@ -511,11 +512,8 @@ export function FaucetPage({ client = DEFAULT_CLIENT, coin, chain, tip, pollMs =
         return <Alert tone="wait" icon="note" role="alert" id={id}><b>{r.message}</b> {retry(r.waitSeconds)}</Alert>;
       case "once":
         return <Alert tone="wait" icon="note" role="alert" id={id}><b>{r.message}</b>{r.swapUrl && <> <OutLink href={r.swapUrl}>Open the Swap</OutLink></>}</Alert>;
-      case "blocked": {
-        // The sentence about the GitHub sign-in is the link to it, when the answer carries one.
-        const offer = "Builders can get tROME with GitHub sign-in.", at = r.message.indexOf(offer);
-        return <Alert tone="wait" icon="note" role="alert" id={id}><b>{at > 0 ? r.message.slice(0, at).trim() : r.message}</b>{r.signIn && at > 0 && <> <a href={r.signIn}>{offer}</a></>}</Alert>;
-      }
+      case "blocked":
+        return <Alert tone="wait" icon="note" role="alert" id={id}><b>{r.message}</b></Alert>;
       case "captcha":
       case "problem":
         return <><Alert tone="bad" icon="bad" role="alert" id={id}>{r.message}</Alert><StillStuck error={r.message} /></>;

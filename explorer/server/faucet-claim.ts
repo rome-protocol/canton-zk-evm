@@ -5,7 +5,7 @@ import { encodeFunctionData, hashMessage, parseAbi, type Hex } from "viem";
  * The message a person signs to claim from the faucet. It names the address, the kind of account, the chain, a one-time nonce and an expiry, and ends with a check that only this faucet can make, so the
  * faucet keeps nothing for a message it issued. The nonce is used up by the first claim that carries it (the faucet's own store of used page passes does that).
  */
-export type ClaimKind = "regular" | "quantum";
+type ClaimKind = "regular" | "quantum";
 
 const TITLE = "Claim test coin from the faucet";
 /** How long a message is good for. */
