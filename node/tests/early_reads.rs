@@ -197,7 +197,7 @@ fn verifier_reads(code: &[u8], proof: &[u8]) -> (Evm<'static, OstiaTypes>, Reads
     data.extend_from_slice(&[0; 32]);
     data.extend_from_slice(proof);
     let raw = encode(&[f(Mode::Proof, 0, Some(verifier), 400_000, &data), verify(), call(APP, 100_000)], nz(1));
-    run(&mut evm, raw).expect("the claim holds");
+    let _ = run(&mut evm, raw).expect("the claim holds");
     (evm, seen)
 }
 
