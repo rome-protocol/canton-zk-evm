@@ -292,6 +292,21 @@ describe("reads as of one block, for verifyproxycontract", () => {
   });
 });
 
+describe("the gas of a transfer, for the faucet", () => {
+  it("asks reth to estimate a transfer from one address to another, and reads the answer as a quantity", async () => {
+    const seen: unknown[][] = [];
+    const r = await reth({ eth_estimateGas: (p: unknown[]) => { seen.push(p); return "0x52d2"; } });
+    expect(await r.estimateGas(A("5"), A("6"), 5n * 10n ** 18n)).toBe(21202n);
+    expect(seen).toEqual([[{ from: A("5"), to: A("6"), value: "0x4563918244f40000" }]]);
+  });
+  it("is a RethError with `answered` set when reth says the transfer fails, and when it answers something that is no quantity", async () => {
+    const down = await reth({ eth_estimateGas: () => { throw "execution reverted"; } });
+    await expect(down.estimateGas(A("5"), A("6"), 1n)).rejects.toMatchObject({ answered: true });
+    const bad = await reth({ eth_estimateGas: "21202" });
+    await expect(bad.estimateGas(A("5"), A("6"), 1n)).rejects.toThrow(/eth_estimateGas/);
+  });
+});
+
 describe("a type 0x06 (frame) transaction, and one of a type the explorer does not know", () => {
   // What the node itself answers (node/tests/node_types.rs writes the fixture from its serializer).
   const fixture = JSON.parse(readFileSync(new URL("../test/fixtures/frames/node-rpc-block.json", import.meta.url), "utf8")) as {

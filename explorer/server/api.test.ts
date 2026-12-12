@@ -6,7 +6,7 @@ import { createChainDb, type ChainDb } from "./chain-db.ts";
 import { TEST_URL, checkRequired, makeDatabase, type TestDatabase } from "./db/testing.ts";
 import { loadConfig } from "./config.ts";
 import { createLedger } from "./ledger.ts";
-import { createFaucet } from "./faucet.ts";
+import { createFaucet, type FaucetOptions } from "./faucet.ts";
 import type { FaucetStore } from "./faucet-store.ts";
 import type { BuilderOptions } from "./faucet-builder.ts";
 import { createTracker } from "./tracker.ts";
@@ -58,7 +58,7 @@ function handlers(chain: FakeChain, finalized: () => number) {
 /** Adds a `leaked` field to every object it holds, as a careless pass-through of the index's or the config's own objects would send it on. */
 const leaky = <T>(x: T): T => (Array.isArray(x) ? (x.map(leaky) as T) : x && typeof x === "object" ? ({ ...Object.fromEntries(Object.entries(x).map(([k, v]) => [k, leaky(v)])), leaked: "x" } as T) : x);
 
-interface Options { proofs?: boolean; pagePassFetch?: typeof fetch; pinsText?: string; tracker?: ReturnType<typeof createTracker>; leak?: boolean; faucet?: boolean; store?: FaucetStore; indexed?: number; empty?: boolean; finalized?: number | "unreadable"; missFirstBlockRead?: boolean; checksWritten?: boolean; builder?: BuilderOptions; githubFetch?: typeof fetch }
+interface Options { proofs?: boolean; pagePassFetch?: typeof fetch; pinsText?: string; tracker?: ReturnType<typeof createTracker>; leak?: boolean; faucet?: boolean; store?: FaucetStore; indexed?: number; empty?: boolean; finalized?: number | "unreadable"; missFirstBlockRead?: boolean; checksWritten?: boolean; builder?: BuilderOptions; githubFetch?: typeof fetch; quantum?: FaucetOptions["quantum"] }
 
 /**
  * `indexed` is the newest block the database holds, for an indexer that is behind Canton; `empty` is a database the indexer has not written to at all.
@@ -70,7 +70,7 @@ const writeFreshChecks = (pool: import("pg").Pool, age = "0 seconds") =>
   pool.query(`insert into health_checks (check_id, status, changed_at, checked_at) select c, 'ok', now() - interval '${age}', now() - interval '${age}' from unnest($1::text[]) as c
     on conflict (check_id) do update set status = 'ok', checked_at = excluded.checked_at, changed_at = excluded.changed_at`, [REFRESHED]);
 
-async function boot(chain: FakeChain, { proofs = false, tracker, leak = false, faucet = false, store, indexed = Infinity, empty = false, finalized, missFirstBlockRead = false, checksWritten = true, pinsText = settings, builder, githubFetch, pagePassFetch }: Options = {}) {
+async function boot(chain: FakeChain, { proofs = false, tracker, leak = false, faucet = false, store, indexed = Infinity, empty = false, finalized, missFirstBlockRead = false, checksWritten = true, pinsText = settings, builder, githubFetch, pagePassFetch, quantum }: Options = {}) {
   let finalizedAt = 0;
   const base = handlers(chain, () => finalizedAt);
   reth = await startFakeReth(finalized === "unreadable" ? { ...base, eth_getBlockByNumber: (p: unknown[]) => { if (p[0] === "finalized") throw new Error("finalized is not served"); return base.eth_getBlockByNumber(p); } } : base);
@@ -98,7 +98,7 @@ async function boot(chain: FakeChain, { proofs = false, tracker, leak = false, f
   const chainDb: ChainDb = { ...chainDb0, block: async (k) => { if (!missed) { missed = true; return undefined; } return chainDb0.block(k); } };
   const key = faucet ? FAUCET_KEY : null;
   const faucetTracker = { track: (_raw: string, _hash: string, _from: string, _nonce: number, _via?: string) => {}, state: (_hash: string): Tracked | undefined => undefined };
-  const faucetOf = createFaucet({ key, chainId: real.chainId, ...real.faucet, captcha: null, reth: r, ...(builder ? { builder, fetch: githubFetch } : {}), ...(pagePassFetch ? { pagePass: true, fetch: pagePassFetch, captcha: { secret: "s", verifyUrl: "https://check.example/verify", scriptUrl: "https://check.example/api.js", siteKey: "k", widgetClass: "c" } } : {}), ...(store ? { store } : {}), tracker: { track: (...a) => faucetTracker.track(...a), state: (h) => faucetTracker.state(h) } });
+  const faucetOf = createFaucet({ key, chainId: real.chainId, ...real.faucet, captcha: null, reth: r, ...(quantum ? { quantum } : {}), ...(builder ? { builder, fetch: githubFetch } : {}), ...(pagePassFetch ? { pagePass: true, fetch: pagePassFetch, captcha: { secret: "s", verifyUrl: "https://check.example/verify", scriptUrl: "https://check.example/api.js", siteKey: "k", widgetClass: "c" } } : {}), ...(store ? { store } : {}), tracker: { track: (...a) => faucetTracker.track(...a), state: (h) => faucetTracker.state(h) } });
   const api = createApi({ config, ...(proofs ? { proofs: true } : {}), reth: r, ledger: l, chain: chainDb, tracker, faucet: faucetOf });
   return { api, pool: db.pool, get: (target: string) => api("GET", target), faucet: faucetOf, tracker: faucetTracker };
 }
@@ -806,6 +806,14 @@ describe.skipIf(!TEST_URL)("the faucet routes", () => {
     const { api } = await boot(chain(), { faucet: true });
     for (const m of ["PUT", "DELETE", "PATCH"]) expect((await api(m, "/api/faucet")).status).toBe(405);
     expect((await api("POST", "/api/faucet/extra", "{}")).status).toBe(404);
+  });
+
+  it("shows the quantum amount in GET /api/faucet when it is set, and no quantum key when it is not", async () => {
+    const quantum = { amountWei: 5n * 10n ** 18n, accounts: { accountsAmong: async () => ({ through: null, accounts: new Set<string>() }) } };
+    const on = (await (await boot(chain(), { faucet: true, quantum })).api("GET", "/api/faucet")).body as Obj;
+    expect(on.quantum).toEqual({ on: true, amount: (5n * 10n ** 18n).toString() });
+    const off = (await (await boot(chain(), { faucet: true })).api("GET", "/api/faucet")).body as Obj;
+    expect(off.quantum).toBeUndefined();
   });
 
   it("never lets the key into an answer", async () => {

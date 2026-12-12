@@ -27,7 +27,7 @@ describe("a stop with the faucet in the middle of a send", () => {
     const open = new Promise<void>((ok) => (release = ok)), arrived = new Promise<void>((ok) => (reached = ok));
     fake = await startFakeReth({
       eth_getTransactionCount: () => "0x" + (base + pool.length).toString(16),
-      eth_gasPrice: "0x3b9aca07", eth_maxPriorityFeePerGas: "0x3b9aca00", eth_getBalance: "0xffffffffffffffffffffff",
+      eth_getCode: "0x", eth_gasPrice: "0x3b9aca07", eth_maxPriorityFeePerGas: "0x3b9aca00", eth_getBalance: "0xffffffffffffffffffffff",
       eth_sendRawTransaction: (p: unknown[]) => { pool.push(p[0] as string); return keccak256(p[0] as Hex); },
     });
     const reth = createReth(fake.url, 5000);
