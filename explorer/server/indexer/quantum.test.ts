@@ -270,6 +270,22 @@ describe.skipIf(!TEST_URL)("the ML-DSA frame transactions", () => {
     });
   });
 
+  it("counts an address that sends a frame transaction in one block and an ordinary transaction in a later block once, as a standard account, in the pass of the ordinary one", async () => {
+    await inDb(async (pool) => {
+      await setUp(pool, [{ txs: 1, frameVariants: ["claim65"] }, { txs: 1, hot: "0x" + S65 }]);
+      const count = async () => Number((await pool.query("select value from meta where key = 'standard_accounts'")).rows[0].value);
+      const ordinary = Number((await pool.query("select count(distinct from_address)::int as n from transactions where type <> 6")).rows[0].n);
+      expect((await pool.query("select count(*)::int as n from transactions where type = 6 and from_address = $1", [Buffer.from(S65, "hex")])).rows[0].n).toBe(1);
+      expect((await pool.query("select count(*)::int as n from transactions where type <> 6 and from_address = $1 and block_number = 2", [Buffer.from(S65, "hex")])).rows[0].n).toBe(1);
+      // one block in each pass of the count, so the frame transaction (block 1) is in an earlier pass than the ordinary one (block 2)
+      await standardOnce(pool, 2);
+      expect(await count()).toBe(1);
+      await standardOnce(pool, 1);
+      expect(await count()).toBe(2);
+      expect(ordinary).toBe(2);
+    });
+  });
+
   it("gives the frame accounts, their first transaction, the frame transactions, and the total and the share of quantum-safe accounts, each address once", async () => {
     await inDb(async (pool) => {
       const chain = await setUp(pool, FRAMES);

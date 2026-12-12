@@ -69,7 +69,7 @@ export async function quantumOnce(pool: Pick<Pool, "connect" | "query">, d: Quan
 }
 
 /** The cursor of `frameOnce`: the block the frame transactions are counted to. */
-export const FRAME_BLOCK_KEY = "frame_block";
+const FRAME_BLOCK_KEY = "frame_block";
 
 /**
  * Records the successful frame transactions (type 0x06) that carry an ML-DSA proof frame over their own signature hash, into `pq_frame_txs`: the sender and the scheme of the first such proof. The frames are in no column, so each transaction is read from its

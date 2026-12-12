@@ -26,7 +26,7 @@ describe("the precompiles the node serves", () => {
   });
 
   it("have no ML-DSA row on a chain with no ML-DSA settings, and no 0x14 before its time", () => {
-    expect(precompilesFor(mlDsaAt(null, T)).map((p) => BigInt(p.address))).toEqual([...Array.from({ length: 0x11 }, (_, i) => i + 1), 0x100].map(BigInt));
+    expect(precompilesFor([]).map((p) => BigInt(p.address))).toEqual([...Array.from({ length: 0x11 }, (_, i) => i + 1), 0x100].map(BigInt));
     expect(precompilesFor(BEFORE).map((p) => BigInt(p.address))).toEqual([...Array.from({ length: 0x13 }, (_, i) => i + 1), 0x100].map(BigInt));
   });
 

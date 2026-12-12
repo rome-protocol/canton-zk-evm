@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { encodeFunctionData } from "viem";
-import { decodeFrameTx } from "../frame-tx.ts";
+import { decodeFrameTx, encodeFrameTx } from "../frame-tx.ts";
 import { RethError } from "../reth.ts";
 import { ACCOUNT_CREATED, quantumFor, USER_OPERATION_EVENT } from "../quantum.ts";
 import { REAL } from "../signature.test.ts";
@@ -285,6 +285,14 @@ describe("GET /api/txs/{hash}/signature on a type 0x06 (frame) transaction", () 
       const b = await answer(c(file, name));
       expect([name, b.proofs, b.quantumSafe]).toEqual([name, [], false]);
     }
+  });
+
+  it("has no proof, and says no, for a frame to a verifier that is not a proof frame (a sender frame, mode 2), whatever its data holds", async () => {
+    const claim = c("claims65.json", "c16-65-valid");
+    const tx = decodeFrameTx(Buffer.from(claim.tx.slice(2), "hex"));
+    const sender = { ...tx, frames: tx.frames.map((f, i) => (i === 0 ? { ...f, mode: 2 } : f)) };
+    const b = await answer({ ...claim, tx: "0x" + Buffer.from(encodeFrameTx(sender)).toString("hex") });
+    expect([b.proofs, b.quantumSafe]).toEqual([[], false]);
   });
 
   it("says the node's answer cannot be read for an input that is not a frame transaction, and for no input", async () => {

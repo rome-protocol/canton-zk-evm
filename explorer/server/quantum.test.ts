@@ -90,10 +90,9 @@ describe("the ML-DSA precompiles from the chain's own settings", () => {
     expect(mlDsaAt(V1, T + 1_000_000).map((r) => r.baseGas)).toEqual([24057, 37380, 56743]);
   });
 
-  it("has no row before the precompiles exist, and none without settings", () => {
+  it("has no row before the precompiles exist", () => {
     expect(mlDsaAt(V1, V1.time - 1)).toEqual([]);
     expect(mlDsaAt(V1, 0)).toEqual([]);
-    expect(mlDsaAt(null, T)).toEqual([]);
   });
 
   it("lists every later entry, in order, and starts 0x14 at time87 on its own price", () => {

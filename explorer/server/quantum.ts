@@ -69,8 +69,7 @@ const LEVELS = [
  * The ML-DSA precompiles at time `t`, from the chain's own `ostiaMlDsa` (guest/frames `MlDsaSchedule::at`, guest/mldsa `active` and `active87`): a block is priced by the last entry whose time is not above its own. 0x12 and 0x13 exist from `time`,
  * 0x14 from `time87`. Each row carries the price in force at `t`, when the precompile and that price began, and the prices that begin after `t`.
  */
-export function mlDsaAt(s: MlDsaSettings | null, t: number): QuantumPrecompile[] {
-  if (s === null) return [];
+export function mlDsaAt(s: MlDsaSettings, t: number): QuantumPrecompile[] {
   const now = s.entries.reduce((last, e) => (e.time <= t ? e : last));
   return LEVELS.flatMap((l, i) => {
     const liveSince = i === 2 ? s.time87 : s.time, baseGas = l.base(now);
