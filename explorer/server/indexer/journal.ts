@@ -46,6 +46,8 @@ const whole = (n: unknown): number | null => (typeof n === "number" && Number.is
 const text = (s: unknown, max = 600): string | null => (typeof s === "string" ? s.slice(0, max) : null);
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const hashes = (v: unknown): Buffer[] => list(v).map(bytes).filter((b): b is Buffer => b !== null && b.length === 32);
+/** One entry per transaction hash, in the order the hashes first appear, each with its last entry: one upsert statement cannot name a row twice. */
+const lastPerHash = <T>(xs: T[], hash: (x: T) => Buffer): T[] => [...new Map(xs.map((x) => [hash(x).toString("hex"), x])).values()];
 const OUT_BACK = new Set(["refused", "not_taken", "failed"]);
 
 /** Parses a line; null with the reason when it is not a line of format 1. */
@@ -118,10 +120,11 @@ async function applyLines(c: PoolClient, lines: JournalLine[]): Promise<number> 
        select $1, $2::int + o - 1, h, r from unnest($3::bytea[], $4::text[]) with ordinality as t(h, r, o) on conflict do nothing`,
       [id, from, rows.map((x) => x.h), rows.map((x) => x.r)],
     );
+    const last = lastPerHash(rows, (x) => x.h);
     await c.query(
       `insert into tx_lifecycle (tx_hash, last_left_out_reason, state, updated_at) select h, r, 'pending', $3 from unnest($1::bytea[], $2::text[]) as t(h, r)
        on conflict (tx_hash) do update set last_left_out_reason = excluded.last_left_out_reason`,
-      [rows.map((x) => x.h), rows.map((x) => x.r), time],
+      [last.map((x) => x.h), last.map((x) => x.r), time],
     );
   };
 
@@ -187,7 +190,7 @@ async function applyLines(c: PoolClient, lines: JournalLine[]): Promise<number> 
                state = case when tx_lifecycle.state in ('final', 'replaced') or excluded.updated_at < tx_lifecycle.updated_at then tx_lifecycle.state else 'proving' end,
                state_reason = case when tx_lifecycle.state in ('final', 'replaced') or excluded.updated_at < tx_lifecycle.updated_at then tx_lifecycle.state_reason else null end,
                updated_at = greatest(tx_lifecycle.updated_at, excluded.updated_at)`,
-            [txs, t],
+            [lastPerHash(txs, (h) => h), t],
           );
         }
         await leftOut(id, txs.length, out, t);
@@ -280,7 +283,8 @@ async function applyLines(c: PoolClient, lines: JournalLine[]): Promise<number> 
       case "lost": {
         const items = list(ev.transactions).map((x) => ({ h: bytes((x as { transaction?: unknown })?.transaction), r: publicText(text((x as { error?: unknown })?.error, 300)) ?? "reth would not take it back" }))
           .filter((x): x is { h: Buffer; r: string } => x.h !== null && x.h.length === 32);
-        if (items.length) await setState(items.map((x) => x.h), items.map((x) => x.r), "lost", t);
+        const last = lastPerHash(items, (x) => x.h);
+        if (last.length) await setState(last.map((x) => x.h), last.map((x) => x.r), "lost", t);
         break;
       }
       case "excluded": {

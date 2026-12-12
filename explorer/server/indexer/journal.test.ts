@@ -829,6 +829,58 @@ describe.skipIf(!TEST_URL)("the journal loaded into the lifecycle tables", () =>
     }
   }, 30_000);   // three databases in a row: a busy runner needs more than the default 5 s
 
+  describe("a hash named twice in one list", () => {
+    const A = "0x" + "a1".repeat(32), B = "0x" + "b2".repeat(32), C = "0x" + "c3".repeat(32), LATER = "0x" + "d4".repeat(32);
+    /** Loads the lines the case adds after the cut, then one `excluded` line for another hash, and checks that the loader went to the end of the file. */
+    const run = async (add: (r: Run) => void, check: (pool: Pool) => Promise<void>): Promise<void> => {
+      await inDb(async (pool) => {
+        const dir = makeFolder();
+        const r = new Run(RUN1);
+        r.start(T0 - 60_000, { gather_ms: 0, heartbeat_seconds: 0, test: true });
+        r.add(T0 + 1_000, "cut", { attempt: 1, number: 1, strategy: "on_demand", cut_reason: "pool", pool_waiting: 1, idle_before_cut_ms: 0, in_flight_at_cut: 0 });
+        add(r);
+        r.add(T0 + 3_000, "excluded", { transaction: LATER, until: iso(T0 + 603_000), reason: "later" });
+        putFile(dir, "2026-10-21.jsonl", r.lines);
+        expect((await loader(pool, dir).load()).error).toBeNull();
+        expect(Number((await one(pool, "select position from cursors where stream = 'journal'")).position)).toBe(readFileSync(join(dir, "2026-10-21.jsonl")).length);
+        expect(await lifecycle(pool, LATER)).toBeTruthy();
+        await check(pool);
+      });
+    };
+    const rowsOf = async (pool: Pool, hash: string) => (await pool.query("select position, left_out_reason from attempt_transactions where tx_hash = $1 order by position", [hb(hash)])).rows;
+
+    it("a built event whose tx_hashes repeat a hash", async () => {
+      await run(
+        (r) => r.add(T0 + 2_000, "built", { attempt: 1, tx_hashes: [A, A], gas_used: 42000, legs: 0, rebuilds: 0, left_out: [] }),
+        async (pool) => {
+          expect(await lifecycle(pool, A)).toMatchObject({ state: "proving" });
+          expect((await rowsOf(pool, A)).map((x) => x.position)).toEqual([0, 1]);
+        },
+      );
+    });
+
+    for (const event of ["built", "skipped"]) {
+      it(`a ${event} event whose left_out repeats a hash keeps the last reason`, async () => {
+        await run(
+          (r) => r.add(T0 + 2_000, event, { attempt: 1, tx_hashes: [], gas_used: 0, legs: 0, rebuilds: 0, left_out: [{ transaction: B, reason: "first reason" }, { transaction: B, reason: "second reason" }] }),
+          async (pool) => {
+            expect((await lifecycle(pool, B)).last_left_out_reason).toBe("second reason");
+            expect(await rowsOf(pool, B)).toEqual([{ position: 0, left_out_reason: "first reason" }, { position: 1, left_out_reason: "second reason" }]);
+          },
+        );
+      });
+    }
+
+    it("a lost event that repeats a hash keeps the last error, whichever way the hash is written", async () => {
+      await run(
+        (r) => r.add(T0 + 2_000, "lost", { transactions: [{ transaction: C, error: "first error" }, { transaction: C.slice(2).toUpperCase(), error: "second error" }] }),
+        async (pool) => {
+          expect(await lifecycle(pool, C)).toMatchObject({ state: "lost", state_reason: "second error" });
+        },
+      );
+    });
+  });
+
   it("deletes the pool samples older than 30 days", async () => {
     await inDb(async (pool) => {
       await pool.query("insert into pool_samples (at, waiting) values (now() - interval '31 days', 1), (now() - interval '1 day', 2)");

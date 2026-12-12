@@ -15,6 +15,8 @@ export const ALLOWED_METHODS: ReadonlySet<string> = new Set([
   "trace_transaction",
   // For the faucet: the chain id, fee data and the signed transfer.
   "eth_chainId", "eth_gasPrice", "eth_maxPriorityFeePerGas", "eth_sendRawTransaction",
+  // For the faucet: the gas of a transfer to an address that holds code.
+  "eth_estimateGas",
 ]);
 
 export class RethError extends Error {
@@ -226,6 +228,8 @@ export function createReth(url: string, timeoutMs: number, maxAnswerBytes = MAX_
     priorityFee: () => read("eth_maxPriorityFeePerGas", [], big),
     /** Sends a signed transaction and returns its hash. A refusal from reth is a RethError with `answered` set. */
     sendRaw: (signed: string) => read("eth_sendRawTransaction", [signed], hash),
+    /** The gas reth says a transfer of `value` from `from` to `to` takes, as of the newest block. A transfer that fails is a RethError with `answered` set. */
+    estimateGas: (from: string, to: string, value: bigint) => read("eth_estimateGas", [{ from, to, value: "0x" + value.toString(16) }], big),
     code: (a: string) => read("eth_getCode", [a, "latest"], data),
     /** The code an address has as of one block (`0x` for none). */
     codeAt: (a: string, block: number) => read("eth_getCode", [a, tag(block)], data),
