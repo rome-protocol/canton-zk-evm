@@ -122,7 +122,7 @@ describe.skipIf(!process.env.PRECOMPILE_RPC)("the vectors on the live chain", ()
   it("every vector gives its recorded answer", async () => {
     for (const v of vectors) {
       const res = await fetch(process.env.PRECOMPILE_RPC!, {
-        method: "POST", headers: { "content-type": "application/json", "user-agent": "Rome Protocol rome@romeprotocol.com" },
+        method: "POST", headers: { "content-type": "application/json", "user-agent": "Rome Protocol" },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to: "0x" + v.address.slice(2).padStart(40, "0"), data: v.input }, "latest"] }),
       });
       const j = (await res.json()) as { result?: string; error?: { message: string } };
