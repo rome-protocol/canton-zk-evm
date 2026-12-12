@@ -122,6 +122,24 @@ class Blocks(Checked, tb.Case):
         self.assertEqual(len(after), 1)   # one send once the prefix block is head
         self.assertEqual(self.lines(s, "built")[0]["put_back_retries"], 1)
 
+    def test_a_transaction_the_node_refuses_with_another_answer_is_not_sent_again_when_the_block_is_head(self):
+        ts, plan = self.three()
+        s = self.checked(self.setup({t["from"]: [t] for t in ts}), plan)
+        send, third = s.reth.send_raw, hash_of(raw_of(ts[2]))
+        sends = []
+
+        def refuse_the_third(raw):
+            sends.append((hash_of(raw), s.reth.head))
+            if hash_of(raw) == third:
+                raise RpcError("another answer", code=-32603)
+            return send(raw)
+        s.reth.send_raw = refuse_the_third
+        result = self.block(s)
+        self.assertEqual({x["transaction"] for x in result["lostTransactions"]}, {ts[2]["hash"]})
+        self.assertTrue(all("another answer" in x["error"] for x in result["lostTransactions"]))
+        self.assertEqual({x[1] for x in sends if x[0] == third}, {HEAD_HASH})   # sent at the put-back only, never once the prefix block is head
+        self.assertNotIn("put_back_retries", self.lines(s, "built")[0])
+
     def test_a_single_transaction_over_the_budget_is_left_out_with_a_reason(self):
         s, ts, result = self.run_three(steps=(300, 0, 0))
         self.assertTrue(result["committed"], result)
