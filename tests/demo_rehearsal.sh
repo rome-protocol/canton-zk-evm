@@ -151,9 +151,20 @@ docker run --rm --network host --user "$(id -u):$(id -g)" -e HOME=/tmp -e EXPLOR
   -v "$CZE_DEMO_RESULTS:/results:ro" -v "$ROOT:/repo:ro" -w /tmp "$EXPLORER_NODE_IMAGE" \
   sh -c "mkdir -p /tmp/repo/explorer /tmp/repo/gateway && cp /repo/PINS /tmp/repo/PINS && cp /repo/gateway/Vault.bin-runtime /tmp/repo/gateway/ && cd /repo/explorer && tar cf - --exclude=./node_modules . | tar xf - -C /tmp/repo/explorer && cd /tmp/repo/explorer && npm ci --ignore-scripts && npx vitest run e2e"
 
-echo "--- the faucet: 1 tROME, once"
-TO=0x5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e
-ask() { curl -s -D "$WORK/faucet-headers" -o "$WORK/faucet-body" -w '%{http_code}' -X POST -H 'content-type: application/json' --data "{\"address\":\"$TO\"}" "$EXPLORER/api/faucet"; }
+echo "--- the faucet: a signed claim, 1 tROME, once"
+# The claim is signed by the wallet of the address, so the wallet is made here, at run time: the key lives in this shell only (it is never written to a file, printed or put on a command line),
+# and the signing runs inside the explorer's own container, which holds viem.
+XC=${EXPLORER_CONTAINER:-cze-explorer}
+WALLET_KEY=$(docker exec "$XC" node --input-type=module -e 'import { generatePrivateKey } from "viem/accounts"; process.stdout.write(generatePrivateKey())')
+TO=$(printf '%s' "$WALLET_KEY" | docker exec -i "$XC" node --input-type=module -e 'import { privateKeyToAccount } from "viem/accounts"; let k = ""; for await (const c of process.stdin) k += c; process.stdout.write(privateKeyToAccount(k.trim()).address.toLowerCase())')
+[[ "$TO" =~ ^0x[0-9a-f]{40}$ ]] || fail "the wallet made for this run has no address: $TO"
+# A claim: the faucet's message for the address, the wallet's personal_sign of it, and the two posted. Each claim has a new message, as the page's has.
+ask() {
+  local message signature
+  message=$(curl -sf "$EXPLORER/api/faucet/challenge?address=$TO&kind=regular" | jq -r .message) || fail "the faucet gave no message to sign"
+  signature=$(printf '%s' "$WALLET_KEY" | docker exec -i "$XC" node --input-type=module -e 'import { privateKeyToAccount } from "viem/accounts"; let k = ""; for await (const c of process.stdin) k += c; process.stdout.write(await privateKeyToAccount(k.trim()).signMessage({ message: process.argv[1] }))' "$message") || fail "the wallet did not sign"
+  jq -n --arg m "$message" --arg s "$signature" '{message: $m, signature: $s}' | curl -s -D "$WORK/faucet-headers" -o "$WORK/faucet-body" -w '%{http_code}' -X POST -H 'content-type: application/json' --data @- "$EXPLORER/api/faucet"
+}
 balance() { rpc eth_getBalance "\"$TO\",\"latest\"" | jq -r .result; }
 [ "$(curl -sf "$EXPLORER/api/faucet" | jq -r .on)" = true ] || fail "the faucet is off"
 [ "$(balance)" = 0x0 ] || fail "the faucet's address already holds coins"

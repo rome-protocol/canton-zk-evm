@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FaucetPage } from "./FaucetPage.tsx";
-import type { CoinResult, FaucetClient, FaucetInfo, RecentSend, Ticket, TicketResult, TxTimes } from "./faucet-client.ts";
+import type { ChallengeResult, CoinResult, FaucetClient, FaucetInfo, RecentSend, Ticket, TicketResult, TxTimes } from "./faucet-client.ts";
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); delete (window as { ethereum?: unknown }).ethereum; });
+beforeEach(() => { wallet(); });
 
 const ONE = "1000000000000000000";
 const FAUCET = "0xcd56aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaac6b3";
@@ -17,6 +18,21 @@ const info = (over: Partial<FaucetInfo> = {}): FaucetInfo => ({ on: true, addres
 const queued: CoinResult = { kind: "queued", ticket: "t1", position: 3, to: ADDRESS, amount: ONE };
 const view = (over: Partial<Ticket> = {}): TicketResult => ({ kind: "ticket", ticket: { ticket: "t1", status: "queued", position: 3, to: ADDRESS, amount: ONE, hash: null, state: null, block: null, reason: null, ...over } });
 const FAST = 15;
+const MESSAGE = "Claim test coin from the faucet\nAddress: " + ADDRESS + "\nKind: regular\nChain ID: 770101";
+const SIGNATURE = "0x" + "5e".repeat(65);
+
+/** The wallet in the visitor's browser (EIP-1193): it already shows the account to the site (as a wallet does after a reload) when `account` is given, and signs what it is asked to. */
+function wallet(account: string | null = ADDRESS, over: { sign?: () => Promise<unknown> } = {}) {
+  const request = vi.fn(async ({ method }: { method: string; params?: unknown[] }) => {
+    if (method === "eth_accounts") return account ? [account] : [];
+    if (method === "eth_requestAccounts") return [ADDRESS];
+    if (method === "eth_chainId") return "0x" + (770101).toString(16);
+    if (method === "personal_sign") return over.sign ? over.sign() : SIGNATURE;
+    throw new Error(`the fake wallet was asked for ${method}`);
+  });
+  (window as { ethereum?: unknown }).ethereum = { request, on: vi.fn(), removeListener: vi.fn() };
+  return request;
+}
 
 /** A client that answers from what the test gives it. `request` may be a promise the test settles later. */
 function fake(over: { info?: FaucetInfo | Error; request?: CoinResult | Promise<CoinResult>; tickets?: TicketResult[] } = {}) {
@@ -24,7 +40,8 @@ function fake(over: { info?: FaucetInfo | Error; request?: CoinResult | Promise<
   const client = {
     ticket: vi.fn(async (_id: string): Promise<TicketResult> => (steps.length > 1 ? steps.shift()! : steps[0]!)),
     info: vi.fn(async () => { const i = over.info ?? info(); if (i instanceof Error) throw i; return i; }),
-    request: vi.fn(async (_address: string, _token?: string) => over.request ?? queued),
+    challenge: vi.fn(async (_address: string): Promise<ChallengeResult> => ({ kind: "message", message: MESSAGE })),
+    claim: vi.fn(async (_message: string, _signature: string, _token?: string, _pass?: string) => over.request ?? queued),
   } satisfies FaucetClient;
   return client;
 }
@@ -34,10 +51,11 @@ async function open(client: FaucetClient, coin: { symbol: string; decimals: numb
   render(<MemoryRouter><FaucetPage client={client} coin={coin} pollMs={FAST} /></MemoryRouter>);
   return user;
 }
-const ask = async (user: ReturnType<typeof userEvent.setup>, address = ADDRESS) => {
-  await user.type(await screen.findByLabelText("Your address"), address);
-  await user.click(screen.getByRole("button", { name: /Request/ }));
+/** The visitor's wallet is connected, so the page shows the account and the button: pressing it signs and claims. */
+const ask = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(await screen.findByRole("button", { name: /Request/ }));
 };
+const loaded = () => screen.findByRole("heading", { name: "Regular wallet" });
 
 describe("the form", () => {
   it("shows what the faucet gives and how often, with the limits in plain words", async () => {
@@ -45,21 +63,22 @@ describe("the form", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Faucet" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Get test tROME" })).toBeInTheDocument();
     expect(screen.getByText("tROME is this chain's test coin. It has no value.")).toBeInTheDocument();
-    expect(document.querySelector(".lead")).toHaveTextContent("The faucet sends 1 tROME to an address, once a day.");
-    expect(screen.getByLabelText("Your address")).toHaveValue("");
-    expect(screen.getByRole("button", { name: "Request 1 tROME" })).toBeEnabled();
+    expect(document.querySelector(".lead")).toHaveTextContent("The faucet sends 1 tROME to an address you show is yours, once a day.");
+    expect(screen.queryByLabelText("Your address")).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Request 1 tROME" })).toBeEnabled();
     expect(screen.getByText("Blocks are made only while the chain's builder runs.")).toBeInTheDocument();
     const limits = screen.getByRole("heading", { name: "The limits, in plain words" }).closest("section")!;
     expect(limits).toHaveTextContent("Each request sends 1 tROME.");
     expect(limits).toHaveTextContent("One request per address every 24 hours.");
     expect(limits).toHaveTextContent("One request per network address every 10 minutes.");
+    expect(limits).toHaveTextContent("Your wallet signs a message that names the address, once for each request. It shows the address is yours, costs nothing and sends no transaction.");
     expect(limits).toHaveTextContent("At most 5,000 requests an hour for everyone together.");
     expect(limits).toHaveTextContent("The coins count only when the block holding them is final on Canton");
   });
 
   it("adds one line about a Quantum Safe account when the faucet gives it another amount, and none when that is absent or off", async () => {
     const five = "5000000000000000000";
-    const line = "A Quantum Safe account gets 5 tROME instead, once it is made (its first swap on the Swap's Quantum Safe page makes it). The other limits are the same.";
+    const line = "A Quantum Safe account gets 5 tROME instead, once it is made (its first send makes it), and claims on the Swap's Quantum Safe page. The other limits are the same.";
     const limitsOf = () => screen.getByRole("heading", { name: "The limits, in plain words" }).closest("section")!;
     await open(fake({ info: info({ quantum: { on: true, amount: five } }) }));
     await screen.findByRole("heading", { level: 1, name: "Faucet" });
@@ -78,7 +97,7 @@ describe("the form", () => {
   it("says once, with no day, when the faucet gives each address its coins once", async () => {
     await open(fake({ info: info({ oncePerAddress: true, swapUrl: "https://swap.example/" }) }));
     await screen.findByRole("heading", { level: 1, name: "Faucet" });
-    expect(document.querySelector(".lead")).toHaveTextContent("The faucet sends 1 tROME to an address, once.");
+    expect(document.querySelector(".lead")).toHaveTextContent("The faucet sends 1 tROME to an address you show is yours, once.");
     expect(document.querySelector(".lead")).not.toHaveTextContent("once a day");
     const limits = screen.getByRole("heading", { name: "The limits, in plain words" }).closest("section")!;
     expect(limits).toHaveTextContent("One request per address, ever.");
@@ -113,14 +132,32 @@ describe("the form", () => {
     expect((await screen.findByRole("heading", { name: "The faucet" })).closest("section")).toHaveTextContent("12 · all final");
   });
 
-  it("says what a plain transfer costs from the newest block's base fee, and nothing when it is not read", async () => {
-    const client = { ...fake(), baseFee: vi.fn(async () => "67300000") };
-    await open(client);
-    await waitFor(() => expect(document.querySelector(".lead")).toHaveTextContent("a plain transfer costs about 0.0000014 tROME."));
+  it("says what a plain transfer costs: the base fee and the tip, times 21,000 gas, and nothing when the base fee is not read", async () => {
+    const client = { ...fake(), baseFee: vi.fn(async () => "50000000000") };
+    render(<MemoryRouter><FaucetPage client={client} coin={{ symbol: "tROME", decimals: 18 }} tip="50000000000" pollMs={FAST} /></MemoryRouter>);
+    // (50 gwei + 50 gwei) x 21,000 = 0.0021 tROME; the base fee alone would be 0.001.
+    expect(await screen.findByText("At today's fees a plain transfer costs about 0.0021 tROME.")).toBeInTheDocument();
     cleanup();
     await open({ ...fake(), baseFee: vi.fn(async () => null) });
-    await screen.findByLabelText("Your address");
-    expect(document.querySelector(".lead")).not.toHaveTextContent("costs about");
+    await loaded();
+    expect(document.body).not.toHaveTextContent("costs about");
+    cleanup();
+    // With no tip given (a server that does not say it), the fee is the base fee's.
+    await open({ ...fake(), baseFee: vi.fn(async () => "50000000000") });
+    expect(await screen.findByText("At today's fees a plain transfer costs about 0.001 tROME.")).toBeInTheDocument();
+  });
+
+  it("says what a transfer to a Quantum Safe account costs, with the gas the explorer estimated, and leaves the number out when it has none", async () => {
+    const five = "5000000000000000000";
+    const withTip = (i: FaucetInfo) => <MemoryRouter><FaucetPage client={{ ...fake({ info: i }), baseFee: vi.fn(async () => "50000000000") }} coin={{ symbol: "tROME", decimals: 18 }} tip="50000000000" pollMs={FAST} /></MemoryRouter>;
+    render(withTip(info({ quantum: { on: true, amount: five, url: "https://swap.example/quantum-safe", transferGas: "30000" } })));
+    // (50 gwei + 50 gwei) x 30,000 = 0.003 tROME, and the plain line is still 21,000 gas's.
+    expect(await screen.findByText("At today's fees a transfer to a Quantum Safe account costs about 0.003 tROME.")).toBeInTheDocument();
+    expect(screen.getByText("At today's fees a plain transfer costs about 0.0021 tROME.")).toBeInTheDocument();
+    cleanup();
+    render(withTip(info({ quantum: { on: true, amount: five, url: "https://swap.example/quantum-safe", transferGas: null } })));
+    await screen.findByText("At today's fees a plain transfer costs about 0.0021 tROME.");
+    expect(document.body).not.toHaveTextContent("a transfer to a Quantum Safe account costs");
   });
 
   it("says it is looking while the faucet's information is on its way", async () => {
@@ -128,20 +165,100 @@ describe("the form", () => {
     client.info.mockReturnValue(new Promise(() => {}));
     await open(client);
     expect(screen.getByText("Looking up the faucet…")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Your address")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Regular wallet" })).not.toBeInTheDocument();
   });
 
   it("follows the coin's name and amount from the server, not from fixed text", async () => {
     await open(fake({ info: info({ amount: "500000000000000000", perAddressSeconds: 3600 }) }), { symbol: "TST", decimals: 18 });
     expect(await screen.findByRole("button", { name: "Request 0.5 TST" })).toBeInTheDocument();
-    expect(document.querySelector(".lead")).toHaveTextContent("sends 0.5 TST to an address, once every 1 hour.");
+    expect(document.querySelector(".lead")).toHaveTextContent("sends 0.5 TST to an address you show is yours, once every 1 hour.");
     expect(screen.getByRole("heading", { name: "The limits, in plain words" }).closest("section")).toHaveTextContent("One request per address every 1 hour.");
   });
 
   it("explains itself when the faucet's information cannot be read", async () => {
     await open(fake({ info: new Error("The explorer cannot read the chain.") }));
     expect(await screen.findByRole("alert")).toHaveTextContent("The explorer cannot read the chain.");
-    expect(screen.queryByLabelText("Your address")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Regular wallet" })).not.toBeInTheDocument();
+  });
+});
+
+describe("the two ways to ask", () => {
+  const five = "5000000000000000000";
+  const quantum = { on: true, amount: five, url: "https://swap.example/quantum-safe", transferGas: "21202" };
+  const section = (name: string) => screen.getByRole("heading", { name }).closest("section")!;
+
+  it("are two sections with their own titles: a regular wallet with the faucet's amount, and a Quantum Safe account with its own amount and a link to the Swap's page", async () => {
+    await open(fake({ info: info({ quantum }) }));
+    await loaded();
+    const headings = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
+    expect(headings).toEqual(["Regular wallet", "Quantum Safe account"]);
+    expect(await within(section("Regular wallet")).findByRole("button", { name: "Request 1 tROME" })).toBeEnabled();
+    expect(section("Regular wallet")).toHaveTextContent("Connect a wallet such as MetaMask. It signs a message that names your address, which shows the address is yours. Signing costs nothing and sends no transaction.");
+    const q = section("Quantum Safe account");
+    expect(q).toHaveTextContent("A Quantum Safe account gets 5 tROME.");
+    expect(q).toHaveTextContent("Its claim is made on the Swap's Quantum Safe page, where the account's key is: the account signs the faucet's message there with its own post-quantum key.");
+    expect(q).toHaveTextContent("The account must be made already. Its first send makes it, so fund that first send with coins from a regular wallet.");
+    expect(within(q).getByRole("link", { name: "Open the Quantum Safe page" })).toHaveAttribute("href", "https://swap.example/quantum-safe");
+    expect(within(q).queryByRole("button")).toBeNull();
+  });
+
+  it("has no Quantum Safe section when the faucet gives no quantum amount or it is off, and no typed address field in either case", async () => {
+    for (const q of [undefined, { ...quantum, on: false }]) {
+      await open(fake({ info: info(q ? { quantum: q } : {}) }));
+      await loaded();
+      expect(screen.queryByRole("heading", { name: "Quantum Safe account" })).toBeNull();
+      expect(screen.queryByRole("textbox")).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("leaves the link out when the explorer gives none, and still says where the claim is made", async () => {
+    await open(fake({ info: info({ quantum: { ...quantum, url: null } }) }));
+    await loaded();
+    expect(section("Quantum Safe account")).toHaveTextContent("Its claim is made on the Swap's Quantum Safe page");
+    expect(within(section("Quantum Safe account")).queryByRole("link")).toBeNull();
+  });
+});
+
+describe("the wallet", () => {
+  it("is asked to connect, with a button, when it is in the browser and shows no account yet, and the form is there once it is connected", async () => {
+    const request = wallet(null);
+    const user = await open(fake());
+    await loaded();
+    expect(screen.queryByRole("button", { name: /Request/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Connect wallet" }));
+    expect(await screen.findByRole("button", { name: "Request 1 tROME" })).toBeEnabled();
+    expect(screen.getByText("Connected:").closest("p")).toHaveTextContent("Connected: 0x5a04…56f0");
+    expect(request).toHaveBeenCalledWith({ method: "eth_requestAccounts" });
+  });
+
+  it("says no wallet was found, with no button to connect, when the browser has none", async () => {
+    delete (window as { ethereum?: unknown }).ethereum;
+    await open(fake());
+    await loaded();
+    expect(document.body).toHaveTextContent("No wallet was found in this browser.");
+    expect(screen.queryByRole("button", { name: "Connect wallet" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Request/ })).toBeNull();
+  });
+
+  it("shows the wallet's own words when it refuses to connect", async () => {
+    const request = wallet(null);
+    request.mockImplementation(async ({ method }: { method: string }) => { if (method === "eth_requestAccounts") throw Object.assign(new Error("no"), { code: 4001 }); return []; });
+    const user = await open(fake());
+    await loaded();
+    await user.click(screen.getByRole("button", { name: "Connect wallet" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("You declined it in your wallet.");
+  });
+
+  it("signs the message the faucet made for the connected account with personal_sign, as hex, and claims with that signature", async () => {
+    const request = wallet();
+    const client = fake();
+    const user = await open(client);
+    await ask(user);
+    await screen.findByRole("status");
+    const hex = "0x" + Buffer.from(MESSAGE, "utf8").toString("hex");
+    expect(request).toHaveBeenCalledWith({ method: "personal_sign", params: [hex, ADDRESS] });
+    expect(client.claim).toHaveBeenCalledExactlyOnceWith(MESSAGE, SIGNATURE, undefined);
   });
 });
 
@@ -150,7 +267,7 @@ describe("when the faucet is off", () => {
     await open(fake({ info: info({ on: false, address: null, balance: null }) }));
     const alert = await screen.findByText("The faucet is off.");
     expect(alert.closest(".alert")).toHaveTextContent("It runs only when the explorer is given the faucet's key.");
-    expect(screen.queryByLabelText("Your address")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Regular wallet" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Request/ })).not.toBeInTheDocument();
     expect(screen.queryByText(/holds/)).not.toBeInTheDocument();
   });
@@ -160,8 +277,9 @@ describe("a request that is taken", () => {
   it("sends the address typed, and says the request is taken and where it stands in line", async () => {
     const client = fake();
     const user = await open(client);
-    await ask(user, `  ${ADDRESS}  `);
-    expect(client.request).toHaveBeenCalledExactlyOnceWith(ADDRESS, undefined);
+    await ask(user);
+    expect(client.challenge).toHaveBeenCalledExactlyOnceWith(ADDRESS);
+    expect(client.claim).toHaveBeenCalledExactlyOnceWith(MESSAGE, SIGNATURE, undefined);
     expect(await screen.findByRole("status")).toHaveTextContent("You are number 3 in line.");
   });
 
@@ -245,12 +363,13 @@ describe("a request that is taken", () => {
     expect(client.ticket).toHaveBeenCalledOnce();
   });
 
-  it("does not offer the same address again until the address is changed", async () => {
+  it("does not offer the same address again until the wallet's account is changed", async () => {
     const user = await open(fake());
     await ask(user);
     await screen.findByRole("status");
     expect(screen.getByRole("button", { name: /Request/ })).toBeDisabled();
-    await user.type(screen.getByLabelText("Your address"), "0");
+    const changed = (window as unknown as { ethereum: { on: ReturnType<typeof vi.fn> } }).ethereum.on.mock.calls.find(([event]) => event === "accountsChanged")![1] as (a: string[]) => void;
+    act(() => changed(["0x" + "6b".repeat(20)]));
     expect(screen.getByRole("button", { name: /Request/ })).toBeEnabled();
   });
 
@@ -265,8 +384,9 @@ describe("a request that is taken", () => {
   it("sends from the keyboard too", async () => {
     const client = fake();
     const user = await open(client);
-    await user.type(await screen.findByLabelText("Your address"), `${ADDRESS}{Enter}`);
-    expect(client.request).toHaveBeenCalledOnce();
+    (await screen.findByRole("button", { name: /Request/ })).focus();
+    await user.keyboard("{Enter}");
+    expect(client.claim).toHaveBeenCalledOnce();
   });
 });
 
@@ -279,7 +399,7 @@ describe("a request on its way", () => {
     const button = screen.getByRole("button", { name: "Sending…" });
     expect(button).toBeDisabled();
     await user.click(button);
-    expect(client.request).toHaveBeenCalledOnce();
+    expect(client.claim).toHaveBeenCalledOnce();
     finish(queued);
     expect(await screen.findByRole("status")).toHaveTextContent("You are number 3 in line.");
   });
@@ -290,14 +410,14 @@ describe("the human check", () => {
 
   it("is not on the page when the faucet does not ask for it", async () => {
     await open(fake());
-    await screen.findByLabelText("Your address");
+    await loaded();
     expect(document.querySelector(".human-check")).toBeNull();
   });
 
   it("loads the faucet's script once, puts its widget in the form with the faucet's key, and sends the token it produced", async () => {
     const client = fake({ info: info({ captcha }) });
     const user = await open(client);
-    await screen.findByLabelText("Your address");
+    await loaded();
     // The page runs the script in an effect, which can come a moment after the form is on the screen.
     await waitFor(() => expect(document.querySelectorAll(`script[src="${captcha.scriptUrl}"]`)).toHaveLength(1));
     const widget = document.querySelector(".human-check")!;
@@ -306,13 +426,13 @@ describe("the human check", () => {
     const field = Object.assign(document.createElement("input"), { name: "some-response", value: "token-9" });
     widget.appendChild(field);
     await ask(user);
-    expect(client.request).toHaveBeenCalledExactlyOnceWith(ADDRESS, "token-9");
+    expect(client.claim).toHaveBeenCalledExactlyOnceWith(MESSAGE, SIGNATURE, "token-9");
   });
 
   it("draws the widget again when the page is left and come back to, and after a request has used the token", async () => {
     const client = fake({ info: info({ captcha }) });
     const first = render(<MemoryRouter><FaucetPage client={client} coin={{ symbol: "tROME", decimals: 18 }} pollMs={FAST} /></MemoryRouter>);
-    await screen.findByLabelText("Your address");
+    await loaded();
     const scripts = () => Array.from(document.scripts).filter((s) => s.getAttribute("src") === captcha.scriptUrl);
     await waitFor(() => expect(scripts()).toHaveLength(1));
     const firstScript = scripts()[0];
@@ -320,7 +440,7 @@ describe("the human check", () => {
     // Leaving the page and coming back runs the script again, into the new form.
     first.unmount();
     const user = await open(client);
-    await screen.findByLabelText("Your address");
+    await loaded();
     // The script is run again in an effect after the form is drawn, so the new script is waited for, not read at once.
     await waitFor(() => { expect(scripts()).toHaveLength(1); expect(scripts()[0]).not.toBe(firstScript); });
     // A request uses up the token: the widget is a new one, and the script runs again to draw it.
@@ -347,28 +467,28 @@ describe("the page pass", () => {
   it("is given to the widget as its cData, and sent with the claim", async () => {
     const client = fake({ info: info({ captcha, pagePass: "visit-1" }) });
     const user = await open(client);
-    await screen.findByLabelText("Your address");
+    await loaded();
     expect(widgetData()).toBe("visit-1");
     token("token-9");
     await ask(user);
-    expect(client.request).toHaveBeenCalledExactlyOnceWith(ADDRESS, "token-9", "visit-1");
+    expect(client.claim).toHaveBeenCalledExactlyOnceWith(MESSAGE, SIGNATURE, "token-9", "visit-1");
   });
 
   it("is not on the widget, and not sent, when the faucet gives none", async () => {
     const client = fake({ info: info({ captcha }) });
     const user = await open(client);
-    await screen.findByLabelText("Your address");
+    await loaded();
     expect(widgetData()).toBeNull();
     token("token-9");
     await ask(user);
-    expect(client.request).toHaveBeenCalledExactlyOnceWith(ADDRESS, "token-9");
+    expect(client.claim).toHaveBeenCalledExactlyOnceWith(MESSAGE, SIGNATURE, "token-9");
   });
 
   it("is read again after a claim, whatever the answer, and the widget is drawn again with the new one", async () => {
     const client = fake({ info: info({ captcha, pagePass: "visit-1" }), request: { kind: "captcha", message: "Open the faucet page and try again." } });
     client.info.mockResolvedValueOnce(info({ captcha, pagePass: "visit-1" })).mockResolvedValueOnce(info({ captcha, pagePass: "visit-2" }));
     const user = await open(client);
-    await screen.findByLabelText("Your address");
+    await loaded();
     expect(widgetData()).toBe("visit-1");
     token("token-1");
     await ask(user);
@@ -376,14 +496,14 @@ describe("the page pass", () => {
     await waitFor(() => expect(widgetData()).toBe("visit-2"));
     token("token-2");
     await user.click(screen.getByRole("button", { name: /Request/ }));
-    await waitFor(() => expect(client.request).toHaveBeenLastCalledWith(ADDRESS, "token-2", "visit-2"));
+    await waitFor(() => expect(client.claim).toHaveBeenLastCalledWith(MESSAGE, SIGNATURE, "token-2", "visit-2"));
   });
 
   it("is not changed by the page's own reading of the faucet when a request ends, because the widget keeps the one it was drawn with", async () => {
     const client = fake({ info: info({ captcha, pagePass: "visit-1" }), tickets: [view({ status: "final", position: null, hash: HASH, block: 7 })] });
     client.info.mockResolvedValueOnce(info({ captcha, pagePass: "visit-1" })).mockResolvedValueOnce(info({ captcha, pagePass: "visit-2" })).mockResolvedValue(info({ captcha, pagePass: "visit-3" }));
     const user = await open(client);
-    await screen.findByLabelText("Your address");
+    await loaded();
     token("token-1");
     await ask(user);
     await waitFor(() => expect(client.info.mock.calls.length).toBeGreaterThanOrEqual(3));
@@ -449,7 +569,7 @@ describe("the faucet turns a request away", () => {
     expect(await screen.findByRole("link", { name: /IP Geolocation by DB-IP/ })).toHaveAttribute("href", "https://db-ip.com");
     cleanup();
     await open(fake({ info: info({ networkLimits: false }) }));
-    await screen.findByLabelText("Your address");
+    await loaded();
     expect(screen.queryByText(/DB-IP/)).toBeNull();
   });
 
@@ -469,13 +589,22 @@ describe("the faucet turns a request away", () => {
 });
 
 describe("a request that fails", () => {
-  it("catches something that is not an address before asking the server", async () => {
+  it("claims nothing, and says so in the wallet's words, when the visitor declines to sign", async () => {
+    wallet(ADDRESS, { sign: async () => { throw Object.assign(new Error("User rejected the request."), { code: 4001 }); } });
     const client = fake();
     const user = await open(client);
-    await ask(user, "0x5b2e91c");
-    expect(await screen.findByRole("alert")).toHaveTextContent("That is not an address. An address is 0x and 40 hex digits.");
-    expect(client.request).not.toHaveBeenCalled();
-    expect(screen.getByLabelText("Your address")).toHaveAttribute("aria-invalid", "true");
+    await ask(user);
+    expect(await screen.findByRole("alert")).toHaveTextContent("You declined it in your wallet.");
+    expect(client.claim).not.toHaveBeenCalled();
+  });
+
+  it("claims nothing, and shows the faucet's words, when the faucet gives no message to sign", async () => {
+    const client = fake();
+    client.challenge.mockResolvedValueOnce({ kind: "problem", message: "The faucet is off." });
+    const user = await open(client);
+    await ask(user);
+    expect(await screen.findByRole("alert")).toHaveTextContent("The faucet is off.");
+    expect(client.claim).not.toHaveBeenCalled();
   });
 
   it("shows the server's own words for an empty faucet or an unreachable chain", async () => {
@@ -486,7 +615,7 @@ describe("a request that fails", () => {
 
   it("clears the last answer when a new request starts", async () => {
     const client = fake();
-    client.request.mockResolvedValueOnce({ kind: "problem", message: "The faucet is empty." });
+    client.claim.mockResolvedValueOnce({ kind: "problem", message: "The faucet is empty." });
     const user = await open(client);
     await ask(user);
     await screen.findByRole("alert");

@@ -150,6 +150,20 @@ describe("the REST routes' limit: 20 a second, bursts of 60", () => {
     expect((await at("/api/faucet/ticket/abc")).status).toBe(200);
   });
 
+  it("counts the faucet's challenge in the REST rate, which bounds the proofs a client can ask for, and gives the refusal the faucet's CORS header", async () => {
+    await start();
+    for (let i = 0; i < 60; i++) expect((await at("/api/faucet/challenge?address=0x1&kind=regular")).status).toBe(200);
+    const before = calls.length;
+    const over = await at("/api/faucet/challenge?address=0x1&kind=regular");
+    expect(over.status).toBe(429);
+    expect(over.headers.get("access-control-allow-origin")).toBe("*");
+    expect(calls).toHaveLength(before);
+    // An OPTIONS on a faucet route is answered without the API and without the rate; on any other route it is not.
+    expect((await at("/api/faucet", { method: "OPTIONS" })).status).toBe(204);
+    expect((await at("/api/status", { method: "OPTIONS" })).status).toBe(429);
+    expect(calls).toHaveLength(before);
+  });
+
   it("tells clients apart by the trusted header when there is one, the last address in it, and ignores the header when none is named", async () => {
     await start("x-real-ip");
     const as = (ip: string) => ({ headers: { "x-real-ip": `10.9.9.9, ${ip}` } });

@@ -37,6 +37,8 @@ export const FIELDS = {
   /** What the faucet shows about itself, and what it answers a request with. */
   faucetInfo: ["on", "address", "balance", "balanceBlock", "amount", "perAddressSeconds", "oncePerAddress", "networkLimits", "swapUrl", "perIpSeconds", "maxPerHour", "queue", "batch", "sentToday", "finalToday", "beingProven", "captcha", "builder", "quantum"],
   faucetCaptcha: ["siteKey", "scriptUrl", "widgetClass", "action"],
+  /** The message a person signs to claim from the faucet. */
+  faucetChallenge: ["message"],
   /** What a request is answered with: a ticket, and its place in line. */
   faucetQueued: ["ticket", "position", "to", "amount"],
   /** Where a ticket is. */

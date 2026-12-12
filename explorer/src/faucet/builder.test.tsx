@@ -3,17 +3,33 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BuilderGrant, builderStartPath, builderWords, formatDays, readBuilderResult } from "./builder.tsx";
 import { FaucetPage } from "./FaucetPage.tsx";
-import type { FaucetClient, FaucetInfo, Ticket, TicketResult } from "./faucet-client.ts";
+import type { ChallengeResult, FaucetClient, FaucetInfo, Ticket, TicketResult } from "./faucet-client.ts";
 
-afterEach(cleanup);
+const assign = vi.fn();
+afterEach(() => { cleanup(); delete (window as { ethereum?: unknown }).ethereum; vi.unstubAllGlobals(); assign.mockReset(); });
+beforeEach(() => { vi.stubGlobal("location", { assign, origin: "http://localhost" }); });
 
 const ONE = "1000000000000000000", HUNDRED = (100n * 10n ** 18n).toString();
 const FAUCET = "0xcd56aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaac6b3";
 const ADDRESS = "0x5A04de5c5ebd085f5e3b3ec791ab5cdc8e2b56f0";
 const TICKET = "ab".repeat(12);
+const MESSAGE = "Claim test coin from the faucet\nAddress: " + ADDRESS.toLowerCase() + "\nKind: regular\nChain ID: 770101\nNonce: abc&def=1";
+const SIGNATURE = "0x" + "5e".repeat(65);
+
+/** The visitor's wallet (EIP-1193), showing the account to the site when `account` is given, and signing what it is asked to. */
+function wallet(account: string | null = ADDRESS.toLowerCase(), sign: () => Promise<unknown> = async () => SIGNATURE) {
+  const request = vi.fn(async ({ method }: { method: string; params?: unknown[] }) => {
+    if (method === "eth_accounts") return account ? [account] : [];
+    if (method === "eth_chainId") return "0x" + (770101).toString(16);
+    if (method === "personal_sign") return sign();
+    throw new Error(`the fake wallet was asked for ${method}`);
+  });
+  (window as { ethereum?: unknown }).ethereum = { request, on: vi.fn(), removeListener: vi.fn() };
+  return request;
+}
 const coin = { symbol: "tROME", decimals: 18 };
 const builder = { on: true, amount: HUNDRED, perAccountSeconds: 604800, minAccountAgeDays: 30, maxPerDay: 200 };
 const info = (over: Partial<FaucetInfo> = {}): FaucetInfo => ({ on: true, address: FAUCET, balance: "999997000000000000000000", amount: ONE, perAddressSeconds: 86400, perIpSeconds: 600, maxPerHour: 5000, queue: 0, captcha: null, builder, ...over });
@@ -22,7 +38,8 @@ const view = (over: Partial<Ticket> = {}): TicketResult => ({ kind: "ticket", ti
 function client(i: FaucetInfo = info(), tickets: TicketResult[] = [view()]) {
   return {
     info: vi.fn(async () => i),
-    request: vi.fn(async () => ({ kind: "problem", message: "no" }) as never),
+    challenge: vi.fn(async (_address: string): Promise<ChallengeResult> => ({ kind: "message", message: MESSAGE })),
+    claim: vi.fn(async () => ({ kind: "problem", message: "no" }) as never),
     ticket: vi.fn(async (_id: string) => tickets[0]!),
   } satisfies FaucetClient;
 }
@@ -31,59 +48,99 @@ function open(c: FaucetClient, at = "/faucet") {
 }
 
 describe("the offer", () => {
-  it("is 'Building on Ostia? Get 100 tROME.' and a Sign in with GitHub button with GitHub's mark, linking to the start path for the address", () => {
-    render(<BuilderGrant info={info()} address={ADDRESS} coin={coin} />);
+  it("is 'Building on Ostia? Get 100 tROME.' and a Sign in with GitHub button with GitHub's mark, on for a connected wallet", () => {
+    render(<BuilderGrant info={info()} client={client()} account={ADDRESS.toLowerCase()} coin={coin} />);
     expect(document.querySelector(".builder-grant")).toHaveTextContent("Building on Ostia? Get 100 tROME.");
-    const link = screen.getByRole("link", { name: "Sign in with GitHub" });
-    expect(link).toHaveAttribute("href", `/api/faucet/github/start?address=${ADDRESS.toLowerCase()}`);
-    expect(link).toHaveClass("gh-btn");
-    const mark = link.querySelector("svg.gh-mark");
+    const button = screen.getByRole("button", { name: "Sign in with GitHub" });
+    expect(button).toBeEnabled();
+    expect(button).toHaveClass("gh-btn");
+    const mark = button.querySelector("svg.gh-mark");
     expect(mark).not.toBeNull();
     expect(mark).toHaveAttribute("aria-hidden", "true");
     expect(mark!.querySelector("path")!.getAttribute("d")).toMatch(/^M8 0c4\.42 0 8 3\.58 8 8/);
-    expect(link.querySelector("img")).toBeNull();
-    expect(link).not.toHaveAttribute("target");
-    expect(screen.queryByText("Enter your address first.")).toBeNull();
+    expect(button.querySelector("img")).toBeNull();
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(screen.queryByText("Connect your wallet first.")).toBeNull();
   });
 
   it("is nothing when it is off, absent, or the info is not read yet", () => {
     for (const i of [info({ builder: { ...builder, on: false } }), info({ builder: undefined }), info({ builder: { ...builder, amount: null } }), null]) {
-      const { container } = render(<BuilderGrant info={i} address={ADDRESS} coin={coin} />);
+      const { container } = render(<BuilderGrant info={i} client={client()} account={ADDRESS} coin={coin} />);
       expect(container).toBeEmptyDOMElement();
     }
   });
 
-  it("waits for an address: the button is off until it is a whole address, and it says so", () => {
-    for (const a of [null, "", "0x12", "hello"]) {
-      const { unmount } = render(<BuilderGrant info={info()} address={a} coin={coin} />);
-      expect(screen.queryByRole("link")).toBeNull();
-      const off = screen.getByRole("button", { name: "Sign in with GitHub" });
-      expect(off).toBeDisabled();
-      expect(off.querySelector("svg.gh-mark")).not.toBeNull();
-      expect(off).toHaveAccessibleDescription("Enter your address first.");
-      expect(document.querySelector(".builder-grant")).toHaveTextContent("Enter your address first.");
-      unmount();
-    }
+  it("waits for a wallet: the button is off until one is connected, and it says so", () => {
+    const { unmount } = render(<BuilderGrant info={info()} client={client()} account={null} coin={coin} />);
+    const off = screen.getByRole("button", { name: "Sign in with GitHub" });
+    expect(off).toBeDisabled();
+    expect(off.querySelector("svg.gh-mark")).not.toBeNull();
+    expect(off).toHaveAccessibleDescription("Connect your wallet first.");
+    expect(document.querySelector(".builder-grant")).toHaveTextContent("Connect your wallet first.");
+    unmount();
   });
 
-  it("is on the Faucet page under the form, follows the typed address, and is gone when the grant is off", async () => {
+  it("asks the wallet to sign the faucet's message for the account when pressed, and sends the browser to the start path with the message and the signature", async () => {
     const user = userEvent.setup();
+    const request = wallet();
+    const c = client();
+    render(<BuilderGrant info={info()} client={c} account={ADDRESS.toLowerCase()} coin={coin} />);
+    await user.click(screen.getByRole("button", { name: "Sign in with GitHub" }));
+    await waitFor(() => expect(assign).toHaveBeenCalledOnce());
+    expect(c.challenge).toHaveBeenCalledExactlyOnceWith(ADDRESS.toLowerCase());
+    expect(request).toHaveBeenCalledWith({ method: "personal_sign", params: ["0x" + Buffer.from(MESSAGE, "utf8").toString("hex"), ADDRESS.toLowerCase()] });
+    expect(assign).toHaveBeenCalledWith(builderStartPath(MESSAGE, SIGNATURE));
+    // The message holds characters that end a query's value; they are encoded, and the path reads back as the same two values.
+    const back = new URL(builderStartPath(MESSAGE, SIGNATURE), "https://x");
+    expect(back.pathname).toBe("/api/faucet/github/start");
+    expect(back.searchParams.get("message")).toBe(MESSAGE);
+    expect(back.searchParams.get("signature")).toBe(SIGNATURE);
+  });
+
+  it("goes nowhere, and says why, when the visitor declines to sign, when the faucet gives no message, and when there is no wallet", async () => {
+    const user = userEvent.setup();
+    wallet(ADDRESS.toLowerCase(), async () => { throw Object.assign(new Error("no"), { code: 4001 }); });
+    render(<BuilderGrant info={info()} client={client()} account={ADDRESS.toLowerCase()} coin={coin} />);
+    await user.click(screen.getByRole("button", { name: "Sign in with GitHub" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("You declined it in your wallet.");
+    expect(screen.getByRole("button", { name: "Sign in with GitHub" })).toBeEnabled();
+    cleanup();
+    const c = client();
+    c.challenge.mockResolvedValueOnce({ kind: "problem", message: "The faucet is off." });
+    render(<BuilderGrant info={info()} client={c} account={ADDRESS.toLowerCase()} coin={coin} />);
+    await user.click(screen.getByRole("button", { name: "Sign in with GitHub" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("The faucet is off.");
+    cleanup();
+    delete (window as { ethereum?: unknown }).ethereum;
+    render(<BuilderGrant info={info()} client={client()} account={ADDRESS.toLowerCase()} coin={coin} />);
+    await user.click(screen.getByRole("button", { name: "Sign in with GitHub" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("No wallet was found in this browser.");
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it("is on the Faucet page under the regular wallet's form, off until a wallet is connected, and gone when the grant is off", async () => {
+    const user = userEvent.setup();
+    wallet(null);
     open(client());
     expect(await screen.findByText(/Building on Ostia\?/)).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Sign in with GitHub" })).toBeNull();
     expect(screen.getByRole("button", { name: "Sign in with GitHub" })).toBeDisabled();
-    await user.type(screen.getByLabelText("Your address"), ADDRESS);
-    expect(screen.getByRole("link", { name: "Sign in with GitHub" })).toHaveAttribute("href", builderStartPath(ADDRESS));
+    expect(screen.getByText("Connect your wallet first.")).toBeInTheDocument();
+    cleanup();
+    wallet();
+    open(client());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Sign in with GitHub" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Sign in with GitHub" }));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith(builderStartPath(MESSAGE, SIGNATURE)));
     cleanup();
     open(client(info({ builder: { ...builder, on: false } })));
-    await screen.findByLabelText("Your address");
+    await screen.findByRole("heading", { name: "Regular wallet" });
     expect(screen.queryByText(/Building on Ostia\?/)).toBeNull();
   });
 
   it("says the grant's rule among the limits, only when it is on", async () => {
     open(client());
     const limits = (await screen.findByRole("heading", { name: "The limits, in plain words" })).closest("section")!;
-    expect(limits).toHaveTextContent("With a GitHub sign-in, an account at least 30 days old gets 100 tROME once every 7 days, for each account and for each address, and at most 200 a day for everyone together.");
+    expect(limits).toHaveTextContent("With your wallet connected and a GitHub sign-in, an account at least 30 days old gets 100 tROME once every 7 days, for each account and for each address, and at most 200 a day for everyone together.");
     expect(limits).toHaveTextContent("kept as a hash, never by name");
     cleanup();
     open(client(info({ builder: undefined })));
@@ -104,7 +161,8 @@ describe("the page after GitHub sends the person back", () => {
   });
 
   it.each([
-    ["young&days=30", "That GitHub account is less than 30 days old, so it does not get a builder grant."],
+    ["young&days=30", "That GitHub account is less than 30 days old, so it does not get a builder grant. The regular wallet claim above needs no GitHub account."],
+    ["signature", "The sign-in needs your wallet's signature first, so nothing was sent. Connect your wallet on this page, then press Sign in with GitHub."],
     ["account&wait=86400", "This GitHub account was given a builder grant in the last 7 days. Try again in 24 h."],
     ["account&wait=604100", "This GitHub account was given a builder grant in the last 7 days. Try again in 7 days."],
     ["address&wait=3600", "This address was given a builder grant in the last 7 days. Try again in 1 h."],
@@ -130,7 +188,7 @@ describe("the page after GitHub sends the person back", () => {
 
   it("shows nothing for a result it does not know, or a ticket that is not one", async () => {
     open(client(), `/faucet?builder=<script>&ticket=zz`);
-    await screen.findByLabelText("Your address");
+    await screen.findByRole("heading", { name: "Regular wallet" });
     expect(document.querySelector(".alert")).toBeNull();
     cleanup();
     open(client(), "/faucet?builder=queued&ticket=nonsense");

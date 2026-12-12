@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createFaucetClient } from "./faucet-client.ts";
 
 const ADDRESS = "0x5a04de5c5ebd085f5e3b3ec791ab5cdc8e2b56f0";
+const MESSAGE = "Claim test coin from the faucet\nAddress: " + ADDRESS, SIGNATURE = "0x" + "5e".repeat(65);
 const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
 
@@ -40,74 +41,88 @@ describe("info and the page pass", () => {
   });
 });
 
-describe("request", () => {
-  it("posts the address as JSON and reads the ticket and the place in line", async () => {
+describe("claim", () => {
+  it("posts the message and its signature as JSON and reads the ticket and the place in line", async () => {
     const { faucet, calls } = client(() => json(202, { ticket: "ab12", position: 7, to: ADDRESS, amount: "1000000000000000000" }));
-    expect(await faucet.request(ADDRESS)).toEqual({ kind: "queued", ticket: "ab12", position: 7, to: ADDRESS, amount: "1000000000000000000" });
+    expect(await faucet.claim(MESSAGE, SIGNATURE)).toEqual({ kind: "queued", ticket: "ab12", position: 7, to: ADDRESS, amount: "1000000000000000000" });
     expect(calls[0]?.url).toBe("/api/faucet");
     expect(calls[0]?.init?.method).toBe("POST");
-    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ address: ADDRESS });
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ message: MESSAGE, signature: SIGNATURE });
   });
-  it("sends the human check's token with the address when there is one", async () => {
+  it("sends the human check's token with the signed message when there is one", async () => {
     const { faucet, calls } = client(() => json(202, { ticket: "ab12", position: 1, to: ADDRESS, amount: "1" }));
-    await faucet.request(ADDRESS, "tok");
-    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ address: ADDRESS, captcha: "tok" });
+    await faucet.claim(MESSAGE, SIGNATURE, "tok");
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ message: MESSAGE, signature: SIGNATURE, captcha: "tok" });
   });
   it("sends the page pass with the token, and not at all when there is none", async () => {
     const { faucet, calls } = client(() => json(202, { ticket: "ab12", position: 1, to: ADDRESS, amount: "1" }));
-    await faucet.request(ADDRESS, "tok", "visit-1");
-    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ address: ADDRESS, captcha: "tok", pagePass: "visit-1" });
-    await faucet.request(ADDRESS, "tok");
-    expect(JSON.parse(String(calls[1]?.init?.body))).toEqual({ address: ADDRESS, captcha: "tok" });
+    await faucet.claim(MESSAGE, SIGNATURE, "tok", "visit-1");
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ message: MESSAGE, signature: SIGNATURE, captcha: "tok", pagePass: "visit-1" });
+    await faucet.claim(MESSAGE, SIGNATURE, "tok");
+    expect(JSON.parse(String(calls[1]?.init?.body))).toEqual({ message: MESSAGE, signature: SIGNATURE, captcha: "tok" });
   });
   it("reads a refusal for the page pass as a refused human check, with the server's words", async () => {
-    expect(await client(() => json(403, { error: "Open the faucet page and try again.", reason: "page-pass" })).faucet.request(ADDRESS, "tok", "p")).toEqual({ kind: "captcha", message: "Open the faucet page and try again." });
+    expect(await client(() => json(403, { error: "Open the faucet page and try again.", reason: "page-pass" })).faucet.claim(MESSAGE, SIGNATURE, "tok", "p")).toEqual({ kind: "captcha", message: "Open the faucet page and try again." });
   });
   it("tells each limit apart, keeps the server's words, and reads the wait from Retry-After", async () => {
     for (const which of ["address", "ip", "hour", "checks"] as const) {
       const { faucet } = client(() => json(429, { error: `words ${which}`, reason: which }, { "Retry-After": "85000" }));
-      expect(await faucet.request(ADDRESS)).toEqual({ kind: "limit", which, waitSeconds: 85000, message: `words ${which}` });
+      expect(await faucet.claim(MESSAGE, SIGNATURE)).toEqual({ kind: "limit", which, waitSeconds: 85000, message: `words ${which}` });
     }
   });
   it("copes with a 429 that has no usable wait or no reason", async () => {
-    expect(await client(() => json(429, { error: "x", reason: "address" }, { "Retry-After": "soon" })).faucet.request(ADDRESS)).toMatchObject({ kind: "limit", waitSeconds: null });
-    expect(await client(() => json(429, { error: "x" })).faucet.request(ADDRESS)).toMatchObject({ kind: "limit", which: "hour" });
-    expect(await client(() => json(429, { error: "x", reason: "net" })).faucet.request(ADDRESS)).toMatchObject({ kind: "limit", which: "ip" });
+    expect(await client(() => json(429, { error: "x", reason: "address" }, { "Retry-After": "soon" })).faucet.claim(MESSAGE, SIGNATURE)).toMatchObject({ kind: "limit", waitSeconds: null });
+    expect(await client(() => json(429, { error: "x" })).faucet.claim(MESSAGE, SIGNATURE)).toMatchObject({ kind: "limit", which: "hour" });
+    expect(await client(() => json(429, { error: "x", reason: "net" })).faucet.claim(MESSAGE, SIGNATURE)).toMatchObject({ kind: "limit", which: "ip" });
   });
   it("reads a once refusal as its own kind, with the Swap link and no wait, even when a Retry-After comes with it", async () => {
     const words = "This address already got its tROME from the faucet. Get more on the Swap.";
-    expect(await client(() => json(429, { error: words, reason: "once", swapUrl: "https://swap.example/" })).faucet.request(ADDRESS)).toEqual({ kind: "once", message: words, swapUrl: "https://swap.example/" });
-    expect(await client(() => json(429, { error: words, reason: "once" })).faucet.request(ADDRESS)).toEqual({ kind: "once", message: words, swapUrl: null });
-    expect(await client(() => json(429, { error: words, reason: "once", swapUrl: "javascript:alert(1)" }, { "Retry-After": "5" })).faucet.request(ADDRESS)).toEqual({ kind: "once", message: words, swapUrl: null });
+    expect(await client(() => json(429, { error: words, reason: "once", swapUrl: "https://swap.example/" })).faucet.claim(MESSAGE, SIGNATURE)).toEqual({ kind: "once", message: words, swapUrl: "https://swap.example/" });
+    expect(await client(() => json(429, { error: words, reason: "once" })).faucet.claim(MESSAGE, SIGNATURE)).toEqual({ kind: "once", message: words, swapUrl: null });
+    expect(await client(() => json(429, { error: words, reason: "once", swapUrl: "javascript:alert(1)" }, { "Retry-After": "5" })).faucet.claim(MESSAGE, SIGNATURE)).toEqual({ kind: "once", message: words, swapUrl: null });
   });
   it("reads a blocked network as its own kind, keeping the sign-in link only when it is the explorer's own start path, and a network's hour as a limit", async () => {
     const words = "The faucet is not available from your network. Builders can get tROME with GitHub sign-in.";
     const start = `/api/faucet/github/start?address=0x${"ab".repeat(20)}`;
-    expect(await client(() => json(403, { error: words, reason: "network-blocked", signIn: start })).faucet.request(ADDRESS)).toEqual({ kind: "blocked", message: words, signIn: start });
-    expect(await client(() => json(403, { error: "The faucet is not available from your network.", reason: "network-blocked" })).faucet.request(ADDRESS)).toEqual({ kind: "blocked", message: "The faucet is not available from your network.", signIn: null });
+    expect(await client(() => json(403, { error: words, reason: "network-blocked", signIn: start })).faucet.claim(MESSAGE, SIGNATURE)).toEqual({ kind: "blocked", message: words, signIn: start });
+    expect(await client(() => json(403, { error: "The faucet is not available from your network.", reason: "network-blocked" })).faucet.claim(MESSAGE, SIGNATURE)).toEqual({ kind: "blocked", message: "The faucet is not available from your network.", signIn: null });
     for (const signIn of ["https://evil.example/", "//evil.example/api/faucet/github/start?address=0x" + "ab".repeat(20), "javascript:alert(1)", "/api/faucet/github/start?address=0xzz"]) {
-      expect(await client(() => json(403, { error: words, reason: "network-blocked", signIn })).faucet.request(ADDRESS), signIn).toMatchObject({ kind: "blocked", signIn: null });
+      expect(await client(() => json(403, { error: words, reason: "network-blocked", signIn })).faucet.claim(MESSAGE, SIGNATURE), signIn).toMatchObject({ kind: "blocked", signIn: null });
     }
-    expect(await client(() => json(429, { error: "Your network has had its share of the faucet this hour. Try again later.", reason: "network-hour" }, { "Retry-After": "2400" })).faucet.request(ADDRESS)).toMatchObject({ kind: "limit", which: "hour", waitSeconds: 2400 });
+    expect(await client(() => json(429, { error: "Your network has had its share of the faucet this hour. Try again later.", reason: "network-hour" }, { "Retry-After": "2400" })).faucet.claim(MESSAGE, SIGNATURE)).toMatchObject({ kind: "limit", which: "hour", waitSeconds: 2400 });
   });
   it("tells a full line from other 503s, and a failed human check from other 403s", async () => {
-    expect(await client(() => json(503, { error: "full", reason: "queue" }, { "Retry-After": "30" })).faucet.request(ADDRESS)).toEqual({ kind: "full", waitSeconds: 30, message: "full" });
-    expect(await client(() => json(403, { error: "check", reason: "captcha" })).faucet.request(ADDRESS)).toEqual({ kind: "captcha", message: "check" });
-    expect(await client(() => json(503, { error: "The faucet is empty.", reason: "empty" })).faucet.request(ADDRESS)).toEqual({ kind: "problem", message: "The faucet is empty." });
+    expect(await client(() => json(503, { error: "full", reason: "queue" }, { "Retry-After": "30" })).faucet.claim(MESSAGE, SIGNATURE)).toEqual({ kind: "full", waitSeconds: 30, message: "full" });
+    expect(await client(() => json(403, { error: "check", reason: "captcha" })).faucet.claim(MESSAGE, SIGNATURE)).toEqual({ kind: "captcha", message: "check" });
+    expect(await client(() => json(503, { error: "The faucet is empty.", reason: "empty" })).faucet.claim(MESSAGE, SIGNATURE)).toEqual({ kind: "problem", message: "The faucet is empty." });
   });
-  it("hands the server's message on for a bad address, an off faucet, and anything else", async () => {
-    for (const status of [400, 503, 502, 413]) {
+  it("hands the server's message on for a refused signature, an off faucet, and anything else", async () => {
+    for (const status of [400, 403, 503, 502, 413]) {
       const { faucet } = client(() => json(status, { error: `message ${status}` }));
-      expect(await faucet.request(ADDRESS)).toEqual({ kind: "problem", message: `message ${status}` });
+      expect(await faucet.claim(MESSAGE, SIGNATURE)).toEqual({ kind: "problem", message: `message ${status}` });
     }
   });
   it("says so when the explorer cannot be reached", async () => {
     const { faucet } = client(() => Promise.reject(new TypeError("fetch failed")));
-    expect(await faucet.request(ADDRESS)).toMatchObject({ kind: "problem", message: expect.stringMatching(/cannot be reached/) });
+    expect(await faucet.claim(MESSAGE, SIGNATURE)).toMatchObject({ kind: "problem", message: expect.stringMatching(/cannot be reached/) });
   });
   it("does not trust a 202 without a ticket", async () => {
     const { faucet } = client(() => json(202, { nothing: true }));
-    expect((await faucet.request(ADDRESS)).kind).toBe("problem");
+    expect((await faucet.claim(MESSAGE, SIGNATURE)).kind).toBe("problem");
+  });
+});
+
+describe("challenge", () => {
+  it("reads the message to sign from GET /api/faucet/challenge, asking for the regular kind and the address as given", async () => {
+    const { faucet, calls } = client(() => json(200, { message: MESSAGE }));
+    expect(await faucet.challenge(ADDRESS)).toEqual({ kind: "message", message: MESSAGE });
+    expect(calls[0]?.url).toBe(`/api/faucet/challenge?address=${ADDRESS}&kind=regular`);
+    expect(calls[0]?.init?.method ?? "GET").toBe("GET");
+  });
+  it("hands the server's words on when it gives no message, and says so when it cannot be reached or does not answer in a way it can read", async () => {
+    for (const status of [400, 429, 503]) expect(await client(() => json(status, { error: `message ${status}` })).faucet.challenge(ADDRESS)).toEqual({ kind: "problem", message: `message ${status}` });
+    expect(await client(() => Promise.reject(new TypeError("fetch failed"))).faucet.challenge(ADDRESS)).toMatchObject({ kind: "problem", message: expect.stringMatching(/cannot be reached/) });
+    expect(await client(() => json(200, { nothing: true })).faucet.challenge(ADDRESS)).toMatchObject({ kind: "problem" });
   });
 });
 

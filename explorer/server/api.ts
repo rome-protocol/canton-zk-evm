@@ -312,18 +312,28 @@ export function createApi({ config, reth, ledger, chain, tracker, rest, accounts
     return byUpdate !== undefined ? go(`/canton/${q}`) : fail(404, NOT_FOUND);
   }
 
-  /** Takes a request for coin: the address in the body, `{"address": "0x…"}`, the human check's token as `captcha` when the faucet asks for one, and the page pass as `pagePass` when it asks for that too. The faucet answers every case itself. */
+  /** Takes a claim for coin: the message the faucet issued and the address's signature over it, `{"message": "…", "signature": "0x…"}`, the human check's token as `captcha` when the faucet asks for one, and the page pass as `pagePass` when it asks for that too. The faucet answers every case itself. */
   async function giveCoin(body: string | undefined, ip: string | undefined): Promise<Answer> {
-    if (!faucet.on) return faucet.request(undefined);
+    if (!faucet.on) return faucet.claim(undefined);
     let asked: unknown;
     try {
       asked = JSON.parse(body ?? "");
     } catch {
-      return fail(400, 'Send a JSON body such as {"address": "0x…"}.');
+      return fail(400, 'Send a JSON body such as {"message": "…", "signature": "0x…"}.');
     }
-    const given = typeof asked === "object" && asked !== null ? (asked as { address?: unknown; captcha?: unknown; pagePass?: unknown }) : {};
-    const result = await faucet.request(given.address, { ip, captcha: given.captcha, pagePass: given.pagePass });
+    const given = typeof asked === "object" && asked !== null ? (asked as { captcha?: unknown; pagePass?: unknown }) : {};
+    const result = await faucet.claim(asked, { ip, captcha: given.captcha, pagePass: given.pagePass });
     return result.status === 202 ? { ...result, body: pick(result.body as { ticket: string; position: number; to: string; amount: string }, FIELDS.faucetQueued) } : result;
+  }
+
+  /** The gas a transfer of the quantum amount from the faucet takes to the newest Quantum Safe account (a contract, so more than 21,000), as reth estimates it, or null when it cannot be said. */
+  async function quantumTransferGas(amount: string): Promise<string | null> {
+    try {
+      const newest = (await quantum?.activity(1))?.accounts.items[0];
+      return newest && faucet.address ? String(await reth.estimateGas(faucet.address, newest.account, BigInt(amount))) : null;
+    } catch {
+      return null;
+    }
   }
 
   async function ticket(id: string): Promise<Answer> {
@@ -347,7 +357,8 @@ export function createApi({ config, reth, ledger, chain, tracker, rest, accounts
   const accountRestRoutes = accounts && accountRoutes({ accounts, reth, search, twinRegistryUrl: config.twinRegistryUrl });
   const statsRestRoutes = stats && statsRoutes({ stats, now });
   const rwaRestRoutes = rwa && rwaRoutes({ rwa });
-  const quantumRestRoutes = quantum && config.quantum && quantumRoutes({ quantum, deployment: config.quantum, makeUrl: config.swapUrl ? makeUrlFor(config.swapUrl) : config.quantum.makeUrl });
+  const quantumMakeUrl = config.swapUrl ? makeUrlFor(config.swapUrl) : config.quantum?.makeUrl ?? null;
+  const quantumRestRoutes = quantum && config.quantum && quantumRoutes({ quantum, deployment: config.quantum, makeUrl: quantumMakeUrl! });
   // What a transaction is signed with (read from the node when asked; a bundle's operations are checked against the factory's accounts where the chain has the deployment), and the precompiles the node serves.
   const signatureRestRoutes = signatureRoutes({ reth, chainId: config.chainId, ...(quantum && config.quantum ? { quantum: { deployment: config.quantum, rest: quantum } } : {}) });
   const precompileRestRoutes = precompileRoutes({ quantum: config.quantum });
@@ -368,7 +379,7 @@ export function createApi({ config, reth, ledger, chain, tracker, rest, accounts
     ["/api/openapi.json", async () => ok(openapi)],
   ]);
   // Every route this API answers. `/api/faucet` has two methods and its own code; `/api/stream` is answered by the server in front, when there is one.
-  const routes = [...new Set([...(restRoutes?.paths ?? []), ...(accountRestRoutes?.paths ?? []), ...(statsRestRoutes?.paths ?? []), ...(rwaRestRoutes?.paths ?? []), ...(quantumRestRoutes?.paths ?? []), ...signatureRestRoutes.paths, ...precompileRestRoutes.paths, ...legacy.paths, "/api/faucet", ...(verify ? ["/api/verify"] : []), "/healthz", ...(etherscanDoor ? ["/api", "/v2/api"] : []), ...(live ? ["/api/stream"] : []), ...(proofs ? ["/api/proof/{sha256}"] : []), ...(config.publicRpc.on ? ["/rpc"] : [])])];
+  const routes = [...new Set([...(restRoutes?.paths ?? []), ...(accountRestRoutes?.paths ?? []), ...(statsRestRoutes?.paths ?? []), ...(rwaRestRoutes?.paths ?? []), ...(quantumRestRoutes?.paths ?? []), ...signatureRestRoutes.paths, ...precompileRestRoutes.paths, ...legacy.paths, "/api/faucet", "/api/faucet/challenge", ...(verify ? ["/api/verify"] : []), "/healthz", ...(etherscanDoor ? ["/api", "/v2/api"] : []), ...(live ? ["/api/stream"] : []), ...(proofs ? ["/api/proof/{sha256}"] : []), ...(config.publicRpc.on ? ["/rpc"] : [])])];
   const openapi = buildOpenApi(routes, { title: `${config.chainName} explorer API`, limits: config.publicRpc.on ? { rpcPerMinute: config.publicRpc.ratePerMinute } : undefined });
 
   const api: Api = async (method, target, body, ip, cookie, site, mode) => {
@@ -404,15 +415,20 @@ export function createApi({ config, reth, ledger, chain, tracker, rest, accounts
         if (start && ((site !== undefined && site !== "same-origin" && site !== "none") || (mode !== undefined && mode !== "navigate"))) {
           return { status: 302, body: {}, headers: { location: backTo("origin"), "referrer-policy": "no-referrer" } };
         }
-        const to = start ? faucet.builderStart(url.searchParams.get("address"), ip) : await faucet.builderCallback(url.searchParams, ip, cookie);
+        const to = start ? await faucet.builderStartSigned(url.searchParams.get("message"), url.searchParams.get("signature"), ip) : await faucet.builderCallback(url.searchParams, ip, cookie);
         return { status: 302, body: {}, headers: { location: to?.location ?? "/faucet?builder=off", "referrer-policy": "no-referrer", ...(to?.setCookie ? { "set-cookie": to.setCookie } : {}) } };
+      }
+      if (name === "faucet" && parts[2] === "challenge" && parts.length === 3) {
+        if (method !== "GET") return fail(405, "Use GET.");
+        const made = faucet.challenge(url.searchParams.get("address"), url.searchParams.get("kind"));
+        return made.status === 200 ? ok(pick(made.body as { message: string }, FIELDS.faucetChallenge)) : made;
       }
       if (name === "faucet" && parts.length === 2) {
         if (method === "POST") return await giveCoin(body, ip);
         if (method !== "GET") return fail(405, "Use GET or POST.");
         const info = await faucet.info();
         const pagePass = faucet.pagePass();
-        return ok({ ...pick(info, FIELDS.faucetInfo), captcha: info.captcha && pick(info.captcha, FIELDS.faucetCaptcha), ...(pagePass ? { pagePass } : {}) });
+        return ok({ ...pick(info, FIELDS.faucetInfo), captcha: info.captcha && pick(info.captcha, FIELDS.faucetCaptcha), ...(info.quantum ? { quantum: { ...info.quantum, url: quantumMakeUrl, transferGas: await quantumTransferGas(info.quantum.amount) } } : {}), ...(pagePass ? { pagePass } : {}) });
       }
       if (verify && name === "verify" && parts.length === 2) return method === "POST" ? await submitSource(body, ip) : fail(405, "Use POST.");
       const route = legacy(parts, url.searchParams);
