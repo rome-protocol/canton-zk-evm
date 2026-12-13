@@ -212,7 +212,7 @@ fn pool(accounts: &[(Address, AccountInfo)], raw: &[u8]) -> Result<(), Refusal> 
     let settings = ChainSettings { mldsa: Some(ostia_frames::MlDsaSchedule::single(mldsa_settings())), frames: Some(frame_settings()) };
     let net = Net { accounts };
     let head = Head { number: 100, timestamp: NOW, base_fee: BASE_FEE, gas_limit: 30_000_000 };
-    let env = Env { head, settings: &settings, chain_id: CHAIN_ID, max_size: 128 * 1024, price_bump: 10, policy: FeePolicy::default(), local: true, state: &net, sim: &net, pending: &[] };
+    let env = Env { head, settings: &settings, chain_id: CHAIN_ID, max_size: 128 * 1024, price_bump: 10, policy: FeePolicy::default(), local: true, state: &net, sim: &net, pending: &[], changed: None, verdicts: None };
     match admit(&FrameTransaction::from_envelope_bytes(Bytes::copy_from_slice(raw)).unwrap(), &env) {
         Ok(_) => Ok(()),
         Err(AdmitError::Refused(refusal)) => Err(refusal),
