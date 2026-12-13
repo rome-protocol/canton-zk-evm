@@ -368,7 +368,6 @@ where
                 pending: &[],
                 changed: None,
                 verdicts: Some(&self.verdicts),
-            verdicts: Some(&self.verdicts),
             };
             if let Err(refusal) = frame_pool::precheck(&frame, &early) {
                 return Self::failed(transaction, refusal);
@@ -402,7 +401,6 @@ where
                 pending: &pending,
                 changed: None,
                 verdicts: Some(&self.verdicts),
-            verdicts: Some(&self.verdicts),
             };
             return match frame_pool::admit(&frame, &env) {
                 Ok(admission) => {
