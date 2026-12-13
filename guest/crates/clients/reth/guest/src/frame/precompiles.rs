@@ -7,7 +7,7 @@
 
 use alloy_evm::precompiles::PrecompilesMap;
 use alloy_primitives::{Address, Bytes};
-use ostia_frames::{MLDSA65_VERIFIER, MLDSA87_VERIFIER};
+use ostia_frames::{protocol_verifier, Rules};
 use alloy_evm::Database;
 use revm::{
     context::Cfg,
@@ -22,20 +22,19 @@ use super::ops::OstiaCtx;
 pub struct OstiaPrecompiles {
     /// The stock precompiles and the ML-DSA ones (`0x12` to `0x14`, by the chain's settings).
     pub map: PrecompilesMap,
-    /// The verifier addresses, from the first rule set's time.
-    pub verifiers: Option<[Address; 2]>,
+    /// The rules in force at the block, from the first rule set's time.
+    pub rules: Option<Rules>,
 }
 
 impl OstiaPrecompiles {
-    /// With the verifiers in force or not.
-    pub fn new(map: PrecompilesMap, verifiers_in_force: bool) -> Self {
-        let verifiers = verifiers_in_force.then(|| [Address::from(MLDSA65_VERIFIER), Address::from(MLDSA87_VERIFIER)]);
-        Self { map, verifiers }
+    /// With the rules in force at the block, if any.
+    pub fn new(map: PrecompilesMap, rules: Option<Rules>) -> Self {
+        Self { map, rules }
     }
 
-    /// True for `0x7713` and `0x7714` while they are in force.
+    /// True for an address that the rules in force hold as a protocol verifier.
     pub fn is_verifier(&self, a: &Address) -> bool {
-        self.verifiers.is_some_and(|v| v.contains(a))
+        self.rules.as_ref().is_some_and(|rules| protocol_verifier(rules, &a.0 .0).is_some())
     }
 }
 

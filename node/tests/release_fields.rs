@@ -73,8 +73,8 @@ fn the_node_reads_the_release_the_tool_writes() {
     assert_eq!(rules.len, 1);
     let rule = rules.entries[0];
     assert_eq!((rule.rev, rule.time), (1, T));
-    assert!(rule.mldsa65_gas >= ostia_frames::min_verifier_gas(ostia_frames::Verifier::MlDsa65, &schedule.at(T)));
-    assert!(rule.mldsa87_gas >= ostia_frames::min_verifier_gas(ostia_frames::Verifier::MlDsa87, &schedule.at(T)));
+    assert!(rule.gas[0].unwrap() >= ostia_frames::min_verifier_gas(&ostia_frames::VERIFIERS[0], &schedule.at(T)));
+    assert!(rule.gas[1].unwrap() >= ostia_frames::min_verifier_gas(&ostia_frames::VERIFIERS[1], &schedule.at(T)));
 }
 
 #[test]
@@ -91,7 +91,7 @@ fn the_node_gives_the_same_schedule_and_rules_as_the_vector_files_of_the_release
     );
     let f = &frames["settings"];
     let rule = settings.frames.unwrap().entries[0];
-    assert_eq!((rule.mldsa65_gas, rule.mldsa87_gas), (f["mldsa65Gas"].as_u64().unwrap(), f["mldsa87Gas"].as_u64().unwrap()));
+    assert_eq!(rule.gas, [f["mldsa65Gas"].as_u64(), f["mldsa87Gas"].as_u64()]);
 }
 
 #[test]
@@ -106,8 +106,8 @@ fn the_node_refuses_a_release_that_is_not_one_moment_or_that_is_priced_too_low()
     };
     refuses(&|c| c["ostiaMlDsa"]["time87"] = json!(T - 1), "Time87NotRuleSetTime");
     refuses(&|c| c["ostiaMlDsa"]["prices"][0]["time"] = json!(T + 1), "PriceTimeNotRuleSetTime");
-    refuses(&|c| c["ostiaFrames"][0]["mldsa65Gas"] = json!(1), "Mldsa65GasBelowCost");
-    refuses(&|c| c["ostiaFrames"][0]["mldsa87Gas"] = json!(1), "Mldsa87GasBelowCost");
+    refuses(&|c| c["ostiaFrames"][0]["mldsa65Gas"] = json!(1), "VerifierGasBelowCost");
+    refuses(&|c| c["ostiaFrames"][0]["mldsa87Gas"] = json!(1), "VerifierGasBelowCost");
     refuses(&|c| { c.as_object_mut().unwrap().remove("ostiaFrames"); }, "PricesNeedRuleSet");
 }
 

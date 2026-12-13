@@ -297,8 +297,7 @@ fn the_rule_sets_are_read_from_ostia_frames() {
     assert_eq!(s.len, 1);
     assert_eq!(s.entries[0].rev, 1);
     assert_eq!(s.entries[0].time, 1_800_003_600);
-    assert_eq!(s.entries[0].mldsa65_gas, 66_200);
-    assert_eq!(s.entries[0].mldsa87_gas, 112_600);
+    assert_eq!(s.entries[0].gas, [Some(66_200), Some(112_600)]);
 }
 
 #[test]

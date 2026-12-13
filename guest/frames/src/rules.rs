@@ -2,8 +2,7 @@
 // Copyright 2026 Rome Protocol
 //! The `ostiaFrames` settings and their activation rule.
 
-use crate::claims::Verifier;
-use crate::PROOF_LEN_65;
+use crate::claims::{precompile_gas, VerifierRow, VERIFIERS};
 
 pub const MAX_RULE_SETS: usize = 4;
 
@@ -13,10 +12,8 @@ pub struct RuleEntry {
     pub rev: u32,
     /// The first block timestamp at which this rule set applies.
     pub time: u64,
-    /// The gas of a claim at `0x7713`.
-    pub mldsa65_gas: u64,
-    /// The gas of a claim at `0x7714`.
-    pub mldsa87_gas: u64,
+    /// The configured gas of each row of `VERIFIERS`, `None` for a row this rule set does not hold.
+    pub gas: [Option<u64>; VERIFIERS.len()],
 }
 
 /// The whole field: at most `MAX_RULE_SETS` entries, strictly increasing in `rev` and in `time`.
@@ -54,16 +51,13 @@ pub fn rules_at(
     best.map(|entry| Rules { entry, mldsa })
 }
 
-/// The lowest gas a verifier's configured value may have: the precompile's gas for its fixed
+/// The lowest gas a row's configured value may have: the precompile's gas for its fixed
 /// part plus one message word, plus the keccak of the key (30 + 6 per word). 66,158 on the live
 /// settings for ML-DSA-65.
-pub fn min_verifier_gas(v: Verifier, m: &ostia_mldsa::Settings) -> u64 {
-    let (addr, proof_len, pk_len) = match v {
-        Verifier::MlDsa65 => (0x13u8, PROOF_LEN_65, 1952usize),
-        Verifier::MlDsa87 => (0x14u8, crate::PROOF_LEN_87, 2592usize),
-    };
-    let key_hash = 30 + 6 * pk_len.div_ceil(32) as u64;
-    ostia_mldsa::gas(addr, m, proof_len + 32).saturating_add(key_hash)
+pub fn min_verifier_gas(row: &VerifierRow, m: &ostia_mldsa::Settings) -> u64 {
+    let s = row.scheme;
+    let key_hash = 30 + 6 * s.key_len.div_ceil(32) as u64;
+    precompile_gas(s.precompile, m, s.key_len + s.sig_len + 32).saturating_add(key_hash)
 }
 
 #[cfg(test)]
@@ -83,8 +77,7 @@ mod tests {
     const E1: RuleEntry = RuleEntry {
         rev: 1,
         time: 100,
-        mldsa65_gas: 66_200,
-        mldsa87_gas: 112_600,
+        gas: [Some(66_200), Some(112_600)],
     };
 
     fn two() -> Settings {
@@ -114,7 +107,7 @@ mod tests {
 
     #[test]
     fn min_gas_of_the_live_settings() {
-        assert_eq!(min_verifier_gas(Verifier::MlDsa65, &M), 66_158);
-        assert_eq!(min_verifier_gas(Verifier::MlDsa87, &M), 112_558);
+        assert_eq!(min_verifier_gas(&VERIFIERS[0], &M), 66_158);
+        assert_eq!(min_verifier_gas(&VERIFIERS[1], &M), 112_558);
     }
 }

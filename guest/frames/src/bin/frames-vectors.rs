@@ -8,6 +8,7 @@
 //!   cargo run --locked --release --features vectors --bin frames-vectors > vectors/frames.json
 //!   cargo run --locked --release --features vectors --bin frames-vectors -- claims > vectors/claims65.json
 //!   cargo run --locked --release --features vectors --bin frames-vectors -- claims87 > vectors/claims87.json
+//!   cargo run --locked --release --features vectors --bin frames-vectors -- verifiers > vectors/verifiers.json
 use libcrux_ml_dsa::{ml_dsa_65, ml_dsa_87};
 use sha3::{Digest, Keccak256};
 use std::fmt::Write;
@@ -1958,6 +1959,15 @@ fn main() {
                 "{{\n  {settings},\n  \"claims\": {}\n}}",
                 section_claims(&L87)
             );
+            return;
+        }
+        Some("verifiers") => {
+            let rows = ostia_frames::VERIFIERS.map(|r| {
+                let a = hex(&r.address);
+                let s = r.scheme;
+                format!("  {{\"address\": \"0x{}\", \"precompile\": \"0x{:x}\", \"keyLen\": {}, \"sigLen\": {}}}", a.trim_start_matches('0'), s.precompile, s.key_len, s.sig_len)
+            });
+            println!("[\n{}\n]", rows.join(",\n"));
             return;
         }
         _ => {}

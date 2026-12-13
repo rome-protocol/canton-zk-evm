@@ -4,7 +4,7 @@
 //! (`mldsa_schedule` and `frames_settings`, the code the guest runs on its chain config). The tool is run here, so the file read is the file it writes.
 use alloy_genesis::{ChainConfig, Genesis};
 use cze_rules::{frames_settings, mldsa_schedule};
-use ostia_frames::{min_verifier_gas, ConfigError, PriceEntry, ScheduleConfigError, Verifier};
+use ostia_frames::{min_verifier_gas, ConfigError, PriceEntry, ScheduleConfigError, VERIFIERS};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -84,8 +84,8 @@ fn the_guest_reads_the_release_the_tool_writes() {
     let rule = rules.entries[0];
     assert_eq!((rule.rev, rule.time), (1, T));
     // the verifiers' gas is at least what each verifier costs under the prices in force from T (the reader refuses less; this is the same function, read directly)
-    assert!(rule.mldsa65_gas >= min_verifier_gas(Verifier::MlDsa65, &schedule.at(T)));
-    assert!(rule.mldsa87_gas >= min_verifier_gas(Verifier::MlDsa87, &schedule.at(T)));
+    assert!(rule.gas[0].unwrap() >= min_verifier_gas(&VERIFIERS[0], &schedule.at(T)));
+    assert!(rule.gas[1].unwrap() >= min_verifier_gas(&VERIFIERS[1], &schedule.at(T)));
 }
 
 #[test]
@@ -107,7 +107,7 @@ fn what_the_tool_writes_is_the_merged_release_in_the_readers_types() {
     };
     assert_eq!(schedule.prices(), [want]);
     let f = &frames["settings"];
-    assert_eq!((rules.entries[0].mldsa65_gas, rules.entries[0].mldsa87_gas), (f["mldsa65Gas"].as_u64().unwrap(), f["mldsa87Gas"].as_u64().unwrap()));
+    assert_eq!(rules.entries[0].gas, [f["mldsa65Gas"].as_u64(), f["mldsa87Gas"].as_u64()]);
 }
 
 #[test]
@@ -138,9 +138,9 @@ fn the_guests_readers_refuse_a_release_that_is_not_one_moment_or_that_is_priced_
     let (_, frames) = edited(|c| c["ostiaMlDsa"]["prices"][0]["time"] = json!(T + 1));
     assert!(frames.unwrap_err().contains(&format!("{:?}", ConfigError::PriceTimeNotRuleSetTime)));
     let (_, frames) = edited(|c| c["ostiaFrames"][0]["mldsa65Gas"] = json!(1));
-    assert!(frames.unwrap_err().contains(&format!("{:?}", ConfigError::Mldsa65GasBelowCost)));
+    assert!(frames.unwrap_err().contains(&format!("{:?}", ConfigError::VerifierGasBelowCost(ostia_frames::MLDSA65_VERIFIER))));
     let (_, frames) = edited(|c| c["ostiaFrames"][0]["mldsa87Gas"] = json!(1));
-    assert!(frames.unwrap_err().contains(&format!("{:?}", ConfigError::Mldsa87GasBelowCost)));
+    assert!(frames.unwrap_err().contains(&format!("{:?}", ConfigError::VerifierGasBelowCost(ostia_frames::MLDSA87_VERIFIER))));
     let (_, frames) = edited(|c| {
         c.as_object_mut().unwrap().remove("ostiaFrames");
     });

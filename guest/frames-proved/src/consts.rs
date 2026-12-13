@@ -20,6 +20,3 @@ pub const APPROVE_PAYMENT: u8 = 0x1;
 pub const APPROVE_EXECUTION: u8 = 0x2;
 pub const APPROVE_SCOPE_MASK: u8 = 0x3;
 pub const ATOMIC_BATCH_FLAG: u8 = 0x4;
-/// The rule set's proof lengths: key and signature (-65: 1,952 + 3,309; -87: 2,592 + 4,627).
-pub const PROOF_LEN_65: usize = 5_261;
-pub const PROOF_LEN_87: usize = 7_219;

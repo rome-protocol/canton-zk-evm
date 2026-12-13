@@ -403,13 +403,13 @@ mod config {
         assert!(release(mldsa_at_release(), Some(frames(1000, 37_802, 57_322))).is_ok());
         assert_eq!(
             release(mldsa_at_release(), Some(frames(1000, 37_801, 57_322))),
-            Err(ConfigError::Mldsa65GasBelowCost)
+            Err(ConfigError::VerifierGasBelowCost(MLDSA65_VERIFIER))
         );
         // 0x14: 56,800 + 6, and the key's hash 30 + 6 * 81 = 516, so 57,322.
         assert!(release(mldsa_at_release(), Some(frames(1000, 37_802, 57_322))).is_ok());
         assert_eq!(
             release(mldsa_at_release(), Some(frames(1000, 37_802, 57_321))),
-            Err(ConfigError::Mldsa87GasBelowCost)
+            Err(ConfigError::VerifierGasBelowCost(MLDSA87_VERIFIER))
         );
         // Not the old prices: the old floor is not asked of a rule set that starts at the new ones.
         assert!(release(mldsa_at_release(), Some(frames(1000, 37_802, 57_322))).is_ok());
@@ -424,14 +424,14 @@ mod config {
         v["prices"] = json!([price(1000), later]);
         assert_eq!(
             release(v.clone(), Some(frames(1000, 37_802, 57_322))),
-            Err(ConfigError::Mldsa65GasBelowCost)
+            Err(ConfigError::VerifierGasBelowCost(MLDSA65_VERIFIER))
         );
         assert!(release(v.clone(), Some(frames(1000, 50_402, 57_322))).is_ok());
         // A second rule set takes over from its time: the first one is judged against the prices before it.
         let two = json!([
             {"rev": 1, "time": 1000, "mldsa65Gas": 37_802, "mldsa87Gas": 57_322},
             {"rev": 1, "time": 2000, "mldsa65Gas": 50_402, "mldsa87Gas": 57_322}]);
-        // (only rev 1 exists today: the second is refused for its rev, which is judged first)
+        // (the second is a rev 1 again: it is refused for its rev, which is judged first)
         assert_eq!(release(v, Some(two)), Err(ConfigError::RevNotIncreasing));
     }
 }

@@ -32,8 +32,8 @@ mod u256;
 pub use approve::{approve, default_code, Approval, ApproveInput, ApproveOutcome, DefaultCode};
 pub use checks::{anchors, check_start, static_checks, Anchors};
 pub use claims::{
-    claim_set, eval_proof_frame, protocol_verifier, resolve_claim, verifier_gas, verify_claim,
-    Claim, ClaimSet, ProofEval, Verifier,
+    claim_set, eval_proof_frame, protocol_verifier, resolve_claim, verify_claim, Claim, ClaimSet,
+    ProofEval, Scheme, VerifierRow, VERIFIERS,
 };
 #[cfg(feature = "config")]
 pub use config::{settings_from_config, settings_from_genesis, ConfigError};
@@ -73,8 +73,8 @@ const fn addr16(v: u16) -> Address {
 pub use ostia_frames_proved::consts::{
     APPROVE_EXECUTION, APPROVE_PAYMENT, APPROVE_SCOPE_MASK, ATOMIC_BATCH_FLAG, FLOOR_TOKEN_COST,
     FRAME_TX_INTRINSIC_COST, FRAME_TX_PER_FRAME_COST, FRAME_TX_TYPE, MAX_FRAMES,
-    MAX_REFUND_QUOTIENT, NEW_ACCOUNT_GAS, PROOF_LEN_65, PROOF_LEN_87, STANDARD_TOKEN_COST,
-    TX_MAX_GAS_LIMIT, TX_VALUE_COST, WARM_ACCESS_GAS,
+    MAX_REFUND_QUOTIENT, NEW_ACCOUNT_GAS, STANDARD_TOKEN_COST, TX_MAX_GAS_LIMIT, TX_VALUE_COST,
+    WARM_ACCESS_GAS,
 };
 pub const ENTRY_POINT: Address = addr(0xaa);
 pub const EXPIRY_VERIFIER: Address = [

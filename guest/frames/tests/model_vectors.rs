@@ -449,8 +449,8 @@ impl Crypto for Test {
         w
     }
 
-    fn mldsa(&self, v: Verifier, _pk: &[u8], sig: &[u8], msg: &Word) -> bool {
-        let level = if v == Verifier::MlDsa87 { 1 } else { 0 };
+    fn verify(&self, precompile: u8, _pk: &[u8], sig: &[u8], msg: &Word) -> bool {
+        let level = if precompile == 0x14 { 1 } else { 0 };
         (sig.first().copied().unwrap_or(0) as u32 + msg[0] as u32 + level).is_multiple_of(2)
     }
 }
@@ -464,10 +464,10 @@ fn verifier_cases() {
     let doc = doc();
     for c in doc["verifier"].as_array().unwrap() {
         let name = s(&c["name"]);
-        let v = if n(&c["level"]) == 65 {
-            Verifier::MlDsa65
-        } else {
-            Verifier::MlDsa87
+        let v = Scheme {
+            precompile: n(&c["precompile"]) as u8,
+            key_len: n(&c["keyLen"]) as usize,
+            sig_len: n(&c["sigLen"]) as usize,
         };
         let (ga, g) = (n(&c["ga"]), n(&c["g"]));
         let want_verify = c["verify"].as_bool().unwrap();

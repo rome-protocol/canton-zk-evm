@@ -56,7 +56,7 @@ fn a_valid_ostia_frames_is_read_beside_ostia_mldsa() {
     let settings = chain_spec_settings(&spec(json!({"ostiaMlDsa": mldsa(), "ostiaFrames": [rule_set(1, 1000)]}))).unwrap();
     let frames = settings.frames.expect("the rule sets");
     assert_eq!(frames.len, 1);
-    assert_eq!((frames.entries[0].rev, frames.entries[0].time, frames.entries[0].mldsa65_gas, frames.entries[0].mldsa87_gas), (1, 1000, 66_200, 112_600));
+    assert_eq!((frames.entries[0].rev, frames.entries[0].time, frames.entries[0].gas), (1, 1000, [Some(66_200), Some(112_600)]));
 }
 
 #[test]
@@ -99,15 +99,15 @@ fn every_config_error_of_ostia_frames_stops_the_node_and_names_the_field() {
         ("an unknown key", mldsa(), json!([{"rev": 1, "time": 1000, "mldsa65Gas": 66200, "mldsa87Gas": 112600, "extra": 1}]), "UnknownKey"),
         ("a value that is not a number", mldsa(), json!([{"rev": 1, "time": "1000", "mldsa65Gas": 66200, "mldsa87Gas": 112600}]), "BadValue(\"time\")"),
         ("more rule sets than the node holds", mldsa(), json!([rule_set(1, 10), rule_set(2, 20), rule_set(3, 30), rule_set(4, 40), rule_set(5, 50)]), "TooManyRuleSets"),
-        ("a revision the node does not know", mldsa(), json!([rule_set(2, 1000)]), "UnknownRev(2)"),
+        ("a revision the node does not know", mldsa(), json!([rule_set(3, 1000)]), "UnknownRev(3)"),
         ("revisions that do not rise", mldsa(), json!([rule_set(1, 1000), rule_set(1, 2000)]), "RevNotIncreasing"),
-        // TimeNotIncreasing is not reachable while rev 1 is the only revision the core crate knows: the revision check comes first.
+        // TimeNotIncreasing is not reachable with entries that are all rev 1: the revision check comes first (guest/frames/tests/activation.rs reads a rev 2 after a rev 1).
         ("no ostiaMlDsa", Value::Null, json!([rule_set(1, 1000)]), "NeedsMlDsa"),
         ("an ostiaMlDsa with no ML-DSA-87", json!({"time": 0, "base44": 39168, "base65": 65720, "perWord": 42}), json!([rule_set(1, 1000)]), "NeedsMlDsa"),
-        ("a start before ostiaMlDsa.time", json!({"time": 5000, "base44": 39168, "base65": 65720, "perWord": 42, "time87": 5000, "base87": 112000}), json!([rule_set(1, 1000)]), "StartsBeforeMlDsaTime"),
-        ("a start before time87", json!({"time": 0, "base44": 39168, "base65": 65720, "perWord": 42, "time87": 5000, "base87": 112000}), json!([rule_set(1, 1000)]), "StartsBeforeTime87"),
-        ("an ML-DSA-65 gas below its cost", mldsa(), json!([{"rev": 1, "time": 1000, "mldsa65Gas": 1, "mldsa87Gas": 112600}]), "Mldsa65GasBelowCost"),
-        ("an ML-DSA-87 gas below its cost", mldsa(), json!([{"rev": 1, "time": 1000, "mldsa65Gas": 66200, "mldsa87Gas": 1}]), "Mldsa87GasBelowCost"),
+        ("a start before ostiaMlDsa.time", json!({"time": 5000, "base44": 39168, "base65": 65720, "perWord": 42, "time87": 5000, "base87": 112000}), json!([rule_set(1, 1000)]), "PrecompileNotServed"),
+        ("a start before time87", json!({"time": 0, "base44": 39168, "base65": 65720, "perWord": 42, "time87": 5000, "base87": 112000}), json!([rule_set(1, 1000)]), "PrecompileNotServed"),
+        ("an ML-DSA-65 gas below its cost", mldsa(), json!([{"rev": 1, "time": 1000, "mldsa65Gas": 1, "mldsa87Gas": 112600}]), "VerifierGasBelowCost"),
+        ("an ML-DSA-87 gas below its cost", mldsa(), json!([{"rev": 1, "time": 1000, "mldsa65Gas": 66200, "mldsa87Gas": 1}]), "VerifierGasBelowCost"),
     ];
     for (what, mldsa, frames, want) in cases {
         let mut extra = json!({"ostiaFrames": frames});
@@ -172,7 +172,7 @@ fn the_price_list_is_refused_where_it_is_not_valid_and_the_node_does_not_start()
     assert!(m.contains("Time87NotRuleSetTime"), "{m}");
     // the verifier gas is judged against the new prices
     let m = with(mldsa_with_prices(), json!([rule_set_gas(1000, 37_801, 57_500)]));
-    assert!(m.contains("Mldsa65GasBelowCost"), "{m}");
+    assert!(m.contains("VerifierGasBelowCost"), "{m}");
     // an entry that is not valid names the field
     let mut bad = mldsa_with_prices();
     bad["prices"] = json!([{"time": 1000, "base44": 1}]);

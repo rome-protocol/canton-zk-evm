@@ -33,8 +33,10 @@ fn rules_of(doc: &Value) -> Rules {
         entry: RuleEntry {
             rev: 1,
             time: s["time"].as_u64().unwrap(),
-            mldsa65_gas: s["mldsa65Gas"].as_u64().unwrap(),
-            mldsa87_gas: s["mldsa87Gas"].as_u64().unwrap(),
+            gas: [
+                Some(s["mldsa65Gas"].as_u64().unwrap()),
+                Some(s["mldsa87Gas"].as_u64().unwrap()),
+            ],
         },
         mldsa: ostia_mldsa::Settings {
             time: s["time"].as_u64().unwrap(),

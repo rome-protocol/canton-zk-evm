@@ -412,35 +412,27 @@ def runWhole (fs : List Frame) (sender : Addr) (start txChain txNonce chain maxF
       | .bad e => .bad e
       | .good s => .good (p, rs, s)
 
-/-! ## The two ML-DSA protocol verifiers, `0x7713` and `0x7714`
+/-! ## The protocol verifiers, `0x7713` and `0x7714`
 
-Keccak and the ML-DSA check of each level are parameters. A claim holds exactly when the proof has the level's length, the frame's gas after its entry access covers the configured gas,
-the keccak of the proof's first `keyLen` bytes is the key, and the ML-DSA check of the level accepts the message under that key and the rest of the proof (the empty context). -/
+Keccak and the check of a precompile are parameters. A claim holds exactly when the proof has the scheme's length (its key's length and its signature's), the frame's gas after its entry access covers the configured gas,
+the keccak of the proof's first `keyLen` bytes is the key, and the scheme's precompile accepts the message under that key and the rest of the proof. A new verifier is a new scheme and changes no definition here. -/
 
-inductive Level where
-  | l65 | l87
+structure Scheme where
+  precompile : Nat
+  keyLen : Nat
+  sigLen : Nat
 deriving DecidableEq, Repr
 
-/-- The public key's length in a proof: 1,952 for ML-DSA-65, 2,592 for ML-DSA-87. -/
-def Level.keyLen : Level → Nat
-  | .l65 => 1952
-  | .l87 => 2592
-
-/-- A proof's length, the key and then the signature: 5,261 (1,952 and 3,309) and 7,219 (2,592 and 4,627). -/
-def Level.proofLen : Level → Nat
-  | .l65 => 5261
-  | .l87 => 7219
-
-/-- The engine's side of a claim: its keccak (on bytes, 32 bytes out), and the ML-DSA check of a level on a key, a signature and a message. -/
+/-- The engine's side of a claim: its keccak (on bytes, 32 bytes out), and the check of a precompile on a key, a signature and a message. -/
 structure Crypto where
   keccak : List Nat → List Nat
-  mldsa : Level → List Nat → List Nat → List Nat → Bool
+  verify : Nat → List Nat → List Nat → List Nat → Bool
 
 /-- `verifier::check`. -/
-def checkClaim (k : Crypto) (v : Level) (key msg proof : List Nat) (gasAfterAccess gas : Nat) : Bool :=
-  decide (proof.length = v.proofLen ∧ gas ≤ gasAfterAccess) &&
+def checkClaim (k : Crypto) (v : Scheme) (key msg proof : List Nat) (gasAfterAccess gas : Nat) : Bool :=
+  decide (proof.length = v.keyLen + v.sigLen ∧ gas ≤ gasAfterAccess) &&
     decide (k.keccak (proof.take v.keyLen) = key) &&
-    k.mldsa v (proof.take v.keyLen) (proof.drop v.keyLen) msg
+    k.verify v.precompile (proof.take v.keyLen) (proof.drop v.keyLen) msg
 
 /-- `word_at`: the 32 bytes of `data` from `at`, with zeros after its end. -/
 def wordAt (data : List Nat) (at_ : Nat) : List Nat :=
@@ -448,7 +440,7 @@ def wordAt (data : List Nat) (at_ : Nat) : List Nat :=
   w ++ List.replicate (32 - w.length) 0
 
 /-- `verifier::verify_claim`: the input is `key || msg || proof`. -/
-def verifyClaim (k : Crypto) (v : Level) (input : List Nat) (gasAfterAccess gas : Nat) : Bool :=
+def verifyClaim (k : Crypto) (v : Scheme) (input : List Nat) (gasAfterAccess gas : Nat) : Bool :=
   decide (64 ≤ input.length) && checkClaim k v (wordAt input 0) (wordAt input 32) (input.drop 64) gasAfterAccess gas
 
 /-- A hash is collision resistant on two inputs: it does not map them, different, to one value. The hypothesis is about the two inputs a theorem is about, never about all

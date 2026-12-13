@@ -140,6 +140,18 @@ fn the_pure_context_halts_the_instructions_that_read_the_call_the_chain_or_other
 }
 
 #[test]
+fn a_proof_frame_to_a_row_the_rule_set_dropped_is_a_contract_verifier() {
+    let mut c = plain_chain();
+    let dropped = Level::L87.verifier();
+    c.account(dropped, 1, 0, &[STOP]);
+    // Rule set 1: a claim to 0x7714, which this proof cannot hold.
+    assert_eq!(c.run(&tx_with(proof_frame_to(dropped, 100_000, [0; 32]))).unwrap_err(), "ClaimFailed");
+    // The rule set that holds `0x7713` only: the account's code is the verifier, and the claim holds.
+    let out = c.run_with(&factory_without_87(), T, &tx_with(proof_frame_to(dropped, 100_000, [0; 32])), 0).unwrap();
+    assert_eq!(out.receipt.frames[0].gas_used, 100_000);
+}
+
+#[test]
 fn an_active_precompile_a_delegation_and_a_short_limit_are_not_verifiers() {
     let mut c = plain_chain();
     // 0x04 is the identity precompile: it succeeds on any input, which is why it is refused.

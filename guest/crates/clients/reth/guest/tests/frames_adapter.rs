@@ -348,6 +348,51 @@ fn a_delegation_to_a_verifier_address_resolves_to_empty_code() {
     assert_eq!(used(&out)[1], (1, COLD + COLD));
 }
 
+// ---- rule set 2: a row that the rule set does not hold is an ordinary account ----
+
+fn verifier87() -> Address {
+    Level::L87.verifier()
+}
+
+#[test]
+fn a_call_to_a_row_halts_in_the_callee_and_is_an_ordinary_call_once_the_rule_set_drops_it() {
+    // CALL(gas 50,000, 0x7714, value 0, no data, no return), then SSTORE(0, success | 2): 2 when the call failed, 3 when it succeeded.
+    let code = Asm::new().p1(0).p1(0).p1(0).p1(0).p1(0).addr(verifier87()).p2(50_000).op(CALL).p1(2).op(0x17).store(0).op(STOP).code();
+    let world = || {
+        let mut c = plain_chain();
+        c.account(addr(0x61), 1, 0, &code);
+        // 0x7714 holds a delegation to code that writes slot 0 of the account it runs in.
+        c.account(addr(0x62), 1, 0, &sstore(0, 5));
+        c.delegated(verifier87(), addr(0x62), 0);
+        c
+    };
+    // Rule set 1: the call halts in the callee, the caller goes on, and the delegation is not followed.
+    let mut c = world();
+    c.run(&tx(vec![call(0x61, 300_000)])).unwrap();
+    assert_eq!((c.storage(addr(0x61), 0), c.storage(verifier87(), 0)), (U256::from(2), U256::ZERO));
+    // The rule set that holds `0x7713` only: an ordinary call, which follows the delegation.
+    let mut c = world();
+    c.run_with(&factory_without_87(), T, &tx(vec![call(0x61, 300_000)]), 0).unwrap();
+    assert_eq!((c.storage(addr(0x61), 0), c.storage(verifier87(), 0)), (U256::from(3), U256::from(5)));
+}
+
+#[test]
+fn a_frame_to_a_dropped_row_follows_its_delegation() {
+    let world = || {
+        let mut c = plain_chain();
+        c.account(addr(0x62), 1, 0, &sstore(0, 5));
+        c.delegated(verifier87(), addr(0x62), 0);
+        c
+    };
+    let frame = || F::new(Mode::Sender, 0, Some(verifier87()), 60_000, &[]);
+    let mut c = world();
+    let out = c.run(&tx(vec![frame()])).unwrap();
+    assert_eq!((used(&out)[1], c.storage(verifier87(), 0)), ((0, 60_000), U256::ZERO), "claim-only under rule set 1");
+    let mut c = world();
+    let out = c.run_with(&factory_without_87(), T, &tx(vec![frame()]), 0).unwrap();
+    assert_eq!((used(&out)[1], c.storage(verifier87(), 0)), ((1, COLD + COLD + 6 + 22_100), U256::from(5)));
+}
+
 fn call_env(to: Address, gas: u64) -> TxEnv {
     TxEnv {
         caller: addr(0x88),

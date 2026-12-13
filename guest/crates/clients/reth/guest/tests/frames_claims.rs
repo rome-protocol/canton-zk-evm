@@ -23,8 +23,8 @@ fn factory_of(doc: &Value) -> OstiaGuestFactory {
         per_word: n("perWord"),
         l87: Some(ostia_mldsa::Level87 { time87: n("time87"), base87: n("base87") }),
     };
-    let entry = RuleEntry { rev: 1, time: T, mldsa65_gas: n("mldsa65Gas"), mldsa87_gas: n("mldsa87Gas") };
-    let blank = RuleEntry { rev: 0, time: 0, mldsa65_gas: 0, mldsa87_gas: 0 };
+    let entry = RuleEntry { rev: 1, time: T, gas: [Some(n("mldsa65Gas")), Some(n("mldsa87Gas"))] };
+    let blank = RuleEntry { rev: 0, time: 0, gas: [None; 2] };
     OstiaGuestFactory::new(Some(mldsa)).with_frames(Some(Settings { len: 1, entries: [entry, blank, blank, blank] }))
 }
 

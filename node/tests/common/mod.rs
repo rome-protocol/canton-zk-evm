@@ -39,8 +39,8 @@ pub fn mldsa_settings() -> ostia_mldsa::Settings {
 }
 
 pub fn frame_settings() -> Settings {
-    let mut entries = [RuleEntry { rev: 0, time: 0, mldsa65_gas: 0, mldsa87_gas: 0 }; ostia_frames::MAX_RULE_SETS];
-    entries[0] = RuleEntry { rev: 1, time: T, mldsa65_gas: 66_200, mldsa87_gas: 112_600 };
+    let mut entries = [RuleEntry { rev: 0, time: 0, gas: [None; 2] }; ostia_frames::MAX_RULE_SETS];
+    entries[0] = RuleEntry { rev: 1, time: T, gas: [Some(66_200), Some(112_600)] };
     Settings { len: 1, entries }
 }
 

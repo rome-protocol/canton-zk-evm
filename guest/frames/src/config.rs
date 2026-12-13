@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
-//! Reads the rule sets from the chain config: `"ostiaFrames": [{"rev": 1, "time": T,
-//! "mldsa65Gas": 66200, "mldsa87Gas": 112600}]`. Each entry has exactly these four keys; the
-//! field is absent or valid, so that the node and the guest stop alike.
+//! Reads the rule sets from the chain config: `"ostiaFrames": [{"rev": 1, "time": T, "mldsa65Gas": 66200,
+//! "mldsa87Gas": 112600}, {"rev": 2, "time": T, "verifiers": {"0x7713": 66200}}]`. Each entry has exactly
+//! its revision's keys; the field is absent or valid, so that the node and the guest stop alike.
 
-use crate::claims::Verifier;
+use crate::claims::{precompile_served, VERIFIERS};
 use crate::rules::{min_verifier_gas, RuleEntry, Settings, MAX_RULE_SETS};
 use crate::schedule::MlDsaSchedule;
+use crate::tx::Address;
+use crate::{MLDSA65_VERIFIER, MLDSA87_VERIFIER};
 use serde_json::Value;
 
 const KEY: &str = "ostiaFrames";
@@ -25,12 +27,9 @@ pub enum ConfigError {
     TimeNotIncreasing,
     /// An entry with no `ostiaMlDsa`, or with no `time87` and `base87` in it.
     NeedsMlDsa,
-    /// An entry whose `time` is below `ostiaMlDsa.time`.
-    StartsBeforeMlDsaTime,
-    /// An entry whose `time` is below `ostiaMlDsa.time87`.
-    StartsBeforeTime87,
-    Mldsa65GasBelowCost,
-    Mldsa87GasBelowCost,
+    UnknownVerifier,
+    PrecompileNotServed(Address),
+    VerifierGasBelowCost(Address),
     /// A price list in `ostiaMlDsa` and no rule set in `ostiaFrames`: the prices change at the moment of rule set 1.
     PricesNeedRuleSet,
     /// A price list whose first entry does not start at the `time` of rule set 1.
@@ -64,12 +63,10 @@ pub fn settings_from_config(
     if list.len() > MAX_RULE_SETS {
         return Err(ConfigError::TooManyRuleSets);
     }
-    const KEYS: [&str; 4] = ["rev", "time", "mldsa65Gas", "mldsa87Gas"];
     let blank = RuleEntry {
         rev: 0,
         time: 0,
-        mldsa65_gas: 0,
-        mldsa87_gas: 0,
+        gas: [None; VERIFIERS.len()],
     };
     let mut out = Settings {
         len: 0,
@@ -77,22 +74,21 @@ pub fn settings_from_config(
     };
     for v in list {
         let o = v.as_object().ok_or(ConfigError::NotAnObject)?;
-        if o.keys().any(|k| !KEYS.contains(&k.as_str())) {
+        let rev = num(v, "rev")?;
+        let keys: &[&str] = match rev {
+            1 => &["rev", "time", "mldsa65Gas", "mldsa87Gas"],
+            2 => &["rev", "time", "verifiers"],
+            _ => return Err(ConfigError::UnknownRev(rev)),
+        };
+        if o.keys().any(|k| !keys.contains(&k.as_str())) {
             return Err(ConfigError::UnknownKey);
         }
-        let get = |k: &'static str| -> Result<u64, ConfigError> {
-            o.get(k)
-                .ok_or(ConfigError::MissingKey(k))?
-                .as_u64()
-                .ok_or(ConfigError::BadValue(k))
+        let time = num(v, "time")?;
+        let gas = if rev == 1 {
+            rev1_gas(num(v, "mldsa65Gas")?, num(v, "mldsa87Gas")?)
+        } else {
+            rev2_gas(v)?
         };
-        let rev = get("rev")?;
-        let time = get("time")?;
-        let g65 = get("mldsa65Gas")?;
-        let g87 = get("mldsa87Gas")?;
-        if rev != 1 {
-            return Err(ConfigError::UnknownRev(rev));
-        }
         if out.len > 0 {
             let prev = out.entries[out.len - 1];
             if rev <= prev.rev as u64 {
@@ -103,13 +99,12 @@ pub fn settings_from_config(
             }
         }
         let sched = mldsa.ok_or(ConfigError::NeedsMlDsa)?;
-        let m = sched.base();
-        let l87 = m.l87.ok_or(ConfigError::NeedsMlDsa)?;
-        if time < m.time {
-            return Err(ConfigError::StartsBeforeMlDsaTime);
-        }
-        if time < l87.time87 {
-            return Err(ConfigError::StartsBeforeTime87);
+        let l87 = sched.base().l87.ok_or(ConfigError::NeedsMlDsa)?;
+        let s_start = sched.at(time);
+        for (i, row) in VERIFIERS.iter().enumerate() {
+            if gas[i].is_some() && !precompile_served(row.scheme.precompile, Some(&s_start), time) {
+                return Err(ConfigError::PrecompileNotServed(row.address));
+            }
         }
         if out.len == 0 && !sched.prices().is_empty() {
             // One moment for the release: the new prices, 0x14 and rule set 1 all start at `time`.
@@ -123,18 +118,17 @@ pub fn settings_from_config(
         // The gas of the entry may not be below the cost under any prices that apply while the entry is in force: the ones at its start and
         // those of every price entry that starts before the next rule set.
         let next = list.get(out.len + 1).and_then(|n| n.get("time")?.as_u64());
-        let mut s_at = sched.at(time);
+        let mut s_at = s_start;
         let mut later = sched
             .prices()
             .iter()
             .map(|p| p.time)
             .filter(|t| *t > time && next.is_none_or(|n| *t < n));
         loop {
-            if g65 < min_verifier_gas(Verifier::MlDsa65, &s_at) {
-                return Err(ConfigError::Mldsa65GasBelowCost);
-            }
-            if g87 < min_verifier_gas(Verifier::MlDsa87, &s_at) {
-                return Err(ConfigError::Mldsa87GasBelowCost);
+            for (i, row) in VERIFIERS.iter().enumerate() {
+                if gas[i].is_some_and(|g| g < min_verifier_gas(row, &s_at)) {
+                    return Err(ConfigError::VerifierGasBelowCost(row.address));
+                }
             }
             match later.next() {
                 Some(t) => s_at = sched.at(t),
@@ -144,8 +138,7 @@ pub fn settings_from_config(
         out.entries[out.len] = RuleEntry {
             rev: rev as u32,
             time,
-            mldsa65_gas: g65,
-            mldsa87_gas: g87,
+            gas,
         };
         out.len += 1;
     }
@@ -153,4 +146,53 @@ pub fn settings_from_config(
         return Err(ConfigError::PricesNeedRuleSet);
     }
     Ok(Some(out))
+}
+
+fn num(v: &Value, k: &'static str) -> Result<u64, ConfigError> {
+    v.get(k)
+        .ok_or(ConfigError::MissingKey(k))?
+        .as_u64()
+        .ok_or(ConfigError::BadValue(k))
+}
+
+/// Rule set 1's two keys: the gas of `0x7713` and of `0x7714`; every other row is not held.
+fn rev1_gas(g65: u64, g87: u64) -> [Option<u64>; VERIFIERS.len()] {
+    VERIFIERS.map(|row| match row.address {
+        MLDSA65_VERIFIER => Some(g65),
+        MLDSA87_VERIFIER => Some(g87),
+        _ => None,
+    })
+}
+
+/// Rule set 2's `verifiers`: a non-empty object of unsigned integers keyed by the rows' addresses.
+fn rev2_gas(v: &Value) -> Result<[Option<u64>; VERIFIERS.len()], ConfigError> {
+    let map = v
+        .get("verifiers")
+        .ok_or(ConfigError::MissingKey("verifiers"))?
+        .as_object()
+        .ok_or(ConfigError::NotAnObject)?;
+    if map.is_empty() {
+        return Err(ConfigError::BadValue("verifiers"));
+    }
+    let mut gas = [None; VERIFIERS.len()];
+    for (k, g) in map {
+        let i = row_of(k).ok_or(ConfigError::UnknownVerifier)?;
+        gas[i] = Some(g.as_u64().ok_or(ConfigError::BadValue("verifiers"))?);
+    }
+    Ok(gas)
+}
+
+/// The row a key names: `0x` and the address's lower-case hex without leading zeros.
+fn row_of(key: &str) -> Option<usize> {
+    let hex = key
+        .strip_prefix("0x")
+        .filter(|h| !h.starts_with('0') && h.len() <= 40)?;
+    let mut a: Address = [0; 20];
+    for (i, c) in hex.bytes().rev().enumerate() {
+        let digit = (c as char)
+            .to_digit(16)
+            .filter(|_| !c.is_ascii_uppercase())?;
+        a[19 - i / 2] |= (digit as u8) << (4 * (i % 2));
+    }
+    VERIFIERS.iter().position(|r| r.address == a)
 }

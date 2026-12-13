@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
-//! Claims, the claim set behind `HASCLAIM`, and the two ML-DSA protocol verifiers.
+//! Claims, the claim set behind `HASCLAIM`, and the protocol verifiers: the rows of one table.
 
 use crate::rules::Rules;
 use crate::tx::{Address, Frame, FrameTx, Mode};
@@ -8,7 +8,7 @@ use crate::u256::Word;
 use crate::{Keccak, MAX_FRAMES, MLDSA65_VERIFIER, MLDSA87_VERIFIER, WARM_ACCESS_GAS};
 use ostia_frames_proved::verifier::{self, word_at, Crypto};
 
-pub use ostia_frames_proved::verifier::Verifier;
+pub use ostia_frames_proved::verifier::Scheme;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct Claim {
@@ -82,75 +82,130 @@ impl ClaimSet {
     }
 }
 
-/// Whether the target is a protocol verifier: `0x7713` and `0x7714` only.
-pub fn protocol_verifier(_rules: &Rules, target: &Address) -> Option<Verifier> {
-    if *target == MLDSA65_VERIFIER {
-        Some(Verifier::MlDsa65)
-    } else if *target == MLDSA87_VERIFIER {
-        Some(Verifier::MlDsa87)
-    } else {
-        None
+/// A protocol verifier: its address, and the scheme of the precompile that checks its claims.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct VerifierRow {
+    pub address: Address,
+    pub scheme: Scheme,
+}
+
+const fn row(address: Address, precompile: u8) -> VerifierRow {
+    let (key_len, sig_len) = match ostia_mldsa::sizes(precompile) {
+        Some(sizes) => sizes,
+        None => panic!("a verifier's precompile has sizes"),
+    };
+    VerifierRow {
+        address,
+        scheme: Scheme {
+            precompile,
+            key_len,
+            sig_len,
+        },
     }
 }
 
-/// The configured gas of a verifier.
-pub fn verifier_gas(rules: &Rules, v: Verifier) -> u64 {
-    match v {
-        Verifier::MlDsa65 => rules.entry.mldsa65_gas,
-        Verifier::MlDsa87 => rules.entry.mldsa87_gas,
+/// The protocol verifiers, in strictly increasing order of address. Code, never config: a rule set holds the gas of the rows it has in force.
+pub const VERIFIERS: [VerifierRow; 2] = [row(MLDSA65_VERIFIER, 0x13), row(MLDSA87_VERIFIER, 0x14)];
+
+const _: () = {
+    let mut i = 1;
+    while i < VERIFIERS.len() {
+        let (a, b) = (VERIFIERS[i - 1].address, VERIFIERS[i].address);
+        let mut j = 0;
+        while j < a.len() - 1 && a[j] == b[j] {
+            j += 1;
+        }
+        assert!(a[j] < b[j]);
+        i += 1;
+    }
+};
+
+/// The largest input of a precompile's run: key, signature and a 32-byte message, over the rows.
+const RUN_INPUT_MAX: usize = {
+    let (mut max, mut i) = (0, 0);
+    while i < VERIFIERS.len() {
+        let n = VERIFIERS[i].scheme.key_len + VERIFIERS[i].scheme.sig_len + 32;
+        max = if n > max { n } else { max };
+        i += 1;
+    }
+    max
+};
+
+/// The row at `target` and its configured gas, when the rule set in force holds it: `0x7713` and `0x7714` under rule set 1.
+pub fn protocol_verifier(rules: &Rules, target: &Address) -> Option<(VerifierRow, u64)> {
+    for (i, row) in VERIFIERS.iter().enumerate() {
+        if row.address == *target {
+            return rules.entry.gas[i].map(|g| (*row, g));
+        }
+    }
+    None
+}
+
+/// Whether the precompile exists at block time `t`. This and the two functions below are the one place that maps a precompile's byte to its crate.
+#[cfg(feature = "config")]
+pub(crate) fn precompile_served(p: u8, m: Option<&ostia_mldsa::Settings>, t: u64) -> bool {
+    match p {
+        0x12..=0x14 => ostia_mldsa::serves(p, m, t),
+        _ => false,
     }
 }
 
-/// The engine's side of a claim: its keccak, and the ML-DSA precompile of the rules' settings, called at the level's address with the
-/// input `public key || signature || message` and no gas limit.
+/// The gas of the precompile for an input of `input_len` bytes; `u64::MAX` for a byte that is no precompile.
+pub(crate) fn precompile_gas(p: u8, m: &ostia_mldsa::Settings, input_len: usize) -> u64 {
+    match p {
+        0x12..=0x14 => ostia_mldsa::gas(p, m, input_len),
+        _ => u64::MAX,
+    }
+}
+
+/// Whether the precompile, run with no gas limit, answers 1 on `input`.
+pub(crate) fn precompile_accepts(p: u8, m: &ostia_mldsa::Settings, input: &[u8]) -> bool {
+    match p {
+        0x12..=0x14 => {
+            matches!(ostia_mldsa::run(p, m, input, u64::MAX), Ok((_, out)) if out[31] == 1)
+        }
+        _ => false,
+    }
+}
+
+/// The engine's side of a claim: its keccak, and the precompile of the rules' settings, called with the input `public key || signature || message`.
 struct Env<'r> {
     rules: &'r Rules,
     keccak: Keccak,
 }
-
-/// The largest input of `ostia_mldsa::run`: key, signature and a 32-byte message.
-const RUN_INPUT_MAX: usize = PROOF_LEN_87_PLUS_WORD;
-const PROOF_LEN_87_PLUS_WORD: usize = crate::PROOF_LEN_87 + 32;
 
 impl Crypto for Env<'_> {
     fn keccak(&self, d: &[u8]) -> Word {
         (self.keccak)(&[d])
     }
 
-    fn mldsa(&self, v: Verifier, pk: &[u8], sig: &[u8], msg: &Word) -> bool {
-        let addr = match v {
-            Verifier::MlDsa65 => 0x13,
-            Verifier::MlDsa87 => 0x14,
-        };
+    fn verify(&self, precompile: u8, pk: &[u8], sig: &[u8], msg: &Word) -> bool {
         let n = pk.len() + sig.len();
         let mut input = [0u8; RUN_INPUT_MAX];
         input[..pk.len()].copy_from_slice(pk);
         input[pk.len()..n].copy_from_slice(sig);
         input[n..n + 32].copy_from_slice(msg);
-        match ostia_mldsa::run(addr, &self.rules.mldsa, &input[..n + 32], u64::MAX) {
-            Ok((_, out)) => out[31] == 1,
-            Err(_) => false,
-        }
+        precompile_accepts(precompile, &self.rules.mldsa, &input[..n + 32])
     }
 }
 
-/// The check on the input `key || msg || proof`: the proof has exactly the level's length, the
-/// keccak of its first `pk_len` bytes is `key`, and the ML-DSA check of FIPS 204 with the empty
-/// context over the 32-byte `msg` accepts. `frame_gas_after_access` must cover the configured
-/// gas, else false.
+/// The check on the input `key || msg || proof` against the verifier at `target`: false when it is none of the rules in force, else `verifier::verify_claim` on its scheme and gas.
 pub fn verify_claim(
     rules: &Rules,
-    v: Verifier,
+    target: &Address,
     input: &[u8],
     frame_gas_after_access: u64,
     keccak: Keccak,
 ) -> bool {
+    let Some((row, gas)) = protocol_verifier(rules, target) else {
+        return false;
+    };
     verifier::verify_claim(
         &Env { rules, keccak },
-        v,
+        row.scheme,
         input,
         frame_gas_after_access,
-        verifier_gas(rules, v),
+        gas,
     )
 }
 
@@ -176,7 +231,7 @@ pub fn eval_proof_frame(
     let Some(f) = tx.frames().get(i) else {
         return ProofEval::Fails;
     };
-    let Some(v) = protocol_verifier(rules, &tx.resolved_target(i)) else {
+    let Some((row, gas)) = protocol_verifier(rules, &tx.resolved_target(i)) else {
         return ProofEval::ContractVerifier;
     };
     let Some(after) = f.exec_limit.checked_sub(WARM_ACCESS_GAS) else {
@@ -184,9 +239,7 @@ pub fn eval_proof_frame(
     };
     let (key, msg, proof) = resolve_claim(f, sig_hash);
     let env = Env { rules, keccak };
-    if f.data.len() < 64
-        || !verifier::check(&env, v, &key, &msg, proof, after, verifier_gas(rules, v))
-    {
+    if f.data.len() < 64 || !verifier::check(&env, row.scheme, &key, &msg, proof, after, gas) {
         return ProofEval::Fails;
     }
     ProofEval::Holds
