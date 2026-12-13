@@ -6,8 +6,7 @@ edition = "2021"
 license = "Apache-2.0"
 publish = false
 
-# Its own workspace. The two crates under gen/ are made by tests/keccak_route_zisk.sh and are not in the repository: gen/soft is the crates.io sha2 0.11.0 (package sha2-soft),
-# gen/routed is the vendored copy (package sha2-routed); each keeps its own `block_api::compress256`, which the guest calls.
+# Its own workspace. gen/soft (crates.io sha2 0.11.0, sha2-soft) and gen/routed (the vendored copy, sha2-routed) are made by tests/keccak_route_zisk.sh and are not in the repository.
 [workspace]
 
 [dependencies]

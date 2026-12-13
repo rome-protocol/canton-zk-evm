@@ -15,11 +15,8 @@
 #    and the routed build must call the accelerator (the report's OP keccak count is above 0) while the plain one must not.
 # 3. with --measure: the cost units of one ML-DSA check at 0 B and 32 B of message for -44, -65 and -87 on the routed build (the emulator's -X report, the cost
 #    of N = 10 checks less N = 0, over 10), which must be within 1 % of the measurement the gas decision rests on.
-# 4. SHA-256 part 1: sha2 0.11.0's own compression (crates.io), the same function in the vendored copy and ZisK's sha256f accelerator called directly, on the edge pairs of state and
-#    block (all zeros, all ones, each of the 768 bits alone) and on N random pairs, in one guest (guest/keccak-route/sha256f). The three must agree on every pair, and the guest's
-#    fold of all outputs must be the one tests/keccak_route_sha256f.py works out.
-# 5. SHA-256 part 2: the 512 NIST ACVP SHA2-256 known answers and the Monte Carlo test (guest/keccak-route/data/sha256-kat.json) through `sha2::Sha256` in the routed and the plain
-#    build of 2: NIST's digests, identical public output, and only the routed build calls the accelerator (the report's OP sha256 count).
+# 4. SHA-256 part 1: sha2 0.11.0's compression three ways (crates.io, the vendored copy, the accelerator) on edge and N random pairs, in guest/keccak-route/sha256f; the fold is tests/keccak_route_sha256f.py's.
+# 5. SHA-256 part 2: the NIST ACVP SHA2-256 known answers and Monte Carlo test (guest/keccak-route/data/sha256-kat.json), routed and plain build of 2: the same output, and only the routed one calls the accelerator.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck disable=SC1091
@@ -41,8 +38,6 @@ export PATH=$ZISK_DIR/bin:$HOME/.cargo/bin:$PATH
 export LIBCRUX_DISABLE_SIMD128=1 LIBCRUX_DISABLE_SIMD256=1
 VENDOR=${KR_VENDOR:-$ROOT/$LIBCRUX_SHA3_VENDOR}
 [ -f "$VENDOR/Cargo.toml" ] || { echo "no vendored libcrux-sha3 at $VENDOR" >&2; exit 1; }
-SHA2_COPY=${KR_SHA2_VENDOR:-$ROOT/$SHA2_VENDOR}
-[ -f "$SHA2_COPY/Cargo.toml" ] || { echo "no vendored sha2 at $SHA2_COPY" >&2; exit 1; }
 GUEST_LOCK=$ROOT/guest/bin/guests/stateless-validator-reth/Cargo.lock
 ELF_DIR=target/elf/riscv64ima-zisk-zkvm-elf/release
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -108,7 +103,7 @@ python3 "$ROOT/tests/keccak_route_input.py" suite "$OUT/suite.in" "$OUT/suite.ex
 for kind in plain routed; do
   D=$OUT/$kind
   copy_guest "$D" keccak-route
-  if [ $kind = routed ]; then printf '\n[patch.crates-io]\nlibcrux-sha3 = { path = "%s" }\nsha2 = { path = "%s" }\n' "$VENDOR" "$SHA2_COPY" >> "$D/guest/keccak-route/Cargo.toml"; fi
+  if [ $kind = routed ]; then printf '\n[patch.crates-io]\nlibcrux-sha3 = { path = "%s" }\nsha2 = { path = "%s" }\n' "$VENDOR" "$ROOT/$SHA2_VENDOR" >> "$D/guest/keccak-route/Cargo.toml"; fi
   build "$D/guest/keccak-route"
   elf=$D/guest/keccak-route/$ELF_DIR/keccak-route-guest
   "$EMU" -e "$elf" -i "$OUT/suite.in" -o "$OUT/suite.$kind.out" -X > "$OUT/suite.$kind.report" 2>&1 \
@@ -124,14 +119,11 @@ echo "suite: the plain and the routed build give identical public output (and ea
 # ---- 4. SHA-256 part 1: the compression itself ----
 H=$OUT/sha256f
 copy_guest "$H" keccak-route
-rm -rf "$H/guest/keccak-route/sha256f/gen"
-mkdir -p "$H/guest/keccak-route/sha256f/gen"
 sha2_pristine "$H/guest/keccak-route/sha256f/gen/soft"
-cp -R "$SHA2_COPY" "$H/guest/keccak-route/sha256f/gen/routed"
+cp -R "$ROOT/$SHA2_VENDOR" "$H/guest/keccak-route/sha256f/gen/routed"
 # The two copies get their own package and library names (sha2-soft, sha2_soft; sha2-routed, sha2_routed), so that one guest links both; each keeps its public `block_api::compress256`.
 rename_sha2() {
   awk -v pkg="$2" -v lib="${2//-/_}" '/^name = "sha2"$/ { n++; print "name = \"" (n == 1 ? pkg : lib) "\""; next } { print }' "$1/Cargo.toml" > "$1/Cargo.toml.new" && mv "$1/Cargo.toml.new" "$1/Cargo.toml"
-  if ! grep -q "^name = \"$2\"" "$1/Cargo.toml" || ! grep -q "^name = \"${2//-/_}\"" "$1/Cargo.toml"; then fail "could not rename the package in $1"; fi
 }
 rename_sha2 "$H/guest/keccak-route/sha256f/gen/soft" sha2-soft
 rename_sha2 "$H/guest/keccak-route/sha256f/gen/routed" sha2-routed

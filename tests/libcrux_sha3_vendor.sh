@@ -14,11 +14,7 @@
 # 3. Nothing else is patched: no Cargo.toml but the guest binary's patches libcrux-sha3, and every other lock file in the repository (the node's, the ML-DSA crate's, the
 #    input tool's) has libcrux-sha3 0.0.12 from crates.io with the checksum the crate's lock has. The node therefore builds the unpatched crate.
 # 4. The guest binary's own files: its Cargo.toml patches crates.io with the vendored folder, and its Cargo.lock has the vendored copy as a package with no source.
-#
-# The sha2 row (SHA-256 on the accelerator for sha2 0.11.0, which slh-dsa takes; the guest's sha2 0.10.9 stays the crates.io crate): the same drift check (checksum from
-# tests/slhdsa_cost/Cargo.lock; the patch changes only src/sha256.rs); among the patch's added lines exactly two `unsafe`, the extern block and the block around the call, with a SAFETY note;
-# the arm's cfg is the libcrux-sha3 patch's, and its added lines are those of tests/slhdsa_cost's patch, the one that was priced; only the guest binary's Cargo.toml patches sha2, every sha2
-# in any other lock is from crates.io, and in the guest binary's lock sha2 0.11.0 is the patch (under [[patch.unused]], later a package with no source), never crates.io's.
+# The sha2 row (SHA-256 on the accelerator for sha2 0.11.0): the same drift check, then the checks of its patch and the locks (see the functions and vendor/README.md).
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # shellcheck disable=SC1091
@@ -27,8 +23,6 @@ GUEST=guest/bin/guests/stateless-validator-reth
 REGISTRY='registry+https://github.com/rust-lang/crates.io-index'
 SHA2_GUEST_CHECKSUM=a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283  # sha2 0.10.9, the version every other crate in the guest takes
 SHA2_PRICED_PATCH=tests/slhdsa_cost/patch/sha2-0.11.0-sha256f.patch
-# the row being checked: set by use_row
-CRATE='' VERSION='' LOCK='' VENDOR='' PATCH='' FILES=''
 use_row() {
   case $1 in
     libcrux) CRATE=libcrux-sha3 VERSION=$LIBCRUX_SHA3_VERSION LOCK=guest/mldsa/Cargo.lock VENDOR=$LIBCRUX_SHA3_VENDOR PATCH=$LIBCRUX_SHA3_PATCH FILES="src/generic_keccak.rs src/lib.rs " ;;
@@ -117,15 +111,12 @@ check_guest() {
   [ "$got" = "$LIBCRUX_SHA3_VERSION" ] || problem "$GUEST/Cargo.lock has libcrux-sha3 as '$got', not the vendored 0.0.12 with no source and no checksum"
 }
 
-# the sha2 row (H1 to H4 and H9 of the P2 spec, see the header)
-
-# added_lines PATCH: the lines the patch adds, without the leading +; added_code PATCH: the same without // comments
+# added_lines PATCH: the lines the patch adds, without the leading +
 added_lines() { grep -E '^\+' "$1" | grep -vE '^\+\+\+ ' | sed -E 's/^\+//'; }
-added_code() { added_lines "$1" | sed -E 's://.*$::'; }
 
 check_unsafe_sha2() {
   local code n e b
-  code=$(added_code "$1")
+  code=$(added_lines "$1" | sed -E 's://.*$::')
   n=$(printf '%s\n' "$code" | grep -cE '\bunsafe\b' || true)
   e=$(printf '%s\n' "$code" | grep -cE '\bunsafe[[:space:]]+extern[[:space:]]+"C"[[:space:]]*\{' || true)
   b=$(printf '%s\n' "$code" | grep -cE '\bunsafe[[:space:]]*\{' || true)

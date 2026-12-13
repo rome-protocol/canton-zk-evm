@@ -186,8 +186,7 @@ fn suite(r: &mut Reader, out: &mut Vec<u8>) {
     *out = digest;
 }
 
-// NIST's SHA-256 known answers (the 512 AFT) and the one Monte Carlo test (alternate version: each message is the leftmost bytes of A || B || C, as long as the seed,
-// padded with zero bytes when shorter), each digest through `Sha256` and asserted against the file's.
+// The known answers and the Monte Carlo test (message: the leftmost bytes of A || B || C, as long as the seed, zero-padded), each digest through `Sha256` asserted against the file's.
 fn sha256_suite(r: &mut Reader, out: &mut Vec<u8>) {
     let mut n = [0usize; 3];
     let mut answers = Vec::new();

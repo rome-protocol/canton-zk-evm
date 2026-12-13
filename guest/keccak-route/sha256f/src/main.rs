@@ -2,7 +2,6 @@
 // Copyright 2026 Rome Protocol
 // SHA-256's compression three ways on the same pairs of state and block, inside the emulator: sha2 0.11.0's own function (the crates.io crate, `soft`), the same function in
 // the vendored copy, which the routing sends to ZisK's accelerator (`routed`), and the accelerator called directly through ziskos. They must agree on every pair.
-// The pairs are the edge pairs (all zeros, all ones, each of the 768 bits of state and block set alone) and n pairs from SplitMix64.
 // Input: "KRC1", n u32, seed u64. Output: the count of pairs u32 and a 64-bit fold of every output word (tests/keccak_route_sha256f.py works out the same fold on its own).
 #![no_main]
 ziskos::entrypoint!(main);
