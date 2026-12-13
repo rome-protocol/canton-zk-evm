@@ -33,11 +33,10 @@ function fields(creation) {
   const d = deployer();
   const runtime = getBytes(creation).slice(-RUNTIME_LEN);
   if (runtime[V_OFFSET - 1] !== 0x73 || runtime[KEY_OFFSET - 1] !== 0x7f) throw new Error("the runtime has no PUSH20 at byte 60 or no PUSH32 at byte 27");
-  const levels = {}, level = {};
+  const levels = {};
   for (const [name, { verifier }] of Object.entries(LEVELS)) {
     const template = hexlify(patch(patch(runtime, V_OFFSET, getBytes(verifier)), KEY_OFFSET, new Uint8Array(32)));
     levels[name] = { verifier, initcode: concat([creation, verifier]), template, keyOffset: KEY_OFFSET, templateHash: keccak256(template) };
-    level[name] = levels[name];
   }
   const accounts = [];
   for (const label of SEED_LABELS) {
@@ -45,7 +44,7 @@ function fields(creation) {
     for (const [name, { alg }] of Object.entries(LEVELS)) {
       const publicKey = hexlify(alg.keygen(getBytes(seed)).publicKey);
       const keyHash = keccak256(publicKey);
-      const initcode = concat([level[name].initcode, keyHash]);
+      const initcode = concat([levels[name].initcode, keyHash]);
       accounts.push({ level: name, seed, publicKey, keyHash, initcode, address: getCreate2Address(d.address, d.salt, keccak256(initcode)) });
     }
   }

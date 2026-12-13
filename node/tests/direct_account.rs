@@ -144,13 +144,9 @@ fn pay_out() -> F {
     call(RECIPIENT, 100_000).value(VALUE)
 }
 
-/// A send of the account at `nonce`, signed by `key`.
-fn send_by(v: &Vector, key: &dyn Signer, nonce: u64) -> Vec<u8> {
-    signed_from(v.address, key, vec![verify(), pay_out()], nonce, MAX_FEE, |_, sig| sig)
-}
-
+/// A send of the account at `nonce`, signed by the vector's own key.
 fn send(v: &Vector, nonce: u64) -> Vec<u8> {
-    send_by(v, &*v.key(), nonce)
+    signed_from(v.address, &*v.key(), vec![verify(), pay_out()], nonce, MAX_FEE, |_, sig| sig)
 }
 
 /// The first send: the proof frame, the deploy frame with `limit`, a VERIFY frame and a SENDER frame with value, at nonce 0.
@@ -187,7 +183,7 @@ fn proofs_tx(sender: Address, proofs: &[Proof], rest: Vec<F>, nonce: u64) -> Vec
 }
 
 /// A type 2 transfer of `value` from `from` to `to` with the given gas limit. The signature is a placeholder: the sender is given.
-fn type_2_transfer(from: Address, nonce: u64, to: Address, gas_limit: u64, value: u64, input: &[u8]) -> Recovered<OstiaEnvelope> {
+fn type_2_transfer(from: Address, nonce: u64, to: Address, gas_limit: u64, value: u64) -> Recovered<OstiaEnvelope> {
     let tx = TxEip1559 {
         chain_id: CHAIN_ID,
         nonce,
@@ -196,7 +192,6 @@ fn type_2_transfer(from: Address, nonce: u64, to: Address, gas_limit: u64, value
         max_priority_fee_per_gas: 2,
         to: TxKind::Call(to),
         value: U256::from(value),
-        input: Bytes::copy_from_slice(input),
         ..Default::default()
     };
     let signed = Signed::new_unhashed(tx, Signature::new(U256::from(1), U256::from(2), false));
@@ -360,7 +355,7 @@ fn a5_a_type_2_transfer_succeeds_at_the_gas_of_the_path_and_fails_below_it() {
     let v = &vectors()[0];
     let transfer = |gas: u64| {
         let mut evm = evm_at(NOW, &world(vec![v.existing(), (from, eoa(u128::from(BALANCE)))]));
-        let result = run_tx(&mut evm, &type_2_transfer(from, nz(0), v.address, gas, VALUE, &[]));
+        let result = run_tx(&mut evm, &type_2_transfer(from, nz(0), v.address, gas, VALUE));
         (result.status, balance(&mut evm, v.address))
     };
     let held = U256::from(BALANCE);
@@ -369,7 +364,7 @@ fn a5_a_type_2_transfer_succeeds_at_the_gas_of_the_path_and_fails_below_it() {
     assert_eq!(transfer(21_000), (false, held), "21,000 fails and moves nothing");
     // Before the account exists the address has no code, and a transfer of 21,000 gas succeeds.
     let mut evm = evm_at(NOW, &world(vec![v.funded(), (from, eoa(u128::from(BALANCE)))]));
-    let result = run_tx(&mut evm, &type_2_transfer(from, nz(0), v.address, 21_000, VALUE, &[]));
+    let result = run_tx(&mut evm, &type_2_transfer(from, nz(0), v.address, 21_000, VALUE));
     assert!(result.status);
     assert_eq!(balance(&mut evm, v.address), U256::from(BALANCE) + U256::from(VALUE));
 }
@@ -434,7 +429,7 @@ fn a9_an_account_created_first_by_someone_else_makes_the_first_send_invalid_and_
         let mut evm = evm_at(NOW, &accounts);
         let mut data = vec![0u8; 32];
         data.extend_from_slice(&v.init);
-        let created = run_tx(&mut evm, &type_2_transfer(Address::new([0x99; 20]), nz(0), deployer(), 300_000, 0, &data));
+        let created = run_tx(&mut evm, &type_2_call(Address::new([0x99; 20]), nz(0), deployer(), 300_000, &data));
         assert!(created.status);
         let after = world(vec![as_held(&mut evm, &v)]); // created by someone else
         assert_eq!(nonce(&mut evm, v.address), 1);

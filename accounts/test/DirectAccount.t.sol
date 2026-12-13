@@ -190,10 +190,6 @@ contract DirectAccountTest is Test {
             } else if (op == 0x36) {
                 st[sp++] = c.dataSize;
                 o.gas += 2;
-            } else if (op == 0x50) {
-                require(sp >= 1, "stack underflow at POP");
-                --sp;
-                o.gas += 2;
             } else if (op == 0x57) {
                 require(sp >= 2, "stack underflow at JUMPI");
                 uint256 dest = st[--sp]; // the destination on top
@@ -410,16 +406,13 @@ contract DirectAccountTest is Test {
 
     function test_transfersSucceed() public {
         vm.deal(address(this), 10 ether);
-        Withdrawer weth = new Withdrawer{value: 1 ether}();
         for (uint256 i; i < 2; ++i) {
             address a = _newAccount(_levelName(i), KEY);
             (bool ok,) = a.call{value: 7}("");
             assertTrue(ok, "a call with value and empty data");
             assertEq(a.balance, 7);
-            weth.withdraw(payable(a), 5); // payable.transfer: the 2,300-gas stipend, as WETH9 sends
-            assertEq(a.balance, 12);
-            payable(a).transfer(3);
-            assertEq(a.balance, 15);
+            payable(a).transfer(3); // the 2,300-gas stipend, as WETH9's withdraw pays
+            assertEq(a.balance, 10);
             (bool ok2,) = a.call("");
             assertTrue(ok2, "a call with no value and no data");
         }
@@ -461,10 +454,6 @@ contract DirectAccountTest is Test {
             pc += op >= 0x60 && op <= 0x7f ? 1 + op - 0x5f : 1;
         }
         return false;
-    }
-
-    function check(bytes memory code) external pure returns (bool) {
-        return _has(code);
     }
 
     function test_noCallCreateStateOrLogOpcode() public {
@@ -584,14 +573,5 @@ contract DirectAccountTest is Test {
         for (uint256 i; i < 32; ++i) {
             out[i] = data[at + i];
         }
-    }
-}
-
-/// WETH9's way of paying out: `transfer`, with the 2,300-gas stipend.
-contract Withdrawer {
-    constructor() payable {}
-
-    function withdraw(address payable to, uint256 amount) external {
-        to.transfer(amount);
     }
 }
