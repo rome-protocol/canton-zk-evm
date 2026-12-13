@@ -52,9 +52,27 @@ struct Level {
     edges: &'static [usize],
 }
 const LEVELS: [Level; 3] = [
-    Level { addr: 0x15, pk_len: 32, sig_len: 7856, base: 1000, edges: &[5, 6, 69, 70] },
-    Level { addr: 0x16, pk_len: 48, sig_len: 16224, base: 2000, edges: &[37, 38] },
-    Level { addr: 0x17, pk_len: 64, sig_len: 29792, base: 3000, edges: &[13, 14] },
+    Level {
+        addr: 0x15,
+        pk_len: 32,
+        sig_len: 7856,
+        base: 1000,
+        edges: &[5, 6, 69, 70],
+    },
+    Level {
+        addr: 0x16,
+        pk_len: 48,
+        sig_len: 16224,
+        base: 2000,
+        edges: &[37, 38],
+    },
+    Level {
+        addr: 0x17,
+        pk_len: 64,
+        sig_len: 29792,
+        base: 3000,
+        edges: &[13, 14],
+    },
 ];
 
 enum Signer3 {
@@ -71,16 +89,37 @@ struct Key {
 fn keygen(l: &Level, rng: &mut Rng) -> Key {
     match l.addr {
         0x15 => {
-            let (pk, sk) = s128::KG::keygen_from_seed(&rng.bytes::<16>(), &rng.bytes::<16>(), &rng.bytes::<16>());
-            Key { pk: pk.into_bytes().to_vec(), sk: Signer3::S128(sk) }
+            let (pk, sk) = s128::KG::keygen_from_seed(
+                &rng.bytes::<16>(),
+                &rng.bytes::<16>(),
+                &rng.bytes::<16>(),
+            );
+            Key {
+                pk: pk.into_bytes().to_vec(),
+                sk: Signer3::S128(sk),
+            }
         }
         0x16 => {
-            let (pk, sk) = s192::KG::keygen_from_seed(&rng.bytes::<24>(), &rng.bytes::<24>(), &rng.bytes::<24>());
-            Key { pk: pk.into_bytes().to_vec(), sk: Signer3::S192(sk) }
+            let (pk, sk) = s192::KG::keygen_from_seed(
+                &rng.bytes::<24>(),
+                &rng.bytes::<24>(),
+                &rng.bytes::<24>(),
+            );
+            Key {
+                pk: pk.into_bytes().to_vec(),
+                sk: Signer3::S192(sk),
+            }
         }
         _ => {
-            let (pk, sk) = s256::KG::keygen_from_seed(&rng.bytes::<32>(), &rng.bytes::<32>(), &rng.bytes::<32>());
-            Key { pk: pk.into_bytes().to_vec(), sk: Signer3::S256(sk) }
+            let (pk, sk) = s256::KG::keygen_from_seed(
+                &rng.bytes::<32>(),
+                &rng.bytes::<32>(),
+                &rng.bytes::<32>(),
+            );
+            Key {
+                pk: pk.into_bytes().to_vec(),
+                sk: Signer3::S256(sk),
+            }
         }
     }
 }
@@ -154,7 +193,11 @@ fn main() {
         pk[l.pk_len - 1] ^= 1;
         out.push(l, &cat(&pk, &sig32, &msg32), false);
         // All zero key and signature
-        out.push(l, &cat(&vec![0; l.pk_len], &vec![0; l.sig_len], &msg32), false);
+        out.push(
+            l,
+            &cat(&vec![0; l.pk_len], &vec![0; l.sig_len], &msg32),
+            false,
+        );
         // Malformed: empty, one byte, and a valid empty-message input cut by one byte
         out.push(l, &[], false);
         out.push(l, &[0x5a], false);

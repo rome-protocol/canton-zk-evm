@@ -8,7 +8,10 @@ use ostia_slhdsa::{gas, run, Settings};
 fn check(addr: u8, input: &[u8]) {
     let (used, out) = run(addr, &A, input, u64::MAX).unwrap();
     assert_eq!(used, gas(addr, &A, input.len()));
-    assert!(out[..31].iter().all(|b| *b == 0) && out[31] <= 1, "not a word of 0 or 1");
+    assert!(
+        out[..31].iter().all(|b| *b == 0) && out[31] <= 1,
+        "not a word of 0 or 1"
+    );
 }
 
 #[test]
@@ -17,7 +20,20 @@ fn random_inputs_of_every_size_class() {
     for addr in ADDRS {
         let fixed = fixed_len(addr);
         // random bytes: below, at and above the fixed part
-        for len in [0usize, 1, 2, 31, 32, 33, fixed - 2, fixed - 1, fixed, fixed + 1, fixed + 33, fixed + 4096] {
+        for len in [
+            0usize,
+            1,
+            2,
+            31,
+            32,
+            33,
+            fixed - 2,
+            fixed - 1,
+            fixed,
+            fixed + 1,
+            fixed + 33,
+            fixed + 4096,
+        ] {
             for _ in 0..3 {
                 check(addr, &rng.vec(len));
             }

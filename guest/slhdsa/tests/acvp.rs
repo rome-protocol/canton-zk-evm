@@ -10,7 +10,11 @@ use ostia_slhdsa::{run, ADDR_SLHDSA128S, ADDR_SLHDSA192S, ADDR_SLHDSA256S};
 use serde_json::Value;
 use slh_dsa::{Sha2_128s, Sha2_192s, Sha2_256s, Signature, VerifyingKey};
 
-const SETS: [&str; 3] = ["SLH-DSA-SHA2-128s", "SLH-DSA-SHA2-192s", "SLH-DSA-SHA2-256s"];
+const SETS: [&str; 3] = [
+    "SLH-DSA-SHA2-128s",
+    "SLH-DSA-SHA2-192s",
+    "SLH-DSA-SHA2-256s",
+];
 
 fn load() -> Value {
     serde_json::from_str(include_str!("data/acvp-sigver.json")).unwrap()
@@ -46,18 +50,27 @@ macro_rules! per_set {
     };
 }
 
+// A key or signature of the wrong length (ACVP has such cases, all invalid) is refused by slh-dsa when it is parsed.
 fn external(set: &str, pk: &[u8], msg: &[u8], ctx: &[u8], sig: &[u8]) -> bool {
     per_set!(set, |P| {
-        let vk = VerifyingKey::<P>::try_from(pk).unwrap();
-        let sig = Signature::<P>::try_from(sig).unwrap();
+        let (Ok(vk), Ok(sig)) = (
+            VerifyingKey::<P>::try_from(pk),
+            Signature::<P>::try_from(sig),
+        ) else {
+            return false;
+        };
         vk.try_verify_with_context(msg, ctx, &sig).is_ok()
     })
 }
 
 fn internal(set: &str, pk: &[u8], msg: &[u8], sig: &[u8]) -> bool {
     per_set!(set, |P| {
-        let vk = VerifyingKey::<P>::try_from(pk).unwrap();
-        let sig = Signature::<P>::try_from(sig).unwrap();
+        let (Ok(vk), Ok(sig)) = (
+            VerifyingKey::<P>::try_from(pk),
+            Signature::<P>::try_from(sig),
+        ) else {
+            return false;
+        };
         vk.slh_verify_internal(&[msg], &sig).is_ok()
     })
 }
@@ -66,7 +79,10 @@ fn internal(set: &str, pk: &[u8], msg: &[u8], sig: &[u8]) -> bool {
 fn the_file_is_the_pinned_one() {
     let d = load();
     assert_eq!(d["source"]["repo"], "usnistgov/ACVP-Server");
-    assert_eq!(d["source"]["commit"], "c719d09ba78c58c8a2083f0967c23fafb2e088bc");
+    assert_eq!(
+        d["source"]["commit"],
+        "c719d09ba78c58c8a2083f0967c23fafb2e088bc"
+    );
     assert_eq!(
         d["source"]["sha256"]["prompt.json"],
         "42c00dcb860901b310ab6b3b3e25c6cb18d473306cb6a173a8675e93c88245ad"
@@ -78,7 +94,12 @@ fn the_file_is_the_pinned_one() {
     for k in ["external_pure", "internal"] {
         assert_eq!(d[k].as_array().unwrap().len(), 42, "{k}");
         for set in SETS {
-            let n = d[k].as_array().unwrap().iter().filter(|t| t["set"] == set).count();
+            let n = d[k]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|t| t["set"] == set)
+                .count();
             assert_eq!(n, 14, "{k} {set}");
         }
     }
@@ -92,7 +113,12 @@ fn pure_external_vectors_in_slh_dsa_and_through_run_when_the_context_is_empty() 
         let (set, pk, sig, msg, expected) = fields(t);
         let ctx = unhex(t["context"].as_str().unwrap());
         valid += usize::from(expected);
-        assert_eq!(external(set, &pk, &msg, &ctx, &sig), expected, "{set} tcId {}", t["tcId"]);
+        assert_eq!(
+            external(set, &pk, &msg, &ctx, &sig),
+            expected,
+            "{set} tcId {}",
+            t["tcId"]
+        );
         if ctx.is_empty() {
             let addr = match set {
                 "SLH-DSA-SHA2-128s" => ADDR_SLHDSA128S,
@@ -116,7 +142,12 @@ fn internal_vectors_in_slh_dsa() {
     for t in d["internal"].as_array().unwrap() {
         let (set, pk, sig, msg, expected) = fields(t);
         valid += usize::from(expected);
-        assert_eq!(internal(set, &pk, &msg, &sig), expected, "{set} tcId {}", t["tcId"]);
+        assert_eq!(
+            internal(set, &pk, &msg, &sig),
+            expected,
+            "{set} tcId {}",
+            t["tcId"]
+        );
     }
     assert_eq!(valid, 6, "ACVP's valid internal vectors in these sets");
 }

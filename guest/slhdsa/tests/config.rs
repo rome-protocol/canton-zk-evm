@@ -47,7 +47,11 @@ fn the_five_keys_are_the_settings() {
 #[test]
 fn a_config_that_is_not_an_object_stops() {
     for c in [json!(null), json!(5), json!("config"), json!([1, 2])] {
-        assert_eq!(settings_from_config(&c), Err(ConfigError::NotAConfig), "{c}");
+        assert_eq!(
+            settings_from_config(&c),
+            Err(ConfigError::NotAConfig),
+            "{c}"
+        );
     }
 }
 
@@ -113,7 +117,10 @@ fn a_partial_or_odd_object_stops() {
         ),
         // a field that is not an object
         (r#", "ostiaSlhDsa": null"#, ConfigError::NotAnObject),
-        (r#", "ostiaSlhDsa": [1, 2, 3, 4, 5]"#, ConfigError::NotAnObject),
+        (
+            r#", "ostiaSlhDsa": [1, 2, 3, 4, 5]"#,
+            ConfigError::NotAnObject,
+        ),
         (r#", "ostiaSlhDsa": 7"#, ConfigError::NotAnObject),
         (r#", "ostiaSlhDsa": "time""#, ConfigError::NotAnObject),
     ];

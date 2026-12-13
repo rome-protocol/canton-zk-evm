@@ -5,9 +5,17 @@
 // Never a panic (a panic is the crash libFuzzer reports), the gas is the crate's, and the answer is a word of 0 or 1.
 #![no_main]
 use libfuzzer_sys::fuzz_target;
-use ostia_slhdsa::{gas, run, sizes, Error, Settings, ADDR_SLHDSA128S, ADDR_SLHDSA192S, ADDR_SLHDSA256S};
+use ostia_slhdsa::{
+    gas, run, sizes, Error, Settings, ADDR_SLHDSA128S, ADDR_SLHDSA192S, ADDR_SLHDSA256S,
+};
 
-const S: Settings = Settings { time: 0, base128s: 31_113, base192s: 91_255, base256s: 136_595, per_word: 30 };
+const S: Settings = Settings {
+    time: 0,
+    base128s: 31_113,
+    base192s: 91_255,
+    base256s: 136_595,
+    per_word: 30,
+};
 
 fn take(data: &[u8], at: usize, len: usize) -> Vec<u8> {
     let mut v = vec![0u8; len];
@@ -19,7 +27,9 @@ fn take(data: &[u8], at: usize, len: usize) -> Vec<u8> {
 }
 
 fuzz_target!(|data: &[u8]| {
-    let Some((&pick, rest)) = data.split_first() else { return };
+    let Some((&pick, rest)) = data.split_first() else {
+        return;
+    };
     let addr = [ADDR_SLHDSA128S, ADDR_SLHDSA192S, ADDR_SLHDSA256S][usize::from(pick % 3)];
     let (pk, sig) = sizes(addr).unwrap();
     let mut input = take(rest, 0, pk);

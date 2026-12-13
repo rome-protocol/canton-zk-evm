@@ -15,25 +15,40 @@ fn the_sizes_are_slh_dsa_and_fips_205() {
     assert_eq!(sizes(A192), Some((48, 16224)));
     assert_eq!(sizes(A256), Some((64, 29792)));
     assert_eq!(
-        (fips205::slh_dsa_sha2_128s::PK_LEN, fips205::slh_dsa_sha2_128s::SIG_LEN),
+        (
+            fips205::slh_dsa_sha2_128s::PK_LEN,
+            fips205::slh_dsa_sha2_128s::SIG_LEN
+        ),
         (32, 7856)
     );
     assert_eq!(
-        (fips205::slh_dsa_sha2_192s::PK_LEN, fips205::slh_dsa_sha2_192s::SIG_LEN),
+        (
+            fips205::slh_dsa_sha2_192s::PK_LEN,
+            fips205::slh_dsa_sha2_192s::SIG_LEN
+        ),
         (48, 16224)
     );
     assert_eq!(
-        (fips205::slh_dsa_sha2_256s::PK_LEN, fips205::slh_dsa_sha2_256s::SIG_LEN),
+        (
+            fips205::slh_dsa_sha2_256s::PK_LEN,
+            fips205::slh_dsa_sha2_256s::SIG_LEN
+        ),
         (64, 29792)
     );
     // slh-dsa takes a key and a signature of exactly these sizes and no other
     macro_rules! slh_dsa_takes_exactly {
         ($p:ty, $pk:expr, $sig:expr) => {
             for (len, ok) in [($pk - 1, false), ($pk, true), ($pk + 1, false)] {
-                assert_eq!(slh_dsa::VerifyingKey::<$p>::try_from(&vec![0u8; len][..]).is_ok(), ok);
+                assert_eq!(
+                    slh_dsa::VerifyingKey::<$p>::try_from(&vec![0u8; len][..]).is_ok(),
+                    ok
+                );
             }
             for (len, ok) in [($sig - 1, false), ($sig, true), ($sig + 1, false)] {
-                assert_eq!(slh_dsa::Signature::<$p>::try_from(&vec![0u8; len][..]).is_ok(), ok);
+                assert_eq!(
+                    slh_dsa::Signature::<$p>::try_from(&vec![0u8; len][..]).is_ok(),
+                    ok
+                );
             }
         };
     }
@@ -74,9 +89,17 @@ fn gas_at_every_row_of_the_table_under_settings_a() {
 
 #[test]
 fn gas_is_capped_and_never_wraps() {
-    let s = Settings { base128s: u64::MAX, per_word: 1, ..A };
+    let s = Settings {
+        base128s: u64::MAX,
+        per_word: 1,
+        ..A
+    };
     assert_eq!(gas(A128, &s, 7_889), u64::MAX);
-    let s = Settings { base128s: 5, per_word: 1 << 63, ..A };
+    let s = Settings {
+        base128s: 5,
+        per_word: 1 << 63,
+        ..A
+    };
     assert_eq!(gas(A128, &s, 7_889), 9_223_372_036_854_775_813);
     assert_eq!(gas(A128, &s, 7_921), u64::MAX);
     assert_eq!(gas(A128, &s, usize::MAX), u64::MAX);
@@ -90,7 +113,10 @@ fn an_unknown_address_costs_everything_and_is_unknown_at_any_gas_limit() {
         for len in [0usize, 7_888, 100_000] {
             assert_eq!(gas(addr, &A, len), u64::MAX);
             for limit in [0, 1_000, u64::MAX] {
-                assert_eq!(run(addr, &A, &vec![0; len], limit), Err(Error::UnknownAddress));
+                assert_eq!(
+                    run(addr, &A, &vec![0; len], limit),
+                    Err(Error::UnknownAddress)
+                );
             }
         }
     }
@@ -128,7 +154,10 @@ fn activation_is_the_settings_time_and_the_three_addresses() {
     for addr in 0..=u8::MAX {
         for time in [0, 99, 100, u64::MAX] {
             assert!(!serves(addr, None, time));
-            assert_eq!(serves(addr, Some(&A), time), time >= 100 && ADDRS.contains(&addr));
+            assert_eq!(
+                serves(addr, Some(&A), time),
+                time >= 100 && ADDRS.contains(&addr)
+            );
         }
     }
 }

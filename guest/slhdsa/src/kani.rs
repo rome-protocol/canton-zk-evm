@@ -45,7 +45,10 @@ fn by_message_length(_: u8, _: &[u8], _: &[u8], msg: &[u8]) -> bool {
 fn r0_unknown_address() {
     let addr: u8 = kani::any();
     kani::assume(!known(addr));
-    assert_eq!(run(addr, &any_settings(), any_input(), kani::any()), Err(Error::UnknownAddress));
+    assert_eq!(
+        run(addr, &any_settings(), any_input(), kani::any()),
+        Err(Error::UnknownAddress)
+    );
 }
 
 #[kani::proof]
@@ -107,7 +110,10 @@ fn r5_a_short_input_is_word_0_with_no_check() {
     let (pk, sig) = sizes(addr).unwrap();
     kani::assume(input.len() < pk + sig);
     kani::assume(limit >= gas(addr, &s, input.len()));
-    assert_eq!(run(addr, &s, input, limit), Ok((gas(addr, &s, input.len()), [0; 32])));
+    assert_eq!(
+        run(addr, &s, input, limit),
+        Ok((gas(addr, &s, input.len()), [0; 32]))
+    );
 }
 
 #[kani::proof]
@@ -128,6 +134,9 @@ fn r8_serves() {
 #[kani::stub(crate::verify, by_message_length)]
 fn r8_run_never_reads_the_time() {
     let (addr, s, input, limit) = (kani::any(), any_settings(), any_input(), kani::any());
-    let other = Settings { time: kani::any(), ..s };
+    let other = Settings {
+        time: kani::any(),
+        ..s
+    };
     assert_eq!(run(addr, &s, input, limit), run(addr, &other, input, limit));
 }

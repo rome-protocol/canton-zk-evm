@@ -116,7 +116,10 @@ fn verify(addr: u8, pk: &[u8], sig: &[u8], msg: &[u8]) -> bool {
 }
 
 fn check<P: ParameterSet>(pk: &[u8], sig: &[u8], msg: &[u8]) -> bool {
-    let (Ok(pk), Ok(sig)) = (VerifyingKey::<P>::try_from(pk), Signature::<P>::try_from(sig)) else {
+    let (Ok(pk), Ok(sig)) = (
+        VerifyingKey::<P>::try_from(pk),
+        Signature::<P>::try_from(sig),
+    ) else {
         return false;
     };
     pk.try_verify_with_context(msg, &[], &sig).is_ok()

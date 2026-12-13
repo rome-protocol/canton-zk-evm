@@ -58,7 +58,12 @@ fn both_implementations_agree_on_the_vector_file_and_on_mutations() {
                 let mut m = v.input.clone();
                 let at = rng.below(m.len());
                 m[at] ^= 1 << rng.below(8);
-                assert_eq!(ours(v.addr, &s, &m), second(v.addr, &m), "bit {at}, addr {:#x}", v.addr);
+                assert_eq!(
+                    ours(v.addr, &s, &m),
+                    second(v.addr, &m),
+                    "bit {at}, addr {:#x}",
+                    v.addr
+                );
                 mutated += 1;
             }
             let cut = v.input[..v.input.len() - 1 - rng.below(64)].to_vec();
@@ -68,5 +73,8 @@ fn both_implementations_agree_on_the_vector_file_and_on_mutations() {
             assert_eq!(ours(v.addr, &s, &grown), second(v.addr, &grown));
         }
     }
-    assert!(valid_seen >= 30 && mutated >= 100, "{valid_seen} valid, {mutated} mutated");
+    assert!(
+        valid_seen >= 30 && mutated >= 100,
+        "{valid_seen} valid, {mutated} mutated"
+    );
 }
