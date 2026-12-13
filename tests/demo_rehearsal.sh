@@ -149,7 +149,7 @@ echo "--- the pages and the Verify check, on run 1's block (block $run1_block)"
 # builds of the packages there, not in the checkout's node_modules.
 docker run --rm --network host --user "$(id -u):$(id -g)" -e HOME=/tmp -e EXPLORER_URL="$EXPLORER" -e RUN1_FILE=/results/run1.txt \
   -v "$CZE_DEMO_RESULTS:/results:ro" -v "$ROOT:/repo:ro" -w /tmp "$EXPLORER_NODE_IMAGE" \
-  sh -c "mkdir -p /tmp/repo/explorer /tmp/repo/gateway && cp /repo/PINS /tmp/repo/PINS && cp /repo/gateway/Vault.bin-runtime /tmp/repo/gateway/ && cd /repo/explorer && tar cf - --exclude=./node_modules . | tar xf - -C /tmp/repo/explorer && cd /tmp/repo/explorer && npm ci --ignore-scripts && npx vitest run e2e"
+  sh -c "mkdir -p /tmp/repo/explorer /tmp/repo/gateway /tmp/repo/accounts && cp -r /repo/accounts/direct /tmp/repo/accounts/direct && cp /repo/PINS /tmp/repo/PINS && cp /repo/gateway/Vault.bin-runtime /tmp/repo/gateway/ && cd /repo/explorer && tar cf - --exclude=./node_modules . | tar xf - -C /tmp/repo/explorer && cd /tmp/repo/explorer && npm ci --ignore-scripts && npx vitest run e2e"
 
 echo "--- the faucet: a signed claim, 1 tROME, once"
 # The claim is signed by the wallet of the address, so the wallet is made here, at run time: the key lives in this shell only (it is never written to a file, printed or put on a command line),
