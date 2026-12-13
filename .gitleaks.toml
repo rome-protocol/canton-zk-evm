@@ -49,7 +49,7 @@ regexTarget = "match"
 regexes = ['''^key":"[0-9a-f]{64}"$''']
 
 [[allowlists]]
-description = "The direct-signing account's address vectors: each entry's public ML-DSA key and its keccak256 hash (the line holds only that hex value), not secrets. Only that file and lines of exactly that shape are allowed"
+description = "The direct-signing account's address vectors: an allowed line holds an entry's public ML-DSA key or its keccak256 hash, not a secret. The same file's seeds are test-only (keccak256 of fixed public labels, so anyone can derive their keys): never fund their addresses. Only that file and lines of exactly that shape are allowed"
 condition = "AND"
 paths = ['''accounts/test/vectors/direct-account\.json''']
 regexTarget = "line"

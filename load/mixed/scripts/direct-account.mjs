@@ -51,7 +51,7 @@ function fields(creation) {
 }
 
 const text = (creation) => JSON.stringify({
-  about: "The user account's creation code (compiled from accounts/direct/DirectAccount.yul by accounts/check-frame-account.sh), and what follows from it, written by load/mixed/scripts/direct-account.mjs: the standard deployer, the template of each level (the runtime with its key field zeroed), and address vectors.",
+  about: "The user account's creation code (compiled from accounts/direct/DirectAccount.yul by accounts/check-frame-account.sh), and what follows from it, written by load/mixed/scripts/direct-account.mjs: the standard deployer, the template of each level (the runtime with its key field zeroed), and address vectors. The seeds are test-only: keccak256 of fixed public labels, so anyone can derive their keys. Never fund these addresses.",
   creation, ...fields(creation),
 }, null, 2) + "\n";
 
