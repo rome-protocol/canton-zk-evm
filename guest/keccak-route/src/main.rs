@@ -12,13 +12,18 @@
 //     4 ACVP, internal interface                           level u8, expected u8, pk blob, sig blob, msg blob
 //     5 SHA-3 or SHAKE known answer                        alg u8 (0 to 3 SHA3-224/256/384/512, 4 SHAKE128, 5 SHAKE256), out_len u32, msg blob, md blob
 //   KRM1 (the measurement): n u32, addr u8, expected u8, input blob; runs the check n times.
+//   KRH1 (SHA-256 known answers, through sha2 0.11.0's `Sha256`): records until the end, each a tag byte and its fields:
+//     1 NIST ACVP SHA2-256 algorithm functional test       msg blob, md blob
+//     2 the NIST Monte Carlo test (the alternate version)   seed blob, count u32 (100), then count digests of 32 bytes
 // Output (a run's public output is 256 bytes at most, so the answer words go out as a digest): the length u32 of the answer stream, its FNV-1a 64-bit hash u64, then the
 // count of the records of each tag u32 (1 to 5). The answer stream is one answer per record, in order, as the pushes below write them;
 // tests/keccak_route_input.py works out the same stream and hash from the vector files alone.
+// KRH1 answers the same way: its answer stream is each digest in order, and its counts are those of tags 1 and 2.
 #![no_main]
 ziskos::entrypoint!(main);
 
 use core::hint::black_box;
+use sha2::{Digest, Sha256};
 use libcrux_ml_dsa::{ml_dsa_44, ml_dsa_65, ml_dsa_87};
 use ostia_mldsa::{run, Error, Level87, Settings};
 
@@ -181,6 +186,51 @@ fn suite(r: &mut Reader, out: &mut Vec<u8>) {
     *out = digest;
 }
 
+// The known answers and the Monte Carlo test (message: the leftmost bytes of A || B || C, as long as the seed, zero-padded), each digest through `Sha256` asserted against the file's.
+fn sha256_suite(r: &mut Reader, out: &mut Vec<u8>) {
+    let mut n = [0usize; 3];
+    let mut answers = Vec::new();
+    while !r.done() {
+        let tag = r.u8();
+        n[tag as usize] += 1;
+        match tag {
+            1 => {
+                let (msg, md) = (r.blob(), r.blob());
+                let got = Sha256::digest(msg);
+                assert_eq!(&got[..], md, "SHA-256 known answer {} ({} message bytes)", n[1], msg.len());
+                answers.extend_from_slice(&got);
+            }
+            2 => {
+                let (seed, count) = (r.blob(), r.u32());
+                let size = seed.len();
+                let mut s = seed.to_vec();
+                for k in 0..count {
+                    let md = r.take(32);
+                    let (mut a, mut b, mut c) = (s.clone(), s.clone(), s.clone());
+                    let mut x = [0u8; 32];
+                    for _ in 0..1000 {
+                        let mut m = [a.as_slice(), b.as_slice(), c.as_slice()].concat();
+                        m.resize(size, 0);
+                        x = Sha256::digest(&m).into();
+                        a = b;
+                        b = c;
+                        c = x.to_vec();
+                    }
+                    assert_eq!(&x[..], md, "SHA-256 Monte Carlo digest {k}");
+                    answers.extend_from_slice(&x);
+                    s = x.to_vec();
+                }
+            }
+            t => panic!("tag {t}"),
+        }
+    }
+    out.extend_from_slice(&(answers.len() as u32).to_le_bytes());
+    out.extend_from_slice(&fnv1a(&answers).to_le_bytes());
+    for c in &n[1..] {
+        out.extend_from_slice(&(*c as u32).to_le_bytes());
+    }
+}
+
 fn fnv1a(b: &[u8]) -> u64 {
     b.iter().fold(0xCBF2_9CE4_8422_2325u64, |h, x| (h ^ u64::from(*x)).wrapping_mul(0x0000_0100_0000_01B3))
 }
@@ -201,6 +251,7 @@ fn main() {
             assert_eq!(ok, n);
             out.extend_from_slice(&ok.to_le_bytes());
         }
+        b"KRH1" => sha256_suite(&mut r, &mut out),
         _ => panic!("input kind"),
     }
     ziskos::io::commit_slice(&out);

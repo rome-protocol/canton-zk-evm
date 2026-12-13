@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rome Protocol
-# The Keccak-f routing of the guest's libcrux-sha3, in ZisK's emulator. Needs ZisK (prover/install.sh) and the Rust of the repository; not run by CI (the emulator is
+# The Keccak-f routing of the guest's libcrux-sha3 and the SHA-256 routing of its sha2 0.11.0 copy, in ZisK's emulator. Needs ZisK (prover/install.sh) and the Rust of the repository; not run by CI (the emulator is
 # not installed there), the build machine runs it.
 #
 #   tests/keccak_route_zisk.sh [--states N] [--measure]
@@ -15,6 +15,8 @@
 #    and the routed build must call the accelerator (the report's OP keccak count is above 0) while the plain one must not.
 # 3. with --measure: the cost units of one ML-DSA check at 0 B and 32 B of message for -44, -65 and -87 on the routed build (the emulator's -X report, the cost
 #    of N = 10 checks less N = 0, over 10), which must be within 1 % of the measurement the gas decision rests on.
+# 4. SHA-256 part 1: sha2 0.11.0's compression three ways (crates.io, the vendored copy, the accelerator) on edge and N random pairs, in guest/keccak-route/sha256f; the fold is tests/keccak_route_sha256f.py's.
+# 5. SHA-256 part 2: the NIST ACVP SHA2-256 known answers and Monte Carlo test (guest/keccak-route/data/sha256-kat.json), routed and plain build of 2: the same output, and only the routed one calls the accelerator.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck disable=SC1091
@@ -51,6 +53,7 @@ build() { ( cd "$1" && cargo-zisk build --release > build.log 2>&1 ) || { tail -
 # report FILE NAME: a number from the emulator's -X report: the TOTAL cost, or the count of an OP keccak row
 total() { awk '$1 == "TOTAL" { gsub(/,/, "", $2); print $2; exit }' "$1"; }
 keccak_count() { awk '$1 == "OP" && $2 == "keccak" { gsub(/,/, "", $3); n = $3 } END { print n + 0 }' "$1"; }
+sha256_count() { awk '$1 == "OP" && $2 == "sha256" { gsub(/,/, "", $3); n = $3 } END { print n + 0 }' "$1"; }
 
 # ---- 1. the permutation itself ----
 F=$OUT/f1600
@@ -100,7 +103,7 @@ python3 "$ROOT/tests/keccak_route_input.py" suite "$OUT/suite.in" "$OUT/suite.ex
 for kind in plain routed; do
   D=$OUT/$kind
   copy_guest "$D" keccak-route
-  if [ $kind = routed ]; then printf '\n[patch.crates-io]\nlibcrux-sha3 = { path = "%s" }\n' "$VENDOR" >> "$D/guest/keccak-route/Cargo.toml"; fi
+  if [ $kind = routed ]; then printf '\n[patch.crates-io]\nlibcrux-sha3 = { path = "%s" }\nsha2 = { path = "%s" }\n' "$VENDOR" "$ROOT/$SHA2_VENDOR" >> "$D/guest/keccak-route/Cargo.toml"; fi
   build "$D/guest/keccak-route"
   elf=$D/guest/keccak-route/$ELF_DIR/keccak-route-guest
   "$EMU" -e "$elf" -i "$OUT/suite.in" -o "$OUT/suite.$kind.out" -X > "$OUT/suite.$kind.report" 2>&1 \
@@ -112,6 +115,43 @@ cmp "$OUT/suite.plain.out" "$OUT/suite.routed.out" || fail "the routed build's a
 echo "suite: the plain and the routed build give identical public output (and each asserted every answer word against its file)"
 [ "$(keccak_count "$OUT/suite.plain.report")" = 0 ] || fail "the plain build calls the accelerator"
 [ "$(keccak_count "$OUT/suite.routed.report")" -gt 0 ] || fail "the routed build never calls the accelerator: the routing is not in this build"
+
+# ---- 4. SHA-256 part 1: the compression itself ----
+H=$OUT/sha256f
+copy_guest "$H" keccak-route
+rm -rf "$H/guest/keccak-route/sha256f/gen"
+sha2_pristine "$H/guest/keccak-route/sha256f/gen/soft"
+cp -R "$ROOT/$SHA2_VENDOR" "$H/guest/keccak-route/sha256f/gen/routed"
+# The two copies get their own package and library names (sha2-soft, sha2_soft; sha2-routed, sha2_routed), so that one guest links both; each keeps its public `block_api::compress256`.
+rename_sha2() {
+  awk -v pkg="$2" -v lib="${2//-/_}" '/^name = "sha2"$/ { n++; print "name = \"" (n == 1 ? pkg : lib) "\""; next } { print }' "$1/Cargo.toml" > "$1/Cargo.toml.new" && mv "$1/Cargo.toml.new" "$1/Cargo.toml"
+}
+rename_sha2 "$H/guest/keccak-route/sha256f/gen/soft" sha2-soft
+rename_sha2 "$H/guest/keccak-route/sha256f/gen/routed" sha2-routed
+python3 "$ROOT/tests/keccak_route_sha256f.py" "$OUT/sha256f.in" "$OUT/sha256f.expected" "$STATES" 20261213
+( cd "$H/guest/keccak-route/sha256f" && cargo-zisk build --release > build.log 2>&1 ) || { tail -n 40 "$H/guest/keccak-route/sha256f/build.log" >&2; fail "the sha256f guest did not build"; }
+"$EMU" -e "$H/guest/keccak-route/sha256f/$ELF_DIR/keccak-route-sha256f" -i "$OUT/sha256f.in" -o "$OUT/sha256f.out" -X > "$OUT/sha256f.report" 2>&1 \
+  || { tail -n 20 "$OUT/sha256f.report" >&2; fail "the emulator stopped on the sha256f guest (a pair on which the three differ)"; }
+cmp -n "$(wc -c < "$OUT/sha256f.expected")" "$OUT/sha256f.out" "$OUT/sha256f.expected" || fail "the guest's fold of the outputs is not the Python reference's"
+echo "sha256f: the crate's own compression, the routed copy and the accelerator agree on every pair; the fold is the Python reference's"
+rc=$(sha256_count "$OUT/sha256f.report")
+count=$(od -An -tu4 -N4 "$OUT/sha256f.out" | tr -d ' ')
+echo "sha256f: the accelerator ran $rc times in the guest, for $count pairs"
+[ "$rc" -ge $((count * 2)) ] || fail "the accelerator ran $rc times; the routed copy and the direct call should each run it once per pair ($((count * 2)) in all)"
+
+# ---- 5. SHA-256 part 2: the known answers, plain and routed (the builds of 2) ----
+python3 "$ROOT/tests/keccak_route_input.py" sha256 "$OUT/sha256.in" "$OUT/sha256.expected"
+for kind in plain routed; do
+  elf=$OUT/$kind/guest/keccak-route/$ELF_DIR/keccak-route-guest
+  "$EMU" -e "$elf" -i "$OUT/sha256.in" -o "$OUT/sha256.$kind.out" -X > "$OUT/sha256.$kind.report" 2>&1 \
+    || { tail -n 30 "$OUT/sha256.$kind.report" >&2; fail "the $kind build stopped in the emulator on the SHA-256 known answers"; }
+  cmp -n "$(wc -c < "$OUT/sha256.expected")" "$OUT/sha256.$kind.out" "$OUT/sha256.expected" || fail "the $kind build's SHA-256 digests are not the ones the vector file gives"
+  echo "sha256 ($kind): every known answer and the Monte Carlo digests as NIST gives them; OP sha256 count $(sha256_count "$OUT/sha256.$kind.report"), total cost $(total "$OUT/sha256.$kind.report")"
+done
+cmp "$OUT/sha256.plain.out" "$OUT/sha256.routed.out" || fail "the routed build's SHA-256 output differs from the plain build's"
+[ "$(sha256_count "$OUT/sha256.plain.report")" = 0 ] || fail "the plain build calls the sha256f accelerator"
+[ "$(sha256_count "$OUT/sha256.routed.report")" -gt 0 ] || fail "the routed build never calls the sha256f accelerator: the routing is not in this build"
+echo "sha256: the plain and the routed build give identical public output; only the routed build calls the accelerator"
 
 # ---- 3. the cost of one check ----
 if [ $MEASURE = 1 ]; then

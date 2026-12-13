@@ -4,6 +4,7 @@
 # Makes the input of guest/keccak-route (its src/main.rs describes the layout) from the repository's vector files, and the words the guest must answer.
 #   keccak_route_input.py suite   OUT_INPUT OUT_EXPECTED         every vector, edge row, NIST ACVP vector and known answer
 #   keccak_route_input.py measure OUT_INPUT ADDR MSG_LEN N       N checks of one valid input of the crate's vectors (ADDR 0x12, 0x13 or 0x14)
+#   keccak_route_input.py sha256  OUT_INPUT OUT_EXPECTED         the 512 NIST ACVP SHA2-256 known answers and the Monte Carlo test (guest mode KRH1)
 # The expected file is worked out from the files only (the expected word, gas and result of each row), never by running the crate: the length and the FNV-1a 64-bit
 # hash of the answer stream, and the count of the records of each kind (the guest's public output, which holds 256 bytes at most).
 import json, os, struct, sys
@@ -12,6 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 MLDSA = os.path.join(ROOT, "guest", "mldsa")
 KAT = os.path.join(ROOT, "guest", "keccak-route", "data", "sha3-kat.json")
+KAT256 = os.path.join(ROOT, "guest", "keccak-route", "data", "sha256-kat.json")
 
 
 def u8(x): return struct.pack("<B", x)
@@ -91,6 +93,23 @@ def suite(out_in, out_exp):
     print("suite: vectors %d, edge rows %d, ACVP external %d, ACVP internal %d, known answers %d" % tuple(counts))
 
 
+def sha256(out_in, out_exp):
+    inp, exp = bytearray(b"KRH1"), bytearray()
+    kat = load(KAT256)
+    for t in kat["aft"]:
+        inp += u8(1) + blob(bytes.fromhex(t["msg"])) + blob(bytes.fromhex(t["md"]))
+        exp += bytes.fromhex(t["md"])
+    m = kat["mct"]
+    inp += u8(2) + blob(bytes.fromhex(m["seed"])) + u32(len(m["md"])) + b"".join(bytes.fromhex(x) for x in m["md"])
+    exp += b"".join(bytes.fromhex(x) for x in m["md"])
+    h = 0xCBF29CE484222325
+    for x in exp:
+        h = ((h ^ x) * 0x00000100000001B3) & ((1 << 64) - 1)
+    open(out_in, "wb").write(zisk_input(inp))
+    open(out_exp, "wb").write(u32(len(exp)) + u64(h) + u32(len(kat["aft"])) + u32(1))
+    print("sha256: known answers %d, Monte Carlo %d digests" % (len(kat["aft"]), len(m["md"])))
+
+
 def measure(out_in, addr, msg_len, n):
     addr = int(addr, 16)
     fixed = {0x12: 3732, 0x13: 5261, 0x14: 7219}[addr]
@@ -107,6 +126,8 @@ if __name__ == "__main__":
     a = sys.argv[1:]
     if len(a) == 3 and a[0] == "suite":
         suite(a[1], a[2])
+    elif len(a) == 3 and a[0] == "sha256":
+        sha256(a[1], a[2])
     elif len(a) == 5 and a[0] == "measure":
         measure(a[1], a[2], int(a[3]), a[4])
     else:

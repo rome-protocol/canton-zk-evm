@@ -6,8 +6,8 @@ edition = "2021"
 license = "Apache-2.0"
 publish = false
 
-# Its own workspace, like ../mldsa. The routed build adds a [patch.crates-io] for libcrux-sha3 (tests/keccak_route_zisk.sh writes it into a copy);
-# this file is the plain build, which uses the crates.io crate. The script copies the guest's lock file in before it builds, so every version is the guest's.
+# Its own workspace, like ../mldsa. The routed build adds a [patch.crates-io] for libcrux-sha3 and sha2 (tests/keccak_route_zisk.sh writes it into a copy);
+# this file is the plain build, which uses the crates.io crates. The script copies the guest's lock file in before it builds, so every version is the guest's.
 [workspace]
 
 [dependencies]
@@ -15,6 +15,7 @@ ziskos = "=1.4.0-alpha"
 ostia-mldsa = { path = "../mldsa", default-features = false, features = ["acvp"] }
 libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa44", "mldsa65", "mldsa87", "acvp"] }
 libcrux-sha3 = "=0.0.12"
+sha2 = { version = "=0.11.0", default-features = false }
 
 [profile.release]
 opt-level = 3

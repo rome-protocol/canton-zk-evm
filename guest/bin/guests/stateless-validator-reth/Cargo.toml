@@ -62,6 +62,8 @@ ruint = { git = "https://github.com/0xPolygonHermez/zisk-patch-ruint.git", branc
 # ruint = { path = "../../../zisk-patch-ruint" }
 # canton-zk-evm change: libcrux-sha3 0.0.12 as published, with its Keccak-f[1600] routed to the ZisK keccak-f accelerator in the zkVM (vendor/README.md). Only this binary's workspace patches it.
 libcrux-sha3 = { path = "vendor/libcrux-sha3" }
+# canton-zk-evm change: sha2 0.11.0 as published, with its SHA-256 compression routed to the ZisK sha256f accelerator in the zkVM (vendor/README.md). It meets only sha2 0.11 requirements; the 0.10 ones keep crates.io's 0.10.9. Only this binary's workspace patches it.
+sha2 = { path = "vendor/sha2" }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(zisk_hints)'] }
