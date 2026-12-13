@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
+#![allow(dead_code)]
 use ostia_slhdsa::{sizes, Settings, ADDR_SLHDSA128S, ADDR_SLHDSA192S, ADDR_SLHDSA256S};
 use serde_json::Value;
 
