@@ -13,7 +13,7 @@ export const ML_DSA_65_SIGNATURE_BYTES = 3309;
 
 /** The two protocol verifiers of a frame transaction (guest/frames), by address: the scheme, and the sizes of its public key and its signature (guest/mldsa); in a proof the signature is the rest after the key. */
 export const PROOF_VERIFIERS: Readonly<Record<string, { scheme: "ML-DSA-65" | "ML-DSA-87"; key: number; signature: number }>> = {
-  "0x0000000000000000000000000000000000007713": { scheme: "ML-DSA-65", key: 1952, signature: 3309 },
+  "0x0000000000000000000000000000000000007713": { scheme: "ML-DSA-65", key: 1952, signature: ML_DSA_65_SIGNATURE_BYTES },
   "0x0000000000000000000000000000000000007714": { scheme: "ML-DSA-87", key: 2592, signature: 4627 },
 };
 

@@ -188,7 +188,7 @@ function Lookup() {
   const submit = (e: FormEvent) => { e.preventDefault(); if (valid) setAsked(text.trim().toLowerCase()); };
   return (
     <section className="card" aria-label="Check an address">
-      <CardHead as="h2" title="Check an address" sub="is it a quantum account?" info="The check says whether the post-quantum account factory made the address, from the explorer's index." />
+      <CardHead as="h2" title="Check an address" sub="is it a quantum account?" info="The check says whether the post-quantum account factory made the address, from the explorer's index, or whether it is a direct-signing account, which the explorer knows by its code." />
       <form className="pq-find" onSubmit={submit} noValidate>
         <input className="pq-in mono" type="text" aria-label="Address to check" placeholder="0x…" value={text} autoComplete="off" autoCapitalize="off" spellCheck={false} onChange={(e) => { setText(e.target.value); setAsked(null); }} />
         <button type="submit" className="pq-ask" disabled={!valid}>Check</button>

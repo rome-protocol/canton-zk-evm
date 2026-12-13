@@ -12,7 +12,7 @@ const TABLE = (Object.keys(DIRECT.levels) as (keyof typeof DIRECT.levels)[]).map
   const l = DIRECT.levels[name], v = PROOF_VERIFIERS[l.verifier]!;
   return { name, ...l, scheme: v.scheme, key: v.key, signature: v.signature, precompile: LEVELS.find((p) => p.name === v.scheme)!.address };
 });
-export type DirectLevel = (typeof TABLE)[number];
+type DirectLevel = (typeof TABLE)[number];
 
 /** The level of that name, or null: a name the template file does not hold (never one every object has). */
 export const directLevel = (name: unknown): DirectLevel | null => TABLE.find((l) => l.name === name) ?? null;

@@ -3,7 +3,8 @@ import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { concat, hashMessage, keccak256, parseTransaction, stringToHex, type Hex } from "viem";
 import { generatePrivateKey } from "viem/accounts";
-import { runtimeOf, SCHEME, VECTORS } from "../test/direct-account.ts";
+import { runtimeOf, VECTORS } from "../test/direct-account.ts";
+import { directAddress, directLevel } from "./direct-account.ts";
 import { createFaucet, type Faucet, type FaucetOptions } from "./faucet.ts";
 import { clientHasher } from "./faucet-store.ts";
 import { RethError } from "./reth.ts";
@@ -142,15 +143,29 @@ describe("a direct claim", () => {
         ["no level", { level: undefined }],
         ["a level that is no text", { level: 65 as never }],
         ["no key", { publicKey: undefined }],
-        ["a key that is no hex", { publicKey: ("0x" + "zz".repeat(size.key)) as Hex }],
         ["a key that is no text", { publicKey: 7 as never }],
-        ["a key one byte short", { publicKey: a.publicKey.slice(0, -2) as Hex }],
-        ["a key one byte long", { publicKey: (a.publicKey + "00") as Hex }],
         ["a signature one byte short", { signature: ("0x" + "11".repeat(size.signature - 1)) as Hex }],
         ["a signature one byte long", { signature: ("0x" + "11".repeat(size.signature + 1)) as Hex }],
       ];
       for (const [what, over] of cases) {
         expect(await f.claim(bodyFor(f, a, over), { ip: nextIp() }), what).toEqual(refusal(403, "signature", SIGNATURE_WORDS));
+      }
+      expect(calls).toEqual([]);
+      expect(raws).toEqual([]);
+    });
+
+    it(`${level}: is refused, with no call to the chain, when the key is no hex or has the wrong size, though the address is the one that key makes and the chain would accept the call`, async () => {
+      const f = await faucet();
+      const l = directLevel(level)!;
+      // The key's own CREATE2 address (of the hash of its text, hex or not), so that only the key's checks can refuse it.
+      const keys: [string, string][] = [
+        ["a key that is no hex", "0x" + "zz".repeat(l.key)],
+        ["a key one byte short", a.publicKey.slice(0, -2)],
+        ["a key one byte long", a.publicKey + "00"],
+      ];
+      for (const [what, key] of keys) {
+        const body = bodyFor(f, { level, publicKey: key as Hex, address: directAddress(l, key as Hex) });
+        expect(await f.claim(body, { ip: nextIp() }), what).toEqual(refusal(403, "signature", SIGNATURE_WORDS));
       }
       expect(calls).toEqual([]);
       expect(raws).toEqual([]);
@@ -186,10 +201,14 @@ describe("a direct claim", () => {
     expect(await f.claim(body, { ip: nextIp() })).toMatchObject({ status: 202 });
     expect(await f.claim(body, { ip: nextIp() })).toEqual(refusal(403, "challenge", CHALLENGE_WORDS));
     const b = accountOf("mldsa65", 1);
+    calls = [];
     const made = await faucet({ quantum: { amountWei: QUANTUM, accounts: { accountsAmong: async () => ({ through: 1, accounts: new Set<string>() }) } } });
     for (const kind of ["quantum", "regular"]) {
-      const message = messageOf(made, b.address.toLowerCase(), kind);
-      expect(await made.claim({ message, signature: filler(message, 3309), level: "mldsa65", publicKey: b.publicKey }, { ip: nextIp() }), kind).toMatchObject({ status: 403, body: { reason: "signature" } });
+      const message = messageOf(made, b.address.toLowerCase(), kind), signature = filler(message, SIZES.mldsa65!.signature);
+      // The chain accepts exactly the direct call for this message and key, so only the kind can refuse the claim.
+      accepted = { to: PRECOMPILE.mldsa65!, data: concat([b.publicKey, signature, hashMessage(message)]) };
+      expect(await made.claim({ message, signature, level: "mldsa65", publicKey: b.publicKey }, { ip: nextIp() }), kind).toMatchObject({ status: 403, body: { reason: "signature" } });
+      expect(calls, kind).toEqual([]);
     }
   });
 
@@ -234,7 +253,6 @@ describe("the call to the chain's precompile", () => {
       expect(calls).toHaveLength(1);
       expect(calls[0]!.to).toBe(PRECOMPILE[level]);
       expect((calls[0]!.data.length - 2) / 2).toBe(valid[0]!.input.length / 2);
-      expect(SCHEME[level]).toBe(level === "mldsa65" ? "ML-DSA-65" : "ML-DSA-87");
     });
   }
 });

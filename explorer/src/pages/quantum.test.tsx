@@ -253,7 +253,7 @@ describe("the Quantum Safe page: the activity", () => {
     // the three labels are explained in a balloon that leads to the Swap's Quantum Safe page
     const help = screen.getByRole("button", { name: "About the account labels" });
     expect(help).toBeInTheDocument();
-    expect(document.getElementById(help.getAttribute("aria-describedby")!)).toHaveTextContent("Quantum: an account that only an ML-DSA-65 key can move");
+    expect(document.getElementById(help.getAttribute("aria-describedby")!)).toHaveTextContent("Quantum: an account that only an ML-DSA key can move");
     expect(document.getElementById(help.getAttribute("aria-describedby")!)!.querySelector("a")).toHaveAttribute("href", "https://swap.ostia.testnet.romeprotocol.xyz/quantum-safe");
   });
 
@@ -333,6 +333,13 @@ describe("the Quantum Safe page: the lookup", () => {
     await user.type(await screen.findByRole("textbox", { name: "Address to check" }), text);
     return user;
   };
+
+  it("says in its info that the explorer knows a quantum account by the factory's index or, for a direct-signing account, by its code", async () => {
+    await open();
+    const info = document.getElementById((await screen.findByRole("button", { name: "About Check an address" })).getAttribute("aria-describedby")!)!;
+    expect(info).toHaveTextContent("made the address, from the explorer's index");
+    expect(info).toHaveTextContent("direct-signing account, which the explorer knows by its code");
+  });
 
   it("says yes for an account the factory made, and links its page", async () => {
     await open({ address: (a) => reply(addressDetail({ address: a, kind: "contract", quantumSafe: true })) });
