@@ -1,9 +1,9 @@
 // The direct-signing frame builder: a type 0x06 (EIP-8141) transaction from a post-quantum key, as the node's frame crate (guest/frames/src/tx.rs) reads it.
-// The bytes, the signature hash and the transaction hash are a port of load/mixed/scripts/frame-tx.mjs; the account's rule and constants are accounts/test/vectors/direct-account.json.
+// The bytes, the signature hash and the transaction hash are a port of load/mixed/scripts/frame-tx.mjs; the account's deploy constants are accounts/direct/template.json.
 // It reads nothing and sends nothing: the caller gives the nonce and the fees, and sends the bytes.
 import { ml_dsa65, ml_dsa87 } from "@noble/post-quantum/ml-dsa.js";
 import { bytesToHex, concat, getCreate2Address, hexToBytes, keccak256, toHex, toRlp, type Address, type Hex } from "viem";
-import DIRECT from "../../accounts/test/vectors/direct-account.json" with { type: "json" };
+import DIRECT from "../../accounts/direct/template.json" with { type: "json" };
 import { CHAIN_ID } from "./ostia.ts";
 import type { PqKey } from "./signer.ts";
 
@@ -14,7 +14,7 @@ export interface Call { to: Address; value: bigint; data: Hex; gas: bigint }
 const PROOF = 3, DEFAULT = 0, VERIFY = 1, SENDER = 2;
 const VERIFY_LIMIT = 40_000n, VERIFY_FLAGS = 0x3, ATOMIC = 0x4;
 
-/** The levels. The verifier gas is the chain's setting (frames.json `settings`, `ostiaFrames` in the chain config); the verifier address and the init code come from the account's vector file. */
+/** The levels. The verifier gas is the chain's setting (frames.json `settings`, `ostiaFrames` in the chain config); the verifier address and the init code come from the account's template file. */
 export const LEVELS = {
   mldsa65: { alg: ml_dsa65, verifierGas: 37_800n },
   mldsa87: { alg: ml_dsa87, verifierGas: 57_300n },

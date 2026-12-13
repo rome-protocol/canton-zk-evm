@@ -2,10 +2,10 @@ name: snap
 
 on:
   pull_request:
-    paths: [".github/actions/pinned-images/**", "snap/**", "shared/**", "accounts/test/vectors/direct-account.json", "guest/frames/vectors/**", "explorer/server/frame-tx.ts", "PINS", ".github/workflows/snap.yml", ".github/workflows/snap-publish.yml"]
+    paths: [".github/actions/pinned-images/**", "snap/**", "shared/**", "accounts/direct/template.json", "accounts/test/vectors/direct-account.json", "guest/frames/vectors/**", "explorer/server/frame-tx.ts", "PINS", ".github/workflows/snap.yml", ".github/workflows/snap-publish.yml"]
   push:
     branches: [main]
-    paths: [".github/actions/pinned-images/**", "snap/**", "shared/**", "accounts/test/vectors/direct-account.json", "guest/frames/vectors/**", "explorer/server/frame-tx.ts", "PINS", ".github/workflows/snap.yml", ".github/workflows/snap-publish.yml"]
+    paths: [".github/actions/pinned-images/**", "snap/**", "shared/**", "accounts/direct/template.json", "accounts/test/vectors/direct-account.json", "guest/frames/vectors/**", "explorer/server/frame-tx.ts", "PINS", ".github/workflows/snap.yml", ".github/workflows/snap-publish.yml"]
 
 permissions:
   contents: read
