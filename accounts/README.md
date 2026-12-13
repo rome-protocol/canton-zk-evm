@@ -172,13 +172,21 @@ The creation is 120 B of initcode for a claim account (88 B of code, 32 B argume
 
 `FrameAccount.t.sol` also runs the real bytes in a small interpreter of the four frame opcodes, with EIP-8141's stack orders, and checks what reaches `APPROVE` for every allowed scope and for a claim that holds, a wrong key hash, another message, the other level's verifier and a verifier word with upper bits.
 
+## The user account of frame transactions
+
+`direct/DirectAccount.yul` is the account a user signs EIP-8141 frame transactions with. Its runtime is 102 bytes, and it has no storage, no admin, no upgrade and no Rome key. In a VERIFY frame (the top-level call is from `0xaa`, the frame's mode is 1) it runs `APPROVE(0, 0, FRAMEPARAM(cur, 0x06) * HASCLAIM(V, KEY, TXPARAM(0x08)))`: the scope the frame allows, if the transaction proves its own key's claim over its signature hash, and scope 0 (a revert) if not. A top-level call from `0xaa` in any other frame (a DEFAULT frame) reverts. A call from anyone else reverts if it has data and stops if it has none, with or without value. The path a transfer runs costs 41 gas, so a transfer whose gas limit is exactly 21,000 (the transaction's own cost) leaves it none and fails once the account exists.
+
+One template serves every scheme and level. `V` (the protocol verifier's address, 20 bytes) and `KEY` (`keccak256` of the public key, 32 bytes) follow the creation code as its two arguments, and the constructor writes them into the runtime as the operands of its `PUSH20` (byte 61) and `PUSH32` (byte 28); a creation with any other length reverts. The address is the standard deployer's (`0x4e59b44847b379578588920cA78FbF26c0B4956C`) `CREATE2` address at salt 0, so it follows from `V` and `KEY` alone, and the deploy frame's data is 32 zero bytes, then the creation code, `V` and `KEY`. Anyone can create the account that way; it has the same code whoever does. Levels now: ML-DSA-65 (`0x7713`) and ML-DSA-87 (`0x7714`).
+
+`test/vectors/direct-account.json` holds the creation code (`check-frame-account.sh` writes it from the Yul), and `../load/mixed/scripts/direct-account.mjs` writes the rest: the deployer's bytes, the template and template hash of each level, the gas of the transfer path (41) and the least deploy-frame limit (55,564, with the deployer's 2,600 entry access), and address vectors (three seeds at each level). `direct-account.mjs --check` recomputes all of it, and the tests below measure the two gas figures.
+
 ## Tests
 
 ```
 accounts/deps.sh                 # clone the pinned dependencies into accounts/lib
 accounts/check-licence.sh        # sources are Apache-2.0 and import no GPL file
 accounts/check-pins.sh           # the ERC text, the vector file, the known-answer file
-accounts/check-frame-account.sh  # the frame test account's Yul compiles to its vector file (solc 0.8.28)
+accounts/check-frame-account.sh  # the frame test account's and the user account's Yul compile to their vector files (solc 0.8.28)
 cd accounts && forge build && forge test
 ```
 
@@ -196,6 +204,7 @@ Run `forge build` first: the tests deploy the EntryPoint and Nexus from the arti
 | `Authority.t.sol` | replays `test/vectors/validator-authority.json`, which the Lean model of the validator's key control writes (`../formal/`, SHA-256 in `../PINS`): 621 call sequences by three accounts, and after each call the outcome, every account's key and the storage the call wrote (only the caller's own entry, nothing on a revert); and that the three entry points that are not `view` or `pure` are the model's and the contract has no `fallback` or `receive` |
 | `Invariant.t.sol` | the account's invariant, below |
 | `FrameAccount.t.sol` | the frame test account: its bytes, gas by counting, straight-line shape, creation argument, and what it hands to `APPROVE`; the CREATE2 factory of the deploy frame (bytes, trace rules) and the deploy frame's whole gas, measured |
+| `DirectAccount.t.sol` | the user account: creation lengths; the runtime on every input it branches on (caller, mode, data, allowed scope, claim) by an interpreter; no claim approves nothing; transfers and calls with data on the real code, and the gas of the path; the opcode scan; the least deploy-frame limit; the address vectors and the templates |
 | `Sizes.t.sol` | every contract the deploy places is within 24,576 bytes of runtime code and 49,152 bytes of init code (EIP-170, EIP-3860) |
 
 **The invariant test.** Holding the user's former ECDSA key (its EOA), and again as the factory, the deployer and a Rome key, it tries: every direct entry of Nexus (`execute`, `executeFromExecutor`, `executeUserOp`, `executeComposable`, `validateUserOp`, `installModule` and `uninstallModule` of every module type, `upgradeToAndCall`, `initializeAccount`, `setRegistry`, `emergencyUninstallHook`, the fallback with owner and upgrade selectors), each of which must fail with the error that closes that path (not a wrong encoding); a user operation signed with ECDSA, and one with a 3,309-byte signature `0x13` does not accept, under every validation mode (validate, module enable, PREP, an undefined one) and every nonce key (validator `address(0)`, our validator, an ECDSA validator, the former key's address, the factory, a Rome key); ERC-1271 with ECDSA signatures; our validator's and executor's entries as these callers; a recovery for another account, chain, executor or nonce. Controls show the same calls open to the EntryPoint and to the account itself. The authority set is read two ways and compared with the expected one: the account's state and its events (the proxy's implementation slot is the account's only storage write at onboarding; the admin and beacon slots are empty; no validator beside ours, no executor, no hook, no fallback handler; the only events are `Upgraded`, `KeyInstalled` and `AccountCreated`). With a valid ML-DSA signature the same paths pass where they should: funds, install and uninstall of an executor, an upgrade (only through the account itself, and only the account can upgrade again), key replacement. Nexus meets the invariant, so the fallback accounts (Safe and Kernel) are not needed.
