@@ -21,6 +21,7 @@ Ostia TestNet runs this node. The precompiles have been live there since 13:42:0
 | `../guest/mldsa/` | The ML-DSA core crate (the EIP-8355 input, the gas, the check and the activation rule), a path dependency; the node, the guest and the vectors file are all this one crate. |
 | `Dockerfile` | Builds the image from `Cargo.lock` on the two base images that `PINS` pins (`NODE_BUILD_IMAGE`, `NODE_RUNTIME_IMAGE`), from the repository root (`docker build -f node/Dockerfile .`: the crate is outside `node/`). It sets `LIBCRUX_DISABLE_SIMD128=1` and `LIBCRUX_DISABLE_SIMD256=1`, so that libcrux runs its portable code, as in the guest; the `features` stage fails if a build script turned SIMD code on. |
 | `tests/chain.sh` | The image on a local chain (see below). `tests/probe.py` is the probe contract it calls; `tests/frame-send.json` is the ML-DSA-65 send of its frame step (written by `tests/chain_fixture.rs`). |
+| `tests/pool_load.py` | Not a test: the answer times of `eth_sendRawTransaction` for many type `0x06` sends at once on an image (`OSTIA_NODE_IMAGE=<image> node/tests/pool_load.py`), to compare two images. It starts the node as `chain.sh` does. |
 | `tests/commands.rs`, `tests/offline.sh` | The binary's other commands: `commands.rs` runs `stage unwind` and `re-execute` and checks that an invalid `ostiaFrames` stops them, naming the field; `offline.sh` runs one of them on a stopped node's data in a container with no network. |
 | `../.github/workflows/node.yml` | The image is built and tested in CI only. |
 
