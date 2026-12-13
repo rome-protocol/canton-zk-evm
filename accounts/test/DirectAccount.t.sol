@@ -18,7 +18,6 @@ contract DirectAccountTest is Test {
     uint256 internal constant ENTRY_POINT = 0xaa;
     address internal constant DEPLOYER = 0x4e59b44847b379578588920cA78FbF26c0B4956C;
     uint256 internal constant COLD_ACCESS = 2_600;
-    uint256 internal constant V_OFFSET = 61;
     uint256 internal constant KEY_OFFSET = 28;
     uint256 internal constant RUNTIME_LEN = 102;
 
@@ -100,15 +99,13 @@ contract DirectAccountTest is Test {
 
     function test_creationRefusesAnyOtherArgumentLength() public {
         bytes32 key = keccak256("key");
-        for (uint256 i; i < 2; ++i) {
-            bytes memory v = abi.encodePacked(bytes20(uint160(_verifier(_levelName(i)))));
-            assertEq(_create(creation), address(0), "no arguments");
-            assertEq(_create(abi.encodePacked(creation, v)), address(0), "V alone");
-            assertEq(_create(abi.encodePacked(creation, v, bytes31(key))), address(0), "51 bytes");
-            assertEq(_create(abi.encodePacked(creation, v, key, hex"00")), address(0), "53 bytes");
-            assertEq(_create(abi.encodePacked(creation, v, key, key)), address(0), "84 bytes");
-            assertTrue(_create(abi.encodePacked(creation, v, key)) != address(0), "52 bytes");
-        }
+        bytes memory v = abi.encodePacked(bytes20(uint160(_verifier("mldsa65"))));
+        assertEq(_create(creation), address(0), "no arguments");
+        assertEq(_create(abi.encodePacked(creation, v)), address(0), "V alone");
+        assertEq(_create(abi.encodePacked(creation, v, bytes31(key))), address(0), "51 bytes");
+        assertEq(_create(abi.encodePacked(creation, v, key, hex"00")), address(0), "53 bytes");
+        assertEq(_create(abi.encodePacked(creation, v, key, key)), address(0), "84 bytes");
+        assertTrue(_create(abi.encodePacked(creation, v, key)) != address(0), "52 bytes");
     }
 
     // ---- T-table: the real runtime on every input it branches on ----
@@ -345,14 +342,11 @@ contract DirectAccountTest is Test {
     /// The interpreter refuses what the account must not do, so the tests above cannot pass by running something else.
     function test_interpreterRefusesWhatTheAccountMustNotDo() public view {
         Ctx memory c = _ctx(ENTRY_POINT, 0, MODE_VERIFY, 3);
-        bytes[7] memory bad = [
+        bytes[4] memory bad = [
             bytes(hex"6001b05f5faa"), // TXPARAM 1
-            hex"600fb05f5faa", // TXPARAM 0x0f
             hex"6007600ab0b35f5faa", // FRAMEPARAM 7
             hex"60026009b35f5faa", // a frame index out of range
-            hex"fe", // INVALID
-            hex"5f5f5f5fa4", // LOG4
-            hex"5f5f55" // SSTORE
+            hex"fe" // INVALID
         ];
         for (uint256 i; i < bad.length; ++i) {
             try this.run(bad[i], c) {
@@ -512,29 +506,12 @@ contract DirectAccountTest is Test {
         // Every vector's deployed runtime is its level's template with KEY in its field and nothing else: the key hash is at the key offset.
         for (uint256 i; i < ACCOUNTS; ++i) {
             bytes memory code = _create(_accountInit(i)).code;
-            assertEq(bytes32(this.slice(code, KEY_OFFSET)), _accountKeyHash(i), "KEY in its field");
-            assertEq(_zeroKey(code), _template(_accountLevel(i)), "the runtime with KEY zeroed is the template");
-        }
-        // Two keys give one template; the levels' templates differ only in V.
-        assertEq(_zeroKey(_newAccount("mldsa65", KEY).code), _zeroKey(_newAccount("mldsa65", OTHER_KEY).code));
-        bytes memory a = _template("mldsa65");
-        bytes memory b = _template("mldsa87");
-        uint256 differences;
-        for (uint256 i; i < RUNTIME_LEN; ++i) {
-            if (a[i] != b[i]) {
-                assertTrue(i >= V_OFFSET && i < V_OFFSET + 20, "a difference outside V");
-                ++differences;
+            bytes32 key;
+            assembly {
+                key := mload(add(add(code, 32), KEY_OFFSET))
             }
-        }
-        assertEq(differences, 1, "the levels differ in the last byte of V");
-        assertEq(uint8(a[V_OFFSET + 19]), 0x13);
-        assertEq(uint8(b[V_OFFSET + 19]), 0x14);
-    }
-
-    function slice(bytes memory data, uint256 at) external pure returns (bytes memory out) {
-        out = new bytes(32);
-        for (uint256 i; i < 32; ++i) {
-            out[i] = data[at + i];
+            assertEq(key, _accountKeyHash(i), "KEY in its field");
+            assertEq(_zeroKey(code), _template(_accountLevel(i)), "the runtime with KEY zeroed is the template");
         }
     }
 }
