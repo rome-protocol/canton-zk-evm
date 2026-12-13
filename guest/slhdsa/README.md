@@ -65,6 +65,8 @@ Exactly these five keys, each an unsigned 64-bit integer, or no `ostiaSlhDsa` at
 
 Kani (`KANI_VERSION` of `../../PINS`) proves the rules of `run`, `gas`, `sizes` and `serves` in `src/kani.rs`, with `cargo kani --lib -Z stubbing --harness <name>`. The one private function that calls slh-dsa is replaced per harness: by a stub that fails the proof if it is called (an unknown address, out of gas, a short input), or by one that returns any bool. What is proved is the crate's own code for every address, settings, input length and gas limit: an unknown address is `UnknownAddress`; `sizes` is the sizes; the gas is the formula in `u128` capped at `u64::MAX`; out of gas exactly when the limit is below the gas; the answer is a word and the gas is the gas; a short input runs no check; `run` never panics; `serves` and the time. slh-dsa's own code, on any key and signature, is covered by the random test and the fuzz job, which are evidence, not a proof.
 
+Each harness is its own CI step under `timeout 600`. On a 16-core build host the proofs take under 10 seconds, except the four that multiply a symbolic price by a symbolic length: R2's takes about 8.5 minutes (the default solver; kissat and cadical are slower on it), R3's, R4's and the time harness's take 6 to 212 seconds with kissat, which their harnesses name.
+
 ## Pins
 
 | What | Pin |

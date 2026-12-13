@@ -101,9 +101,10 @@ jobs:
           path: guest/slhdsa/fuzz/artifacts
           if-no-files-found: ignore
 
-  # The rules of the crate's spec (R0 to R5, R7 and R8), each proof its own step so that one that does not finish names itself. Kani is the version of PINS; `run`'s own code is proved,
+  # The rules of the crate's spec (R0 to R5, R7 and R8), each proof its own step so that one that does not finish names itself. Not on drafts, like the fuzz job. Kani is the version of PINS; `run`'s own code is proved,
   # with slh-dsa's call stubbed (README, "Proofs").
   kani:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 60
     defaults:

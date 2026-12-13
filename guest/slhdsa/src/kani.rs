@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
-// Kani proofs of the rules R0 to R8 of the crate's spec. Run with `cargo kani -Z stubbing --harness <name>` (README, "Proofs"). `verify`, the one
+// Kani proofs of the rules R0 to R8 of the crate's spec. Run with `cargo kani --lib -Z stubbing --harness <name>` (README, "Proofs"). `verify`, the one
 // private function that calls slh-dsa, is replaced per harness: by a stub that fails the proof if it is called, or by one that returns any bool.
+// Where `gas` is called with a symbolic price and length, the 64-bit product is hard for the default solver: those harnesses name kissat, which is much faster on them (R2 is not: kissat is slower there).
 use crate::*;
 
 /// The longest input a harness gives `run`: the fixed part of 0x17 and 64 bytes of message. Only the length matters to `run`'s own code.
@@ -80,6 +81,7 @@ fn r2_gas_is_the_u128_formula() {
 }
 
 #[kani::proof]
+#[kani::solver(kissat)]
 #[kani::stub(crate::verify, never_called)]
 fn r3_out_of_gas_runs_no_check() {
     let addr: u8 = kani::any();
@@ -90,6 +92,7 @@ fn r3_out_of_gas_runs_no_check() {
 }
 
 #[kani::proof]
+#[kani::solver(kissat)]
 #[kani::stub(crate::verify, any_word)]
 fn r4_the_answer_is_a_word_and_the_gas_is_gas() {
     let addr: u8 = kani::any();
@@ -131,6 +134,7 @@ fn r8_serves() {
 }
 
 #[kani::proof]
+#[kani::solver(kissat)]
 #[kani::stub(crate::verify, by_message_length)]
 fn r8_run_never_reads_the_time() {
     let (addr, s, input, limit) = (kani::any(), any_settings(), any_input(), kani::any());
