@@ -41,6 +41,8 @@ COPY explorer/server ./server
 COPY explorer/db ./db
 COPY --from=pages /repo/explorer/dist ./dist
 COPY prover/fixtures/session.txt /repo/prover/fixtures/session.txt
+# The direct-signing account's deploy constants, which the server reads to know such an account and to check a claim for it.
+COPY accounts/direct/template.json /repo/accounts/direct/template.json
 # The gateway's source, which the verifier role publishes as the gateway's verified source.
 COPY gateway/Gateway.sol /repo/gateway/Gateway.sol
 COPY LICENSE NOTICE /repo/

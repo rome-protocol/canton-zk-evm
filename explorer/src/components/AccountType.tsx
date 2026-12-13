@@ -20,9 +20,9 @@ export function AccountTag({ type }: { type: AccountType | null | undefined }) {
   return <span className={`atag atag-${type}`} data-account-type={type} title={MEANS[type]}>{ACCOUNT_TYPE_WORD[type]}</span>;
 }
 
-/** The label as a chip in a page's header. A Quantum Safe account's chip leads to the Quantum Safe page. */
-export function AccountTypeChip({ type }: { type: AccountType }) {
-  const word = ACCOUNT_TYPE_WORD[type];
+/** The label as a chip in a page's header. A Quantum Safe account's chip leads to the Quantum Safe page; a direct-signing account's says so, with its level (`direct`). */
+export function AccountTypeChip({ type, direct }: { type: AccountType; direct?: string | null }) {
+  const word = direct ? `Quantum account, direct signing, ${direct}` : ACCOUNT_TYPE_WORD[type];
   return type === "quantum-safe"
     ? <Link className="chip chip-final" to="/quantum-safe" title={MEANS[type]} data-account-type={type}>{word}</Link>
     : <span className="chip chip-kind" title={MEANS[type]} data-account-type={type}>{word}</span>;

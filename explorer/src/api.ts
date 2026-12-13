@@ -486,6 +486,8 @@ export interface AddressDetail {
   quantumSafe?: boolean;
   /** The address's label by one rule everywhere (quantum-safe, contract or standard); null where it is not known yet. Absent from an older server. */
   accountType?: AccountType | null;
+  /** The scheme of a direct-signing quantum account, read from its code (it is then `quantumSafe`); null for any other address. Absent from a server older than direct signing. */
+  directSigning?: "ML-DSA-65" | "ML-DSA-87" | null;
 }
 export interface AddressInternalItem extends InternalCall { txHash: string; block: number; txIndex: number }
 export interface AddressTransferItem extends TokenTransfer { txHash: string; block: number; txIndex: number }

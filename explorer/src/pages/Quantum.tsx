@@ -174,6 +174,7 @@ function Answer({ address }: { address: string }) {
   if (q.error instanceof ApiError && q.error.status === 404) return <p className="pq-answer" role="status">The explorer has not seen <span className="mono">{short(address, 8, 6)}</span> on the chain yet, so the account factory has not made it.</p>;
   if (q.isError) return <p className="pq-answer" role="alert">The explorer cannot read this address right now.</p>;
   const link = <Link to={`/address/${address}`}>{short(address, 8, 6)}</Link>;
+  if (q.data.directSigning) return <p className="pq-answer" role="status"><span className="pq-badge"><Yes yes /></span> {link} is a quantum account: direct signing, {q.data.directSigning}.</p>;
   if (q.data.quantumSafe) return <p className="pq-answer" role="status"><span className="pq-badge"><Yes yes /></span> {link} is a quantum account: the account factory made it, and only an ML-DSA-65 key moves it.</p>;
   if (q.data.accountType === null) return <p className="pq-answer muted" role="status" data-post-quantum="unknown">{link} is not counted yet{through === null ? "" : <>: the explorer has counted the accounts the factory made through block {count(through)}, and the factory may have made it since</>}. The explorer reads it again.</p>;
   return <p className="pq-answer" role="status"><span className="pq-badge"><Yes yes={false} /></span> {link} was not made by the account factory.</p>;
@@ -187,7 +188,7 @@ function Lookup() {
   const submit = (e: FormEvent) => { e.preventDefault(); if (valid) setAsked(text.trim().toLowerCase()); };
   return (
     <section className="card" aria-label="Check an address">
-      <CardHead as="h2" title="Check an address" sub="did the account factory make it?" info="The check says whether the post-quantum account factory made the address, from the explorer's index." />
+      <CardHead as="h2" title="Check an address" sub="is it a quantum account?" info="The check says whether the post-quantum account factory made the address, from the explorer's index." />
       <form className="pq-find" onSubmit={submit} noValidate>
         <input className="pq-in mono" type="text" aria-label="Address to check" placeholder="0x…" value={text} autoComplete="off" autoCapitalize="off" spellCheck={false} onChange={(e) => { setText(e.target.value); setAsked(null); }} />
         <button type="submit" className="pq-ask" disabled={!valid}>Check</button>

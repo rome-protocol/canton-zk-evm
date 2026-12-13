@@ -12,6 +12,7 @@ import { TOKEN_STANDARDS, TX_DIRECTIONS, type AccountRest, type AddressSort, typ
 import { FIELDS, REST_FIELDS as F, pick, pickTx } from "./fields.ts";
 import { BadRequest, cursorOf, keyOf, limitOf, pageOf } from "./paging.ts";
 import { router } from "./router.ts";
+import { directSchemeOf } from "../direct-account.ts";
 import type { Reth } from "../reth.ts";
 
 const TOPIC = /^0x[0-9a-f]{64}$/, ADDRESS = /^0x[0-9a-f]{40}$/, LEG_ID = /^0x[0-9a-f]{64}$/;
@@ -35,8 +36,8 @@ const NAME = /^.{2,64}$/s;
 
 export interface AccountRouteDeps {
   accounts: AccountRest;
-  /** reth, for the balance of an address at the newest final block. */
-  reth: Pick<Reth, "balanceAt">;
+  /** reth, for the balance of an address at the newest final block, and its code (a direct-signing account is known by it). */
+  reth: Pick<Reth, "balanceAt" | "code">;
   /** The search as it stood before names: a block, a hash, an address or a Canton update id. Its answer for a text that is none of them is the 404. */
   search: (q: string) => Promise<Answer>;
   /** The public address of the twin registry service when the deployment names one; null (the default) when not. The twins answer carries it for the page's "registry service" line. */
@@ -94,11 +95,13 @@ export function accountRoutes({ accounts, reth, search, twinRegistryUrl = null }
     addressOf(a);
     const { head } = await accounts.derivedThrough();
     // The balance a tool acts on is reth's at the newest final block, never the database's copy; with no final block yet there is nothing to read it at.
-    const [held, balance] = await Promise.all([accounts.address(a), head === null ? Promise.resolve(null) : reth.balanceAt(a, head)]);
+    const [held, balance, code] = await Promise.all([accounts.address(a), head === null ? Promise.resolve(null) : reth.balanceAt(a, head), reth.code(a)]);
+    const direct = directSchemeOf(code);
     const body = {
-      quantumSafe: false, accountType: null,
+      quantumSafe: false, accountType: null, directSigning: null,
       address: a, kind: "account", sentCount: 0, receivedCount: 0, internalCount: 0, tokenTransferCount: 0, erc20TransferCount: 0, nftTransferCount: 0, firstSeenBlock: null, firstSeenTimestamp: null, lastActiveBlock: null, lastActiveTimestamp: null, createdCount: 0, createdCountCapped: false, fundedBy: null, token: null, createdBy: null, ...held,
       balance: balance === null ? null : balance.toString(), balanceBlock: head, derived: await isDerived(),
+      ...(direct ? { quantumSafe: true, accountType: "quantum-safe", directSigning: direct } : {}),
     };
     return cached(ok(pick({ ...body, fundedBy: body.fundedBy && pick(body.fundedBy, F.funding) }, F.addressDetail)), "composite");
   }

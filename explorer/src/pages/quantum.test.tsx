@@ -343,6 +343,19 @@ describe("the Quantum Safe page: the lookup", () => {
     expect(within(answer.closest("p")!).getByRole("link")).toHaveAttribute("href", `/address/${addr(0xa1)}`);
   });
 
+  it("says yes for a direct-signing account, with its level, whether or not the factory made anything", async () => {
+    for (const level of ["ML-DSA-65", "ML-DSA-87"] as const) {
+      await open({ address: (a) => reply(addressDetail({ address: a, kind: "account", quantumSafe: true, accountType: "quantum-safe", directSigning: level })) });
+      const user = await ask(addr(0xd1));
+      await user.click(screen.getByRole("button", { name: "Check" }));
+      const answer = await screen.findByText(/is a quantum account: direct signing, ML-DSA-\d\d\./);
+      expect(answer.closest("p")).toHaveTextContent(`is a quantum account: direct signing, ${level}.`);
+      expect(answer.closest("p")).toHaveTextContent("Yes");
+      expect(within(answer.closest("p")!).getByRole("link")).toHaveAttribute("href", `/address/${addr(0xd1)}`);
+      cleanup();
+    }
+  });
+
   it("says no for an address the factory did not make", async () => {
     await open();
     const user = await ask(addr(0x5b).toUpperCase().replace("0X", "0x"));
