@@ -623,6 +623,7 @@ impl Tracking {
     fn touch(&mut self, hash: &B256, head: u64) {
         if let Some(tracked) = self.entries.get_mut(hash) {
             tracked.checked = head;
+            tracked.swept = true;
         }
     }
 }
@@ -678,6 +679,7 @@ pub fn revalidate<S: StateView, M: Simulator>(txs: &[FrameTransaction], tracking
             }
             // The block's own changes leave out the sender and the payer, and the last sweep read the state of its head, the parent of this one: nothing to read.
             let outside = !sweep.full
+                && tracked.swept
                 && sweep.previous == Some(tracked.checked)
                 && env.changed.is_some_and(|changed| !changed.contains(&tx.sender()) && !changed.contains(&tracked.payer));
             // Whether the head touched what the check read. A state that cannot be read leaves the transaction as it is.
@@ -693,7 +695,7 @@ pub fn revalidate<S: StateView, M: Simulator>(txs: &[FrameTransaction], tracking
                 report.rechecked += 1;
                 report.claim_checks += admission.claim_checks;
                 kept.push(Pending::of(tx, admission.prefix.payer));
-                tracking.insert(hash, Tracked::of(&admission, head.number));
+                tracking.insert(hash, Tracked { swept: true, ..Tracked::of(&admission, head.number) });
             }
             Err(AdmitError::Refused(refusal)) => {
                 report.removed.push((index, refusal));
