@@ -20,7 +20,7 @@ TEST_NAME = re.compile(r"\.test\.(ts|tsx|mjs)$|_test\.py$|^test_.*\.py$|\.t\.sol
 EXPORT = re.compile(r"^export\s")
 PUB = {"rs": re.compile(r'^\s*pub\s+((const|async|unsafe|extern\s+"[^"]*")\s+)*(fn|struct|enum|trait|type|const|static|mod|union|use)\b'),
        **dict.fromkeys(["ts", "tsx", "js", "mjs", "cjs"], EXPORT)}
-R9 = ("node", "guest/frames", "guest/frames-proved", "guest/mldsa", "guest/rules", "guest/stateless", "guest/keccak-route", "guest/keccak-route/f1600",
+R9 = ("node", "guest/frames", "guest/frames-proved", "guest/mldsa", "guest/rules", "guest/stateless", "guest/keccak-route", "guest/keccak-route/f1600", "guest/keccak-route/sha256f", "guest/slhdsa",
       "guest/crates/common/guest-common", "guest/crates/clients/reth/guest", "guest/bin/guests/stateless-validator-reth", "verifier", "sidecar", "mpt", "fold", "fold/acc")
 CODES = ("clippy::too_many_lines", "clippy::cognitive_complexity", "unreachable_pub")
 ERR = (OSError, subprocess.SubprocessError, LookupError, ValueError)
