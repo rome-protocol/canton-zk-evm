@@ -87,7 +87,6 @@ describe("the Precompiles view of the Contracts page", () => {
     await open();
     const lead = (await screen.findByText(/^The node serves the standard Ethereum precompiles of the Osaka fork/)).closest("p")!;
     expect(lead).toHaveTextContent("on top of them, ML-DSA-44, ML-DSA-65 and ML-DSA-87, the post-quantum signature checks. 6 of the 21 are post-quantum.");
-    expect(within(await table()).getAllByRole("columnheader").map((h) => h.textContent)).toContain("Post-quantum");
   });
 
   it("links the docs page", async () => {

@@ -106,7 +106,7 @@ describe("the words of the pages", () => {
     const routes = [...NAV.filter(([, , built]) => built).map(([to]) => to), "/contracts?view=precompiles"];
     for (const path of routes) {
       fakeApi(route({
-        status: () => reply(status({ quantumSafe: true, swapUrl: "https://swap.example", publicRpc: true, faucet: { on: true }, pins: STARK_PINS })),
+        status: () => reply(status({ quantumSafe: true, swapUrl: "https://swap.example", faucet: { on: true }, pins: STARK_PINS })),
         quantum: () => reply(quantumOverview()), faucet: () => reply(info),
         precompiles: () => reply({ items: precompilesFor(mlDsaAt(V1, T)).map((p) => ({ ...p, docsUrl: PRECOMPILE_DOCS })) }),
       }));

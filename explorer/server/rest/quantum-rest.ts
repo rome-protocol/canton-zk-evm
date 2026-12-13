@@ -22,7 +22,7 @@ export interface QuantumActivity {
   /**
    * `count` is the Quantum Safe accounts (the factory's). `total` is every quantum-safe account: the factory's and the ML-DSA frame accounts, each address once. `standard` is the standard accounts: the addresses that have sent at least one
    * transaction other than a frame transaction (an ordinary account an ECDSA key controls; a contract never sends one), a counter the indexer keeps from the first block (in `meta`), counted to the block `standardThrough`; null until its first pass
-   * has reached the newest block, so a partial count is never shown. `quantumShare` is the quantum account share of both together (total / (total + standard)); null where `standard` is null or both are 0.
+   * has reached the newest block, so a partial count is never shown. `quantumShare` is the quantum-safe share of both together (total / (total + standard)); null where `standard` is null or both are 0.
    */
   accounts: { count: number; total: number; items: QuantumAccount[]; standard: number | null; standardThrough: number | null; quantumShare: number | null };
   /** The ML-DSA frame accounts (the senders of a frame transaction approved by an ML-DSA proof frame; `items` are the newest ten by their first transaction) and those transactions. */
