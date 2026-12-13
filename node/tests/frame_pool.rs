@@ -347,7 +347,7 @@ impl Simulator for Sim {
 fn env<'a>(w: &'a World, sim: &'a Sim, pending: &'a [Pending]) -> Env<'a, World, Sim> {
     // The settings live as long as the program: a leaked copy keeps the helper's signature small.
     let settings: &'static ChainSettings = Box::leak(Box::new(settings()));
-    Env { head: head(), settings, chain_id: CHAIN_ID, max_size: MAX_SIZE, price_bump: 10, policy: FeePolicy::default(), local: true, state: w, sim, pending }
+    Env { head: head(), settings, chain_id: CHAIN_ID, max_size: MAX_SIZE, price_bump: 10, policy: FeePolicy::default(), local: true, state: w, sim, pending, changed: None }
 }
 
 fn admit_in(tx: &FrameTransaction, w: &World) -> Result<ostia_node::node::frame_pool::Admission, AdmitError<&'static str>> {
@@ -1101,4 +1101,26 @@ fn a_gap_compares_dependencies_and_drops_only_the_changed() {
     assert_eq!(report.removed, vec![(0, Refusal::Nonce { have: 1, want: 2 })]);
     assert_eq!((report.rechecked, report.claim_checks, sim.runs.get()), (0, 0, 2), "the other one was compared, not simulated");
     assert_eq!(tracking.get(&still.tx_hash()).unwrap().checked, NUMBER + 3);
+}
+
+#[test]
+fn a_block_diff_selects_which_transactions_are_compared() {
+    let tx = signed_tx(vec![self_verify(), call(APP, 100_000)]);
+    let mut w = world();
+    let sim = Sim::approves();
+    let admission = admit(&tx, &env(&w, &sim, &[])).expect("admitted");
+    // The sender's nonce moved, which a compare finds.
+    w.accounts.insert(SENDER, contract(nz(2), 10u128.pow(18)));
+    let run = |changed: &[Address], sweep: Sweep, checked: u64| {
+        let changed: std::collections::HashSet<Address> = changed.iter().copied().collect();
+        let mut tracking = Tracking::default();
+        tracking.insert(tx.tx_hash(), Tracked { checked, ..Tracked::of(&admission, NUMBER) });
+        w.reads.set(0);
+        let report = revalidate(std::slice::from_ref(&tx), &mut tracking, sweep, &Env { changed: Some(&changed), ..next_head(&w, &sim) });
+        (report.removed.len(), w.reads.get())
+    };
+    assert_eq!(run(&[OTHER], AFTER_LAST_SWEEP, NUMBER), (0, 0), "the block left the sender and the payer alone: kept, nothing read");
+    assert_eq!(run(&[SENDER], AFTER_LAST_SWEEP, NUMBER), (1, 2), "the sender is in the diff: compared, and removed");
+    assert_eq!(run(&[OTHER], Sweep { full: true, previous: Some(NUMBER) }, NUMBER), (1, 2), "a gap: the diff does not cover it");
+    assert_eq!(run(&[OTHER], AFTER_LAST_SWEEP, NUMBER + 1), (1, 2), "checked at another head than the last sweep's: compared");
 }

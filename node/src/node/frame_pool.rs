@@ -13,7 +13,7 @@ use crate::{
     exec::validate::{PrefixReport, SimError, TraceViolation},
     frame_tx::{keccak_parts, FrameTransaction},
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use alloy_consensus::Transaction;
 use alloy_primitives::{Address, B256, U256};
 use ostia_frames::{Anchors, FrameTx, Mode, Rules, APPROVE_EXECUTION, APPROVE_PAYMENT, APPROVE_SCOPE_MASK, ATOMIC_BATCH_FLAG, EXPIRY_DATA_LENGTH, EXPIRY_VERIFIER};
@@ -244,6 +244,8 @@ pub struct Env<'a, S, M> {
     pub state: &'a S,
     pub sim: &'a M,
     pub pending: &'a [Pending],
+    /// The accounts the head's own block changed, when a sweep knows them (see [`revalidate`]).
+    pub changed: Option<&'a HashSet<Address>>,
 }
 
 /// The pool's own settings (its gas and fee limits), which reth's validator enforces for types 0 to 4 only.
@@ -597,7 +599,8 @@ impl Tracking {
 /// How much of the pool a new head makes the sweep look at.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Sweep {
-    /// The head is not the child of the last one that was seen (a reorganization, or blocks that were missed), or there was none.
+    /// The head is not the child of the last one that was seen (a reorganization, or blocks that were missed), or there was none: the head's own block does not cover what
+    /// changed since the last sweep.
     pub full: bool,
     /// The number of the head of the last sweep. A transaction last checked at an older head was not in that sweep (it was admitted against an older head and entered the pool
     /// after it ran), so it is checked again.
@@ -619,7 +622,9 @@ pub struct Revalidation {
 /// deadline goes without a state read. One that the head did not touch stays, with no simulation: the state it read (see [`Deps`]) is as it was, its rule
 /// set is the one in force, and it was seen by the last sweep. Any other is admitted again against the head's state and the ones kept before it, so that when a payer's balance
 /// fell, the oldest transactions stay and the later ones that it can no longer cover go; its claims are not verified again under the rule set they were verified under. A gap or a
-/// reorganization changes nothing here: what the transactions read is compared with the head's state, whichever head came before. A transaction whose check could not run (the state or the simulation failed) stays. A rise of the base fee removes none: reth holds such a
+/// reorganization changes nothing here: what the transactions read is compared with the head's state, whichever head came before. When the head is the child of the last swept
+/// one and `env.changed` holds the accounts its block changed, a transaction last checked at that parent whose sender and payer are not among them is not even compared.
+/// A transaction whose check could not run (the state or the simulation failed) stays. A rise of the base fee removes none: reth holds such a
 /// transaction in its base-fee subpool until the fee falls.
 pub fn revalidate<S: StateView, M: Simulator>(txs: &[FrameTransaction], tracking: &mut Tracking, sweep: Sweep, env: &Env<'_, S, M>) -> Revalidation {
     let head = env.head;
@@ -640,8 +645,12 @@ pub fn revalidate<S: StateView, M: Simulator>(txs: &[FrameTransaction], tracking
                 tracking.remove(&hash);
                 continue;
             }
+            // The block's own changes leave out the sender and the payer, and the last sweep confirmed what the check read at its parent: nothing to read.
+            let outside = !sweep.full
+                && sweep.previous == Some(tracked.checked)
+                && env.changed.is_some_and(|changed| !changed.contains(&tx.sender()) && !changed.contains(&tracked.payer));
             // Whether the head touched what the check read. A state that cannot be read leaves the transaction as it is.
-            if !matches!(tracked.deps.changed(tx.sender(), tracked.payer, env.state), Ok(true)) {
+            if outside || !matches!(tracked.deps.changed(tx.sender(), tracked.payer, env.state), Ok(true)) {
                 kept.push(Pending::of(tx, tracked.payer));
                 tracking.touch(&hash, head.number);
                 continue;

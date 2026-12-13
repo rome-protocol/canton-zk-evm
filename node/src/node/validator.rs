@@ -27,7 +27,9 @@ use reth_chainspec::{ChainSpecProvider, EthChainSpec, EthereumHardforks};
 use reth_evm::{database::StateProviderDatabase, ConfigureEvm};
 use reth_evm_ethereum::{spec_id_by_timestamp_and_block_number, EvmFactory};
 use reth_primitives_traits::{SealedBlock, SealedHeader};
-use reth_storage_api::{errors::provider::ProviderError, BlockReaderIdExt, EvmStateProvider, StateProvider, StateProviderBox, StateProviderFactory};
+use reth_storage_api::{
+    errors::provider::ProviderError, BlockReaderIdExt, ChangeSetReader, EvmStateProvider, StateProvider, StateProviderBox, StateProviderFactory, StorageChangeSetReader,
+};
 use reth_transaction_pool::{
     error::{InvalidPoolTransactionError, PoolTransactionError},
     validate::{ValidPoolTransaction, ValidTransaction},
@@ -233,7 +235,7 @@ where
 
 impl<Client, Evm> OstiaValidator<Client, Evm>
 where
-    Client: ChainSpecProvider<ChainSpec: EthChainSpec + EthereumHardforks> + StateProviderFactory + BlockReaderIdExt<Header = alloy_consensus::Header>,
+    Client: ChainSpecProvider<ChainSpec: EthChainSpec + EthereumHardforks> + StateProviderFactory + BlockReaderIdExt<Header = alloy_consensus::Header> + ChangeSetReader + StorageChangeSetReader,
     Evm: ConfigureEvm,
 {
     /// The sealed header of the latest block and the state at that header's hash: one head for everything a check reads.
@@ -242,6 +244,15 @@ where
         let header = client.latest_header()?.ok_or(ProviderError::HeaderNotFound(alloy_eips::BlockHashOrNumber::Number(0)))?;
         let state = client.state_by_block_hash(header.hash())?;
         Ok((header, state))
+    }
+
+    /// The accounts whose state the block `head` changed (an account, or a slot of its storage), when they can be read and the block is still the chain's block of that number.
+    fn changed_by(&self, head: &SealedHeader) -> Option<HashSet<Address>> {
+        let client = self.stock.client();
+        let number = head.number();
+        let mut changed: HashSet<Address> = client.account_block_changeset(number).ok()?.into_iter().map(|account| account.address).collect();
+        changed.extend(client.storage_changeset(number).ok()?.into_iter().map(|(key, _)| key.address()));
+        (client.block_hash(number).ok()? == Some(head.hash())).then_some(changed)
     }
 
     /// A type `0x06` transaction through the frame rules, over the latest block and its state.
@@ -277,6 +288,7 @@ where
                 state: &Pinned(state.as_ref()),
                 sim: &sim,
                 pending: &pending,
+                changed: None,
             };
             return match frame_pool::admit(&frame, &env) {
                 Ok(admission) => {
@@ -316,6 +328,7 @@ where
             OstiaTx::Eth(_) => None,
         }).collect();
         let sweep = book.sweep_at(&header);
+        let changed = if sweep.full { None } else { self.changed_by(&header) };
         let in_pool: HashSet<TxHash> = frames.iter().map(|(_, hash, _)| *hash).collect();
         // The oldest first: when a payer can no longer cover them all, the later ones go.
         frames.sort_by_key(|(since, ..)| *since);
@@ -334,6 +347,7 @@ where
             state: &Pinned(state.as_ref()),
             sim: &sim,
             pending: &[],
+            changed: changed.as_ref(),
         };
         let outcome = frame_pool::revalidate(&transactions, book.tracking(), sweep, &env);
         book.finish_sweep(&header, &in_pool);
@@ -351,7 +365,7 @@ where
 
 impl<Client, Evm> TransactionValidator for OstiaValidator<Client, Evm>
 where
-    Client: ChainSpecProvider<ChainSpec: EthChainSpec + EthereumHardforks> + StateProviderFactory + BlockReaderIdExt<Header = alloy_consensus::Header>,
+    Client: ChainSpecProvider<ChainSpec: EthChainSpec + EthereumHardforks> + StateProviderFactory + BlockReaderIdExt<Header = alloy_consensus::Header> + ChangeSetReader + StorageChangeSetReader,
     Evm: ConfigureEvm<Primitives = crate::primitives::OstiaPrimitives>,
 {
     type Transaction = OstiaPooledTransaction;
