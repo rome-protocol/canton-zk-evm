@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
-// Kani proofs of the rules R0 to R8 of the crate's spec. Run with `cargo kani --lib -Z stubbing --harness <name>` (README, "Proofs"). `verify`, the one
+// Kani proofs of the rules R0 to R5, R7 and R8 of the crate's spec (R6 has no harness; the harnesses that give `run` an input cap it at `MAX` bytes). Run with `cargo kani --lib -Z stubbing --harness <name>` (README, "Proofs"). `verify`, the one
 // private function that calls slh-dsa, is replaced per harness: by a stub that fails the proof if it is called, or by one that returns any bool.
 // Where `gas` is called with a symbolic price and length, the 64-bit product is hard for the default solver: those harnesses name kissat, which is much faster on them (R2 is not: kissat is slower there).
 use crate::*;
