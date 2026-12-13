@@ -620,10 +620,11 @@ impl Tracking {
         self.entries.retain(|hash, _| keep(hash));
     }
 
-    fn touch(&mut self, hash: &B256, head: u64) {
+    /// Records the sweep at `head` as having found the transaction as it was. `read` is whether the head's state was read for it.
+    fn touch(&mut self, hash: &B256, head: u64, read: bool) {
         if let Some(tracked) = self.entries.get_mut(hash) {
             tracked.checked = head;
-            tracked.swept = true;
+            tracked.swept = read;
         }
     }
 }
@@ -682,10 +683,11 @@ pub fn revalidate<S: StateView, M: Simulator>(txs: &[FrameTransaction], tracking
                 && tracked.swept
                 && sweep.previous == Some(tracked.checked)
                 && env.changed.is_some_and(|changed| !changed.contains(&tx.sender()) && !changed.contains(&tracked.payer));
-            // Whether the head touched what the check read. A state that cannot be read leaves the transaction as it is.
-            if outside || !matches!(tracked.deps.changed(tx.sender(), tracked.payer, env.state), Ok(true)) {
+            // Whether the head touched what the check read. A state that cannot be read leaves the transaction as it is, but not as read at this head.
+            let changed = if outside { Ok(false) } else { tracked.deps.changed(tx.sender(), tracked.payer, env.state) };
+            if !matches!(changed, Ok(true)) {
                 kept.push(Pending::of(tx, tracked.payer));
-                tracking.touch(&hash, head.number);
+                tracking.touch(&hash, head.number, changed.is_ok());
                 continue;
             }
         }
