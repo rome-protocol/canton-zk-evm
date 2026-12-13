@@ -12,7 +12,7 @@ macro_rules! fips205_says {
         let input: &[u8] = $input;
         let pk: [u8; PK_LEN] = input[..PK_LEN].try_into().unwrap();
         let sig: [u8; SIG_LEN] = input[PK_LEN..PK_LEN + SIG_LEN].try_into().unwrap();
-        PublicKey::try_from_bytes(&pk)
+        PublicKey::try_from_bytes(pk)
             .map(|k| k.verify(&input[PK_LEN + SIG_LEN..], &sig, b""))
             .unwrap_or(false)
     }};
