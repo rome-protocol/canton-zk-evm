@@ -45,6 +45,16 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Locks `mutex`. When a thread panicked holding it, the content is taken as it is and the recovery is logged once: what the book keeps is a record the next sweep or admission
+/// corrects, and no thread is to stop for it.
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| {
+        tracing::warn!(target: "txpool", "a thread panicked holding a lock of the frame transaction book: its content is taken as it is");
+        mutex.clear_poison();
+        poisoned.into_inner()
+    })
+}
+
 /// How long a transaction the validator admitted is counted as pending before the pool holds it. The pool announces what it holds, takes in, includes or removes (see
 /// [`FrameBook::release`]), and the validator also hears of an included block at once: this is the backstop for one thing no event reports, a transaction the pool refuses
 /// when it inserts it (a full pool, a price rule of its own). Validation and insertion follow each other at once, so it is short.
@@ -87,13 +97,13 @@ impl FrameBook {
 
     /// Locks the book for one admission or one sweep.
     pub fn lock(&self) -> BookGuard<'_> {
-        BookGuard { book: self, core: self.core.lock().expect("the lock is never held across a panic") }
+        BookGuard { book: self, core: locked(&self.core) }
     }
 
     /// The transaction is no longer counted as admitted and not yet held: the pool holds it now (its own view counts it), it was included, replaced or dropped, or the pool
     /// refused it.
     pub fn release(&self, hash: &TxHash) {
-        self.admitted.lock().expect("the lock is never held across a panic").remove(hash);
+        locked(&self.admitted).remove(hash);
     }
 }
 
@@ -102,14 +112,14 @@ impl BookGuard<'_> {
     pub fn held(&mut self) -> Vec<Pending> {
         let in_pool = self.book.pool.get().map(|view| view()).unwrap_or_default();
         let hashes: HashSet<TxHash> = in_pool.iter().map(|p| p.hash).collect();
-        let mut admitted = self.book.admitted.lock().expect("the lock is never held across a panic");
+        let mut admitted = locked(&self.book.admitted);
         admitted.retain(|hash, (since, _)| !hashes.contains(hash) && since.elapsed() < PROVISIONAL_TTL);
         in_pool.into_iter().chain(admitted.values().map(|(_, pending)| *pending)).collect()
     }
 
     /// Records what an admission took: the transaction counts as pending from now, and the revalidation keeps what it read.
     pub fn record(&mut self, pending: Pending, tracked: Tracked) {
-        self.book.admitted.lock().expect("the lock is never held across a panic").insert(pending.hash, (Instant::now(), pending));
+        locked(&self.book.admitted).insert(pending.hash, (Instant::now(), pending));
         self.core.tracking.insert(pending.hash, tracked);
     }
 
@@ -152,7 +162,7 @@ impl BookGuard<'_> {
     /// The sweep at `head` is done: transactions the pool no longer holds (and that are not admitted and on their way in) are forgotten.
     pub fn finish_sweep(&mut self, head: &SealedHeader, in_pool: &HashSet<TxHash>) {
         self.core.last_sweep = Some((head.number(), head.hash()));
-        let admitted = self.book.admitted.lock().expect("the lock is never held across a panic");
+        let admitted = locked(&self.book.admitted);
         self.core.tracking.retain(|hash| in_pool.contains(hash) || admitted.contains_key(hash));
     }
 }
@@ -174,7 +184,7 @@ impl Verdicts {
 
     /// Keeps `verdict` (the transaction's claims hold, or the refusal they earn) for the rule set `rev`; the verdicts of another rule set are forgotten.
     pub fn put(&self, hash: TxHash, rev: u32, verdict: Result<(), Refusal>) {
-        let mut table = self.0.lock().expect("the lock is never held across a panic");
+        let mut table = locked(&self.0);
         if table.rev != Some(rev) {
             table.kept.clear();
             table.rev = Some(rev);
@@ -187,7 +197,7 @@ impl Verdicts {
     pub fn check(&self, tx: &FrameTransaction, rules: &Rules) -> Result<usize, Refusal> {
         let (hash, rev) = (tx.tx_hash(), rules.entry.rev);
         {
-            let mut table = self.0.lock().expect("the lock is never held across a panic");
+            let mut table = locked(&self.0);
             if table.rev != Some(rev) {
                 table.kept.clear();
                 table.rev = Some(rev);
@@ -340,7 +350,8 @@ where
         }
     }
 
-    /// A type `0x06` transaction through the frame rules, over the latest block and its state.
+    /// A type `0x06` transaction through the frame rules, over the latest block and its state: the checks up to the sender's nonce first, with no lock, and then the whole
+    /// admission under the book's lock, which takes the verdicts on the claims from the table the first part filled.
     fn validate_frame(&self, origin: TransactionOrigin, mut transaction: OstiaPooledTransaction) -> TransactionValidationOutcome<OstiaPooledTransaction> {
         let hash = *transaction.hash();
         let error = |e: ProviderError| TransactionValidationOutcome::Error(hash, Box::new(e));
@@ -436,7 +447,9 @@ where
         let (header, state, sweep, mut tracking) = {
             let mut book = self.book.lock();
             // A state that cannot be read leaves the pool as it is.
-            let Ok((header, state)) = self.pinned() else { return Vec::new() };
+            let Ok((header, state)) = self.pinned().inspect_err(|e| tracing::warn!(target: "txpool", %e, "the head or its state could not be read: the frame transactions are not checked")) else {
+                return Vec::new();
+            };
             let sweep = book.sweep_at(&header);
             (header, state, sweep, book.tracking().clone())
         };
@@ -469,7 +482,9 @@ where
         let looked_at: Vec<TxHash> = frames.iter().map(|(_, hash, _)| *hash).collect();
         let applied = {
             let mut book = self.book.lock();
-            let Ok(Some(latest)) = self.stock.client().latest_header() else { return Vec::new() };
+            let Some(latest) = self.stock.client().latest_header().inspect_err(|e| tracing::warn!(target: "txpool", %e, "the head could not be read: the sweep is not applied")).ok().flatten() else {
+                return Vec::new();
+            };
             book.apply_sweep(&header, latest.hash(), tracking, &looked_at)
         };
         if !applied {

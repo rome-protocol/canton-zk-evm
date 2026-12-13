@@ -1296,3 +1296,27 @@ fn a_transaction_that_breaks_a_replacement_rule_and_a_claim_is_refused_either_wa
     assert_eq!(refused(admit(&tx, &env(&w, &sim, &old))), Refusal::ReplacementUnderpriced { bump: 10 });
     assert!(matches!(precheck(&tx, &env(&w, &sim, &[])), Err(AdmitError::Refused(Refusal::ClaimFails { index: 0 }))), "precheck has no view of the pool");
 }
+
+// ---- a lock whose holder panicked (rule 8) ----
+
+#[test]
+fn a_poisoned_book_lock_recovers() {
+    let book = std::sync::Arc::new(FrameBook::default());
+    let holder = book.clone();
+    let panicked = std::thread::spawn(move || {
+        let _guard = holder.lock();
+        panic!("a thread panics with the book locked");
+    })
+    .join();
+    assert!(panicked.is_err());
+    let tx = signed_tx(vec![self_verify(), call(APP, 100_000)]);
+    let admission = admit(&tx, &env(&world(), &Sim::approves(), &[])).expect("admitted");
+    let pending = Pending::of(&tx, admission.prefix.payer);
+    let mut guard = book.lock();
+    assert!(guard.held().is_empty());
+    guard.record(pending, Tracked::of(&admission, NUMBER));
+    assert_eq!(guard.held(), vec![pending]);
+    drop(guard);
+    book.release(&tx.tx_hash());
+    assert!(book.lock().held().is_empty());
+}

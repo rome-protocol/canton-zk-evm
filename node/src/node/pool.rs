@@ -37,7 +37,7 @@ use reth_chainspec::EthChainSpec;
 use super::validator::OstiaValidator;
 use reth_primitives_traits::SignedTransaction;
 use std::{sync::Arc, time::SystemTime};
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 /// A transaction in the pool: reth's pooled-transaction record over the node's transaction.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -426,10 +426,10 @@ where
                     removed
                 })
                 .await;
-                if let Ok(removed) = removed {
-                    if !removed.is_empty() {
-                        debug!(target: "txpool", count = removed.len(), "dropped frame transactions at the new head");
-                    }
+                match removed {
+                    Ok(removed) if !removed.is_empty() => debug!(target: "txpool", count = removed.len(), "dropped frame transactions at the new head"),
+                    Ok(_) => {}
+                    Err(e) => warn!(target: "txpool", %e, "the revalidation of the frame transactions failed"),
                 }
             }
         });
