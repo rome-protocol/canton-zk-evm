@@ -5242,3 +5242,7 @@ dependencies = [
  "cc",
  "pkg-config",
 ]
+
+[[patch.unused]]
+name = "sha2"
+version = "0.11.0"

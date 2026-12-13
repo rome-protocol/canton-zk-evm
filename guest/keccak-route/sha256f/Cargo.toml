@@ -1,0 +1,22 @@
+[package]
+name = "keccak-route-sha256f"
+description = "A ZisK guest that runs sha2 0.11.0's own SHA-256 compression, the same function routed to ZisK's accelerator, and the accelerator itself on the same states and blocks (tests/keccak_route_zisk.sh)."
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+# Its own workspace. The two crates under gen/ are made by tests/keccak_route_zisk.sh and are not in the repository: gen/soft is the crates.io sha2 0.11.0 (package sha2-soft),
+# gen/routed is the vendored copy (package sha2-routed); each keeps its own `block_api::compress256`, which the guest calls.
+[workspace]
+
+[dependencies]
+ziskos = "=1.4.0-alpha"
+sha2-soft = { path = "gen/soft" }
+sha2-routed = { path = "gen/routed" }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"

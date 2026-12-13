@@ -119,7 +119,7 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - name: Lint the prover scripts and the fixtures test
-        run: shellcheck prover/*.sh tests/libcrux_portable.sh tests/fixtures.sh tests/guest-repro.sh tests/zisk-artifacts.sh tests/prover_static.sh tests/frames_zisk.sh tests/frames/conformance/check.sh tests/frames/conformance/full.sh tests/frames/conformance/zisk.sh tests/frames/conformance/ar/fill.sh tests/libcrux_sha3_lib.sh tests/libcrux_sha3_vendor.sh tests/keccak_route_zisk.sh guest/keccak-route/data/sha3-kat-fetch.sh
+        run: shellcheck prover/*.sh tests/libcrux_portable.sh tests/fixtures.sh tests/guest-repro.sh tests/zisk-artifacts.sh tests/prover_static.sh tests/frames_zisk.sh tests/frames/conformance/check.sh tests/frames/conformance/full.sh tests/frames/conformance/zisk.sh tests/frames/conformance/ar/fill.sh tests/libcrux_sha3_lib.sh tests/libcrux_sha3_vendor.sh tests/keccak_route_zisk.sh guest/keccak-route/data/sha3-kat-fetch.sh guest/keccak-route/data/sha256-kat-fetch.sh
 
   fixtures:
     runs-on: ubuntu-latest
