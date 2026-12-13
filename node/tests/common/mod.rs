@@ -358,3 +358,26 @@ pub fn type_2_call(from: Address, nonce: u64, to: Address, gas_limit: u64, input
 pub fn run_tx(evm: &mut Evm<'_, OstiaTypes>, tx: &Recovered<OstiaEnvelope>) -> evm2::TxResult<OstiaTypes> {
     evm.transact(tx).map(|executed| executed.commit()).unwrap_or_else(|e| panic!("the transaction is valid: {e}"))
 }
+
+// ---- contract verifiers ----
+
+/// `STATICCALL` to the precompile at `address` with no input, the answer dropped.
+pub fn staticcall_empty(address: u8) -> Vec<u8> {
+    vec![0x60, 0, 0x60, 0, 0x60, 0, 0x60, 0, 0x60, address, 0x61, 0xff, 0xff, 0xfa, 0x50]
+}
+
+/// `prefix`, then: copies the proof part of the call data, calls the ML-DSA-65 precompile with it, reverts unless the answer is 1, and stops.
+pub fn mldsa65_checked(prefix: &[u8]) -> Vec<u8> {
+    let mut c = prefix.to_vec();
+    c.extend_from_slice(&[0x36, 0x60, 0x40, 0x90, 0x03, 0x80, 0x60, 0x40, 0x60, 0, 0x37, 0x60, 0x20, 0x90, 0x60, 0, 0x90, 0x60, 0, 0x60, 0x13, 0x5a, 0xfa, 0x50, 0x60, 0, 0x51, 0x60, 1, 0x14]);
+    let dest = u8::try_from(c.len() + 8).unwrap();
+    c.extend_from_slice(&[0x60, dest, 0x57, 0x60, 0, 0x60, 0, 0xfd, 0x5b, 0x00]);
+    c
+}
+
+/// The input of the first ML-DSA-65 vector of the vectors, which is a valid one.
+pub fn mldsa65_vector() -> Vec<u8> {
+    let vectors: serde_json::Value = serde_json::from_str(include_str!("../../../guest/mldsa/vectors/mldsa.json")).unwrap();
+    let vector = vectors["vectors"].as_array().unwrap().iter().find(|v| v["addr"] == "0x13").expect("an ML-DSA-65 vector");
+    alloy_primitives::hex::decode(vector["input"].as_str().unwrap()).unwrap()
+}
