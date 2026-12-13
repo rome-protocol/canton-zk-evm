@@ -507,8 +507,8 @@ function quantumAmount(env: Env, database: PoolConfig | null, quantum: QuantumDe
   } catch {
     throw new ConfigError(`FAUCET_QUANTUM_AMOUNT must be a number of coins above zero such as 5, not "${env.FAUCET_QUANTUM_AMOUNT}"`);
   }
-  if (!database) throw new ConfigError("FAUCET_QUANTUM_AMOUNT needs the explorer's database, which holds the Quantum Safe accounts: set EXPLORER_DATABASE_URL, or EXPLORER_DB_PASSWORD_FILE with its parts");
-  if (!quantum) throw new ConfigError("FAUCET_QUANTUM_AMOUNT needs the Quantum Safe page, which this chain does not have or EXPLORER_QUANTUM=0 turned off");
+  if (!database) throw new ConfigError("FAUCET_QUANTUM_AMOUNT needs the explorer's database, which holds the quantum accounts: set EXPLORER_DATABASE_URL, or EXPLORER_DB_PASSWORD_FILE with its parts");
+  if (!quantum) throw new ConfigError("FAUCET_QUANTUM_AMOUNT needs the Quantum accounts page, which this chain does not have or EXPLORER_QUANTUM=0 turned off");
   return amountWei;
 }
 

@@ -1204,7 +1204,7 @@ export function createFaucet(o: FaucetOptions): Faucet {
       if (!address) return answer(503, "The faucet is off.");
       const to = typeof raw === "string" ? raw.toLowerCase() : "";
       if (!ADDRESS.test(to)) return answer(400, "That is not an address. An address is 0x and 40 hex digits.");
-      if (kind !== "regular" && !(kind === "quantum" && quantum)) return answer(400, 'The kind is "regular", or "quantum" where the faucet gives Quantum Safe accounts their own amount.');
+      if (kind !== "regular" && !(kind === "quantum" && quantum)) return answer(400, 'The kind is "regular", or "quantum" where the faucet gives quantum accounts their own amount.');
       return { status: 200, body: { message: issueChallenge(challengeKey!, to, kind, o.chainId, now()) } };
     },
 

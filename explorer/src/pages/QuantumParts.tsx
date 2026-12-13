@@ -17,12 +17,12 @@ export function QuantumHome({ enabled }: { enabled: boolean }) {
   if (!d) return null;
   const { accounts, operations, transactions } = d;
   return (
-    <section className="card pq-home" aria-label="Quantum Safe">
-      <div className="pq-home-h"><Icon name="shield" size={15} /><h2>Quantum Safe</h2><Link to="/quantum-safe">Details</Link></div>
+    <section className="card pq-home" aria-label="Quantum accounts">
+      <div className="pq-home-h"><Icon name="shield" size={15} /><h2>Quantum accounts</h2><Link to="/quantum-safe">Details</Link></div>
       <dl className="pq-home-k">
-        <div><dt>Quantum-safe accounts</dt><dd>{count(accounts.total)}</dd></div>
+        <div><dt>Quantum accounts</dt><dd>{count(accounts.total)}</dd></div>
         <div><dt>Standard accounts</dt><dd>{accounts.standard === null ? "—" : count(accounts.standard)}</dd></div>
-        <div><dt>Quantum-safe share</dt><dd>{accounts.quantumShare === null ? "—" : percent(accounts.quantumShare)} <span className="muted">· of both together</span></dd></div>
+        <div><dt>Quantum account share</dt><dd>{accounts.quantumShare === null ? "—" : percent(accounts.quantumShare)} <span className="muted">· of both together</span></dd></div>
         <div><dt>ML-DSA-signed operations</dt><dd>{count(operations.count)} <span className="muted">· {count(operations.last24h)} in 24 h</span></dd></div>
         <div><dt>Share of all transactions</dt><dd>{transactions.share === null ? "—" : percent(transactions.share)}</dd></div>
       </dl>

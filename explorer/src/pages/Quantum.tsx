@@ -12,7 +12,7 @@ import { useNow, useStatus } from "../useStatus.ts";
 import { percent, proofFacts, useQuantum } from "./QuantumParts.tsx";
 import "./quantum.css";
 
-const ABOUT = "A quantum computer large enough could forge the ECDSA signatures that ordinary wallets use. A Quantum Safe account is moved only by an ML-DSA-65 key (FIPS 204), a signature scheme built to resist such a computer. This page lists what on Ostia is post-quantum and what is not, and counts the Quantum Safe accounts and what they have done.";
+const ABOUT = "A quantum computer large enough could forge the ECDSA signatures that ordinary wallets use. A quantum account signs with ML-DSA (FIPS 204), a signature scheme built to resist such a computer: an account the account factory made is moved only by an ML-DSA-65 key, and an ML-DSA frame account's frame transactions are approved by an ML-DSA-65 or ML-DSA-87 signature. This page lists what on Ostia is post-quantum and what is not, and counts the quantum accounts and what they have done.";
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 /** How soon an address whose type is not known yet is read again, in milliseconds. */
 const UNKNOWN_RETRY_MS = 3000;
@@ -49,8 +49,8 @@ function Status({ d }: { d: QuantumOverview }) {
               {p.later.map((l) => <Fragment key={l.since}> From {liveSince(l.since)}: {gas(l)}.</Fragment>)}
             </Row>
           ))}
-          <Row name="Quantum Safe accounts" yes>
-            ERC-4337 smart accounts that only an ML-DSA-65 key can move or change.
+          <Row name="Quantum accounts" yes>
+            The account factory's ERC-4337 smart accounts, which only an ML-DSA-65 key can move or change, and the ML-DSA frame accounts, whose frame transactions are approved by an ML-DSA-65 or ML-DSA-87 signature.
             <div className="pq-links">
               <span>EntryPoint v0.9 <HashLink value={d.entryPoint} to={`/address/${d.entryPoint}`} /></span>
               <span>Account factory <HashLink value={d.factory} to={`/address/${d.factory}`} /></span>
@@ -58,7 +58,7 @@ function Status({ d }: { d: QuantumOverview }) {
             </div>
           </Row>
           <Row name="Public bundler" yes>It carries operations signed with ML-DSA-65. It never sees your key and cannot move an account: only the account's own key can. <a href={d.bundlerUrl} target="_blank" rel="noopener noreferrer">{d.bundlerUrl.replace(/^https:\/\//, "")}</a></Row>
-          <Row name="Ordinary wallet accounts" yes={false}>An account that signs with ECDSA (secp256k1) is not post-quantum. A Quantum Safe account is the way to hold funds on Ostia with a post-quantum key.</Row>
+          <Row name="Ordinary wallet accounts" yes={false}>An account that signs with ECDSA (secp256k1) is not post-quantum. A quantum account is the way to hold funds on Ostia with a post-quantum key.</Row>
           <Row name={<>BN254 precompiles <span className="mono">0x6</span> to <span className="mono">0x8</span></>} yes={false}>
             They still answer, but they rest on pairings that a large quantum computer could break, and they will be disabled in a future upgrade.
           </Row>
@@ -72,8 +72,8 @@ const when = (timestamp: number | null, now: number) => (timestamp === null ? <s
 const txCell = (hash: string | null) => (hash ? <HashLink value={hash} to={`/tx/${hash}`} /> : <span className="muted" title="The explorer has not stored this transaction">—</span>);
 
 function Accounts({ rows, now }: { rows: QuantumAccount[]; now: number }) {
-  return rows.length === 0 ? <p className="muted small chart-msg">No Quantum Safe account has been made yet.</p> : (
-    <div className="scroll"><table className="tbl" aria-label="Newest Quantum Safe accounts">
+  return rows.length === 0 ? <p className="muted small chart-msg">No quantum account has been made yet.</p> : (
+    <div className="scroll"><table className="tbl" aria-label="Newest quantum accounts">
       <thead><tr><th>Account</th><th>Made by</th><th>Transaction</th><th>Block</th><th>Age</th></tr></thead>
       <tbody>{rows.map((a) => (
         <tr key={a.account}>
@@ -105,8 +105,8 @@ function FrameAccounts({ rows }: { rows: QuantumFrameAccount[] }) {
 }
 
 function Operations({ rows, now }: { rows: QuantumOperation[]; now: number }) {
-  return rows.length === 0 ? <p className="muted small chart-msg">No operation of a Quantum Safe account has run yet.</p> : (
-    <div className="scroll"><table className="tbl" aria-label="Newest Quantum Safe operations">
+  return rows.length === 0 ? <p className="muted small chart-msg">No operation of a quantum account has run yet.</p> : (
+    <div className="scroll"><table className="tbl" aria-label="Newest quantum account operations">
       <thead><tr><th>Operation</th><th>Account</th><th>Result</th><th>Transaction</th><th>Block</th><th>Age</th></tr></thead>
       <tbody>{rows.map((o) => (
         <tr key={`${o.block}-${o.userOpHash}`}>
@@ -130,12 +130,12 @@ function Activity({ d }: { d: QuantumOverview }) {
   return (
     <>
       <div className="pq-tiles pq-tiles-3" role="group" aria-label="Accounts">
-        <div className="pq-tile"><span className="pq-k">Quantum-safe accounts</span><span className="pq-v">{count(accounts.total)}</span><span className="pq-s">made by the account factory: {count(accounts.count)} · ML-DSA frame accounts: {count(frames.accounts.count)}</span></div>
+        <div className="pq-tile"><span className="pq-k">Quantum accounts</span><span className="pq-v">{count(accounts.total)}</span><span className="pq-s">made by the account factory: {count(accounts.count)} · ML-DSA frame accounts: {count(frames.accounts.count)}</span></div>
         <div className="pq-tile"><span className="pq-k">Standard accounts</span><span className="pq-v" data-standard={accounts.standard === null ? "unknown" : "known"}>{accounts.standard === null ? "—" : count(accounts.standard)}</span><span className="pq-s">{accounts.standard === null ? "the explorer has not counted them yet" : "have sent a transaction with an ECDSA key"}</span></div>
-        <div className="pq-tile"><span className="pq-k">Quantum-safe share</span><span className="pq-v" data-quantum-share={accounts.quantumShare === null ? "unknown" : "known"}>{accounts.quantumShare === null ? "—" : percent(accounts.quantumShare)}</span><span className="pq-s">{accounts.quantumShare === null ? "needs the standard accounts counted" : "of quantum-safe and standard accounts together"}</span></div>
+        <div className="pq-tile"><span className="pq-k">Quantum account share</span><span className="pq-v" data-quantum-share={accounts.quantumShare === null ? "unknown" : "known"}>{accounts.quantumShare === null ? "—" : percent(accounts.quantumShare)}</span><span className="pq-s">{accounts.quantumShare === null ? "needs the standard accounts counted" : "of quantum and standard accounts together"}</span></div>
       </div>
       <p className="pq-def muted small">
-        A <b>quantum-safe</b> account is one the account factory made (only an ML-DSA-65 key moves it) or an ML-DSA frame account (the sender of a frame transaction that an ML-DSA proof frame signed). A <b>standard</b> account is an address that has sent at least one transaction: an ordinary account whose transactions an ECDSA key signs (a frame transaction has no ECDSA signature of its own, so frame transactions are not counted here).
+        A <b>quantum</b> account is one the account factory made (only an ML-DSA-65 key moves it) or an ML-DSA frame account (the sender of a frame transaction that an ML-DSA proof frame signed). A <b>standard</b> account is an address that has sent at least one transaction: an ordinary account whose transactions an ECDSA key signs (a frame transaction has no ECDSA signature of its own, so frame transactions are not counted here).
         {accounts.standardThrough !== null && <> Standard accounts are counted through block {count(accounts.standardThrough)}.</>} <AccountTypeHelp />
       </p>
       <div className="pq-tiles pq-tiles-3" role="group" aria-label="Frame accounts">
@@ -156,7 +156,7 @@ function Activity({ d }: { d: QuantumOverview }) {
         <FrameAccounts rows={frames.accounts.items} />
       </section>
       <section className="card" aria-label="Newest operations">
-        <CardHead as="h2" title="Operations" sub="newest first" info="One row for each operation of a Quantum Safe account that the EntryPoint ran. The result is the EntryPoint's own: an operation that failed was still signed and paid for." />
+        <CardHead as="h2" title="Operations" sub="newest first" info="One row for each operation of a quantum account that the EntryPoint ran. The result is the EntryPoint's own: an operation that failed was still signed and paid for." />
         <Operations rows={operations.items} now={now} />
       </section>
     </>
@@ -171,12 +171,12 @@ function Answer({ address }: { address: string }) {
   });
   const through = useQuantum().data?.through ?? null;
   if (q.isPending) return <p className="pq-answer muted" aria-busy="true">Reading the address…</p>;
-  if (q.error instanceof ApiError && q.error.status === 404) return <p className="pq-answer" role="status">The explorer has not seen <span className="mono">{short(address, 8, 6)}</span> on the chain yet, so it is not a Quantum Safe account.</p>;
+  if (q.error instanceof ApiError && q.error.status === 404) return <p className="pq-answer" role="status">The explorer has not seen <span className="mono">{short(address, 8, 6)}</span> on the chain yet, so the account factory has not made it.</p>;
   if (q.isError) return <p className="pq-answer" role="alert">The explorer cannot read this address right now.</p>;
   const link = <Link to={`/address/${address}`}>{short(address, 8, 6)}</Link>;
-  if (q.data.quantumSafe) return <p className="pq-answer" role="status"><span className="pq-badge"><Yes yes /></span> {link} is a Quantum Safe account: the factory made it, and only an ML-DSA-65 key moves it.</p>;
+  if (q.data.quantumSafe) return <p className="pq-answer" role="status"><span className="pq-badge"><Yes yes /></span> {link} is a quantum account: the account factory made it, and only an ML-DSA-65 key moves it.</p>;
   if (q.data.accountType === null) return <p className="pq-answer muted" role="status" data-post-quantum="unknown">{link} is not counted yet{through === null ? "" : <>: the explorer has counted the accounts the factory made through block {count(through)}, and the factory may have made it since</>}. The explorer reads it again.</p>;
-  return <p className="pq-answer" role="status"><span className="pq-badge"><Yes yes={false} /></span> {link} is not a Quantum Safe account: the factory did not make it.</p>;
+  return <p className="pq-answer" role="status"><span className="pq-badge"><Yes yes={false} /></span> {link} was not made by the account factory.</p>;
 }
 
 /** The lookup: type an address, and say whether the factory made it. */
@@ -187,7 +187,7 @@ function Lookup() {
   const submit = (e: FormEvent) => { e.preventDefault(); if (valid) setAsked(text.trim().toLowerCase()); };
   return (
     <section className="card" aria-label="Check an address">
-      <CardHead as="h2" title="Check an address" sub="is it a Quantum Safe account?" info="An address is a Quantum Safe account when the post-quantum account factory made it. The check reads the explorer's index." />
+      <CardHead as="h2" title="Check an address" sub="did the account factory make it?" info="The check says whether the post-quantum account factory made the address, from the explorer's index." />
       <form className="pq-find" onSubmit={submit} noValidate>
         <input className="pq-in mono" type="text" aria-label="Address to check" placeholder="0x…" value={text} autoComplete="off" autoCapitalize="off" spellCheck={false} onChange={(e) => { setText(e.target.value); setAsked(null); }} />
         <button type="submit" className="pq-ask" disabled={!valid}>Check</button>
@@ -205,11 +205,11 @@ export function Quantum() {
   return (
     <>
       <div className="list-h">
-        <div><h1>Quantum Safe</h1> <span className="muted stats-sub">{d?.through != null ? `through block ${count(d.through)}` : ""}</span><Info about="Quantum Safe">{ABOUT}</Info></div>
+        <div><h1>Quantum accounts</h1> <span className="muted stats-sub">{d?.through != null ? `through block ${count(d.through)}` : ""}</span><Info about="Quantum accounts">{ABOUT}</Info></div>
       </div>
-      {q.isError && !d ? <ErrorCard message={(q.error as Error).message} retrying /> : !d ? <LoadingCard>Reading the Quantum Safe status…</LoadingCard> : (
+      {q.isError && !d ? <ErrorCard message={(q.error as Error).message} retrying /> : !d ? <LoadingCard>Reading the Quantum accounts status…</LoadingCard> : (
         <>
-          <p className="pq-lead">A Quantum Safe account is moved only by an ML-DSA-65 key, a signature built to resist quantum computers. You make the key and the account on the Swap; this page shows what is post-quantum on Ostia and what the accounts have done.</p>
+          <p className="pq-lead">A quantum account signs with ML-DSA, a signature built to resist quantum computers: an account the account factory made is moved only by an ML-DSA-65 key, and an ML-DSA frame account's frame transactions are approved by an ML-DSA-65 or ML-DSA-87 signature. You make the key and the account on the Swap; this page shows what is post-quantum on Ostia and what the accounts have done.</p>
           <div className="pq-go">
             <a className="pq-btn" href={d.makeUrl} target="_blank" rel="noopener noreferrer">Get a quantum account <Icon name="out" size={13} /></a>
             <a className="pq-doc" href={d.docsUrl} target="_blank" rel="noopener noreferrer">How it works <Icon name="out" size={13} /></a>
