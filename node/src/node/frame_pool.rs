@@ -419,26 +419,36 @@ pub fn admit<S: StateView, M: Simulator>(tx: &FrameTransaction, env: &Env<'_, S,
     admit_at(tx, env, Stage::New)
 }
 
-/// The checks that read no state and run no verifier, in order, from the size to a replacement's price. Returns what the rest of the check needs: the rule set, the anchors,
-/// the prefix and the hash of the transaction this one replaces.
-fn cheap_checks<S: StateView, M: Simulator>(tx: &FrameTransaction, env: &Env<'_, S, M>, new: bool) -> Result<(Rules, Anchors, Prefix, Option<B256>), Refusal> {
-    let Env { head, settings, chain_id, max_size, .. } = *env;
+/// What the checks up to the sender's nonce leave for the rest of the check.
+struct Through {
+    anchors: Anchors,
+    prefix: Prefix,
+    claim_checks: usize,
+    /// The transaction this one replaces.
+    skip: Option<B256>,
+    sender_account: AccountView,
+}
+
+/// The checks that read no state and run no verifier, in order, from the size to a replacement's price, then the proof frames' claims and the sender's nonce.
+fn through_nonce<S: StateView, M: Simulator>(tx: &FrameTransaction, env: &Env<'_, S, M>, stage: Stage) -> Result<Through, AdmitError<S::Error>> {
+    let Env { head, settings, chain_id, max_size, state, .. } = *env;
+    let new = stage == Stage::New;
     let size = tx.as_bytes().len();
     if new && size > max_size {
-        return Err(Refusal::Oversize { size, limit: max_size });
+        return Err(Refusal::Oversize { size, limit: max_size }.into());
     }
     let (rules, anchors, prefix) = check_shape(tx, settings, chain_id, head.timestamp)?;
     // None of these reads state or runs a verifier: a transaction that fails one never costs a verification.
     if anchors.execution_reservation > head.gas_limit {
-        return Err(Refusal::GasLimit { gas: anchors.execution_reservation, limit: head.gas_limit });
+        return Err(Refusal::GasLimit { gas: anchors.execution_reservation, limit: head.gas_limit }.into());
     }
     if let Some(limit) = env.policy.max_tx_gas_limit.filter(|_| new) {
         if anchors.execution_reservation > limit {
-            return Err(Refusal::ExceedsTxGasLimit { gas: anchors.execution_reservation, limit });
+            return Err(Refusal::ExceedsTxGasLimit { gas: anchors.execution_reservation, limit }.into());
         }
     }
     if let Some(deadline) = prefix.expiry.filter(|deadline| *deadline < head.timestamp) {
-        return Err(Refusal::Expired { deadline, now: head.timestamp });
+        return Err(Refusal::Expired { deadline, now: head.timestamp }.into());
     }
     let max_fee = tx.max_fee();
     if new {
@@ -454,32 +464,32 @@ fn cheap_checks<S: StateView, M: Simulator>(tx: &FrameTransaction, env: &Env<'_,
     let replaced = env.pending.iter().find(|p| p.sender == tx.sender() && p.nonce == Transaction::nonce(tx) && p.hash != hash);
     if let Some(old) = replaced.filter(|_| new) {
         if replacement_underpriced((old.max_fee, old.max_priority_fee), (max_fee, tx.max_priority_fee()), env.price_bump) {
-            return Err(Refusal::ReplacementUnderpriced { bump: env.price_bump });
+            return Err(Refusal::ReplacementUnderpriced { bump: env.price_bump }.into());
         }
     }
-    Ok((rules, anchors, prefix, replaced.map(|p| p.hash)))
-}
-
-/// The cheap checks of [`admit`] alone, on a head and a view of the pool that may be older than the ones the admission will take: a transaction that fails one is refused as
-/// [`admit`] refuses it, without waiting for the pool's lock.
-pub fn precheck<S: StateView, M: Simulator>(tx: &FrameTransaction, env: &Env<'_, S, M>) -> Result<(), AdmitError<S::Error>> {
-    cheap_checks(tx, env, true)?;
-    Ok(())
-}
-
-fn admit_at<S: StateView, M: Simulator>(tx: &FrameTransaction, env: &Env<'_, S, M>, stage: Stage) -> Result<Admission, AdmitError<S::Error>> {
-    let state = env.state;
-    let (rules, anchors, prefix, skip) = cheap_checks(tx, env, stage == Stage::New)?;
-    let (sender, hash, max_fee) = (tx.sender(), tx.tx_hash(), tx.max_fee());
     // The claims read no state, and are the first thing that costs: once for a transaction and a rule set.
     let claim_checks = match stage {
         Stage::Held { claims_rev: Some(rev) } if rev == rules.entry.rev => 0,
         _ => env.verdicts.map_or_else(|| check_claims(tx, &rules), |verdicts| verdicts.check(tx, &rules))?,
     };
-    let sender_account = state.account(sender).map_err(AdmitError::State)?;
+    let sender_account = state.account(tx.sender()).map_err(AdmitError::State)?;
     if tx.nonce() != sender_account.nonce {
         return Err(Refusal::Nonce { have: tx.nonce(), want: sender_account.nonce }.into());
     }
+    Ok(Through { anchors, prefix, claim_checks, skip: replaced.map(|p| p.hash), sender_account })
+}
+
+/// The checks of [`admit`] up to the sender's nonce, on a head and a view of the pool that may be older than the ones the admission will take: a transaction that fails one is
+/// refused as [`admit`] refuses it, without waiting for the pool's lock. With no view of the pool, a replacement's price is not checked.
+pub fn precheck<S: StateView, M: Simulator>(tx: &FrameTransaction, env: &Env<'_, S, M>) -> Result<(), AdmitError<S::Error>> {
+    through_nonce(tx, env, Stage::New)?;
+    Ok(())
+}
+
+fn admit_at<S: StateView, M: Simulator>(tx: &FrameTransaction, env: &Env<'_, S, M>, stage: Stage) -> Result<Admission, AdmitError<S::Error>> {
+    let state = env.state;
+    let Through { anchors, prefix, claim_checks, skip, sender_account } = through_nonce(tx, env, stage)?;
+    let (sender, hash, max_fee) = (tx.sender(), tx.tx_hash(), tx.max_fee());
     let deploys = prefix.deploy_frame.is_some();
     if !deploys && !sender_account.has_code {
         return Err(Refusal::SenderNoCode.into());

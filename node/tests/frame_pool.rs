@@ -1200,7 +1200,7 @@ fn book_operations_from_many_threads_finish() {
     }
 }
 
-// ---- the checks before the lock give admit's answer (rule 5) ----
+// ---- the checks before the lock give admit's answer (rules 5 and 7) ----
 
 #[test]
 fn precheck_then_admit_gives_admits_answer() {
@@ -1210,6 +1210,14 @@ fn precheck_then_admit_gives_admits_answer() {
     let base = || env(&w, &sim, &[]);
     let old = [old_pending()];
     let policy = |policy: FeePolicy| Env { policy, ..base() };
+    let no_code = {
+        let mut w = world();
+        w.accounts.insert(SENDER, AccountView { nonce: 1, balance: U256::from(10u128.pow(18)), has_code: false, code_hash: None });
+        w
+    };
+    let mut data = vec![7u8; 32];
+    data.extend_from_slice(&[0u8; 32]);
+    let contract_verifier = plain(vec![f(Mode::Proof, 0, Some(Address::new([0x77; 20])), 66_300, &data), self_verify(), call(APP, 100_000)]);
     let late_proof = plain(vec![self_verify(), f(Mode::Proof, 0, Some(Address::new(ostia_frames::MLDSA65_VERIFIER)), 66_300, &[1; 64]), call(APP, 100_000)]);
     // The transaction, what admit runs on, and whether precheck must refuse it as admit does (it has no view of the pool).
     let cases: Vec<(&str, FrameTransaction, Env<'_, World, Sim>, bool)> = vec![
@@ -1227,6 +1235,10 @@ fn precheck_then_admit_gives_admits_answer() {
         ("minimum priority fee", plain(rest()), policy(FeePolicy { minimum_priority_fee: Some(u128::MAX), ..FeePolicy::default() }), true),
         ("fee cap", plain(rest()), policy(FeePolicy { fee_cap: Some(1), ..FeePolicy::default() }), true),
         ("replacement", plain(rest()), Env { pending: &old, ..base() }, false),
+        ("claim", forged(rest()), base(), true),
+        ("contract verifier", contract_verifier, base(), true),
+        ("nonce", parse(encode(&rest(), nz(2))), base(), true),
+        ("no code", plain(rest()), Env { state: &no_code, ..base() }, false),
     ];
     for (what, tx, e, early) in cases {
         let admitted = admit(&tx, &e);
@@ -1273,4 +1285,14 @@ fn a_repeat_is_answered_from_the_verdicts_and_a_rule_set_change_empties_them() {
     small.put(second.tx_hash(), rules.entry.rev, Ok(()));
     assert_eq!(small.check(&second, &rules), Ok(0));
     assert_eq!(small.check(&first, &rules), Err(Refusal::ClaimFails { index: 0 }));
+}
+
+#[test]
+fn a_transaction_that_breaks_a_replacement_rule_and_a_claim_is_refused_either_way() {
+    let w = world();
+    let sim = Sim::approves();
+    let old = [old_pending()];
+    let tx = forged(vec![self_verify(), call(APP, 100_000)]);
+    assert_eq!(refused(admit(&tx, &env(&w, &sim, &old))), Refusal::ReplacementUnderpriced { bump: 10 });
+    assert!(matches!(precheck(&tx, &env(&w, &sim, &[])), Err(AdmitError::Refused(Refusal::ClaimFails { index: 0 }))), "precheck has no view of the pool");
 }
