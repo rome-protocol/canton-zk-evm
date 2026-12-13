@@ -15,11 +15,11 @@
 #    and the routed build must call the accelerator (the report's OP keccak count is above 0) while the plain one must not.
 # 3. with --measure: the cost units of one ML-DSA check at 0 B and 32 B of message for -44, -65 and -87 on the routed build (the emulator's -X report, the cost
 #    of N = 10 checks less N = 0, over 10), which must be within 1 % of the measurement the gas decision rests on.
-# 4. SHA-256 part 1: sha2 0.11.0's own compression (the crates.io crate), the same function in the vendored copy and ZisK's sha256f accelerator called directly, on the edge pairs of
-#    state and block (all zeros, all ones, each of the 768 bits alone) and on N random pairs (default 100000), in one guest (guest/keccak-route/sha256f). The three must agree on
-#    every pair, and the guest's fold of all outputs must be the one tests/keccak_route_sha256f.py works out.
-# 5. SHA-256 part 2: the 512 NIST ACVP SHA2-256 known answers and the one Monte Carlo test (guest/keccak-route/data/sha256-kat.json) through `sha2::Sha256` in the routed and the plain
-#    build of part 2 (guest/keccak-route's SHA-256 mode): NIST's digests, identical public output, and only the routed build calls the accelerator (the report's OP sha256 count).
+# 4. SHA-256 part 1: sha2 0.11.0's own compression (crates.io), the same function in the vendored copy and ZisK's sha256f accelerator called directly, on the edge pairs of state and
+#    block (all zeros, all ones, each of the 768 bits alone) and on N random pairs, in one guest (guest/keccak-route/sha256f). The three must agree on every pair, and the guest's
+#    fold of all outputs must be the one tests/keccak_route_sha256f.py works out.
+# 5. SHA-256 part 2: the 512 NIST ACVP SHA2-256 known answers and the Monte Carlo test (guest/keccak-route/data/sha256-kat.json) through `sha2::Sha256` in the routed and the plain
+#    build of 2: NIST's digests, identical public output, and only the routed build calls the accelerator (the report's OP sha256 count).
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck disable=SC1091

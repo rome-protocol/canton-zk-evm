@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rome Protocol
-# The guest's vendored crates, each the crates.io file plus one committed patch that routes a hash to ZisK's accelerator: libcrux-sha3 (vendor/libcrux-sha3, the Keccak-f permutation)
-# and sha2 (vendor/sha2, 0.11.0's SHA-256 compression), both under guest/bin/guests/stateless-validator-reth. One script, two rows (crate, version, where the checksum of the .crate
-# is read, patch file), so that the one rule, "a vendored crate is the crates.io file plus its patch", is kept in one place.
+# The guest's vendored crates, each the crates.io file plus one committed patch that routes a hash to ZisK's accelerator: libcrux-sha3 (the Keccak-f permutation) and sha2 (0.11.0's
+# SHA-256 compression), in guest/bin/guests/stateless-validator-reth/vendor. One script, two rows (crate, version, lock that records the checksum, patch), so that the rule is kept in one place.
 #
 #   tests/libcrux_sha3_vendor.sh               the checks on the repository
 #   tests/libcrux_sha3_vendor.sh --self-test   the checks on the repository, then each check on a copy that was changed, which it must refuse
@@ -16,12 +15,10 @@
 #    input tool's) has libcrux-sha3 0.0.12 from crates.io with the checksum the crate's lock has. The node therefore builds the unpatched crate.
 # 4. The guest binary's own files: its Cargo.toml patches crates.io with the vendored folder, and its Cargo.lock has the vendored copy as a package with no source.
 #
-# The sha2 row (SHA-256 on the accelerator for sha2 0.11.0, which slh-dsa takes; the guest's sha2 0.10.9 is the crates.io crate and is not routed):
-# 1. Drift: as for libcrux-sha3 (checksum from tests/slhdsa_cost/Cargo.lock), and the patch changes only src/sha256.rs.
-# 2. Unsafe: among the patch's added lines exactly two hold `unsafe`, the `unsafe extern "C"` block and the block around the call, with a SAFETY note.
-# 3. The arm's cfg is the libcrux-sha3 patch's (off the zkVM target the crate's own compression runs), and the arm's added lines are those of tests/slhdsa_cost's patch, the one that was priced.
-# 4. Manifests and locks: only the guest binary's Cargo.toml patches sha2, exactly once, with the folder; every sha2 in any other lock is from crates.io; in the guest binary's lock
-#    sha2 0.10.9 is the crates.io crate and sha2 0.11.0 is the patch (under [[patch.unused]] while no crate takes sha2 0.11, a package with no source and no checksum after), never crates.io's.
+# The sha2 row (SHA-256 on the accelerator for sha2 0.11.0, which slh-dsa takes; the guest's sha2 0.10.9 stays the crates.io crate): the same drift check (checksum from
+# tests/slhdsa_cost/Cargo.lock; the patch changes only src/sha256.rs); among the patch's added lines exactly two `unsafe`, the extern block and the block around the call, with a SAFETY note;
+# the arm's cfg is the libcrux-sha3 patch's, and its added lines are those of tests/slhdsa_cost's patch, the one that was priced; only the guest binary's Cargo.toml patches sha2, every sha2
+# in any other lock is from crates.io, and in the guest binary's lock sha2 0.11.0 is the patch (under [[patch.unused]], later a package with no source), never crates.io's.
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # shellcheck disable=SC1091

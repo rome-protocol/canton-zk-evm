@@ -13,13 +13,7 @@ LIBCRUX_SHA3_VENDOR=guest/bin/guests/stateless-validator-reth/vendor/libcrux-sha
 # shellcheck disable=SC2034
 LIBCRUX_SHA3_PATCH=guest/bin/guests/stateless-validator-reth/vendor/libcrux-sha3-0.0.12-zisk-keccak.patch
 # shellcheck disable=SC2034
-SHA2_VERSION=0.11.0
-# shellcheck disable=SC2034
-SHA2_VENDOR=guest/bin/guests/stateless-validator-reth/vendor/sha2
-# shellcheck disable=SC2034
-SHA2_PATCH=guest/bin/guests/stateless-validator-reth/vendor/sha2-0.11.0-zisk-sha256.patch
-# shellcheck disable=SC2034
-SHA2_LOCK=tests/slhdsa_cost/Cargo.lock
+SHA2_VERSION=0.11.0 SHA2_LOCK=tests/slhdsa_cost/Cargo.lock SHA2_VENDOR=guest/bin/guests/stateless-validator-reth/vendor/sha2 SHA2_PATCH=guest/bin/guests/stateless-validator-reth/vendor/sha2-0.11.0-zisk-sha256.patch
 
 # crate_checksum CRATE VERSION LOCK: the checksum a lock file records for a crate
 crate_checksum() {
