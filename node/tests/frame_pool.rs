@@ -1152,6 +1152,49 @@ fn a_record_an_admission_made_is_compared_at_the_next_sweep_whatever_the_block_d
 }
 
 #[test]
+fn a_compare_that_could_not_read_the_state_leaves_the_record_to_be_compared_at_the_next_sweep() {
+    let tx = signed_tx(vec![self_verify(), call(APP, 100_000)]);
+    let mut w = world();
+    let sim = Sim::approves();
+    let admission = admit(&tx, &env(&w, &sim, &[])).expect("admitted");
+    let mut tracking = Tracking::default();
+    tracking.insert(tx.tx_hash(), Tracked { swept: true, ..Tracked::of(&admission, NUMBER) });
+    // The block at NUMBER + 1 changed the sender, so the sweep compares, and the state cannot be read: the transaction stays.
+    let sender_changed: std::collections::HashSet<Address> = [SENDER].into_iter().collect();
+    let broken = World { fail: true, ..world() };
+    let report = revalidate(std::slice::from_ref(&tx), &mut tracking, AFTER_LAST_SWEEP, &Env { changed: Some(&sender_changed), ..next_head(&broken, &sim) });
+    assert_eq!((report.removed.len(), report.rechecked), (0, 0));
+    assert!(!tracking.get(&tx.tx_hash()).unwrap().swept, "the compare did not run, so nothing was read at that head");
+    // The sender's nonce moved. The block at NUMBER + 2 left the sender and the payer alone, but the record was not confirmed at NUMBER + 1: it is compared.
+    w.accounts.insert(SENDER, contract(nz(2), 10u128.pow(18)));
+    let other: std::collections::HashSet<Address> = [OTHER].into_iter().collect();
+    let later = Env { head: Head { number: NUMBER + 2, ..head() }, changed: Some(&other), ..next_head(&w, &sim) };
+    let report = revalidate(std::slice::from_ref(&tx), &mut tracking, Sweep { full: false, previous: Some(NUMBER + 1) }, &later);
+    assert_eq!(report.removed, vec![(0, Refusal::Nonce { have: 1, want: 2 })]);
+}
+
+#[test]
+fn a_transaction_a_sweep_admitted_again_is_kept_unread_by_the_next_sweep_when_the_block_diff_leaves_it_alone() {
+    let tx = signed_tx(vec![self_verify(), call(APP, 100_000)]);
+    let mut w = world();
+    let sim = Sim::approves();
+    let admission = admit(&tx, &env(&w, &sim, &[])).expect("admitted");
+    let mut tracking = tracked_of(&tx, &admission);
+    // The sender's balance fell: the sweep at NUMBER + 1 admits the transaction again.
+    w.accounts.insert(SENDER, contract(nz(1), 10u128.pow(18) - 1));
+    let report = revalidate(std::slice::from_ref(&tx), &mut tracking, AFTER_LAST_SWEEP, &next_head(&w, &sim));
+    assert_eq!((report.removed.len(), report.rechecked), (0, 1));
+    assert!(tracking.get(&tx.tx_hash()).unwrap().swept, "the sweep read it");
+    // The block at NUMBER + 2 left the sender and the payer alone: the transaction is kept with no state read, though its nonce has moved since.
+    w.accounts.insert(SENDER, contract(nz(2), 10u128.pow(18) - 1));
+    let other: std::collections::HashSet<Address> = [OTHER].into_iter().collect();
+    w.reads.set(0);
+    let later = Env { head: Head { number: NUMBER + 2, ..head() }, changed: Some(&other), ..next_head(&w, &sim) };
+    let report = revalidate(std::slice::from_ref(&tx), &mut tracking, Sweep { full: false, previous: Some(NUMBER + 1) }, &later);
+    assert_eq!((report.removed.len(), w.reads.get()), (0, 0));
+}
+
+#[test]
 fn a_block_diff_with_only_the_sponsor_in_it_compares_a_sponsored_transaction() {
     let mut w = world();
     w.accounts.insert(SPONSOR, contract(nz(1), 10u128.pow(18)));
