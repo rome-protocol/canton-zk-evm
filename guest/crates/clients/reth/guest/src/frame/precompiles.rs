@@ -27,7 +27,6 @@ pub struct OstiaPrecompiles {
 }
 
 impl OstiaPrecompiles {
-    /// With the rules in force at the block, if any.
     pub fn new(map: PrecompilesMap, rules: Option<Rules>) -> Self {
         Self { map, rules }
     }

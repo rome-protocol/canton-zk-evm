@@ -60,6 +60,17 @@ fn a_valid_ostia_frames_is_read_beside_ostia_mldsa() {
 }
 
 #[test]
+fn a_rev_2_ostia_frames_holds_the_rows_it_lists() {
+    let rev_2 = json!({"rev": 2, "time": 1000, "verifiers": {"0x7713": 66_200}});
+    let settings = chain_spec_settings(&spec(json!({"ostiaMlDsa": mldsa(), "ostiaFrames": [rev_2]}))).unwrap();
+    let entry = settings.frames.expect("the rule sets").entries[0];
+    assert_eq!((entry.rev, entry.time, entry.gas), (2, 1000, [Some(66_200), None]));
+    // A row the config lists that is no row of the table stops the node at its start, by name.
+    let unknown = json!({"rev": 2, "time": 1000, "verifiers": {"0x7715": 66_200}});
+    assert!(refusal(json!({"ostiaMlDsa": mldsa(), "ostiaFrames": [unknown]})).contains("UnknownVerifier"));
+}
+
+#[test]
 fn the_factory_of_a_chain_serves_the_frame_rules_from_the_genesis_time() {
     let chain = spec(json!({"ostiaMlDsa": mldsa(), "ostiaFrames": [rule_set(1, T)]}));
     let factory = FrameEvmFactory::from_chain_spec(&chain).unwrap();

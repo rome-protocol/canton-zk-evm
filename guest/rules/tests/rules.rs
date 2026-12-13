@@ -301,6 +301,14 @@ fn the_rule_sets_are_read_from_ostia_frames() {
 }
 
 #[test]
+fn a_rev_2_rule_set_is_read_and_is_in_the_rules_hash() {
+    let rev_2 = serde_json::json!([{ "rev": 2, "time": 1_800_003_600u64, "verifiers": { "0x7713": 66_200, "0x7714": 112_600 } }]);
+    let s = frames_settings(&with_frames(rev_2.clone())).unwrap().unwrap();
+    assert_eq!((s.entries[0].rev, s.entries[0].gas), (2, [Some(66_200), Some(112_600)]));
+    assert_ne!(rules_hash(&with_frames(rev_2)), rules_hash(&with_frames(frames_json())));
+}
+
+#[test]
 fn the_rule_sets_are_in_the_rules_hash() {
     let without = with_mldsa(settings87_json());
     let with = with_frames(frames_json());
