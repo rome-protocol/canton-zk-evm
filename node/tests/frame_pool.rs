@@ -13,7 +13,7 @@ use ostia_node::{
         admit, check_claims, check_fee_policy, check_shape, precheck, recognize_prefix, replacement_underpriced, revalidate, AccountView, AdmitError, Env, FeePolicy, Head, Sweep, Pending, PrefixRule,
         Refusal, Revalidation, Simulator, StateView, Tracked, Tracking, MAX_VERIFY_GAS,
     },
-    node::validator::FrameBook,
+    node::validator::{FrameBook, Verdicts},
     exec::validate::{PrefixReport, SimError},
     ChainSettings, FrameTransaction,
 };
@@ -347,7 +347,7 @@ impl Simulator for Sim {
 fn env<'a>(w: &'a World, sim: &'a Sim, pending: &'a [Pending]) -> Env<'a, World, Sim> {
     // The settings live as long as the program: a leaked copy keeps the helper's signature small.
     let settings: &'static ChainSettings = Box::leak(Box::new(settings()));
-    Env { head: head(), settings, chain_id: CHAIN_ID, max_size: MAX_SIZE, price_bump: 10, policy: FeePolicy::default(), local: true, state: w, sim, pending, changed: None }
+    Env { head: head(), settings, chain_id: CHAIN_ID, max_size: MAX_SIZE, price_bump: 10, policy: FeePolicy::default(), local: true, state: w, sim, pending, changed: None, verdicts: None }
 }
 
 fn admit_in(tx: &FrameTransaction, w: &World) -> Result<ostia_node::node::frame_pool::Admission, AdmitError<&'static str>> {
@@ -1238,4 +1238,39 @@ fn precheck_then_admit_gives_admits_answer() {
             (admitted, checked) => panic!("{what}: admit gave {admitted:?}, precheck {checked:?}"),
         }
     }
+}
+
+// ---- the verdicts on claims (rule 6) ----
+
+#[test]
+fn a_repeat_is_answered_from_the_verdicts_and_a_rule_set_change_empties_them() {
+    let w = world();
+    let sim = Sim::approves();
+    let rules_of = |settings: &ChainSettings| ostia_frames::rules_at(settings.frames.as_ref(), settings.mldsa.map(|m| m.at(NOW)).as_ref(), NOW).unwrap();
+    let rules = rules_of(&settings());
+    let verdicts = Verdicts::new(10);
+    let with = |verdicts: &Verdicts, tx: &FrameTransaction| admit(tx, &Env { verdicts: Some(verdicts), ..env(&w, &sim, &[]) });
+    let forged_tx = forged(vec![self_verify(), call(APP, 100_000)]);
+    let valid = signed_tx(vec![self_verify(), call(APP, 100_001)]);
+    // What the table holds is what answers: a forged transaction kept as holding is admitted with no verification, and a valid one kept as failing is refused with that.
+    verdicts.put(forged_tx.tx_hash(), rules.entry.rev, Ok(()));
+    assert_eq!(with(&verdicts, &forged_tx).expect("the kept verdict answers").claim_checks, 0);
+    verdicts.put(valid.tx_hash(), rules.entry.rev, Err(Refusal::ClaimFails { index: 0 }));
+    assert_eq!(refused(with(&verdicts, &valid)), Refusal::ClaimFails { index: 0 });
+    // A call under another rule set empties it: the forged transaction is verified again, and refused.
+    let mut other = frame_settings();
+    other.entries[0].rev = 2;
+    let other_rules = rules_of(&ChainSettings { frames: Some(other), ..settings() });
+    assert_eq!(verdicts.check(&valid, &other_rules), Ok(1));
+    assert_eq!(refused(with(&verdicts, &forged_tx)), Refusal::ClaimFails { index: 0 });
+    // A verdict that was computed is kept: the second answer is the table's.
+    assert_eq!(verdicts.check(&valid, &rules), Ok(1));
+    assert_eq!(verdicts.check(&valid, &rules), Ok(0));
+    // It is bounded: with room for one, the oldest goes.
+    let small = Verdicts::new(1);
+    let (first, second) = (forged_tx, forged(vec![self_verify(), call(APP, 100_002)]));
+    small.put(first.tx_hash(), rules.entry.rev, Ok(()));
+    small.put(second.tx_hash(), rules.entry.rev, Ok(()));
+    assert_eq!(small.check(&second, &rules), Ok(0));
+    assert_eq!(small.check(&first, &rules), Err(Refusal::ClaimFails { index: 0 }));
 }

@@ -22,6 +22,8 @@ use crate::{
 };
 use alloy_consensus::{transaction::TxHashRef, BlockHeader, Header, Transaction};
 use alloy_primitives::{Address, TxHash, B256, KECCAK256_EMPTY, U256};
+use lru::LruCache;
+use ostia_frames::Rules;
 use evm2::evm::Db;
 use reth_chainspec::{ChainSpecProvider, EthChainSpec, EthereumHardforks};
 use reth_evm::{database::StateProviderDatabase, ConfigureEvm};
@@ -38,6 +40,7 @@ use reth_transaction_pool::{
 use std::{
     any::Any,
     collections::{HashMap, HashSet},
+    num::NonZeroUsize,
     sync::{Arc, Mutex, MutexGuard, OnceLock},
     time::{Duration, Instant},
 };
@@ -154,6 +157,51 @@ impl BookGuard<'_> {
     }
 }
 
+/// What the pool found when it verified the claims of a transaction, kept for one rule set: a transaction sent again is answered without a second verification. The table is
+/// bounded (the least recently used verdict goes first) and holds the verdicts of one rule set, so a change of the rule set empties it and it never answers for another.
+pub struct Verdicts(Mutex<Table>);
+
+struct Table {
+    rev: Option<u32>,
+    kept: LruCache<TxHash, Result<(), Refusal>>,
+}
+
+impl Verdicts {
+    /// A table of `capacity` verdicts (at least one).
+    pub fn new(capacity: usize) -> Self {
+        Self(Mutex::new(Table { rev: None, kept: LruCache::new(NonZeroUsize::new(capacity.max(1)).expect("the capacity is at least one")) }))
+    }
+
+    /// Keeps `verdict` (the transaction's claims hold, or the refusal they earn) for the rule set `rev`; the verdicts of another rule set are forgotten.
+    pub fn put(&self, hash: TxHash, rev: u32, verdict: Result<(), Refusal>) {
+        let mut table = self.0.lock().expect("the lock is never held across a panic");
+        if table.rev != Some(rev) {
+            table.kept.clear();
+            table.rev = Some(rev);
+        }
+        table.kept.put(hash, verdict);
+    }
+
+    /// The claims of `tx` under `rules`, as [`frame_pool::check_claims`] answers: from the table when it holds the verdict (nothing is verified, so the count is 0), else
+    /// verified here, outside the lock, and kept.
+    pub fn check(&self, tx: &FrameTransaction, rules: &Rules) -> Result<usize, Refusal> {
+        let (hash, rev) = (tx.tx_hash(), rules.entry.rev);
+        {
+            let mut table = self.0.lock().expect("the lock is never held across a panic");
+            if table.rev != Some(rev) {
+                table.kept.clear();
+                table.rev = Some(rev);
+            }
+            if let Some(verdict) = table.kept.get(&hash) {
+                return verdict.clone().map(|()| 0);
+            }
+        }
+        let verdict = frame_pool::check_claims(tx, rules);
+        self.put(hash, rev, verdict.clone().map(|_| ()));
+        verdict
+    }
+}
+
 /// The pool's refusal of a frame transaction, as the pool's own error.
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
@@ -202,6 +250,7 @@ pub struct OstiaValidator<Client, Evm> {
     price_bump: u128,
     factory: FrameEvmFactory,
     book: Arc<FrameBook>,
+    verdicts: Verdicts,
 }
 
 impl<Client, Evm> std::fmt::Debug for OstiaValidator<Client, Evm> {
@@ -211,10 +260,18 @@ impl<Client, Evm> std::fmt::Debug for OstiaValidator<Client, Evm> {
 }
 
 impl<Client, Evm> OstiaValidator<Client, Evm> {
-    /// `policy` is the node's `--txpool.minimum-priority-fee` and `--rpc.txfeecap`, and `price_bump` the pool's replacement bump in percent.
-    pub fn new(stock: EthTransactionValidator<Client, OstiaPooledTransaction, Evm>, settings: ChainSettings, max_tx_input_bytes: usize, policy: FeePolicy, price_bump: u128) -> Self {
+    /// `policy` is the node's `--txpool.minimum-priority-fee` and `--rpc.txfeecap`, `price_bump` the pool's replacement bump in percent, and `verdicts` how many verdicts on
+    /// claims are kept (the pool's `--txpool.pending-max-count`).
+    pub fn new(
+        stock: EthTransactionValidator<Client, OstiaPooledTransaction, Evm>,
+        settings: ChainSettings,
+        max_tx_input_bytes: usize,
+        policy: FeePolicy,
+        price_bump: u128,
+        verdicts: usize,
+    ) -> Self {
         let factory = FrameEvmFactory::from_schedule(settings.mldsa).with_frames(settings.frames);
-        Self { stock, settings, max_tx_input_bytes, policy, price_bump, factory, book: Arc::default() }
+        Self { stock, settings, max_tx_input_bytes, policy, price_bump, factory, book: Arc::default(), verdicts: Verdicts::new(verdicts) }
     }
 
     /// The book of the payer rules: the pool's view is given to it once the pool exists, and its notifier wakes the revalidation task.
@@ -310,6 +367,8 @@ where
                 sim: &sim,
                 pending: &[],
                 changed: None,
+                verdicts: Some(&self.verdicts),
+            verdicts: Some(&self.verdicts),
             };
             if let Err(refusal) = frame_pool::precheck(&frame, &early) {
                 return Self::failed(transaction, refusal);
@@ -342,6 +401,8 @@ where
                 sim: &sim,
                 pending: &pending,
                 changed: None,
+                verdicts: Some(&self.verdicts),
+            verdicts: Some(&self.verdicts),
             };
             return match frame_pool::admit(&frame, &env) {
                 Ok(admission) => {
@@ -404,6 +465,7 @@ where
             sim: &sim,
             pending: &[],
             changed: changed.as_ref(),
+            verdicts: Some(&self.verdicts),
         };
         let outcome = frame_pool::revalidate(&transactions, &mut tracking, sweep, &env);
         let looked_at: Vec<TxHash> = frames.iter().map(|(_, hash, _)| *hash).collect();

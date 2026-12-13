@@ -8,6 +8,7 @@
 //!
 //! A claim is checked once for a transaction and a rule set, and a later head simulates again only the transactions whose dependencies it changed (see [`Tracking`]).
 
+use super::validator::Verdicts;
 use crate::{
     activation::ChainSettings,
     exec::validate::{PrefixReport, SimError, TraceViolation},
@@ -246,6 +247,8 @@ pub struct Env<'a, S, M> {
     pub pending: &'a [Pending],
     /// The accounts the head's own block changed, when a sweep knows them (see [`revalidate`]).
     pub changed: Option<&'a HashSet<Address>>,
+    /// The verdicts on claims the pool has kept: a claim it holds an answer for is not verified again (see [`Verdicts`]).
+    pub verdicts: Option<&'a Verdicts>,
 }
 
 /// The pool's own settings (its gas and fee limits), which reth's validator enforces for types 0 to 4 only.
@@ -471,7 +474,7 @@ fn admit_at<S: StateView, M: Simulator>(tx: &FrameTransaction, env: &Env<'_, S, 
     // The claims read no state, and are the first thing that costs: once for a transaction and a rule set.
     let claim_checks = match stage {
         Stage::Held { claims_rev: Some(rev) } if rev == rules.entry.rev => 0,
-        _ => check_claims(tx, &rules)?,
+        _ => env.verdicts.map_or_else(|| check_claims(tx, &rules), |verdicts| verdicts.check(tx, &rules))?,
     };
     let sender_account = state.account(sender).map_err(AdmitError::State)?;
     if tx.nonce() != sender_account.nonce {
