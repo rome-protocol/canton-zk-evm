@@ -386,8 +386,8 @@ pub fn recognize_prefix(tx: &FrameTx<'_>) -> Result<Prefix, Refusal> {
 }
 
 /// What the frame transactions the pool holds (except `skip`) ask of an account's balance: the `max_fee` of those it pays for and the value of those it sends.
-fn demand(pending: &[Pending], account: Address, skip: Option<B256>) -> U256 {
-    pending.iter().filter(|p| Some(p.hash) != skip).fold(U256::ZERO, |sum, p| {
+fn demand<'a>(pending: impl Iterator<Item = &'a Pending>, account: Address, skip: Option<B256>) -> U256 {
+    pending.filter(|p| Some(p.hash) != skip).fold(U256::ZERO, |sum, p| {
         let mut sum = sum;
         if p.payer == account {
             sum = sum.saturating_add(p.max_fee);
@@ -514,8 +514,8 @@ fn admit_at<S: StateView, M: Simulator>(tx: &FrameTransaction, env: &Env<'_, S, 
     if prefix.payer != sender && env.pending.iter().any(|p| Some(p.hash) != skip && p.hash != hash && p.payer == prefix.payer && p.sender != prefix.payer) {
         return Err(Refusal::PayerBusy(prefix.payer).into());
     }
-    let others: Vec<Pending> = env.pending.iter().filter(|p| p.hash != hash).copied().collect();
-    let mut asks = demand(&others, prefix.payer, skip).saturating_add(max_fee);
+    let others = || env.pending.iter().filter(|p| p.hash != hash);
+    let mut asks = demand(others(), prefix.payer, skip).saturating_add(max_fee);
     if prefix.payer == sender {
         asks = asks.saturating_add(value);
     }
@@ -523,7 +523,7 @@ fn admit_at<S: StateView, M: Simulator>(tx: &FrameTransaction, env: &Env<'_, S, 
         return Err(Refusal::Exposure { account: prefix.payer, balance: payer_account.balance, demand: asks }.into());
     }
     if prefix.payer != sender {
-        let asks = demand(&others, sender, skip).saturating_add(value);
+        let asks = demand(others(), sender, skip).saturating_add(value);
         if asks > sender_account.balance {
             return Err(Refusal::Exposure { account: sender, balance: sender_account.balance, demand: asks }.into());
         }
