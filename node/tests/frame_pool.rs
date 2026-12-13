@@ -10,7 +10,7 @@ use common::*;
 use ostia_frames::Mode;
 use ostia_node::{
     node::frame_pool::{
-        admit, check_claims, check_fee_policy, check_shape, recognize_prefix, replacement_underpriced, revalidate, AccountView, AdmitError, Env, FeePolicy, Head, Sweep, Pending, PrefixRule,
+        admit, check_claims, check_fee_policy, check_shape, precheck, recognize_prefix, replacement_underpriced, revalidate, AccountView, AdmitError, Env, FeePolicy, Head, Sweep, Pending, PrefixRule,
         Refusal, Revalidation, Simulator, StateView, Tracked, Tracking, MAX_VERIFY_GAS,
     },
     node::validator::FrameBook,
@@ -1182,7 +1182,7 @@ fn book_operations_from_many_threads_finish() {
     let head = sealed(NUMBER + 1, 0x11, 0x10);
     let (done, finished) = std::sync::mpsc::channel();
     for _ in 0..8 {
-        let (book, swept, tracked, done) = (book.clone(), swept.clone(), tracked.clone(), done.clone());
+        let (book, swept, tracked, done, head) = (book.clone(), swept.clone(), tracked.clone(), done.clone(), head.clone());
         std::thread::spawn(move || {
             for _ in 0..1_000 {
                 let mut guard = book.lock();
@@ -1197,5 +1197,45 @@ fn book_operations_from_many_threads_finish() {
     }
     for _ in 0..8 {
         finished.recv_timeout(std::time::Duration::from_secs(60)).expect("every thread finishes: the book has one lock order");
+    }
+}
+
+// ---- the checks before the lock give admit's answer (rule 5) ----
+
+#[test]
+fn precheck_then_admit_gives_admits_answer() {
+    let w = world();
+    let sim = Sim::approves();
+    let rest = || vec![self_verify(), call(APP, 100_000)];
+    let base = || env(&w, &sim, &[]);
+    let old = [old_pending()];
+    let policy = |policy: FeePolicy| Env { policy, ..base() };
+    let late_proof = plain(vec![self_verify(), f(Mode::Proof, 0, Some(Address::new(ostia_frames::MLDSA65_VERIFIER)), 66_300, &[1; 64]), call(APP, 100_000)]);
+    // The transaction, what admit runs on, and whether precheck must refuse it as admit does (it has no view of the pool).
+    let cases: Vec<(&str, FrameTransaction, Env<'_, World, Sim>, bool)> = vec![
+        ("admitted", plain(rest()), base(), false),
+        ("oversize", plain(rest()), Env { max_size: 10, ..base() }, true),
+        ("not active", plain(rest()), Env { head: Head { timestamp: T - 1, ..head() }, ..base() }, true),
+        ("chain id", plain(rest()), Env { chain_id: CHAIN_ID + 1, ..base() }, true),
+        ("static rule", late_proof, base(), true),
+        ("prefix", plain(vec![call(APP, 100_000)]), base(), true),
+        ("verify gas", plain(vec![f(Mode::Verify, 3, None, 300_001, &[]), call(APP, 100_000)]), base(), true),
+        ("block gas limit", plain(rest()), Env { head: Head { gas_limit: 100_000, ..head() }, ..base() }, true),
+        ("node gas limit", plain(rest()), policy(FeePolicy { max_tx_gas_limit: Some(1), ..FeePolicy::default() }), true),
+        ("expired", plain(vec![expiry(NOW - 1), self_verify(), call(APP, 100_000)]), base(), true),
+        ("max fee", parse(encode_with_fee(&rest(), nz(1), 1_000)), base(), true),
+        ("minimum priority fee", plain(rest()), policy(FeePolicy { minimum_priority_fee: Some(u128::MAX), ..FeePolicy::default() }), true),
+        ("fee cap", plain(rest()), policy(FeePolicy { fee_cap: Some(1), ..FeePolicy::default() }), true),
+        ("replacement", plain(rest()), Env { pending: &old, ..base() }, false),
+    ];
+    for (what, tx, e, early) in cases {
+        let admitted = admit(&tx, &e);
+        let checked = precheck(&tx, &Env { pending: &[], ..e });
+        match (admitted, checked) {
+            (Ok(_), Ok(())) => {}
+            (Err(AdmitError::Refused(admit)), Err(AdmitError::Refused(precheck))) if early => assert_eq!(admit, precheck, "{what}"),
+            (Err(AdmitError::Refused(_)), Ok(())) if !early => {}
+            (admitted, checked) => panic!("{what}: admit gave {admitted:?}, precheck {checked:?}"),
+        }
     }
 }

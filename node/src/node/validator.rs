@@ -273,6 +273,16 @@ where
         (client.block_hash(number).ok()? == Some(head.hash())).then_some(changed)
     }
 
+    /// The pool's answer to a transaction its rules refused, or whose check could not run.
+    fn failed(transaction: OstiaPooledTransaction, refusal: AdmitError<ProviderError>) -> TransactionValidationOutcome<OstiaPooledTransaction> {
+        let hash = *transaction.hash();
+        match refusal {
+            AdmitError::Refused(refusal) => TransactionValidationOutcome::Invalid(transaction, InvalidPoolTransactionError::Other(Box::new(FrameRefusal(refusal)))),
+            AdmitError::State(e) => TransactionValidationOutcome::Error(hash, Box::new(e)),
+            AdmitError::Simulation(text) => TransactionValidationOutcome::Error(hash, Box::new(std::io::Error::other(text))),
+        }
+    }
+
     /// A type `0x06` transaction through the frame rules, over the latest block and its state.
     fn validate_frame(&self, origin: TransactionOrigin, mut transaction: OstiaPooledTransaction) -> TransactionValidationOutcome<OstiaPooledTransaction> {
         let hash = *transaction.hash();
@@ -280,7 +290,32 @@ where
         let OstiaTx::Frame(frame) = transaction.consensus_ref().into_inner().clone() else {
             unreachable!("only a type 0x06 transaction is validated here")
         };
-        // One lock for the check and the record of what it admits, and for a sweep of the revalidation.
+        // The cheap checks first, on the head as it is now and with no view of the pool: a transaction that fails one never waits for the lock.
+        {
+            let (header, state) = match self.pinned() {
+                Ok(pinned) => pinned,
+                Err(e) => return error(e),
+            };
+            let evm_state = (&state).into_evm_state_provider();
+            let sim = StateSim { validator: self, state: &evm_state, header: header.header() };
+            let early = Env {
+                head: Head { number: header.number(), timestamp: header.timestamp(), base_fee: header.base_fee_per_gas().unwrap_or_default(), gas_limit: header.gas_limit() },
+                settings: &self.settings,
+                chain_id: self.stock.chain_id(),
+                max_size: self.max_tx_input_bytes,
+                price_bump: self.price_bump,
+                policy: self.policy,
+                local: origin.is_local(),
+                state: &Pinned(state.as_ref()),
+                sim: &sim,
+                pending: &[],
+                changed: None,
+            };
+            if let Err(refusal) = frame_pool::precheck(&frame, &early) {
+                return Self::failed(transaction, refusal);
+            }
+        }
+        // One lock for the check and the record of what it admits.
         let mut book = self.book.lock();
         for _ in 0..MAX_HEAD_ATTEMPTS {
             let (header, state) = match self.pinned() {
@@ -327,9 +362,7 @@ where
                         authorities: None,
                     }
                 }
-                Err(AdmitError::Refused(refusal)) => TransactionValidationOutcome::Invalid(transaction, InvalidPoolTransactionError::Other(Box::new(FrameRefusal(refusal)))),
-                Err(AdmitError::State(e)) => error(e),
-                Err(AdmitError::Simulation(text)) => TransactionValidationOutcome::Error(hash, Box::new(std::io::Error::other(text))),
+                Err(refusal) => Self::failed(transaction, refusal),
             };
         }
         TransactionValidationOutcome::Error(hash, Box::new(std::io::Error::other("the head moved while the transaction was checked: send it again")))
