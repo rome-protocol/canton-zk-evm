@@ -49,7 +49,7 @@ describe("the address page: the head and the overview", () => {
     expect(kind()).toHaveAttribute("data-account-type", "standard");
     const help = screen.getByRole("button", { name: "About the account labels" });
     const note = document.getElementById(help.getAttribute("aria-describedby")!)!;
-    expect(note).toHaveTextContent("Quantum-safe: an account that only an ML-DSA-65 key can move");
+    expect(note).toHaveTextContent("Quantum: an account that only an ML-DSA-65 key can move");
     expect(note).toHaveTextContent("Contract: an address that has code");
     expect(note).toHaveTextContent("Standard: an ordinary account controlled by an ECDSA key");
     cleanup();

@@ -769,7 +769,7 @@ describe("the transaction page, for a type 0x06 (frame) transaction", () => {
     const calls = await open(frame());
     await screen.findByText("Type", { selector: "dt" });
     await waitFor(() => expect(calls.some((c) => c.includes("/signature"))).toBe(true));
-    expect(screen.getByText("Quantum-safe signature:")).toBeInTheDocument();
+    expect(screen.getByText("ML-DSA signature:")).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Signature" })).toBeInTheDocument();
   });
 
