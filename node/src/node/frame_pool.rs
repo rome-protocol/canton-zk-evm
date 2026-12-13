@@ -597,7 +597,7 @@ impl Tracking {
 /// How much of the pool a new head makes the sweep look at.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Sweep {
-    /// Every transaction is checked again: the head is not the child of the last one that was seen (a reorganization, or blocks that were missed), or there was none.
+    /// The head is not the child of the last one that was seen (a reorganization, or blocks that were missed), or there was none.
     pub full: bool,
     /// The number of the head of the last sweep. A transaction last checked at an older head was not in that sweep (it was admitted against an older head and entered the pool
     /// after it ran), so it is checked again.
@@ -618,8 +618,8 @@ pub struct Revalidation {
 /// Which of `txs` (the frame transactions the pool holds, oldest first) no longer satisfy the pool's rules at the new head (EIP-8141, "Revalidation"). A transaction past its
 /// deadline goes without a state read. One that the head did not touch stays, with no simulation: the state it read (see [`Deps`]) is as it was, its rule
 /// set is the one in force, and it was seen by the last sweep. Any other is admitted again against the head's state and the ones kept before it, so that when a payer's balance
-/// fell, the oldest transactions stay and the later ones that it can no longer cover go; its claims are not verified again under the rule set they were verified under. A sweep that
-/// is `full` checks them all again. A transaction whose check could not run (the state or the simulation failed) stays. A rise of the base fee removes none: reth holds such a
+/// fell, the oldest transactions stay and the later ones that it can no longer cover go; its claims are not verified again under the rule set they were verified under. A gap or a
+/// reorganization changes nothing here: what the transactions read is compared with the head's state, whichever head came before. A transaction whose check could not run (the state or the simulation failed) stays. A rise of the base fee removes none: reth holds such a
 /// transaction in its base-fee subpool until the fee falls.
 pub fn revalidate<S: StateView, M: Simulator>(txs: &[FrameTransaction], tracking: &mut Tracking, sweep: Sweep, env: &Env<'_, S, M>) -> Revalidation {
     let head = env.head;
@@ -634,7 +634,7 @@ pub fn revalidate<S: StateView, M: Simulator>(txs: &[FrameTransaction], tracking
             tracking.remove(&hash);
             continue;
         }
-        if let Some(tracked) = tracked.as_ref().filter(|tracked| !sweep.full && Some(tracked.rule_rev) == rev && sweep.previous.is_none_or(|previous| tracked.checked >= previous)) {
+        if let Some(tracked) = tracked.as_ref().filter(|tracked| Some(tracked.rule_rev) == rev && sweep.previous.is_none_or(|previous| tracked.checked >= previous)) {
             if tracked.reservation > head.gas_limit {
                 report.removed.push((index, Refusal::GasLimit { gas: tracked.reservation, limit: head.gas_limit }));
                 tracking.remove(&hash);

@@ -908,14 +908,11 @@ fn a_nonce_that_moved_removes_the_transaction() {
 }
 
 #[test]
-fn a_full_sweep_a_rule_set_change_and_a_missed_pass_check_the_transaction_again() {
+fn a_rule_set_change_and_a_missed_pass_check_the_transaction_again() {
     let tx = signed_tx(vec![self_verify(), call(APP, 100_000)]);
     let w = world();
     let sim = Sim::approves();
     let admission = admit(&tx, &env(&w, &sim, &[])).expect("admitted");
-    // A reorganization or a gap: every transaction is checked again; its claims already hold under this rule set.
-    let report = revalidate(std::slice::from_ref(&tx), &mut tracked_of(&tx, &admission), Sweep { full: true, previous: Some(NUMBER) }, &next_head(&w, &sim));
-    assert_eq!((report.rechecked, report.claim_checks), (1, 0));
     // A different rule set in force: checked again, and its claims verified again.
     let mut tracking = Tracking::default();
     tracking.insert(tx.tx_hash(), Tracked { rule_rev: 99, ..Tracked::of(&admission, NUMBER) });
@@ -979,8 +976,6 @@ fn a_rise_of_the_base_fee_keeps_the_transaction() {
     assert!(report.removed.is_empty() && report.rechecked == 1, "{report:?}");
     let report = revalidate(std::slice::from_ref(&tx), &mut tracked_of(&tx, &admission), AFTER_LAST_SWEEP, &high(NUMBER + 1));
     assert!(report.removed.is_empty(), "{report:?}");
-    let report = revalidate(std::slice::from_ref(&tx), &mut tracked_of(&tx, &admission), Sweep { full: true, previous: Some(NUMBER) }, &high(NUMBER + 1));
-    assert!(report.removed.is_empty() && report.rechecked == 1, "a full sweep keeps it too: {report:?}");
 }
 
 // ---- what the validator counts as pending (A4) ----
@@ -1083,4 +1078,27 @@ fn a_sweep_forgets_the_transactions_the_pool_no_longer_holds() {
     guard.finish_sweep(&sealed(11, 0x11, 0x10), &[a.tx_hash()].into_iter().collect());
     assert!(guard.tracking().get(&b.tx_hash()).is_none());
     assert!(guard.tracking().get(&a.tx_hash()).is_some());
+}
+
+// ---- a gap or a reorganization compares what each transaction read (rule 1) ----
+
+#[test]
+fn a_gap_compares_dependencies_and_drops_only_the_changed() {
+    let (moved, still) = (signed_tx(vec![self_verify(), call(APP, 100_000)]), parse(encode_from(OTHER, &[self_verify(), call(APP, 100_000)], nz(1), 100_000_000_000)));
+    let mut w = world();
+    w.accounts.insert(OTHER, contract(nz(1), 10u128.pow(18)));
+    let sim = Sim::approves();
+    let mut tracking = Tracking::default();
+    for tx in [&moved, &still] {
+        let admission = admit(tx, &env(&w, &sim, &[])).expect("admitted");
+        tracking.insert(tx.tx_hash(), Tracked::of(&admission, NUMBER));
+    }
+    assert_eq!(sim.runs.get(), 2);
+    // The sender of `moved` sent a transaction in a block the sweep did not see.
+    w.accounts.insert(SENDER, contract(nz(2), 10u128.pow(18)));
+    let gap = Env { head: Head { number: NUMBER + 3, ..head() }, ..env(&w, &sim, &[]) };
+    let report = revalidate(&[moved.clone(), still.clone()], &mut tracking, Sweep { full: true, previous: Some(NUMBER) }, &gap);
+    assert_eq!(report.removed, vec![(0, Refusal::Nonce { have: 1, want: 2 })]);
+    assert_eq!((report.rechecked, report.claim_checks, sim.runs.get()), (0, 0, 2), "the other one was compared, not simulated");
+    assert_eq!(tracking.get(&still.tx_hash()).unwrap().checked, NUMBER + 3);
 }
