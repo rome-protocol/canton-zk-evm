@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
-import { screen, waitFor, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { QuantumOverview } from "../api.ts";
 import { REST_FIELDS } from "../../server/rest/fields.ts";
+import { NAV } from "../components/Shell.tsx";
 import { addr, addressDetail, fakeApi, hash, renderApp, reply, route, status, type Reply } from "../test-utils.tsx";
+import { PRECOMPILE_DOCS, precompilesFor } from "../../server/precompiles.ts";
 import { mlDsaAt } from "../../server/quantum.ts";
 import { T, V1 } from "../../test/ml-dsa.ts";
 import { percent, proofFacts } from "./QuantumParts.tsx";
@@ -80,22 +82,45 @@ describe("what the block proofs are, from the pins", () => {
 describe("the header", () => {
   it("links the page where the server has it, and not where it does not", async () => {
     await open({}, "/stats");
-    const link = await screen.findByRole("link", { name: "Quantum Safe" });
+    const link = await screen.findByRole("link", { name: "Quantum" });
     expect(link).toHaveAttribute("href", "/quantum-safe");
   });
 
   it("has no link where the server has no such page", async () => {
     await open({ on: false }, "/stats");
     await screen.findByRole("heading", { name: "Stats" });
-    expect(screen.queryByRole("link", { name: "Quantum Safe" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Quantum" })).toBeNull();
   });
 
   it("lights its entry on the page, and names the tab for it", async () => {
     await open();
-    await screen.findByRole("heading", { name: "Quantum Safe" });
-    expect(await screen.findByRole("link", { name: "Quantum Safe" })).toHaveAttribute("aria-current", "page");
-    await waitFor(() => expect(document.title).toBe("Quantum Safe · Ostia DevNet"));
+    await screen.findByRole("heading", { name: "Quantum accounts" });
+    expect(await screen.findByRole("link", { name: "Quantum" })).toHaveAttribute("aria-current", "page");
+    await waitFor(() => expect(document.title).toBe("Quantum · Ostia DevNet"));
   });
+});
+
+describe("the words of the pages", () => {
+  it("never call an account or a page quantum safe, on every page the header links and on the Precompiles view: not in the text, a label, a title, a placeholder or an alt", async () => {
+    const info = { on: true, address: "0x" + "fa".repeat(20), balance: "1000000000000000000", amount: "1000000000000000000", perAddressSeconds: 86400, queue: 0, balanceBlock: 21, quantum: { on: true, amount: "5000000000000000000", url: "https://swap.example/quantum-safe", transferGas: "21202" } };
+    const routes = [...NAV.filter(([, , built]) => built).map(([to]) => to), "/contracts?view=precompiles"];
+    for (const path of routes) {
+      fakeApi(route({
+        status: () => reply(status({ quantumSafe: true, swapUrl: "https://swap.example", faucet: { on: true }, pins: STARK_PINS })),
+        quantum: () => reply(quantumOverview()), faucet: () => reply(info),
+        precompiles: () => reply({ items: precompilesFor(mlDsaAt(V1, T)).map((p) => ({ ...p, docsUrl: PRECOMPILE_DOCS })) }),
+      }));
+      renderApp(path);
+      await screen.findByRole("link", { name: "Quantum" });
+      if (path === "/") await screen.findByRole("region", { name: "Quantum accounts" });
+      if (path === "/quantum-safe") await statusTable();
+      if (path === "/faucet") await screen.findByRole("heading", { name: "Quantum account" });
+      if (path.includes("precompiles")) await screen.findByRole("table", { name: "Precompiles" });
+      const seen = [document.body.textContent ?? "", ...[...document.body.querySelectorAll("[aria-label],[title],[placeholder],[alt]")].flatMap((e) => ["aria-label", "title", "placeholder", "alt"].map((a) => e.getAttribute(a) ?? ""))];
+      expect(seen.filter((t) => /quantum[\s-]?safe/i.test(t)), path).toEqual([]);
+      cleanup();
+    }
+  }, 60000);
 });
 
 describe("the Quantum Safe page: the status", () => {
@@ -104,7 +129,7 @@ describe("the Quantum Safe page: the status", () => {
     const table = await statusTable();
     const yes = (name: RegExp | string) => expect(rowOf(table, name)).toHaveTextContent(/Yes/);
     const no = (name: RegExp | string) => { expect(rowOf(table, name)).toHaveTextContent(/No/); expect(rowOf(table, name)).not.toHaveTextContent(/Yes/); };
-    yes("Block proofs"); yes(/ML-DSA-44 precompile/); yes(/ML-DSA-65 precompile/); yes(/ML-DSA-87 precompile/); yes("Quantum Safe accounts"); yes("Public bundler");
+    yes("Block proofs"); yes(/ML-DSA-44 precompile/); yes(/ML-DSA-65 precompile/); yes(/ML-DSA-87 precompile/); yes("Quantum accounts"); yes("Public bundler");
     no("Ordinary wallet accounts"); no(/BN254 precompiles/);
   });
 
@@ -157,7 +182,8 @@ describe("the Quantum Safe page: the status", () => {
 
   it("links the EntryPoint, the factory and the validator to their pages, and the bundler to its address", async () => {
     await open();
-    const row = rowOf(await statusTable(), "Quantum Safe accounts");
+    const row = rowOf(await statusTable(), "Quantum accounts");
+    expect(row).toHaveTextContent("ML-DSA-65 or ML-DSA-87 signature");
     const links = within(row).getAllByRole("link").map((l) => l.getAttribute("href"));
     expect(links).toEqual([`/address/${ENTRY_POINT}`, `/address/${FACTORY}`, `/address/${VALIDATOR}`]);
     const bundler = within(rowOf(await statusTable(), "Public bundler")).getByRole("link");
@@ -174,6 +200,17 @@ describe("the Quantum Safe page: the status", () => {
 });
 
 describe("the Quantum Safe page: getting an account", () => {
+  it("says in its lead and its About that a quantum account is of two kinds: the factory's, moved only by an ML-DSA-65 key, and an ML-DSA frame account, approved by an ML-DSA-65 or ML-DSA-87 signature", async () => {
+    await open();
+    const kinds = "an account the account factory made is moved only by an ML-DSA-65 key, and an ML-DSA frame account's frame transactions are approved by an ML-DSA-65 or ML-DSA-87 signature";
+    const lead = (await screen.findByText(/^A quantum account signs with ML-DSA, a signature built to resist quantum computers/)).closest("p")!;
+    expect(lead).toHaveTextContent(kinds);
+    expect(lead).toHaveTextContent("this page shows what is post-quantum on Ostia and what the accounts have done.");
+    const about = document.getElementById(screen.getByRole("button", { name: "About Quantum accounts" }).getAttribute("aria-describedby")!)!;
+    expect(about).toHaveTextContent("A quantum account signs with ML-DSA (FIPS 204), a signature scheme built to resist such a computer: " + kinds);
+    expect(about).toHaveTextContent("counts the quantum accounts and what they have done.");
+  });
+
   it("has a button to the Swap and a link to the docs, both in a new tab", async () => {
     await open();
     const get = await screen.findByRole("link", { name: /Get a quantum account/ });
@@ -185,7 +222,7 @@ describe("the Quantum Safe page: getting an account", () => {
 
   it("makes no key and no account itself", async () => {
     const calls = await open();
-    await screen.findByRole("heading", { name: "Quantum Safe" });
+    await screen.findByRole("heading", { name: "Quantum accounts" });
     expect(calls.every((c) => c.startsWith("/api/"))).toBe(true);
   });
 });
@@ -205,28 +242,28 @@ describe("the Quantum Safe page: the activity", () => {
   it("counts the quantum-safe accounts (the factory's and the frame accounts) against the standard accounts, with the share of both together, says what a standard account is, and the block it is counted to", async () => {
     await open();
     const accounts = await screen.findByRole("group", { name: "Accounts" });
-    expect(within(accounts).getByText("Quantum-safe accounts").nextElementSibling).toHaveTextContent("3");
-    expect(within(accounts).getByText("Quantum-safe accounts").parentElement).toHaveTextContent("made by the account factory: 2 · ML-DSA frame accounts: 1");
+    expect(within(accounts).getByText("Quantum accounts").nextElementSibling).toHaveTextContent("3");
+    expect(within(accounts).getByText("Quantum accounts").parentElement).toHaveTextContent("made by the account factory: 2 · ML-DSA frame accounts: 1");
     expect(within(accounts).getByText("Standard accounts").nextElementSibling).toHaveTextContent("6");
-    expect(within(accounts).getByText("Quantum-safe share").nextElementSibling).toHaveTextContent("33.3%");
-    expect(within(accounts).getByText("Quantum-safe share").parentElement).toHaveTextContent("of quantum-safe and standard accounts together");
+    expect(within(accounts).getByText("Quantum account share").nextElementSibling).toHaveTextContent("33.3%");
+    expect(within(accounts).getByText("Quantum account share").parentElement).toHaveTextContent("of quantum and standard accounts together");
     const def = document.querySelector(".pq-def")!;
     expect(def).toHaveTextContent("A standard account is an address that has sent at least one transaction: an ordinary account whose transactions an ECDSA key signs");
     expect(def).toHaveTextContent("Standard accounts are counted through block 21.");
     // the three labels are explained in a balloon that leads to the Swap's Quantum Safe page
     const help = screen.getByRole("button", { name: "About the account labels" });
     expect(help).toBeInTheDocument();
-    expect(document.getElementById(help.getAttribute("aria-describedby")!)).toHaveTextContent("Quantum-safe: an account that only an ML-DSA-65 key can move");
+    expect(document.getElementById(help.getAttribute("aria-describedby")!)).toHaveTextContent("Quantum: an account that only an ML-DSA-65 key can move");
     expect(document.getElementById(help.getAttribute("aria-describedby")!)!.querySelector("a")).toHaveAttribute("href", "https://swap.ostia.testnet.romeprotocol.xyz/quantum-safe");
   });
 
   it("gives no count of standard accounts and no share until the explorer has counted them, and never a partial number", async () => {
     await open({ quantum: { accounts: { count: 2, total: 2, items: [], standard: null, standardThrough: null, quantumShare: null } } });
     const accounts = await screen.findByRole("group", { name: "Accounts" });
-    expect(within(accounts).getByText("Quantum-safe accounts").nextElementSibling).toHaveTextContent("2");
+    expect(within(accounts).getByText("Quantum accounts").nextElementSibling).toHaveTextContent("2");
     expect(within(accounts).getByText("Standard accounts").nextElementSibling).toHaveTextContent("—");
     expect(within(accounts).getByText("Standard accounts").parentElement).toHaveTextContent("has not counted them yet");
-    expect(within(accounts).getByText("Quantum-safe share").nextElementSibling).toHaveTextContent("—");
+    expect(within(accounts).getByText("Quantum account share").nextElementSibling).toHaveTextContent("—");
     expect(document.querySelector(".pq-def")).not.toHaveTextContent("counted through block");
   });
 
@@ -250,13 +287,13 @@ describe("the Quantum Safe page: the activity", () => {
 
   it("lists the newest accounts and operations, each linking its transaction, block and account", async () => {
     await open();
-    const accounts = await screen.findByRole("table", { name: "Newest Quantum Safe accounts" });
+    const accounts = await screen.findByRole("table", { name: "Newest quantum accounts" });
     const first = within(accounts).getAllByRole("row")[1]!;
     expect(within(first).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual([`/address/${addr(0xa2)}`, `/address/${addr(0xb1)}`, `/tx/${hash(0xf2)}`, "/block/20"]);
     // an account whose transaction the explorer has not stored says so and has no link to it
     const second = within(accounts).getAllByRole("row")[2]!;
     expect(within(second).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual([`/address/${addr(0xa1)}`, `/address/${addr(0xb2)}`, "/block/10"]);
-    const ops = screen.getByRole("table", { name: "Newest Quantum Safe operations" });
+    const ops = screen.getByRole("table", { name: "Newest quantum account operations" });
     const rows = within(ops).getAllByRole("row").slice(1);
     expect(rows).toHaveLength(3);
     expect(rows[0]).toHaveTextContent("Succeeded");
@@ -277,8 +314,8 @@ describe("the Quantum Safe page: the activity", () => {
 
   it("says plainly that nothing has happened yet", async () => {
     await open({ quantum: { through: null, accounts: { count: 0, total: 0, items: [], standard: null, standardThrough: null, quantumShare: null }, frames: { accounts: { count: 0, items: [] }, transactions: { count: 0 } }, operations: { count: 0, succeeded: 0, last24h: 0, items: [] } } });
-    expect(await screen.findByText("No Quantum Safe account has been made yet.")).toBeInTheDocument();
-    expect(screen.getByText("No operation of a Quantum Safe account has run yet.")).toBeInTheDocument();
+    expect(await screen.findByText("No quantum account has been made yet.")).toBeInTheDocument();
+    expect(screen.getByText("No operation of a quantum account has run yet.")).toBeInTheDocument();
     expect(screen.getByText("No ML-DSA frame account has sent a frame transaction yet.")).toBeInTheDocument();
     expect(screen.queryByText(/through block/)).toBeNull();
   });
@@ -301,7 +338,7 @@ describe("the Quantum Safe page: the lookup", () => {
     await open({ address: (a) => reply(addressDetail({ address: a, kind: "contract", quantumSafe: true })) });
     const user = await ask(addr(0xa1));
     await user.click(screen.getByRole("button", { name: "Check" }));
-    const answer = await screen.findByText(/the factory made it/);
+    const answer = await screen.findByText(/the account factory made it/);
     expect(answer.closest("p")).toHaveTextContent("Yes");
     expect(within(answer.closest("p")!).getByRole("link")).toHaveAttribute("href", `/address/${addr(0xa1)}`);
   });
@@ -310,7 +347,7 @@ describe("the Quantum Safe page: the lookup", () => {
     await open();
     const user = await ask(addr(0x5b).toUpperCase().replace("0X", "0x"));
     await user.click(screen.getByRole("button", { name: "Check" }));
-    const answer = await screen.findByText(/the factory did not make it/);
+    const answer = await screen.findByText(/was not made by the account factory/);
     expect(answer.closest("p")).toHaveTextContent("No");
   });
 
@@ -318,7 +355,7 @@ describe("the Quantum Safe page: the lookup", () => {
     await open({ address: (a) => reply(addressDetail({ address: a, kind: "contract", quantumSafe: false, accountType: "contract" })) });
     const user = await ask(addr(0xc1));
     await user.click(screen.getByRole("button", { name: "Check" }));
-    expect((await screen.findByText(/the factory did not make it/)).closest("p")).toHaveTextContent("No");
+    expect((await screen.findByText(/was not made by the account factory/)).closest("p")).toHaveTextContent("No");
   });
 
   it("says neither no nor that the factory did not make it for an address whose type is not known yet, and says what is known", async () => {
@@ -328,7 +365,7 @@ describe("the Quantum Safe page: the lookup", () => {
     const answer = (await screen.findByText(/not counted yet/)).closest("p")!;
     expect(answer).toHaveTextContent("through block 21");
     expect(answer).not.toHaveTextContent("No");
-    expect(answer).not.toHaveTextContent("did not make it");
+    expect(answer).not.toHaveTextContent("was not made by the account factory");
     expect(answer.querySelector("[data-post-quantum]")).toBeNull();
   });
 
@@ -338,7 +375,7 @@ describe("the Quantum Safe page: the lookup", () => {
     const user = await ask(addr(0xa8));
     await user.click(screen.getByRole("button", { name: "Check" }));
     await screen.findByText(/not counted yet/);
-    expect(await screen.findByText(/the factory made it/, {}, { timeout: 8000 })).toBeInTheDocument();
+    expect(await screen.findByText(/the account factory made it/, {}, { timeout: 8000 })).toBeInTheDocument();
     expect(screen.queryByText(/not counted yet/)).toBeNull();
   }, 12000);
 
@@ -350,17 +387,17 @@ describe("the Quantum Safe page: the lookup", () => {
     await user.clear(screen.getByRole("textbox", { name: "Address to check" }));
     await user.type(screen.getByRole("textbox", { name: "Address to check" }), addr(0x77));
     await user.click(screen.getByRole("button", { name: "Check" }));
-    expect(await screen.findByText(/has not seen/)).toBeInTheDocument();
+    expect(await screen.findByText(/has not seen/)).toHaveTextContent("so the account factory has not made it.");
   });
 });
 
 describe("the home page's summary", () => {
   it("gives the accounts, the ML-DSA-signed operations with the last 24 hours, and the share of all transactions, and links the page", async () => {
     await open({}, "/");
-    const card = within(await screen.findByRole("region", { name: "Quantum Safe" }));
-    expect(card.getByText("Quantum-safe accounts").nextElementSibling).toHaveTextContent("3");
+    const card = within(await screen.findByRole("region", { name: "Quantum accounts" }));
+    expect(card.getByText("Quantum accounts", { selector: "dt" }).nextElementSibling).toHaveTextContent("3");
     expect(card.getByText("Standard accounts").nextElementSibling).toHaveTextContent("6");
-    expect(card.getByText("Quantum-safe share").nextElementSibling).toHaveTextContent("33.3% · of both together");
+    expect(card.getByText("Quantum account share").nextElementSibling).toHaveTextContent("33.3% · of both together");
     expect(card.getByText("ML-DSA-signed operations").nextElementSibling).toHaveTextContent("3 · 2 in 24 h");
     expect(card.getByText("Share of all transactions").nextElementSibling).toHaveTextContent("0.25%");
     expect(card.getByRole("link", { name: "Details" })).toHaveAttribute("href", "/quantum-safe");
@@ -369,13 +406,13 @@ describe("the home page's summary", () => {
   it("is not on the page, and asks nothing, where the server has no Quantum Safe page", async () => {
     const calls = await open({ on: false }, "/");
     await screen.findByRole("region", { name: "Chain status" });
-    expect(screen.queryByRole("region", { name: "Quantum Safe" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Quantum accounts" })).toBeNull();
     expect(calls.some((c) => c.startsWith("/api/quantum"))).toBe(false);
   });
 
   it("is not on the page where the answer cannot be read", async () => {
     await open({ answer: () => reply({ error: "no" }, 404) }, "/");
     await screen.findByRole("region", { name: "Chain status" });
-    expect(screen.queryByRole("region", { name: "Quantum Safe" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Quantum accounts" })).toBeNull();
   });
 });

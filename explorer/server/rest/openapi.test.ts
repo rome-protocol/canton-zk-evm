@@ -209,4 +209,11 @@ describe("the API description", () => {
     expect(on).toEqual({ pageSize: 100, rpcPerMinute: withRpc.publicRpc.ratePerMinute, ...held });
     expect(withRpc.publicRpc.ratePerMinute).toBe(300);
   });
+  it("never calls an account or a page quantum safe in what a route's summary or a query's description says, the `code` names apart", () => {
+    const words = (t: string) => t.replace(/`[^`]*`/g, "");
+    for (const [path, d] of Object.entries(DOCS)) {
+      expect(words(d.summary), path).not.toMatch(/quantum[\s-]?safe/i);
+      for (const q of d.query ?? []) expect(words(q.about), `${path} ${q.name}`).not.toMatch(/quantum[\s-]?safe/i);
+    }
+  });
 });

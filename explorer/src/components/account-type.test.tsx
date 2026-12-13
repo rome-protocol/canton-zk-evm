@@ -13,7 +13,7 @@ const cell = (l?: Label) => render(<MemoryRouter><AddressCell address={addr(0xa1
 
 describe("the account label beside an address: Quantum-safe, Contract or Standard", () => {
   it("has one word for each of the three, and the same rule everywhere", () => {
-    expect(ACCOUNT_TYPE_WORD).toEqual({ "quantum-safe": "Quantum-safe", contract: "Contract", standard: "Standard" });
+    expect(ACCOUNT_TYPE_WORD).toEqual({ "quantum-safe": "Quantum", contract: "Contract", standard: "Standard" });
   });
 
   it("follows an address in a cell, whether it has a name or not", () => {
@@ -22,7 +22,7 @@ describe("the account label beside an address: Quantum-safe, Contract or Standar
     expect(screen.getByRole("link")).toHaveAttribute("href", `/address/${addr(0xa1)}`);
     unmount();
     cell(label({ accountType: "quantum-safe", kind: "contract", name: "Smart account" }));
-    expect(screen.getByText("Quantum-safe")).toHaveClass("atag-quantum-safe");
+    expect(screen.getByText("Quantum")).toHaveClass("atag-quantum-safe");
     expect(screen.getByRole("link", { name: "Smart account" })).toBeInTheDocument();
   });
 
@@ -45,8 +45,8 @@ describe("the account label beside an address: Quantum-safe, Contract or Standar
     }));
     renderApp("/txs");
     const table = await screen.findByRole("table");
-    await screen.findAllByText("Quantum-safe");
-    expect(within(table).getAllByText("Quantum-safe")).toHaveLength(2);
+    await screen.findAllByText("Quantum");
+    expect(within(table).getAllByText("Quantum")).toHaveLength(2);
     expect(within(table).getAllByText("Standard")).toHaveLength(2);
     expect(calls.filter((c) => c.includes("/api/labels"))).toHaveLength(1);
   });
@@ -59,7 +59,7 @@ describe("the account label beside an address: Quantum-safe, Contract or Standar
     await screen.findByRole("heading", { name: "Transaction" });
     const value = (name: string) => screen.getByText(name, { selector: "dt" }).nextElementSibling as HTMLElement;
     expect(await within(value("From")).findByText("Standard")).toBeInTheDocument();
-    expect(await within(value("To")).findByText("Quantum-safe")).toBeInTheDocument();
+    expect(await within(value("To")).findByText("Quantum")).toBeInTheDocument();
     expect(await within(value("Created contract")).findByText("Contract")).toBeInTheDocument();
   });
 
