@@ -76,19 +76,18 @@ fn the_file_covers_what_the_spec_asks_for() {
 fn every_set_has_the_same_classes_and_each_valid_input_is_given_to_the_other_two_addresses() {
     let (_, vectors) = load_vectors();
     let count = |addr: u8| vectors.iter().filter(|v| v.addr == addr).count();
-    let sets = [ADDR_SLHDSA128S, ADDR_SLHDSA192S, ADDR_SLHDSA256S];
     // 7 lengths, the set's block edges, 3 + 1 + 1 flipped bits, all zero, 3 malformed, 2 crossed: 18 + edges
     assert_eq!(count(ADDR_SLHDSA128S), 22);
     assert_eq!(count(ADDR_SLHDSA192S), 20);
     assert_eq!(count(ADDR_SLHDSA256S), 20);
     // The 32-byte-message valid input of a set, at each of the other two addresses, is invalid there.
-    for addr in sets {
+    for addr in ADDRS {
         let crossed = vectors
             .iter()
             .filter(|v| {
                 v.addr == addr
                     && v.output[31] == 0
-                    && sets
+                    && ADDRS
                         .iter()
                         .filter(|o| **o != addr)
                         .any(|o| v.input.len() == fixed_len(*o) + 32)
