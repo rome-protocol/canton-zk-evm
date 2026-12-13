@@ -35,7 +35,7 @@ Features: `config` (the reader, needs an allocator for `serde_json`) and `vector
 The settings are values of the chain config, never constants. `settings_from_config(&Value)` reads them from `config.ostiaSlhDsa`:
 
 ```json
-"ostiaSlhDsa": {"time": 1800000000, "base128s": 31113, "base192s": 91255, "base256s": 136595, "perWord": 30}
+"ostiaSlhDsa": {"time": 1800000000, "base128s": 1000, "base192s": 2000, "base256s": 3000, "perWord": 6}
 ```
 
 Exactly these five keys, each an unsigned 64-bit integer, or no `ostiaSlhDsa` at all (`Ok(None)`). A missing key, an unknown key, a value that is not a `u64`, an `ostiaSlhDsa` that is not an object and a config that is not an object each give their own error, so the node and the guest stop alike. The numbers above only show the form: the prices of a chain are set in its chain config.

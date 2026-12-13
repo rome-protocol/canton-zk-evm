@@ -3,7 +3,7 @@
 // Random and awkward inputs: never a panic, always a 32-byte word of 0 or 1 at the crate's gas (R4, R7), gas never falls as the input grows (R2).
 mod common;
 use common::*;
-use ostia_slhdsa::{gas, run, Settings};
+use ostia_slhdsa::{gas, run, sizes, Settings};
 
 fn check(addr: u8, input: &[u8]) {
     let (used, out) = run(addr, &A, input, u64::MAX).unwrap();
@@ -51,7 +51,7 @@ fn random_inputs_of_every_size_class() {
         // random key and message with an all-zero or all-one signature
         for fill in [0x00u8, 0xff] {
             let mut input = rng.vec(fixed + 64);
-            input[pk_len(addr)..fixed].fill(fill);
+            input[sizes(addr).unwrap().0..fixed].fill(fill);
             check(addr, &input);
         }
     }

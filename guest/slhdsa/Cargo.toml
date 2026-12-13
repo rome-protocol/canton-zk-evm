@@ -11,7 +11,6 @@ publish = false
 [workspace]
 
 [features]
-default = []
 # Reads the settings from the chain config of a genesis file (needs an allocator).
 config = ["dep:serde_json"]
 # The tool that writes vectors/slhdsa.json (needs std). It signs with fips205, which then needs its default-rng for try_sign.
@@ -36,11 +35,6 @@ required-features = ["vectors"]
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
-
-[profile.release]
-opt-level = 3
-lto = true
-codegen-units = 1
 
 # The tests do real hash-tree arithmetic; unoptimised it is slow.
 [profile.test]

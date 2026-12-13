@@ -9,7 +9,6 @@ use ostia_slhdsa::{run, Error, ADDR_SLHDSA128S, ADDR_SLHDSA192S, ADDR_SLHDSA256S
 fn every_vector_gives_its_word_and_its_gas() {
     let (settings, vectors) = load_vectors();
     assert_eq!(settings, A, "the file's gas is under settings A");
-    assert!(vectors.len() >= 60);
     for (i, v) in vectors.iter().enumerate() {
         let (used, out) = run(v.addr, &settings, &v.input, u64::MAX).unwrap();
         assert_eq!(

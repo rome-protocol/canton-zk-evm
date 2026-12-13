@@ -25,12 +25,7 @@ impl Rng {
         z ^ (z >> 31)
     }
     fn bytes<const N: usize>(&mut self) -> [u8; N] {
-        let mut out = [0u8; N];
-        for chunk in out.chunks_mut(8) {
-            let v = self.next().to_le_bytes();
-            chunk.copy_from_slice(&v[..chunk.len()]);
-        }
-        out
+        self.vec(N).try_into().unwrap()
     }
     fn vec(&mut self, n: usize) -> Vec<u8> {
         let mut out = vec![0u8; n];
@@ -141,22 +136,19 @@ fn hex(b: &[u8]) -> String {
     s
 }
 
-struct Out(Vec<String>);
-impl Out {
-    /// `valid`: the expected word is 1. Gas worked out from the construction and settings A.
-    fn push(&mut self, l: &Level, input: &[u8], valid: bool) {
-        let msg = input.len().saturating_sub(l.pk_len + l.sig_len) as u64;
-        let gas = l.base + PER_WORD * msg.div_ceil(32);
-        let mut word = [0u8; 32];
-        word[31] = u8::from(valid);
-        self.0.push(format!(
-            "    {{\"addr\": \"0x{:02x}\", \"input\": \"{}\", \"output\": \"{}\", \"gas\": {}}}",
-            l.addr,
-            hex(input),
-            hex(&word),
-            gas
-        ));
-    }
+/// `valid`: the expected word is 1. Gas worked out from the construction and settings A.
+fn push(out: &mut Vec<String>, l: &Level, input: &[u8], valid: bool) {
+    let msg = input.len().saturating_sub(l.pk_len + l.sig_len) as u64;
+    let gas = l.base + PER_WORD * msg.div_ceil(32);
+    let mut word = [0u8; 32];
+    word[31] = u8::from(valid);
+    out.push(format!(
+        "    {{\"addr\": \"0x{:02x}\", \"input\": \"{}\", \"output\": \"{}\", \"gas\": {}}}",
+        l.addr,
+        hex(input),
+        hex(&word),
+        gas
+    ));
 }
 
 fn cat(pk: &[u8], sig: &[u8], msg: &[u8]) -> Vec<u8> {
@@ -165,7 +157,7 @@ fn cat(pk: &[u8], sig: &[u8], msg: &[u8]) -> Vec<u8> {
 
 fn main() {
     let mut rng = Rng(SEED);
-    let mut out = Out(Vec::new());
+    let mut out = Vec::new();
     // Each set keeps one valid input to give to the other two addresses.
     let mut cross: Vec<Vec<u8>> = Vec::new();
     for l in &LEVELS {
@@ -173,7 +165,7 @@ fn main() {
         // Valid, at the message lengths of the gas words and of the edges of the message hash's blocks
         for n in [0usize, 1, 31, 32, 33, 1024, 102_400].iter().chain(l.edges) {
             let msg = rng.vec(*n);
-            out.push(l, &cat(&key.pk, &sign(&key, &msg), &msg), true);
+            push(&mut out, l, &cat(&key.pk, &sign(&key, &msg), &msg), true);
         }
         let msg32 = rng.vec(32);
         let sig32 = sign(&key, &msg32);
@@ -182,34 +174,35 @@ fn main() {
         for at in [0, l.sig_len / 2, l.sig_len - 1] {
             let mut sig = sig32.clone();
             sig[at] ^= 1;
-            out.push(l, &cat(&key.pk, &sig, &msg32), false);
+            push(&mut out, l, &cat(&key.pk, &sig, &msg32), false);
         }
         // Bad message
         let mut bad = valid32.clone();
         *bad.last_mut().unwrap() ^= 1;
-        out.push(l, &bad, false);
+        push(&mut out, l, &bad, false);
         // Bad key: one bit in PK.root (the last byte)
         let mut pk = key.pk.clone();
         pk[l.pk_len - 1] ^= 1;
-        out.push(l, &cat(&pk, &sig32, &msg32), false);
+        push(&mut out, l, &cat(&pk, &sig32, &msg32), false);
         // All zero key and signature
-        out.push(
+        push(
+            &mut out,
             l,
             &cat(&vec![0; l.pk_len], &vec![0; l.sig_len], &msg32),
             false,
         );
         // Malformed: empty, one byte, and a valid empty-message input cut by one byte
-        out.push(l, &[], false);
-        out.push(l, &[0x5a], false);
+        push(&mut out, l, &[], false);
+        push(&mut out, l, &[0x5a], false);
         let valid0 = cat(&key.pk, &sign(&key, &[]), &[]);
-        out.push(l, &valid0[..valid0.len() - 1], false);
+        push(&mut out, l, &valid0[..valid0.len() - 1], false);
         cross.push(valid32);
     }
     // Each set's valid input at each of the other two addresses: not a valid input there
     for (i, input) in cross.iter().enumerate() {
         for (j, l) in LEVELS.iter().enumerate() {
             if i != j {
-                out.push(l, input, false);
+                push(&mut out, l, input, false);
             }
         }
     }
@@ -220,7 +213,7 @@ fn main() {
         LEVELS[0].base, LEVELS[1].base, LEVELS[2].base
     );
     println!("  \"vectors\": [");
-    println!("{}", out.0.join(",\n"));
+    println!("{}", out.join(",\n"));
     println!("  ]");
     println!("}}");
 }

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
-#![allow(dead_code)]
 use ostia_slhdsa::{sizes, Settings, ADDR_SLHDSA128S, ADDR_SLHDSA192S, ADDR_SLHDSA256S};
 use serde_json::Value;
 
@@ -20,10 +19,6 @@ pub fn unhex(s: &str) -> Vec<u8> {
     (0..s.len() / 2)
         .map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap())
         .collect()
-}
-
-pub fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
 pub struct Vector {
@@ -62,10 +57,6 @@ pub fn load_vectors() -> (Settings, Vec<Vector>) {
 pub fn fixed_len(addr: u8) -> usize {
     let (pk, sig) = sizes(addr).unwrap();
     pk + sig
-}
-
-pub fn pk_len(addr: u8) -> usize {
-    sizes(addr).unwrap().0
 }
 
 /// A small fixed-seed generator for the tests (splitmix64).
