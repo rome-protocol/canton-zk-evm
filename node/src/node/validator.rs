@@ -192,19 +192,16 @@ impl Verdicts {
         table.kept.put(hash, verdict);
     }
 
-    /// The claims of `tx` under `rules`, as [`frame_pool::check_claims`] answers: from the table when it holds the verdict (nothing is verified, so the count is 0), else
-    /// verified here, outside the lock, and kept.
+    /// The claims of `tx` under `rules`, as [`frame_pool::check_claims`] answers: from the table when it holds the verdict for this rule set (nothing is verified, so the
+    /// count is 0), else verified here, outside the lock, and kept (which empties the table of another rule set's verdicts).
     pub fn check(&self, tx: &FrameTransaction, rules: &Rules) -> Result<usize, Refusal> {
         let (hash, rev) = (tx.tx_hash(), rules.entry.rev);
-        {
+        let kept = {
             let mut table = locked(&self.0);
-            if table.rev != Some(rev) {
-                table.kept.clear();
-                table.rev = Some(rev);
-            }
-            if let Some(verdict) = table.kept.get(&hash) {
-                return verdict.clone().map(|()| 0);
-            }
+            if table.rev == Some(rev) { table.kept.get(&hash).cloned() } else { None }
+        };
+        if let Some(verdict) = kept {
+            return verdict.map(|()| 0);
         }
         let verdict = frame_pool::check_claims(tx, rules);
         self.put(hash, rev, verdict.clone().map(|_| ()));
