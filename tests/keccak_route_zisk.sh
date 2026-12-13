@@ -119,6 +119,7 @@ echo "suite: the plain and the routed build give identical public output (and ea
 # ---- 4. SHA-256 part 1: the compression itself ----
 H=$OUT/sha256f
 copy_guest "$H" keccak-route
+rm -rf "$H/guest/keccak-route/sha256f/gen"
 sha2_pristine "$H/guest/keccak-route/sha256f/gen/soft"
 cp -R "$ROOT/$SHA2_VENDOR" "$H/guest/keccak-route/sha256f/gen/routed"
 # The two copies get their own package and library names (sha2-soft, sha2_soft; sha2-routed, sha2_routed), so that one guest links both; each keeps its public `block_api::compress256`.

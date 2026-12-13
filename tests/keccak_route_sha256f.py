@@ -45,7 +45,6 @@ def splitmix(seed):
 
 
 def pairs(n, seed):
-    # 12 u64 words: the state's 8 words (u32, two to a word, low first) and the block's 64 bytes (8 little-endian words)
     yield [0] * 12
     yield [M] * 12
     for bit in range(768):
