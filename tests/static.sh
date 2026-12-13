@@ -358,4 +358,6 @@ python3 "$ROOT/tests/ci_images_static.py" || fail "a workflow job uses a pinned 
 # A new push cancels the run before it; a draft runs the fast checks, and ready_for_review runs the gated jobs again; the nightlies stay off ordinary pushes; formal.yml covers what the proofs pin.
 python3 "$ROOT/tests/ci_triggers_static.py" || fail "the triggers of a workflow are wrong (tests/ci_triggers_static.py)"
 python3 "$ROOT/tests/mldsa_worst/test_tail.py" >/dev/null 2>&1 || fail "the ML-DSA tail allowance or the prices made from it changed: run tests/mldsa_worst/test_tail.py (tests/mldsa_worst/README.md)"
+python3 "$ROOT/tests/slhdsa_cost/fit.py" --self-test >/dev/null || fail "tests/slhdsa_cost/fit.py fails its worked example"
+python3 "$ROOT/tests/slhdsa_cost/fit.py" --check >/dev/null || fail "tests/slhdsa_cost/data/fit.json is not what data/runs.csv gives: run tests/slhdsa_cost/fit.py"
 echo "static checks passed"
