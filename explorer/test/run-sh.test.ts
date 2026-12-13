@@ -293,6 +293,11 @@ describe.skipIf(!HAS_BASH)("explorer/run.sh build", () => {
     expect(build({ BRIDGE_ORIGIN: site })).toContain(`--build-arg VITE_BRIDGE_ORIGIN=${site}`);
   });
 
+  it("copies the direct-signing account's template file into the image, where the server reads it", () => {
+    const dockerfile = readFileSync(resolve(import.meta.dirname, "../Dockerfile"), "utf8");
+    expect(dockerfile).toContain("COPY accounts/direct/template.json /repo/accounts/direct/template.json");
+  });
+
   it("has an argument in the Dockerfile for the Bridge site's origin, and copies no Bridge page", () => {
     const dockerfile = readFileSync(resolve(import.meta.dirname, "../Dockerfile"), "utf8");
     expect(dockerfile).toContain("ARG VITE_BRIDGE_ORIGIN=");

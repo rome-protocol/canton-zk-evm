@@ -43,13 +43,22 @@ describe("the address page: the head and the overview", () => {
     expect(write).toHaveBeenCalledWith(A);
   });
 
+  it("names a direct-signing quantum account and its level in its header, as a link to the Quantum page, whatever its level", async () => {
+    for (const level of ["ML-DSA-65", "ML-DSA-87"] as const) {
+      await open(addressDetail({ quantumSafe: true, accountType: "quantum-safe", directSigning: level }));
+      expect(screen.getByRole("link", { name: `Quantum account, direct signing, ${level}` })).toHaveAttribute("href", "/quantum-safe");
+      expect(screen.getByRole("button", { name: "About the account labels" })).toBeInTheDocument();
+      cleanup();
+    }
+  });
+
   it("labels the account Standard in its header, with a balloon that explains the three labels, and keeps the Account chip where the label is not known yet", async () => {
     await open(addressDetail({ accountType: "standard" }));
     expect(kind()).toHaveTextContent("Standard");
     expect(kind()).toHaveAttribute("data-account-type", "standard");
     const help = screen.getByRole("button", { name: "About the account labels" });
     const note = document.getElementById(help.getAttribute("aria-describedby")!)!;
-    expect(note).toHaveTextContent("Quantum: an account that only an ML-DSA-65 key can move");
+    expect(note).toHaveTextContent("Quantum: an account that only an ML-DSA key can move");
     expect(note).toHaveTextContent("Contract: an address that has code");
     expect(note).toHaveTextContent("Standard: an ordinary account controlled by an ECDSA key");
     cleanup();

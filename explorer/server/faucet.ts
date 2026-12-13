@@ -1,8 +1,9 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { keccak256, recoverMessageAddress, type Hex } from "viem";
+import { concat, hashMessage, keccak256, recoverMessageAddress, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { ConfigError } from "./config.ts";
+import { directAddress, directLevel } from "./direct-account.ts";
 import { alwaysLeader, type Leader } from "./leader.ts";
 import { backTo, createSignIn, type BuilderInfo, type BuilderOptions, type BuilderRedirect, type SignIn } from "./faucet-builder.ts";
 import { claimKey, ERC1271_MAGIC, isValidSignatureCall, issueChallenge, readChallenge } from "./faucet-claim.ts";
@@ -21,6 +22,10 @@ const OUT_OF_FUNDS = /OutOfFunds|insufficient funds/i;
 export const FAUCET_GAS_CAP = 100_000n;
 
 const ADDRESS = /^0x[0-9a-f]{40}$/;
+/** 0x and whole bytes of hex. */
+const BYTES = /^0x([0-9a-fA-F]{2})+$/;
+/** What an ML-DSA precompile answers for a signature it accepts: the 32-byte word 1. */
+const ONE_WORD = "0x" + "00".repeat(31) + "01";
 
 export interface FaucetOptions {
   /** The faucet's private key, or null to turn the faucet off. */
@@ -118,6 +123,8 @@ export interface FaucetInfo {
   builder: BuilderInfo;
   /** Present only when the quantum amount is set: whether the faucet is on, and the amount (wei) a Quantum Safe account gets. */
   quantum?: { on: boolean; amount: string };
+  /** Present exactly when `quantum` is, and equal to its `on`: whether a direct-signing quantum account can claim (a claim of kind "direct" that proves its ML-DSA key). */
+  direct?: boolean;
 }
 
 /** Who is asking, and the proof that it is a person, when the faucet wants one. */
@@ -148,9 +155,9 @@ export interface Faucet {
   pagePass(): string | null;
   /** Takes a request for coin, if the limits allow, and answers with a ticket. Never throws: every outcome is an answer. */
   request(address: unknown, caller?: FaucetCaller): Promise<FaucetAnswer>;
-  /** A message for the address to sign, to claim as `kind` ("regular": an account an ECDSA key holds; "quantum": a Quantum Safe account). 400 for a bad address or kind, 503 when the faucet is off. */
+  /** A message for the address to sign, to claim as `kind` ("regular": an account an ECDSA key holds; "quantum": a Quantum Safe account; "direct": a direct-signing quantum account). 400 for a bad address or kind, 503 when the faucet is off. */
   challenge(address: unknown, kind: unknown): FaucetAnswer;
-  /** A claim: `{message, signature}`, the message from `challenge` and the address's signature over it. The proof is read first, and then the request goes on as `request` does, with every limit in its order. Never throws. */
+  /** A claim: `{message, signature}`, the message from `challenge` and the address's signature over it; for kind "direct" also `level` and `publicKey`, the ML-DSA key whose account the address is. The proof is read first, and then the request goes on as `request` does, with every limit in its order. Never throws. */
   claim(body: unknown, caller?: FaucetCaller): Promise<FaucetAnswer>;
   /** Like `builderStart`, for a person who has signed: the sign-in starts only for the address a good regular signature names, and every other case is sent back to the Faucet page. Null when the builder grant is off. Never throws. */
   builderStartSigned(message: unknown, signature: unknown, ip?: string): Promise<BuilderRedirect | null>;
@@ -978,8 +985,9 @@ export function createFaucet(o: FaucetOptions): Faucet {
    * Takes a request for coin. A plain request (no `account`) asks for the faucet's amount and passes the human check. A builder grant (`account` is the keyed
    * hash of the GitHub account) asks for the builder amount, and GitHub's sign-in stands in for the human check. The queue, the batch and the
    * per-client limits are the same for both. The hourly limit counts plain requests only: a builder grant is not refused by it and does not use it up.
+   * `direct` says the claim proved a direct-signing quantum account's key: it is paid the quantum amount with no lookup of made accounts.
    */
-  async function submit(raw: unknown, caller: FaucetCaller, grantee?: string): Promise<FaucetAnswer> {
+  async function submit(raw: unknown, caller: FaucetCaller, grantee?: string, direct = false): Promise<FaucetAnswer> {
     if (!address) return answer(503, "The faucet is off.");
     if (grantee !== undefined && !builder) return answer(503, "The builder grant is off.");
     const to = typeof raw === "string" ? raw.toLowerCase() : "";
@@ -1002,7 +1010,8 @@ export function createFaucet(o: FaucetOptions): Faucet {
     }
     // A Quantum Safe account's plain request is paid the quantum amount. Asked here, after the checks that turn requests away and before the balance is read, so a request that the first checks refuse makes no lookup.
     let quantumAmount: bigint | undefined;
-    if (grantee === undefined && quantum) {
+    if (direct) quantumAmount = quantum!.amountWei;
+    else if (grantee === undefined && quantum) {
       try {
         if ((await quantum.accounts.accountsAmong([to])).accounts.has(to)) quantumAmount = quantum.amountWei;
       } catch (e) {
@@ -1073,15 +1082,18 @@ export function createFaucet(o: FaucetOptions): Faucet {
     }
   }
 
-  /** The address a signed claim proves, or the refusal. Regular: the signer of the message is the address. Quantum: the address is a Quantum Safe account that accepts the signature through its own ERC-1271 check. */
-  async function proven(message: unknown, signature: unknown, regularOnly: boolean): Promise<{ to: string } | FaucetAnswer> {
+  /**
+   * The address a signed claim proves, or the refusal. Regular: the signer of the message is the address. Quantum: the address is a Quantum Safe account that accepts the signature through its own ERC-1271 check.
+   * Direct: the address is the one the claimed level and ML-DSA public key make (CREATE2, no chain read), and the chain's own ML-DSA precompile accepts the signature of the message under that key.
+   */
+  async function proven(message: unknown, signature: unknown, regularOnly: boolean, key: { level?: unknown; publicKey?: unknown } = {}): Promise<{ to: string; direct?: true } | FaucetAnswer> {
     const c = typeof signature === "string" ? readChallenge(message, challengeKey!, o.chainId, now()) : null;
-    if (!c || (c.kind === "quantum" && !quantum)) return answer(403, CHALLENGE_WORDS, undefined, "challenge");
+    if (!c || (c.kind !== "regular" && !quantum)) return answer(403, CHALLENGE_WORDS, undefined, "challenge");
     const first = await useUp(c.nonce, c.expiresAt);
     if (first === "down") return answer(503, CLAIM_DOWN_WORDS, { "Retry-After": "5" });
     if (!first) return answer(403, CHALLENGE_WORDS, undefined, "challenge");
     const refused = answer(403, SIGNATURE_WORDS, undefined, "signature");
-    if (!/^0x([0-9a-fA-F]{2})+$/.test(signature as string)) return refused;
+    if (!BYTES.test(signature as string)) return refused;
     if (c.kind === "regular") {
       try {
         return (await recoverMessageAddress({ message: message as string, signature: signature as Hex })).toLowerCase() === c.address ? { to: c.address } : refused;
@@ -1090,6 +1102,18 @@ export function createFaucet(o: FaucetOptions): Faucet {
       }
     }
     if (regularOnly) return refused;
+    if (c.kind === "direct") {
+      const l = directLevel(key.level), pk = key.publicKey;
+      if (!l || typeof pk !== "string" || !BYTES.test(pk) || pk.length !== 2 + 2 * l.key || (signature as string).length !== 2 + 2 * l.signature || directAddress(l, pk as Hex) !== c.address) return refused;
+      try {
+        const said = await o.reth.rpc!("eth_call", [{ to: l.precompile, data: concat([pk as Hex, signature as Hex, hashMessage(message as string)]) }, "latest"]);
+        return said === ONE_WORD ? { to: c.address, direct: true } : refused;
+      } catch (e) {
+        if (e instanceof RethError && e.answered) return refused;
+        console.error(`faucet: ${(e as Error).message}`);
+        return answer(503, CLAIM_DOWN_WORDS, { "Retry-After": "5" });
+      }
+    }
     try {
       if (!(await quantum!.accounts.accountsAmong([c.address])).accounts.has(c.address)) return refused;
     } catch (e) {
@@ -1175,7 +1199,7 @@ export function createFaucet(o: FaucetOptions): Faucet {
         builder: builder
           ? { on: account !== null, amount: builder.amountWei.toString(), perAccountSeconds: builder.perAccountSeconds, minAccountAgeDays: builder.minAccountAgeDays, maxPerDay: builder.maxPerDay }
           : { on: false, amount: null, perAccountSeconds: null, minAccountAgeDays: null, maxPerDay: null },
-        ...(quantum ? { quantum: { on: account !== null, amount: quantum.amountWei.toString() } } : {}),
+        ...(quantum ? { quantum: { on: account !== null, amount: quantum.amountWei.toString() }, direct: account !== null } : {}),
       };
     },
 
@@ -1204,15 +1228,15 @@ export function createFaucet(o: FaucetOptions): Faucet {
       if (!address) return answer(503, "The faucet is off.");
       const to = typeof raw === "string" ? raw.toLowerCase() : "";
       if (!ADDRESS.test(to)) return answer(400, "That is not an address. An address is 0x and 40 hex digits.");
-      if (kind !== "regular" && !(kind === "quantum" && quantum)) return answer(400, 'The kind is "regular", or "quantum" where the faucet gives quantum accounts their own amount.');
+      if (kind !== "regular" && !((kind === "quantum" || kind === "direct") && quantum)) return answer(400, 'The kind is "regular", or "quantum" or "direct" where the faucet gives quantum accounts their own amount.');
       return { status: 200, body: { message: issueChallenge(challengeKey!, to, kind, o.chainId, now()) } };
     },
 
     async claim(body, caller = {}) {
       if (!address) return answer(503, "The faucet is off.");
-      const given = typeof body === "object" && body !== null ? (body as { message?: unknown; signature?: unknown }) : {};
-      const done = await proven(given.message, given.signature, false);
-      return "to" in done ? submit(done.to, caller) : done;
+      const given = typeof body === "object" && body !== null ? (body as { message?: unknown; signature?: unknown; level?: unknown; publicKey?: unknown }) : {};
+      const done = await proven(given.message, given.signature, false, given);
+      return "to" in done ? submit(done.to, caller, undefined, done.direct) : done;
     },
 
     async builderStartSigned(message, signature, ip) {
