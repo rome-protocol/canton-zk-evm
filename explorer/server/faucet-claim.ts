@@ -5,12 +5,12 @@ import { encodeFunctionData, hashMessage, parseAbi, type Hex } from "viem";
  * The message a person signs to claim from the faucet. It names the address, the kind of account, the chain, a one-time nonce and an expiry, and ends with a check that only this faucet can make, so the
  * faucet keeps nothing for a message it issued. The nonce is used up by the first claim that carries it (the faucet's own store of used page passes does that).
  */
-type ClaimKind = "regular" | "quantum";
+type ClaimKind = "regular" | "quantum" | "direct";
 
 const TITLE = "Claim test coin from the faucet";
 /** How long a message is good for. */
 const VALID_SECONDS = 300;
-const MESSAGE = /^Claim test coin from the faucet\nAddress: (0x[0-9a-f]{40})\nKind: (regular|quantum)\nChain ID: (\d+)\nNonce: ([A-Za-z0-9_-]{22})\nExpires: (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)\nCheck: ([A-Za-z0-9_-]{43})$/;
+const MESSAGE = /^Claim test coin from the faucet\nAddress: (0x[0-9a-f]{40})\nKind: (regular|quantum|direct)\nChain ID: (\d+)\nNonce: ([A-Za-z0-9_-]{22})\nExpires: (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)\nCheck: ([A-Za-z0-9_-]{43})$/;
 
 /** The key the checks are made with, derived from the faucet's own key as the page pass's is, so every instance of one faucet issues and checks alike. */
 export const claimKey = (faucetKey: Hex): Buffer => createHmac("sha256", Buffer.from(faucetKey.slice(2), "hex")).update("faucet claim challenge").digest();

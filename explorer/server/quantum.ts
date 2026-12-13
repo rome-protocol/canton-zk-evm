@@ -59,7 +59,7 @@ export const makeUrlFor = (swapUrl: string): string => new URL("quantum-safe", s
 export const quantumFor = (chainId: number): QuantumDeployment | null => DEPLOYMENTS[chainId] ?? null;
 
 export const iso = (t: number): string => new Date(t * 1000).toISOString().replace(".000Z", "Z");
-const LEVELS = [
+export const LEVELS = [
   { address: "0x0000000000000000000000000000000000000012", name: "ML-DSA-44", base: (e: MlDsaEntry) => e.base44 },
   { address: "0x0000000000000000000000000000000000000013", name: "ML-DSA-65", base: (e: MlDsaEntry) => e.base65 },
   { address: "0x0000000000000000000000000000000000000014", name: "ML-DSA-87", base: (e: MlDsaEntry) => e.base87 },

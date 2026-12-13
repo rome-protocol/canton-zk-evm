@@ -9,7 +9,7 @@ import "./account-type.css";
 export const ACCOUNT_TYPE_WORD: Record<AccountType, string> = { "quantum-safe": "Quantum", contract: "Contract", standard: "Standard" };
 
 const MEANS: Record<AccountType, string> = {
-  "quantum-safe": "Quantum account: an account that only an ML-DSA-65 key can move.",
+  "quantum-safe": "Quantum account: an account that only an ML-DSA key can move.",
   contract: "Contract: an address that has code.",
   standard: "Standard: an ordinary account controlled by an ECDSA key.",
 };
@@ -20,9 +20,9 @@ export function AccountTag({ type }: { type: AccountType | null | undefined }) {
   return <span className={`atag atag-${type}`} data-account-type={type} title={MEANS[type]}>{ACCOUNT_TYPE_WORD[type]}</span>;
 }
 
-/** The label as a chip in a page's header. A Quantum Safe account's chip leads to the Quantum Safe page. */
-export function AccountTypeChip({ type }: { type: AccountType }) {
-  const word = ACCOUNT_TYPE_WORD[type];
+/** The label as a chip in a page's header. A Quantum Safe account's chip leads to the Quantum Safe page; a direct-signing account's says so, with its level (`direct`). */
+export function AccountTypeChip({ type, direct }: { type: AccountType; direct?: string | null }) {
+  const word = direct ? `Quantum account, direct signing, ${direct}` : ACCOUNT_TYPE_WORD[type];
   return type === "quantum-safe"
     ? <Link className="chip chip-final" to="/quantum-safe" title={MEANS[type]} data-account-type={type}>{word}</Link>
     : <span className="chip chip-kind" title={MEANS[type]} data-account-type={type}>{word}</span>;
@@ -34,7 +34,7 @@ export function AccountTypeHelp() {
   const make = useQuantum(on).data?.makeUrl;
   return (
     <Info about="the account labels">
-      <b>Quantum</b>: an account that only an ML-DSA-65 key can move, a signature built to resist quantum computers. <b>Contract</b>: an address that has code. <b>Standard</b>: an ordinary account controlled by an ECDSA key, which a large quantum computer could break.
+      <b>Quantum</b>: an account that only an ML-DSA key can move, a signature built to resist quantum computers. <b>Contract</b>: an address that has code. <b>Standard</b>: an ordinary account controlled by an ECDSA key, which a large quantum computer could break.
       {" "}{make ? <a href={make} target="_blank" rel="noopener noreferrer">Make a quantum account on the Swap</a> : <Link to="/quantum-safe">The Quantum accounts page</Link>}
     </Info>
   );

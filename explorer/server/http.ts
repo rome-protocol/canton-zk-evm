@@ -25,8 +25,8 @@ const ICONS = new Set(["/favicon.ico", "/favicon-32.png", "/apple-touch-icon.png
 /** The biggest request body the server reads. */
 /** Room for a human check's token, which can be a few thousand characters. */
 const MAX_BODY = 8192;
-/** A claim from a Quantum Safe account holds its 3,309-byte signature in hex besides the message and the human check's token. */
-const FAUCET_BODY_MAX = 16384;
+/** A claim from a Quantum Safe account holds its 3,309-byte signature in hex besides the message and the human check's token; a direct claim for ML-DSA-87 holds a 2,592-byte key and a 4,627-byte signature in hex. */
+const FAUCET_BODY_MAX = 20480;
 /** The one POST that takes a contract's source: up to 500 KB of it and its JSON around it. */
 const VERIFY_BODY_MAX = 600 * 1024;
 
