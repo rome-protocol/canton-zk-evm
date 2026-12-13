@@ -39,21 +39,21 @@ describe("the contract page: the head and the cards", () => {
 
   it("marks an account the post-quantum factory made with a Quantum-safe badge that links to the Quantum Safe page, and no other contract", async () => {
     await open({ account: { quantumSafe: true, accountType: "quantum-safe" } });
-    const badge = await screen.findByRole("link", { name: "Quantum-safe" });
+    const badge = await screen.findByRole("link", { name: "Quantum" });
     expect(badge).toHaveAttribute("href", "/quantum-safe");
     expect(badge.closest(".ptitle")).not.toBeNull();
     expect(screen.getByRole("button", { name: "About the account labels" })).toBeInTheDocument();
     cleanup();
     await open({ account: { quantumSafe: false, accountType: "contract" } });
     await screen.findByText("Transactions", { selector: "dt" });
-    expect(screen.queryByRole("link", { name: "Quantum-safe" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Quantum" })).toBeNull();
     // a contract's page says so in its title; the balloon explains the three labels
     expect(screen.getByRole("button", { name: "About the account labels" })).toBeInTheDocument();
     cleanup();
     // not known yet (above the counted block): no label and no balloon, never a wrong one
     await open({ account: { quantumSafe: false, accountType: null } });
     await screen.findByText("Transactions", { selector: "dt" });
-    expect(screen.queryByRole("link", { name: "Quantum-safe" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Quantum" })).toBeNull();
     expect(screen.queryByRole("button", { name: "About the account labels" })).toBeNull();
   });
 
