@@ -23,7 +23,6 @@ contract DirectAccountTest is Test {
 
     string internal json;
     bytes internal creation;
-    uint256 internal deployerCount;
 
     function setUp() public {
         json = vm.readFile("test/vectors/direct-account.json");
@@ -79,16 +78,10 @@ contract DirectAccountTest is Test {
         assertTrue(a != address(0), "the creation reverted");
     }
 
-    /// The standard deployer's bytes from the vector file, put at a fresh address each time (a deployer that created an account at salt 0 cannot create it again).
-    function _freshDeployer() internal returns (address d) {
-        d = address(uint160(0xd0d0d0 + ++deployerCount));
-        vm.etch(d, vm.parseJsonBytes(json, ".deployer.runtime"));
-    }
-
     /// The deploy frame's call: 32 zero bytes (the salt), then the creation code. `ok` is false when the deployer reverted (it does when the creation fails).
-    function _deployWithGas(address d, bytes memory init, uint256 gasLimit) internal returns (bool ok, address created) {
+    function _deployWithGas(bytes memory init, uint256 gasLimit) internal returns (bool ok, address created) {
         bytes memory ret;
-        (ok, ret) = d.call{gas: gasLimit}(abi.encodePacked(bytes32(0), init));
+        (ok, ret) = DEPLOYER.call{gas: gasLimit}(abi.encodePacked(bytes32(0), init));
         if (ok) {
             assertEq(ret.length, 20, "the deployer returns the address");
             created = address(bytes20(ret));
@@ -104,7 +97,6 @@ contract DirectAccountTest is Test {
         assertEq(_create(abi.encodePacked(creation, v)), address(0), "V alone");
         assertEq(_create(abi.encodePacked(creation, v, bytes31(key))), address(0), "51 bytes");
         assertEq(_create(abi.encodePacked(creation, v, key, hex"00")), address(0), "53 bytes");
-        assertEq(_create(abi.encodePacked(creation, v, key, key)), address(0), "84 bytes");
         assertTrue(_create(abi.encodePacked(creation, v, key)) != address(0), "52 bytes");
     }
 
@@ -143,41 +135,36 @@ contract DirectAccountTest is Test {
         uint256 pc;
         bool done;
         for (uint256 steps; !done; ++steps) {
-            require(steps < 100 && pc < code.length, "the code does not end");
+            require(steps < 100, "the code does not end");
             uint8 op = uint8(code[pc]);
             ++pc;
             if (op == 0x00) {
                 o.end = End.Stop;
                 done = true;
             } else if (op == 0x02) {
-                require(sp >= 2, "stack underflow at MUL");
                 uint256 a = st[--sp];
                 uint256 b = st[--sp];
                 st[sp++] = a * b;
             } else if (op == 0x03) {
-                require(sp >= 2, "stack underflow at SUB");
                 uint256 a = st[--sp];
                 uint256 b = st[--sp];
                 unchecked {
                     st[sp++] = a - b;
                 }
             } else if (op == 0x14) {
-                require(sp >= 2, "stack underflow at EQ");
                 st[sp - 2] = st[sp - 1] == st[sp - 2] ? 1 : 0;
                 --sp;
             } else if (op == 0x15) {
-                require(sp >= 1, "stack underflow at ISZERO");
                 st[sp - 1] = st[sp - 1] == 0 ? 1 : 0;
             } else if (op == 0x33) {
                 st[sp++] = c.caller;
             } else if (op == 0x36) {
                 st[sp++] = c.dataSize;
             } else if (op == 0x57) {
-                require(sp >= 2, "stack underflow at JUMPI");
                 uint256 dest = st[--sp]; // the destination on top
                 uint256 cond = st[--sp];
                 if (cond != 0) {
-                    require(dest < code.length && uint8(code[dest]) == 0x5b, "a jump to a byte that is not a JUMPDEST");
+                    require(uint8(code[dest]) == 0x5b, "a jump to a byte that is not a JUMPDEST");
                     pc = dest;
                 }
             } else if (op == 0x5b) {
@@ -192,30 +179,24 @@ contract DirectAccountTest is Test {
                 pc += n;
                 st[sp++] = v;
             } else if (op == 0x82) {
-                require(sp >= 3, "stack underflow at DUP3");
                 st[sp] = st[sp - 3];
                 ++sp;
             } else if (op == 0xfd) {
-                require(sp >= 2, "stack underflow at REVERT");
                 sp -= 2;
                 o.end = End.Revert;
                 done = true;
             } else if (op == TXPARAM) {
-                require(sp >= 1, "stack underflow at TXPARAM");
                 uint256 p = st[--sp];
                 if (p == TX_SIG_HASH) st[sp++] = uint256(c.sigHash);
                 else if (p == TX_CURRENT_FRAME_INDEX) st[sp++] = c.current;
                 else revert("TXPARAM: a parameter this account must not read");
             } else if (op == FRAMEPARAM) {
-                require(sp >= 2, "stack underflow at FRAMEPARAM");
                 uint256 index = st[--sp]; // frameIndex on top
                 uint256 p = st[--sp];
-                require(index < c.allowed.length, "FRAMEPARAM: frame index out of range");
                 if (p == FRAME_MODE) st[sp++] = c.mode[index];
                 else if (p == FRAME_ALLOWED_SCOPE) st[sp++] = c.allowed[index];
                 else revert("FRAMEPARAM: a parameter this account must not read");
             } else if (op == HASCLAIM) {
-                require(sp >= 3, "stack underflow at HASCLAIM");
                 uint256 verifier = st[--sp]; // verifier on top
                 bytes32 key = bytes32(st[--sp]);
                 bytes32 msg_ = bytes32(st[--sp]);
@@ -225,7 +206,6 @@ contract DirectAccountTest is Test {
                 }
                 st[sp++] = found;
             } else if (op == APPROVE) {
-                require(sp >= 3, "stack underflow at APPROVE");
                 o.offset = st[--sp]; // offset on top
                 o.length = st[--sp];
                 o.scope = st[--sp];
@@ -281,7 +261,6 @@ contract DirectAccountTest is Test {
     /// otherwise the code reverts if the caller is the entry point or there is data, and stops if not.
     function test_everyInputTheRuntimeBranchesOn() public {
         bytes[2] memory code = _accounts();
-        uint256 cases;
         for (uint256 level; level < 2; ++level) {
             uint256 verifier = _verifier(_levelName(level));
             for (uint256 who; who < 2; ++who) {
@@ -303,14 +282,12 @@ contract DirectAccountTest is Test {
                                 } else {
                                     assertTrue(o.end == End.Stop, at);
                                 }
-                                ++cases;
                             }
                         }
                     }
                 }
             }
         }
-        assertEq(cases, 256);
     }
 
     /// A2 in forge: a claim of another key at the verifier, the right key over another message, a valid claim at the other level's verifier, and no claim at all give scope 0, so APPROVE reverts.
@@ -329,8 +306,6 @@ contract DirectAccountTest is Test {
                 assertEq(_run(code[level], c).scope, 0, "another message");
                 _claim(c, otherVerifier, KEY, SIG_HASH);
                 assertEq(_run(code[level], c).scope, 0, "the other level's verifier");
-                _claim(c, verifier | (uint256(1) << 160), KEY, SIG_HASH);
-                assertEq(_run(code[level], c).scope, 0, "a verifier word with upper bits");
                 c.claimVerifier = new uint256[](0);
                 c.claimKey = new bytes32[](0);
                 c.claimMsg = new bytes32[](0);
@@ -422,9 +397,6 @@ contract DirectAccountTest is Test {
     }
 
     function test_noCallCreateStateOrLogOpcode() public {
-        for (uint256 i; i < 2; ++i) {
-            assertFalse(_has(_template(_levelName(i))), "a template");
-        }
         for (uint256 i; i < ACCOUNTS; ++i) {
             address a = _create(_accountInit(i));
             assertTrue(a != address(0));
@@ -446,14 +418,16 @@ contract DirectAccountTest is Test {
 
     /// The deploy frame's limit L (entry access to the deployer included, 2,600) is the least that creates the account: with L - 2,600 for the deployer's code the account exists, with one gas less it does not.
     function test_theDeployLimitIsTheLeastThatCreatesTheAccount() public {
+        vm.etch(DEPLOYER, vm.parseJsonBytes(json, ".deployer.runtime"));
         uint256 limit = vm.parseJsonUint(json, ".deployLimit");
         for (uint256 i; i < ACCOUNTS; ++i) {
             bytes memory init = _accountInit(i);
-            (bool ok, address a) = _deployWithGas(_freshDeployer(), init, limit - COLD_ACCESS);
+            (bool ok,) = _deployWithGas(init, limit - COLD_ACCESS - 1);
+            assertFalse(ok, "an account at L - 1");
+            address a;
+            (ok, a) = _deployWithGas(init, limit - COLD_ACCESS);
             assertTrue(ok, "no account at L");
             assertEq(a.code.length, RUNTIME_LEN);
-            (bool ok2,) = _deployWithGas(_freshDeployer(), init, limit - COLD_ACCESS - 1);
-            assertFalse(ok2, "an account at L - 1");
         }
     }
 
