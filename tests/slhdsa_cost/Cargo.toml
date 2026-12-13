@@ -1,0 +1,23 @@
+[package]
+name = "slhdsa-cost-inputs"
+description = "Makes the inputs of the SLH-DSA cost measurement (tests/slhdsa_cost): signed from public seeds, with no random generator."
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+# Its own workspace with the zkVM program in guest/; measure.sh appends a [patch.crates-io] for sha2 to a copy and builds each crate's program from it.
+[workspace]
+members = ["guest"]
+[[bin]]
+name = "inputs"
+path = "inputs.rs"
+[dependencies]
+slh-dsa = { version = "=0.2.0", default-features = false }
+sha2 = { version = "=0.11.0", default-features = false }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"

@@ -1,0 +1,19 @@
+[package]
+name = "slhdsa-cost-guest"
+description = "A ZisK guest that runs one SLH-DSA-SHA2 check with fips205 or with slh-dsa, or the SHA-256 accelerator 1,000 times (tests/slhdsa_cost/measure.sh)."
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+# Build with one feature: fips205 (mode 0) or slh-dsa (mode 1). Each crate's sha2 is named here so that its version is pinned exactly, and measure.sh patches it.
+[features]
+fips205 = ["dep:fips205", "dep:sha2-010"]
+slh-dsa = ["dep:slh-dsa", "dep:sha2-011"]
+
+[dependencies]
+ziskos = "=1.4.0-alpha"
+fips205 = { version = "=0.5.0", default-features = false, features = ["slh-dsa-sha2-128s", "slh-dsa-sha2-192s", "slh-dsa-sha2-256s"], optional = true }
+sha2-010 = { package = "sha2", version = "=0.10.9", default-features = false, optional = true }
+slh-dsa = { version = "=0.2.0", default-features = false, optional = true }
+sha2-011 = { package = "sha2", version = "=0.11.0", default-features = false, optional = true }
