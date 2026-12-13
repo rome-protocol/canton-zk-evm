@@ -1,5 +1,5 @@
 {
-  "about": "The user account's deploy constants that shared/pq/frame.ts reads (the standard deployer, the deploy limit and, per level, the verifier, the initcode and the template hash), written by load/mixed/scripts/direct-account.mjs from the same computation as accounts/test/vectors/direct-account.json, which stays the independent check.",
+  "about": "The user account's deploy constants that shared/pq/frame.ts reads (the standard deployer, the deploy limit and, per level, the verifier, the initcode, the key offset and the template hash), written by load/mixed/scripts/direct-account.mjs from the same computation as accounts/test/vectors/direct-account.json, which stays the independent check.",
   "deployer": {
     "address": "0x4e59b44847b379578588920cA78FbF26c0B4956C",
     "salt": "0x0000000000000000000000000000000000000000000000000000000000000000"

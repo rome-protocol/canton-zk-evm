@@ -6,8 +6,7 @@ const level = ({ verifier, initcode, keyOffset, templateHash }: (typeof VECTORS.
 
 describe("the direct account's production file", () => {
   it("holds the vector file's deploy constants, byte for byte", () => {
-    const { about, ...rest } = TEMPLATE;
-    expect(about).toBeTypeOf("string");
+    const { about: _, ...rest } = TEMPLATE;
     expect(rest).toEqual({
       deployer: { address: VECTORS.deployer.address, salt: VECTORS.deployer.salt },
       deployLimit: VECTORS.deployLimit,

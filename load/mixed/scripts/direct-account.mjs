@@ -63,7 +63,7 @@ const template = (creation) => {
   const f = fields(creation);
   const levels = Object.fromEntries(Object.entries(f.levels).map(([name, { verifier, initcode, keyOffset, templateHash }]) => [name, { verifier, initcode, keyOffset, templateHash }]));
   return json({
-    about: "The user account's deploy constants that shared/pq/frame.ts reads (the standard deployer, the deploy limit and, per level, the verifier, the initcode and the template hash), written by load/mixed/scripts/direct-account.mjs from the same computation as accounts/test/vectors/direct-account.json, which stays the independent check.",
+    about: "The user account's deploy constants that shared/pq/frame.ts reads (the standard deployer, the deploy limit and, per level, the verifier, the initcode, the key offset and the template hash), written by load/mixed/scripts/direct-account.mjs from the same computation as accounts/test/vectors/direct-account.json, which stays the independent check.",
     deployer: { address: f.deployer.address, salt: f.deployer.salt }, deployLimit: f.deployLimit, levels,
   });
 };
@@ -74,6 +74,6 @@ const creation = JSON.parse(current).creation;
 const files = [[FILE, text(creation)], [TEMPLATE, template(creation)]];
 if (mode === "--write") for (const [file, content] of files) writeFileSync(file, content);
 else if (mode === "--check") {
-  for (const [file, content] of files) if (readFileSync(file, "utf8") !== content) throw new Error(`${file.pathname.split("/accounts/")[1]} is not what direct-account.mjs computes: run it with --write`);
+  for (const [file, content] of files) if (readFileSync(file, "utf8") !== content) throw new Error(`${file.pathname} is not what direct-account.mjs computes: run it with --write`);
   console.log("direct account vectors: PASS");
 } else throw new Error("usage: node scripts/direct-account.mjs --write | --check");
