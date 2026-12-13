@@ -183,6 +183,7 @@ describe("the Quantum Safe page: the status", () => {
   it("links the EntryPoint, the factory and the validator to their pages, and the bundler to its address", async () => {
     await open();
     const row = rowOf(await statusTable(), "Quantum accounts");
+    expect(row).toHaveTextContent("ML-DSA-65 or ML-DSA-87 signature");
     const links = within(row).getAllByRole("link").map((l) => l.getAttribute("href"));
     expect(links).toEqual([`/address/${ENTRY_POINT}`, `/address/${FACTORY}`, `/address/${VALIDATOR}`]);
     const bundler = within(rowOf(await statusTable(), "Public bundler")).getByRole("link");

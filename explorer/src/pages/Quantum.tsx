@@ -50,7 +50,7 @@ function Status({ d }: { d: QuantumOverview }) {
             </Row>
           ))}
           <Row name="Quantum accounts" yes>
-            ERC-4337 smart accounts that only an ML-DSA-65 key can move or change.
+            The account factory's ERC-4337 smart accounts, which only an ML-DSA-65 key can move or change, and the ML-DSA frame accounts, whose frame transactions are approved by an ML-DSA-65 or ML-DSA-87 signature.
             <div className="pq-links">
               <span>EntryPoint v0.9 <HashLink value={d.entryPoint} to={`/address/${d.entryPoint}`} /></span>
               <span>Account factory <HashLink value={d.factory} to={`/address/${d.factory}`} /></span>
