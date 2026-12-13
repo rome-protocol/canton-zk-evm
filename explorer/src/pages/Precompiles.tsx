@@ -57,12 +57,12 @@ export function PrecompilesList({ lead }: { lead: ReactNode }) {
       </div>
       {q.isError && !items ? <ErrorCard message={(q.error as Error).message} retrying /> : !items ? <LoadingCard>Reading the precompiles…</LoadingCard> : (
         <>
-          <p className="pq-lead">The node serves the standard Ethereum precompiles of the Osaka fork and, on top of them, ML-DSA-44 and ML-DSA-65, the post-quantum signature checks. {items.filter((p) => p.quantumSafe === true).length} of the {items.length} are quantum-safe.
-            {docs && <> <a href={docs} target="_blank" rel="noopener noreferrer">How quantum safety works <Icon name="out" size={13} /></a></>}</p>
+          <p className="pq-lead">The node serves the standard Ethereum precompiles of the Osaka fork and, on top of them, ML-DSA-44, ML-DSA-65 and ML-DSA-87, the post-quantum signature checks. {items.filter((p) => p.quantumSafe === true).length} of the {items.length} are post-quantum.
+            {docs && <> <a href={docs} target="_blank" rel="noopener noreferrer">How it works <Icon name="out" size={13} /></a></>}</p>
           <section className="card" aria-label="Precompiles">
             <CardHead as="h2" title="Served by the node" sub="in address order" info="Each one was called on the chain with a known answer. Gas is what a call costs on top of the transaction's own cost. A precompile marked to be disabled still answers today." />
             <div className="scroll"><table className="tbl pq-tbl" aria-label="Precompiles">
-              <thead><tr><th>Address</th><th>Name</th><th>What it does</th><th>Gas</th><th>Quantum-safe</th><th>Status</th></tr></thead>
+              <thead><tr><th>Address</th><th>Name</th><th>What it does</th><th>Gas</th><th>Post-quantum</th><th>Status</th></tr></thead>
               <tbody>{items.map((p) => <Row key={p.address} p={p} hit={p.address === hash} />)}</tbody>
             </table></div>
           </section>

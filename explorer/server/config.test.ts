@@ -553,7 +553,7 @@ describe("FAUCET_QUANTUM_AMOUNT", () => {
   it("stops the server, naming it, when there is no database or the Quantum Safe page is off, and starts with both", () => {
     expect(() => load({ FAUCET_QUANTUM_AMOUNT: "5" })).toThrow(ConfigError);
     expect(() => load({ FAUCET_QUANTUM_AMOUNT: "5" })).toThrow(/FAUCET_QUANTUM_AMOUNT.*database/);
-    expect(() => load({ ...withDb, FAUCET_QUANTUM_AMOUNT: "5", EXPLORER_QUANTUM: "0" })).toThrow(/FAUCET_QUANTUM_AMOUNT.*Quantum Safe/);
+    expect(() => load({ ...withDb, FAUCET_QUANTUM_AMOUNT: "5", EXPLORER_QUANTUM: "0" })).toThrow(/FAUCET_QUANTUM_AMOUNT.*Quantum accounts page/);
     expect(load({ ...withDb, FAUCET_QUANTUM_AMOUNT: "5" }).faucet.quantumAmountWei).toBe(5n * 10n ** 18n);
   });
 });

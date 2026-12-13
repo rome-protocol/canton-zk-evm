@@ -456,7 +456,7 @@ describe("step 3: send", () => {
     expect(d).toMatch(/Network fee up to\n0\.\d+ tROME/);
     expect(d).toMatch(/Ostia TestNet/);
     expect(d).toMatch(/Signature\nML-DSA-65\n/);
-    expect(d).toMatch(/quantum-safe ML-DSA-65 key/);
+    expect(d).toMatch(/with your ML-DSA-65 key/);
     expect(d).toMatch(/Reject sends nothing/);
     expect(d).toMatch(/signed by the Snap's ordinary gas key/);
   });

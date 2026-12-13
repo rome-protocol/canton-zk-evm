@@ -61,15 +61,15 @@ describe("the header", () => {
     fakeApi(route({ status: () => reply(status({ quantumSafe: true, swapUrl: "https://swap.ostia.testnet.romeprotocol.xyz/" })) }));
     renderApp("/faucet");
     const nav = within(screen.getByRole("navigation", { name: "Pages" }));
-    expect(await nav.findByRole("link", { name: "Quantum Safe" })).toHaveAttribute("href", "/quantum-safe");
-    expect(nav.getAllByRole("link").map((l) => l.textContent)).toEqual(["Home", "Blocks", "Transactions", "Contracts", "Tokens", "External calls", "Stats", "Quantum Safe", "Swap", "Bridge", "Faucet", "API"]);
+    expect(await nav.findByRole("link", { name: "Quantum" })).toHaveAttribute("href", "/quantum-safe");
+    expect(nav.getAllByRole("link").map((l) => l.textContent)).toEqual(["Home", "Blocks", "Transactions", "Contracts", "Tokens", "External calls", "Stats", "Quantum", "Swap", "Bridge", "Faucet", "API"]);
   });
 
   it("has no Precompiles or Addresses link of its own: they are views of the Contracts page; with the Quantum Safe link the header holds the ten pages and it", async () => {
     fakeApi(route({ status: () => reply(status({ quantumSafe: true })) }));
     renderApp("/blocks");
     const nav = within(screen.getByRole("navigation", { name: "Pages" }));
-    await nav.findByRole("link", { name: "Quantum Safe" });
+    await nav.findByRole("link", { name: "Quantum" });
     expect(nav.getAllByRole("link")).toHaveLength(11);
     expect(nav.queryByRole("link", { name: "Precompiles" })).toBeNull();
     expect(nav.queryByRole("link", { name: "Addresses" })).toBeNull();

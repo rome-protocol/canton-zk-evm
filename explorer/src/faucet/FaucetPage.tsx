@@ -303,10 +303,10 @@ export function FaucetPage({ client = DEFAULT_CLIENT, coin, chain, tip, pollMs =
             </section>
             {quantum && (
               <section className="fsec" aria-labelledby={quantumTitle}>
-                <h3 id={quantumTitle}>Quantum Safe account</h3>
-                <p className="small">A Quantum Safe account gets <b>{formatCoin(quantum.amount, coin.decimals)} {coin.symbol}</b>. Its claim is made on the Swap's Quantum Safe page, where the account's key is: the account signs the faucet's message there with its own post-quantum key.{quantum.url && <> <OutLink href={quantum.url}>Open the Quantum Safe page</OutLink></>}</p>
+                <h3 id={quantumTitle}>Quantum account</h3>
+                <p className="small">A quantum account gets <b>{formatCoin(quantum.amount, coin.decimals)} {coin.symbol}</b>. Its claim is made on the Swap's Quantum accounts page, where the account's key is: the account signs the faucet's message there with its own post-quantum key.{quantum.url && <> <OutLink href={quantum.url}>Open the Quantum accounts page</OutLink></>}</p>
                 <p className="small muted">The account must be made already. Its first send makes it, so fund that first send with coins from a regular wallet.</p>
-                {toQuantum !== null && <p className="small muted">At today's fees a transfer to a Quantum Safe account costs about {toQuantum}.</p>}
+                {toQuantum !== null && <p className="small muted">At today's fees a transfer to a quantum account costs about {toQuantum}.</p>}
               </section>
             )}
           </>
@@ -333,7 +333,7 @@ export function FaucetPage({ client = DEFAULT_CLIENT, coin, chain, tip, pollMs =
           {info.maxPerHour ? <li><Icon name="people" /><span>At most <b>{formatCount(info.maxPerHour)} requests an hour</b> for everyone together. When that is reached, the page says when to try again.</span></li> : null}
           <li><Icon name="cube" /><span>Requests are sent in order{info.batch ? <>, up to {formatCount(info.batch)} in one block</> : ""}. A burst waits for the blocks after. The coins count only when the block holding them is final on Canton, and this page says when.</span></li>
           {(() => { const b = builderOf(info); return b ? <li><Icon name="people" /><span>With your wallet connected and a GitHub sign-in, an account at least <b>{b.minAccountAgeDays ?? 0} days old</b> gets <b>{formatCoin(b.amount, coin.decimals)} {coin.symbol}</b> once every {formatDays(b.perAccountSeconds ?? 0)}, for each account and for each address{b.maxPerDay ? <>, and at most {formatCount(b.maxPerDay)} a day for everyone together</> : null}. Only the account's age is checked, and the account is kept as a hash, never by name.</span></li> : null; })()}
-          {info.quantum?.on && <li><Icon name="shield" /><span>A Quantum Safe account gets <b>{formatCoin(info.quantum.amount, coin.decimals)} {coin.symbol}</b> instead, once it is made (its first send makes it), and claims on the Swap's Quantum Safe page. The other limits are the same.</span></li>}
+          {info.quantum?.on && <li><Icon name="shield" /><span>A quantum account gets <b>{formatCoin(info.quantum.amount, coin.decimals)} {coin.symbol}</b> instead, once it is made (its first send makes it), and claims on the Swap's Quantum accounts page. The other limits are the same.</span></li>}
           <li><Icon name="shield" /><span>Your wallet signs a message that names the address, once for each request. It shows the address is yours, costs nothing and sends no transaction.</span></li>
           {info.captcha && <li><Icon name="shield" /><span>The human check keeps scripts from emptying the faucet.</span></li>}
         </ul>
