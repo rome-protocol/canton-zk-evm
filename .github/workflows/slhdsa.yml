@@ -1,0 +1,137 @@
+name: slhdsa
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: ["guest/slhdsa/**", ".github/workflows/slhdsa.yml", "rust-toolchain.toml", "PINS"]
+  push:
+    branches: [main]
+    paths: ["guest/slhdsa/**", ".github/workflows/slhdsa.yml", "rust-toolchain.toml", "PINS"]
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels the run of the one before it; runs of main, of a schedule and by hand are never cancelled (each has a group of its own).
+# Marking a draft ready does not cancel the run of the draft at the same head (it waits): a cancelled job would stay in the check rollup of that head.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: guest/slhdsa
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo clippy --locked --all-features --all-targets -- -D warnings
+      - name: Tests with no features (what the guest and the routing harness build)
+        run: cargo test --locked
+      - name: Tests with every feature (settings from the chain config, the vector tool)
+        run: cargo test --locked --all-features
+      - name: The crate's tree, on normal edges only (R10)
+        run: |
+          for features in "" "--features config"; do
+            # shellcheck disable=SC2086
+            found=$(cargo tree --locked -e normal -i getrandom $features 2>&1 || true)
+            case $found in *"did not match any packages"*) ;; *) echo "getrandom is in the tree ($features): $found"; exit 1 ;; esac
+          done
+          if cargo tree --locked -e normal,features | grep -E 'feature "(alloc|std)"'; then echo "an alloc or std feature is on in the no-feature tree"; exit 1; fi
+          direct=$(cargo tree --locked -e normal --depth 1 --features config --prefix none | tail -n +2 | awk '{print $1}' | sort | tr '\n' ' ')
+          [ "$direct" = "serde_json slh-dsa " ] || { echo "direct dependencies with config: $direct"; exit 1; }
+
+  # The vector file is made again from the fixed seed and must be byte for byte the committed one.
+  vectors:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: guest/slhdsa
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - name: Make vectors/slhdsa.json again and compare
+        run: |
+          cargo run --locked --release --features vectors --bin slhdsa-vectors > "$RUNNER_TEMP/slhdsa.json"
+          cmp "$RUNNER_TEMP/slhdsa.json" vectors/slhdsa.json
+      - name: The NIST test-data file is the one the README records
+        run: |
+          want=$(sed -n 's/^| tests\/data\/acvp-sigver.json | `\([0-9a-f]\{64\}\)` |.*/\1/p' README.md)
+          have=$(sha256sum tests/data/acvp-sigver.json | cut -d' ' -f1)
+          [ -n "$want" ] && [ "$want" = "$have" ] || { echo "README hash '$want', file '$have'"; exit 1; }
+      - name: Every direct dependency is pinned to one exact version, and serde_json to its range
+        run: |
+          [ "$(grep -cE '^(slh-dsa|fips205) *= *\{ *version = "=' Cargo.toml)" = 3 ]
+          if grep -E '^(slh-dsa|fips205) *=' Cargo.toml | grep -v 'version = "='; then exit 1; fi
+          # serde_json is a range so that the node's lock can hold a fixed release while the guest's locks keep theirs (README, "Pins").
+          [ "$(grep -cE '^serde_json *= *\{ *version = ">=1\.0\.154, <2"' Cargo.toml)" = 2 ]
+          if grep -E '^serde_json *=' Cargo.toml | grep -v 'version = ">=1.0.154, <2"'; then exit 1; fi
+
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - run: shellcheck guest/slhdsa/tests/data/acvp-fetch.sh guest/slhdsa/fuzz/seed.sh
+
+  # The fuzz target of `run` (guest/slhdsa/fuzz), bounded: the vectors as seeds, 4 workers for 300 seconds, debug assertions on. A crash, a timeout or an out-of-memory fails the job and
+  # the crash files are kept. This is evidence of the run, not a proof, as the README says; the long runs are by hand.
+  fuzz:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: guest/slhdsa
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - name: The nightly toolchain and cargo-fuzz, at the versions the README records
+        run: |
+          rustup toolchain install nightly-2026-11-25 --profile minimal
+          cargo install cargo-fuzz --locked --version 0.13.2
+      - name: Seed corpus
+        run: fuzz/seed.sh "$RUNNER_TEMP/corpus"
+      - name: Fuzz verify for 300 seconds on 4 workers
+        run: cargo +nightly-2026-11-25 fuzz run verify --debug-assertions "$RUNNER_TEMP/corpus" -- -max_total_time=300 -max_len=32768 -jobs=4 -workers=4
+      - name: Keep the crash files, if any
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: slhdsa-fuzz-crashes
+          path: guest/slhdsa/fuzz/artifacts
+          if-no-files-found: ignore
+
+  # The rules of the crate's spec (R0 to R5, R7 and R8), each proof its own step so that one that does not finish names itself. Not on drafts, like the fuzz job. Kani is the version of PINS; `run`'s own code is proved,
+  # with slh-dsa's call stubbed (README, "Proofs").
+  kani:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: guest/slhdsa
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - name: Kani, at the version of PINS
+        run: |
+          version=$(sed -n 's/^KANI_VERSION=//p' ../../PINS)
+          cargo install kani-verifier --locked --version "$version"
+          cargo kani setup
+      - name: R0, an unknown address
+        run: timeout 600 cargo kani --lib -Z stubbing --harness r0_unknown_address
+      - name: R1, the sizes
+        run: timeout 600 cargo kani --lib -Z stubbing --harness r1_sizes
+      - name: R2, the gas is the u128 formula
+        run: timeout 600 cargo kani --lib -Z stubbing --harness r2_gas_is_the_u128_formula
+      - name: R3, out of gas runs no check
+        run: timeout 600 cargo kani --lib -Z stubbing --harness r3_out_of_gas_runs_no_check
+      - name: R4, the answer is a word and the gas is the gas
+        run: timeout 600 cargo kani --lib -Z stubbing --harness r4_the_answer_is_a_word_and_the_gas_is_gas
+      - name: R5, a short input is word 0 with no check
+        run: timeout 600 cargo kani --lib -Z stubbing --harness r5_a_short_input_is_word_0_with_no_check
+      - name: R7, run never panics
+        run: timeout 600 cargo kani --lib -Z stubbing --harness r7_run_never_panics
+      - name: R8, serves
+        run: timeout 600 cargo kani --lib -Z stubbing --harness r8_serves
+      - name: R8, run never reads the time
+        run: timeout 600 cargo kani --lib -Z stubbing --harness r8_run_never_reads_the_time

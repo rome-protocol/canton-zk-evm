@@ -1,0 +1,41 @@
+[package]
+name = "ostia-slhdsa"
+description = "The SLH-DSA-SHA2 precompile rules (input, gas, check, activation) that the node and the guest must agree on."
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+# Its own workspace, like guest/mldsa, so that it builds and tests on its own, without the guest's
+# dependencies. The node build and the guest use it as a path dependency.
+[workspace]
+
+[features]
+# Reads the settings from the chain config of a genesis file (needs an allocator).
+config = ["dep:serde_json"]
+# The tool that writes vectors/slhdsa.json (needs std). It signs with fips205, which then needs its default-rng for try_sign.
+vectors = ["dep:fips205", "fips205/default-rng"]
+
+[dependencies]
+# The check. It has no per-set features: its twelve sets compile and three are used.
+slh-dsa = { version = "=0.2.0", default-features = false }
+# A range, not an exact pin: each lock holds one exact serde_json (as ostia-mldsa).
+serde_json = { version = ">=1.0.154, <2", default-features = false, features = ["alloc"], optional = true }
+# The vector tool's signer; in neither engine's build.
+fips205 = { version = "=0.5.0", default-features = false, features = ["slh-dsa-sha2-128s", "slh-dsa-sha2-192s", "slh-dsa-sha2-256s"], optional = true }
+
+[dev-dependencies]
+fips205 = { version = "=0.5.0", default-features = false, features = ["slh-dsa-sha2-128s", "slh-dsa-sha2-192s", "slh-dsa-sha2-256s"] }
+serde_json = { version = ">=1.0.154, <2", features = ["std"] }
+
+[[bin]]
+name = "slhdsa-vectors"
+path = "src/bin/slhdsa-vectors.rs"
+required-features = ["vectors"]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+
+# The tests do real hash-tree arithmetic; unoptimised it is slow.
+[profile.test]
+opt-level = 3
