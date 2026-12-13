@@ -1114,7 +1114,7 @@ fn a_block_diff_selects_which_transactions_are_compared() {
     let run = |changed: &[Address], sweep: Sweep, checked: u64| {
         let changed: std::collections::HashSet<Address> = changed.iter().copied().collect();
         let mut tracking = Tracking::default();
-        tracking.insert(tx.tx_hash(), Tracked { checked, ..Tracked::of(&admission, NUMBER) });
+        tracking.insert(tx.tx_hash(), Tracked { checked, swept: true, ..Tracked::of(&admission, NUMBER) });
         w.reads.set(0);
         let report = revalidate(std::slice::from_ref(&tx), &mut tracking, sweep, &Env { changed: Some(&changed), ..next_head(&w, &sim) });
         (report.removed.len(), w.reads.get())
@@ -1123,6 +1123,54 @@ fn a_block_diff_selects_which_transactions_are_compared() {
     assert_eq!(run(&[SENDER], AFTER_LAST_SWEEP, NUMBER), (1, 2), "the sender is in the diff: compared, and removed");
     assert_eq!(run(&[OTHER], Sweep { full: true, previous: Some(NUMBER) }, NUMBER), (1, 2), "a gap: the diff does not cover it");
     assert_eq!(run(&[OTHER], AFTER_LAST_SWEEP, NUMBER + 1), (1, 2), "checked at another head than the last sweep's: compared");
+}
+
+#[test]
+fn a_record_an_admission_made_is_compared_at_the_next_sweep_whatever_the_block_diff_says() {
+    let tx = signed_tx(vec![self_verify(), call(APP, 100_000)]);
+    let mut w = world();
+    let sim = Sim::approves();
+    let admission = admit(&tx, &env(&w, &sim, &[])).expect("admitted");
+    assert!(!Tracked::of(&admission, NUMBER).swept, "an admission's record was not read by a sweep");
+    // The head the admission read is not the parent of the head the sweep runs at: the sender's nonce moved.
+    w.accounts.insert(SENDER, contract(nz(2), 10u128.pow(18)));
+    let changed: std::collections::HashSet<Address> = [OTHER].into_iter().collect();
+    let mut tracking = Tracking::default();
+    tracking.insert(tx.tx_hash(), Tracked::of(&admission, NUMBER));
+    w.reads.set(0);
+    let report = revalidate(std::slice::from_ref(&tx), &mut tracking, AFTER_LAST_SWEEP, &Env { changed: Some(&changed), ..next_head(&w, &sim) });
+    assert_eq!((report.removed.len(), w.reads.get()), (1, 2), "compared, not kept unread, though its sender and payer are outside the diff");
+    // A record a sweep read is the head's parent's: the next sweep may keep it unread.
+    w.accounts.insert(SENDER, contract(nz(1), 10u128.pow(18)));
+    tracking.insert(tx.tx_hash(), Tracked::of(&admission, NUMBER));
+    let report = revalidate(std::slice::from_ref(&tx), &mut tracking, AFTER_LAST_SWEEP, &Env { changed: Some(&changed), ..next_head(&w, &sim) });
+    assert_eq!(report.removed.len(), 0);
+    assert!(tracking.get(&tx.tx_hash()).unwrap().swept, "the sweep read it");
+    w.reads.set(0);
+    let report = revalidate(std::slice::from_ref(&tx), &mut tracking, Sweep { full: false, previous: Some(NUMBER + 1) }, &Env { changed: Some(&changed), head: Head { number: NUMBER + 2, ..head() }, ..next_head(&w, &sim) });
+    assert_eq!((report.removed.len(), w.reads.get()), (0, 0), "read by the last sweep, outside the diff: kept unread");
+}
+
+#[test]
+fn a_block_diff_with_only_the_sponsor_in_it_compares_a_sponsored_transaction() {
+    let mut w = world();
+    w.accounts.insert(SPONSOR, contract(nz(1), 10u128.pow(18)));
+    let sim = Sim::approves();
+    let tx = sponsored_send(SENDER, nz(1));
+    let admission = admit(&tx, &env(&w, &sim, &[])).expect("admitted");
+    assert_eq!(admission.prefix.payer, SPONSOR);
+    // The sponsor lost its code, which a compare finds.
+    w.accounts.insert(SPONSOR, AccountView { nonce: 1, balance: U256::from(10u128.pow(18)), has_code: false, code_hash: None });
+    let run = |changed: &[Address]| {
+        let changed: std::collections::HashSet<Address> = changed.iter().copied().collect();
+        let mut tracking = Tracking::default();
+        tracking.insert(tx.tx_hash(), Tracked { swept: true, ..Tracked::of(&admission, NUMBER) });
+        w.reads.set(0);
+        let report = revalidate(std::slice::from_ref(&tx), &mut tracking, AFTER_LAST_SWEEP, &Env { changed: Some(&changed), ..next_head(&w, &sim) });
+        (report.removed.len(), w.reads.get() > 0)
+    };
+    assert_eq!(run(&[OTHER]), (0, false), "the block left the sender and the sponsor alone: kept, nothing read");
+    assert_eq!(run(&[SPONSOR]), (1, true), "only the sponsor is in the diff: compared, and removed");
 }
 
 // ---- a sweep applies at the head it ran at (rule 3) ----
@@ -1152,6 +1200,19 @@ fn a_sweep_result_at_another_head_is_dropped() {
     assert!(guard.apply_sweep(&head, head.hash(), swept, &[hash]));
     assert_eq!(guard.tracking().get(&hash).unwrap().checked, NUMBER + 1);
     assert!(guard.newer_sweep_than(NUMBER));
+}
+
+#[test]
+fn a_sweep_that_removed_a_transaction_it_looked_at_leaves_no_record_of_it() {
+    let book = FrameBook::default();
+    let (tx, _) = recorded(&book, &world());
+    let hash = tx.tx_hash();
+    let head = sealed(NUMBER + 1, 0x11, 0x10);
+    let mut guard = book.lock();
+    assert!(guard.tracking().get(&hash).is_some());
+    // The sweep looked at it and removed it from its copy.
+    assert!(guard.apply_sweep(&head, head.hash(), Tracking::default(), &[hash]));
+    assert!(guard.tracking().get(&hash).is_none());
 }
 
 #[test]

@@ -577,6 +577,9 @@ pub struct Tracked {
     pub deps: Deps,
     /// The number of the last head at which the transaction was checked or found unchanged.
     pub checked: u64,
+    /// Whether a sweep set `checked`, so that what the transaction read is the state of that head. An admission's record leaves it unset: the head it read may not be the one a
+    /// sweep applied at that number.
+    pub swept: bool,
 }
 
 impl Tracked {
@@ -588,6 +591,7 @@ impl Tracked {
             expiry: admission.prefix.expiry,
             deps: admission.deps.clone(),
             checked: head,
+            swept: false,
         }
     }
 }
@@ -650,7 +654,7 @@ pub struct Revalidation {
 /// set is the one in force, and it was seen by the last sweep. Any other is admitted again against the head's state and the ones kept before it, so that when a payer's balance
 /// fell, the oldest transactions stay and the later ones that it can no longer cover go; its claims are not verified again under the rule set they were verified under. A gap or a
 /// reorganization changes nothing here: what the transactions read is compared with the head's state, whichever head came before. When the head is the child of the last swept
-/// one and `env.changed` holds the accounts its block changed, a transaction last checked at that parent whose sender and payer are not among them is not even compared.
+/// one and `env.changed` holds the accounts its block changed, a transaction that the sweep at that parent read (see [`Tracked::swept`]) whose sender and payer are not among them is not even compared.
 /// A transaction whose check could not run (the state or the simulation failed) stays. A rise of the base fee removes none: reth holds such a
 /// transaction in its base-fee subpool until the fee falls.
 pub fn revalidate<S: StateView, M: Simulator>(txs: &[FrameTransaction], tracking: &mut Tracking, sweep: Sweep, env: &Env<'_, S, M>) -> Revalidation {
@@ -672,7 +676,7 @@ pub fn revalidate<S: StateView, M: Simulator>(txs: &[FrameTransaction], tracking
                 tracking.remove(&hash);
                 continue;
             }
-            // The block's own changes leave out the sender and the payer, and the last sweep confirmed what the check read at its parent: nothing to read.
+            // The block's own changes leave out the sender and the payer, and the last sweep read the state of its head, the parent of this one: nothing to read.
             let outside = !sweep.full
                 && sweep.previous == Some(tracked.checked)
                 && env.changed.is_some_and(|changed| !changed.contains(&tx.sender()) && !changed.contains(&tracked.payer));
