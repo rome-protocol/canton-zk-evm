@@ -53,13 +53,6 @@ impl Level {
             Level::L87 => Box::new(Key87(ml_dsa_87::generate_key_pair(seed))),
         }
     }
-    fn other(self) -> Level {
-        if self == Level::L65 { Level::L87 } else { Level::L65 }
-    }
-    /// The level's template: the runtime with its key field zeroed.
-    fn template(self) -> Vec<u8> {
-        bytes(&FILE["levels"][self.name()]["template"])
-    }
 }
 
 /// An address vector of the file: a seed at a level, its key, its init code and the address the standard deployer gives it.
@@ -95,7 +88,7 @@ impl Vector {
     /// The code the account has once created: its level's template with the key hash in its field.
     fn runtime(&self) -> Vec<u8> {
         let at = FILE["levels"][self.level.name()]["keyOffset"].as_u64().unwrap() as usize;
-        let mut code = self.level.template();
+        let mut code = bytes(&FILE["levels"][self.level.name()]["template"]);
         code[at..at + 32].copy_from_slice(&self.key_hash);
         code
     }
@@ -113,32 +106,17 @@ fn deployer() -> Address {
     Address::from_slice(&bytes(&FILE["deployer"]["address"]))
 }
 
-fn transfer_gas() -> u64 {
-    FILE["transferGas"].as_u64().unwrap()
-}
-
 fn deploy_limit() -> u64 {
     FILE["deployLimit"].as_u64().unwrap()
 }
 
-/// The world around an account: the standard deployer, the coinbase, the recipient of a send's value, the app contract of the control tests.
-fn around() -> Vec<(Address, AccountInfo)> {
-    vec![(deployer(), code_account(&bytes(&FILE["deployer"]["runtime"]), 0, nz(1))), (COINBASE, eoa(0)), (RECIPIENT, eoa(0)), (APP, code_account(STORE, 0, nz(1)))]
-}
-
+/// `accounts` and the world around them: the standard deployer, the coinbase, the recipient of a send's value, the app contract of the control tests.
 fn world(mut accounts: Vec<(Address, AccountInfo)>) -> Vec<(Address, AccountInfo)> {
-    accounts.extend(around());
+    accounts.extend([(deployer(), code_account(&bytes(&FILE["deployer"]["runtime"]), 0, nz(1))), (COINBASE, eoa(0)), (RECIPIENT, eoa(0)), (APP, code_account(STORE, 0, nz(1)))]);
     accounts
 }
 
 // ---- the transactions ----
-
-/// The deploy frame: a DEFAULT frame to the standard deployer with the salt (32 zero bytes) and the account's init code.
-fn deploy_frame(v: &Vector, limit: u64) -> F {
-    let mut data = vec![0u8; 32];
-    data.extend_from_slice(&v.init);
-    f(Mode::Default, 0, Some(deployer()), limit, &data)
-}
 
 fn pay_out() -> F {
     call(RECIPIENT, 100_000).value(VALUE)
@@ -151,7 +129,10 @@ fn send(v: &Vector, nonce: u64) -> Vec<u8> {
 
 /// The first send: the proof frame, the deploy frame with `limit`, a VERIFY frame and a SENDER frame with value, at nonce 0.
 fn first_send(v: &Vector, limit: u64) -> Vec<u8> {
-    signed_from(v.address, &*v.key(), vec![deploy_frame(v, limit), verify(), pay_out()], nz(0), MAX_FEE, |_, sig| sig)
+    // The deploy frame: a DEFAULT frame to the standard deployer with the salt (32 zero bytes) and the account's init code.
+    let mut data = vec![0u8; 32];
+    data.extend_from_slice(&v.init);
+    signed_from(v.address, &*v.key(), vec![f(Mode::Default, 0, Some(deployer()), limit, &data), verify(), pay_out()], nz(0), MAX_FEE, |_, sig| sig)
 }
 
 /// One proof frame of a transaction: the claim of `key` over `msg`, or over the transaction's own signature hash when `msg` is none. The proof holds either way.
@@ -296,7 +277,7 @@ fn a2_a_claim_that_is_not_the_accounts_own_over_this_transaction_approves_nothin
         let cases: Vec<(&str, Vec<u8>)> = vec![
             ("a valid claim of another key at the verifier", signed_from(v.address, &*seed_2.key(), rest(), nz(1), MAX_FEE, |_, sig| sig)),
             ("the right key over another message", proofs_tx(v.address, &[Proof { key: &*v.key(), msg: Some(other_message) }], rest(), nz(1))),
-            ("a valid claim at the other level's verifier", signed_from(v.address, &*level.other().key(v.seed), rest(), nz(1), MAX_FEE, |_, sig| sig)),
+            ("a valid claim at the other level's verifier", signed_from(v.address, &*(if level == Level::L65 { Level::L87 } else { Level::L65 }).key(v.seed), rest(), nz(1), MAX_FEE, |_, sig| sig)),
             ("no proof frame", encode_from(v.address, &rest(), nz(1), MAX_FEE)),
         ];
         for (name, raw) in cases {
@@ -350,7 +331,7 @@ fn a4_a_sender_frame_of_its_own_transaction_to_the_account_stops_with_no_data_an
 
 #[test]
 fn a5_a_type_2_transfer_succeeds_at_the_gas_of_the_path_and_fails_below_it() {
-    let g = transfer_gas();
+    let g = FILE["transferGas"].as_u64().unwrap();
     let from = Address::new([0x99; 20]);
     let v = &vectors()[0];
     let transfer = |gas: u64| {

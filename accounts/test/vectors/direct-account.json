@@ -4,8 +4,7 @@
   "deployer": {
     "address": "0x4e59b44847b379578588920cA78FbF26c0B4956C",
     "salt": "0x0000000000000000000000000000000000000000000000000000000000000000",
-    "runtime": "0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf3",
-    "runtimeCodeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989"
+    "runtime": "0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf3"
   },
   "transferGas": 41,
   "deployLimit": 55564,

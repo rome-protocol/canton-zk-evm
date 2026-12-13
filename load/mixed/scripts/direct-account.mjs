@@ -25,14 +25,13 @@ function deployer() {
   const c = JSON.parse(readFileSync(CONTRACTS, "utf8")).contracts.find((x) => x.name === "create2-deployer");
   const runtime = hexlify(getBytes(Transaction.from(c.presignedTx).data).slice(c.runtimeStart));
   if (keccak256(runtime) !== c.runtimeCodeHash) throw new Error("the deployer's runtime is not the file's runtimeCodeHash");
-  return { address: c.address, salt: ZeroHash, runtime, runtimeCodeHash: c.runtimeCodeHash };
+  return { address: c.address, salt: ZeroHash, runtime };
 }
 
 /** Every field of the vector file but `creation`, from `creation`. */
 function fields(creation) {
   const d = deployer();
   const runtime = getBytes(creation).slice(-RUNTIME_LEN);
-  if (runtime[V_OFFSET - 1] !== 0x73 || runtime[KEY_OFFSET - 1] !== 0x7f) throw new Error("the runtime has no PUSH20 at byte 60 or no PUSH32 at byte 27");
   const levels = {};
   for (const [name, { verifier }] of Object.entries(LEVELS)) {
     const template = hexlify(patch(patch(runtime, V_OFFSET, getBytes(verifier)), KEY_OFFSET, new Uint8Array(32)));

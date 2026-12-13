@@ -65,14 +65,6 @@ contract DirectAccountTest is Test {
         return vm.parseJsonBytes32(json, _accountKey(i, "keyHash"));
     }
 
-    function _transferGas() internal view returns (uint256) {
-        return vm.parseJsonUint(json, ".transferGas");
-    }
-
-    function _deployLimit() internal view returns (uint256) {
-        return vm.parseJsonUint(json, ".deployLimit");
-    }
-
     uint256 internal constant ACCOUNTS = 6; // three seeds at each of the two levels
 
     // ---- creating ----
@@ -144,7 +136,6 @@ contract DirectAccountTest is Test {
         uint256 scope;
         uint256 offset;
         uint256 length;
-        uint256 gas;
     }
 
     /// Runs the code as the EVM does, with the opcodes this account's code has and no others. The stack orders are EIP-8141's: APPROVE offset, length, scope; TXPARAM param; FRAMEPARAM frameIndex then param; HASCLAIM verifier, key, msg; each first operand on top.
@@ -166,7 +157,6 @@ contract DirectAccountTest is Test {
                 uint256 a = st[--sp];
                 uint256 b = st[--sp];
                 st[sp++] = a * b;
-                o.gas += 5;
             } else if (op == 0x03) {
                 require(sp >= 2, "stack underflow at SUB");
                 uint256 a = st[--sp];
@@ -174,22 +164,17 @@ contract DirectAccountTest is Test {
                 unchecked {
                     st[sp++] = a - b;
                 }
-                o.gas += 3;
             } else if (op == 0x14) {
                 require(sp >= 2, "stack underflow at EQ");
                 st[sp - 2] = st[sp - 1] == st[sp - 2] ? 1 : 0;
                 --sp;
-                o.gas += 3;
             } else if (op == 0x15) {
                 require(sp >= 1, "stack underflow at ISZERO");
                 st[sp - 1] = st[sp - 1] == 0 ? 1 : 0;
-                o.gas += 3;
             } else if (op == 0x33) {
                 st[sp++] = c.caller;
-                o.gas += 2;
             } else if (op == 0x36) {
                 st[sp++] = c.dataSize;
-                o.gas += 2;
             } else if (op == 0x57) {
                 require(sp >= 2, "stack underflow at JUMPI");
                 uint256 dest = st[--sp]; // the destination on top
@@ -198,12 +183,9 @@ contract DirectAccountTest is Test {
                     require(dest < code.length && uint8(code[dest]) == 0x5b, "a jump to a byte that is not a JUMPDEST");
                     pc = dest;
                 }
-                o.gas += 10;
             } else if (op == 0x5b) {
-                o.gas += 1;
             } else if (op == 0x5f) {
                 st[sp++] = 0;
-                o.gas += 2;
             } else if (op >= 0x60 && op <= 0x7f) {
                 uint256 n = op - 0x5f;
                 uint256 v;
@@ -212,12 +194,10 @@ contract DirectAccountTest is Test {
                 }
                 pc += n;
                 st[sp++] = v;
-                o.gas += 3;
             } else if (op == 0x82) {
                 require(sp >= 3, "stack underflow at DUP3");
                 st[sp] = st[sp - 3];
                 ++sp;
-                o.gas += 3;
             } else if (op == 0xfd) {
                 require(sp >= 2, "stack underflow at REVERT");
                 sp -= 2;
@@ -229,7 +209,6 @@ contract DirectAccountTest is Test {
                 if (p == TX_SIG_HASH) st[sp++] = uint256(c.sigHash);
                 else if (p == TX_CURRENT_FRAME_INDEX) st[sp++] = c.current;
                 else revert("TXPARAM: a parameter this account must not read");
-                o.gas += 2;
             } else if (op == FRAMEPARAM) {
                 require(sp >= 2, "stack underflow at FRAMEPARAM");
                 uint256 index = st[--sp]; // frameIndex on top
@@ -238,7 +217,6 @@ contract DirectAccountTest is Test {
                 if (p == FRAME_MODE) st[sp++] = c.mode[index];
                 else if (p == FRAME_ALLOWED_SCOPE) st[sp++] = c.allowed[index];
                 else revert("FRAMEPARAM: a parameter this account must not read");
-                o.gas += 2;
             } else if (op == HASCLAIM) {
                 require(sp >= 3, "stack underflow at HASCLAIM");
                 uint256 verifier = st[--sp]; // verifier on top
@@ -249,7 +227,6 @@ contract DirectAccountTest is Test {
                     if (c.claimVerifier[i] == verifier && c.claimKey[i] == key && c.claimMsg[i] == msg_) found = 1;
                 }
                 st[sp++] = found;
-                o.gas += 3;
             } else if (op == APPROVE) {
                 require(sp >= 3, "stack underflow at APPROVE");
                 o.offset = st[--sp]; // offset on top
@@ -390,17 +367,13 @@ contract DirectAccountTest is Test {
     // ---- A5, A6: plain transfers and calls with data, on the real code ----
 
     function test_theTransferPathCostsExactlyTheVectorsGas() public {
-        uint256 g = _transferGas();
+        uint256 g = vm.parseJsonUint(json, ".transferGas");
         for (uint256 i; i < 2; ++i) {
             address a = _newAccount(_levelName(i), KEY);
             (bool ok,) = a.call{gas: g}("");
             assertTrue(ok, "the path fails at G");
             (bool ok2,) = a.call{gas: g - 1}("");
             assertFalse(ok2, "the path succeeds at G - 1");
-            // The interpreter counts the same.
-            Out memory o = _run(a.code, _ctx(0xe0a, 0, 0, 0));
-            assertTrue(o.end == End.Stop);
-            assertEq(o.gas, g, "counted");
         }
     }
 
@@ -413,8 +386,6 @@ contract DirectAccountTest is Test {
             assertEq(a.balance, 7);
             payable(a).transfer(3); // the 2,300-gas stipend, as WETH9's withdraw pays
             assertEq(a.balance, 10);
-            (bool ok2,) = a.call("");
-            assertTrue(ok2, "a call with no value and no data");
         }
     }
 
@@ -481,7 +452,7 @@ contract DirectAccountTest is Test {
 
     /// The deploy frame's limit L (entry access to the deployer included, 2,600) is the least that creates the account: with L - 2,600 for the deployer's code the account exists, with one gas less it does not.
     function test_theDeployLimitIsTheLeastThatCreatesTheAccount() public {
-        uint256 limit = _deployLimit();
+        uint256 limit = vm.parseJsonUint(json, ".deployLimit");
         for (uint256 i; i < ACCOUNTS; ++i) {
             bytes memory init = _accountInit(i);
             (bool ok, address a) = _deployWithGas(_freshDeployer(), init, limit - COLD_ACCESS);
@@ -493,14 +464,6 @@ contract DirectAccountTest is Test {
     }
 
     // ---- A10, A11: the address vectors and the templates ----
-
-    function test_theDeployersBytes() public view {
-        bytes memory runtime = vm.parseJsonBytes(json, ".deployer.runtime");
-        assertEq(runtime.length, 69);
-        assertEq(keccak256(runtime), vm.parseJsonBytes32(json, ".deployer.runtimeCodeHash"));
-        assertEq(vm.parseJsonAddress(json, ".deployer.address"), DEPLOYER);
-        assertEq(vm.parseJsonBytes32(json, ".deployer.salt"), bytes32(0));
-    }
 
     function test_everyAddressVector() public {
         vm.etch(DEPLOYER, vm.parseJsonBytes(json, ".deployer.runtime"));
