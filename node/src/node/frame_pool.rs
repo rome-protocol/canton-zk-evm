@@ -423,6 +423,7 @@ pub fn admit<S: StateView, M: Simulator>(tx: &FrameTransaction, env: &Env<'_, S,
 struct Through {
     anchors: Anchors,
     prefix: Prefix,
+    rule_rev: u32,
     claim_checks: usize,
     /// The transaction this one replaces.
     skip: Option<B256>,
@@ -476,7 +477,7 @@ fn through_nonce<S: StateView, M: Simulator>(tx: &FrameTransaction, env: &Env<'_
     if tx.nonce() != sender_account.nonce {
         return Err(Refusal::Nonce { have: tx.nonce(), want: sender_account.nonce }.into());
     }
-    Ok(Through { anchors, prefix, claim_checks, skip: replaced.map(|p| p.hash), sender_account })
+    Ok(Through { anchors, prefix, rule_rev: rules.entry.rev, claim_checks, skip: replaced.map(|p| p.hash), sender_account })
 }
 
 /// The checks of [`admit`] up to the sender's nonce, on a head and a view of the pool that may be older than the ones the admission will take: a transaction that fails one is
@@ -488,7 +489,7 @@ pub fn precheck<S: StateView, M: Simulator>(tx: &FrameTransaction, env: &Env<'_,
 
 fn admit_at<S: StateView, M: Simulator>(tx: &FrameTransaction, env: &Env<'_, S, M>, stage: Stage) -> Result<Admission, AdmitError<S::Error>> {
     let state = env.state;
-    let Through { anchors, prefix, claim_checks, skip, sender_account } = through_nonce(tx, env, stage)?;
+    let Through { anchors, prefix, rule_rev, claim_checks, skip, sender_account } = through_nonce(tx, env, stage)?;
     let (sender, hash, max_fee) = (tx.sender(), tx.tx_hash(), tx.max_fee());
     let deploys = prefix.deploy_frame.is_some();
     if !deploys && !sender_account.has_code {
@@ -558,7 +559,7 @@ fn admit_at<S: StateView, M: Simulator>(tx: &FrameTransaction, env: &Env<'_, S, 
         prefix,
         anchors,
         deps: Deps { sender: sender_account, payer: payer_account, storage },
-        rule_rev: rules.entry.rev,
+        rule_rev,
         claim_checks,
     })
 }
