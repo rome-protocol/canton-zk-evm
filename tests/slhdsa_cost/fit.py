@@ -31,14 +31,17 @@ def base(a, b, mx):  # C6a
 def per_word(units):  # C6b
     return max(6, ceil(F(units) / UPG))
 
-def gas_g(base128, pw):  # C6c: P3 V6 for 0x7715 (key 32 bytes, signature 7,856, message word 32), up to a multiple of 100
-    return ceil(F(base128 + pw * 1 + 30 + 6 * 1, 100)) * 100
+def gas_floor(base128, pw):  # C6c: P3 V6 for 0x7715 (key 32 bytes, signature 7,856, message word 32)
+    return base128 + pw * 1 + 30 + 6 * 1
+
+def gas_g(base128, pw):  # C6c: the floor up to a multiple of 100
+    return ceil(F(gas_floor(base128, pw), 100)) * 100
 
 def self_test():
     assert [msg_blocks("128s", n) for n in (5, 6, 69, 70)] == [1, 2, 2, 3], "C5: M(L)"
     assert msg_blocks("192s", 70) == 0 and msg_blocks("256s", 70) == 0
     b, pw = base(F(10_000_000), F(10_000), 7715), per_word(13_688)
-    assert (b, pw, gas_g(b, pw)) == (32_646, 6, 32_700), "C6a to C6c"
+    assert (b, pw, gas_floor(b, pw), gas_g(b, pw)) == (32_646, 6, 32_688, 32_700), "C6a to C6c"
     print("fit.py self-test: ok")
 
 def load(path):
@@ -69,16 +72,15 @@ def checks(runs, mlen, s, mode):  # C1, C2: {input: (units, compressions, msg_le
 def least_squares(pts):  # C3
     n, sx, sy = len(pts), sum(x for x, _ in pts), sum(y for _, y in pts)
     sxy, sxx = sum(x * y for x, y in pts), sum(x * x for x, _ in pts)
-    if n * sxx == sx * sx:
-        fail("C3: every check has the same compressions, so there is no slope")
     b = F(n * sxy - sx * sy, n * sxx - sx * sx)
     return (sy - b * sx) / n, b
 
 def fit_set(runs, mlen, crate, mode, s):
     ck = checks(runs, mlen, s, mode)
     mx = MAX[crate][s]
-    if max(c for _, c, _ in ck.values()) > mx:  # C4
-        fail("C4: %s %s has a count above the maximum %d: %d" % (crate, s, mx, max(c for _, c, _ in ck.values())))
+    top = max(c - msg_blocks(s, ln) + msg_blocks(s, 0) for _, c, ln in ck.values())  # C4: the count at the empty message
+    if top > mx:
+        fail("C4: %s %s has a count above the maximum %d: %d" % (crate, s, mx, top))
     a, b = least_squares([(c, u) for u, c, ln in ck.values() if ln == 0])
     resid = max(abs(u - a - b * c) / u for u, c, ln in ck.values() if ln == 0)
     if resid > F(1, 100):
@@ -94,8 +96,8 @@ def fit_set(runs, mlen, crate, mode, s):
     return {"a": a, "b": b, "max": mx, "residual": resid, "cost": a + b * mx, "wordUnits": max(slopes)}
 
 def compute(runs, mlen):
-    if not any(k[1] == "2" for k in runs):
-        fail("C8: mode 2 was not run")
+    if not any(k[1:3] == ("2", "1") for k in runs):
+        fail("C8: mode 2 with n = 1 was not run")
     for (s, md, n, inp), (u1, f1) in runs.items():  # C8, C8a
         if md == "2" and n == "1":
             u0, f0 = runs[(s, md, "0", inp)]

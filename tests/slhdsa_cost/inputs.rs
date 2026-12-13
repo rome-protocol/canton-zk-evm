@@ -40,10 +40,10 @@ fn make<P: ParameterSet>(data: &str, set: &str, n: usize, sums: &mut String) {
 }
 
 fn main() {
-    let data = std::env::args().nth(1).unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/data").to_string());
+    let data = concat!(env!("CARGO_MANIFEST_DIR"), "/data");
     let mut sums = String::new();
-    make::<Sha2_128s>(&data, "128s", 16, &mut sums);
-    make::<Sha2_192s>(&data, "192s", 24, &mut sums);
-    make::<Sha2_256s>(&data, "256s", 32, &mut sums);
+    make::<Sha2_128s>(data, "128s", 16, &mut sums);
+    make::<Sha2_192s>(data, "192s", 24, &mut sums);
+    make::<Sha2_256s>(data, "256s", 32, &mut sums);
     fs::write(format!("{data}/inputs.sha256"), sums).unwrap();
 }

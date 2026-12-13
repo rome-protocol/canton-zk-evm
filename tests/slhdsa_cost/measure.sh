@@ -43,7 +43,7 @@ build() {
   patch -s -p1 -d "$OUT/sha2-$2" < "$HERE/patch/sha2-$2-sha256f.patch" || fail "patch/sha2-$2-sha256f.patch does not apply"
   ( cd "$HERE" && tar -c --exclude target --exclude data . ) | tar -x -C "$d"
   printf '\n[patch.crates-io]\nsha2 = { path = "%s" }\n' "$OUT/sha2-$2" >> "$d/Cargo.toml"
-  ( cd "$d/guest" && cargo-zisk build --release --no-default-features --features "$1" > "$d/build.log" 2>&1 ) || { tail -n 40 "$d/build.log" >&2; return 1; }
+  ( cd "$d/guest" && cargo-zisk build --release --features "$1" > "$d/build.log" 2>&1 ) || { tail -n 40 "$d/build.log" >&2; return 1; }
 }
 # run ELF SET SETBYTE MODE N NAME [FILE]: one emulator run on one input; one row of runs.csv
 run() {
