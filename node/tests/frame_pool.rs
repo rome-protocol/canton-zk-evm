@@ -1124,3 +1124,78 @@ fn a_block_diff_selects_which_transactions_are_compared() {
     assert_eq!(run(&[OTHER], Sweep { full: true, previous: Some(NUMBER) }, NUMBER), (1, 2), "a gap: the diff does not cover it");
     assert_eq!(run(&[OTHER], AFTER_LAST_SWEEP, NUMBER + 1), (1, 2), "checked at another head than the last sweep's: compared");
 }
+
+// ---- a sweep applies at the head it ran at (rule 3) ----
+
+/// A transaction admitted and recorded in `book`, and a tracking that holds it with its `checked` moved on.
+fn recorded(book: &FrameBook, w: &World) -> (FrameTransaction, Tracking) {
+    let tx = signed_tx(vec![self_verify(), call(APP, 100_000)]);
+    let admission = admit(&tx, &env(w, &Sim::approves(), &[])).expect("admitted");
+    book.lock().record(Pending::of(&tx, admission.prefix.payer), Tracked::of(&admission, NUMBER));
+    let mut swept = Tracking::default();
+    swept.insert(tx.tx_hash(), Tracked { checked: NUMBER + 1, ..Tracked::of(&admission, NUMBER) });
+    (tx, swept)
+}
+
+#[test]
+fn a_sweep_result_at_another_head_is_dropped() {
+    let book = FrameBook::default();
+    let (tx, swept) = recorded(&book, &world());
+    let hash = tx.tx_hash();
+    let head = sealed(NUMBER + 1, 0x11, 0x10);
+    let mut guard = book.lock();
+    // The chain moved on: another head is the latest one.
+    assert!(!guard.apply_sweep(&head, alloy_primitives::B256::repeat_byte(0x12), swept.clone(), &[hash]));
+    assert_eq!(guard.tracking().get(&hash).unwrap().checked, NUMBER, "the tracking is as it was");
+    assert!(!guard.newer_sweep_than(NUMBER), "and no sweep is recorded");
+    // The same call at the head it ran at is applied.
+    assert!(guard.apply_sweep(&head, head.hash(), swept, &[hash]));
+    assert_eq!(guard.tracking().get(&hash).unwrap().checked, NUMBER + 1);
+    assert!(guard.newer_sweep_than(NUMBER));
+}
+
+#[test]
+fn a_transaction_admitted_while_a_sweep_ran_keeps_its_record() {
+    let book = FrameBook::default();
+    let w = world();
+    let (swept_tx, swept) = recorded(&book, &w);
+    // The sweep took its copy and ran; meanwhile another transaction was admitted and recorded (the pool does not hold it yet).
+    let late = parse(encode_from(OTHER, &[self_verify(), call(APP, 100_000)], nz(1), 100_000_000_000));
+    let mut other = world();
+    other.accounts.insert(OTHER, contract(nz(1), 10u128.pow(18)));
+    let admission = admit(&late, &env(&other, &Sim::approves(), &[])).expect("admitted");
+    book.lock().record(Pending::of(&late, admission.prefix.payer), Tracked::of(&admission, NUMBER));
+    let head = sealed(NUMBER + 1, 0x11, 0x10);
+    let mut guard = book.lock();
+    assert!(guard.apply_sweep(&head, head.hash(), swept, &[swept_tx.tx_hash()]));
+    assert!(guard.tracking().get(&late.tx_hash()).is_some(), "the sweep did not look at it, and it is admitted and on its way in");
+    assert_eq!(guard.tracking().get(&swept_tx.tx_hash()).unwrap().checked, NUMBER + 1);
+}
+
+#[test]
+fn book_operations_from_many_threads_finish() {
+    let book = std::sync::Arc::new(FrameBook::default());
+    let (tx, swept) = recorded(&book, &world());
+    let hash = tx.tx_hash();
+    let admission = admit(&tx, &env(&world(), &Sim::approves(), &[])).expect("admitted");
+    let (pending, tracked) = (Pending::of(&tx, admission.prefix.payer), Tracked::of(&admission, NUMBER));
+    let head = sealed(NUMBER + 1, 0x11, 0x10);
+    let (done, finished) = std::sync::mpsc::channel();
+    for _ in 0..8 {
+        let (book, swept, tracked, done) = (book.clone(), swept.clone(), tracked.clone(), done.clone());
+        std::thread::spawn(move || {
+            for _ in 0..1_000 {
+                let mut guard = book.lock();
+                let _ = guard.held();
+                guard.record(pending, tracked.clone());
+                drop(guard);
+                book.release(&hash);
+                book.lock().apply_sweep(&head, head.hash(), swept.clone(), &[hash]);
+            }
+            done.send(()).unwrap();
+        });
+    }
+    for _ in 0..8 {
+        finished.recv_timeout(std::time::Duration::from_secs(60)).expect("every thread finishes: the book has one lock order");
+    }
+}

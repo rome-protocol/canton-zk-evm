@@ -50,8 +50,8 @@ const PROVISIONAL_TTL: Duration = Duration::from_secs(2);
 /// How many times a validation reads the head again, when a sweep of the revalidation ran at a newer one while it read.
 const MAX_HEAD_ATTEMPTS: usize = 3;
 
-/// What one lock covers: the admissions and the sweeps of the revalidation are one at a time, so two transactions that name the same payer cannot both sweep on the same view
-/// of the pool, and a sweep sees the transactions an admission recorded.
+/// What one lock covers: the admissions are one at a time, so two transactions that name the same payer cannot both be checked on the same view of the pool, and a sweep of the
+/// revalidation takes its copy of the tracking, and applies its result, under it.
 #[derive(Default)]
 struct Core {
     tracking: Tracking,
@@ -126,6 +126,24 @@ impl BookGuard<'_> {
             None => Sweep { full: true, previous: None },
             Some((number, hash)) => Sweep { full: !(head.hash() == hash || (head.number() == number + 1 && head.parent_hash() == hash)), previous: Some(number) },
         }
+    }
+
+    /// The sweep at `head`, which ran on `swept` (a copy of the tracking taken before it) and looked at `looked_at`, is applied if `latest`, the hash of the chain's head now, is
+    /// `head`'s: what it kept or dropped of the transactions it looked at is written back, and `finish_sweep` runs over the transactions held now. Otherwise nothing changes and
+    /// the result is `false`. A transaction an admission recorded while the sweep ran is not one it looked at, so its record stays.
+    pub fn apply_sweep(&mut self, head: &SealedHeader, latest: B256, swept: Tracking, looked_at: &[TxHash]) -> bool {
+        if latest != head.hash() {
+            return false;
+        }
+        for hash in looked_at {
+            match swept.get(hash) {
+                Some(tracked) => self.core.tracking.insert(*hash, tracked.clone()),
+                None => self.core.tracking.remove(hash),
+            }
+        }
+        let held: HashSet<TxHash> = self.held().iter().map(|pending| pending.hash).collect();
+        self.finish_sweep(head, &held);
+        true
     }
 
     /// The sweep at `head` is done: transactions the pool no longer holds (and that are not admitted and on their way in) are forgotten.
@@ -319,17 +337,22 @@ where
 
     /// The frame transactions among `txs` (what the pool holds) that no longer satisfy the pool's rules at the latest head, as the hashes to remove. See
     /// [`frame_pool::revalidate`]: a transaction the head did not touch is not simulated again, and none has its claims verified again under the rule set they held under.
+    ///
+    /// The book is locked to pin the head and copy what it keeps, and again to apply the result: the reads and the simulations run on the copy, so an admission does not wait for
+    /// them. The result is applied only if the head is still the one the sweep ran at ([`BookGuard::apply_sweep`]); otherwise nothing changes and the next sweep runs.
     pub fn revalidate(&self, txs: &[Arc<ValidPoolTransaction<OstiaPooledTransaction>>]) -> Vec<TxHash> {
-        let mut book = self.book.lock();
-        // A state that cannot be read leaves the pool as it is.
-        let Ok((header, state)) = self.pinned() else { return Vec::new() };
+        let (header, state, sweep, mut tracking) = {
+            let mut book = self.book.lock();
+            // A state that cannot be read leaves the pool as it is.
+            let Ok((header, state)) = self.pinned() else { return Vec::new() };
+            let sweep = book.sweep_at(&header);
+            (header, state, sweep, book.tracking().clone())
+        };
         let mut frames: Vec<_> = txs.iter().filter_map(|tx| match tx.transaction.consensus_ref().into_inner() {
             OstiaTx::Frame(frame) => Some((tx.timestamp, *tx.hash(), frame.clone())),
             OstiaTx::Eth(_) => None,
         }).collect();
-        let sweep = book.sweep_at(&header);
         let changed = if sweep.full { None } else { self.changed_by(&header) };
-        let in_pool: HashSet<TxHash> = frames.iter().map(|(_, hash, _)| *hash).collect();
         // The oldest first: when a payer can no longer cover them all, the later ones go.
         frames.sort_by_key(|(since, ..)| *since);
         let head = Head { number: header.number(), timestamp: header.timestamp(), base_fee: header.base_fee_per_gas().unwrap_or_default(), gas_limit: header.gas_limit() };
@@ -349,8 +372,17 @@ where
             pending: &[],
             changed: changed.as_ref(),
         };
-        let outcome = frame_pool::revalidate(&transactions, book.tracking(), sweep, &env);
-        book.finish_sweep(&header, &in_pool);
+        let outcome = frame_pool::revalidate(&transactions, &mut tracking, sweep, &env);
+        let looked_at: Vec<TxHash> = frames.iter().map(|(_, hash, _)| *hash).collect();
+        let applied = {
+            let mut book = self.book.lock();
+            let Ok(Some(latest)) = self.stock.client().latest_header() else { return Vec::new() };
+            book.apply_sweep(&header, latest.hash(), tracking, &looked_at)
+        };
+        if !applied {
+            tracing::debug!(target: "txpool", number = header.number(), "the head moved while the frame transactions were checked: the result is dropped");
+            return Vec::new();
+        }
         outcome
             .removed
             .into_iter()

@@ -566,7 +566,7 @@ impl Tracked {
 }
 
 /// The frame transactions the pool has admitted, with what each read and the rule set it was checked under.
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub struct Tracking {
     entries: HashMap<B256, Tracked>,
 }
