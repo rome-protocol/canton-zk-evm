@@ -146,7 +146,7 @@ export function Contract({ addr: given }: { addr?: string } = {}) {
         <h1>Contract</h1>
         {c.standard && <span className="chip chip-kind">{c.standard}</span>}
         <span className={`chip ${c.verified ? "chip-final" : "chip-kind"}`}>{c.verified && <Icon name="check" size={12} />}{c.verified ? "Source code verified" : "Source code not verified"}</span>
-        {(a?.accountType === "quantum-safe" || (a?.accountType === undefined && a?.quantumSafe)) && <AccountTypeChip type="quantum-safe" />}
+        {(a?.accountType === "quantum-safe" || (a?.accountType === undefined && a?.quantumSafe)) && <AccountTypeChip type="quantum-safe" direct={a.directSigning} />}
         {a?.accountType && <AccountTypeHelp />}
         {c.name && <span className="muted">{c.name}</span>}
         {tok?.warning && <Warn text={tok.warning} />}

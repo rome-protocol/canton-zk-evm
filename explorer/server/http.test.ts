@@ -62,7 +62,7 @@ describe("the http server", () => {
       const r = await get(path, init as RequestInit | undefined);
       expect(`${path} ${r.headers.get("access-control-allow-origin")}`).toBe(`${path} *`);
     }
-    const big = await get("/api/faucet", { method: "POST", body: "x".repeat(16385) });
+    const big = await get("/api/faucet", { method: "POST", body: "x".repeat(20481) });
     expect(big.status).toBe(413);
     expect(big.headers.get("access-control-allow-origin")).toBe("*");
   });
@@ -83,12 +83,12 @@ describe("the http server", () => {
     for (const path of ["/api/faucet/github/start", "/api/faucet/ticket", "/api/faucet/other"]) expect((await get(path)).headers.get("access-control-allow-origin")).toBeNull();
   });
 
-  it("reads a claim of 12,000 bytes (a Quantum Safe account's signature is 6,658 hex digits), refuses 16,385 with 413, and leaves every other POST at 8,192", async () => {
+  it("reads a claim of 12,000 bytes (a Quantum Safe account's signature is 6,658 hex digits), refuses 20,481 with 413, and leaves every other POST at 8,192", async () => {
     const claim = await get("/api/faucet", { method: "POST", body: "x".repeat(12000) });
     expect(claim.status).toBe(200);
     expect(((await claim.json()) as { received: string }).received).toHaveLength(12000);
-    expect((await get("/api/faucet", { method: "POST", body: "x".repeat(16384) })).status).toBe(200);
-    expect((await get("/api/faucet", { method: "POST", body: "x".repeat(16385) })).status).toBe(413);
+    expect((await get("/api/faucet", { method: "POST", body: "x".repeat(20480) })).status).toBe(200);
+    expect((await get("/api/faucet", { method: "POST", body: "x".repeat(20481) })).status).toBe(413);
     expect((await get("/api/verify/x", { method: "POST", body: "x".repeat(8192) })).status).toBe(200);
     for (const path of ["/api/other", "/api/faucet/ticket/abc"]) expect((await get(path, { method: "POST", body: "x".repeat(8193) })).status, path).toBe(413);
   });
@@ -113,7 +113,7 @@ describe("the http server", () => {
   });
 
   it("answers 413, and does not call the api, for a body that is too big", async () => {
-    const big = await get("/api/faucet", { method: "POST", body: "x".repeat(20000) });
+    const big = await get("/api/faucet", { method: "POST", body: "x".repeat(20481) });
     expect(big.status).toBe(413);
     expect(await big.json()).toEqual({ error: "That request is too big." });
     expect((await get("/healthz")).status).toBe(503);
@@ -127,7 +127,7 @@ describe("the http server", () => {
     const big = await get("/api/verify", { method: "POST", body: "x".repeat(601 * 1024) });
     expect(big.status).toBe(413);
     expect(await big.json()).toEqual({ error: "That request is too big." });
-    expect((await get("/api/faucet", { method: "POST", body: "x".repeat(20000) })).status).toBe(413);
+    expect((await get("/api/faucet", { method: "POST", body: "x".repeat(20481) })).status).toBe(413);
   });
 
   it("serves the pages, with the home page for any route the pages own", async () => {

@@ -35,7 +35,7 @@ export const FIELDS = {
   signers: ["operator", "confirmer"],
   faucet: ["on"],
   /** What the faucet shows about itself, and what it answers a request with. */
-  faucetInfo: ["on", "address", "balance", "balanceBlock", "amount", "perAddressSeconds", "oncePerAddress", "networkLimits", "swapUrl", "perIpSeconds", "maxPerHour", "queue", "batch", "sentToday", "finalToday", "beingProven", "captcha", "builder", "quantum"],
+  faucetInfo: ["on", "address", "balance", "balanceBlock", "amount", "perAddressSeconds", "oncePerAddress", "networkLimits", "swapUrl", "perIpSeconds", "maxPerHour", "queue", "batch", "sentToday", "finalToday", "beingProven", "captcha", "builder", "quantum", "direct"],
   faucetCaptcha: ["siteKey", "scriptUrl", "widgetClass", "action"],
   /** The message a person signs to claim from the faucet. */
   faucetChallenge: ["message"],
@@ -128,7 +128,7 @@ export const REST_FIELDS = {
   /** The addresses list: the database's copy of the balance, as of `balanceBlock`. */
   addressItem: ["address", "kind", "balance", "balanceBlock", "txCount"],
   /** One address: the balance is reth's at the final head (`balanceBlock`); the counters, the times of the first and last block, the creation count, the funder and the kind are the database's. */
-  addressDetail: ["address", "kind", "balance", "balanceBlock", "sentCount", "receivedCount", "internalCount", "tokenTransferCount", "erc20TransferCount", "nftTransferCount", "firstSeenBlock", "firstSeenTimestamp", "lastActiveBlock", "lastActiveTimestamp", "createdCount", "createdCountCapped", "fundedBy", "token", "createdBy", "quantumSafe", "accountType", "derived"],
+  addressDetail: ["address", "kind", "balance", "balanceBlock", "sentCount", "receivedCount", "internalCount", "tokenTransferCount", "erc20TransferCount", "nftTransferCount", "firstSeenBlock", "firstSeenTimestamp", "lastActiveBlock", "lastActiveTimestamp", "createdCount", "createdCountCapped", "fundedBy", "token", "createdBy", "quantumSafe", "accountType", "directSigning", "derived"],
   /** The first incoming transaction with value, when the index can say it funded the address. */
   funding: ["from", "txHash", "block", "timestamp", "value"],
   /** An address's internal calls: the call, and the transaction it is in. */

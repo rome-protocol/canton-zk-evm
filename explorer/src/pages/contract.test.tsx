@@ -57,6 +57,16 @@ describe("the contract page: the head and the cards", () => {
     expect(screen.queryByRole("button", { name: "About the account labels" })).toBeNull();
   });
 
+  it("names a direct-signing quantum account and its level in the head of its contract page, as a link to the Quantum page", async () => {
+    for (const level of ["ML-DSA-65", "ML-DSA-87"] as const) {
+      await open({ account: { quantumSafe: true, accountType: "quantum-safe", directSigning: level } });
+      const badge = await screen.findByRole("link", { name: `Quantum account, direct signing, ${level}` });
+      expect(badge).toHaveAttribute("href", "/quantum-safe");
+      expect(badge.closest(".ptitle")).not.toBeNull();
+      cleanup();
+    }
+  });
+
   it("shows the coin balance read from reth, and the transactions the explorer counted", async () => {
     await open({ account: { balance: "2500000000000000000", balanceBlock: 21, sentCount: 1, receivedCount: 4, internalCount: 4 } });
     expect(await screen.findByText(/2\.5/)).toBeInTheDocument();

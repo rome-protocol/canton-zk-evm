@@ -851,6 +851,15 @@ describe.skipIf(!TEST_URL)("the faucet routes", () => {
     expect(off.quantum).toBeUndefined();
   });
 
+  it("says in GET /api/faucet that direct claims are on exactly where the quantum amount is set", async () => {
+    const quantum = { amountWei: 5n * 10n ** 18n, accounts: { accountsAmong: async () => ({ through: null, accounts: new Set<string>() }) } };
+    const on = (await (await boot(chain(), { faucet: true, quantum })).api("GET", "/api/faucet")).body as Obj;
+    expect(on.direct).toBe(true);
+    await reth?.close(); await ledger?.close();
+    const off = (await (await boot(chain(), { faucet: true })).api("GET", "/api/faucet")).body as Obj;
+    expect(off.direct).toBeUndefined();
+  });
+
   describe("what the page needs to word the Quantum Safe account's transfer", () => {
     const MADE = "0x" + "ce".repeat(20);
     const quantum = { amountWei: 5n * 10n ** 18n, accounts: { accountsAmong: async () => ({ through: null, accounts: new Set<string>() }) } };

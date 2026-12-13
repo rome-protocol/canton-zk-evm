@@ -20,7 +20,7 @@ function Title({ a }: { a: AddressDetail }) {
   // Rome's own test and load addresses are named, so a reader does not take their traffic for outside use.
   const name = labelName(useLabels([a.address]).get(a.address));
   const pre = precompilePath(a.address);
-  return <div className="ptitle"><h1>Address</h1>{a.accountType ? <><AccountTypeChip type={a.accountType} /><AccountTypeHelp /></> : <span className="chip chip-kind">Account</span>}{pre && <Link className="chip chip-kind" to={pre} title="The node serves a precompile at this address">Precompile</Link>}{name && <span className="chip" title="An address Rome uses for its own tests">{name}</span>}<CreatedChip a={a} to="?tab=contracts" /></div>;
+  return <div className="ptitle"><h1>Address</h1>{a.accountType ? <><AccountTypeChip type={a.accountType} direct={a.directSigning} /><AccountTypeHelp /></> : <span className="chip chip-kind">Account</span>}{pre && <Link className="chip chip-kind" to={pre} title="The node serves a precompile at this address">Precompile</Link>}{name && <span className="chip" title="An address Rome uses for its own tests">{name}</span>}<CreatedChip a={a} to="?tab=contracts" /></div>;
 }
 
 /** The balance is what reth says at the final block; with no final block yet it is not known, and is never drawn as 0. */
