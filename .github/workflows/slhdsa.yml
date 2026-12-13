@@ -62,7 +62,7 @@ jobs:
           [ -n "$want" ] && [ "$want" = "$have" ] || { echo "README hash '$want', file '$have'"; exit 1; }
       - name: Every direct dependency is pinned to one exact version, and serde_json to its range
         run: |
-          [ "$(grep -cE '^(slh-dsa|fips205) *= *\{ *version = "=' Cargo.toml)" = 2 ]
+          [ "$(grep -cE '^(slh-dsa|fips205) *= *\{ *version = "=' Cargo.toml)" = 3 ]
           if grep -E '^(slh-dsa|fips205) *=' Cargo.toml | grep -v 'version = "='; then exit 1; fi
           # serde_json is a range so that the node's lock can hold a fixed release while the guest's locks keep theirs (README, "Pins").
           [ "$(grep -cE '^serde_json *= *\{ *version = ">=1\.0\.154, <2"' Cargo.toml)" = 2 ]
