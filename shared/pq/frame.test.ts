@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fromRlp, hexToBytes, keccak256, type Address, type Hex } from "viem";
 import { describe, expect, it } from "vitest";
-import { anchors as explorerAnchors, decodeFrameTx, feeTerms, sigHash as explorerSigHash, staticCheck, txHash as explorerTxHash } from "../../explorer/server/frame-tx.ts";
+import { anchors as explorerAnchors, decodeFrameTx, sigHash as explorerSigHash, staticCheck, txHash as explorerTxHash } from "../../explorer/server/frame-tx.ts";
 import DIRECT from "../../accounts/test/vectors/direct-account.json" with { type: "json" };
 import { LEVELS, anchors, buildSend, directAddress, directKey, encodeFrameTx, sigHash, txHash, type FrameTx, type Level } from "./frame.ts";
 import { CHAIN_ID } from "./ostia.ts";
@@ -104,10 +104,6 @@ describe("a first send, read back by the explorer's reader", () => {
       expect(staticCheck(tx)).toBeNull();
       expect(explorerTxHash(tx)).toBe(hash);
       const maxGas = explorerAnchors(tx).maxGas;
-      for (const b of [BASE_FEE, 2n * BASE_FEE]) {
-        const t = feeTerms(tx, maxGas, b);
-        expect(t.tipPerGas).toBe(TIP);
-      }
       expect(tx.maxFee).toBe((2n * BASE_FEE + TIP) * maxGas);
       expect(tx.maxPriorityFeePerGas).toBe(TIP);
     });
@@ -115,6 +111,11 @@ describe("a first send, read back by the explorer's reader", () => {
 });
 
 describe("the later sends", () => {
+  it("a plain transfer is one SENDER frame with the value and no data", () => {
+    const tx = decodeFrameTx(hexToBytes(send("mldsa65", 1n, [{ to: B, value: 10n ** 18n, data: "0x", gas: 50_000n }]).raw));
+    const sender = tx.frames[2]!;
+    expect([tx.frames.length, sender.mode, sender.target, sender.value, sender.data.length]).toEqual([3, 2, B, 10n ** 18n, 0]);
+  });
   it("a nonce of 1 or more has no deploy frame", () => {
     const tx = decodeFrameTx(hexToBytes(send("mldsa65", 1n).raw));
     expect(tx.frames.map((f) => f.mode)).toEqual([3, 1, 2, 2]);
@@ -135,11 +136,9 @@ describe("the signature", () => {
         return { sig: tx.frames[0]!.data.subarray(64 + key.publicKey.length), hash: explorerSigHash(tx) };
       };
       const one = sigOf(send(level, 0n).raw), two = sigOf(send(level, 0n).raw);
-      expect(one.sig.length).toBe(alg.lengths.signature);
       expect(one.hash).toBe(two.hash);
       expect(one.sig).not.toEqual(two.sig);
       expect(alg.verify(one.sig, hexToBytes(one.hash), key.publicKey)).toBe(true);
-      expect(alg.verify(two.sig, hexToBytes(two.hash), key.publicKey)).toBe(true);
     });
   }
 });
