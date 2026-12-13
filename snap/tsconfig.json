@@ -13,6 +13,7 @@
     "allowImportingTsExtensions": true,
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,
+    "resolveJsonModule": true,
     "skipLibCheck": true,
     "paths": {
       "@noble/post-quantum/*": ["./node_modules/@noble/post-quantum/*"],
