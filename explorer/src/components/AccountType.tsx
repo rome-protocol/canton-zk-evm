@@ -5,11 +5,11 @@ import { useQuantum } from "../pages/QuantumParts.tsx";
 import { useStatus } from "../useStatus.ts";
 import "./account-type.css";
 
-/** The one word of each label, by one rule everywhere: Quantum-safe (an account only an ML-DSA key controls), else Contract (it has code), else Standard (an ordinary account an ECDSA key controls). */
-export const ACCOUNT_TYPE_WORD: Record<AccountType, string> = { "quantum-safe": "Quantum-safe", contract: "Contract", standard: "Standard" };
+/** The one word of each label, by one rule everywhere: Quantum (an account only an ML-DSA key controls), else Contract (it has code), else Standard (an ordinary account an ECDSA key controls). */
+export const ACCOUNT_TYPE_WORD: Record<AccountType, string> = { "quantum-safe": "Quantum", contract: "Contract", standard: "Standard" };
 
 const MEANS: Record<AccountType, string> = {
-  "quantum-safe": "Quantum-safe: an account that only an ML-DSA-65 key can move.",
+  "quantum-safe": "Quantum account: an account that only an ML-DSA-65 key can move.",
   contract: "Contract: an address that has code.",
   standard: "Standard: an ordinary account controlled by an ECDSA key.",
 };
@@ -34,8 +34,8 @@ export function AccountTypeHelp() {
   const make = useQuantum(on).data?.makeUrl;
   return (
     <Info about="the account labels">
-      <b>Quantum-safe</b>: an account that only an ML-DSA-65 key can move, a signature built to resist quantum computers. <b>Contract</b>: an address that has code. <b>Standard</b>: an ordinary account controlled by an ECDSA key, which a large quantum computer could break.
-      {" "}{make ? <a href={make} target="_blank" rel="noopener noreferrer">Make a Quantum Safe account on the Swap</a> : <Link to="/quantum-safe">The Quantum Safe page</Link>}
+      <b>Quantum</b>: an account that only an ML-DSA-65 key can move, a signature built to resist quantum computers. <b>Contract</b>: an address that has code. <b>Standard</b>: an ordinary account controlled by an ECDSA key, which a large quantum computer could break.
+      {" "}{make ? <a href={make} target="_blank" rel="noopener noreferrer">Make a quantum account on the Swap</a> : <Link to="/quantum-safe">The Quantum accounts page</Link>}
     </Info>
   );
 }

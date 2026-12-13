@@ -278,7 +278,7 @@ export class App {
     delete s.pending;
     delete s.account;
     await this.d.store.save(s);
-    return this.accountOrKey({ severity: "success", title: "Your key is kept", text: "It is stored inside this Snap, and gives the same account as the Swap's Quantum Safe page. Next, fund the gas address below, then send." });
+    return this.accountOrKey({ severity: "success", title: "Your key is kept", text: "It is stored inside this Snap, and gives the same account as the Swap's Quantum accounts page. Next, fund the gas address below, then send." });
   }
 
   private async revealWords(): Promise<Screen | null> {

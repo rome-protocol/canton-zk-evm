@@ -36,6 +36,7 @@ COPY tests/frames/conformance /tests/frames/conformance
 # The corpus test reads the test account's creation codes and the two prices files of the differential run, and runs the driver's `config` command (python3 of the build image), which
 # imports the producer's pre-check: the driver and builder/precheck.py are copied at the paths the driver finds them from (the repository root is / here).
 COPY accounts/test/vectors/frame-account.json /accounts/test/vectors/frame-account.json
+COPY accounts/test/vectors/direct-account.json /accounts/test/vectors/direct-account.json
 COPY tests/frames/differential/prices.json tests/frames/differential/prices-release.json tests/frames/differential/diff.py /tests/frames/differential/
 COPY builder/precheck.py /builder/precheck.py
 # release_fields.rs runs the genesis fields tool (python3 of the build image) on the chain's genesis and reads the result with the node's reader.

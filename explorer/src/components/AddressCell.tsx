@@ -14,7 +14,7 @@ export const addressPath = (address: string, label?: Label | null) =>
 
 /**
  * An address in a list: a token or a contract by its name (a document icon, the name and symbol, and a check when its source is
- * verified), anything else by its short address (0x and six, then four, as the screens show it); the label (Quantum-safe, Contract or Standard) follows where the labels hold it. `label` comes from `useLabels` for the whole page, so a cell asks nothing itself.
+ * verified), anything else by its short address (0x and six, then four, as the screens show it); the label (Quantum, Contract or Standard) follows where the labels hold it. `label` comes from `useLabels` for the whole page, so a cell asks nothing itself.
  */
 export function AddressCell({ address, label, to }: { address: string; label?: Label | null; to?: string }) {
   const name = labelName(label);

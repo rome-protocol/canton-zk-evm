@@ -30,7 +30,7 @@ The home page says which step you are on.
 **Step 1, your key.** Choose:
 
 - **Create a new quantum key.** The Snap shows 24 words once. Write them down, in order, on paper. It then asks for 3 of them by place (for example word 4, word 11 and word 19) and keeps the key only when you type them right. Until then it is not your key: opening the Snap again starts over.
-- **I already have my 24 words.** Type them (the field hides them). The same 24 words as on the Swap's Quantum Safe page give the same key and the same account here.
+- **I already have my 24 words.** Type them (the field hides them). The same 24 words as on the Swap's Quantum accounts page give the same key and the same account here.
 
 The key lives only in the Snap's state, which MetaMask encrypts with your password. **Show my 24 words** (under More) shows them again in a MetaMask dialog of its own. **Remove my key from this Snap** forgets the key after a confirmation; the 24 words bring the account back.
 
@@ -46,7 +46,7 @@ Fund the **gas address** with tROME, from the faucet at <https://ostia.testnet.r
 | Network fee up to | The most the account sets aside for the fee. What the send does not use stays in the account's fee deposit. |
 | Fee paid from | The account's fee deposit, the account's tROME, or the gas address (which first moves the fee into the account's deposit). |
 | Network | Ostia TestNet. |
-| Signature | **ML-DSA-65 (quantum-safe).** |
+| Signature | **ML-DSA-65 (post-quantum).** |
 
 **Reject** sends nothing: nothing is signed before you approve. **Approve** signs the operation with ML-DSA-65 and sends it, and the same dialog shows the progress and then the result, with a link to the explorer and MetaMask's **Close** button. If the network is slow, it says "Sent, waiting for the network" and the next **Refresh** settles it. Every outcome, sent or not, is also saved and shown as a notification and on the Snap's home page, so closing the dialog early loses nothing.
 
@@ -64,11 +64,11 @@ The numbers of the real run on TestNet at a gas price of 100 gwei (the page comp
 - Later sends are paid from the fee deposit, so the gas address needs only the 0.18 up front, most of which comes back.
 - If the account itself holds tROME (more than the send needs plus the fee), it pays its own fee and the gas address only sends.
 
-## What is quantum-safe, and what is not
+## What is post-quantum, and what is not
 
-Quantum-safe: the account moves only with an ML-DSA-65 signature. The account's validator checks it on the chain, in the precompile at `0x13`. A signature of the old kind (ECDSA) cannot move the account. The key is a 32-byte seed, written as 24 words.
+Post-quantum: the account moves only with an ML-DSA-65 signature. The account's validator checks it on the chain, in the precompile at `0x13`. A signature of the old kind (ECDSA) cannot move the account. The key is a 32-byte seed, written as 24 words.
 
-Not quantum-safe, and said plainly:
+Not post-quantum, and said plainly:
 
 - **The outer transaction is signed by an ordinary key.** A send is `EntryPoint.handleOps([operation], beneficiary)`, sent as an ordinary transaction from the Snap's **gas key**, a random secp256k1 key the Snap keeps in its state. A bundler's own transactions are signed the same way. This key signs nothing of the account and cannot move it; it can only spend what the gas address holds. A quantum attacker who breaks it could spend that small balance, and nothing else.
 - Whoever funds an address (the faucet, you) sends an ordinary transaction.

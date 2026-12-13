@@ -38,13 +38,13 @@ export const KeyChoice = ({ notice }: { notice?: Notice }): JSXElement => (
   <Box>
     <Heading>Ostia quantum account</Heading>
     <Step n={1} />
-    <Text>A quantum-safe account on Ostia TestNet. Its key is an ML-DSA-65 key that stays inside this Snap, in storage MetaMask encrypts. Choose how to get your key.</Text>
+    <Text>A quantum account on Ostia TestNet. Its key is an ML-DSA-65 key that stays inside this Snap, in storage MetaMask encrypts. Choose how to get your key.</Text>
     {noticeEl(notice)}
     <Button name="new-key" variant="primary">Create a new quantum key</Button>
     <Text color="muted" size="sm">You get 24 words. They are the only way back to the account. You write them down, then prove it with a 3-word check.</Text>
     <Divider />
     <Button name="have-words">I already have my 24 words</Button>
-    <Text color="muted" size="sm">The same 24 words as on the Swap's Quantum Safe page give the same account here.</Text>
+    <Text color="muted" size="sm">The same 24 words as on the Swap's Quantum accounts page give the same account here.</Text>
   </Box>
 );
 
@@ -89,7 +89,7 @@ export const ImportWords = ({ error }: { error?: string }): JSXElement => (
   <Box>
     <Heading>Use my 24 words</Heading>
     <Step n={1} />
-    <Text>Type your 24 words in order, with a space between them. They stay inside this Snap. They give the same account as the Swap's Quantum Safe page.</Text>
+    <Text>Type your 24 words in order, with a space between them. They stay inside this Snap. They give the same account as the Swap's Quantum accounts page.</Text>
     <Form name="import-form">
       <Field label="Your 24 words" error={error}>
         <Input name="phrase" type="password" placeholder="word1 word2 word3 ..." />
@@ -227,7 +227,7 @@ export const ConfirmSend = ({ c, interactive }: { c: ConfirmView; interactive?: 
       {c.topUpText ? <Box><Text color="muted" size="sm">Before sending</Text><Text>{c.topUpText}</Text></Box> : null}
       <Line label="Network" value="Ostia TestNet" />
       <Line label="Signature" value="ML-DSA-65" />
-      <Text color="muted" size="sm">Approve signs this send with your quantum-safe ML-DSA-65 key and sends it. The outer transaction is signed by the Snap's ordinary gas key; the account itself only moves with the ML-DSA-65 signature. Reject sends nothing.</Text>
+      <Text color="muted" size="sm">Approve signs this send with your ML-DSA-65 key and sends it. The outer transaction is signed by the Snap's ordinary gas key; the account itself only moves with the ML-DSA-65 signature. Reject sends nothing.</Text>
     </Box>
   );
   // The dialog's own footer with two buttons: MetaMask then leaves the approval to the Snap and adds no buttons of its own.

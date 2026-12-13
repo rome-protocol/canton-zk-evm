@@ -94,7 +94,7 @@ describe("the form", () => {
 
   it("adds one line about a Quantum Safe account when the faucet gives it another amount, and none when that is absent or off", async () => {
     const five = "5000000000000000000";
-    const line = "A Quantum Safe account gets 5 tROME instead, once it is made (its first send makes it), and claims on the Swap's Quantum Safe page. The other limits are the same.";
+    const line = "A quantum account gets 5 tROME instead, once it is made (its first send makes it), and claims on the Swap's Quantum accounts page. The other limits are the same.";
     const limitsOf = () => screen.getByRole("heading", { name: "The limits, in plain words" }).closest("section")!;
     await open(fake({ info: info({ quantum: { on: true, amount: five } }) }));
     await screen.findByRole("heading", { level: 1, name: "Faucet" });
@@ -103,11 +103,11 @@ describe("the form", () => {
     cleanup();
     await open(fake({ info: info({ quantum: { on: false, amount: five } }) }));
     await screen.findByRole("heading", { level: 1, name: "Faucet" });
-    expect(limitsOf()).not.toHaveTextContent("Quantum Safe");
+    expect(limitsOf()).not.toHaveTextContent("quantum account");
     cleanup();
     await open(fake());
     await screen.findByRole("heading", { level: 1, name: "Faucet" });
-    expect(limitsOf()).not.toHaveTextContent("Quantum Safe");
+    expect(limitsOf()).not.toHaveTextContent("quantum account");
   });
 
   it("says once, with no day, when the faucet gives each address its coins once", async () => {
@@ -168,12 +168,12 @@ describe("the form", () => {
     const withTip = (i: FaucetInfo) => <MemoryRouter><FaucetPage client={{ ...fake({ info: i }), baseFee: vi.fn(async () => "50000000000") }} coin={{ symbol: "tROME", decimals: 18 }} tip="50000000000" pollMs={FAST} /></MemoryRouter>;
     render(withTip(info({ quantum: { on: true, amount: five, url: "https://swap.example/quantum-safe", transferGas: "30000" } })));
     // (50 gwei + 50 gwei) x 30,000 = 0.003 tROME, and the plain line is still 21,000 gas's.
-    expect(await screen.findByText("At today's fees a transfer to a Quantum Safe account costs about 0.003 tROME.")).toBeInTheDocument();
+    expect(await screen.findByText("At today's fees a transfer to a quantum account costs about 0.003 tROME.")).toBeInTheDocument();
     expect(screen.getByText("At today's fees a plain transfer costs about 0.0021 tROME.")).toBeInTheDocument();
     cleanup();
     render(withTip(info({ quantum: { on: true, amount: five, url: "https://swap.example/quantum-safe", transferGas: null } })));
     await screen.findByText("At today's fees a plain transfer costs about 0.0021 tROME.");
-    expect(document.body).not.toHaveTextContent("a transfer to a Quantum Safe account costs");
+    expect(document.body).not.toHaveTextContent("a transfer to a quantum account costs");
   });
 
   it("says it is looking while the faucet's information is on its way", async () => {
@@ -207,14 +207,14 @@ describe("the two ways to ask", () => {
     await open(fake({ info: info({ quantum }) }));
     await loaded();
     const headings = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
-    expect(headings).toEqual(["Regular wallet", "Quantum Safe account"]);
+    expect(headings).toEqual(["Regular wallet", "Quantum account"]);
     expect(await within(section("Regular wallet")).findByRole("button", { name: "Request 1 tROME" })).toBeEnabled();
     expect(section("Regular wallet")).toHaveTextContent("Connect a wallet such as MetaMask. It signs a message that names your address, which shows the address is yours. Signing costs nothing and sends no transaction.");
-    const q = section("Quantum Safe account");
-    expect(q).toHaveTextContent("A Quantum Safe account gets 5 tROME.");
-    expect(q).toHaveTextContent("Its claim is made on the Swap's Quantum Safe page, where the account's key is: the account signs the faucet's message there with its own post-quantum key.");
+    const q = section("Quantum account");
+    expect(q).toHaveTextContent("A quantum account gets 5 tROME.");
+    expect(q).toHaveTextContent("Its claim is made on the Swap's Quantum accounts page, where the account's key is: the account signs the faucet's message there with its own post-quantum key.");
     expect(q).toHaveTextContent("The account must be made already. Its first send makes it, so fund that first send with coins from a regular wallet.");
-    expect(within(q).getByRole("link", { name: "Open the Quantum Safe page" })).toHaveAttribute("href", "https://swap.example/quantum-safe");
+    expect(within(q).getByRole("link", { name: "Open the Quantum accounts page" })).toHaveAttribute("href", "https://swap.example/quantum-safe");
     expect(within(q).queryByRole("button")).toBeNull();
   });
 
@@ -222,7 +222,7 @@ describe("the two ways to ask", () => {
     for (const q of [undefined, { ...quantum, on: false }]) {
       await open(fake({ info: info(q ? { quantum: q } : {}) }));
       await loaded();
-      expect(screen.queryByRole("heading", { name: "Quantum Safe account" })).toBeNull();
+      expect(screen.queryByRole("heading", { name: "Quantum account" })).toBeNull();
       expect(screen.queryByRole("textbox")).toBeNull();
       cleanup();
     }
@@ -231,8 +231,8 @@ describe("the two ways to ask", () => {
   it("leaves the link out when the explorer gives none, and still says where the claim is made", async () => {
     await open(fake({ info: info({ quantum: { ...quantum, url: null } }) }));
     await loaded();
-    expect(section("Quantum Safe account")).toHaveTextContent("Its claim is made on the Swap's Quantum Safe page");
-    expect(within(section("Quantum Safe account")).queryByRole("link")).toBeNull();
+    expect(section("Quantum account")).toHaveTextContent("Its claim is made on the Swap's Quantum accounts page");
+    expect(within(section("Quantum account")).queryByRole("link")).toBeNull();
   });
 });
 

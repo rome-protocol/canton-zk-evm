@@ -45,7 +45,7 @@ describe("the Contracts page's views", () => {
     open("/contracts?view=precompiles");
     const t = await screen.findByRole("table", { name: "Precompiles" });
     expect(within(t).getAllByRole("row").slice(1)).toHaveLength(precompileRows().length);
-    expect(within(t).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Address", "Name", "What it does", "Gas", "Quantum-safe", "Status"]);
+    expect(within(t).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Address", "Name", "What it does", "Gas", "Post-quantum", "Status"]);
     expect(pressed("Precompiles")).toBe("true");
     expect(screen.queryByRole("group", { name: "Which contracts" })).toBeNull();
   });

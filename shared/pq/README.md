@@ -4,7 +4,8 @@ This is the code a dapp needs to give a person an Ostia post-quantum account. It
 
 - the **ML-DSA-65 signer** (FIPS 204): a key from a 32-byte seed, a 24-word backup phrase, an encrypted copy in the browser, and signatures over an operation hash and over the ERC-7739 digests;
 - the **ERC-4337 operation builder**: the account's address, the packed operation and its hash, the call data of one call or a batch of calls, the init code of a first use, the gas and the fees;
-- the **bundler client**: it sends the signed operation to Ostia's public bundler and waits for its block, and gives the bundler's errors in plain words.
+- the **bundler client**: it sends the signed operation to Ostia's public bundler and waits for its block, and gives the bundler's errors in plain words;
+- the **frame builder** (`frame.ts`): the direct-signing send as a type 0x06 frame transaction, from an ML-DSA-65 or ML-DSA-87 key, with no account contract to call and no bundler. It reads and sends nothing: it returns the transaction's bytes and hash.
 
 The account is a Nexus smart account made by `PqAccountFactory`. Its only signer is the ML-DSA-65 key, checked by `PqValidator` at precompile `0x13` ([`accounts/`](../../accounts)). The user signs the operation with that key and signs no ECDSA message. The Snap in [`../../snap`](../../snap) uses this code, and so does Ostia's Swap. [docs.rome.builders](https://docs.rome.builders/canton-zk-evm/quantum-safety) explains the account and the precompile.
 
@@ -102,6 +103,7 @@ The user's operations and messages are signed with ML-DSA-65 only. These are sti
 | `bundler.ts` | The bundler client (`eth_sendUserOperation`, the receipt, a bounded wait) with the bundler's errors in plain words: the -32504 throttle, no tROME for the fee (AA21), an earlier operation still pending (AA25), a refused signature (AA24), an account that could not be made, and the revert reason of a failed call. |
 | `send.ts` | Reads, builds, checks the account can pay, signs, sends and waits. |
 | `erc7739.ts` | The ERC-7739 digests and signatures. |
+| `frame.ts` | The frame transaction of direct signing: the bytes, signature hash and transaction hash, the gas anchors, a key per level, the account address of a key, and `buildSend` (proof, deploy on a first send, verify and sender frames, signed). It reads the user account's constants from `accounts/test/vectors/direct-account.json`: copy that file with it, at the same relative path. |
 | `real-op.json` | A real operation that ran on TestNet, as the chain holds it (public data): the key check of the tests. |
 
 ## Tests
@@ -115,7 +117,7 @@ npm run typecheck
 npm test            # runs ../shared/pq/*.test.ts and the Snap's own tests
 ```
 
-`userop.test.ts` is the key check: it decodes the real operation in `real-op.json`, and shows the code gives the same `userOpHash` as the chain, packs it byte for byte as the chain does, rebuilds its `callData`, and agrees with viem's independent EIP-712 hash. `operation.test.ts`, `bundler.test.ts`, `send.test.ts`, `chain.test.ts` and `session.test.ts` run the builder, the bundler client, the send flow, the reads and the key session against fakes. `pq.test.ts` and `erc7739.test.ts` run the signer.
+`userop.test.ts` is the key check: it decodes the real operation in `real-op.json`, and shows the code gives the same `userOpHash` as the chain, packs it byte for byte as the chain does, rebuilds its `callData`, and agrees with viem's independent EIP-712 hash. `operation.test.ts`, `bundler.test.ts`, `send.test.ts`, `chain.test.ts` and `session.test.ts` run the builder, the bundler client, the send flow, the reads and the key session against fakes. `pq.test.ts` and `erc7739.test.ts` run the signer. `frame.test.ts` replays the frame crate's vector files (`guest/frames/vectors`) and the user account's vectors, reads a built send back with the explorer's frame reader (`explorer/server/frame-tx.ts`), and verifies its signature with the signing library.
 
 ## Pins
 
