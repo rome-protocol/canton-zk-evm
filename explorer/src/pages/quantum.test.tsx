@@ -7,8 +7,8 @@ import { REST_FIELDS } from "../../server/rest/fields.ts";
 import { NAV } from "../components/Shell.tsx";
 import { addr, addressDetail, fakeApi, hash, renderApp, reply, route, status, type Reply } from "../test-utils.tsx";
 import { PRECOMPILE_DOCS, precompilesFor } from "../../server/precompiles.ts";
-import { mlDsaAt } from "../../server/quantum.ts";
-import { T, V1 } from "../../test/ml-dsa.ts";
+import { mlDsaAt, slhDsaAt } from "../../server/quantum.ts";
+import { SLH, T, V1 } from "../../test/ml-dsa.ts";
 import { percent, proofFacts } from "./QuantumParts.tsx";
 
 export const ENTRY_POINT = "0x3727f1a34a72c573f3420713197e5df5e2cf19d2", FACTORY = "0xb7773d6f5bef02e3bf84c5e406f6561368c0558d", VALIDATOR = "0x650732b07cdb78ecb0fc10c9040a0dd594a6f15b";
@@ -183,7 +183,8 @@ describe("the Quantum Safe page: the status", () => {
   it("links the EntryPoint, the factory and the validator to their pages, and the bundler to its address", async () => {
     await open();
     const row = rowOf(await statusTable(), "Quantum accounts");
-    expect(row).toHaveTextContent("ML-DSA-65 or ML-DSA-87 signature");
+    expect(row).toHaveTextContent("which only an ML-DSA-65 key can move or change, and the post-quantum frame accounts, whose frame transactions are approved by a post-quantum signature");
+    expect(row).not.toHaveTextContent("ML-DSA-87");
     const links = within(row).getAllByRole("link").map((l) => l.getAttribute("href"));
     expect(links).toEqual([`/address/${ENTRY_POINT}`, `/address/${FACTORY}`, `/address/${VALIDATOR}`]);
     const bundler = within(rowOf(await statusTable(), "Public bundler")).getByRole("link");
@@ -200,14 +201,15 @@ describe("the Quantum Safe page: the status", () => {
 });
 
 describe("the Quantum Safe page: getting an account", () => {
-  it("says in its lead and its About that a quantum account is of two kinds: the factory's, moved only by an ML-DSA-65 key, and an ML-DSA frame account, approved by an ML-DSA-65 or ML-DSA-87 signature", async () => {
+  it("says in its lead and its About that a quantum account is of two kinds: the factory's, moved only by an ML-DSA-65 key, and a frame account, approved by a post-quantum signature", async () => {
     await open();
-    const kinds = "an account the account factory made is moved only by an ML-DSA-65 key, and an ML-DSA frame account's frame transactions are approved by an ML-DSA-65 or ML-DSA-87 signature";
-    const lead = (await screen.findByText(/^A quantum account signs with ML-DSA, a signature built to resist quantum computers/)).closest("p")!;
-    expect(lead).toHaveTextContent(kinds);
+    const kinds = "an account the account factory made is moved only by an ML-DSA-65 key";
+    const frames = "a frame account's frame transactions are approved by a post-quantum signature in a proof frame";
+    const lead = (await screen.findByText(/^A quantum account signs with a post-quantum signature, one built to resist quantum computers/)).closest("p")!;
+    expect(lead).toHaveTextContent(kinds + ", and " + frames);
     expect(lead).toHaveTextContent("this page shows what is post-quantum on Ostia and what the accounts have done.");
     const about = document.getElementById(screen.getByRole("button", { name: "About Quantum accounts" }).getAttribute("aria-describedby")!)!;
-    expect(about).toHaveTextContent("A quantum account signs with ML-DSA (FIPS 204), a signature scheme built to resist such a computer: " + kinds);
+    expect(about).toHaveTextContent("A quantum account signs with a post-quantum signature scheme, one built to resist such a computer: " + kinds + " (FIPS 204), and " + frames);
     expect(about).toHaveTextContent("counts the quantum accounts and what they have done.");
   });
 
@@ -243,7 +245,7 @@ describe("the Quantum Safe page: the activity", () => {
     await open();
     const accounts = await screen.findByRole("group", { name: "Accounts" });
     expect(within(accounts).getByText("Quantum accounts").nextElementSibling).toHaveTextContent("3");
-    expect(within(accounts).getByText("Quantum accounts").parentElement).toHaveTextContent("made by the account factory: 2 · ML-DSA frame accounts: 1");
+    expect(within(accounts).getByText("Quantum accounts").parentElement).toHaveTextContent("made by the account factory: 2 · post-quantum frame accounts: 1");
     expect(within(accounts).getByText("Standard accounts").nextElementSibling).toHaveTextContent("6");
     expect(within(accounts).getByText("Quantum account share").nextElementSibling).toHaveTextContent("33.3%");
     expect(within(accounts).getByText("Quantum account share").parentElement).toHaveTextContent("of quantum and standard accounts together");
@@ -301,12 +303,12 @@ describe("the Quantum Safe page: the activity", () => {
     expect(within(rows[0]!).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual([`/address/${addr(0xa2)}`, `/tx/${hash(0xf3)}`, "/block/21"]);
   });
 
-  it("counts the ML-DSA frame accounts and frame transactions, and lists the newest frame accounts with their scheme, first transaction and block", async () => {
+  it("counts the post-quantum frame accounts and frame transactions, and lists the newest frame accounts with their scheme, first transaction and block", async () => {
     await open();
     const tiles = await screen.findByRole("group", { name: "Frame accounts" });
-    expect(within(tiles).getByText("ML-DSA frame accounts").nextElementSibling).toHaveTextContent("1");
-    expect(within(tiles).getByText("ML-DSA frame transactions").nextElementSibling).toHaveTextContent("4");
-    const table = screen.getByRole("table", { name: "Newest ML-DSA frame accounts" });
+    expect(within(tiles).getByText("Post-quantum frame accounts").nextElementSibling).toHaveTextContent("1");
+    expect(within(tiles).getByText("Post-quantum frame transactions").nextElementSibling).toHaveTextContent("4");
+    const table = screen.getByRole("table", { name: "Newest post-quantum frame accounts" });
     const row = within(table).getAllByRole("row")[1]!;
     expect(row).toHaveTextContent("ML-DSA-87");
     expect(within(row).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual([`/address/${addr(0xc1)}`, `/tx/${hash(0xf4)}`, "/block/22"]);
@@ -316,7 +318,7 @@ describe("the Quantum Safe page: the activity", () => {
     await open({ quantum: { through: null, accounts: { count: 0, total: 0, items: [], standard: null, standardThrough: null, quantumShare: null }, frames: { accounts: { count: 0, items: [] }, transactions: { count: 0 } }, operations: { count: 0, succeeded: 0, last24h: 0, items: [] } } });
     expect(await screen.findByText("No quantum account has been made yet.")).toBeInTheDocument();
     expect(screen.getByText("No operation of a quantum account has run yet.")).toBeInTheDocument();
-    expect(screen.getByText("No ML-DSA frame account has sent a frame transaction yet.")).toBeInTheDocument();
+    expect(screen.getByText("No post-quantum frame account has sent a frame transaction yet.")).toBeInTheDocument();
     expect(screen.queryByText(/through block/)).toBeNull();
   });
 
@@ -408,6 +410,59 @@ describe("the Quantum Safe page: the lookup", () => {
     await user.type(screen.getByRole("textbox", { name: "Address to check" }), addr(0x77));
     await user.click(screen.getByRole("button", { name: "Check" }));
     expect(await screen.findByText(/has not seen/)).toHaveTextContent("so the account factory has not made it.");
+  });
+});
+
+/** Everything a page shows a reader: its text, and its labels, titles, placeholders and alts. */
+const shown = () => [document.body.textContent ?? "", ...[...document.body.querySelectorAll("[aria-label],[title],[placeholder],[alt]")].flatMap((e) => ["aria-label", "title", "placeholder", "alt"].map((a) => e.getAttribute(a) ?? ""))].join("\n");
+const SLH_FRAME = { accounts: { count: 1, items: [{ account: addr(0xc1), scheme: "SLH-DSA-SHA2-128s" as const, block: 22, txHash: hash(0xf4) }] }, transactions: { count: 4 } };
+
+describe("the Quantum accounts page with SLH-DSA", () => {
+  it("lists a 0x7715 sender among the frame accounts with its scheme, in tiles and a table that say post-quantum frame accounts and never ML-DSA of it", async () => {
+    await open({ quantum: { precompiles: [...mlDsaAt(V1, T), ...slhDsaAt(SLH, T)], frames: SLH_FRAME } });
+    const tiles = await screen.findByRole("group", { name: "Frame accounts" });
+    expect(tiles).toHaveTextContent("Post-quantum frame accounts1senders of a frame transaction with a post-quantum proof");
+    expect(tiles).toHaveTextContent("Post-quantum frame transactions4that succeeded");
+    expect(tiles).not.toHaveTextContent("ML-DSA");
+    const table = screen.getByRole("table", { name: "Newest post-quantum frame accounts" });
+    expect(within(table).getAllByRole("row")[1]).toHaveTextContent("SLH-DSA-SHA2-128s");
+    expect(table).not.toHaveTextContent("ML-DSA");
+    expect(screen.getByRole("group", { name: "Accounts" })).toHaveTextContent("made by the account factory: 2 · post-quantum frame accounts: 1");
+    expect(document.querySelector(".pq-def")).toHaveTextContent("or a post-quantum frame account (the sender of a frame transaction that a post-quantum proof frame signed)");
+    expect(document.querySelector(".pq-def")).not.toHaveTextContent("ML-DSA frame");
+    expect(shown()).not.toMatch(/ML-DSA frame|ML-DSA proof/);
+  });
+
+  it("has a status row for each SLH-DSA precompile the server returns, with its address, gas and start, and a link to its row", async () => {
+    await open({ quantum: { precompiles: [...mlDsaAt(V1, T), ...slhDsaAt(SLH, T)] } });
+    const table = await statusTable();
+    for (const [name, address, gas] of [["SLH-DSA-SHA2-128s", "0x15", "1,000"], ["SLH-DSA-SHA2-192s", "0x16", "2,000"], ["SLH-DSA-SHA2-256s", "0x17", "3,000"]] as const) {
+      const row = rowOf(table, `${name} precompile ${address}`);
+      expect(row).toHaveTextContent(`Checks an ${name} signature: ${gas} gas + 6 per 32-byte word of the message.`);
+      expect(row).toHaveTextContent("Live since 01 Jan 1970, 00:01:40 UTC. This price since 01 Jan 1970, 00:01:40 UTC.");
+      expect(row).toHaveTextContent("Yes");
+      expect(within(row).getByRole("link", { name: address })).toHaveAttribute("href", `/contracts?view=precompiles#0x${"0".repeat(38)}${address.slice(2)}`);
+    }
+    expect(rowOf(table, /ML-DSA-87 precompile/)).toHaveTextContent("56,743 gas");
+  });
+
+  it("names no SLH-DSA, no 0x7715 and no FIPS 205 anywhere on the page when the server returns ML-DSA rows and ML-DSA frame accounts only", async () => {
+    await open();
+    await statusTable();
+    await screen.findByRole("table", { name: "Newest post-quantum frame accounts" });
+    expect(shown()).not.toMatch(/SLH|7715|FIPS 205/);
+    expect(shown()).toContain("ML-DSA-87");
+  });
+
+  it("names the scheme of a frame account, a proof or a precompile only from what the server returns: an SLH-DSA frame account and no SLH-DSA row, and the reverse, put no scheme in a fixed sentence", async () => {
+    await open({ quantum: { frames: SLH_FRAME } });
+    await screen.findByRole("table", { name: "Newest post-quantum frame accounts" });
+    expect(shown()).not.toMatch(/ML-DSA frame|ML-DSA proof|0x7713|0x7714/);
+    cleanup();
+    await open({ quantum: { precompiles: slhDsaAt(SLH, T), frames: { accounts: { count: 0, items: [] }, transactions: { count: 0 } } } });
+    const table = await statusTable();
+    expect(within(table).queryByRole("rowheader", { name: /ML-DSA-\d\d precompile/ })).toBeNull();
+    expect(shown()).not.toMatch(/ML-DSA-(44|87)|0x7713|0x7714/);
   });
 });
 

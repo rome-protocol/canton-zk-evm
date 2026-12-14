@@ -78,7 +78,8 @@
       "erc1155BatchTransfer": 2,
       "trexTransfer": 6,
       "mldsa65": 0,
-      "mldsa87": 0
+      "mldsa87": 0,
+      "slh128s": 0
     },
     "perMinute": {
       "trexRefused": 1,
@@ -120,7 +121,8 @@
       "tromeEach": "5",
       "proofLimit": {
         "mldsa65": 37900,
-        "mldsa87": 57400
+        "mldsa87": 57400,
+        "slh128s": 31300
       }
     },
     "rpcCallsPerMinute": 285,

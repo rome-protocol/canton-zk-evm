@@ -1,9 +1,9 @@
 /**
  * The precompiles the chain's node serves, for the Precompiles page and `GET /api/precompiles`. The set is read from the node's rules (node/src/evm.rs): reth's stock set for the Osaka fork (the chain's
- * genesis starts every fork through Osaka), and on top of it ML-DSA-44 at 0x12, ML-DSA-65 at 0x13 and ML-DSA-87 at 0x14 from the block times the genesis names (`ostiaMlDsa`). Each one was called on the chain with a known
- * answer (test/fixtures/precompile-vectors.json, replayed by `PRECOMPILE_RPC=<url> npx vitest run server/precompiles.test.ts`).
+ * genesis starts every fork through Osaka), and on top of it ML-DSA-44 at 0x12, ML-DSA-65 at 0x13 and ML-DSA-87 at 0x14 from the block times the genesis names (`ostiaMlDsa`), and SLH-DSA-SHA2-128s, -192s and -256s at 0x15 to 0x17 from
+ * the time it names (`ostiaSlhDsa`). Each one was called on the chain with a known answer (test/fixtures/precompile-vectors.json, replayed by `PRECOMPILE_RPC=<url> npx vitest run server/precompiles.test.ts`).
  *
- * The ML-DSA rows take their gas and their start from the chain's own `ostiaMlDsa` settings, as they are at the head of the chain (server/quantum.ts `mlDsaAt`); a chain with none does not serve them, so the list has no row for them.
+ * The signature rows take their gas and their start from the chain's own `ostiaMlDsa` and `ostiaSlhDsa` settings, as they are at the head of the chain (server/quantum.ts `mlDsaAt` and `slhDsaAt`); a chain with none does not serve them, so the list has no row for them.
  */
 import type { QuantumPrecompile } from "./quantum.ts";
 
@@ -15,7 +15,7 @@ export interface Precompile {
   what: string;
   /** What a call costs, in words. */
   gas: string;
-  /** True when what it does rests on cryptography that a large quantum computer cannot break (a hash, or ML-DSA); false when it rests on one that Shor's algorithm breaks; null when it does no cryptography of its own, and the answer is the use's. */
+  /** True when what it does rests on cryptography that a large quantum computer cannot break (a hash, ML-DSA or SLH-DSA); false when it rests on one that Shor's algorithm breaks; null when it does no cryptography of its own, and the answer is the use's. */
   quantumSafe: boolean | null;
   /** Why the answer is the answer, in one sentence. */
   why: string;
@@ -55,17 +55,20 @@ const STOCK: readonly Precompile[] = [
   { address: at(0x100), name: "P256VERIFY", what: "Checks an ECDSA signature on the secp256r1 (P-256) curve, the curve of passkeys and secure enclaves (EIP-7951).", gas: "6,900", quantumSafe: false, why: SHOR, status: "live", statusNote: null },
 ];
 
-const mlDsaGas = (base: number, perWord: number) => `${base.toLocaleString("en-US")} + ${perWord} per 32-byte word of the message`;
+const signatureGas = (base: number, perWord: number) => `${base.toLocaleString("en-US")} + ${perWord} per 32-byte word of the message`;
 
-const mlDsaRow = (p: QuantumPrecompile): Precompile => ({
-  address: p.address, name: p.name,
-  what: `Checks an ${p.name} signature (FIPS 204) over a message: the input is the public key, the signature and the message; it answers 1 for a valid signature and 0 for an invalid one.`,
-  gas: mlDsaGas(p.baseGas, p.perWordGas),
-  quantumSafe: true, why: "ML-DSA is a post-quantum signature scheme, built to resist a large quantum computer.", status: "live",
-  statusNote: `Live since ${p.liveSince}. This price since ${p.priceSince}.${p.later.map((l) => ` From ${l.since}: ${mlDsaGas(l.baseGas, l.perWordGas)}.`).join("")}`,
-});
+const signatureRow = (p: QuantumPrecompile): Precompile => {
+  const [family, standard] = p.name.startsWith("SLH-DSA") ? ["SLH-DSA", "FIPS 205"] : ["ML-DSA", "FIPS 204"];
+  return {
+    address: p.address, name: p.name,
+    what: `Checks an ${p.name} signature (${standard}) over a message: the input is the public key, the signature and the message; it answers 1 for a valid signature and 0 for an invalid one.`,
+    gas: signatureGas(p.baseGas, p.perWordGas),
+    quantumSafe: true, why: `${family} is a post-quantum signature scheme, built to resist a large quantum computer.`, status: "live",
+    statusNote: `Live since ${p.liveSince}. This price since ${p.priceSince}.${p.later.map((l) => ` From ${l.since}: ${signatureGas(l.baseGas, l.perWordGas)}.`).join("")}`,
+  };
+};
 
-/** The precompiles the node serves on a chain, in address order: the stock set, and the ML-DSA rows in force at the head (`mlDsaAt`; none where the chain has no ML-DSA settings). */
-export function precompilesFor(mlDsa: QuantumPrecompile[]): Precompile[] {
-  return [...STOCK, ...mlDsa.map(mlDsaRow)].sort((a, b) => (BigInt(a.address) < BigInt(b.address) ? -1 : 1));
+/** The precompiles the node serves on a chain, in address order: the stock set, and the ML-DSA and SLH-DSA rows in force at the head (`mlDsaAt`, `slhDsaAt`; none of a family where the chain has no settings for it). */
+export function precompilesFor(signatures: QuantumPrecompile[]): Precompile[] {
+  return [...STOCK, ...signatures.map(signatureRow)].sort((a, b) => (BigInt(a.address) < BigInt(b.address) ? -1 : 1));
 }

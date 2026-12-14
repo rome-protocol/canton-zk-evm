@@ -3,14 +3,14 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { recoverAddress } from "viem";
 import { PRECOMPILE_DOCS, precompilesFor } from "./precompiles.ts";
-import { mlDsaAt } from "./quantum.ts";
-import { T, V1 } from "../test/ml-dsa.ts";
+import { mlDsaAt, slhDsaAt } from "./quantum.ts";
+import { SLH, T, V1 } from "../test/ml-dsa.ts";
 
 interface Vector { address: string; name: string; input: string; output: string; gas?: number }
 const FILE = JSON.parse(readFileSync(new URL("../test/fixtures/precompile-vectors.json", import.meta.url), "utf8")) as { vectors: Vector[] };
 const vectors = FILE.vectors;
-// The prices are read at T, when ML-DSA-87 exists; BEFORE is the set served before it. The known-answer vectors cover the set served at T.
-const BEFORE = mlDsaAt(V1, T - 1), AFTER = mlDsaAt(V1, T);
+// The prices are read at T, when ML-DSA-87 exists; BEFORE is the ML-DSA set served before it. The known-answer vectors cover the set served at T, both families' rows past their times.
+const BEFORE = mlDsaAt(V1, T - 1), AFTER = [...mlDsaAt(V1, T), ...slhDsaAt(SLH, T)];
 const bytes = (h: string) => Buffer.from(h.slice(2), "hex");
 const word = (n: bigint) => "0x" + n.toString(16).padStart(64, "0");
 const of = (a: number) => vectors.filter((v) => BigInt(v.address) === BigInt(a));
@@ -19,19 +19,20 @@ describe("the precompiles the node serves", () => {
   const all = precompilesFor(AFTER);
   const at = (a: number) => all.find((p) => BigInt(p.address) === BigInt(a))!;
 
-  it("are reth's Osaka set and ML-DSA at 0x12, 0x13 and 0x14, in address order, as 0x and 40 lower-case hex digits", () => {
-    const want = [...Array.from({ length: 0x14 }, (_, i) => i + 1), 0x100];
+  it("are reth's Osaka set, ML-DSA at 0x12, 0x13 and 0x14 and SLH-DSA at 0x15, 0x16 and 0x17, in address order, as 0x and 40 lower-case hex digits", () => {
+    const want = [...Array.from({ length: 0x17 }, (_, i) => i + 1), 0x100];
     expect(all.map((p) => BigInt(p.address))).toEqual(want.map(BigInt));
     for (const p of all) expect(p.address).toMatch(/^0x[0-9a-f]{40}$/);
   });
 
-  it("have no ML-DSA row on a chain with no ML-DSA settings, and no 0x14 before its time", () => {
+  it("have no ML-DSA or SLH-DSA row on a chain with no settings for them, no 0x14 before its time and no 0x15 to 0x17 before theirs", () => {
     expect(precompilesFor([]).map((p) => BigInt(p.address))).toEqual([...Array.from({ length: 0x11 }, (_, i) => i + 1), 0x100].map(BigInt));
     expect(precompilesFor(BEFORE).map((p) => BigInt(p.address))).toEqual([...Array.from({ length: 0x13 }, (_, i) => i + 1), 0x100].map(BigInt));
+    expect(precompilesFor(slhDsaAt(SLH, SLH.time - 1)).map((p) => BigInt(p.address))).toEqual([...Array.from({ length: 0x11 }, (_, i) => i + 1), 0x100].map(BigInt));
   });
 
-  it("say what is quantum-safe: the hashes and ML-DSA yes; the curves, the pairings and P-256 no; the two that do no cryptography of their own, not applicable", () => {
-    expect([0x02, 0x03, 0x09, 0x12, 0x13, 0x14].map((a) => at(a).quantumSafe)).toEqual([true, true, true, true, true, true]);
+  it("say what is quantum-safe: the hashes, ML-DSA and SLH-DSA yes; the curves, the pairings and P-256 no; the two that do no cryptography of their own, not applicable", () => {
+    expect([0x02, 0x03, 0x09, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17].map((a) => at(a).quantumSafe)).toEqual(Array(9).fill(true));
     expect([0x01, 0x06, 0x07, 0x08, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x100].map((a) => at(a).quantumSafe)).toEqual(Array(13).fill(false));
     expect([0x04, 0x05].map((a) => at(a).quantumSafe)).toEqual([null, null]);
     for (const p of all) expect(p.why.length).toBeGreaterThan(10);
@@ -51,6 +52,25 @@ describe("the precompiles the node serves", () => {
     expect(at(0x14).statusNote).toBe("Live since 2026-12-12T09:00:00Z. This price since 2026-12-12T09:00:00Z.");
     expect(at(0x13).name).toBe("ML-DSA-65");
     expect(at(0x14).name).toBe("ML-DSA-87");
+  });
+
+  it("take the SLH-DSA gas and the one start time from the chain's settings: the base of each set, the same price for a word, and no later price", () => {
+    expect([0x15, 0x16, 0x17].map((a) => at(a).gas)).toEqual(["1,000 + 6 per 32-byte word of the message", "2,000 + 6 per 32-byte word of the message", "3,000 + 6 per 32-byte word of the message"]);
+    for (const a of [0x15, 0x16, 0x17]) expect(at(a).statusNote).toBe("Live since 1970-01-01T00:01:40Z. This price since 1970-01-01T00:01:40Z.");
+    expect([0x15, 0x16, 0x17].map((a) => at(a).name)).toEqual(["SLH-DSA-SHA2-128s", "SLH-DSA-SHA2-192s", "SLH-DSA-SHA2-256s"]);
+  });
+
+  it("name the standard and the family of their own scheme: FIPS 204 and ML-DSA for 0x12 to 0x14, FIPS 205 and SLH-DSA for 0x15 to 0x17, and never the other's", () => {
+    for (const a of [0x12, 0x13, 0x14]) {
+      expect(at(a).what, at(a).name).toContain("(FIPS 204)");
+      expect(at(a).why).toBe("ML-DSA is a post-quantum signature scheme, built to resist a large quantum computer.");
+      expect(at(a).what + at(a).why).not.toMatch(/SLH|FIPS 205/);
+    }
+    for (const a of [0x15, 0x16, 0x17]) {
+      expect(at(a).what, at(a).name).toContain(`Checks an ${at(a).name} signature (FIPS 205) over a message`);
+      expect(at(a).why).toBe("SLH-DSA is a post-quantum signature scheme, built to resist a large quantum computer.");
+      expect(at(a).what + at(a).why).not.toMatch(/ML-DSA|FIPS 204/);
+    }
   });
 
   it("before T keep the 12-07 prices and name the scheduled ones, as the chain's own settings say", () => {
@@ -99,6 +119,30 @@ describe("the known-answer vectors (test/fixtures/precompile-vectors.json)", () 
     const e = of(1)[0]!, h = "0x" + e.input.slice(2, 66), v = parseInt(e.input.slice(66, 130), 16);
     const rec = await recoverAddress({ hash: h as `0x${string}`, signature: { r: ("0x" + e.input.slice(130, 194)) as `0x${string}`, s: ("0x" + e.input.slice(194, 258)) as `0x${string}`, yParity: v - 27 } });
     expect(e.output).toBe("0x000000000000000000000000" + rec.slice(2).toLowerCase());
+  });
+
+  it("have, for each of 0x15 to 0x17, a valid and an invalid vector of a 32-byte message, answering 1 and 0, at the gas of release 2's prices (31,113, 91,255 and 136,595, and 30 for a word) for the fixed part of the set: a key and a signature of 7,888, 16,272 and 29,856 bytes", () => {
+    for (const [addr, fixed, base] of [[0x15, 7888, 31113], [0x16, 16272, 91255], [0x17, 29856, 136595]] as const) {
+      for (const v of of(addr)) {
+        const message = bytes(v.input).length - fixed;
+        expect(message, v.name).toBe(32);
+        expect(v.gas, v.name).toBe(base + 30 * Math.ceil(message / 32));
+      }
+      expect(of(addr).map((v) => v.output)).toEqual([word(1n), word(0n)]);
+    }
+  });
+
+  it("take the valid vector of each of 0x15 to 0x17 from guest/slhdsa/vectors/slhdsa.json, and the invalid one is it with one bit of the signature flipped", () => {
+    const own = (JSON.parse(readFileSync(new URL("../../guest/slhdsa/vectors/slhdsa.json", import.meta.url), "utf8")) as { vectors: { addr: string; input: string; output: string }[] }).vectors;
+    for (const [addr, key, signature] of [[0x15, 32, 7856], [0x16, 48, 16224], [0x17, 64, 29792]] as const) {
+      const [valid, invalid] = of(addr).map((v) => bytes(v.input));
+      expect(own.some((v) => BigInt(v.addr) === BigInt(addr) && v.output.endsWith("01") && v.input === valid!.toString("hex")), `0x${addr.toString(16)}`).toBe(true);
+      const differ = [...valid!].flatMap((b, i) => (b === invalid![i] ? [] : [[i, b ^ invalid![i]!]]));
+      expect(differ.length, `0x${addr.toString(16)}`).toBe(1);
+      expect(differ[0]![0]).toBeGreaterThanOrEqual(key);
+      expect(differ[0]![0]).toBeLessThan(key + signature);
+      expect(differ[0]![1]).toSatisfy((x: number) => (x & (x - 1)) === 0);
+    }
   });
 
   it("have the ML-DSA gas of the formula: the base, and the per-word price for each 32-byte word of the message after the key and the signature (0x12 and 0x13 as measured on 12-07, 0x14 at the release price)", () => {

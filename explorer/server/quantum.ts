@@ -11,6 +11,9 @@ export interface MlDsaEntry { time: number; base44: number; base65: number; base
 /** `ostiaMlDsa` of the genesis reth runs: when the addresses start (`time` for 0x12 and 0x13, `time87` for 0x14, null for none) and the price entries in order of time. */
 export interface MlDsaSettings { time: number; time87: number | null; entries: MlDsaEntry[] }
 
+/** `ostiaSlhDsa` of the genesis reth runs: when 0x15 to 0x17 start, the base gas of each set and the gas of a message word. */
+export interface SlhDsaSettings { time: number; base128s: number; base192s: number; base256s: number; perWord: number }
+
 export interface QuantumPrecompile {
   /** The precompile's address, 0x and 40 hex digits. */
   address: string;
@@ -65,6 +68,12 @@ export const LEVELS = [
   { address: "0x0000000000000000000000000000000000000014", name: "ML-DSA-87", base: (e: MlDsaEntry) => e.base87 },
 ];
 
+const SLH_LEVELS = [
+  { address: "0x0000000000000000000000000000000000000015", name: "SLH-DSA-SHA2-128s", base: (s: SlhDsaSettings) => s.base128s },
+  { address: "0x0000000000000000000000000000000000000016", name: "SLH-DSA-SHA2-192s", base: (s: SlhDsaSettings) => s.base192s },
+  { address: "0x0000000000000000000000000000000000000017", name: "SLH-DSA-SHA2-256s", base: (s: SlhDsaSettings) => s.base256s },
+];
+
 /**
  * The ML-DSA precompiles at time `t`, from the chain's own `ostiaMlDsa` (guest/frames `MlDsaSchedule::at`, guest/mldsa `active` and `active87`): a block is priced by the last entry whose time is not above its own. 0x12 and 0x13 exist from `time`,
  * 0x14 from `time87`. Each row carries the price in force at `t`, when the precompile and that price began, and the prices that begin after `t`.
@@ -79,11 +88,18 @@ export function mlDsaAt(s: MlDsaSettings, t: number): QuantumPrecompile[] {
   });
 }
 
-/** The ML-DSA precompiles in force at the head of the chain (reth's newest block, read now); null when reth cannot be read. */
-export async function mlDsaAtHead(s: MlDsaSettings | null, reth: Pick<Reth, "block">): Promise<QuantumPrecompile[] | null> {
-  if (s === null) return [];
+/**
+ * The SLH-DSA precompiles at time `t`, from the chain's own `ostiaSlhDsa` (guest/slhdsa `serves`): 0x15, 0x16 and 0x17 exist from `time`, each at its set's base and the one price of a message word, with no later price.
+ */
+export function slhDsaAt(s: SlhDsaSettings, t: number): QuantumPrecompile[] {
+  return t < s.time ? [] : SLH_LEVELS.map((l) => ({ address: l.address, name: l.name, baseGas: l.base(s), perWordGas: s.perWord, liveSince: iso(s.time), priceSince: iso(s.time), later: [] }));
+}
+
+/** The ML-DSA and SLH-DSA precompiles in force at the head of the chain (reth's newest block, read now); null when reth cannot be read. */
+export async function mlDsaAtHead(s: MlDsaSettings | null, slh: SlhDsaSettings | null, reth: Pick<Reth, "block">): Promise<QuantumPrecompile[] | null> {
+  if (s === null && slh === null) return [];
   const head = await reth.block("latest").then((b) => b, () => null);
-  return head === null ? null : mlDsaAt(s, head.timestamp);
+  return head === null ? null : [...(s === null ? [] : mlDsaAt(s, head.timestamp)), ...(slh === null ? [] : slhDsaAt(slh, head.timestamp))];
 }
 
 /** `AccountCreated(address indexed account, address indexed owner, bytes32 keyHash)` of the factory. */

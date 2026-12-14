@@ -12,7 +12,7 @@ import { useNow, useStatus } from "../useStatus.ts";
 import { percent, proofFacts, useQuantum } from "./QuantumParts.tsx";
 import "./quantum.css";
 
-const ABOUT = "A quantum computer large enough could forge the ECDSA signatures that ordinary wallets use. A quantum account signs with ML-DSA (FIPS 204), a signature scheme built to resist such a computer: an account the account factory made is moved only by an ML-DSA-65 key, and an ML-DSA frame account's frame transactions are approved by an ML-DSA-65 or ML-DSA-87 signature. This page lists what on Ostia is post-quantum and what is not, and counts the quantum accounts and what they have done.";
+const ABOUT = "A quantum computer large enough could forge the ECDSA signatures that ordinary wallets use. A quantum account signs with a post-quantum signature scheme, one built to resist such a computer: an account the account factory made is moved only by an ML-DSA-65 key (FIPS 204), and a frame account's frame transactions are approved by a post-quantum signature in a proof frame. This page lists what on Ostia is post-quantum and what is not, and counts the quantum accounts and what they have done.";
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 /** How soon an address whose type is not known yet is read again, in milliseconds. */
 const UNKNOWN_RETRY_MS = 3000;
@@ -36,7 +36,7 @@ function Status({ d }: { d: QuantumOverview }) {
   const proof = proofFacts(useStatus().data?.pins);
   return (
     <section className="card" aria-label="Status">
-      <CardHead as="h2" title="What is post-quantum on Ostia" sub={<>each part, and the plain answer · <Link to="/contracts?view=precompiles">all precompiles</Link></>} info="Yes means that what the part does for you rests on post-quantum cryptography: hash-based proofs and the ML-DSA signature scheme. No means a large quantum computer could break it." />
+      <CardHead as="h2" title="What is post-quantum on Ostia" sub={<>each part, and the plain answer · <Link to="/contracts?view=precompiles">all precompiles</Link></>} info="Yes means that what the part does for you rests on post-quantum cryptography: hash-based proofs and post-quantum signature schemes. No means a large quantum computer could break it." />
       <div className="scroll"><table className="tbl pq-tbl" aria-label="Post-quantum status">
         <thead><tr><th>Part</th><th>What it does</th><th>Post-quantum</th></tr></thead>
         <tbody>
@@ -50,7 +50,7 @@ function Status({ d }: { d: QuantumOverview }) {
             </Row>
           ))}
           <Row name="Quantum accounts" yes>
-            The account factory's ERC-4337 smart accounts, which only an ML-DSA-65 key can move or change, and the ML-DSA frame accounts, whose frame transactions are approved by an ML-DSA-65 or ML-DSA-87 signature.
+            The account factory's ERC-4337 smart accounts, which only an ML-DSA-65 key can move or change, and the post-quantum frame accounts, whose frame transactions are approved by a post-quantum signature.
             <div className="pq-links">
               <span>EntryPoint v0.9 <HashLink value={d.entryPoint} to={`/address/${d.entryPoint}`} /></span>
               <span>Account factory <HashLink value={d.factory} to={`/address/${d.factory}`} /></span>
@@ -89,8 +89,8 @@ function Accounts({ rows, now }: { rows: QuantumAccount[]; now: number }) {
 }
 
 function FrameAccounts({ rows }: { rows: QuantumFrameAccount[] }) {
-  return rows.length === 0 ? <p className="muted small chart-msg">No ML-DSA frame account has sent a frame transaction yet.</p> : (
-    <div className="scroll"><table className="tbl" aria-label="Newest ML-DSA frame accounts">
+  return rows.length === 0 ? <p className="muted small chart-msg">No post-quantum frame account has sent a frame transaction yet.</p> : (
+    <div className="scroll"><table className="tbl" aria-label="Newest post-quantum frame accounts">
       <thead><tr><th>Account</th><th>Scheme</th><th>First transaction</th><th>Block</th></tr></thead>
       <tbody>{rows.map((a) => (
         <tr key={a.account}>
@@ -130,17 +130,17 @@ function Activity({ d }: { d: QuantumOverview }) {
   return (
     <>
       <div className="pq-tiles pq-tiles-3" role="group" aria-label="Accounts">
-        <div className="pq-tile"><span className="pq-k">Quantum accounts</span><span className="pq-v">{count(accounts.total)}</span><span className="pq-s">made by the account factory: {count(accounts.count)} · ML-DSA frame accounts: {count(frames.accounts.count)}</span></div>
+        <div className="pq-tile"><span className="pq-k">Quantum accounts</span><span className="pq-v">{count(accounts.total)}</span><span className="pq-s">made by the account factory: {count(accounts.count)} · post-quantum frame accounts: {count(frames.accounts.count)}</span></div>
         <div className="pq-tile"><span className="pq-k">Standard accounts</span><span className="pq-v" data-standard={accounts.standard === null ? "unknown" : "known"}>{accounts.standard === null ? "—" : count(accounts.standard)}</span><span className="pq-s">{accounts.standard === null ? "the explorer has not counted them yet" : "have sent a transaction with an ECDSA key"}</span></div>
         <div className="pq-tile"><span className="pq-k">Quantum account share</span><span className="pq-v" data-quantum-share={accounts.quantumShare === null ? "unknown" : "known"}>{accounts.quantumShare === null ? "—" : percent(accounts.quantumShare)}</span><span className="pq-s">{accounts.quantumShare === null ? "needs the standard accounts counted" : "of quantum and standard accounts together"}</span></div>
       </div>
       <p className="pq-def muted small">
-        A <b>quantum</b> account is one the account factory made (only an ML-DSA-65 key moves it) or an ML-DSA frame account (the sender of a frame transaction that an ML-DSA proof frame signed). A <b>standard</b> account is an address that has sent at least one transaction: an ordinary account whose transactions an ECDSA key signs (a frame transaction has no ECDSA signature of its own, so frame transactions are not counted here).
+        A <b>quantum</b> account is one the account factory made (only an ML-DSA-65 key moves it) or a post-quantum frame account (the sender of a frame transaction that a post-quantum proof frame signed). A <b>standard</b> account is an address that has sent at least one transaction: an ordinary account whose transactions an ECDSA key signs (a frame transaction has no ECDSA signature of its own, so frame transactions are not counted here).
         {accounts.standardThrough !== null && <> Standard accounts are counted through block {count(accounts.standardThrough)}.</>} <AccountTypeHelp />
       </p>
       <div className="pq-tiles pq-tiles-3" role="group" aria-label="Frame accounts">
-        <div className="pq-tile"><span className="pq-k">ML-DSA frame accounts</span><span className="pq-v">{count(frames.accounts.count)}</span><span className="pq-s">senders of a frame transaction with an ML-DSA proof</span></div>
-        <div className="pq-tile"><span className="pq-k">ML-DSA frame transactions</span><span className="pq-v">{count(frames.transactions.count)}</span><span className="pq-s">that succeeded</span></div>
+        <div className="pq-tile"><span className="pq-k">Post-quantum frame accounts</span><span className="pq-v">{count(frames.accounts.count)}</span><span className="pq-s">senders of a frame transaction with a post-quantum proof</span></div>
+        <div className="pq-tile"><span className="pq-k">Post-quantum frame transactions</span><span className="pq-v">{count(frames.transactions.count)}</span><span className="pq-s">that succeeded</span></div>
       </div>
       <div className="pq-tiles" role="group" aria-label="Counts">
         <div className="pq-tile"><span className="pq-k">ML-DSA-signed operations</span><span className="pq-v">{count(operations.count)}</span><span className="pq-s">{count(operations.succeeded)} succeeded</span></div>
@@ -152,7 +152,7 @@ function Activity({ d }: { d: QuantumOverview }) {
         <Accounts rows={accounts.items} now={now} />
       </section>
       <section className="card" aria-label="Newest frame accounts">
-        <CardHead as="h2" title="Frame accounts" sub="newest first" info="One row for each account whose frame transaction carried an ML-DSA proof frame (to the ML-DSA-65 verifier 0x7713 or the ML-DSA-87 verifier 0x7714) over the transaction's own hash, and succeeded. The row is its first such transaction." />
+        <CardHead as="h2" title="Frame accounts" sub="newest first" info="One row for each account whose frame transaction carried a proof frame (to a protocol verifier) over the transaction's own hash, and succeeded. The row is its first such transaction." />
         <FrameAccounts rows={frames.accounts.items} />
       </section>
       <section className="card" aria-label="Newest operations">
@@ -210,7 +210,7 @@ export function Quantum() {
       </div>
       {q.isError && !d ? <ErrorCard message={(q.error as Error).message} retrying /> : !d ? <LoadingCard>Reading the Quantum accounts status…</LoadingCard> : (
         <>
-          <p className="pq-lead">A quantum account signs with ML-DSA, a signature built to resist quantum computers: an account the account factory made is moved only by an ML-DSA-65 key, and an ML-DSA frame account's frame transactions are approved by an ML-DSA-65 or ML-DSA-87 signature. You make the key and the account on the Swap; this page shows what is post-quantum on Ostia and what the accounts have done.</p>
+          <p className="pq-lead">A quantum account signs with a post-quantum signature, one built to resist quantum computers: an account the account factory made is moved only by an ML-DSA-65 key, and a frame account's frame transactions are approved by a post-quantum signature in a proof frame. You make the key and the account on the Swap; this page shows what is post-quantum on Ostia and what the accounts have done.</p>
           <div className="pq-go">
             <a className="pq-btn" href={d.makeUrl} target="_blank" rel="noopener noreferrer">Get a quantum account <Icon name="out" size={13} /></a>
             <a className="pq-doc" href={d.docsUrl} target="_blank" rel="noopener noreferrer">How it works <Icon name="out" size={13} /></a>

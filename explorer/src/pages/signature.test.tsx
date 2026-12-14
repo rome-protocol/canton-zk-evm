@@ -52,7 +52,7 @@ describe("the line near the top of a transaction", () => {
   it("says yes when an operation in the bundle is from a Quantum Safe account, and that the bundler's own key is an ordinary one", async () => {
     await open(() => reply(quantumSignature()));
     await waitFor(() => expect(line()).toHaveAttribute("data-state", "read"));
-    expect(line()).toHaveTextContent("ML-DSA signature: Yes");
+    expect(line()).toHaveTextContent("Post-quantum signature: Yes");
     expect(within(line()).getByText("Yes").closest("[data-quantum-safe]")).toHaveAttribute("data-quantum-safe", "yes");
     expect(line()).toHaveTextContent("The transaction itself was submitted by the bundler with an ordinary key (ECDSA)");
   });
@@ -60,7 +60,7 @@ describe("the line near the top of a transaction", () => {
   it("says no for a transaction signed with ECDSA only, and why", async () => {
     await open(() => reply(plainSignature()));
     await waitFor(() => expect(line()).toHaveAttribute("data-state", "read"));
-    expect(line()).toHaveTextContent("ML-DSA signature: No");
+    expect(line()).toHaveTextContent("Post-quantum signature: No");
     expect(within(line()).getByText("No").closest("[data-quantum-safe]")).toHaveAttribute("data-quantum-safe", "no");
     expect(line()).toHaveTextContent("a large quantum computer could break");
   });
@@ -68,14 +68,14 @@ describe("the line near the top of a transaction", () => {
   it("says no, and that no operation is from a Quantum Safe account, for a bundle of ordinary accounts", async () => {
     await open(() => reply(quantumSignature({ quantumSafe: false, bundle: { ...quantumSignature().bundle!, operations: [operation({ quantumAccount: false, scheme: null, quantumSafe: false, signatureBytes: 65 })] } })));
     await waitFor(() => expect(line()).toHaveAttribute("data-state", "read"));
-    expect(line()).toHaveTextContent("ML-DSA signature: No");
+    expect(line()).toHaveTextContent("Post-quantum signature: No");
     expect(line()).toHaveTextContent("No operation in this bundle is from a quantum account");
   });
 
   it("says not known yet, never no, when an operation's account is not counted yet and none is quantum-safe", async () => {
     await open(() => reply(quantumSignature({ quantumSafe: null, bundle: { ...quantumSignature().bundle!, operations: [operation({ quantumAccount: null, scheme: null, quantumSafe: false, signatureBytes: 65 })] } })));
     await waitFor(() => expect(line()).toHaveAttribute("data-state", "read"));
-    expect(line()).toHaveTextContent("ML-DSA signature: not known yet");
+    expect(line()).toHaveTextContent("Post-quantum signature: not known yet");
     expect(line()).not.toHaveTextContent("No");
     expect(line().querySelector("[data-quantum-safe]")).toHaveAttribute("data-quantum-safe", "unknown");
     expect(line()).not.toHaveTextContent("No operation in this bundle is from a quantum account");
@@ -84,7 +84,7 @@ describe("the line near the top of a transaction", () => {
   it("says no operation carries an ML-DSA-65 signature, not that no account is quantum safe, for a counted Quantum Safe account whose signature is not that size", async () => {
     await open(() => reply(quantumSignature({ quantumSafe: false, bundle: { ...quantumSignature().bundle!, operations: [operation({ quantumAccount: true, scheme: null, quantumSafe: false, signatureBytes: 64, signature: "0x" + "22".repeat(64) })] } })));
     await waitFor(() => expect(line()).toHaveAttribute("data-state", "read"));
-    expect(line()).toHaveTextContent("ML-DSA signature: No");
+    expect(line()).toHaveTextContent("Post-quantum signature: No");
     expect(line()).toHaveTextContent("No operation in this bundle carries an ML-DSA-65 signature");
     expect(line()).not.toHaveTextContent("is from a quantum account");
   });
@@ -93,7 +93,7 @@ describe("the line near the top of a transaction", () => {
     const ops = Array.from({ length: 20 }, (_, i) => operation({ index: i, quantumAccount: false, scheme: null, quantumSafe: false, signatureBytes: 65 }));
     await open(() => reply(quantumSignature({ quantumSafe: false, bundle: { ...quantumSignature().bundle!, operationCount: 21, truncated: true, operations: ops } })));
     await waitFor(() => expect(line()).toHaveAttribute("data-state", "read"));
-    expect(line()).toHaveTextContent("ML-DSA signature: No");
+    expect(line()).toHaveTextContent("Post-quantum signature: No");
     expect(line()).toHaveTextContent("No operation in this bundle carries an ML-DSA-65 signature");
     expect(line()).not.toHaveTextContent("is from a quantum account");
   });
@@ -219,9 +219,9 @@ describe("a frame transaction's signature", () => {
   it("says yes in the line when a proof frame over the transaction's own hash succeeded, says it has no ECDSA signature, and gives no bundler or ECDSA text", async () => {
     await open(() => reply(frameSignature()));
     await waitFor(() => expect(line()).toHaveAttribute("data-state", "read"));
-    expect(line()).toHaveTextContent("ML-DSA signature: Yes");
+    expect(line()).toHaveTextContent("Post-quantum signature: Yes");
     expect(within(line()).getByText("Yes").closest("[data-quantum-safe]")).toHaveAttribute("data-quantum-safe", "yes");
-    expect(line()).toHaveTextContent("An ML-DSA proof frame in this transaction is a signature over its own hash, and the frame succeeded.");
+    expect(line()).toHaveTextContent("A proof frame in this transaction is a post-quantum signature over its own hash, and the frame succeeded.");
     expect(line()).toHaveTextContent("A frame transaction has no ECDSA signature.");
     expect(line()).not.toHaveTextContent("bundler");
   });
@@ -229,14 +229,14 @@ describe("a frame transaction's signature", () => {
   it("says not known yet without a receipt, and no when no proof frame over its own hash succeeded", async () => {
     await open(() => reply(frameSignature({ quantumSafe: null, proofs: [proof({ status: null })] })));
     await waitFor(() => expect(line()).toHaveAttribute("data-state", "read"));
-    expect(line()).toHaveTextContent("ML-DSA signature: not known yet");
+    expect(line()).toHaveTextContent("Post-quantum signature: not known yet");
     expect(line().querySelector("[data-quantum-safe]")).toHaveAttribute("data-quantum-safe", "unknown");
     expect(line()).toHaveTextContent("has no receipt yet");
     cleanup();
     await open(() => reply(frameSignature({ quantumSafe: false, proofs: [] })));
     await waitFor(() => expect(line()).toHaveAttribute("data-state", "read"));
-    expect(line()).toHaveTextContent("ML-DSA signature: No");
-    expect(line()).toHaveTextContent("No ML-DSA proof frame over this transaction's own hash succeeded.");
+    expect(line()).toHaveTextContent("Post-quantum signature: No");
+    expect(line()).toHaveTextContent("No proof frame over this transaction's own hash succeeded.");
   });
 
   it("has no ECDSA section, and lists each proof frame: scheme, verifier, key and signature with their sizes, the signed hash and the frame's result", async () => {
@@ -260,11 +260,54 @@ describe("a frame transaction's signature", () => {
     expect(document.querySelector('[data-hex="public key"]')!.textContent).toBe(`${"0x" + "ca".repeat(1952)}`.slice(0, 74) + "…");
   });
 
-  it("says a frame has no result yet, and that a transaction has no ML-DSA proof frame", async () => {
+  it("says a frame has no result yet, and that a transaction has no proof frame", async () => {
     await open(() => reply(frameSignature({ quantumSafe: null, proofs: [proof({ status: null })] })));
     expect((await screen.findByText("Frame result", { selector: "dt" })).nextElementSibling).toHaveTextContent("not known");
     cleanup();
     await open(() => reply(frameSignature({ quantumSafe: false, proofs: [] })));
-    expect(await screen.findByText("This transaction has no ML-DSA proof frame.")).toBeInTheDocument();
+    expect(await screen.findByText("This transaction has no proof frame.")).toBeInTheDocument();
+  });
+});
+
+describe("a frame transaction's signature with SLH-DSA", () => {
+  const V77 = "0x0000000000000000000000000000000000007715";
+  const slh = (over: Partial<SignatureProof> = {}) => proof({ scheme: "SLH-DSA-SHA2-128s", verifier: V77, publicKey: "0x" + "ca".repeat(32), publicKeyBytes: 32, signature: "0x" + "ab".repeat(7856), signatureBytes: 7856, ...over });
+  /** The line, and the card's proof frames with their headings and notes (not the card's own balloon, which is about the factory's accounts). */
+  const seen = () => [".sig-line", "#signature .sig-h", "#signature .sig-note", '#signature [role="group"]', "#signature p.small"].flatMap((q) => [...document.querySelectorAll(q)].map((e) => e.textContent)).join("\n");
+
+  it("shows the standard of each scheme beside it: FIPS 205 for SLH-DSA-SHA2-128s, FIPS 204 for ML-DSA, with the verifier, the sizes and the result", async () => {
+    await open(() => reply(frameSignature({ proofs: [proof(), slh({ frame: 1, status: 0 })] })));
+    const one = within(await screen.findByRole("group", { name: "Proof 1 of 2" })), two = within(screen.getByRole("group", { name: "Proof 2 of 2" }));
+    const value = (g: typeof one, label: string) => g.getByText(label, { selector: "dt" }).nextElementSibling as HTMLElement;
+    expect(value(one, "Signature scheme")).toHaveTextContent("ML-DSA-65 (FIPS 204) Yes");
+    expect(value(two, "Signature scheme")).toHaveTextContent("SLH-DSA-SHA2-128s (FIPS 205) Yes");
+    expect(within(value(two, "Verifier")).getByRole("link", { name: /0x0000/ })).toHaveAttribute("href", `/address/${V77}`);
+    expect(value(two, "Verifier")).toHaveTextContent("the protocol verifier of SLH-DSA-SHA2-128s");
+    expect(value(two, "Public key size")).toHaveTextContent("32 bytes");
+    expect(value(two, "Signature size")).toHaveTextContent("7,856 bytes");
+    expect(value(two, "Frame result")).toHaveTextContent("Failed");
+    expect(value(one, "Signature scheme")).not.toHaveTextContent("FIPS 205");
+    expect(value(two, "Signature scheme")).not.toHaveTextContent("FIPS 204");
+  });
+
+  it("reads Post-quantum signature: Yes for an SLH-DSA proof frame, and no text of the line or the card says ML-DSA of it", async () => {
+    await open(() => reply(frameSignature({ proofs: [slh()] })));
+    await waitFor(() => expect(line()).toHaveAttribute("data-state", "read"));
+    expect(line()).toHaveTextContent("Post-quantum signature: Yes");
+    expect(line()).toHaveTextContent("A proof frame in this transaction is a post-quantum signature over its own hash, and the frame succeeded.");
+    await screen.findByRole("group", { name: "Proof 1 of 1" });
+    expect(seen()).not.toMatch(/ML-DSA/);
+    expect(screen.getByRole("heading", { name: /Proof frames/ })).toHaveTextContent("post-quantum signatures this transaction carries");
+    expect(screen.getByText(/A frame transaction has no ECDSA signature of its own/)).toHaveTextContent("a proof frame to a protocol verifier puts a signature check in front of it.");
+  });
+
+  it("names no SLH-DSA, no FIPS 205 and no 0x7715 in the line or the card for ML-DSA proof frames, and none for a transaction with no proof frame", async () => {
+    await open(() => reply(frameSignature({ proofs: [proof(), proof({ frame: 1, scheme: "ML-DSA-87", verifier: V87, publicKeyBytes: 2592, signatureBytes: 4627 })] })));
+    await screen.findByRole("group", { name: "Proof 2 of 2" });
+    expect(seen()).not.toMatch(/SLH|FIPS 205|7715/);
+    cleanup();
+    await open(() => reply(frameSignature({ quantumSafe: false, proofs: [] })));
+    await screen.findByText("This transaction has no proof frame.");
+    expect(seen()).not.toMatch(/SLH|FIPS 205|7715|ML-DSA/);
   });
 });

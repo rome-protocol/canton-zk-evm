@@ -1,4 +1,4 @@
-// Sends ML-DSA frame transactions to a scratch chain and reads every receipt (see mldsa-e2e.sh). The wallets are seeded as `load.mjs seed` seeds them and each send is the one the load makes.
+// Sends post-quantum frame transactions of every kind (mldsa.mjs KINDS) to a scratch chain and reads every receipt (see mldsa-e2e.sh). The wallets are seeded as `load.mjs seed` seeds them and each send is the one the load makes.
 //   node e2e/check.mjs address     prints the distributor's address (keys/distributor.key in RUN_DIR)
 //   node e2e/check.mjs send        seeds 4 wallets of each kind, sends 20 of each kind, checks every receipt, writes frames.ndjson to RUN_DIR
 import { writeFileSync } from "node:fs";

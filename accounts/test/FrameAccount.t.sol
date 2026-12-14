@@ -18,6 +18,8 @@ contract FrameAccountTest is Test {
     // The ML-DSA protocol verifiers of rule set 1 (claim-only addresses).
     uint16 internal constant VERIFIER_65 = 0x7713;
     uint16 internal constant VERIFIER_87 = 0x7714;
+    // The SLH-DSA-SHA2-128s protocol verifier of rule set 2.
+    uint16 internal constant VERIFIER_SLH = 0x7715;
 
     bytes32 internal constant KEY_A = keccak256("frame test account: key A");
     bytes32 internal constant KEY_B = keccak256("frame test account: key B");
@@ -512,6 +514,123 @@ contract FrameAccountTest is Test {
 
     function run(bytes memory code, Ctx memory c) external pure returns (Out memory) {
         return _run(code, c);
+    }
+
+    // ---- the SLH-DSA-SHA2-128s account (slh128s, claims to 0x7715) ----
+
+    function test_slh128sRuntimeIsTheExactBytes() public {
+        bytes memory code = _deployClaim("slh128s", KEY_B);
+        assertEq(code, _claimRuntime(VERIFIER_SLH, KEY_B));
+        assertEq(code, abi.encodePacked(hex"6008b07f", KEY_B, hex"617715b46006600ab0b3025f5faa"));
+        assertEq(code.length, 50);
+        assertEq(_word(code, 4), KEY_B);
+    }
+
+    /// The account is the ML-DSA-87 account with the verifier's last byte 0x15 for 0x14 (and the ML-DSA-65 account's with 0x15 for 0x13), and nothing else differs.
+    function test_slh128sDiffersFromTheMlDsaAccountsOnlyInTheVerifier() public {
+        bytes memory s = _deployClaim("slh128s", KEY_A);
+        bytes[2] memory others = [_deployClaim("mldsa87", KEY_A), _deployClaim("mldsa65", KEY_A)];
+        uint8[2] memory last = [0x14, 0x13];
+        for (uint256 k; k < 2; ++k) {
+            assertEq(s.length, others[k].length);
+            uint256 diffs;
+            for (uint256 i; i < s.length; ++i) {
+                if (s[i] != others[k][i]) {
+                    ++diffs;
+                    assertEq(i, 38);
+                    assertEq(uint8(others[k][i]), last[k]);
+                    assertEq(uint8(s[i]), 0x15);
+                }
+            }
+            assertEq(diffs, 1);
+        }
+    }
+
+    function test_slh128sCreationRefusesAWrongArgumentLength() public {
+        bytes memory c = _initcode("slh128s");
+        assertEq(_create(c), address(0), "no argument");
+        assertEq(_create(abi.encodePacked(c, bytes31(KEY_A))), address(0), "31 bytes");
+        assertEq(_create(abi.encodePacked(c, KEY_A, hex"00")), address(0), "33 bytes");
+        assertTrue(_create(abi.encodePacked(c, KEY_A)) != address(0));
+    }
+
+    function test_slh128sCodeIsStraightLineAndItsGasIsTheCount() public {
+        bytes memory code = _deployClaim("slh128s", KEY_A);
+        _assertStraightLine(code);
+        assertEq(_staticGas(code), 33);
+        Ctx memory c = _ctx(3);
+        _withClaim(c, VERIFIER_SLH, KEY_A, SIG_HASH);
+        Out memory o = _run(code, c);
+        assertEq(o.hasClaimCalls, 1);
+        assertEq(o.ops, 13);
+        assertEq(o.gas, 33);
+    }
+
+    /// A claim to 0x7715 that holds reaches APPROVE with the scope the frame allows, whatever it is (0 to 3).
+    function test_slh128sClaimHoldsApprovesTheAllowedScope() public {
+        bytes memory code = _deployClaim("slh128s", KEY_A);
+        for (uint256 allowed; allowed < 4; ++allowed) {
+            Ctx memory c = _ctx(allowed);
+            _withClaim(c, VERIFIER_SLH, KEY_A, SIG_HASH);
+            assertEq(_approvedScope(code, c), allowed);
+        }
+    }
+
+    /// Each way a claim can differ in one operand gives scope 0: another key hash, another message, the other levels' verifiers (0x7713 and 0x7714), a verifier word with upper bits, and no claim; and the other levels' accounts do not take a claim to 0x7715.
+    function test_slh128sNoMatchingClaimApprovesNothing() public {
+        bytes memory code = _deployClaim("slh128s", KEY_A);
+        for (uint256 allowed = 1; allowed < 4; ++allowed) {
+            Ctx memory c = _ctx(allowed);
+            _withClaim(c, VERIFIER_SLH, KEY_B, SIG_HASH);
+            assertEq(_approvedScope(code, c), 0, "wrong key hash");
+            _withClaim(c, VERIFIER_SLH, KEY_A, keccak256("another message"));
+            assertEq(_approvedScope(code, c), 0, "another message");
+            _withClaim(c, VERIFIER_65, KEY_A, SIG_HASH);
+            assertEq(_approvedScope(code, c), 0, "the ML-DSA-65 verifier");
+            _withClaim(c, VERIFIER_87, KEY_A, SIG_HASH);
+            assertEq(_approvedScope(code, c), 0, "the ML-DSA-87 verifier");
+            _withClaim(c, uint256(VERIFIER_SLH) | (uint256(1) << 160), KEY_A, SIG_HASH);
+            assertEq(_approvedScope(code, c), 0, "a verifier word with upper bits");
+            Ctx memory empty = _ctx(allowed);
+            empty.claimVerifier = new uint256[](0);
+            empty.claimKey = new bytes32[](0);
+            empty.claimMsg = new bytes32[](0);
+            assertEq(_approvedScope(code, empty), 0, "no claim");
+            _withClaim(c, VERIFIER_SLH, KEY_A, SIG_HASH);
+            assertEq(_approvedScope(_deployClaim("mldsa65", KEY_A), c), 0, "a claim to 0x7715, at the ML-DSA-65 account");
+            assertEq(_approvedScope(_deployClaim("mldsa87", KEY_A), c), 0, "a claim to 0x7715, at the ML-DSA-87 account");
+        }
+    }
+
+    /// The claim is found among the claims of the other levels, in any position.
+    function test_slh128sClaimIsFoundAmongOthers() public {
+        Ctx memory c = _ctx(3);
+        c.claimVerifier = new uint256[](3);
+        c.claimKey = new bytes32[](3);
+        c.claimMsg = new bytes32[](3);
+        c.claimVerifier[0] = VERIFIER_87;
+        c.claimKey[0] = KEY_A;
+        c.claimMsg[0] = SIG_HASH;
+        c.claimVerifier[1] = VERIFIER_SLH;
+        c.claimKey[1] = KEY_A;
+        c.claimMsg[1] = SIG_HASH;
+        c.claimVerifier[2] = VERIFIER_65;
+        c.claimKey[2] = KEY_B;
+        c.claimMsg[2] = SIG_HASH;
+        assertEq(_approvedScope(_deployClaim("slh128s", KEY_A), c), 3);
+        assertEq(_approvedScope(_deployClaim("slh128s", KEY_B), c), 0);
+    }
+
+    /// The creation is the claim accounts' creation: its gas, measured and counted, is the ML-DSA accounts'.
+    function test_slh128sCreateGasIsTheClaimAccountsGas() public {
+        meter = new Create2Meter();
+        uint256 overhead = _overhead();
+        bytes memory init = abi.encodePacked(_initcode("slh128s"), KEY_B);
+        assertEq(init.length, 120);
+        (uint256 used, address a) = _create2Gas(init, keccak256("slh128s"));
+        assertEq(a.code, _claimRuntime(VERIFIER_SLH, KEY_B), "the creation did not deploy the account");
+        assertEq(used - overhead, _counted(120, CTOR_CLAIM, 50));
+        assertEq(used - overhead, 42_124);
     }
 
     // ---- the EELS Op form ----

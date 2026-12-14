@@ -4,13 +4,15 @@ import { describe, expect, it, vi } from "vitest";
 import type { PrecompileRow } from "../api.ts";
 import { REST_FIELDS } from "../../server/rest/fields.ts";
 import { PRECOMPILE_DOCS, precompilesFor } from "../../server/precompiles.ts";
-import { mlDsaAt } from "../../server/quantum.ts";
-import { T, V1 } from "../../test/ml-dsa.ts";
+import { mlDsaAt, slhDsaAt } from "../../server/quantum.ts";
+import { SLH, T, V1 } from "../../test/ml-dsa.ts";
 import { addr, addressDetail, fakeApi, labelsOf, renderApp, reply, route, status, tx, type Reply } from "../test-utils.tsx";
 import { quantumSignature } from "./signature.test.tsx";
 
 /** The answer of /api/precompiles as Ostia TestNet's node gives it: the server's own list, with the docs link. */
 export const precompileRows = (): PrecompileRow[] => precompilesFor(mlDsaAt(V1, T)).map((p) => ({ ...p, docsUrl: PRECOMPILE_DOCS }));
+/** The same where the chain's genesis has `ostiaSlhDsa` too (made-up prices and time): the server's own rows for 0x15 to 0x17 beside the ML-DSA ones. */
+const withSlh = (): PrecompileRow[] => precompilesFor([...mlDsaAt(V1, T), ...slhDsaAt(SLH, T)]).map((p) => ({ ...p, docsUrl: PRECOMPILE_DOCS }));
 const ML65 = "0x0000000000000000000000000000000000000013";
 
 async function open(path = "/contracts?view=precompiles", answer: () => Reply = () => reply({ items: precompileRows() })) {
@@ -87,6 +89,38 @@ describe("the Precompiles view of the Contracts page", () => {
     await open();
     const lead = (await screen.findByText(/^The node serves the standard Ethereum precompiles of the Osaka fork/)).closest("p")!;
     expect(lead).toHaveTextContent("on top of them, ML-DSA-44, ML-DSA-65 and ML-DSA-87, the post-quantum signature checks. 6 of the 21 are post-quantum.");
+  });
+
+  it("names the six signature checks in its lead where the server returns the SLH-DSA rows, and gives each its standard, gas and start", async () => {
+    await open("/contracts?view=precompiles", () => reply({ items: withSlh() }));
+    const t = await table();
+    const lead = (await screen.findByText(/^The node serves the standard Ethereum precompiles of the Osaka fork/)).closest("p")!;
+    expect(lead).toHaveTextContent("on top of them, ML-DSA-44, ML-DSA-65, ML-DSA-87, SLH-DSA-SHA2-128s, SLH-DSA-SHA2-192s and SLH-DSA-SHA2-256s, the post-quantum signature checks. 9 of the 24 are post-quantum.");
+    expect(screen.getByText("24 precompiles served by the node")).toBeInTheDocument();
+    for (const [name, address, gas] of [["SLH-DSA-SHA2-128s", "0x15", "1,000"], ["SLH-DSA-SHA2-192s", "0x16", "2,000"], ["SLH-DSA-SHA2-256s", "0x17", "3,000"]] as const) {
+      const row = rowOf(t, name);
+      expect(row).toHaveTextContent(address);
+      expect(row).toHaveTextContent(`Checks an ${name} signature (FIPS 205) over a message`);
+      expect(row).toHaveTextContent(`${gas} + 6 per 32-byte word of the message`);
+      expect(row).toHaveTextContent("Live since 1970-01-01T00:01:40Z. This price since 1970-01-01T00:01:40Z.");
+      expect(row).toHaveTextContent("SLH-DSA is a post-quantum signature scheme, built to resist a large quantum computer.");
+      expect(row).not.toHaveTextContent(/ML-DSA|FIPS 204/);
+      expect(within(row).getByText("Yes").closest("[data-quantum-safe]")).toHaveAttribute("data-quantum-safe", "yes");
+    }
+    expect(rowOf(t, "ML-DSA-87")).toHaveTextContent("(FIPS 204)");
+    expect(rowOf(t, "ML-DSA-87")).not.toHaveTextContent(/SLH|FIPS 205/);
+  });
+
+  it("names no SLH-DSA and no FIPS 205 anywhere on the page where the server returns the ML-DSA rows only, and no signature checks in its lead where it returns none", async () => {
+    await open();
+    await table();
+    expect(document.body.textContent).not.toMatch(/SLH|FIPS 205/);
+    cleanup();
+    await open("/contracts?view=precompiles", () => reply({ items: precompilesFor([]).map((p) => ({ ...p, docsUrl: PRECOMPILE_DOCS })) }));
+    await table();
+    const lead = (await screen.findByText(/^The node serves the standard Ethereum precompiles of the Osaka fork/)).closest("p")!;
+    expect(lead).toHaveTextContent(/^The node serves the standard Ethereum precompiles of the Osaka fork\. 3 of the 18 are post-quantum\./);
+    expect(document.body.textContent).not.toMatch(/SLH|ML-DSA/);
   });
 
   it("links the docs page", async () => {

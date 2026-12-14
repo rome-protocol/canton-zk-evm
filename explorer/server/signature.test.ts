@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { encodeFunctionData } from "viem";
-import { ML_DSA_65_SIGNATURE_BYTES, decodeHandleOps, ecdsaOf, userOpHashOf } from "./signature.ts";
+import { ML_DSA_65_SIGNATURE_BYTES, PROOF_VERIFIERS, decodeHandleOps, ecdsaOf, frameProofs, userOpHashOf } from "./signature.ts";
+import { decodeFrameTx, sigHash } from "./frame-tx.ts";
 import { USER_OPERATION_EVENT, quantumFor } from "./quantum.ts";
 
 /** The real transaction 0xc1d43468…be8c of Ostia TestNet, as the node answered (test/fixtures/handleops-tx.json). */
@@ -69,5 +70,25 @@ describe("a transaction's own signature", () => {
     expect(ecdsaOf({ v: "1", r: "0x1", s: "0x2" })).toBeNull();
     expect(ecdsaOf({ v: "0x1", r: "zz", s: "0x2" })).toBeNull();
     expect(ecdsaOf({ v: "0x1", r: "0x" + "11".repeat(33), s: "0x2" })).toBeNull();
+  });
+});
+
+describe("the proof frames of a frame transaction", () => {
+  const vectors = (file: string) => JSON.parse(readFileSync(new URL(`../../guest/frames/vectors/${file}`, import.meta.url), "utf8"));
+  const long = (a: string) => "0x" + a.slice(2).padStart(40, "0");
+
+  it("go to the protocol verifiers of guest/frames (vectors/verifiers.json), entry for entry: address, key size and signature size", () => {
+    const rows = vectors("verifiers.json") as { address: string; keyLen: number; sigLen: number }[];
+    expect(Object.entries(PROOF_VERIFIERS).map(([a, v]) => [a, v.key, v.signature])).toEqual(rows.map((r) => [long(r.address), r.keyLen, r.sigLen]));
+    expect(PROOF_VERIFIERS[long("0x7715")]!.scheme).toBe("SLH-DSA-SHA2-128s");
+  });
+
+  it("read the SLH-DSA-SHA2-128s proof of the frame crate's valid claim: the verifier 0x7715, a key of 32 bytes, a signature of 7,856, over the transaction's own hash", () => {
+    const claim = (vectors("claims-slh128s.json").claims as { name: string; tx: string; sigHash: string }[]).find((x) => x.name === "c16-128s-valid")!;
+    const tx = decodeFrameTx(Buffer.from(claim.tx.slice(2), "hex"));
+    expect(sigHash(tx)).toBe(claim.sigHash);
+    const [p] = frameProofs(tx, claim.sigHash);
+    expect(p).toMatchObject({ frame: 0, scheme: "SLH-DSA-SHA2-128s", verifier: long("0x7715"), signedHash: claim.sigHash });
+    expect([(p!.publicKey.length - 2) / 2, (p!.signature.length - 2) / 2]).toEqual([32, 7856]);
   });
 });

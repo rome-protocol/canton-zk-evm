@@ -19,19 +19,19 @@ function Word({ yes, children }: { yes: boolean | null; children?: string }) {
 
 const ECDSA_WHY = "A large enough quantum computer could forge ECDSA signatures, so this signature is not post-quantum.";
 
-const FRAME_WHY = "A frame transaction has no ECDSA signature of its own: it is approved by its sender's code, and an ML-DSA proof frame puts a signature check in front of it.";
+const FRAME_WHY = "A frame transaction has no ECDSA signature of its own: it is approved by its sender's code, and a proof frame to a protocol verifier puts a signature check in front of it.";
 
 /**
  * The line near the top of a transaction: whether it carries a quantum-safe signature. A transaction's own signature is always ECDSA; it carries a quantum-safe one when an operation inside a bundle it sends is
- * signed by a Quantum Safe account, and then the line says that the bundle itself was sent with an ordinary key. A frame transaction has no ECDSA signature: it carries one when an ML-DSA proof frame over its own hash succeeded.
+ * signed by a Quantum Safe account, and then the line says that the bundle itself was sent with an ordinary key. A frame transaction has no ECDSA signature: it carries one when a proof frame over its own hash succeeded.
  */
 export function SignatureLine({ q }: { q: Sig }) {
   const d = q.data;
   return (
     <p className="sig-line" data-state={d ? "read" : q.isError ? "failed" : "reading"}>
-      <span className="muted">ML-DSA signature:</span>{" "}
+      <span className="muted">Post-quantum signature:</span>{" "}
       {d ? <b><Word yes={d.quantumSafe} /></b> : q.isError ? <span className="muted">cannot be read right now</span> : <span className="muted" aria-busy="true">reading…</span>}
-      {d?.proofs && <span className="muted"> {d.quantumSafe ? "An ML-DSA proof frame in this transaction is a signature over its own hash, and the frame succeeded." : d.quantumSafe === null ? "The transaction has no receipt yet, so the explorer cannot say." : "No ML-DSA proof frame over this transaction's own hash succeeded."} A frame transaction has no ECDSA signature. <a href="#signature">Signature</a></span>}
+      {d?.proofs && <span className="muted"> {d.quantumSafe ? "A proof frame in this transaction is a post-quantum signature over its own hash, and the frame succeeded." : d.quantumSafe === null ? "The transaction has no receipt yet, so the explorer cannot say." : "No proof frame over this transaction's own hash succeeded."} A frame transaction has no ECDSA signature. <a href="#signature">Signature</a></span>}
       {!d?.proofs && d?.quantumSafe && <span className="muted"> An operation in this transaction is signed with ML-DSA-65. The transaction itself was submitted by the bundler with an ordinary key (ECDSA). <a href="#signature">Signature</a></span>}
       {d && !d.proofs && d.quantumSafe === null && <span className="muted"> The explorer has not counted every account in this bundle yet, so it cannot say. The transaction itself is signed with ECDSA, which a large quantum computer could break. <a href="#signature">Signature</a></span>}
       {d && !d.proofs && d.quantumSafe === false && <span className="muted"> {d.bundle ? `${!d.bundle.truncated && d.bundle.operations.every((o) => o.quantumAccount === false) ? "No operation in this bundle is from a quantum account" : "No operation in this bundle carries an ML-DSA-65 signature"}. ` : ""}The transaction is signed with ECDSA, which a large quantum computer could break. <a href="#signature">Signature</a></span>}
@@ -66,7 +66,7 @@ function Proof({ p, n, of }: { p: SignatureProof; n: number; of: number }) {
     <div className="sig-op" role="group" aria-label={`Proof ${n} of ${of}`}>
       <h4>Proof {n} <span className="muted">of {count(of)} · frame {p.frame + 1}</span></h4>
       <Kv wide>
-        <Item label="Signature scheme"><b>{p.scheme}</b> <span className="muted">(FIPS 204)</span> <Word yes /></Item>
+        <Item label="Signature scheme"><b>{p.scheme}</b> <span className="muted">({p.scheme.startsWith("SLH-DSA") ? "FIPS 205" : "FIPS 204"})</span> <Word yes /></Item>
         <Item label="Verifier"><HashLink value={p.verifier} to={`/address/${p.verifier}`} /> <span className="muted small">the protocol verifier of {p.scheme}</span></Item>
         <Item label="Public key size"><span className="num">{count(p.publicKeyBytes)}</span> bytes</Item>
         <Item label="Public key"><Hex value={p.publicKey} label="public key" /></Item>
@@ -135,9 +135,9 @@ export function SignatureCard({ q }: { q: Sig }) {
           )}
           {d.proofs && (
             <>
-              <h4 className="sig-h">Proof frames <span className="muted">· ML-DSA signatures this transaction carries</span></h4>
+              <h4 className="sig-h">Proof frames <span className="muted">· post-quantum signatures this transaction carries</span></h4>
               <p className="muted small sig-note">{FRAME_WHY}</p>
-              {d.proofs.length === 0 && <p className="muted small">This transaction has no ML-DSA proof frame.</p>}
+              {d.proofs.length === 0 && <p className="muted small">This transaction has no proof frame.</p>}
               {d.proofs.map((p, i) => <Proof key={p.frame} p={p} n={i + 1} of={d.proofs!.length} />)}
             </>
           )}

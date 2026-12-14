@@ -9,7 +9,7 @@ import { MAX_HEAVY_PLACES } from "./rpc-heavy.ts";
 import { checkSource } from "./proof-route.ts";
 import { listLogoIds, parseTokenLogos, type TokenLogos } from "./token-logos.ts";
 import { parseRwa, RwaSettingError, type RwaConfig } from "./rwa/settings.ts";
-import { parseQuantum, QuantumSettingError, type MlDsaEntry, type MlDsaSettings, type QuantumDeployment } from "./quantum.ts";
+import { parseQuantum, QuantumSettingError, type MlDsaEntry, type MlDsaSettings, type QuantumDeployment, type SlhDsaSettings } from "./quantum.ts";
 
 /** OWN_ADDRESSES: pairs "0x<40 hex>=name" separated by commas. A pair that is not one stops the server at start, with a message that names the setting. */
 export function ownAddresses(env: Record<string, string | undefined>): Record<string, string> {
@@ -96,6 +96,8 @@ export interface Config {
   quantum: QuantumDeployment | null;
   /** The chain's ML-DSA settings (`ostiaMlDsa` of GENESIS_FILE, the genesis reth runs), read once at start: where the ML-DSA precompiles and their prices come from; null when GENESIS_FILE is not set or the genesis has none. */
   mlDsa: MlDsaSettings | null;
+  /** The chain's SLH-DSA settings (`ostiaSlhDsa` of the same genesis), read once at start: where the SLH-DSA precompiles (0x15 to 0x17), their prices and their start come from; null when GENESIS_FILE is not set or the genesis has none. */
+  slhDsa: SlhDsaSettings | null;
   /** A file with a notice for the pages (OSTIA_NOTICE_FILE, see server/notice.ts); null when not set, and then there is never a notice. */
   noticeFile: string | null;
   /** The builder's status file (PRODUCER_STATUS_FILE, see server/minimums.ts), read for the least a deposit may be; null when not set, and then there is no minimum. */
@@ -497,6 +499,26 @@ function mlDsaSettings(env: Env, readFile: ReadFile): MlDsaSettings | null {
   return { time: uint(raw, "time"), time87: orNull(raw, "time87"), entries: [entry(raw, orNull(raw, "base87")), ...prices.map((p) => entry(p, uint(p, "base87")))] };
 }
 
+/** `ostiaSlhDsa` of the same genesis (see guest/slhdsa): absent, or an object of exactly `time`, `base128s`, `base192s`, `base256s` and `perWord`, each a whole number; anything else stops the server, naming the setting. */
+function slhDsaSettings(env: Env, readFile: ReadFile): SlhDsaSettings | null {
+  const file = env.GENESIS_FILE?.trim();
+  if (!file) return null;
+  let raw: unknown;
+  try {
+    raw = (JSON.parse(readFile(file)) as { config?: { ostiaSlhDsa?: unknown } }).config?.ostiaSlhDsa;
+  } catch {
+    throw new ConfigError(`GENESIS_FILE ${file} cannot be read`);
+  }
+  if (raw === undefined) return null;
+  const KEYS = ["time", "base128s", "base192s", "base256s", "perWord"] as const;
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw) || Object.keys(raw).some((k) => !(KEYS as readonly string[]).includes(k))) {
+    throw new ConfigError(`GENESIS_FILE ${file}: ostiaSlhDsa must be an object with the keys ${KEYS.join(", ")} and no other`);
+  }
+  const o = raw as Record<string, unknown>;
+  for (const key of KEYS) if (!(typeof o[key] === "number" && Number.isSafeInteger(o[key]) && o[key] >= 0)) throw new ConfigError(`GENESIS_FILE ${file}: ostiaSlhDsa ${key} must be a whole number`);
+  return o as unknown as SlhDsaSettings;
+}
+
 /** FAUCET_QUANTUM_AMOUNT, parsed as the builder amount is. It reads the accounts the indexer counts, so it needs the database and the Quantum Safe page. */
 function quantumAmount(env: Env, database: PoolConfig | null, quantum: QuantumDeployment | null): bigint | undefined {
   if (!env.FAUCET_QUANTUM_AMOUNT) return undefined;
@@ -606,6 +628,7 @@ export function loadConfig(env: Env = process.env, readFile: ReadFile = (p) => r
     rwa: rwaSettings(env),
     quantum,
     mlDsa: mlDsaSettings(env, readFile),
+    slhDsa: slhDsaSettings(env, readFile),
     twinRegistryUrl: env.TWIN_REGISTRY_URL?.trim() ? url(env, "TWIN_REGISTRY_URL", "") : null,
     swapUrl: relatedAppUrl(env, "SWAP_URL"),
     bridgeUrl: relatedAppUrl(env, "BRIDGE_URL"),

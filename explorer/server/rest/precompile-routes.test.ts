@@ -1,19 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { quantumFor } from "../quantum.ts";
-import { T, V1 } from "../../test/ml-dsa.ts";
+import { SLH, T, V1 } from "../../test/ml-dsa.ts";
 import { CACHE_CONTROL } from "./cache.ts";
 import { REST_FIELDS as F } from "./fields.ts";
 import { precompileRoutes } from "./precompile-routes.ts";
 
 const headAt = (timestamp: number) => ({ block: async (id: string) => (id === "latest" ? { timestamp } : null) }) as never;
 const unreadable = { block: async () => { throw new Error("down"); } } as never;
-const get = async (mlDsa: typeof V1 | null, reth: never, quantum = quantumFor(770101)) => precompileRoutes({ quantum, mlDsa, reth })(["api", "precompiles"], new URLSearchParams())!();
+const get = async (mlDsa: typeof V1 | null, reth: never, quantum = quantumFor(770101), slhDsa: typeof SLH | null = null) => precompileRoutes({ quantum, mlDsa, slhDsa, reth })(["api", "precompiles"], new URLSearchParams())!();
 const keys = (o: object) => Object.keys(o).sort();
 const rows = (a: { body: unknown }) => (a.body as { items: { address: string; gas: string; statusNote: string | null }[] }).items;
 
 describe("GET /api/precompiles", () => {
   it("is the one route", () => {
-    expect(precompileRoutes({ quantum: null, mlDsa: null, reth: headAt(T) }).paths).toEqual(["/api/precompiles"]);
+    expect(precompileRoutes({ quantum: null, mlDsa: null, slhDsa: null, reth: headAt(T) }).paths).toEqual(["/api/precompiles"]);
   });
 
   it("lists the stock set and the ML-DSA rows in force at the head, in exactly the fields of its allowlists, cached for a few seconds", async () => {
@@ -43,6 +43,23 @@ describe("GET /api/precompiles", () => {
     const body = rows(await get(null, unreadable, null));
     expect(body).toHaveLength(18);
     expect(body.some((p) => p.address.endsWith("0012"))).toBe(false);
+  });
+
+  it("lists 0x15 to 0x17 from ostiaSlhDsa.time, with its gas, and none before it or where the chain has no ostiaSlhDsa", async () => {
+    const slh = (rs: { address: string }[]) => rs.filter((p) => /^0x0{38}1[567]$/.test(p.address));
+    expect(slh(rows(await get(V1, headAt(SLH.time - 1), quantumFor(770101), SLH)))).toEqual([]);
+    expect(slh(rows(await get(V1, headAt(T), quantumFor(770101), null)))).toEqual([]);
+    const at = rows(await get(V1, headAt(SLH.time), quantumFor(770101), SLH));
+    expect(at.map((p) => p.address.slice(-2))).toEqual([...Array.from({ length: 0x11 }, (_, i) => (i + 1).toString(16).padStart(2, "0")), "15", "16", "17", "00"]);
+    expect(slh(at).map((p: any) => [p.address.slice(-2), p.name, p.gas, p.statusNote])).toEqual([ // eslint-disable-line @typescript-eslint/no-explicit-any
+      ["15", "SLH-DSA-SHA2-128s", "1,000 + 6 per 32-byte word of the message", "Live since 1970-01-01T00:01:40Z. This price since 1970-01-01T00:01:40Z."],
+      ["16", "SLH-DSA-SHA2-192s", "2,000 + 6 per 32-byte word of the message", "Live since 1970-01-01T00:01:40Z. This price since 1970-01-01T00:01:40Z."],
+      ["17", "SLH-DSA-SHA2-256s", "3,000 + 6 per 32-byte word of the message", "Live since 1970-01-01T00:01:40Z. This price since 1970-01-01T00:01:40Z."],
+    ]);
+    expect(rows(await get(V1, headAt(T), quantumFor(770101), SLH))).toHaveLength(24);
+    // a chain with ostiaSlhDsa only: no ML-DSA row, the node is read for the head's time all the same
+    expect(rows(await get(null, headAt(T), null, SLH))).toHaveLength(21);
+    expect((await get(null, unreadable, null, SLH)).status).toBe(502);
   });
 
   it("says the node cannot be read when the head's time cannot be", async () => {

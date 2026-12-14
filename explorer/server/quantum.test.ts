@@ -1,8 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { ACCOUNT_CREATED, makeUrlFor, mlDsaAt, mlDsaAtHead, parseQuantum, quantumFor, QuantumSettingError, USER_OPERATION_EVENT } from "./quantum.ts";
+import { ACCOUNT_CREATED, makeUrlFor, mlDsaAt, mlDsaAtHead, parseQuantum, quantumFor, QuantumSettingError, slhDsaAt, USER_OPERATION_EVENT } from "./quantum.ts";
 import { ConfigError, loadConfig } from "./config.ts";
-import { T, V1, V1_GENESIS } from "../test/ml-dsa.ts";
+import { SLH, T, V1, V1_GENESIS } from "../test/ml-dsa.ts";
 
 describe("the events the page counts", () => {
   it("are the factory's AccountCreated and the EntryPoint's UserOperationEvent, by their signature hashes", () => {
@@ -113,12 +113,35 @@ describe("the ML-DSA precompiles from the chain's own settings", () => {
 
   it("reads the time of the head from reth's newest block, and says null where reth cannot be read", async () => {
     const at = (timestamp: number) => ({ block: async (id: string) => (id === "latest" ? { timestamp } : null) }) as never;
-    expect((await mlDsaAtHead(V1, at(T - 1)))!.map((r) => r.baseGas)).toEqual([39168, 65720]);
-    expect((await mlDsaAtHead(V1, at(T)))!.map((r) => r.baseGas)).toEqual([24057, 37380, 56743]);
-    expect(await mlDsaAtHead(V1, { block: async () => { throw new Error("down"); } } as never)).toBeNull();
-    expect(await mlDsaAtHead(V1, { block: async () => null } as never)).toBeNull();
-    // no settings: nothing to price, and reth is not asked
-    expect(await mlDsaAtHead(null, { block: async () => { throw new Error("asked"); } } as never)).toEqual([]);
+    expect((await mlDsaAtHead(V1, null, at(T - 1)))!.map((r) => r.baseGas)).toEqual([39168, 65720]);
+    expect((await mlDsaAtHead(V1, null, at(T)))!.map((r) => r.baseGas)).toEqual([24057, 37380, 56743]);
+    expect(await mlDsaAtHead(V1, null, { block: async () => { throw new Error("down"); } } as never)).toBeNull();
+    expect(await mlDsaAtHead(V1, null, { block: async () => null } as never)).toBeNull();
+    // no settings of either family: nothing to price, and reth is not asked
+    expect(await mlDsaAtHead(null, null, { block: async () => { throw new Error("asked"); } } as never)).toEqual([]);
+  });
+});
+
+describe("the SLH-DSA precompiles from the chain's own settings", () => {
+  const A15 = "0x0000000000000000000000000000000000000015", A16 = "0x0000000000000000000000000000000000000016", A17 = "0x0000000000000000000000000000000000000017";
+  const row = (address: string, name: string, baseGas: number) => ({ address, name, baseGas, perWordGas: 6, liveSince: "1970-01-01T00:01:40Z", priceSince: "1970-01-01T00:01:40Z", later: [] });
+  const at = (timestamp: number) => ({ block: async (id: string) => (id === "latest" ? { timestamp } : null) }) as never;
+
+  it("has no row at time - 1, and from time the three sets at their own base, the one price of a word, and no later price", () => {
+    expect(slhDsaAt(SLH, SLH.time - 1)).toEqual([]);
+    expect(slhDsaAt(SLH, 0)).toEqual([]);
+    expect(slhDsaAt(SLH, SLH.time)).toEqual([row(A15, "SLH-DSA-SHA2-128s", 1000), row(A16, "SLH-DSA-SHA2-192s", 2000), row(A17, "SLH-DSA-SHA2-256s", 3000)]);
+    expect(slhDsaAt(SLH, SLH.time + 1_000_000).map((r) => r.baseGas)).toEqual([1000, 2000, 3000]);
+  });
+
+  it("is read at the head with the ML-DSA rows beside it, each family from its own time, and none of a family whose settings are null", async () => {
+    const names = async (ml: typeof V1 | null, slh: typeof SLH | null, t: number) => (await mlDsaAtHead(ml, slh, at(t)))!.map((r) => r.name);
+    expect(await names(V1, SLH, SLH.time - 1)).toEqual([]);
+    expect(await names(V1, SLH, SLH.time)).toEqual(["SLH-DSA-SHA2-128s", "SLH-DSA-SHA2-192s", "SLH-DSA-SHA2-256s"]);
+    expect(await names(V1, SLH, T)).toEqual(["ML-DSA-44", "ML-DSA-65", "ML-DSA-87", "SLH-DSA-SHA2-128s", "SLH-DSA-SHA2-192s", "SLH-DSA-SHA2-256s"]);
+    expect(await names(V1, null, T)).toEqual(["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]);
+    expect(await names(null, SLH, T)).toEqual(["SLH-DSA-SHA2-128s", "SLH-DSA-SHA2-192s", "SLH-DSA-SHA2-256s"]);
+    expect(await mlDsaAtHead(null, SLH, { block: async () => null } as never)).toBeNull();
   });
 });
 

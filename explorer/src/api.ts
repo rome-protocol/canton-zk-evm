@@ -674,15 +674,15 @@ export const getRwaBacking = async (a: string) => (await call(`/api/rwa/${encode
 export interface QuantumPrecompile { address: string; name: string; baseGas: number; perWordGas: number; liveSince: string; priceSince: string; later: { since: string; baseGas: number; perWordGas: number }[] }
 /** An account the post-quantum factory made, with the transaction that made it (null where the explorer has not stored it); `timestamp` is the block's time in seconds. */
 export interface QuantumAccount { account: string; owner: string; block: number; timestamp: number | null; txHash: string | null }
-/** An ML-DSA frame account: the sender of a frame transaction approved by an ML-DSA proof frame, with the scheme, block and transaction of its first one. */
-export interface QuantumFrameAccount { account: string; scheme: "ML-DSA-65" | "ML-DSA-87"; block: number; txHash: string | null }
+/** A frame account: the sender of a frame transaction approved by a post-quantum proof frame, with the scheme, block and transaction of its first one. */
+export interface QuantumFrameAccount { account: string; scheme: "ML-DSA-65" | "ML-DSA-87" | "SLH-DSA-SHA2-128s"; block: number; txHash: string | null }
 /** An operation of such an account that the EntryPoint ran, with its transaction. */
 export interface QuantumOperation { userOpHash: string; sender: string; success: boolean; block: number; timestamp: number | null; txHash: string | null }
 /** The answer of `/api/quantum`: the chain's post-quantum deployment, and the accounts and operations the indexer counted up to the block `through` (null before its first pass). */
 export interface QuantumOverview {
   through: number | null;
   entryPoint: string; factory: string; validator: string; bundlerUrl: string; docsUrl: string; makeUrl: string;
-  /** The ML-DSA precompiles in force at the chain's head; `precompilesLiveSince` is when the first of them went live (null where the chain has none). */
+  /** The ML-DSA and SLH-DSA precompiles in force at the chain's head; `precompilesLiveSince` is when the first of them went live (null where the chain has none). */
   precompiles: QuantumPrecompile[]; precompilesLiveSince: string | null;
   /**
    * `count` is the Quantum Safe accounts the factory made; `total` all quantum-safe accounts, those and the ML-DSA frame accounts; `standard` the standard accounts (addresses that have sent at least one transaction other than a frame transaction:
@@ -714,9 +714,9 @@ export interface SignatureOperation {
   /** Whether the operation's execution succeeded; null where there is no event. */
   success: boolean | null;
 }
-/** An ML-DSA proof frame of a frame transaction: the frame's place, its scheme and verifier, the public key and the signature (hex, with their sizes), the hash the signature is over, and the frame's outcome from the receipt (1 succeeded; null where there is no receipt). */
+/** A proof frame of a frame transaction: the frame's place, its scheme and verifier, the public key and the signature (hex, with their sizes), the hash the signature is over, and the frame's outcome from the receipt (1 succeeded; null where there is no receipt). */
 export interface SignatureProof {
-  frame: number; scheme: "ML-DSA-65" | "ML-DSA-87"; verifier: string; publicKey: string; publicKeyBytes: number; signature: string; signatureBytes: number; signedHash: string; status: number | null;
+  frame: number; scheme: "ML-DSA-65" | "ML-DSA-87" | "SLH-DSA-SHA2-128s"; verifier: string; publicKey: string; publicKeyBytes: number; signature: string; signatureBytes: number; signedHash: string; status: number | null;
 }
 /** What a transaction is signed with: its own ECDSA signature (null for a frame transaction), the operations of a bundle (null when the transaction is not a `handleOps` call on the chain's EntryPoint) and the proof frames of a frame transaction (null for any other). */
 export interface TxSignature {

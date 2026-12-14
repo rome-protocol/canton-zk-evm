@@ -11,16 +11,17 @@ export const HANDLE_OPS_SELECTOR = "0x765e827f";
 /** An ML-DSA-65 signature (FIPS 204) is 3,309 bytes. */
 export const ML_DSA_65_SIGNATURE_BYTES = 3309;
 
-/** The two protocol verifiers of a frame transaction (guest/frames), by address: the scheme, and the sizes of its public key and its signature (guest/mldsa); in a proof the signature is the rest after the key. */
-export const PROOF_VERIFIERS: Readonly<Record<string, { scheme: "ML-DSA-65" | "ML-DSA-87"; key: number; signature: number }>> = {
+/** The protocol verifiers of a frame transaction (guest/frames `VERIFIERS`), by address: the scheme, and the sizes of its public key and its signature (guest/mldsa, guest/slhdsa); in a proof the signature is the rest after the key. */
+export const PROOF_VERIFIERS: Readonly<Record<string, { scheme: "ML-DSA-65" | "ML-DSA-87" | "SLH-DSA-SHA2-128s"; key: number; signature: number }>> = {
   "0x0000000000000000000000000000000000007713": { scheme: "ML-DSA-65", key: 1952, signature: ML_DSA_65_SIGNATURE_BYTES },
   "0x0000000000000000000000000000000000007714": { scheme: "ML-DSA-87", key: 2592, signature: 4627 },
+  "0x0000000000000000000000000000000000007715": { scheme: "SLH-DSA-SHA2-128s", key: 32, signature: 7856 },
 };
 
-/** An ML-DSA proof frame of a frame transaction: its claim (the data's `key hash || message || public key || signature`, guest/frames `resolve_claim`), the message resolved (32 zero bytes mean the transaction's signature hash) and the proof's parts. */
-export interface FrameProof { frame: number; scheme: "ML-DSA-65" | "ML-DSA-87"; verifier: string; publicKey: string; signature: string; signedHash: string }
+/** A proof frame of a frame transaction: its claim (the data's `key hash || message || public key || signature`, guest/frames `resolve_claim`), the message resolved (32 zero bytes mean the transaction's signature hash) and the proof's parts. */
+export interface FrameProof { frame: number; scheme: "ML-DSA-65" | "ML-DSA-87" | "SLH-DSA-SHA2-128s"; verifier: string; publicKey: string; signature: string; signedHash: string }
 
-/** The proof frames of a frame transaction that go to an ML-DSA protocol verifier (0x7713 or 0x7714), in frame order; `own` is the transaction's signature hash (`sigHash`), which a zero message resolves to. */
+/** The proof frames of a frame transaction that go to a protocol verifier, in frame order; `own` is the transaction's signature hash (`sigHash`), which a zero message resolves to. */
 export function frameProofs(tx: FrameTx, own: string): FrameProof[] {
   return tx.frames.flatMap((f, frame) => {
     const verifier = f.target, v = verifier === null ? undefined : PROOF_VERIFIERS[verifier];
