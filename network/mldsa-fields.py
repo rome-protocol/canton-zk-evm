@@ -161,9 +161,7 @@ def release2_time(doc: dict):
     slh, rule = release2_entries(t2)
     if canon(config[SLH_KEY]) != canon(slh) or canon(entry) != canon([rule]):
         raise Bad(f"{SLH_KEY} and {FRAMES} are not release 2 as this tool writes it for T2 = {t2}: one time, the release's figures and gas, one entry each")
-    t = release_time(without_release2(doc))
-    if t is None:
-        raise Bad("release 2 needs release 1 (release-add)")
+    t = release_time(without_release2(doc))   # release 1, in full: a first entry that is not release 1's is refused here
     if not t < t2 < U64:
         raise Bad(f"T2 = {t2} is not after release 1's T = {t} and below 2^64")
     return t2
