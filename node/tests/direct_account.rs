@@ -209,7 +209,7 @@ impl Simulator for Net<'_> {
 
 /// What the pool does with `raw` on the head `NOW` over `accounts`: admitted, or the refusal.
 fn pool(accounts: &[(Address, AccountInfo)], raw: &[u8]) -> Result<(), Refusal> {
-    let settings = ChainSettings { mldsa: Some(ostia_frames::MlDsaSchedule::single(mldsa_settings())), frames: Some(frame_settings()) };
+    let settings = ChainSettings { mldsa: Some(ostia_frames::MlDsaSchedule::single(mldsa_settings())), slhdsa: None, frames: Some(frame_settings()) };
     let net = Net { accounts };
     let head = Head { number: 100, timestamp: NOW, base_fee: BASE_FEE, gas_limit: 30_000_000 };
     let env = Env { head, settings: &settings, chain_id: CHAIN_ID, max_size: 128 * 1024, price_bump: 10, policy: FeePolicy::default(), local: true, state: &net, sim: &net, pending: &[], changed: None, verdicts: None };

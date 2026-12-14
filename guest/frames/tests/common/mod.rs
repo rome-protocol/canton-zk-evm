@@ -42,11 +42,22 @@ pub fn mldsa() -> ostia_mldsa::Settings {
     }
 }
 
+/// The SLH-DSA-SHA2 settings of the release's figures (the vector tool's constants), from time 0.
+pub fn slhdsa() -> ostia_slhdsa::Settings {
+    ostia_slhdsa::Settings {
+        time: 0,
+        base128s: 31_113,
+        base192s: 91_255,
+        base256s: 136_595,
+        per_word: 30,
+    }
+}
+
 pub fn entry() -> RuleEntry {
     RuleEntry {
         rev: 1,
         time: 0,
-        gas: [Some(66_200), Some(112_600)],
+        gas: [Some(66_200), Some(112_600), None],
     }
 }
 
@@ -54,6 +65,7 @@ pub fn rules() -> Rules {
     Rules {
         entry: entry(),
         mldsa: mldsa(),
+        slhdsa: None,
     }
 }
 

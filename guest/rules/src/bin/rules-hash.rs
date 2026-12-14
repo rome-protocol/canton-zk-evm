@@ -7,6 +7,11 @@ fn main() {
         eprintln!("{e}");
         std::process::exit(1);
     }
+    // The same for `ostiaSlhDsa`.
+    if let Err(e) = cze_rules::slhdsa_settings(&cze_rules::chain_config()) {
+        eprintln!("{e}");
+        std::process::exit(1);
+    }
     // The same for `ostiaFrames`.
     if let Err(e) = cze_rules::frames_settings(&cze_rules::chain_config()) {
         eprintln!("{e}");

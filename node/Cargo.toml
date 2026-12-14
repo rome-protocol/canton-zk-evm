@@ -92,6 +92,8 @@ reth-ethereum-engine-primitives = { git = "https://github.com/paradigmxyz/reth",
 
 # The ML-DSA core crate (tag ostia-mldsa-v0.1.0), the same folder the guest uses: the image builds from the repository root.
 ostia-mldsa = { path = "../guest/mldsa", features = ["config"] }
+# The SLH-DSA core crate: 0x15, 0x16 and 0x17 and the settings parser, as the guest uses them.
+ostia-slhdsa = { path = "../guest/slhdsa", features = ["config"] }
 # The frame transaction rules (EIP-8141 as pinned, with Ostia's profile): the node calls them, as the guest will.
 ostia-frames = { path = "../guest/frames", features = ["config"] }
 
@@ -100,6 +102,8 @@ ostia-frames = { path = "../guest/frames", features = ["config"] }
 [dev-dependencies]
 # Real ML-DSA keys and signatures for the frame transactions of the tests (the version the core crate and the guest run).
 libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa65", "mldsa87"] }
+# Real SLH-DSA keys and signatures for the frame transactions of the tests (the version the core crate verifies with).
+slh-dsa = { version = "=0.2.0", default-features = false }
 # The genesis file the activation tests build the chain spec from.
 alloy-genesis = { version = "2", default-features = false }
 # The state root of the fixtures' accounts, in the replay of the execution-spec fixtures (the version reth's lock holds).

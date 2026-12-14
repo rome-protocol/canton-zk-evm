@@ -28,11 +28,12 @@ use super::ops::{approve_apply, approve_decision, from_core, read_approval, to_c
 use super::{ActiveTx, FrameOutcome, FrameTxExt, OstiaTypes};
 use crate::frame_tx::{keccak_parts, FrameTransaction};
 
-/// The activation the frame handler follows: the genesis' `ostiaFrames` and `ostiaMlDsa`. A block takes the rule set of its time.
+/// The activation the frame handler follows: the genesis' `ostiaFrames`, `ostiaMlDsa` and `ostiaSlhDsa`. A block takes the rule set of its time.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FrameSettings {
     pub frames: Option<ostia_frames::Settings>,
     pub mldsa: Option<ostia_frames::MlDsaSchedule>,
+    pub slhdsa: Option<ostia_slhdsa::Settings>,
 }
 
 /// A rule of the frame transaction that refuses it. The text is the rule's name (`ostia_frames::Error`'s variant), as the guest's rejection says it.
@@ -61,7 +62,7 @@ fn core_u256(v: U256) -> ostia_frames::U256 {
 pub(crate) fn prepare(settings: &FrameSettings, req: &mut TxRequest<'_, '_, OstiaTypes, FrameTransaction>) -> HandlerResult<Prepared> {
     let host = &mut *req.host;
     let timestamp = u64::try_from(host.block().timestamp).unwrap_or(u64::MAX);
-    let rules = ostia_frames::rules_at(settings.frames.as_ref(), settings.mldsa.map(|m| m.at(timestamp)).as_ref(), timestamp).ok_or(HandlerError::UnsupportedTransactionType(ostia_frames::FRAME_TX_TYPE))?;
+    let rules = ostia_frames::rules_at(settings.frames.as_ref(), settings.mldsa.map(|m| m.at(timestamp)).as_ref(), settings.slhdsa.as_ref(), timestamp).ok_or(HandlerError::UnsupportedTransactionType(ostia_frames::FRAME_TX_TYPE))?;
     let tx: &FrameTransaction = req.tx.inner();
     let sender = tx.sender();
     let chain_id = host.version().chain_id;

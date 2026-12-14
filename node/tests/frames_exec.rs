@@ -30,7 +30,7 @@ fn a_send_with_an_ml_dsa_65_claim_runs_pays_and_settles_as_the_core_says() {
     // The numbers: the core's own settlement over the frames' usage.
     let tx = FrameTransaction::from_envelope_bytes(Bytes::from(raw)).unwrap();
     let (gas_used, cost) = tx.with_fields(|t| {
-        let rules = ostia_frames::rules_at(Some(&frame_settings()), Some(&mldsa_settings()), T).unwrap();
+        let rules = ostia_frames::rules_at(Some(&frame_settings()), Some(&mldsa_settings()), None, T).unwrap();
         let anchors = ostia_frames::static_checks(t, &rules).unwrap();
         let base = ostia_frames::U256::from_u64(BASE_FEE);
         let fees = ostia_frames::fees(t, &anchors, &base).unwrap();
@@ -475,8 +475,8 @@ const DROPPED: Address = Address::new(ostia_frames::MLDSA87_VERIFIER);
 
 /// A rule set 2 that holds `0x7713` only, from `T`.
 fn without_0x7714() -> ostia_node::FrameEvmFactory {
-    let mut entries = [ostia_frames::RuleEntry { rev: 0, time: 0, gas: [None; 2] }; ostia_frames::MAX_RULE_SETS];
-    entries[0] = ostia_frames::RuleEntry { rev: 2, time: T, gas: [Some(66_200), None] };
+    let mut entries = [ostia_frames::RuleEntry { rev: 0, time: 0, gas: [None; 3] }; ostia_frames::MAX_RULE_SETS];
+    entries[0] = ostia_frames::RuleEntry { rev: 2, time: T, gas: [Some(66_200), None, None] };
     ostia_node::FrameEvmFactory::new(Some(mldsa_settings())).with_frames(Some(ostia_frames::Settings { len: 1, entries }))
 }
 

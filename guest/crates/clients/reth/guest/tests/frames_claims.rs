@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
-//! The claim vectors of the core crate (`guest/frames/vectors/claims65.json` and `claims87.json`: proof frames with real signatures, valid and spoiled in each way the design lists)
+//! The claim vectors of the core crate (`guest/frames/vectors/claims65.json`, `claims87.json` and `claims-slh128s.json`: proof frames with real signatures, valid and spoiled in each way the design lists)
 //! through the guest's own frame handler. The node replays the same files (`node/tests/vectors.rs`), so the two engines are held to the same rows. The vectors' sender has no code: a
 //! claim that holds takes the transaction on to its VERIFY frame, where the default code cannot approve (`VerifyFailed`), and a claim that does not hold stops at its proof frame
 //! (`ClaimFailed`).
@@ -23,14 +23,33 @@ fn factory_of(doc: &Value) -> OstiaGuestFactory {
         per_word: n("perWord"),
         l87: Some(ostia_mldsa::Level87 { time87: n("time87"), base87: n("base87") }),
     };
-    let entry = RuleEntry { rev: 1, time: T, gas: [Some(n("mldsa65Gas")), Some(n("mldsa87Gas"))] };
-    let blank = RuleEntry { rev: 0, time: 0, gas: [None; 2] };
+    let entry = RuleEntry { rev: 1, time: T, gas: [Some(n("mldsa65Gas")), Some(n("mldsa87Gas")), None] };
+    let blank = RuleEntry { rev: 0, time: 0, gas: [None; 3] };
     OstiaGuestFactory::new(Some(mldsa)).with_frames(Some(Settings { len: 1, entries: [entry, blank, blank, blank] }))
 }
 
-fn replay(text: &str, at_least: usize) {
+/// The EVM `claims-slh128s.json`'s head describes: its ML-DSA prices, its SLH-DSA figures, and a rule set 2 from `T` that holds the three rows with the head's gas.
+fn slh_factory_of(doc: &Value) -> OstiaGuestFactory {
+    let s = &doc["settings"];
+    let n = |k: &str| s["mldsa"][k].as_u64().unwrap_or_else(|| panic!("settings.mldsa.{k}"));
+    let mldsa = ostia_mldsa::Settings {
+        time: n("time"),
+        base44: n("base44"),
+        base65: n("base65"),
+        per_word: n("perWord"),
+        l87: Some(ostia_mldsa::Level87 { time87: n("time87"), base87: n("base87") }),
+    };
+    let slh = |k: &str| s["ostiaSlhDsa"][k].as_u64().unwrap_or_else(|| panic!("settings.ostiaSlhDsa.{k}"));
+    let slhdsa = ostia_slhdsa::Settings { time: slh("time"), base128s: slh("base128s"), base192s: slh("base192s"), base256s: slh("base256s"), per_word: slh("perWord") };
+    let gas = |k: &str| Some(s["verifiers"][k].as_u64().unwrap_or_else(|| panic!("settings.verifiers.{k}")));
+    let entry = RuleEntry { rev: 2, time: T, gas: [gas("0x7713"), gas("0x7714"), gas("0x7715")] };
+    let blank = RuleEntry { rev: 0, time: 0, gas: [None; 3] };
+    OstiaGuestFactory::from_schedule(Some(ostia_frames::MlDsaSchedule::single(mldsa)), Some(slhdsa)).with_frames(Some(Settings { len: 1, entries: [entry, blank, blank, blank] }))
+}
+
+fn replay(text: &str, at_least: usize, build: fn(&Value) -> OstiaGuestFactory) {
     let doc: Value = serde_json::from_str(text).expect("the vector file is JSON");
-    let factory = factory_of(&doc);
+    let factory = build(&doc);
     let rows = doc["claims"].as_array().expect("claims");
     assert!(rows.len() >= at_least, "{} rows", rows.len());
     let mut holds = 0;
@@ -74,10 +93,15 @@ fn replay(text: &str, at_least: usize) {
 
 #[test]
 fn every_ml_dsa_65_claim_of_the_vector_file() {
-    replay(include_str!("../../../../../frames/vectors/claims65.json"), 20);
+    replay(include_str!("../../../../../frames/vectors/claims65.json"), 20, factory_of);
 }
 
 #[test]
 fn every_ml_dsa_87_claim_of_the_vector_file() {
-    replay(include_str!("../../../../../frames/vectors/claims87.json"), 20);
+    replay(include_str!("../../../../../frames/vectors/claims87.json"), 20, factory_of);
+}
+
+#[test]
+fn every_slh_dsa_128s_claim_of_the_vector_file() {
+    replay(include_str!("../../../../../frames/vectors/claims-slh128s.json"), 20, slh_factory_of);
 }

@@ -69,15 +69,27 @@ fn the_vector_files_receipts_are_the_bytes_of_the_nodes_receipt() {
 fn factory_of(settings: &Value) -> ostia_node::FrameEvmFactory {
     let get = |k: &str| settings[k].as_u64().unwrap();
     let mldsa = ostia_mldsa::Settings { time: 0, base44: get("base44"), base65: get("base65"), per_word: get("perWord"), l87: Some(ostia_mldsa::Level87 { time87: 0, base87: get("base87") }) };
-    let mut entries = [ostia_frames::RuleEntry { rev: 0, time: 0, gas: [None; 2] }; ostia_frames::MAX_RULE_SETS];
-    entries[0] = ostia_frames::RuleEntry { rev: 1, time: T, gas: [Some(get("mldsa65Gas")), Some(get("mldsa87Gas"))] };
+    let mut entries = [ostia_frames::RuleEntry { rev: 0, time: 0, gas: [None; 3] }; ostia_frames::MAX_RULE_SETS];
+    entries[0] = ostia_frames::RuleEntry { rev: 1, time: T, gas: [Some(get("mldsa65Gas")), Some(get("mldsa87Gas")), None] };
     ostia_node::FrameEvmFactory::new(Some(mldsa)).with_frames(Some(ostia_frames::Settings { len: 1, entries }))
 }
 
-/// The claims of one file through the handler, under the settings the file was made for. The vectors' sender has no code.
-fn replay_claims(text: &str, at_least: usize) {
+/// The factory of `claims-slh128s.json`'s head: its ML-DSA prices, its SLH-DSA figures, and a rule set 2 from `T` that holds the three rows with the head's gas.
+fn slh_factory_of(settings: &Value) -> ostia_node::FrameEvmFactory {
+    let get = |k: &str| settings["mldsa"][k].as_u64().unwrap();
+    let mldsa = ostia_mldsa::Settings { time: 0, base44: get("base44"), base65: get("base65"), per_word: get("perWord"), l87: Some(ostia_mldsa::Level87 { time87: 0, base87: get("base87") }) };
+    let slh = |k: &str| settings["ostiaSlhDsa"][k].as_u64().unwrap();
+    let slhdsa = ostia_slhdsa::Settings { time: slh("time"), base128s: slh("base128s"), base192s: slh("base192s"), base256s: slh("base256s"), per_word: slh("perWord") };
+    let gas = |k: &str| Some(settings["verifiers"][k].as_u64().unwrap());
+    let mut entries = [ostia_frames::RuleEntry { rev: 0, time: 0, gas: [None; 3] }; ostia_frames::MAX_RULE_SETS];
+    entries[0] = ostia_frames::RuleEntry { rev: 2, time: T, gas: [gas("0x7713"), gas("0x7714"), gas("0x7715")] };
+    ostia_node::FrameEvmFactory::from_schedule(Some(ostia_frames::MlDsaSchedule::single(mldsa)), Some(slhdsa)).with_frames(Some(ostia_frames::Settings { len: 1, entries }))
+}
+
+/// The claims of one file through the handler, under the settings the file was made for (`build` makes the factory from them). The vectors' sender has no code.
+fn replay_claims(text: &str, at_least: usize, build: fn(&Value) -> ostia_node::FrameEvmFactory) {
     let claims = doc(text);
-    let factory = factory_of(&claims["settings"]);
+    let factory = build(&claims["settings"]);
     let rows = claims["claims"].as_array().unwrap();
     assert!(rows.len() >= at_least);
     for row in rows {
@@ -103,12 +115,17 @@ fn replay_claims(text: &str, at_least: usize) {
 
 #[test]
 fn every_ml_dsa_65_claim_of_the_vector_file() {
-    replay_claims(include_str!("../../guest/frames/vectors/claims65.json"), 20);
+    replay_claims(include_str!("../../guest/frames/vectors/claims65.json"), 20, factory_of);
 }
 
 #[test]
 fn every_ml_dsa_87_claim_of_the_vector_file() {
-    replay_claims(include_str!("../../guest/frames/vectors/claims87.json"), 20);
+    replay_claims(include_str!("../../guest/frames/vectors/claims87.json"), 20, factory_of);
+}
+
+#[test]
+fn every_slh_dsa_128s_claim_of_the_vector_file() {
+    replay_claims(include_str!("../../guest/frames/vectors/claims-slh128s.json"), 20, slh_factory_of);
 }
 
 // ---- decode, static rules, fees and activation of frames.json through the node ----
@@ -226,9 +243,9 @@ fn every_activation_row_of_the_vector_file_through_the_registry_and_the_precompi
     for row in rows {
         let name = row["name"].as_str().unwrap();
         let entries = row["entries"].as_array().unwrap();
-        let mut settings = ostia_frames::Settings { len: entries.len(), entries: [ostia_frames::RuleEntry { rev: 0, time: 0, gas: [None; 2] }; ostia_frames::MAX_RULE_SETS] };
+        let mut settings = ostia_frames::Settings { len: entries.len(), entries: [ostia_frames::RuleEntry { rev: 0, time: 0, gas: [None; 3] }; ostia_frames::MAX_RULE_SETS] };
         for (i, e) in entries.iter().enumerate() {
-            settings.entries[i] = ostia_frames::RuleEntry { rev: e[0].as_u64().unwrap() as u32, time: e[1].as_u64().unwrap(), gas: [Some(66_200), Some(112_600)] };
+            settings.entries[i] = ostia_frames::RuleEntry { rev: e[0].as_u64().unwrap() as u32, time: e[1].as_u64().unwrap(), gas: [Some(66_200), Some(112_600), None] };
         }
         let factory = ostia_node::FrameEvmFactory::new(Some(mldsa_settings())).with_frames(Some(settings));
         for at in row["at"].as_array().unwrap() {

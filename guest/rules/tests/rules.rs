@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
 use alloy_genesis::ChainConfig;
-use cze_rules::{canonical_encoding, chain_config, check, frames_settings, mldsa_schedule, rules_hash, CHAIN_ID};
+use cze_rules::{canonical_encoding, chain_config, check, frames_settings, mldsa_schedule, rules_hash, slhdsa_settings, CHAIN_ID};
 use ostia_mldsa::{Level87, Settings};
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
@@ -297,14 +297,14 @@ fn the_rule_sets_are_read_from_ostia_frames() {
     assert_eq!(s.len, 1);
     assert_eq!(s.entries[0].rev, 1);
     assert_eq!(s.entries[0].time, 1_800_003_600);
-    assert_eq!(s.entries[0].gas, [Some(66_200), Some(112_600)]);
+    assert_eq!(s.entries[0].gas, [Some(66_200), Some(112_600), None]);
 }
 
 #[test]
 fn a_rev_2_rule_set_is_read_and_is_in_the_rules_hash() {
     let rev_2 = serde_json::json!([{ "rev": 2, "time": 1_800_003_600u64, "verifiers": { "0x7713": 66_200, "0x7714": 112_600 } }]);
     let s = frames_settings(&with_frames(rev_2.clone())).unwrap().unwrap();
-    assert_eq!((s.entries[0].rev, s.entries[0].gas), (2, [Some(66_200), Some(112_600)]));
+    assert_eq!((s.entries[0].rev, s.entries[0].gas), (2, [Some(66_200), Some(112_600), None]));
     assert_ne!(rules_hash(&with_frames(rev_2)), rules_hash(&with_frames(frames_json())));
 }
 
@@ -370,10 +370,89 @@ fn the_guest_reads_ostia_frames_with_the_crates_parser() {
     let cases = [frames_json(), serde_json::json!([]), serde_json::json!({}), serde_json::json!([{ "rev": 1 }])];
     for case in cases {
         let ours = frames_settings(&with_frames(case.clone()));
-        let theirs = ostia_frames::settings_from_config(&serde_json::json!({ "ostiaFrames": case }), Some(&ostia_frames::MlDsaSchedule::single(mldsa)));
+        let theirs = ostia_frames::settings_from_config(&serde_json::json!({ "ostiaFrames": case }), Some(&ostia_frames::MlDsaSchedule::single(mldsa)), None);
         assert_eq!(ours.is_ok(), theirs.is_ok(), "{case}");
         if let (Ok(a), Ok(b)) = (ours, theirs) {
             assert_eq!(a, b, "{case}");
         }
     }
+}
+
+// The SLH-DSA precompiles' settings are the chain config's `ostiaSlhDsa` object, read with the SLH-DSA crate's own parser (the node's too). Like `ostiaMlDsa` it is part of the
+// canonical encoding and so of the rules hash, and a rule set that holds `0x7715` needs it.
+fn with_slhdsa(value: serde_json::Value) -> ChainConfig {
+    let mut config = chain_config();
+    config.extra_fields.insert("ostiaSlhDsa".to_string(), value);
+    config
+}
+
+fn slhdsa_json() -> serde_json::Value {
+    serde_json::json!({ "time": 1_800_003_600u64, "base128s": 31_113, "base192s": 91_255, "base256s": 136_595, "perWord": 30 })
+}
+
+#[test]
+fn the_slhdsa_settings_are_read_from_ostia_slhdsa_and_are_in_the_rules_hash() {
+    assert_eq!(slhdsa_settings(&chain_config()), Ok(None));
+    let s = slhdsa_settings(&with_slhdsa(slhdsa_json())).unwrap().unwrap();
+    assert_eq!(
+        s,
+        ostia_slhdsa::Settings { time: 1_800_003_600, base128s: 31_113, base192s: 91_255, base256s: 136_595, per_word: 30 }
+    );
+    let with = with_slhdsa(slhdsa_json());
+    assert_ne!(rules_hash(&with), rules_hash(&chain_config()));
+    for key in ["time", "base128s", "base192s", "base256s", "perWord"] {
+        let mut v = slhdsa_json();
+        v[key] = serde_json::json!(v[key].as_u64().unwrap() + 1);
+        assert_ne!(rules_hash(&with_slhdsa(v)), rules_hash(&with), "{key}");
+    }
+}
+
+#[test]
+fn the_guest_reads_ostia_slhdsa_with_the_crates_parser() {
+    let mut cases = vec![serde_json::json!({}), serde_json::json!(null), serde_json::json!(42), serde_json::json!([1, 2, 3, 4, 5]), slhdsa_json()];
+    for key in ["time", "base128s", "base192s", "base256s", "perWord"] {
+        let mut v = slhdsa_json();
+        v.as_object_mut().unwrap().remove(key);
+        cases.push(v);
+        let mut v = slhdsa_json();
+        v[key] = serde_json::json!("1");
+        cases.push(v);
+        let mut v = slhdsa_json();
+        v[key] = serde_json::json!(-1);
+        cases.push(v);
+    }
+    let mut v = slhdsa_json();
+    v["extra"] = serde_json::json!(1);
+    cases.push(v);
+    for case in cases {
+        let theirs = ostia_slhdsa::settings_from_config(&serde_json::json!({ "ostiaSlhDsa": case }));
+        let ours = slhdsa_settings(&with_slhdsa(case.clone()));
+        assert_eq!(ours.is_err(), theirs.is_err(), "{case}");
+        if let Ok(theirs) = theirs {
+            assert_eq!(ours, Ok(theirs), "{case}");
+        }
+    }
+}
+
+#[test]
+fn a_rule_set_that_holds_0x7715_needs_ostia_slhdsa_from_its_time() {
+    let rev_2 = |time: u64| serde_json::json!([{ "rev": 2, "time": time, "verifiers": { "0x7713": 66_200, "0x7714": 112_600, "0x7715": 31_200 } }]);
+    let with = |time: u64, slhdsa: serde_json::Value| {
+        let mut config = with_frames(rev_2(time));
+        config.extra_fields.insert("ostiaSlhDsa".to_string(), slhdsa);
+        config
+    };
+    let s = frames_settings(&with(1_800_003_600, slhdsa_json())).unwrap().unwrap();
+    assert_eq!(s.entries[0].gas, [Some(66_200), Some(112_600), Some(31_200)]);
+    // Before its time, and with no `ostiaSlhDsa` at all: the rule set is refused.
+    let mut early = slhdsa_json();
+    early["time"] = serde_json::json!(1_800_003_601u64);
+    assert!(frames_settings(&with(1_800_003_600, early)).is_err(), "before the SLH-DSA time");
+    assert!(frames_settings(&with_frames(rev_2(1_800_003_600))).is_err(), "no ostiaSlhDsa");
+    // A gas below the floor (31,113 + 30 + 36 = 31,179) is refused.
+    let mut v = rev_2(1_800_003_600);
+    v[0]["verifiers"]["0x7715"] = serde_json::json!(31_178);
+    let mut config = with_frames(v);
+    config.extra_fields.insert("ostiaSlhDsa".to_string(), slhdsa_json());
+    assert!(frames_settings(&config).is_err(), "0x7715 gas below cost");
 }

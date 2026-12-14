@@ -19,9 +19,9 @@ use ostia_node::{FrameTransaction, OstiaBlock};
 use serde_json::{json, Value};
 
 use super::{
-    common::{key65, key87, Signer, APP, COINBASE, OTHER, SENDER, STORE},
+    common::{key128s, key65, key87, Signer, APP, COINBASE, OTHER, SENDER, STORE},
     config_for,
-    fixture::{world_root, Acct, World},
+    fixture::{rule_set_2_time, world_root, Acct, World},
     execute,
 };
 
@@ -29,6 +29,11 @@ use super::{
 const CHAIN_ID: u64 = 1;
 const BLOCK_TIME: u64 = 1_000_000;
 const TRANSITION: u64 = 15_000;
+/// The fixture network with rule set 2 (the SLH-DSA precompiles and the verifier at `0x7715`) from its time, which `fixture::rule_set_2_time` gives.
+const RS2: &str = "OstiaRuleSet2AtTime30k";
+/// A contract that calls what its transaction says, and the contract verifier of the pure-context cases: an address of the form the test account loads (18 zero bytes, then two).
+const CALLER: Address = Address::new([0xa1; 20]);
+const CONTRACT_VERIFIER: Address = Address::new([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xc1, 0xc1]);
 const BASE_FEE: u64 = 7;
 const GAS_LIMIT: u64 = 30_000_000;
 const MAX_FEE: u64 = 100_000_000_000;
@@ -56,12 +61,13 @@ struct Fr {
     data: Vec<u8>,
 }
 
-/// The proof frame's limit that holds under the replay's rule set (the verifiers' gas of the release, 37,800 and 57,300) and not one gas less: the gas and the warm access of 100.
+/// The proof frame's limit that holds under the replay's rule set (the verifiers' gas of the release, 37,800 and 57,300, and G for `0x7715`) and not one gas less: the gas and the
+/// warm access of 100. A contract verifier's is its own limit.
 fn release_limit(key: &dyn Signer) -> u64 {
-    if key.verifier() == alloy_primitives::Address::new(ostia_frames::MLDSA65_VERIFIER) {
-        37_900
-    } else {
-        57_400
+    match key.verifier() {
+        v if v == Address::new(ostia_frames::MLDSA65_VERIFIER) => 37_900,
+        v if v == Address::new(ostia_frames::MLDSA87_VERIFIER) => 57_400,
+        _ => key.limit(),
     }
 }
 
@@ -149,7 +155,7 @@ fn proof_tx(p: &Proof<'_>, rest: &[Fr], nonce: u64, max_fee: u64, blob_raw: &[u8
 
 /// The nonce of the sender's account in the pre-state: the one a transaction from it must carry.
 fn account_nonce(key: &dyn Signer) -> u64 {
-    world(key)[&SENDER].nonce
+    world(key, &[])[&SENDER].nonce
 }
 
 /// The valid send of a key: `[proof, VERIFY, SENDER frame that calls the app]`, at the account's nonce.
@@ -163,12 +169,15 @@ fn raw_of(key: &dyn Signer, rest: &[Fr], nonce: u64, max_fee: u64) -> Vec<u8> {
 
 // ---- the blocks ----
 
-fn world(key: &dyn Signer) -> World {
+fn world(key: &dyn Signer, contracts: &[(Address, Vec<u8>)]) -> World {
     let mut w = World::new();
     w.insert(SENDER, Acct { nonce: 1, balance: U256::from(10u64).pow(U256::from(18)), code: account_code(key.verifier(), key.key_hash()), ..Default::default() });
     w.insert(APP, Acct { nonce: 1, code: STORE.to_vec(), ..Default::default() });
     // A funded account with no code: its VERIFY frame runs the default code.
     w.insert(OTHER, Acct { balance: U256::from(1_000u64), ..Default::default() });
+    for (address, code) in contracts {
+        w.insert(*address, Acct { nonce: 1, code: code.clone(), ..Default::default() });
+    }
     w
 }
 
@@ -240,38 +249,61 @@ struct Case {
     time: u64,
     /// `None`: a valid block; `Some((class, rule))`: refused for the rule.
     refused: Option<(&'static str, &'static str)>,
+    /// Contracts in the pre-state, at their addresses.
+    contracts: Vec<(Address, Vec<u8>)>,
+    /// Valid blocks before this one, `(time, the transaction)`, each on the state the one before left.
+    before: Vec<(u64, Vec<u8>)>,
 }
 
 fn case_json(c: &Case) -> Value {
     let frames_at = super::fixture::frames_time(c.network).expect("a network of the harness");
-    let config = config_for(CHAIN_ID, frames_at);
-    let pre = world(c.key);
+    let config = config_for(CHAIN_ID, frames_at, rule_set_2_time(c.network));
+    let pre = world(c.key, &c.contracts);
     let genesis = Header { number: 0, timestamp: 0, gas_used: GAS_LIMIT / 2, state_root: world_root(&pre), ..header_of(&Header::default(), 0, 0, EMPTY_ROOT_HASH) };
     let genesis_block = OstiaBlock { header: genesis.clone(), body: BlockBody { transactions: vec![], ommers: vec![], withdrawals: Some(Default::default()) } };
 
-    // The valid block, as the node builds it: its roots are the node's.
-    let valid_raw = send(c.key);
-    let valid_time = if c.network == "Ostia" { c.time } else { TRANSITION };
-    let mut valid_header = header_of(&genesis, 1, valid_time, txs_root(&valid_raw));
-    let provisional = decode_block(&block_rlp(&valid_header, &valid_raw));
-    let built = execute(&config, &provisional, &pre, &BTreeMap::from([(0u64, genesis.hash_slow())])).expect("the node executes the valid block");
-    valid_header.state_root = built.state_root;
-    valid_header.receipts_root = built.receipts_root;
-    valid_header.gas_used = built.gas_used;
-    valid_header.logs_bloom = built.bloom;
+    // A valid block, as the node builds it on a state: its roots are the node's.
+    let build = |parent: &Header, time: u64, raw: &[u8], state: &World, hashes: &BTreeMap<u64, B256>| {
+        let mut header = header_of(parent, parent.number + 1, time, txs_root(raw));
+        let provisional = decode_block(&block_rlp(&header, raw));
+        let built = execute(&config, &provisional, state, hashes).expect("the node executes the valid block");
+        header.state_root = built.state_root;
+        header.receipts_root = built.receipts_root;
+        header.gas_used = built.gas_used;
+        header.logs_bloom = built.bloom;
+        (header, built.world)
+    };
+
+    // The blocks before this one.
+    let (mut parent, mut state, mut hashes) = (genesis.clone(), pre.clone(), BTreeMap::from([(0u64, genesis.hash_slow())]));
+    let mut entries = vec![];
+    for (time, raw) in &c.before {
+        let (header, world) = build(&parent, *time, raw, &state, &hashes);
+        entries.push(json!({ "rlp": hex(&block_rlp(&header, raw)) }));
+        hashes.insert(header.number, header.hash_slow());
+        (parent, state) = (header, world);
+    }
+
+    // The valid block of this one: the case's own, or, for a refused case, the valid send that it changes.
+    let valid_raw = if c.refused.is_none() { c.raw.clone() } else { send(c.key) };
+    let valid_time = match c.network {
+        "OsakaToOstiaAtTime15k" => TRANSITION,
+        _ if c.refused.is_some() => BLOCK_TIME,
+        _ => c.time,
+    };
+    let (valid_header, valid_world) = build(&parent, valid_time, &valid_raw, &state, &hashes);
 
     let (block, post, last, exception) = match c.refused {
         None => {
-            assert_eq!(c.raw, valid_raw, "a valid case is the valid send");
             let hash = valid_header.hash_slow();
-            (block_rlp(&valid_header, &valid_raw), built.world, hash, None)
+            (block_rlp(&valid_header, &valid_raw), valid_world, hash, None)
         }
         Some(refusal) => {
             // The header of the valid block, with its roots, and the transaction changed: the transactions root is recomputed, and the time may be the case's own.
             let mut header = valid_header;
             header.timestamp = c.time;
             header.transactions_root = txs_root(&c.raw);
-            (block_rlp(&header, &c.raw), pre.clone(), genesis.hash_slow(), Some(refusal))
+            (block_rlp(&header, &c.raw), state, parent.hash_slow(), Some(refusal))
         }
     };
     let mut entry = json!({ "rlp": hex(&block) });
@@ -279,6 +311,7 @@ fn case_json(c: &Case) -> Value {
         entry["expectException"] = json!(class);
         entry["expectRule"] = json!(rule);
     }
+    entries.push(entry);
     json!({
         c.name.clone(): {
             "_info": { "fixture-format": "blockchain_test", "description": c.description },
@@ -287,7 +320,7 @@ fn case_json(c: &Case) -> Value {
             "genesisBlockHeader": { "stateRoot": format!("{:#x}", genesis.state_root) },
             "genesisRLP": hex(&alloy_rlp::encode(&genesis_block)),
             "pre": world_json(&pre),
-            "blocks": [entry],
+            "blocks": entries,
             "postState": world_json(&post),
             "lastblockhash": format!("{last:#x}"),
         }
@@ -298,22 +331,80 @@ fn case_json(c: &Case) -> Value {
 
 fn required_max_fee(raw: &[u8]) -> u64 {
     let tx = ostia_frames::decode(raw).unwrap();
-    let rules = ostia_frames::rules_at(Some(&super::frame_settings(0)), Some(&super::mldsa_settings()), BLOCK_TIME).expect("the rule set");
+    let rules = ostia_frames::rules_at(Some(&super::frame_settings(0)), Some(&super::mldsa_settings()), None, BLOCK_TIME).expect("the rule set");
     let anchors = ostia_frames::static_checks(&tx, &rules).expect("the static rules");
     anchors.max_gas * BASE_FEE
 }
 
 fn add(out: &mut Vec<Case>, name: &str, description: &str, network: &'static str, key: &'static dyn Signer, raw: Vec<u8>, time: u64, refused: Option<(&'static str, &'static str)>) {
-    out.push(Case { name: name.to_string(), description: description.to_string(), network, key, raw, time, refused });
+    out.push(Case { name: name.to_string(), description: description.to_string(), network, key, raw, time, refused, contracts: vec![], before: vec![] });
+}
+
+/// `CALL(50,000, target, 0, 0, 0, 0, 0)`, then `SSTORE(0, success)` and `SSTORE(1, 1)` (the contract ran past the call).
+fn call_and_store(target: Address) -> Vec<u8> {
+    let mut c = vec![0x5f, 0x5f, 0x5f, 0x5f, 0x5f, 0x73];
+    c.extend_from_slice(target.as_slice());
+    c.extend_from_slice(&[0x61, 0xc3, 0x50, 0xf1, 0x5f, 0x55, 0x60, 0x01, 0x60, 0x01, 0x55, 0x00]);
+    c
+}
+
+/// `STATICCALL(GAS, 0x15, 0, CALLDATASIZE, 0x2000, 32)` on its calldata (`public key || signature || message`), then the call's success in slot 0, the size of the returned data in
+/// slot 1 and the returned word in slot 2.
+fn slh_caller() -> Vec<u8> {
+    vec![
+        0x36, 0x5f, 0x5f, 0x37, // CALLDATACOPY(0, 0, CALLDATASIZE)
+        0x60, 0x20, 0x61, 0x20, 0x00, 0x36, 0x5f, 0x60, 0x15, 0x5a, 0xfa, // STATICCALL(GAS, 0x15, 0, CALLDATASIZE, 0x2000, 32)
+        0x5f, 0x55, // SSTORE(0, success)
+        0x3d, 0x60, 0x01, 0x55, // SSTORE(1, RETURNDATASIZE)
+        0x61, 0x20, 0x00, 0x51, 0x60, 0x02, 0x55, // SSTORE(2, MLOAD(0x2000))
+        0x00,
+    ]
+}
+
+/// A contract verifier of SLH-DSA-SHA2-128s. Its input is `key || message || proof` and the proof is `public key || signature` (32 + 7,856 = 0x1ed0 bytes), so it builds `public key
+/// || signature || message` in memory, calls `0x15` with it, and succeeds when the call succeeds and the answer is 1. Where `0x15` is not a precompile the call halts the verifier.
+fn pure_verifier() -> Vec<u8> {
+    vec![
+        0x61, 0x1e, 0xd0, 0x60, 0x40, 0x5f, 0x37, // CALLDATACOPY(0, 0x40, 0x1ed0)
+        0x60, 0x20, 0x60, 0x20, 0x61, 0x1e, 0xd0, 0x37, // CALLDATACOPY(0x1ed0, 0x20, 0x20)
+        0x60, 0x20, 0x61, 0x20, 0x00, 0x61, 0x1e, 0xf0, 0x5f, 0x60, 0x15, 0x5a, 0xfa, // STATICCALL(GAS, 0x15, 0, 0x1ef0, 0x2000, 32)
+        0x61, 0x20, 0x00, 0x51, 0x60, 0x01, 0x14, 0x16, // success AND MLOAD(0x2000) == 1
+        0x60, 0x2a, 0x57, // JUMPI to the JUMPDEST below
+        0x5f, 0x5f, 0xfd, // REVERT(0, 0)
+        0x5b, 0x00, // JUMPDEST, STOP
+    ]
+}
+
+/// A claim of `key` at a contract verifier: the sender's account asks for the contract verifier's claim, and the proof frame holds the key's proof.
+struct Via(&'static dyn Signer);
+
+impl Signer for Via {
+    fn verifier(&self) -> Address {
+        CONTRACT_VERIFIER
+    }
+    fn pk(&self) -> Vec<u8> {
+        self.0.pk()
+    }
+    fn sign(&self, msg: &[u8]) -> Vec<u8> {
+        self.0.sign(msg)
+    }
+    fn limit(&self) -> u64 {
+        100_000
+    }
 }
 
 fn cases() -> Vec<Case> {
     let k65: &'static dyn Signer = Box::leak(Box::new(key65(1)));
     let k87: &'static dyn Signer = Box::leak(Box::new(key87(2)));
+    let k128: &'static dyn Signer = Box::leak(Box::new(key128s(3)));
     let mut out = vec![];
-    for (level, key, other) in [("65", k65, k87), ("87", k87, k65)] {
+    for (level, key, other) in [("65", k65, k87), ("87", k87, k65), ("slh128s", k128, k87)] {
+        let (network, label, rules) = match level {
+            "slh128s" => (RS2, "SLH-DSA-SHA2-128s", "rule set 2"),
+            _ => ("Ostia", if level == "65" { "ML-DSA-65" } else { "ML-DSA-87" }, "rule set 1"),
+        };
         let base = send(key);
-        add(&mut out, &format!("valid-{level}"), &format!("A send with an ML-DSA-{level} proof frame: the valid block the refused ones of this level change."), "Ostia", key, base.clone(), BLOCK_TIME, None);
+        add(&mut out, &format!("valid-{level}"), &format!("A send with an {label} proof frame: the valid block the refused ones of this level change."), network, key, base.clone(), BLOCK_TIME, None);
 
         // bad-proof-*
         let proof = |f: &dyn Fn(&mut Proof<'static>)| {
@@ -343,12 +434,12 @@ fn cases() -> Vec<Case> {
             let mut a = [0u8; 20];
             a[18] = 0x81;
             a[19] = last;
-            proofs.push(claim(&format!("0x81a{}", last & 0xf), &format!("a well formed proof to {:?}, an ordinary account in rule set 1", Address::new(a)), proof(&|p| p.target = Address::new(a))));
+            proofs.push(claim(&format!("0x81a{}", last & 0xf), &format!("a well formed proof to {:?}, an ordinary account in {rules}", Address::new(a)), proof(&|p| p.target = Address::new(a))));
         }
         for (name, description, raw) in proofs {
-            add(&mut out, &name, &description, "Ostia", key, raw, BLOCK_TIME, Some((EXECUTION, "ClaimFailed")));
+            add(&mut out, &name, &description, network, key, raw, BLOCK_TIME, Some((EXECUTION, "ClaimFailed")));
         }
-        if level == "87" {
+        if level != "65" {
             continue;
         }
 
@@ -423,6 +514,54 @@ fn cases() -> Vec<Case> {
             TRANSITION - 1,
             Some(("TransactionException.TYPE_NOT_SUPPORTED", "NotActive")),
         );
+    }
+
+    // Rule set 2 (`OstiaRuleSet2AtTime30k`): `0x7715` is an ordinary account before its time and a claim-only verifier from it, and `0x15` is served from it.
+    let t2 = rule_set_2_time(RS2).expect("the network has a rule set 2");
+    add(&mut out, "bad-before-t2-slh128s", "A send with an SLH-DSA-SHA2-128s proof frame in a block one second before rule set 2: 0x7715 is an ordinary account, so the claim fails.", RS2, k128, send(k128), t2 - 1, Some((EXECUTION, "ClaimFailed")));
+    let at_7715 = Address::new(ostia_frames::VERIFIERS[2].address);
+    // A call to 0x7715 from a contract: its code runs before rule set 2 (it is an ordinary account) and the callee halts from it (the verifier is claim-only).
+    let call_7715 = raw_of(k87, &[verify(), call(CALLER, 100_000)], account_nonce(k87), MAX_FEE);
+    for (name, description, time) in [
+        ("call-7715-before-t2", "A call to 0x7715 one second before rule set 2: an ordinary account, whose code runs.", t2 - 1),
+        ("call-7715-at-t2", "A call to 0x7715 at the time of rule set 2: the verifier is claim-only, and the call halts in the callee.", t2),
+    ] {
+        out.push(Case {
+            name: name.to_string(),
+            description: description.to_string(),
+            network: RS2,
+            key: k87,
+            raw: call_7715.clone(),
+            time,
+            refused: None,
+            contracts: vec![(CALLER, call_and_store(at_7715)), (at_7715, STORE.to_vec())],
+            before: vec![],
+        });
+    }
+    // 0x15 across the time of rule set 2: a contract that calls it with a valid SLH-DSA-SHA2-128s check finds an ordinary account one second before, and the answer 1 from the time.
+    let message = [0x5a; 32];
+    let mut input = k128.pk();
+    input.extend_from_slice(&k128.sign(&message));
+    input.extend_from_slice(&message);
+    let calls_0x15 = |nonce: u64| raw_of(k87, &[verify(), Fr { data: input.clone(), ..call(CALLER, 100_000) }], nonce, MAX_FEE);
+    out.push(Case {
+        name: "slhdsa-transition".to_string(),
+        description: "A call to 0x15 with a valid input one second before rule set 2 (an ordinary account: no answer) and at its time (the answer 1).".to_string(),
+        network: RS2,
+        key: k87,
+        raw: calls_0x15(account_nonce(k87) + 1),
+        time: t2,
+        refused: None,
+        contracts: vec![(CALLER, slh_caller())],
+        before: vec![(t2 - 1, calls_0x15(account_nonce(k87)))],
+    });
+    // A contract verifier that calls 0x15 in the pure context: valid from rule set 2, and its claim fails one second before it (the call to an account that is not a precompile halts the verifier).
+    let via: &'static dyn Signer = Box::leak(Box::new(Via(k128)));
+    for (name, description, time, refused) in [
+        ("valid-pure-0x15-at-t2", "A proof frame to a contract verifier that checks an SLH-DSA-SHA2-128s signature with 0x15 in the pure context: it succeeds on the answer 1.", BLOCK_TIME, None),
+        ("bad-pure-0x15-before-t2", "The same one second before rule set 2: 0x15 is not a precompile, the call halts the verifier and the claim fails.", t2 - 1, Some((EXECUTION, "ClaimFailed"))),
+    ] {
+        out.push(Case { name: name.to_string(), description: description.to_string(), network: RS2, key: via, raw: send(via), time, refused, contracts: vec![(CONTRACT_VERIFIER, pure_verifier())], before: vec![] });
     }
     out
 }

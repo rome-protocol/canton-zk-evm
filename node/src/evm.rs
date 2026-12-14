@@ -5,8 +5,9 @@
 //! evm2 picks a precompile set from the spec alone, before the block is in hand, so the factory leaves the
 //! set stock and `configure_evm`, which runs once the EVM holds its block, swaps in a provider that serves
 //! 0x12 and 0x13 when the block's time is at least the genesis' `ostiaMlDsa.time`, and 0x14 when it is at least
-//! `ostiaMlDsa.time87` (`ostia_mldsa::serves` decides, address by address). An address that is not served is
-//! exactly the stock one: a plain, cold account, not in the warm set. With no `time87` and `base87`, 0x14 never is.
+//! `ostiaMlDsa.time87` (`ostia_mldsa::serves` decides, address by address), and 0x15 to 0x17 when it is at least
+//! `ostiaSlhDsa.time` (`ostia_slhdsa::serves`). An address that is not served is exactly the stock one: a plain,
+//! cold account, not in the warm set. With no `time87` and `base87`, 0x14 never is.
 
 use std::sync::Arc;
 
@@ -23,6 +24,7 @@ use evm2::{
 };
 use ostia_frames::MlDsaSchedule;
 use ostia_mldsa::{Error, Settings, ADDR_MLDSA44, ADDR_MLDSA65, ADDR_MLDSA87};
+use ostia_slhdsa::{ADDR_SLHDSA128S, ADDR_SLHDSA192S, ADDR_SLHDSA256S};
 use reth_chainspec::ChainSpec;
 use reth_ethereum_primitives::EthPrimitives;
 use reth_evm::precompile_cache::{CachedPrecompileProvider, PrecompileCacheMap, PrecompileCachePolicy};
@@ -34,16 +36,22 @@ use reth_node_builder::{components::ExecutorBuilder, BuilderContext};
 const ADDRESSES: [Address; 3] =
     [Address::with_last_byte(ADDR_MLDSA44), Address::with_last_byte(ADDR_MLDSA65), Address::with_last_byte(ADDR_MLDSA87)];
 
-/// The addresses of the crate that a block at `time` has under `settings`.
-pub(crate) fn served_at(settings: &Settings, time: u64) -> Vec<Address> {
-    ADDRESSES.into_iter().filter(|a| ostia_mldsa::serves(a.0[19], Some(settings), time)).collect()
+/// The three addresses of the SLH-DSA crate, one for each set. Which of them a block has is `ostia_slhdsa::serves`.
+const SLHDSA_ADDRESSES: [Address; 3] =
+    [Address::with_last_byte(ADDR_SLHDSA128S), Address::with_last_byte(ADDR_SLHDSA192S), Address::with_last_byte(ADDR_SLHDSA256S)];
+
+/// The addresses of the two crates that a block at `time` has under their settings: the ML-DSA ones and the SLH-DSA ones, each from its own time.
+pub(crate) fn served_at(mldsa: Option<&Settings>, slhdsa: Option<&ostia_slhdsa::Settings>, time: u64) -> Vec<Address> {
+    let ml = ADDRESSES.into_iter().filter(|a| ostia_mldsa::serves(a.0[19], mldsa, time));
+    ml.chain(SLHDSA_ADDRESSES.into_iter().filter(|a| ostia_slhdsa::serves(a.0[19], slhdsa, time))).collect()
 }
 
-/// reth's own factory, plus 0x12 and 0x13 from the settings' time and 0x14 from its own.
+/// reth's own factory, plus 0x12 and 0x13 from the settings' time and 0x14 from its own, and 0x15 to 0x17 from the SLH-DSA settings' time.
 #[derive(Debug, Clone)]
 pub struct OstiaEvmFactory {
     inner: RethEvmFactory,
     settings: Option<MlDsaSchedule>,
+    slhdsa: Option<ostia_slhdsa::Settings>,
     /// The result cache of the stock precompiles once the provider is swapped (reth's own cache is behind
     /// the provider that the swap replaces). The addresses of the crate never go through it.
     cache: PrecompileCacheMap<SpecId>,
@@ -51,12 +59,12 @@ pub struct OstiaEvmFactory {
 
 impl OstiaEvmFactory {
     pub fn new(settings: Option<Settings>) -> Self {
-        Self::from_schedule(settings.map(MlDsaSchedule::single))
+        Self::from_schedule(settings.map(MlDsaSchedule::single), None)
     }
 
-    /// With the genesis' price schedule: each block is priced by the entry of its time.
-    pub fn from_schedule(settings: Option<MlDsaSchedule>) -> Self {
-        Self { inner: RethEvmFactory::default(), settings, cache: PrecompileCacheMap::default() }
+    /// With the genesis' price schedule (each block is priced by the entry of its time) and its SLH-DSA settings.
+    pub fn from_schedule(settings: Option<MlDsaSchedule>, slhdsa: Option<ostia_slhdsa::Settings>) -> Self {
+        Self { inner: RethEvmFactory::default(), settings, slhdsa, cache: PrecompileCacheMap::default() }
     }
 }
 
@@ -85,10 +93,9 @@ impl EvmFactory for OstiaEvmFactory {
 
     fn configure_evm(&self, evm: &mut Evm<'_, BaseEvmTypes>) {
         self.inner.configure_evm(evm);
-        let Some(schedule) = self.settings else { return };
         let time = u64::try_from(evm.block().timestamp).unwrap_or(u64::MAX);
-        let settings = schedule.at(time);
-        let served = served_at(&settings, time);
+        let settings = self.settings.map(|schedule| schedule.at(time));
+        let served = served_at(settings.as_ref(), self.slhdsa.as_ref(), time);
         if served.is_empty() {
             return;
         }
@@ -100,7 +107,7 @@ impl EvmFactory for OstiaEvmFactory {
             self.inner.precompile_cache_policy(spec),
             false,
         );
-        evm.set_precompiles(MlDsaPrecompiles { inner: stock, settings, served, rules: None, pure: false });
+        evm.set_precompiles(MlDsaPrecompiles { inner: stock, settings, slhdsa: self.slhdsa, served, rules: None, pure: false });
     }
 }
 
@@ -117,10 +124,12 @@ impl PureViolation for () {
 /// address of that EVM that is not a precompile, so the verifier's own call reaches its code while any other call is recorded.
 pub(crate) const PURE_CONTEXT_ADDRESS: Address = Address::new([0xfe; 20]);
 
-/// The stock precompiles, the crate's addresses that the block has on top, and, for the frame rules, the claim-only verifier addresses.
+/// The stock precompiles, the addresses of the two crates that the block has on top, and, for the frame rules, the claim-only verifier addresses. The settings are read only for
+/// the addresses that are served; a served address has its settings.
 pub(crate) struct MlDsaPrecompiles<T: EvmTypes = BaseEvmTypes> {
     pub(crate) inner: CachedPrecompileProvider<T, SpecId>,
-    pub(crate) settings: Settings,
+    pub(crate) settings: Option<Settings>,
+    pub(crate) slhdsa: Option<ostia_slhdsa::Settings>,
     pub(crate) served: Vec<Address>,
     /// The frame rules in force at the block: the protocol verifiers they hold are claim-only, not precompiles (not warm, never answer), and any call to them halts in the callee.
     pub(crate) rules: Option<ostia_frames::Rules>,
@@ -143,8 +152,27 @@ fn id_of(address: &Address) -> PrecompileId {
     PrecompileId::custom(match address.0[19] {
         ADDR_MLDSA44 => "ostia-mldsa-44",
         ADDR_MLDSA65 => "ostia-mldsa-65",
-        _ => "ostia-mldsa-87",
+        ADDR_MLDSA87 => "ostia-mldsa-87",
+        ADDR_SLHDSA128S => "ostia-slhdsa-128s",
+        ADDR_SLHDSA192S => "ostia-slhdsa-192s",
+        _ => "ostia-slhdsa-256s",
     })
+}
+
+/// A family's `run` result as the EVM's: the gas it used and its word, out of gas (`Err(true)`), or an address its settings do not cover (`Err(false)`), which only a served
+/// address with no settings could reach, so it cannot happen; the guest's adapter answers it the same way.
+fn evm_result(ran: Result<(u64, [u8; 32]), bool>, gas: &mut GasTracker) -> Result<PrecompileOutput, PrecompileError> {
+    match ran {
+        Ok((used, word)) => match gas.spend(used) {
+            Ok(()) => Ok(PrecompileOutput::new(Bytes::copy_from_slice(&word))),
+            Err(err) => Err(err.into()),
+        },
+        Err(true) => {
+            gas.spend_all();
+            Err(PrecompileHalt::OutOfGas.into())
+        }
+        Err(false) => Err(PrecompileError::Fatal("precompile: unknown address".into())),
+    }
 }
 
 impl<T: EvmTypes<EvmExt: PureViolation>> PrecompileProvider<T> for MlDsaPrecompiles<T> {
@@ -197,18 +225,13 @@ impl<T: EvmTypes<EvmExt: PureViolation>> PrecompileProvider<T> for MlDsaPrecompi
         }
         let addr = address.0[19];
         let input = evm.message_input(message);
-        Some(match ostia_mldsa::run(addr, &self.settings, input, gas.remaining()) {
-            Ok((used, word)) => match gas.spend(used) {
-                Ok(()) => Ok(PrecompileOutput::new(Bytes::copy_from_slice(&word))),
-                Err(err) => Err(err.into()),
-            },
-            Err(Error::OutOfGas) => {
-                gas.spend_all();
-                Err(PrecompileHalt::OutOfGas.into())
-            }
-            // Only served addresses reach here, and a served address has its settings, so this cannot happen; the guest's adapter answers it the same way.
-            Err(Error::UnknownAddress) => Err(PrecompileError::Fatal("ml-dsa: unknown address".into())),
-        })
+        let limit = gas.remaining();
+        let ran = if ostia_slhdsa::sizes(addr).is_some() {
+            self.slhdsa.as_ref().ok_or(false).and_then(|s| ostia_slhdsa::run(addr, s, input, limit).map_err(|e| e == ostia_slhdsa::Error::OutOfGas))
+        } else {
+            self.settings.as_ref().ok_or(false).and_then(|s| ostia_mldsa::run(addr, s, input, limit).map_err(|e| e == Error::OutOfGas))
+        };
+        Some(evm_result(ran, gas))
     }
 }
 
@@ -228,8 +251,8 @@ where
         let chain_spec: Arc<ChainSpec> = ctx.chain_spec();
         // Both fields are read, and an invalid one stops the node, whichever primitives it runs: a chain that holds an `ostiaFrames` this node cannot read is refused here,
         // not left to a block that would hold a type `0x06` transaction.
-        let settings = crate::chain_spec_settings(&chain_spec)?.mldsa;
-        let mut evm_config = EthEvmConfig::new_with_evm_factory(chain_spec, OstiaEvmFactory::from_schedule(settings));
+        let settings = crate::chain_spec_settings(&chain_spec)?;
+        let mut evm_config = EthEvmConfig::new_with_evm_factory(chain_spec, OstiaEvmFactory::from_schedule(settings.mldsa, settings.slhdsa));
         if let Some(cache) = ctx.sender_recovery_cache() {
             evm_config = evm_config.with_sender_recovery_cache(cache.clone());
         }
@@ -408,7 +431,8 @@ mod tests {
     fn every_vector_gives_its_word_and_its_gas_and_one_less_gas_fails() {
         let mut provider = MlDsaPrecompiles {
             inner: CachedPrecompileProvider::new(Precompiles::base(SPEC), PrecompileCacheMap::default(), SPEC, PrecompileCachePolicy::All, false),
-            settings: settings(),
+            settings: Some(settings()),
+            slhdsa: None,
             served: ADDRESSES.to_vec(),
             rules: None,
             pure: false,
@@ -452,8 +476,9 @@ mod tests {
         let settings = schedule.at(time);
         MlDsaPrecompiles {
             inner: CachedPrecompileProvider::new(Precompiles::base(SPEC), PrecompileCacheMap::default(), SPEC, PrecompileCachePolicy::All, false),
-            served: served_at(&settings, time),
-            settings,
+            served: served_at(Some(&settings), None, time),
+            settings: Some(settings),
+            slhdsa: None,
             rules: None,
             pure: false,
         }
@@ -488,7 +513,7 @@ mod tests {
             replay(&mut provider_at(&schedule, time), &new, &format!("mldsa-prices.json at {time}"));
         }
         // The factory serves the same addresses in the EVM it builds at those times.
-        let factory = OstiaEvmFactory::from_schedule(Some(schedule));
+        let factory = OstiaEvmFactory::from_schedule(Some(schedule), None);
         for time in [RELEASE - 1, RELEASE, u64::MAX] {
             assert!(ADDRESSES.iter().all(|a| evm_at(&factory, time).precompiles().contains(a)), "time {time}");
         }
@@ -518,7 +543,8 @@ mod tests {
         let mut provider = MlDsaPrecompiles {
             inner: CachedPrecompileProvider::new(Precompiles::base(SPEC), PrecompileCacheMap::default(), SPEC, PrecompileCachePolicy::All, false),
             served: ADDRESSES.to_vec(),
-            settings: settings_no87(),
+            settings: Some(settings_no87()),
+            slhdsa: None,
             rules: None,
             pure: false,
         };
@@ -530,6 +556,129 @@ mod tests {
         // With 0x14 covered it answers.
         let mut covered = provider_at(&MlDsaSchedule::single(settings()), T87);
         let (got, _) = call(&mut covered, Address::with_last_byte(0x14), vec![], u64::MAX);
+        assert!(matches!(got, Some(Ok(_))), "{got:?}");
+    }
+
+    const SLH_VECTORS: &str = include_str!("../../guest/slhdsa/vectors/slhdsa.json");
+
+    /// The SLH-DSA settings of its vector file (settings A): 0x15 to 0x17 from the file's time.
+    fn slh_settings() -> ostia_slhdsa::Settings {
+        let doc: serde_json::Value = serde_json::from_str(SLH_VECTORS).unwrap();
+        let get = |k: &str| doc["settings"][k].as_u64().unwrap();
+        ostia_slhdsa::Settings { time: get("time"), base128s: get("base128s"), base192s: get("base192s"), base256s: get("base256s"), per_word: get("perWord") }
+    }
+
+    fn slh_provider(s: ostia_slhdsa::Settings) -> MlDsaPrecompiles {
+        MlDsaPrecompiles {
+            inner: CachedPrecompileProvider::new(Precompiles::base(SPEC), PrecompileCacheMap::default(), SPEC, PrecompileCachePolicy::All, false),
+            settings: None,
+            slhdsa: Some(s),
+            served: SLHDSA_ADDRESSES.to_vec(),
+            rules: None,
+            pure: false,
+        }
+    }
+
+    // S1: `ostiaSlhDsa` and no `ostiaMlDsa` serve 0x15 to 0x17 from the SLH-DSA time, warm and with their own ids, and nothing at 0x12 to 0x14; before the time the set is the stock one.
+    #[test]
+    fn slhdsa_alone_serves_its_three_addresses_from_its_time_and_nothing_at_0x12_to_0x14() {
+        let s = slh_settings();
+        let stock = evm_at(&OstiaEvmFactory::new(None), s.time);
+        let ours = OstiaEvmFactory::from_schedule(None, Some(s));
+        for time in [0, s.time - 1] {
+            let evm = evm_at(&ours, time);
+            assert!(ADDRESSES.iter().chain(&SLHDSA_ADDRESSES).all(|a| !evm.precompiles().contains(a)), "time {time}");
+            assert_eq!(evm.precompiles().addresses(), evm_at(&OstiaEvmFactory::new(None), time).precompiles().addresses());
+        }
+        for time in [s.time, s.time + 1, u64::MAX] {
+            let evm = evm_at(&ours, time);
+            assert!(SLHDSA_ADDRESSES.iter().all(|a| evm.precompiles().contains(a)), "time {time}");
+            assert!(ADDRESSES.iter().all(|a| !evm.precompiles().contains(a)), "ML-DSA at {time}");
+            let mut want = stock.precompiles().addresses();
+            want.extend(SLHDSA_ADDRESSES);
+            assert_eq!(evm.precompiles().addresses(), want);
+            let mut ids = stock.precompiles().precompile_ids();
+            for (a, name) in SLHDSA_ADDRESSES.iter().zip(["ostia-slhdsa-128s", "ostia-slhdsa-192s", "ostia-slhdsa-256s"]) {
+                ids.push((*a, PrecompileId::custom(name)));
+            }
+            assert_eq!(evm.precompiles().precompile_ids(), ids);
+            let mut warm = PrewarmSet::new();
+            evm.precompiles().warm_addresses(&mut warm);
+            assert!(SLHDSA_ADDRESSES.iter().all(|a| warm.is_warm(a)));
+            assert!(ADDRESSES.iter().all(|a| !warm.is_warm(a)));
+        }
+    }
+
+    // Each family is served from its own time: ML-DSA from `T` (0x14 from `T87`), SLH-DSA from a time between them.
+    #[test]
+    fn with_both_settings_each_family_is_served_from_its_own_time() {
+        let slh = ostia_slhdsa::Settings { time: T + 100, ..slh_settings() };
+        let ours = OstiaEvmFactory::from_schedule(Some(MlDsaSchedule::single(settings())), Some(slh));
+        // (time, 0x12 and 0x13, 0x14, 0x15 to 0x17)
+        for (time, mldsa, mldsa87, slhdsa) in
+            [(T - 1, false, false, false), (T, true, false, false), (T + 99, true, false, false), (T + 100, true, false, true), (T87 - 1, true, false, true), (T87, true, true, true), (u64::MAX, true, true, true)]
+        {
+            let evm = evm_at(&ours, time);
+            assert_eq!(has(&evm, 0x12) && has(&evm, 0x13), mldsa, "ML-DSA at {time}");
+            assert_eq!(has(&evm, 0x14), mldsa87, "0x14 at {time}");
+            assert!((0x15..=0x17).all(|b| has(&evm, b) == slhdsa), "SLH-DSA at {time}");
+            assert!(!has(&evm, 0x18), "0x18 at {time}");
+        }
+    }
+
+    // S2: every vector of `slhdsa.json` through the provider's call: its word, its gas, and one gas less runs out of gas and spends it all.
+    #[test]
+    fn every_slhdsa_vector_gives_its_word_and_its_gas_and_one_less_gas_fails() {
+        let mut provider = slh_provider(slh_settings());
+        let vectors = vectors_of(SLH_VECTORS);
+        assert!(vectors.len() >= 60 && SLHDSA_ADDRESSES.iter().all(|a| vectors.iter().any(|v| v.0 == a.0[19])), "the file has vectors for every address");
+        replay(&mut provider, &vectors, "slhdsa.json");
+    }
+
+    // P1's by-hand gas table (settings A) through the provider: the call is charged exactly this, and one less is out of gas.
+    #[test]
+    fn the_gas_at_the_edges_of_the_slhdsa_table_through_the_provider() {
+        let mut provider = slh_provider(slh_settings());
+        for (addr, len, gas) in [
+            (0x15u8, 0usize, 1_000u64),
+            (0x15, 7_887, 1_000),
+            (0x15, 7_888, 1_000),
+            (0x15, 7_889, 1_006),
+            (0x15, 7_920, 1_006),
+            (0x15, 7_921, 1_012),
+            (0x15, 110_288, 20_200),
+            (0x16, 16_272, 2_000),
+            (0x16, 16_273, 2_006),
+            (0x16, 16_304, 2_006),
+            (0x16, 16_305, 2_012),
+            (0x17, 29_856, 3_000),
+            (0x17, 29_857, 3_006),
+            (0x17, 132_256, 22_200),
+        ] {
+            let address = Address::with_last_byte(addr);
+            let (got, left) = call(&mut provider, address, vec![0; len], gas);
+            assert!(matches!(got, Some(Ok(_))), "{addr:#x} at {len}: {got:?}");
+            assert_eq!(left, 0, "{addr:#x} at {len}: the gas is exactly {gas}");
+            let (got, left) = call(&mut provider, address, vec![0; len], gas - 1);
+            assert!(matches!(got.unwrap().unwrap_err(), PrecompileError::Halt(PrecompileHalt::OutOfGas)), "{addr:#x} at {len}");
+            assert_eq!(left, 0);
+        }
+    }
+
+    // An SLH-DSA address that `served` holds and no settings cover is the EVM's fatal error, as for ML-DSA, and the ML-DSA addresses answer from their own settings.
+    #[test]
+    fn an_slhdsa_address_with_no_settings_is_fatal_not_a_panic() {
+        let mut provider = MlDsaPrecompiles {
+            inner: CachedPrecompileProvider::new(Precompiles::base(SPEC), PrecompileCacheMap::default(), SPEC, PrecompileCachePolicy::All, false),
+            settings: Some(settings()),
+            slhdsa: None,
+            served: SLHDSA_ADDRESSES.iter().chain(&ADDRESSES).copied().collect(),
+            rules: None,
+            pure: false,
+        };
+        let (got, _) = call(&mut provider, Address::with_last_byte(0x15), vec![], u64::MAX);
+        assert!(matches!(got, Some(Err(PrecompileError::Fatal(_)))), "{got:?}");
+        let (got, _) = call(&mut provider, Address::with_last_byte(0x12), vec![], u64::MAX);
         assert!(matches!(got, Some(Ok(_))), "{got:?}");
     }
 
@@ -553,8 +702,9 @@ mod tests {
         };
         MlDsaPrecompiles {
             inner: CachedPrecompileProvider::new(Precompiles::base(SPEC), PrecompileCacheMap::default(), SPEC, PrecompileCachePolicy::All, false),
-            served: served_at(&settings, T87),
-            settings,
+            served: served_at(Some(&settings), None, T87),
+            settings: Some(settings),
+            slhdsa: None,
             rules: None,
             pure: false,
         }

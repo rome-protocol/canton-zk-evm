@@ -36,8 +36,9 @@ pub fn to_state(w: &World) -> State {
 /// The chain config the fixture's network needs: the guest's, with the fixture's chain id, the ML-DSA settings (`0x12` and `0x13` from time 0, and
 /// `0x14` from `time87`, which is the fixture's time: `0x14` comes with the first rule set) and the first frame rule set at the fixture's time. The prices of the
 /// release (the fixtures' fork) apply from that time: a network whose release is at time 0 has them from the start, and one with a transition (the fork's time)
-/// has the first entry's prices before it and the price list's entry from it.
-pub fn config_for(chain_id: u64, frames: u64) -> alloy_genesis::ChainConfig {
+/// has the first entry's prices before it and the price list's entry from it. With a `rule_set_2` time, `ostiaSlhDsa` (the head's figures of `claims-slh128s.json`) and
+/// a rev-2 entry that holds the three rows start there.
+pub fn config_for(chain_id: u64, frames: u64, rule_set_2: Option<u64>) -> alloy_genesis::ChainConfig {
     let mut c = block::chain_config(frames);
     c.chain_id = chain_id;
     let mldsa = if frames == 0 {
@@ -49,7 +50,15 @@ pub fn config_for(chain_id: u64, frames: u64) -> alloy_genesis::ChainConfig {
         })
     };
     c.extra_fields.insert("ostiaMlDsa".into(), mldsa);
-    c.extra_fields.insert("ostiaFrames".into(), serde_json::json!([{ "rev": 1, "time": frames, "mldsa65Gas": 37800, "mldsa87Gas": 57300 }]));
+    let mut rule_sets = vec![serde_json::json!({ "rev": 1, "time": frames, "mldsa65Gas": 37800, "mldsa87Gas": 57300 })];
+    if let Some(time) = rule_set_2 {
+        let head = rule_set_2_head();
+        let mut slhdsa = head["ostiaSlhDsa"].clone();
+        slhdsa["time"] = serde_json::json!(time);
+        c.extra_fields.insert("ostiaSlhDsa".into(), slhdsa);
+        rule_sets.push(serde_json::json!({ "rev": 2, "time": time, "verifiers": { "0x7713": 37800, "0x7714": 57300, "0x7715": head["verifiers"]["0x7715"] } }));
+    }
+    c.extra_fields.insert("ostiaFrames".into(), rule_sets.into());
     c
 }
 
@@ -78,8 +87,9 @@ fn run_block(block: OstiaBlock, witness: alloy_rpc_types_debug::ExecutionWitness
     let spec = guest_reth::get_chain_spec(config);
     let recovered = guest_reth::verify_signatures(block, spec.clone(), keys).map_err(|e| format!("{e:?}"))?;
     let settings = cze_rules::mldsa_schedule(config).expect("the chain config's ostiaMlDsa is valid");
+    let slhdsa = cze_rules::slhdsa_settings(config).expect("the chain config's ostiaSlhDsa is valid");
     let frames = cze_rules::frames_settings(config).expect("the chain config's ostiaFrames is valid");
-    let evm_config = OstiaEvmConfig::new(spec.clone(), OstiaGuestFactory::from_schedule(settings).with_frames(frames));
+    let evm_config = OstiaEvmConfig::new(spec.clone(), OstiaGuestFactory::from_schedule(settings, slhdsa).with_frames(frames));
     let out = stateless_reth::stateless_validation_recovered_with_trie::<SparseState, _, _>(recovered, witness, spec, evm_config)
         .map_err(|e| format!("{e:?}"))?;
     Ok((out.block_hash, out.execution_output.state))
@@ -127,6 +137,7 @@ pub struct ZiskCase<'a> {
     pub config: &'a str,
     pub chain_id: u64,
     pub frames: u64,
+    pub rule_set_2: Option<u64>,
     pub block: &'a OstiaBlock,
     pub witness: &'a alloy_rpc_types_debug::ExecutionWitness,
     /// `accept <hash>` or `reject <rule>`.
@@ -138,7 +149,7 @@ pub struct ZiskCase<'a> {
 fn write_zisk(z: ZiskCase<'_>) {
     let Some(dir) = std::env::var_os("FRAMES_ZISK_OUT").map(PathBuf::from) else { return };
     std::fs::create_dir_all(&dir).unwrap();
-    let config = config_for(z.chain_id, z.frames);
+    let config = config_for(z.chain_id, z.frames, z.rule_set_2);
     let keys = guest_reth::recover_keys(&z.block.body.transactions).ok();
     // A block whose keys cannot be recovered is not an input of the program (its signatures are checked before it runs).
     let Some(keys) = keys else { return };
@@ -152,9 +163,10 @@ fn write_zisk(z: ZiskCase<'_>) {
     writeln!(index, "{name}\t{}\t{}\t{}", z.config, z.expect, z.id).unwrap();
 }
 
-/// The name of a chain config: the chain id and the time of the first rule set, which are all that differs between the fixtures'.
-fn config_name(chain_id: u64, frames: u64) -> String {
-    format!("chain-{chain_id}-frames-at-{frames}")
+/// The name of a chain config: the chain id, the time of the first rule set and the time of rule set 2 when there is one, which are all that differs between the fixtures'.
+fn config_name(chain_id: u64, frames: u64, rule_set_2: Option<u64>) -> String {
+    let rule_set_2 = rule_set_2.map(|time| format!("-rule-set-2-at-{time}")).unwrap_or_default();
+    format!("chain-{chain_id}-frames-at-{frames}{rule_set_2}")
 }
 
 /// The expectation line of a block for the zkVM run: the rule it must be refused for, or the hash it must commit to.
@@ -173,7 +185,7 @@ fn replay_chain(c: &ChainCase, t: &mut Tally) {
         t.skip(&c.id, format!("the network {} is not one this repository runs", c.network));
         return;
     };
-    let config = config_for(c.chain_id, frames);
+    let config = config_for(c.chain_id, frames, rule_set_2_time(&c.network));
     let mut world = c.pre.clone();
     let (root, _, _) = root_and_witness_nodes(&to_state(&world));
     if root != c.genesis_root {
@@ -209,9 +221,10 @@ fn replay_chain(c: &ChainCase, t: &mut Tally) {
         let want = block.header.hash_slow();
         write_zisk(ZiskCase {
             id: &id,
-            config: &config_name(c.chain_id, frames),
+            config: &config_name(c.chain_id, frames, rule_set_2_time(&c.network)),
             chain_id: c.chain_id,
             frames,
+            rule_set_2: rule_set_2_time(&c.network),
             block: &block,
             witness: &witness,
             expect: zisk_expect(b.exception.as_deref(), b.rule.as_deref(), want),
@@ -332,7 +345,7 @@ fn replay_state(c: &StateCase, t: &mut Tally) {
         t.skip(&c.id, "a state test at time 0 or block 0 has no parent block to build");
         return;
     }
-    let config = config_for(c.chain_id, frames);
+    let config = config_for(c.chain_id, frames, rule_set_2_time(&c.network));
     let tx = match OstiaTx::decode_2718_exact(&c.tx) {
         Ok(tx) => tx,
         Err(e) => {
@@ -354,7 +367,7 @@ fn replay_state(c: &StateCase, t: &mut Tally) {
         Expect::Valid { .. } => (None, None),
         Expect::Invalid { exception, rule } => (Some(exception.as_str()), rule.as_deref()),
     };
-    write_zisk(ZiskCase { id: &c.id, config: &config_name(c.chain_id, frames), chain_id: c.chain_id, frames, block: &block, witness: &witness, expect: zisk_expect(exception, rule, want) });
+    write_zisk(ZiskCase { id: &c.id, config: &config_name(c.chain_id, frames, rule_set_2_time(&c.network)), chain_id: c.chain_id, frames, rule_set_2: rule_set_2_time(&c.network), block: &block, witness: &witness, expect: zisk_expect(exception, rule, want) });
     let result = run_block(block, witness, &config);
     match (&c.expect, result) {
         (Expect::Valid { .. }, Ok((got, _))) if got == want => t.pass(),
@@ -547,7 +560,7 @@ fn refusals_without_a_node(
 fn a_missing_witness_node_is_not_a_rule_refusal() {
     // A state test of the sample: the block as `replay_state` builds it.
     let s = sample_state(is_valid);
-    let config = config_for(s.chain_id, frames_time(&s.network).unwrap());
+    let config = config_for(s.chain_id, frames_time(&s.network).unwrap(), rule_set_2_time(&s.network));
     let (block, witness, want) = state_block(&s, OstiaTx::decode_2718_exact(&s.tx).unwrap());
     let refused = refusals_without_a_node(&block, &witness, &config, want);
     // The root of the state, and at least one node that only the frames' execution reads.
@@ -564,7 +577,7 @@ fn a_missing_witness_node_is_not_a_rule_refusal() {
             _ => None,
         })
         .expect("the valid block of blocks/");
-    let config = config_for(chain.chain_id, frames_time(&chain.network).unwrap());
+    let config = config_for(chain.chain_id, frames_time(&chain.network).unwrap(), rule_set_2_time(&chain.network));
     let (_, nodes, codes) = root_and_witness_nodes(&to_state(&chain.pre));
     let genesis = decode_block(&chain.genesis_rlp).expect("the genesis block").header;
     let witness = alloy_rpc_types_debug::ExecutionWitness { state: nodes, codes, keys: vec![], headers: vec![Bytes::from(alloy_rlp::encode(&genesis))] };

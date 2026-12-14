@@ -3,8 +3,8 @@
 //! The frame transaction rules (EIP-8141 at the pinned revision, with Ostia's profile) that the
 //! node and the guest must agree on: the types and their RLP codec, the static rules, both
 //! hashes, the gas and fee arithmetic, the approval and frame-loop decisions, the claim set, the
-//! values of the six opcodes, the receipt payload, the settings and both ML-DSA protocol
-//! verifiers. Keccak is the only function the engines pass in.
+//! values of the six opcodes, the receipt payload, the settings and the protocol verifiers
+//! (both ML-DSA levels and SLH-DSA-SHA2-128s). Keccak is the only function the engines pass in.
 //!
 //! No reth, revm or alloy types, no `dyn`, no `String`, no unsafe, no allocation: fixed arrays
 //! and plain integers.

@@ -1,4 +1,5 @@
 [
   {"address": "0x7713", "precompile": "0x13", "keyLen": 1952, "sigLen": 3309},
-  {"address": "0x7714", "precompile": "0x14", "keyLen": 2592, "sigLen": 4627}
+  {"address": "0x7714", "precompile": "0x14", "keyLen": 2592, "sigLen": 4627},
+  {"address": "0x7715", "precompile": "0x15", "keyLen": 32, "sigLen": 7856}
 ]

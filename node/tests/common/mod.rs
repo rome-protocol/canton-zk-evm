@@ -39,8 +39,8 @@ pub fn mldsa_settings() -> ostia_mldsa::Settings {
 }
 
 pub fn frame_settings() -> Settings {
-    let mut entries = [RuleEntry { rev: 0, time: 0, gas: [None; 2] }; ostia_frames::MAX_RULE_SETS];
-    entries[0] = RuleEntry { rev: 1, time: T, gas: [Some(66_200), Some(112_600)] };
+    let mut entries = [RuleEntry { rev: 0, time: 0, gas: [None; 3] }; ostia_frames::MAX_RULE_SETS];
+    entries[0] = RuleEntry { rev: 1, time: T, gas: [Some(66_200), Some(112_600), None] };
     Settings { len: 1, entries }
 }
 
@@ -181,6 +181,66 @@ pub fn key65(seed: u8) -> Key65 {
 
 pub fn key87(seed: u8) -> Key87 {
     Key87(ml_dsa_87::generate_key_pair([seed; 32]))
+}
+
+/// The head of `claims-slh128s.json`: the release's SLH-DSA figures and the gas of `0x7715`. The vector tool writes them, so the tests read them and never restate them.
+fn slh_head() -> &'static serde_json::Value {
+    static HEAD: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    HEAD.get_or_init(|| {
+        let doc: serde_json::Value = serde_json::from_str(include_str!("../../../guest/frames/vectors/claims-slh128s.json")).unwrap();
+        doc["settings"].clone()
+    })
+}
+
+/// The SLH-DSA settings of the head, from time 0.
+pub fn slhdsa_settings() -> ostia_slhdsa::Settings {
+    let s = &slh_head()["ostiaSlhDsa"];
+    let get = |k: &str| s[k].as_u64().unwrap();
+    ostia_slhdsa::Settings { time: get("time"), base128s: get("base128s"), base192s: get("base192s"), base256s: get("base256s"), per_word: get("perWord") }
+}
+
+/// G, the gas of the `0x7715` verifier in the head.
+pub fn slh128s_gas() -> u64 {
+    slh_head()["verifiers"]["0x7715"].as_u64().unwrap()
+}
+
+/// The frame rule sets that hold `0x7715`: rule set 1 as `frame_settings` has it, and from `t2` a rule set 2 with the three rows (the live ML-DSA gas and G).
+pub fn frame_settings_2(t2: u64) -> Settings {
+    let mut s = frame_settings();
+    s.entries[1] = RuleEntry { rev: 2, time: t2, gas: [Some(66_200), Some(112_600), Some(slh128s_gas())] };
+    s.len = 2;
+    s
+}
+
+/// The factory of a chain with both settings and rule set 2 from `t2`.
+pub fn factory_2(t2: u64) -> FrameEvmFactory {
+    FrameEvmFactory::from_schedule(Some(ostia_frames::MlDsaSchedule::single(mldsa_settings())), Some(ostia_slhdsa::Settings { time: t2, ..slhdsa_settings() })).with_frames(Some(frame_settings_2(t2)))
+}
+
+/// SLH-DSA-SHA2-128s: the key of the verifier at `0x7715`, from a seed of 48 bytes (SK.seed, SK.prf and PK.seed), signing the deterministic variant of FIPS 205, whose
+/// randomizer is derived from the key, so no constant is used as a nonce.
+pub struct Key128s(pub slh_dsa::SigningKey<slh_dsa::Sha2_128s>);
+
+impl Signer for Key128s {
+    fn verifier(&self) -> Address {
+        Address::new(ostia_frames::VERIFIERS[2].address)
+    }
+    fn pk(&self) -> Vec<u8> {
+        let vk: &slh_dsa::VerifyingKey<slh_dsa::Sha2_128s> = self.0.as_ref();
+        vk.to_bytes().to_vec()
+    }
+    fn sign(&self, msg: &[u8]) -> Vec<u8> {
+        self.0.try_sign_with_context(msg, &[], None).unwrap().to_bytes().to_vec()
+    }
+    /// The verifier's gas and the warm access of 100.
+    fn limit(&self) -> u64 {
+        slh128s_gas() + 100
+    }
+}
+
+pub fn key128s(seed: u8) -> Key128s {
+    let s = [seed; 48];
+    Key128s(slh_dsa::SigningKey::slh_keygen_internal(&s[..16], &s[16..32], &s[32..]))
 }
 
 // ---- building a transaction ----

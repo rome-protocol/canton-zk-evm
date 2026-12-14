@@ -8,6 +8,7 @@
 //!   cargo run --locked --release --features vectors --bin frames-vectors > vectors/frames.json
 //!   cargo run --locked --release --features vectors --bin frames-vectors -- claims > vectors/claims65.json
 //!   cargo run --locked --release --features vectors --bin frames-vectors -- claims87 > vectors/claims87.json
+//!   cargo run --locked --release --features vectors --bin frames-vectors -- claims-slh128s > vectors/claims-slh128s.json
 //!   cargo run --locked --release --features vectors --bin frames-vectors -- verifiers > vectors/verifiers.json
 use libcrux_ml_dsa::{ml_dsa_65, ml_dsa_87};
 use sha3::{Digest, Keccak256};
@@ -110,6 +111,7 @@ const APP: Addr = [0x33; 20];
 const CHAIN_ID: u64 = 770_101;
 const V65: Addr = verifier(0x7713);
 const V87: Addr = verifier(0x7714);
+const V128S: Addr = verifier(0x7715);
 const EXPIRY: Addr = [
     0x81, 0x41, 0x3f, 0x0c, 0xf1, 0x2e, 0x9b, 0x6a, 0x49, 0xb1, 0xd0, 0x43, 0x9e, 0x08, 0x1c, 0x57,
     0x7d, 0x57, 0xff, 0xff,
@@ -1515,10 +1517,29 @@ const L87: Lvl = Lvl {
     other_limit: 120_000,
 };
 
+// The release's figures for SLH-DSA-SHA2 (the cost measurement's fit): the base gas of each set, the gas of a message word, and the gas of the `0x7715` verifier.
+const SLH_B128S: u64 = 31_113;
+const SLH_B192S: u64 = 91_255;
+const SLH_B256S: u64 = 136_595;
+const SLH_PER_WORD: u64 = 30;
+const SLH_G: u64 = 31_200;
+
+/// SLH-DSA-SHA2-128s at `0x7715`: FIPS 205's sizes, and the ML-DSA-87 address with a limit that covers it.
+const L128S: Lvl = Lvl {
+    tag: "128s",
+    own: V128S,
+    limit: SLH_G + 100,
+    pk_len: 32,
+    sig_len: 7856,
+    other: V87,
+    other_limit: 120_000,
+};
+
 #[allow(clippy::large_enum_variant)]
 enum Key {
     K65(ml_dsa_65::MLDSA65SigningKey),
     K87(ml_dsa_87::MLDSA87SigningKey),
+    S128(slh_dsa::SigningKey<slh_dsa::Sha2_128s>),
 }
 
 struct Signer {
@@ -1527,7 +1548,16 @@ struct Signer {
 }
 
 fn signer(l: &Lvl, seed: u8) -> Signer {
-    if l.tag == "65" {
+    if l.tag == "128s" {
+        // SK.seed, SK.prf and PK.seed, 16 bytes each, from the one 48-byte seed.
+        let s = [seed; 48];
+        let sk = slh_dsa::SigningKey::slh_keygen_internal(&s[..16], &s[16..32], &s[32..]);
+        let vk: &slh_dsa::VerifyingKey<slh_dsa::Sha2_128s> = sk.as_ref();
+        Signer {
+            pk: vk.to_bytes().to_vec(),
+            sk: Key::S128(sk),
+        }
+    } else if l.tag == "65" {
         let kp = ml_dsa_65::generate_key_pair([seed; 32]);
         Signer {
             pk: kp.verification_key.as_ref().to_vec(),
@@ -1552,6 +1582,12 @@ impl Signer {
             Key::K87(k) => ml_dsa_87::sign(k, msg, b"", [7u8; 32])
                 .expect("sign")
                 .as_ref()
+                .to_vec(),
+            // The deterministic variant of FIPS 205: the randomizer comes from the key.
+            Key::S128(k) => k
+                .try_sign_with_context(msg, &[], None)
+                .expect("sign")
+                .to_bytes()
                 .to_vec(),
         }
     }
@@ -1726,7 +1762,11 @@ fn section_claims(l: &Lvl) -> String {
         ("0x81a1", verifier(0x81a1)),
         (
             "a-precompile-address",
-            verifier(if l.tag == "65" { 0x13 } else { 0x14 }),
+            verifier(match l.tag {
+                "65" => 0x13,
+                "87" => 0x14,
+                _ => 0x15,
+            }),
         ),
     ] {
         add(
@@ -1944,7 +1984,8 @@ fn section_ops() -> String {
 }
 
 fn main() {
-    let settings = "\"settings\": {\"time\": 0, \"base44\": 24057, \"base65\": 37380, \"perWord\": 6, \"time87\": 0, \"base87\": 56743, \"mldsa65Gas\": 37800, \"mldsa87Gas\": 57300}";
+    let mldsa = "{\"time\": 0, \"base44\": 24057, \"base65\": 37380, \"perWord\": 6, \"time87\": 0, \"base87\": 56743, \"mldsa65Gas\": 37800, \"mldsa87Gas\": 57300}";
+    let settings = format!("\"settings\": {mldsa}");
     // `claims` writes the ML-DSA-65 claims and `claims87` the ML-DSA-87 claims (real signatures, large); no argument writes the rest.
     match std::env::args().nth(1).as_deref() {
         Some("claims") => {
@@ -1958,6 +1999,15 @@ fn main() {
             println!(
                 "{{\n  {settings},\n  \"claims\": {}\n}}",
                 section_claims(&L87)
+            );
+            return;
+        }
+        Some("claims-slh128s") => {
+            // The key's 48 bytes: `signer` takes the seed 1 for the valid claims.
+            let seed = hex(&[1u8; 48]);
+            println!(
+                "{{\n  \"seed\": \"{seed}\",\n  \"settings\": {{\"mldsa\": {mldsa}, \"ostiaSlhDsa\": {{\"time\": 0, \"base128s\": {SLH_B128S}, \"base192s\": {SLH_B192S}, \"base256s\": {SLH_B256S}, \"perWord\": {SLH_PER_WORD}}}, \"verifiers\": {{\"0x7713\": 37800, \"0x7714\": 57300, \"0x7715\": {SLH_G}}}}},\n  \"claims\": {}\n}}",
+                section_claims(&L128S)
             );
             return;
         }

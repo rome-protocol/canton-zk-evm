@@ -32,7 +32,7 @@ fn send(level: Level, pq: &Pq, nonce: u64) -> Tx {
 fn core_anchors(tx: &Tx) -> ostia_frames::Anchors {
     let raw = tx.encode();
     let d = decode(&raw).unwrap();
-    anchors(&d, &Rules { entry: frame_settings().entries[0], mldsa: mldsa_settings() }).unwrap()
+    anchors(&d, &Rules { entry: frame_settings().entries[0], mldsa: mldsa_settings(), slhdsa: None }).unwrap()
 }
 
 // The gas of the frames, from the instructions: the VERIFY frame is the sender's warm access (100) and the account's 14 instructions

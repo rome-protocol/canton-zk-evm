@@ -17,6 +17,7 @@
 #    of N = 10 checks less N = 0, over 10), which must be within 1 % of the measurement the gas decision rests on.
 # 4. SHA-256 part 1: sha2 0.11.0's compression three ways (crates.io, the vendored copy, the accelerator) on edge and N random pairs, in guest/keccak-route/sha256f; the fold is tests/keccak_route_sha256f.py's.
 # 5. SHA-256 part 2: the NIST ACVP SHA2-256 known answers and Monte Carlo test (guest/keccak-route/data/sha256-kat.json), routed and plain build of 2: the same output, and only the routed one calls the accelerator.
+# 6. SLH-DSA: every vector of guest/slhdsa/vectors/slhdsa.json and the 3 NIST vectors with an empty context, through ostia-slhdsa's `run`, routed and plain build of 2: each answers as its file says, the same output, and only the routed one calls the accelerator.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck disable=SC1091
@@ -43,10 +44,10 @@ ELF_DIR=target/elf/riscv64ima-zisk-zkvm-elf/release
 fail() { echo "FAIL: $*" >&2; exit 1; }
 echo "work folder: $OUT"
 
-# copy_guest DEST SUB: guest/mldsa and guest/keccak-route (no target folders, no generated crates) under DEST/guest, with the guest's lock file in place.
+# copy_guest DEST SUB: guest/mldsa, guest/slhdsa and guest/keccak-route (no target folders, no generated crates) under DEST/guest, with the guest's lock file in place.
 copy_guest() {
   mkdir -p "$1/guest"
-  ( cd "$ROOT/guest" && tar -c --exclude target --exclude gen mldsa keccak-route ) | tar -x -C "$1/guest"
+  ( cd "$ROOT/guest" && tar -c --exclude target --exclude gen mldsa slhdsa keccak-route ) | tar -x -C "$1/guest"
   cp "$GUEST_LOCK" "$1/guest/$2/Cargo.lock"
 }
 build() { ( cd "$1" && cargo-zisk build --release > build.log 2>&1 ) || { tail -n 40 "$1/build.log" >&2; fail "the build in $1 failed"; }; }
@@ -152,6 +153,20 @@ cmp "$OUT/sha256.plain.out" "$OUT/sha256.routed.out" || fail "the routed build's
 [ "$(sha256_count "$OUT/sha256.plain.report")" = 0 ] || fail "the plain build calls the sha256f accelerator"
 [ "$(sha256_count "$OUT/sha256.routed.report")" -gt 0 ] || fail "the routed build never calls the sha256f accelerator: the routing is not in this build"
 echo "sha256: the plain and the routed build give identical public output; only the routed build calls the accelerator"
+
+# ---- 6. SLH-DSA through run, plain and routed (the builds of 2) ----
+python3 "$ROOT/tests/keccak_route_input.py" slhdsa "$OUT/slhdsa.in" "$OUT/slhdsa.expected"
+for kind in plain routed; do
+  elf=$OUT/$kind/guest/keccak-route/$ELF_DIR/keccak-route-guest
+  "$EMU" -e "$elf" -i "$OUT/slhdsa.in" -o "$OUT/slhdsa.$kind.out" -X > "$OUT/slhdsa.$kind.report" 2>&1 \
+    || { tail -n 30 "$OUT/slhdsa.$kind.report" >&2; fail "the $kind build stopped in the emulator on the SLH-DSA vectors"; }
+  cmp -n "$(wc -c < "$OUT/slhdsa.expected")" "$OUT/slhdsa.$kind.out" "$OUT/slhdsa.expected" || fail "the $kind build's SLH-DSA answers are not the ones the vector files give"
+  echo "slhdsa ($kind): every vector and NIST vector answered as its file says (word and gas); OP sha256 count $(sha256_count "$OUT/slhdsa.$kind.report"), total cost $(total "$OUT/slhdsa.$kind.report")"
+done
+cmp "$OUT/slhdsa.plain.out" "$OUT/slhdsa.routed.out" || fail "the routed build's SLH-DSA output differs from the plain build's"
+[ "$(sha256_count "$OUT/slhdsa.plain.report")" = 0 ] || fail "the plain build calls the sha256f accelerator on the SLH-DSA vectors"
+[ "$(sha256_count "$OUT/slhdsa.routed.report")" -gt 0 ] || fail "the routed build never calls the sha256f accelerator on the SLH-DSA vectors: the routing is not in this build"
+echo "slhdsa: the plain and the routed build give identical public output; only the routed build calls the accelerator"
 
 # ---- 3. the cost of one check ----
 if [ $MEASURE = 1 ]; then

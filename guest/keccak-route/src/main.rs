@@ -15,10 +15,14 @@
 //   KRH1 (SHA-256 known answers, through sha2 0.11.0's `Sha256`): records until the end, each a tag byte and its fields:
 //     1 NIST ACVP SHA2-256 algorithm functional test       msg blob, md blob
 //     2 the NIST Monte Carlo test (the alternate version)   seed blob, count u32 (100), then count digests of 32 bytes
+//   KRL1 (SLH-DSA-SHA2, through ostia-slhdsa's `run` under the settings of its vector file: bases 1,000, 2,000 and 3,000 and 6 a word): records until the end, as the suite's:
+//     1 vector of the crate's vectors/slhdsa.json          addr u8, expected word u8, gas u64, input blob
+//     2 NIST ACVP pure vector with an empty context         addr u8, expected u8, pk blob, sig blob, msg blob
 // Output (a run's public output is 256 bytes at most, so the answer words go out as a digest): the length u32 of the answer stream, its FNV-1a 64-bit hash u64, then the
 // count of the records of each tag u32 (1 to 5). The answer stream is one answer per record, in order, as the pushes below write them;
 // tests/keccak_route_input.py works out the same stream and hash from the vector files alone.
-// KRH1 answers the same way: its answer stream is each digest in order, and its counts are those of tags 1 and 2.
+// KRH1 answers the same way: its answer stream is each digest in order, and its counts are those of tags 1 and 2. KRL1 answers as the suite does: the word and the gas of a
+// vector (tag 1), the answer of a NIST vector (tag 2), and the counts of tags 1 and 2.
 #![no_main]
 ziskos::entrypoint!(main);
 
@@ -26,6 +30,7 @@ use core::hint::black_box;
 use sha2::{Digest, Sha256};
 use libcrux_ml_dsa::{ml_dsa_44, ml_dsa_65, ml_dsa_87};
 use ostia_mldsa::{run, Error, Level87, Settings};
+use ostia_slhdsa::{run as slhdsa_run, Settings as SlhDsaSettings};
 
 struct Reader<'a> {
     b: &'a [u8],
@@ -63,6 +68,9 @@ const S: Settings = Settings {
     per_word: 42,
     l87: Some(Level87 { time87: 0, base87: 112_000 }),
 };
+
+/// The settings of `guest/slhdsa/vectors/slhdsa.json`.
+const SA: SlhDsaSettings = SlhDsaSettings { time: 0, base128s: 1_000, base192s: 2_000, base256s: 3_000, per_word: 6 };
 
 fn addr_of(level: u8) -> u8 {
     match level {
@@ -231,6 +239,40 @@ fn sha256_suite(r: &mut Reader, out: &mut Vec<u8>) {
     }
 }
 
+// The vectors of the SLH-DSA crate, and the NIST vectors that have an empty context, each through `run`, asserted against the file's word and gas.
+fn slhdsa_suite(r: &mut Reader, out: &mut Vec<u8>) {
+    let mut n = [0usize; 3];
+    let mut answers = Vec::new();
+    while !r.done() {
+        let tag = r.u8();
+        n[tag as usize] += 1;
+        match tag {
+            1 => {
+                let (addr, expected, gas, input) = (r.u8(), r.u8(), r.u64(), r.blob());
+                let (used, word) = slhdsa_run(addr, &SA, input, u64::MAX).unwrap();
+                assert_eq!(&word[..31], &[0u8; 31], "SLH-DSA vector {}", n[1]);
+                assert_eq!(word[31], expected, "SLH-DSA vector {}", n[1]);
+                assert_eq!(used, gas, "SLH-DSA vector {}: gas", n[1]);
+                answers.push(word[31]);
+                answers.extend_from_slice(&used.to_le_bytes());
+            }
+            2 => {
+                let (addr, expected) = (r.u8(), r.u8());
+                let (pk, sig, msg) = (r.blob(), r.blob(), r.blob());
+                let (_, word) = slhdsa_run(addr, &SA, &[pk, sig, msg].concat(), u64::MAX).unwrap();
+                assert_eq!(word[31], expected, "NIST SLH-DSA vector {}", n[2]);
+                answers.push(word[31]);
+            }
+            t => panic!("tag {t}"),
+        }
+    }
+    out.extend_from_slice(&(answers.len() as u32).to_le_bytes());
+    out.extend_from_slice(&fnv1a(&answers).to_le_bytes());
+    for c in &n[1..] {
+        out.extend_from_slice(&(*c as u32).to_le_bytes());
+    }
+}
+
 fn fnv1a(b: &[u8]) -> u64 {
     b.iter().fold(0xCBF2_9CE4_8422_2325u64, |h, x| (h ^ u64::from(*x)).wrapping_mul(0x0000_0100_0000_01B3))
 }
@@ -252,6 +294,7 @@ fn main() {
             out.extend_from_slice(&ok.to_le_bytes());
         }
         b"KRH1" => sha256_suite(&mut r, &mut out),
+        b"KRL1" => slhdsa_suite(&mut r, &mut out),
         _ => panic!("input kind"),
     }
     ziskos::io::commit_slice(&out);

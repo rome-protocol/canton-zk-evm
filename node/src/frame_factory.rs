@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
 //! The EVM factory of the node on its own primitives: evm2's Ethereum rules on the node's type family (`exec::OstiaTypes`), whose registry carries the frame handler of
-//! type `0x06`. 0x12 and 0x13 are served from the settings' time and 0x14 from its own, as by `OstiaEvmFactory`, and from the first frame rule set's time the claim-only
-//! verifier addresses (`0x7713`, `0x7714`) are in the precompile provider, where any call to them halts.
+//! type `0x06`. 0x12 and 0x13 are served from the settings' time and 0x14 from its own, and 0x15 to 0x17 from the SLH-DSA settings' time, as by `OstiaEvmFactory`, and from the
+//! first frame rule set's time the claim-only verifier addresses (`0x7713`, `0x7714`, and `0x7715` where the rule set holds it) are in the precompile provider, where any call to them halts.
 
 use alloy_primitives::Address;
 use evm2::{
@@ -34,6 +34,7 @@ impl PureViolation for FrameCtx {
 #[derive(Debug, Clone)]
 pub struct FrameEvmFactory {
     settings: Option<MlDsaSchedule>,
+    slhdsa: Option<ostia_slhdsa::Settings>,
     frames: Option<ostia_frames::Settings>,
     /// The result cache of the stock precompiles once the provider is swapped (the factory's own cache is behind the provider that the swap replaces).
     cache: PrecompileCacheMap<SpecId>,
@@ -42,12 +43,12 @@ pub struct FrameEvmFactory {
 impl FrameEvmFactory {
     /// With the genesis' `ostiaMlDsa` settings and none for frames.
     pub fn new(settings: Option<Settings>) -> Self {
-        Self::from_schedule(settings.map(MlDsaSchedule::single))
+        Self::from_schedule(settings.map(MlDsaSchedule::single), None)
     }
 
-    /// With the genesis' `ostiaMlDsa` price schedule and none for frames.
-    pub fn from_schedule(settings: Option<MlDsaSchedule>) -> Self {
-        Self { settings, frames: None, cache: PrecompileCacheMap::default() }
+    /// With the genesis' `ostiaMlDsa` price schedule and `ostiaSlhDsa` settings, and none for frames.
+    pub fn from_schedule(settings: Option<MlDsaSchedule>, slhdsa: Option<ostia_slhdsa::Settings>) -> Self {
+        Self { settings, slhdsa, frames: None, cache: PrecompileCacheMap::default() }
     }
 
     /// The factory with the genesis' `ostiaFrames` settings.
@@ -59,11 +60,11 @@ impl FrameEvmFactory {
     /// The factory a chain's genesis describes: its `ostiaMlDsa` and `ostiaFrames`. An invalid field is an error.
     pub fn from_chain_spec(chain_spec: &reth_chainspec::ChainSpec) -> eyre::Result<Self> {
         let settings = crate::chain_spec_settings(chain_spec)?;
-        Ok(Self::from_schedule(settings.mldsa).with_frames(settings.frames))
+        Ok(Self::from_schedule(settings.mldsa, settings.slhdsa).with_frames(settings.frames))
     }
 
     fn frame_settings(&self) -> FrameSettings {
-        FrameSettings { frames: self.frames, mldsa: self.settings }
+        FrameSettings { frames: self.frames, mldsa: self.settings, slhdsa: self.slhdsa }
     }
 }
 
@@ -90,17 +91,15 @@ impl EvmFactory for FrameEvmFactory {
     fn configure_evm(&self, evm: &mut Evm<'_, OstiaTypes>) {
         let time = u64::try_from(evm.block().timestamp).unwrap_or(u64::MAX);
         let settings = self.settings.map(|m| m.at(time));
-        let served = settings.map(|s| served_at(&s, time)).unwrap_or_default();
-        let rules = ostia_frames::rules_at(self.frames.as_ref(), settings.as_ref(), time);
+        let served = served_at(settings.as_ref(), self.slhdsa.as_ref(), time);
+        let rules = ostia_frames::rules_at(self.frames.as_ref(), settings.as_ref(), self.slhdsa.as_ref(), time);
         if served.is_empty() && rules.is_none() {
             return;
         }
         evm.ext_mut().rules = rules;
         let spec = evm.spec_id();
         let stock = CachedPrecompileProvider::new(Precompiles::<OstiaTypes>::base(spec), self.cache.clone(), spec, PrecompileCachePolicy::All, false);
-        // The settings are read only for the addresses that are served; with none served they are never read.
-        let settings = settings.unwrap_or(Settings { time: u64::MAX, base44: 0, base65: 0, per_word: 0, l87: None });
-        evm.set_precompiles(FramePrecompiles(MlDsaPrecompiles { inner: stock, settings, served, rules, pure: false }));
+        evm.set_precompiles(FramePrecompiles(MlDsaPrecompiles { inner: stock, settings, slhdsa: self.slhdsa, served, rules, pure: false }));
     }
 }
 
@@ -139,10 +138,9 @@ impl PrecompileProvider<OstiaTypes> for FramePrecompiles {
 }
 
 /// The precompiles of the pure-context EVM of a contract verifier at block time `time`: the active ones, and a record of any call to another account.
-pub(crate) fn pure_precompiles(spec: SpecId, settings: Option<MlDsaSchedule>, time: u64) -> impl PrecompileProvider<OstiaTypes> + 'static {
+pub(crate) fn pure_precompiles(spec: SpecId, settings: Option<MlDsaSchedule>, slhdsa: Option<ostia_slhdsa::Settings>, time: u64) -> impl PrecompileProvider<OstiaTypes> + 'static {
     let settings = settings.map(|m| m.at(time));
-    let served: Vec<Address> = settings.map(|s| served_at(&s, time)).unwrap_or_default();
+    let served = served_at(settings.as_ref(), slhdsa.as_ref(), time);
     let stock = CachedPrecompileProvider::new(Precompiles::<OstiaTypes>::base(spec), PrecompileCacheMap::default(), spec, PrecompileCachePolicy::All, false);
-    let settings = settings.unwrap_or(Settings { time: u64::MAX, base44: 0, base65: 0, per_word: 0, l87: None });
-    MlDsaPrecompiles { inner: stock, settings, served, rules: None, pure: true }
+    MlDsaPrecompiles { inner: stock, settings, slhdsa, served, rules: None, pure: true }
 }

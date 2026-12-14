@@ -13,6 +13,8 @@ cze-rules = { path = "../../../../rules" }
 # canton-zk-evm change: the ML-DSA precompiles (see README.md): the core crate guest/mldsa, and alloy-evm
 # from crates.io: the same package reth-evm-ethereum builds its EVM with.
 ostia-mldsa = { path = "../../../../mldsa" }
+# canton-zk-evm change: the SLH-DSA-SHA2 precompiles (0x15, 0x16, 0x17): the core crate guest/slhdsa. It takes no feature here: cze-rules builds its settings parser.
+ostia-slhdsa = { path = "../../../../slhdsa" }
 # canton-zk-evm change: the frame transactions' core crate (guest/frames), the rules the guest runs for a type 0x06 transaction.
 ostia-frames = { path = "../../../../frames" }
 alloy-evm = { version = "0.33.3", default-features = false }

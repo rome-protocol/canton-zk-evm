@@ -370,11 +370,12 @@ fn entry_of(rev: u32, time: u64, gas: [Option<u64>; VERIFIERS.len()]) -> RuleEnt
 }
 
 #[test]
-fn the_table_is_the_two_rows_of_the_file_and_of_the_precompile_crates_sizes() {
-    // The rows as the design writes them: address, precompile, key and signature lengths (`guest/mldsa/README.md`, "Input").
+fn the_table_is_the_three_rows_of_the_file_and_of_the_precompile_crates_sizes() {
+    // The rows as the design writes them: address, precompile, key and signature lengths (`guest/mldsa/README.md` and `guest/slhdsa/README.md`, "Input").
     let want = [
         ("0x7713", 0x13u8, 1952usize, 3309usize),
         ("0x7714", 0x14, 2592, 4627),
+        ("0x7715", 0x15, 32, 7856),
     ];
     let file: Value = serde_json::from_str(include_str!("../vectors/verifiers.json")).unwrap();
     let rows = file.as_array().unwrap();
@@ -394,17 +395,21 @@ fn the_table_is_the_two_rows_of_the_file_and_of_the_precompile_crates_sizes() {
             sig_len,
         };
         assert_eq!(table.scheme, scheme);
-        assert_eq!(ostia_mldsa::sizes(precompile), Some((key_len, sig_len)));
+        assert_eq!(
+            ostia_mldsa::sizes(precompile).or(ostia_slhdsa::sizes(precompile)),
+            Some((key_len, sig_len))
+        );
         assert_eq!(
             format!("0x{}", hex(&table.address).trim_start_matches('0')),
             address
         );
     }
     assert_eq!(
-        [VERIFIERS[0].address, VERIFIERS[1].address],
-        [MLDSA65_VERIFIER, MLDSA87_VERIFIER]
+        VERIFIERS.map(|row| row.address),
+        [MLDSA65_VERIFIER, MLDSA87_VERIFIER, a16(0x7715)]
     );
     assert!(VERIFIERS[0].address < VERIFIERS[1].address);
+    assert!(VERIFIERS[1].address < VERIFIERS[2].address);
 }
 
 #[test]
@@ -412,9 +417,10 @@ fn protocol_verifier_is_the_row_and_its_gas_under_the_entry_in_force() {
     let rules_of = |gas| Rules {
         entry: entry_of(1, 0, gas),
         mldsa: mldsa(),
+        slhdsa: None,
     };
     // Rule set 1 of the release: both rows, with the release's gas.
-    let both = rules_of([Some(37_800), Some(57_300)]);
+    let both = rules_of([Some(37_800), Some(57_300), None]);
     assert_eq!(
         protocol_verifier(&both, &a16(0x7713)),
         Some((VERIFIERS[0], 37_800))
@@ -424,15 +430,23 @@ fn protocol_verifier_is_the_row_and_its_gas_under_the_entry_in_force() {
         Some((VERIFIERS[1], 57_300))
     );
     // A rule set that holds `0x7713` only: `0x7714` is an ordinary address.
-    let first = rules_of([Some(37_800), None]);
+    let first = rules_of([Some(37_800), None, None]);
     assert_eq!(
         protocol_verifier(&first, &a16(0x7713)),
         Some((VERIFIERS[0], 37_800))
     );
     assert_eq!(protocol_verifier(&first, &a16(0x7714)), None);
+    // A rule set that holds `0x7715` too (rule set 2 of the release): its row and its gas. The two rule sets above leave it an ordinary address.
+    let all = rules_of([Some(37_800), Some(57_300), Some(31_200)]);
+    assert_eq!(
+        protocol_verifier(&all, &a16(0x7715)),
+        Some((VERIFIERS[2], 31_200))
+    );
+    assert_eq!(protocol_verifier(&both, &a16(0x7715)), None);
+    assert_eq!(protocol_verifier(&first, &a16(0x7715)), None);
     // No other address is a row under any rule set: the later rows' addresses, the EIP's three, and zero.
-    for rules in [&both, &first] {
-        for other in [0x7712, 0x7715, 0x81a1, 0x81a2, 0x81a3, 0x0000] {
+    for rules in [&both, &first, &all] {
+        for other in [0x7712, 0x7716, 0x7717, 0x81a1, 0x81a2, 0x81a3, 0x0000] {
             assert_eq!(protocol_verifier(rules, &a16(other)), None, "{other:#x}");
         }
     }
@@ -444,22 +458,25 @@ fn the_claim_only_addresses_of_a_block_are_the_rows_of_the_rule_set_in_force_at_
         len: 2,
         entries: [entry(); MAX_RULE_SETS],
     };
-    s.entries[0] = entry_of(1, 100, [Some(66_200), Some(112_600)]);
-    s.entries[1] = entry_of(2, 200, [Some(66_200), None]);
+    s.entries[0] = entry_of(1, 100, [Some(66_200), Some(112_600), None]);
+    s.entries[1] = entry_of(2, 200, [Some(66_200), None, Some(31_200)]);
     let m = mldsa();
-    let held = |t: u64| -> Option<[bool; 2]> {
-        let rules = rules_at(Some(&s), Some(&m), t)?;
-        Some([MLDSA65_VERIFIER, MLDSA87_VERIFIER].map(|a| protocol_verifier(&rules, &a).is_some()))
+    let held = |t: u64| -> Option<[bool; 3]> {
+        let rules = rules_at(Some(&s), Some(&m), Some(&slhdsa()), t)?;
+        Some(
+            [MLDSA65_VERIFIER, MLDSA87_VERIFIER, a16(0x7715)]
+                .map(|a| protocol_verifier(&rules, &a).is_some()),
+        )
     };
     assert_eq!(held(99), None, "none before the first rule set");
-    assert_eq!(held(100), Some([true, true]));
-    assert_eq!(held(199), Some([true, true]));
+    assert_eq!(held(100), Some([true, true, false]));
+    assert_eq!(held(199), Some([true, true, false]));
     assert_eq!(
         held(200),
-        Some([true, false]),
-        "a row the later rule set drops is an ordinary address from its time"
+        Some([true, false, true]),
+        "a row the later rule set drops is an ordinary address from its time, and a row it adds is a claim-only one"
     );
-    assert_eq!(held(u64::MAX), Some([true, false]));
+    assert_eq!(held(u64::MAX), Some([true, false, true]));
 }
 
 #[test]
@@ -469,8 +486,9 @@ fn a_proof_frame_to_a_dropped_row_is_for_the_adapter() {
     let tx = tx_with(pf(MLDSA87_VERIFIER, 112_700, &d));
     let sig = sig_hash(&tx, keccak).unwrap();
     let held = Rules {
-        entry: entry_of(2, 0, [Some(66_200), None]),
+        entry: entry_of(2, 0, [Some(66_200), None, None]),
         mldsa: mldsa(),
+        slhdsa: None,
     };
     assert_eq!(
         eval_proof_frame(&held, &tx, 0, &sig, keccak),
@@ -484,10 +502,10 @@ fn a_proof_frame_to_a_dropped_row_is_for_the_adapter() {
 }
 
 #[test]
-fn the_floors_of_the_two_rows() {
+fn the_floors_of_the_three_rows() {
     // The first `ostiaMlDsa` entry: 66,158 and 112,558.
-    assert_eq!(min_verifier_gas(&VERIFIERS[0], &mldsa()), 66_158);
-    assert_eq!(min_verifier_gas(&VERIFIERS[1], &mldsa()), 112_558);
+    assert_eq!(min_verifier_gas(&VERIFIERS[0], &mldsa(), None), 66_158);
+    assert_eq!(min_verifier_gas(&VERIFIERS[1], &mldsa(), None), 112_558);
     // The prices of the release: 37,380 + 6 + (30 + 6 * 61) and 56,743 + 6 + (30 + 6 * 81).
     let release = ostia_mldsa::Settings {
         base44: 24_057,
@@ -499,6 +517,12 @@ fn the_floors_of_the_two_rows() {
         }),
         ..mldsa()
     };
-    assert_eq!(min_verifier_gas(&VERIFIERS[0], &release), 37_782);
-    assert_eq!(min_verifier_gas(&VERIFIERS[1], &release), 57_265);
+    assert_eq!(min_verifier_gas(&VERIFIERS[0], &release, None), 37_782);
+    assert_eq!(min_verifier_gas(&VERIFIERS[1], &release, None), 57_265);
+    // SLH-DSA-SHA2-128s on the release's figures: 31,113 + 30 + (30 + 6 * 1); with no SLH-DSA settings no gas covers it.
+    assert_eq!(
+        min_verifier_gas(&VERIFIERS[2], &mldsa(), Some(&slhdsa())),
+        31_179
+    );
+    assert_eq!(min_verifier_gas(&VERIFIERS[2], &mldsa(), None), u64::MAX);
 }

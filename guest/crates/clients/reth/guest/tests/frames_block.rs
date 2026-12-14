@@ -27,7 +27,7 @@ fn eth(n: u128) -> U256 {
 fn core_gas(tx: &Tx) -> ostia_frames::Anchors {
     let raw = tx.encode();
     let d = ostia_frames::decode(&raw).unwrap();
-    ostia_frames::anchors(&d, &ostia_frames::Rules { entry: frame_settings().entries[0], mldsa: mldsa_settings() }).unwrap()
+    ostia_frames::anchors(&d, &ostia_frames::Rules { entry: frame_settings().entries[0], mldsa: mldsa_settings(), slhdsa: None }).unwrap()
 }
 
 fn frame_tx(tx: &Tx) -> OstiaTx {
