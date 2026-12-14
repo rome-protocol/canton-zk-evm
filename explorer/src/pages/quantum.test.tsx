@@ -444,6 +444,7 @@ describe("the Quantum accounts page with SLH-DSA", () => {
       expect(within(row).getByRole("link", { name: address })).toHaveAttribute("href", `/contracts?view=precompiles#0x${"0".repeat(38)}${address.slice(2)}`);
     }
     expect(rowOf(table, /ML-DSA-87 precompile/)).toHaveTextContent("56,743 gas");
+    expect(document.getElementById(screen.getByRole("button", { name: "About What is post-quantum on Ostia" }).getAttribute("aria-describedby")!)).toHaveTextContent("rests on post-quantum cryptography: hash-based proofs and post-quantum signature schemes.");
   });
 
   it("names no SLH-DSA, no 0x7715 and no FIPS 205 anywhere on the page when the server returns ML-DSA rows and ML-DSA frame accounts only", async () => {
