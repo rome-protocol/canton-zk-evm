@@ -5,7 +5,7 @@ import { CACHE_CONTROL } from "./cache.ts";
 import { REST_FIELDS as F } from "./fields.ts";
 import { createQuantumRest, DAY_MS, QUANTUM_LIST_MAX } from "./quantum-rest.ts";
 import { quantumRoutes } from "./quantum-routes.ts";
-import { T, V1, V1_GENESIS } from "../../test/ml-dsa.ts";
+import { SLH, T, V1, V1_GENESIS } from "../../test/ml-dsa.ts";
 import { quantumFor } from "../quantum.ts";
 
 const b = (n: number, len = 20) => Buffer.alloc(len, n);
@@ -22,7 +22,7 @@ describe("the Quantum Safe counts, from the rows the indexer keeps", () => {
     if (sql.includes("count(distinct sender)")) return [{ accounts: "3", txs: "7", total: "4" }];
     if (sql.includes("distinct on (sender)")) {
       expect(values).toEqual([QUANTUM_LIST_MAX]);
-      return [{ sender: b(0xc2), scheme: "ML-DSA-87", block_number: "38", hash: b(0xf5, 32) }, { sender: b(0xc1), scheme: "ML-DSA-65", block_number: "35", hash: null }];
+      return [{ sender: b(0xc3), scheme: "SLH-DSA-SHA2-128s", block_number: "39", hash: b(0xf6, 32) }, { sender: b(0xc2), scheme: "ML-DSA-87", block_number: "38", hash: b(0xf5, 32) }, { sender: b(0xc1), scheme: "ML-DSA-65", block_number: "35", hash: null }];
     }
     // The count of the last 24 hours is cut at the first block of that day by time, a day before `NOW`.
     if (sql.includes("from pq_ops where block_number >=")) {
@@ -54,6 +54,7 @@ describe("the Quantum Safe counts, from the rows the indexer keeps", () => {
         { account: hexOf(0xa1), owner: hexOf(0xb1), block: 30, timestamp: null, txHash: null },
       ] },
       frames: { accounts: { count: 3, items: [
+        { account: hexOf(0xc3), scheme: "SLH-DSA-SHA2-128s", block: 39, txHash: hexOf(0xf6, 32) },
         { account: hexOf(0xc2), scheme: "ML-DSA-87", block: 38, txHash: hexOf(0xf5, 32) },
         { account: hexOf(0xc1), scheme: "ML-DSA-65", block: 35, txHash: null },
       ] }, transactions: { count: 7 } },
@@ -107,9 +108,9 @@ describe("the Quantum Safe counts, from the rows the indexer keeps", () => {
 
 describe("GET /api/quantum", () => {
   const deployment = quantumFor(770101)!;
-  const activity = { through: 42, accounts: { count: 1, total: 2, standard: 6, standardThrough: 40, quantumShare: 0.25, items: [{ account: hexOf(0xa1), owner: hexOf(0xb1), block: 3, timestamp: 5, txHash: null }] }, frames: { accounts: { count: 1, items: [{ account: hexOf(0xc1), scheme: "ML-DSA-65" as const, block: 9, txHash: hexOf(0xf2, 32) }] }, transactions: { count: 4 } }, operations: { count: 1, succeeded: 1, last24h: 1, items: [{ userOpHash: hexOf(7, 32), sender: hexOf(0xa1), success: true, block: 4, timestamp: 6, txHash: hexOf(0xf1, 32) }] }, transactions: { withQuantum: 1, total: 10, share: 0.1 } };
+  const activity = { through: 42, accounts: { count: 1, total: 2, standard: 6, standardThrough: 40, quantumShare: 0.25, items: [{ account: hexOf(0xa1), owner: hexOf(0xb1), block: 3, timestamp: 5, txHash: null }] }, frames: { accounts: { count: 2, items: [{ account: hexOf(0xc1), scheme: "ML-DSA-65" as const, block: 9, txHash: hexOf(0xf2, 32) }, { account: hexOf(0xc3), scheme: "SLH-DSA-SHA2-128s" as const, block: 10, txHash: hexOf(0xf6, 32) }] }, transactions: { count: 4 } }, operations: { count: 1, succeeded: 1, last24h: 1, items: [{ userOpHash: hexOf(7, 32), sender: hexOf(0xa1), success: true, block: 4, timestamp: 6, txHash: hexOf(0xf1, 32) }] }, transactions: { withQuantum: 1, total: 10, share: 0.1 } };
   const headAt = (timestamp: number) => ({ block: async (id: string) => (id === "latest" ? { timestamp } : null) }) as never;
-  const routesAt = (reth: never, mlDsa: typeof V1 | null = V1) => quantumRoutes({ quantum: { activity: async () => activity }, deployment, mlDsa, reth, makeUrl: "https://swap.example/" });
+  const routesAt = (reth: never, mlDsa: typeof V1 | null = V1, slhDsa: typeof SLH | null = null) => quantumRoutes({ quantum: { activity: async () => activity }, deployment, mlDsa, slhDsa, reth, makeUrl: "https://swap.example/" });
   const routes = routesAt(headAt(T));
   const get = async (r = routes) => r(["api", "quantum"], new URLSearchParams())!();
   const keys = (o: object) => Object.keys(o).sort();
@@ -131,7 +132,7 @@ describe("GET /api/quantum", () => {
     expect(keys(body.frames.accounts)).toEqual([...F.quantumFrameAccounts].sort());
     expect(keys(body.frames.accounts.items[0])).toEqual([...F.quantumFrameAccount].sort());
     expect(keys(body.frames.transactions)).toEqual([...F.quantumFrameTransactions].sort());
-    expect(body.frames).toEqual({ accounts: { count: 1, items: [{ account: hexOf(0xc1), scheme: "ML-DSA-65", block: 9, txHash: hexOf(0xf2, 32) }] }, transactions: { count: 4 } });
+    expect(body.frames).toEqual({ accounts: { count: 2, items: [{ account: hexOf(0xc1), scheme: "ML-DSA-65", block: 9, txHash: hexOf(0xf2, 32) }, { account: hexOf(0xc3), scheme: "SLH-DSA-SHA2-128s", block: 10, txHash: hexOf(0xf6, 32) }] }, transactions: { count: 4 } });
     expect(body.accounts).toMatchObject({ count: 1, total: 2, standard: 6, quantumShare: 0.25 });
     expect(keys(body.operations)).toEqual([...F.quantumOperations].sort());
     expect(keys(body.operations.items[0])).toEqual([...F.quantumOperation].sort());
@@ -152,6 +153,28 @@ describe("GET /api/quantum", () => {
     expect(after.precompiles.map((p) => [String(p.address).slice(-2), p.baseGas, p.perWordGas, p.liveSince, p.priceSince, p.later])).toEqual([
       ["12", 24057, 6, "2026-12-07T13:42:00Z", "2026-12-12T09:00:00Z", []], ["13", 37380, 6, "2026-12-07T13:42:00Z", "2026-12-12T09:00:00Z", []], ["14", 56743, 6, "2026-12-12T09:00:00Z", "2026-12-12T09:00:00Z", []],
     ]);
+  });
+
+  it("lists 0x15 to 0x17 from ostiaSlhDsa.time with its base and word price and no later price: none before it, none where the chain has no ostiaSlhDsa", async () => {
+    type Body = { precompilesLiveSince: string | null; precompiles: Record<string, unknown>[] };
+    const at = async (t: number, slh: typeof SLH | null = SLH, ml: typeof V1 | null = V1) => (await get(routesAt(headAt(t), ml, slh))).body as Body;
+    expect((await at(SLH.time - 1)).precompiles).toEqual([]);
+    expect((await at(T, null)).precompiles.map((p) => String(p.address).slice(-2))).toEqual(["12", "13", "14"]);
+    const only = await at(SLH.time);
+    expect(only.precompiles.map((p) => [String(p.address).slice(-2), p.name, p.baseGas, p.perWordGas, p.liveSince, p.priceSince, p.later])).toEqual([
+      ["15", "SLH-DSA-SHA2-128s", 1000, 6, "1970-01-01T00:01:40Z", "1970-01-01T00:01:40Z", []], ["16", "SLH-DSA-SHA2-192s", 2000, 6, "1970-01-01T00:01:40Z", "1970-01-01T00:01:40Z", []], ["17", "SLH-DSA-SHA2-256s", 3000, 6, "1970-01-01T00:01:40Z", "1970-01-01T00:01:40Z", []],
+    ]);
+    expect(keys(only.precompiles[0]!)).toEqual([...F.quantumPrecompile].sort());
+    expect((await at(T)).precompiles.map((p) => String(p.address).slice(-2))).toEqual(["12", "13", "14", "15", "16", "17"]);
+  });
+
+  it("starts the precompiles at the earliest time of the families the genesis has: ostiaMlDsa's, ostiaSlhDsa's, or null with neither", async () => {
+    const live = async (ml: typeof V1 | null, slh: typeof SLH | null) => ((await get(routesAt(headAt(T), ml, slh))).body as { precompilesLiveSince: string | null }).precompilesLiveSince;
+    expect(await live(null, SLH)).toBe("1970-01-01T00:01:40Z");
+    expect(await live(V1, null)).toBe("2026-12-07T13:42:00Z");
+    expect(await live(V1, SLH)).toBe("1970-01-01T00:01:40Z");
+    expect(await live(V1, { ...SLH, time: T })).toBe("2026-12-07T13:42:00Z");
+    expect(await live(null, null)).toBeNull();
   });
 
   it("lists no ML-DSA precompile and no start time without settings, and says the node cannot be read when the head's time cannot be", async () => {
@@ -194,6 +217,23 @@ describe("the Quantum Safe page in the API", () => {
     // without a genesis the explorer lists no ML-DSA precompile
     const none = (await boot({}, true)("GET", "/api/quantum")).body as { precompiles: unknown[] };
     expect(none.precompiles).toEqual([]);
+  });
+
+  it("lists the SLH-DSA precompiles from the genesis's ostiaSlhDsa, beside the ML-DSA ones, in both /api/quantum and /api/precompiles, at the head's time", async () => {
+    const genesis = JSON.stringify({ config: { ostiaMlDsa: V1_GENESIS, ostiaSlhDsa: { ...SLH, time: T + 1000 } }, alloc: {} });
+    const names = async (timestamp: number) => {
+      const api = boot({ GENESIS_FILE: "genesis.json" }, true, { genesis, timestamp });
+      const quantum = (await api("GET", "/api/quantum")).body as { precompiles: { address: string; baseGas: number }[]; precompilesLiveSince: string };
+      const precompiles = (await api("GET", "/api/precompiles")).body as { items: { address: string; gas: string; what: string }[] };
+      return { quantum, slh: precompiles.items.filter((p) => /^0x0{38}1[567]$/.test(p.address)) };
+    };
+    const before = await names(T + 999);
+    expect([before.quantum.precompiles.length, before.slh]).toEqual([3, []]);
+    const after = await names(T + 1000);
+    expect(after.quantum.precompiles.filter((p) => /1[567]$/.test(p.address)).map((p) => [p.address.slice(-2), p.baseGas])).toEqual([["15", 1000], ["16", 2000], ["17", 3000]]);
+    expect(after.quantum.precompilesLiveSince).toBe("2026-12-07T13:42:00Z");
+    expect(after.slh.map((p) => [p.address.slice(-2), p.gas])).toEqual([["15", "1,000 + 6 per 32-byte word of the message"], ["16", "2,000 + 6 per 32-byte word of the message"], ["17", "3,000 + 6 per 32-byte word of the message"]]);
+    for (const p of after.slh) expect(p.what).toContain("(FIPS 205)");
   });
 
   it("uses the Swap's own address for the button where the deployment names it", async () => {

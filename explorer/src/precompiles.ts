@@ -1,5 +1,5 @@
-/** The addresses a node of this chain can serve a precompile at: 0x01 to 0x11 (reth's stock set), 0x12 and 0x13 (ML-DSA) and 0x100 (P256VERIFY). The Precompiles view of the Contracts page lists what a chain serves; this only says where a link goes. */
-const AT = new Set([...Array.from({ length: 0x13 }, (_, i) => i + 1), 0x100]);
+/** The addresses a node of this chain can serve a precompile at: 0x01 to 0x11 (reth's stock set), 0x12 to 0x14 (ML-DSA), 0x15 to 0x17 (SLH-DSA) and 0x100 (P256VERIFY). The Precompiles view of the Contracts page lists what a chain serves; this only says where a link goes. */
+const AT = new Set([...Array.from({ length: 0x17 }, (_, i) => i + 1), 0x100]);
 
 /** The place of a precompile's row in the Precompiles view of the Contracts page, or null for an address that is not a precompile's. */
 export function precompilePath(address: string): string | null {

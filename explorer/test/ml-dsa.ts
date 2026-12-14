@@ -1,4 +1,4 @@
-import type { MlDsaSettings } from "../server/quantum.ts";
+import type { MlDsaSettings, SlhDsaSettings } from "../server/quantum.ts";
 
 /** The release's `ostiaMlDsa` as the live chain's genesis holds it (`config.ostiaMlDsa`): the 12-07 prices and times, ML-DSA-87 from `time87`, and the release's prices from T. */
 export const V1_GENESIS = {
@@ -12,3 +12,6 @@ export const V1: MlDsaSettings = {
 };
 /** The release time T (2026-12-12T09:00:00Z). */
 export const T = 1797066000;
+
+/** `ostiaSlhDsa` as the explorer reads it, and as a genesis holds it: the settings A of guest/slhdsa/vectors/slhdsa.json (made-up prices and a made-up time, not a release's). */
+export const SLH: SlhDsaSettings = { time: 100, base128s: 1000, base192s: 2000, base256s: 3000, perWord: 6 };

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ConfigError, keyFor, loadConfig, parsePins, relatedAppUrl } from "./config.ts";
+import { SLH } from "../test/ml-dsa.ts";
 
 const VK = "0x" + "ab".repeat(32);
 const ROOT = "0x" + "cd".repeat(32);
@@ -555,5 +556,28 @@ describe("FAUCET_QUANTUM_AMOUNT", () => {
     expect(() => load({ FAUCET_QUANTUM_AMOUNT: "5" })).toThrow(/FAUCET_QUANTUM_AMOUNT.*database/);
     expect(() => load({ ...withDb, FAUCET_QUANTUM_AMOUNT: "5", EXPLORER_QUANTUM: "0" })).toThrow(/FAUCET_QUANTUM_AMOUNT.*Quantum accounts page/);
     expect(load({ ...withDb, FAUCET_QUANTUM_AMOUNT: "5" }).faucet.quantumAmountWei).toBe(5n * 10n ** 18n);
+  });
+});
+
+describe("GENESIS_FILE, the chain's own SLH-DSA settings", () => {
+  const genesis = (config: unknown) => (env: Record<string, string> = { GENESIS_FILE: "/g" }) =>
+    loadConfig({ PINS_FILE: "/run/net/guest.txt", READER_PARTY: "reader::1220ab", ...env }, (p) => { if (p === "/g") return JSON.stringify({ config, alloc: {} }); if (p === "/run/net/guest.txt") return pinsFile; throw new Error("no such file"); });
+
+  it("is read once from the config's ostiaSlhDsa: exactly its five keys, each a whole number", () => {
+    expect(genesis({ ostiaSlhDsa: SLH })().slhDsa).toEqual(SLH);
+  });
+
+  it("is null where the file is not named or the genesis has no ostiaSlhDsa, and an ostiaMlDsa beside it does not change that", () => {
+    expect(genesis({ ostiaSlhDsa: SLH })({}).slhDsa).toBeNull();
+    expect(genesis({})().slhDsa).toBeNull();
+    expect(genesis({ ostiaMlDsa: { time: 5, base44: 1, base65: 2, perWord: 3, extra: 4 } })().slhDsa).toBeNull();
+  });
+
+  it("stops the server, naming the setting, for a missing key, an extra key, a value that is not a whole number and a field that is not an object", () => {
+    const bad: unknown[] = [
+      { ...SLH, time: undefined }, { ...SLH, extra: 1 }, { ...SLH, base128s: "1000" }, { ...SLH, base192s: -1 }, { ...SLH, base256s: 1.5 }, { ...SLH, perWord: null }, { ...SLH, time: 2 ** 53 },
+      null, [], 7, "ostiaSlhDsa",
+    ];
+    for (const v of bad) expect(() => genesis({ ostiaSlhDsa: v })(), JSON.stringify(v)).toThrow(/GENESIS_FILE \/g: ostiaSlhDsa/);
   });
 });

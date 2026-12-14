@@ -76,7 +76,7 @@ if (mode === "seed") {
 // ---------------------------------------------------------------- shared by calibrate and run
 const W = wallets([...names, ...HOLDERS, "unverified"]);
 const pool = names.map((n) => W[n]);
-// ML-DSA wallets (mix.mldsa): each is its frame account's address and its key; they send type 0x06 transactions and are not topped up
+// Post-quantum frame wallets (mix.mldsa): each is its frame account's address and its key; they send type 0x06 transactions and are not topped up
 const mldsaPool = Object.fromEntries(MLDSA_KINDS.map((k) => [k, []]));
 for (const key of Object.values(mldsaKeysOf(M))) mldsaPool[key.kind].push({ address: accountOf(state.mldsa.factory, key), key });
 const mldsaAll = MLDSA_KINDS.flatMap((k) => mldsaPool[k]);
@@ -255,7 +255,7 @@ function plan(kind, w) {
       else { approval(w, A.tUSD, A.router, out); tx({ to: A.router, data: F.router.encodeFunctionData("swapExactTokensForTokens", [U(20), E("999999"), [A.tUSD, A.tETH], w.address, deadline()]), gas: G.revert, sub: "swap: output below the minimum", expectRevert: true }); }
       break;
     }
-    case "mldsa65": case "mldsa87": { // a value send from a frame account: the proof frame, the VERIFY frame and a SENDER frame. The node's pool holds one pending transaction per frame sender, so the account stays busy until its send is final
+    case "mldsa65": case "mldsa87": case "slh128s": { // a value send from a frame account: the proof frame, the VERIFY frame and a SENDER frame. The node's pool holds one pending transaction per frame sender, so the account stays busy until its send is final
       const release = () => busy.delete(w.address);
       tx({ to: other(w).address, value: 1n, gas: sendGas(M.mldsa.proofLimit[kind]), hold: true, undo: release, done: release }); break;
     }

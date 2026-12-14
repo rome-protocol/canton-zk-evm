@@ -1,4 +1,4 @@
-// Seed step for the ML-DSA wallets: the CREATE2 factory (once), then for each wallet its frame account at the address the factory gives it, funded before it is made
+// Seed step for the post-quantum frame wallets (every kind of mldsa.mjs): the CREATE2 factory (once), then for each wallet its frame account at the address the factory gives it, funded before it is made
 // (the account's code refuses a plain transfer). The keys are in keys/mldsa.json (0600, never printed). The accounts' nonces start at 1.
 import { ethers } from "ethers";
 import { state, save, step, done, log, provider, RUN } from "./lib.mjs";
@@ -28,5 +28,5 @@ export async function seedMldsa(d, M) {
     state.steps[`mldsa-${k.name}`] = { tx: rc.hash, block: rc.blockNumber };
   }
   save();
-  log(`${todo.length} ML-DSA frame accounts made and funded`);
+  log(`${todo.length} post-quantum frame accounts made and funded`);
 }

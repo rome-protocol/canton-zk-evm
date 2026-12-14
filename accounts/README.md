@@ -120,17 +120,18 @@ The cold key signs six 32-byte words (192 bytes, empty context), the ABI encodin
 
 ## Frame-transaction test account
 
-Test code, not a user account and not audited: the sender of an EIP-8141 frame transaction in the tests of Ostia's frame-transaction support (`frames/`, never deployed for users). It approves a VERIFY frame on an ML-DSA claim: one instance per level, key = `keccak256(public key)`, held in its code. The opcodes (`APPROVE` `0xaa`, `TXPARAM` `0xb0`, `FRAMEPARAM` `0xb3`, `HASCLAIM` `0xb4`) are the numbers of EIP-8141 at `d44d2fd4`; solc has no names for them, so the Yul sources carry them with `verbatim`.
+Test code, not a user account and not audited: the sender of an EIP-8141 frame transaction in the tests of Ostia's frame-transaction support (`frames/`, never deployed for users). It approves a VERIFY frame on a claim to a protocol verifier (ML-DSA or SLH-DSA): one instance per scheme and level, key = `keccak256(public key)`, held in its code. The opcodes (`APPROVE` `0xaa`, `TXPARAM` `0xb0`, `FRAMEPARAM` `0xb3`, `HASCLAIM` `0xb4`) are the numbers of EIP-8141 at `d44d2fd4`; solc has no names for them, so the Yul sources carry them with `verbatim`.
 
 | Account | Source | Verifier | Creation argument |
 |---|---|---|---|
 | ML-DSA-65 | `frames/FrameAccount65.yul` | `0x7713` | the 32-byte key hash |
 | ML-DSA-87 | `frames/FrameAccount87.yul` | `0x7714` | the 32-byte key hash |
+| SLH-DSA-SHA2-128s | `frames/FrameAccountSlh128s.yul` | `0x7715` | the 32-byte key hash |
 | no claim (test-only) | `frames/FrameAccountNoClaim.yul` | none | none |
 
-The code is one straight line (no jump, no revert path, no stop, no state or call opcode), because the EELS test framework prices `code=` as the static sum of its opcodes. It runs `APPROVE(0, 0, FRAMEPARAM(TXPARAM(0x0a), 0x06) * HASCLAIM(verifier, keyHash, TXPARAM(0x08)))`: the scope the frame allows, times 1 if the transaction proves this account's ML-DSA claim over its signature hash. With no such claim the scope is 0 and `APPROVE` reverts, so a wrong key hash, another message or the other level's proof approve nothing. (a short proof fails its own proof frame, so the transaction is invalid before the account runs.) The no-claim account runs `APPROVE(0, 0, FRAMEPARAM(TXPARAM(0x0a), 0x06))`.
+The code is one straight line (no jump, no revert path, no stop, no state or call opcode), because the EELS test framework prices `code=` as the static sum of its opcodes. It runs `APPROVE(0, 0, FRAMEPARAM(TXPARAM(0x0a), 0x06) * HASCLAIM(verifier, keyHash, TXPARAM(0x08)))`: the scope the frame allows, times 1 if the transaction proves this account's claim over its signature hash. With no such claim the scope is 0 and `APPROVE` reverts, so a wrong key hash, another message or the other level's proof approve nothing. (a short proof fails its own proof frame, so the transaction is invalid before the account runs.) The no-claim account runs `APPROVE(0, 0, FRAMEPARAM(TXPARAM(0x0a), 0x06))`.
 
-Runtime code (50 bytes for a claim account, `V` = `7713` or `7714`; 9 bytes for the no-claim account):
+Runtime code (50 bytes for a claim account, `V` = `7713`, `7714` or `7715`; 9 bytes for the no-claim account):
 
 ```
 6008 b0              PUSH1 0x08, TXPARAM         msg = the signature hash
@@ -161,7 +162,7 @@ The creation code of each account is in `test/vectors/frame-account.json`, built
 
 | Account | factory's entry access | factory's code | `CREATE2` | hashing and word cost | constructor | code deposit (200 per byte) | total gas used, and the least limit |
 |---|---|---|---|---|---|---|---|
-| claim (65 or 87) | 2,600 | 66 | 32,000 | 24 + 8 | 92 | 50 B: 10,000 | **44,790** (the creation alone: 42,124); limit at least **44,940** |
+| claim (65, 87 or SLH-DSA-SHA2-128s) | 2,600 | 66 | 32,000 | 24 + 8 | 92 | 50 B: 10,000 | **44,790** (the creation alone: 42,124); limit at least **44,940** |
 | no claim | 2,600 | 48 | 32,000 | 6 + 2 | 44 | 9 B: 1,800 | **36,500** (the creation alone: 33,852); limit at least **36,519** |
 
 The creation is 120 B of initcode for a claim account (88 B of code, 32 B argument) and 31 B for the no-claim account. The factory's entry access is always cold, 2,600: only proof frames (with their own access sets) and an expiry frame can come before the deploy frame. The frame's data (salt and creation code) is not in these figures: it is charged in the transaction's intrinsic cost (`frame_data_cost` inside `frame_tx_intrinsic_gas`), not from the frame's execution gas limit. Forge runs Cancun's rules; none of these prices differs in Osaka. What stays open is the re-check on the node image's CI run.

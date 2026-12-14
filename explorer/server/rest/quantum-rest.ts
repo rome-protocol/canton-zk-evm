@@ -1,6 +1,6 @@
 /**
  * The reads behind `GET /api/quantum`: how many post-quantum accounts the factory made and how many operations of those accounts the EntryPoint ran (and how many succeeded), with the newest of each and
- * the transaction it is in, and the ML-DSA frame accounts and their frame transactions. Everything is read from what the indexer keeps (`pq_accounts`, `pq_ops`, counted from the logs, and `pq_frame_txs`, counted from the transactions' bytes,
+ * the transaction it is in, and the post-quantum frame accounts and their frame transactions. Everything is read from what the indexer keeps (`pq_accounts`, `pq_ops`, counted from the logs, and `pq_frame_txs`, counted from the transactions' bytes,
  * by server/indexer/quantum.ts); no chain or ledger is read here, and nothing here writes.
  */
 import { hex, hexOrNull } from "./chain-rest.ts";
@@ -14,18 +14,18 @@ type Query = (sql: string, values?: unknown[]) => Promise<Row[]>;
 export const QUANTUM_LIST_MAX = 10;
 
 export interface QuantumAccount { account: string; owner: string; block: number; timestamp: number | null; txHash: string | null }
-export interface QuantumFrameAccount { account: string; scheme: "ML-DSA-65" | "ML-DSA-87"; block: number; txHash: string | null }
+export interface QuantumFrameAccount { account: string; scheme: "ML-DSA-65" | "ML-DSA-87" | "SLH-DSA-SHA2-128s"; block: number; txHash: string | null }
 export interface QuantumOperation { userOpHash: string; sender: string; success: boolean; block: number; timestamp: number | null; txHash: string | null }
 export interface QuantumActivity {
   /** The block the accounts and operations are counted to; null before the first pass. */
   through: number | null;
   /**
-   * `count` is the Quantum Safe accounts (the factory's). `total` is every quantum-safe account: the factory's and the ML-DSA frame accounts, each address once. `standard` is the standard accounts: the addresses that have sent at least one
+   * `count` is the Quantum Safe accounts (the factory's). `total` is every quantum-safe account: the factory's and the post-quantum frame accounts, each address once. `standard` is the standard accounts: the addresses that have sent at least one
    * transaction other than a frame transaction (an ordinary account an ECDSA key controls; a contract never sends one), a counter the indexer keeps from the first block (in `meta`), counted to the block `standardThrough`; null until its first pass
    * has reached the newest block, so a partial count is never shown. `quantumShare` is the quantum-safe share of both together (total / (total + standard)); null where `standard` is null or both are 0.
    */
   accounts: { count: number; total: number; items: QuantumAccount[]; standard: number | null; standardThrough: number | null; quantumShare: number | null };
-  /** The ML-DSA frame accounts (the senders of a frame transaction approved by an ML-DSA proof frame; `items` are the newest ten by their first transaction) and those transactions. */
+  /** The post-quantum frame accounts (the senders of a frame transaction approved by a post-quantum proof frame; `items` are the newest ten by their first transaction) and those transactions. */
   frames: { accounts: { count: number; items: QuantumFrameAccount[] }; transactions: { count: number } };
   /** `last24h` counts the operations in blocks of the last 24 hours (by the block's time). */
   operations: { count: number; succeeded: number; last24h: number; items: QuantumOperation[] };
