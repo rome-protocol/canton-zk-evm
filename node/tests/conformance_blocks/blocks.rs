@@ -349,7 +349,8 @@ fn call_and_store(target: Address) -> Vec<u8> {
 }
 
 /// `STATICCALL(GAS, 0x15, 0, CALLDATASIZE, 0x2000, 32)` on its calldata (`public key || signature || message`), then the call's success in slot 0, the size of the returned data in
-/// slot 1 and the returned word in slot 2.
+/// slot 1 and the returned word in slot 2; then the size of the data that `0x16` and `0x17` return for an empty input (32 where they are served, 0 where they are ordinary
+/// accounts) in slots 3 and 4.
 fn slh_caller() -> Vec<u8> {
     vec![
         0x36, 0x5f, 0x5f, 0x37, // CALLDATACOPY(0, 0, CALLDATASIZE)
@@ -357,6 +358,8 @@ fn slh_caller() -> Vec<u8> {
         0x5f, 0x55, // SSTORE(0, success)
         0x3d, 0x60, 0x01, 0x55, // SSTORE(1, RETURNDATASIZE)
         0x61, 0x20, 0x00, 0x51, 0x60, 0x02, 0x55, // SSTORE(2, MLOAD(0x2000))
+        0x60, 0x20, 0x61, 0x30, 0x00, 0x5f, 0x5f, 0x60, 0x16, 0x5a, 0xfa, 0x50, 0x3d, 0x60, 0x03, 0x55, // STATICCALL(GAS, 0x16, 0, 0, 0x3000, 32), SSTORE(3, RETURNDATASIZE)
+        0x60, 0x20, 0x61, 0x30, 0x00, 0x5f, 0x5f, 0x60, 0x17, 0x5a, 0xfa, 0x50, 0x3d, 0x60, 0x04, 0x55, // STATICCALL(GAS, 0x17, 0, 0, 0x3000, 32), SSTORE(4, RETURNDATASIZE)
         0x00,
     ]
 }
@@ -538,15 +541,16 @@ fn cases() -> Vec<Case> {
             before: vec![],
         });
     }
-    // 0x15 across the time of rule set 2: a contract that calls it with a valid SLH-DSA-SHA2-128s check finds an ordinary account one second before, and the answer 1 from the time.
+    // 0x15 to 0x17 across the time of rule set 2: a contract that calls 0x15 with a valid SLH-DSA-SHA2-128s check (and 0x16 and 0x17 with no input) finds ordinary accounts one second before, and the
+    // answer 1 (and a word each) from the time.
     let message = [0x5a; 32];
     let mut input = k128.pk();
     input.extend_from_slice(&k128.sign(&message));
     input.extend_from_slice(&message);
-    let calls_0x15 = |nonce: u64| raw_of(k87, &[verify(), Fr { data: input.clone(), ..call(CALLER, 100_000) }], nonce, MAX_FEE);
+    let calls_0x15 = |nonce: u64| raw_of(k87, &[verify(), Fr { data: input.clone(), ..call(CALLER, 500_000) }], nonce, MAX_FEE);
     out.push(Case {
         name: "slhdsa-transition".to_string(),
-        description: "A call to 0x15 with a valid input one second before rule set 2 (an ordinary account: no answer) and at its time (the answer 1).".to_string(),
+        description: "A call to 0x15 with a valid input, and to 0x16 and 0x17 with none, one second before rule set 2 (ordinary accounts: no answer) and at its time (the answer 1 and a word each).".to_string(),
         network: RS2,
         key: k87,
         raw: calls_0x15(account_nonce(k87) + 1),
