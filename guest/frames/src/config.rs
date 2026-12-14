@@ -184,15 +184,8 @@ fn rev2_gas(v: &Value) -> Result<[Option<u64>; VERIFIERS.len()], ConfigError> {
 
 /// The row a key names: `0x` and the address's lower-case hex without leading zeros.
 fn row_of(key: &str) -> Option<usize> {
-    let hex = key
-        .strip_prefix("0x")
-        .filter(|h| !h.starts_with('0') && h.len() <= 40)?;
-    let mut a: Address = [0; 20];
-    for (i, c) in hex.bytes().rev().enumerate() {
-        let digit = (c as char)
-            .to_digit(16)
-            .filter(|_| !c.is_ascii_uppercase())?;
-        a[19 - i / 2] |= (digit as u8) << (4 * (i % 2));
-    }
-    VERIFIERS.iter().position(|r| r.address == a)
+    VERIFIERS.iter().position(|r| {
+        let digits = r.address.iter().flat_map(|b| [b >> 4, b & 15]).skip_while(|d| *d == 0);
+        key.strip_prefix("0x").is_some_and(|h| h.bytes().eq(digits.map(|d| b"0123456789abcdef"[d as usize])))
+    })
 }

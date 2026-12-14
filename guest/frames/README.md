@@ -75,7 +75,7 @@ A price list in `ostiaMlDsa` (`ostia_mldsa` prices by block time, `guest/mldsa/R
 | `vectors/claims87.json` | The same cases for ML-DSA-87 at `0x7714` (proof of 7,219 bytes), with real signatures. |
 | `vectors/verifiers.json` | The table of verifiers: each row's address, precompile, and key and signature lengths. |
 
-`src/bin/frames-vectors.rs` writes the last four. Every expected value is worked out there from its own RLP writer and plain arithmetic, not by calling the crate:
+`src/bin/frames-vectors.rs` writes the last four. Every expected value in `frames.json`, `claims65.json` and `claims87.json` is worked out there from its own RLP writer and plain arithmetic, not by calling the crate. `verifiers.json` is the crate's `VERIFIERS` written out; `tests/verifiers.rs` holds the file to the design's values and to the precompile crate's sizes:
 
 ```
 cargo run --locked --release --features vectors --bin frames-vectors > vectors/frames.json
