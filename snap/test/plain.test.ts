@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { POOL } from "./fake-chain.ts";
 import { Plain, plainReadError, plainSendError, READ_FAILED, receiptOutcome, SEND_LIMIT } from "../src/plain.ts";
 
 describe("the words of a failed frame send", () => {
@@ -8,13 +9,13 @@ describe("the words of a failed frame send", () => {
     expect(plainSendError(limit, false)).toBe(READ_FAILED);
   });
   it("names an account that does not cover the send", () => {
-    for (const m of ["the sender's balance does not cover max_fee plus the values", "insufficient funds for gas * price + value"]) expect(plainSendError(new Error(m))).toMatch(/does not hold enough tROME/);
+    for (const m of [POOL.PayerBalance, POOL.SenderBalance, "insufficient funds for gas * price + value"]) expect(plainSendError(new Error(m))).toMatch(/does not hold enough tROME/);
   });
   it("names an earlier send still pending, and says to send again", () => {
-    for (const m of ["nonce too low", "already known", "replacement transaction underpriced"]) expect(plainSendError(new Error(m))).toMatch(/still being processed.*send again/i);
+    for (const m of [POOL.Nonce, POOL.ReplacementUnderpriced, "already known"]) expect(plainSendError(new Error(m))).toMatch(/still being processed.*send again/i);
   });
   it("names a fee the network refused", () => {
-    for (const m of ["max fee below the pool's minimum", "max_fee too low"]) expect(plainSendError(new Error(m))).toMatch(/refused the fee/);
+    for (const m of [POOL.MaxFee, POOL.PriorityFeeBelowMinimum]) expect(plainSendError(new Error(m))).toMatch(/refused the fee/);
   });
   it("names MetaMask's refusal, and gives the first line of anything else", () => {
     expect(plainSendError(Object.assign(new Error("User rejected the request."), { code: 4001 }))).toMatch(/Cancelled/);

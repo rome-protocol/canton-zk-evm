@@ -49,7 +49,7 @@ export function items(tx: FrameTx): Item[] {
 }
 
 const addressesOf = (i: Item): (Address | null)[] =>
-  i.kind === "send" ? [i.asset] : i.kind === "approval" ? [i.asset] : i.kind === "swap" ? [i.pay.asset, i.get.asset, ...i.path] : [];
+  i.kind === "send" ? [i.asset] : i.kind === "approval" ? [i.asset] : i.kind === "swap" ? [...i.path] : [];
 
 /** The review dialog's content: a plain confirmation, so MetaMask adds Approve and Reject. */
 export async function review(rpc: Rpc, a: { account: Address; level: Level; tx: FrameTx }): Promise<JSXElement> {

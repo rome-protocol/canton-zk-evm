@@ -9,7 +9,7 @@ import { ROUTER_ABI } from "../src/router.ts";
 import { makeRpc } from "../src/rpc.ts";
 import type { SnapState } from "../src/state.ts";
 import { encodeApprove } from "../src/tokens.ts";
-import { createFakeChain, type FakeChain } from "./fake-chain.ts";
+import { createFakeChain, POOL, type FakeChain } from "./fake-chain.ts";
 import { allText, assertInterface } from "./helpers.ts";
 import { holdVectorKey, vectorAddress, harness } from "./harness.ts";
 
@@ -113,6 +113,14 @@ describe("sendCalls", () => {
     expect(dialogs).toHaveLength(0);
   });
 
+  it("sends nothing when MetaMask is switched to another network while the confirmation is open", async () => {
+    const d = { ...deps(), confirm: async (c: unknown) => { dialogs.push(allText(c as never)); fake.st.chainId = 56; return true; } };
+    expect((await rejects(handle(d as never, "sendCalls", { calls: swapCalls() }))).message).toMatch(/not on Ostia TestNet/);
+    expect(dialogs).toHaveLength(1);
+    expect(fake.st.sent).toHaveLength(0);
+    expect(fake.st.calls.some((c) => c.method === "eth_sendRawTransaction")).toBe(false);
+  });
+
   it("an account that cannot pay is a plain error before any dialog", async () => {
     fake.fund(vectorAddress("mldsa65"), 0n);
     expect((await rejects(call("sendCalls", { calls: swapCalls() }))).message).toMatch(/does not hold enough tROME/);
@@ -131,7 +139,7 @@ describe("sendCalls", () => {
   });
 
   it("the node's refusal is in plain words, and nothing is retried", async () => {
-    fake.st.sendError = { message: "nonce too low" };
+    fake.st.sendError = { message: POOL.Nonce };
     expect((await rejects(call("sendCalls", { calls: swapCalls() }))).message).toMatch(/still being processed.*send again/);
     expect(fake.st.calls.filter((c) => c.method === "eth_sendRawTransaction")).toHaveLength(1);
   });

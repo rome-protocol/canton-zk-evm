@@ -36,6 +36,7 @@ export interface Deps { store: Store; rpc: Rpc; chain: SendChain; now(): number;
 export async function planMove(d: Deps, s: SnapState): Promise<Plan | null> {
   if (!s.gasKey || !s.seed) return null;
   const c = d.chain, key = keyFromSeed(seedFromHex(s.seed)), dest = directAddress("mldsa65", key.publicKey), gasAddress = privateKeyToAddress(s.gasKey);
+  key.signingKey.fill(0); // only the public key is used here
   if (!s.account) { s.account = await accountAddress(c, key); await d.store.save(s); }
   const account = s.account;
   const [balance, deposit, held, gasBalance, gasPrice] = await Promise.all([
@@ -149,7 +150,10 @@ export async function execute(d: Deps, s: SnapState, p: Plan, remember: (last: L
       toppedUp = true;
     }
     const hash = userOpHash(packUserOp({ ...p.op, signature: "0x" }), ENTRY_POINT, CHAIN_ID);
-    const signed: UserOp = { ...p.op, signature: signHash(keyFromSeed(seedFromHex(s.seed!)), hash) };
+    const key = keyFromSeed(seedFromHex(s.seed!));
+    let signature: Hex;
+    try { signature = signHash(key, hash); } finally { key.signingKey.fill(0); }
+    const signed: UserOp = { ...p.op, signature };
     return await settle(await send(ENTRY_POINT, encodeHandleOps(packUserOp(signed), privateKeyToAddress(gasKey)), 0n), `Moved ${p.moves.join(", ")} to your quantum account.`, hash);
   } catch (e) { throw new Plain(`${e instanceof Plain ? e.message : plainOpError(e, false)}${toppedUp ? " The fee already moved into your account's deposit stays yours." : ""}`); }
 }

@@ -160,6 +160,16 @@ describe("step 2: the account and its funding (the home page)", () => {
     expect(text(await h.click("refresh"))).toMatch(/Ready to send/);
   });
 
+  it("tells a person who funds an account that exists that only a sender that estimates gas can, and not before it exists", async () => {
+    holdVectorKey(h);
+    expect(text(await h.click("refresh"))).not.toMatch(/21,000/);
+    h.fake.st.deployed.add(vectorAddress("mldsa65").toLowerCase());
+    const s = text(await h.click("refresh"));
+    expect(s).toMatch(/Fund the account first/);
+    expect(s).toMatch(/only a sender that estimates gas can fund it/);
+    expect(s).toMatch(/21,000 gas fails/);
+  });
+
   it("a Refresh right after the account was funded shows the funds, though the wallet's provider still answers \"latest\" from an older block", async () => {
     holdVectorKey(h);
     expect(text(await h.click("refresh"))).toMatch(/Fund the account first/);

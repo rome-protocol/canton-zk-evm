@@ -2,6 +2,7 @@
 import { formatUnits, getAddress, toHex } from "viem";
 import { beforeEach, describe, expect, it } from "vitest";
 import { FALLBACK_GAS, MIN_TIP, TOKENS } from "../src/config.ts";
+import { BASE_FEE, POOL, UNRESTRICTED_METHODS } from "./fake-chain.ts";
 import { find } from "./helpers.ts";
 import { harness, holdVectorKey, text, vectorAddress, type Harness } from "./harness.ts";
 
@@ -168,11 +169,19 @@ describe("the fee and the gas of a send", () => {
     await send();
     const low = frames()[0]!.frame!;
     expect(low.maxPriorityFeePerGas).toBe(MIN_TIP);
-    h.fake.st.tip = 3n * MIN_TIP;
+    h.fake.st.gasPrice = BASE_FEE + 3n * MIN_TIP;
     await send();
     const high = frames()[1]!.frame!;
     expect(high.maxPriorityFeePerGas).toBe(3n * MIN_TIP);
     expect(high.maxFee).toBeGreaterThan(low.maxFee);
+  });
+
+  it("reads the fee only through methods MetaMask lets a Snap call: the node refuses any other with method-not-found", async () => {
+    await expect(h.fake.request("eth_maxPriorityFeePerGas")).rejects.toMatchObject({ code: -32601 });
+    h.fake.st.calls.length = 0;
+    await send();
+    expect(frames()).toHaveLength(1);
+    expect(h.fake.st.calls.map((c) => c.method).filter((m) => !UNRESTRICTED_METHODS.includes(m))).toEqual([]);
   });
 
   it("sizes a call by the node's estimate from the account times 13/10, else the call's own gas, else 300,000", async () => {
@@ -188,6 +197,18 @@ describe("the fee and the gas of a send", () => {
     await send({ amount: "0.1" });
     const est = h.fake.st.calls.find((c) => c.method === "eth_estimateGas")!;
     expect(est.params[0]).toMatchObject({ from: account, to: RECIPIENT, value: toHex(TROME / 10n), data: "0x" });
+  });
+});
+
+describe("when the network changes under the person's hands", () => {
+  it("sends nothing when MetaMask is switched to another network while the confirmation is open", async () => {
+    h.beforeConfirm = () => { h.fake.st.chainId = 56; };
+    expect(await send()).toBeNull(); // the confirmation deleted the home page: the outcome is kept and notified
+    expect(h.fake.st.sent).toHaveLength(0);
+    expect(h.fake.st.calls.some((c) => c.method === "eth_sendRawTransaction")).toBe(false);
+    expect(h.state.last).toMatchObject({ status: "failed" });
+    expect(h.state.last?.reason).toMatch(/not on Ostia TestNet/);
+    expect(h.notices[0]).toMatch(/did not go through/);
   });
 });
 
@@ -213,11 +234,13 @@ describe("when the node says no", () => {
     return h.state.last!.reason!;
   };
   it("names the public RPC's send limit", async () => { expect(await failed("rate limit exceeded", -32005)).toMatch(/60 an hour and 20 at once/); });
-  it("names an earlier send still pending as a nonce refusal: send again", async () => { expect(await failed("nonce too low")).toMatch(/still being processed.*send again/); });
-  it("names a fee the network refused: send again", async () => { expect(await failed("max fee below the pool's minimum")).toMatch(/refused the fee.*Send again/); });
-  it("names a balance that does not cover the send", async () => { expect(await failed("the sender's balance does not cover max_fee plus the values")).toMatch(/does not hold enough tROME/); });
+  it("names an earlier send still pending as a nonce refusal: send again", async () => { expect(await failed(POOL.Nonce)).toMatch(/still being processed.*send again/); });
+  it("names a fee the network refused: send again", async () => {
+    for (const m of [POOL.MaxFee, POOL.PriorityFeeBelowMinimum]) expect(await failed(m)).toMatch(/refused the fee.*Send again/);
+  });
+  it("names a balance that does not cover the send", async () => { for (const m of [POOL.PayerBalance, POOL.SenderBalance]) expect(await failed(m)).toMatch(/does not hold enough tROME/); });
   it("does not retry by itself: one attempt reached the node", async () => {
-    await failed("nonce too low");
+    await failed(POOL.Nonce);
     expect(h.fake.st.calls.filter((c) => c.method === "eth_sendRawTransaction")).toHaveLength(1);
   });
 });

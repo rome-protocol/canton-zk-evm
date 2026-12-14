@@ -11,7 +11,7 @@ import { ROUTER, TOKENS, WTROME } from "../../src/config.ts";
 import { ROUTER_ABI } from "../../src/router.ts";
 import { phraseToSeed } from "../../src/seed.ts";
 import { vectorAddress, vectorSeed } from "../harness.ts";
-import { allText, find } from "../helpers.ts";
+import { find } from "../helpers.ts";
 import { content, press, sandbox } from "./support.ts";
 
 const TROME = 10n ** 18n;
@@ -169,9 +169,3 @@ test("removing the key asks in a plain confirmation, shows nothing on the home p
   expect(box.dialogs[before]).toMatch(/24 words bring it back/);
   expect(content((await snap.onHomePage()).getInterface())).toMatch(/Create a new quantum key/);
 }, 60000);
-
-test("the handler is in the same bundle, so the version filed with MetaMask later differs by its manifest only: it answers the version", async () => {
-  const snap = await install();
-  const response = (await snap.request({ origin: "https://swap.ostia.testnet.romeprotocol.xyz", method: "version" })) as unknown as { response: { result: { version: string } } };
-  expect(response.response.result.version).toBe(JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).version);
-});

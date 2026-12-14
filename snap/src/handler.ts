@@ -29,7 +29,11 @@ export async function handle(d: Deps & { store: Store }, method: string, params:
     const s = await d.store.load();
     if (!s.seed) throw new SnapError("This Snap holds no key. Open the Snap in MetaMask, create or restore a key, then try again.");
     const level = levelOf(s), seed = seedFromHex(s.seed);
-    if (method === "account") return { address: directAddress(level, directKey(seed, level).publicKey), level };
+    if (method === "account") {
+      const key = directKey(seed, level);
+      key.signingKey.fill(0); // only the public key is used here
+      return { address: directAddress(level, key.publicKey), level };
+    }
     const hash = await frameSend(d, { seed, level, calls: callsOf(params) });
     if (hash === null) throw new UserRejectedRequestError();
     return { hash };

@@ -8,7 +8,7 @@ import { ROUTER, TOKENS, WTROME, READ_TAG } from "./config.ts";
 import type { Request } from "./frame-send.ts";
 import { ROUTER_ABI } from "./router.ts";
 import type { Rpc } from "./rpc.ts";
-import { str, holdings, type SendOption } from "./send.tsx";
+import { str, type SendOption } from "./send.tsx";
 import { encodeApprove, tokenBalance } from "./tokens.ts";
 import { noticeEl, Step, type Notice } from "./ui.tsx";
 

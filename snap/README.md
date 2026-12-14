@@ -36,7 +36,7 @@ The key lives only in the Snap's state, which MetaMask encrypts with your passwo
 
 **Step 2, your account.** One seed gives a key and an account at each level the Snap lists. Pick **ML-DSA-65** or **ML-DSA-87**. The page shows that level's account address at once (it follows from the key alone, with no read of the chain), and the balances (tROME, WtROME and CC). It checks that MetaMask is on Ostia. If not, **Switch to Ostia TestNet** switches it; if Ostia is not in your MetaMask, the page shows the values to add it by hand.
 
-Fund the **account** with tROME, from the faucet at <https://ostia.testnet.romeprotocol.xyz/faucet> or from any wallet. The account pays its own network fee, so it needs tROME before it can send. The first send creates the account on the chain.
+Fund the **account** with tROME, from the faucet at <https://ostia.testnet.romeprotocol.xyz/faucet> or from any wallet. The account pays its own network fee, so it needs tROME before it can send. The first send creates the account on the chain. Once the account exists, only a sender that estimates gas can fund it: a transfer fixed at 21,000 gas fails.
 
 **Step 3, send or swap.**
 

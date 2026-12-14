@@ -10,12 +10,31 @@ import { ENTRY_POINT_ABI, USER_OP_EVENT } from "../src/submit.ts";
 import { userOpHash, type PackedUserOp } from "../src/userop.ts";
 import { verifyUserOpHash } from "../../shared/pq/signer.ts";
 
+/** The pool's own refusals (node/src/node/frame_pool.rs, Refusal), word for word, with sample values. */
+export const POOL = {
+  Nonce: "nonce 0: the sender's next nonce is 1, and the pool holds one pending transaction for a sender",
+  MaxFee: "max_fee 5 is below the least the block's base fee needs, 9",
+  PriorityFeeBelowMinimum: "max_priority_fee_per_gas 1 is below the pool's minimum 100000000000",
+  PayerBalance: "the payer's balance 5 does not cover the transaction's 9",
+  SenderBalance: "the sender's balance 5 does not cover the frames' value 9",
+  ReplacementUnderpriced: "the replacement does not raise both max_fee and max_priority_fee_per_gas by at least 10 percent",
+};
+
 const CREATOR: Address = "0x1111111111111111111111111111111111111111";
 const ROUTER_QUOTE = [{ type: "function", name: "getAmountsOut", stateMutability: "view", inputs: [{ name: "amountIn", type: "uint256" }, { name: "path", type: "address[]" }], outputs: [{ name: "amounts", type: "uint256[]" }] }] as const;
 const word = (n: bigint): Hex => `0x${n.toString(16).padStart(64, "0")}`;
 export const GAS_PRICE = 100_000_000_000n;
 export const BASE_FEE = 7n;
 export const BLOCK_TIME = 1_700_000_000n;
+
+/** The methods MetaMask lets a Snap call through its provider (unrestrictedMethods in metamask-extension, app/scripts/controllers/permissions/specifications.ts); the permission middleware answers method-not-found for any other. */
+export const UNRESTRICTED_METHODS: readonly string[] = [
+  "eth_blockNumber", "eth_call", "eth_chainId", "eth_coinbase", "eth_estimateGas", "eth_feeHistory", "eth_gasPrice", "eth_getBalance", "eth_getBlockByHash", "eth_getBlockByNumber",
+  "eth_getBlockTransactionCountByHash", "eth_getBlockTransactionCountByNumber", "eth_getCode", "eth_getFilterChanges", "eth_getFilterLogs", "eth_getLogs", "eth_getProof", "eth_getStorageAt",
+  "eth_getTransactionByBlockHashAndIndex", "eth_getTransactionByBlockNumberAndIndex", "eth_getTransactionByHash", "eth_getTransactionCount", "eth_getTransactionReceipt",
+  "eth_getUncleByBlockHashAndIndex", "eth_getUncleByBlockNumberAndIndex", "eth_getUncleCountByBlockHash", "eth_getUncleCountByBlockNumber", "eth_newBlockFilter", "eth_newFilter",
+  "eth_newPendingTransactionFilter", "eth_sendRawTransaction", "eth_syncing", "eth_uninstallFilter", "net_listening", "net_peerCount", "net_version", "wallet_switchEthereumChain", "web3_clientVersion", "web3_sha3",
+];
 
 export interface SentTx { raw: Hex; from: Address; to: Address; data: Hex; value: bigint; gas: bigint; maxFeePerGas: bigint; kind: "handleOps" | "depositTo" | "other" | "frame"; hash: Hex; frame?: FrameTx; level?: Level }
 
@@ -36,8 +55,8 @@ export function createFakeChain() {
     estimateError: null as string | null,
     /** The gas of any other call the node is asked to estimate (a call from a quantum account, a transfer of the gas address); null: it reverts. */
     estimate: 50_000n as bigint | null,
-    /** The node's suggested tip. */
-    tip: 1_000_000_000n,
+    /** What eth_gasPrice answers: the base fee and a tip. */
+    gasPrice: GAS_PRICE,
     /** getAmountsOut of the router: the output per unit of input for a path "in,out" (lowercase); a path that is absent has no pool. */
     pools: new Map<string, bigint>(),
     /** Tokens other than the listed ones that answer decimals and symbol. */
@@ -58,6 +77,7 @@ export function createFakeChain() {
 
   async function handle(method: string, params: unknown[] = []): Promise<unknown> {
     st.calls.push({ method, params });
+    if (!UNRESTRICTED_METHODS.includes(method)) throw Object.assign(new Error(`The method "${method}" does not exist / is not available.`), { code: -32601 });
     if (st.failReads && method.startsWith("eth_get")) throw new Error("network down");
     switch (method) {
       case "eth_chainId": return `0x${st.chainId.toString(16)}`;
@@ -65,7 +85,7 @@ export function createFakeChain() {
         if (st.switchResult !== "ok") throw Object.assign(new Error("Unrecognized chain ID"), { code: st.switchResult });
         st.chainId = CHAIN_ID; return null;
       }
-      case "eth_gasPrice": return toHex(GAS_PRICE);
+      case "eth_gasPrice": return toHex(st.gasPrice);
       case "eth_getBalance": return toHex(params[1] === "latest" && st.staleLatest ? st.staleLatest.get((params[0] as string).toLowerCase()) ?? 0n : bal(params[0] as string));
       case "eth_getCode": return st.deployed.has((params[0] as string).toLowerCase()) ? "0x6080" : "0x";
       case "eth_getTransactionCount": return toHex(st.txNonces.get((params[0] as string).toLowerCase()) ?? 0);
@@ -103,7 +123,6 @@ export function createFakeChain() {
         if (st.estimate === null) throw new Error("execution reverted");
         return toHex(st.estimate);
       }
-      case "eth_maxPriorityFeePerGas": return toHex(st.tip);
       case "eth_getBlockByNumber": return { number: "0x10", timestamp: toHex(BLOCK_TIME), baseFeePerGas: toHex(BASE_FEE) };
       case "eth_sendRawTransaction": return (params[0] as string).startsWith("0x06") ? sendFrame(params[0] as Hex) : send(params[0] as Hex);
       case "eth_getTransactionReceipt": {
@@ -126,9 +145,11 @@ export function createFakeChain() {
     const pk = proof.data.subarray(64, 64 + LEVELS[level].alg.lengths.publicKey!), sig = proof.data.subarray(64 + pk.length);
     if (directAddress(level, pk).toLowerCase() !== tx.sender) throw new Error("the proof's key is not the sender's");
     if (!LEVELS[level].alg.verify(sig, hexToBytes(sigHash(tx)), pk)) throw new Error("invalid signature");
-    if (tx.nonce !== BigInt(st.txNonces.get(tx.sender) ?? 0)) throw new Error("nonce too low");
-    if (tx.maxFee < feeTerms(tx, anchors(tx).maxGas, BASE_FEE).requiredMaxFee) throw new Error("max fee below the pool's minimum");
-    if (bal(tx.sender) < tx.maxFee + tx.frames.reduce((n, f) => n + f.value, 0n)) throw new Error("the sender's balance does not cover max_fee plus the values");
+    if (tx.nonce !== BigInt(st.txNonces.get(tx.sender) ?? 0)) throw new Error(`nonce ${tx.nonce}: the sender's next nonce is ${st.txNonces.get(tx.sender) ?? 0}, and the pool holds one pending transaction for a sender`);
+    const required = feeTerms(tx, anchors(tx).maxGas, BASE_FEE).requiredMaxFee;
+    if (tx.maxFee < required) throw new Error(`max_fee ${tx.maxFee} is below the least the block's base fee needs, ${required}`);
+    const cost = tx.maxFee + tx.frames.reduce((n, f) => n + f.value, 0n);
+    if (bal(tx.sender) < cost) throw new Error(`the payer's balance ${bal(tx.sender)} does not cover the transaction's ${cost}`);
     const hash = txHash(tx);
     st.txNonces.set(tx.sender, (st.txNonces.get(tx.sender) ?? 0) + 1);
     if (tx.nonce === 0n) st.deployed.add(tx.sender);

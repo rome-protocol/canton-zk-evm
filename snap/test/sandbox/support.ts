@@ -1,7 +1,7 @@
 // What the sandbox tests share: a built Snap served from a folder, installed in MetaMask's Snap sandbox (@metamask/snaps-simulation, the engine of snaps-jest) with a fake Ostia node as its provider.
 import { installSnap } from "@metamask/snaps-simulation";
 import { afterAll, beforeAll, beforeEach } from "vitest";
-import { createFakeChain, type FakeChain } from "../fake-chain.ts";
+import { createFakeChain } from "../fake-chain.ts";
 import { allText } from "../helpers.ts";
 import { serveSnap } from "./serve.ts";
 

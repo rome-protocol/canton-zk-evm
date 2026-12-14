@@ -106,7 +106,9 @@ export class App {
   /** The account of the chosen level, worked out from the key alone. */
   private account(s: SnapState): { level: ReturnType<typeof levelOf>; address: Address } {
     const level = levelOf(s);
-    return { level, address: directAddress(level, directKey(seedFromHex(s.seed!), level).publicKey) };
+    const key = directKey(seedFromHex(s.seed!), level);
+    key.signingKey.fill(0); // only the public key is used here
+    return { level, address: directAddress(level, key.publicKey) };
   }
 
   private async accountOrKey(notice?: Notice, keepWhenFails = false): Promise<Screen> {

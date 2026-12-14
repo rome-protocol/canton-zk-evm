@@ -1,5 +1,5 @@
 // What the person sees on the Snap's home page in MetaMask. Plain data in, interface out; nothing here reads the network or touches a key.
-import { Address, Banner, Box, Button, CollapsibleSection, Container, Copyable, Divider, Dropdown, Field, Footer, Form, Heading, Input, Link, Option, Row, Spinner, Text, Bold } from "@metamask/snaps-sdk/jsx";
+import { Banner, Box, Button, CollapsibleSection, Copyable, Divider, Field, Form, Heading, Input, Link, Row, Text, Bold } from "@metamask/snaps-sdk/jsx";
 import type { JSXElement } from "@metamask/snaps-sdk/jsx";
 import type { Address as Addr, Hex } from "viem";
 import type { Level } from "../../shared/pq/frame.ts";
@@ -168,7 +168,7 @@ export const AccountHome = ({ v }: { v: AccountView }): JSXElement => (
         <Link href={addressUrl(v.account)}>Open the account on the explorer</Link>
         {v.funded === undefined ? null : v.funded
           ? <Banner title="Ready to send" severity="success"><Text>The account holds tROME for the network fee.</Text></Banner>
-          : <Banner title="Fund the account first" severity="warning"><Text>Send tROME to the address above, from the faucet or any wallet. A send needs tROME in the account for its network fee, and cannot start without it.</Text></Banner>}
+          : <Banner title="Fund the account first" severity="warning"><Text>{v.deployed === true ? "Once the account exists, only a sender that estimates gas can fund it: a transfer fixed at 21,000 gas fails. Send tROME to the address above from a wallet or the faucet." : "Send tROME to the address above, from the faucet or any wallet."} A send needs tROME in the account for its network fee, and cannot start without it.</Text></Banner>}
         <Link href={FAUCET_URL}>Open the faucet</Link>
       </Box>
     ) : null}
