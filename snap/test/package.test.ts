@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
@@ -27,6 +27,7 @@ describe("the manifest", () => {
   });
   it("has the package's version, which MetaMask requires", () => {
     expect(manifest.version).toBe(pkg.version);
+    expect(pkg.version).toBe("0.3.0");
   });
   it("is built for Snaps platform 13.0.0, not newer: MetaMask 13.59 ships platform 13.0.0, and a newer platformVersion cannot install there", () => {
     expect(manifest.platformVersion).toBe("13.0.0");
@@ -47,12 +48,15 @@ describe("the package", () => {
 });
 
 describe("the source", () => {
+  const files = readdirSync(new URL("../src/", import.meta.url));
   it("never reaches for the network itself: no fetch, no XMLHttpRequest, no WebSocket in src/", () => {
-    for (const f of ["index.tsx", "app.tsx", "rpc.ts", "submit.ts", "tokens.ts", "funding.ts", "state.ts", "ui.tsx", "amount.ts", "config.ts", "account.ts", "chain.ts", "userop.ts"]) {
-      expect(read(`../src/${f}`), f).not.toMatch(/\bfetch\s*\(|XMLHttpRequest|WebSocket/);
-    }
+    expect(files.length).toBeGreaterThan(15);
+    for (const f of files) expect(read(`../src/${f}`), f).not.toMatch(/\bfetch\s*\(|XMLHttpRequest|WebSocket/);
   });
   it("has no text SES would reject in a bundle (an import expression, or 'import.')", () => {
-    for (const f of ["index.tsx", "app.tsx", "ui.tsx", "submit.ts", "rpc.ts", "tokens.ts", "funding.ts", "amount.ts", "config.ts"]) expect(read(`../src/${f}`), f).not.toMatch(/\bimport\s*(\(|\.|\/\*|\/\/)/);
+    for (const f of files) expect(read(`../src/${f}`), f).not.toMatch(/\bimport\s*(\(|\.|\/\*|\/\/)/);
+  });
+  it("has no console call and no to-do comment", () => {
+    for (const f of files) { expect(read(`../src/${f}`), f).not.toMatch(/\bconsole\./); expect(read(`../src/${f}`), f).not.toMatch(/\b(TODO|FIXME|XXX)\b/); }
   });
 });

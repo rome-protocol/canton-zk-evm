@@ -1,13 +1,14 @@
-import type { OnHomePageHandler, OnUserInputHandler } from "@metamask/snaps-sdk";
+import type { OnHomePageHandler, OnRpcRequestHandler, OnUserInputHandler } from "@metamask/snaps-sdk";
 import { DialogType } from "@metamask/snaps-sdk";
 import type { JSXElement } from "@metamask/snaps-sdk/jsx";
-import { generatePrivateKey } from "viem/accounts";
 import { makeChain } from "./chain.ts";
-import { App, type Deps, type Screen, type UserInput } from "./app.tsx";
+import { App, type Screen, type UserInput } from "./app.tsx";
+import { handle } from "./handler.ts";
 import { makeRpc, providerFetch, type Eip1193 } from "./rpc.ts";
 import type { SnapState } from "./state.ts";
 
-// The Snap's home page in MetaMask is the whole product: create or restore a key, see the account and what to fund, and send. See app.tsx for what every button does.
+// The Snap's home page in MetaMask is the product for a person: create or restore a key, see the account and fund it, send and swap. See app.tsx for what every button does.
+// The same sends are open to the Swap page through onRpcRequest (handler.ts), where MetaMask allows it.
 const rpc = makeRpc(ethereum as unknown as Eip1193);
 const chain = makeChain({ fetch: providerFetch(rpc) });
 
@@ -21,22 +22,15 @@ const store = {
   },
 };
 
+const confirm = async (content: JSXElement): Promise<boolean> => (await snap.request({ method: "snap_dialog", params: { type: DialogType.Confirmation, content } })) === true;
+
 const ui = (screen: Screen) => ({ ui: screen.ui, context: { ...screen.ctx } });
 
 const makeApp = (): App => new App({
-  store, rpc, chain,
-  async confirm(content: JSXElement) { return (await snap.request({ method: "snap_dialog", params: { type: DialogType.Confirmation, content } })) === true; },
+  store, rpc, chain, confirm,
   async alert(content: JSXElement) { await snap.request({ method: "snap_dialog", params: { type: DialogType.Alert, content } }); },
-  dialog: {
-    create: async (screen) => (await snap.request({ method: "snap_createInterface", params: ui(screen) })) as string,
-    // The dialog of an interface of the Snap's own: it stays until it is resolved (close) or the person closes it.
-    show: async (id) => { await snap.request({ method: "snap_dialog", params: { id } }); },
-    update: async (id, screen) => { await snap.request({ method: "snap_updateInterface", params: { id, ...ui(screen) } }); },
-    close: async (id) => { await snap.request({ method: "snap_resolveInterface", params: { id, value: null } }); },
-  },
   async notify(message: string) { await snap.request({ method: "snap_notify", params: { type: "inApp", message: message.slice(0, 48) } }); },
   randomBytes: (n) => crypto.getRandomValues(new Uint8Array(n)),
-  newGasKey: () => generatePrivateKey(),
   now: () => Date.now(),
   sleep: (ms) => new Promise<void>((r) => setTimeout(r, ms)),
 });
@@ -56,6 +50,8 @@ export const onHomePage: OnHomePageHandler = async () => {
 };
 
 export const onUserInput: OnUserInputHandler = async ({ id, event }) => {
-  const screen = await makeApp().input(event as unknown as UserInput, id);
+  const screen = await makeApp().input(event as unknown as UserInput);
   if (screen) await show(id, screen);
 };
+
+export const onRpcRequest: OnRpcRequestHandler = ({ request }) => handle({ store, rpc, confirm }, request.method, request.params);

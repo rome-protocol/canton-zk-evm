@@ -1,9 +1,18 @@
-// The Snap's screens fit the popup of MetaMask (360 px wide): no label runs into a value, no address is wider than the line, no button name is too long for a footer. And a finished send has one button.
+// The Snap's screens fit the popup of MetaMask (360 px wide): no label runs into a value, no address is wider than the line, no button name is too long for a footer.
 import { describe, expect, it } from "vitest";
 import { Address, Box, Button, Container, Footer, Row, Text } from "@metamask/snaps-sdk/jsx";
-import type { Address as Addr, Hex } from "viem";
-import { txUrl } from "../src/config.ts";
-import { AccountHome, Busy, CheckWords, ConfirmSend, Done, ImportWords, KeyChoice, RemoveKey, SendScreen, ShowWords, Words, type AccountView, type ConfirmView, type DoneView } from "../src/ui.tsx";
+import { directAddress, directKey, unsignedSend } from "../../shared/pq/frame.ts";
+import { getAddress, type Address as Addr, type Hex } from "viem";
+import { ROUTER, TOKENS, txUrl } from "../src/config.ts";
+import { MoveCard, MoveConfirm, type Plan } from "../src/move.tsx";
+import { review } from "../src/review.tsx";
+import { makeRpc } from "../src/rpc.ts";
+import { SendScreen } from "../src/send.tsx";
+import { SWAP_DEFAULTS, SwapScreen } from "../src/swap.tsx";
+import { encodeApprove, encodeTransfer } from "../src/tokens.ts";
+import { AccountHome, CheckWords, ImportWords, KeyChoice, RemoveKey, ShowWords, Words, type AccountView } from "../src/ui.tsx";
+import { createFakeChain } from "./fake-chain.ts";
+import { vectorSeed } from "./harness.ts";
 import { find, layoutProblems } from "./helpers.ts";
 
 const A: Addr = "0x2282c7ea40dEafEF0F30F19A87e843a1F8e0FdB8";
@@ -28,15 +37,12 @@ describe("the layout check itself", () => {
   });
 });
 
-const confirm = (over: Partial<ConfirmView> = {}): ConfirmView => ({ from: A, to: B, amount: "123456789.123456789012345678", symbol: "WtROME", contract: A, feeText: "0.123456789012345678 tROME", paidByText: "Gas address", topUpText: "The Snap first moves 0.2 tROME from the gas address into the account's fee deposit, a second small transaction.", ...over });
 const home = (over: Partial<AccountView> = {}): AccountView => ({
-  network: "ok", account: A, gasAddress: B, deployed: true,
+  network: "ok", level: "mldsa65", account: A, deployed: true, funded: true,
   balances: [{ symbol: "tROME", text: "123456789.123456789012345678" }, { symbol: "WtROME", text: LONG }, { symbol: "CC", text: "5" }],
-  feeDepositText: "123456789.123456789012345678 tROME", gasBalanceText: "123456789.123456789012345678 tROME",
-  gasLine: { enough: false, text: "Your next send needs about 0.2 tROME on the gas address, and it holds 0. Send it at least 0.2 tROME more." },
   last: { status: "ok", summary: "Sent 0.000001 tROME to 0x000000...00dEaD.", txHash: TX }, ...over,
 });
-const done = (over: Partial<DoneView> = {}): DoneView => ({ ok: true, title: "Sent", text: "0.000001 tROME is on its way to 0x000000...00dEaD and in a block.", txHash: TX, amount: LONG, to: A, feeUsed: "0.092833123456789 tROME", ...over });
+const plan = (over: Partial<Plan> = {}): Plan => ({ kind: "move", dest: A, gasAddress: B, account: B, op: {} as never, topUp: 0n, gasMissing: 0n, moves: [LONG, "123456789.123456789012345678 tROME"], stays: ["The part of the 0.286 tROME held for the fee that is not used returns to the old account's fee deposit.", "Any token the Snap does not list."], ...over } as Plan);
 
 describe("every screen fits 360 px, with the longest values", () => {
   const screens: Record<string, unknown> = {
@@ -46,55 +52,56 @@ describe("every screen fits 360 px, with the longest values", () => {
     "check words": <CheckWords positions={[3, 12, 24]} errors={{ "word-3": "That is not the third word." }} />,
     "import": <ImportWords error="These are not 24 words of the list." />,
     "home": <AccountHome v={home()} />,
-    "home, ready": <AccountHome v={home({ gasLine: { enough: true, text: "The gas address holds enough." }, last: { status: "failed", summary: "A send failed.", reason: "The network refused it for a reason that is long enough to wrap onto several lines of the screen." } })} />,
+    "home, level 87, not funded": <AccountHome v={home({ level: "mldsa87", funded: false, last: { status: "failed", summary: "A send failed.", reason: "The network refused it for a reason that is long enough to wrap onto several lines of the screen." } })} />,
     "home, wrong network": <AccountHome v={home({ network: "wrong", chainText: "chain 56" })} />,
     "home, unreadable": <AccountHome v={home({ network: "unreadable" })} />,
-    "home, no tokens": <AccountHome v={home({ balances: undefined, feeDepositText: undefined, last: undefined, deployed: false })} />,
+    "home, no tokens": <AccountHome v={home({ balances: undefined, funded: undefined, last: undefined, deployed: false })} />,
+    "home, move card": <AccountHome v={home({ cards: <MoveCard p={plan()} /> })} />,
+    "home, move card, gas address short": <AccountHome v={home({ cards: <MoveCard p={plan({ gasMissing: 123456789123456789n })} /> })} />,
+    "home, sweep card": <AccountHome v={home({ cards: <MoveCard p={plan({ kind: "sweep", amount: 1n, gas: 1n, moves: ["123456789.123456789012345678 tROME from the gas address"], stays: [] })} /> })} />,
+    "move confirm": <MoveConfirm p={plan()} />,
+    "sweep confirm": <MoveConfirm p={plan({ kind: "sweep", amount: 1n, gas: 1n, stays: [] })} />,
     "send": <SendScreen options={[{ value: "native", label: `tROME (${LONG})` }]} form={{ asset: "native", custom: "", to: A, amount: LONG }} errors={{ to: "Not an address.", amount: "More than the account holds." }} />,
-    "confirm, dialog": <ConfirmSend c={confirm()} interactive />,
-    "confirm, plain": <ConfirmSend c={confirm()} />,
-    "confirm, short": <ConfirmSend c={confirm({ amount: "0.25", symbol: "tROME", contract: undefined, topUpText: undefined, paidByText: "Fee deposit" })} interactive />,
-    "busy": <Busy steps={["Moving the fee into the account", "Signing with ML-DSA-65", "Sending and waiting for the block"]} current={1} />,
-    "done": <Done d={done()} />,
-    "done, pending": <Done d={done({ ok: false, pending: true, title: "Sent, waiting for the network" })} />,
-    "not sent": <Done d={{ ok: false, title: "Not sent", text: "The network refused the send: the gas address holds too little tROME." }} />,
-    "remove key": <RemoveKey account={A} />,
+    "swap": <SwapScreen options={[{ value: "native", label: `tROME (${LONG})` }, { value: TOKENS[1]!.address, label: `CC (${LONG})` }]} form={{ ...SWAP_DEFAULTS, amount: LONG }} errors={{ to: "No pool for this pair." }} notice={{ severity: "danger", title: "Not sent", text: "The account does not hold enough tROME for this send. Add tROME and send again." }} />,
+    "remove key": <RemoveKey account={A} gas />,
   };
   for (const [name, ui] of Object.entries(screens)) {
     it(name, () => { expect(layoutProblems(ui)).toEqual([]); });
   }
+
+  it("the review of every row kind fits, with the longest values, at both levels", async () => {
+    const other = "0x5555555555555555555555555555555555555555", b = getAddress(B.toLowerCase());
+    for (const level of ["mldsa65", "mldsa87"] as const) {
+      const key = directKey(vectorSeed(level), level), account = directAddress(level, key.publicKey);
+      const calls = [
+        { to: b, value: 123456789n * 10n ** 18n, data: "0x" as Hex },
+        { to: TOKENS[0]!.address, value: 0n, data: encodeTransfer(b, 123456789n * 10n ** 18n + 1n) },
+        { to: other as Addr, value: 0n, data: encodeApprove(b, 2n ** 255n) },
+        { to: ROUTER, value: 0n, data: encodeApprove(ROUTER, 1n) },
+        { to: b, value: 5n, data: "0xdeadbeef" as Hex },
+        { to: ROUTER, value: 1n, data: "0xdeadbeef" as Hex },
+      ].map((c) => ({ ...c, gas: 100_000n }));
+      const tx = unsignedSend({ level, publicKey: key.publicKey, nonce: 0n, baseFee: 7n, tip: 100n * 10n ** 9n, calls });
+      const fake = createFakeChain();
+      expect(layoutProblems(await review(makeRpc({ request: ({ method, params }) => fake.request(method, params) }), { account, level, tx }))).toEqual([]);
+    }
+  });
+
   it("shows each full address in a wrapping, copyable component, and the others shortened", () => {
-    const c = <ConfirmSend c={confirm()} interactive />;
-    const copyable = find(c as never, (e) => e.type === "Copyable").map((e) => e.props.value);
-    expect(copyable).toEqual([B, A]); // the receiver and the token contract: what a person must read in full
-    expect(find(c as never, (e) => e.type === "Address").every((e) => e.props.truncate !== false)).toBe(true);
+    const card = <MoveCard p={plan()} />;
+    expect(find(card as never, (e) => e.type === "Copyable").map((e) => e.props.value)).toEqual([A]);
+    expect(find(<AccountHome v={home()} /> as never, (e) => e.type === "Address").every((e) => e.props.truncate !== false)).toBe(true);
   });
 });
 
-describe("the result of a send", () => {
-  const variants: [string, DoneView][] = [["sent", done()], ["pending", done({ ok: false, pending: true })], ["not sent", { ok: false, title: "Not sent", text: "Nothing was sent." }]];
-  for (const [name, d] of variants) {
-    it(`has no button and no footer of its own, so MetaMask shows its one Close: ${name}`, () => {
-      const ui = <Done d={d} />;
-      expect(find(ui as never, (e) => e.type === "Button")).toHaveLength(0);
-      expect(find(ui as never, (e) => e.type === "Footer")).toHaveLength(0); // MetaMask adds its own Close to a dialog with no footer
-    });
-  }
-  it("the confirmation keeps its two buttons, Reject and Approve", () => {
-    const ui = <ConfirmSend c={confirm()} interactive />;
-    expect(find(ui as never, (e) => e.type === "Button").map((e) => e.props.name)).toEqual(["reject-send", "approve-send"]);
-  });
-  it("links to the transaction on the explorer with a full web address, and shows that address to copy", () => {
-    const ui = <Done d={done()} />;
-    const links = find(ui as never, (e) => e.type === "Link");
-    expect(links).toHaveLength(1);
-    expect(String(links[0]!.props.href)).toMatch(/^https:\/\/[a-z0-9.-]+\/tx\/0x[0-9a-f]{64}$/);
-    expect(links[0]!.props.href).toBe(txUrl(TX));
-    expect(find(ui as never, (e) => e.type === "Copyable").map((e) => e.props.value)).toContain(txUrl(TX));
-  });
-  it("the last send of the home page links the same way", () => {
+describe("the home page", () => {
+  it("links to the last send on the explorer with a full web address", () => {
     const links = find(<AccountHome v={home()} /> as never, (e) => e.type === "Link").map((e) => String(e.props.href));
     expect(links).toContain(txUrl(TX));
     for (const l of links) expect(l).toMatch(/^https:\/\//);
+  });
+  it("offers one button for each level the Snap lists, the chosen one disabled", () => {
+    const levels = find(<AccountHome v={home({ level: "mldsa87" })} /> as never, (e) => e.type === "Button" && String(e.props.name).startsWith("level-"));
+    expect(levels.map((b) => [b.props.name, b.props.disabled])).toEqual([["level-mldsa65", false], ["level-mldsa87", true]]);
   });
 });

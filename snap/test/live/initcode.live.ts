@@ -3,7 +3,8 @@
 // It sends nothing. It simulates EntryPoint.handleOps with the account's balance overridden (the account holds no tROME yet), with a fresh random seed that is never printed or kept.
 import { encodeFunctionData, toHex, type Address, type Hex } from "viem";
 import { expect, test } from "vitest";
-import { accountAddress, keyFromSeed, signHash } from "../../src/account.ts";
+import { accountAddress, signHash } from "../../../shared/pq/account.ts";
+import { keyFromSeed } from "../../../shared/pq/signer.ts";
 import { makeChain } from "../../src/chain.ts";
 import { ENTRY_POINT, FACTORY, GAS, CHAIN_ID, RPC_URL } from "../../src/config.ts";
 import { executeCallData, initCodeFor, packUserOp, packedTuple, userOpHash, type UserOp } from "../../src/userop.ts";
@@ -45,7 +46,7 @@ test.skipIf(!live)("a first operation creates the account through the EntryPoint
   const onChainHash = await rpc<Hex>("eth_call", [{ to: ENTRY_POINT, data: encodeFunctionData({ abi: [{ type: "function", name: "getUserOpHash", stateMutability: "view", inputs: [{ name: "userOp", type: "tuple", components: HANDLE_OPS[0].inputs[0].components }], outputs: [{ type: "bytes32" }] }], functionName: "getUserOpHash", args: [{ ...packed }] }) }, "latest"]);
   expect(onChainHash).toBe(hash);
 
-  packed.signature = signHash(seed, hash);
+  packed.signature = signHash(key, hash);
   const data = encodeFunctionData({ abi: HANDLE_OPS, functionName: "handleOps", args: [[{ ...packed }], BENEFICIARY] });
   const override = { [account]: { balance: "0xde0b6b3a7640000" } };
   const tx = { from: "0x48a7c2440c7433275dd103be1f8f50b1fd8f8f5c", to: ENTRY_POINT, data, gas: "0x7a1200" };
@@ -57,6 +58,6 @@ test.skipIf(!live)("a first operation creates the account through the EntryPoint
 
   // Controls: the same operation fails where it should, so the call above checked something.
   await expect(rpc("eth_call", [tx, "latest"])).rejects.toThrow(/AA21|prefund|FailedOp|revert/i);
-  const bad = encodeFunctionData({ abi: HANDLE_OPS, functionName: "handleOps", args: [[{ ...packed, signature: signHash(seed, `0x${"11".repeat(32)}`) }], BENEFICIARY] });
+  const bad = encodeFunctionData({ abi: HANDLE_OPS, functionName: "handleOps", args: [[{ ...packed, signature: signHash(key, `0x${"11".repeat(32)}`) }], BENEFICIARY] });
   await expect(rpc("eth_call", [{ ...tx, data: bad }, "latest", override])).rejects.toThrow(/AA24|signature|FailedOp|revert/i);
 }, 120000);

@@ -1,81 +1,23 @@
-// The built Snap in MetaMask's Snap sandbox (@metamask/snaps-simulation, the engine of snaps-jest), against a fake Ostia node answering through MetaMask's provider.
-// Every step is what the person does in MetaMask: open the Snap's home page, press buttons, type in fields, approve or reject in the send dialog. `npm run test:snap` builds the bundle first.
-import { getInterface, getOptions, installSnap } from "@metamask/snaps-simulation";
+// The npm build of the Snap in MetaMask's Snap sandbox, against a fake Ostia node answering through MetaMask's provider.
+// Every step is what the person does in MetaMask: open the Snap's home page, press buttons, type in fields, approve or reject in MetaMask's confirmation. `npm run test:snap` builds the bundle first.
+// The fake node reads each 0x06 transaction it is given with the explorer's reader (explorer/server/frame-tx.ts), checks its static rules, fee terms and nonce, and verifies the ML-DSA signature over the signature hash.
 import { entropyToMnemonic } from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { decodeFunctionData, formatUnits, type Hex } from "viem";
 import { readFileSync } from "node:fs";
-import { accountAddress, keyFromSeed, phraseToSeed } from "../../src/account.ts";
-import { makeRpc, providerFetch } from "../../src/rpc.ts";
-import { makeChain } from "../../../shared/pq/chain.ts";
-import { createFakeChain, type FakeChain } from "../fake-chain.ts";
-import { allText, find } from "../helpers.ts";
-import { serveSnap } from "./serve.ts";
+import { expect, test } from "vitest";
+import { directAddress, directKey } from "../../../shared/pq/frame.ts";
+import { ROUTER, TOKENS, WTROME } from "../../src/config.ts";
+import { ROUTER_ABI } from "../../src/router.ts";
+import { phraseToSeed } from "../../src/seed.ts";
+import { vectorAddress, vectorSeed } from "../harness.ts";
+import { find } from "../helpers.ts";
+import { content, press, sandbox } from "./support.ts";
 
-const SNAP_PORT = Number(process.env.SNAP_SERVE_PORT ?? 18546);
 const TROME = 10n ** 18n;
 const RECIPIENT = "0x2222222222222222222222222222222222222222";
-
-let server: Awaited<ReturnType<typeof serveSnap>>;
-let fake: FakeChain;
-const installed: Awaited<ReturnType<typeof installSnap>>[] = [];
-beforeAll(async () => { server = await serveSnap(new URL("../..", import.meta.url).pathname, SNAP_PORT); });
-afterAll(async () => { for (const s of installed) await s.close(); await server.close(); });
-beforeEach(() => { fake = createFakeChain(); });
-
-const dialogs: { content: string; answer: boolean }[] = [];
-async function install(answer = true) {
-  const snap = await installSnap(server.id as never);
-  installed.push(snap);
-  dialogs.length = 0;
-  // The provider is MetaMask's: the simulation answers its eth_ calls from the fake node, and the plain confirmation (remove key) from `answer`.
-  snap.mockJsonRpc((request) => {
-    // A plain confirmation (the Snap's remove-key and its fallback) is answered here; the send's own interactive dialog (a dialog of an interface of the Snap, `id`) is the simulation's, and the test plays the person.
-    if (request.method === "snap_dialog" && (request.params as { content?: unknown }).content !== undefined) { dialogs.push({ content: allText((request.params as { content: never }).content), answer }); return answer; }
-    if (request.method.startsWith("eth_") || request.method === "wallet_switchEthereumChain") return fake.request(request.method, (request.params as unknown[]) ?? []) as never;
-    return undefined;
-  });
-  return snap;
-}
-
-type Ui = Awaited<ReturnType<Awaited<ReturnType<typeof install>>["onHomePage"]>>["getInterface"] extends () => infer R ? R : never;
-const content = (ui: { content: unknown }) => allText(ui.content as never);
-/** Presses a button (or submits a form) and gives the interface the Snap shows when it has finished: it watches every update the handler makes. */
-async function press(ui: Ui, name: string): Promise<Ui> {
-  let latest: Ui | undefined;
-  let stop = false;
-  void (async () => { let cur = ui; while (!stop) { const n = (await cur.waitForUpdate()) as Ui; latest = n; cur = n; } })();
-  await ui.clickElement(name);
-  await new Promise((r) => setTimeout(r, 20));
-  stop = true;
-  return latest ?? ui;
-}
-
-/** Presses Review and send and plays the person in the send dialog: the Snap opens it as a dialog of its own, the person presses Approve or Reject, and (after Approve) Close. Gives the dialog's screens as they were shown. */
-async function reviewInDialog(snap: Awaited<ReturnType<typeof install>>, form: Ui, person: "approve" | "reject") {
-  // The simulation hands out a dialog opened by a button press only through its own saga: it waits for the next dialog the Snap shows, as snap.request(...).getInterface() does for an RPC request.
-  const sim = snap as unknown as { runSaga: (saga: unknown, ...args: unknown[]) => { toPromise(): Promise<unknown> }; snapId: string; controllerMessenger: unknown };
-  const opened = sim.runSaga(getInterface, sim.runSaga, sim.snapId, sim.controllerMessenger, getOptions({})).toPromise() as Promise<Ui>;
-  const pressed = form.clickElement("send-submit"); // it stays pending while the dialog is open
-  const dialog = await opened;
-  const shown = [content(dialog)];
-  dialogs.push({ content: shown[0]!, answer: person === "approve" });
-  let latest: typeof dialog = dialog;
-  let stop = false;
-  void (async () => { let cur = dialog; while (!stop) { const n = (await cur.waitForUpdate()) as typeof dialog; latest = n; shown.push(content(n)); cur = n; } })();
-  await dialog.clickElement(person === "approve" ? "approve-send" : "reject-send");
-  if (person === "approve") {
-    // The result has no Footer, so MetaMask adds its own Close (the simulation: ok() and cancel() of a default dialog). Fetch the dialog as it is now, and press that.
-    const result = (await sim.runSaga(getInterface, sim.runSaga, sim.snapId, sim.controllerMessenger, getOptions({})).toPromise()) as { content: unknown; ok?: () => Promise<void> };
-    expect(allText(result.content as never)).not.toMatch(/Approve|Reject/);
-    expect(find(result.content as never, (e) => e.type === "Button")).toHaveLength(0);
-    await result.ok!();
-  }
-  await pressed;
-  await new Promise((r) => setTimeout(r, 20));
-  stop = true;
-  return shown;
-}
+const CC = TOKENS.find((t) => t.symbol === "CC")!.address;
+const { box, install } = sandbox(new URL("../..", import.meta.url).pathname, Number(process.env.SNAP_SERVE_PORT ?? 18546));
 
 async function createKey(snap: Awaited<ReturnType<typeof install>>) {
   let ui = (await snap.onHomePage()).getInterface();
@@ -89,7 +31,10 @@ async function createKey(snap: Awaited<ReturnType<typeof install>>) {
   return { ui, words };
 }
 
-test("the manifest asks for the open permissions only", () => {
+/** The 0x06 transactions the fake node was given. */
+const frames = () => box.fake.st.sent.filter((t) => t.kind === "frame");
+
+test("the manifest asks for the open permissions only (the npm build)", () => {
   const manifest = JSON.parse(readFileSync(new URL("../../snap.manifest.json", import.meta.url), "utf8")) as { initialPermissions: Record<string, unknown> };
   expect(Object.keys(manifest.initialPermissions).sort()).toEqual(["endowment:ethereum-provider", "endowment:page-home", "snap_dialog", "snap_manageState", "snap_notify"]);
 });
@@ -99,87 +44,115 @@ test("the home page opens on the choice of a key, and nothing is created until t
   const ui = (await snap.onHomePage()).getInterface();
   expect(content(ui)).toMatch(/Create a new quantum key/);
   expect(content(ui)).toMatch(/I already have my 24 words/);
-  const shown = await press(ui, "new-key");
-  expect(content(shown)).toMatch(/Write down your 24 words/);
-  // Opening the home page again shows the choice again: the unchecked key was not kept.
-  expect(content((await snap.onHomePage()).getInterface())).toMatch(/Create a new quantum key/);
+  expect(content(await press(ui, "new-key"))).toMatch(/Write down your 24 words/);
+  expect(content((await snap.onHomePage()).getInterface())).toMatch(/Create a new quantum key/); // the unchecked key was not kept
 });
 
-test("creates a key with the 3-word check, shows the account, and sends from it with an ML-DSA-65 signature the chain accepts", async () => {
+test("creates a key with the 3-word check and shows its account at once, from the key alone", async () => {
+  const snap = await install();
+  const { ui, words } = await createKey(snap);
+  const seed = phraseToSeed(words.join(" "))!;
+  const expected = directAddress("mldsa65", directKey(seed, "mldsa65").publicKey);
+  expect(content(ui)).toMatch(/Your key is kept/);
+  expect(content(ui)).toContain(expected);
+  expect(content(ui)).toMatch(/Fund the account first/);
+  expect(content(ui)).not.toMatch(/gas address/i);
+});
+
+test("sends tROME from the account as a type 0x06 transaction: nonce 0 carries the deploy frame, nonce 1 none; the signature, the sender and the fee terms are checked by the fake node, and the fee is the one reviewed", async () => {
   const snap = await install();
   const { ui: home, words } = await createKey(snap);
-  const phraseSeed = phraseToSeed(words.join(" "))!;
-  const expected = await accountAddress(makeChain({ fetch: providerFetch(makeRpc({ request: ({ method, params }) => fake.request(method, params) })) }), keyFromSeed(phraseSeed));
-  expect(content(home)).toMatch(/Your key is kept/);
-  expect(content(home)).toContain(expected);
-
-  // fund the gas address (shown on the page) and the account
-  const gas = find(home.content as never, (e) => e.type === "Copyable").map((e) => String(e.props.value)).find((a) => a.toLowerCase() !== expected.toLowerCase())!;
-  fake.fund(gas, TROME);
-  fake.fund(expected, TROME);
+  const account = directAddress("mldsa65", directKey(phraseToSeed(words.join(" "))!, "mldsa65").publicKey);
+  box.fake.fund(account, TROME);
   let ui = await press(home, "refresh");
   expect(content(ui)).toMatch(/Ready to send/);
   ui = await press(ui, "open-send");
   expect(content(ui)).toMatch(/Send from your quantum account/);
-  await ui.selectInDropdown("asset", "native");
-  await ui.typeInField("to", RECIPIENT);
-  await ui.typeInField("amount", "0.1");
-  const shown = await reviewInDialog(snap, ui, "approve");
-  const final = [...shown].reverse().find((s) => s.length > 0)!; // after Done the interface is gone
-  expect(dialogs).toHaveLength(1);
-  expect(dialogs[0]!.content).toContain("ML-DSA-65");
-  expect(dialogs[0]!.content).toContain(RECIPIENT);
-  const [tx] = fake.sentOfKind("handleOps");
-  expect(tx).toBeDefined(); // the fake verified the 3,309-byte signature against the key in the init code
-  expect(fake.st.deployed.has(expected.toLowerCase())).toBe(true);
-  expect(final).toMatch(/Sent/);
-  expect(shown.some((s) => /Sending/.test(s))).toBe(true); // the progress was shown in the dialog itself
-  // MetaMask deleted the home interface when the dialog opened; the Snap did not crash, and the next home page shows the result
+  for (const amount of ["0.1", "0.2"]) {
+    await ui.typeInField("to", RECIPIENT);
+    await ui.typeInField("amount", amount);
+    await ui.clickElement("send-submit"); // the confirmation is MetaMask's own: the mock answers it, and the home page is gone after it
+    await new Promise((r) => setTimeout(r, 20));
+    ui = await (async () => { const h = (await snap.onHomePage()).getInterface(); return press(h, "open-send"); })();
+  }
+  expect(box.dialogs).toHaveLength(2);
+  expect(box.dialogs[0]).toContain(RECIPIENT);
+  expect(box.dialogs[0]).toMatch(/Signature\nML-DSA-65 \(post-quantum\)/);
+  const [first, second] = frames();
+  expect(first!.frame!.frames.map((f) => f.mode)).toEqual([3, 0, 1, 2]);
+  expect(second!.frame!.frames.map((f) => f.mode)).toEqual([3, 1, 2]);
+  expect([first!.frame!.nonce, second!.frame!.nonce]).toEqual([0n, 1n]);
+  expect(first!.frame!.sender).toBe(account.toLowerCase());
+  expect(box.dialogs[0]).toContain(`Network fee up to\n${formatUnits(first!.frame!.maxFee, 18)} tROME`);
+  expect(box.fake.st.sent.every((t) => t.kind === "frame")).toBe(true); // no other transaction: no gas key
   expect(content((await snap.onHomePage()).getInterface())).toMatch(/Your last send went through/);
 }, 120000);
 
-test("rejecting the confirmation sends nothing", async () => {
-  const snap = await install(false);
-  const { ui: home } = await createKey(snap);
-  const [account, gas] = find(home.content as never, (e) => e.type === "Copyable").map((e) => String(e.props.value));
-  fake.fund(account!, TROME);
-  fake.fund(gas!, TROME);
-  let ui = await press(home, "refresh");
-  ui = await press(ui, "open-send");
-  await ui.typeInField("to", RECIPIENT);
-  await ui.typeInField("amount", "0.1");
-  await reviewInDialog(snap, ui, "reject");
-  expect(dialogs).toHaveLength(1);
-  expect(fake.st.sent).toHaveLength(0);
-  expect(fake.st.calls.some((c) => c.method === "eth_sendRawTransaction")).toBe(false);
+test("a swap is the approve and the swap in ONE transaction, the approve flagged atomic, with the router's quote less the slippage", async () => {
+  const snap = await install();
+  const { ui: home, words } = await createKey(snap);
+  const account = directAddress("mldsa65", directKey(phraseToSeed(words.join(" "))!, "mldsa65").publicKey);
+  box.fake.fund(account, TROME);
+  box.fake.setToken(CC, account, 50n * 10n ** 10n);
+  box.fake.st.pools.set(`${CC},${WTROME}`.toLowerCase(), 5n);
+  const ui = await press(home, "open-swap");
+  expect(content(ui)).toMatch(/Swap from your quantum account/);
+  await ui.selectInDropdown("from", CC);
+  await ui.selectInDropdown("to", "native");
+  await ui.typeInField("amount", "2");
+  await ui.clickElement("swap-submit");
+  await new Promise((r) => setTimeout(r, 20));
+  expect(frames()).toHaveLength(1);
+  const calls = frames()[0]!.frame!.frames.filter((f) => f.mode === 2);
+  expect(calls.map((f) => [f.target, f.flags])).toEqual([[CC.toLowerCase(), 4], [ROUTER, 0]]);
+  expect(decodeFunctionData({ abi: ROUTER_ABI, data: `0x${Buffer.from(calls[1]!.data).toString("hex")}` as Hex }).functionName).toBe("swapExactTokensForETH");
+  expect(box.dialogs[0]).toMatch(/Approval/);
+  expect(box.dialogs[0]).toMatch(/Swap\nYou pay\n2 CC/);
 }, 120000);
 
-test("the key is kept in the Snap's state: opening the home page again shows the account, not the choice", async () => {
+test("rejecting the confirmation sends nothing", async () => {
+  box.answer = false;
+  const snap = await install();
+  const { ui: home, words } = await createKey(snap);
+  const account = directAddress("mldsa65", directKey(phraseToSeed(words.join(" "))!, "mldsa65").publicKey);
+  box.fake.fund(account, TROME);
+  let ui = await press(home, "open-send");
+  await ui.typeInField("to", RECIPIENT);
+  await ui.typeInField("amount", "0.1");
+  await ui.clickElement("send-submit");
+  await new Promise((r) => setTimeout(r, 20));
+  expect(box.dialogs).toHaveLength(1);
+  expect(box.fake.st.sent).toHaveLength(0);
+  expect(box.fake.st.calls.some((c) => c.method === "eth_sendRawTransaction")).toBe(false);
+  ui = (await snap.onHomePage()).getInterface();
+  expect(content(ui)).not.toMatch(/Your last send/);
+}, 60000);
+
+test("the key is kept in the Snap's state: opening the home page again shows the account, not the choice; the other level is the same words' account", async () => {
   const snap = await install();
   const { ui: first } = await createKey(snap);
   const account = find(first.content as never, (e) => e.type === "Copyable").map((e) => String(e.props.value))[0]!;
   const again = (await snap.onHomePage()).getInterface();
   expect(content(again)).toContain(account);
   expect(content(again)).not.toMatch(/Create a new quantum key/);
-  // nothing secret is on the page
   expect(content(again)).not.toMatch(/Write down your 24 words/);
+  expect(content(await press(again, "level-mldsa87"))).not.toContain(account);
 });
 
 test("restoring the same 24 words gives the same account", async () => {
-  const phrase = entropyToMnemonic(new Uint8Array(32).fill(5), wordlist);
+  const phrase = entropyToMnemonic(vectorSeed("mldsa65"), wordlist);
   const snap = await install();
   let ui = (await snap.onHomePage()).getInterface();
   ui = await press(ui, "have-words");
   await ui.typeInField("phrase", phrase);
   ui = await press(ui, "import-submit");
-  const expected = await accountAddress(makeChain({ fetch: providerFetch(makeRpc({ request: ({ method, params }) => fake.request(method, params) })) }), keyFromSeed(new Uint8Array(32).fill(5)));
-  expect(content(ui)).toContain(expected);
+  expect(content(ui)).toContain(vectorAddress("mldsa65"));
 });
 
 test("on another network it asks to switch, and switches", async () => {
   const snap = await install();
   const { ui: home } = await createKey(snap);
-  fake.st.chainId = 1;
+  box.fake.st.chainId = 1;
   let ui = await press(home, "refresh");
   expect(content(ui)).toMatch(/Switch to Ostia TestNet/);
   ui = await press(ui, "switch-network");
@@ -188,11 +161,11 @@ test("on another network it asks to switch, and switches", async () => {
 });
 
 test("removing the key asks in a plain confirmation, shows nothing on the home page after it, and the next home page offers a new key", async () => {
-  const snap = await install(true);
+  const snap = await install();
   const { ui: home } = await createKey(snap);
-  const before = dialogs.length;
+  const before = box.dialogs.length;
   await home.clickElement("remove-key"); // the Snap must not touch the interface the confirmation opened over
-  expect(dialogs).toHaveLength(before + 1);
-  expect(dialogs[before]!.content).toMatch(/24 words bring it back/);
+  expect(box.dialogs).toHaveLength(before + 1);
+  expect(box.dialogs[before]).toMatch(/24 words bring it back/);
   expect(content((await snap.onHomePage()).getInterface())).toMatch(/Create a new quantum key/);
 }, 60000);

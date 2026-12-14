@@ -103,7 +103,7 @@ The user's operations and messages are signed with ML-DSA-65 only. These are sti
 | `bundler.ts` | The bundler client (`eth_sendUserOperation`, the receipt, a bounded wait) with the bundler's errors in plain words: the -32504 throttle, no tROME for the fee (AA21), an earlier operation still pending (AA25), a refused signature (AA24), an account that could not be made, and the revert reason of a failed call. |
 | `send.ts` | Reads, builds, checks the account can pay, signs, sends and waits. |
 | `erc7739.ts` | The ERC-7739 digests and signatures. |
-| `frame.ts` | The frame transaction of direct signing: the bytes, signature hash and transaction hash, the gas anchors, a key per level, the account address of a key, and `buildSend` (proof, deploy on a first send, verify and sender frames, signed). It reads the user account's deploy constants from `accounts/direct/template.json`: copy that file with it, at the same relative path. |
+| `frame.ts` | The frame transaction of direct signing: the bytes, signature hash and transaction hash, the gas anchors, a key per level, the account address of a key, `unsignedSend` (proof, deploy on a first send, verify and sender frames, with the final fee and a zero signature, to show before signing) and `buildSend` (the same, signed). It reads the user account's deploy constants from `accounts/direct/template.json`: copy that file with it, at the same relative path. |
 | `real-op.json` | A real operation that ran on TestNet, as the chain holds it (public data): the key check of the tests. |
 
 ## Tests
