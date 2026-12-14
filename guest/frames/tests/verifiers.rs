@@ -8,6 +8,9 @@ use libcrux_ml_dsa::ml_dsa_65;
 use ostia_frames::*;
 use serde_json::Value;
 
+/// The length of a proof of this row: its key and its signature.
+const PROOF_LEN_65: usize = VERIFIERS[0].scheme.key_len + VERIFIERS[0].scheme.sig_len;
+
 struct Signer {
     pk: Vec<u8>,
     sk: ml_dsa_65::MLDSA65SigningKey,
@@ -109,11 +112,11 @@ fn c16_65_verify_claim_gas_after_access() {
     input.extend_from_slice(&sig);
     input.extend_from_slice(&d[64..]);
     let r = rules();
-    assert!(verify_claim(&r, Verifier::MlDsa65, &input, 66_200, keccak));
-    assert!(!verify_claim(&r, Verifier::MlDsa65, &input, 66_199, keccak));
+    assert!(verify_claim(&r, &MLDSA65_VERIFIER, &input, 66_200, keccak));
+    assert!(!verify_claim(&r, &MLDSA65_VERIFIER, &input, 66_199, keccak));
     assert!(verify_claim(
         &r,
-        Verifier::MlDsa65,
+        &MLDSA65_VERIFIER,
         &input,
         u64::MAX,
         keccak
@@ -162,12 +165,12 @@ fn c16_65_short_and_long_proof() {
     let r = rules();
     assert!(!verify_claim(
         &r,
-        Verifier::MlDsa65,
+        &MLDSA65_VERIFIER,
         &d[..63],
         u64::MAX,
         keccak
     ));
-    assert!(!verify_claim(&r, Verifier::MlDsa65, &[], u64::MAX, keccak));
+    assert!(!verify_claim(&r, &MLDSA65_VERIFIER, &[], u64::MAX, keccak));
 }
 
 #[test]
@@ -334,7 +337,7 @@ fn c16_every_32_byte_message_vector_of_mldsa_json_through_the_verifier() {
         vin.extend_from_slice(msg);
         vin.extend_from_slice(proof);
         assert_eq!(
-            verify_claim(&r, Verifier::MlDsa65, &vin, u64::MAX, keccak),
+            verify_claim(&r, &MLDSA65_VERIFIER, &vin, u64::MAX, keccak),
             want
         );
         // With a wrong key hash the claim never holds.
@@ -342,7 +345,7 @@ fn c16_every_32_byte_message_vector_of_mldsa_json_through_the_verifier() {
         wrong[0] ^= 1;
         assert!(!verify_claim(
             &r,
-            Verifier::MlDsa65,
+            &MLDSA65_VERIFIER,
             &wrong,
             u64::MAX,
             keccak
@@ -352,4 +355,150 @@ fn c16_every_32_byte_message_vector_of_mldsa_json_through_the_verifier() {
     }
     assert_eq!(seen, 7);
     assert!(valid >= 1);
+}
+
+// ---- the table of verifiers: its rows, the rule set that holds them, and what a row costs at least ----
+
+fn a16(n: u16) -> Address {
+    let mut a = [0u8; 20];
+    a[18..].copy_from_slice(&n.to_be_bytes());
+    a
+}
+
+fn entry_of(rev: u32, time: u64, gas: [Option<u64>; VERIFIERS.len()]) -> RuleEntry {
+    RuleEntry { rev, time, gas }
+}
+
+#[test]
+fn the_table_is_the_two_rows_of_the_file_and_of_the_precompile_crates_sizes() {
+    // The rows as the design writes them: address, precompile, key and signature lengths (`guest/mldsa/README.md`, "Input").
+    let want = [
+        ("0x7713", 0x13u8, 1952usize, 3309usize),
+        ("0x7714", 0x14, 2592, 4627),
+    ];
+    let file: Value = serde_json::from_str(include_str!("../vectors/verifiers.json")).unwrap();
+    let rows = file.as_array().unwrap();
+    assert_eq!((rows.len(), VERIFIERS.len()), (want.len(), want.len()));
+    for ((row, (address, precompile, key_len, sig_len)), table) in
+        rows.iter().zip(want).zip(VERIFIERS)
+    {
+        assert_eq!(row["address"], address);
+        assert_eq!(row["precompile"], format!("0x{precompile:x}"));
+        assert_eq!(
+            (&row["keyLen"], &row["sigLen"]),
+            (&Value::from(key_len), &Value::from(sig_len))
+        );
+        let scheme = Scheme {
+            precompile,
+            key_len,
+            sig_len,
+        };
+        assert_eq!(table.scheme, scheme);
+        assert_eq!(ostia_mldsa::sizes(precompile), Some((key_len, sig_len)));
+        assert_eq!(
+            format!("0x{}", hex(&table.address).trim_start_matches('0')),
+            address
+        );
+    }
+    assert_eq!(
+        [VERIFIERS[0].address, VERIFIERS[1].address],
+        [MLDSA65_VERIFIER, MLDSA87_VERIFIER]
+    );
+    assert!(VERIFIERS[0].address < VERIFIERS[1].address);
+}
+
+#[test]
+fn protocol_verifier_is_the_row_and_its_gas_under_the_entry_in_force() {
+    let rules_of = |gas| Rules {
+        entry: entry_of(1, 0, gas),
+        mldsa: mldsa(),
+    };
+    // Rule set 1 of the release: both rows, with the release's gas.
+    let both = rules_of([Some(37_800), Some(57_300)]);
+    assert_eq!(
+        protocol_verifier(&both, &a16(0x7713)),
+        Some((VERIFIERS[0], 37_800))
+    );
+    assert_eq!(
+        protocol_verifier(&both, &a16(0x7714)),
+        Some((VERIFIERS[1], 57_300))
+    );
+    // A rule set that holds `0x7713` only: `0x7714` is an ordinary address.
+    let first = rules_of([Some(37_800), None]);
+    assert_eq!(
+        protocol_verifier(&first, &a16(0x7713)),
+        Some((VERIFIERS[0], 37_800))
+    );
+    assert_eq!(protocol_verifier(&first, &a16(0x7714)), None);
+    // No other address is a row under any rule set: the later rows' addresses, the EIP's three, and zero.
+    for rules in [&both, &first] {
+        for other in [0x7712, 0x7715, 0x81a1, 0x81a2, 0x81a3, 0x0000] {
+            assert_eq!(protocol_verifier(rules, &a16(other)), None, "{other:#x}");
+        }
+    }
+}
+
+#[test]
+fn the_claim_only_addresses_of_a_block_are_the_rows_of_the_rule_set_in_force_at_its_time() {
+    let mut s = Settings {
+        len: 2,
+        entries: [entry(); MAX_RULE_SETS],
+    };
+    s.entries[0] = entry_of(1, 100, [Some(66_200), Some(112_600)]);
+    s.entries[1] = entry_of(2, 200, [Some(66_200), None]);
+    let m = mldsa();
+    let held = |t: u64| -> Option<[bool; 2]> {
+        let rules = rules_at(Some(&s), Some(&m), t)?;
+        Some([MLDSA65_VERIFIER, MLDSA87_VERIFIER].map(|a| protocol_verifier(&rules, &a).is_some()))
+    };
+    assert_eq!(held(99), None, "none before the first rule set");
+    assert_eq!(held(100), Some([true, true]));
+    assert_eq!(held(199), Some([true, true]));
+    assert_eq!(
+        held(200),
+        Some([true, false]),
+        "a row the later rule set drops is an ordinary address from its time"
+    );
+    assert_eq!(held(u64::MAX), Some([true, false]));
+}
+
+#[test]
+fn a_proof_frame_to_a_dropped_row_is_for_the_adapter() {
+    let s = signer(1);
+    let (d, _) = signed(&s, MLDSA65_VERIFIER, 66_300);
+    let tx = tx_with(pf(MLDSA87_VERIFIER, 112_700, &d));
+    let sig = sig_hash(&tx, keccak).unwrap();
+    let held = Rules {
+        entry: entry_of(2, 0, [Some(66_200), None]),
+        mldsa: mldsa(),
+    };
+    assert_eq!(
+        eval_proof_frame(&held, &tx, 0, &sig, keccak),
+        ProofEval::ContractVerifier
+    );
+    // Under rule set 1 the same frame is a claim, and this proof does not hold under the other level's key.
+    assert_eq!(
+        eval_proof_frame(&rules(), &tx, 0, &sig, keccak),
+        ProofEval::Fails
+    );
+}
+
+#[test]
+fn the_floors_of_the_two_rows() {
+    // The first `ostiaMlDsa` entry: 66,158 and 112,558.
+    assert_eq!(min_verifier_gas(&VERIFIERS[0], &mldsa()), 66_158);
+    assert_eq!(min_verifier_gas(&VERIFIERS[1], &mldsa()), 112_558);
+    // The prices of the release: 37,380 + 6 + (30 + 6 * 61) and 56,743 + 6 + (30 + 6 * 81).
+    let release = ostia_mldsa::Settings {
+        base44: 24_057,
+        base65: 37_380,
+        per_word: 6,
+        l87: Some(ostia_mldsa::Level87 {
+            time87: 0,
+            base87: 56_743,
+        }),
+        ..mldsa()
+    };
+    assert_eq!(min_verifier_gas(&VERIFIERS[0], &release), 37_782);
+    assert_eq!(min_verifier_gas(&VERIFIERS[1], &release), 57_265);
 }

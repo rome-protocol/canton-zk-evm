@@ -39,14 +39,15 @@ impl<DB: Database, I> OstiaEvm<DB, I> {
     /// time; `frames` is the rule set in force at the block's time, if one is.
     pub fn new(db: DB, env: EvmEnv, inspector: I, inspect: bool, precompiles: PrecompilesMap, frames: Option<Rules>) -> Self {
         let spec = env.cfg_env.spec;
-        let ctx = Context::<BlockEnv, TxEnv, CfgEnv, DB, revm::context::Journal<DB>, FrameChain>::new(db, spec)
+        let mut ctx = Context::<BlockEnv, TxEnv, CfgEnv, DB, revm::context::Journal<DB>, FrameChain>::new(db, spec)
             .with_block(env.block_env)
             .with_cfg(env.cfg_env);
+        ctx.chain.rules = frames;
         let inner = RevmEvm {
             ctx,
             inspector,
             instruction: instructions::<DB>(spec, frames.is_some()),
-            precompiles: OstiaPrecompiles::new(precompiles, frames.is_some()),
+            precompiles: OstiaPrecompiles::new(precompiles, frames),
             frame_stack: FrameStack::new_prealloc(8),
         };
         Self { inner, inspect, frames }

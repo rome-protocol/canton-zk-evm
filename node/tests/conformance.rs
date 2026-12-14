@@ -52,8 +52,8 @@ fn mldsa_schedule_at(time87: u64) -> ostia_frames::MlDsaSchedule {
 }
 
 fn frame_settings(time: u64) -> ostia_frames::Settings {
-    let mut entries = [ostia_frames::RuleEntry { rev: 0, time: 0, mldsa65_gas: 0, mldsa87_gas: 0 }; ostia_frames::MAX_RULE_SETS];
-    entries[0] = ostia_frames::RuleEntry { rev: 1, time, mldsa65_gas: 37_800, mldsa87_gas: 57_300 };
+    let mut entries = [ostia_frames::RuleEntry { rev: 0, time: 0, gas: [None; 2] }; ostia_frames::MAX_RULE_SETS];
+    entries[0] = ostia_frames::RuleEntry { rev: 1, time, gas: [Some(37_800), Some(57_300)] };
     ostia_frames::Settings { len: 1, entries }
 }
 

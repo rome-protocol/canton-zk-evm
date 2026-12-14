@@ -130,7 +130,7 @@ impl FrameTransaction {
 /// `max(intrinsic + the frames' limits, calldata floor)` when the anchors can be made, else the sum of the limits saturated.
 fn reservation_of(tx: &ostia_frames::FrameTx<'_>) -> u64 {
     // The anchors do not read the rules' values; the rules argument is the interface's.
-    let rules = ostia_frames::Rules { entry: ostia_frames::RuleEntry { rev: 1, time: 0, mldsa65_gas: 0, mldsa87_gas: 0 }, mldsa: ostia_mldsa::Settings { time: 0, base44: 0, base65: 0, per_word: 0, l87: None } };
+    let rules = ostia_frames::Rules { entry: ostia_frames::RuleEntry { rev: 1, time: 0, gas: Default::default() }, mldsa: ostia_mldsa::Settings { time: 0, base44: 0, base65: 0, per_word: 0, l87: None } };
     match ostia_frames::anchors(tx, &rules) {
         Ok(a) => a.execution_reservation,
         Err(_) => tx.frames().iter().fold(0u64, |sum, f| sum.saturating_add(f.exec_limit)),

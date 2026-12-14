@@ -42,13 +42,20 @@ pub fn mldsa_settings() -> ostia_mldsa::Settings {
 }
 
 pub fn frame_settings() -> Settings {
-    let entry = RuleEntry { rev: 1, time: T, mldsa65_gas: 66_200, mldsa87_gas: 112_600 };
-    let blank = RuleEntry { rev: 0, time: 0, mldsa65_gas: 0, mldsa87_gas: 0 };
+    let entry = RuleEntry { rev: 1, time: T, gas: [Some(66_200), Some(112_600)] };
+    let blank = RuleEntry { rev: 0, time: 0, gas: [None; 2] };
     Settings { len: 1, entries: [entry, blank, blank, blank] }
 }
 
 pub fn factory() -> OstiaGuestFactory {
     OstiaGuestFactory::new(Some(mldsa_settings())).with_frames(Some(frame_settings()))
+}
+
+/// A rule set 2 that holds `0x7713` only, from `T`.
+pub fn factory_without_87() -> OstiaGuestFactory {
+    let entry = RuleEntry { rev: 2, time: T, gas: [Some(66_200), None] };
+    let blank = RuleEntry { rev: 0, time: 0, gas: [None; 2] };
+    OstiaGuestFactory::new(Some(mldsa_settings())).with_frames(Some(Settings { len: 1, entries: [entry, blank, blank, blank] }))
 }
 
 pub fn env_at(timestamp: u64) -> EvmEnv {
@@ -126,8 +133,13 @@ impl Chain {
     /// Runs a frame transaction at a block time, as the next transaction of a block that has used `block_gas_used`, and commits
     /// its state; the invalid-transaction text if it is refused.
     pub fn run_at(&mut self, timestamp: u64, tx: &Tx, block_gas_used: u64) -> Result<FrameOutcome, String> {
+        self.run_with(&factory(), timestamp, tx, block_gas_used)
+    }
+
+    /// The same under the rules of the given factory.
+    pub fn run_with(&mut self, f: &OstiaGuestFactory, timestamp: u64, tx: &Tx, block_gas_used: u64) -> Result<FrameOutcome, String> {
         let ftx = FrameTransaction::new(Bytes::from(tx.encode()));
-        let mut evm = factory().create_evm(self.db.clone(), env_at(timestamp));
+        let mut evm = f.create_evm(self.db.clone(), env_at(timestamp));
         match evm.transact_frame_tx(&ftx, tx.sender, block_gas_used) {
             Ok(out) => {
                 let mut db = evm.into_db();

@@ -722,26 +722,17 @@ theorem end_frame_spec {D : Type} (s : frameloop.FrameLoop) (m : Model.Loop) (tx
 
 /-! ## The verifier's check -/
 
-@[step] theorem proof_len_spec (v : verifier.Verifier) :
-    verifier.proof_len v ⦃ n => n.val = (Spec.level v).proofLen ⦄ := by
-  cases v <;> simp [verifier.proof_len, Spec.level, Model.Level.proofLen, consts.PROOF_LEN_65, consts.PROOF_LEN_87, WP.spec_ok]
-
-@[step] theorem key_len_spec (v : verifier.Verifier) :
-    verifier.key_len v ⦃ n => n.val = (Spec.level v).keyLen ⦄ := by
-  cases v <;> simp [verifier.key_len, Spec.level, Model.Level.keyLen, WP.spec_ok]
-
 theorem bytes_arr_eq {n : Std.Usize} (a b : Std.Array Std.U8 n) : Spec.bytes a.val = Spec.bytes b.val ↔ a = b :=
   ⟨fun h => Aeneas.Std.Array.ext _ _ (bytes_inj _ _ h), fun h => by rw [h]⟩
 
 set_option maxHeartbeats 4000000 in
 theorem check_spec {E : Type} (inst : verifier.Crypto E) (e : E) (k : Model.Crypto)
     (hk : ∀ d : Slice Std.U8, inst.keccak e d ⦃ w => Spec.bytes w.val = k.keccak (Spec.bytes d.val) ⦄)
-    (hm : ∀ (v : verifier.Verifier) (pk sg : Slice Std.U8) (msg : Array Std.U8 32#usize),
-      inst.mldsa e v pk sg msg ⦃ b => b = k.mldsa (Spec.level v) (Spec.bytes pk.val) (Spec.bytes sg.val) (Spec.bytes msg.val) ⦄)
-    (v : verifier.Verifier) (key msg : Array Std.U8 32#usize) (proof : Slice Std.U8) (ga g : Std.U64) :
+    (hm : ∀ (p : Std.U8) (pk sg : Slice Std.U8) (msg : Array Std.U8 32#usize),
+      inst.verify e p pk sg msg ⦃ b => b = k.verify p.val (Spec.bytes pk.val) (Spec.bytes sg.val) (Spec.bytes msg.val) ⦄)
+    (v : verifier.Scheme) (key msg : Array Std.U8 32#usize) (proof : Slice Std.U8) (ga g : Std.U64) :
     verifier.check inst e v key msg proof ga g ⦃ r =>
-      r = Model.checkClaim k (Spec.level v) (Spec.bytes key.val) (Spec.bytes msg.val) (Spec.bytes proof.val) ga.val g.val ⦄ := by
-  cases v
+      r = Model.checkClaim k (Spec.scheme v) (Spec.bytes key.val) (Spec.bytes msg.val) (Spec.bytes proof.val) ga.val g.val ⦄ := by
   all_goals (
     unfold verifier.check
     step*
@@ -749,11 +740,11 @@ theorem check_spec {E : Type} (inst : verifier.Crypto E) (e : E) (k : Model.Cryp
       | (have hbk : ¬ Spec.bytes a.val = Spec.bytes key.val := by
            rw [bytes_arr_eq]; exact b_post.mp ‹b = true›
          rw [a_post, pk_post2] at hbk
-         simp_all [Model.checkClaim, Spec.level, Model.Level.proofLen, Model.Level.keyLen, Spec.bytes, List.map_take, List.map_drop,
+         simp_all [Model.checkClaim, Spec.scheme, Spec.bytes, List.map_take, List.map_drop,
            bne_eq_decide, UScalar.lt_equiv, Slice.len_val, bytes_arr_eq]
          done)
-      | (simp_all [Model.checkClaim, Spec.level, Model.Level.proofLen, Model.Level.keyLen, Spec.bytes, List.map_take, List.map_drop,
-           bne_eq_decide, UScalar.lt_equiv, Slice.len_val, bytes_arr_eq])))
+      | (simp_all [Model.checkClaim, Spec.scheme, Spec.bytes, List.map_take, List.map_drop,
+           bne_eq_decide, UScalar.lt_equiv, Slice.len_val, bytes_arr_eq]; try (intros; omega))))
 
 /-! ## `settle` -/
 
@@ -951,14 +942,14 @@ theorem tokens_succ (l : List Nat) (j x : Nat) (hx : l[j]? = some x) :
 set_option maxHeartbeats 4000000 in
 theorem verify_claim_spec {E : Type} (inst : verifier.Crypto E) (e : E) (k : Model.Crypto)
     (hk : ∀ d : Slice Std.U8, inst.keccak e d ⦃ w => Spec.bytes w.val = k.keccak (Spec.bytes d.val) ⦄)
-    (hm : ∀ (v : verifier.Verifier) (pk sg : Slice Std.U8) (msg : Array Std.U8 32#usize),
-      inst.mldsa e v pk sg msg ⦃ b => b = k.mldsa (Spec.level v) (Spec.bytes pk.val) (Spec.bytes sg.val) (Spec.bytes msg.val) ⦄)
-    (v : verifier.Verifier) (input : Slice Std.U8) (ga g : Std.U64) :
+    (hm : ∀ (p : Std.U8) (pk sg : Slice Std.U8) (msg : Array Std.U8 32#usize),
+      inst.verify e p pk sg msg ⦃ b => b = k.verify p.val (Spec.bytes pk.val) (Spec.bytes sg.val) (Spec.bytes msg.val) ⦄)
+    (v : verifier.Scheme) (input : Slice Std.U8) (ga g : Std.U64) :
     verifier.verify_claim inst e v input ga g ⦃ r =>
-      r = Model.verifyClaim k (Spec.level v) (Spec.bytes input.val) ga.val g.val ⦄ := by
+      r = Model.verifyClaim k (Spec.scheme v) (Spec.bytes input.val) ga.val g.val ⦄ := by
   have hc : ∀ (key msg : Std.Array Std.U8 32#usize) (proof : Slice Std.U8),
       verifier.check inst e v key msg proof ga g ⦃ r =>
-        r = Model.checkClaim k (Spec.level v) (Spec.bytes key.val) (Spec.bytes msg.val) (Spec.bytes proof.val) ga.val g.val ⦄ :=
+        r = Model.checkClaim k (Spec.scheme v) (Spec.bytes key.val) (Spec.bytes msg.val) (Spec.bytes proof.val) ga.val g.val ⦄ :=
     fun key msg proof => check_spec inst e k hk hm v key msg proof ga g
   unfold verifier.verify_claim
   step*
@@ -1053,11 +1044,11 @@ theorem end_frame_refines {D : Type} (s : frameloop.FrameLoop) (m : Model.Loop) 
 
 theorem verifier_check_refines {E : Type} (inst : verifier.Crypto E) (e : E) (k : Model.Crypto)
     (hk : ∀ d : Slice Std.U8, inst.keccak e d ⦃ w => Spec.bytes w.val = k.keccak (Spec.bytes d.val) ⦄)
-    (hm : ∀ (v : verifier.Verifier) (pk sg : Slice Std.U8) (msg : Array Std.U8 32#usize),
-      inst.mldsa e v pk sg msg ⦃ b => b = k.mldsa (Spec.level v) (Spec.bytes pk.val) (Spec.bytes sg.val) (Spec.bytes msg.val) ⦄)
-    (v : verifier.Verifier) (key msg : Array Std.U8 32#usize) (proof : Slice Std.U8) (ga g : Std.U64) :
+    (hm : ∀ (p : Std.U8) (pk sg : Slice Std.U8) (msg : Array Std.U8 32#usize),
+      inst.verify e p pk sg msg ⦃ b => b = k.verify p.val (Spec.bytes pk.val) (Spec.bytes sg.val) (Spec.bytes msg.val) ⦄)
+    (v : verifier.Scheme) (key msg : Array Std.U8 32#usize) (proof : Slice Std.U8) (ga g : Std.U64) :
     verifier.check inst e v key msg proof ga g ⦃ r =>
-      r = Model.checkClaim k (Spec.level v) (Spec.bytes key.val) (Spec.bytes msg.val) (Spec.bytes proof.val) ga.val g.val ⦄ :=
+      r = Model.checkClaim k (Spec.scheme v) (Spec.bytes key.val) (Spec.bytes msg.val) (Spec.bytes proof.val) ga.val g.val ⦄ :=
   Proof.check_spec inst e k hk hm v key msg proof ga g
 
 end ostia_frames_proved

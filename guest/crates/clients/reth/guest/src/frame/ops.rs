@@ -8,7 +8,7 @@ use alloy_evm::Database;
 use alloy_primitives::{Address, Bytes, U256};
 use ostia_frames::{
     approve as core_approve, framedata, frameparam, is_dead, txparam, Approval, ApproveInput, ApproveOutcome, Halt,
-    pure_allows, MLDSA65_VERIFIER, MLDSA87_VERIFIER, OPS, OP_APPROVE, OP_FRAMEDATACOPY, OP_FRAMEDATALOAD, OP_FRAMEPARAM, OP_HASCLAIM, OP_TXPARAM, PURE_STATICCALL,
+    pure_allows, protocol_verifier, OPS, OP_APPROVE, OP_FRAMEDATACOPY, OP_FRAMEDATALOAD, OP_FRAMEPARAM, OP_HASCLAIM, OP_TXPARAM, PURE_STATICCALL,
 };
 use revm::{
     context::{BlockEnv, CfgEnv, Context, Journal, TxEnv},
@@ -259,7 +259,7 @@ fn pure_staticcall<DB: Database>(c: Ictx<'_, DB>) {
 fn call_op<DB: Database, const OP: usize>(c: Ictx<'_, DB>) {
     // Operands from the top: gas, address.
     let to = c.interpreter.stack.data().iter().rev().nth(1).map(|a| Address::from_slice(&a.to_be_bytes::<32>()[12..]));
-    if to.is_some_and(|a| a == Address::from(MLDSA65_VERIFIER) || a == Address::from(MLDSA87_VERIFIER)) {
+    if to.is_some_and(|a| c.host.chain.rules.as_ref().is_some_and(|rules| protocol_verifier(rules, &a.0 .0).is_some())) {
         return verifier_call::<DB, OP>(c);
     }
     Stock::<DB, OP>::INSTRUCTION.execute(c)

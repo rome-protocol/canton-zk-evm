@@ -8,6 +8,9 @@ use libcrux_ml_dsa::ml_dsa_87;
 use ostia_frames::*;
 use serde_json::Value;
 
+/// The length of a proof of this row: its key and its signature.
+const PROOF_LEN_87: usize = VERIFIERS[1].scheme.key_len + VERIFIERS[1].scheme.sig_len;
+
 struct Signer {
     pk: Vec<u8>,
     sk: ml_dsa_87::MLDSA87SigningKey,
@@ -109,17 +112,17 @@ fn c16_87_verify_claim_gas_after_access() {
     input.extend_from_slice(&sig);
     input.extend_from_slice(&d[64..]);
     let r = rules();
-    assert!(verify_claim(&r, Verifier::MlDsa87, &input, 112_600, keccak));
+    assert!(verify_claim(&r, &MLDSA87_VERIFIER, &input, 112_600, keccak));
     assert!(!verify_claim(
         &r,
-        Verifier::MlDsa87,
+        &MLDSA87_VERIFIER,
         &input,
         112_599,
         keccak
     ));
     assert!(verify_claim(
         &r,
-        Verifier::MlDsa87,
+        &MLDSA87_VERIFIER,
         &input,
         u64::MAX,
         keccak
@@ -168,12 +171,12 @@ fn c16_87_short_and_long_proof() {
     let r = rules();
     assert!(!verify_claim(
         &r,
-        Verifier::MlDsa87,
+        &MLDSA87_VERIFIER,
         &d[..63],
         u64::MAX,
         keccak
     ));
-    assert!(!verify_claim(&r, Verifier::MlDsa87, &[], u64::MAX, keccak));
+    assert!(!verify_claim(&r, &MLDSA87_VERIFIER, &[], u64::MAX, keccak));
 }
 
 #[test]
@@ -359,7 +362,7 @@ fn c16_every_32_byte_message_vector_of_mldsa_json_through_the_verifier() {
         vin.extend_from_slice(msg);
         vin.extend_from_slice(proof);
         assert_eq!(
-            verify_claim(&r, Verifier::MlDsa87, &vin, u64::MAX, keccak),
+            verify_claim(&r, &MLDSA87_VERIFIER, &vin, u64::MAX, keccak),
             want
         );
         // With a wrong key hash the claim never holds.
@@ -367,7 +370,7 @@ fn c16_every_32_byte_message_vector_of_mldsa_json_through_the_verifier() {
         wrong[0] ^= 1;
         assert!(!verify_claim(
             &r,
-            Verifier::MlDsa87,
+            &MLDSA87_VERIFIER,
             &wrong,
             u64::MAX,
             keccak
@@ -405,7 +408,7 @@ fn c16_87_the_nist_acvp_keys_and_signatures_through_the_verifier() {
         vin.extend_from_slice(&pk);
         vin.extend_from_slice(&sig);
         assert_ne!(msg, vec![0x42; 32]);
-        assert!(!verify_claim(&r, Verifier::MlDsa87, &vin, u64::MAX, keccak));
+        assert!(!verify_claim(&r, &MLDSA87_VERIFIER, &vin, u64::MAX, keccak));
         n += 1;
     }
     assert_eq!(n, 15);

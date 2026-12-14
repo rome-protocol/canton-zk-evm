@@ -103,6 +103,8 @@ pub struct FrameCtx {
     pub(crate) tstore_slots: HashSet<(Address, Word)>,
     /// Set in a pure-context EVM when the verifier called an account that is not an active precompile: the verifier then halts (the claim does not hold).
     pub(crate) pure_violation: bool,
+    /// The frame rules in force at the block (set by the factory with the precompiles): a call to a protocol verifier they hold does not follow a delegation.
+    pub(crate) rules: Option<ostia_frames::Rules>,
     /// Set by the pool's simulation of a validation prefix: the frame loop ends after the prefix's last frame, which must have approved the payer (and, when `deploy` is true, checks that the sender has code).
     pub(crate) validation: Option<ValidationRun>,
 }

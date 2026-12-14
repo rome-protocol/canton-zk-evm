@@ -47,7 +47,6 @@ fn c1_constants() {
         ],
         [1, 2, 3, 4]
     );
-    assert_eq!((PROOF_LEN_65, PROOF_LEN_87), (1952 + 3309, 2592 + 4627));
     assert_eq!(MAX_PARTS, 4 * MAX_FRAMES + 8);
 }
 
@@ -74,11 +73,11 @@ fn c17_not_0x81a1_to_3() {
     }
     assert_eq!(
         protocol_verifier(&r, &MLDSA65_VERIFIER),
-        Some(Verifier::MlDsa65)
+        Some((VERIFIERS[0], 66_200))
     );
     assert_eq!(
         protocol_verifier(&r, &MLDSA87_VERIFIER),
-        Some(Verifier::MlDsa87)
+        Some((VERIFIERS[1], 112_600))
     );
 }
 

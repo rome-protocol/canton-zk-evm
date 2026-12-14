@@ -20,7 +20,7 @@ use reth_evm::precompile_cache::{CachedPrecompileProvider, PrecompileCacheMap, P
 use reth_evm_ethereum::EvmFactory;
 
 use crate::{
-    evm::{served_at, MlDsaPrecompiles, PureViolation, VERIFIERS},
+    evm::{served_at, MlDsaPrecompiles, PureViolation},
     exec::{self, FrameCtx, FrameSettings, OstiaTypes},
 };
 
@@ -91,15 +91,16 @@ impl EvmFactory for FrameEvmFactory {
         let time = u64::try_from(evm.block().timestamp).unwrap_or(u64::MAX);
         let settings = self.settings.map(|m| m.at(time));
         let served = settings.map(|s| served_at(&s, time)).unwrap_or_default();
-        let verifiers = ostia_frames::rules_at(self.frames.as_ref(), settings.as_ref(), time).is_some();
-        if served.is_empty() && !verifiers {
+        let rules = ostia_frames::rules_at(self.frames.as_ref(), settings.as_ref(), time);
+        if served.is_empty() && rules.is_none() {
             return;
         }
+        evm.ext_mut().rules = rules;
         let spec = evm.spec_id();
         let stock = CachedPrecompileProvider::new(Precompiles::<OstiaTypes>::base(spec), self.cache.clone(), spec, PrecompileCachePolicy::All, false);
         // The settings are read only for the addresses that are served; with none served they are never read.
         let settings = settings.unwrap_or(Settings { time: u64::MAX, base44: 0, base65: 0, per_word: 0, l87: None });
-        evm.set_precompiles(FramePrecompiles(MlDsaPrecompiles { inner: stock, settings, served, verifiers: if verifiers { VERIFIERS.to_vec() } else { Vec::new() }, pure: false }));
+        evm.set_precompiles(FramePrecompiles(MlDsaPrecompiles { inner: stock, settings, served, rules, pure: false }));
     }
 }
 
@@ -126,7 +127,7 @@ impl PrecompileProvider<OstiaTypes> for FramePrecompiles {
     }
 
     fn move_precompiles(&mut self, moves: &[(Address, Address)]) -> Result<(), MovePrecompileError> {
-        if let Some((_, to)) = moves.iter().find(|(from, to)| from != to && self.0.verifiers.contains(to)) {
+        if let Some((_, to)) = moves.iter().find(|(from, to)| from != to && self.0.verifier(to)) {
             return Err(MovePrecompileError::NotAPrecompile(*to));
         }
         self.0.move_precompiles(moves)
@@ -143,5 +144,5 @@ pub(crate) fn pure_precompiles(spec: SpecId, settings: Option<MlDsaSchedule>, ti
     let served: Vec<Address> = settings.map(|s| served_at(&s, time)).unwrap_or_default();
     let stock = CachedPrecompileProvider::new(Precompiles::<OstiaTypes>::base(spec), PrecompileCacheMap::default(), spec, PrecompileCachePolicy::All, false);
     let settings = settings.unwrap_or(Settings { time: u64::MAX, base44: 0, base65: 0, per_word: 0, l87: None });
-    MlDsaPrecompiles { inner: stock, settings, served, verifiers: Vec::new(), pure: true }
+    MlDsaPrecompiles { inner: stock, settings, served, rules: None, pure: true }
 }

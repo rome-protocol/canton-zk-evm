@@ -17,11 +17,11 @@ No reth, revm or alloy types, no `dyn`, no `String`, no unsafe code, no allocati
 | approval | `approve` (every decision of `APPROVE`), `default_code` (the default code of an account with no code) |
 | frame loop | `FrameLoop`: the approval context, atomic batches and their skip set, statuses and usage, as a step function over the result of each frame |
 | claims | `claim_set` and `ClaimSet::has` (`HASCLAIM`), `resolve_claim`, `eval_proof_frame` |
-| verifiers | `protocol_verifier`, `verifier_gas`, `verify_claim`: ML-DSA-65 at `0x7713` and ML-DSA-87 at `0x7714` |
+| verifiers | `VERIFIERS` (the table: a row is an address and a `Scheme`, a precompile with its key and signature lengths), `protocol_verifier` (the row at an address and its gas under the rules in force), `verify_claim`: ML-DSA-65 at `0x7713` and ML-DSA-87 at `0x7714` |
 | opcodes | `OPS` (operands and fixed gas of the six opcodes), `txparam`, `frameparam`, `framedata` |
 | pure context | `pure_allows`, `PURE_CLASSES`, `PURE_STATICCALL`: the allow-list of the opcodes that run in a contract verifier's pure context, which both engines build their table from |
 | receipt | `encode_receipt`, `receipt_len`, `unroll_receipts` |
-| settings | `RuleEntry`, `Settings`, `Rules`, `rules_at` (the activation rule), `min_verifier_gas`; with the `config` feature `settings_from_config` and `settings_from_genesis` |
+| settings | `RuleEntry` (the gas of each row it holds), `Settings`, `Rules`, `rules_at` (the activation rule), `min_verifier_gas`; with the `config` feature `settings_from_config` and `settings_from_genesis` |
 
 ## The profile (rule set 1)
 
@@ -39,9 +39,11 @@ A contract verifier runs in the pure context of the EIP. The list of what runs t
 
 ## The two verifiers
 
+The protocol verifiers are the rows of one table, `VERIFIERS` (`claims.rs`): an address, and the scheme of the precompile that checks its claims, whose key and signature lengths are that crate's own (`ostia_mldsa::sizes`). The rows are code, in strictly increasing order of address; `vectors/verifiers.json` writes the table (`frames-vectors verifiers`). A rule set holds the rows it lists, each with its gas: a claim-only address of a block is exactly an address whose row the rule set in force holds, and an address that a later rule set does not hold is an ordinary account from its time. A new scheme is a new row, with no change to `ostia-frames-proved` or to the proofs.
+
 Input `key (32) || msg (32) || proof`. `key` is the keccak-256 of the public key. The proof is the public key followed by the signature: exactly 5,261 bytes at ML-DSA-65 (1,952 + 3,309) and 7,219 at ML-DSA-87 (2,592 + 4,627). The claim holds if and only if the proof has that length, the keccak of its first bytes is `key`, the ML-DSA check of FIPS 204 with the empty context over the 32-byte `msg` accepts (through `ostia_mldsa::run`, libcrux-ml-dsa 0.0.12 unmodified), and the frame's gas after its entry access (100) covers the configured gas. A proof frame is charged its whole limit whatever the verifier used.
 
-The gas of each verifier is a value of the chain config (`ostiaFrames`), never a constant, and may not be below the cost of the precompile it runs plus the keccak of the key: 66,158 for ML-DSA-65 on the first entry of `ostiaMlDsa` (the live settings), and 37,782 on the prices of the release (37,380 + 6 + 396). The reader judges each rule set against the prices in force at its time and against every later price entry that starts before the next rule set.
+The gas of each verifier is a value of the chain config (`ostiaFrames`), never a constant, and may not be below the cost of the precompile it runs for the proof and a message word, plus the keccak of the key (`min_verifier_gas`): 66,158 for ML-DSA-65 on the first entry of `ostiaMlDsa` (the live settings), and 37,782 on the prices of the release (37,380 + 6 + 396). The reader judges each rule set against the prices in force at its time and against every later price entry that starts before the next rule set.
 
 ML-DSA-87 runs through `ostia_mldsa::run` at address `0x14`, which that crate serves when its settings carry `time87` and `base87`. With settings that carry neither, no claim to `0x7714` holds (fail closed), and the config reader refuses an `ostiaFrames` entry on such settings. The gas of `0x7714` may not be below `0x14`'s gas for the 7,251-byte input plus the keccak of the key: 112,558 on the first entry of `ostiaMlDsa` (112,600 is set there), and 57,265 on the prices of the release (56,743 + 6 + 516).
 
@@ -51,7 +53,15 @@ ML-DSA-87 runs through `ostia_mldsa::run` at address `0x14`, which that crate se
 "ostiaFrames": [{"rev": 1, "time": 1800000000, "mldsa65Gas": 66200, "mldsa87Gas": 112600}]
 ```
 
-At most four entries, strictly increasing in `rev` and in `time`; each entry has exactly these four keys. A block uses the entry with the greatest `time` not above its timestamp; before the first `time`, or with no field, a type `0x06` transaction is not a transaction type: `rules_at` returns `None`. The field needs `ostiaMlDsa` with its `time87` and `base87` (the verifiers run on its settings), and an entry may not start before `ostiaMlDsa.time` or `ostiaMlDsa.time87`. Both engines stop on any `ConfigError`, so they stop alike.
+From `rev` 2 an entry lists the rows it holds, by address, instead of the two keys:
+
+```json
+"ostiaFrames": [{"rev": 2, "time": 1800000000, "verifiers": {"0x7713": 66200, "0x7714": 112600}}]
+```
+
+A key of `verifiers` is a row's address as `0x` and its lower-case hex without leading zeros (`UnknownVerifier` for any other key); the map is a non-empty object of unsigned integers. Every row listed needs its precompile served at the entry's `time` (`PrecompileNotServed`), and its gas may not be below the row's floor (`VerifierGasBelowCost`). Exactly `rev` 1 and `rev` 2 are read (`UnknownRev`), and a list may start at either.
+
+At most four entries, strictly increasing in `rev` and in `time`; each entry has exactly its revision's keys: `rev`, `time`, `mldsa65Gas` and `mldsa87Gas` at `rev` 1, and `rev`, `time` and `verifiers` at `rev` 2. A block uses the entry with the greatest `time` not above its timestamp; before the first `time`, or with no field, a type `0x06` transaction is not a transaction type: `rules_at` returns `None`. The field needs `ostiaMlDsa` with its `time87` and `base87` (the verifiers run on its settings), and a row may not be listed by an entry that starts before its precompile is served (`ostiaMlDsa.time` for `0x7713`, `ostiaMlDsa.time87` for `0x7714`). Both engines stop on any `ConfigError`, so they stop alike.
 
 A price list in `ostiaMlDsa` (`ostia_mldsa` prices by block time, `guest/mldsa/README.md`, "Gas by block time") is read beside the field: the new prices, `time87` and rule set 1 all start at the same moment, so the first price entry's `time` and `time87` must equal the first rule set's `time` (`PriceTimeNotRuleSetTime`, `Time87NotRuleSetTime`), and a price list with no rule set is refused (`PricesNeedRuleSet`). The reader takes the schedule (`MlDsaSchedule`, `schedule.rs`) and judges each rule set's verifier gas against the prices in force while it is. `rules_at` is given the settings of the block, `MlDsaSchedule::at(timestamp)`; the engines call it so.
 
@@ -63,13 +73,15 @@ A price list in `ostiaMlDsa` (`ostia_mldsa` prices by block time, `guest/mldsa/R
 | `vectors/frames.json` | Transactions and the answers the rules must give: hashes, malformed encodings, static rules, fees, settlement, the whole approval table, scripted frame loops, receipts, the activation rule, the values of the opcodes. |
 | `vectors/claims65.json` | ML-DSA-65 proof frames with real signatures: valid, wrong key hash, short and long proofs, too little gas, another message, the other level's proof, flipped bits, and targets that are not protocol verifiers. |
 | `vectors/claims87.json` | The same cases for ML-DSA-87 at `0x7714` (proof of 7,219 bytes), with real signatures. |
+| `vectors/verifiers.json` | The table of verifiers: each row's address, precompile, and key and signature lengths. |
 
-`src/bin/frames-vectors.rs` writes the last three. Every expected value is worked out there from its own RLP writer and plain arithmetic, not by calling the crate:
+`src/bin/frames-vectors.rs` writes the last four. Every expected value in `frames.json`, `claims65.json` and `claims87.json` is worked out there from its own RLP writer and plain arithmetic, not by calling the crate. `verifiers.json` is the crate's `VERIFIERS` written out; `tests/verifiers.rs` holds the file to the design's values and to the precompile crate's sizes:
 
 ```
 cargo run --locked --release --features vectors --bin frames-vectors > vectors/frames.json
 cargo run --locked --release --features vectors --bin frames-vectors -- claims > vectors/claims65.json
 cargo run --locked --release --features vectors --bin frames-vectors -- claims87 > vectors/claims87.json
+cargo run --locked --release --features vectors --bin frames-vectors -- verifiers > vectors/verifiers.json
 ```
 
 CI makes both again from the fixed seed and fails on any difference. The crate's tests replay all three files; the node's and the guest's adapters are to replay them as well. The ML-DSA crate's own `vectors/mldsa.json` is replayed through the ML-DSA-65 verifier for every vector whose message is 32 bytes.

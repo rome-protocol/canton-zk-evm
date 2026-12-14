@@ -104,7 +104,7 @@ fn genesis() -> Value {
                 "osaka": { "baseFeeUpdateFraction": 5007716, "max": 9, "target": 6 }
             },
             "ostiaMlDsa": { "time": mldsa.time, "base44": mldsa.base44, "base65": mldsa.base65, "perWord": mldsa.per_word, "time87": 0, "base87": 112_000 },
-            "ostiaFrames": [{ "rev": rule.rev, "time": rule.time, "mldsa65Gas": rule.mldsa65_gas, "mldsa87Gas": rule.mldsa87_gas }]
+            "ostiaFrames": [{ "rev": rule.rev, "time": rule.time, "mldsa65Gas": rule.gas[0], "mldsa87Gas": rule.gas[1] }]
         },
         "nonce": "0x0", "timestamp": "0x0", "extraData": "0x", "gasLimit": "0x1c9c380", "difficulty": "0x0",
         "mixHash": format!("0x{}", "00".repeat(32)), "coinbase": format!("0x{}", "00".repeat(20)), "baseFeePerGas": "0x3b9aca00",

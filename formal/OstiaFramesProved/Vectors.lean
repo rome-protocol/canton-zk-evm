@@ -38,11 +38,16 @@ def lines (xs : List String) : String := "[\n" ++ ",\n".intercalate xs ++ "\n]"
 /-- The test keccak: the first 32 bytes of its input, with zeros after the end. -/
 def tkeccak (d : List Nat) : List Nat := d.take 32 ++ List.replicate (32 - min 32 d.length) 0
 
-/-- The test ML-DSA check: even when the signature's first byte, the message's first byte and the level's number add up to an even number. -/
-def tmldsa (v : Level) (_pk sig msg : List Nat) : Bool :=
-  decide ((sig.headD 0 + msg.headD 0 + (match v with | .l65 => 0 | .l87 => 1)) % 2 = 0)
+/-- The test check of a precompile: even when the signature's first byte, the message's first byte and 1 for the precompile `0x14` (0 for any other) add up to an even number. -/
+def tverify (precompile : Nat) (_pk sig msg : List Nat) : Bool :=
+  decide ((sig.headD 0 + msg.headD 0 + (if precompile = 20 then 1 else 0)) % 2 = 0)
 
-def tcrypto : Crypto := ⟨tkeccak, tmldsa⟩
+def tcrypto : Crypto := ⟨tkeccak, tverify⟩
+
+/-- The two rows of today's table (`guest/frames/vectors/verifiers.json`) and a scheme no row has. -/
+def s65 : Scheme := ⟨19, 1952, 3309⟩
+def s87 : Scheme := ⟨20, 2592, 4627⟩
+def sNone : Scheme := ⟨21, 32, 7856⟩
 
 /-- `len` bytes: byte `j` is `(7 j + seed) mod 256`. -/
 def pat (len seed : Nat) : List Nat := (List.range len).map fun j => (7 * j + seed) % 256
@@ -331,22 +336,22 @@ def preimageCases : List String :=
 
 /-! ## The verifiers -/
 
-def verifyCase (name : String) (v : Level) (keyOk : Bool) (msgSeed : Nat) (len seed ga g : Nat) : String :=
+def verifyCase (name : String) (v : Scheme) (keyOk : Bool) (msgSeed : Nat) (len seed ga g : Nat) : String :=
   let proof := pat len seed
   let pk := proof.take v.keyLen
   let key0 := tkeccak pk
   let key := if keyOk then key0 else (key0.headD 0 + 1) % 256 :: key0.tail
   let msg := pat 32 msgSeed
   let input := key ++ msg ++ proof
-  obj [("name", q name), ("level", num (match v with | .l65 => 65 | .l87 => 87)), ("key", q (hexBytes key)), ("msg", q (hexBytes msg)), ("len", num len), ("seed", num seed),
-    ("ga", num ga), ("g", num g), ("check", bool (checkClaim tcrypto v key msg proof ga g)), ("verify", bool (verifyClaim tcrypto v input ga g))]
+  obj [("name", q name), ("precompile", num v.precompile), ("keyLen", num v.keyLen), ("sigLen", num v.sigLen), ("key", q (hexBytes key)), ("msg", q (hexBytes msg)), ("len", num len),
+    ("seed", num seed), ("ga", num ga), ("g", num g), ("check", bool (checkClaim tcrypto v key msg proof ga g)), ("verify", bool (verifyClaim tcrypto v input ga g))]
 
-def shortCase (name : String) (v : Level) (input : List Nat) (ga g : Nat) : String :=
-  obj [("name", q name), ("level", num (match v with | .l65 => 65 | .l87 => 87)), ("input", q (hexBytes input)), ("ga", num ga), ("g", num g),
+def shortCase (name : String) (v : Scheme) (input : List Nat) (ga g : Nat) : String :=
+  obj [("name", q name), ("precompile", num v.precompile), ("keyLen", num v.keyLen), ("sigLen", num v.sigLen), ("input", q (hexBytes input)), ("ga", num ga), ("g", num g),
     ("verify", bool (verifyClaim tcrypto v input ga g))]
 
 def verifierCases : List String :=
-  let lvls := [(Level.l65, 5261), (Level.l87, 7219)]
+  let lvls := [(s65, 5261), (s87, 7219)]
   (lvls.flatMap fun (v, n) =>
     [ verifyCase "a proof that holds (even)" v true 0 n 0 66200 66200,
       verifyCase "a proof that holds (odd message)" v true 1 n 1 66200 66200,
@@ -357,10 +362,12 @@ def verifierCases : List String :=
       verifyCase "the proof is one byte short" v true 0 (n - 1) 0 66200 66200,
       verifyCase "the proof is one byte long" v true 0 (n + 1) 0 66200 66200,
       verifyCase "the proof is empty" v true 0 0 0 66200 66200,
-      verifyCase "the other level's proof" v true 0 (if v = .l65 then 7219 else 5261) 0 66200 66200,
+      verifyCase "the other level's proof" v true 0 (if v = s65 then 7219 else 5261) 0 66200 66200,
       verifyCase "no gas is configured" v true 0 n 0 0 0 ]) ++
-  [ shortCase "an input of 63 bytes" .l65 (pat 63 1) 100 0, shortCase "an empty input" .l65 [] 100 0, shortCase "exactly 64 bytes" .l87 (pat 64 1) 100 0,
-    shortCase "64 bytes and a proof of one byte" .l65 (pat 65 1) 100 0 ]
+  [ shortCase "an input of 63 bytes" s65 (pat 63 1) 100 0, shortCase "an empty input" s65 [] 100 0, shortCase "exactly 64 bytes" s87 (pat 64 1) 100 0,
+    shortCase "64 bytes and a proof of one byte" s65 (pat 65 1) 100 0,
+    verifyCase "a scheme no row has: a proof that holds" sNone true 0 7888 0 66200 66200,
+    verifyCase "a scheme no row has: the proof is one byte short" sNone true 0 7887 0 66200 66200 ]
 
 /-! ## The file -/
 

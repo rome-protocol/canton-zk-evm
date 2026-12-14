@@ -6,7 +6,7 @@
 //! whose `ADDRESS` is `ENTRY_POINT` reads that address's transient storage, and no code is ever there.
 
 use alloy_primitives::{Address, Bytes, B256, U256};
-use ostia_frames::{Approval, ClaimSet, FrameLoop, FrameTx, ENTRY_POINT};
+use ostia_frames::{Approval, ClaimSet, FrameLoop, FrameTx, Rules, ENTRY_POINT};
 use revm::context_interface::JournalTr;
 
 /// The running frame transaction.
@@ -44,6 +44,8 @@ impl Active {
 pub struct FrameChain {
     /// `Some` while a frame transaction runs: the six instructions halt otherwise.
     pub active: Option<Box<Active>>,
+    /// The rules in force at the block (set in `OstiaEvm::new`): a call to a protocol verifier they hold does not follow a delegation.
+    pub rules: Option<Rules>,
     /// The addresses of the active precompiles: the only addresses a `STATICCALL` in the pure context may call.
     pub precompiles: Vec<Address>,
 }

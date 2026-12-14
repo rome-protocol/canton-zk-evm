@@ -242,7 +242,7 @@ fn call_of(stack: evm2::interpreter::StackMut<'_>, gas: &mut evm2::interpreter::
     let mut masked: Option<(B256, Bytecode)> = None;
     if let Some(to) = to {
         let host = state.host();
-        if crate::evm::VERIFIERS.contains(&to) && host.precompiles().contains(&to) {
+        if host.ext().rules.as_ref().is_some_and(|rules| ostia_frames::protocol_verifier(rules, &to.0).is_some()) && host.precompiles().contains(&to) {
             let mut account = host.state_mut().account(&to).map_err(db)?;
             let code = account.load_code().map_err(db)?;
             if code.eip7702_address().is_some() {

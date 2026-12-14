@@ -242,6 +242,11 @@ const VERIFIER: Address = Address::new([0x88; 20]);
 
 /// A send whose proof frame targets `verifier` with some proof bytes, and whose account approves on that claim.
 fn contract_verified(verifier_code: Option<&[u8]>, verifier: Address) -> Result<evm2::TxResult<OstiaTypes>, HandlerError> {
+    contract_verified_with(&factory(), verifier_code, verifier)
+}
+
+/// The same under the rules of the given factory.
+fn contract_verified_with(under: &ostia_node::FrameEvmFactory, verifier_code: Option<&[u8]>, verifier: Address) -> Result<evm2::TxResult<OstiaTypes>, HandlerError> {
     let key_hash = [7u8; 32];
     let mut accounts = vec![
         (SENDER, code_account(&test_account_code(verifier, key_hash), 1_000_000_000_000_000_000, 1)),
@@ -252,7 +257,7 @@ fn contract_verified(verifier_code: Option<&[u8]>, verifier: Address) -> Result<
     if let Some(code) = verifier_code {
         accounts.push((verifier, code_account(code, 0, 1)));
     }
-    let mut evm = evm_at(T, &accounts);
+    let mut evm = evm_at_with(under, T, &accounts);
     let mut data = key_hash.to_vec();
     data.extend_from_slice(&[0; 32]);
     data.extend_from_slice(&[1, 2, 3, 4, 5]);
@@ -462,4 +467,63 @@ fn a_frame_that_recurses_until_its_gas_runs_out_ends_at_the_same_depth() {
     assert_eq!(slot(&mut evm, recurse, 0), U256::from(386u64), "the levels the frame reached");
     assert_eq!(statuses(&result.ext), [1, 1, 1]);
     assert_eq!(result.ext.frames[2].gas_used, 154_345);
+}
+
+// ---- rule set 2: a row that the rule set does not hold is an ordinary account ----
+
+const DROPPED: Address = Address::new(ostia_frames::MLDSA87_VERIFIER);
+
+/// A rule set 2 that holds `0x7713` only, from `T`.
+fn without_0x7714() -> ostia_node::FrameEvmFactory {
+    let mut entries = [ostia_frames::RuleEntry { rev: 0, time: 0, gas: [None; 2] }; ostia_frames::MAX_RULE_SETS];
+    entries[0] = ostia_frames::RuleEntry { rev: 2, time: T, gas: [Some(66_200), None] };
+    ostia_node::FrameEvmFactory::new(Some(mldsa_settings())).with_frames(Some(ostia_frames::Settings { len: 1, entries }))
+}
+
+/// `CALL(50,000, 0x7714, 0, 0, 0, 0, 0)`, then `SSTORE(0, success | 2)`: 2 when the call failed, 3 when it succeeded.
+fn call_dropped_row() -> Vec<u8> {
+    let mut code = vec![0x5f, 0x5f, 0x5f, 0x5f, 0x5f, 0x73];
+    code.extend_from_slice(DROPPED.as_slice());
+    code.extend_from_slice(&[0x61, 0xc3, 0x50, 0xf1, 0x60, 0x02, 0x17, 0x5f, 0x55, 0x00]);
+    code
+}
+
+#[test]
+fn a_call_to_a_row_halts_in_the_callee_and_is_an_ordinary_call_once_the_rule_set_drops_it() {
+    let key = key65(1);
+    let delegate = Address::new([0x5d; 20]);
+    // 0x7714 holds a delegation to code that writes slot 0 of the account it runs in.
+    let accounts = world65(&key, &[(OTHER, code_account(&call_dropped_row(), 0, nz(1))), (DROPPED, delegating(delegate, 0)), (delegate, code_account(STORE, 0, nz(1)))]);
+    // Rule set 1: the call halts in the callee, the caller goes on, and the delegation is not followed.
+    let mut evm = evm_at(T, &accounts);
+    let result = run(&mut evm, signed(&key, vec![verify(), call(OTHER, 300_000)], nz(1))).unwrap();
+    assert_eq!(statuses(&result.ext), [1, 1, 1]);
+    assert_eq!((slot(&mut evm, OTHER, 0), slot(&mut evm, DROPPED, 0)), (U256::from(2), U256::ZERO));
+    // The rule set that holds `0x7713` only: the call follows the delegation, and it succeeds.
+    let mut evm = evm_at_with(&without_0x7714(), T, &accounts);
+    let result = run(&mut evm, signed(&key, vec![verify(), call(OTHER, 300_000)], nz(1))).unwrap();
+    assert_eq!(statuses(&result.ext), [1, 1, 1]);
+    assert_eq!((slot(&mut evm, OTHER, 0), slot(&mut evm, DROPPED, 0)), (U256::from(3), U256::from(1)));
+    // It is no precompile-like address any more: not in the provider's set, and the other row stays.
+    assert!(!evm.precompiles().contains(&DROPPED));
+    assert!(evm.precompiles().contains(&Address::new(ostia_frames::MLDSA65_VERIFIER)));
+}
+
+#[test]
+fn a_frame_to_a_dropped_row_follows_its_delegation_and_a_proof_frame_to_it_is_a_contract_verifier() {
+    let key = key65(1);
+    let delegate = Address::new([0x5d; 20]);
+    let accounts = world65(&key, &[(DROPPED, delegating(delegate, 0)), (delegate, code_account(STORE, 0, nz(1)))]);
+    // A SENDER frame to the address: a claim-only address halts under rule set 1; an ordinary account that delegates runs the delegate's code in its own storage.
+    let mut evm = evm_at(T, &accounts);
+    let result = run(&mut evm, signed(&key, vec![verify(), call(DROPPED, 100_000)], nz(1))).unwrap();
+    assert_eq!((statuses(&result.ext), slot(&mut evm, DROPPED, 0)), (vec![1, 1, 0], U256::ZERO));
+    let mut evm = evm_at_with(&without_0x7714(), T, &accounts);
+    let result = run(&mut evm, signed(&key, vec![verify(), call(DROPPED, 100_000)], nz(1))).unwrap();
+    assert_eq!((statuses(&result.ext), slot(&mut evm, DROPPED, 0)), (vec![1, 1, 1], U256::from(1)));
+    // A proof frame to it: a claim under rule set 1, which this data cannot hold; the account's code as the verifier under the rule set that dropped it.
+    let err = contract_verified_with(&factory(), Some(&[0x00]), DROPPED).expect_err("a claim to 0x7714 with no proof");
+    assert!(rule_text(err).contains("ClaimFailed"));
+    let result = contract_verified_with(&without_0x7714(), Some(&[0x00]), DROPPED).expect("the account's code holds the claim");
+    assert_eq!(statuses(&result.ext), [1, 1, 1]);
 }

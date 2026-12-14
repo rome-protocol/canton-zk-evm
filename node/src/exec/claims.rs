@@ -15,16 +15,10 @@ use std::sync::{
     Arc, Mutex, OnceLock,
 };
 
-use ostia_frames::{
-    protocol_verifier, resolve_claim, verifier_gas, FrameTx, Keccak, ProofEval, Rules, Verifier, Word, PROOF_LEN_65, PROOF_LEN_87, WARM_ACCESS_GAS,
-};
+use ostia_frames::{protocol_verifier, resolve_claim, Address, FrameTx, Keccak, ProofEval, Rules, Word, WARM_ACCESS_GAS};
 
 /// How many verdicts are kept (a proof is 5,261 or 7,219 bytes).
 const CAPACITY: usize = 256;
-
-/// The length of the public key at the start of a proof (FIPS 204): ML-DSA-65 and ML-DSA-87.
-const KEY_LEN_65: usize = 1952;
-const KEY_LEN_87: usize = 2592;
 
 /// The ML-DSA settings in force, as fields: `ostia_mldsa::Settings` has no `Hash`. `l87` is `(time87, base87)`.
 #[derive(PartialEq, Eq, Hash)]
@@ -47,7 +41,7 @@ impl MlDsaKey {
 /// Everything the verdict depends on.
 #[derive(PartialEq, Eq, Hash)]
 struct Key {
-    level: u8,
+    verifier: Address,
     exec_limit: u64,
     configured_gas: u64,
     mldsa: MlDsaKey,
@@ -75,19 +69,15 @@ pub(crate) fn eval_proof_frame(rules: &Rules, tx: &FrameTx<'_>, i: usize, sig_ha
     // The verdict, which is always the core crate's; the table only decides whether it is worth keeping.
     let decide = || ostia_frames::eval_proof_frame(rules, tx, i, sig_hash, keccak);
     let Some(frame) = tx.frames().get(i) else { return decide() };
-    let Some(v) = protocol_verifier(rules, &tx.resolved_target(i)) else { return decide() };
+    let Some((row, configured_gas)) = protocol_verifier(rules, &tx.resolved_target(i)) else { return decide() };
     let (key, msg, proof) = resolve_claim(frame, sig_hash);
-    let (level, proof_len, key_len) = match v {
-        Verifier::MlDsa65 => (65, PROOF_LEN_65, KEY_LEN_65),
-        Verifier::MlDsa87 => (87, PROOF_LEN_87, KEY_LEN_87),
-    };
-    let configured_gas = verifier_gas(rules, v);
+    let scheme = row.scheme;
     // Refused before the ML-DSA check: nothing to save, and nothing worth a place in the table.
     let gas_covers = frame.exec_limit.checked_sub(WARM_ACCESS_GAS).is_some_and(|after| after >= configured_gas);
-    if frame.data.len() < 64 || proof.len() != proof_len || !gas_covers || keccak(&[&proof[..key_len]]) != key {
+    if frame.data.len() < 64 || proof.len() != scheme.key_len + scheme.sig_len || !gas_covers || keccak(&[&proof[..scheme.key_len]]) != key {
         return decide();
     }
-    let k = Key { level, exec_limit: frame.exec_limit, configured_gas, mldsa: MlDsaKey::of(&rules.mldsa), key, msg, proof: proof.to_vec() };
+    let k = Key { verifier: row.address, exec_limit: frame.exec_limit, configured_gas, mldsa: MlDsaKey::of(&rules.mldsa), key, msg, proof: proof.to_vec() };
     let table = TABLE.get_or_init(Default::default);
     if let Some(holds) = table.lock().unwrap_or_else(|e| e.into_inner()).verdicts.get(&k) {
         return if *holds { ProofEval::Holds } else { ProofEval::Fails };

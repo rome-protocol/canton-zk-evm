@@ -84,6 +84,10 @@ jobs:
         run: |
           cargo run --locked --release --features vectors --bin frames-vectors -- claims87 > "$RUNNER_TEMP/claims87.json"
           cmp "$RUNNER_TEMP/claims87.json" vectors/claims87.json
+      - name: Make vectors/verifiers.json again and compare
+        run: |
+          cargo run --locked --release --features vectors --bin frames-vectors -- verifiers > "$RUNNER_TEMP/verifiers.json"
+          cmp "$RUNNER_TEMP/verifiers.json" vectors/verifiers.json
       - name: The EIP's hash vectors are the file the README records
         run: |
           want=$(sed -n 's/^| `vectors\/eip8141-transaction-hash-vectors.json` .* SHA-256 `\([0-9a-f]\{64\}\)`.*/\1/p' README.md)

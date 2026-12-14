@@ -46,8 +46,7 @@ pub fn entry() -> RuleEntry {
     RuleEntry {
         rev: 1,
         time: 0,
-        mldsa65_gas: 66_200,
-        mldsa87_gas: 112_600,
+        gas: [Some(66_200), Some(112_600)],
     }
 }
 

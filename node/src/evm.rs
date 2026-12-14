@@ -100,7 +100,7 @@ impl EvmFactory for OstiaEvmFactory {
             self.inner.precompile_cache_policy(spec),
             false,
         );
-        evm.set_precompiles(MlDsaPrecompiles { inner: stock, settings, served, verifiers: Vec::new(), pure: false });
+        evm.set_precompiles(MlDsaPrecompiles { inner: stock, settings, served, rules: None, pure: false });
     }
 }
 
@@ -117,16 +117,13 @@ impl PureViolation for () {
 /// address of that EVM that is not a precompile, so the verifier's own call reaches its code while any other call is recorded.
 pub(crate) const PURE_CONTEXT_ADDRESS: Address = Address::new([0xfe; 20]);
 
-/// The claim-only verifier addresses of the frame rules.
-pub(crate) const VERIFIERS: [Address; 2] = [Address::new(ostia_frames::MLDSA65_VERIFIER), Address::new(ostia_frames::MLDSA87_VERIFIER)];
-
 /// The stock precompiles, the crate's addresses that the block has on top, and, for the frame rules, the claim-only verifier addresses.
 pub(crate) struct MlDsaPrecompiles<T: EvmTypes = BaseEvmTypes> {
     pub(crate) inner: CachedPrecompileProvider<T, SpecId>,
     pub(crate) settings: Settings,
     pub(crate) served: Vec<Address>,
-    /// The claim-only verifiers: not precompiles (not warm, never answer), but any call to them halts in the callee.
-    pub(crate) verifiers: Vec<Address>,
+    /// The frame rules in force at the block: the protocol verifiers they hold are claim-only, not precompiles (not warm, never answer), and any call to them halts in the callee.
+    pub(crate) rules: Option<ostia_frames::Rules>,
     /// The pure context of a contract verifier: every address but `PURE_CONTEXT_ADDRESS` counts as a precompile, so that a `STATICCALL` to an account that is not an
     /// active precompile reaches `execute`, which records it in the EVM's context and halts the call. The verifier then fails as the EIP says.
     pub(crate) pure: bool,
@@ -137,8 +134,8 @@ impl<T: EvmTypes> MlDsaPrecompiles<T> {
         self.served.contains(address)
     }
 
-    fn verifier(&self, address: &Address) -> bool {
-        self.verifiers.contains(address)
+    pub(crate) fn verifier(&self, address: &Address) -> bool {
+        self.rules.as_ref().is_some_and(|rules| ostia_frames::protocol_verifier(rules, &address.0).is_some())
     }
 }
 
@@ -413,7 +410,7 @@ mod tests {
             inner: CachedPrecompileProvider::new(Precompiles::base(SPEC), PrecompileCacheMap::default(), SPEC, PrecompileCachePolicy::All, false),
             settings: settings(),
             served: ADDRESSES.to_vec(),
-            verifiers: Vec::new(),
+            rules: None,
             pure: false,
         };
         let mut evm = Evm::<BaseEvmTypes>::new(SPEC, BlockEnv::<BaseEvmTypes>::default(), TxRegistry::new(), InMemoryDB::default(), NoPrecompiles::default());
@@ -457,7 +454,7 @@ mod tests {
             inner: CachedPrecompileProvider::new(Precompiles::base(SPEC), PrecompileCacheMap::default(), SPEC, PrecompileCachePolicy::All, false),
             served: served_at(&settings, time),
             settings,
-            verifiers: Vec::new(),
+            rules: None,
             pure: false,
         }
     }
@@ -522,7 +519,7 @@ mod tests {
             inner: CachedPrecompileProvider::new(Precompiles::base(SPEC), PrecompileCacheMap::default(), SPEC, PrecompileCachePolicy::All, false),
             served: ADDRESSES.to_vec(),
             settings: settings_no87(),
-            verifiers: Vec::new(),
+            rules: None,
             pure: false,
         };
         let (got, _) = call(&mut provider, Address::with_last_byte(0x14), vec![], u64::MAX);
@@ -558,7 +555,7 @@ mod tests {
             inner: CachedPrecompileProvider::new(Precompiles::base(SPEC), PrecompileCacheMap::default(), SPEC, PrecompileCachePolicy::All, false),
             served: served_at(&settings, T87),
             settings,
-            verifiers: Vec::new(),
+            rules: None,
             pure: false,
         }
     }
