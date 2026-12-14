@@ -26,7 +26,7 @@ const NUMBER: u64 = 100;
 const MAX_SIZE: usize = 128 * 1024;
 
 fn settings() -> ChainSettings {
-    ChainSettings { mldsa: Some(ostia_frames::MlDsaSchedule::single(mldsa_settings())), frames: Some(frame_settings()) }
+    ChainSettings { mldsa: Some(ostia_frames::MlDsaSchedule::single(mldsa_settings())), slhdsa: None, frames: Some(frame_settings()) }
 }
 
 fn head() -> Head {
@@ -211,8 +211,8 @@ fn an_ml_dsa_87_self_paid_send_fits_and_a_sponsored_first_send_over_the_limit_is
 fn before_the_first_rule_set_the_pool_refuses_the_type() {
     let tx = plain(vec![self_verify(), call(APP, 100_000)]);
     assert_eq!(check_stateless(&tx, &settings(), CHAIN_ID, T - 1).unwrap_err(), Refusal::NotActive);
-    assert!(check_stateless(&tx, &ChainSettings { mldsa: Some(ostia_frames::MlDsaSchedule::single(mldsa_settings())), frames: None }, CHAIN_ID, NOW).is_err(), "no ostiaFrames: not a transaction type");
-    assert_eq!(check_stateless(&tx, &ChainSettings { mldsa: Some(ostia_frames::MlDsaSchedule::single(mldsa_settings())), frames: None }, CHAIN_ID, NOW).unwrap_err(), Refusal::NotActive);
+    assert!(check_stateless(&tx, &ChainSettings { mldsa: Some(ostia_frames::MlDsaSchedule::single(mldsa_settings())), slhdsa: None, frames: None }, CHAIN_ID, NOW).is_err(), "no ostiaFrames: not a transaction type");
+    assert_eq!(check_stateless(&tx, &ChainSettings { mldsa: Some(ostia_frames::MlDsaSchedule::single(mldsa_settings())), slhdsa: None, frames: None }, CHAIN_ID, NOW).unwrap_err(), Refusal::NotActive);
     assert!(check_stateless(&tx, &settings(), CHAIN_ID, T).is_ok());
 }
 
@@ -375,7 +375,7 @@ fn a_transaction_that_passes_everything_is_admitted_with_what_the_pool_keeps() {
     assert_eq!(admission.deps.sender.code_hash, Some(alloy_primitives::B256::repeat_byte(9)));
     assert_eq!(admission.deps.payer.balance, U256::from(10u128.pow(18)));
     assert_eq!(admission.deps.sender.balance, U256::from(10u128.pow(18)));
-    assert_eq!(admission.anchors.execution_reservation, tx.anchors(&ostia_frames::rules_at(settings().frames.as_ref(), settings().mldsa.map(|m| m.at(NOW)).as_ref(), NOW).unwrap()).unwrap().execution_reservation);
+    assert_eq!(admission.anchors.execution_reservation, tx.anchors(&ostia_frames::rules_at(settings().frames.as_ref(), settings().mldsa.map(|m| m.at(NOW)).as_ref(), None, NOW).unwrap()).unwrap().execution_reservation);
 }
 
 #[test]
@@ -1362,7 +1362,7 @@ fn precheck_then_admit_gives_admits_answer() {
 fn a_repeat_is_answered_from_the_verdicts_and_a_rule_set_change_empties_them() {
     let w = world();
     let sim = Sim::approves();
-    let rules_of = |settings: &ChainSettings| ostia_frames::rules_at(settings.frames.as_ref(), settings.mldsa.map(|m| m.at(NOW)).as_ref(), NOW).unwrap();
+    let rules_of = |settings: &ChainSettings| ostia_frames::rules_at(settings.frames.as_ref(), settings.mldsa.map(|m| m.at(NOW)).as_ref(), None, NOW).unwrap();
     let rules = rules_of(&settings());
     let verdicts = Verdicts::new(10);
     let with = |verdicts: &Verdicts, tx: &FrameTransaction| admit(tx, &Env { verdicts: Some(verdicts), ..env(&w, &sim, &[]) });
@@ -1423,4 +1423,106 @@ fn a_poisoned_book_lock_recovers() {
     drop(guard);
     book.release(&tx.tx_hash());
     assert!(book.lock().held().is_empty());
+}
+
+// ---- SLH-DSA-SHA2-128s at 0x7715 (a rule set 2 that holds the row) ----
+
+/// Rule set 2 from `T2`, which holds `0x7715` at G, and the SLH-DSA precompiles from the same time.
+const T2: u64 = T + 5;
+
+fn settings_2() -> ChainSettings {
+    ChainSettings {
+        mldsa: Some(ostia_frames::MlDsaSchedule::single(mldsa_settings())),
+        slhdsa: Some(ostia_slhdsa::Settings { time: T2, ..slhdsa_settings() }),
+        frames: Some(frame_settings_2(T2)),
+    }
+}
+
+/// The full admission under `settings_2` (at `NOW`, after `T2`).
+fn admit_2(tx: &FrameTransaction, w: &World) -> Result<ostia_node::node::frame_pool::Admission, AdmitError<&'static str>> {
+    let settings: &'static ChainSettings = Box::leak(Box::new(settings_2()));
+    let sim = Sim::approves();
+    admit(tx, &Env { settings, ..env(w, &sim, &[]) })
+}
+
+/// A transaction with two proof frames, each holding its key's claim over the signature hash, then `rest`.
+fn signed_twice(a: &dyn Signer, b: &dyn Signer, rest: Vec<F>, nonce: u64) -> Vec<u8> {
+    let (key_len, sig_len) = ostia_slhdsa::sizes(0x15).unwrap();
+    let build = |pa: &[u8], pb: &[u8]| {
+        let data = |k: &dyn Signer, proof: &[u8]| {
+            let mut d = k.key_hash().to_vec();
+            d.extend_from_slice(&[0; 32]);
+            d.extend_from_slice(proof);
+            d
+        };
+        let (da, db) = (data(a, pa), data(b, pb));
+        let mut frames = vec![f(Mode::Proof, 0, Some(a.verifier()), a.limit(), &da), f(Mode::Proof, 0, Some(b.verifier()), b.limit(), &db)];
+        for r in &rest {
+            frames.push(F { mode: r.mode, flags: r.flags, target: r.target, limit: r.limit, value: r.value, data: r.data.clone() });
+        }
+        encode(&frames, nonce)
+    };
+    let placeholder = vec![0u8; key_len + sig_len];
+    let hash = parse(build(&placeholder, &placeholder)).sig_hash();
+    let proof = |k: &dyn Signer| {
+        let mut p = k.pk();
+        p.extend_from_slice(&k.sign(hash.as_slice()));
+        p
+    };
+    build(&proof(a), &proof(b))
+}
+
+// S5: under a rule set without `0x7715` a claim to it is a contract verifier's, which the pool refuses; from the rule set that holds it, the claim holds.
+#[test]
+fn a_claim_to_0x7715_is_not_a_protocol_verifier_before_the_rule_set_that_holds_it() {
+    let tx = parse(signed(&key128s(1), vec![self_verify(), call(APP, 100_000)], nz(1)));
+    assert_eq!(pure(&tx).unwrap_err(), Refusal::ProofVerifierNotProtocol { index: 0 }, "rule set 1 of the default settings");
+    assert_eq!(check_stateless(&tx, &settings_2(), CHAIN_ID, T2 - 1).unwrap_err(), Refusal::ProofVerifierNotProtocol { index: 0 }, "one second before the rule set that holds it");
+    assert_eq!(check_stateless(&tx, &settings_2(), CHAIN_ID, T2).unwrap().verify_gas, slh128s_gas() + 100 + 40_000);
+}
+
+// S11: at G the pool admits the three shapes of 8141's 2.3 with `0x7715` claims: a self-paid send (a VERIFY frame of 40,000), a first send (with a deploy frame of 100,000) and a
+// sponsored first send with an SLH-DSA claim on both sides.
+#[test]
+fn the_pool_admits_the_slh_dsa_shapes_at_g() {
+    let g = slh128s_gas();
+    let key = key128s(1);
+    // A self-paid send.
+    let tx = parse(signed(&key, vec![self_verify(), call(APP, 100_000)], nz(1)));
+    let admission = admit_2(&tx, &world()).expect("a self-paid send");
+    assert_eq!((admission.prefix.payer, admission.prefix.verify_gas, admission.claim_checks), (SENDER, g + 40_100, 1));
+    // A first send: the account is deployed by the deploy frame.
+    let mut fresh = world();
+    fresh.accounts.insert(SENDER, AccountView { nonce: 1, balance: U256::from(10u128.pow(18)), has_code: false, code_hash: None });
+    let tx = parse(signed(&key, vec![deploy(), self_verify(), call(APP, 100_000)], nz(1)));
+    let admission = admit_2(&tx, &fresh).expect("a first send");
+    assert_eq!((admission.prefix.deploy_frame, admission.prefix.verify_gas), (Some(1), g + 140_100));
+    // A sponsored first send: the sender's claim and the sponsor's, a deploy frame, the approval and the payment.
+    let sponsor = key128s(2);
+    let tx = parse(signed_twice(&key, &sponsor, vec![deploy(), f(Mode::Verify, 2, None, 40_000, &[]), f(Mode::Verify, 1, Some(SPONSOR), 40_000, &[]), call(APP, 100_000)], nz(1)));
+    let mut sponsored = fresh;
+    sponsored.accounts.insert(SPONSOR, contract(nz(1), 10u128.pow(18)));
+    let admission = admit_2(&tx, &sponsored).expect("a sponsored first send");
+    assert_eq!((admission.prefix.payer, admission.prefix.verify_gas, admission.claim_checks), (SPONSOR, 2 * g + 180_200, 2));
+}
+
+// S16: `MAX_VERIFY_GAS` stays 300,000. A sponsored first send with SLH-DSA on both sides declares 2G + 180,200, which fits at G (31,200); a G above 59,900 would not fit, and goes back to
+// the operator.
+#[test]
+fn the_sponsored_first_send_at_g_fits_max_verify_gas() {
+    assert_eq!(MAX_VERIFY_GAS, 300_000);
+    let g = slh128s_gas();
+    assert!(2 * g + 180_200 <= MAX_VERIFY_GAS, "{}", 2 * g + 180_200);
+    assert!(2 * 59_900 + 180_200 <= MAX_VERIFY_GAS && 2 * 59_901 + 180_200 > MAX_VERIFY_GAS);
+    // The same prefix with one more gas on the pay frame, up to the limit and one over.
+    let (a, b) = (key128s(1), key128s(2));
+    let room = MAX_VERIFY_GAS - (2 * g + 180_200);
+    for (extra, fits) in [(room, true), (room + 1, false)] {
+        let tx = parse(signed_twice(&a, &b, vec![deploy(), f(Mode::Verify, 2, None, 40_000, &[]), f(Mode::Verify, 1, Some(SPONSOR), 40_000 + extra, &[]), call(APP, 100_000)], nz(1)));
+        let got = check_stateless(&tx, &settings_2(), CHAIN_ID, NOW);
+        assert_eq!(got.is_ok(), fits, "{extra}: {got:?}");
+        if !fits {
+            assert_eq!(got.unwrap_err(), Refusal::VerifyGas { sum: MAX_VERIFY_GAS + 1 });
+        }
+    }
 }

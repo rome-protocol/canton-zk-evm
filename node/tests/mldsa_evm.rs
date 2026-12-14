@@ -125,7 +125,7 @@ fn read<T: evm2::EvmTypes>(evm: &mut Evm<'_, T>, address: Address, callee: Addre
 
 /// The transaction through the stock family (`OstiaEvmFactory`).
 fn run_stock(time: u64, accounts: &[(Address, AccountInfo)], tx: &EthereumTxEnvelope<TxEip4844>, callee: Address) -> Outcome {
-    let factory = OstiaEvmFactory::from_schedule(Some(schedule()));
+    let factory = OstiaEvmFactory::from_schedule(Some(schedule()), None);
     let mut block = BlockEnv::<BaseEvmTypes>::default();
     block.timestamp = U256::from(time);
     block.basefee = U256::from(BASE_FEE);
@@ -142,7 +142,7 @@ fn run_stock(time: u64, accounts: &[(Address, AccountInfo)], tx: &EthereumTxEnve
 
 /// The same through the node's own family (`FrameEvmFactory`).
 fn run_ours(time: u64, accounts: &[(Address, AccountInfo)], tx: &EthereumTxEnvelope<TxEip4844>, callee: Address) -> Outcome {
-    let factory = FrameEvmFactory::from_schedule(Some(schedule()));
+    let factory = FrameEvmFactory::from_schedule(Some(schedule()), None);
     let mut block = BlockEnv::<OstiaTypes>::default();
     block.timestamp = U256::from(time);
     block.basefee = U256::from(BASE_FEE);

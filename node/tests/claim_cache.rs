@@ -89,7 +89,7 @@ fn the_same_claim_is_verified_once_and_a_different_one_again() {
     // The settings in force are those of the block's time (prices no earlier case used, so the entry is new): a claim verified in a block before a price change is verified again in a block after it, and not again in
     // another block under the same prices.
     let schedule = MlDsaSchedule::new(mldsa_settings(), &[PriceEntry { time: T + 10, base44: 39_168, base65: 65_720, base87: 112_000, per_word: 44 }]).expect("a schedule");
-    let scheduled = FrameEvmFactory::from_schedule(Some(schedule)).with_frames(Some(frame_settings()));
+    let scheduled = FrameEvmFactory::from_schedule(Some(schedule), None).with_frames(Some(frame_settings()));
     let again = signed(&key, vec![verify(), call(APP, 100_000)], nz(1));
     run(&mut evm_at_with(&scheduled, T, &world), again.clone()).expect("a block before the price change");
     let n = claim_verifications();
@@ -117,6 +117,34 @@ fn the_same_claim_is_verified_once_and_a_different_one_again() {
     assert_eq!(claim_verifications(), n + 2, "the verdict of the first settings is not the verdict of the second");
     run(&mut evm_at(T, &world87), raw87).expect("the first settings still hold");
     assert_eq!(claim_verifications(), n + 2, "and each verdict is remembered under its own settings");
+
+    // The SLH-DSA settings in force are part of the key too, field by field (S6): the same `0x7715` claim under other settings, or with none, is verified again, and each
+    // verdict is remembered under its own settings.
+    let key128 = key128s(43);
+    let world128 = vec![
+        (SENDER, code_account(&test_account_code(key128.verifier(), key128.key_hash()), 1_000_000_000_000_000_000, nz(1))),
+        (COINBASE, eoa(0)),
+        (APP, code_account(STORE, 0, nz(1))),
+    ];
+    let raw128 = signed(&key128, vec![verify(), call(APP, 100_000)], nz(1));
+    let t2 = T + 10;
+    let n = claim_verifications();
+    run(&mut evm_at_with(&factory_2(t2), t2, &world128), raw128.clone()).expect("the SLH-DSA-SHA2-128s claim holds");
+    assert_eq!(claim_verifications(), n + 1);
+    run(&mut evm_at_with(&factory_2(t2), t2, &world128), raw128.clone()).expect("and again");
+    assert_eq!(claim_verifications(), n + 1, "the second run asks the cache");
+    let mut dearer = slhdsa_settings();
+    dearer.per_word += 1;
+    let dear = FrameEvmFactory::from_schedule(Some(MlDsaSchedule::single(mldsa_settings())), Some(ostia_slhdsa::Settings { time: t2, ..dearer })).with_frames(Some(frame_settings_2(t2)));
+    run(&mut evm_at_with(&dear, t2, &world128), raw128.clone()).expect("the claim holds under the other settings");
+    assert_eq!(claim_verifications(), n + 2, "the same claim under other SLH-DSA settings is verified again");
+    // The rule set holds the row and the chain has no `ostiaSlhDsa` (the reader refuses this config; the factory fails closed): the claim fails, and that verdict is not the first's.
+    let without = FrameEvmFactory::from_schedule(Some(MlDsaSchedule::single(mldsa_settings())), None).with_frames(Some(frame_settings_2(t2)));
+    let err = run(&mut evm_at_with(&without, t2, &world128), raw128.clone()).expect_err("no SLH-DSA settings");
+    assert!(rule_text(err).contains("ClaimFailed"));
+    assert_eq!(claim_verifications(), n + 3, "the verdict of the first settings is not the verdict of none");
+    run(&mut evm_at_with(&factory_2(t2), t2, &world128), raw128).expect("the first settings still hold");
+    assert_eq!(claim_verifications(), n + 3, "and each verdict is remembered under its own settings");
 }
 
 /// The key of the test, with a proof frame whose limit is one gas short.

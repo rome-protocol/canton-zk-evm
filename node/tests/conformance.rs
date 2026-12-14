@@ -52,14 +52,23 @@ fn mldsa_schedule_at(time87: u64) -> ostia_frames::MlDsaSchedule {
 }
 
 fn frame_settings(time: u64) -> ostia_frames::Settings {
-    let mut entries = [ostia_frames::RuleEntry { rev: 0, time: 0, gas: [None; 2] }; ostia_frames::MAX_RULE_SETS];
-    entries[0] = ostia_frames::RuleEntry { rev: 1, time, gas: [Some(37_800), Some(57_300)] };
+    let mut entries = [ostia_frames::RuleEntry { rev: 0, time: 0, gas: [None; 3] }; ostia_frames::MAX_RULE_SETS];
+    entries[0] = ostia_frames::RuleEntry { rev: 1, time, gas: [Some(37_800), Some(57_300), None] };
     ostia_frames::Settings { len: 1, entries }
 }
 
-fn config_for(chain_id: u64, frames: u64) -> OstiaEvmConfig {
+/// The config of a fixture network: with a `rule_set_2` time, the SLH-DSA settings and the rev-2 entry that holds the three rows (the head's figures) start there.
+fn config_for(chain_id: u64, frames: u64, rule_set_2: Option<u64>) -> OstiaEvmConfig {
     let spec = ChainSpecBuilder::mainnet().chain(Chain::from_id(chain_id)).osaka_activated().build();
-    let factory = FrameEvmFactory::from_schedule(Some(mldsa_schedule_at(frames))).with_frames(Some(frame_settings(frames)));
+    let mut rules = frame_settings(frames);
+    let slhdsa = rule_set_2.map(|time| {
+        let head = rule_set_2_head();
+        let slh = |k: &str| head["ostiaSlhDsa"][k].as_u64().unwrap();
+        rules.entries[1] = ostia_frames::RuleEntry { rev: 2, time, gas: [Some(37_800), Some(57_300), Some(head["verifiers"]["0x7715"].as_u64().unwrap())] };
+        rules.len = 2;
+        ostia_slhdsa::Settings { time, base128s: slh("base128s"), base192s: slh("base192s"), base256s: slh("base256s"), per_word: slh("perWord") }
+    });
+    let factory = FrameEvmFactory::from_schedule(Some(mldsa_schedule_at(frames)), slhdsa).with_frames(Some(rules));
     OstiaEvmConfig::new(Arc::new(spec), factory)
 }
 
@@ -227,7 +236,7 @@ fn replay_chain(c: &ChainCase, t: &mut Tally) {
         t.skip(&c.id, format!("the network {} is not one this repository runs", c.network));
         return;
     };
-    let config = config_for(c.chain_id, frames);
+    let config = config_for(c.chain_id, frames, rule_set_2_time(&c.network));
     if world_root(&c.pre) != c.genesis_root {
         t.fail(&c.id, "the pre-state's root is not the genesis block's");
         return;
@@ -315,7 +324,7 @@ fn replay_state(c: &StateCase, t: &mut Tally) {
         t.skip(&c.id, format!("the network {} is not one this repository runs", c.network));
         return;
     };
-    let config = config_for(c.chain_id, frames);
+    let config = config_for(c.chain_id, frames, rule_set_2_time(&c.network));
     let tx = match OstiaTx::decode_2718_exact(&c.tx) {
         Ok(tx) => tx,
         Err(e) => {
@@ -519,7 +528,7 @@ mod before_the_release {
     fn config(prices: bool) -> OstiaEvmConfig {
         let schedule = if prices { MlDsaSchedule::new(first(), &[release()]).unwrap() } else { MlDsaSchedule::single(first()) };
         let spec = ChainSpecBuilder::mainnet().chain(Chain::from_id(super::common::CHAIN_ID)).osaka_activated().build();
-        OstiaEvmConfig::new(Arc::new(spec), FrameEvmFactory::from_schedule(Some(schedule)).with_frames(Some(frame_settings(RELEASE))))
+        OstiaEvmConfig::new(Arc::new(spec), FrameEvmFactory::from_schedule(Some(schedule), None).with_frames(Some(frame_settings(RELEASE))))
     }
 
     /// The first vector of `mldsa.json` at `addr` that holds a valid signature: its input.

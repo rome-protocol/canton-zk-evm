@@ -26,34 +26,34 @@ fn at(rev: u32, time: u64) -> RuleEntry {
 fn c25_one_second_before_t() {
     let s = settings(&[at(1, 1000)]);
     let m = mldsa();
-    assert!(rules_at(Some(&s), Some(&m), 999).is_none());
+    assert!(rules_at(Some(&s), Some(&m), None, 999).is_none());
 }
 
 #[test]
 fn c25_exactly_at_t() {
     let s = settings(&[at(1, 1000)]);
     let m = mldsa();
-    let r = rules_at(Some(&s), Some(&m), 1000).unwrap();
+    let r = rules_at(Some(&s), Some(&m), None, 1000).unwrap();
     assert_eq!(r.entry, at(1, 1000));
     assert_eq!(r.mldsa, m);
-    assert!(rules_at(Some(&s), Some(&m), 1001).is_some());
+    assert!(rules_at(Some(&s), Some(&m), None, 1001).is_some());
 }
 
 #[test]
 fn c25_no_settings() {
-    assert!(rules_at(None, Some(&mldsa()), u64::MAX).is_none());
+    assert!(rules_at(None, Some(&mldsa()), None, u64::MAX).is_none());
     let empty = settings(&[]);
-    assert!(rules_at(Some(&empty), Some(&mldsa()), u64::MAX).is_none());
+    assert!(rules_at(Some(&empty), Some(&mldsa()), None, u64::MAX).is_none());
     // Without the ML-DSA settings the verifiers cannot run: the transaction type is off.
     let s = settings(&[at(1, 0)]);
-    assert!(rules_at(Some(&s), None, 5).is_none());
+    assert!(rules_at(Some(&s), None, None, 5).is_none());
 }
 
 #[test]
 fn c25_greatest_time_not_above() {
     let s = settings(&[at(1, 100), at(2, 200), at(3, 300)]);
     let m = mldsa();
-    let rev = |t| rules_at(Some(&s), Some(&m), t).map(|r| r.entry.rev);
+    let rev = |t| rules_at(Some(&s), Some(&m), None, t).map(|r| r.entry.rev);
     assert_eq!(rev(99), None);
     assert_eq!(rev(100), Some(1));
     assert_eq!(rev(199), Some(1));
@@ -69,10 +69,10 @@ fn c25_old_block_reexecutes_under_rule_set_1() {
     let mut e2 = at(2, 500);
     e2.gas[0] = Some(99_999);
     let s = settings(&[at(1, 100), e2]);
-    let r = rules_at(Some(&s), Some(&mldsa()), 499).unwrap();
+    let r = rules_at(Some(&s), Some(&mldsa()), None, 499).unwrap();
     assert_eq!(r.entry.rev, 1);
     assert_eq!(protocol_verifier(&r, &MLDSA65_VERIFIER).unwrap().1, 66_200);
-    let r = rules_at(Some(&s), Some(&mldsa()), 500).unwrap();
+    let r = rules_at(Some(&s), Some(&mldsa()), None, 500).unwrap();
     assert_eq!(protocol_verifier(&r, &MLDSA65_VERIFIER).unwrap().1, 99_999);
 }
 
@@ -85,15 +85,15 @@ fn verifier_gas_follows_the_entry() {
 
 #[test]
 fn min_verifier_gas_of_the_live_settings() {
-    assert_eq!(min_verifier_gas(&VERIFIERS[0], &mldsa()), 66_158);
+    assert_eq!(min_verifier_gas(&VERIFIERS[0], &mldsa(), None), 66_158);
     // 0x14's gas for the 7,251-byte input (112,000 + 42) plus the key's hash (30 + 6 * 81).
-    assert_eq!(min_verifier_gas(&VERIFIERS[1], &mldsa()), 112_558);
+    assert_eq!(min_verifier_gas(&VERIFIERS[1], &mldsa(), None), 112_558);
     // Settings with no ML-DSA-87: 0x14 costs u64::MAX, so no gas value covers it.
     let no87 = ostia_mldsa::Settings {
         l87: None,
         ..mldsa()
     };
-    assert_eq!(min_verifier_gas(&VERIFIERS[1], &no87), u64::MAX);
+    assert_eq!(min_verifier_gas(&VERIFIERS[1], &no87, None), u64::MAX);
 }
 
 #[cfg(feature = "config")]
@@ -115,7 +115,7 @@ mod config {
             time: 10,
             ..mldsa()
         };
-        settings_from_config(v, Some(&sc(&m)))
+        settings_from_config(v, Some(&sc(&m)), None)
     }
 
     #[test]
@@ -127,7 +127,7 @@ mod config {
             RuleEntry {
                 rev: 1,
                 time: 1000,
-                gas: [Some(66_200), Some(112_600)]
+                gas: [Some(66_200), Some(112_600), None]
             }
         );
     }
@@ -137,7 +137,7 @@ mod config {
         assert_eq!(read(&json!({})), Ok(None));
         assert_eq!(read(&json!({"ostiaMlDsa": {}})), Ok(None));
         // Without the ML-DSA settings an absent field is still fine.
-        assert_eq!(settings_from_config(&json!({}), None), Ok(None));
+        assert_eq!(settings_from_config(&json!({}), None, None), Ok(None));
     }
 
     #[test]
@@ -193,7 +193,7 @@ mod config {
     #[test]
     fn needs_the_mldsa_settings_and_their_time() {
         assert_eq!(
-            settings_from_config(&good(), None),
+            settings_from_config(&good(), None, None),
             Err(ConfigError::NeedsMlDsa)
         );
         let late = ostia_mldsa::Settings {
@@ -201,14 +201,14 @@ mod config {
             ..mldsa()
         };
         assert_eq!(
-            settings_from_config(&good(), Some(&sc(&late))),
+            settings_from_config(&good(), Some(&sc(&late)), None),
             Err(ConfigError::PrecompileNotServed(MLDSA65_VERIFIER))
         );
         let exact = ostia_mldsa::Settings {
             time: 1000,
             ..mldsa()
         };
-        assert!(settings_from_config(&good(), Some(&sc(&exact))).is_ok());
+        assert!(settings_from_config(&good(), Some(&sc(&exact)), None).is_ok());
     }
 
     #[test]
@@ -219,7 +219,7 @@ mod config {
             ..mldsa()
         };
         assert_eq!(
-            settings_from_config(&good(), Some(&sc(&no87))),
+            settings_from_config(&good(), Some(&sc(&no87)), None),
             Err(ConfigError::NeedsMlDsa)
         );
         let at = |time87| ostia_mldsa::Settings {
@@ -230,17 +230,17 @@ mod config {
             ..mldsa()
         };
         assert_eq!(
-            settings_from_config(&good(), Some(&sc(&at(1001)))),
+            settings_from_config(&good(), Some(&sc(&at(1001))), None),
             Err(ConfigError::PrecompileNotServed(MLDSA87_VERIFIER))
         );
-        assert!(settings_from_config(&good(), Some(&sc(&at(1000)))).is_ok());
+        assert!(settings_from_config(&good(), Some(&sc(&at(1000))), None).is_ok());
         // An entry that starts before `time` and one that starts before `time87` are told apart.
         let both = ostia_mldsa::Settings {
             time: 1001,
             ..at(1001)
         };
         assert_eq!(
-            settings_from_config(&good(), Some(&sc(&both))),
+            settings_from_config(&good(), Some(&sc(&both)), None),
             Err(ConfigError::PrecompileNotServed(MLDSA65_VERIFIER))
         );
     }
@@ -274,7 +274,7 @@ mod config {
             ..mldsa()
         };
         assert_eq!(
-            settings_from_config(&good(), Some(&sc(&high))),
+            settings_from_config(&good(), Some(&sc(&high)), None),
             Err(ConfigError::VerifierGasBelowCost(MLDSA87_VERIFIER))
         );
     }
@@ -320,14 +320,14 @@ mod config {
             RuleEntry {
                 rev: 2,
                 time: 1000,
-                gas: [Some(66_200), Some(112_600)]
+                gas: [Some(66_200), Some(112_600), None]
             }
         );
         // A map of one row holds that row only, whatever the order of the keys.
         let one = with_entries(vec![entry2(1000, json!({"0x7713": 70_000}))]);
         assert_eq!(
             read(&one).unwrap().unwrap().entries[0].gas,
-            [Some(70_000), None]
+            [Some(70_000), None, None]
         );
         let other = with_entries(vec![entry2(
             1000,
@@ -335,7 +335,7 @@ mod config {
         )]);
         assert_eq!(
             read(&other).unwrap().unwrap().entries[0].gas,
-            [Some(70_000), Some(120_000)]
+            [Some(70_000), Some(120_000), None]
         );
     }
 
@@ -377,7 +377,7 @@ mod config {
         assert_eq!(with(json!({})), Err(ConfigError::BadValue("verifiers")));
         // A key is a row's address as `0x` and its lower-case hex with no leading zeros: nothing else names a row.
         for key in [
-            "0x7712", "0x7715", "0x81a1", "7713", "0x07713", "0x007713", "0X7713", " 0x7713",
+            "0x7712", "0x7716", "0x81a1", "7713", "0x07713", "0x007713", "0X7713", " 0x7713",
             "0x7713 ", "0x", "0x0", "", "0x77g3",
         ] {
             assert_eq!(
@@ -474,11 +474,11 @@ mod config {
         let first_row_only = with_entries(vec![entry2(1000, json!({"0x7713": 66_200}))]);
         for field in [good(), good2(), first_row_only] {
             assert_eq!(
-                settings_from_config(&field, None),
+                settings_from_config(&field, None, None),
                 Err(ConfigError::NeedsMlDsa)
             );
             assert_eq!(
-                settings_from_config(&field, Some(&sc(&no_87))),
+                settings_from_config(&field, Some(&sc(&no_87)), None),
                 Err(ConfigError::NeedsMlDsa)
             );
         }
@@ -495,7 +495,7 @@ mod config {
             }),
             ..mldsa()
         };
-        let at = |field: &Value| settings_from_config(field, Some(&sc(&late_87)));
+        let at = |field: &Value| settings_from_config(field, Some(&sc(&late_87)), None);
         assert_eq!(
             at(&good2()),
             Err(ConfigError::PrecompileNotServed(MLDSA87_VERIFIER))
@@ -540,7 +540,7 @@ mod config {
             ..mldsa()
         };
         assert_eq!(
-            settings_from_config(&good2(), Some(&sc(&m))),
+            settings_from_config(&good2(), Some(&sc(&m)), None),
             Err(ConfigError::PrecompileNotServed(MLDSA65_VERIFIER))
         );
         // The precompile is judged before the gas: a `0x7714` before `time87` with its gas below the floor is not served.
@@ -554,7 +554,7 @@ mod config {
         };
         let cheap = with_entries(vec![entry2(1000, json!({"0x7714": 1}))]);
         assert_eq!(
-            settings_from_config(&cheap, Some(&sc(&late_87))),
+            settings_from_config(&cheap, Some(&sc(&late_87)), None),
             Err(ConfigError::PrecompileNotServed(MLDSA87_VERIFIER))
         );
         // The gas is judged in the order of the rows: a `0x7713` below its floor is named before a `0x7714` below its own.
@@ -671,7 +671,7 @@ mod config {
 
     /// What the reader of today makes of the same config, in the reference's terms: `ConfigError`'s own names, but for the three that rule set 2 renamed.
     fn now(config: &Value, mldsa: Option<&MlDsaSchedule>) -> before::Read {
-        match settings_from_config(config, mldsa) {
+        match settings_from_config(config, mldsa, None) {
             Ok(s) => Ok(s.map(|s| {
                 s.entries[..s.len]
                     .iter()
@@ -832,25 +832,139 @@ mod config {
         }
     }
 
+    // ---- rule set 2 holding `0x7715`: the SLH-DSA settings ----
+
+    fn slh(time: u64) -> ostia_slhdsa::Settings {
+        ostia_slhdsa::Settings { time, ..slhdsa() }
+    }
+
+    fn read_slh(
+        v: &Value,
+        s: Option<&ostia_slhdsa::Settings>,
+    ) -> Result<Option<Settings>, ConfigError> {
+        let m = ostia_mldsa::Settings {
+            time: 10,
+            ..mldsa()
+        };
+        settings_from_config(v, Some(&sc(&m)), s)
+    }
+
+    fn three(g: u64) -> Value {
+        with_entries(vec![entry2(
+            1000,
+            json!({"0x7713": 66_200, "0x7714": 112_600, "0x7715": g}),
+        )])
+    }
+
+    #[test]
+    fn a_rev_2_entry_may_hold_the_slh_dsa_row() {
+        let s = read_slh(&three(31_200), Some(&slh(1000))).unwrap().unwrap();
+        assert_eq!(
+            s.entries[0].gas,
+            [Some(66_200), Some(112_600), Some(31_200)]
+        );
+        // A map of that row only holds that row only.
+        let one = with_entries(vec![entry2(1000, json!({"0x7715": 31_200}))]);
+        assert_eq!(
+            read_slh(&one, Some(&slh(1000))).unwrap().unwrap().entries[0].gas,
+            [None, None, Some(31_200)]
+        );
+        // A rev-1 entry never holds it, with or without the SLH-DSA settings.
+        assert_eq!(
+            read_slh(&good(), Some(&slh(1000)))
+                .unwrap()
+                .unwrap()
+                .entries[0]
+                .gas[2],
+            None
+        );
+    }
+
+    #[test]
+    fn the_slh_dsa_gas_is_judged_against_its_floor() {
+        // 31,113 + 30 (one message word) + (30 + 6 * 1) for the keccak of the 32-byte key.
+        let at = |g: u64, s: &ostia_slhdsa::Settings| read_slh(&three(g), Some(s));
+        assert_eq!(
+            at(31_178, &slh(1000)),
+            Err(ConfigError::VerifierGasBelowCost(VERIFIERS[2].address))
+        );
+        assert!(at(31_179, &slh(1000)).is_ok());
+        assert!(at(u64::MAX, &slh(1000)).is_ok());
+        // The base of the settings counts: a higher base raises the bar.
+        let dear = ostia_slhdsa::Settings {
+            base128s: 40_000,
+            ..slh(1000)
+        };
+        assert_eq!(
+            at(31_200, &dear),
+            Err(ConfigError::VerifierGasBelowCost(VERIFIERS[2].address))
+        );
+        assert!(at(40_066, &dear).is_ok());
+        assert_eq!(
+            at(40_065, &dear),
+            Err(ConfigError::VerifierGasBelowCost(VERIFIERS[2].address))
+        );
+    }
+
+    #[test]
+    fn the_slh_dsa_row_needs_its_precompile_served_at_the_entrys_time() {
+        let not_served = Err(ConfigError::PrecompileNotServed(VERIFIERS[2].address));
+        // One second early, and no `ostiaSlhDsa` at all.
+        assert_eq!(read_slh(&three(31_200), Some(&slh(1001))), not_served);
+        assert_eq!(read_slh(&three(31_200), None), not_served);
+        assert!(read_slh(&three(31_200), Some(&slh(1000))).is_ok());
+        // The precompile is judged before the gas: a gas below the floor of a row that is not served yet is `PrecompileNotServed`.
+        assert_eq!(read_slh(&three(1), Some(&slh(1001))), not_served);
+        // The settings alone change nothing for the rows of rule set 1.
+        assert_eq!(
+            read_slh(&good(), Some(&slh(5_000))),
+            read_slh(&good(), None)
+        );
+    }
+
+    #[test]
+    fn slh_dsa_settings_without_ml_dsa_do_not_start_a_rule_set() {
+        // A rule set needs `ostiaMlDsa` with `time87` (its `Rules` carry those settings): `ostiaSlhDsa` does not stand in for it.
+        let one = with_entries(vec![entry2(1000, json!({"0x7715": 31_200}))]);
+        assert_eq!(
+            settings_from_config(&one, None, Some(&slh(0))),
+            Err(ConfigError::NeedsMlDsa)
+        );
+        let no_87 = ostia_mldsa::Settings {
+            l87: None,
+            time: 10,
+            ..mldsa()
+        };
+        assert_eq!(
+            settings_from_config(&one, Some(&sc(&no_87)), Some(&slh(0))),
+            Err(ConfigError::NeedsMlDsa)
+        );
+        // And with no rule set there is nothing to read, SLH-DSA settings or not.
+        assert_eq!(
+            settings_from_config(&json!({}), Some(&sc(&mldsa())), Some(&slh(0))),
+            Ok(None)
+        );
+    }
+
     #[test]
     fn from_a_genesis_file() {
         let g = json!({"config": {"ostiaMlDsa": {}, "ostiaFrames": [
             {"rev": 1, "time": 1000, "mldsa65Gas": 66200, "mldsa87Gas": 112600}]}});
         let m = mldsa();
-        let s = settings_from_genesis(&g.to_string(), Some(&sc(&m)))
+        let s = settings_from_genesis(&g.to_string(), Some(&sc(&m)), None)
             .unwrap()
             .unwrap();
         assert_eq!(s.entries[0].time, 1000);
         assert_eq!(
-            settings_from_genesis("{}", Some(&sc(&m))),
+            settings_from_genesis("{}", Some(&sc(&m)), None),
             Err(ConfigError::NotAConfig)
         );
         assert_eq!(
-            settings_from_genesis("nope", Some(&sc(&m))),
+            settings_from_genesis("nope", Some(&sc(&m)), None),
             Err(ConfigError::NotAConfig)
         );
         assert_eq!(
-            settings_from_genesis(r#"{"config":{}}"#, Some(&sc(&m))),
+            settings_from_genesis(r#"{"config":{}}"#, Some(&sc(&m)), None),
             Ok(None)
         );
     }

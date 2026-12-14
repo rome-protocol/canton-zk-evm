@@ -1,13 +1,15 @@
-//! The guest's EVM factory: the stock precompiles, the ML-DSA ones the chain's settings give a block's time, and, from the
-//! first frame rule set's time, frame transactions.
+//! The guest's EVM factory: the stock precompiles, the ML-DSA and SLH-DSA ones the chain's settings give a block's time, and,
+//! from the first frame rule set's time, frame transactions.
 //!
 //! canton-zk-evm change (new file; the ML-DSA part is the factory that was in `mldsa.rs`). 0x12 and 0x13 are served from the
-//! chain config's `ostiaMlDsa.time` and 0x14 from its `time87`: `ostia_mldsa::serves` decides. A rule set of `ostiaFrames`
-//! is in force from its time: `ostia_frames::rules_at` decides. With neither in the config the EVM is the stock one.
+//! chain config's `ostiaMlDsa.time` and 0x14 from its `time87`: `ostia_mldsa::serves` decides. 0x15 to 0x17 are served from
+//! `ostiaSlhDsa.time`: `ostia_slhdsa::serves` decides. A rule set of `ostiaFrames` is in force from its time:
+//! `ostia_frames::rules_at` decides. With none of them in the config the EVM is the stock one.
 
 use alloy_evm::{precompiles::PrecompilesMap, Database, EvmEnv, EvmFactory};
 use ostia_frames::MlDsaSchedule;
 use ostia_mldsa::{Settings, ADDR_MLDSA44, ADDR_MLDSA65, ADDR_MLDSA87};
+use ostia_slhdsa::{ADDR_SLHDSA128S, ADDR_SLHDSA192S, ADDR_SLHDSA256S};
 use revm::{
     context::{BlockEnv, TxEnv},
     context_interface::result::{EVMError, HaltReason},
@@ -18,24 +20,25 @@ use revm::{
 };
 
 use super::{evm::OstiaEvm, ops::OstiaCtx};
-use crate::mldsa::precompile;
+use crate::mldsa::{precompile, slhdsa_precompile};
 
 /// The guest's EVM factory.
 #[derive(Debug, Clone, Default)]
 pub struct OstiaGuestFactory {
     settings: Option<MlDsaSchedule>,
+    slhdsa: Option<ostia_slhdsa::Settings>,
     frames: Option<ostia_frames::Settings>,
 }
 
 impl OstiaGuestFactory {
     /// With the chain's ML-DSA settings, and no frame rule set.
     pub fn new(settings: Option<Settings>) -> Self {
-        Self::from_schedule(settings.map(MlDsaSchedule::single))
+        Self::from_schedule(settings.map(MlDsaSchedule::single), None)
     }
 
-    /// With the chain's ML-DSA price schedule (`ostiaMlDsa` with its price list), and no frame rule set. Each block is priced by the entry of its time.
-    pub fn from_schedule(settings: Option<MlDsaSchedule>) -> Self {
-        Self { settings, frames: None }
+    /// With the chain's ML-DSA price schedule (`ostiaMlDsa` with its price list) and its SLH-DSA settings (`ostiaSlhDsa`), and no frame rule set. Each block is priced by the entry of its time.
+    pub fn from_schedule(settings: Option<MlDsaSchedule>, slhdsa: Option<ostia_slhdsa::Settings>) -> Self {
+        Self { settings, slhdsa, frames: None }
     }
 
     /// With the chain's `ostiaFrames`.
@@ -56,7 +59,14 @@ impl OstiaGuestFactory {
                 .map(|addr| precompile(addr, s));
             precompiles.extend_precompiles(served);
         }
-        let frames = ostia_frames::rules_at(self.frames.as_ref(), settings.as_ref(), time);
+        if let Some(s) = self.slhdsa {
+            let served = [ADDR_SLHDSA128S, ADDR_SLHDSA192S, ADDR_SLHDSA256S]
+                .into_iter()
+                .filter(|addr| ostia_slhdsa::serves(*addr, Some(&s), time))
+                .map(|addr| slhdsa_precompile(addr, s));
+            precompiles.extend_precompiles(served);
+        }
+        let frames = ostia_frames::rules_at(self.frames.as_ref(), settings.as_ref(), self.slhdsa.as_ref(), time);
         OstiaEvm::new(db, env, inspector, inspect, precompiles, frames)
     }
 }

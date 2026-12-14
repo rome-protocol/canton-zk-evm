@@ -134,9 +134,9 @@ fn schedule_for(p: &Prices) -> ostia_frames::MlDsaSchedule {
 
 /// The factory of the node's block executor for these prices.
 fn factory_for(p: &Prices) -> FrameEvmFactory {
-    let mut entries = [ostia_frames::RuleEntry { rev: 0, time: 0, gas: [None; 2] }; ostia_frames::MAX_RULE_SETS];
-    entries[0] = ostia_frames::RuleEntry { rev: 1, time: T_FRAMES, gas: [Some(p.mldsa65_gas), Some(p.mldsa87_gas)] };
-    FrameEvmFactory::from_schedule(Some(schedule_for(p))).with_frames(Some(ostia_frames::Settings { len: 1, entries }))
+    let mut entries = [ostia_frames::RuleEntry { rev: 0, time: 0, gas: [None; 3] }; ostia_frames::MAX_RULE_SETS];
+    entries[0] = ostia_frames::RuleEntry { rev: 1, time: T_FRAMES, gas: [Some(p.mldsa65_gas), Some(p.mldsa87_gas), None] };
+    FrameEvmFactory::from_schedule(Some(schedule_for(p)), None).with_frames(Some(ostia_frames::Settings { len: 1, entries }))
 }
 
 // ---- levels, keys, accounts ----
@@ -1101,8 +1101,8 @@ fn the_config_the_driver_writes_is_one_the_reader_of_the_node_and_the_guest_take
         let p = if file.is_some() { parse_prices(RELEASE_PRICES, DEFAULT_GAS_LIMIT) } else { parse_prices(DEFAULT_PRICES, DEFAULT_GAS_LIMIT) };
         let config = driver_config(file, &p);
         let schedule = ostia_frames::mldsa_schedule_from_config(&config).expect("the schedule is valid").expect("ostiaMlDsa");
-        let rules = ostia_frames::settings_from_config(&config, Some(&schedule)).expect("the reader takes the rule sets").expect("ostiaFrames");
-        assert_eq!((rules.len, rules.entries[0].time, rules.entries[0].gas), (1, T_FRAMES, [Some(p.mldsa65_gas), Some(p.mldsa87_gas)]));
+        let rules = ostia_frames::settings_from_config(&config, Some(&schedule), None).expect("the reader takes the rule sets").expect("ostiaFrames");
+        assert_eq!((rules.len, rules.entries[0].time, rules.entries[0].gas), (1, T_FRAMES, [Some(p.mldsa65_gas), Some(p.mldsa87_gas), None]));
         // The schedule the corpus's executor runs on is the reader's, at every time that matters.
         let mine = schedule_for(&p);
         for t in [0, T_MLDSA, T_87 - 1, T_87, T_FRAMES - 1, T_FRAMES, T_FRAMES + 1_000, u64::MAX] {
@@ -1122,7 +1122,7 @@ fn the_release_verifier_gas_under_a_flat_config_is_what_the_reader_refused() {
     g["mldsa87Gas"] = json!(release.mldsa87_gas);
     let schedule = ostia_frames::mldsa_schedule_from_config(&config).unwrap().unwrap();
     assert!(schedule.prices().is_empty());
-    assert_eq!(ostia_frames::settings_from_config(&config, Some(&schedule)).err(), Some(ostia_frames::ConfigError::VerifierGasBelowCost(ostia_frames::MLDSA65_VERIFIER)));
+    assert_eq!(ostia_frames::settings_from_config(&config, Some(&schedule), None).err(), Some(ostia_frames::ConfigError::VerifierGasBelowCost(ostia_frames::MLDSA65_VERIFIER)));
 }
 
 #[test]

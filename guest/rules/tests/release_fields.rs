@@ -84,8 +84,8 @@ fn the_guest_reads_the_release_the_tool_writes() {
     let rule = rules.entries[0];
     assert_eq!((rule.rev, rule.time), (1, T));
     // the verifiers' gas is at least what each verifier costs under the prices in force from T (the reader refuses less; this is the same function, read directly)
-    assert!(rule.gas[0].unwrap() >= min_verifier_gas(&VERIFIERS[0], &schedule.at(T)));
-    assert!(rule.gas[1].unwrap() >= min_verifier_gas(&VERIFIERS[1], &schedule.at(T)));
+    assert!(rule.gas[0].unwrap() >= min_verifier_gas(&VERIFIERS[0], &schedule.at(T), None));
+    assert!(rule.gas[1].unwrap() >= min_verifier_gas(&VERIFIERS[1], &schedule.at(T), None));
 }
 
 #[test]
@@ -107,7 +107,7 @@ fn what_the_tool_writes_is_the_merged_release_in_the_readers_types() {
     };
     assert_eq!(schedule.prices(), [want]);
     let f = &frames["settings"];
-    assert_eq!(rules.entries[0].gas, [f["mldsa65Gas"].as_u64(), f["mldsa87Gas"].as_u64()]);
+    assert_eq!(rules.entries[0].gas, [f["mldsa65Gas"].as_u64(), f["mldsa87Gas"].as_u64(), None]);
 }
 
 #[test]

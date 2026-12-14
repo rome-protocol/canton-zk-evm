@@ -2,10 +2,10 @@ name: frames
 
 on:
   pull_request:
-    paths: ["guest/frames/**", "guest/frames-proved/**", "guest/mldsa/**", ".github/workflows/frames.yml", "rust-toolchain.toml"]
+    paths: ["guest/frames/**", "guest/frames-proved/**", "guest/mldsa/**", "guest/slhdsa/**", ".github/workflows/frames.yml", "rust-toolchain.toml"]
   push:
     branches: [main]
-    paths: ["guest/frames/**", "guest/frames-proved/**", "guest/mldsa/**", ".github/workflows/frames.yml", "rust-toolchain.toml"]
+    paths: ["guest/frames/**", "guest/frames-proved/**", "guest/mldsa/**", "guest/slhdsa/**", ".github/workflows/frames.yml", "rust-toolchain.toml"]
 
 permissions:
   contents: read
@@ -84,6 +84,10 @@ jobs:
         run: |
           cargo run --locked --release --features vectors --bin frames-vectors -- claims87 > "$RUNNER_TEMP/claims87.json"
           cmp "$RUNNER_TEMP/claims87.json" vectors/claims87.json
+      - name: Make vectors/claims-slh128s.json again and compare
+        run: |
+          cargo run --locked --release --features vectors --bin frames-vectors -- claims-slh128s > "$RUNNER_TEMP/claims-slh128s.json"
+          cmp "$RUNNER_TEMP/claims-slh128s.json" vectors/claims-slh128s.json
       - name: Make vectors/verifiers.json again and compare
         run: |
           cargo run --locked --release --features vectors --bin frames-vectors -- verifiers > "$RUNNER_TEMP/verifiers.json"
@@ -93,12 +97,13 @@ jobs:
           want=$(sed -n 's/^| `vectors\/eip8141-transaction-hash-vectors.json` .* SHA-256 `\([0-9a-f]\{64\}\)`.*/\1/p' README.md)
           have=$(sha256sum vectors/eip8141-transaction-hash-vectors.json | cut -d' ' -f1)
           [ -n "$want" ] && [ "$want" = "$have" ] || { echo "README hash '$want', file '$have'"; exit 1; }
-      - name: Every direct dependency is pinned to one exact version, serde_json to its range, and the ML-DSA crate comes in with no features
+      - name: Every direct dependency is pinned to one exact version, serde_json to its range, and the precompile crates come in with no features
         run: |
-          grep -cE '^(sha3|libcrux-ml-dsa) *= *\{ *version = "=' Cargo.toml
-          if grep -E '^(sha3|libcrux-ml-dsa) *=' Cargo.toml | grep -v 'version = "='; then exit 1; fi
+          grep -cE '^(sha3|libcrux-ml-dsa|slh-dsa) *= *\{ *version = "=' Cargo.toml
+          if grep -E '^(sha3|libcrux-ml-dsa|slh-dsa) *=' Cargo.toml | grep -v 'version = "='; then exit 1; fi
           [ "$(grep -cE '^serde_json *= *\{ *version = ">=1\.0\.154, <2"' Cargo.toml)" = 2 ]
           grep -qE '^ostia-mldsa *= *\{ *path = "\.\./mldsa", default-features = false *\}' Cargo.toml
+          grep -qE '^ostia-slhdsa *= *\{ *path = "\.\./slhdsa", default-features = false *\}' Cargo.toml
           grep -qE '^ostia-frames-proved *= *\{ *path = "\.\./frames-proved" *\}' Cargo.toml
       - name: The crate builds against the same libcrux and sha3 as the ML-DSA crate
         run: |

@@ -277,7 +277,7 @@ impl<Client, Evm> OstiaValidator<Client, Evm> {
         price_bump: u128,
         verdicts: usize,
     ) -> Self {
-        let factory = FrameEvmFactory::from_schedule(settings.mldsa).with_frames(settings.frames);
+        let factory = FrameEvmFactory::from_schedule(settings.mldsa, settings.slhdsa).with_frames(settings.frames);
         Self { stock, settings, max_tx_input_bytes, policy, price_bump, factory, book: Arc::default(), verdicts: Verdicts::new(verdicts) }
     }
 

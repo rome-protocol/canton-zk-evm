@@ -107,16 +107,29 @@ pub fn mldsa_schedule(config: &ChainConfig) -> Result<Option<ostia_frames::MlDsa
         .map_err(|e| format!("the chain config's ostiaMlDsa is not valid: {e:?}"))
 }
 
+/// The settings in `config`'s `ostiaSlhDsa` field, read by the SLH-DSA crate's own parser (the node's too): `Ok(None)` if the field is absent (`0x15` to `0x17`
+/// never exist), an error if it is not valid.
+pub fn slhdsa_settings(config: &ChainConfig) -> Result<Option<ostia_slhdsa::Settings>, String> {
+    let Some(value) = config.extra_fields.get("ostiaSlhDsa") else {
+        return Ok(None);
+    };
+    let mut wrapped = serde_json::Map::new();
+    wrapped.insert("ostiaSlhDsa".to_string(), value.clone());
+    ostia_slhdsa::settings_from_config(&Value::Object(wrapped))
+        .map_err(|e| format!("the chain config's ostiaSlhDsa is not valid: {e:?}"))
+}
+
 /// The rule sets in `config`'s `ostiaFrames` field, read by the core crate's own parser (the node's too) against the config's `ostiaMlDsa`
-/// settings: `Ok(None)` if the field is absent (a type `0x06` transaction is then invalid in every block), an error if it is not valid.
+/// and `ostiaSlhDsa` settings: `Ok(None)` if the field is absent (a type `0x06` transaction is then invalid in every block), an error if it is not valid.
 pub fn frames_settings(config: &ChainConfig) -> Result<Option<ostia_frames::Settings>, String> {
     let mldsa = mldsa_schedule(config)?;
+    let slhdsa = slhdsa_settings(config)?;
     // Called with the field absent too: a price list in `ostiaMlDsa` needs a rule set, and the parser says so.
     let mut wrapped = serde_json::Map::new();
     if let Some(value) = config.extra_fields.get("ostiaFrames") {
         wrapped.insert("ostiaFrames".to_string(), value.clone());
     }
-    ostia_frames::settings_from_config(&Value::Object(wrapped), mldsa.as_ref())
+    ostia_frames::settings_from_config(&Value::Object(wrapped), mldsa.as_ref(), slhdsa.as_ref())
         .map_err(|e| format!("the chain config's ostiaFrames is not valid: {e:?}"))
 }
 

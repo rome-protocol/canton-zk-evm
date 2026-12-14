@@ -73,8 +73,8 @@ fn the_node_reads_the_release_the_tool_writes() {
     assert_eq!(rules.len, 1);
     let rule = rules.entries[0];
     assert_eq!((rule.rev, rule.time), (1, T));
-    assert!(rule.gas[0].unwrap() >= ostia_frames::min_verifier_gas(&ostia_frames::VERIFIERS[0], &schedule.at(T)));
-    assert!(rule.gas[1].unwrap() >= ostia_frames::min_verifier_gas(&ostia_frames::VERIFIERS[1], &schedule.at(T)));
+    assert!(rule.gas[0].unwrap() >= ostia_frames::min_verifier_gas(&ostia_frames::VERIFIERS[0], &schedule.at(T), None));
+    assert!(rule.gas[1].unwrap() >= ostia_frames::min_verifier_gas(&ostia_frames::VERIFIERS[1], &schedule.at(T), None));
 }
 
 #[test]
@@ -91,7 +91,7 @@ fn the_node_gives_the_same_schedule_and_rules_as_the_vector_files_of_the_release
     );
     let f = &frames["settings"];
     let rule = settings.frames.unwrap().entries[0];
-    assert_eq!(rule.gas, [f["mldsa65Gas"].as_u64(), f["mldsa87Gas"].as_u64()]);
+    assert_eq!(rule.gas, [f["mldsa65Gas"].as_u64(), f["mldsa87Gas"].as_u64(), None]);
 }
 
 #[test]

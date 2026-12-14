@@ -2,6 +2,7 @@
 *
 !node
 !guest/mldsa
+!guest/slhdsa
 !guest/frames
 !guest/frames-proved
 !tests/frames/conformance
@@ -17,5 +18,6 @@
 !explorer/test/fixtures/frames/node-rpc-block.json
 node/target
 guest/mldsa/target
+guest/slhdsa/target
 guest/frames/target
 guest/frames-proved/target

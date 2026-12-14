@@ -183,7 +183,7 @@ fn gasprice_with_a_max_fee_that_covers_part_of_the_tip_rounds_down() {
 fn core_max_gas(t: &Tx) -> u64 {
     let raw = t.encode();
     let d = ostia_frames::decode(&raw).unwrap();
-    ostia_frames::anchors(&d, &ostia_frames::Rules { entry: frame_settings().entries[0], mldsa: mldsa_settings() }).unwrap().max_gas
+    ostia_frames::anchors(&d, &ostia_frames::Rules { entry: frame_settings().entries[0], mldsa: mldsa_settings(), slhdsa: None }).unwrap().max_gas
 }
 
 // ---- AR10: atomic batches ----

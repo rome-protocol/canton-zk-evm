@@ -42,15 +42,21 @@ pub enum ConfigError {
 pub fn settings_from_genesis(
     genesis_json: &str,
     mldsa: Option<&MlDsaSchedule>,
+    slhdsa: Option<&ostia_slhdsa::Settings>,
 ) -> Result<Option<Settings>, ConfigError> {
     let genesis: Value = serde_json::from_str(genesis_json).map_err(|_| ConfigError::NotAConfig)?;
-    settings_from_config(genesis.get("config").ok_or(ConfigError::NotAConfig)?, mldsa)
+    settings_from_config(
+        genesis.get("config").ok_or(ConfigError::NotAConfig)?,
+        mldsa,
+        slhdsa,
+    )
 }
 
 /// The rule sets in a chain config object: `Ok(None)` when it has no `ostiaFrames`.
 pub fn settings_from_config(
     config: &Value,
     mldsa: Option<&MlDsaSchedule>,
+    slhdsa: Option<&ostia_slhdsa::Settings>,
 ) -> Result<Option<Settings>, ConfigError> {
     let Some(list) = config.as_object().ok_or(ConfigError::NotAConfig)?.get(KEY) else {
         // The price list of `ostiaMlDsa` changes the prices at the time of rule set 1: without a rule set there is no such time.
@@ -102,7 +108,9 @@ pub fn settings_from_config(
         let l87 = sched.base().l87.ok_or(ConfigError::NeedsMlDsa)?;
         let s_start = sched.at(time);
         for (i, row) in VERIFIERS.iter().enumerate() {
-            if gas[i].is_some() && !precompile_served(row.scheme.precompile, Some(&s_start), time) {
+            if gas[i].is_some()
+                && !precompile_served(row.scheme.precompile, Some(&s_start), slhdsa, time)
+            {
                 return Err(ConfigError::PrecompileNotServed(row.address));
             }
         }
@@ -126,7 +134,7 @@ pub fn settings_from_config(
             .filter(|t| *t > time && next.is_none_or(|n| *t < n));
         loop {
             for (i, row) in VERIFIERS.iter().enumerate() {
-                if gas[i].is_some_and(|g| g < min_verifier_gas(row, &s_at)) {
+                if gas[i].is_some_and(|g| g < min_verifier_gas(row, &s_at, slhdsa)) {
                     return Err(ConfigError::VerifierGasBelowCost(row.address));
                 }
             }

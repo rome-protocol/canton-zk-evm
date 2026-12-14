@@ -136,10 +136,26 @@ fn account_rlp(t: &TrieAccount) -> Vec<u8> {
 /// repository does not run.
 pub fn frames_time(network: &str) -> Option<u64> {
     match network {
-        "Ostia" => Some(0),
+        "Ostia" | "OstiaRuleSet2AtTime30k" => Some(0),
         "OsakaToOstiaAtTime15k" => Some(15_000),
         _ => None,
     }
+}
+
+/// The time of rule set 2 (the SLH-DSA precompiles at `0x15` to `0x17` and the verifier at `0x7715`) for a fork name that has one: the network `OstiaRuleSet2AtTime30k` is rule set 1 and the
+/// ML-DSA release prices from time 0 and rule set 2 from 30,000.
+pub fn rule_set_2_time(network: &str) -> Option<u64> {
+    match network {
+        "OstiaRuleSet2AtTime30k" => Some(30_000),
+        _ => None,
+    }
+}
+
+/// The head of `guest/frames/vectors/claims-slh128s.json`: the SLH-DSA figures and the verifiers' gas that rule set 2 of the fixture network has. The vector tool writes them, so the
+/// harnesses read them and never restate them.
+pub fn rule_set_2_head() -> Value {
+    let doc: Value = serde_json::from_str(include_str!("../../../guest/frames/vectors/claims-slh128s.json")).expect("the vector file is JSON");
+    doc["settings"].clone()
 }
 
 /// The environment of a state test.

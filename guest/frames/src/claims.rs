@@ -5,7 +5,7 @@
 use crate::rules::Rules;
 use crate::tx::{Address, Frame, FrameTx, Mode};
 use crate::u256::Word;
-use crate::{Keccak, MAX_FRAMES, MLDSA65_VERIFIER, MLDSA87_VERIFIER, WARM_ACCESS_GAS};
+use crate::{addr16, Keccak, MAX_FRAMES, MLDSA65_VERIFIER, MLDSA87_VERIFIER, WARM_ACCESS_GAS};
 use ostia_frames_proved::verifier::{self, word_at, Crypto};
 
 pub use ostia_frames_proved::verifier::Scheme;
@@ -90,7 +90,11 @@ pub struct VerifierRow {
 }
 
 const fn row(address: Address, precompile: u8) -> VerifierRow {
-    let (key_len, sig_len) = match ostia_mldsa::sizes(precompile) {
+    let sizes = match precompile {
+        0x12..=0x14 => ostia_mldsa::sizes(precompile),
+        _ => ostia_slhdsa::sizes(precompile),
+    };
+    let (key_len, sig_len) = match sizes {
         Some(sizes) => sizes,
         None => panic!("a verifier's precompile has sizes"),
     };
@@ -105,7 +109,11 @@ const fn row(address: Address, precompile: u8) -> VerifierRow {
 }
 
 /// The protocol verifiers, in strictly increasing order of address. Code, never config: a rule set holds the gas of the rows it has in force.
-pub const VERIFIERS: [VerifierRow; 2] = [row(MLDSA65_VERIFIER, 0x13), row(MLDSA87_VERIFIER, 0x14)];
+pub const VERIFIERS: [VerifierRow; 3] = [
+    row(MLDSA65_VERIFIER, 0x13),
+    row(MLDSA87_VERIFIER, 0x14),
+    row(addr16(0x7715), 0x15),
+];
 
 const _: () = {
     let mut i = 1;
@@ -131,7 +139,7 @@ const RUN_INPUT_MAX: usize = {
     max
 };
 
-/// The row at `target` and its configured gas, when the rule set in force holds it: `0x7713` and `0x7714` under rule set 1.
+/// The row at `target` and its configured gas, when the rule set in force holds it: `0x7713` and `0x7714` under rule set 1, and `0x7715` under a rule set 2 that lists it.
 pub fn protocol_verifier(rules: &Rules, target: &Address) -> Option<(VerifierRow, u64)> {
     for (i, row) in VERIFIERS.iter().enumerate() {
         if row.address == *target {
@@ -141,29 +149,49 @@ pub fn protocol_verifier(rules: &Rules, target: &Address) -> Option<(VerifierRow
     None
 }
 
-/// Whether the precompile exists at block time `t`. This and the two functions below are the one place that maps a precompile's byte to its crate.
+/// Whether the precompile exists at block time `t`. This, the two functions below and `row` are the one place that maps a precompile's byte to its crate.
 #[cfg(feature = "config")]
-pub(crate) fn precompile_served(p: u8, m: Option<&ostia_mldsa::Settings>, t: u64) -> bool {
+pub(crate) fn precompile_served(
+    p: u8,
+    m: Option<&ostia_mldsa::Settings>,
+    s: Option<&ostia_slhdsa::Settings>,
+    t: u64,
+) -> bool {
     match p {
         0x12..=0x14 => ostia_mldsa::serves(p, m, t),
+        0x15..=0x17 => ostia_slhdsa::serves(p, s, t),
         _ => false,
     }
 }
 
-/// The gas of the precompile for an input of `input_len` bytes; `u64::MAX` for a byte that is no precompile.
-pub(crate) fn precompile_gas(p: u8, m: &ostia_mldsa::Settings, input_len: usize) -> u64 {
+/// The gas of the precompile for an input of `input_len` bytes; `u64::MAX` for a byte that is no precompile, or for an SLH-DSA one with no settings.
+pub(crate) fn precompile_gas(
+    p: u8,
+    m: &ostia_mldsa::Settings,
+    s: Option<&ostia_slhdsa::Settings>,
+    input_len: usize,
+) -> u64 {
     match p {
         0x12..=0x14 => ostia_mldsa::gas(p, m, input_len),
+        0x15..=0x17 => s.map_or(u64::MAX, |s| ostia_slhdsa::gas(p, s, input_len)),
         _ => u64::MAX,
     }
 }
 
 /// Whether the precompile, run with no gas limit, answers 1 on `input`.
-pub(crate) fn precompile_accepts(p: u8, m: &ostia_mldsa::Settings, input: &[u8]) -> bool {
+pub(crate) fn precompile_accepts(
+    p: u8,
+    m: &ostia_mldsa::Settings,
+    s: Option<&ostia_slhdsa::Settings>,
+    input: &[u8],
+) -> bool {
     match p {
         0x12..=0x14 => {
             matches!(ostia_mldsa::run(p, m, input, u64::MAX), Ok((_, out)) if out[31] == 1)
         }
+        0x15..=0x17 => s.is_some_and(
+            |s| matches!(ostia_slhdsa::run(p, s, input, u64::MAX), Ok((_, out)) if out[31] == 1),
+        ),
         _ => false,
     }
 }
@@ -185,7 +213,12 @@ impl Crypto for Env<'_> {
         input[..pk.len()].copy_from_slice(pk);
         input[pk.len()..n].copy_from_slice(sig);
         input[n..n + 32].copy_from_slice(msg);
-        precompile_accepts(precompile, &self.rules.mldsa, &input[..n + 32])
+        precompile_accepts(
+            precompile,
+            &self.rules.mldsa,
+            self.rules.slhdsa.as_ref(),
+            &input[..n + 32],
+        )
     }
 }
 

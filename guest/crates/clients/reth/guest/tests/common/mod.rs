@@ -42,8 +42,8 @@ pub fn mldsa_settings() -> ostia_mldsa::Settings {
 }
 
 pub fn frame_settings() -> Settings {
-    let entry = RuleEntry { rev: 1, time: T, gas: [Some(66_200), Some(112_600)] };
-    let blank = RuleEntry { rev: 0, time: 0, gas: [None; 2] };
+    let entry = RuleEntry { rev: 1, time: T, gas: [Some(66_200), Some(112_600), None] };
+    let blank = RuleEntry { rev: 0, time: 0, gas: [None; 3] };
     Settings { len: 1, entries: [entry, blank, blank, blank] }
 }
 
@@ -53,8 +53,8 @@ pub fn factory() -> OstiaGuestFactory {
 
 /// A rule set 2 that holds `0x7713` only, from `T`.
 pub fn factory_without_87() -> OstiaGuestFactory {
-    let entry = RuleEntry { rev: 2, time: T, gas: [Some(66_200), None] };
-    let blank = RuleEntry { rev: 0, time: 0, gas: [None; 2] };
+    let entry = RuleEntry { rev: 2, time: T, gas: [Some(66_200), None, None] };
+    let blank = RuleEntry { rev: 0, time: 0, gas: [None; 3] };
     OstiaGuestFactory::new(Some(mldsa_settings())).with_frames(Some(Settings { len: 1, entries: [entry, blank, blank, blank] }))
 }
 

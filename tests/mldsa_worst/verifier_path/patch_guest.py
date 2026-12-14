@@ -22,8 +22,9 @@ s = swap(s, '        _ => panic!("input kind"),',
             let (after, g65, g87, b44, b65, b87, pw) = (r.u64(), r.u64(), r.u64(), r.u64(), r.u64(), r.u64(), r.u64());
             let data = r.blob();
             let rules = Rules {
-                entry: RuleEntry { rev: 1, time: 0, gas: [Some(g65), Some(g87)] },
+                entry: RuleEntry { rev: 1, time: 0, gas: [Some(g65), Some(g87), None] },
                 mldsa: Settings { time: 0, base44: b44, base65: b65, per_word: pw, l87: Some(Level87 { time87: 0, base87: b87 }) },
+                slhdsa: None,
             };
             let target = if level == 65 { MLDSA65_VERIFIER } else { MLDSA87_VERIFIER };
             let mut ok = 0u32;

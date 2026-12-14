@@ -50,7 +50,7 @@ pub(crate) fn verify(settings: &FrameSettings, host: &mut Evm<'_, OstiaTypes>, t
     // active precompile) halts the verifier as a call to any other account does. The verifier's own code is the message's, so it is not read from here.
     let mut db = InMemoryDB::default();
     db.insert_account_info(&PURE_CONTEXT_ADDRESS, AccountInfo { code: Some(Bytecode::new_legacy(Bytes::from_static(&[super::PURE_TRAP_OPCODE]))), nonce: 1, ..Default::default() });
-    let mut pure = Evm::<OstiaTypes>::new_with_execution_config(config, spec, block, TxRegistry::new(), db, pure_precompiles(spec, settings.mldsa, time));
+    let mut pure = Evm::<OstiaTypes>::new_with_execution_config(config, spec, block, TxRegistry::new(), db, pure_precompiles(spec, settings.mldsa, settings.slhdsa, time));
     // The frame's own access sets hold the active precompiles from the start (AR2), as a transaction's do.
     pure.warm_precompiles();
     let mut message = Message::<OstiaTypes> {

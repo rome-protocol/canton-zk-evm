@@ -19,6 +19,10 @@ fn claims87() -> Value {
     serde_json::from_str(include_str!("../vectors/claims87.json")).unwrap()
 }
 
+fn claims_slh128s() -> Value {
+    serde_json::from_str(include_str!("../vectors/claims-slh128s.json")).unwrap()
+}
+
 fn bytes(v: &Value) -> Vec<u8> {
     unhex(v.as_str().unwrap())
 }
@@ -36,6 +40,7 @@ fn rules_of(doc: &Value) -> Rules {
             gas: [
                 Some(s["mldsa65Gas"].as_u64().unwrap()),
                 Some(s["mldsa87Gas"].as_u64().unwrap()),
+                None,
             ],
         },
         mldsa: ostia_mldsa::Settings {
@@ -48,6 +53,29 @@ fn rules_of(doc: &Value) -> Rules {
                 base87: s["base87"].as_u64().unwrap(),
             }),
         },
+        slhdsa: None,
+    }
+}
+
+/// The rules `claims-slh128s.json` was made for: rule set 2 holding all three rows, with the ML-DSA prices, the SLH-DSA figures and the verifiers' gas of its head.
+fn slh_rules_of(doc: &Value) -> Rules {
+    let s = &doc["settings"];
+    let slh = |k: &str| s["ostiaSlhDsa"][k].as_u64().unwrap();
+    let gas = |k: &str| Some(s["verifiers"][k].as_u64().unwrap());
+    Rules {
+        entry: RuleEntry {
+            rev: 2,
+            time: slh("time"),
+            gas: [gas("0x7713"), gas("0x7714"), gas("0x7715")],
+        },
+        slhdsa: Some(ostia_slhdsa::Settings {
+            time: slh("time"),
+            base128s: slh("base128s"),
+            base192s: slh("base192s"),
+            base256s: slh("base256s"),
+            per_word: slh("perWord"),
+        }),
+        ..rules_of(&serde_json::json!({ "settings": s["mldsa"] }))
     }
 }
 
@@ -476,6 +504,57 @@ fn claim87_cases() {
 }
 
 #[test]
+fn claim_slh128s_cases() {
+    let doc = claims_slh128s();
+    let r = slh_rules_of(&doc);
+    // The key's seed is 48 bytes: SK.seed, SK.prf and PK.seed of 16 bytes each.
+    assert_eq!(bytes(&doc["seed"]).len(), 48);
+    let g = r.entry.gas[2].unwrap();
+    assert!(g >= min_verifier_gas(&VERIFIERS[2], &r.mldsa, r.slhdsa.as_ref()));
+    let cases = doc["claims"].as_array().unwrap();
+    assert!(cases.len() >= 15);
+    let mut held = 0;
+    for c in cases {
+        let raw = bytes(&c["tx"]);
+        let tx = decode(&raw).unwrap();
+        let sig = sig_hash(&tx, keccak).unwrap();
+        assert_eq!(sig, word(c["sigHash"].as_str().unwrap()), "{}", name(c));
+        let want = match c["expect"].as_str().unwrap() {
+            "Holds" => ProofEval::Holds,
+            "Fails" => ProofEval::Fails,
+            _ => ProofEval::ContractVerifier,
+        };
+        assert_eq!(
+            eval_proof_frame(&r, &tx, 0, &sig, keccak),
+            want,
+            "{}",
+            name(c)
+        );
+        if tx.resolved_target(0) == VERIFIERS[2].address {
+            // Under a rule set that does not hold `0x7715` the same frame is the adapter's: a contract verifier.
+            let mut without = r;
+            without.entry.gas[2] = None;
+            assert_eq!(
+                eval_proof_frame(&without, &tx, 0, &sig, keccak),
+                ProofEval::ContractVerifier,
+                "{}",
+                name(c)
+            );
+        }
+        if want == ProofEval::Holds {
+            // `verify_claim` is the same check on `key || msg || proof`, with the frame's gas after the entry access.
+            let (key, msg, proof) = resolve_claim(&tx.frames()[0], &sig);
+            let input = [key.as_slice(), msg.as_slice(), proof].concat();
+            let to = VERIFIERS[2].address;
+            assert!(verify_claim(&r, &to, &input, g, keccak), "{}", name(c));
+            assert!(!verify_claim(&r, &to, &input, g - 1, keccak), "{}", name(c));
+        }
+        held += usize::from(want == ProofEval::Holds);
+    }
+    assert!(held >= 3);
+}
+
+#[test]
 fn receipt_cases() {
     let doc = frames();
     for c in doc["receipts"].as_array().unwrap() {
@@ -536,7 +615,7 @@ fn activation_cases() {
             let t = at[0].as_u64().unwrap();
             let want = at[1].as_u64().map(|v| v as u32);
             assert_eq!(
-                rules_at(Some(&s), Some(&m), t).map(|r| r.entry.rev),
+                rules_at(Some(&s), Some(&m), None, t).map(|r| r.entry.rev),
                 want,
                 "{} at {t}",
                 name(c)

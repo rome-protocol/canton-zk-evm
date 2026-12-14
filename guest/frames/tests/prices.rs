@@ -349,7 +349,7 @@ mod config {
         if let Some(f) = frames {
             c["ostiaFrames"] = f;
         }
-        settings_from_config(&c, Some(&m))
+        settings_from_config(&c, Some(&m), None)
     }
 
     type Settings_ = ostia_frames::Settings;

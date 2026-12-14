@@ -331,8 +331,8 @@ grep -qE '^COPY node/tests (\./)?tests/?$' <<<"$test_stage" || fail "the test st
 grep -q 'Running tests/' <<<"$test_stage" || fail "the test stage of node/Dockerfile does not require every integration test binary to have run"
 grep -q 'pipefail' <<<"$test_stage" || fail "the test stage of node/Dockerfile does not fail when cargo test fails (no pipefail)"
 # Every file outside node/ that the node's tests read is in the test stage's context (node/Dockerfile.dockerignore) and copied into the stage, and a change to it runs the node's tests (the paths of
-# node.yml): the include_str!("../../...") files, the driver's `config` command the corpus test runs, and what the driver imports. The core crates guest/mldsa and guest/frames are copied whole.
-need="tests/frames/differential/diff.py builder/precheck.py $(grep -ho 'include_str!("\.\./\.\./[^"]*")' "$ROOT"/node/tests/*.rs | sed -E 's|include_str!\("\.\./\.\./(.*)"\)|\1|' | grep -vE '^guest/(mldsa|frames)/' | sort -u | tr '\n' ' ')"
+# node.yml): the include_str!("../../...") files, the driver's `config` command the corpus test runs, and what the driver imports. The core crates guest/mldsa, guest/slhdsa and guest/frames are copied whole.
+need="tests/frames/differential/diff.py builder/precheck.py $(grep -ho 'include_str!("\.\./\.\./[^"]*")' "$ROOT"/node/tests/*.rs | sed -E 's|include_str!\("\.\./\.\./(.*)"\)|\1|' | grep -vE '^guest/(mldsa|slhdsa|frames)/' | sort -u | tr '\n' ' ')"
 for f in $need; do
   [ -f "$ROOT/$f" ] || fail "the node's tests read $f, which is not in the repository"
   grep -qxF "!$f" "$ROOT/node/Dockerfile.dockerignore" || fail "node/Dockerfile.dockerignore does not let $f into the build context, and the node's tests read it"
@@ -360,9 +360,9 @@ python3 "$ROOT/tests/ci_triggers_static.py" || fail "the triggers of a workflow 
 python3 "$ROOT/tests/mldsa_worst/test_tail.py" >/dev/null 2>&1 || fail "the ML-DSA tail allowance or the prices made from it changed: run tests/mldsa_worst/test_tail.py (tests/mldsa_worst/README.md)"
 python3 "$ROOT/tests/slhdsa_cost/fit.py" --self-test >/dev/null || fail "tests/slhdsa_cost/fit.py fails its worked example"
 python3 "$ROOT/tests/slhdsa_cost/fit.py" --check >/dev/null || fail "tests/slhdsa_cost/data/fit.json is not what data/runs.csv gives: run tests/slhdsa_cost/fit.py"
-# The protocol verifiers are rows of one table (guest/frames/src/claims.rs). Only that file calls the precompile crate's serves, gas and run (by path or through an import), and the node
+# The protocol verifiers are rows of one table (guest/frames/src/claims.rs). Only that file calls the precompile crates' serves, gas and run (by path or through an import), and the node
 # and the guest ask `protocol_verifier` per address and keep no list of addresses.
-! grep -nE 'ostia_mldsa::(\{[^}]*\b)?(serves|gas|run)\b' "$ROOT"/guest/frames/src/*.rs | grep -v '/claims\.rs:' | grep -vE ':[0-9]+:[[:space:]]*//' || fail "a file of guest/frames/src other than claims.rs calls ostia_mldsa::serves, gas or run: the three precompile_* functions of claims.rs are the one place"
+! grep -nE 'ostia_(mldsa|slhdsa)::(\{[^}]*\b)?(serves|gas|run)\b' "$ROOT"/guest/frames/src/*.rs | grep -v '/claims\.rs:' | grep -vE ':[0-9]+:[[:space:]]*//' || fail "a file of guest/frames/src other than claims.rs calls ostia_mldsa or ostia_slhdsa serves, gas or run: the three precompile_* functions of claims.rs are the one place"
 ! grep -nE 'KEY_LEN_|PROOF_LEN_' "$ROOT/node/src/exec/claims.rs" || fail "node/src/exec/claims.rs holds a length of its own: it takes them from the row's scheme"
 ! grep -rnE 'MLDSA65_VERIFIER|MLDSA87_VERIFIER|\bVERIFIERS\b' "$ROOT/node/src" "$ROOT/guest/crates/clients/reth/guest/src" || fail "the node or the guest lists the verifier addresses: they ask protocol_verifier"
 # The verifier-path measurement is made by patching a copy of guest/keccak-route: its script must find every line it replaces.

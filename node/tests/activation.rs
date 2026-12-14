@@ -56,7 +56,7 @@ fn a_valid_ostia_frames_is_read_beside_ostia_mldsa() {
     let settings = chain_spec_settings(&spec(json!({"ostiaMlDsa": mldsa(), "ostiaFrames": [rule_set(1, 1000)]}))).unwrap();
     let frames = settings.frames.expect("the rule sets");
     assert_eq!(frames.len, 1);
-    assert_eq!((frames.entries[0].rev, frames.entries[0].time, frames.entries[0].gas), (1, 1000, [Some(66_200), Some(112_600)]));
+    assert_eq!((frames.entries[0].rev, frames.entries[0].time, frames.entries[0].gas), (1, 1000, [Some(66_200), Some(112_600), None]));
 }
 
 #[test]
@@ -64,9 +64,9 @@ fn a_rev_2_ostia_frames_holds_the_rows_it_lists() {
     let rev_2 = json!({"rev": 2, "time": 1000, "verifiers": {"0x7713": 66_200}});
     let settings = chain_spec_settings(&spec(json!({"ostiaMlDsa": mldsa(), "ostiaFrames": [rev_2]}))).unwrap();
     let entry = settings.frames.expect("the rule sets").entries[0];
-    assert_eq!((entry.rev, entry.time, entry.gas), (2, 1000, [Some(66_200), None]));
+    assert_eq!((entry.rev, entry.time, entry.gas), (2, 1000, [Some(66_200), None, None]));
     // A row the config lists that is no row of the table stops the node at its start, by name.
-    let unknown = json!({"rev": 2, "time": 1000, "verifiers": {"0x7715": 66_200}});
+    let unknown = json!({"rev": 2, "time": 1000, "verifiers": {"0x7716": 66_200}});
     assert!(refusal(json!({"ostiaMlDsa": mldsa(), "ostiaFrames": [unknown]})).contains("UnknownVerifier"));
 }
 
@@ -131,6 +131,66 @@ fn every_config_error_of_ostia_frames_stops_the_node_and_names_the_field() {
         let message = refusal(extra);
         assert!(message.contains("ostiaFrames"), "{what}: the message names the field: {message}");
         assert!(message.contains(want), "{what}: the message names the error {want}: {message}");
+    }
+}
+
+fn slhdsa(time: u64) -> Value {
+    json!({"time": time, "base128s": 31113, "base192s": 91255, "base256s": 136595, "perWord": 30})
+}
+
+/// A rule set 2 that holds all three rows.
+fn rule_set_2_with_slh(time: u64, g: u64) -> Value {
+    json!({"rev": 2, "time": time, "verifiers": {"0x7713": 66_200, "0x7714": 112_600, "0x7715": g}})
+}
+
+#[test]
+fn ostia_slhdsa_is_read_beside_the_others_and_an_invalid_one_stops_the_node_by_name() {
+    let settings = chain_spec_settings(&spec(json!({"ostiaSlhDsa": slhdsa(1000)}))).unwrap();
+    let s = settings.slhdsa.expect("the settings");
+    assert_eq!((s.time, s.base128s, s.base192s, s.base256s, s.per_word), (1000, 31_113, 91_255, 136_595, 30));
+    assert!(settings.mldsa.is_none() && settings.frames.is_none());
+    assert!(chain_spec_settings(&spec(json!({"ostiaMlDsa": mldsa()}))).unwrap().slhdsa.is_none(), "absent means never");
+    for (what, field, want) in [
+        ("a missing key", json!({"time": 1000, "base128s": 1, "base192s": 1, "base256s": 1}), "MissingKey(\"perWord\")"),
+        ("an unknown key", json!({"time": 1000, "base128s": 1, "base192s": 1, "base256s": 1, "perWord": 1, "extra": 1}), "UnknownKey"),
+        ("a value that is not a number", json!({"time": "1000", "base128s": 1, "base192s": 1, "base256s": 1, "perWord": 1}), "BadValue(\"time\")"),
+        ("not an object", json!(5), "NotAnObject"),
+    ] {
+        let message = refusal(json!({"ostiaSlhDsa": field}));
+        assert!(message.contains("ostiaSlhDsa") && message.contains(want), "{what}: {message}");
+    }
+}
+
+#[test]
+fn a_rev_2_ostia_frames_that_holds_0x7715_needs_ostia_slhdsa_from_its_time_and_its_floor() {
+    let read = |slh: Option<Value>, set: Value| {
+        let mut extra = json!({"ostiaMlDsa": mldsa(), "ostiaFrames": [set]});
+        if let Some(s) = slh {
+            extra["ostiaSlhDsa"] = s;
+        }
+        chain_spec_settings(&spec(extra))
+    };
+    let entry = read(Some(slhdsa(1000)), rule_set_2_with_slh(1000, 31_200)).unwrap().frames.expect("the rule sets").entries[0];
+    assert_eq!((entry.rev, entry.time, entry.gas), (2, 1000, [Some(66_200), Some(112_600), Some(31_200)]));
+    let named = format!("PrecompileNotServed({:?})", ostia_frames::VERIFIERS[2].address);
+    for (what, slh) in [("no ostiaSlhDsa", None), ("one second early", Some(slhdsa(1001)))] {
+        let message = format!("{:#}", read(slh, rule_set_2_with_slh(1000, 31_200)).expect_err(what));
+        assert!(message.contains("ostiaFrames") && message.contains(&named), "{what}: {message}");
+    }
+    // The floor is 31,113 + 30 + (30 + 6): one gas less is refused by name.
+    assert!(read(Some(slhdsa(1000)), rule_set_2_with_slh(1000, 31_179)).is_ok());
+    let message = format!("{:#}", read(Some(slhdsa(1000)), rule_set_2_with_slh(1000, 31_178)).expect_err("below the floor"));
+    assert!(message.contains(&format!("VerifierGasBelowCost({:?})", ostia_frames::VERIFIERS[2].address)), "{message}");
+}
+
+#[test]
+fn the_factory_of_a_chain_with_ostia_slhdsa_alone_serves_its_precompiles_from_its_time() {
+    let factory = FrameEvmFactory::from_chain_spec(&spec(json!({"ostiaSlhDsa": slhdsa(T)}))).unwrap();
+    for (time, served) in [(T - 1, false), (T, true), (u64::MAX, true)] {
+        let evm = evm_at_with(&factory, time, &[]);
+        for b in 0x12..=0x17u8 {
+            assert_eq!(evm.precompiles().contains(&Address::with_last_byte(b)), served && b >= 0x15, "{b:#x} at {time}");
+        }
     }
 }
 

@@ -1,25 +1,36 @@
-//! The ML-DSA precompiles (0x12 ML-DSA-44, 0x13 ML-DSA-65, 0x14 ML-DSA-87) for the block guest.
+//! The ML-DSA precompiles (0x12 ML-DSA-44, 0x13 ML-DSA-65, 0x14 ML-DSA-87) and the SLH-DSA-SHA2 ones (0x15 -128s, 0x16 -192s, 0x17 -256s) for the block guest.
 //!
 //! canton-zk-evm change: an EVM factory that wraps the stock one and, in every EVM built for a block, adds the
-//! precompiles that `ostia_mldsa::serves` says the block has: 0x12 and 0x13 from the chain's `ostiaMlDsa.time`, 0x14
-//! from its `time87`. An address that is not served, or any address with no `ostiaMlDsa` setting, is exactly the
-//! stock one (a plain, cold account), as in the node.
-//! Gas, output and the out-of-gas rule are all `ostia_mldsa::run`'s: nothing is decided here.
+//! precompiles that `ostia_mldsa::serves` and `ostia_slhdsa::serves` say the block has: 0x12 and 0x13 from the chain's
+//! `ostiaMlDsa.time`, 0x14 from its `time87`, 0x15 to 0x17 from `ostiaSlhDsa.time`. An address that is not served, or any address with
+//! no setting for its crate, is exactly the stock one (a plain, cold account), as in the node.
+//! Gas, output and the out-of-gas rule are all `ostia_mldsa::run`'s and `ostia_slhdsa::run`'s: nothing is decided here.
 
 use alloy_evm::precompiles::{DynPrecompile, PrecompileInput};
 use alloy_primitives::{Address, Bytes};
 use ostia_mldsa::{Error, Settings, ADDR_MLDSA44, ADDR_MLDSA65};
+use ostia_slhdsa::{ADDR_SLHDSA128S, ADDR_SLHDSA192S};
 use revm::precompile::{PrecompileError, PrecompileHalt, PrecompileId, PrecompileOutput, PrecompileResult};
 
 pub use crate::frame::factory::OstiaGuestFactory;
 
 /// One call of the precompile at `addr`: `ostia_mldsa::run`'s result as the EVM's.
 pub fn call(addr: u8, s: &Settings, data: &[u8], gas: u64, reservoir: u64) -> PrecompileResult {
-    match ostia_mldsa::run(addr, s, data, gas) {
+    evm_result(ostia_mldsa::run(addr, s, data, gas).map_err(|e| e == Error::OutOfGas), reservoir)
+}
+
+/// One call of the SLH-DSA precompile at `addr`: `ostia_slhdsa::run`'s result as the EVM's.
+pub(crate) fn call_slhdsa(addr: u8, s: &ostia_slhdsa::Settings, data: &[u8], gas: u64, reservoir: u64) -> PrecompileResult {
+    evm_result(ostia_slhdsa::run(addr, s, data, gas).map_err(|e| e == ostia_slhdsa::Error::OutOfGas), reservoir)
+}
+
+/// A family's `run` result as the EVM's: the gas it used and its word, out of gas (`Err(true)`), or an address it does not know (`Err(false)`).
+fn evm_result(ran: Result<(u64, [u8; 32]), bool>, reservoir: u64) -> PrecompileResult {
+    match ran {
         Ok((used, word)) => Ok(PrecompileOutput::new(used, Bytes::copy_from_slice(&word), reservoir)),
-        Err(Error::OutOfGas) => Ok(PrecompileOutput::halt(PrecompileHalt::OutOfGas, reservoir)),
+        Err(true) => Ok(PrecompileOutput::halt(PrecompileHalt::OutOfGas, reservoir)),
         // Only the served addresses are installed, and a served address has its settings, so this cannot happen.
-        Err(Error::UnknownAddress) => Err(PrecompileError::Fatal("ml-dsa: unknown address".into())),
+        Err(false) => Err(PrecompileError::Fatal("precompile: unknown address".into())),
     }
 }
 
@@ -31,6 +42,17 @@ pub(crate) fn precompile(addr: u8, s: Settings) -> (Address, DynPrecompile) {
     };
     let id = PrecompileId::Custom(name.into());
     let f = move |input: PrecompileInput<'_>| call(addr, &s, input.data, input.gas, input.reservoir);
+    (Address::with_last_byte(addr), DynPrecompile::new(id, f))
+}
+
+pub(crate) fn slhdsa_precompile(addr: u8, s: ostia_slhdsa::Settings) -> (Address, DynPrecompile) {
+    let name = match addr {
+        ADDR_SLHDSA128S => "ostia-slhdsa128s",
+        ADDR_SLHDSA192S => "ostia-slhdsa192s",
+        _ => "ostia-slhdsa256s",
+    };
+    let id = PrecompileId::Custom(name.into());
+    let f = move |input: PrecompileInput<'_>| call_slhdsa(addr, &s, input.data, input.gas, input.reservoir);
     (Address::with_last_byte(addr), DynPrecompile::new(id, f))
 }
 
@@ -184,7 +206,7 @@ mod tests {
 
     #[test]
     fn each_block_is_priced_by_the_entry_of_its_time() {
-        let f = OstiaGuestFactory::from_schedule(Some(schedule()));
+        let f = OstiaGuestFactory::from_schedule(Some(schedule()), None);
         for addr in [ADDR_MLDSA44, ADDR_MLDSA65, ADDR_MLDSA87] {
             let fixed = ostia_mldsa::sizes(addr).map(|(pk, sig)| pk + sig).unwrap();
             for message in [0usize, 1, 32, 33, 1024] {
@@ -202,7 +224,7 @@ mod tests {
 
     #[test]
     fn the_old_prices_before_the_release_and_the_new_ones_from_it() {
-        let f = OstiaGuestFactory::from_schedule(Some(schedule()));
+        let f = OstiaGuestFactory::from_schedule(Some(schedule()), None);
         let len = 5261 + 32;
         let at = |time| gas_of_a_transaction_to(&f, ADDR_MLDSA65, len, time) - 21_000 - 4 * len as u64; // above the floor at this length
         assert_eq!(at(T), 65_720 + 42);
@@ -221,7 +243,7 @@ mod tests {
     fn a_factory_made_from_one_entry_is_the_factory_of_those_settings() {
         // `new` is the one-entry schedule: the same EVM at every time.
         let a = OstiaGuestFactory::new(Some(S));
-        let b = OstiaGuestFactory::from_schedule(Some(MlDsaSchedule::single(S)));
+        let b = OstiaGuestFactory::from_schedule(Some(MlDsaSchedule::single(S)), None);
         for time in [0, T - 1, T, T87, u64::MAX] {
             assert_eq!(present(&a, U256::from(time)), present(&b, U256::from(time)));
             if time >= T {
@@ -311,7 +333,7 @@ mod tests {
     #[test]
     fn the_vector_files_replay_across_the_price_change() {
         let schedule = file_schedule();
-        let f = OstiaGuestFactory::from_schedule(Some(schedule));
+        let f = OstiaGuestFactory::from_schedule(Some(schedule), None);
         let (old, new) = (vectors_of(VECTORS), vectors_of(PRICES));
         assert!(old.len() > 60 && old.len() == new.len());
         assert!(old.iter().zip(&new).all(|(o, n)| o.0 == n.0 && o.1 == n.1 && o.2 == n.2), "the same inputs and words");
@@ -428,5 +450,88 @@ mod tests {
             }
         }
         assert!(checked >= 70, "checked {checked}");
+    }
+
+    // ---- SLH-DSA-SHA2 at 0x15, 0x16 and 0x17 ----
+
+    const SLH_VECTORS: &str = include_str!("../../../../../slhdsa/vectors/slhdsa.json");
+
+    /// The settings of its vector file (settings A).
+    fn slh_settings() -> ostia_slhdsa::Settings {
+        let doc: serde_json::Value = serde_json::from_str(SLH_VECTORS).unwrap();
+        let get = |k: &str| doc["settings"][k].as_u64().unwrap();
+        ostia_slhdsa::Settings { time: get("time"), base128s: get("base128s"), base192s: get("base192s"), base256s: get("base256s"), per_word: get("perWord") }
+    }
+
+    /// (0x12 to 0x14 present, 0x15 to 0x17 present) in the EVM of a block at `time`.
+    fn families_at(f: &OstiaGuestFactory, time: u64) -> (bool, bool) {
+        let evm = f.create_evm(EmptyDB::default(), env_at(U256::from(time)));
+        let has = |b: u8| evm.precompiles().get(&Address::with_last_byte(b)).is_some();
+        assert!((0x15..=0x17).all(|b| has(b)) || (0x15..=0x17).all(|b| !has(b)), "the SLH-DSA ones come together, at {time}");
+        assert!(!has(0x18), "0x18 at {time}");
+        ((0x12..=0x14).any(|b| has(b)), (0x15..=0x17).all(|b| has(b)))
+    }
+
+    // S1: `ostiaSlhDsa` and no `ostiaMlDsa` serve 0x15 to 0x17 from the SLH-DSA time and nothing at 0x12 to 0x14.
+    #[test]
+    fn slhdsa_alone_adds_its_three_addresses_from_its_time_and_nothing_at_0x12_to_0x14() {
+        let s = slh_settings();
+        let f = OstiaGuestFactory::from_schedule(None, Some(s));
+        assert_eq!(families_at(&f, s.time - 1), (false, false));
+        for time in [s.time, s.time + 1, u64::MAX] {
+            assert_eq!(families_at(&f, time), (false, true), "time {time}");
+        }
+        let f = OstiaGuestFactory::new(None);
+        assert_eq!(families_at(&f, s.time), (false, false), "no settings at all: the stock set");
+    }
+
+    // Each family is served from its own time.
+    #[test]
+    fn with_both_settings_each_family_is_added_from_its_own_time() {
+        let slh = ostia_slhdsa::Settings { time: T + 100, ..slh_settings() };
+        let f = OstiaGuestFactory::from_schedule(Some(MlDsaSchedule::single(S)), Some(slh));
+        for (time, mldsa, slhdsa) in [(T - 1, false, false), (T, true, false), (T + 99, true, false), (T + 100, true, true), (T87, true, true), (u64::MAX, true, true)] {
+            assert_eq!(families_at(&f, time), (mldsa, slhdsa), "time {time}");
+        }
+    }
+
+    // S2: every vector of `slhdsa.json` through the call the precompile makes: its word and its gas, exactly that gas succeeds, and one less halts out of gas.
+    #[test]
+    fn the_slhdsa_vectors_give_their_word_and_gas() {
+        let s = slh_settings();
+        let vectors = vectors_of(SLH_VECTORS);
+        assert!(vectors.len() >= 60 && [0x15, 0x16, 0x17].iter().all(|a| vectors.iter().any(|v| v.0 == *a)), "the file has vectors for every address");
+        let mut valid = 0;
+        for (i, (addr, input, want, gas)) in vectors.into_iter().enumerate() {
+            valid += (want[31] == 1) as usize;
+            assert_eq!(call_slhdsa(addr, &s, &input, gas, 3).unwrap(), PrecompileOutput::new(gas, Bytes::from(want), 3), "vector {i}");
+            assert_eq!(call_slhdsa(addr, &s, &input, gas - 1, 3).unwrap(), PrecompileOutput::halt(PrecompileHalt::OutOfGas, 3), "vector {i}");
+        }
+        assert!(valid >= 6, "the file holds valid signatures: the check is not a stand-in");
+    }
+
+    // P1's by-hand gas table (settings A): exactly this gas passes, one less halts out of gas.
+    #[test]
+    fn the_gas_at_the_edges_of_the_slhdsa_table() {
+        let s = slh_settings();
+        for (addr, len, gas) in [
+            (0x15u8, 0usize, 1_000u64),
+            (0x15, 7_888, 1_000),
+            (0x15, 7_889, 1_006),
+            (0x15, 7_921, 1_012),
+            (0x15, 110_288, 20_200),
+            (0x16, 16_272, 2_000),
+            (0x16, 16_273, 2_006),
+            (0x16, 16_305, 2_012),
+            (0x17, 29_856, 3_000),
+            (0x17, 29_857, 3_006),
+            (0x17, 132_256, 22_200),
+        ] {
+            let input = vec![0u8; len];
+            assert_eq!(call_slhdsa(addr, &s, &input, gas, 3).unwrap(), PrecompileOutput::new(gas, Bytes::from(vec![0u8; 32]), 3), "{addr:#x} at {len}");
+            assert_eq!(call_slhdsa(addr, &s, &input, gas - 1, 3).unwrap(), PrecompileOutput::halt(PrecompileHalt::OutOfGas, 3), "{addr:#x} at {len}");
+        }
+        // An address the crate does not know is fatal, as for ML-DSA.
+        assert!(call_slhdsa(0x14, &s, &[], u64::MAX, 0).is_err());
     }
 }

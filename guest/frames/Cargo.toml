@@ -15,19 +15,22 @@ default = []
 # Reads the rule-set settings from the chain config of a genesis file (needs an allocator).
 config = ["dep:serde_json", "ostia-mldsa/config"]
 # The tool that writes the files in vectors/ (needs std).
-vectors = ["dep:sha3", "dep:libcrux-ml-dsa", "config"]
+vectors = ["dep:sha3", "dep:libcrux-ml-dsa", "dep:slh-dsa", "config"]
 
 [dependencies]
 ostia-mldsa = { path = "../mldsa", default-features = false }
+ostia-slhdsa = { path = "../slhdsa", default-features = false }
 ostia-frames-proved = { path = "../frames-proved" }
 # A range, not an exact pin, as in ostia-mldsa: each lock holds one exact serde_json.
 serde_json = { version = ">=1.0.154, <2", default-features = false, features = ["alloc"], optional = true }
 sha3 = { version = "=0.10.9", default-features = false, optional = true }
 libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa65", "mldsa87"], optional = true }
+slh-dsa = { version = "=0.2.0", default-features = false, optional = true }
 
 [dev-dependencies]
 sha3 = { version = "=0.10.9", default-features = false }
 libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa65", "mldsa87"] }
+slh-dsa = { version = "=0.2.0", default-features = false }
 serde_json = { version = ">=1.0.154, <2", features = ["std"] }
 
 [[bin]]
