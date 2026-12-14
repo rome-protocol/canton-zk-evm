@@ -465,6 +465,7 @@ class Release2(unittest.TestCase):
             "T2 below T in both": lambda c: (c["ostiaSlhDsa"].update(time=T - 1), c["ostiaFrames"][1].update(time=T - 1)),
             "T2 beyond 64 bits in both": lambda c: (c["ostiaSlhDsa"].update(time=2**64), c["ostiaFrames"][1].update(time=2**64)),
             "T2 written as a float": lambda c: c["ostiaSlhDsa"].update(time=float(T2)),
+            "T2 written as a float in both": lambda c: (c["ostiaSlhDsa"].update(time=float(T2)), c["ostiaFrames"][1].update(time=float(T2))),
             "a changed base128s": lambda c: c["ostiaSlhDsa"].update(base128s=c["ostiaSlhDsa"]["base128s"] + 1),
             "a changed base192s": lambda c: c["ostiaSlhDsa"].update(base192s=1),
             "a changed base256s": lambda c: c["ostiaSlhDsa"].update(base256s=1),
@@ -490,6 +491,16 @@ class Release2(unittest.TestCase):
                 self.assertNotEqual(code, 0, f"{name}: {cmd[0]}")
                 self.assertTrue(err.startswith("mldsa-fields:"), f"{name}: {err}")
             self.assertEqual(self.path.read_text(), text, name)
+
+    def test_a_misspelled_ostia_slh_dsa_alone_is_refused(self):
+        doc = self.doc()
+        doc["config"]["ostiaSlhdsa"] = {**code_values()[4]["ostiaSlhDsa"], "time": T2}
+        text = self.put(doc)
+        for cmd in (("release2-check", self.path), ("release2-add", self.path, "--time", T2 + 1)):
+            code, _, err = run(*cmd)
+            self.assertNotEqual(code, 0, cmd[0])
+            self.assertTrue(err.startswith("mldsa-fields:"), f"{cmd[0]}: {err}")
+        self.assertEqual(self.path.read_text(), text)
 
     def test_release_2_without_release_1_is_refused(self):
         self.release2()
