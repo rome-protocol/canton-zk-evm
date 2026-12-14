@@ -149,7 +149,7 @@ pub fn protocol_verifier(rules: &Rules, target: &Address) -> Option<(VerifierRow
     None
 }
 
-/// Whether the precompile exists at block time `t`. This and the two functions below are the one place that maps a precompile's byte to its crate.
+/// Whether the precompile exists at block time `t`. This, the two functions below and `row` are the one place that maps a precompile's byte to its crate.
 #[cfg(feature = "config")]
 pub(crate) fn precompile_served(
     p: u8,

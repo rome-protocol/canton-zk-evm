@@ -236,7 +236,7 @@ impl<T: EvmTypes<EvmExt: PureViolation>> PrecompileProvider<T> for MlDsaPrecompi
 }
 
 /// Builds the node's EVM: stock reth's, with [`OstiaEvmFactory`]. The settings come from the genesis' `ostiaMlDsa`
-/// (the four keys, and `time87` with `base87` or neither; anything else stops the node), and `ostiaFrames` is checked beside it.
+/// (the four keys, and `time87` with `base87` or neither; anything else stops the node) and `ostiaSlhDsa`, and `ostiaFrames` is checked beside them.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct OstiaExecutorBuilder;
 
@@ -249,7 +249,7 @@ where
     async fn build_evm(self, ctx: &BuilderContext<Node>) -> eyre::Result<Self::EVM> {
         eyre::ensure!(!ctx.config().jit.enabled, "the Ostia node does not run the evm2 JIT");
         let chain_spec: Arc<ChainSpec> = ctx.chain_spec();
-        // Both fields are read, and an invalid one stops the node, whichever primitives it runs: a chain that holds an `ostiaFrames` this node cannot read is refused here,
+        // All three fields are read, and an invalid one stops the node, whichever primitives it runs: a chain that holds an `ostiaFrames` this node cannot read is refused here,
         // not left to a block that would hold a type `0x06` transaction.
         let settings = crate::chain_spec_settings(&chain_spec)?;
         let mut evm_config = EthEvmConfig::new_with_evm_factory(chain_spec, OstiaEvmFactory::from_schedule(settings.mldsa, settings.slhdsa));
