@@ -360,9 +360,9 @@ python3 "$ROOT/tests/ci_triggers_static.py" || fail "the triggers of a workflow 
 python3 "$ROOT/tests/mldsa_worst/test_tail.py" >/dev/null 2>&1 || fail "the ML-DSA tail allowance or the prices made from it changed: run tests/mldsa_worst/test_tail.py (tests/mldsa_worst/README.md)"
 python3 "$ROOT/tests/slhdsa_cost/fit.py" --self-test >/dev/null || fail "tests/slhdsa_cost/fit.py fails its worked example"
 python3 "$ROOT/tests/slhdsa_cost/fit.py" --check >/dev/null || fail "tests/slhdsa_cost/data/fit.json is not what data/runs.csv gives: run tests/slhdsa_cost/fit.py"
-# The protocol verifiers are rows of one table (guest/frames/src/claims.rs). Only that file calls the precompile crate's serves, gas and run, the proved crate and the
-# frames crate name no row, and the node and the guest ask `protocol_verifier` per address and keep no list of addresses.
-! grep -nE 'ostia_mldsa::(serves|gas|run)\b' "$ROOT"/guest/frames/src/*.rs | grep -v '/claims\.rs:' | grep -vE ':[0-9]+:[[:space:]]*//' || fail "a file of guest/frames/src other than claims.rs calls ostia_mldsa::serves, gas or run: the three precompile_* functions of claims.rs are the one place"
+# The protocol verifiers are rows of one table (guest/frames/src/claims.rs). Only that file calls the precompile crate's serves, gas and run (by path or through an import), and the node
+# and the guest ask `protocol_verifier` per address and keep no list of addresses.
+! grep -nE 'ostia_mldsa::(\{[^}]*\b)?(serves|gas|run)\b' "$ROOT"/guest/frames/src/*.rs | grep -v '/claims\.rs:' | grep -vE ':[0-9]+:[[:space:]]*//' || fail "a file of guest/frames/src other than claims.rs calls ostia_mldsa::serves, gas or run: the three precompile_* functions of claims.rs are the one place"
 ! grep -nE 'KEY_LEN_|PROOF_LEN_' "$ROOT/node/src/exec/claims.rs" || fail "node/src/exec/claims.rs holds a length of its own: it takes them from the row's scheme"
 ! grep -rnE 'MLDSA65_VERIFIER|MLDSA87_VERIFIER|\bVERIFIERS\b' "$ROOT/node/src" "$ROOT/guest/crates/clients/reth/guest/src" || fail "the node or the guest lists the verifier addresses: they ask protocol_verifier"
 # The verifier-path measurement is made by patching a copy of guest/keccak-route: its script must find every line it replaces.
