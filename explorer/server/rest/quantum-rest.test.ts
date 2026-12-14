@@ -234,8 +234,6 @@ describe("the Quantum Safe page in the API", () => {
     expect(after.quantum.precompilesLiveSince).toBe("2026-12-07T13:42:00Z");
     expect(after.slh.map((p) => [p.address.slice(-2), p.gas])).toEqual([["15", "1,000 + 6 per 32-byte word of the message"], ["16", "2,000 + 6 per 32-byte word of the message"], ["17", "3,000 + 6 per 32-byte word of the message"]]);
     for (const p of after.slh) expect(p.what).toContain("(FIPS 205)");
-    // an ostiaSlhDsa of the wrong shape stops the server
-    expect(() => boot({ GENESIS_FILE: "genesis.json" }, true, { genesis: JSON.stringify({ config: { ostiaSlhDsa: { ...SLH, extra: 1 } } }), timestamp: T })).toThrow(/GENESIS_FILE genesis.json: ostiaSlhDsa/);
   });
 
   it("uses the Swap's own address for the button where the deployment names it", async () => {

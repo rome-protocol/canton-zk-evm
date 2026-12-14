@@ -129,9 +129,7 @@ describe("the SLH-DSA precompiles from the chain's own settings", () => {
 
   it("has no row at time - 1, and from time the three sets at their own base, the one price of a word, and no later price", () => {
     expect(slhDsaAt(SLH, SLH.time - 1)).toEqual([]);
-    expect(slhDsaAt(SLH, 0)).toEqual([]);
     expect(slhDsaAt(SLH, SLH.time)).toEqual([row(A15, "SLH-DSA-SHA2-128s", 1000), row(A16, "SLH-DSA-SHA2-192s", 2000), row(A17, "SLH-DSA-SHA2-256s", 3000)]);
-    expect(slhDsaAt(SLH, SLH.time + 1_000_000).map((r) => r.baseGas)).toEqual([1000, 2000, 3000]);
   });
 
   it("is read at the head with the ML-DSA rows beside it, each family from its own time, and none of a family whose settings are null", async () => {

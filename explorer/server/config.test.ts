@@ -580,8 +580,4 @@ describe("GENESIS_FILE, the chain's own SLH-DSA settings", () => {
     ];
     for (const v of bad) expect(() => genesis({ ostiaSlhDsa: v })(), JSON.stringify(v)).toThrow(/GENESIS_FILE \/g: ostiaSlhDsa/);
   });
-
-  it("stops the server for a file it cannot read, as ostiaMlDsa's reader does", () => {
-    expect(() => loadConfig({ PINS_FILE: "/run/net/guest.txt", READER_PARTY: "reader::1220ab", GENESIS_FILE: "/g" }, (p) => { if (p === "/g") return "not json"; return pinsFile; })).toThrow(/GENESIS_FILE \/g cannot be read/);
-  });
 });

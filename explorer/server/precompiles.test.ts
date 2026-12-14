@@ -121,12 +121,13 @@ describe("the known-answer vectors (test/fixtures/precompile-vectors.json)", () 
     expect(e.output).toBe("0x000000000000000000000000" + rec.slice(2).toLowerCase());
   });
 
-  it("have, for each of 0x15 to 0x17, a valid and an invalid vector of a 32-byte message, answering 1 and 0, at the gas of release 2's prices (31,113, 91,255 and 136,595, and 30 for a word) for the fixed part of the set: a key and a signature of 7,888, 16,272 and 29,856 bytes", () => {
-    for (const [addr, fixed, base] of [[0x15, 7888, 31113], [0x16, 16272, 91255], [0x17, 29856, 136595]] as const) {
+  it("have, for each of 0x15 to 0x17, a valid and an invalid vector of a 32-byte message, answering 1 and 0, at the gas of the release's prices in the head of guest/frames/vectors/claims-slh128s.json (settings.ostiaSlhDsa), for the fixed part of the set: a key and a signature of 7,888, 16,272 and 29,856 bytes", () => {
+    const { base128s, base192s, base256s, perWord } = (JSON.parse(readFileSync(new URL("../../guest/frames/vectors/claims-slh128s.json", import.meta.url), "utf8")) as { settings: { ostiaSlhDsa: Record<"base128s" | "base192s" | "base256s" | "perWord", number> } }).settings.ostiaSlhDsa;
+    for (const [addr, fixed, base] of [[0x15, 7888, base128s], [0x16, 16272, base192s], [0x17, 29856, base256s]] as const) {
       for (const v of of(addr)) {
         const message = bytes(v.input).length - fixed;
         expect(message, v.name).toBe(32);
-        expect(v.gas, v.name).toBe(base + 30 * Math.ceil(message / 32));
+        expect(v.gas, v.name).toBe(base + perWord * Math.ceil(message / 32));
       }
       expect(of(addr).map((v) => v.output)).toEqual([word(1n), word(0n)]);
     }
