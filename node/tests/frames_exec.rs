@@ -493,15 +493,15 @@ fn a_call_to_a_row_halts_in_the_callee_and_is_an_ordinary_call_once_the_rule_set
     let key = key65(1);
     let delegate = Address::new([0x5d; 20]);
     // 0x7714 holds a delegation to code that writes slot 0 of the account it runs in.
-    let accounts = world65(&key, &[(OTHER, code_account(&call_dropped_row(), 0, 1)), (DROPPED, delegating(delegate, 0)), (delegate, code_account(STORE, 0, 1))]);
+    let accounts = world65(&key, &[(OTHER, code_account(&call_dropped_row(), 0, nz(1))), (DROPPED, delegating(delegate, 0)), (delegate, code_account(STORE, 0, nz(1)))]);
     // Rule set 1: the call halts in the callee, the caller goes on, and the delegation is not followed.
     let mut evm = evm_at(T, &accounts);
-    let result = run(&mut evm, signed(&key, vec![verify(), call(OTHER, 300_000)], 1)).unwrap();
+    let result = run(&mut evm, signed(&key, vec![verify(), call(OTHER, 300_000)], nz(1))).unwrap();
     assert_eq!(statuses(&result.ext), [1, 1, 1]);
     assert_eq!((slot(&mut evm, OTHER, 0), slot(&mut evm, DROPPED, 0)), (U256::from(2), U256::ZERO));
     // The rule set that holds `0x7713` only: the call follows the delegation, and it succeeds.
     let mut evm = evm_at_with(&without_0x7714(), T, &accounts);
-    let result = run(&mut evm, signed(&key, vec![verify(), call(OTHER, 300_000)], 1)).unwrap();
+    let result = run(&mut evm, signed(&key, vec![verify(), call(OTHER, 300_000)], nz(1))).unwrap();
     assert_eq!(statuses(&result.ext), [1, 1, 1]);
     assert_eq!((slot(&mut evm, OTHER, 0), slot(&mut evm, DROPPED, 0)), (U256::from(3), U256::from(1)));
     // It is no precompile-like address any more: not in the provider's set, and the other row stays.
@@ -513,13 +513,13 @@ fn a_call_to_a_row_halts_in_the_callee_and_is_an_ordinary_call_once_the_rule_set
 fn a_frame_to_a_dropped_row_follows_its_delegation_and_a_proof_frame_to_it_is_a_contract_verifier() {
     let key = key65(1);
     let delegate = Address::new([0x5d; 20]);
-    let accounts = world65(&key, &[(DROPPED, delegating(delegate, 0)), (delegate, code_account(STORE, 0, 1))]);
+    let accounts = world65(&key, &[(DROPPED, delegating(delegate, 0)), (delegate, code_account(STORE, 0, nz(1)))]);
     // A SENDER frame to the address: a claim-only address halts under rule set 1; an ordinary account that delegates runs the delegate's code in its own storage.
     let mut evm = evm_at(T, &accounts);
-    let result = run(&mut evm, signed(&key, vec![verify(), call(DROPPED, 100_000)], 1)).unwrap();
+    let result = run(&mut evm, signed(&key, vec![verify(), call(DROPPED, 100_000)], nz(1))).unwrap();
     assert_eq!((statuses(&result.ext), slot(&mut evm, DROPPED, 0)), (vec![1, 1, 0], U256::ZERO));
     let mut evm = evm_at_with(&without_0x7714(), T, &accounts);
-    let result = run(&mut evm, signed(&key, vec![verify(), call(DROPPED, 100_000)], 1)).unwrap();
+    let result = run(&mut evm, signed(&key, vec![verify(), call(DROPPED, 100_000)], nz(1))).unwrap();
     assert_eq!((statuses(&result.ext), slot(&mut evm, DROPPED, 0)), (vec![1, 1, 1], U256::from(1)));
     // A proof frame to it: a claim under rule set 1, which this data cannot hold; the account's code as the verifier under the rule set that dropped it.
     let err = contract_verified_with(&factory(), Some(&[0x00]), DROPPED).expect_err("a claim to 0x7714 with no proof");

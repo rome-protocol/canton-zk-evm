@@ -106,8 +106,8 @@ fn the_node_refuses_a_release_that_is_not_one_moment_or_that_is_priced_too_low()
     };
     refuses(&|c| c["ostiaMlDsa"]["time87"] = json!(T - 1), "Time87NotRuleSetTime");
     refuses(&|c| c["ostiaMlDsa"]["prices"][0]["time"] = json!(T + 1), "PriceTimeNotRuleSetTime");
-    refuses(&|c| c["ostiaFrames"][0]["mldsa65Gas"] = json!(1), "VerifierGasBelowCost");
-    refuses(&|c| c["ostiaFrames"][0]["mldsa87Gas"] = json!(1), "VerifierGasBelowCost");
+    refuses(&|c| c["ostiaFrames"][0]["mldsa65Gas"] = json!(1), &format!("VerifierGasBelowCost({:?})", ostia_frames::MLDSA65_VERIFIER));
+    refuses(&|c| c["ostiaFrames"][0]["mldsa87Gas"] = json!(1), &format!("VerifierGasBelowCost({:?})", ostia_frames::MLDSA87_VERIFIER));
     refuses(&|c| { c.as_object_mut().unwrap().remove("ostiaFrames"); }, "PricesNeedRuleSet");
 }
 

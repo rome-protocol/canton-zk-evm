@@ -103,6 +103,9 @@ fn the_factory_of_a_chain_without_ostia_frames_refuses_the_type_always() {
 #[test]
 fn every_config_error_of_ostia_frames_stops_the_node_and_names_the_field() {
     // (what the genesis has, the error the core crate gives)
+    let named = |error: &str, row: ostia_frames::Address| format!("{error}({row:?})");
+    let (not_served_65, not_served_87) = (named("PrecompileNotServed", ostia_frames::MLDSA65_VERIFIER), named("PrecompileNotServed", ostia_frames::MLDSA87_VERIFIER));
+    let (below_65, below_87) = (named("VerifierGasBelowCost", ostia_frames::MLDSA65_VERIFIER), named("VerifierGasBelowCost", ostia_frames::MLDSA87_VERIFIER));
     let cases: Vec<(&str, Value, Value, &str)> = vec![
         ("not an array", mldsa(), json!({"rev": 1}), "NotAnArray"),
         ("an entry that is not an object", mldsa(), json!([5]), "NotAnObject"),
@@ -115,10 +118,10 @@ fn every_config_error_of_ostia_frames_stops_the_node_and_names_the_field() {
         // TimeNotIncreasing is not reachable with entries that are all rev 1: the revision check comes first (guest/frames/tests/activation.rs reads a rev 2 after a rev 1).
         ("no ostiaMlDsa", Value::Null, json!([rule_set(1, 1000)]), "NeedsMlDsa"),
         ("an ostiaMlDsa with no ML-DSA-87", json!({"time": 0, "base44": 39168, "base65": 65720, "perWord": 42}), json!([rule_set(1, 1000)]), "NeedsMlDsa"),
-        ("a start before ostiaMlDsa.time", json!({"time": 5000, "base44": 39168, "base65": 65720, "perWord": 42, "time87": 5000, "base87": 112000}), json!([rule_set(1, 1000)]), "PrecompileNotServed"),
-        ("a start before time87", json!({"time": 0, "base44": 39168, "base65": 65720, "perWord": 42, "time87": 5000, "base87": 112000}), json!([rule_set(1, 1000)]), "PrecompileNotServed"),
-        ("an ML-DSA-65 gas below its cost", mldsa(), json!([{"rev": 1, "time": 1000, "mldsa65Gas": 1, "mldsa87Gas": 112600}]), "VerifierGasBelowCost"),
-        ("an ML-DSA-87 gas below its cost", mldsa(), json!([{"rev": 1, "time": 1000, "mldsa65Gas": 66200, "mldsa87Gas": 1}]), "VerifierGasBelowCost"),
+        ("a start before ostiaMlDsa.time", json!({"time": 5000, "base44": 39168, "base65": 65720, "perWord": 42, "time87": 5000, "base87": 112000}), json!([rule_set(1, 1000)]), not_served_65.as_str()),
+        ("a start before time87", json!({"time": 0, "base44": 39168, "base65": 65720, "perWord": 42, "time87": 5000, "base87": 112000}), json!([rule_set(1, 1000)]), not_served_87.as_str()),
+        ("an ML-DSA-65 gas below its cost", mldsa(), json!([{"rev": 1, "time": 1000, "mldsa65Gas": 1, "mldsa87Gas": 112600}]), below_65.as_str()),
+        ("an ML-DSA-87 gas below its cost", mldsa(), json!([{"rev": 1, "time": 1000, "mldsa65Gas": 66200, "mldsa87Gas": 1}]), below_87.as_str()),
     ];
     for (what, mldsa, frames, want) in cases {
         let mut extra = json!({"ostiaFrames": frames});
@@ -183,7 +186,7 @@ fn the_price_list_is_refused_where_it_is_not_valid_and_the_node_does_not_start()
     assert!(m.contains("Time87NotRuleSetTime"), "{m}");
     // the verifier gas is judged against the new prices
     let m = with(mldsa_with_prices(), json!([rule_set_gas(1000, 37_801, 57_500)]));
-    assert!(m.contains("VerifierGasBelowCost"), "{m}");
+    assert!(m.contains(&format!("VerifierGasBelowCost({:?})", ostia_frames::MLDSA65_VERIFIER)), "{m}");
     // an entry that is not valid names the field
     let mut bad = mldsa_with_prices();
     bad["prices"] = json!([{"time": 1000, "base44": 1}]);
