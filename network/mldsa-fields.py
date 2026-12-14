@@ -13,6 +13,15 @@ The genesis fields of the frame transaction release (network/README.md, "The fra
   mldsa-fields.py release-check GENESIS [--present|--absent] [--base BASE] [--time T]
                                                     prints {"time": T} (null when there is no release) and exits 0 if the release is exactly what release-add writes, the first entry and T included
 
+Release 2's genesis fields (the SLH-DSA-SHA2 precompiles `0x15` to `0x17` and the verifier `0x7715`, with rule set 2), for one time T2 chosen at the release, above release 1's T:
+
+  mldsa-fields.py release2-add GENESIS --time T2     write ostiaSlhDsa and the rev-2 entry of ostiaFrames, both at T2 (refuses a genesis without release 1 or with release 2, and a T2 not above T)
+  mldsa-fields.py release2-remove GENESIS            take exactly what release2-add wrote out again (refuses anything else)
+  mldsa-fields.py release2-check GENESIS [--present|--absent] [--base BASE] [--time T2]
+                                                     prints {"time": T2} (null when there is no release 2) and exits 0 if release 2 is exactly what release2-add writes, on release 1; a lone part is refused
+
+release-check and release_time take out exactly what release2-check accepts before they read release 1; release-remove refuses a genesis that holds release 2.
+
 The object has exactly the four keys time, base44, base65, perWord, each an unsigned 64-bit whole number: all four or none, in this spelling (the node and
 the guest stop on anything else; a misspelled key of config is refused here too, since it would be read as "no settings"). `--base BASE` checks that the
 genesis is BASE with only that field added. The file is written back with the layout the repository's genesis files have (2-space JSON, a final newline),
@@ -31,6 +40,11 @@ RELEASE_PRICES = {"base44": 24057, "base65": 37380, "base87": 56743, "perWord": 
 RELEASE_GAS = {"mldsa65Gas": 37800, "mldsa87Gas": 57300}
 BEFORE_BASE87 = 112000
 ADDED = ("time87", "base87", "prices")
+# Release 2 (the figures of guest/frames/vectors/claims-slh128s.json's head, which tests/test_mldsa_release_fields.py compares with these and with tests/slhdsa_cost/data/fit.json): the base gas of each
+# SLH-DSA-SHA2 set, the gas of a message word, and the gas of 0x7715. 0x7713 and 0x7714 keep rule set 1's gas.
+SLH_KEY = "ostiaSlhDsa"
+SLH_FIGURES = {"base128s": 31113, "base192s": 91255, "base256s": 136595, "perWord": 30}
+SLH_G = 31200
 U64 = 2**64
 SPELLINGS = re.compile(r"[^a-z]")
 
@@ -89,6 +103,12 @@ def release_entries(t: int) -> tuple:
     return added, frames
 
 
+def release2_entries(t2: int) -> tuple:
+    """The two things release 2 adds, for the time t2: ostiaSlhDsa, and the rev-2 entry of ostiaFrames."""
+    verifiers = {"0x7713": RELEASE_GAS["mldsa65Gas"], "0x7714": RELEASE_GAS["mldsa87Gas"], "0x7715": SLH_G}
+    return {"time": t2, **SLH_FIGURES}, {"rev": 2, "time": t2, "verifiers": verifiers}
+
+
 def canon(value) -> str:
     """The value as JSON text, key order aside: it tells 56743 from 56743.0, 37700 from 3.77e4 and 1 from true, which Python's == does not."""
     return json.dumps(value, sort_keys=True)
@@ -96,6 +116,7 @@ def canon(value) -> str:
 
 def release_time(doc: dict):
     """The time T of the release in a genesis document, None when it has none of its parts; Bad when it is only part of it, or not exactly what release-add writes."""
+    doc = without_accepted_release2(doc)
     check_spelling(doc, FRAMES)
     config = doc["config"]
     obj = config.get(KEY)
@@ -122,6 +143,43 @@ def without_release(doc: dict) -> dict:
         out["config"].get(KEY, {}).pop(k, None)
     out["config"].pop(FRAMES, None)
     return out
+
+
+def release2_time(doc: dict):
+    """The time T2 of release 2 in a genesis document, None when it has none of its parts; Bad when it is only part of it, not exactly what release2-add writes, or not on release 1 with T2 above T."""
+    check_spelling(doc, SLH_KEY)
+    config = doc["config"]
+    frames = config.get(FRAMES)
+    entry = frames[1:] if isinstance(frames, list) else []
+    if SLH_KEY not in config and not entry:
+        return None
+    if SLH_KEY not in config or not entry:
+        raise Bad(f"{SLH_KEY} and the rev 2 entry of {FRAMES} hold only part of release 2 (they come together)")
+    t2 = config[SLH_KEY].get("time") if isinstance(config[SLH_KEY], dict) else None
+    if type(t2) is not int:
+        raise Bad(f"{SLH_KEY}.time is {t2!r}, not a whole number")
+    slh, rule = release2_entries(t2)
+    if canon(config[SLH_KEY]) != canon(slh) or canon(entry) != canon([rule]):
+        raise Bad(f"{SLH_KEY} and {FRAMES} are not release 2 as this tool writes it for T2 = {t2}: one time, the release's figures and gas, one entry each")
+    t = release_time(without_release2(doc))   # release 1, in full: a first entry that is not release 1's is refused here
+    if not t < t2 < U64:
+        raise Bad(f"T2 = {t2} is not after release 1's T = {t} and below 2^64")
+    return t2
+
+
+def without_release2(doc: dict) -> dict:
+    out = json.loads(json.dumps(doc))
+    out["config"].pop(SLH_KEY, None)
+    del out["config"].get(FRAMES, [])[1:]
+    return out
+
+
+def without_accepted_release2(doc: dict) -> dict:
+    """The document without release 2 when release2_time accepts it; as it is otherwise, so that release 1's own check refuses what is left."""
+    try:
+        return doc if release2_time(doc) is None else without_release2(doc)
+    except Bad:
+        return doc
 
 
 def u64(text: str) -> int:
@@ -160,18 +218,21 @@ def main(argv) -> int:
     where.add_argument("--present", action="store_true")
     where.add_argument("--absent", action="store_true")
     chk.add_argument("--base", type=Path)
-    radd = sub.add_parser("release-add")
-    radd.add_argument("genesis", type=Path)
-    radd.add_argument("--time", dest="time", type=u64, required=True)
-    rrem = sub.add_parser("release-remove")
-    rrem.add_argument("genesis", type=Path)
-    rchk = sub.add_parser("release-check")
-    rchk.add_argument("genesis", type=Path)
-    rwhere = rchk.add_mutually_exclusive_group()
-    rwhere.add_argument("--present", action="store_true")
-    rwhere.add_argument("--absent", action="store_true")
-    rchk.add_argument("--base", type=Path)
-    rchk.add_argument("--time", dest="time", type=u64)
+    for n in ("release-add", "release2-add"):
+        radd = sub.add_parser(n)
+        radd.add_argument("genesis", type=Path)
+        radd.add_argument("--time", dest="time", type=u64, required=True)
+    for n in ("release-remove", "release2-remove"):
+        rrem = sub.add_parser(n)
+        rrem.add_argument("genesis", type=Path)
+    for n in ("release-check", "release2-check"):
+        rchk = sub.add_parser(n)
+        rchk.add_argument("genesis", type=Path)
+        rwhere = rchk.add_mutually_exclusive_group()
+        rwhere.add_argument("--present", action="store_true")
+        rwhere.add_argument("--absent", action="store_true")
+        rchk.add_argument("--base", type=Path)
+        rchk.add_argument("--time", dest="time", type=u64)
     a = ap.parse_args(argv)
     try:
         doc = load(a.genesis)
@@ -211,11 +272,43 @@ def main(argv) -> int:
             write(a.genesis, new)
             print(json.dumps({"time": t}))
         elif a.cmd == "release-remove":
+            if SLH_KEY in doc["config"]:
+                raise Bad(f"{a.genesis} has {SLH_KEY}: release2-remove takes release 2 out first")
             if release_time(doc) is None:
                 raise Bad(f"{a.genesis} has no release (no {FRAMES}, and no time87, base87 and prices in {KEY})")
             doc = without_release(doc)
             write(a.genesis, doc)
             print("null")
+        elif a.cmd == "release2-add":
+            if release_time(doc) is None:
+                raise Bad(f"{a.genesis} has no release: release 2 adds to release 1")
+            if SLH_KEY in doc["config"]:
+                raise Bad(f"{a.genesis} has {SLH_KEY} already")
+            slh, rule = release2_entries(a.time)
+            new = json.loads(json.dumps(doc))
+            new["config"][SLH_KEY] = slh
+            new["config"][FRAMES].append(rule)
+            t = release2_time(new)   # checked in full before anything is written, as release-add does
+            write(a.genesis, new)
+            print(json.dumps({"time": t}))
+        elif a.cmd == "release2-remove":
+            if release2_time(doc) is None:
+                raise Bad(f"{a.genesis} has no release 2 (no {SLH_KEY}, and no rev 2 entry in {FRAMES})")
+            write(a.genesis, without_release2(doc))
+            print("null")
+        elif a.cmd == "release2-check":
+            t = release2_time(doc)
+            if a.present and t is None:
+                raise Bad(f"{a.genesis} has no release 2")
+            if a.absent and t is not None:
+                raise Bad(f"{a.genesis} has release 2 (T2 = {t})")
+            if a.time is not None and t != a.time:
+                raise Bad(f"release 2's T2 is {t}, expected {a.time}")
+            if a.base is not None:
+                base = load(a.base)
+                if without_release2(doc) != base:
+                    raise Bad(f"{a.genesis} differs from {a.base} in more than release 2")
+            print(json.dumps(None if t is None else {"time": t}))
         elif a.cmd == "release-check":
             t = release_time(doc)
             if a.present and t is None:

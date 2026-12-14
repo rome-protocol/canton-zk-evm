@@ -443,6 +443,29 @@ The node and the guest read the result with their own readers, which refuse what
 
 Unit tests of the tool: `python3 -m unittest tests/test_mldsa_release_fields.py`.
 
+### Release 2: SLH-DSA-SHA2 and `0x7715`
+
+Release 2 turns on the SLH-DSA-SHA2 precompiles (`0x15`, `0x16` and `0x17`) and the protocol verifier `0x7715` at one moment T2, chosen at the release and above release 1's T. The same tool writes it, on a genesis that holds release 1:
+
+```sh
+network/mldsa-fields.py release2-add    <genesis> --time T2
+network/mldsa-fields.py release2-check  <genesis> --present [--time T2] [--base <genesis with release 1 only>]
+network/mldsa-fields.py release2-remove <genesis>                       # the way back: the same bytes as before release2-add
+```
+
+`release2-add` appends two things to `config`: `ostiaSlhDsa`, last, and the `rev` 2 entry of `ostiaFrames`; it has no option:
+
+```json
+"ostiaSlhDsa": { "time": T2, "base128s": 31113, "base192s": 91255, "base256s": 136595, "perWord": 30 },
+"ostiaFrames": [ { "rev": 1, ... }, { "rev": 2, "time": T2, "verifiers": { "0x7713": 37800, "0x7714": 57300, "0x7715": 31200 } } ]
+```
+
+The five figures (the base gas of the three sets, the gas of a message word and the gas of `0x7715`) are held as constants by the tool and by the vector tool of `guest/frames` (`frames-vectors`), whose `claims-slh128s.json` head is their one owner; `tests/test_mldsa_release_fields.py` compares the tool with it, and holds both to the cost measurement (`tests/slhdsa_cost/data/fit.json`, key `slh-dsa`): each base is at least the set's base there, the word price is equal, and the gas of `0x7715` is at least its gas. A change under `guest/frames/vectors/` runs that test. `0x7713` and `0x7714` carry rule set 1's gas.
+
+The tool refuses to write release 2 on a genesis without release 1, on one that has `ostiaSlhDsa` or a second entry of `ostiaFrames` already, and for a T2 that is not above release 1's T. `release2-check` exits 0 only for what `release2-add` writes, on release 1: one T2 in both fields, the figures and the gas as above, one entry; a lone `ostiaSlhDsa` or a lone `rev` 2 entry is refused. `release2-remove` takes out exactly those two and refuses anything else, and `release-remove` refuses a genesis that holds release 2. `release-check` and `release_time` take out exactly what `release2-check` accepts before they read release 1, so a genesis with release 2 is read as release 1 by the builder's check and the end-to-end script as before; a second entry of `ostiaFrames` that is not release 2's is refused by release 1's check. `make-state.sh` accepts a chain's genesis with release 2 as the tool writes it, unchanged (`release-check` and `release2-check` both pass), and refuses any other shape of it.
+
+`node/tests/release_fields.rs` and `guest/rules/tests/release_fields.rs` run `release2-add` on the chain's genesis and read it with each engine's reader: none of `0x15` to `0x17` before T2, all three from T2, and the `rev` 2 entry in force from T2.
+
 ## Switching the proof kind
 
 A chain that runs on the PLONK proof of each block (a wrapped proof of 1,344 bytes in `proofHex`) can move to the plain STARK proof of each block, with no wrap, from a block N. From N the proof is not on the ledger: the `Advance` carries its SHA-256, and the proof is in an archive and in the confirmers' sidecars (`daml/README.md`, "Package 0.9.0, the per-block part"). The move is a chain upgrade of the kind this README already describes: a package upgrade (see "Upgrading a running chain's package"), a program switch (see "Replacing the program of a chain that runs") and key ranges in the sidecars and the explorer, in an order in which every step but the last changes no behaviour and has a way back. **After block N there is one way: forward.** Daml refuses a block with no proof hash once the chain's `hashChain` is set, and only a package upgrade that drops that rule goes back.

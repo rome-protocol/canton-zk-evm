@@ -1,8 +1,9 @@
 """network/mldsa-fields.py release-add, release-remove and release-check: the genesis fields of the frame transaction release (the price list of
-ostiaMlDsa with the release's entry at T, time87 = T, and ostiaFrames with rule set 1 at T). The readers' side (the node's and the guest's own parsers
+ostiaMlDsa with the release's entry at T, time87 = T, and ostiaFrames with rule set 1 at T), and release2-add, release2-remove and release2-check: release 2's
+(ostiaSlhDsa and the rev-2 entry of ostiaFrames, both at T2). The readers' side (the node's and the guest's own parsers
 accept what the tool writes) is tested in node/tests/release_fields.rs and guest/rules/tests/release_fields.rs.
 Run: python3 -m unittest discover -s tests -p 'test_mldsa_release_fields.py'"""
-import json, re, subprocess, sys, tempfile, unittest
+import importlib.util, json, re, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -11,6 +12,7 @@ GENESIS = ROOT / "network" / "genesis.json"
 LIVE = {"time": 1_796_650_920, "base44": 39168, "base65": 65720, "perWord": 42}   # the settings in force before the release
 LIVE_ARGS = ["--time", str(LIVE["time"]), "--base44", "39168", "--base65", "65720", "--per-word", "42"]
 T = LIVE["time"] + 3600 * 24 * 14
+T2 = T + 3600 * 24 * 14
 
 
 def run(*args):
@@ -25,7 +27,10 @@ def code_values():
     release = json.loads((ROOT / "tests/frames/differential/prices-release.json").read_text())
     vectors_rs = (ROOT / "guest/mldsa/src/bin/mldsa-vectors.rs").read_text()
     consts = {m.group(1): int(m.group(2).replace("_", "")) for m in re.finditer(r"^const (\w+): u64 = ([0-9_]+);", vectors_rs, re.M)}
-    return prices, frames, release, consts
+    # release 2's five figures: the head of the SLH-DSA claim vectors (written from the vector tool's constants, the figures' one owner) and the cost measurement's fit for the crate the engines run
+    head = json.loads((ROOT / "guest/frames/vectors/claims-slh128s.json").read_text())["settings"]
+    fit = json.loads((ROOT / "tests/slhdsa_cost/data/fit.json").read_text())["slh-dsa"]
+    return prices, frames, release, consts, head, fit
 
 
 def set_t(config, t):
@@ -55,7 +60,7 @@ class Release(unittest.TestCase):
     def test_the_release_writes_the_price_list_time87_and_the_rule_set(self):
         code, out, err = self.release()
         self.assertEqual(code, 0, err)
-        prices, frames, _, _ = code_values()
+        prices, frames, _, _, _, _ = code_values()
         config = self.doc()["config"]
         self.assertEqual(config["ostiaMlDsa"], {
             **LIVE, "time87": T, "base87": code_values()[3]["BASE87"],
@@ -78,7 +83,7 @@ class Release(unittest.TestCase):
         self.assertEqual(self.path.read_text(), json.dumps(self.doc(), indent=2) + "\n")
 
     def test_prices_and_gas_are_the_merged_constants(self):
-        prices, frames, release, consts = code_values()
+        prices, frames, release, consts, _, _ = code_values()
         self.release()
         entry = self.doc()["config"]["ostiaMlDsa"]["prices"][0]
         rule = self.doc()["config"]["ostiaFrames"][0]
@@ -317,6 +322,258 @@ class Release(unittest.TestCase):
         code, _, err = run("check", self.path)
         self.assertNotEqual(code, 0)
         self.assertIn("release-check", err)
+
+
+class Release2(unittest.TestCase):
+    """Release 2 on a genesis that holds release 1 at T."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.path = Path(self.dir.name) / "genesis.json"
+        self.path.write_text(GENESIS.read_text())
+        self.assertEqual(run("add", self.path, *LIVE_ARGS)[0], 0)
+        self.assertEqual(run("release-add", self.path, "--time", T)[0], 0)
+        self.one_text = self.path.read_text()   # release 1 only
+
+    def doc(self):
+        return json.loads(self.path.read_text())
+
+    def release2(self, t2=T2):
+        return run("release2-add", self.path, "--time", t2)
+
+    def put(self, doc):
+        text = json.dumps(doc, indent=2) + "\n"
+        self.path.write_text(text)
+        return text
+
+    def edited(self, edit):
+        """Release 2 added, then one hand edit of the config, written back; the text."""
+        self.path.write_text(self.one_text)
+        self.assertEqual(self.release2()[0], 0)
+        doc = self.doc()
+        edit(doc["config"])
+        return self.put(doc)
+
+    # What is written
+
+    def test_release2_writes_the_two_fields_at_one_time(self):
+        code, out, err = self.release2()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out), {"time": T2})
+        *_, head, _ = code_values()
+        config = self.doc()["config"]
+        self.assertEqual(config["ostiaSlhDsa"], {"time": T2, **{k: head["ostiaSlhDsa"][k] for k in ("base128s", "base192s", "base256s", "perWord")}})
+        self.assertEqual(config["ostiaFrames"][1], {"rev": 2, "time": T2, "verifiers": head["verifiers"]})
+        self.assertEqual(config["ostiaFrames"][0], {"rev": 1, "time": T, "mldsa65Gas": head["verifiers"]["0x7713"], "mldsa87Gas": head["verifiers"]["0x7714"]})
+        self.assertEqual(list(config)[-2:], ["ostiaFrames", "ostiaSlhDsa"])
+        self.assertEqual(self.path.read_text(), json.dumps(self.doc(), indent=2) + "\n")
+
+    def test_the_figures_are_the_vector_tools_and_held_to_the_cost_measurement(self):
+        self.release2()
+        *_, head, fit = code_values()
+        slh, rule = self.doc()["config"]["ostiaSlhDsa"], self.doc()["config"]["ostiaFrames"][1]
+        self.assertEqual({k: v for k, v in slh.items() if k != "time"}, {k: v for k, v in head["ostiaSlhDsa"].items() if k != "time"})
+        self.assertEqual(rule["verifiers"], head["verifiers"])
+        # 0x7713 and 0x7714 carry rule set 1's gas
+        self.assertEqual((rule["verifiers"]["0x7713"], rule["verifiers"]["0x7714"]), (code_values()[1]["mldsa65Gas"], code_values()[1]["mldsa87Gas"]))
+        # each base is at least the set's base in the fit, a word costs what the fit says, and 0x7715's gas is at least the fit's
+        for k in ("base128s", "base192s", "base256s"):
+            self.assertGreaterEqual(slh[k], fit[k], k)
+        self.assertEqual(slh["perWord"], fit["perWord"])
+        self.assertGreaterEqual(rule["verifiers"]["0x7715"], fit["G"])
+
+    def test_release_1_is_untouched(self):
+        self.release2()
+        got = self.doc()
+        del got["config"]["ostiaSlhDsa"]
+        del got["config"]["ostiaFrames"][1]
+        self.assertEqual(json.dumps(got, indent=2) + "\n", self.one_text)
+
+    # The way back
+
+    def test_remove_gives_back_release_1_bytes_and_then_the_genesis_as_before(self):
+        for t2 in (T2, T2 + 1):
+            self.release2(t2)
+            code, out, err = run("release2-remove", self.path)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(json.loads(out), None)
+            self.assertEqual(self.path.read_text(), self.one_text)
+        self.assertEqual(run("release-remove", self.path)[0], 0)
+
+    def test_remove_refuses_a_genesis_without_release_2(self):
+        code, _, err = run("release2-remove", self.path)
+        self.assertNotEqual(code, 0)
+        self.assertIn("no release 2", err)
+        self.assertEqual(self.path.read_text(), self.one_text)
+
+    def test_release_1_remove_refuses_a_genesis_that_holds_release_2(self):
+        self.release2()
+        before = self.path.read_text()
+        code, _, err = run("release-remove", self.path)
+        self.assertNotEqual(code, 0)
+        self.assertIn("release2-remove", err)
+        self.assertEqual(self.path.read_text(), before)
+        self.assertEqual(run("remove", self.path)[0] != 0, True)
+        self.assertEqual(self.path.read_text(), before)
+
+    # What is refused
+
+    def test_a_t2_not_above_t_is_refused(self):
+        for t2 in (0, LIVE["time"], T - 1, T):
+            code, _, err = self.release2(t2)
+            self.assertNotEqual(code, 0, t2)
+            self.assertIn("T2", err)
+            self.assertEqual(self.path.read_text(), self.one_text, t2)
+        self.assertEqual(self.release2(T + 1)[0], 0)
+
+    def test_a_t2_that_is_not_an_unsigned_64_bit_whole_number_is_refused(self):
+        for bad in ("-1", "1.5", "1e3", "abc", str(2**64), "0x10", ""):
+            self.assertNotEqual(run("release2-add", self.path, "--time", bad)[0], 0, bad)
+            self.assertEqual(self.path.read_text(), self.one_text, bad)
+        self.assertEqual(run("release2-add", self.path)[0], 2)   # --time is required
+
+    def test_a_genesis_without_release_1_is_refused(self):
+        live = Path(self.dir.name) / "live.json"
+        live.write_text(GENESIS.read_text())
+        run("add", live, *LIVE_ARGS)
+        before = live.read_text()
+        code, _, err = run("release2-add", live, "--time", T2)
+        self.assertNotEqual(code, 0)
+        self.assertIn("no release", err)
+        self.assertEqual(live.read_text(), before)
+        live.write_text(GENESIS.read_text())
+        self.assertNotEqual(run("release2-add", live, "--time", T2)[0], 0)
+
+    def test_a_genesis_with_release_2_or_a_part_of_it_is_refused(self):
+        self.release2()
+        for text in (self.path.read_text(),
+                     self.edited(lambda c: c.pop("ostiaSlhDsa")),
+                     self.edited(lambda c: c["ostiaFrames"].pop())):
+            self.path.write_text(text)
+            code, _, err = self.release2(T2 + 1)
+            self.assertNotEqual(code, 0)
+            self.assertEqual(self.path.read_text(), text)
+
+    # Release 2 is read in full: one T2, the figures, the gas, the shape
+
+    def test_check_and_remove_refuse_what_release2_add_does_not_write(self):
+        edits = {
+            "T2 apart in ostiaSlhDsa": lambda c: c["ostiaSlhDsa"].update(time=T2 + 1),
+            "T2 apart in the entry": lambda c: c["ostiaFrames"][1].update(time=T2 + 1),
+            "T2 at T in both": lambda c: (c["ostiaSlhDsa"].update(time=T), c["ostiaFrames"][1].update(time=T)),
+            "T2 below T in both": lambda c: (c["ostiaSlhDsa"].update(time=T - 1), c["ostiaFrames"][1].update(time=T - 1)),
+            "T2 beyond 64 bits in both": lambda c: (c["ostiaSlhDsa"].update(time=2**64), c["ostiaFrames"][1].update(time=2**64)),
+            "T2 written as a float": lambda c: c["ostiaSlhDsa"].update(time=float(T2)),
+            "T2 written as a float in both": lambda c: (c["ostiaSlhDsa"].update(time=float(T2)), c["ostiaFrames"][1].update(time=float(T2))),
+            "a changed base128s": lambda c: c["ostiaSlhDsa"].update(base128s=c["ostiaSlhDsa"]["base128s"] + 1),
+            "a changed base192s": lambda c: c["ostiaSlhDsa"].update(base192s=1),
+            "a changed base256s": lambda c: c["ostiaSlhDsa"].update(base256s=1),
+            "a changed perWord": lambda c: c["ostiaSlhDsa"].update(perWord=1),
+            "a base written as a float": lambda c: c["ostiaSlhDsa"].update(base128s=float(c["ostiaSlhDsa"]["base128s"])),
+            "another key in ostiaSlhDsa": lambda c: c["ostiaSlhDsa"].update(extra=1),
+            "a changed 0x7715 gas": lambda c: c["ostiaFrames"][1]["verifiers"].update({"0x7715": 1_000_000}),
+            "a changed 0x7713 gas": lambda c: c["ostiaFrames"][1]["verifiers"].update({"0x7713": 1_000_000}),
+            "a gas written as a float": lambda c: c["ostiaFrames"][1]["verifiers"].update({"0x7715": float(c["ostiaFrames"][1]["verifiers"]["0x7715"])}),
+            "0x7714 left out": lambda c: c["ostiaFrames"][1]["verifiers"].pop("0x7714"),
+            "another verifier key spelling": lambda c: c["ostiaFrames"][1]["verifiers"].update({"0x07715": c["ostiaFrames"][1]["verifiers"].pop("0x7715")}),
+            "the entry's revision 3": lambda c: c["ostiaFrames"][1].update(rev=3),
+            "another key in the entry": lambda c: c["ostiaFrames"][1].update(extra=1),
+            "a third entry": lambda c: c["ostiaFrames"].append({**c["ostiaFrames"][1], "rev": 3, "time": T2 + 1}),
+            "ostiaSlhDsa only": lambda c: c["ostiaFrames"].pop(),
+            "the entry only": lambda c: c.pop("ostiaSlhDsa"),
+            "ostiaSlhDsa that is not an object": lambda c: c.update(ostiaSlhDsa=[]),
+            "a misspelled ostia_slh_dsa": lambda c: c.update(ostia_slh_dsa=c.pop("ostiaSlhDsa")),
+        }
+        for name, edit in edits.items():
+            text = self.edited(edit)
+            for cmd in (("release2-check", self.path), ("release2-remove", self.path)):
+                code, _, err = run(*cmd)
+                self.assertNotEqual(code, 0, f"{name}: {cmd[0]}")
+                self.assertTrue(err.startswith("mldsa-fields:"), f"{name}: {err}")
+            self.assertEqual(self.path.read_text(), text, name)
+
+    def test_a_misspelled_ostia_slh_dsa_alone_is_refused(self):
+        doc = self.doc()
+        doc["config"]["ostiaSlhdsa"] = {**code_values()[4]["ostiaSlhDsa"], "time": T2}
+        text = self.put(doc)
+        for cmd in (("release2-check", self.path), ("release2-add", self.path, "--time", T2 + 1)):
+            code, _, err = run(*cmd)
+            self.assertNotEqual(code, 0, cmd[0])
+            self.assertTrue(err.startswith("mldsa-fields:"), f"{cmd[0]}: {err}")
+        self.assertEqual(self.path.read_text(), text)
+
+    def test_release_2_without_release_1_is_refused(self):
+        self.release2()
+        doc = self.doc()
+        for k in ("time87", "base87", "prices"):
+            del doc["config"]["ostiaMlDsa"][k]
+        self.put(doc)
+        self.assertNotEqual(run("release2-check", self.path)[0], 0)
+
+    def test_the_release_1_tools_read_release_1_through_release_2(self):
+        self.release2()
+        code, out, err = run("release-check", self.path, "--present", "--time", T)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out), {"time": T})
+        spec = importlib.util.spec_from_file_location("mldsa_fields", TOOL)
+        fields = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(fields)
+        self.assertEqual(fields.release_time(self.doc()), T)
+
+    def test_release_1_check_refuses_a_second_entry_that_is_not_release_2s(self):
+        for name, edit in {
+            "a changed figure": lambda c: c["ostiaSlhDsa"].update(base256s=1),
+            "a changed gas": lambda c: c["ostiaFrames"][1]["verifiers"].update({"0x7715": 1}),
+            "T2 apart": lambda c: c["ostiaFrames"][1].update(time=T2 + 1),
+            "no ostiaSlhDsa": lambda c: c.pop("ostiaSlhDsa"),
+            "a revision 3 entry": lambda c: c["ostiaFrames"][1].update(rev=3),
+        }.items():
+            self.edited(edit)
+            code, _, err = run("release-check", self.path)
+            self.assertNotEqual(code, 0, name)
+            self.assertTrue(err.startswith("mldsa-fields:"), f"{name}: {err}")
+        # a lone ostiaSlhDsa is not read by release 1's check; release 2's check refuses it
+        self.path.write_text(self.one_text)
+        doc = self.doc()
+        doc["config"]["ostiaSlhDsa"] = {**code_values()[4]["ostiaSlhDsa"], "time": T2}
+        self.put(doc)
+        self.assertEqual(run("release-check", self.path, "--present")[0], 0)
+        self.assertNotEqual(run("release2-check", self.path)[0], 0)
+        self.assertNotEqual(run("release-remove", self.path)[0], 0)
+
+    # The check
+
+    def test_check_without_and_with_release_2(self):
+        code, out, err = run("release2-check", self.path)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out), None)
+        self.assertEqual(run("release2-check", self.path, "--absent")[0], 0)
+        self.assertNotEqual(run("release2-check", self.path, "--present")[0], 0)
+        self.release2()
+        code, out, err = run("release2-check", self.path, "--present", "--time", T2)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out), {"time": T2})
+        self.assertNotEqual(run("release2-check", self.path, "--absent")[0], 0)
+        code, _, err = run("release2-check", self.path, "--time", T2 + 1)
+        self.assertNotEqual(code, 0)
+        self.assertIn("expected", err)
+
+    def test_check_against_a_base_allows_only_release_2(self):
+        base = Path(self.dir.name) / "base.json"
+        base.write_text(self.one_text)
+        self.release2()
+        self.assertEqual(run("release2-check", self.path, "--present", "--base", base)[0], 0)
+        doc = self.doc()
+        doc["config"]["shanghaiTime"] = 1
+        self.put(doc)
+        code, _, err = run("release2-check", self.path, "--base", base)
+        self.assertNotEqual(code, 0)
+        self.assertIn("differs", err)
+        base.write_text(self.edited(lambda c: None))
+        code, _, err = run("release2-check", self.path, "--base", base)
+        self.assertNotEqual(code, 0)
+        self.assertIn("base", err)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-# Makes KRV1 inputs of the verifier-path measure from the crate's vectors/mldsa.json: a valid input at 0x13 or 0x14 with a 32-byte message, as a claim key||msg||proof.
-#   krv.py OUT LEVEL N G65 G87 B44 B65 B87 PW
+# Makes KRV1 inputs of the verifier-path measure from the crates' vectors/mldsa.json and vectors/slhdsa.json: a valid input at 0x13, 0x14 or 0x15 with a 32-byte message, as a claim key||msg||proof.
+#   krv.py OUT LEVEL N G65 G87 B44 B65 B87 PW [G7715 B128 B192 B256 PWS]
+# LEVEL is 65, 87 or slh128s (the level byte written is 65, 87 or 0x15). The five last numbers (0 when left out) are for level slh128s: the gas of 0x7715, the base gas of the three SLH-DSA sets and its gas per word.
 import json, struct, sys, os
 def u32(x): return struct.pack("<I", x)
 def u64(x): return struct.pack("<Q", x)
@@ -32,18 +33,23 @@ def keccak256(m):
         a = f1600(a)
     return b"".join(struct.pack("<Q", a[i % 5][i // 5]) for i in range(4))
 assert keccak256(b"").hex() == "c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"
-out, level, n = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+out, n = sys.argv[1], int(sys.argv[3])
 g65, g87, b44, b65, b87, pw = [int(x) for x in sys.argv[4:10]]
+g_slh, b128, b192, b256, pws = [int(x) for x in sys.argv[10:15]] or [0] * 5
 # the repository root (this file is tests/mldsa_worst/verifier_path/claim_input.py), unless KR_ROOT says another checkout
 root = os.environ.get("KR_ROOT", os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..")))
-vec = json.load(open(root + "/guest/mldsa/vectors/mldsa.json"))
-addr, pk_len, fixed = (0x13, 1952, 5261) if level == 65 else (0x14, 2592, 7219)
+if sys.argv[2] == "slh128s":
+    level, vectors, addr, pk_len, fixed = 0x15, "slhdsa", 0x15, 32, 7888
+else:
+    level, vectors = int(sys.argv[2]), "mldsa"
+    addr, pk_len, fixed = (0x13, 1952, 5261) if level == 65 else (0x14, 2592, 7219)
+vec = json.load(open(f"{root}/guest/{vectors}/vectors/{vectors}.json"))
 for v in vec["vectors"]:
     b = bytes.fromhex(v["input"])
     if int(v["addr"], 16) == addr and len(b) == fixed + 32 and bytes.fromhex(v["output"])[31] == 1:
         pk, sig, msg = b[:pk_len], b[pk_len:fixed], b[fixed:]
         data = keccak256(pk) + msg + pk + sig
-        payload = b"KRV1" + u32(n) + bytes([level]) + u64(10**9) + u64(g65) + u64(g87) + u64(b44) + u64(b65) + u64(b87) + u64(pw) + u32(len(data)) + data
+        payload = b"KRV1" + u32(n) + bytes([level]) + u64(10**9) + u64(g65) + u64(g87) + u64(b44) + u64(b65) + u64(b87) + u64(pw) + u64(g_slh) + u64(b128) + u64(b192) + u64(b256) + u64(pws) + u32(len(data)) + data
         body = u64(len(payload)) + payload
         body += bytes(-len(body) % 8)
         open(out, "wb").write(body)
