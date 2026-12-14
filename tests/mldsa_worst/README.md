@@ -19,7 +19,7 @@ for what a longer key search would find (below): 40 + 16 + 15 = 71 at ML-DSA-44,
 
 The case file of `gen` is a list of records: address, expected word, class, key number, message length, input length and the input.
 
-`verifier_path/` measures the work of a protocol verifier (the hash of the key, the compare, the copy and the check) on the same build: `patch_guest.py` adds a mode that runs the frame crate's `verify_claim` to a copy of `guest/keccak-route`, and `claim_input.py` writes its input from a vector of `guest/mldsa/vectors/mldsa.json`.
+`verifier_path/` measures the work of a protocol verifier (the hash of the key, the compare, the copy and the check) on the same build: `patch_guest.py` adds a mode that runs the frame crate's `verify_claim` to a copy of `guest/keccak-route`, and `claim_input.py` writes its input from a vector of `guest/mldsa/vectors/mldsa.json`, or at level `slh128s` (`0x7715`) from one of `guest/slhdsa/vectors/slhdsa.json`; `patch_guest.py`'s mode then takes the SLH-DSA settings and `0x7715`'s gas from the record.
 
 ## The tail allowance
 
