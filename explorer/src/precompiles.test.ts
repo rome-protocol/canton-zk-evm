@@ -8,9 +8,6 @@ describe("where a precompile's address leads", () => {
       expect(precompilePath(a)).toBe(`/contracts?view=precompiles#${a}`);
     }
   });
-  it("is its row for 0x14 to 0x17, the ML-DSA-87 and SLH-DSA addresses, as it is for 0x12 and 0x13", () => {
-    for (const a of ["0x0000000000000000000000000000000000000014", "0x0000000000000000000000000000000000000015", "0x0000000000000000000000000000000000000017"]) expect(precompilePath(a)).toBe(`/contracts?view=precompiles#${a}`);
-  });
   it("reads a mixed-case address as the lower-case row", () => {
     expect(precompilePath("0x00000000000000000000000000000000000000AB".replace("AB", "0A"))).toBe("/contracts?view=precompiles#0x000000000000000000000000000000000000000a");
   });

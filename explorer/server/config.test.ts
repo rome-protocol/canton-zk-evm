@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ConfigError, keyFor, loadConfig, parsePins, relatedAppUrl } from "./config.ts";
+import { SLH } from "../test/ml-dsa.ts";
 
 const VK = "0x" + "ab".repeat(32);
 const ROOT = "0x" + "cd".repeat(32);
@@ -559,7 +560,6 @@ describe("FAUCET_QUANTUM_AMOUNT", () => {
 });
 
 describe("GENESIS_FILE, the chain's own SLH-DSA settings", () => {
-  const SLH = { time: 100, base128s: 1000, base192s: 2000, base256s: 3000, perWord: 6 };
   const genesis = (config: unknown) => (env: Record<string, string> = { GENESIS_FILE: "/g" }) =>
     loadConfig({ PINS_FILE: "/run/net/guest.txt", READER_PARTY: "reader::1220ab", ...env }, (p) => { if (p === "/g") return JSON.stringify({ config, alloc: {} }); if (p === "/run/net/guest.txt") return pinsFile; throw new Error("no such file"); });
 

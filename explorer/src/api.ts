@@ -685,12 +685,12 @@ export interface QuantumOverview {
   /** The ML-DSA and SLH-DSA precompiles in force at the chain's head; `precompilesLiveSince` is when the first of them went live (null where the chain has none). */
   precompiles: QuantumPrecompile[]; precompilesLiveSince: string | null;
   /**
-   * `count` is the Quantum Safe accounts the factory made; `total` all quantum-safe accounts, those and the ML-DSA frame accounts; `standard` the standard accounts (addresses that have sent at least one transaction other than a frame transaction:
+   * `count` is the Quantum Safe accounts the factory made; `total` all quantum-safe accounts, those and the post-quantum frame accounts; `standard` the standard accounts (addresses that have sent at least one transaction other than a frame transaction:
    * an ordinary account an ECDSA key controls), counted by the indexer to the block `standardThrough` and null until its first pass has reached the newest block; `quantumShare` the fraction of `total` and `standard` together that is
    * quantum-safe, null where `standard` is null or both are 0.
    */
   accounts: { count: number; total: number; items: QuantumAccount[]; standard: number | null; standardThrough: number | null; quantumShare: number | null };
-  /** The ML-DSA frame accounts (`items` are the newest ten by their first transaction) and the frame transactions approved by an ML-DSA proof frame. */
+  /** The post-quantum frame accounts (`items` are the newest ten by their first transaction) and the frame transactions approved by a post-quantum proof frame. */
   frames: { accounts: { count: number; items: QuantumFrameAccount[] }; transactions: { count: number } };
   /** `last24h` is the operations in blocks of the last 24 hours. */
   operations: { count: number; succeeded: number; last24h: number; items: QuantumOperation[] };

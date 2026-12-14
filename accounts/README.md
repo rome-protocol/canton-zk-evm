@@ -129,7 +129,7 @@ Test code, not a user account and not audited: the sender of an EIP-8141 frame t
 | SLH-DSA-SHA2-128s | `frames/FrameAccountSlh128s.yul` | `0x7715` | the 32-byte key hash |
 | no claim (test-only) | `frames/FrameAccountNoClaim.yul` | none | none |
 
-The code is one straight line (no jump, no revert path, no stop, no state or call opcode), because the EELS test framework prices `code=` as the static sum of its opcodes. It runs `APPROVE(0, 0, FRAMEPARAM(TXPARAM(0x0a), 0x06) * HASCLAIM(verifier, keyHash, TXPARAM(0x08)))`: the scope the frame allows, times 1 if the transaction proves this account's ML-DSA claim over its signature hash. With no such claim the scope is 0 and `APPROVE` reverts, so a wrong key hash, another message or the other level's proof approve nothing. (a short proof fails its own proof frame, so the transaction is invalid before the account runs.) The no-claim account runs `APPROVE(0, 0, FRAMEPARAM(TXPARAM(0x0a), 0x06))`.
+The code is one straight line (no jump, no revert path, no stop, no state or call opcode), because the EELS test framework prices `code=` as the static sum of its opcodes. It runs `APPROVE(0, 0, FRAMEPARAM(TXPARAM(0x0a), 0x06) * HASCLAIM(verifier, keyHash, TXPARAM(0x08)))`: the scope the frame allows, times 1 if the transaction proves this account's claim over its signature hash. With no such claim the scope is 0 and `APPROVE` reverts, so a wrong key hash, another message or the other level's proof approve nothing. (a short proof fails its own proof frame, so the transaction is invalid before the account runs.) The no-claim account runs `APPROVE(0, 0, FRAMEPARAM(TXPARAM(0x0a), 0x06))`.
 
 Runtime code (50 bytes for a claim account, `V` = `7713`, `7714` or `7715`; 9 bytes for the no-claim account):
 
