@@ -1,8 +1,8 @@
 {
   "name": "ostia-pq-snap",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "license": "Apache-2.0",
-  "description": "Ostia quantum account in MetaMask: a Snap that keeps an ML-DSA-65 key and sends from its ERC-4337 account on Ostia TestNet. Every send is signed with ML-DSA-65.",
+  "description": "Ostia quantum account in MetaMask: a Snap that keeps an ML-DSA key (ML-DSA-65 or ML-DSA-87) and sends and swaps from its account on Ostia TestNet. Every send is one transaction signed with the ML-DSA key.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/rome-protocol/canton-zk-evm.git",
@@ -13,7 +13,7 @@
     "metamask-snap",
     "post-quantum",
     "ml-dsa",
-    "erc-4337"
+    "eip-8141"
   ],
   "type": "module",
   "engines": {
@@ -21,8 +21,10 @@
   },
   "scripts": {
     "build": "mm-snap build",
+    "build:flask": "node scripts/flask.mjs",
     "start": "mm-snap watch",
     "serve": "mm-snap serve",
+    "serve:flask": "mm-snap serve --config snap.flask.config.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:snap": "scripts/test-snap.sh",

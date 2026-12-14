@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import { getAddress, parseTransaction, recoverTransactionAddress, type Address, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAddress } from "viem/accounts";
 import { ENTRY_POINT, CHAIN_ID } from "../src/config.ts";
-import { decodeHandleOps, encodeDepositTo, encodeHandleOps, operationResult, Plain, plainReadError, plainSendError, READ_FAILED, signTransaction, USER_OP_EVENT } from "../src/submit.ts";
+import { Plain, plainReadError, READ_FAILED } from "../src/plain.ts";
+import { decodeHandleOps, encodeDepositTo, encodeHandleOps, encodeWithdrawTo, operationResult, plainOpError, signTransaction, USER_OP_EVENT } from "../src/submit.ts";
 import { userOpHash } from "../src/userop.ts";
 
 // The first run of this route on Ostia TestNet (block 154,053): a random key sent handleOps([op], itself) and the op ran, success = 1.
@@ -81,6 +82,10 @@ describe("the gas key's transactions", () => {
     expect(tx.maxPriorityFeePerGas).toBe(100_000_000_000n);
     expect(await recoverTransactionAddress({ serializedTransaction: raw as `0x02${string}` })).toBe(privateKeyToAddress(key));
   });
+  it("encodes withdrawTo(to, amount)", () => {
+    const to: Address = "0xf935c8ef62fe387312b011ada80bb775445f8cb3";
+    expect(encodeWithdrawTo(to, 255n)).toBe(`0x205c2878${to.slice(2).padStart(64, "0")}${"ff".padStart(64, "0")}`);
+  });
   it("encodes depositTo(account)", () => {
     const account: Address = "0xf935c8ef62fe387312b011ada80bb775445f8cb3";
     const data = encodeDepositTo(account);
@@ -89,23 +94,23 @@ describe("the gas key's transactions", () => {
   });
 });
 
-describe("the words of a failed send", () => {
+describe("the words of a failed transaction of the gas key", () => {
   it("names the public RPC's send limit", () => {
-    for (const m of ["rate limit exceeded", "429 Too Many Requests", "send limit reached for this address"]) expect(plainSendError(new Error(m))).toMatch(/60 .* hour.*20/s);
+    for (const m of ["rate limit exceeded", "429 Too Many Requests", "send limit reached for this address"]) expect(plainOpError(new Error(m))).toMatch(/60 .* hour.*20/s);
   });
   it("names a gas address without tROME", () => {
-    expect(plainSendError(new Error("insufficient funds for gas * price + value"))).toMatch(/gas address .*tROME/i);
+    expect(plainOpError(new Error("insufficient funds for gas * price + value"))).toMatch(/gas address .*tROME/i);
   });
   it("names an account without tROME for the fee", () => {
-    expect(plainSendError(new Error('execution reverted: FailedOp(0, "AA21 didn\'t pay prefund")'))).toMatch(/tROME in the account .*fee/i);
+    expect(plainOpError(new Error('execution reverted: FailedOp(0, "AA21 didn\'t pay prefund")'))).toMatch(/tROME in the account .*fee/i);
   });
   it("names a pending earlier transaction", () => {
-    expect(plainSendError(new Error("nonce too low"))).toMatch(/still being processed/i);
-    expect(plainSendError(new Error("replacement transaction underpriced"))).toMatch(/still being processed|fee moved/i);
+    expect(plainOpError(new Error("nonce too low"))).toMatch(/still being processed/i);
+    expect(plainOpError(new Error("replacement transaction underpriced"))).toMatch(/still being processed|fee moved/i);
   });
   it("names a refusal in MetaMask and the first line of anything else", () => {
-    expect(plainSendError(Object.assign(new Error("User rejected the request."), { code: 4001 }))).toMatch(/cancelled|rejected/i);
-    expect(plainSendError(new Error("boom\nsecond line"))).toBe("boom");
+    expect(plainOpError(Object.assign(new Error("User rejected the request."), { code: 4001 }))).toMatch(/cancelled|rejected/i);
+    expect(plainOpError(new Error("boom\nsecond line"))).toBe("boom");
   });
 });
 
@@ -121,8 +126,8 @@ describe("the words of a failed read", () => {
   });
   it("gives the send-limit message only to the refusal of the send itself", () => {
     const limit = Object.assign(new Error("429 rate limit"), { code: -32005 });
-    expect(plainSendError(limit, true)).toMatch(/60 .* hour.*20/s);
-    expect(plainSendError(limit, false)).toBe(READ_FAILED);
-    expect(plainSendError(new Error("insufficient funds for gas"), false)).toMatch(/gas address/);
+    expect(plainOpError(limit, true)).toMatch(/60 .* hour.*20/s);
+    expect(plainOpError(limit, false)).toBe(READ_FAILED);
+    expect(plainOpError(new Error("insufficient funds for gas"), false)).toMatch(/gas address/);
   });
 });

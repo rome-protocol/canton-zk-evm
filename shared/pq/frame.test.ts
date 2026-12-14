@@ -3,7 +3,7 @@ import { fromRlp, hexToBytes, keccak256, type Address, type Hex } from "viem";
 import { describe, expect, it } from "vitest";
 import { anchors as explorerAnchors, decodeFrameTx, sigHash as explorerSigHash, staticCheck, txHash as explorerTxHash } from "../../explorer/server/frame-tx.ts";
 import DIRECT from "../../accounts/test/vectors/direct-account.json" with { type: "json" };
-import { LEVELS, anchors, buildSend, directAddress, directKey, encodeFrameTx, sigHash, txHash, type FrameTx, type Level } from "./frame.ts";
+import { LEVELS, anchors, buildSend, directAddress, directKey, encodeFrameTx, sigHash, txHash, unsignedSend, type FrameTx, type Level } from "./frame.ts";
 import { CHAIN_ID } from "./ostia.ts";
 import { keyFromSeed } from "./signer.ts";
 
@@ -141,4 +141,15 @@ describe("the signature", () => {
       expect(alg.verify(one.sig, hexToBytes(one.hash), key.publicKey)).toBe(true);
     });
   }
+  it("the unsigned send is the signed one but for the signature bytes, at both levels", () => {
+    for (const level of LEVEL_NAMES) {
+      const key = vectorKey(level), n = 2 * LEVELS[level].alg.lengths.signature!;
+      const unsigned = unsignedSend({ level, publicKey: key.publicKey, nonce: 0n, calls: [approve, swap], baseFee: BASE_FEE, tip: TIP });
+      const signed = fieldsOf(send(level, 0n).raw);
+      const cut = (t: FrameTx) => ({ ...t, sender: t.sender.toLowerCase(), frames: t.frames.map((f, i) => ({ ...f, target: f.target?.toLowerCase() ?? null, data: i === 0 ? f.data.slice(0, -n) : f.data })) });
+      expect(cut(signed)).toEqual(cut(unsigned));
+      expect(unsigned.frames[0]!.data.slice(-n)).toBe("0".repeat(n));
+      expect(signed.frames[0]!.data.slice(-n)).not.toBe("0".repeat(n));
+    }
+  });
 });

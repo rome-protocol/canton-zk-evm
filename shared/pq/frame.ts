@@ -70,23 +70,30 @@ export const directKey = (seed: Uint8Array, level: Level): PqKey => {
 export const directAddress = (level: Level, publicKey: Uint8Array): Address =>
   getCreate2Address({ from: DIRECT.deployer.address as Address, salt: DIRECT.deployer.salt as Hex, bytecode: concat([DIRECT.levels[level].initcode as Hex, keccak256(publicKey)]) });
 
+type SendInput = { level: Level; nonce: bigint; calls: Call[]; baseFee: bigint; tip: bigint };
+
 /**
- * One signed send from the account of `key`, as a type 0x06 transaction: the proof frame, the deploy frame while the nonce is 0, the VERIFY frame and one SENDER frame
- * for each call (all but the last carry the atomic flag, so the calls are one batch). `maxFee` is (2 x baseFee + tip) x the transaction's gas; `tip` is the priority fee.
+ * One send from the account of a key, as a type 0x06 transaction with a zero signature and its final `maxFee`: the proof frame, the deploy frame while the nonce is 0, the VERIFY frame and one SENDER frame
+ * for each call (all but the last carry the atomic flag, so the calls are one batch). `maxFee` is (2 x baseFee + tip) x the transaction's gas; `tip` is the priority fee. A caller that shows the send before it signs reads it here.
  */
-export function buildSend(a: { level: Level; key: PqKey; nonce: bigint; calls: Call[]; baseFee: bigint; tip: bigint }): { raw: Hex; hash: Hex } {
+export function unsignedSend(a: SendInput & { publicKey: Uint8Array }): FrameTx {
   const { alg, verifierGas } = LEVELS[a.level], lv = DIRECT.levels[a.level];
-  const keyHash = keccak256(a.key.publicKey), key = bytesToHex(a.key.publicKey);
+  const keyHash = keccak256(a.publicKey), key = bytesToHex(a.publicKey);
   const frame = (mode: number, flags: number, target: Address | null, execLimit: bigint, data: Hex, value = 0n): Frame => ({ mode, flags, target, execLimit, stateLimit: 0n, value, data });
-  const proof = (signature: Hex) => frame(PROOF, 0, lv.verifier as Address, verifierGas + 100n, concat([keyHash, `0x${"00".repeat(32)}`, key, signature]));
+  const proof = frame(PROOF, 0, lv.verifier as Address, verifierGas + 100n, concat([keyHash, `0x${"00".repeat(32)}`, key, `0x${"00".repeat(alg.lengths.signature!)}`]));
   const rest: Frame[] = [
     ...(a.nonce === 0n ? [frame(DEFAULT, 0, DIRECT.deployer.address as Address, BigInt(DIRECT.deployLimit), concat([DIRECT.deployer.salt as Hex, lv.initcode as Hex, keyHash]))] : []),
     frame(VERIFY, VERIFY_FLAGS, null, VERIFY_LIMIT, "0x"),
     ...a.calls.map((c, i) => frame(SENDER, i < a.calls.length - 1 ? ATOMIC : 0, c.to, c.gas, c.data, c.value)),
   ];
-  const tx = (signature: Hex, maxFee: bigint): FrameTx => ({ chainId: BigInt(CHAIN_ID), nonce: a.nonce, sender: directAddress(a.level, a.key.publicKey), frames: [proof(signature), ...rest], maxFee, maxPriorityFee: a.tip, blobs: [] });
-  const zero = `0x${"00".repeat(alg.lengths.signature!)}` as Hex;
-  const maxFee = (2n * a.baseFee + a.tip) * anchors(tx(zero, 0n)).maxGas;
-  const signed = tx(bytesToHex(alg.sign(hexToBytes(sigHash(tx(zero, maxFee))), a.key.signingKey)), maxFee);
+  const tx = (maxFee: bigint): FrameTx => ({ chainId: BigInt(CHAIN_ID), nonce: a.nonce, sender: directAddress(a.level, a.publicKey), frames: [proof, ...rest], maxFee, maxPriorityFee: a.tip, blobs: [] });
+  return tx((2n * a.baseFee + a.tip) * anchors(tx(0n)).maxGas);
+}
+
+/** One signed send from the account of `key`: `unsignedSend` with the ML-DSA signature over its signature hash put into the proof frame. */
+export function buildSend(a: SendInput & { key: PqKey }): { raw: Hex; hash: Hex } {
+  const tx = unsignedSend({ ...a, publicKey: a.key.publicKey }), [proof, ...rest] = tx.frames, alg = LEVELS[a.level].alg;
+  const signature = bytesToHex(alg.sign(hexToBytes(sigHash(tx)), a.key.signingKey));
+  const signed = { ...tx, frames: [{ ...proof!, data: concat([proof!.data.slice(0, -2 * alg.lengths.signature!) as Hex, signature]) }, ...rest] };
   return { raw: encodeFrameTx(signed), hash: txHash(signed) };
 }

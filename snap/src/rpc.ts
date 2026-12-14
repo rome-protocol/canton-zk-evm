@@ -1,5 +1,7 @@
 // The Snap's only way to the network: MetaMask's own provider (endowment:ethereum-provider), on the network the person has selected. There is no network-access permission.
 import type { FetchLike } from "../../shared/pq/chain.ts";
+import { CHAIN_ID } from "./config.ts";
+import { Plain } from "./plain.ts";
 
 export interface Eip1193 { request(args: { method: string; params?: unknown[] }): Promise<unknown> }
 
@@ -32,3 +34,15 @@ export const providerFetch = (rpc: Rpc): FetchLike => async (_url, init) => {
   try { const result = await rpc.request(method, params); return { ok: true, status: 200, json: async () => ({ result }) }; }
   catch (e) { return { ok: true, status: 200, json: async () => ({ error: { message: (e as Error).message } }) }; }
 };
+
+/** "ok" when MetaMask is on Ostia, "wrong" on another network, "unreadable" when it does not answer. */
+export async function network(rpc: Rpc): Promise<{ status: "ok" | "wrong" | "unreadable"; chainText?: string }> {
+  try {
+    const id = BigInt(await rpc.request<string>("eth_chainId"));
+    return id === BigInt(CHAIN_ID) ? { status: "ok" } : { status: "wrong", chainText: `chain ${id}` };
+  } catch { return { status: "unreadable" }; }
+}
+
+export async function requireOstia(rpc: Rpc): Promise<void> {
+  if ((await network(rpc)).status !== "ok") throw new Plain("MetaMask is not on Ostia TestNet. Switch to it, then try again.");
+}

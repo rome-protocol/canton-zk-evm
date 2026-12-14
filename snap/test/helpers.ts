@@ -1,6 +1,6 @@
 import { RootJSXElementStruct } from "@metamask/snaps-sdk/jsx";
 
-import { ROW_LABEL_MAX, ROW_VALUE_MAX } from "../src/ui.tsx";
+import { ROW_LABEL_MAX, ROW_VALUE_MAX, WORD_MAX } from "../src/ui.tsx";
 
 /** Throws unless MetaMask would accept this as the content of an interface or a window: the same full check of every component and its children that snap_createInterface and snap_dialog make, and the 360 px layout check of every screen. */
 export function assertInterface(el: unknown): void {
@@ -9,8 +9,6 @@ export function assertInterface(el: unknown): void {
   if (bad.length) throw new Error(`The layout does not fit 360 px:\n${bad.join("\n")}`);
 }
 
-/** The longest run of characters with no space a Text may hold: about 28 characters is 250 px of the 328 px a line has. */
-export const WORD_MAX = 28;
 /** The widest a button of a footer may be: two sit side by side. */
 export const FOOTER_BUTTON_MAX = 14;
 

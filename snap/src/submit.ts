@@ -5,6 +5,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { revertWords } from "../../shared/pq/bundler.ts";
 import { packedTuple, type PackedUserOp } from "../../shared/pq/userop.ts";
 import { CHAIN_ID, ENTRY_POINT } from "./config.ts";
+import { plainSendError } from "./plain.ts";
 
 const OPERATION = { type: "tuple", components: [
   { name: "sender", type: "address" }, { name: "nonce", type: "uint256" }, { name: "initCode", type: "bytes" }, { name: "callData", type: "bytes" },
@@ -15,6 +16,7 @@ const OPERATION = { type: "tuple", components: [
 export const ENTRY_POINT_ABI = [
   { type: "function", name: "handleOps", stateMutability: "nonpayable", outputs: [], inputs: [{ name: "ops", type: "tuple[]", components: OPERATION.components }, { name: "beneficiary", type: "address" }] },
   { type: "function", name: "depositTo", stateMutability: "payable", outputs: [], inputs: [{ name: "account", type: "address" }] },
+  { type: "function", name: "withdrawTo", stateMutability: "nonpayable", outputs: [], inputs: [{ name: "to", type: "address" }, { name: "amount", type: "uint256" }] },
 ] as const;
 
 /** The calldata of EntryPoint.handleOps([op], beneficiary): the unused fee of the operation goes to the beneficiary, which is the gas address. */
@@ -31,6 +33,9 @@ export function decodeHandleOps(data: Hex): { ops: readonly PackedUserOp[]; bene
 
 /** EntryPoint.depositTo(account): a payment into the account's fee deposit, which only the account can take out again. */
 export const encodeDepositTo = (account: Address): Hex => encodeFunctionData({ abi: ENTRY_POINT_ABI, functionName: "depositTo", args: [account] });
+
+/** EntryPoint.withdrawTo(to, amount): the account's own call that takes what its fee deposit holds out to an address. */
+export const encodeWithdrawTo = (to: Address, amount: bigint): Hex => encodeFunctionData({ abi: ENTRY_POINT_ABI, functionName: "withdrawTo", args: [to, amount] });
 
 export interface TxFields { nonce: number; to: Address; data: Hex; value: bigint; gas: bigint; maxFeePerGas: bigint; maxPriorityFeePerGas: bigint }
 
@@ -58,36 +63,12 @@ export function operationResult(receipt: ReceiptLike, opHash: Hex): OperationRes
   return { ok: false, reason: `The call failed on the chain: it was signed and ran, then reverted.${detail} The network fee was used.` };
 }
 
-const first = (s: string): string => { const l = s.split("\n")[0]!.trim(); return l.length > 160 ? `${l.slice(0, 157)}...` : l; };
-
-/** An error whose message is already in plain words for the person. */
-export class Plain extends Error {}
-
-export const READ_FAILED = "The network could not be read. Check your connection, then press Refresh.";
-export const SEND_LIMIT = "The public Ostia RPC limits sends to 60 an hour and 20 at once for each network address. Wait a few minutes and try again.";
-const isLimit = (code: number | undefined, message: string): boolean => code === -32005 || /rate.?limit|too many|429|send limit|throttl/i.test(message);
-
-/** An error of a read (a balance, a screen) in plain words: the network could not be read. The send limit is never the reason of a read. */
-export function plainReadError(e: unknown): string {
-  if (e instanceof Plain) return e.message;
-  const code = (e as { code?: unknown } | null)?.code;
-  if (code === 4001) return "Cancelled in MetaMask. Nothing was sent.";
-  return READ_FAILED;
-}
-
-/**
- * An error of a send in plain words: MetaMask's refusal, the public RPC's send limit, no tROME in the gas address or the account, a transaction still pending.
- * `refusedSend` is true only for the node's refusal of the send itself (eth_sendRawTransaction): only that gets the send-limit message; a limit met while reading says the network could not be read.
- */
-export function plainSendError(e: unknown, refusedSend = true): string {
-  const o = e as { message?: unknown; code?: unknown };
-  const message = typeof o?.message === "string" ? o.message : String(e);
-  const code = typeof o?.code === "number" ? o.code : undefined;
-  if (code === 4001 || /user rejected|user denied/i.test(message)) return "Cancelled in MetaMask. Nothing was sent.";
-  if (isLimit(code, message)) return refusedSend ? SEND_LIMIT : READ_FAILED;
+/** An error of a transaction of the gas key in plain words: no tROME in the gas address or the account for the operation, a transaction of the gas address still pending, a refused signature; anything else as a send says it. */
+export function plainOpError(e: unknown, refusedSend = true): string {
+  const message = typeof (e as { message?: unknown })?.message === "string" ? (e as { message: string }).message : String(e);
   if (/AA21|prefund/i.test(message)) return "Not enough tROME in the account for the network fee. Add tROME to the account, or to the gas address, and try again.";
   if (/insufficient funds|exceeds balance|insufficient balance/i.test(message)) return "The gas address does not hold enough tROME to send. Add tROME to the gas address and try again.";
   if (/nonce too low|already known|replacement|underpriced|AA25/i.test(message)) return "Another transaction of the gas address is still being processed. Wait a few seconds, then try again.";
   if (/AA24|AA34|invalid signature/i.test(message)) return "The network did not accept the signature of the operation.";
-  return first(message) || "The send failed.";
+  return plainSendError(e, refusedSend);
 }

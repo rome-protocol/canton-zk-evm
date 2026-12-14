@@ -1,10 +1,10 @@
 # Ostia Quantum Account (MetaMask Snap)
 
-A MetaMask Snap that keeps a post-quantum account for Ostia TestNet (chain 770101). The account is an ERC-4337 smart account whose only signer is an **ML-DSA-65** key (FIPS 204). You hold the key inside MetaMask, in the Snap's encrypted storage, and every send from the account is signed with it. You sign no ECDSA message for the account.
+A MetaMask Snap that keeps a post-quantum account for Ostia TestNet (chain 770101). The account's only signer is an **ML-DSA** key (FIPS 204), at level **ML-DSA-65** (the default) or **ML-DSA-87**. You hold the key inside MetaMask, in the Snap's encrypted storage, and every send and swap from the account is one transaction signed with it. You sign no ECDSA message for the account.
 
-Ostia is the EVM chain that Canton assets flow through. [docs.rome.builders](https://docs.rome.builders/canton-zk-evm/quantum-safety) explains the account, the precompile and what stays classical.
+Ostia is the EVM chain that Canton assets flow through. [docs.rome.builders](https://docs.rome.builders/canton-zk-evm/quantum-safety) explains the account, the precompiles and what stays classical.
 
-The Snap asks for open permissions only, so it installs from npm in **regular MetaMask**, with no allowlisting and no Flask. Everything happens on the Snap's home page inside MetaMask: it takes you through your key, your account and a send.
+The npm package asks for open permissions only, so it installs from npm in **regular MetaMask**, with no allowlisting and no Flask. Everything happens on the Snap's home page inside MetaMask: it takes you through your key, your account, a send and a swap.
 
 ## Install
 
@@ -30,68 +30,96 @@ The home page says which step you are on.
 **Step 1, your key.** Choose:
 
 - **Create a new quantum key.** The Snap shows 24 words once. Write them down, in order, on paper. It then asks for 3 of them by place (for example word 4, word 11 and word 19) and keeps the key only when you type them right. Until then it is not your key: opening the Snap again starts over.
-- **I already have my 24 words.** Type them (the field hides them). The same 24 words as on the Swap's Quantum accounts page give the same key and the same account here.
+- **I already have my 24 words.** Type them (the field hides them). The same 24 words as on the Swap's Quantum accounts page give the same keys and the same accounts here.
 
 The key lives only in the Snap's state, which MetaMask encrypts with your password. **Show my 24 words** (under More) shows them again in a MetaMask dialog of its own. **Remove my key from this Snap** forgets the key after a confirmation; the 24 words bring the account back.
 
-**Step 2, your account.** The page shows the account address (copy it), the balances (tROME, WtROME and CC), the account's fee deposit, and the **gas address**. It checks that MetaMask is on Ostia. If not, **Switch to Ostia TestNet** switches it; if Ostia is not in your MetaMask, the page shows the values to add it by hand.
+**Step 2, your account.** One seed gives a key and an account at each level the Snap lists. Pick **ML-DSA-65** or **ML-DSA-87**. The page shows that level's account address at once (it follows from the key alone, with no read of the chain), and the balances (tROME, WtROME and CC). It checks that MetaMask is on Ostia. If not, **Switch to Ostia TestNet** switches it; if Ostia is not in your MetaMask, the page shows the values to add it by hand.
 
-Fund the **gas address** with tROME, from the faucet at <https://ostia.testnet.romeprotocol.xyz/faucet> or from any wallet. That is the one address you must fund. The page says how much the next send needs and how much the gas address holds. Your tokens (CC, WtROME, tROME you want to send) go to the **account address**.
+Fund the **account** with tROME, from the faucet at <https://ostia.testnet.romeprotocol.xyz/faucet> or from any wallet. The account pays its own network fee, so it needs tROME before it can send. The first send creates the account on the chain.
 
-**Step 3, send.** Choose tROME, WtROME, CC or **Other ERC-20 token** (paste its address), the recipient and the amount. **Review and send** opens the confirmation in MetaMask (a dialog the Snap shows, with **Approve** and **Reject**), with:
+**Step 3, send or swap.**
+
+- **Send.** Choose tROME, WtROME, CC or **Other ERC-20 token** (paste its address), the recipient and the amount.
+- **Swap.** Choose what you pay with and what you get (tROME, WtROME or CC), the amount and the slippage (0.5 % by default). The Swap's router quotes the swap; a pair with no pool says "No pool for this pair". A token you pay with is approved for exactly the amount, and the approval and the swap go in one transaction, so they stand or fall together.
+
+**Review and send** (or **Review and swap**) opens a confirmation in MetaMask with **Approve** and **Reject**. Its rows are read from the transaction's own frames, not from what the form asked for:
 
 | Row | Meaning |
 |---|---|
-| From, To, Amount | The account, the recipient, and the amount with its token. |
-| Network fee up to | The most the account sets aside for the fee. What the send does not use stays in the account's fee deposit. |
-| Fee paid from | The account's fee deposit, the account's tROME, or the gas address (which first moves the fee into the account's deposit). |
+| From | The account and its level. |
+| Send | The recipient and the amount, with the token. A token the Snap does not list also shows its contract. |
+| Approval | The token, the spender and the amount; an approval of everything reads **unlimited**; a spender other than the Swap's router is marked. |
+| Swap | What you pay, the least you get, the path, and the recipient, which is marked when it is not your account. |
+| Unknown call | Anything else (target, value, the first bytes of the call) under a warning, never shown as a swap. |
+| Network fee up to | The most the transaction can cost. |
 | Network | Ostia TestNet. |
-| Signature | **ML-DSA-65 (post-quantum).** |
+| Signature | **ML-DSA-65 (post-quantum)** or **ML-DSA-87 (post-quantum)**, and no other. |
 
-**Reject** sends nothing: nothing is signed before you approve. **Approve** signs the operation with ML-DSA-65 and sends it, and the same dialog shows the progress and then the result, with a link to the explorer and MetaMask's **Close** button. If the network is slow, it says "Sent, waiting for the network" and the next **Refresh** settles it. Every outcome, sent or not, is also saved and shown as a notification and on the Snap's home page, so closing the dialog early loses nothing.
+**Reject** sends nothing: nothing is signed before you approve. **Approve** signs and sends the transaction once; the Snap does not retry. The result is saved, shown as a notification and on the Snap's home page, and **Refresh** settles a send that is not in a block yet from its receipt's status.
 
-MetaMask replaces the home page with the dialog while it is open, so after **Close**, **Reject** or **Remove my key** you are back on MetaMask's own page, not on the Snap's home page: open the Snap again to see the account.
+MetaMask replaces the home page with the confirmation while it is open, so after it you are back on MetaMask's own page, not on the Snap's home page: open the Snap again to see the account.
 
-Errors are in plain words: the network could not be read (press **Refresh**), the public RPC's send limit (only when the network refuses the send itself), not enough tROME on the gas address or in the account, a wrong network, a call that reverted.
+Errors are in plain words: the network could not be read (press **Refresh**), the public RPC's send limit (only when the network refuses the send itself), an account that does not hold enough tROME for the amount and the fee, an earlier send still being processed (send again), a fee the network refused (send again), a wrong network.
 
-## How much tROME
+## The fee
 
-The numbers of the real run on TestNet at a gas price of 100 gwei (the page computes them live):
+The account pays the network fee out of its own tROME. A send reads the account's nonce, the base fee of the latest block and the network's tip (never below 100 gwei), sizes each call by the node's estimate from the account plus 30 %, or by a figure of the call's own, or by 300,000 gas, and shows the largest fee the transaction can cost. If the account's balance does not cover that fee and the amounts, the Snap says so before it asks you anything. The fee a transaction does not use is not charged.
 
-- The first send creates the account inside the operation. The EntryPoint sets aside about **0.29 tROME** for it (the account's *prefund*), uses about 0.095, and keeps the rest in the account's fee deposit, which only the account can take out.
-- The gas address sends the transaction and pays its fee up front, up to about **0.18 tROME**; the EntryPoint refunds the fee that was used to the gas address as the transaction's beneficiary. In the real run the refund covered the gas address's fee with 0.0095 tROME to spare.
-- So the first send needs about **0.5 tROME on the gas address**: it moves the 0.29 into the account's deposit, pays a second small transaction for that, and holds the 0.18 for its own fee. The faucet's 1 tROME covers it.
-- Later sends are paid from the fee deposit, so the gas address needs only the 0.18 up front, most of which comes back.
-- If the account itself holds tROME (more than the send needs plus the fee), it pays its own fee and the gas address only sends.
+## If you used version 0.2
+
+Version 0.2 kept an ERC-4337 account, and a random key (the gas key) that sent its transactions. Version 0.3 makes no new gas key and sends nothing from one except for two things, which show as cards on the home page only while there is something to move:
+
+- **Move to direct signing.** One last ERC-4337 operation, signed with ML-DSA-65 and sent by the gas key, moves what the old account holds to your ML-DSA-65 quantum account: every token the Snap lists, the tROME, and what the fee deposit holds beyond that operation's own fee. The card lists what moves and what stays (the unused part of the fee that is held returns to the old account's fee deposit, and tokens the Snap does not list).
+- **Move the gas address's tROME.** When nothing is left to move and the gas address holds more than its own fee, one ordinary transfer sends the rest to your ML-DSA-65 quantum account.
+
+Both are interim paths kept in modules of their own (`src/move.tsx`, `src/submit.ts`, `src/funding.ts`, `src/userop.ts`), which a later version deletes with the gas key. A test checks that the send, review and handler modules reach none of them.
 
 ## What is post-quantum, and what is not
 
-Post-quantum: the account moves only with an ML-DSA-65 signature. The account's validator checks it on the chain, in the precompile at `0x13`. A signature of the old kind (ECDSA) cannot move the account. The key is a 32-byte seed, written as 24 words.
+Post-quantum: the account moves only with an ML-DSA signature, checked on the chain by the verifier for its level. A signature of the old kind (ECDSA) cannot move it. A send carries no ECDSA signature at all: the transaction is a type 0x06 (EIP-8141) frame transaction, whose sender is the account. The key is a 32-byte seed, written as 24 words.
 
 Not post-quantum, and said plainly:
 
-- **The outer transaction is signed by an ordinary key.** A send is `EntryPoint.handleOps([operation], beneficiary)`, sent as an ordinary transaction from the Snap's **gas key**, a random secp256k1 key the Snap keeps in its state. A bundler's own transactions are signed the same way. This key signs nothing of the account and cannot move it; it can only spend what the gas address holds. A quantum attacker who breaks it could spend that small balance, and nothing else.
 - Whoever funds an address (the faucet, you) sends an ordinary transaction.
 - The rest of MetaMask (your other accounts, the Snap's installation) is ordinary cryptography.
 - `@noble/post-quantum` has no outside security review that Rome has checked, and nor has this Snap. This is TestNet software.
 
 ## Limits
 
-- Ostia TestNet only (chain 770101). One key and one account per Snap.
-- It sends tROME and ERC-20 tokens, one send at a time. It does not sign messages or typed data, and it does not appear as an account that dapps can use: MetaMask does not offer that to a Snap on regular MetaMask without allowlisting.
+- Ostia TestNet only (chain 770101). One seed, so one key and one account at each level, per Snap.
+- It sends tROME and ERC-20 tokens and swaps through the Swap's router, one send at a time. It does not sign messages or typed data, and it does not appear as an account that dapps can use: MetaMask does not offer that to a Snap on regular MetaMask without allowlisting.
 - It reads and sends through the network MetaMask has selected (`endowment:ethereum-provider`), so MetaMask must be on Ostia. The public RPC limits sends to 60 an hour and 20 at once for each network address.
-- A Snap request is bounded in time, so a send waits about 20 seconds for each of its transactions. If the network is slower, the page says so and **Refresh** settles it.
-- Uninstalling the Snap deletes its state. The 24 words restore the account. The gas address (a random key) is not restored, so take any tROME out of it first, or accept the loss: it is a small TestNet balance.
-- The gas address's balance and the account's are public on the chain, like any address.
+- Uninstalling the Snap deletes its state. The 24 words restore the accounts.
+- The balance of an account is public on the chain, like any address.
 
 ## How it works
 
-- The Snap builds one ERC-4337 UserOperation for EntryPoint v0.9, signs its hash with ML-DSA-65, wraps it in `handleOps([op], beneficiary = the gas address)` and sends that as a type-2 transaction signed by the gas key, with `eth_sendRawTransaction` through MetaMask's provider. It does not use a bundler. `eth_sendUserOperation` is refused for Snaps, `eth_sendRawTransaction` is not. The first run of this route on TestNet is [transaction `0xbcbea5032e9efe38e555986e01ed830ee74610d2a8d1a25129f7ccab0e731e69`](https://ostia.testnet.romeprotocol.xyz/tx/0xbcbea5032e9efe38e555986e01ed830ee74610d2a8d1a25129f7ccab0e731e69) (block 154,053); the tests rebuild its input byte for byte ([`test/fixtures`](test/fixtures)).
-- A first operation (the account does not exist yet) carries the factory's init code and creates the account. The account's address is `PqAccountFactory.computeAddress(EntryPoint.senderCreator(), publicKey)`.
-- Before sending, the Snap estimates the transaction with `eth_estimateGas` and does not send one the network says would fail.
-- Permissions: `endowment:ethereum-provider`, `endowment:page-home`, `snap_dialog`, `snap_manageState`, `snap_notify`. All are allowed on regular MetaMask without allowlisting. The Snap asks for none of the protected ones (`endowment:keyring`, `endowment:rpc`, `endowment:network-access`, `snap_manageAccounts`, `snap_getEntropy`), and the manifest test checks that.
-- The operation arithmetic, the signer and the chain reads are the shared code in [`../shared/pq`](../shared/pq), the same signer as Ostia's Swap, so the same 24 words give the same account.
+- The Snap builds one type 0x06 transaction for the account of the chosen level: a proof frame with the ML-DSA public key and signature, a deploy frame while the nonce is 0 (the standard deployer creates the account, whose address follows from the key), a verify frame, and one sender frame for each call, all but the last flagged atomic so that the calls are one batch. The frame builder is [`../shared/pq/frame.ts`](../shared/pq/frame.ts); `unsignedSend` gives the transaction with its final fee and a zero signature, which is what the confirmation is decoded from, and `buildSend` signs exactly that.
+- It is sent with `eth_sendRawTransaction` through MetaMask's provider, and the node's answer is the transaction's hash.
+- The levels are the Snap's own list (ML-DSA-65, ML-DSA-87); a level reaches Snap users only through a change in this Snap.
+- Permissions of the npm package: `endowment:ethereum-provider`, `endowment:page-home`, `snap_dialog`, `snap_manageState`, `snap_notify`. All are allowed on regular MetaMask without allowlisting. It asks for none of the protected ones (`endowment:keyring`, `endowment:rpc`, `endowment:network-access`, `snap_manageAccounts`, `snap_getEntropy`), and the manifest test checks that.
+- The signer, the frame builder and the chain reads are the shared code in [`../shared/pq`](../shared/pq), the same signer as Ostia's Swap, so the same 24 words give the same accounts.
 - The Snap is built for Snaps platform 13.0.0, which MetaMask 13.59.0 and later support. Older MetaMask cannot install it.
+
+## The Swap page's handler (Flask build)
+
+The Snap exports `onRpcRequest` with three methods, for a web page to use:
+
+| Method | Params | Result |
+|---|---|---|
+| `account` | none | `{ address, level }` of the key, or an error when the Snap holds no key. |
+| `sendCalls` | `{ calls: [{ to, value, data, gas? }] }`, at least one call, with `value`, `data` and `gas` as hex | `{ hash }` once the node accepts the transaction (it does not wait for a block). The calls are one transaction; the confirmation shows what they do, decoded from the frames. Reject is `UserRejectedRequestError`; bad params are `InvalidParamsError`. |
+| `version` | none | `{ version }`. |
+
+Any other method is `MethodNotFoundError`. The handler checks no origin of its own: MetaMask lets only the origins in the manifest's `endowment:rpc` call it. The npm package does not ask for `endowment:rpc`, because regular MetaMask refuses to install a Snap that asks for a protected permission it has not allowlisted, so there the handler cannot be reached. The **Flask build** is the same bundle with a manifest that adds `endowment:rpc` for the Swap page's origin (`https://swap.ostia.testnet.romeprotocol.xyz`) and nothing else:
+
+```sh
+npm run build:flask    # writes .flask (git-ignored): the manifest derived from snap.manifest.json, the bundle, package.json and the icon
+npm run serve:flask    # serves .flask on http://localhost:8081
+```
+
+Install it in MetaMask Flask from `local:http://localhost:8081`. The build prints one warning, that the Snap exports `onRpcRequest` without asking for permission for it, when the npm package is built; it is expected, and MetaMask installs the Snap all the same.
 
 ## Run and test it yourself
 
@@ -101,13 +129,13 @@ You need Node 22.18 or newer.
 cd snap
 npm ci
 npm run typecheck    # tsc --noEmit
-npm test             # unit tests: the operation, handleOps against the real transaction, the dialog gate, the state, the screens and their buttons, the manifest, the workflows
-npm run test:snap    # builds the Snap and runs it in MetaMask's Snap sandbox, against a fake node
+npm test             # unit tests: the frame send, the review, the swap, the handler, the move, the screens, the manifest, the imports of the interim modules, the workflows
+npm run test:snap    # builds both bundles (npm and Flask) and runs them in MetaMask's Snap sandbox, against a fake node
 npm run build        # bundles the Snap and writes its shasum into snap.manifest.json
-LIVE=1 npm run live-check   # read-only, public RPC: a first operation's init code on the real chain
+LIVE=1 npm run live-check   # read-only, public RPC: a first ERC-4337 operation's init code on the real chain
 ```
 
-To try a local build, MetaMask Flask is needed (regular MetaMask installs a Snap from npm only): `npm run build && npm run serve`, `npm run site`, and open `http://localhost:8000/?snap=local:http://localhost:8080`.
+To try a local build in MetaMask Flask (regular MetaMask installs a Snap from npm only): `npm run build && npm run serve`, `npm run site`, and open `http://localhost:8000/?snap=local:http://localhost:8080`.
 
 ## Publishing to npm
 
@@ -123,8 +151,8 @@ To release: raise `version` in `package.json` and `snap.manifest.json` together 
 
 ## Files
 
-- `src/index.tsx`: the entry points (`onHomePage`, `onUserInput`) and the wiring to MetaMask. `src/app.tsx`: what each button and form does. `src/ui.tsx`: the screens and the send dialog. `src/submit.ts`: `handleOps` and the gas key's transactions. `src/funding.ts`: who pays what. `src/rpc.ts`: the provider. `src/tokens.ts`, `src/amount.ts`, `src/state.ts`, `src/config.ts`. `src/account.ts`, `src/chain.ts`, `src/userop.ts` re-export the shared signer code.
-- `site/`: the install page. `scripts/`: the sandbox test script and the page's static server for development.
-- `test/`: unit tests (`*.test.ts`, `*.test.tsx`), the fake node (`fake-chain.ts`), the real transaction (`fixtures/`), the sandbox tests (`sandbox/`).
+- `src/index.tsx`: the entry points (`onHomePage`, `onUserInput`, `onRpcRequest`) and the wiring to MetaMask. `src/app.tsx`: what each button and form of the home page does. `src/ui.tsx`: the home page's screens. `src/frame-send.ts`: reads, refuses, shows, signs and sends a frame transaction. `src/review.tsx`: the confirmation, decoded from the frames. `src/handler.ts`: the Swap page's three methods. `src/send.tsx`, `src/swap.tsx`: the Send and Swap screens of the home page. `src/move.tsx`, `src/submit.ts`, `src/funding.ts`, `src/userop.ts`: the move and the sweep for a 0.2 key. `src/plain.ts`: plain words. `src/router.ts`, `src/tokens.ts`, `src/amount.ts`, `src/seed.ts`, `src/rpc.ts`, `src/chain.ts`, `src/state.ts`, `src/config.ts`.
+- `site/`: the install page. `scripts/`: the sandbox test script, the Flask build, and the page's static server for development. `snap.flask.config.ts`: the Flask build's configuration.
+- `test/`: unit tests (`*.test.ts`, `*.test.tsx`), the fake node (`fake-chain.ts`), the real transaction of the ERC-4337 route (`fixtures/`), the sandbox tests (`sandbox/`).
 
 Licensed under the [Apache License 2.0](../LICENSE).

@@ -1,16 +1,23 @@
-// A fake Ostia node for the Snap's tests: the reads and the two sends the Snap makes through MetaMask's provider, answered from a state the test controls.
-// It checks what a real node and the EntryPoint would: the gas key's transaction is signed and its sender recovered, a first operation's ML-DSA-65 signature is verified against the key in its init code.
-import { decodeFunctionData, encodeAbiParameters, getAddress, keccak256, parseTransaction, recoverTransactionAddress, toHex, type Address, type Hex } from "viem";
-import { CHAIN_ID, ENTRY_POINT, FACTORY, TOKENS } from "../src/config.ts";
+// A fake Ostia node for the Snap's tests: the reads and the sends the Snap makes through MetaMask's provider, answered from a state the test controls.
+// It checks what a real node and the EntryPoint would: a frame transaction is read by the explorer's reader, its static rules, nonce, fee terms and ML-DSA signature checked and its sender compared with the key's address;
+// the gas key's transaction is signed and its sender recovered, a first operation's ML-DSA-65 signature is verified against the key in its init code.
+import { decodeFunctionData, encodeAbiParameters, getAddress, hexToBytes, keccak256, parseTransaction, recoverTransactionAddress, toHex, type Address, type Hex } from "viem";
+import { decodeFrameTx, feeTerms, anchors, sigHash, staticCheck, txHash, type FrameTx } from "../../explorer/server/frame-tx.ts";
+import DIRECT from "../../accounts/direct/template.json" with { type: "json" };
+import { LEVELS, directAddress, type Level } from "../../shared/pq/frame.ts";
+import { CHAIN_ID, ENTRY_POINT, FACTORY, ROUTER, TOKENS } from "../src/config.ts";
 import { ENTRY_POINT_ABI, USER_OP_EVENT } from "../src/submit.ts";
 import { userOpHash, type PackedUserOp } from "../src/userop.ts";
 import { verifyUserOpHash } from "../../shared/pq/signer.ts";
 
 const CREATOR: Address = "0x1111111111111111111111111111111111111111";
+const ROUTER_QUOTE = [{ type: "function", name: "getAmountsOut", stateMutability: "view", inputs: [{ name: "amountIn", type: "uint256" }, { name: "path", type: "address[]" }], outputs: [{ name: "amounts", type: "uint256[]" }] }] as const;
 const word = (n: bigint): Hex => `0x${n.toString(16).padStart(64, "0")}`;
 export const GAS_PRICE = 100_000_000_000n;
+export const BASE_FEE = 7n;
+export const BLOCK_TIME = 1_700_000_000n;
 
-export interface SentTx { raw: Hex; from: Address; to: Address; data: Hex; value: bigint; gas: bigint; maxFeePerGas: bigint; kind: "handleOps" | "depositTo" | "other"; hash: Hex }
+export interface SentTx { raw: Hex; from: Address; to: Address; data: Hex; value: bigint; gas: bigint; maxFeePerGas: bigint; kind: "handleOps" | "depositTo" | "other" | "frame"; hash: Hex; frame?: FrameTx; level?: Level }
 
 export function createFakeChain() {
   const st = {
@@ -27,6 +34,14 @@ export function createFakeChain() {
     /** A wallet's provider answers "latest" from the block its tracker saw some seconds ago: a coin balance read at "latest" gives this older value (the address is absent: 0). A read at another tag is fresh. */
     staleLatest: null as Map<string, bigint> | null,
     estimateError: null as string | null,
+    /** The gas of any other call the node is asked to estimate (a call from a quantum account, a transfer of the gas address); null: it reverts. */
+    estimate: 50_000n as bigint | null,
+    /** The node's suggested tip. */
+    tip: 1_000_000_000n,
+    /** getAmountsOut of the router: the output per unit of input for a path "in,out" (lowercase); a path that is absent has no pool. */
+    pools: new Map<string, bigint>(),
+    /** Tokens other than the listed ones that answer decimals and symbol. */
+    metas: new Map<string, { symbol: string; decimals: number }>(),
     /** Every eth_get* read fails: the node is down. */
     failReads: false,
     sendError: null as { message: string; code?: number } | null,
@@ -67,8 +82,14 @@ export function createFakeChain() {
           const { args } = decodeFunctionData({ abi: [{ type: "function", name: "computeAddress", stateMutability: "view", inputs: [{ name: "owner", type: "address" }, { name: "publicKey", type: "bytes" }], outputs: [{ type: "address" }] }], data });
           return word(BigInt(addrOfKey(Uint8Array.from(Buffer.from((args![1] as string).slice(2), "hex")))));
         }
+        if (target === ROUTER && sel === "0xd06ca61f") {
+          const { args } = decodeFunctionData({ abi: ROUTER_QUOTE, data });
+          const rate = st.pools.get((args[1] as string[]).join(",").toLowerCase());
+          if (rate === undefined) throw new Error("execution reverted");
+          return encodeAbiParameters([{ type: "uint256[]" }], [[args[0], args[0] * rate]]);
+        }
         const held = st.erc20s.get(target);
-        const meta = TOKENS.find((t) => t.address === target);
+        const meta = TOKENS.find((t) => t.address === target) ?? st.metas.get(target);
         if ((held || meta) && sel === "0x70a08231") return word(held?.get(`0x${data.slice(34, 74)}`.toLowerCase()) ?? 0n);
         if (meta && sel === "0x313ce567") return word(BigInt(meta.decimals));
         if (meta && sel === "0x95d89b41") return encodeAbiParameters([{ type: "string" }], [meta.symbol]);
@@ -79,9 +100,12 @@ export function createFakeChain() {
         if (st.estimateError) throw new Error(st.estimateError);
         if (to.toLowerCase() === ENTRY_POINT && data.startsWith("0x765e827f")) return toHex(1_058_812n);
         if (to.toLowerCase() === ENTRY_POINT && data.startsWith("0xb760faf9")) return toHex(45_000n);
-        throw new Error("execution reverted");
+        if (st.estimate === null) throw new Error("execution reverted");
+        return toHex(st.estimate);
       }
-      case "eth_sendRawTransaction": return send(params[0] as Hex);
+      case "eth_maxPriorityFeePerGas": return toHex(st.tip);
+      case "eth_getBlockByNumber": return { number: "0x10", timestamp: toHex(BLOCK_TIME), baseFeePerGas: toHex(BASE_FEE) };
+      case "eth_sendRawTransaction": return (params[0] as string).startsWith("0x06") ? sendFrame(params[0] as Hex) : send(params[0] as Hex);
       case "eth_getTransactionReceipt": {
         const hash = params[0] as string;
         const n = (st.polls.get(hash) ?? 0) + 1; st.polls.set(hash, n);
@@ -89,6 +113,28 @@ export function createFakeChain() {
       }
       default: throw new Error(`unexpected method ${method}`);
     }
+  }
+
+  /** A type 0x06 transaction: read, checked as the node checks it, and kept. A refusal is an error with the node's words. */
+  async function sendFrame(raw: Hex): Promise<Hex> {
+    if (st.sendError) throw Object.assign(new Error(st.sendError.message), st.sendError.code === undefined ? {} : { code: st.sendError.code });
+    const tx = decodeFrameTx(hexToBytes(raw));
+    const bad = staticCheck(tx);
+    if (bad) throw new Error(`invalid frame transaction: ${bad}`);
+    if (tx.chainId !== BigInt(CHAIN_ID)) throw new Error("invalid chain id");
+    const proof = tx.frames[0]!, level = (Object.keys(LEVELS) as Level[]).find((l) => DIRECT.levels[l].verifier === proof.target)!;
+    const pk = proof.data.subarray(64, 64 + LEVELS[level].alg.lengths.publicKey!), sig = proof.data.subarray(64 + pk.length);
+    if (directAddress(level, pk).toLowerCase() !== tx.sender) throw new Error("the proof's key is not the sender's");
+    if (!LEVELS[level].alg.verify(sig, hexToBytes(sigHash(tx)), pk)) throw new Error("invalid signature");
+    if (tx.nonce !== BigInt(st.txNonces.get(tx.sender) ?? 0)) throw new Error("nonce too low");
+    if (tx.maxFee < feeTerms(tx, anchors(tx).maxGas, BASE_FEE).requiredMaxFee) throw new Error("max fee below the pool's minimum");
+    if (bal(tx.sender) < tx.maxFee + tx.frames.reduce((n, f) => n + f.value, 0n)) throw new Error("the sender's balance does not cover max_fee plus the values");
+    const hash = txHash(tx);
+    st.txNonces.set(tx.sender, (st.txNonces.get(tx.sender) ?? 0) + 1);
+    if (tx.nonce === 0n) st.deployed.add(tx.sender);
+    st.sent.push({ raw, from: getAddress(tx.sender), to: getAddress(tx.sender), data: "0x", value: 0n, gas: 0n, maxFeePerGas: tx.maxFee, kind: "frame", hash, frame: tx, level });
+    st.receipts.set(hash, { status: "0x1", type: "0x6", transactionHash: hash, logs: [] });
+    return hash;
   }
 
   async function send(raw: Hex): Promise<Hex> {
