@@ -306,8 +306,6 @@ def main(argv) -> int:
                 raise Bad(f"release 2's T2 is {t}, expected {a.time}")
             if a.base is not None:
                 base = load(a.base)
-                if release2_time(base) is not None:
-                    raise Bad(f"the base {a.base} has release 2 already")
                 if without_release2(doc) != base:
                     raise Bad(f"{a.genesis} differs from {a.base} in more than release 2")
             print(json.dumps(None if t is None else {"time": t}))
