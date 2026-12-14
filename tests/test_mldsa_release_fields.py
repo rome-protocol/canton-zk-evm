@@ -474,6 +474,7 @@ class Release2(unittest.TestCase):
             "another key in ostiaSlhDsa": lambda c: c["ostiaSlhDsa"].update(extra=1),
             "a changed 0x7715 gas": lambda c: c["ostiaFrames"][1]["verifiers"].update({"0x7715": 1_000_000}),
             "a changed 0x7713 gas": lambda c: c["ostiaFrames"][1]["verifiers"].update({"0x7713": 1_000_000}),
+            "a gas written as a float": lambda c: c["ostiaFrames"][1]["verifiers"].update({"0x7715": float(c["ostiaFrames"][1]["verifiers"]["0x7715"])}),
             "0x7714 left out": lambda c: c["ostiaFrames"][1]["verifiers"].pop("0x7714"),
             "another verifier key spelling": lambda c: c["ostiaFrames"][1]["verifiers"].update({"0x07715": c["ostiaFrames"][1]["verifiers"].pop("0x7715")}),
             "the entry's revision 3": lambda c: c["ostiaFrames"][1].update(rev=3),
@@ -507,7 +508,6 @@ class Release2(unittest.TestCase):
         doc = self.doc()
         for k in ("time87", "base87", "prices"):
             del doc["config"]["ostiaMlDsa"][k]
-        del doc["config"]["ostiaFrames"][0]
         self.put(doc)
         self.assertNotEqual(run("release2-check", self.path)[0], 0)
 
