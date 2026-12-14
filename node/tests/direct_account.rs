@@ -16,7 +16,7 @@ use ostia_node::{
         OstiaEnvelope, OstiaTypes,
     },
     node::frame_pool::{admit, AccountView, AdmitError, Env, FeePolicy, Head, Prefix, Refusal, Simulator, StateView},
-    ChainSettings, FrameTransaction, OstiaTx,
+    ChainSettings, FrameEvmFactory, FrameTransaction, OstiaTx,
 };
 use serde_json::Value;
 use std::{convert::Infallible, sync::LazyLock};
@@ -179,10 +179,49 @@ fn type_2_transfer(from: Address, nonce: u64, to: Address, gas_limit: u64, value
     Recovered::new_unchecked(OstiaTx::Eth(signed.into()).into(), from)
 }
 
+// ---- the chains ----
+
+/// Rule set 2 from `T2`, which holds `0x7715`, and the SLH-DSA precompiles from the same time.
+const T2: u64 = T + 5;
+
+/// Rule set 1: the two ML-DSA rows.
+fn rule_set_1() -> ChainSettings {
+    ChainSettings { mldsa: Some(ostia_frames::MlDsaSchedule::single(mldsa_settings())), slhdsa: None, frames: Some(frame_settings()) }
+}
+
+/// Rule set 2 in force at `NOW`: the three rows.
+fn rule_set_2() -> ChainSettings {
+    ChainSettings { slhdsa: Some(ostia_slhdsa::Settings { time: T2, ..slhdsa_settings() }), frames: Some(frame_settings_2(T2)), ..rule_set_1() }
+}
+
+/// Rule set 2 without the row of `level`'s verifier.
+fn without(level: Level) -> ChainSettings {
+    let verifier = bytes(&FILE["levels"][level.name()]["verifier"]);
+    let row = ostia_frames::VERIFIERS.iter().position(|r| r.address == verifier.as_slice()).expect("the level's verifier is a row");
+    let mut c = rule_set_2();
+    let frames = c.frames.as_mut().expect("rule set 2 has frames");
+    frames.entries[1].gas[row] = None;
+    c
+}
+
+/// An EVM of chain `c` at `NOW`, over `accounts`.
+fn evm_on(c: &ChainSettings, accounts: &[(Address, AccountInfo)]) -> evm2::Evm<'static, OstiaTypes> {
+    evm_at_with(&FrameEvmFactory::from_schedule(c.mldsa, c.slhdsa).with_frames(c.frames), NOW, accounts)
+}
+
+/// Runs `body` on rule set 1 and then on rule set 2.
+fn replay(body: fn(&ChainSettings)) {
+    for (name, c) in [("rule set 1", rule_set_1()), ("rule set 2", rule_set_2())] {
+        println!("{name}");
+        body(&c);
+    }
+}
+
 // ---- the pool ----
 
 /// The state the pool reads and the simulation of the validation prefix, both over the same accounts, as the node's validator does (the claims are checked before the simulation).
 struct Net<'a> {
+    c: &'a ChainSettings,
     accounts: &'a [(Address, AccountInfo)],
 }
 
@@ -203,16 +242,15 @@ impl StateView for Net<'_> {
 impl Simulator for Net<'_> {
     fn simulate(&self, tx: &FrameTransaction, prefix: &Prefix) -> Result<PrefixReport, SimError> {
         let plan = PrefixPlan { sender: tx.sender(), payer: prefix.payer, deploy: prefix.deploy_frame, expiry: prefix.expiry_frame, len: prefix.len, claims_verified: true };
-        simulate_prefix(&mut evm_at(NOW, self.accounts), tx, plan)
+        simulate_prefix(&mut evm_on(self.c, self.accounts), tx, plan)
     }
 }
 
-/// What the pool does with `raw` on the head `NOW` over `accounts`: admitted, or the refusal.
-fn pool(accounts: &[(Address, AccountInfo)], raw: &[u8]) -> Result<(), Refusal> {
-    let settings = ChainSettings { mldsa: Some(ostia_frames::MlDsaSchedule::single(mldsa_settings())), slhdsa: None, frames: Some(frame_settings()) };
-    let net = Net { accounts };
+/// What the pool does with `raw` on the head `NOW` of chain `c` over `accounts`: admitted, or the refusal.
+fn pool(c: &ChainSettings, accounts: &[(Address, AccountInfo)], raw: &[u8]) -> Result<(), Refusal> {
+    let net = Net { c, accounts };
     let head = Head { number: 100, timestamp: NOW, base_fee: BASE_FEE, gas_limit: 30_000_000 };
-    let env = Env { head, settings: &settings, chain_id: CHAIN_ID, max_size: 128 * 1024, price_bump: 10, policy: FeePolicy::default(), local: true, state: &net, sim: &net, pending: &[], changed: None, verdicts: None };
+    let env = Env { head, settings: c, chain_id: CHAIN_ID, max_size: 128 * 1024, price_bump: 10, policy: FeePolicy::default(), local: true, state: &net, sim: &net, pending: &[], changed: None, verdicts: None };
     match admit(&FrameTransaction::from_envelope_bytes(Bytes::copy_from_slice(raw)).unwrap(), &env) {
         Ok(_) => Ok(()),
         Err(AdmitError::Refused(refusal)) => Err(refusal),
@@ -240,12 +278,16 @@ fn as_held(evm: &mut evm2::Evm<'_, OstiaTypes>, v: &Vector) -> (Address, Account
 
 #[test]
 fn a1_the_first_send_creates_the_account_and_pays_and_the_next_send_works() {
+    replay(a1);
+}
+
+fn a1(c: &ChainSettings) {
     for v in vectors() {
         let accounts = world(vec![v.funded()]);
         let first = first_send(&v, deploy_limit());
-        assert_eq!(pool(&accounts, &first), Ok(()), "the pool admits the first send of {:?}", v.level);
+        assert_eq!(pool(c, &accounts, &first), Ok(()), "the pool admits the first send of {:?}", v.level);
 
-        let mut evm = evm_at(NOW, &accounts);
+        let mut evm = evm_on(c, &accounts);
         let result = run(&mut evm, first).expect("a valid first send");
         assert_eq!(statuses(&result.ext), [1, 1, 1, 1], "proof, deploy, verify and send");
         assert_eq!(result.ext.payer, v.address, "the account pays for itself");
@@ -256,7 +298,7 @@ fn a1_the_first_send_creates_the_account_and_pays_and_the_next_send_works() {
 
         let accounts_after = world(vec![held]);
         let second = send(&v, nz(2));
-        assert_eq!(pool(&accounts_after, &second), Ok(()), "the pool admits the send at nonce 2");
+        assert_eq!(pool(c, &accounts_after, &second), Ok(()), "the pool admits the send at nonce 2");
         let result = run(&mut evm, second).expect("a valid send at nonce 2");
         assert_eq!(statuses(&result.ext), [1, 1, 1]);
         assert_eq!(balance(&mut evm, RECIPIENT), U256::from(2 * VALUE));
@@ -268,6 +310,10 @@ fn a1_the_first_send_creates_the_account_and_pays_and_the_next_send_works() {
 
 #[test]
 fn a2_a_claim_that_is_not_the_accounts_own_over_this_transaction_approves_nothing() {
+    replay(a2);
+}
+
+fn a2(c: &ChainSettings) {
     for level in [Level::L65, Level::L87] {
         let v = vectors().into_iter().find(|v| v.level == level).unwrap();
         let accounts = world(vec![v.existing()]);
@@ -281,14 +327,14 @@ fn a2_a_claim_that_is_not_the_accounts_own_over_this_transaction_approves_nothin
             ("no proof frame", encode_from(v.address, &rest(), nz(1), MAX_FEE)),
         ];
         for (name, raw) in cases {
-            assert_eq!(pool(&accounts, &raw), prefix_fails(), "{level:?}: {name}: the pool refuses it");
-            let mut evm = evm_at(NOW, &accounts);
+            assert_eq!(pool(c, &accounts, &raw), prefix_fails(), "{level:?}: {name}: the pool refuses it");
+            let mut evm = evm_on(c, &accounts);
             let err = run(&mut evm, raw).expect_err(name);
             assert!(rule_text(err).contains("VerifyFailed"), "{level:?}: {name}");
             assert_eq!(nonce(&mut evm, v.address), 1, "{name}: nothing changed");
         }
         // The control: the account's own claim over this transaction.
-        assert_eq!(pool(&accounts, &send(&v, nz(1))), Ok(()));
+        assert_eq!(pool(c, &accounts, &send(&v, nz(1))), Ok(()));
     }
 }
 
@@ -296,16 +342,20 @@ fn a2_a_claim_that_is_not_the_accounts_own_over_this_transaction_approves_nothin
 
 #[test]
 fn a3_a_default_frame_with_scope_bits_does_not_approve() {
+    replay(a3);
+}
+
+fn a3(c: &ChainSettings) {
     for v in vectors().into_iter().take(2) {
         let key = v.key();
         let raw = signed_from(v.address, &*key, vec![f(Mode::Default, 3, Some(v.address), 40_000, &[]), call(APP, 100_000)], nz(1), MAX_FEE, |_, sig| sig);
         // The control: the test account approves in a DEFAULT frame with scope bits, so the same transaction is valid with its code at the sender.
         let test_account = code_account(&test_account_code(key.verifier(), key.key_hash()), BALANCE, nz(1));
-        let mut control = evm_at(NOW, &world(vec![(v.address, test_account)]));
+        let mut control = evm_on(c, &world(vec![(v.address, test_account)]));
         let result = run(&mut control, raw.clone()).expect("the control is valid");
         assert_eq!(statuses(&result.ext), [1, 1, 1]);
         // The user account approves only in a VERIFY frame: the frame reverts, nothing is approved, and the SENDER frame has no approval to run on.
-        let mut evm = evm_at(NOW, &world(vec![v.existing()]));
+        let mut evm = evm_on(c, &world(vec![v.existing()]));
         let err = run(&mut evm, raw).expect_err("the DEFAULT frame approved nothing");
         assert!(rule_text(err).contains("SenderBeforeApproval"), "{:?}", v.level);
     }
@@ -315,12 +365,16 @@ fn a3_a_default_frame_with_scope_bits_does_not_approve() {
 
 #[test]
 fn a4_a_sender_frame_of_its_own_transaction_to_the_account_stops_with_no_data_and_reverts_with_data() {
+    replay(a4);
+}
+
+fn a4(c: &ChainSettings) {
     for v in vectors().into_iter().take(2) {
         let to_self = |data: &[u8]| signed_from(v.address, &*v.key(), vec![verify(), f(Mode::Sender, 0, Some(v.address), 100_000, data).value(5)], nz(1), MAX_FEE, |_, sig| sig);
-        let mut evm = evm_at(NOW, &world(vec![v.existing()]));
+        let mut evm = evm_on(c, &world(vec![v.existing()]));
         let result = run(&mut evm, to_self(&[])).expect("valid");
         assert_eq!(statuses(&result.ext), [1, 1, 1], "empty data: the frame succeeds");
-        let mut evm = evm_at(NOW, &world(vec![v.existing()]));
+        let mut evm = evm_on(c, &world(vec![v.existing()]));
         let result = run(&mut evm, to_self(&[1])).expect("the transaction stays valid");
         assert_eq!(statuses(&result.ext), [1, 1, 0], "one byte of data: the frame reverts");
         assert_eq!(nonce(&mut evm, v.address), 2);
@@ -331,11 +385,15 @@ fn a4_a_sender_frame_of_its_own_transaction_to_the_account_stops_with_no_data_an
 
 #[test]
 fn a5_a_type_2_transfer_succeeds_at_the_gas_of_the_path_and_fails_below_it() {
+    replay(a5);
+}
+
+fn a5(c: &ChainSettings) {
     let g = FILE["transferGas"].as_u64().unwrap();
     let from = Address::new([0x99; 20]);
     let v = &vectors()[0];
     let transfer = |gas: u64| {
-        let mut evm = evm_at(NOW, &world(vec![v.existing(), (from, eoa(u128::from(BALANCE)))]));
+        let mut evm = evm_on(c, &world(vec![v.existing(), (from, eoa(u128::from(BALANCE)))]));
         let result = run_tx(&mut evm, &type_2_transfer(from, nz(0), v.address, gas, VALUE));
         (result.status, balance(&mut evm, v.address))
     };
@@ -344,7 +402,7 @@ fn a5_a_type_2_transfer_succeeds_at_the_gas_of_the_path_and_fails_below_it() {
     assert_eq!(transfer(21_000 + g - 1), (false, held), "21,000 + G - 1 fails and moves nothing");
     assert_eq!(transfer(21_000), (false, held), "21,000 fails and moves nothing");
     // Before the account exists the address has no code, and a transfer of 21,000 gas succeeds.
-    let mut evm = evm_at(NOW, &world(vec![v.funded(), (from, eoa(u128::from(BALANCE)))]));
+    let mut evm = evm_on(c, &world(vec![v.funded(), (from, eoa(u128::from(BALANCE)))]));
     let result = run_tx(&mut evm, &type_2_transfer(from, nz(0), v.address, 21_000, VALUE));
     assert!(result.status);
     assert_eq!(balance(&mut evm, v.address), U256::from(BALANCE) + U256::from(VALUE));
@@ -354,14 +412,18 @@ fn a5_a_type_2_transfer_succeeds_at_the_gas_of_the_path_and_fails_below_it() {
 
 #[test]
 fn a7_the_account_pays_for_another_account_only_with_its_own_claim() {
+    replay(a7);
+}
+
+fn a7(c: &ChainSettings) {
     let all = vectors();
     let (sender, sponsor) = (&all[0], &all[3]);
     let accounts = world(vec![sender.existing(), sponsor.existing()]);
     let rest = || vec![f(Mode::Verify, 2, None, 40_000, &[]), f(Mode::Verify, 1, Some(sponsor.address), 40_000, &[]), pay_out()];
     let (sender_key, sponsor_key) = (sender.key(), sponsor.key());
     let both = proofs_tx(sender.address, &[Proof { key: &*sender_key, msg: None }, Proof { key: &*sponsor_key, msg: None }], rest(), nz(1));
-    assert_eq!(pool(&accounts, &both), Ok(()));
-    let mut evm = evm_at(NOW, &accounts);
+    assert_eq!(pool(c, &accounts, &both), Ok(()));
+    let mut evm = evm_on(c, &accounts);
     let result = run(&mut evm, both).expect("a sponsored send");
     assert_eq!(statuses(&result.ext), [1, 1, 1, 1, 1]);
     assert_eq!(result.ext.payer, sponsor.address, "the sponsor pays");
@@ -375,8 +437,8 @@ fn a7_the_account_pays_for_another_account_only_with_its_own_claim() {
         ("the sponsor's claim over another message", vec![Proof { key: &*sender_key, msg: None }, Proof { key: &*sponsor_key, msg: Some(other_message) }]),
     ] {
         let raw = proofs_tx(sender.address, &proofs, rest(), nz(1));
-        assert_eq!(pool(&accounts, &raw), prefix_fails(), "{name}");
-        let err = run(&mut evm_at(NOW, &accounts), raw).expect_err(name);
+        assert_eq!(pool(c, &accounts, &raw), prefix_fails(), "{name}");
+        let err = run(&mut evm_on(c, &accounts), raw).expect_err(name);
         assert!(rule_text(err).contains("VerifyFailed"), "{name}");
     }
 }
@@ -385,17 +447,21 @@ fn a7_the_account_pays_for_another_account_only_with_its_own_claim() {
 
 #[test]
 fn a9_the_deploy_limit_creates_the_account_and_one_gas_less_does_not() {
+    replay(a9_limit);
+}
+
+fn a9_limit(c: &ChainSettings) {
     let limit = deploy_limit();
     for v in vectors() {
         let accounts = world(vec![v.funded()]);
-        assert_eq!(pool(&accounts, &first_send(&v, limit)), Ok(()), "the pool admits the first send at L");
-        let mut evm = evm_at(NOW, &accounts);
+        assert_eq!(pool(c, &accounts, &first_send(&v, limit)), Ok(()), "the pool admits the first send at L");
+        let mut evm = evm_on(c, &accounts);
         let _ = run(&mut evm, first_send(&v, limit)).expect("valid at L");
         as_held(&mut evm, &v); // the block creates the account at L
 
         let short = first_send(&v, limit - 1);
-        assert_eq!(pool(&accounts, &short), Err(Refusal::PrefixFails("frame 1 of the validation prefix failed".into())), "the pool refuses the first send at L - 1: the deploy frame fails");
-        let mut evm = evm_at(NOW, &accounts);
+        assert_eq!(pool(c, &accounts, &short), Err(Refusal::PrefixFails("frame 1 of the validation prefix failed".into())), "the pool refuses the first send at L - 1: the deploy frame fails");
+        let mut evm = evm_on(c, &accounts);
         let err = run(&mut evm, short).expect_err("invalid at L - 1");
         assert!(rule_text(err).contains("VerifyFailed"), "the VERIFY frame has no code to approve");
         assert_eq!(code_hash_of(&mut evm, v.address), None, "nothing is created at L - 1");
@@ -404,10 +470,14 @@ fn a9_the_deploy_limit_creates_the_account_and_one_gas_less_does_not() {
 
 #[test]
 fn a9_an_account_created_first_by_someone_else_makes_the_first_send_invalid_and_the_rebuilt_send_works() {
+    replay(a9_other);
+}
+
+fn a9_other(c: &ChainSettings) {
     for v in vectors().into_iter().take(2) {
         let accounts = world(vec![v.funded(), (Address::new([0x99; 20]), eoa(u128::from(BALANCE)))]);
         // Anyone can call the deployer with the same salt and init code: a type 2 call creates the account.
-        let mut evm = evm_at(NOW, &accounts);
+        let mut evm = evm_on(c, &accounts);
         let mut data = vec![0u8; 32];
         data.extend_from_slice(&v.init);
         let created = run_tx(&mut evm, &type_2_call(Address::new([0x99; 20]), nz(0), deployer(), 300_000, &data));
@@ -416,15 +486,30 @@ fn a9_an_account_created_first_by_someone_else_makes_the_first_send_invalid_and_
         assert_eq!(nonce(&mut evm, v.address), 1);
 
         let first = first_send(&v, deploy_limit());
-        assert_eq!(pool(&after, &first), Err(Refusal::Nonce { have: 0, want: 1 }), "the nonce-0 send is refused");
+        assert_eq!(pool(c, &after, &first), Err(Refusal::Nonce { have: 0, want: 1 }), "the nonce-0 send is refused");
         assert!(rule_text(run(&mut evm, first).expect_err("the nonce-0 send is invalid")).contains("WrongNonce"));
 
         let rebuilt = send(&v, nz(1));
-        assert_eq!(pool(&after, &rebuilt), Ok(()), "the rebuilt send, with no deploy frame, is admitted");
+        assert_eq!(pool(c, &after, &rebuilt), Ok(()), "the rebuilt send, with no deploy frame, is admitted");
         let result = run(&mut evm, rebuilt).expect("and executes");
         assert_eq!(statuses(&result.ext), [1, 1, 1]);
         assert_eq!(nonce(&mut evm, v.address), 2);
     }
+}
+
+// ---- the replay depends on the rows ----
+
+/// Rule set 2 without a level's verifier row fails the first send of that level: the replay is on rule set 2 and reads the row.
+#[test]
+#[should_panic(expected = "the pool admits the first send of L65")]
+fn the_replay_fails_without_the_row_of_the_65_verifier() {
+    a1(&without(Level::L65));
+}
+
+#[test]
+#[should_panic(expected = "the pool admits the first send of L87")]
+fn the_replay_fails_without_the_row_of_the_87_verifier() {
+    a1(&without(Level::L87));
 }
 
 // ---- A10: the address vectors ----
