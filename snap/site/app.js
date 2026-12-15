@@ -1,6 +1,6 @@
 // The install page of the Ostia Quantum Account Snap: add Ostia TestNet to MetaMask (a Snap cannot add a network), install the Snap, then open it from MetaMask's menu.
 // The page never sees a key: the Snap's own home page in MetaMask does everything else.
-import { CHAIN, findSnap, pickProvider, snapIdFromQuery } from "./lib.js";
+import { CHAIN, findSnap, pickProvider, snapIdFromQuery, snapRequest } from "./lib.js";
 
 const $ = (id) => document.getElementById(id);
 const SNAP_ID = snapIdFromQuery(location.search);
@@ -32,7 +32,7 @@ $("addchain").onclick = async () => {
   catch (e) { say("chain", `The network was not added: ${e.message}`, true); }
 };
 $("install").onclick = async () => {
-  try { await request({ method: "wallet_requestSnaps", params: { [SNAP_ID]: {} } }); await refresh(); }
+  try { await request({ method: "wallet_requestSnaps", params: snapRequest(SNAP_ID) }); await refresh(); }
   catch (e) { say("installed", `The Snap was not installed: ${e.message}`, true); }
 };
 

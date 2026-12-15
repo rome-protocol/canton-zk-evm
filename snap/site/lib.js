@@ -14,6 +14,9 @@ export function snapIdFromQuery(search) {
   return wanted && /^local:http:\/\/localhost:\d{2,5}$/.test(wanted) ? wanted : SNAP_ID;
 }
 
+/** The params of wallet_requestSnaps. MetaMask takes the highest npm version in the range, so the npm Snap stays on ^0.3.0 (open permissions only) until MetaMask allowlists 0.4.0; a local Snap carries no range. */
+export const snapRequest = (id) => ({ [id]: id === SNAP_ID ? { version: "^0.3.0" } : {} });
+
 /** Prefer MetaMask among the wallets that announce themselves (EIP-6963). */
 export function pickProvider(announced, fallback) {
   const mm = announced.find((a) => a?.info?.rdns === "io.metamask") ?? announced.find((a) => /metamask/i.test(a?.info?.name ?? ""));

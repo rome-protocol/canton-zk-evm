@@ -10,14 +10,17 @@ const ALLOWED = ["endowment:ethereum-provider", "endowment:cronjob", "endowment:
 const PROTECTED = ["endowment:rpc", "endowment:keyring", "snap_manageAccounts", "snap_getEntropy", "endowment:network-access"];
 
 describe("the manifest", () => {
-  it("asks only for permissions a Snap may have on regular MetaMask without allowlisting", () => {
-    for (const p of Object.keys(manifest.initialPermissions)) expect(ALLOWED, p).toContain(p);
+  it("asks only for permissions a Snap may have on regular MetaMask without allowlisting, and for endowment:rpc, which MetaMask allowlists", () => {
+    for (const p of Object.keys(manifest.initialPermissions)) expect([...ALLOWED, "endowment:rpc"], p).toContain(p);
   });
-  it("asks for none of the protected permissions", () => {
-    for (const p of PROTECTED) expect(Object.keys(manifest.initialPermissions)).not.toContain(p);
+  it("asks for no other protected permission", () => {
+    for (const p of PROTECTED.filter((x) => x !== "endowment:rpc")) expect(Object.keys(manifest.initialPermissions)).not.toContain(p);
   });
-  it("asks for the provider, the home page, windows, state and notifications, which the Snap uses", () => {
-    expect(Object.keys(manifest.initialPermissions).sort()).toEqual(["endowment:ethereum-provider", "endowment:page-home", "snap_dialog", "snap_manageState", "snap_notify"]);
+  it("asks for the provider, the home page, windows, state, notifications and the Swap page's RPC, which the Snap uses", () => {
+    expect(Object.keys(manifest.initialPermissions).sort()).toEqual(["endowment:ethereum-provider", "endowment:page-home", "endowment:rpc", "snap_dialog", "snap_manageState", "snap_notify"]);
+  });
+  it("lets only the Swap page's origin call the Snap: no dapps, no snaps", () => {
+    expect(manifest.initialPermissions["endowment:rpc"]).toEqual({ allowedOrigins: ["https://swap.ostia.testnet.romeprotocol.xyz"] });
   });
   it("names the npm package and files that the package publishes", () => {
     expect(manifest.source.location.npm.packageName).toBe(pkg.name);
@@ -27,7 +30,7 @@ describe("the manifest", () => {
   });
   it("has the package's version, which MetaMask requires", () => {
     expect(manifest.version).toBe(pkg.version);
-    expect(pkg.version).toBe("0.3.0");
+    expect(pkg.version).toBe("0.4.0");
   });
   it("is built for Snaps platform 13.0.0, not newer: MetaMask 13.59 ships platform 13.0.0, and a newer platformVersion cannot install there", () => {
     expect(manifest.platformVersion).toBe("13.0.0");

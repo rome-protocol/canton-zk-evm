@@ -1,6 +1,6 @@
 {
   "name": "ostia-pq-snap",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "license": "Apache-2.0",
   "description": "Ostia quantum account in MetaMask: a Snap that keeps an ML-DSA key (ML-DSA-65 or ML-DSA-87) and sends and swaps from its account on Ostia TestNet. Every send is one transaction signed with the ML-DSA key.",
   "repository": {

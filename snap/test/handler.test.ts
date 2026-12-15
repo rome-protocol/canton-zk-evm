@@ -40,7 +40,7 @@ const swapCalls = (): { to: Address; value: Hex; data: Hex; gas?: Hex }[] => [
 ];
 
 describe("version and unknown methods", () => {
-  it("version gives the package's version", async () => { expect(await call("version")).toEqual({ version: pkg.version }); expect(pkg.version).toBe("0.3.0"); });
+  it("version gives the package's version", async () => { expect(await call("version")).toEqual({ version: pkg.version }); expect(pkg.version).toBe("0.4.0"); });
   it("any other method is MethodNotFound", async () => {
     expect(await rejects(call("eth_sendTransaction", {}))).toBeInstanceOf(MethodNotFoundError);
     expect(await rejects(call("sign", {}))).toBeInstanceOf(MethodNotFoundError);

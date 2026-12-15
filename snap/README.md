@@ -4,7 +4,7 @@ A MetaMask Snap that keeps a post-quantum account for Ostia TestNet (chain 77010
 
 Ostia is the EVM chain that Canton assets flow through. [docs.rome.builders](https://docs.rome.builders/canton-zk-evm/quantum-safety) explains the account, the precompiles and what stays classical.
 
-The npm package asks for open permissions only, so it installs from npm in **regular MetaMask**, with no allowlisting and no Flask. Everything happens on the Snap's home page inside MetaMask: it takes you through your key, your account, a send and a swap.
+Version 0.3.0 asks for open permissions only, so it installs from npm in **regular MetaMask** (`^0.3.0`), with no allowlisting and no Flask; 0.4.0 adds `endowment:rpc` for the Swap page's origin, and regular MetaMask installs it once MetaMask allowlists it (Flask installs it now). Everything happens on the Snap's home page inside MetaMask: it takes you through your key, your account, a send and a swap.
 
 ## Install
 
@@ -20,7 +20,7 @@ You need MetaMask in a browser, and Ostia TestNet in it. A Snap cannot add a net
    | Currency symbol | `tROME` |
    | Block explorer URL | `https://ostia.testnet.romeprotocol.xyz` |
 
-2. **Install the Snap from npm**: `npm:ostia-pq-snap`. The install page has an **Install the Snap** button; any page can do the same with `wallet_requestSnaps({ "npm:ostia-pq-snap": {} })`. MetaMask lists the permissions before it installs, and then shows a **Third-party software notice**: scroll to the end of it, then press **Accept**. Until you accept, the install does not finish.
+2. **Install the Snap from npm**: `npm:ostia-pq-snap`. The install page has an **Install the Snap** button; any page can do the same with `wallet_requestSnaps({ "npm:ostia-pq-snap": { "version": "^0.3.0" } })`. MetaMask lists the permissions before it installs, and then shows a **Third-party software notice**: scroll to the end of it, then press **Accept**. Until you accept, the install does not finish.
 3. **Open it.** In MetaMask open the menu, choose **Snaps**, then **Ostia Quantum Account**. Its home page opens.
 
 ## Use it: three steps
@@ -98,11 +98,11 @@ Not post-quantum, and said plainly:
 - The Snap builds one type 0x06 transaction for the account of the chosen level: a proof frame with the ML-DSA public key and signature, a deploy frame while the nonce is 0 (the standard deployer creates the account, whose address follows from the key), a verify frame, and one sender frame for each call, all but the last flagged atomic so that the calls are one batch. The frame builder is [`../shared/pq/frame.ts`](../shared/pq/frame.ts); `unsignedSend` gives the transaction with its final fee and a zero signature, which is what the confirmation is decoded from, and `buildSend` signs exactly that.
 - It is sent with `eth_sendRawTransaction` through MetaMask's provider, and the node's answer is the transaction's hash.
 - The levels are the Snap's own list (ML-DSA-65, ML-DSA-87); a level reaches Snap users only through a change in this Snap.
-- Permissions of the npm package: `endowment:ethereum-provider`, `endowment:page-home`, `snap_dialog`, `snap_manageState`, `snap_notify`. All are allowed on regular MetaMask without allowlisting. It asks for none of the protected ones (`endowment:keyring`, `endowment:rpc`, `endowment:network-access`, `snap_manageAccounts`, `snap_getEntropy`), and the manifest test checks that.
+- Permissions of 0.3.0: `endowment:ethereum-provider`, `endowment:page-home`, `snap_dialog`, `snap_manageState`, `snap_notify`. All are allowed on regular MetaMask without allowlisting. 0.4.0 adds `endowment:rpc` for the Swap page's origin, and asks for none of the other protected ones (`endowment:keyring`, `endowment:network-access`, `snap_manageAccounts`, `snap_getEntropy`); the manifest test checks that.
 - The signer, the frame builder and the chain reads are the shared code in [`../shared/pq`](../shared/pq), the same signer as Ostia's Swap, so the same 24 words give the same accounts.
 - The Snap is built for Snaps platform 13.0.0, which MetaMask 13.59.0 and later support. Older MetaMask cannot install it.
 
-## The Swap page's handler (Flask build)
+## The Swap page's handler (0.4.0)
 
 The Snap exports `onRpcRequest` with three methods, for a web page to use:
 
@@ -112,14 +112,14 @@ The Snap exports `onRpcRequest` with three methods, for a web page to use:
 | `sendCalls` | `{ calls: [{ to, value, data, gas? }] }`, at least one call, with `value`, `data` and `gas` as hex | `{ hash }` once the node accepts the transaction (it does not wait for a block). The calls are one transaction; the confirmation shows what they do, decoded from the frames. Reject is `UserRejectedRequestError`; bad params are `InvalidParamsError`. |
 | `version` | none | `{ version }`. |
 
-Any other method is `MethodNotFoundError`. The handler checks no origin of its own: MetaMask lets only the origins in the manifest's `endowment:rpc` call it. The npm package does not ask for `endowment:rpc`, because regular MetaMask refuses to install a Snap that asks for a protected permission it has not allowlisted, so there the handler cannot be reached. The **Flask build** is the same bundle with a manifest that adds `endowment:rpc` for the Swap page's origin (`https://swap.ostia.testnet.romeprotocol.xyz`) and nothing else:
+Any other method is `MethodNotFoundError`. The handler checks no origin of its own: MetaMask lets only the origins in the manifest's `endowment:rpc` call it. Version 0.3.0 does not ask for `endowment:rpc`; 0.4.0 does, for the Swap page's origin (`https://swap.ostia.testnet.romeprotocol.xyz`) and nothing else. Regular MetaMask refuses to install a Snap that asks for a protected permission until MetaMask allowlists it, so there the handler cannot be reached before then. The **Flask build** is the same bundle, with a manifest derived from snap.manifest.json:
 
 ```sh
 npm run build:flask    # writes .flask (git-ignored): the manifest derived from snap.manifest.json, the bundle, package.json and the icon
 npm run serve:flask    # serves .flask on http://localhost:8081
 ```
 
-Install it in MetaMask Flask from `local:http://localhost:8081`. The build prints one warning, that the Snap exports `onRpcRequest` without asking for permission for it, when the npm package is built; it is expected, and MetaMask installs the Snap all the same.
+Install it in MetaMask Flask from `local:http://localhost:8081`.
 
 ## Run and test it yourself
 
@@ -148,6 +148,8 @@ The package is `ostia-pq-snap`. [`.github/workflows/snap-publish.yml`](../.githu
 3. If npm does not accept a trusted publisher for a package that does not exist yet, publish the first version once by hand from that account (`npm publish --access public`, signing in with two-factor authentication, which creates no token), then make the settings above. Every later release goes through the workflow.
 
 To release: raise `version` in `package.json` and `snap.manifest.json` together (`npm run build` rewrites the manifest's shasum), merge, then run the workflow on `main`.
+
+**The npm dist-tag.** The workflow has one input, `dist_tag`, with the options `latest` (the default) and `next`. A run with the default publishes exactly as before, with no `--tag`, so npm's own refusals of a prerelease and of a version at or below the highest release stay on; only a `next` run adds `--tag`. `npm install` gets the version under `latest`; MetaMask reads no dist-tag and picks by the requested range (hence `^0.3.0`). 0.4.0 is published with `dist_tag` `next` (operator, 2026-12-15); after MetaMask allowlists 0.4.0, `latest` moves to 0.4.0: the package owner, signed in with two-factor authentication, runs `npm dist-tag add ostia-pq-snap@0.4.0 latest` (trusted publishing cannot run `npm dist-tag`; it covers publish only).
 
 ## Files
 

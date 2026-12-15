@@ -1,5 +1,5 @@
 {
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "A quantum account in MetaMask on Ostia TestNet: send and swap, every transaction signed with your ML-DSA key.",
   "proposedName": "Ostia Quantum Account",
   "repository": {
@@ -8,7 +8,7 @@
     "directory": "snap"
   },
   "source": {
-    "shasum": "YCRRlIFc34dsFcMmG9F2yGHZn9YW11nmzpCPkrh7niE=",
+    "shasum": "5aMF0NpOZavaJA6Xrec/iZ1fapYJTgxBZxkX+GjjW/8=",
     "location": {
       "npm": {
         "filePath": "dist/bundle.js",
@@ -22,6 +22,9 @@
   "initialPermissions": {
     "endowment:ethereum-provider": {},
     "endowment:page-home": {},
+    "endowment:rpc": {
+      "allowedOrigins": ["https://swap.ostia.testnet.romeprotocol.xyz"]
+    },
     "snap_dialog": {},
     "snap_manageState": {},
     "snap_notify": {}

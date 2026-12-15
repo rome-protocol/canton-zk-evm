@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 // @ts-expect-error plain JavaScript module of the page
-import { CHAIN, SNAP_ID, findSnap, pickProvider, snapIdFromQuery } from "../site/lib.js";
+import { CHAIN, SNAP_ID, findSnap, pickProvider, snapIdFromQuery, snapRequest } from "../site/lib.js";
 import { CHAIN_ID, CHAIN_ID_HEX, NETWORK } from "../src/config.ts";
 import { readFileSync } from "node:fs";
 
@@ -18,6 +18,11 @@ test("a developer can point the page at a local Snap, and at nothing else", () =
   expect(snapIdFromQuery("")).toBe(SNAP_ID);
   expect(snapIdFromQuery("?snap=local:http://localhost:8080")).toBe("local:http://localhost:8080");
   for (const bad of ["?snap=npm:evil-snap", "?snap=local:http://evil.example", `?snap=local:http://localhost:8080${String.fromCharCode(64)}evil.example`, "?snap=https://evil.example"]) expect(snapIdFromQuery(bad)).toBe(SNAP_ID);
+});
+
+test("the npm Snap is requested in the range ^0.3.0, which MetaMask keeps on 0.3.0 until it allowlists 0.4.0; a local Snap is requested with no range", () => {
+  expect(snapRequest(SNAP_ID)).toEqual({ [SNAP_ID]: { version: "^0.3.0" } });
+  expect(snapRequest("local:http://localhost:8080")).toEqual({ "local:http://localhost:8080": {} });
 });
 
 test("prefers MetaMask among the wallets that announce themselves, and finds the installed Snap", () => {
