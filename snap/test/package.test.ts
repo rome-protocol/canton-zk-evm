@@ -13,7 +13,7 @@ describe("the manifest", () => {
   it("asks only for permissions a Snap may have on regular MetaMask without allowlisting, and for endowment:rpc, which MetaMask allowlists", () => {
     for (const p of Object.keys(manifest.initialPermissions)) expect([...ALLOWED, "endowment:rpc"], p).toContain(p);
   });
-  it("asks for no other protected permission, so no audit is required", () => {
+  it("asks for no other protected permission", () => {
     for (const p of PROTECTED.filter((x) => x !== "endowment:rpc")) expect(Object.keys(manifest.initialPermissions)).not.toContain(p);
   });
   it("asks for the provider, the home page, windows, state, notifications and the Swap page's RPC, which the Snap uses", () => {

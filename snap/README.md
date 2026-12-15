@@ -119,7 +119,7 @@ npm run build:flask    # writes .flask (git-ignored): the manifest derived from 
 npm run serve:flask    # serves .flask on http://localhost:8081
 ```
 
-Install it in MetaMask Flask from `local:http://localhost:8081`. The build no longer prints the warning that the Snap exports `onRpcRequest` without asking for permission for it, because the manifest now asks for it.
+Install it in MetaMask Flask from `local:http://localhost:8081`.
 
 ## Run and test it yourself
 
