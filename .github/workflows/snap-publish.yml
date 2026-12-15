@@ -52,4 +52,9 @@ jobs:
         # with EACCES), so npx runs the pinned npm without installing it.
         run: |
           npx --yes npm@11.6.2 --version
-          npx --yes npm@11.6.2 publish --provenance --access public --ignore-scripts --tag "$DIST_TAG"
+          # A latest run is the old publish: no --tag, so npm still refuses a prerelease and a version at or below the highest release.
+          if [ "$DIST_TAG" = "next" ]; then
+            npx --yes npm@11.6.2 publish --provenance --access public --ignore-scripts --tag "$DIST_TAG"
+          else
+            npx --yes npm@11.6.2 publish --provenance --access public --ignore-scripts
+          fi

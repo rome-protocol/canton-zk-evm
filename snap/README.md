@@ -149,7 +149,7 @@ The package is `ostia-pq-snap`. [`.github/workflows/snap-publish.yml`](../.githu
 
 To release: raise `version` in `package.json` and `snap.manifest.json` together (`npm run build` rewrites the manifest's shasum), merge, then run the workflow on `main`.
 
-**The npm dist-tag.** The workflow has one input, `dist_tag`, with the options `latest` (the default) and `next`. A run with the default publishes exactly as before; `npm install` and `npm:ostia-pq-snap` get the version under `latest`. 0.4.0 is published with `dist_tag` `next` (operator, 2026-12-15); after MetaMask allowlists it, the next version is published with `latest`. Trusted publishing cannot run `npm dist-tag`, so moving `latest` to 0.4.0 itself would need the package owner's own login, while publishing the following version with `latest` needs nothing new.
+**The npm dist-tag.** The workflow has one input, `dist_tag`, with the options `latest` (the default) and `next`. A run with the default publishes exactly as before, with no `--tag`, so npm's own refusals of a prerelease and of a version at or below the highest release stay on; only a `next` run adds `--tag`. `npm install` gets the version under `latest`; MetaMask reads no dist-tag and picks by the requested range (hence `^0.3.0`). 0.4.0 is published with `dist_tag` `next` (operator, 2026-12-15); after MetaMask allowlists 0.4.0, `latest` moves to 0.4.0: the package owner, signed in with two-factor authentication, runs `npm dist-tag add ostia-pq-snap@0.4.0 latest` (trusted publishing cannot run `npm dist-tag`; it covers publish only).
 
 ## Files
 

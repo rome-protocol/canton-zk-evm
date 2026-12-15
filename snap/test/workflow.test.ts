@@ -56,17 +56,32 @@ describe("the publish workflow", () => {
       "\non:\n  workflow_dispatch:\n    inputs:\n      dist_tag:\n        description: npm dist-tag to publish under (latest is what npm install gets; next is not installed by default)\n        type: choice\n        default: latest\n        options:\n          - latest\n          - next\n",
     );
   });
-  it("passes the dist-tag to the publish line through an environment variable, never into the shell script", () => {
+  it("passes the dist-tag through an environment variable, never into the shell script", () => {
     const step = w.slice(w.indexOf("- name: Publish to npm"));
     expect(step).toMatch(/\n {8}env:\n {10}DIST_TAG: \$\{\{ inputs\.dist_tag \}\}\n/);
-    expect(step).toMatch(/npm@11\.\d+\.\d+ publish --provenance --access public --ignore-scripts --tag "\$DIST_TAG"\n?$/);
     // The input is read in one place only, the env entry; the scripts never contain the expression.
     expect(w.match(/inputs\.dist_tag/g)).toHaveLength(1);
   });
-  it("is explained in the README: 0.4.0 under next, the following version under latest", () => {
+  it("a latest run publishes with the old line, byte for byte, and only a next run adds --tag", () => {
+    const step = w.slice(w.indexOf("- name: Publish to npm"));
+    const lines = step.split("\n");
+    // The line the workflow had before the input existed: no --tag, so npm's own checks for a prerelease and for a version at or below the highest release stay on.
+    const old = "npx --yes npm@11.6.2 publish --provenance --access public --ignore-scripts";
+    expect(lines.filter((l) => l.trim() === old)).toHaveLength(1);
+    expect(lines.filter((l) => l.includes(" publish "))).toEqual([
+      "            " + old + ' --tag "$DIST_TAG"',
+      "            " + old,
+    ]);
+    expect(step).toMatch(/if \[ "\$DIST_TAG" = "next" \]; then\n {12}npx --yes npm@11\.6\.2 publish [^\n]* --tag "\$DIST_TAG"\n {8}\s*else\n {12}npx --yes npm@11\.6\.2 publish --provenance --access public --ignore-scripts\n {8}\s*fi\n?$/);
+    expect(w).not.toMatch(/--tag latest/);
+  });
+  it("is explained in the README: 0.4.0 under next, latest moved by the owner after MetaMask allowlists it", () => {
     expect(readme).toMatch(/0\.4\.0 is published with `dist_tag` `next`/);
-    expect(readme).toMatch(/the next version is published with `latest`/);
+    expect(readme).toMatch(/after MetaMask allowlists 0\.4\.0, `latest` moves to 0\.4\.0: the package owner, signed in with two-factor authentication, runs `npm dist-tag add ostia-pq-snap@0\.4\.0 latest`/);
     expect(readme).toMatch(/cannot run `npm dist-tag`/);
+    expect(readme).not.toMatch(/the next version is published with `latest`/);
+    expect(readme).not.toMatch(/`npm:ostia-pq-snap` get the version under `latest`/);
+    expect(readme).toMatch(/`npm install` gets the version under `latest`; MetaMask reads no dist-tag and picks by the requested range \(hence `\^0\.3\.0`\)/);
   });
   it("pins the checkout action by commit, as the other workflows do", () => {
     expect(w).toMatch(/actions\/checkout@[0-9a-f]{40}/);
