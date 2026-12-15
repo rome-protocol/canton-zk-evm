@@ -34,9 +34,9 @@ async function createKey(snap: Awaited<ReturnType<typeof install>>) {
 /** The 0x06 transactions the fake node was given. */
 const frames = () => box.fake.st.sent.filter((t) => t.kind === "frame");
 
-test("the manifest asks for the open permissions only (the npm build)", () => {
+test("the manifest asks for the open permissions and the Swap page's endowment:rpc", () => {
   const manifest = JSON.parse(readFileSync(new URL("../../snap.manifest.json", import.meta.url), "utf8")) as { initialPermissions: Record<string, unknown> };
-  expect(Object.keys(manifest.initialPermissions).sort()).toEqual(["endowment:ethereum-provider", "endowment:page-home", "snap_dialog", "snap_manageState", "snap_notify"]);
+  expect(Object.keys(manifest.initialPermissions).sort()).toEqual(["endowment:ethereum-provider", "endowment:page-home", "endowment:rpc", "snap_dialog", "snap_manageState", "snap_notify"]);
 });
 
 test("the home page opens on the choice of a key, and nothing is created until the 24 words are checked", async () => {

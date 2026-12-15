@@ -20,13 +20,11 @@ const read = (path: string) => readFileSync(`${root}${path}`, "utf8");
 type Manifest = { initialPermissions: Record<string, unknown>; source: { shasum: string } } & Record<string, unknown>;
 type Reply = { response: { result?: unknown; error?: { code: number; message: string; data?: { cause?: { code: number; message: string } } } } };
 
-test("M-flask: the Flask manifest is the npm manifest with endowment:rpc for the Swap page's origin added, and the shasum that follows", () => {
+test("M-flask: the Flask manifest is the npm manifest, shasum included: both carry endowment:rpc for the Swap page's origin", () => {
   expect(existsSync(`${root}.flask/snap.manifest.json`)).toBe(true);
   const npm = JSON.parse(read("snap.manifest.json")) as Manifest, flask = JSON.parse(read(".flask/snap.manifest.json")) as Manifest;
   expect(flask.initialPermissions["endowment:rpc"]).toEqual({ allowedOrigins: [ORIGIN] }); // no dapps, no snaps: any website or Snap would pass otherwise
-  const strip = (m: Manifest) => { const c = structuredClone(m); delete c.initialPermissions["endowment:rpc"]; c.source.shasum = ""; return c; };
-  expect(strip(flask)).toEqual(strip(npm));
-  expect(flask.source.shasum).not.toBe(npm.source.shasum);
+  expect(flask).toEqual(npm);
   expect(Object.keys(flask.initialPermissions).sort()).toEqual(["endowment:ethereum-provider", "endowment:page-home", "endowment:rpc", "snap_dialog", "snap_manageState", "snap_notify"]);
 });
 
