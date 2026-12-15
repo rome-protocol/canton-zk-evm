@@ -4,6 +4,14 @@ name: snap-publish
 # It runs only when started by hand (workflow_dispatch) on main. It never runs on a push, a tag or a pull request.
 on:
   workflow_dispatch:
+    inputs:
+      dist_tag:
+        description: npm dist-tag to publish under (latest is what npm install gets; next is not installed by default)
+        type: choice
+        default: latest
+        options:
+          - latest
+          - next
 
 permissions:
   contents: read
@@ -38,8 +46,10 @@ jobs:
           git diff --exit-code -- snap/snap.manifest.json
       - name: Publish to npm (trusted publishing, with provenance)
         working-directory: snap
+        env:
+          DIST_TAG: ${{ inputs.dist_tag }}
         # Trusted publishing needs npm 11.5.1 or newer. The runner's global npm folder is not writable (npm install --global fails
         # with EACCES), so npx runs the pinned npm without installing it.
         run: |
           npx --yes npm@11.6.2 --version
-          npx --yes npm@11.6.2 publish --provenance --access public --ignore-scripts
+          npx --yes npm@11.6.2 publish --provenance --access public --ignore-scripts --tag "$DIST_TAG"

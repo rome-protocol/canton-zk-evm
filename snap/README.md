@@ -149,6 +149,8 @@ The package is `ostia-pq-snap`. [`.github/workflows/snap-publish.yml`](../.githu
 
 To release: raise `version` in `package.json` and `snap.manifest.json` together (`npm run build` rewrites the manifest's shasum), merge, then run the workflow on `main`.
 
+**The npm dist-tag.** The workflow has one input, `dist_tag`, with the options `latest` (the default) and `next`. A run with the default publishes exactly as before; `npm install` and `npm:ostia-pq-snap` get the version under `latest`. 0.4.0 is published with `dist_tag` `next` (operator, 2026-12-15); after MetaMask allowlists it, the next version is published with `latest`. Trusted publishing cannot run `npm dist-tag`, so moving `latest` to 0.4.0 itself would need the package owner's own login, while publishing the following version with `latest` needs nothing new.
+
 ## Files
 
 - `src/index.tsx`: the entry points (`onHomePage`, `onUserInput`, `onRpcRequest`) and the wiring to MetaMask. `src/app.tsx`: what each button and form of the home page does. `src/ui.tsx`: the home page's screens. `src/frame-send.ts`: reads, refuses, shows, signs and sends a frame transaction. `src/review.tsx`: the confirmation, decoded from the frames. `src/handler.ts`: the Swap page's three methods. `src/send.tsx`, `src/swap.tsx`: the Send and Swap screens of the home page. `src/move.tsx`, `src/submit.ts`, `src/funding.ts`, `src/userop.ts`: the move and the sweep for a 0.2 key. `src/plain.ts`: plain words. `src/router.ts`, `src/tokens.ts`, `src/amount.ts`, `src/seed.ts`, `src/rpc.ts`, `src/chain.ts`, `src/state.ts`, `src/config.ts`.

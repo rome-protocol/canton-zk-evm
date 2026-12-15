@@ -50,6 +50,24 @@ describe("the publish workflow", () => {
     expect(w).toMatch(/npx --yes npm@11\.\d+\.\d+ publish --provenance/);
     expect(w).not.toMatch(/npm install --global/);
   });
+  it("takes one input, the npm dist-tag, with the options latest and next and the default latest", () => {
+    const on = w.slice(w.indexOf("\non:"), w.indexOf("\npermissions:"));
+    expect(on).toBe(
+      "\non:\n  workflow_dispatch:\n    inputs:\n      dist_tag:\n        description: npm dist-tag to publish under (latest is what npm install gets; next is not installed by default)\n        type: choice\n        default: latest\n        options:\n          - latest\n          - next\n",
+    );
+  });
+  it("passes the dist-tag to the publish line through an environment variable, never into the shell script", () => {
+    const step = w.slice(w.indexOf("- name: Publish to npm"));
+    expect(step).toMatch(/\n {8}env:\n {10}DIST_TAG: \$\{\{ inputs\.dist_tag \}\}\n/);
+    expect(step).toMatch(/npm@11\.\d+\.\d+ publish --provenance --access public --ignore-scripts --tag "\$DIST_TAG"\n?$/);
+    // The input is read in one place only, the env entry; the scripts never contain the expression.
+    expect(w.match(/inputs\.dist_tag/g)).toHaveLength(1);
+  });
+  it("is explained in the README: 0.4.0 under next, the following version under latest", () => {
+    expect(readme).toMatch(/0\.4\.0 is published with `dist_tag` `next`/);
+    expect(readme).toMatch(/the next version is published with `latest`/);
+    expect(readme).toMatch(/cannot run `npm dist-tag`/);
+  });
   it("pins the checkout action by commit, as the other workflows do", () => {
     expect(w).toMatch(/actions\/checkout@[0-9a-f]{40}/);
   });
