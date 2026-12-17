@@ -150,9 +150,9 @@ const UNPLANNED = `(not (${AT_STOP}) and not ${TAKEN_BACK} and ${CANTON_ROOT} is
 /** Every one of the attempt's `tx_count` included transactions is recorded and final, or replaced by its sender: nothing of the undo is open. An attempt whose transactions the journal never recorded is not. */
 const RESOLVED = "(select count(*) from attempt_transactions x join tx_lifecycle l on l.tx_hash = x.tx_hash where x.attempt_id = a.attempt_id and x.left_out_reason is null and l.state in ('final', 'replaced')) = a.tx_count";
 /** The attempt an undone attempt was undone for: itself, or the one a cancelled attempt depended on (`d`). */
-const ROOT = (col: string) => `(case when a.outcome = 'cancelled' and d.attempt_id is not null then d.${col} else a.${col} end)`;
+const ROOT = (col: string) => `(case when d.attempt_id is not null then d.${col} else a.${col} end)`;
 const CAUSE = `(case when ${AT_STOP} then 'planned stop' when ${TAKEN_BACK} then 'held deposit taken back' when ${CANTON_ROOT} is not null then 'Canton did not answer'
-  when ${ROOT("proof_outcome")} is not null and ${ROOT("proof_outcome")} <> 'ok' then 'proof failed' when ${ROOT("outcome")} = 'refused' then 'Canton refused the block' when ${ROOT("outcome")} = 'not_taken' then 'Canton did not take the block' end)`;
+  when ${ROOT("proof_outcome")} <> 'ok' then 'proof failed' when ${ROOT("outcome")} = 'refused' then 'Canton refused the block' when ${ROOT("outcome")} = 'not_taken' then 'Canton did not take the block' end)`;
 /** Of the transactions of the attempts `e.ids`: how many are still waiting (not final, not replaced by their sender and not lost), how many the builder said were lost, and how many there are. */
 const NOT_FINAL = "(select count(distinct x.tx_hash) from attempt_transactions x left join tx_lifecycle l on l.tx_hash = x.tx_hash where x.attempt_id = any(e.ids) and x.left_out_reason is null and coalesce(l.state, '') not in ('final', 'replaced', 'lost'))";
 const LOST = "(select count(distinct x.tx_hash) from attempt_transactions x join tx_lifecycle l on l.tx_hash = x.tx_hash where x.attempt_id = any(e.ids) and x.left_out_reason is null and l.state = 'lost')";
