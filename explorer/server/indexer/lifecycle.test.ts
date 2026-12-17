@@ -680,6 +680,33 @@ describe.skipIf(!TEST_URL)("the soft-confirmation row", () => {
     });
   });
 
+  it("names the first undone block that is still open in the detail, never one that is resolved", async () => {
+    await inDb(async (pool) => {
+      const { chain } = await soft(pool);
+      await undoneFiveTimes(pool, sevenFinal(chain));
+      // block 50 is resolved; a refused attempt at block 60 has no transaction recorded as final
+      await attempt(pool, 300, { number: 60, txs: 1, cutAgoMs: 3_000_000, outcome: "refused" });
+      const row = await run(pool);
+      expect(row.status).toBe("degraded");
+      expect(row.detail).toBe("1 block with transactions was undone in the last day, not at a planned stop (the first is block 60)");
+    });
+  });
+
+  it("does not count a transaction left out of an undone block towards that block's resolution", async () => {
+    await inDb(async (pool) => {
+      const { chain } = await soft(pool);
+      const txs = sevenFinal(chain);
+      await undoneFiveTimes(pool, txs);
+      await pool.query("update tx_lifecycle set state = 'pending' where tx_hash = $1", [hb(txs[6]!)]);
+      // a final transaction left out of attempt 204 at position 7: it is not one of the block's seven
+      const id = (await one(pool, "select attempt_id from block_attempts where attempt_seq = 204")).attempt_id;
+      await pool.query("insert into attempt_transactions (attempt_id, position, tx_hash, left_out_reason) values ($1, 7, $2, 'held back')", [id, hb(txs[0]!)]);
+      const row = await run(pool);
+      expect(row.status).toBe("degraded");
+      expect(row.detail).toBe("1 block with transactions was undone in the last day, not at a planned stop (the first is block 50)");
+    });
+  });
+
   it("does not hide a transaction that ran more than once and ended failed behind a resolved undo", async () => {
     await inDb(async (pool) => {
       const { chain } = await soft(pool);
