@@ -800,6 +800,22 @@ describe.skipIf(!TEST_URL)("the soft-confirmation row", () => {
     });
   });
 
+  it("gives each block undone for one cause its own entry, and each cause at one block its own entry", async () => {
+    await inDb(async (pool) => {
+      await soft(pool);
+      await attempt(pool, 100, { number: 50, txs: 1, cutAgoMs: 3_600_000, outcome: "failed" });
+      await pool.query("update block_attempts set proof_outcome = 'failed' where attempt_seq = 100");
+      await attempt(pool, 101, { number: 50, txs: 1, cutAgoMs: 3_500_000, outcome: "refused" });   // the same block again, refused
+      await attempt(pool, 110, { number: 60, txs: 1, cutAgoMs: 3_000_000, outcome: "refused" });   // another block, refused
+      const listed = ((await run(pool)).value as { undoHistory: { first: number; last: number; attempts: number; cause: string | null }[] }).undoHistory;
+      expect(listed.map(({ first, last, attempts, cause }) => ({ first, last, attempts, cause }))).toEqual([
+        { first: 50, last: 50, attempts: 1, cause: "proof failed" },
+        { first: 50, last: 50, attempts: 1, cause: "Canton refused the block" },
+        { first: 60, last: 60, attempts: 1, cause: "Canton refused the block" },
+      ]);
+    });
+  });
+
   it("is written once a minute by a started run, and at once when forced", async () => {
     await inDb(async (pool) => {
       await soft(pool);
