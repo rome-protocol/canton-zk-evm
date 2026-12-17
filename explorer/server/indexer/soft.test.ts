@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SOFT_DEFAULTS, softRow, type SoftMeasures } from "./soft.ts";
+import { SOFT_DEFAULTS, softRow, type SoftMeasures, type UndoEntry } from "./soft.ts";
 
 const calm: SoftMeasures = {
   undone: { count: 0, first: null, atStop: 0, takenBack: 0, firstUnplanned: null },
@@ -167,5 +167,43 @@ describe("an undo whose cause is a Canton-side answer that never came", () => {
     const r = softRow({ ...one, undone: { count: 24, first: 10, atStop: 0, takenBack: 0, firstUnplanned: null }, cantonSide: { blocks: 24, events } }, SOFT_DEFAULTS);
     expect((r.value as { undoEvents: unknown[]; undoEventsLastDay: number }).undoEvents).toHaveLength(10);
     expect(r.value).toMatchObject({ undoEventsLastDay: 12 });
+  });
+});
+
+describe("an undo whose transactions are all final is history, not an open problem", () => {
+  const entry = (over: Partial<UndoEntry> = {}): UndoEntry => ({ at: at(0, 28, 36), first: 213_375, last: 213_375, attempts: 5, transactions: 7, cause: "proof failed", notFinal: 0, lost: 0, ...over });
+  const undone = (count: number, resolved: number, firstUnplanned: number | null) => ({ count, first: 213_375, atStop: 0, takenBack: 0, firstUnplanned, resolved });
+
+  it("is ok when every unplanned undone block is resolved, and lists the entry as history in the value", () => {
+    const r = softRow({ ...calm, undone: undone(5, 5, null), history: [entry()] }, SOFT_DEFAULTS);
+    expect(r.status).toBe("ok");
+    expect(r.detail).toBeNull();
+    expect(r.value).toMatchObject({
+      undoneBlocksLastDay: 5,
+      undoHistory: [{ at: "2026-12-09T00:28:36.000Z", first: 213_375, last: 213_375, attempts: 5, transactions: 7, cause: "proof failed", notFinal: 0, lost: 0 }],
+    });
+  });
+
+  it("counts only the blocks that are not resolved against the limit, and names the first of those", () => {
+    const r = softRow({ ...calm, undone: undone(5, 3, 213_375), history: [entry({ notFinal: 1 })] }, SOFT_DEFAULTS);
+    expect(r.status).toBe("degraded");
+    expect(r.detail).toBe("2 blocks with transactions were undone in the last day, not at a planned stop (the first is block 213375)");
+    expect(r.value).toMatchObject({ undoHistory: [{ notFinal: 1 }] });
+  });
+
+  it("does not hide a burst of Canton-side events, nor a re-run that ended failed, beside a resolved undo", () => {
+    const events = [event(at(6, 0)), event(at(6, 20)), event(at(6, 40))];
+    const burst = softRow({ ...calm, undone: undone(11, 5, null), cantonSide: { blocks: 6, events }, history: [entry()] }, SOFT_DEFAULTS);
+    expect(burst.status).toBe("degraded");
+    expect(burst.detail).toContain("3 undo events within one hour, the first at 06:00Z");
+    expect(softRow({ ...calm, undone: undone(5, 5, null), rerunFailed: { count: 1, first: "0x01" }, history: [entry()] }, SOFT_DEFAULTS).status).toBe("degraded");
+  });
+
+  it("keeps the newest 10 entries, oldest first, and leaves the key out when there are none", () => {
+    const history = Array.from({ length: 12 }, (_, i) => entry({ first: i, last: i, at: at(0, 0) + i * 60_000 }));
+    const r = softRow({ ...calm, undone: undone(60, 60, null), history }, SOFT_DEFAULTS);
+    const listed = (r.value as { undoHistory: { first: number }[] }).undoHistory;
+    expect(listed.map((e) => e.first)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(softRow({ ...calm, history: [] }, SOFT_DEFAULTS).value).not.toHaveProperty("undoHistory");
   });
 });
