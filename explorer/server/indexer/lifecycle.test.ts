@@ -698,12 +698,13 @@ describe.skipIf(!TEST_URL)("the soft-confirmation row", () => {
       const txs = sevenFinal(chain);
       await undoneFiveTimes(pool, txs);
       await pool.query("update tx_lifecycle set state = 'pending' where tx_hash = $1", [hb(txs[6]!)]);
-      // a final transaction left out of attempt 204 at position 7: it is not one of the block's seven
+      // a final transaction left out of attempt 204 at position 7: it is final and is not one of the block's seven
       const id = (await one(pool, "select attempt_id from block_attempts where attempt_seq = 204")).attempt_id;
-      await pool.query("insert into attempt_transactions (attempt_id, position, tx_hash, left_out_reason) values ($1, 7, $2, 'held back')", [id, hb(txs[0]!)]);
+      await pool.query("insert into attempt_transactions (attempt_id, position, tx_hash, left_out_reason) values ($1, 7, $2, 'held back')", [id, hb(chain.blocks[1]!.block.transactions[3]!.hash)]);
       const row = await run(pool);
       expect(row.status).toBe("degraded");
       expect(row.detail).toBe("1 block with transactions was undone in the last day, not at a planned stop (the first is block 50)");
+      expect((row.value as { undoHistory: unknown[] }).undoHistory).toMatchObject([{ attempts: 5, transactions: 7, notFinal: 1, lost: 0 }]);
     });
   });
 
@@ -731,6 +732,40 @@ describe.skipIf(!TEST_URL)("the soft-confirmation row", () => {
       const row = await run(pool);
       expect(row.status).toBe("degraded");
       expect(row.detail).toContain("3 undo events within one hour");
+    });
+  });
+
+  it("does not hide an open unplanned undo behind an undo at a planned stop whose transactions are all final", async () => {
+    await inDb(async (pool) => {
+      const { chain } = await soft(pool);
+      await pool.query("update producer_runs set stop_state = 'stopped' where run_id = $1", [RUN1]);
+      // block 50 was dropped at a planned stop, and its one transaction is final
+      await attempt(pool, 100, { number: 50, txs: 1, cutAgoMs: 3_600_000 });
+      const id = (await one(pool, "select attempt_id from block_attempts where attempt_seq = 100")).attempt_id;
+      await pool.query("insert into attempt_transactions (attempt_id, position, tx_hash) values ($1, 0, $2)", [id, hb(chain.blocks[1]!.block.transactions[3]!.hash)]);
+      expect((await run(pool)).status).toBe("ok");
+      // block 60 was refused and has no transaction recorded as final: it is open
+      await attempt(pool, 101, { number: 60, txs: 1, cutAgoMs: 3_000_000, outcome: "refused" });
+      const row = await run(pool);
+      expect(row.status).toBe("degraded");
+      expect(row.detail).toContain("1 block with transactions was undone in the last day, not at a planned stop (the first is block 60)");
+    });
+  });
+
+  it("puts a block cancelled behind a block whose proof failed, or behind a refused block, in that block's history entry, with its cause", async () => {
+    await inDb(async (pool) => {
+      await soft(pool);
+      await attempt(pool, 100, { number: 50, txs: 1, cutAgoMs: 3_600_000, outcome: "failed" });
+      await pool.query("update block_attempts set proof_outcome = 'failed' where attempt_seq = 100");
+      await attempt(pool, 101, { number: 51, txs: 1, cutAgoMs: 3_590_000, outcome: "cancelled", dependsOn: 100 });
+      await attempt(pool, 110, { number: 60, txs: 1, cutAgoMs: 3_000_000, outcome: "refused" });
+      await attempt(pool, 111, { number: 61, txs: 1, cutAgoMs: 2_990_000, outcome: "cancelled", dependsOn: 110 });
+      const row = await run(pool);
+      const listed = (row.value as { undoHistory: { at: string; first: number; last: number; attempts: number; cause: string | null }[] }).undoHistory;
+      expect(listed.map(({ at, ...e }) => e)).toEqual([
+        { first: 50, last: 51, attempts: 2, cause: "proof failed", transactions: 0, notFinal: 0, lost: 0 },
+        { first: 60, last: 61, attempts: 2, cause: "Canton refused the block", transactions: 0, notFinal: 0, lost: 0 },
+      ]);
     });
   });
 
