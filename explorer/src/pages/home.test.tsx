@@ -32,6 +32,19 @@ const strip16 = (bad?: string, word: "degraded" | "down" = "degraded") => {
   ] };
 };
 
+describe("the home page and an undo that is over", () => {
+  it("shows no alert and no word of block 213375 when its undone attempts are all final: they are history, on the About page", async () => {
+    const checks = [{ id: "soft_confirmation", role: "indexer", status: "ok", detail: null, value: { undoneBlocksLastDay: 5, undoHistory: [{ at: "2026-12-17T00:28:36.000Z", first: 213375, last: 213375, attempts: 5, transactions: 7, cause: "proof failed", notFinal: 0, lost: 0 }] } }];
+    fakeApi(route({ status: () => reply(status({ ok: true, problems: [] })), health: () => reply({ status: "ok", instance: "api-1", starting: false, problems: [], checks }) }));
+    renderApp("/");
+    await screen.findByRole("region", { name: "Chain status" });
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(document.querySelector(".bad-alert")).toBeNull();
+    expect(screen.queryByText(/213375/)).toBeNull();
+    expect(screen.queryByText("A check failed")).toBeNull();
+  });
+});
+
 describe("the home page's status strip", () => {
   it("names how far the index is behind Canton, in blocks, and says nothing of it while that is not known", async () => {
     await home({ indexLag: 2 });
