@@ -2,8 +2,8 @@ import type { Lifecycle } from "./block-times.ts";
 import type { FaucetInfo } from "./faucet/faucet-client.ts";
 /** What the server's API answers, as the pages read it. The server's field test holds each answer to exactly these fields. */
 export interface LatestBlock { number: number; hash: string; timestamp: number; txCount: number; updateId: string; recordTime: string }
-/** A notice of the operators: plain text, the two times, and optionally the level ("major" is the large banner) and a link to a page that explains it. */
-export interface StatusNotice { text: string; startsAt: string; endsAt: string; level?: "major"; link?: { url: string; label: string } }
+/** A notice of the operators: plain text, the two times, and optionally the level ("major" is the large banner, "info" a slim line with no times) and a link to a page that explains it. */
+export interface StatusNotice { text: string; startsAt: string; endsAt: string; level?: "major" | "info"; link?: { url: string; label: string } }
 
 export interface ApiStatus {
   chainId: number;
