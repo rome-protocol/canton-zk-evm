@@ -37,7 +37,7 @@ Lengths are checked once, in the loader: `keygen` and `sign` throw a `RangeError
 
 ## State
 
-A `Signer` is the whole state of one key: the kept top tree (41,244 bytes: 2^10 leaves of the top tree and their nodes) in the module's memory, one per key, with no global. Signing does not change it, so there is no next state to carry: the same message gives the same signature, and the state signs again as it is. The state's serialized form is the 32-byte seed, as in leanVM's own binding, and restoring it is `keygen(seed)` (the key's whole secret is that seed; the expanded key cannot be serialized without re-coding the signer).
+A `Signer` is the state of one key: the whole expanded key (41,244 bytes: the kept top tree's 2,047 nodes of 20 bytes, 40,940 bytes; the 10 surrogates and the root, 220 bytes; SK.seed, SK.prf and PK.seed, 84 bytes) in the module's memory, one per key, with no global. Signing does not change it, so there is no next state to carry: the same message gives the same signature, and the state signs again as it is. The state's serialized form is the 32-byte seed, as in leanVM's own binding, and restoring it is `keygen(seed)` (the key's whole secret is that seed; the expanded key cannot be serialized without re-coding the signer).
 
 ## The limit
 
@@ -48,7 +48,7 @@ A key takes at most **130,687** signing requests: `pub const SIGNATURE_LIMIT: u6
 ```
 cargo test --locked        # the exported functions against the known answer and lean_sphincs itself
 ./build.sh                 # dist/leansphincs.wasm (not committed)
-LEANSPHINCS_WASM=$PWD/dist/leansphincs.wasm npx vitest run test/leansphincs.test.ts   # from ../, in Node
+LEANSPHINCS_WASM_REQUIRED=1 LEANSPHINCS_WASM=$PWD/leansphincs/dist/leansphincs.wasm npx vitest run test/leansphincs.test.ts   # from ../, in Node
 ```
 
 The Node tests skip unless `LEANSPHINCS_WASM` is set; with `LEANSPHINCS_WASM_REQUIRED=1` a missing file fails. Seeds and messages are derived, never literal: `S[i] = 37 i + 11`, `m_j[i] = (7 i + 3 + j) mod 256`, so `m_0` is the known-answer message.

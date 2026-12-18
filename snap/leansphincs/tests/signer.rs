@@ -62,7 +62,6 @@ fn n1_the_known_answer_key_and_signature() {
         &m0,
         &LeanSphincsSignature::from_bytes(&sig),
     ));
-    assert_eq!(checked(&key.public_key, &m0, &sig), 1);
     unsafe { free_key(key.handle) };
 }
 

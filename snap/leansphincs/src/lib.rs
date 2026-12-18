@@ -5,7 +5,7 @@
 //! `lean_sphincs` does all of the scheme's work; this crate gives its key generation, signing and verification a plain C
 //! interface, so the build needs only Rust's `wasm32-unknown-unknown` target (no wasm-bindgen). It adds no hash and no
 //! randomness (the scheme's signing is deterministic) and keeps no global: a key is the handle `keygen` returns, which holds the
-//! kept top tree (41,244 bytes) in the module's memory, and its whole secret is the 32-byte seed it was made from.
+//! whole expanded key (41,244 bytes: the kept top tree, its surrogates and root, and the three seeds) in the module's memory, and its whole secret is the 32-byte seed it was made from.
 //!
 //! The caller copies its input into the module's memory with `alloc`, calls the function, reads its output from the memory,
 //! and gives each buffer back with `dealloc`. Every length is fixed: seed 32, public key 40, message 40, signature 6,772 bytes.
