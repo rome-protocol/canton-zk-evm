@@ -22,7 +22,7 @@ The crate has its own `rust-toolchain.toml` (1.96.0): leanVM's `keccak256` uses 
 
 ## Vectors (`tests/data`)
 
-leanVM's own files at the pin, copied byte for byte (`git hash-object` is the blob id at that commit):
+leanVM's own files at the pin (`crates/lean_sphincs/tests/lean_sphincs/*.hex`), copied byte for byte (`git hash-object` is the blob id at that commit). Copyright (c) 2026 leanEthereum, licensed under MIT or Apache-2.0 at your option; the licence texts are in `guest/bin/guests/stateless-validator-reth/vendor/keccak256/` and the repository's NOTICE records this:
 
 | File | SHA-256 | Git blob | Holds |
 |---|---|---|---|

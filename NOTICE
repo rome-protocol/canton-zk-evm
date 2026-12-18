@@ -60,6 +60,9 @@ guest/bin/guests/stateless-validator-reth/vendor/keccak256/ (a modified copy of 
     keccak-f accelerator inside the zkVM), as the patch guest/bin/guests/stateless-validator-reth/vendor/keccak256-9e2be15f-zisk-keccak.patch shows, and src/lib.rs (a closure
     of the crate's tests has a new name, on three lines). The manifest is the crate's with its workspace settings written out and its lints, dev-dependencies and benchmark left out (the benchmark's folder is not copied); every other
     file is as published, and tests/libcrux_sha3_vendor.sh checks that. Only the cost test tests/leansphincs_cost takes this copy (vendor/README.md).
+    The three files of guest/leansphincs/tests/data/ (known_answer.hex, known_answer_rejects.hex, reference.hex) are copies, unchanged, of
+    crates/lean_sphincs/tests/lean_sphincs/*.hex of the same repository at commit 9e2be15fa108cebd2b374f20e7e5955af6cacdbf, Copyright (c) 2026 leanEthereum;
+    they are licensed under MIT or Apache-2.0, at your option, and the two licence texts are in guest/bin/guests/stateless-validator-reth/vendor/keccak256/.
 
 guest/stateless/ (a copy of part of paradigmxyz/stateless)
     A copy of the `stateless` crate of https://github.com/paradigmxyz/stateless, commit
