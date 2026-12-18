@@ -1,0 +1,20 @@
+--- a/crates/keccak256/src/lanes.rs
++++ b/crates/keccak256/src/lanes.rs
+@@ -258,6 +258,17 @@
+ #[cfg(not(target_arch = "x86_64"))]
+ #[inline(always)]
+ pub(crate) fn permute<S: Lane>(a: &mut [S; STATE_LANES]) {
++    // Cost measurement only (Rome Protocol): inside ZisK's zkVM the one-state backend (`S` = `u64`, which `keccak_f`, `keccak_f_many`, `hash_many` and every
++    // caller of this function reach) permutes through ZisK's Keccak-f accelerator, with the lane order this crate uses (`x + 5y`).
++    #[cfg(all(target_os = "zkvm", target_vendor = "zisk"))]
++    if core::mem::size_of::<S>() == 8 {
++        unsafe extern "C" {
++            fn syscall_keccak_f(state: *mut [u64; 25]);
++        }
++        // SAFETY: `a` is 25 lanes of 8 bytes, 8-byte aligned, valid and exclusively borrowed, which is what the accelerator takes; it permutes them in place.
++        unsafe { syscall_keccak_f(a.as_mut_ptr().cast::<[u64; 25]>()) };
++        return;
++    }
+     let mut c = parities(a);
+     for &rc in &RC {
+         let d = theta(&c);

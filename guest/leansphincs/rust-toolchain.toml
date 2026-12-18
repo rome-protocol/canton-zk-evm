@@ -1,0 +1,5 @@
+# leanVM's keccak256 uses cfg_select!, which is stable from Rust 1.95; the repository's toolchain (1.94.1) cannot build it. This crate and its fuzz target take this one.
+[toolchain]
+channel = "1.96.0"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

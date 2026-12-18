@@ -53,6 +53,14 @@ guest/bin/guests/stateless-validator-reth/vendor/sha2/ (a modified copy of sha2)
     guest/bin/guests/stateless-validator-reth/vendor/sha2-0.11.0-zisk-sha256.patch shows; every other file is as published, and
     tests/libcrux_sha3_vendor.sh checks that. Only the guest binary's workspace uses this copy (vendor/README.md).
 
+guest/bin/guests/stateless-validator-reth/vendor/keccak256/ (a modified copy of leanVM's keccak256)
+    A copy of the keccak256 crate of https://github.com/leanEthereum/leanVM (path crates/keccak256), commit 9e2be15fa108cebd2b374f20e7e5955af6cacdbf
+    (tag bindings-v0.25.0), Copyright (c) 2026 leanEthereum. The repository carries the two licence files LICENSE-MIT and LICENSE-APACHE at its top (the crate's
+    Cargo.toml has no licence field); both are in the folder as published. Rome Protocol modified two of its files: src/lanes.rs (the permutation calls ZisK's
+    keccak-f accelerator inside the zkVM), as the patch guest/bin/guests/stateless-validator-reth/vendor/keccak256-9e2be15f-zisk-keccak.patch shows, and src/lib.rs (a closure
+    of the crate's tests has a new name, on three lines). The manifest is the crate's with its workspace settings written out and its lints, dev-dependencies and benchmark left out (the benchmark's folder is not copied); every other
+    file is as published, and tests/libcrux_sha3_vendor.sh checks that. Only the cost test tests/leansphincs_cost takes this copy (vendor/README.md).
+
 guest/stateless/ (a copy of part of paradigmxyz/stateless)
     A copy of the `stateless` crate of https://github.com/paradigmxyz/stateless, commit
     e5480e71a8031641ff471cad9dc482a7a14b32d5 (the one the guest was built against). Licensed under

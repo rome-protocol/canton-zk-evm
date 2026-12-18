@@ -1,0 +1,138 @@
+name: leansphincs
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "guest/leansphincs/**"
+      - "tests/leansphincs_cost/**"
+      - "guest/bin/guests/stateless-validator-reth/vendor/keccak256/**"
+      - "guest/bin/guests/stateless-validator-reth/vendor/keccak256-*.patch"
+      - "tests/libcrux_sha3_vendor.sh"
+      - "tests/libcrux_sha3_lib.sh"
+      - ".github/workflows/leansphincs.yml"
+      - "rust-toolchain.toml"
+      - "PINS"
+  push:
+    branches: [main]
+    paths:
+      - "guest/leansphincs/**"
+      - "tests/leansphincs_cost/**"
+      - "guest/bin/guests/stateless-validator-reth/vendor/keccak256/**"
+      - "guest/bin/guests/stateless-validator-reth/vendor/keccak256-*.patch"
+      - "tests/libcrux_sha3_vendor.sh"
+      - "tests/libcrux_sha3_lib.sh"
+      - ".github/workflows/leansphincs.yml"
+      - "rust-toolchain.toml"
+      - "PINS"
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels the run of the one before it; runs of main, of a schedule and by hand are never cancelled (each has a group of its own).
+# Marking a draft ready does not cancel the run of the draft at the same head (it waits): a cancelled job would stay in the check rollup of that head.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: guest/leansphincs
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Tests (the vectors, the edges, the claim form, no allocation)
+        run: cargo test --locked
+      - name: The crate's tree, on normal edges only
+        run: |
+          tree=$(cargo tree --locked -e normal --prefix none | awk '{print $1}' | sort | tr '\n' ' ')
+          [ "$tree" = "keccak256 lean_sphincs ostia-leansphincs " ] || { echo "the normal tree is: $tree"; exit 1; }
+          if cargo tree --locked -e normal,features | grep -E 'feature "(alloc|std)"'; then echo "an alloc or std feature is on in the tree"; exit 1; fi
+
+  # The vector files are leanVM's, at the rev of Cargo.toml: the SHA-256 and the git blob id of each are the README's.
+  vectors:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: guest/leansphincs
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - name: The three files are the ones the README records
+        run: |
+          for f in known_answer.hex known_answer_rejects.hex reference.hex; do
+            want_sha=$(sed -n "s/^| tests\/data\/$f | \`\([0-9a-f]\{64\}\)\` | \`\([0-9a-f]\{40\}\)\`.*/\1/p" README.md)
+            want_blob=$(sed -n "s/^| tests\/data\/$f | \`\([0-9a-f]\{64\}\)\` | \`\([0-9a-f]\{40\}\)\`.*/\2/p" README.md)
+            have_sha=$(sha256sum "tests/data/$f" | cut -d' ' -f1)
+            have_blob=$(git hash-object "tests/data/$f")
+            [ -n "$want_sha" ] && [ "$want_sha" = "$have_sha" ] && [ "$want_blob" = "$have_blob" ] || { echo "$f: README '$want_sha' '$want_blob', file '$have_sha' '$have_blob'"; exit 1; }
+          done
+      - name: The one dependency is pinned to the rev the README names
+        run: |
+          rev=$(sed -n 's/^lean_sphincs = .*rev = "\([0-9a-f]\{40\}\)".*/\1/p' Cargo.toml)
+          [ -n "$rev" ] && grep -q "$rev" README.md && [ "$(grep -cE '^lean_sphincs *=' Cargo.toml)" = 1 ] || { echo "rev '$rev'"; exit 1; }
+
+  # The cost the build machine measured (tests/leansphincs_cost/measure.sh) is re-checked: every verdict right, each valid vector in the band at 920 Keccak-f. And the vendored Keccak-f routing it was measured with is leanVM's file plus the patch.
+  cost:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - run: python3 -I tests/leansphincs_cost/check.py --self-test
+      - run: python3 -I tests/leansphincs_cost/check.py
+      - run: tests/libcrux_sha3_vendor.sh --self-test
+
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - run: shellcheck tests/leansphincs_cost/measure.sh guest/leansphincs/fuzz/seed.sh
+
+  # The fuzz target (guest/leansphincs/fuzz), bounded: the vectors as seeds, 4 workers for 300 seconds, debug assertions on. A crash, a timeout or an out-of-memory fails the job and
+  # the crash files are kept. This is evidence of the run, not a proof; the long runs are by hand.
+  fuzz:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: guest/leansphincs
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - name: The nightly toolchain and cargo-fuzz, at the versions the README records
+        run: |
+          rustup toolchain install nightly-2026-11-25 --profile minimal
+          cargo install cargo-fuzz --locked --version 0.13.2
+      - name: Seed corpus
+        run: fuzz/seed.sh "$RUNNER_TEMP/corpus"
+      - name: Fuzz verify for 300 seconds on 4 workers
+        run: cargo +nightly-2026-11-25 fuzz run verify --debug-assertions "$RUNNER_TEMP/corpus" -- -max_total_time=300 -max_len=32768 -jobs=4 -workers=4
+      - name: Keep the crash files, if any
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: leansphincs-fuzz-crashes
+          path: guest/leansphincs/fuzz/artifacts
+          if-no-files-found: ignore
+
+  # The crate's own rules K1 and K2 (src/kani.rs), with leanVM's call stubbed. Not on drafts, like the fuzz job. Kani is the version of PINS.
+  kani:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: guest/leansphincs
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - name: Kani, at the version of PINS
+        run: |
+          version=$(sed -n 's/^KANI_VERSION=//p' ../../PINS)
+          cargo install kani-verifier --locked --version "$version"
+          cargo kani setup
+      - name: K1, verify calls the scheme exactly at the sizes
+        run: timeout 1200 cargo kani --lib -Z stubbing --harness k1_verify_calls_the_scheme_exactly_at_the_sizes
+      - name: K2, verify_claim calls the scheme exactly at the form
+        run: timeout 1200 cargo kani --lib -Z stubbing --harness k2_verify_claim_calls_the_scheme_exactly_at_the_form
