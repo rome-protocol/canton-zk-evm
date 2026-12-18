@@ -289,3 +289,55 @@ describe("the banners on the pages", () => {
     expect(document.querySelectorAll(".notice")).toHaveLength(1);
   });
 });
+
+describe("an info notice", () => {
+  const INFO = { text: "Accounts of one kind are moving to a new rule set. The date will be posted here.", startsAt: "2026-11-14T00:00:00.000Z", endsAt: "2027-12-31T00:00:00.000Z", level: "info" as const, link: { url: "https://swap.example.org/accounts", label: "Move funds" } };
+  const withInfo = (notices: unknown[]) => route({ status: () => reply({ ...status(), notices, notice: notices[0] ?? null }) });
+
+  it.each(["/", "/faucet"])("is the first line of %s: info mark, the text and the link, no maintenance words and no times, above the bar", async (path) => {
+    at("2026-11-14T08:00:00Z");
+    fakeApi(withInfo([INFO]));
+    const { container } = renderApp(path);
+    const link = await screen.findByRole("link", { name: "Move funds" });
+    const first = container.querySelector(".page")!.firstElementChild!;
+    expect(first).toHaveClass("notice", "notice-info");
+    expect(first).not.toHaveClass("major", "info");
+    expect(first).toHaveAttribute("role", "status");
+    expect(first).toContainElement(link);
+    expect(first).toHaveTextContent(INFO.text);
+    expect(first.textContent).not.toMatch(/maintenance|Important notice/i);
+    expect(first.querySelector(".notice-when")).toBeNull();
+    expect(link).toHaveAttribute("href", "https://swap.example.org/accounts");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    expect(first.nextElementSibling).toHaveClass("topbar");
+  });
+
+  it("is gone when the setting is off (no notices), and at its end by the reader's clock", async () => {
+    at("2026-11-14T08:00:00Z");
+    fakeApi(withInfo([]));
+    renderApp("/");
+    await waitFor(() => expect(document.querySelector(".topbar")).not.toBeNull());
+    expect(document.querySelector(".notice")).toBeNull();
+    const { container } = render(<NoticeBanner notice={{ ...INFO, endsAt: "2026-11-14T08:00:00Z" }} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it.each(["javascript:alert(1)", "data:text/html,x", "/quantum-safe"])("draws no anchor for the address %j, and the text is still there", (url) => {
+    at("2026-11-14T08:00:00Z");
+    render(<NoticeBanner notice={{ ...INFO, link: { url, label: "Move funds" } }} />);
+    expect(document.querySelector("a")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent(INFO.text);
+    expect(screen.getByRole("status")).toHaveClass("notice-info");
+  });
+
+  it("draws markup in the text and the label as text, and makes no element", () => {
+    at("2026-11-14T08:00:00Z");
+    const evil = `<img src=x onerror="alert(1)"><script>alert(1)</script>`;
+    render(<NoticeBanner notice={{ ...INFO, text: evil, link: { url: "https://example.org/", label: evil } }} />);
+    const b = screen.getByRole("status");
+    expect(b.querySelector("img, script")).toBeNull();
+    expect(b.querySelectorAll("a")).toHaveLength(1);
+    expect(b).toHaveTextContent(evil);
+  });
+});

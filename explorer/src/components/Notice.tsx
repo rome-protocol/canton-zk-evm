@@ -43,8 +43,17 @@ export function NoticeBanner({ notice }: { notice: StatusNotice | null | undefin
   const start = Date.parse(notice.startsAt), end = Date.parse(notice.endsAt);
   // A time that is not one, or work that is over, shows nothing.
   if (Number.isNaN(start) || Number.isNaN(end) || now >= end) return null;
-  const started = now >= start, major = notice.level === "major";
   const href = notice.link ? safeHref(notice.link.url) : null;
+  const link = href && notice.link && <a className="notice-link" href={href} target="_blank" rel="noopener noreferrer">{notice.link.label}</a>;
+  if (notice.level === "info") {
+    return (
+      <div className="notice notice-info" role="status">
+        <Icon name="info" size={15} />
+        <p>{notice.text}{link && " "}{link}</p>
+      </div>
+    );
+  }
+  const started = now >= start, major = notice.level === "major";
   const label = major ? "Important notice:" : started ? "Maintenance in progress:" : "Planned maintenance:";
   return (
     <div className={`notice ${major ? "major " : ""}${started ? "now" : "planned"}`} role="status">
@@ -52,7 +61,7 @@ export function NoticeBanner({ notice }: { notice: StatusNotice | null | undefin
       <p>
         <b>{label}</b> {notice.text}{" "}
         <span className="notice-when">{started ? noticeUntil(notice.endsAt, now) : noticeRange(notice.startsAt, notice.endsAt)}</span>
-        {href && notice.link && <a className="notice-link" href={href} target="_blank" rel="noopener noreferrer">{notice.link.label}</a>}
+        {link}
       </p>
     </div>
   );

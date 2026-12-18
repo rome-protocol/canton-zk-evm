@@ -74,6 +74,12 @@ describe("parseNotices: the list form, the level and the link", () => {
     expect(parseNotices(file({ link: { url: "https://example.org/a", label: "More" } }))).toEqual([{ ...NOTICE, link: { url: "https://example.org/a", label: "More" } }]);
   });
 
+  it("takes the level info, with its link, and keeps no other level", () => {
+    const link = { url: "https://example.org/move", label: "Move funds" };
+    expect(parseNotices(file({ level: "info" }))).toEqual([{ ...NOTICE, level: "info" }]);
+    expect(parseNotices(file({ level: "info", link }))).toEqual([{ ...NOTICE, level: "info", link }]);
+  });
+
   it("refuses a level other than major, and says which notice of a list is wrong", () => {
     expect(parseNotices(file({ level: "minor" }))).toMatch(/level must be "major"/);
     expect(parseNotices(file({ level: "MAJOR" }))).toMatch(/level must be "major"/);
@@ -313,5 +319,13 @@ describe("/api/status", () => {
     expect((await api("GET", "/healthz")).body).toMatchObject({ notice: NOTICE });
     t = T("2026-11-14T10:00:01Z");
     expect((await api("GET", "/api/status")).body).toMatchObject({ notice: null });
+  });
+
+  it("carries an info notice with its level and link, as the file has it", async () => {
+    const link = { url: "https://example.org/move", label: "Move funds" };
+    const api = boot(fileIn(file({ level: "info", link })), () => T("2026-11-14T08:00:00Z"));
+    const body = (await api("GET", "/api/status")).body as { notices: unknown[] };
+    expect(body.notices).toEqual([{ ...NOTICE, level: "info", link }]);
+    expect(body).toMatchObject({ notice: { ...NOTICE, level: "info", link } });
   });
 });
