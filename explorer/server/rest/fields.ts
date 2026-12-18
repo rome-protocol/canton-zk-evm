@@ -11,7 +11,7 @@ export const FIELDS = {
   /** The paid path in /api/status, while the buy worker is on: the price and the least buy (Canton Coin, plain decimal text), the party to send to, and `open` or `sold out`. */
   paidPath: ["price", "minBuy", "party", "state"],
   coin: ["symbol", "decimals", "logo"],
-  /** A notice in /api/status while there is one: the text and the two times of the planned work, and the level ("major") and the link when it has them. */
+  /** A notice in /api/status while there is one: the text and the two times of the planned work, and the level ("major" or "info") and the link when it has them. */
   notice: ["text", "startsAt", "endsAt"],
   noticeLink: ["url", "label"],
   /** The answer of /api/bridge/minimums, and one minimum in it. */

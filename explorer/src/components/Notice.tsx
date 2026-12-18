@@ -47,7 +47,7 @@ export function NoticeBanner({ notice }: { notice: StatusNotice | null | undefin
   const link = href && notice.link && <a className="notice-link" href={href} target="_blank" rel="noopener noreferrer">{notice.link.label}</a>;
   if (notice.level === "info") {
     return (
-      <div className="notice notice-info" role="status">
+      <div className="notice" role="status">
         <Icon name="info" size={15} />
         <p>{notice.text}{link && " "}{link}</p>
       </div>
