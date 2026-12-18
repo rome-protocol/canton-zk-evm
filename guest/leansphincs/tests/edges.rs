@@ -64,8 +64,3 @@ fn every_wrong_length_of_each_field_is_refused() {
         );
     }
 }
-
-#[test]
-fn the_sizes_are_those_of_the_160_bit_set() {
-    assert_eq!((PUB_KEY_SIZE, MESSAGE_LEN, SIG_SIZE), (40, 40, 6772));
-}

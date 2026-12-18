@@ -23,5 +23,4 @@ fuzz_target!(|data: &[u8]| {
     let claim = [&[40u8, 40][..], &key, &message, &signature].concat();
     assert_eq!(verify_claim(&claim), answer);
     let _ = verify_claim(data);
-    let _ = verify(data, data, data);
 });

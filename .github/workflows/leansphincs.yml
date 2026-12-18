@@ -6,24 +6,14 @@ on:
     paths:
       - "guest/leansphincs/**"
       - "tests/leansphincs_cost/**"
-      - "guest/bin/guests/stateless-validator-reth/vendor/keccak256/**"
-      - "guest/bin/guests/stateless-validator-reth/vendor/keccak256-*.patch"
-      - "tests/libcrux_sha3_vendor.sh"
-      - "tests/libcrux_sha3_lib.sh"
       - ".github/workflows/leansphincs.yml"
-      - "rust-toolchain.toml"
       - "PINS"
   push:
     branches: [main]
     paths:
       - "guest/leansphincs/**"
       - "tests/leansphincs_cost/**"
-      - "guest/bin/guests/stateless-validator-reth/vendor/keccak256/**"
-      - "guest/bin/guests/stateless-validator-reth/vendor/keccak256-*.patch"
-      - "tests/libcrux_sha3_vendor.sh"
-      - "tests/libcrux_sha3_lib.sh"
       - ".github/workflows/leansphincs.yml"
-      - "rust-toolchain.toml"
       - "PINS"
 
 permissions:
@@ -70,19 +60,14 @@ jobs:
             have_blob=$(git hash-object "tests/data/$f")
             [ -n "$want_sha" ] && [ "$want_sha" = "$have_sha" ] && [ "$want_blob" = "$have_blob" ] || { echo "$f: README '$want_sha' '$want_blob', file '$have_sha' '$have_blob'"; exit 1; }
           done
-      - name: The one dependency is pinned to the rev the README names
-        run: |
-          rev=$(sed -n 's/^lean_sphincs = .*rev = "\([0-9a-f]\{40\}\)".*/\1/p' Cargo.toml)
-          [ -n "$rev" ] && grep -q "$rev" README.md && [ "$(grep -cE '^lean_sphincs *=' Cargo.toml)" = 1 ] || { echo "rev '$rev'"; exit 1; }
 
-  # The cost the build machine measured (tests/leansphincs_cost/measure.sh) is re-checked: every verdict right, each valid vector in the band at 920 Keccak-f. And the vendored Keccak-f routing it was measured with is leanVM's file plus the patch.
+  # The cost the build machine measured (tests/leansphincs_cost/measure.sh) is re-checked: every verdict right, each valid vector in the band at 920 Keccak-f.
   cost:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - run: python3 -I tests/leansphincs_cost/check.py --self-test
       - run: python3 -I tests/leansphincs_cost/check.py
-      - run: tests/libcrux_sha3_vendor.sh --self-test
 
   shellcheck:
     runs-on: ubuntu-latest

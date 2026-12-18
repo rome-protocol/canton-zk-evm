@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
 // Kani proofs of the crate's own rules, with the one call into leanVM stubbed (`scheme`): K1, `verify` calls the scheme if and only if the three lengths are exactly 40, 40 and 6,772, with
-// exactly those bytes, and answers false otherwise; K2, `verify_claim` calls it if and only if the input has 6,854 bytes and starts with 40, 40, with the first and last byte of each field at its
+// exactly those bytes (the fields are compared by address), and answers false otherwise; K2, `verify_claim` calls it if and only if the input has 6,854 bytes and starts with 40, 40, with the first and last byte of each field at its
 // offset (2..42, 42..82, 82..; the fields' lengths are their types'); neither panics. leanVM's own verify is not proved here: its evidence is the vectors and the fuzz target.
 // Run with `cargo kani --lib -Z stubbing --harness <name>` (README, "Proofs").
 use crate::*;
@@ -28,7 +28,7 @@ static SIGNATURE: [u8; SIG_SIZE + 1] = pattern(7, 4);
 
 static CALLED: AtomicBool = AtomicBool::new(false);
 
-/// Stands for leanVM's verify on the fields of `verify`'s harness: records the call and fails the proof if a field is not the harness's own bytes.
+/// Stands for leanVM's verify on the fields of `verify`'s harness: records the call and fails the proof if a field is not the harness's own bytes (the fields are arrays of their sizes, so the address fixes the bytes).
 fn scheme_of_fields(
     key: &[u8; PUB_KEY_SIZE],
     message: &[u8; MESSAGE_LEN],
@@ -36,9 +36,9 @@ fn scheme_of_fields(
 ) -> bool {
     CALLED.store(true, Ordering::SeqCst);
     assert!(
-        key[..] == KEY[..PUB_KEY_SIZE]
-            && message[..] == MESSAGE[..MESSAGE_LEN]
-            && signature[..] == SIGNATURE[..SIG_SIZE]
+        key.as_ptr() == KEY.as_ptr()
+            && message.as_ptr() == MESSAGE.as_ptr()
+            && signature.as_ptr() == SIGNATURE.as_ptr()
     );
     kani::any()
 }
