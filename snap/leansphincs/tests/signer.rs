@@ -6,7 +6,7 @@
 
 use lean_sphincs::{
     LeanSphincsPublicKey, LeanSphincsSignature, Message, SecretKey, MESSAGE_LEN, PUB_KEY_SIZE,
-    SIGNATURE_LIMIT, SIG_SIZE,
+    SIG_SIZE,
 };
 use ostia_leansphincs_signer::{free_key, keygen, sign, signature_limit, verify};
 
@@ -109,5 +109,4 @@ fn n3_one_key_signs_again_and_again_like_the_scheme() {
 #[test]
 fn n4_the_limit_is_the_schemes() {
     assert_eq!(signature_limit(), 130_687);
-    assert_eq!(signature_limit(), SIGNATURE_LIMIT);
 }

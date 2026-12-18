@@ -58,7 +58,7 @@ The Node tests skip unless `LEANSPHINCS_WASM` is set; with `LEANSPHINCS_WASM_REQ
 | N1 (native) | The known-answer seed gives line 1, `m_0` gives line 2, and `lean_sphincs::verify` accepts them. |
 | N2 | One bit flipped at the first, middle or last byte of the message or the signature: verify gives 0. |
 | N3 | One handle signs `m_1` to `m_10`; each signature equals `lean_sphincs::sign` and verifies; `m_0` still gives line 2. |
-| N4 | `signature_limit()` is 130,687 and equals `lean_sphincs::SIGNATURE_LIMIT`. |
+| N4 | `signature_limit()` is 130,687. |
 | W1 (Node, the built file) | No imports; exactly the eight names (and the two layout constants); `signatureLimit` is 130687. |
 | W2 | The built module's public key and signature equal lines 1 and 2, and its `verify` accepts them. With N1 this is the native cross-check: signing is deterministic, so these are the native bytes at the pin. |
 | W3 | The flips of N2, and in the public key, give `false`. |
