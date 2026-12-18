@@ -8,7 +8,7 @@ No JavaScript or WebAssembly signer exists upstream (leanVM's bindings are nativ
 
 `lean_sphincs` from leanVM at `9e2be15fa108cebd2b374f20e7e5955af6cacdbf` (tag `bindings-v0.25.0`), default features (key generation and signing need `std`). It is the rev of `guest/leansphincs`; if that rev moves, this one follows. Rust 1.96.0 (`rust-toolchain.toml`: leanVM's `keccak256` needs a toolchain that has `cfg_select!`).
 
-`tests/data/known_answer.hex` is leanVM's `crates/lean_sphincs/tests/lean_sphincs/known_answer.hex` at the pin, byte for byte (git blob `a0acc78e13bb1fadbbaabbd7e8666ca4f90b16c8`): line 1 is the public key of the seed `S[i] = 37 i + 11`, line 2 its signature of `m[i] = 7 i + 3`.
+`tests/data/known_answer.hex` is leanVM's `crates/lean_sphincs/tests/lean_sphincs/known_answer.hex` at the pin, byte for byte (git blob `a0acc78e13bb1fadbbaabbd7e8666ca4f90b16c8`): line 1 is the public key of the seed `S[i] = 37 i + 11`, line 2 its signature of `m[i] = 7 i + 3`. Copyright (c) 2026 leanEthereum, licensed under MIT or Apache-2.0 at your option; the repository's NOTICE records this copy.
 
 ## The interface
 

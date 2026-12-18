@@ -6,9 +6,6 @@ edition = "2021"
 license = "Apache-2.0"
 publish = false
 
-# Its own workspace, so that it builds and tests on its own.
-[workspace]
-
 [lib]
 # cdylib is the .wasm file; rlib is what the tests link against.
 crate-type = ["cdylib", "rlib"]
@@ -18,7 +15,6 @@ crate-type = ["cdylib", "rlib"]
 lean_sphincs = { git = "https://github.com/leanEthereum/leanVM", rev = "9e2be15fa108cebd2b374f20e7e5955af6cacdbf" }
 
 [profile.release]
-opt-level = 3
 lto = true
 codegen-units = 1
 panic = "abort"

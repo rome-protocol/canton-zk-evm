@@ -36,7 +36,6 @@ interface Exports {
 /** Loads the module from its bytes. */
 export async function loadLeanSphincs(wasm: BufferSource): Promise<LeanSphincs> {
   const x = (await WebAssembly.instantiate(wasm, {})).instance.exports as unknown as Exports;
-  if (!(x.memory instanceof WebAssembly.Memory) || typeof x.keygen !== "function" || typeof x.sign !== "function" || typeof x.verify !== "function") throw new Error("This is not the leanSPHINCS module.");
 
   const size = (what: string, a: Uint8Array, len: number) => { if (a.length !== len) throw new RangeError(`${what} must be ${len} bytes, not ${a.length}.`); };
   /** Copies each input into the module's memory, with room for an output of `outLen` bytes (0 for none); `run` gets the pointers, inputs first. Returns what `run` returns and the output. The memory may grow while the module runs, so each view is taken after the call. */

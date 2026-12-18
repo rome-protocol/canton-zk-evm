@@ -47,8 +47,6 @@ jobs:
       - uses: ./.github/actions/pinned-images
         with:
           images: EXPLORER_NODE_IMAGE
-      # Installs the toolchain rust-toolchain.toml names (channel, components and the wasm32 target).
-      - run: rustup show
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
