@@ -312,6 +312,17 @@ describe("an info notice", () => {
     expect(first.nextElementSibling).toHaveClass("topbar");
   });
 
+  it("shows from the moment the file holds it: before its start it is the same plain line, with no planned label and no times", () => {
+    at("2026-11-13T08:00:00Z");
+    const { container } = render(<NoticeBanner notice={INFO} />);
+    const line = container.firstElementChild!;
+    expect(line).toHaveClass("notice", { exact: true });
+    expect(line).toHaveTextContent(INFO.text);
+    expect(line).toContainElement(screen.getByRole("link", { name: "Move funds" }));
+    expect(line.querySelector(".notice-when")).toBeNull();
+    expect(line.textContent).not.toMatch(/maintenance|planned/i);
+  });
+
   it("is gone when the setting is off (no notices), and at its end by the reader's clock", async () => {
     at("2026-11-14T08:00:00Z");
     fakeApi(withInfo([]));

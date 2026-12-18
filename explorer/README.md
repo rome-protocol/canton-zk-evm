@@ -181,7 +181,7 @@ When an outage, an upgrade or a move is planned, the explorer can tell the peopl
 }
 ```
 
-The file holds that one object, or a list of up to 5 of them. A notice may also carry a `level` and a `link`, which make it a large banner that points to a page that explains it:
+The file holds that one object, or a list of up to 5 of them. A notice may also carry a `level` and a `link`; a `"major"` one is a large banner that points to a page that explains it:
 
 ```json
 [
