@@ -1,0 +1,24 @@
+[package]
+name = "leansphincs-cost-guest"
+description = "A ZisK guest that runs the 0x81a3 claim check (ostia-leansphincs) n times, with leanVM's Keccak-f routed to ZisK's accelerator (tests/leansphincs_cost/measure.sh)."
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+# Its own workspace, like tests/slhdsa_cost/guest.
+[workspace]
+
+[dependencies]
+ziskos = "=1.4.0-alpha"
+ostia-leansphincs = { path = "../../../guest/leansphincs" }
+
+# The routing that ships: leanVM's keccak256 at the pinned rev with the Keccak-f patch (guest/bin/guests/stateless-validator-reth/vendor/README.md). Only this manifest patches it.
+[patch."https://github.com/leanEthereum/leanVM"]
+keccak256 = { path = "../../../guest/bin/guests/stateless-validator-reth/vendor/keccak256" }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"

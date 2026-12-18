@@ -1,0 +1,21 @@
+[package]
+name = "ostia-leansphincs"
+description = "The leanSPHINCS (160-bit) verifier: one check of a key, a message and a signature, and the claim form of EIP-8141's address 0x81a3."
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+# Its own workspace, like guest/slhdsa, so that it builds and tests on its own, without the guest's dependencies.
+[workspace]
+
+[dependencies]
+# The scheme, at the one rev the vectors, the sizes and the cost measurement are for. No std feature: verification only, no signer, no allocation.
+lean_sphincs = { git = "https://github.com/leanEthereum/leanVM", rev = "9e2be15fa108cebd2b374f20e7e5955af6cacdbf", default-features = false }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+
+# The tests verify real signatures; unoptimised that is slow.
+[profile.test]
+opt-level = 3
