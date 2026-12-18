@@ -35,6 +35,10 @@ jobs:
   # The leanSPHINCS signer (snap/leansphincs), not wired into the Snap yet: its crate's checks, its WebAssembly build, and the built file in Node. Fast, so it runs on drafts.
   leansphincs:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # cargo fetches the pinned leanVM rev with git itself: its built-in client stalled on the runners.
+    env:
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
     defaults:
       run:
         working-directory: snap/leansphincs
