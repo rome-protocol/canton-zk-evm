@@ -77,6 +77,6 @@ describe.skipIf(WASM === undefined || !existsSync(WASM))("the leanSPHINCS module
       expect(lib.verify(publicLine, message(0), change(signatureLine))).toBe(false);
     }
     signer.free();
-    expect(() => signer.sign(message(0))).toThrow();
+    expect(() => signer.sign(message(0))).toThrow("freed");
   });
 });
