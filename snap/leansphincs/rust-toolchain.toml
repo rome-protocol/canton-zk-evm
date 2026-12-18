@@ -1,0 +1,6 @@
+# leanVM's keccak256 uses cfg_select!, which is stable from Rust 1.95. This is the toolchain of the verifier crate (guest/leansphincs).
+[toolchain]
+channel = "1.96.0"
+profile = "minimal"
+components = ["rustfmt", "clippy"]
+targets = ["wasm32-unknown-unknown"]

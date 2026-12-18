@@ -31,3 +31,28 @@ jobs:
             sh -c "npm ci --ignore-scripts && npm run typecheck && npm test && npm run test:snap"
           # The build above must leave the manifest (its shasum) as committed: what is published is what was reviewed.
           git diff --exit-code -- snap/snap.manifest.json
+
+  # The leanSPHINCS signer (snap/leansphincs), not wired into the Snap yet: its crate's checks, its WebAssembly build, and the built file in Node. Fast, so it runs on drafts.
+  leansphincs:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: snap/leansphincs
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: ./.github/actions/pinned-images
+        with:
+          images: EXPLORER_NODE_IMAGE
+      # Installs the toolchain rust-toolchain.toml names (channel, components and the wasm32 target).
+      - run: rustup show
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: shellcheck build.sh
+      - run: ./build.sh
+      - name: The built module, in Node
+        run: |
+          set -a; . "$GITHUB_WORKSPACE/PINS"; set +a
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e LEANSPHINCS_WASM=/repo/snap/leansphincs/dist/leansphincs.wasm -e LEANSPHINCS_WASM_REQUIRED=1 \
+            -v "$GITHUB_WORKSPACE:/repo" -w /repo/snap "$EXPLORER_NODE_IMAGE" \
+            sh -c "npm ci --ignore-scripts && npx vitest run test/leansphincs.test.ts"

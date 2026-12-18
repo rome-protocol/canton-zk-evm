@@ -155,6 +155,7 @@ To release: raise `version` in `package.json` and `snap.manifest.json` together 
 
 - `src/index.tsx`: the entry points (`onHomePage`, `onUserInput`, `onRpcRequest`) and the wiring to MetaMask. `src/app.tsx`: what each button and form of the home page does. `src/ui.tsx`: the home page's screens. `src/frame-send.ts`: reads, refuses, shows, signs and sends a frame transaction. `src/review.tsx`: the confirmation, decoded from the frames. `src/handler.ts`: the Swap page's three methods. `src/send.tsx`, `src/swap.tsx`: the Send and Swap screens of the home page. `src/move.tsx`, `src/submit.ts`, `src/funding.ts`, `src/userop.ts`: the move and the sweep for a 0.2 key. `src/plain.ts`: plain words. `src/router.ts`, `src/tokens.ts`, `src/amount.ts`, `src/seed.ts`, `src/rpc.ts`, `src/chain.ts`, `src/state.ts`, `src/config.ts`.
 - `site/`: the install page. `scripts/`: the sandbox test script, the Flask build, and the page's static server for development. `snap.flask.config.ts`: the Flask build's configuration.
+- `leansphincs/`: a WebAssembly leanSPHINCS (160-bit) signer, not wired into the Snap yet; `src/leansphincs.ts` is its loader, and `test/leansphincs.test.ts` tests the built file.
 - `test/`: unit tests (`*.test.ts`, `*.test.tsx`), the fake node (`fake-chain.ts`), the real transaction of the ERC-4337 route (`fixtures/`), the sandbox tests (`sandbox/`).
 
 Licensed under the [Apache License 2.0](../LICENSE).

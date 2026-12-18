@@ -80,7 +80,11 @@ fn n2_a_flipped_bit_fails() {
     for at in [0, SIG_SIZE / 2, SIG_SIZE - 1] {
         let mut bad = sig;
         bad[at] ^= 1;
-        assert_eq!(checked(&key.public_key, &m0, &bad), 0, "signature byte {at}");
+        assert_eq!(
+            checked(&key.public_key, &m0, &bad),
+            0,
+            "signature byte {at}"
+        );
     }
     unsafe { free_key(key.handle) };
 }
