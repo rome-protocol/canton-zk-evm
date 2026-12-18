@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 /** A link a notice may carry, to a page that explains it: an http(s) address and the words for it. */
 export interface NoticeLink { url: string; label: string }
 
-/** What a notice says: plain text, the two times (ISO 8601, UTC) between which it runs, and optionally a level ("major" is the large banner) and a link. */
-export interface Notice { text: string; startsAt: string; endsAt: string; level?: "major"; link?: NoticeLink }
+/** What a notice says: plain text, the two times (ISO 8601, UTC) between which it runs, and optionally a level ("major" is the large banner, "info" a slim line with no times) and a link. */
+export interface Notice { text: string; startsAt: string; endsAt: string; level?: "major" | "info"; link?: NoticeLink }
 
 /** The longest text a notice may have, in characters. A longer one is refused, not cut: a sentence cut in the middle would say something else. */
 export const NOTICE_TEXT_MAX = 300;
@@ -57,8 +57,8 @@ function parseOne(json: unknown): Notice | string {
   if (times[1]! <= times[0]!) return "endsAt must be after startsAt";
   const out: Notice = { text, startsAt: new Date(times[0]!).toISOString(), endsAt: new Date(times[1]!).toISOString() };
   if (o.level !== undefined) {
-    if (o.level !== "major") return 'level must be "major" when it is set';
-    out.level = "major";
+    if (o.level !== "major" && o.level !== "info") return 'level must be "major" or "info" when it is set';
+    out.level = o.level;
   }
   if (o.link !== undefined) {
     const link = parseLink(o.link);

@@ -36,6 +36,7 @@ export function safeHref(url: string | undefined): string | null {
  * One notice of the operators (`/api/status`'s `notices`) that has not ended: before its start it reads as planned work, after it as work in progress, and it is gone at its end, by the reader's own clock,
  * so a page that stays open needs no new status. A major one is the large banner ("Important notice:", with its times); it is drawn larger and says nothing of maintenance. The text and the link's label
  * are the server's plain text and are drawn as text; the link is an anchor only for an http(s) address.
+ * An info notice is one line with its text and link, with no label and no times.
  */
 export function NoticeBanner({ notice }: { notice: StatusNotice | null | undefined }) {
   const now = useNow();
@@ -45,6 +46,15 @@ export function NoticeBanner({ notice }: { notice: StatusNotice | null | undefin
   if (Number.isNaN(start) || Number.isNaN(end) || now >= end) return null;
   const started = now >= start, major = notice.level === "major";
   const href = notice.link ? safeHref(notice.link.url) : null;
+  const link = href && notice.link && <a className="notice-link" href={href} target="_blank" rel="noopener noreferrer">{notice.link.label}</a>;
+  if (notice.level === "info") {
+    return (
+      <div className="notice" role="status">
+        <Icon name="info" size={15} />
+        <p>{notice.text}{link}</p>
+      </div>
+    );
+  }
   const label = major ? "Important notice:" : started ? "Maintenance in progress:" : "Planned maintenance:";
   return (
     <div className={`notice ${major ? "major " : ""}${started ? "now" : "planned"}`} role="status">
@@ -52,7 +62,7 @@ export function NoticeBanner({ notice }: { notice: StatusNotice | null | undefin
       <p>
         <b>{label}</b> {notice.text}{" "}
         <span className="notice-when">{started ? noticeUntil(notice.endsAt, now) : noticeRange(notice.startsAt, notice.endsAt)}</span>
-        {href && notice.link && <a className="notice-link" href={href} target="_blank" rel="noopener noreferrer">{notice.link.label}</a>}
+        {link}
       </p>
     </div>
   );
