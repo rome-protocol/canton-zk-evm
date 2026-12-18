@@ -15,6 +15,9 @@
 #    input tool's) has libcrux-sha3 0.0.12 from crates.io with the checksum the crate's lock has. The node therefore builds the unpatched crate.
 # 4. The guest binary's own files: its Cargo.toml patches crates.io with the vendored folder, and its Cargo.lock has the vendored copy as a package with no source.
 # The sha2 row (SHA-256 on the accelerator for sha2 0.11.0): the same drift check, then the checks of its patch and the locks (see the functions and vendor/README.md).
+# The keccak256 row (leanVM's keccak256, which guest/leansphincs's lean_sphincs uses; its Keccak-f on the accelerator): leanVM's file at the rev guest/leansphincs pins plus the patch, byte for byte
+# (the manifest normalized and a test closure renamed, as tests/libcrux_sha3_lib.sh says), the patch's SHA-256 (the measured one), one unsafe extern block and one unsafe call among the patch's added lines (the crate has unsafe
+# code of its own), and only tests/leansphincs_cost's manifest patches keccak256. The arm's cfg is the zkVM's and not libcrux-sha3's: the cost test's Keccak-f count shows the routing is on.
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # shellcheck disable=SC1091
@@ -23,10 +26,13 @@ GUEST=guest/bin/guests/stateless-validator-reth
 REGISTRY='registry+https://github.com/rust-lang/crates.io-index'
 SHA2_GUEST_CHECKSUM=a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283  # sha2 0.10.9, the version every other crate in the guest takes
 SHA2_PRICED_PATCH=tests/slhdsa_cost/patch/sha2-0.11.0-sha256f.patch
+KECCAK256_COST_MANIFEST=tests/leansphincs_cost/guest/Cargo.toml
+KECCAK256_GIT="git+https://github.com/leanEthereum/leanVM?rev=$KECCAK256_REV#$KECCAK256_REV"
 use_row() {
   case $1 in
-    libcrux) CRATE=libcrux-sha3 VERSION=$LIBCRUX_SHA3_VERSION LOCK=guest/mldsa/Cargo.lock VENDOR=$LIBCRUX_SHA3_VENDOR PATCH=$LIBCRUX_SHA3_PATCH FILES="src/generic_keccak.rs src/lib.rs " ;;
-    sha2) CRATE=sha2 VERSION=$SHA2_VERSION LOCK=$SHA2_LOCK VENDOR=$SHA2_VENDOR PATCH=$SHA2_PATCH FILES="src/sha256.rs " ;;
+    libcrux) CRATE=libcrux-sha3 VERSION=$LIBCRUX_SHA3_VERSION LOCK=guest/mldsa/Cargo.lock VENDOR=$LIBCRUX_SHA3_VENDOR PATCH=$LIBCRUX_SHA3_PATCH FILES="src/generic_keccak.rs src/lib.rs " STRIP=1 ;;
+    sha2) CRATE=sha2 VERSION=$SHA2_VERSION LOCK=$SHA2_LOCK VENDOR=$SHA2_VENDOR PATCH=$SHA2_PATCH FILES="src/sha256.rs " STRIP=1 ;;
+    keccak256) CRATE=keccak256 VERSION=$KECCAK256_REV VENDOR=$KECCAK256_VENDOR PATCH=$KECCAK256_PATCH FILES="crates/keccak256/src/lanes.rs " STRIP=3 ;;
   esac
 }
 
@@ -39,10 +45,14 @@ files_of() { ( cd "$1" && find . ! -type d | LC_ALL=C sort | while IFS= read -r 
 check_drift() {
   local vendor=$1 patch=$2 tmp
   tmp=$(mktemp -d)
-  crate_pristine "$CRATE" "$VERSION" "$ROOT/$LOCK" "$tmp/crate" || { problem "could not get the crates.io file of $CRATE $VERSION"; rm -rf "$tmp"; return; }
+  if [ "$CRATE" = keccak256 ]; then
+    keccak256_pristine "$tmp/crate" || { problem "could not get leanVM at $VERSION"; rm -rf "$tmp"; return; }
+  else
+    crate_pristine "$CRATE" "$VERSION" "$ROOT/$LOCK" "$tmp/crate" || { problem "could not get the crates.io file of $CRATE $VERSION"; rm -rf "$tmp"; return; }
+  fi
   files=$(grep -E '^\+\+\+ ' "$patch" | sed -E 's/^\+\+\+ b\/([^[:space:]]+).*/\1/' | LC_ALL=C sort | tr '\n' ' ')
   [ "$files" = "$FILES" ] || problem "the patch changes '$files', not exactly ${FILES% }"
-  if ! git -C "$tmp/crate" apply -p1 "$patch" > "$tmp/patch.log" 2>&1; then problem "the patch does not apply to the crates.io file: $(cat "$tmp/patch.log")"; fi
+  if ! git -C "$tmp/crate" apply -p"$STRIP" "$patch" > "$tmp/patch.log" 2>&1; then problem "the patch does not apply to the crates.io file: $(cat "$tmp/patch.log")"; fi
   if ! diff -r "$tmp/crate" "$vendor" > "$tmp/diff.txt" 2>&1; then problem "the vendored copy is not the crates.io file plus the patch: $(head -n 5 "$tmp/diff.txt" | tr '\n' ';')"; fi
   if [ "$(files_of "$tmp/crate")" != "$(files_of "$vendor")" ]; then problem "the vendored copy has other files, or other file modes (executable or not), than the crates.io file plus the patch"; fi
   rm -rf "$tmp"
@@ -114,6 +124,7 @@ check_guest() {
 # added_lines PATCH: the lines the patch adds, without the leading +
 added_lines() { grep -E '^\+' "$1" | grep -vE '^\+\+\+ ' | sed -E 's/^\+//'; }
 
+# (also the keccak256 row's: two lines with unsafe among the added lines, the one extern block and the one block around the call)
 check_unsafe_sha2() {
   local code n e b
   code=$(added_lines "$1" | sed -E 's://.*$::')
@@ -135,6 +146,54 @@ check_cfg() {
 # the arm is the one that was priced
 check_arm() {
   [ "$(added_lines "$1")" = "$(added_lines "$ROOT/$SHA2_PRICED_PATCH")" ] || problem "the patch's added lines are not those of $SHA2_PRICED_PATCH, the arm that was priced (a change of the arm runs that measurement again)"
+}
+
+# check_patch_sha256 PATCH WANT: the patch is the one that was measured, byte for byte
+check_patch_sha256() {
+  local have
+  have=$(sha256sum "$1" 2> /dev/null | cut -d' ' -f1 || true)
+  [ -n "$have" ] || have=$(shasum -a 256 "$1" | cut -d' ' -f1)
+  [ "$have" = "$2" ] || problem "the patch ${1#"$ROOT"/} has SHA-256 $have, not $2"
+}
+
+# check_manifest_keccak256 MANIFEST ALLOWED: ALLOWED = yes for the cost test's manifest, which must patch keccak256 with the vendored folder (and nothing else must); no for every other one
+check_manifest_keccak256() {
+  local m=$1 line path
+  line=$(awk '/^\[/ {p = ($0 ~ /^\[(patch|replace)/)} p && /(^|[^A-Za-z0-9_-])keccak256($|[^A-Za-z0-9_-])/ {print}' "$m")
+  if [ "$2" = no ]; then
+    [ -z "$line" ] || problem "${m#"$ROOT"/} patches or replaces keccak256"
+    return
+  fi
+  path=$(printf '%s\n' "$line" | sed -nE 's/^keccak256[[:space:]]*=[[:space:]]*\{[[:space:]]*path[[:space:]]*=[[:space:]]*"([^"]*)"[[:space:]]*\}[[:space:]]*$/\1/p')
+  if [ "$(printf '%s\n' "$line" | wc -l | tr -d ' ')" != 1 ] || [ -z "$path" ] || [ "$(cd "$(dirname "$m")" && cd "$path" 2> /dev/null && pwd -P)" != "$(cd "$ROOT/$KECCAK256_VENDOR" && pwd -P)" ]; then
+    problem "${m#"$ROOT"/} does not patch keccak256 exactly once with { path = <the vendored folder> }: '$line'"
+  fi
+}
+
+# check_lock_keccak256 LOCK WANT: the lock's keccak256 packages, one "version|source" per line, are WANT: the leanVM commit for the crate's own locks (the native build is unchanged), no source
+# for the cost test's lock (the patch), nothing for every other lock
+check_lock_keccak256() {
+  local got
+  got=$(awk 'function flush() {if (n == "keccak256") print v "|" s} /^\[\[package\]\]/ {flush(); n = ""; v = ""; s = ""; next}
+    /^name = / {gsub(/"/, "", $3); n = $3} /^version = / {gsub(/"/, "", $3); v = $3} /^source = / {s = $3; gsub(/"/, "", s)} END {flush()}' "$1")
+  [ "$got" = "$2" ] || problem "${1#"$ROOT"/} has keccak256 as '$got', not '$2'"
+}
+
+check_others_keccak256() {
+  local f rel
+  while IFS= read -r f; do
+    case $f in "$ROOT/$KECCAK256_VENDOR/"* | "$ROOT/$GUEST/vendor/"*) continue ;; esac
+    rel=${f#"$ROOT"/}
+    if [ "$rel" = "$KECCAK256_COST_MANIFEST" ]; then check_manifest_keccak256 "$f" yes; else check_manifest_keccak256 "$f" no; fi
+  done < <(find "$ROOT" -name Cargo.toml -not -path '*/target/*' -not -path '*/node_modules/*' -not -path '*/.git/*')
+  while IFS= read -r f; do
+    rel=${f#"$ROOT"/}
+    case $rel in
+      guest/leansphincs/Cargo.lock | guest/leansphincs/fuzz/Cargo.lock) check_lock_keccak256 "$f" "0.1.0|$KECCAK256_GIT" ;;
+      "${KECCAK256_COST_MANIFEST%Cargo.toml}Cargo.lock") check_lock_keccak256 "$f" "0.1.0|" ;;
+      *) check_lock_keccak256 "$f" "" ;;
+    esac
+  done < <(other_locks; echo "$ROOT/$GUEST/Cargo.lock")
 }
 
 check_others_sha2() {
@@ -180,11 +239,16 @@ run_all() {
   check_arm "$ROOT/$PATCH"
   check_others_sha2
   check_guest_sha2
+  use_row keccak256
+  check_drift "$ROOT/$VENDOR" "$ROOT/$PATCH"
+  check_patch_sha256 "$ROOT/$PATCH" "$KECCAK256_PATCH_SHA256"
+    check_unsafe_sha2 "$ROOT/$PATCH"
+  check_others_keccak256
   return $bad
 }
 
 if [ "${1:-}" != "--self-test" ]; then
-  run_all && echo "libcrux-sha3 and sha2 vendor: ok"
+  run_all && echo "libcrux-sha3, sha2 and keccak256 vendor: ok"
   exit $?
 fi
 
@@ -202,6 +266,11 @@ refuse() {
     sha2-cfg) check_cfg "$W/p" 2> /dev/null ;;
     sha2-arm) check_arm "$W/p" 2> /dev/null ;;
     sha2-lock) check_lock_sha2 "$W/l" 2> /dev/null ;;
+    keccak256-drift) check_drift "$W/c" "$ROOT/$PATCH" 2> /dev/null ;;
+    keccak256-sha) check_patch_sha256 "$W/p" "$3" 2> /dev/null ;;
+    keccak256-unsafe) check_unsafe_sha2 "$W/p" 2> /dev/null ;;
+    keccak256-manifest) check_manifest_keccak256 "$W/m" "$3" 2> /dev/null ;;
+    keccak256-lock) check_lock_keccak256 "$W/l" "$3" 2> /dev/null ;;
   esac
   [ $bad = 1 ] || { echo "SELF-TEST FAIL: the $2 check accepted: $1" >&2; exit 1; }
   echo "refused ($2): $1"
@@ -232,3 +301,20 @@ cp "$ROOT/$PATCH" "$W/p"; sed -i.bak 's/target_os = "zkvm"/target_os = "linux"/'
 cp "$ROOT/$PATCH" "$W/p"; sed -i.bak 's/ << 32;/ << 31;/' "$W/p"; rm "$W/p.bak"; refuse "an added line that differs from the patch that was priced" sha2-arm
 cp "$ROOT/$GUEST/Cargo.lock" "$W/l"; printf '\n[[package]]\nname = "sha2"\nversion = "%s"\nsource = "%s"\nchecksum = "%s"\n' "$SHA2_VERSION" "$REGISTRY" "$(crate_checksum sha2 "$SHA2_VERSION" "$ROOT/$SHA2_LOCK")" >> "$W/l"; refuse "a guest binary lock that holds sha2 0.11.0 from crates.io" sha2-lock
 echo "sha2 vendor self-test: ok"
+use_row keccak256
+fresh; echo '// a test edit' >> "$W/c/src/positions.rs"; refuse "a comment added to a file the patch does not touch" keccak256-drift
+fresh; echo '// a test edit' >> "$W/c/src/lanes.rs"; refuse "a comment added to src/lanes.rs, the file the patch touches" keccak256-drift
+fresh; sed -i.bak 's/^edition = "2024"/edition = "2021"/' "$W/c/Cargo.toml"; rm "$W/c/Cargo.toml.bak"; refuse "an edit of Cargo.toml" keccak256-drift
+fresh; echo '// a test edit' >> "$W/c/LICENSE-MIT"; refuse "an edit of a licence file" keccak256-drift
+fresh; echo 'x' > "$W/c/src/extra.rs"; refuse "a new file" keccak256-drift
+fresh; chmod +x "$W/c/src/lib.rs"; refuse "a file made executable" keccak256-drift
+fresh; echo '// a test edit' >> "$W/c/src/lib.rs"; refuse "a comment added to src/lib.rs, which has the test closure's new name" keccak256-drift
+fresh; sed -i.bak '566s/probe/pass/' "$W/c/src/lib.rs"; rm "$W/c/src/lib.rs.bak"; refuse "the test closure's rename undone" keccak256-drift
+cp "$ROOT/$PATCH" "$W/p"; echo '+// a test edit' >> "$W/p"; refuse "a patch that is not the measured one" keccak256-sha "$KECCAK256_PATCH_SHA256"
+cp "$ROOT/$PATCH" "$W/p"; echo '+        unsafe { core::hint::unreachable_unchecked() }' >> "$W/p"; refuse "a third line with unsafe among the patch's added lines" keccak256-unsafe
+printf '[patch."https://github.com/leanEthereum/leanVM"]\nkeccak256 = { path = "../x" }\n' > "$W/m"; refuse "a manifest other than the cost test's that patches keccak256" keccak256-manifest no
+printf '[patch."https://github.com/leanEthereum/leanVM"]\nkeccak256 = { path = "../x" }\n' > "$W/m"; refuse "the cost test's manifest patching keccak256 with another folder" keccak256-manifest yes
+printf '[patch."https://github.com/leanEthereum/leanVM"]\n' > "$W/m"; refuse "the cost test's manifest without the patch" keccak256-manifest yes
+printf '[[package]]\nname = "keccak256"\nversion = "0.1.0"\nsource = "%s"\n' "$REGISTRY" > "$W/l"; refuse "a lock of the crate's with keccak256 from another source" keccak256-lock "0.1.0|$KECCAK256_GIT"
+printf '[[package]]\nname = "keccak256"\nversion = "0.1.0"\nsource = "%s"\n' "$KECCAK256_GIT" > "$W/l"; refuse "a lock that has keccak256 and should not" keccak256-lock ""
+echo "keccak256 vendor self-test: ok"
