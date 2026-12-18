@@ -1,0 +1,25 @@
+[package]
+name = "ostia-leansphincs-signer"
+description = "The leanSPHINCS (160-bit) signer for WebAssembly: key generation, signing and verification, behind a plain C interface."
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+# cdylib is the .wasm file; rlib is what the tests link against.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# The scheme, at the one rev the verifier crate and the vectors are for (tag bindings-v0.25.0). Default features: key generation and signing need std.
+lean_sphincs = { git = "https://github.com/leanEthereum/leanVM", rev = "9e2be15fa108cebd2b374f20e7e5955af6cacdbf" }
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# The tests sign and verify for real; unoptimised that is slow.
+[profile.test]
+opt-level = 3

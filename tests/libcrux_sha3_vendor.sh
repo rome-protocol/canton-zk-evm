@@ -170,7 +170,7 @@ check_manifest_keccak256() {
   fi
 }
 
-# check_lock_keccak256 LOCK WANT: the lock's keccak256 packages, one "version|source" per line, are WANT: the leanVM commit for the crate's own locks (the native build is unchanged), no source
+# check_lock_keccak256 LOCK WANT: the lock's keccak256 packages, one "version|source" per line, are WANT: the leanVM commit for the locks of the two leansphincs crates (guest/leansphincs with its fuzz target, and snap/leansphincs; the native build is unchanged), no source
 # for the cost test's lock (the patch), nothing for every other lock
 check_lock_keccak256() {
   local got
@@ -189,7 +189,7 @@ check_others_keccak256() {
   while IFS= read -r f; do
     rel=${f#"$ROOT"/}
     case $rel in
-      guest/leansphincs/Cargo.lock | guest/leansphincs/fuzz/Cargo.lock) check_lock_keccak256 "$f" "0.1.0|$KECCAK256_GIT" ;;
+      guest/leansphincs/Cargo.lock | guest/leansphincs/fuzz/Cargo.lock | snap/leansphincs/Cargo.lock) check_lock_keccak256 "$f" "0.1.0|$KECCAK256_GIT" ;;
       "${KECCAK256_COST_MANIFEST%Cargo.toml}Cargo.lock") check_lock_keccak256 "$f" "0.1.0|" ;;
       *) check_lock_keccak256 "$f" "" ;;
     esac
