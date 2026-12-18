@@ -80,10 +80,11 @@ describe("parseNotices: the list form, the level and the link", () => {
     expect(parseNotices(file({ level: "info", link }))).toEqual([{ ...NOTICE, level: "info", link }]);
   });
 
-  it("refuses a level other than major, and says which notice of a list is wrong", () => {
+  it("refuses a level other than major or info, and says which notice of a list is wrong", () => {
     expect(parseNotices(file({ level: "minor" }))).toMatch(/level must be "major"/);
     expect(parseNotices(file({ level: "MAJOR" }))).toMatch(/level must be "major"/);
     expect(parseNotices(file({ level: 1 }))).toMatch(/level must be "major"/);
+    expect(parseNotices(file({ level: "INFO" }))).toMatch(/level must be "major" or "info" when it is set/);
     expect(parseNotices(list(JSON.parse(file()), majorFile({ endsAt: "2026-11-01T00:00:00Z" })))).toMatch(/^notice 2: endsAt must be after startsAt/);
   });
 

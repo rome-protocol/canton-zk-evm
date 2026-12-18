@@ -300,8 +300,7 @@ describe("an info notice", () => {
     const { container } = renderApp(path);
     const link = await screen.findByRole("link", { name: "Move funds" });
     const first = container.querySelector(".page")!.firstElementChild!;
-    expect(first).toHaveClass("notice", "notice-info");
-    expect(first).not.toHaveClass("major", "info");
+    expect(first).toHaveClass("notice", { exact: true });
     expect(first).toHaveAttribute("role", "status");
     expect(first).toContainElement(link);
     expect(first).toHaveTextContent(INFO.text);
@@ -328,7 +327,7 @@ describe("an info notice", () => {
     render(<NoticeBanner notice={{ ...INFO, link: { url, label: "Move funds" } }} />);
     expect(document.querySelector("a")).toBeNull();
     expect(screen.getByRole("status")).toHaveTextContent(INFO.text);
-    expect(screen.getByRole("status")).toHaveClass("notice-info");
+    expect(screen.getByRole("status")).toHaveClass("notice", { exact: true });
   });
 
   it("draws markup in the text and the label as text, and makes no element", () => {
