@@ -12,8 +12,8 @@ The vectors are the 59 of guest/leansphincs's tests (the known answer, its 21 re
   1. every row's answer is right: at n = 0 no check ran (0 accepted), at n = 1 the verdict of the vector;
   2. for each valid vector, the cost of one check (units at n = 1 minus units at n = 0) is in BAND and the Keccak-f calls it adds are exactly PERMUTATIONS (the scheme's 920).
 The band: the throwaway measurement of this check at the earlier rev (its program parsed the input once, outside the loop) gave 57,532,860 to 57,551,438 units for the 11 valid vectors; this program
-parses it inside the loop (`verify_claim` takes the claim whole), which adds about 0.46 M, and gives 57,996,368 to 58,014,946 with the pinned rev. BAND is [57.0 M, 58.1 M]: the top is 0.15% over the highest
-measured, the bottom 1.7% under the lowest. Outside it are the unrouted check (420.1 M), the 144-bit set (51.1 M) and a price of 23,500 gas at 2,669.6 units a gas (62.7 M). The band holds under the
+parses it inside the loop (`verify_claim` takes the claim whole), which adds about 0.46 M, and gives 57,996,368 to 58,014,946 with the pinned rev. BAND is [57.5 M, 58.6 M]: the top is 1.0% over the highest
+measured, the bottom 0.86% under the lowest. Outside it are the unrouted check (420.1 M), the 144-bit set (51.1 M) and a price of 23,500 gas at 2,669.6 units a gas (62.7 M). The band holds under the
 cost model of the emulator pinned in PINS (measure.sh refuses another), and a new pin of leanVM needs a new measurement.
 """
 import csv
@@ -23,7 +23,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 DATA = os.path.join(ROOT, "guest", "leansphincs", "tests", "data")
-BAND = (57_000_000, 58_100_000)
+BAND = (57_500_000, 58_600_000)
 PERMUTATIONS = 920
 COLUMNS = "vector,expect,n,got,units,keccakf"
 
