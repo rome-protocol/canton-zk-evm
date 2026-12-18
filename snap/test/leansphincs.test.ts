@@ -8,7 +8,7 @@ import { loadLeanSphincs, type LeanSphincs } from "../src/leansphincs.ts";
 
 const WASM = process.env.LEANSPHINCS_WASM;
 const REQUIRED = process.env.LEANSPHINCS_WASM_REQUIRED === "1";
-const KNOWN_ANSWER = resolve(import.meta.dirname, "../leansphincs/tests/data/known_answer.hex");
+const KNOWN_ANSWER = resolve(import.meta.dirname, "../../guest/leansphincs/tests/data/known_answer.hex");
 const seed = () => Uint8Array.from({ length: 32 }, (_, i) => (37 * i + 11) % 256);
 const message = (j: number) => Uint8Array.from({ length: 40 }, (_, i) => (7 * i + 3 + j) % 256);
 const bytes = (n: number) => new Uint8Array(n);
@@ -69,11 +69,13 @@ describe.skipIf(WASM === undefined || !existsSync(WASM))("the leanSPHINCS module
     for (const n of [0, 31, 33]) expect(() => lib.keygen(bytes(n))).toThrow(RangeError);
     const signer = lib.keygen(seed());
     for (const n of [39, 41]) expect(() => signer.sign(bytes(n))).toThrow(RangeError);
-    for (const n of [39, 41]) {
-      expect(lib.verify(bytes(n), message(0), signatureLine)).toBe(false);
-      expect(lib.verify(publicLine, bytes(n), signatureLine)).toBe(false);
+    // The known answer with one byte added (the module would read only the valid prefix and accept) and with one byte cut.
+    const [added, cut] = [(a: Uint8Array) => Uint8Array.from([...a, 0]), (a: Uint8Array) => a.slice(0, -1)];
+    for (const change of [added, cut]) {
+      expect(lib.verify(change(publicLine), message(0), signatureLine)).toBe(false);
+      expect(lib.verify(publicLine, change(message(0)), signatureLine)).toBe(false);
+      expect(lib.verify(publicLine, message(0), change(signatureLine))).toBe(false);
     }
-    for (const n of [6771, 6773]) expect(lib.verify(publicLine, message(0), bytes(n))).toBe(false);
     signer.free();
     expect(() => signer.sign(message(0))).toThrow();
   });

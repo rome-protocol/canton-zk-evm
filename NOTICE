@@ -73,14 +73,6 @@ guest/stateless/ (a copy of part of paradigmxyz/stateless)
     and src/lib.rs, the Cargo.toml (upstream's workspace dependencies written out) and the README.md,
     which lists them.
 
-snap/leansphincs/tests/data/known_answer.hex
-    A copy, unchanged, of crates/lean_sphincs/tests/lean_sphincs/known_answer.hex of leanVM
-    (https://github.com/leanEthereum/leanVM) at commit 9e2be15fa108cebd2b374f20e7e5955af6cacdbf (tag
-    bindings-v0.25.0), git blob a0acc78e13bb1fadbbaabbd7e8666ca4f90b16c8. Copyright (c) 2026 leanEthereum.
-    Licensed under MIT or Apache-2.0, at your option; the two licence texts are in leanVM's repository at that commit
-    (LICENSE-MIT and LICENSE-APACHE). The rest of snap/leansphincs/ is Rome Protocol's own, under LICENSE; it builds the
-    `lean_sphincs` crate of the same commit, which is fetched at build time and is not in this repository.
-
 daml/dars/
     The Canton token standard API packages and the reference test token, unchanged files of the
     Splice 0.8.3 release (https://github.com/digital-asset/decentralized-canton-sync/releases/tag/v0.8.3).

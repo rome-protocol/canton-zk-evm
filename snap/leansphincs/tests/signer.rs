@@ -10,7 +10,7 @@ use lean_sphincs::{
 };
 use ostia_leansphincs_signer::{free_key, keygen, sign, signature_limit, verify};
 
-const KNOWN_ANSWER: &str = include_str!("data/known_answer.hex");
+const KNOWN_ANSWER: &str = include_str!("../../../guest/leansphincs/tests/data/known_answer.hex");
 
 fn seed() -> SecretKey {
     std::array::from_fn(|i| (37 * i + 11) as u8)
