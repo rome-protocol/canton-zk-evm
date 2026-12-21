@@ -107,7 +107,11 @@ pub(crate) fn execute(
     prepared: Prepared,
 ) -> HandlerResult<TxResult<OstiaTypes>> {
     let TxRequest { tx, host, .. } = req;
+    // The frames run below one parent, so a tracer shows one root; every depth check counts from the starting depth.
+    let depth = host.initial_call_depth();
+    host.set_initial_call_depth(depth + 1);
     let result = run(settings, host, tx.inner(), prepared);
+    host.set_initial_call_depth(depth);
     // The context is the handler's to release, on success and on error.
     host.ext_mut().active = None;
     host.ext_mut().tstore_slots.clear();
