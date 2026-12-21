@@ -6,7 +6,7 @@
 //! through it. This wrapper hands each transaction to the validator that knows its type; the stock types are validated exactly as reth validates them.
 
 use super::{
-    frame_pool::{self, AccountView, AdmitError, Env, FeePolicy, Head, Sweep, Pending, Prefix, Refusal, SimFailure, Simulator, StateView, Tracked, Tracking},
+    frame_pool::{self, AccountView, AdmitError, Env, FeePolicy, Head, Sweep, Pending, Prefix, Refusal, Simulator, StateView, Tracked, Tracking},
     pool::OstiaPooledTransaction,
 };
 use crate::{
@@ -36,10 +36,7 @@ use reth_transaction_pool::{
 use std::{
     any::Any,
     collections::{HashMap, HashSet},
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Arc, Mutex, MutexGuard, OnceLock,
-    },
+    sync::{Arc, Mutex, MutexGuard, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -69,14 +66,6 @@ pub struct FrameBook {
     pool: OnceLock<Box<dyn Fn() -> Vec<Pending> + Send + Sync>>,
     /// Notified at each new head: the revalidation task runs then.
     pub head_changed: tokio::sync::Notify,
-    claim_checks: AtomicU64,
-    simulations: AtomicU64,
-}
-
-impl std::fmt::Debug for FrameBook {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("FrameBook").finish_non_exhaustive()
-    }
 }
 
 /// The book, locked for one admission or one sweep.
@@ -100,16 +89,6 @@ impl FrameBook {
     /// refused it.
     pub fn release(&self, hash: &TxHash) {
         self.admitted.lock().expect("the lock is never held across a panic").remove(hash);
-    }
-
-    /// How many proof frames' claims the validator verified, in all.
-    pub fn claim_checks(&self) -> u64 {
-        self.claim_checks.load(Ordering::Relaxed)
-    }
-
-    /// How many validation prefixes the validator simulated, in all.
-    pub fn simulations(&self) -> u64 {
-        self.simulations.load(Ordering::Relaxed)
     }
 }
 
@@ -235,8 +214,7 @@ impl<Client, Evm> Simulator for StateSim<'_, Client, Evm>
 where
     Client: ChainSpecProvider<ChainSpec: EthChainSpec + EthereumHardforks>,
 {
-    fn simulate(&self, tx: &FrameTransaction, prefix: &Prefix) -> Result<PrefixReport, SimFailure> {
-        self.validator.book.simulations.fetch_add(1, Ordering::Relaxed);
+    fn simulate(&self, tx: &FrameTransaction, prefix: &Prefix) -> Result<PrefixReport, SimError> {
         let factory = &self.validator.factory;
         let chain_spec = self.validator.stock.client().chain_spec();
         let spec = spec_id_by_timestamp_and_block_number(chain_spec.as_ref(), self.header.timestamp, self.header.number);
@@ -249,11 +227,7 @@ where
         factory.configure_evm(&mut evm);
         // The pool checks the claims before it simulates, once for the transaction.
         let plan = PrefixPlan { sender: tx.sender(), payer: prefix.payer, deploy: prefix.deploy_frame, expiry: prefix.expiry_frame, len: prefix.len, claims_verified: true };
-        simulate_prefix(&mut evm, tx, plan).map_err(|e| match e {
-            SimError::Trace(violation) => SimFailure::Refused(Refusal::Trace(violation)),
-            SimError::Prefix(text) => SimFailure::Refused(Refusal::PrefixFails(text)),
-            SimError::Internal(text) => SimFailure::Internal(text),
-        })
+        simulate_prefix(&mut evm, tx, plan)
     }
 }
 
@@ -288,7 +262,7 @@ where
             if book.newer_sweep_than(header.number()) {
                 continue;
             }
-            let head = Head { number: header.number(), hash: header.hash(), timestamp: header.timestamp(), base_fee: header.base_fee_per_gas().unwrap_or_default(), gas_limit: header.gas_limit() };
+            let head = Head { number: header.number(), timestamp: header.timestamp(), base_fee: header.base_fee_per_gas().unwrap_or_default(), gas_limit: header.gas_limit() };
             let evm_state = (&state).into_evm_state_provider();
             let sim = StateSim { validator: self, state: &evm_state, header: header.header() };
             let pending = book.held();
@@ -306,7 +280,6 @@ where
             };
             return match frame_pool::admit(&frame, &env) {
                 Ok(admission) => {
-                    self.book.claim_checks.fetch_add(admission.claim_checks as u64, Ordering::Relaxed);
                     book.record(Pending::of(&frame, admission.prefix.payer), Tracked::of(&admission, head.number));
                     transaction.set_payer(admission.prefix.payer);
                     // The pool compares a sender's balance with the cost of the sender's transactions, now and at each new head: the balance given is the sender's. A sender
@@ -315,9 +288,9 @@ where
                         transaction.set_cost(Transaction::value(&frame));
                     }
                     TransactionValidationOutcome::Valid {
-                        balance: admission.sender_balance,
-                        state_nonce: admission.sender_nonce,
-                        bytecode_hash: admission.sender_code_hash,
+                        balance: admission.deps.sender.balance,
+                        state_nonce: admission.deps.sender.nonce,
+                        bytecode_hash: admission.deps.sender.code_hash,
                         transaction: ValidTransaction::Valid(transaction),
                         // Ostia has no public mempool: nothing is announced to a peer.
                         propagate: false,
@@ -346,7 +319,7 @@ where
         let in_pool: HashSet<TxHash> = frames.iter().map(|(_, hash, _)| *hash).collect();
         // The oldest first: when a payer can no longer cover them all, the later ones go.
         frames.sort_by_key(|(since, ..)| *since);
-        let head = Head { number: header.number(), hash: header.hash(), timestamp: header.timestamp(), base_fee: header.base_fee_per_gas().unwrap_or_default(), gas_limit: header.gas_limit() };
+        let head = Head { number: header.number(), timestamp: header.timestamp(), base_fee: header.base_fee_per_gas().unwrap_or_default(), gas_limit: header.gas_limit() };
         let evm_state = (&state).into_evm_state_provider();
         let sim = StateSim { validator: self, state: &evm_state, header: header.header() };
         let transactions: Vec<FrameTransaction> = frames.iter().map(|(.., frame)| frame.clone()).collect();
@@ -363,7 +336,6 @@ where
             pending: &[],
         };
         let outcome = frame_pool::revalidate(&transactions, book.tracking(), sweep, &env);
-        self.book.claim_checks.fetch_add(outcome.claim_checks as u64, Ordering::Relaxed);
         book.finish_sweep(&header, &in_pool);
         outcome
             .removed

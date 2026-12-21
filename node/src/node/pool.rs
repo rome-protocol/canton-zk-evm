@@ -254,7 +254,6 @@ impl PoolTransaction for OstiaPooledTransaction {
     }
 
     fn hash(&self) -> &TxHash {
-        use alloy_consensus::transaction::TxHashRef;
         self.0.transaction.inner().tx_hash()
     }
 
