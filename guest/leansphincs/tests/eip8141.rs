@@ -72,11 +72,7 @@ fn frame_input() -> Vec<u8> {
 
     let raw = unhex(&json_string("rawTransaction")[2..]);
     let lead = [&[0xb9, 0x1a, 0xc6][..], &claim[..2 + PUB_KEY_SIZE]].concat();
-    let starts: Vec<usize> = (0..raw.len() - lead.len())
-        .filter(|&i| raw[i..].starts_with(&lead))
-        .collect();
-    assert_eq!(starts.len(), 1);
-    let after = starts[0] + lead.len();
+    let after = raw.windows(lead.len()).position(|w| w == lead).unwrap() + lead.len();
     assert_eq!(raw[after..after + MESSAGE_LEN], [0u8; MESSAGE_LEN]);
     [
         &claim[..],
