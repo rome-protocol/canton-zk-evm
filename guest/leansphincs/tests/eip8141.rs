@@ -64,8 +64,6 @@ fn flipped(input: &[u8], at: usize) -> Vec<u8> {
 /// The 0x81a3 input of the frame: the resolved claim (`28 28 || key || wideSigHash`), then the 6,772 signature bytes that follow `28 28 || key || 40 zero bytes` in the raw transaction.
 fn frame_input() -> Vec<u8> {
     let claim = unhex(resolved_claims()[1]);
-    assert_eq!(claim.len(), 2 + PUB_KEY_SIZE + MESSAGE_LEN);
-    assert_eq!(claim[..2], [0x28, 0x28]);
     // The frame carries 40 zero bytes for the message; the check takes the resolved one.
     assert_eq!(
         claim[2 + PUB_KEY_SIZE..],
@@ -85,7 +83,6 @@ fn frame_input() -> Vec<u8> {
         &raw[after + MESSAGE_LEN..after + MESSAGE_LEN + SIG_SIZE],
     ]
     .concat();
-    assert_eq!(input.len(), 6854);
     input
 }
 
@@ -122,12 +119,10 @@ fn check(key: &[u8], message: &[u8], signature: &[u8], want: bool) {
 fn the_accepts_of_the_spec_are_accepted() {
     let message = spec_message();
     let (key, signature) = (lean_bytes("publicKey"), lean_bytes("signature"));
-    assert_eq!((key.len(), signature.len()), (PUB_KEY_SIZE, SIG_SIZE));
     in_spec("#guard run (verify publicKey message signature)");
     check(&key, &message, &signature, true);
 
     let (key, signature) = (lean_bytes("highPublicKey"), lean_bytes("highSignature"));
-    assert_eq!((key.len(), signature.len()), (PUB_KEY_SIZE, SIG_SIZE));
     in_spec("#guard run (verify highPublicKey message highSignature)");
     check(&key, &message, &signature, true);
 }

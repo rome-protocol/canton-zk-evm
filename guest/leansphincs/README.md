@@ -32,7 +32,7 @@ The first three are leanVM's own files at the pin (`crates/lean_sphincs/tests/le
 | tests/data/eip8141-mixed-signatures.json | `53fb15a8025ff9d513bf3f8008b9277e703a70e23294aa2685b72d317fb6b32e` | `85dfea4b98a204fd591b77617ac53b0aec5bdb04` | the mixed-signatures frame of EIP-8141: `assets/eip-8141/mixed-signatures.json` of https://github.com/ethereum/EIPs at commit `9d3f9505124460a9c2bfe1b5e3a78b052c1b16c1`, CC0 |
 | tests/data/lean-sphincs-Tests-Spec.lean | `26f10698265215017d2cb2790b7c7728ee80f8445202e0a5b8bc82cfeb5f4795` | `3fee12b736f1e9f14aa272d45c896e327063ffec` | the keys, signatures and verdicts of the scheme the EIP pins: `formal/Tests/Spec.lean` of https://github.com/ethereum/lean-sphincs at commit `27c690a43fef4df2077002ab50bbbd0fd5c79f49` (upstream SHA-256 `3d3938965e5c052a1d9aa66d55d1e87500d3311381b67447d70e0ded9b8b9c2c`, git blob `8d595adf32476d7443a9e374a612c86576c0699e`), with one rename for the repository's push check: the identifier `secretKey` is `skTest` (2 lines, the definition and its one use); no test reads it. Copyright (c) 2026, MIT or Apache-2.0 at your option |
 
-Together 59 vectors: 11 valid, 48 invalid. The 37 rows of `reference.hex` equal, byte for byte, the 37 `python_*` vectors of `evm/test/LeanSphincs.t.sol` at lean-sphincs `27c690a4`, the rev the EIP pins. The file `reference.hex` in this rev has every row in full (no changed-bytes rows); the test parser fails on any other form.
+The first three hold 59 vectors: 11 valid, 48 invalid. The 37 rows of `reference.hex` equal, byte for byte, the 37 `python_*` vectors of `evm/test/LeanSphincs.t.sol` at lean-sphincs `27c690a4`, the rev the EIP pins. The file `reference.hex` in this rev has every row in full (no changed-bytes rows); the test parser fails on any other form.
 
 ## Tests
 
@@ -42,7 +42,7 @@ Together 59 vectors: 11 valid, 48 invalid. The 37 rows of `reference.hex` equal,
 - `tests/edges.rs`: one flipped bit at the first, middle and last byte of the key, the message and the signature is refused; each field at every length from 0 to its size plus one, except its size, is refused.
 - `tests/claim.rs`: the good claim; claims of 0, 1, 2, 81, 82 and 6,853 bytes and of 6,855; the prefixes `[40, 41]`, `[41, 40]`, `[36, 32]`, `[32, 32]`; the earlier draft's 144-bit form.
 - `tests/eip8141.rs`: the 0x81a3 input of the EIP's frame (its resolved claim, then the signature of its raw transaction, 6,854 bytes) is accepted, and one flipped bit at each of nine places (key, message and signature) is refused; the spec's own accepts (2) and rejects (6) of `formal/Tests/Spec.lean` have their verdicts through `verify` and `verify_claim`.
-- `tests/no_alloc.rs`: a counting global allocator sees no allocation in `verify` and `verify_claim` over every vector.
+- `tests/no_alloc.rs`: a counting global allocator sees no allocation in `verify` and `verify_claim` over every vector of the first three files.
 - No test signs: every input is a vector of the files, or a change of one.
 
 ## Proofs and fuzz
