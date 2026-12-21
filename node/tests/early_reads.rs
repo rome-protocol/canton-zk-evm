@@ -181,3 +181,51 @@ fn a_frame_whose_delegate_is_warm_runs_on_less_than_the_cold_charge_left_after_i
         assert_eq!(result.ext.frames[3].gas_used, 2 * WARM, "limit {limit}: two warm accesses");
     }
 }
+
+/// The claim of a proof frame to the contract verifier `code` (given `proof` after the key and the message), in a transaction that holds: the accounts the state asked its database for.
+fn verifier_reads(code: &[u8], proof: &[u8]) -> (Evm<'static, OstiaTypes>, Reads) {
+    let verifier = Address::new([0x88; 20]);
+    let key_hash = [7u8; 32];
+    let accounts = vec![
+        (SENDER, code_account(&test_account_code(verifier, key_hash), 1_000_000_000_000_000_000, nz(1))),
+        (COINBASE, eoa(0)),
+        (APP, code_account(STORE, 0, nz(1))),
+        (verifier, code_account(code, 0, nz(1))),
+    ];
+    let (mut evm, seen) = counting_evm(&accounts);
+    let mut data = key_hash.to_vec();
+    data.extend_from_slice(&[0; 32]);
+    data.extend_from_slice(proof);
+    let raw = encode(&[f(Mode::Proof, 0, Some(verifier), 400_000, &data), verify(), call(APP, 100_000)], nz(1));
+    let _ = run(&mut evm, raw).expect("the claim holds");
+    (evm, seen)
+}
+
+/// A precompile that a contract verifier calls is read from the block's state, as the guest's is: it is in the witness. One it does not call is not, and neither is the pure
+/// context's own account.
+#[test]
+fn a_contract_verifier_that_calls_sha_256_reads_its_account() {
+    let (_, seen) = verifier_reads(&[staticcall_empty(2), vec![0x00]].concat(), &[1]);
+    assert!(seen.of(Address::with_last_byte(2)) >= 1, "SHA-256 is read");
+    assert_eq!(seen.of(Address::with_last_byte(1)), 0, "ecrecover is not called, so it is not read");
+    assert_eq!(seen.of(Address::new([0xfe; 20])), 0);
+}
+
+#[test]
+fn a_contract_verifier_that_calls_ml_dsa_65_reads_its_account() {
+    let input = mldsa65_vector();
+    let (_, seen) = verifier_reads(&mldsa65_checked(&[]), &input);
+    assert!(seen.of(Address::with_last_byte(0x13)) >= 1, "ML-DSA-65 is read");
+    assert_eq!(seen.of(Address::with_last_byte(0x12)), 0, "ML-DSA-44 is not called, so it is not read");
+    assert_eq!(seen.of(Address::new([0xfe; 20])), 0);
+}
+
+/// The control: a verifier that calls nothing reads no precompile.
+#[test]
+fn a_contract_verifier_that_calls_no_precompile_reads_none() {
+    let (evm, seen) = verifier_reads(&[0x00], &[1]);
+    for address in evm.precompiles().addresses() {
+        assert_eq!(seen.of(address), 0, "{address}");
+    }
+    assert_eq!(seen.of(Address::new([0xfe; 20])), 0);
+}

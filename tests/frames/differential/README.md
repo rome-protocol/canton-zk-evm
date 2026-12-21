@@ -23,7 +23,7 @@ block, that they agree, and records what a block costs in the zkVM.
 1. **The corpus** (`node/tests/frames_corpus.rs`). Type `0x06` transactions of the test account (`accounts/frames/`), signed with real ML-DSA keys, and the accounts they need:
    - `ci-*`: the steps of the test account's CI path at both levels: the first send that deploys the account from a DEFAULT frame through a CREATE2 factory, a self-paid send, an atomic batch,
      a sponsored send, a batch that rolls back, a send with an expiry frame, and one block offered the refused cases beside a valid send (a forged proof, a wrong key hash, a claim over another
-     message, a short proof, the other level's proof, a claim to `0x81a1`, an EOA's frame transaction, a wrong nonce, the same send twice), which the node must leave out.
+     message, a short proof, the other level's proof, a claim to `0x81a1`, an EOA's frame transaction, a wrong nonce, the same send twice), which the node must leave out, and one block with a send to a contract verifier that calls SHA-256 and ML-DSA-65.
    - `gen-*`: blocks of generated transactions from a fixed seed (sends, batches, sponsored sends, value transfers, calls that revert, logs, expiry frames, deploys), with type 2 transactions beside them.
    - `load65-*`, `load87-*`, `mixed-*`: blocks filled to the gas limit of the run (`FRAMES_GAS_LIMIT`) with ML-DSA-65 sends, with ML-DSA-87 sends, and with a mix of every kind at both levels. Each block is run in the node's own block
      executor before it is written: every transaction runs, the frames succeed or fail as the kind says, and a load block is within 2 per cent of the gas limit.
