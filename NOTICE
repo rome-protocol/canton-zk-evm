@@ -63,6 +63,10 @@ guest/bin/guests/stateless-validator-reth/vendor/keccak256/ (a modified copy of 
     The three files of guest/leansphincs/tests/data/ (known_answer.hex, known_answer_rejects.hex, reference.hex) are copies, unchanged, of
     crates/lean_sphincs/tests/lean_sphincs/*.hex of the same repository at commit 9e2be15fa108cebd2b374f20e7e5955af6cacdbf, Copyright (c) 2026 leanEthereum;
     they are licensed under MIT or Apache-2.0, at your option, and the two licence texts are in guest/bin/guests/stateless-validator-reth/vendor/keccak256/.
+    guest/leansphincs/tests/data/lean-sphincs-Tests-Spec.lean is a copy of formal/Tests/Spec.lean of https://github.com/ethereum/lean-sphincs at commit
+    27c690a43fef4df2077002ab50bbbd0fd5c79f49 (git blob 8d595adf32476d7443a9e374a612c86576c0699e) with one change: the identifier `secretKey` is `skTest` (2 lines), Copyright (c) 2026,
+    licensed under MIT or Apache-2.0, at your option. guest/leansphincs/tests/data/eip8141-mixed-signatures.json
+    is a copy, unchanged, of assets/eip-8141/mixed-signatures.json of https://github.com/ethereum/EIPs at commit 9d3f9505124460a9c2bfe1b5e3a78b052c1b16c1, released under CC0.
 
 guest/stateless/ (a copy of part of paradigmxyz/stateless)
     A copy of the `stateless` crate of https://github.com/paradigmxyz/stateless, commit
