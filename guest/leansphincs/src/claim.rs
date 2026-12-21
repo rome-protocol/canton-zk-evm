@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Rome Protocol
 //! The claim of EIP-8141's address 0x81a3, the one place that knows its form: `0x28 || 0x28 || key (40) || message (40) || signature (6,772)`, 6,854 bytes, the two length bytes first.
-//! The form is that of the EIP's pull request 12932 (the 160-bit set), which is what the Ethereum execution clients' first Hegota devnet runs. The text of the EIP's master branch today
-//! still has the 144-bit row (`0x24 0x20`, 5,716 bytes, a 36-byte key and a 32-byte message), which no 160-bit check can take: [`verify_claim`] refuses it, and this module changes if
-//! the pull request's form changes.
+//! The form is that of the EIP's pull request 12932 (the 160-bit set, merged 2026-12-21), which is what the Ethereum execution clients' first Hegota devnet runs. The 144-bit row
+//! (`0x24 0x20`, 5,716 bytes, a 36-byte key and a 32-byte message) is the earlier draft, which no 160-bit check can take: [`verify_claim`] refuses it, and this module changes if
+//! the EIP's form changes.
 use crate::{verify, MESSAGE_LEN, PUB_KEY_SIZE, SIG_SIZE};
 
 const PREFIX: [u8; 2] = [40, 40];

@@ -38,7 +38,7 @@ fn a_wrong_prefix_is_refused() {
 }
 
 #[test]
-fn the_144_bit_form_of_the_masters_text_is_refused() {
+fn the_144_bit_form_of_the_earlier_draft_is_refused() {
     // 0x24 0x20 || a 36-byte key || a 32-byte message || a 5,646-byte signature: 5,716 bytes, cut from the known answer's fields.
     let v = kat();
     let form = [
