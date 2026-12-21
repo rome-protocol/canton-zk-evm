@@ -37,7 +37,7 @@ use reth_chainspec::EthChainSpec;
 use super::validator::OstiaValidator;
 use reth_primitives_traits::SignedTransaction;
 use std::{sync::Arc, time::SystemTime};
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 /// A transaction in the pool: reth's pooled-transaction record over the node's transaction.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -386,7 +386,7 @@ where
             fee_cap: Some(ctx.config().rpc.rpc_tx_fee_cap),
         };
         let price_bump = pool_config.price_bumps.default_price_bump;
-        let validator = validator.map(|stock| OstiaValidator::new(stock, settings, max_tx_input_bytes, policy, price_bump));
+        let validator = validator.map(|stock| OstiaValidator::new(stock, settings, max_tx_input_bytes, policy, price_bump, pool_config.pending_limit.max_txs));
         let book = validator.validator().book().clone();
         let transaction_pool = TxPoolBuilder::new(ctx).with_validator(validator).build_and_spawn_maintenance_task(blob_store, pool_config)?;
         // The payer rules count the frame transactions the pool holds; at each new head the pool's frame transactions are checked again.
@@ -426,10 +426,10 @@ where
                     removed
                 })
                 .await;
-                if let Ok(removed) = removed {
-                    if !removed.is_empty() {
-                        debug!(target: "txpool", count = removed.len(), "dropped frame transactions at the new head");
-                    }
+                match removed {
+                    Ok(removed) if !removed.is_empty() => debug!(target: "txpool", count = removed.len(), "dropped frame transactions at the new head"),
+                    Ok(_) => {}
+                    Err(e) => warn!(target: "txpool", %e, "the revalidation of the frame transactions failed"),
                 }
             }
         });

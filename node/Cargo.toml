@@ -85,6 +85,8 @@ eyre = "0.6"
 serde_json = "1"
 tracing = "0.1"
 async-trait = "0.1"
+# The pool's kept verdicts of a claim (the version the lock already holds).
+lru = "0.18"
 jsonrpsee-core = "0.26"
 reth-ethereum-engine-primitives = { git = "https://github.com/paradigmxyz/reth", rev = "b9abbcc1b982755baa9021e6874e2e58936ca65f", default-features = false }
 
