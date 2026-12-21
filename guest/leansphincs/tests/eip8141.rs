@@ -78,12 +78,11 @@ fn frame_input() -> Vec<u8> {
     assert_eq!(starts.len(), 1);
     let after = starts[0] + lead.len();
     assert_eq!(raw[after..after + MESSAGE_LEN], [0u8; MESSAGE_LEN]);
-    let input = [
+    [
         &claim[..],
         &raw[after + MESSAGE_LEN..after + MESSAGE_LEN + SIG_SIZE],
     ]
-    .concat();
-    input
+    .concat()
 }
 
 #[test]
