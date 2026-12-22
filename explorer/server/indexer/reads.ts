@@ -3,6 +3,7 @@
  * list (server/reth.ts) with no trace method, so only the indexer can ask for a block's traces. A read that comes back as bad data is a
  * RethError that names its method.
  */
+import { zeroAddress } from "viem";
 import { frameReceiptFacts, otherTxFields } from "../frame-tx.ts";
 import { RethError } from "../reth.ts";
 import { isHexBytes } from "../hex.ts";
@@ -155,6 +156,9 @@ export function frame(v: unknown): TraceFrame | null {
   }
   return null; // a reward (never on this chain) or a kind this indexer does not know
 }
+
+/** Whether an entry is the empty root (from 0x0) that a frame transaction's frames run below: no signed transaction comes from 0x0. */
+export const isEmptyRoot = (f: TraceFrame): boolean => f.traceAddress.length === 0 && f.from === zeroAddress;
 
 function trace(v: unknown): TxTrace {
   const t = obj(v);
