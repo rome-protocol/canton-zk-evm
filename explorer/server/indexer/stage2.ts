@@ -7,17 +7,19 @@
  */
 import { decodeAbiParameters } from "viem";
 import type { PoolClient } from "pg";
-import { IndexerStop } from "./errors.ts";
+import { decodeFrameTx, frameFacts, FRAME_TX_TYPE } from "../frame-tx.ts";
+import { IndexerStop, RethBehind } from "./errors.ts";
 import { clearStops } from "./health.ts";
 import { deriveFrames, type FrameRows } from "./calls.ts";
 import { countAddresses } from "./addresses.ts";
 import { countInteractions, writeContracts } from "./contracts.ts";
 import { writeProxies } from "./proxies.ts";
 import { writeTokens, writeTransfers } from "./tokens.ts";
+import { transactionBytes } from "./rlp.ts";
 import type { FinalReads, TxTrace } from "./reads.ts";
 
 /** What stage 2 reads from reth besides the block's traces. */
-export type Stage2Reads = Pick<FinalReads, "code" | "storageAt" | "call">;
+export type Stage2Reads = Pick<FinalReads, "code" | "storageAt" | "call" | "receipts">;
 
 const ERROR_SELECTOR = "0x08c379a0", PANIC_SELECTOR = "0x4e487b71";
 const PANIC: Record<string, string> = {
@@ -55,20 +57,26 @@ export async function deriveCursor(c: Pick<PoolClient, "query">): Promise<number
   return r.rowCount ? Number(r.rows[0].position) : 0;
 }
 
-interface TxRow { tx_index: number; hash: Buffer; status: number }
+interface TxRow { tx_index: number; hash: Buffer; status: number; type: number }
 interface Derived { traceRows: { index: number; calls: number; data: string | null; reason: string | null }[]; frames: FrameRows }
 
 /** What stage 2 derives for block `n` from its traces, checked against the transactions stage 1 holds, in the caller's transaction. */
-async function deriveRows(c: Pick<PoolClient, "query">, n: number, traces: TxTrace[]): Promise<Derived> {
+async function deriveRows(c: Pick<PoolClient, "query">, n: number, traces: TxTrace[], reads: Stage2Reads): Promise<Derived> {
   // The traces must be those of the block's transactions, in order.
-  const txs = (await c.query("select tx_index, hash, status from transactions where block_number = $1 order by tx_index", [n])).rows as TxRow[];
+  const txs = (await c.query("select tx_index, hash, status, type from transactions where block_number = $1 order by tx_index", [n])).rows as TxRow[];
   if (txs.length !== traces.length || txs.some((t, k) => "0x" + t.hash.toString("hex") !== traces[k]!.transactionHash)) {
     throw new IndexerStop("derive", `block ${n}: reth's traces are not those of the block's ${txs.length} transactions, in order`, n, { traces: traces.length, transactions: txs.length });
   }
+  // A frame transaction's calls follow each frame's own result: its frames come from the block's record, the statuses from reth's receipts.
+  const framed = txs.some((t) => t.type === FRAME_TX_TYPE);
+  const sent = framed ? transactionBytes((await c.query("select txs from block_records where number = $1", [n])).rows[0].txs) : [];
+  const receipts = framed ? await reads.receipts(n) : null;
+  if (framed && !receipts) throw new RethBehind(n, "receipts");
   const frames: FrameRows = { calls: [], created: [], destroyed: [] };
   const traceRows = txs.flatMap((t, k) => {
     const trace = traces[k]!;
-    const f = deriveFrames(t.tx_index, t.status !== 0, trace.frames);
+    const statuses = t.type === FRAME_TX_TYPE ? receipts?.[k]?.frameStatuses : undefined;
+    const f = deriveFrames(t.tx_index, t.status !== 0, trace.frames, statuses && frameFacts(decodeFrameTx(sent[k]!), statuses));
     frames.calls.push(...f.calls);
     frames.created.push(...f.created);
     frames.destroyed.push(...f.destroyed);
@@ -108,7 +116,7 @@ async function insertRows(c: Pick<PoolClient, "query">, n: number, d: Derived): 
  * derivation writes the new ones, in the caller's transaction. The cursor is not touched.
  */
 export async function rederive(c: Pick<PoolClient, "query">, n: number, traces: TxTrace[], reads: Stage2Reads): Promise<number> {
-  const d = await deriveRows(c, n, traces);
+  const d = await deriveRows(c, n, traces, reads);
   await c.query("delete from tx_traces where block_number = $1", [n]);
   await c.query("delete from internal_calls where block_number = $1", [n]);
   await c.query("delete from token_transfers where block_number = $1", [n]);
@@ -128,7 +136,7 @@ export async function stage2(c: PoolClient, n: number, traces: TxTrace[], reads:
   if (position !== n - 1) throw new IndexerStop("derive", `stage 2 is at block ${position} and was given block ${n}: it goes one block at a time`, n, { cursor: position });
 
   // 2 and 3. The traces must be those of the block's transactions, in order; then derive and write.
-  const d = await deriveRows(c, n, traces);
+  const d = await deriveRows(c, n, traces, reads);
   await insertRows(c, n, d);
   await writeContracts(c, n, d.frames.created, d.frames.destroyed, reads);
   await writeProxies(c, n, d.frames.created, reads);

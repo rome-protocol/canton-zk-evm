@@ -108,7 +108,7 @@ export const REST_FIELDS = {
   rawLog: ["logIndex", "address", "topics", "data"],
   internal: ["traceAddress", "callType", "from", "to", "value", "gas", "gasUsed", "selector", "inputSize", "error"],
   transfer: ["logIndex", "batchIndex", "methodId", "creation", "timestamp", "token", "standard", "from", "to", "amount", "tokenId"],
-  trace: ["frames", "truncated"],
+  trace: ["frames", "truncated", "frameTx"],
   frame: ["traceAddress", "type", "callType", "from", "to", "value", "gas", "gasUsed", "input", "inputSize", "error", "created"],
   updateItem: ["updateId", "recordTime", "effectiveAt", "participant", "offset", "synchronizer", "block", "txCount", "status", "attempts", "refused", "settleSeconds", "settleFrom", "submittedTemplate", "submittedChoice", "legs"],
   updateDetail: ["updateId", "recordTime", "effectiveAt", "participant", "offset", "synchronizer", "block", "txCount", "status", "attempts", "refused", "settleSeconds", "settleFrom", "submittedTemplate", "submittedChoice", "legs", "template", "contractId", "blockHash", "signatories", "producerRecord", "view"],
