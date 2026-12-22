@@ -11,6 +11,7 @@ import { LEG_TOPIC } from "../server/indexer/legs.ts";
 import { RethError } from "../server/reth.ts";
 import { readFileSync } from "node:fs";
 import { anchors, decodeFrameTx, encodeFrameTx, frameTxFromJson, txHash as frameTxHash } from "../server/frame-tx.ts";
+import { SENDER as RESULTS_SENDER, WB_STATUSES, wbFrames } from "./frame-results.ts";
 import { answerOfCall, type FinalBlock, type FinalReads, type FinalReceipt, type FinalTx, type TraceFrame, type TxTrace } from "../server/indexer/reads.ts";
 
 export const GATEWAY = "0x" + "9a".repeat(20);
@@ -50,8 +51,8 @@ export interface BlockShape {
   at?: string;
   /** This many type 0x06 (frame) transactions after the others: the EIP's first hash vector with this block's number as its nonce (a hash of its own in every block), a sender of 0x1111…, no `to`, no input. Each has a receipt with a payer and one status per frame. */
   frameTxs?: number;
-  /** The crate's other frame transactions, after the plain ones: `proofs` (proof frames, the payer another account), `batch` (an atomic batch) and `skipped` (the batch's second frame failed, so its third has status 2: statuses [1, 0, 2]). The ML-DSA ones are the crate's claims vectors, each from a sender of its own: `claim65` and `claim87` (a valid proof frame to 0x7713 and to 0x7714, sender 0x1111… and 0x2222…), `claim65-failed` (the same as `claim65` from 0x4444…, every frame failed) `claim65-contract` (a proof frame to a contract, not a verifier, from 0x3333…) and `claim65-explicit` (a valid proof frame over an explicit message, not the transaction's own hash, from 0x5555…). Each takes the block's number as its nonce. */
-  frameVariants?: ("proofs" | "batch" | "skipped" | "claim65" | "claim87" | "claim65-failed" | "claim65-contract" | "claim65-explicit")[];
+  /** The crate's other frame transactions, after the plain ones: `proofs` (proof frames, the payer another account), `batch` (an atomic batch) and `skipped` (the batch's second frame failed, so its third has status 2: statuses [1, 0, 2]) and `results` (test/frame-results.ts: five frames, the fourth failed, statuses [1, 1, 1, 0, 1]). The ML-DSA ones are the crate's claims vectors, each from a sender of its own: `claim65` and `claim87` (a valid proof frame to 0x7713 and to 0x7714, sender 0x1111… and 0x2222…), `claim65-failed` (the same as `claim65` from 0x4444…, every frame failed) `claim65-contract` (a proof frame to a contract, not a verifier, from 0x3333…) and `claim65-explicit` (a valid proof frame over an explicit message, not the transaction's own hash, from 0x5555…). Each takes the block's number as its nonce. */
+  frameVariants?: ("proofs" | "batch" | "skipped" | "results" | "claim65" | "claim87" | "claim65-failed" | "claim65-contract" | "claim65-explicit")[];
   /** The block is proven with the STARK: its record names the proof by the SHA-256 that this block's number makes, and holds no proof bytes. */
   stark?: boolean;
 }
@@ -162,6 +163,7 @@ export function makeBlock(number: number, parentHash: string, shape: BlockShape,
     proofs: { base: () => decoded(vectors.find((v) => v.name === "mixed")!.rawTransaction), payer: OTHER, statuses: (n: number) => Array.from({ length: n }, () => 1) },
     batch: { base: () => decoded(crate.static.find((x) => x.name === "c11-a-batch")!.tx), payer: null, statuses: (n: number) => Array.from({ length: n }, () => 1) },
     skipped: { base: () => decoded(crate.static.find((x) => x.name === "c11-a-batch")!.tx), payer: null, statuses: (n: number) => Array.from({ length: n }, (_, i) => (i === 0 ? 1 : i === 1 ? 0 : 2)) },
+    results: { base: () => ({ ...noProofs!, sender: RESULTS_SENDER, frames: wbFrames() }), payer: null, statuses: () => WB_STATUSES },
     claim65: { base: () => claim("claims65.json", "c16-65-valid", "0x" + "11".repeat(20)), payer: null, statuses: (n: number) => all(n, 1) },
     claim87: { base: () => claim("claims87.json", "c16-87-valid", "0x" + "22".repeat(20)), payer: null, statuses: (n: number) => all(n, 1) },
     "claim65-failed": { base: () => claim("claims65.json", "c16-65-valid", "0x" + "44".repeat(20)), payer: null, statuses: (n: number) => all(n, 0) },
