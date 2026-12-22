@@ -104,10 +104,10 @@ export function InternalTab({ t, coin, callCount }: { t: ApiTxSeen; coin: Coin |
   const frames = useMemo(() => q.data?.frames ?? [], [q.data]);
   const success = t.success !== false;
   const state = useMemo(() => {
-    const voided = voidedFrames(frames, success);
+    const voided = voidedFrames(frames, success, q.data?.frameTx ?? undefined);
     const moved = frames.map((f, i) => movesCoin(f, voided[i]!));
     return { voided, moved, moving: moved.filter(Boolean).length };
-  }, [frames, success]);
+  }, [frames, success, q.data]);
   const all = useMemo(() => frames.map((f, i) => ({ f, i })), [frames]);
   const list = view === "all" ? all : all.filter((r) => state.moved[r.i]);
   const shown = list.slice(0, limit);

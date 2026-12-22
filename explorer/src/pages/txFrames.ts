@@ -5,17 +5,55 @@ export const PARENT_FAILED = "parent call failed";
 
 const key = (path: number[]) => path.join(",");
 
+/** What the rule reads of a frame transaction: its sender, the frames' mode, flags, target (null is the sender) and value, and each frame's receipt status (1 ran, 0 failed, 2 skipped). */
+export interface FrameTxFacts { sender: string; frames: { mode: number; flags: number; target: string | null; value: string }[]; statuses: number[] }
+
+type Entry = Pick<TraceFrame, "traceAddress" | "to" | "error"> & { value: string | bigint };
+
+const ATOMIC_BATCH = 0x4;
+
+/** Whether each frame was undone: it did not run, or a frame of its batch failed. A batch is a run of frames with the atomic flag and the first frame after the run; any other frame is a batch of one. */
+function undoneFrames({ frames, statuses }: FrameTxFacts): boolean[] {
+  const undone = statuses.map((s) => s !== 1);
+  for (let start = 0; start < frames.length; ) {
+    let end = start;
+    while (end < frames.length - 1 && (frames[end]!.flags & ATOMIC_BATCH) !== 0) end++;
+    if (statuses.slice(start, end + 1).includes(0)) undone.fill(true, start, end + 1);
+    start = end + 1;
+  }
+  return undone;
+}
+
 /**
- * For each frame, whether its effects were undone: the transaction failed, or the frame itself or a call above it failed. This is the rule the
- * server applies when it derives the internal-call rows, so the tab and the address pages agree.
+ * The paths of the root's children whose frame was undone. A child with no error took the next frame, after the one the previous such child took, that ran and is not a proof frame (its verifier runs in an EVM of its own and leaves no entry)
+ * and made the same call (target and value; neither the call type, the caller nor the input is compared); the frames that left no entry (skipped, value-0 calls to a precompile) are passed over. A child that matches no frame is not listed.
  */
-export function voidedFrames(frames: readonly TraceFrame[], succeeded: boolean): boolean[] {
+function undoneChildren(entries: readonly Entry[], tx: FrameTxFacts): Set<string> {
+  const undone = undoneFrames(tx), out = new Set<string>();
+  let next = 0;
+  for (const c of entries) {
+    if (c.traceAddress.length !== 1 || c.error !== null) continue;
+    const j = tx.frames.findIndex((f, i) => i >= next && tx.statuses[i] === 1 && f.mode !== 3 && c.to === (f.target ?? tx.sender) && BigInt(c.value) === BigInt(f.value));
+    if (j < 0) continue;
+    next = j + 1;
+    if (undone[j]) out.add(key(c.traceAddress));
+  }
+  return out;
+}
+
+/**
+ * For each entry of a trace, whether its effects were undone. Without `frameTx`: the transaction failed, or the entry itself or an entry above it failed. For a frame transaction (type 0x06,
+ * whose receipt status is 0 when any frame failed) `succeeded` is not read: the entry or one above it failed, or its frame (the root's child above it) was undone by its own failure or its batch's.
+ * This is the rule the server applies when it derives the internal-call rows, so the tab and the address pages agree.
+ */
+export function voidedFrames(entries: readonly Entry[], succeeded: boolean, frameTx?: FrameTxFacts): boolean[] {
   const failed = new Set<string>();
-  for (const f of frames) if (f.error !== null) failed.add(key(f.traceAddress));
-  return frames.map((f) => {
-    if (!succeeded) return true;
+  for (const f of entries) if (f.error !== null) failed.add(key(f.traceAddress));
+  const undone = frameTx ? undoneChildren(entries, frameTx) : new Set<string>();
+  return entries.map((f) => {
+    if (!frameTx && !succeeded) return true;
     for (let len = f.traceAddress.length; len >= 0; len--) if (failed.has(key(f.traceAddress.slice(0, len)))) return true;
-    return false;
+    return undone.has(key(f.traceAddress.slice(0, 1)));
   });
 }
 

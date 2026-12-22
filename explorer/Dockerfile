@@ -39,6 +39,8 @@ COPY explorer/package.json explorer/package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 COPY explorer/server ./server
 COPY explorer/db ./db
+# The pages' rule for the result of a call, which the indexer also applies (server/indexer/calls.ts).
+COPY explorer/src/pages/txFrames.ts ./src/pages/txFrames.ts
 COPY --from=pages /repo/explorer/dist ./dist
 COPY prover/fixtures/session.txt /repo/prover/fixtures/session.txt
 # The direct-signing account's deploy constants, which the server reads to know such an account and to check a claim for it.
