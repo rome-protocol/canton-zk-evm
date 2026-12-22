@@ -1,5 +1,6 @@
 import type { Lifecycle } from "./block-times.ts";
 import type { FaucetInfo } from "./faucet/faucet-client.ts";
+import type { FrameTxFacts } from "./pages/txFrames.ts";
 /** What the server's API answers, as the pages read it. The server's field test holds each answer to exactly these fields. */
 export interface LatestBlock { number: number; hash: string; timestamp: number; txCount: number; updateId: string; recordTime: string }
 /** A notice of the operators: plain text, the two times, and optionally the level ("major" is the large banner, "info" a slim line with no times) and a link to a page that explains it. */
@@ -462,7 +463,8 @@ export const getTxLogs = async (hash: string, after: string | null, limit = PAGE
 export const getTxInternal = async (hash: string, after: string | null, limit = PAGE) => (await call(afterTx(hash, "internal", after, limit), [200])).body as DerivedPage<InternalCall>;
 export const getTxTransfers = async (hash: string, after: string | null, limit = PAGE) => (await call(afterTx(hash, "token-transfers", after, limit), [200])).body as DerivedPage<TokenTransfer>;
 export interface TraceFrame { traceAddress: number[]; type: "call" | "create" | "suicide"; callType: string; from: string; to: string | null; value: string; gas: number | null; gasUsed: number | null; input: string; inputSize: number; error: string | null; created: string | null }
-export const getTxTrace = async (hash: string) => (await call(`/api/txs/${encodeURIComponent(hash)}/trace`, [200])).body as { frames: TraceFrame[]; truncated: boolean };
+/** `frameTx` is a frame transaction's frames and statuses (null for any other type; an older cached answer has none): the page works out from them which calls its frames undid. */
+export const getTxTrace = async (hash: string) => (await call(`/api/txs/${encodeURIComponent(hash)}/trace`, [200])).body as { frames: TraceFrame[]; truncated: boolean; frameTx?: FrameTxFacts | null };
 /** The receipt of a final transaction as reth gave it. */
 export const getTxReceipt = async (hash: string) => (await call(`/api/txs/${encodeURIComponent(hash)}?raw=1`, [200])).body as Record<string, unknown>;
 

@@ -4,6 +4,8 @@
  * Pure: the same frames always give the same rows, so a block that is derived again gives the same rows again.
  */
 import { keccak256 } from "viem";
+import type { FrameTx } from "../frame-tx.ts";
+import { voidedFrames, type FrameTxFacts } from "../../src/pages/txFrames.ts";
 import type { TraceFrame } from "./reads.ts";
 
 export interface InternalCall {
@@ -33,27 +35,25 @@ export interface Destroyed { address: string; txIndex: number }
 
 export interface FrameRows { calls: InternalCall[]; created: CreatedContract[]; destroyed: Destroyed[] }
 
+/** What the call-result rule (src/pages/txFrames.ts) reads of a frame transaction: its sender, its frames' mode, flags, target and value (a decimal string), and the receipt's statuses. */
+export const frameFacts = (tx: FrameTx, statuses: number[]): FrameTxFacts => ({
+  sender: tx.sender, frames: tx.frames.map((f) => ({ mode: f.mode, flags: f.flags, target: f.target, value: f.value.toString() })), statuses,
+});
+
 /** What a frame says when it did not fail itself but a call above it did: its effects were undone with the parent's. */
 export const PARENT_FAILED = "parent call failed";
 
-const key = (path: number[]) => path.join(",");
 const inputBytes = (hex: string) => (hex.length - 2) / 2;
 
 /**
- * The rows for the frames of transaction `txIndex`. A frame took effect only when the transaction succeeded and no call above it, or it itself,
- * failed: a contract a failed call "created" does not exist, and an account that "destroyed itself" under a failed call is still there.
+ * The rows for the frames of transaction `txIndex`. A frame took effect only when no call above it, or it itself, failed, and the transaction succeeded: a contract a failed call "created" does not
+ * exist, and an account that "destroyed itself" under a failed call is still there. A frame transaction (`frameTx`) has no single result: a frame took effect when it ran and its atomic batch held (voidedFrames).
  */
-export function deriveFrames(txIndex: number, succeeded: boolean, frames: TraceFrame[]): FrameRows {
-  const failed = new Set<string>();
-  for (const f of frames) if (f.error !== null) failed.add(key(f.traceAddress));
-  const voided = (f: TraceFrame): boolean => {
-    if (!succeeded) return true;
-    for (let len = f.traceAddress.length; len >= 0; len--) if (failed.has(key(f.traceAddress.slice(0, len)))) return true;
-    return false;
-  };
+export function deriveFrames(txIndex: number, succeeded: boolean, frames: TraceFrame[], frameTx?: FrameTxFacts): FrameRows {
+  const voided = voidedFrames(frames, succeeded, frameTx);
   const rows: FrameRows = { calls: [], created: [], destroyed: [] };
-  for (const f of frames) {
-    const void_ = voided(f);
+  for (const [i, f] of frames.entries()) {
+    const void_ = voided[i]!;
     if (!void_ && f.type === "create" && f.created && f.created.code !== "0x") {
       rows.created.push({ address: f.created.address, creator: f.from, txIndex, traceAddress: f.traceAddress, runtimeCode: f.created.code, initCode: f.input });
     }

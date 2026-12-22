@@ -11,7 +11,11 @@ import { FIELDS, REST_FIELDS as F, pick, pickTx } from "./fields.ts";
 import { BadRequest, aroundOf, cursorOf, isTrace, keyOf, limitOf, pageOf } from "./paging.ts";
 import { router } from "./router.ts";
 import { traceOf, type CallFrame } from "./trace.ts";
-import { RethTooBig, type Reth } from "../reth.ts";
+import { decodeFrameTx, frameReceiptFacts } from "../frame-tx.ts";
+import { frameFacts } from "../indexer/calls.ts";
+import { isHexBytes } from "../hex.ts";
+import { RethError, RethTooBig, type Reth } from "../reth.ts";
+import type { FrameTxFacts } from "../../src/pages/txFrames.ts";
 
 const HASH = /^0x[0-9a-f]{64}$/, UPDATE = /^1220[0-9a-f]{64}$/;
 const ok = (body: unknown): Answer => ({ status: 200, body });
@@ -216,6 +220,15 @@ export function chainRoutes({ rest, reth, block, transaction }: ChainRouteDeps) 
   const INPUT_MAX_BYTES = 1024;
   const cut = (input: string): string => (input.length > 2 + 2 * INPUT_MAX_BYTES ? input.slice(0, 2 + 2 * INPUT_MAX_BYTES) : input);
 
+  /** A frame transaction's frames and statuses, read from reth as the signature route reads them: an answer reth cannot give is an error, never an answer without them. */
+  async function frameTxOf(hash: string): Promise<FrameTxFacts> {
+    const tx = (await reth.rpc("eth_getTransactionByHash", [hash])) as { input?: unknown } | null;
+    const receipt = await reth.rpc("eth_getTransactionReceipt", [hash]);
+    const statuses = receipt !== null && typeof receipt === "object" ? frameReceiptFacts(receipt as Record<string, unknown>).statuses : null;
+    if (typeof tx?.input !== "string" || !isHexBytes(tx.input, { upper: true }) || statuses === null) throw new RethError("the frames of the transaction cannot be read");
+    return frameFacts(decodeFrameTx(Buffer.from(tx.input.slice(2), "hex")), statuses);
+  }
+
   async function trace(hash: string, q: URLSearchParams): Promise<Answer> {
     const raw = q.get("raw") === "1", here = await finalTx(hash);
     if (!here) return fail(404, NOT_FOUND_HERE);
@@ -228,8 +241,10 @@ export function chainRoutes({ rest, reth, block, transaction }: ChainRouteDeps) 
     }
     if (!t) return fail(404, "reth holds no trace of that transaction.");
     const frames = t.frames.map((f: CallFrame) => pick({ ...f, input: raw ? f.input : cut(f.input), inputSize: (f.input.length - 2) / 2 }, F.frame));
+    // A frame transaction's trace has no empty root (traceOf leaves it out), and its calls follow each frame's own result, which the page needs the frames and statuses for.
+    const frameTx = t.frames.some((f) => f.traceAddress.length === 0) ? null : await frameTxOf(hash);
     // The trace of a transaction in a final block is a chain fact that never changes.
-    return cached(ok(pick({ frames, truncated: t.truncated }, F.trace)), "immutable");
+    return cached(ok(pick({ frames, truncated: t.truncated, frameTx }, F.trace)), "immutable");
   }
 
   const UPDATE_FILTERS = ["all", "first", "retried", "refused", "legs"] as const;
