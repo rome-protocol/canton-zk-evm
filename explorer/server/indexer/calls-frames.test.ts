@@ -119,5 +119,10 @@ describe("the internal calls of a frame transaction", () => {
       const frames: F[] = [[3, 0, C, 0], [0, ATOMIC, C, 0], [0, 0, REVERTER, 0], [1, 3, null, 0]];
       expect(rule(frames, [1, 1, 0, 1], [to([0], C, { from: ENTRY_POINT }), revert([1]), to([2], SENDER, { callType: "staticcall", from: ENTRY_POINT })])).toEqual([true, true, false]);
     });
+
+    it("no target: a frame with no target is a call to the sender, so its child takes it and the calls under it are undone with the batch", () => {
+      const frames: F[] = [[1, 3, null, 0], [2, ATOMIC, null, 0], LAST_FAILS];
+      expect(rule(frames, [1, 1, 0], [to([0], SENDER, { callType: "staticcall", from: ENTRY_POINT }), to([1], SENDER), to([1, 0], X, { value: "1" }), revert([2])])).toEqual([false, true, true, true]);
+    });
   });
 });
