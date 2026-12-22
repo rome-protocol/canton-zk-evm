@@ -7,10 +7,10 @@
  */
 import { decodeAbiParameters } from "viem";
 import type { PoolClient } from "pg";
-import { decodeFrameTx, frameFacts, FRAME_TX_TYPE } from "../frame-tx.ts";
+import { decodeFrameTx, FRAME_TX_TYPE } from "../frame-tx.ts";
 import { IndexerStop, RethBehind } from "./errors.ts";
 import { clearStops } from "./health.ts";
-import { deriveFrames, type FrameRows } from "./calls.ts";
+import { deriveFrames, frameFacts, type FrameRows } from "./calls.ts";
 import { countAddresses } from "./addresses.ts";
 import { countInteractions, writeContracts } from "./contracts.ts";
 import { writeProxies } from "./proxies.ts";

@@ -4,6 +4,7 @@
  * Pure: the same frames always give the same rows, so a block that is derived again gives the same rows again.
  */
 import { keccak256 } from "viem";
+import type { FrameTx } from "../frame-tx.ts";
 import { voidedFrames, type FrameTxFacts } from "../../src/pages/txFrames.ts";
 import type { TraceFrame } from "./reads.ts";
 
@@ -33,6 +34,11 @@ export interface CreatedContract {
 export interface Destroyed { address: string; txIndex: number }
 
 export interface FrameRows { calls: InternalCall[]; created: CreatedContract[]; destroyed: Destroyed[] }
+
+/** What the call-result rule (src/pages/txFrames.ts) reads of a frame transaction: its sender, its frames' mode, flags, target and value (a decimal string), and the receipt's statuses. */
+export const frameFacts = (tx: FrameTx, statuses: number[]): FrameTxFacts => ({
+  sender: tx.sender, frames: tx.frames.map((f) => ({ mode: f.mode, flags: f.flags, target: f.target, value: f.value.toString() })), statuses,
+});
 
 /** What a frame says when it did not fail itself but a call above it did: its effects were undone with the parent's. */
 export const PARENT_FAILED = "parent call failed";

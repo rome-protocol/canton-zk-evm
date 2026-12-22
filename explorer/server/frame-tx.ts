@@ -1,5 +1,4 @@
 import { keccak256, toRlp, type Hex } from "viem";
-import type { FrameTxFacts } from "../src/pages/txFrames.ts";
 import { isHexBytes } from "./hex.ts";
 
 /**
@@ -340,8 +339,3 @@ export function frameReceiptFacts(r: Record<string, unknown>): { payer: string |
   if (!Array.isArray(r.frameReceipts)) return { payer, statuses: null };
   return { payer, statuses: r.frameReceipts.map((f: unknown) => Number(q((f as Record<string, unknown> | null)?.status, "a frame's status"))) };
 }
-
-/** What the call-result rule (src/pages/txFrames.ts) reads of a frame transaction: its sender, its frames' mode, flags, target and value (a decimal string), and the receipt's statuses. */
-export const frameFacts = (tx: FrameTx, statuses: number[]): FrameTxFacts => ({
-  sender: tx.sender, frames: tx.frames.map((f) => ({ mode: f.mode, flags: f.flags, target: f.target, value: f.value.toString() })), statuses,
-});
