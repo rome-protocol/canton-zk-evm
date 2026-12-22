@@ -1,6 +1,5 @@
 /** A transaction's call tree from reth (`trace_transaction`, the parity format), as flat frames: a frame's `traceAddress` places it in the tree. */
-import { zeroAddress } from "viem";
-import { frame } from "../indexer/reads.ts";
+import { frame, isEmptyRoot } from "../indexer/reads.ts";
 import type { Reth } from "../reth.ts";
 import { RethError } from "../reth.ts";
 
@@ -26,8 +25,8 @@ export async function traceOf(reth: Pick<Reth, "rpc">, hash: string): Promise<Tr
   } catch (e) {
     throw new RethError(`trace_transaction: ${(e as Error).message}`);
   }
-  // A frame transaction's frames run below an empty parent (from 0x0): no signed transaction comes from 0x0, so that entry is left out.
-  const kept = parsed.filter((f) => !(f.traceAddress.length === 0 && f.from === zeroAddress));
+  // The empty root of a frame transaction's trace is no call, so that entry is left out.
+  const kept = parsed.filter((f) => !isEmptyRoot(f));
   return {
     frames: kept.slice(0, MAX_FRAMES).map((f) => ({
       traceAddress: f.traceAddress, type: f.type, callType: f.callType, from: f.from, to: f.to, value: f.value.toString(), gas: f.gas, gasUsed: f.gasUsed, input: f.input, error: f.error, created: f.created?.address ?? null,
