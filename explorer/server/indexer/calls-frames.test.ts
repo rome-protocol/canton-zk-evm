@@ -1,7 +1,7 @@
 /** The internal calls of a frame transaction follow each frame's own result (and its atomic batch), not the receipt's single status. */
 import { describe, expect, it } from "vitest";
 import { voidedFrames } from "../../src/pages/txFrames.ts";
-import { COUNTER, SINK, WB, WB_STATUSES, asRead, entry, facts, made, root, wbEntries, wbFrames } from "../../test/frame-results.ts";
+import { COUNTER, REVERTER, SENDER, SINK, WB, WB_STATUSES, asRead, entry, facts, made, root, wbEntries, wbFrames } from "../../test/frame-results.ts";
 import { deriveFrames, PARENT_FAILED } from "./calls.ts";
 
 /** The trace as the indexer reads it from the node: the empty root, then the frames' entries. */
@@ -73,5 +73,56 @@ describe("the internal calls of a frame transaction", () => {
     const calls = [root(), entry([0], { value: "1" }), entry([1], { value: "2", error: "Reverted" }), entry([1, 0], { value: "3" })].map(asRead);
     expect(errors(deriveFrames(0, false, calls))).toEqual([["0", PARENT_FAILED], ["1", "Reverted"], ["1.0", PARENT_FAILED]]);
     expect(errors(deriveFrames(0, true, calls))).toEqual([["0", null], ["1", "Reverted"], ["1.0", PARENT_FAILED]]);
+  });
+
+  describe("the match of a child of the root to its frame: each case has an atomic batch that a later failure undid, and drops out if only its own filter is removed", () => {
+    const X = "0x" + "11".repeat(20), Y = "0x" + "12".repeat(20), C = "0x" + "13".repeat(20), PRECOMPILE = "0x" + "0".repeat(39) + "1", ATOMIC = 4;
+    /** A frame as the rule reads it: [mode, flags, target (null is the sender), value]. */
+    type F = [number, number, string | null, number];
+    const rule = (frames: F[], statuses: number[], entries: ReturnType<typeof entry>[]) =>
+      voidedFrames(entries, false, { sender: SENDER, frames: frames.map(([mode, flags, target, value]) => ({ mode, flags, target, value: String(value) })), statuses });
+    const to = (path: number[], target: string, over: Partial<ReturnType<typeof entry>> = {}) => entry(path, { to: target, ...over });
+    const revert = (path: number[]) => to(path, REVERTER, { error: "Reverted" });
+    const LAST_FAILS: F = [2, 0, REVERTER, 0];
+
+    it("status: a frame that was skipped is not the one a later frame's child belongs to", () => {
+      const frames: F[] = [[2, 0, X, 0], [2, 0, X, 0], [2, ATOMIC, Y, 0], LAST_FAILS];
+      expect(rule(frames, [2, 1, 1, 0], [to([0], X), to([1], Y), revert([2])])).toEqual([false, true, true]);
+    });
+
+    it("call type: a default-code VERIFY frame, which leaves no entry, is not the frame of a plain call", () => {
+      const frames: F[] = [[1, 0, null, 0], [0, ATOMIC, null, 0], LAST_FAILS];
+      expect(rule(frames, [1, 1, 0], [to([0], SENDER), revert([1])])).toEqual([true, true]);
+    });
+
+    it("value: a call with a value is not the frame of a value-0 call to a precompile, which leaves no entry", () => {
+      const frames: F[] = [[2, 0, PRECOMPILE, 0], [2, ATOMIC, PRECOMPILE, 1], LAST_FAILS];
+      expect(rule(frames, [1, 1, 0], [to([0], PRECOMPILE, { value: "1" }), revert([1])])).toEqual([true, true]);
+    });
+
+    it("target: a call to one account is not the frame of a value-0 call to a precompile, which leaves no entry", () => {
+      const frames: F[] = [[2, 0, PRECOMPILE, 0], [2, ATOMIC, X, 0], LAST_FAILS];
+      expect(rule(frames, [1, 1, 0], [to([0], X), revert([1])])).toEqual([true, true]);
+    });
+
+    it("cursor: of two identical frames the second child takes the second, the one that was undone", () => {
+      const frames: F[] = [[2, 0, X, 1], [2, ATOMIC, X, 1], LAST_FAILS];
+      expect(rule(frames, [1, 1, 0], [to([0], X, { value: "1" }), to([1], X, { value: "1" }), revert([2])])).toEqual([false, true, true]);
+    });
+
+    it("child with an error: it takes no frame, so the next child takes the frame after the one that reverted", () => {
+      const frames: F[] = [[2, 0, X, 1], [2, ATOMIC, X, 1], LAST_FAILS];
+      expect(rule(frames, [0, 1, 0], [to([0], X, { value: "1", error: "Reverted" }), to([1], X, { value: "1" }), revert([2])])).toEqual([true, true, true]);
+    });
+
+    it("depth: only a child of the root takes a frame, not a call inside a frame", () => {
+      const frames: F[] = [[2, 0, null, 0], [2, ATOMIC, X, 1], LAST_FAILS];
+      expect(rule(frames, [1, 1, 0], [to([0], SENDER), to([0, 0], X, { value: "1" }), to([1], X, { value: "1" }), revert([2])])).toEqual([false, false, true, true]);
+    });
+
+    it("proof: a proof frame leaves no entry, so it is not the frame of a default frame's call to the same contract", () => {
+      const frames: F[] = [[3, 0, C, 0], [1, 0, null, 0], [0, ATOMIC, C, 0], LAST_FAILS];
+      expect(rule(frames, [1, 1, 1, 0], [to([0], C), revert([1])])).toEqual([true, true]);
+    });
   });
 });
