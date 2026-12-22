@@ -1,7 +1,7 @@
 /** The internal calls of a frame transaction follow each frame's own result (and its atomic batch), not the receipt's single status. */
 import { describe, expect, it } from "vitest";
 import { voidedFrames } from "../../src/pages/txFrames.ts";
-import { COUNTER, REVERTER, SENDER, SINK, WB, WB_STATUSES, asRead, entry, facts, made, root, wbEntries, wbFrames } from "../../test/frame-results.ts";
+import { COUNTER, ENTRY_POINT, REVERTER, SENDER, SINK, WB, WB_STATUSES, asRead, entry, facts, made, root, wbEntries, wbFrames } from "../../test/frame-results.ts";
 import { deriveFrames, PARENT_FAILED } from "./calls.ts";
 
 /** The trace as the indexer reads it from the node: the empty root, then the frames' entries. */
@@ -86,13 +86,8 @@ describe("the internal calls of a frame transaction", () => {
     const LAST_FAILS: F = [2, 0, REVERTER, 0];
 
     it("status: a frame that was skipped is not the one a later frame's child belongs to", () => {
-      const frames: F[] = [[2, 0, X, 0], [2, 0, X, 0], [2, ATOMIC, Y, 0], LAST_FAILS];
-      expect(rule(frames, [2, 1, 1, 0], [to([0], X), to([1], Y), revert([2])])).toEqual([false, true, true]);
-    });
-
-    it("call type: a default-code VERIFY frame, which leaves no entry, is not the frame of a plain call", () => {
-      const frames: F[] = [[1, 0, null, 0], [0, ATOMIC, null, 0], LAST_FAILS];
-      expect(rule(frames, [1, 1, 0], [to([0], SENDER), revert([1])])).toEqual([true, true]);
+      const frames: F[] = [[1, 3, null, 0], [2, ATOMIC, REVERTER, 0], [2, 0, X, 0], [2, 0, X, 0]];
+      expect(rule(frames, [1, 0, 2, 1], [to([0], SENDER, { callType: "staticcall", from: ENTRY_POINT }), revert([1]), to([2], X)])).toEqual([false, true, false]);
     });
 
     it("value: a call with a value is not the frame of a value-0 call to a precompile, which leaves no entry", () => {
@@ -121,8 +116,8 @@ describe("the internal calls of a frame transaction", () => {
     });
 
     it("proof: a proof frame leaves no entry, so it is not the frame of a default frame's call to the same contract", () => {
-      const frames: F[] = [[3, 0, C, 0], [1, 0, null, 0], [0, ATOMIC, C, 0], LAST_FAILS];
-      expect(rule(frames, [1, 1, 1, 0], [to([0], C), revert([1])])).toEqual([true, true]);
+      const frames: F[] = [[3, 0, C, 0], [0, ATOMIC, C, 0], [0, 0, REVERTER, 0], [1, 3, null, 0]];
+      expect(rule(frames, [1, 1, 0, 1], [to([0], C, { from: ENTRY_POINT }), revert([1]), to([2], SENDER, { callType: "staticcall", from: ENTRY_POINT })])).toEqual([true, true, false]);
     });
   });
 });
