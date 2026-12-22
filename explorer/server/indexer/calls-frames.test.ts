@@ -69,6 +69,19 @@ describe("the internal calls of a frame transaction", () => {
     expect(voidedFrames(strange, true, WB())).toEqual([false, false, true, false, false]);
   });
 
+  it("reads a trace whose root is a frame, not the empty root, as before: the root's children are that frame's own calls, never matched to the transaction's frames", () => {
+    const X = "0x" + "11".repeat(20);
+    // A batch of a frame that sends 5 to X and one that reverts, then the last frame, which itself sends 5 to X and 2 to SINK.
+    const frames = [wbFrames()[1]!, { ...wbFrames()[2]!, target: X, value: 5n }, wbFrames()[3]!, wbFrames()[4]!];
+    const oneFrame = [entry([], { from: SENDER, to: COUNTER }), entry([0], { from: COUNTER, to: X, value: "5" }), entry([1], { from: COUNTER, to: SINK, value: "2" })].map(asRead);
+    const undone = facts(frames, [1, 1, 0, 1], [1]);
+    expect(deriveFrames(0, false, oneFrame, undone)).toEqual(deriveFrames(0, false, oneFrame));
+    expect(errors(deriveFrames(0, false, oneFrame, undone))).toEqual([["0", PARENT_FAILED], ["1", PARENT_FAILED]]);
+    const worked = facts(frames, [1, 1, 1, 1], [1]);
+    expect(deriveFrames(0, true, oneFrame, worked)).toEqual(deriveFrames(0, true, oneFrame));
+    expect(errors(deriveFrames(0, true, oneFrame, worked))).toEqual([["0", null], ["1", null]]);
+  });
+
   it("leaves every other transaction as it was: a failed one has all its calls undone, a successful one only what is under a failed call", () => {
     const calls = [root(), entry([0], { value: "1" }), entry([1], { value: "2", error: "Reverted" }), entry([1, 0], { value: "3" })].map(asRead);
     expect(errors(deriveFrames(0, false, calls))).toEqual([["0", PARENT_FAILED], ["1", "Reverted"], ["1.0", PARENT_FAILED]]);
