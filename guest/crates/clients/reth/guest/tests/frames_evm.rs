@@ -107,3 +107,19 @@ fn the_receipt_payload_is_the_core_crates_bytes() {
     let _ = FrameEntry { status: 1, gas_used: 0, log_count: 0 };
     let _ = Mode::Proof;
 }
+
+/// `slot 0 = slot 0 + 1`, then `CALL(gas, ADDRESS, 0, 0, 0, 0, 0)` with all the gas, then `STOP`: it calls itself until its gas runs out.
+const RECURSE: [u8; 23] = [0x60, 0x00, 0x54, 0x60, 0x01, 0x01, 0x60, 0x00, 0x55, 0x60, 0x00, 0x60, 0x00, 0x60, 0x00, 0x60, 0x00, 0x60, 0x00, 0x30, 0x5a, 0xf1, 0x00];
+
+#[test]
+fn a_frame_that_recurses_until_its_gas_runs_out_ends_at_the_same_depth() {
+    let (mut chain, pq) = world(Level::L65);
+    chain.account(addr(0x62), 1, 0, &RECURSE);
+    let mut tx = Tx::new(addr(SENDER), chain.nonce(addr(SENDER)), vec![proof_frame(Level::L65), F::verify(), F::call(addr(0x62), 10_000_000)]);
+    sign(&mut tx, &pq, 0);
+    let out = chain.run(&tx).expect("valid");
+    // The same constants in node/tests/frames_exec.rs.
+    assert_eq!(chain.storage(addr(0x62), 0), U256::from(386u64), "the levels the frame reached");
+    let frames: Vec<(u8, u64)> = out.receipt.frames.iter().map(|f| (f.status, f.gas_used)).collect();
+    assert_eq!(frames[2], (1, 154_345));
+}

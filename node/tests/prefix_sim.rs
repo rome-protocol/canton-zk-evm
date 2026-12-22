@@ -16,7 +16,7 @@ use evm2::{
 use ostia_frames::Mode;
 use ostia_node::{
     exec::{
-        validate::{simulate_prefix, PrefixPlan, SimError, TraceRules, TraceViolation},
+        validate::{simulate_prefix, PrefixPlan, SimError, TraceRules, TraceViolation, ValidationRule},
         OstiaEnvelope,
     },
     node::frame_pool::recognize_prefix,
@@ -67,6 +67,16 @@ fn send() -> Vec<u8> {
     encode(&[verify(), call(APP, 100_000)], nz(1))
 }
 
+/// The refusal when the VERIFY frame fails: the text is the name of the core crate's rule.
+fn verify_failed() -> Result<(), SimError> {
+    Err(SimError::Prefix(format!("{:?}", ostia_frames::Error::VerifyFailed)))
+}
+
+/// The refusal when the prefix ends without approving the payer.
+fn does_not_approve() -> Result<(), SimError> {
+    Err(SimError::Prefix(ValidationRule::PrefixDoesNotApprove.to_string()))
+}
+
 fn violation(result: Result<(), SimError>) -> TraceViolation {
     match result {
         Err(SimError::Trace(v)) => v,
@@ -95,7 +105,7 @@ fn a_prefix_whose_verify_frame_reverts_or_never_approves_is_refused() {
     assert!(matches!(simulate(&world(reverts, &[]), send()), Err(SimError::Prefix(text)) if text.contains("VerifyFailed")));
     // STOP: succeeds without APPROVE.
     let stops = code_account(&[0x00], BALANCE, nz(1));
-    assert!(matches!(simulate(&world(stops, &[]), send()), Err(SimError::Prefix(_))));
+    assert_eq!(simulate(&world(stops, &[]), send()), does_not_approve());
 }
 
 #[test]
@@ -114,7 +124,7 @@ fn a_sender_with_no_code_and_no_deploy_frame_cannot_approve() {
     assert!(matches!(simulate(&accounts, raw.clone()), Err(SimError::Trace(TraceViolation::WriteOutsideDeploy(0x55)))));
     // With a deploy frame that writes nothing, the sender's VERIFY frame still has no code to approve.
     let accounts = world(approver(&[]), &[(sponsor, approver(&[])), (fresh, eoa(0)), (APP, code_account(&[0x00], 0, nz(1)))]);
-    assert!(matches!(simulate(&accounts, raw), Err(SimError::Prefix(_))), "the sender has no code, so its VERIFY frame cannot approve");
+    assert_eq!(simulate(&accounts, raw), verify_failed(), "the sender has no code, so its VERIFY frame cannot approve");
 }
 
 #[test]
@@ -184,7 +194,7 @@ fn ar32_gas_before_a_call_and_timestamp_in_the_expiry_frame_are_the_exceptions()
     let accounts = world(approver(&[]), &[expiry_account]);
     assert_eq!(simulate(&accounts, with_expiry(T + 100)), Ok(()));
     assert_eq!(simulate(&accounts, with_expiry(T)), Ok(()), "a deadline at the block time has not passed");
-    assert!(matches!(simulate(&accounts, with_expiry(T - 1)), Err(SimError::Prefix(_))), "the expiry frame reverts after its deadline");
+    assert_eq!(simulate(&accounts, with_expiry(T - 1)), verify_failed(), "the expiry frame reverts after its deadline");
 }
 
 // ---- storage and state (AR32) ----
@@ -299,7 +309,7 @@ fn ar32_deploy_installs_no_code() {
     // A factory that does nothing: the sender stays without code, and its VERIFY frame cannot approve.
     let nothing = code_account(&[0x00], 0, nz(1));
     let accounts = world(eoa(0), &[(FACTORY, nothing), (sender, eoa(u128::from(BALANCE)))]);
-    assert!(matches!(simulate(&accounts, deploy_send(sender)), Err(SimError::Prefix(_))));
+    assert_eq!(simulate(&accounts, deploy_send(sender)), verify_failed());
 }
 
 #[test]
@@ -481,7 +491,7 @@ fn refused_with_nothing_run_after(accounts: &[(Address, AccountInfo)], raw: Vec<
     let (approved, rules) = traced(accounts, raw.clone());
     assert!(!approved, "the prefix does not approve");
     assert_eq!(rules.violation, None, "a frame after the prefix ran");
-    assert!(matches!(simulate(accounts, raw), Err(SimError::Prefix(_))));
+    assert_eq!(simulate(accounts, raw), does_not_approve());
 }
 
 #[test]

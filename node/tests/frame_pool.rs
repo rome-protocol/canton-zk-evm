@@ -10,11 +10,11 @@ use common::*;
 use ostia_frames::Mode;
 use ostia_node::{
     node::frame_pool::{
-        admit, check_fee_policy, check_stateless, recognize_prefix, replacement_underpriced, revalidate, AccountView, AdmitError, Env, FeePolicy, Head, Sweep, Pending, PrefixRule,
-        Refusal, Revalidation, Shape, SimFailure, Simulator, StateView, Tracked, Tracking, MAX_VERIFY_GAS,
+        admit, check_claims, check_fee_policy, check_shape, precheck, recognize_prefix, replacement_underpriced, revalidate, AccountView, AdmitError, Env, FeePolicy, Head, Sweep, Pending, PrefixRule,
+        Refusal, Revalidation, Simulator, StateView, Tracked, Tracking, MAX_VERIFY_GAS,
     },
-    node::validator::FrameBook,
-    exec::validate::PrefixReport,
+    node::validator::{FrameBook, Verdicts},
+    exec::validate::{PrefixReport, SimError},
     ChainSettings, FrameTransaction,
 };
 use std::{cell::Cell, collections::HashMap};
@@ -30,7 +30,7 @@ fn settings() -> ChainSettings {
 }
 
 fn head() -> Head {
-    Head { number: NUMBER, hash: alloy_primitives::B256::repeat_byte(0xab), timestamp: NOW, base_fee: BASE_FEE, gas_limit: 30_000_000 }
+    Head { number: NUMBER, timestamp: NOW, base_fee: BASE_FEE, gas_limit: 30_000_000 }
 }
 
 fn parse(raw: Vec<u8>) -> FrameTransaction {
@@ -42,8 +42,15 @@ fn plain(frames: Vec<F>) -> FrameTransaction {
     parse(encode(&frames, nz(1)))
 }
 
+/// The checks that read no state: the shape, then the proof frames' claims.
+fn check_stateless(tx: &FrameTransaction, settings: &ChainSettings, chain_id: u64, timestamp: u64) -> Result<ostia_node::node::frame_pool::Prefix, Refusal> {
+    let (rules, _, prefix) = check_shape(tx, settings, chain_id, timestamp)?;
+    check_claims(tx, &rules)?;
+    Ok(prefix)
+}
+
 fn pure(tx: &FrameTransaction) -> Result<ostia_node::node::frame_pool::Prefix, Refusal> {
-    check_stateless(tx, &settings(), CHAIN_ID, NOW).map(|(_, prefix)| prefix)
+    check_stateless(tx, &settings(), CHAIN_ID, NOW)
 }
 
 fn prefix_rule(tx: &FrameTransaction) -> PrefixRule {
@@ -75,7 +82,7 @@ fn expiry(deadline: u64) -> F {
 fn a_self_verify_prefix_is_recognized_and_the_sender_pays() {
     let tx = plain(vec![self_verify(), call(APP, 100_000)]);
     let prefix = pure(&tx).unwrap();
-    assert_eq!(prefix.shape, Shape::SelfVerify);
+    assert_eq!(prefix.deploy_frame, None);
     assert_eq!(prefix.payer, SENDER);
     assert_eq!(prefix.len, 1);
     assert_eq!(prefix.verify_gas, 40_000);
@@ -86,7 +93,7 @@ fn a_self_verify_prefix_is_recognized_and_the_sender_pays() {
 fn a_deploy_then_self_verify_prefix_is_recognized() {
     let tx = plain(vec![deploy(), self_verify(), call(APP, 100_000)]);
     let prefix = pure(&tx).unwrap();
-    assert_eq!(prefix.shape, Shape::DeploySelfVerify);
+    assert_eq!(prefix.deploy_frame, Some(0));
     assert_eq!((prefix.payer, prefix.len, prefix.verify_gas), (SENDER, 2, 140_000));
 }
 
@@ -94,7 +101,7 @@ fn a_deploy_then_self_verify_prefix_is_recognized() {
 fn an_only_verify_then_pay_prefix_is_paid_by_the_pay_frames_target() {
     let tx = plain(vec![only_verify(), pay(Some(SPONSOR)), call(APP, 100_000)]);
     let prefix = pure(&tx).unwrap();
-    assert_eq!(prefix.shape, Shape::OnlyVerifyPay);
+    assert_eq!(prefix.deploy_frame, None);
     assert_eq!((prefix.payer, prefix.len, prefix.verify_gas), (SPONSOR, 2, 70_000));
     // A pay frame with no target is the sender.
     let tx = plain(vec![only_verify(), pay(None), call(APP, 100_000)]);
@@ -105,7 +112,7 @@ fn an_only_verify_then_pay_prefix_is_paid_by_the_pay_frames_target() {
 fn a_deploy_then_only_verify_then_pay_prefix_is_recognized() {
     let tx = plain(vec![deploy(), only_verify(), pay(Some(SPONSOR)), call(APP, 100_000)]);
     let prefix = pure(&tx).unwrap();
-    assert_eq!(prefix.shape, Shape::DeployOnlyVerifyPay);
+    assert_eq!(prefix.deploy_frame, Some(0));
     assert_eq!((prefix.payer, prefix.len), (SPONSOR, 3));
 }
 
@@ -114,7 +121,7 @@ fn proof_frames_and_the_expiry_frame_are_skipped_when_the_prefix_is_matched_and_
     let key = key65(1);
     let tx = parse(signed(&key, vec![expiry(NOW + 100), self_verify(), call(APP, 100_000)], nz(1)));
     let prefix = pure(&tx).unwrap();
-    assert_eq!(prefix.shape, Shape::SelfVerify);
+    assert_eq!(prefix.deploy_frame, None);
     assert_eq!(prefix.expiry, Some(NOW + 100));
     assert_eq!(prefix.len, 3, "the proof, the expiry and the VERIFY frame");
     assert_eq!(prefix.verify_gas, key.limit() + 10_000 + 40_000, "proof frames count against MAX_VERIFY_GAS");
@@ -313,7 +320,7 @@ fn world() -> World {
 
 /// A simulator that gives the answer it holds and counts its runs.
 struct Sim {
-    answer: Result<PrefixReport, SimFailure>,
+    answer: Result<PrefixReport, SimError>,
     runs: Cell<usize>,
 }
 
@@ -325,13 +332,13 @@ impl Sim {
     fn reading(slots: &[u64]) -> Self {
         Self { answer: Ok(PrefixReport { storage_reads: slots.iter().map(|s| U256::from(*s)).collect() }), runs: Cell::new(0) }
     }
-    fn refuses(refusal: Refusal) -> Self {
-        Self { answer: Err(SimFailure::Refused(refusal)), runs: Cell::new(0) }
+    fn refuses(error: SimError) -> Self {
+        Self { answer: Err(error), runs: Cell::new(0) }
     }
 }
 
 impl Simulator for Sim {
-    fn simulate(&self, _tx: &FrameTransaction, _prefix: &ostia_node::node::frame_pool::Prefix) -> Result<PrefixReport, SimFailure> {
+    fn simulate(&self, _tx: &FrameTransaction, _prefix: &ostia_node::node::frame_pool::Prefix) -> Result<PrefixReport, SimError> {
         self.runs.set(self.runs.get() + 1);
         self.answer.clone()
     }
@@ -340,7 +347,7 @@ impl Simulator for Sim {
 fn env<'a>(w: &'a World, sim: &'a Sim, pending: &'a [Pending]) -> Env<'a, World, Sim> {
     // The settings live as long as the program: a leaked copy keeps the helper's signature small.
     let settings: &'static ChainSettings = Box::leak(Box::new(settings()));
-    Env { head: head(), settings, chain_id: CHAIN_ID, max_size: MAX_SIZE, price_bump: 10, policy: FeePolicy::default(), local: true, state: w, sim, pending }
+    Env { head: head(), settings, chain_id: CHAIN_ID, max_size: MAX_SIZE, price_bump: 10, policy: FeePolicy::default(), local: true, state: w, sim, pending, changed: None, verdicts: None }
 }
 
 fn admit_in(tx: &FrameTransaction, w: &World) -> Result<ostia_node::node::frame_pool::Admission, AdmitError<&'static str>> {
@@ -364,10 +371,10 @@ fn a_transaction_that_passes_everything_is_admitted_with_what_the_pool_keeps() {
     let w = world();
     let admission = admit_in(&tx, &w).expect("admitted");
     assert_eq!(admission.prefix.payer, SENDER);
-    assert_eq!(admission.sender_nonce, 1);
-    assert_eq!(admission.sender_code_hash, Some(alloy_primitives::B256::repeat_byte(9)));
-    assert_eq!(admission.payer_balance, U256::from(10u128.pow(18)));
-    assert_eq!(admission.sender_balance, U256::from(10u128.pow(18)));
+    assert_eq!(admission.deps.sender.nonce, 1);
+    assert_eq!(admission.deps.sender.code_hash, Some(alloy_primitives::B256::repeat_byte(9)));
+    assert_eq!(admission.deps.payer.balance, U256::from(10u128.pow(18)));
+    assert_eq!(admission.deps.sender.balance, U256::from(10u128.pow(18)));
     assert_eq!(admission.anchors.execution_reservation, tx.anchors(&ostia_frames::rules_at(settings().frames.as_ref(), settings().mldsa.map(|m| m.at(NOW)).as_ref(), NOW).unwrap()).unwrap().execution_reservation);
 }
 
@@ -411,8 +418,8 @@ fn a_sponsor_without_code_is_refused_and_a_sponsor_with_code_is_the_payer() {
     w.accounts.insert(SPONSOR, contract(nz(1), 10u128.pow(18)));
     let admission = admit_in(&tx, &w).expect("a sponsor with code");
     assert_eq!(admission.prefix.payer, SPONSOR);
-    assert_eq!(admission.payer_balance, U256::from(10u128.pow(18)));
-    assert_eq!(admission.sender_balance, U256::from(10u128.pow(18)), "the sender's own balance is kept too: the pool compares a sender's balance with the sender's cost");
+    assert_eq!(admission.deps.payer.balance, U256::from(10u128.pow(18)));
+    assert_eq!(admission.deps.sender.balance, U256::from(10u128.pow(18)), "the sender's own balance is kept too: the pool compares a sender's balance with the sender's cost");
 }
 
 #[test]
@@ -471,7 +478,8 @@ fn an_expiry_frame_needs_code_at_the_expiry_verifier_and_a_deadline_not_passed()
 fn recognize_prefix_reads_the_decoded_transaction() {
     let tx = plain(vec![self_verify(), call(APP, 100_000)]);
     let prefix = tx.with_fields(|fields| recognize_prefix(fields)).unwrap();
-    assert_eq!(prefix.shape, Shape::SelfVerify);
+    assert_eq!(prefix.deploy_frame, None);
+    assert_eq!((prefix.payer, prefix.len), (SENDER, 1));
 }
 
 // ---- the simulation of the validation prefix (AR32, AR35) ----
@@ -480,7 +488,7 @@ fn recognize_prefix_reads_the_decoded_transaction() {
 fn the_prefix_is_simulated_after_the_state_checks_and_a_refusal_of_it_is_the_pools() {
     let tx = plain(vec![self_verify(), call(APP, 100_000)]);
     let w = world();
-    let sim = Sim::refuses(Refusal::PrefixFails("VerifyFailed".into()));
+    let sim = Sim::refuses(SimError::Prefix("VerifyFailed".into()));
     assert_eq!(refused(admit(&tx, &env(&w, &sim, &[]))), Refusal::PrefixFails("VerifyFailed".into()));
     assert_eq!(sim.runs.get(), 1);
     // A transaction the cheaper checks refuse never reaches the simulation.
@@ -490,7 +498,7 @@ fn the_prefix_is_simulated_after_the_state_checks_and_a_refusal_of_it_is_the_poo
     assert!(matches!(refused(admit(&tx, &env(&poor, &sim, &[]))), Refusal::PayerBalance { .. }));
     assert_eq!(sim.runs.get(), 0);
     // A simulation that could not run is an error of the pool, not a refusal of the transaction.
-    let sim = Sim { answer: Err(SimFailure::Internal("no state".into())), runs: Cell::new(0) };
+    let sim = Sim { answer: Err(SimError::Internal("no state".into())), runs: Cell::new(0) };
     assert!(matches!(admit(&tx, &env(&w, &sim, &[])), Err(AdmitError::Simulation(text)) if text == "no state"));
 }
 
@@ -900,14 +908,11 @@ fn a_nonce_that_moved_removes_the_transaction() {
 }
 
 #[test]
-fn a_full_sweep_a_rule_set_change_and_a_missed_pass_check_the_transaction_again() {
+fn a_rule_set_change_and_a_missed_pass_check_the_transaction_again() {
     let tx = signed_tx(vec![self_verify(), call(APP, 100_000)]);
     let w = world();
     let sim = Sim::approves();
     let admission = admit(&tx, &env(&w, &sim, &[])).expect("admitted");
-    // A reorganization or a gap: every transaction is checked again; its claims already hold under this rule set.
-    let report = revalidate(std::slice::from_ref(&tx), &mut tracked_of(&tx, &admission), Sweep { full: true, previous: Some(NUMBER) }, &next_head(&w, &sim));
-    assert_eq!((report.rechecked, report.claim_checks), (1, 0));
     // A different rule set in force: checked again, and its claims verified again.
     let mut tracking = Tracking::default();
     tracking.insert(tx.tx_hash(), Tracked { rule_rev: 99, ..Tracked::of(&admission, NUMBER) });
@@ -925,21 +930,22 @@ fn a_full_sweep_a_rule_set_change_and_a_missed_pass_check_the_transaction_again(
 }
 
 #[test]
-fn the_expiry_index_drops_a_passed_deadline_without_reading_the_state() {
+fn a_passed_deadline_is_dropped_without_reading_the_state() {
     let tx = plain(vec![expiry(NOW + 5), self_verify(), call(APP, 100_000)]);
     let mut w = world();
     w.accounts.insert(Address::new(ostia_frames::EXPIRY_VERIFIER), contract(nz(1), 0));
     let sim = Sim::approves();
     let admission = admit(&tx, &env(&w, &sim, &[])).expect("admitted");
     let mut tracking = tracked_of(&tx, &admission);
-    assert!(tracking.expired(NOW + 5).is_empty(), "a deadline at the time has not passed");
-    assert_eq!(tracking.expired(NOW + 6), vec![(tx.tx_hash(), NOW + 5)]);
+    let boundary = Env { head: Head { timestamp: NOW + 5, number: NUMBER + 1, ..head() }, ..env(&w, &sim, &[]) };
+    let report = revalidate(std::slice::from_ref(&tx), &mut tracking, AFTER_LAST_SWEEP, &boundary);
+    assert!(report.removed.is_empty(), "a deadline at the time has not passed");
     let broken = World { fail: true, ..world() };
     let later = Env { head: Head { timestamp: NOW + 6, number: NUMBER + 1, ..head() }, ..env(&broken, &sim, &[]) };
     let report = revalidate(std::slice::from_ref(&tx), &mut tracking, AFTER_LAST_SWEEP, &later);
     assert_eq!(report.removed, vec![(0, Refusal::Expired { deadline: NOW + 5, now: NOW + 6 })]);
     assert_eq!(broken.reads.get(), 0, "no state was read");
-    assert!(tracking.is_empty() && tracking.expired(NOW + 6).is_empty(), "and the index forgot it");
+    assert!(tracking.get(&tx.tx_hash()).is_none(), "and the pool forgot it");
 }
 
 #[test]
@@ -970,8 +976,6 @@ fn a_rise_of_the_base_fee_keeps_the_transaction() {
     assert!(report.removed.is_empty() && report.rechecked == 1, "{report:?}");
     let report = revalidate(std::slice::from_ref(&tx), &mut tracked_of(&tx, &admission), AFTER_LAST_SWEEP, &high(NUMBER + 1));
     assert!(report.removed.is_empty(), "{report:?}");
-    let report = revalidate(std::slice::from_ref(&tx), &mut tracked_of(&tx, &admission), Sweep { full: true, previous: Some(NUMBER) }, &high(NUMBER + 1));
-    assert!(report.removed.is_empty() && report.rechecked == 1, "a full sweep keeps it too: {report:?}");
 }
 
 // ---- what the validator counts as pending (A4) ----
@@ -1066,12 +1070,357 @@ fn a_sweep_forgets_the_transactions_the_pool_no_longer_holds() {
         let admission = admit(tx, &env(&w, &sim, &[])).unwrap();
         guard.record(Pending::of(tx, admission.prefix.payer), Tracked::of(&admission, NUMBER));
     }
-    assert_eq!(guard.tracking().len(), 2);
+    assert!(guard.tracking().get(&a.tx_hash()).is_some() && guard.tracking().get(&b.tx_hash()).is_some());
     // The pool holds only `a`; `b` was refused at insert, and its record has expired.
     drop(guard);
     book.release(&b.tx_hash());
     let mut guard = book.lock();
     guard.finish_sweep(&sealed(11, 0x11, 0x10), &[a.tx_hash()].into_iter().collect());
-    assert_eq!(guard.tracking().len(), 1);
+    assert!(guard.tracking().get(&b.tx_hash()).is_none());
     assert!(guard.tracking().get(&a.tx_hash()).is_some());
+}
+
+// ---- a gap or a reorganization compares what each transaction read (rule 1) ----
+
+#[test]
+fn a_gap_compares_dependencies_and_drops_only_the_changed() {
+    let (moved, still) = (signed_tx(vec![self_verify(), call(APP, 100_000)]), parse(encode_from(OTHER, &[self_verify(), call(APP, 100_000)], nz(1), 100_000_000_000)));
+    let mut w = world();
+    w.accounts.insert(OTHER, contract(nz(1), 10u128.pow(18)));
+    let sim = Sim::approves();
+    let mut tracking = Tracking::default();
+    for tx in [&moved, &still] {
+        let admission = admit(tx, &env(&w, &sim, &[])).expect("admitted");
+        tracking.insert(tx.tx_hash(), Tracked::of(&admission, NUMBER));
+    }
+    assert_eq!(sim.runs.get(), 2);
+    // The sender of `moved` sent a transaction in a block the sweep did not see.
+    w.accounts.insert(SENDER, contract(nz(2), 10u128.pow(18)));
+    let gap = Env { head: Head { number: NUMBER + 3, ..head() }, ..env(&w, &sim, &[]) };
+    let report = revalidate(&[moved.clone(), still.clone()], &mut tracking, Sweep { full: true, previous: Some(NUMBER) }, &gap);
+    assert_eq!(report.removed, vec![(0, Refusal::Nonce { have: 1, want: 2 })]);
+    assert_eq!((report.rechecked, report.claim_checks, sim.runs.get()), (0, 0, 2), "the other one was compared, not simulated");
+    assert_eq!(tracking.get(&still.tx_hash()).unwrap().checked, NUMBER + 3);
+}
+
+#[test]
+fn a_block_diff_selects_which_transactions_are_compared() {
+    let tx = signed_tx(vec![self_verify(), call(APP, 100_000)]);
+    let mut w = world();
+    let sim = Sim::approves();
+    let admission = admit(&tx, &env(&w, &sim, &[])).expect("admitted");
+    // The sender's nonce moved, which a compare finds.
+    w.accounts.insert(SENDER, contract(nz(2), 10u128.pow(18)));
+    let run = |changed: &[Address], sweep: Sweep, checked: u64| {
+        let changed: std::collections::HashSet<Address> = changed.iter().copied().collect();
+        let mut tracking = Tracking::default();
+        tracking.insert(tx.tx_hash(), Tracked { checked, swept: true, ..Tracked::of(&admission, NUMBER) });
+        w.reads.set(0);
+        let report = revalidate(std::slice::from_ref(&tx), &mut tracking, sweep, &Env { changed: Some(&changed), ..next_head(&w, &sim) });
+        (report.removed.len(), w.reads.get())
+    };
+    assert_eq!(run(&[OTHER], AFTER_LAST_SWEEP, NUMBER), (0, 0), "the block left the sender and the payer alone: kept, nothing read");
+    assert_eq!(run(&[SENDER], AFTER_LAST_SWEEP, NUMBER), (1, 2), "the sender is in the diff: compared, and removed");
+    assert_eq!(run(&[OTHER], Sweep { full: true, previous: Some(NUMBER) }, NUMBER), (1, 2), "a gap: the diff does not cover it");
+    assert_eq!(run(&[OTHER], AFTER_LAST_SWEEP, NUMBER + 1), (1, 2), "checked at another head than the last sweep's: compared");
+}
+
+#[test]
+fn a_record_an_admission_made_is_compared_at_the_next_sweep_whatever_the_block_diff_says() {
+    let tx = signed_tx(vec![self_verify(), call(APP, 100_000)]);
+    let mut w = world();
+    let sim = Sim::approves();
+    let admission = admit(&tx, &env(&w, &sim, &[])).expect("admitted");
+    assert!(!Tracked::of(&admission, NUMBER).swept, "an admission's record was not read by a sweep");
+    // The head the admission read is not the parent of the head the sweep runs at: the sender's nonce moved.
+    w.accounts.insert(SENDER, contract(nz(2), 10u128.pow(18)));
+    let changed: std::collections::HashSet<Address> = [OTHER].into_iter().collect();
+    let mut tracking = Tracking::default();
+    tracking.insert(tx.tx_hash(), Tracked::of(&admission, NUMBER));
+    w.reads.set(0);
+    let report = revalidate(std::slice::from_ref(&tx), &mut tracking, AFTER_LAST_SWEEP, &Env { changed: Some(&changed), ..next_head(&w, &sim) });
+    assert_eq!((report.removed.len(), w.reads.get()), (1, 2), "compared, not kept unread, though its sender and payer are outside the diff");
+    // A record a sweep read is the head's parent's: the next sweep may keep it unread.
+    w.accounts.insert(SENDER, contract(nz(1), 10u128.pow(18)));
+    tracking.insert(tx.tx_hash(), Tracked::of(&admission, NUMBER));
+    let report = revalidate(std::slice::from_ref(&tx), &mut tracking, AFTER_LAST_SWEEP, &Env { changed: Some(&changed), ..next_head(&w, &sim) });
+    assert_eq!(report.removed.len(), 0);
+    assert!(tracking.get(&tx.tx_hash()).unwrap().swept, "the sweep read it");
+    w.reads.set(0);
+    let report = revalidate(std::slice::from_ref(&tx), &mut tracking, Sweep { full: false, previous: Some(NUMBER + 1) }, &Env { changed: Some(&changed), head: Head { number: NUMBER + 2, ..head() }, ..next_head(&w, &sim) });
+    assert_eq!((report.removed.len(), w.reads.get()), (0, 0), "read by the last sweep, outside the diff: kept unread");
+}
+
+#[test]
+fn a_compare_that_could_not_read_the_state_leaves_the_record_to_be_compared_at_the_next_sweep() {
+    let tx = signed_tx(vec![self_verify(), call(APP, 100_000)]);
+    let mut w = world();
+    let sim = Sim::approves();
+    let admission = admit(&tx, &env(&w, &sim, &[])).expect("admitted");
+    let mut tracking = Tracking::default();
+    tracking.insert(tx.tx_hash(), Tracked { swept: true, ..Tracked::of(&admission, NUMBER) });
+    // The block at NUMBER + 1 changed the sender, so the sweep compares, and the state cannot be read: the transaction stays.
+    let sender_changed: std::collections::HashSet<Address> = [SENDER].into_iter().collect();
+    let broken = World { fail: true, ..world() };
+    let report = revalidate(std::slice::from_ref(&tx), &mut tracking, AFTER_LAST_SWEEP, &Env { changed: Some(&sender_changed), ..next_head(&broken, &sim) });
+    assert_eq!((report.removed.len(), report.rechecked), (0, 0));
+    assert!(!tracking.get(&tx.tx_hash()).unwrap().swept, "the compare did not run, so nothing was read at that head");
+    // The sender's nonce moved. The block at NUMBER + 2 left the sender and the payer alone, but the record was not confirmed at NUMBER + 1: it is compared.
+    w.accounts.insert(SENDER, contract(nz(2), 10u128.pow(18)));
+    let other: std::collections::HashSet<Address> = [OTHER].into_iter().collect();
+    let later = Env { head: Head { number: NUMBER + 2, ..head() }, changed: Some(&other), ..next_head(&w, &sim) };
+    let report = revalidate(std::slice::from_ref(&tx), &mut tracking, Sweep { full: false, previous: Some(NUMBER + 1) }, &later);
+    assert_eq!(report.removed, vec![(0, Refusal::Nonce { have: 1, want: 2 })]);
+}
+
+#[test]
+fn a_transaction_a_sweep_admitted_again_is_kept_unread_by_the_next_sweep_when_the_block_diff_leaves_it_alone() {
+    let tx = signed_tx(vec![self_verify(), call(APP, 100_000)]);
+    let mut w = world();
+    let sim = Sim::approves();
+    let admission = admit(&tx, &env(&w, &sim, &[])).expect("admitted");
+    let mut tracking = tracked_of(&tx, &admission);
+    // The sender's balance fell: the sweep at NUMBER + 1 admits the transaction again.
+    w.accounts.insert(SENDER, contract(nz(1), 10u128.pow(18) - 1));
+    let report = revalidate(std::slice::from_ref(&tx), &mut tracking, AFTER_LAST_SWEEP, &next_head(&w, &sim));
+    assert_eq!((report.removed.len(), report.rechecked), (0, 1));
+    assert!(tracking.get(&tx.tx_hash()).unwrap().swept, "the sweep read it");
+    // The block at NUMBER + 2 left the sender and the payer alone: the transaction is kept with no state read, though its nonce has moved since.
+    w.accounts.insert(SENDER, contract(nz(2), 10u128.pow(18) - 1));
+    let other: std::collections::HashSet<Address> = [OTHER].into_iter().collect();
+    w.reads.set(0);
+    let later = Env { head: Head { number: NUMBER + 2, ..head() }, changed: Some(&other), ..next_head(&w, &sim) };
+    let report = revalidate(std::slice::from_ref(&tx), &mut tracking, Sweep { full: false, previous: Some(NUMBER + 1) }, &later);
+    assert_eq!((report.removed.len(), w.reads.get()), (0, 0));
+}
+
+#[test]
+fn a_block_diff_with_only_the_sponsor_in_it_compares_a_sponsored_transaction() {
+    let mut w = world();
+    w.accounts.insert(SPONSOR, contract(nz(1), 10u128.pow(18)));
+    let sim = Sim::approves();
+    let tx = sponsored_send(SENDER, nz(1));
+    let admission = admit(&tx, &env(&w, &sim, &[])).expect("admitted");
+    assert_eq!(admission.prefix.payer, SPONSOR);
+    // The sponsor lost its code, which a compare finds.
+    w.accounts.insert(SPONSOR, AccountView { nonce: 1, balance: U256::from(10u128.pow(18)), has_code: false, code_hash: None });
+    let run = |changed: &[Address]| {
+        let changed: std::collections::HashSet<Address> = changed.iter().copied().collect();
+        let mut tracking = Tracking::default();
+        tracking.insert(tx.tx_hash(), Tracked { swept: true, ..Tracked::of(&admission, NUMBER) });
+        w.reads.set(0);
+        let report = revalidate(std::slice::from_ref(&tx), &mut tracking, AFTER_LAST_SWEEP, &Env { changed: Some(&changed), ..next_head(&w, &sim) });
+        (report.removed.len(), w.reads.get() > 0)
+    };
+    assert_eq!(run(&[OTHER]), (0, false), "the block left the sender and the sponsor alone: kept, nothing read");
+    assert_eq!(run(&[SPONSOR]), (1, true), "only the sponsor is in the diff: compared, and removed");
+}
+
+// ---- a sweep applies at the head it ran at (rule 3) ----
+
+/// A transaction admitted and recorded in `book`, and a tracking that holds it with its `checked` moved on.
+fn recorded(book: &FrameBook, w: &World) -> (FrameTransaction, Tracking) {
+    let tx = signed_tx(vec![self_verify(), call(APP, 100_000)]);
+    let admission = admit(&tx, &env(w, &Sim::approves(), &[])).expect("admitted");
+    book.lock().record(Pending::of(&tx, admission.prefix.payer), Tracked::of(&admission, NUMBER));
+    let mut swept = Tracking::default();
+    swept.insert(tx.tx_hash(), Tracked { checked: NUMBER + 1, ..Tracked::of(&admission, NUMBER) });
+    (tx, swept)
+}
+
+#[test]
+fn a_sweep_result_at_another_head_is_dropped() {
+    let book = FrameBook::default();
+    let (tx, swept) = recorded(&book, &world());
+    let hash = tx.tx_hash();
+    let head = sealed(NUMBER + 1, 0x11, 0x10);
+    let mut guard = book.lock();
+    // The chain moved on: another head is the latest one.
+    assert!(!guard.apply_sweep(&head, alloy_primitives::B256::repeat_byte(0x12), swept.clone(), &[hash]));
+    assert_eq!(guard.tracking().get(&hash).unwrap().checked, NUMBER, "the tracking is as it was");
+    assert!(!guard.newer_sweep_than(NUMBER), "and no sweep is recorded");
+    // The same call at the head it ran at is applied.
+    assert!(guard.apply_sweep(&head, head.hash(), swept, &[hash]));
+    assert_eq!(guard.tracking().get(&hash).unwrap().checked, NUMBER + 1);
+    assert!(guard.newer_sweep_than(NUMBER));
+}
+
+#[test]
+fn a_sweep_that_removed_a_transaction_it_looked_at_leaves_no_record_of_it() {
+    let book = FrameBook::default();
+    let (tx, _) = recorded(&book, &world());
+    let hash = tx.tx_hash();
+    let head = sealed(NUMBER + 1, 0x11, 0x10);
+    let mut guard = book.lock();
+    assert!(guard.tracking().get(&hash).is_some());
+    // The sweep looked at it and removed it from its copy.
+    assert!(guard.apply_sweep(&head, head.hash(), Tracking::default(), &[hash]));
+    assert!(guard.tracking().get(&hash).is_none());
+}
+
+#[test]
+fn a_transaction_admitted_while_a_sweep_ran_keeps_its_record() {
+    let book = FrameBook::default();
+    let w = world();
+    let (swept_tx, swept) = recorded(&book, &w);
+    // The sweep took its copy and ran; meanwhile another transaction was admitted and recorded (the pool does not hold it yet).
+    let late = parse(encode_from(OTHER, &[self_verify(), call(APP, 100_000)], nz(1), 100_000_000_000));
+    let mut other = world();
+    other.accounts.insert(OTHER, contract(nz(1), 10u128.pow(18)));
+    let admission = admit(&late, &env(&other, &Sim::approves(), &[])).expect("admitted");
+    book.lock().record(Pending::of(&late, admission.prefix.payer), Tracked::of(&admission, NUMBER));
+    let head = sealed(NUMBER + 1, 0x11, 0x10);
+    let mut guard = book.lock();
+    assert!(guard.apply_sweep(&head, head.hash(), swept, &[swept_tx.tx_hash()]));
+    assert!(guard.tracking().get(&late.tx_hash()).is_some(), "the sweep did not look at it, and it is admitted and on its way in");
+    assert_eq!(guard.tracking().get(&swept_tx.tx_hash()).unwrap().checked, NUMBER + 1);
+}
+
+#[test]
+fn book_operations_from_many_threads_finish() {
+    let book = std::sync::Arc::new(FrameBook::default());
+    let (tx, swept) = recorded(&book, &world());
+    let hash = tx.tx_hash();
+    let admission = admit(&tx, &env(&world(), &Sim::approves(), &[])).expect("admitted");
+    let (pending, tracked) = (Pending::of(&tx, admission.prefix.payer), Tracked::of(&admission, NUMBER));
+    let head = sealed(NUMBER + 1, 0x11, 0x10);
+    let (done, finished) = std::sync::mpsc::channel();
+    for _ in 0..8 {
+        let (book, swept, tracked, done, head) = (book.clone(), swept.clone(), tracked.clone(), done.clone(), head.clone());
+        std::thread::spawn(move || {
+            for _ in 0..1_000 {
+                let mut guard = book.lock();
+                let _ = guard.held();
+                guard.record(pending, tracked.clone());
+                drop(guard);
+                book.release(&hash);
+                book.lock().apply_sweep(&head, head.hash(), swept.clone(), &[hash]);
+            }
+            done.send(()).unwrap();
+        });
+    }
+    for _ in 0..8 {
+        finished.recv_timeout(std::time::Duration::from_secs(60)).expect("every thread finishes: the book has one lock order");
+    }
+}
+
+// ---- the checks before the lock give admit's answer (rules 5 and 7) ----
+
+#[test]
+fn precheck_then_admit_gives_admits_answer() {
+    let w = world();
+    let sim = Sim::approves();
+    let rest = || vec![self_verify(), call(APP, 100_000)];
+    let base = || env(&w, &sim, &[]);
+    let old = [old_pending()];
+    let policy = |policy: FeePolicy| Env { policy, ..base() };
+    let no_code = {
+        let mut w = world();
+        w.accounts.insert(SENDER, AccountView { nonce: 1, balance: U256::from(10u128.pow(18)), has_code: false, code_hash: None });
+        w
+    };
+    let mut data = vec![7u8; 32];
+    data.extend_from_slice(&[0u8; 32]);
+    let contract_verifier = plain(vec![f(Mode::Proof, 0, Some(Address::new([0x77; 20])), 66_300, &data), self_verify(), call(APP, 100_000)]);
+    let late_proof = plain(vec![self_verify(), f(Mode::Proof, 0, Some(Address::new(ostia_frames::MLDSA65_VERIFIER)), 66_300, &[1; 64]), call(APP, 100_000)]);
+    // The transaction, what admit runs on, and whether precheck must refuse it as admit does (it has no view of the pool).
+    let cases: Vec<(&str, FrameTransaction, Env<'_, World, Sim>, bool)> = vec![
+        ("admitted", plain(rest()), base(), false),
+        ("oversize", plain(rest()), Env { max_size: 10, ..base() }, true),
+        ("not active", plain(rest()), Env { head: Head { timestamp: T - 1, ..head() }, ..base() }, true),
+        ("chain id", plain(rest()), Env { chain_id: CHAIN_ID + 1, ..base() }, true),
+        ("static rule", late_proof, base(), true),
+        ("prefix", plain(vec![call(APP, 100_000)]), base(), true),
+        ("verify gas", plain(vec![f(Mode::Verify, 3, None, 300_001, &[]), call(APP, 100_000)]), base(), true),
+        ("block gas limit", plain(rest()), Env { head: Head { gas_limit: 100_000, ..head() }, ..base() }, true),
+        ("node gas limit", plain(rest()), policy(FeePolicy { max_tx_gas_limit: Some(1), ..FeePolicy::default() }), true),
+        ("expired", plain(vec![expiry(NOW - 1), self_verify(), call(APP, 100_000)]), base(), true),
+        ("max fee", parse(encode_with_fee(&rest(), nz(1), 1_000)), base(), true),
+        ("minimum priority fee", plain(rest()), policy(FeePolicy { minimum_priority_fee: Some(u128::MAX), ..FeePolicy::default() }), true),
+        ("fee cap", plain(rest()), policy(FeePolicy { fee_cap: Some(1), ..FeePolicy::default() }), true),
+        ("replacement", plain(rest()), Env { pending: &old, ..base() }, false),
+        ("claim", forged(rest()), base(), true),
+        ("contract verifier", contract_verifier, base(), true),
+        ("nonce", parse(encode(&rest(), nz(2))), base(), true),
+        ("no code", plain(rest()), Env { state: &no_code, ..base() }, false),
+    ];
+    for (what, tx, e, early) in cases {
+        let admitted = admit(&tx, &e);
+        let checked = precheck(&tx, &Env { pending: &[], ..e });
+        match (admitted, checked) {
+            (Ok(_), Ok(())) => {}
+            (Err(AdmitError::Refused(admit)), Err(AdmitError::Refused(precheck))) if early => assert_eq!(admit, precheck, "{what}"),
+            (Err(AdmitError::Refused(_)), Ok(())) if !early => {}
+            (admitted, checked) => panic!("{what}: admit gave {admitted:?}, precheck {checked:?}"),
+        }
+    }
+}
+
+// ---- the verdicts on claims (rule 6) ----
+
+#[test]
+fn a_repeat_is_answered_from_the_verdicts_and_a_rule_set_change_empties_them() {
+    let w = world();
+    let sim = Sim::approves();
+    let rules_of = |settings: &ChainSettings| ostia_frames::rules_at(settings.frames.as_ref(), settings.mldsa.map(|m| m.at(NOW)).as_ref(), NOW).unwrap();
+    let rules = rules_of(&settings());
+    let verdicts = Verdicts::new(10);
+    let with = |verdicts: &Verdicts, tx: &FrameTransaction| admit(tx, &Env { verdicts: Some(verdicts), ..env(&w, &sim, &[]) });
+    let forged_tx = forged(vec![self_verify(), call(APP, 100_000)]);
+    let valid = signed_tx(vec![self_verify(), call(APP, 100_001)]);
+    // What the table holds is what answers: a forged transaction kept as holding is admitted with no verification, and a valid one kept as failing is refused with that.
+    verdicts.put(forged_tx.tx_hash(), rules.entry.rev, Ok(()));
+    assert_eq!(with(&verdicts, &forged_tx).expect("the kept verdict answers").claim_checks, 0);
+    verdicts.put(valid.tx_hash(), rules.entry.rev, Err(Refusal::ClaimFails { index: 0 }));
+    assert_eq!(refused(with(&verdicts, &valid)), Refusal::ClaimFails { index: 0 });
+    // A call under another rule set empties it: the forged transaction is verified again, and refused.
+    let mut other = frame_settings();
+    other.entries[0].rev = 2;
+    let other_rules = rules_of(&ChainSettings { frames: Some(other), ..settings() });
+    assert_eq!(verdicts.check(&valid, &other_rules), Ok(1));
+    assert_eq!(refused(with(&verdicts, &forged_tx)), Refusal::ClaimFails { index: 0 });
+    // A verdict that was computed is kept: the second answer is the table's.
+    assert_eq!(verdicts.check(&valid, &rules), Ok(1));
+    assert_eq!(verdicts.check(&valid, &rules), Ok(0));
+    // It is bounded: with room for one, the oldest goes.
+    let small = Verdicts::new(1);
+    let (first, second) = (forged_tx, forged(vec![self_verify(), call(APP, 100_002)]));
+    small.put(first.tx_hash(), rules.entry.rev, Ok(()));
+    small.put(second.tx_hash(), rules.entry.rev, Ok(()));
+    assert_eq!(small.check(&second, &rules), Ok(0));
+    assert_eq!(small.check(&first, &rules), Err(Refusal::ClaimFails { index: 0 }));
+}
+
+#[test]
+fn a_transaction_that_breaks_a_replacement_rule_and_a_claim_is_refused_either_way() {
+    let w = world();
+    let sim = Sim::approves();
+    let old = [old_pending()];
+    let tx = forged(vec![self_verify(), call(APP, 100_000)]);
+    assert_eq!(refused(admit(&tx, &env(&w, &sim, &old))), Refusal::ReplacementUnderpriced { bump: 10 });
+    assert!(matches!(precheck(&tx, &env(&w, &sim, &[])), Err(AdmitError::Refused(Refusal::ClaimFails { index: 0 }))), "precheck has no view of the pool");
+}
+
+// ---- a lock whose holder panicked (rule 8) ----
+
+#[test]
+fn a_poisoned_book_lock_recovers() {
+    let book = std::sync::Arc::new(FrameBook::default());
+    let holder = book.clone();
+    let panicked = std::thread::spawn(move || {
+        let _guard = holder.lock();
+        panic!("a thread panics with the book locked");
+    })
+    .join();
+    assert!(panicked.is_err());
+    let tx = signed_tx(vec![self_verify(), call(APP, 100_000)]);
+    let admission = admit(&tx, &env(&world(), &Sim::approves(), &[])).expect("admitted");
+    let pending = Pending::of(&tx, admission.prefix.payer);
+    let mut guard = book.lock();
+    assert!(guard.held().is_empty());
+    guard.record(pending, Tracked::of(&admission, NUMBER));
+    assert_eq!(guard.held(), vec![pending]);
+    drop(guard);
+    book.release(&tx.tx_hash());
+    assert!(book.lock().held().is_empty());
 }

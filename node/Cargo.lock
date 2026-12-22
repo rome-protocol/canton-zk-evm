@@ -6150,6 +6150,7 @@ dependencies = [
  "futures-util",
  "jsonrpsee-core",
  "libcrux-ml-dsa",
+ "lru",
  "ostia-frames",
  "ostia-mldsa",
  "reth",

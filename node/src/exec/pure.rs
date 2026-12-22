@@ -3,8 +3,8 @@
 //! The pure context of a contract verifier (EIP-8141, "Pure Context").
 //!
 //! The verifier runs in an EVM of its own over no state: its code is the message's, its calldata is `key || msg || proof`, and it can compute and call the active
-//! precompiles. Every instruction that reads the call's context, another account, the chain, the block or the transaction halts (`OstiaPureConfig`), so there is
-//! nothing to read from the transaction's state; the proof frame's own access sets are modelled by charging the verifier's access as cold, always, and warming nothing.
+//! precompiles. Every instruction that reads the call's context, another account, the chain, the block or the transaction halts (`OstiaPureConfig`), so it reads nothing from
+//! the transaction's state but the accounts of the precompiles it called, read after the run (see `verify`); the proof frame's own access sets are modelled by charging the verifier's access as cold, always, and warming nothing.
 
 use alloy_primitives::{Address, Bytes};
 use evm2::{
@@ -66,5 +66,10 @@ pub(crate) fn verify(settings: &FrameSettings, host: &mut Evm<'_, OstiaTypes>, t
         ..Message::<OstiaTypes>::default()
     };
     let result = pure.execute_message(&mut message)?;
+    // The guest's verifier loads each active precompile it calls from the block's state: read it here too, so that it is in the block's witness.
+    let active = pure.precompiles().addresses();
+    for (address, _) in pure.state().loaded_accounts().filter(|(address, _)| active.contains(address)) {
+        host.state_mut().account(address)?;
+    }
     Ok(result.stop.is_success() && !pure.ext().pure_violation)
 }
