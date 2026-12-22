@@ -69,7 +69,7 @@ describe("the internal calls of a frame transaction", () => {
     expect(voidedFrames(strange, true, WB())).toEqual([false, false, true, false, false]);
   });
 
-  it("reads a trace whose root is a frame, not the empty root, as before: the root's children are that frame's own calls, never matched to the transaction's frames", () => {
+  it("reads a trace whose root is a frame, not the empty root, as before: the entries under the root are the calls the frames made, never matched to the transaction's frames", () => {
     const X = "0x" + "11".repeat(20);
     // A batch of a frame that sends 5 to X and one that reverts, then the last frame, which itself sends 5 to X and 2 to SINK.
     const frames = [wbFrames()[1]!, { ...wbFrames()[2]!, target: X, value: 5n }, wbFrames()[3]!, wbFrames()[4]!];
