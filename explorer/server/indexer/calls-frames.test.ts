@@ -1,0 +1,77 @@
+/** The internal calls of a frame transaction follow each frame's own result (and its atomic batch), not the receipt's single status. */
+import { describe, expect, it } from "vitest";
+import { voidedFrames } from "../../src/pages/txFrames.ts";
+import { COUNTER, SINK, WB, WB_STATUSES, asRead, entry, facts, made, root, wbEntries, wbFrames } from "../../test/frame-results.ts";
+import { deriveFrames, PARENT_FAILED } from "./calls.ts";
+
+/** The trace as the indexer reads it from the node: the empty root, then the frames' entries. */
+const traced = (entries: ReturnType<typeof wbEntries>) => [root(), ...entries].map(asRead);
+const errors = (r: ReturnType<typeof deriveFrames>) => r.calls.map((c) => [c.traceAddress.join("."), c.error]);
+/** The trace the recorded run gave, with a creation under the last frame and a failed inner call under it that holds a call under it. */
+const nested = () => [...wbEntries(), made([3, 0], "0x" + "c1".repeat(20)), entry([3, 1], { value: "2", error: "Reverted" }), entry([3, 1, 0], { value: "3" }), entry([3, 2], { to: SINK, value: "4" })];
+
+describe("the internal calls of a frame transaction", () => {
+  it("T1: keeps the effect of a frame that worked when another frame failed, and voids the one that reverted", () => {
+    const r = deriveFrames(0, false, traced(wbEntries()), WB());
+    expect(errors(r)).toEqual([["1", null]]);
+    expect(r.calls[0]).toMatchObject({ value: 7n, to: SINK });
+    expect(voidedFrames(wbEntries(), false, WB())).toEqual([false, false, true, false]);
+    expect(voidedFrames([root(), ...wbEntries()], false, WB())).toEqual([false, false, false, true, false]);
+  });
+
+  it("T2: writes a created row for a contract a successful frame made, with a call row of no error", () => {
+    const r = deriveFrames(0, false, traced([...wbEntries(), made([3, 0], "0x" + "c1".repeat(20))]), WB());
+    expect(r.created.map((c) => [c.address, c.traceAddress])).toEqual([["0x" + "c1".repeat(20), [3, 0]]]);
+    expect(errors(r)).toEqual([["1", null], ["3.0", null]]);
+  });
+
+  it("T3: a call that failed inside a frame that worked keeps its own error, voids what is under it, and leaves its sibling alone", () => {
+    const r = deriveFrames(0, false, traced(nested()), WB());
+    expect(errors(r)).toEqual([["1", null], ["3.0", null], ["3.1", "Reverted"], ["3.1.0", PARENT_FAILED], ["3.2", null]]);
+    expect(r.created).toHaveLength(1);
+  });
+
+  it("T4: an atomic batch that a later failure undid voids the frame before it, which shows no error of its own, and leaves a frame outside the batch alone", () => {
+    const flagged = facts(wbFrames(), WB_STATUSES, [2]);
+    const r = deriveFrames(0, false, traced(nested()), flagged);
+    expect(errors(r)).toEqual([["1", PARENT_FAILED], ["3.0", null], ["3.1", "Reverted"], ["3.1.0", PARENT_FAILED], ["3.2", null]]);
+    expect(voidedFrames(wbEntries(), false, flagged)).toEqual([false, true, true, false]);
+  });
+
+  it("T4: the skipped form of the batch, where the frame after the failed one was skipped and has no entry", () => {
+    const skipped = facts(wbFrames(), [1, 1, 1, 0, 2], [2, 3]);
+    expect(voidedFrames(wbEntries().slice(0, 3), false, skipped)).toEqual([false, true, true]);
+    expect(errors(deriveFrames(0, false, traced(wbEntries().slice(0, 3)), skipped))).toEqual([["1", PARENT_FAILED]]);
+  });
+
+  it("T5: voids nothing when every frame worked", () => {
+    const frames = wbFrames().filter((_, i) => i !== 3);
+    const entries = [wbEntries()[0]!, wbEntries()[1]!, wbEntries()[3]!].map((e, i) => ({ ...e, traceAddress: [i] }));
+    const all = facts(frames, [1, 1, 1, 1]);
+    expect(voidedFrames(entries, true, all)).toEqual([false, false, false]);
+    expect(errors(deriveFrames(0, true, traced(entries), all))).toEqual([["1", null]]);
+  });
+
+  it("T6: gives every frame its own error when all the sender frames failed, and voids what is under them", () => {
+    const frames = wbFrames().map((f) => (f.mode === 2 ? { ...f, value: 5n } : f));
+    const failed = facts(frames, [1, 1, 0, 0, 0]);
+    const entries = [
+      wbEntries()[0]!,
+      entry([1], { to: SINK, value: "5", error: "Reverted" }), entry([1, 0], { value: "1" }),
+      entry([2], { to: wbFrames()[3]!.target!, value: "5", error: "Reverted" }),
+      entry([3], { to: COUNTER, value: "5", error: "Reverted" }),
+    ];
+    expect(errors(deriveFrames(0, false, traced(entries), failed))).toEqual([["1", "Reverted"], ["1.0", PARENT_FAILED], ["2", "Reverted"], ["3", "Reverted"]]);
+  });
+
+  it("decides a child that matches no frame by errors alone, and never reads the transaction's status once it has the frames", () => {
+    const strange = [...wbEntries(), entry([4], { to: "0x" + "ee".repeat(20), value: "9" })];
+    expect(voidedFrames(strange, true, WB())).toEqual([false, false, true, false, false]);
+  });
+
+  it("leaves every other transaction as it was: a failed one has all its calls undone, a successful one only what is under a failed call", () => {
+    const calls = [root(), entry([0], { value: "1" }), entry([1], { value: "2", error: "Reverted" }), entry([1, 0], { value: "3" })].map(asRead);
+    expect(errors(deriveFrames(0, false, calls))).toEqual([["0", PARENT_FAILED], ["1", "Reverted"], ["1.0", PARENT_FAILED]]);
+    expect(errors(deriveFrames(0, true, calls))).toEqual([["0", null], ["1", "Reverted"], ["1.0", PARENT_FAILED]]);
+  });
+});
