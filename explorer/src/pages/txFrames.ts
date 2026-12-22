@@ -8,9 +8,9 @@ const key = (path: number[]) => path.join(",");
 /** What the rule reads of a frame transaction: its sender, the frames' mode, flags, target (null is the sender) and value, and each frame's receipt status (1 ran, 0 failed, 2 skipped). */
 export interface FrameTxFacts { sender: string; frames: { mode: number; flags: number; target: string | null; value: string }[]; statuses: number[] }
 
-type Entry = Pick<TraceFrame, "traceAddress" | "callType" | "from" | "to" | "error"> & { value: string | bigint };
+type Entry = Pick<TraceFrame, "traceAddress" | "callType" | "to" | "error"> & { value: string | bigint };
 
-const ATOMIC_BATCH = 0x4, ENTRY_POINT = "0x" + "0".repeat(38) + "aa";
+const ATOMIC_BATCH = 0x4;
 
 /** Whether each frame was undone: it did not run, or a frame of its batch failed. A batch is a run of frames with the atomic flag and the first frame after the run; any other frame is a batch of one. */
 function undoneFrames({ frames, statuses }: FrameTxFacts): boolean[] {
@@ -25,15 +25,15 @@ function undoneFrames({ frames, statuses }: FrameTxFacts): boolean[] {
 }
 
 /**
- * The paths of the root's children whose frame was undone. A child with no error took the next frame, after the one the previous such child took, that ran and made the same call
- * (the input is not compared); the frames that left no entry (proof, skipped, a VERIFY frame of default code) are passed over. A child that matches no frame is not listed.
+ * The paths of the root's children whose frame was undone. A child with no error took the next frame, after the one the previous such child took, that ran, is not a proof frame (its verifier runs in an EVM of its own and leaves no entry) and made the same call
+ * (type, target and value; neither the caller nor the input is compared); the frames that left no entry (skipped, a VERIFY frame of default code) are passed over. A child that matches no frame is not listed.
  */
 function undoneChildren(entries: readonly Entry[], tx: FrameTxFacts): Set<string> {
   const undone = undoneFrames(tx), out = new Set<string>();
   let next = 0;
   for (const c of entries) {
     if (c.traceAddress.length !== 1 || c.error !== null) continue;
-    const j = tx.frames.findIndex((f, i) => i >= next && tx.statuses[i] === 1 && c.callType === (f.mode === 1 ? "staticcall" : "call") && c.from === (f.mode === 2 ? tx.sender : ENTRY_POINT) && c.to === (f.target ?? tx.sender) && BigInt(c.value) === BigInt(f.value));
+    const j = tx.frames.findIndex((f, i) => i >= next && tx.statuses[i] === 1 && c.callType === (f.mode === 1 ? "staticcall" : "call") && f.mode !== 3 && c.to === (f.target ?? tx.sender) && BigInt(c.value) === BigInt(f.value));
     if (j < 0) continue;
     next = j + 1;
     if (undone[j]) out.add(key(c.traceAddress));
