@@ -292,16 +292,16 @@ structure preimage.PartsHash (Self : Type _) (D : Type _) where
 /-- Trait declaration: [ostia_frames_proved::verifier::Crypto]
     Source: 'src/verifier.rs', lines 8:0-13:1
     Visibility: public -/
-structure verifier.Crypto (Self : Type _) where
+structure verifier.Crypto (Self : Type _) (I : Type _) where
   keccak : Self → Slice Std.U8 → Result (Array Std.U8 32#usize)
-  verify : Self → Std.U8 → Slice Std.U8 → Slice Std.U8 → Array Std.U8
+  verify : Self → I → Slice Std.U8 → Slice Std.U8 → Array Std.U8
     32#usize → Result Bool
 
 /-- [ostia_frames_proved::verifier::Scheme]
     Source: 'src/verifier.rs', lines 17:0-21:1
     Visibility: public -/
-structure verifier.Scheme where
-  precompile : Std.U8
+structure verifier.Scheme (I : Type _) where
+  id : I
   key_len : Std.Usize
   sig_len : Std.Usize
 

@@ -726,11 +726,11 @@ theorem bytes_arr_eq {n : Std.Usize} (a b : Std.Array Std.U8 n) : Spec.bytes a.v
   ⟨fun h => Aeneas.Std.Array.ext _ _ (bytes_inj _ _ h), fun h => by rw [h]⟩
 
 set_option maxHeartbeats 4000000 in
-theorem check_spec {E : Type} (inst : verifier.Crypto E) (e : E) (k : Model.Crypto)
+theorem check_spec {I E : Type} (inst : verifier.Crypto E I) (e : E) (k : Model.Crypto I)
     (hk : ∀ d : Slice Std.U8, inst.keccak e d ⦃ w => Spec.bytes w.val = k.keccak (Spec.bytes d.val) ⦄)
-    (hm : ∀ (p : Std.U8) (pk sg : Slice Std.U8) (msg : Array Std.U8 32#usize),
-      inst.verify e p pk sg msg ⦃ b => b = k.verify p.val (Spec.bytes pk.val) (Spec.bytes sg.val) (Spec.bytes msg.val) ⦄)
-    (v : verifier.Scheme) (key msg : Array Std.U8 32#usize) (proof : Slice Std.U8) (ga g : Std.U64) :
+    (hm : ∀ (p : I) (pk sg : Slice Std.U8) (msg : Array Std.U8 32#usize),
+      inst.verify e p pk sg msg ⦃ b => b = k.verify p (Spec.bytes pk.val) (Spec.bytes sg.val) (Spec.bytes msg.val) ⦄)
+    (v : verifier.Scheme I) (key msg : Array Std.U8 32#usize) (proof : Slice Std.U8) (ga g : Std.U64) :
     verifier.check inst e v key msg proof ga g ⦃ r =>
       r = Model.checkClaim k (Spec.scheme v) (Spec.bytes key.val) (Spec.bytes msg.val) (Spec.bytes proof.val) ga.val g.val ⦄ := by
   all_goals (
@@ -940,11 +940,11 @@ theorem tokens_succ (l : List Nat) (j x : Nat) (hx : l[j]? = some x) :
 
 
 set_option maxHeartbeats 4000000 in
-theorem verify_claim_spec {E : Type} (inst : verifier.Crypto E) (e : E) (k : Model.Crypto)
+theorem verify_claim_spec {I E : Type} (inst : verifier.Crypto E I) (e : E) (k : Model.Crypto I)
     (hk : ∀ d : Slice Std.U8, inst.keccak e d ⦃ w => Spec.bytes w.val = k.keccak (Spec.bytes d.val) ⦄)
-    (hm : ∀ (p : Std.U8) (pk sg : Slice Std.U8) (msg : Array Std.U8 32#usize),
-      inst.verify e p pk sg msg ⦃ b => b = k.verify p.val (Spec.bytes pk.val) (Spec.bytes sg.val) (Spec.bytes msg.val) ⦄)
-    (v : verifier.Scheme) (input : Slice Std.U8) (ga g : Std.U64) :
+    (hm : ∀ (p : I) (pk sg : Slice Std.U8) (msg : Array Std.U8 32#usize),
+      inst.verify e p pk sg msg ⦃ b => b = k.verify p (Spec.bytes pk.val) (Spec.bytes sg.val) (Spec.bytes msg.val) ⦄)
+    (v : verifier.Scheme I) (input : Slice Std.U8) (ga g : Std.U64) :
     verifier.verify_claim inst e v input ga g ⦃ r =>
       r = Model.verifyClaim k (Spec.scheme v) (Spec.bytes input.val) ga.val g.val ⦄ := by
   have hc : ∀ (key msg : Std.Array Std.U8 32#usize) (proof : Slice Std.U8),
@@ -1042,11 +1042,11 @@ theorem end_frame_refines {D : Type} (s : frameloop.FrameLoop) (m : Model.Loop) 
         (Model.endFrame fl m i.val (Spec.resultOk result) gas.val) ⦄ :=
   Proof.end_frame_spec s m tx fl i result gas hs hf
 
-theorem verifier_check_refines {E : Type} (inst : verifier.Crypto E) (e : E) (k : Model.Crypto)
+theorem verifier_check_refines {I E : Type} (inst : verifier.Crypto E I) (e : E) (k : Model.Crypto I)
     (hk : ∀ d : Slice Std.U8, inst.keccak e d ⦃ w => Spec.bytes w.val = k.keccak (Spec.bytes d.val) ⦄)
-    (hm : ∀ (p : Std.U8) (pk sg : Slice Std.U8) (msg : Array Std.U8 32#usize),
-      inst.verify e p pk sg msg ⦃ b => b = k.verify p.val (Spec.bytes pk.val) (Spec.bytes sg.val) (Spec.bytes msg.val) ⦄)
-    (v : verifier.Scheme) (key msg : Array Std.U8 32#usize) (proof : Slice Std.U8) (ga g : Std.U64) :
+    (hm : ∀ (p : I) (pk sg : Slice Std.U8) (msg : Array Std.U8 32#usize),
+      inst.verify e p pk sg msg ⦃ b => b = k.verify p (Spec.bytes pk.val) (Spec.bytes sg.val) (Spec.bytes msg.val) ⦄)
+    (v : verifier.Scheme I) (key msg : Array Std.U8 32#usize) (proof : Slice Std.U8) (ga g : Std.U64) :
     verifier.check inst e v key msg proof ga g ⦃ r =>
       r = Model.checkClaim k (Spec.scheme v) (Spec.bytes key.val) (Spec.bytes msg.val) (Spec.bytes proof.val) ga.val g.val ⦄ :=
   Proof.check_spec inst e k hk hm v key msg proof ga g

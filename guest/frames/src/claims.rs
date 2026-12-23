@@ -82,26 +82,107 @@ impl ClaimSet {
     }
 }
 
-/// A protocol verifier: its address, and the scheme of the precompile that checks its claims.
+/// What checks a claim: a signature scheme. Its sizes, precompile, gas and check are each one `match` below, with an arm for every variant.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SchemeId {
+    MlDsa65,
+    MlDsa87,
+    SlhDsa128s,
+}
+
+#[deny(
+    clippy::wildcard_enum_match_arm,
+    clippy::match_wildcard_for_single_variants
+)]
+impl SchemeId {
+    /// The last byte of the address of the precompile that has the same check, for a scheme that has one.
+    pub const fn precompile(self) -> Option<u8> {
+        match self {
+            SchemeId::MlDsa65 => Some(ostia_mldsa::ADDR_MLDSA65),
+            SchemeId::MlDsa87 => Some(ostia_mldsa::ADDR_MLDSA87),
+            SchemeId::SlhDsa128s => Some(ostia_slhdsa::ADDR_SLHDSA128S),
+        }
+    }
+
+    /// The lengths of the public key and of the signature.
+    const fn sizes(self) -> (usize, usize) {
+        let sizes = match self {
+            SchemeId::MlDsa65 => ostia_mldsa::sizes(ostia_mldsa::ADDR_MLDSA65),
+            SchemeId::MlDsa87 => ostia_mldsa::sizes(ostia_mldsa::ADDR_MLDSA87),
+            SchemeId::SlhDsa128s => ostia_slhdsa::sizes(ostia_slhdsa::ADDR_SLHDSA128S),
+        };
+        match sizes {
+            Some(sizes) => sizes,
+            None => panic!("a verifier's precompile has sizes"),
+        }
+    }
+
+    /// Whether the chain has the scheme at block time `t`.
+    #[cfg(feature = "config")]
+    pub(crate) fn served(
+        self,
+        m: Option<&ostia_mldsa::Settings>,
+        s: Option<&ostia_slhdsa::Settings>,
+        t: u64,
+    ) -> bool {
+        match self {
+            SchemeId::MlDsa65 => ostia_mldsa::serves(ostia_mldsa::ADDR_MLDSA65, m, t),
+            SchemeId::MlDsa87 => ostia_mldsa::serves(ostia_mldsa::ADDR_MLDSA87, m, t),
+            SchemeId::SlhDsa128s => ostia_slhdsa::serves(ostia_slhdsa::ADDR_SLHDSA128S, s, t),
+        }
+    }
+
+    /// The gas of the check for an input of `input_len` bytes; `u64::MAX` for an SLH-DSA one with no settings.
+    pub(crate) fn gas(
+        self,
+        m: &ostia_mldsa::Settings,
+        s: Option<&ostia_slhdsa::Settings>,
+        input_len: usize,
+    ) -> u64 {
+        match self {
+            SchemeId::MlDsa65 => ostia_mldsa::gas(ostia_mldsa::ADDR_MLDSA65, m, input_len),
+            SchemeId::MlDsa87 => ostia_mldsa::gas(ostia_mldsa::ADDR_MLDSA87, m, input_len),
+            SchemeId::SlhDsa128s => s.map_or(u64::MAX, |s| {
+                ostia_slhdsa::gas(ostia_slhdsa::ADDR_SLHDSA128S, s, input_len)
+            }),
+        }
+    }
+
+    /// Whether the check, run with no gas limit, answers 1 on `input`.
+    pub(crate) fn accepts(
+        self,
+        m: &ostia_mldsa::Settings,
+        s: Option<&ostia_slhdsa::Settings>,
+        input: &[u8],
+    ) -> bool {
+        let answer = match self {
+            SchemeId::MlDsa65 => {
+                ostia_mldsa::run(ostia_mldsa::ADDR_MLDSA65, m, input, u64::MAX).ok()
+            }
+            SchemeId::MlDsa87 => {
+                ostia_mldsa::run(ostia_mldsa::ADDR_MLDSA87, m, input, u64::MAX).ok()
+            }
+            SchemeId::SlhDsa128s => s.and_then(|s| {
+                ostia_slhdsa::run(ostia_slhdsa::ADDR_SLHDSA128S, s, input, u64::MAX).ok()
+            }),
+        };
+        matches!(answer, Some((_, out)) if out[31] == 1)
+    }
+}
+
+/// A protocol verifier: its address, and the signature scheme that checks its claims.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct VerifierRow {
     pub address: Address,
-    pub scheme: Scheme,
+    pub scheme: Scheme<SchemeId>,
 }
 
-const fn row(address: Address, precompile: u8) -> VerifierRow {
-    let sizes = match precompile {
-        0x12..=0x14 => ostia_mldsa::sizes(precompile),
-        _ => ostia_slhdsa::sizes(precompile),
-    };
-    let (key_len, sig_len) = match sizes {
-        Some(sizes) => sizes,
-        None => panic!("a verifier's precompile has sizes"),
-    };
+const fn row(address: Address, id: SchemeId) -> VerifierRow {
+    let (key_len, sig_len) = id.sizes();
     VerifierRow {
         address,
         scheme: Scheme {
-            precompile,
+            id,
             key_len,
             sig_len,
         },
@@ -110,9 +191,9 @@ const fn row(address: Address, precompile: u8) -> VerifierRow {
 
 /// The protocol verifiers, in strictly increasing order of address. Code, never config: a rule set holds the gas of the rows it has in force.
 pub const VERIFIERS: [VerifierRow; 3] = [
-    row(MLDSA65_VERIFIER, 0x13),
-    row(MLDSA87_VERIFIER, 0x14),
-    row(addr16(0x7715), 0x15),
+    row(MLDSA65_VERIFIER, SchemeId::MlDsa65),
+    row(MLDSA87_VERIFIER, SchemeId::MlDsa87),
+    row(addr16(0x7715), SchemeId::SlhDsa128s),
 ];
 
 const _: () = {
@@ -128,7 +209,7 @@ const _: () = {
     }
 };
 
-/// The largest input of a precompile's run: key, signature and a 32-byte message, over the rows.
+/// The largest input of a scheme's run: key, signature and a 32-byte message, over the rows.
 const RUN_INPUT_MAX: usize = {
     let (mut max, mut i) = (0, 0);
     while i < VERIFIERS.len() {
@@ -149,72 +230,24 @@ pub fn protocol_verifier(rules: &Rules, target: &Address) -> Option<(VerifierRow
     None
 }
 
-/// Whether the precompile exists at block time `t`. This, the two functions below and `row` are the one place that maps a precompile's byte to its crate.
-#[cfg(feature = "config")]
-pub(crate) fn precompile_served(
-    p: u8,
-    m: Option<&ostia_mldsa::Settings>,
-    s: Option<&ostia_slhdsa::Settings>,
-    t: u64,
-) -> bool {
-    match p {
-        0x12..=0x14 => ostia_mldsa::serves(p, m, t),
-        0x15..=0x17 => ostia_slhdsa::serves(p, s, t),
-        _ => false,
-    }
-}
-
-/// The gas of the precompile for an input of `input_len` bytes; `u64::MAX` for a byte that is no precompile, or for an SLH-DSA one with no settings.
-pub(crate) fn precompile_gas(
-    p: u8,
-    m: &ostia_mldsa::Settings,
-    s: Option<&ostia_slhdsa::Settings>,
-    input_len: usize,
-) -> u64 {
-    match p {
-        0x12..=0x14 => ostia_mldsa::gas(p, m, input_len),
-        0x15..=0x17 => s.map_or(u64::MAX, |s| ostia_slhdsa::gas(p, s, input_len)),
-        _ => u64::MAX,
-    }
-}
-
-/// Whether the precompile, run with no gas limit, answers 1 on `input`.
-pub(crate) fn precompile_accepts(
-    p: u8,
-    m: &ostia_mldsa::Settings,
-    s: Option<&ostia_slhdsa::Settings>,
-    input: &[u8],
-) -> bool {
-    match p {
-        0x12..=0x14 => {
-            matches!(ostia_mldsa::run(p, m, input, u64::MAX), Ok((_, out)) if out[31] == 1)
-        }
-        0x15..=0x17 => s.is_some_and(
-            |s| matches!(ostia_slhdsa::run(p, s, input, u64::MAX), Ok((_, out)) if out[31] == 1),
-        ),
-        _ => false,
-    }
-}
-
-/// The engine's side of a claim: its keccak, and the precompile of the rules' settings, called with the input `public key || signature || message`.
+/// The engine's side of a claim: its keccak, and the row's scheme on the rules' settings, called with the input `public key || signature || message`.
 struct Env<'r> {
     rules: &'r Rules,
     keccak: Keccak,
 }
 
-impl Crypto for Env<'_> {
+impl Crypto<SchemeId> for Env<'_> {
     fn keccak(&self, d: &[u8]) -> Word {
         (self.keccak)(&[d])
     }
 
-    fn verify(&self, precompile: u8, pk: &[u8], sig: &[u8], msg: &Word) -> bool {
+    fn verify(&self, id: SchemeId, pk: &[u8], sig: &[u8], msg: &Word) -> bool {
         let n = pk.len() + sig.len();
         let mut input = [0u8; RUN_INPUT_MAX];
         input[..pk.len()].copy_from_slice(pk);
         input[pk.len()..n].copy_from_slice(sig);
         input[n..n + 32].copy_from_slice(msg);
-        precompile_accepts(
-            precompile,
+        id.accepts(
             &self.rules.mldsa,
             self.rules.slhdsa.as_ref(),
             &input[..n + 32],

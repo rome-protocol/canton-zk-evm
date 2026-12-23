@@ -2015,7 +2015,7 @@ fn main() {
             let rows = ostia_frames::VERIFIERS.map(|r| {
                 let a = hex(&r.address);
                 let s = r.scheme;
-                format!("  {{\"address\": \"0x{}\", \"precompile\": \"0x{:x}\", \"keyLen\": {}, \"sigLen\": {}}}", a.trim_start_matches('0'), s.precompile, s.key_len, s.sig_len)
+                format!("  {{\"address\": \"0x{}\", \"precompile\": \"0x{:x}\", \"keyLen\": {}, \"sigLen\": {}}}", a.trim_start_matches('0'), s.id.precompile().unwrap(), s.key_len, s.sig_len)
             });
             println!("[\n{}\n]", rows.join(",\n"));
             return;

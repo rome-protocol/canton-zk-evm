@@ -5,17 +5,17 @@
 use crate::u256::Word;
 
 /// What an engine passes in to check a claim: keccak-256, and the check of each signature scheme.
-pub trait Crypto {
+pub trait Crypto<I> {
     /// Keccak-256 of `d`.
     fn keccak(&self, d: &[u8]) -> Word;
-    /// Whether the precompile `precompile` accepts `msg` under `pk` and `sig`.
-    fn verify(&self, precompile: u8, pk: &[u8], sig: &[u8], msg: &Word) -> bool;
+    /// Whether the scheme `id` accepts `msg` under `pk` and `sig`.
+    fn verify(&self, id: I, pk: &[u8], sig: &[u8], msg: &Word) -> bool;
 }
 
-/// A signature scheme: its precompile and the lengths of its public key and signature, which make a proof.
+/// A signature scheme: what names it to the engine, and the lengths of its public key and signature, which make a proof.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Scheme {
-    pub precompile: u8,
+pub struct Scheme<I> {
+    pub id: I,
     pub key_len: usize,
     pub sig_len: usize,
 }
@@ -32,10 +32,10 @@ pub fn word_at(data: &[u8], at: usize) -> Word {
 }
 
 /// The claim holds: the proof has exactly the scheme's length, the frame's gas after its entry access covers the configured gas, the keccak of
-/// the proof's first `key_len` bytes is `key`, and the scheme's precompile accepts `msg` under that key and the rest of the proof.
-pub fn check<E: Crypto>(
+/// the proof's first `key_len` bytes is `key`, and the scheme accepts `msg` under that key and the rest of the proof.
+pub fn check<I, E: Crypto<I>>(
     e: &E,
-    s: Scheme,
+    s: Scheme<I>,
     key: &Word,
     msg: &Word,
     proof: &[u8],
@@ -49,13 +49,13 @@ pub fn check<E: Crypto>(
     if e.keccak(pk) != *key {
         return false;
     }
-    e.verify(s.precompile, pk, sig, msg)
+    e.verify(s.id, pk, sig, msg)
 }
 
 /// The check on the input `key || msg || proof`.
-pub fn verify_claim<E: Crypto>(
+pub fn verify_claim<I, E: Crypto<I>>(
     e: &E,
-    s: Scheme,
+    s: Scheme<I>,
     input: &[u8],
     gas_after_access: u64,
     gas: u64,

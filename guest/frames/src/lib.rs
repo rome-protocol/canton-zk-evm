@@ -33,7 +33,7 @@ pub use approve::{approve, default_code, Approval, ApproveInput, ApproveOutcome,
 pub use checks::{anchors, check_start, static_checks, Anchors};
 pub use claims::{
     claim_set, eval_proof_frame, protocol_verifier, resolve_claim, verify_claim, Claim, ClaimSet,
-    ProofEval, Scheme, VerifierRow, VERIFIERS,
+    ProofEval, Scheme, SchemeId, VerifierRow, VERIFIERS,
 };
 #[cfg(feature = "config")]
 pub use config::{settings_from_config, settings_from_genesis, ConfigError};
