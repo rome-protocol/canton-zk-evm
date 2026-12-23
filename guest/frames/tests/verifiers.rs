@@ -389,14 +389,13 @@ fn the_table_is_the_three_rows_of_the_file_and_of_the_precompile_crates_sizes() 
             (&row["keyLen"], &row["sigLen"]),
             (&Value::from(key_len), &Value::from(sig_len))
         );
-        let scheme = Scheme {
-            id: table.scheme.id,
-            key_len,
-            sig_len,
-        };
         assert_eq!(
-            (table.scheme, table.scheme.id.precompile()),
-            (scheme, Some(precompile))
+            (
+                table.scheme.id.precompile(),
+                table.scheme.key_len,
+                table.scheme.sig_len
+            ),
+            (Some(precompile), key_len, sig_len)
         );
         assert_eq!(
             ostia_mldsa::sizes(precompile).or(ostia_slhdsa::sizes(precompile)),
