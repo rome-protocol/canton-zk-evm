@@ -267,7 +267,7 @@ What the model does not say, and what it assumes:
 
 `guest/frames-proved` (`ostia-frames-proved` 0.1.0) holds the decisions of the frame transaction rules that the node and the guest must agree on: the 256-bit
 arithmetic, `APPROVE` and the frame loop, the nonce start check, the gas anchors and the settlement, the preimage of the signature hash, and the check of a
-protocol verifier, for the scheme (precompile and lengths) of any row of the table in `ostia-frames` (`claims.rs`: `0x7713` and `0x7714` today; a new row changes neither this crate nor these proofs). `ostia-frames` (`guest/frames`) depends on it and re-exports it under the names it had, so the runtime builds
+protocol verifier, for the scheme (its id and lengths) of any row of the table in `ostia-frames` (`claims.rs`: `0x7713` and `0x7714` today; a new row changes neither this crate nor these proofs). `ostia-frames` (`guest/frames`) depends on it and re-exports it under the names it had, so the runtime builds
 call the very files that are translated. The crate is built to be translated whole:
 
 - **Only the proved files.** Its folder holds `Cargo.toml`, `Cargo.lock` and the files of `src/` that `OstiaFramesProved/SOURCE` lists (their SHA-256), and nothing
@@ -305,18 +305,18 @@ gas and what the budget leaves), their sum, and the price `GASPRICE` returns, as
 Seven more theorems tie single functions of the translated Rust to the model of Part B (`OstiaFramesProved/Challenge.lean`, "Refinement"): each says that the function returns (no panic, no overflow, no
 index out of bounds) and that its result, read as the model's value by the definitions at the end of `Spec.lean`, is what the model's function gives. They are `check_start_refines` (`check_start` and `Model.checkStart`),
 `frame_loop_new_refines`, `set_approval_refines`, `finish_refines`, `begin_frame_refines` and `end_frame_refines` (the frame loop's constructor, setter and finish, and `begin_frame` and `end_frame`, each against
-`Model.Loop.new`, `setApproval`, `Loop.finish`, `beginFrame` and `endFrame`) and `verifier_check_refines` (`verifier::check` and `Model.checkClaim`, for any keccak and any check of a precompile that the model's `Crypto` describes, and any scheme).
+`Model.Loop.new`, `setApproval`, `Loop.finish`, `beginFrame` and `endFrame`) and `verifier_check_refines` (`verifier::check` and `Model.checkClaim`, for any keccak and any check of a scheme that the model's `Crypto` describes, and any scheme).
 
 ### Part B: the model of rule set 1, and what it is held to the Rust by
 
 The rest of the frame rules is proven on **a model, not on the translated Rust**. `OstiaFramesProved/Model.lean` is an executable model of rule set 1 in plain Lean (natural numbers, lists, no dependency):
 `APPROVE` (`decideApprove`), the frame loop (`beginFrame`, `endFrame`, `Loop.finish`), the adapter that drives it (`applyEv`, `runFrame`, `runFrames`, `runTx`), the start checks, the gas
 anchors, the fee budget and the settlement (`anchorsOf`, `feesOf`, `settleOf`, `runWhole`), the signature hash's preimage as the pieces the Rust hashes (`sigPiecesC`, `preimage`) and the
-check of a verifier (`checkClaim`, `verifyClaim`, over a `Scheme`: a precompile and the lengths of its key and signature). It is a trusted file (`TRUSTED`): a reviewer reads it against EIP-8141 as pinned and `guest/frames-proved/src`. The model is held to the
+check of a verifier (`checkClaim`, `verifyClaim`, over a `Scheme`: an id and the lengths of its key and signature). It is a trusted file (`TRUSTED`): a reviewer reads it against EIP-8141 as pinned and `guest/frames-proved/src`. The model is held to the
 Rust in one way: **the vector file `guest/frames/vectors/frames-model.json`**, which `OstiaFramesProved/Vectors.lean` writes from the model (`lake env lean --run`, compared byte for byte by
 `check.sh vectors`) and `guest/frames/tests/model_vectors.rs` replays through `ostia-frames-proved`: the 1,920 rows of the `APPROVE` table, 215 frame-loop scripts driven as the model's adapter drives the
 loop (the same `begin_frame`, events, `end_frame`, restore of a failed frame and of a failed batch, and what the loop reports after every frame), 16 fee and settlement cases (the anchors, the fee budget,
-the settlement), 16 transactions' preimages (the pieces joined, byte for byte) and 28 verifier cases (the two rows' schemes and one that no row has, with a test keccak and a test check of a precompile that the tool and the test define the same way). `PINS`
+the settlement), 16 transactions' preimages (the pieces joined, byte for byte) and 28 verifier cases (the two rows' schemes and one that no row has, with a test keccak and a test check of a scheme that the tool and the test define the same way). `PINS`
 records the file's SHA-256 (`FRAMES_MODEL_VECTORS_SHA256`), which `tests/static.sh` checks. A difference between the model and the Rust shows as a failed replay; nothing proves the two equal.
 
 The pinned statements (`OstiaFramesProved/Challenge.lean`, names under `ostia_frames_proved.Model`), in words:
@@ -344,7 +344,7 @@ The pinned statements (`OstiaFramesProved/Challenge.lean`, names under `ostia_fr
   settlement is never `Overflow` (`settle_never_overflows`) and, once the anchors fit 64 bits and the fee fields 256, every amount of it does (`settle_fits_machine_words`); only the payer is charged, the base fee
   and the priority fee paid and never more than `max_fee` (`only_the_payer_is_charged`), and an invalid transaction moves no value (`invalid_moves_no_value`).
 - **L2e, the verifiers.** A claim to a protocol verifier holds exactly when the proof has the scheme's length (its key length and its signature length: 5,261 or 7,219 bytes for the two rows today), the gas after the entry
-  access covers the configured gas, the keccak of the proof's first `key_len` bytes is the key, and the scheme's precompile accepts the message under that key and the rest of the proof (`check_claim_iff`, and on the input
+  access covers the configured gas, the keccak of the proof's first `key_len` bytes is the key, and the scheme accepts the message under that key and the rest of the proof (`check_claim_iff`, and on the input
   `key || msg || proof` `verify_claim_iff`). Keccak and the check are the fields of a structure, `Crypto`, so the theorems hold for every function that fills them and every scheme.
 
 **Not proven yet (Lean follows the Rust, in PRs of its own):** the 32 statements above are about the model, not about the translated Rust. What is proven on the Rust is the 256-bit arithmetic, `fees` and the seven
@@ -352,7 +352,7 @@ single-function refinements listed before Part B. Not yet proven: the refinement
 translated Rust of these is covered by the vectors above, which tie each to the model); the composition of the refinements, which would carry the statements L2a to L2e (approval, the signature hash's preimage, the nonce, gas
 and payer, the verifiers) from the model to the translated Rust; and, with it, L1 (the model as the Rust's equal, which today is the vector replay and the seven refinements) and L3 (the vectors as a proof). Nothing here
 claims more than the statements pinned in `Challenge.lean`. Also outside the proofs: the table of verifiers and `Env` in `ostia-frames/src/claims.rs`, which map a row to its scheme (the lengths are the precompile crate's `sizes`) and call
-`ostia_mldsa::run` through `precompile_accepts` (the real-signature tests `tests/verifiers.rs` and `tests/verifiers87.rs` and the vectors `claims65.json` and `claims87.json` hold it); the static rules (`checks.rs`: the model takes
+`ostia_mldsa::run` through `SchemeId::accepts` (the real-signature tests `tests/verifiers.rs` and `tests/verifiers87.rs` and the vectors `claims65.json` and `claims87.json` hold it); the static rules (`checks.rs`: the model takes
 `ApproveScopeInBatch` as a hypothesis); the codec; the settings; and what the two engines' adapters do with the pieces (the vectors and the differential run).
 
 `invalid_moves_no_value` holds by the model's definition of `ledger` (it is `0` for every invalid result): it is not a property of a run, and it makes no claim about the engines. What holds an engine to it is a rule outside this crate

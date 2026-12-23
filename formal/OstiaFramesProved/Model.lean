@@ -414,25 +414,25 @@ def runWhole (fs : List Frame) (sender : Addr) (start txChain txNonce chain maxF
 
 /-! ## The protocol verifiers, `0x7713` and `0x7714`
 
-Keccak and the check of a precompile are parameters. A claim holds exactly when the proof has the scheme's length (its key's length and its signature's), the frame's gas after its entry access covers the configured gas,
-the keccak of the proof's first `keyLen` bytes is the key, and the scheme's precompile accepts the message under that key and the rest of the proof. A new verifier is a new scheme and changes no definition here. -/
+Keccak and the check of a signature scheme are parameters. A claim holds exactly when the proof has the scheme's length (its key's length and its signature's), the frame's gas after its entry access covers the configured gas,
+the keccak of the proof's first `keyLen` bytes is the key, and the scheme accepts the message under that key and the rest of the proof. A scheme is named to the check by its id, of any type `I`. A new verifier is a new scheme and changes no definition here. -/
 
-structure Scheme where
-  precompile : Nat
+structure Scheme (I : Type) where
+  id : I
   keyLen : Nat
   sigLen : Nat
 deriving DecidableEq, Repr
 
-/-- The engine's side of a claim: its keccak (on bytes, 32 bytes out), and the check of a precompile on a key, a signature and a message. -/
-structure Crypto where
+/-- The engine's side of a claim: its keccak (on bytes, 32 bytes out), and the check of a scheme on a key, a signature and a message. -/
+structure Crypto (I : Type) where
   keccak : List Nat → List Nat
-  verify : Nat → List Nat → List Nat → List Nat → Bool
+  verify : I → List Nat → List Nat → List Nat → Bool
 
 /-- `verifier::check`. -/
-def checkClaim (k : Crypto) (v : Scheme) (key msg proof : List Nat) (gasAfterAccess gas : Nat) : Bool :=
+def checkClaim {I : Type} (k : Crypto I) (v : Scheme I) (key msg proof : List Nat) (gasAfterAccess gas : Nat) : Bool :=
   decide (proof.length = v.keyLen + v.sigLen ∧ gas ≤ gasAfterAccess) &&
     decide (k.keccak (proof.take v.keyLen) = key) &&
-    k.verify v.precompile (proof.take v.keyLen) (proof.drop v.keyLen) msg
+    k.verify v.id (proof.take v.keyLen) (proof.drop v.keyLen) msg
 
 /-- `word_at`: the 32 bytes of `data` from `at`, with zeros after its end. -/
 def wordAt (data : List Nat) (at_ : Nat) : List Nat :=
@@ -440,7 +440,7 @@ def wordAt (data : List Nat) (at_ : Nat) : List Nat :=
   w ++ List.replicate (32 - w.length) 0
 
 /-- `verifier::verify_claim`: the input is `key || msg || proof`. -/
-def verifyClaim (k : Crypto) (v : Scheme) (input : List Nat) (gasAfterAccess gas : Nat) : Bool :=
+def verifyClaim {I : Type} (k : Crypto I) (v : Scheme I) (input : List Nat) (gasAfterAccess gas : Nat) : Bool :=
   decide (64 ≤ input.length) && checkClaim k v (wordAt input 0) (wordAt input 32) (input.drop 64) gasAfterAccess gas
 
 /-- A hash is collision resistant on two inputs: it does not map them, different, to one value. The hypothesis is about the two inputs a theorem is about, never about all

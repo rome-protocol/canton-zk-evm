@@ -106,7 +106,7 @@ def resultOk : frameloop.FrameResult → Bool
   | .Failure => false
 
 /-- A verifier's scheme as the model's. -/
-def scheme (s : verifier.Scheme) : Model.Scheme := ⟨s.precompile.val, s.key_len.val, s.sig_len.val⟩
+def scheme {I : Type} (s : verifier.Scheme I) : Model.Scheme I := ⟨s.id, s.key_len.val, s.sig_len.val⟩
 
 /-- What `settle` returns, as the model reads it. -/
 def settleOut (s : fees.Settlement) : Model.Settle :=

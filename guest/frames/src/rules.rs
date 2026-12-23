@@ -2,7 +2,7 @@
 // Copyright 2026 Rome Protocol
 //! The `ostiaFrames` settings and their activation rule.
 
-use crate::claims::{precompile_gas, VerifierRow, VERIFIERS};
+use crate::claims::{VerifierRow, VERIFIERS};
 
 pub const MAX_RULE_SETS: usize = 4;
 
@@ -57,7 +57,7 @@ pub fn rules_at(
     })
 }
 
-/// The lowest gas a row's configured value may have: the precompile's gas for its fixed
+/// The lowest gas a row's configured value may have: the scheme's gas for its fixed
 /// part plus one message word, plus the keccak of the key (30 + 6 per word). 66,158 on the live
 /// settings for ML-DSA-65. `u64::MAX` for an SLH-DSA row with no SLH-DSA settings.
 pub fn min_verifier_gas(
@@ -67,13 +67,10 @@ pub fn min_verifier_gas(
 ) -> u64 {
     let scheme = row.scheme;
     let key_hash = 30 + 6 * scheme.key_len.div_ceil(32) as u64;
-    precompile_gas(
-        scheme.precompile,
-        m,
-        s,
-        scheme.key_len + scheme.sig_len + 32,
-    )
-    .saturating_add(key_hash)
+    scheme
+        .id
+        .gas(m, s, scheme.key_len + scheme.sig_len + 32)
+        .saturating_add(key_hash)
 }
 
 #[cfg(test)]

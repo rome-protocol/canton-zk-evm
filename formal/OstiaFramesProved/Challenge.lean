@@ -83,11 +83,11 @@ theorem end_frame_refines {D : Type} (s : frameloop.FrameLoop) (m : Model.Loop) 
       Spec.Rel (fun e (q : Model.End × Model.Loop) => Spec.endOf e = q.1 ∧ Spec.LoopRel r.2 q.2) r.1
         (Model.endFrame fl m i.val (Spec.resultOk result) gas.val) ⦄ := sorry
 
-theorem verifier_check_refines {E : Type} (inst : verifier.Crypto E) (e : E) (k : Model.Crypto)
+theorem verifier_check_refines {I E : Type} (inst : verifier.Crypto E I) (e : E) (k : Model.Crypto I)
     (hk : ∀ d : Slice Std.U8, inst.keccak e d ⦃ w => Spec.bytes w.val = k.keccak (Spec.bytes d.val) ⦄)
-    (hm : ∀ (p : Std.U8) (pk sg : Slice Std.U8) (msg : Array Std.U8 32#usize),
-      inst.verify e p pk sg msg ⦃ b => b = k.verify p.val (Spec.bytes pk.val) (Spec.bytes sg.val) (Spec.bytes msg.val) ⦄)
-    (v : verifier.Scheme) (key msg : Array Std.U8 32#usize) (proof : Slice Std.U8) (ga g : Std.U64) :
+    (hm : ∀ (p : I) (pk sg : Slice Std.U8) (msg : Array Std.U8 32#usize),
+      inst.verify e p pk sg msg ⦃ b => b = k.verify p (Spec.bytes pk.val) (Spec.bytes sg.val) (Spec.bytes msg.val) ⦄)
+    (v : verifier.Scheme I) (key msg : Array Std.U8 32#usize) (proof : Slice Std.U8) (ga g : Std.U64) :
     verifier.check inst e v key msg proof ga g ⦃ r =>
       r = Model.checkClaim k (Spec.scheme v) (Spec.bytes key.val) (Spec.bytes msg.val) (Spec.bytes proof.val) ga.val g.val ⦄ := sorry
 
@@ -224,17 +224,17 @@ theorem invalid_moves_no_value (fs : List Frame) (sender : Addr) (start txChain 
     (h : runWhole fs sender start txChain txNonce chain maxFee prio base rc reps = .bad e) :
     ledger (runWhole fs sender start txChain txNonce chain maxFee prio base rc reps) = fun _ => 0 := sorry
 
-/-- L2e. A claim to a protocol verifier holds exactly when the proof has the scheme's length, the gas after the entry access covers the configured gas, the keccak of the proof's first `key_len` bytes is the key, and the scheme's precompile accepts the message under that key and the rest of the proof. -/
-theorem check_claim_iff (k : Crypto) (v : Scheme) (key msg proof : List Nat) (ga g : Nat) :
+/-- L2e. A claim to a protocol verifier holds exactly when the proof has the scheme's length, the gas after the entry access covers the configured gas, the keccak of the proof's first `key_len` bytes is the key, and the scheme accepts the message under that key and the rest of the proof. -/
+theorem check_claim_iff {I : Type} (k : Crypto I) (v : Scheme I) (key msg proof : List Nat) (ga g : Nat) :
     checkClaim k v key msg proof ga g = true ↔
       proof.length = v.keyLen + v.sigLen ∧ g ≤ ga ∧ k.keccak (proof.take v.keyLen) = key ∧
-        k.verify v.precompile (proof.take v.keyLen) (proof.drop v.keyLen) msg = true := sorry
+        k.verify v.id (proof.take v.keyLen) (proof.drop v.keyLen) msg = true := sorry
 
 /-- L2e. The same on the input `key || msg || proof`. -/
-theorem verify_claim_iff (k : Crypto) (v : Scheme) (input : List Nat) (ga g : Nat) :
+theorem verify_claim_iff {I : Type} (k : Crypto I) (v : Scheme I) (input : List Nat) (ga g : Nat) :
     verifyClaim k v input ga g = true ↔
       input.length = 64 + (v.keyLen + v.sigLen) ∧ g ≤ ga ∧ k.keccak ((input.drop 64).take v.keyLen) = input.take 32 ∧
-        k.verify v.precompile ((input.drop 64).take v.keyLen) ((input.drop 64).drop v.keyLen) ((input.drop 32).take 32) = true := sorry
+        k.verify v.id ((input.drop 64).take v.keyLen) ((input.drop 64).drop v.keyLen) ((input.drop 32).take 32) = true := sorry
 
 /-- L2b. The preimage reads every covered field: two transactions with the same preimage (the pieces joined in order) have the same chain id, nonce, sender, frames (mode, flags, target, limits, value, and the data or a proof frame's claim and the length of its proof), fees and blob list. -/
 theorem preimage_is_injective_on_covered_fields (t t' : Tx) (hw : t.covered.Wf) (hw' : t'.covered.Wf) (h : preimage t = preimage t') :

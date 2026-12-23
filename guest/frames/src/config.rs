@@ -4,7 +4,7 @@
 //! "mldsa87Gas": 112600}, {"rev": 2, "time": T, "verifiers": {"0x7713": 66200}}]`. Each entry has exactly
 //! its revision's keys; the field is absent or valid, so that the node and the guest stop alike.
 
-use crate::claims::{precompile_served, VERIFIERS};
+use crate::claims::VERIFIERS;
 use crate::rules::{min_verifier_gas, RuleEntry, Settings, MAX_RULE_SETS};
 use crate::schedule::MlDsaSchedule;
 use crate::tx::Address;
@@ -108,9 +108,7 @@ pub fn settings_from_config(
         let l87 = sched.base().l87.ok_or(ConfigError::NeedsMlDsa)?;
         let s_start = sched.at(time);
         for (i, row) in VERIFIERS.iter().enumerate() {
-            if gas[i].is_some()
-                && !precompile_served(row.scheme.precompile, Some(&s_start), slhdsa, time)
-            {
+            if gas[i].is_some() && !row.scheme.id.served(Some(&s_start), slhdsa, time) {
                 return Err(ConfigError::PrecompileNotServed(row.address));
             }
         }

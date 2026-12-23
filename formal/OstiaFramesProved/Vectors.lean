@@ -38,16 +38,16 @@ def lines (xs : List String) : String := "[\n" ++ ",\n".intercalate xs ++ "\n]"
 /-- The test keccak: the first 32 bytes of its input, with zeros after the end. -/
 def tkeccak (d : List Nat) : List Nat := d.take 32 ++ List.replicate (32 - min 32 d.length) 0
 
-/-- The test check of a precompile: even when the signature's first byte, the message's first byte and 1 for the precompile `0x14` (0 for any other) add up to an even number. -/
-def tverify (precompile : Nat) (_pk sig msg : List Nat) : Bool :=
-  decide ((sig.headD 0 + msg.headD 0 + (if precompile = 20 then 1 else 0)) % 2 = 0)
+/-- The test check of a scheme: even when the signature's first byte, the message's first byte and 1 for the id `0x14` (0 for any other) add up to an even number. -/
+def tverify (id : Nat) (_pk sig msg : List Nat) : Bool :=
+  decide ((sig.headD 0 + msg.headD 0 + (if id = 20 then 1 else 0)) % 2 = 0)
 
-def tcrypto : Crypto := ⟨tkeccak, tverify⟩
+def tcrypto : Crypto Nat := ⟨tkeccak, tverify⟩
 
 /-- The two rows of today's table (`guest/frames/vectors/verifiers.json`) and a scheme no row has. -/
-def s65 : Scheme := ⟨19, 1952, 3309⟩
-def s87 : Scheme := ⟨20, 2592, 4627⟩
-def sNone : Scheme := ⟨21, 32, 7856⟩
+def s65 : Scheme Nat := ⟨19, 1952, 3309⟩
+def s87 : Scheme Nat := ⟨20, 2592, 4627⟩
+def sNone : Scheme Nat := ⟨21, 32, 7856⟩
 
 /-- `len` bytes: byte `j` is `(7 j + seed) mod 256`. -/
 def pat (len seed : Nat) : List Nat := (List.range len).map fun j => (7 * j + seed) % 256
@@ -336,18 +336,18 @@ def preimageCases : List String :=
 
 /-! ## The verifiers -/
 
-def verifyCase (name : String) (v : Scheme) (keyOk : Bool) (msgSeed : Nat) (len seed ga g : Nat) : String :=
+def verifyCase (name : String) (v : Scheme Nat) (keyOk : Bool) (msgSeed : Nat) (len seed ga g : Nat) : String :=
   let proof := pat len seed
   let pk := proof.take v.keyLen
   let key0 := tkeccak pk
   let key := if keyOk then key0 else (key0.headD 0 + 1) % 256 :: key0.tail
   let msg := pat 32 msgSeed
   let input := key ++ msg ++ proof
-  obj [("name", q name), ("precompile", num v.precompile), ("keyLen", num v.keyLen), ("sigLen", num v.sigLen), ("key", q (hexBytes key)), ("msg", q (hexBytes msg)), ("len", num len),
+  obj [("name", q name), ("precompile", num v.id), ("keyLen", num v.keyLen), ("sigLen", num v.sigLen), ("key", q (hexBytes key)), ("msg", q (hexBytes msg)), ("len", num len),
     ("seed", num seed), ("ga", num ga), ("g", num g), ("check", bool (checkClaim tcrypto v key msg proof ga g)), ("verify", bool (verifyClaim tcrypto v input ga g))]
 
-def shortCase (name : String) (v : Scheme) (input : List Nat) (ga g : Nat) : String :=
-  obj [("name", q name), ("precompile", num v.precompile), ("keyLen", num v.keyLen), ("sigLen", num v.sigLen), ("input", q (hexBytes input)), ("ga", num ga), ("g", num g),
+def shortCase (name : String) (v : Scheme Nat) (input : List Nat) (ga g : Nat) : String :=
+  obj [("name", q name), ("precompile", num v.id), ("keyLen", num v.keyLen), ("sigLen", num v.sigLen), ("input", q (hexBytes input)), ("ga", num ga), ("g", num g),
     ("verify", bool (verifyClaim tcrypto v input ga g))]
 
 def verifierCases : List String :=

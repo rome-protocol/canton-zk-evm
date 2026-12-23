@@ -4199,91 +4199,111 @@ def u256.U256.Insts.CoreCmpOrd : core.cmp.Ord u256.U256 := {
   cmp := u256.U256.Insts.CoreCmpOrd.cmp
 }
 
-/-- [ostia_frames_proved::verifier::{impl core::clone::Clone for ostia_frames_proved::verifier::Scheme}::clone]:
+/-- [ostia_frames_proved::verifier::{impl core::clone::Clone for ostia_frames_proved::verifier::Scheme<I>}::clone]:
     Source: 'src/verifier.rs', lines 16:9-16:14
     Visibility: public -/
 def verifier.Scheme.Insts.CoreCloneClone.clone
-  (self : verifier.Scheme) : Result verifier.Scheme := do
-  ok self
+  {I : Type _} (corecloneCloneInst : core.clone.Clone I)
+  (self : verifier.Scheme I) :
+  Result (verifier.Scheme I)
+  := do
+  let t ← corecloneCloneInst.clone self.id
+  let i ← lift (core.clone.impls.CloneUsize.clone self.key_len)
+  let i1 ← lift (core.clone.impls.CloneUsize.clone self.sig_len)
+  ok { id := t, key_len := i, sig_len := i1 }
 
-/-- Trait implementation: [ostia_frames_proved::verifier::{impl core::clone::Clone for ostia_frames_proved::verifier::Scheme}]
+/-- Trait implementation: [ostia_frames_proved::verifier::{impl core::clone::Clone for ostia_frames_proved::verifier::Scheme<I>}]
     Source: 'src/verifier.rs', lines 16:9-16:14 -/
 @[reducible]
-def verifier.Scheme.Insts.CoreCloneClone : core.clone.Clone verifier.Scheme
-  := {
-  clone := verifier.Scheme.Insts.CoreCloneClone.clone
+def verifier.Scheme.Insts.CoreCloneClone {I : Type _} (corecloneCloneInst :
+  core.clone.Clone I) : core.clone.Clone (verifier.Scheme I) := {
+  clone := verifier.Scheme.Insts.CoreCloneClone.clone corecloneCloneInst
 }
 
-/-- Trait implementation: [ostia_frames_proved::verifier::{impl core::marker::Copy for ostia_frames_proved::verifier::Scheme}]
+/-- Trait implementation: [ostia_frames_proved::verifier::{impl core::marker::Copy for ostia_frames_proved::verifier::Scheme<I>}]
     Source: 'src/verifier.rs', lines 16:16-16:20 -/
 @[reducible]
-def verifier.Scheme.Insts.CoreMarkerCopy : core.marker.Copy verifier.Scheme
-  := {
+def verifier.Scheme.Insts.CoreMarkerCopy {I : Type _} (coremarkerCopyInst :
+  core.marker.Copy I) : core.marker.Copy (verifier.Scheme I) := {
   cloneInst := verifier.Scheme.Insts.CoreCloneClone
+    coremarkerCopyInst.cloneInst
 }
 
-/-- [ostia_frames_proved::verifier::{impl core::cmp::PartialEq<ostia_frames_proved::verifier::Scheme> for ostia_frames_proved::verifier::Scheme}::eq]:
+/-- [ostia_frames_proved::verifier::{impl core::cmp::PartialEq<ostia_frames_proved::verifier::Scheme<I>> for ostia_frames_proved::verifier::Scheme<I>}::eq]:
     Source: 'src/verifier.rs', lines 16:22-16:31
     Visibility: public -/
 def verifier.Scheme.Insts.CoreCmpPartialEqScheme.eq
-  (self : verifier.Scheme) (other : verifier.Scheme) : Result Bool := do
-  if self.precompile = other.precompile
+  {I : Type _} (corecmpPartialEqInst : core.cmp.PartialEq I I)
+  (self : verifier.Scheme I) (other : verifier.Scheme I) :
+  Result Bool
+  := do
+  let b ← corecmpPartialEqInst.eq self.id other.id
+  if b
   then
     if self.key_len = other.key_len
     then ok (self.sig_len = other.sig_len)
     else ok false
   else ok false
 
-/-- Trait implementation: [ostia_frames_proved::verifier::{impl core::cmp::PartialEq<ostia_frames_proved::verifier::Scheme> for ostia_frames_proved::verifier::Scheme}]
+/-- Trait implementation: [ostia_frames_proved::verifier::{impl core::cmp::PartialEq<ostia_frames_proved::verifier::Scheme<I>> for ostia_frames_proved::verifier::Scheme<I>}]
     Source: 'src/verifier.rs', lines 16:22-16:31 -/
 @[reducible]
-impl_def verifier.Scheme.Insts.CoreCmpPartialEqScheme : core.cmp.PartialEq
-  verifier.Scheme verifier.Scheme := {
-  eq := verifier.Scheme.Insts.CoreCmpPartialEqScheme.eq
+impl_def verifier.Scheme.Insts.CoreCmpPartialEqScheme {I : Type _}
+  (corecmpPartialEqInst : core.cmp.PartialEq I I) : core.cmp.PartialEq
+  (verifier.Scheme I) (verifier.Scheme I) := {
+  eq := verifier.Scheme.Insts.CoreCmpPartialEqScheme.eq corecmpPartialEqInst
   ne := core.cmp.PartialEq.ne.trait_default
-    verifier.Scheme.Insts.CoreCmpPartialEqScheme
+    (verifier.Scheme.Insts.CoreCmpPartialEqScheme corecmpPartialEqInst)
 }
 
-/-- Trait implementation: [ostia_frames_proved::verifier::{impl core::marker::StructuralPartialEq for ostia_frames_proved::verifier::Scheme}]
+/-- Trait implementation: [ostia_frames_proved::verifier::{impl core::marker::StructuralPartialEq for ostia_frames_proved::verifier::Scheme<I>}]
     Source: 'src/verifier.rs', lines 16:22-16:31 -/
 @[reducible]
-def verifier.Scheme.Insts.CoreMarkerStructuralPartialEq :
-  core.marker.StructuralPartialEq verifier.Scheme := {
+def verifier.Scheme.Insts.CoreMarkerStructuralPartialEq {I : Type _}
+  (corecmpPartialEqInst : core.cmp.PartialEq I I) :
+  core.marker.StructuralPartialEq (verifier.Scheme I) := {
 }
 
-/-- [ostia_frames_proved::verifier::{impl core::cmp::Eq for ostia_frames_proved::verifier::Scheme}::assert_fields_are_eq]:
+/-- [ostia_frames_proved::verifier::{impl core::cmp::Eq for ostia_frames_proved::verifier::Scheme<I>}::assert_fields_are_eq]:
     Source: 'src/verifier.rs', lines 16:33-16:35
     Visibility: public -/
 def verifier.Scheme.Insts.CoreCmpEq.assert_fields_are_eq
-  (self : verifier.Scheme) : Result Unit := do
+  {I : Type _} (corecmpEqInst : core.cmp.Eq I) (self : verifier.Scheme I) :
+  Result Unit
+  := do
   ok ()
 
-/-- Trait implementation: [ostia_frames_proved::verifier::{impl core::cmp::Eq for ostia_frames_proved::verifier::Scheme}]
+/-- Trait implementation: [ostia_frames_proved::verifier::{impl core::cmp::Eq for ostia_frames_proved::verifier::Scheme<I>}]
     Source: 'src/verifier.rs', lines 16:33-16:35 -/
 @[reducible]
-def verifier.Scheme.Insts.CoreCmpEq : core.cmp.Eq verifier.Scheme := {
+def verifier.Scheme.Insts.CoreCmpEq {I : Type _} (corecmpEqInst : core.cmp.Eq
+  I) : core.cmp.Eq (verifier.Scheme I) := {
   partialEqInst := verifier.Scheme.Insts.CoreCmpPartialEqScheme
+    corecmpEqInst.partialEqInst
   assert_fields_are_eq := verifier.Scheme.Insts.CoreCmpEq.assert_fields_are_eq
+    corecmpEqInst
 }
 
-/-- [ostia_frames_proved::verifier::{impl core::fmt::Debug for ostia_frames_proved::verifier::Scheme}::fmt]:
+/-- [ostia_frames_proved::verifier::{impl core::fmt::Debug for ostia_frames_proved::verifier::Scheme<I>}::fmt]:
     Source: 'src/verifier.rs', lines 16:37-16:42
     Visibility: public -/
 def verifier.Scheme.Insts.CoreFmtDebug.fmt
-  (self : verifier.Scheme) (f : core.fmt.Formatter) :
+  {I : Type _} (corefmtDebugInst : core.fmt.Debug I) (self : verifier.Scheme I)
+  (f : core.fmt.Formatter) :
   Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
   := do
-  let dyn := Dyn.mk _ core.fmt.DebugU8 self.precompile
+  let dyn := Dyn.mk _ corefmtDebugInst self.id
   let dyn1 := Dyn.mk _ core.fmt.DebugUsize self.key_len
   let dyn2 := Dyn.mk _ (core.fmt.DebugShared core.fmt.DebugUsize) self.sig_len
   core.fmt.Formatter.debug_struct_field3_finish f (toStr
-    "Scheme precompile key_len sig_len") dyn dyn1 dyn2
+    "Scheme id key_len sig_len") dyn dyn1 dyn2
 
-/-- Trait implementation: [ostia_frames_proved::verifier::{impl core::fmt::Debug for ostia_frames_proved::verifier::Scheme}]
+/-- Trait implementation: [ostia_frames_proved::verifier::{impl core::fmt::Debug for ostia_frames_proved::verifier::Scheme<I>}]
     Source: 'src/verifier.rs', lines 16:37-16:42 -/
 @[reducible]
-def verifier.Scheme.Insts.CoreFmtDebug : core.fmt.Debug verifier.Scheme := {
-  fmt := verifier.Scheme.Insts.CoreFmtDebug.fmt
+def verifier.Scheme.Insts.CoreFmtDebug {I : Type _} (corefmtDebugInst :
+  core.fmt.Debug I) : core.fmt.Debug (verifier.Scheme I) := {
+  fmt := verifier.Scheme.Insts.CoreFmtDebug.fmt corefmtDebugInst
 }
 
 /-- [ostia_frames_proved::verifier::word_at]: loop body 0:
@@ -4341,9 +4361,10 @@ def verifier.word_at
     Source: 'src/verifier.rs', lines 36:0-53:1
     Visibility: public -/
 def verifier.check
-  {E : Type _} (CryptoInst : verifier.Crypto E) (e : E) (s : verifier.Scheme)
-  (key : Array Std.U8 32#usize) (msg : Array Std.U8 32#usize)
-  (proof : Slice Std.U8) (gas_after_access : Std.U64) (gas : Std.U64) :
+  {I : Type _} {E : Type _} (CryptoInst : verifier.Crypto E I) (e : E)
+  (s : verifier.Scheme I) (key : Array Std.U8 32#usize)
+  (msg : Array Std.U8 32#usize) (proof : Slice Std.U8)
+  (gas_after_access : Std.U64) (gas : Std.U64) :
   Result Bool
   := do
   let i := Slice.len proof
@@ -4364,14 +4385,15 @@ def verifier.check
           core.array.equality.PartialEqArray.ne core.cmp.PartialEqU8 a key
         if b
         then ok false
-        else CryptoInst.verify e s.precompile pk sig msg
+        else CryptoInst.verify e s.id pk sig msg
 
 /-- [ostia_frames_proved::verifier::verify_claim]:
     Source: 'src/verifier.rs', lines 56:0-70:1
     Visibility: public -/
 def verifier.verify_claim
-  {E : Type _} (CryptoInst : verifier.Crypto E) (e : E) (s : verifier.Scheme)
-  (input : Slice Std.U8) (gas_after_access : Std.U64) (gas : Std.U64) :
+  {I : Type _} {E : Type _} (CryptoInst : verifier.Crypto E I) (e : E)
+  (s : verifier.Scheme I) (input : Slice Std.U8) (gas_after_access : Std.U64)
+  (gas : Std.U64) :
   Result Bool
   := do
   let i := Slice.len input

@@ -441,7 +441,7 @@ fn preimage_cases() {
 /// The test keccak and the test ML-DSA check of the verifier cases (`Vectors.lean` defines them the same way).
 struct Test;
 
-impl Crypto for Test {
+impl Crypto<u8> for Test {
     fn keccak(&self, d: &[u8]) -> Word {
         let mut w = [0u8; 32];
         let k = d.len().min(32);
@@ -449,8 +449,8 @@ impl Crypto for Test {
         w
     }
 
-    fn verify(&self, precompile: u8, _pk: &[u8], sig: &[u8], msg: &Word) -> bool {
-        let level = if precompile == 0x14 { 1 } else { 0 };
+    fn verify(&self, id: u8, _pk: &[u8], sig: &[u8], msg: &Word) -> bool {
+        let level = if id == 0x14 { 1 } else { 0 };
         (sig.first().copied().unwrap_or(0) as u32 + msg[0] as u32 + level).is_multiple_of(2)
     }
 }
@@ -465,7 +465,7 @@ fn verifier_cases() {
     for c in doc["verifier"].as_array().unwrap() {
         let name = s(&c["name"]);
         let v = Scheme {
-            precompile: n(&c["precompile"]) as u8,
+            id: n(&c["precompile"]) as u8,
             key_len: n(&c["keyLen"]) as usize,
             sig_len: n(&c["sigLen"]) as usize,
         };

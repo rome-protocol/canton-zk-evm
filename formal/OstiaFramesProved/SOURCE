@@ -8,4 +8,4 @@ c5d1607e37772a52208b3ba4c1011aa2e5fd0a33db5e3968a5e116848cf1f6fd  guest/frames-p
 8513b988407666e3522438db2c2499da76a58d623d88fc95408167e3a0448599  guest/frames-proved/src/preimage.rs
 72181be16f09f454739eeaf0807fc16cd4c2b67ad37c8227b53e874b3a876a96  guest/frames-proved/src/types.rs
 2af1ebc9f1a91d64793bc68904a82efd44f1c6eedd940c4e3de3b28e9cbce4f1  guest/frames-proved/src/u256.rs
-711a40e938e738509701e420f12dbde1f7341ce1a10f1ee97f080e2eca7d64b3  guest/frames-proved/src/verifier.rs
+af153dbf50694b8f2debaf503b7a4e9bac14f75cbad1c7099a6b298b47e3406d  guest/frames-proved/src/verifier.rs

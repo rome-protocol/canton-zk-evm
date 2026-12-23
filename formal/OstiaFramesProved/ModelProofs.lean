@@ -801,20 +801,20 @@ theorem wordAt_of_le (data : List Nat) (at_ : Nat) (h : at_ + 32 ≤ data.length
   have : ((data.drop at_).take 32).length = 32 := by simp; omega
   simp [this]
 
-theorem check_claim_iff (k : Crypto) (v : Scheme) (key msg proof : List Nat) (ga g : Nat) :
+theorem check_claim_iff {I : Type} (k : Crypto I) (v : Scheme I) (key msg proof : List Nat) (ga g : Nat) :
     checkClaim k v key msg proof ga g = true ↔
       proof.length = v.keyLen + v.sigLen ∧ g ≤ ga ∧ k.keccak (proof.take v.keyLen) = key ∧
-        k.verify v.precompile (proof.take v.keyLen) (proof.drop v.keyLen) msg = true := by
+        k.verify v.id (proof.take v.keyLen) (proof.drop v.keyLen) msg = true := by
   unfold checkClaim
   simp only [Bool.and_eq_true, decide_eq_true_eq]
   constructor
   · rintro ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩; exact ⟨h1, h2, h3, h4⟩
   · rintro ⟨h1, h2, h3, h4⟩; exact ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩
 
-theorem verify_claim_iff (k : Crypto) (v : Scheme) (input : List Nat) (ga g : Nat) :
+theorem verify_claim_iff {I : Type} (k : Crypto I) (v : Scheme I) (input : List Nat) (ga g : Nat) :
     verifyClaim k v input ga g = true ↔
       input.length = 64 + (v.keyLen + v.sigLen) ∧ g ≤ ga ∧ k.keccak ((input.drop 64).take v.keyLen) = input.take 32 ∧
-        k.verify v.precompile ((input.drop 64).take v.keyLen) ((input.drop 64).drop v.keyLen) ((input.drop 32).take 32) = true := by
+        k.verify v.id ((input.drop 64).take v.keyLen) ((input.drop 64).drop v.keyLen) ((input.drop 32).take 32) = true := by
   unfold verifyClaim
   simp only [Bool.and_eq_true, decide_eq_true_eq]
   constructor
