@@ -554,6 +554,76 @@ fn claim_slh128s_cases() {
     assert!(held >= 3);
 }
 
+/// Each row of the verifier table by what it does: its sizes, its gas and floor, the one address its scheme's claim holds at, and the one precompile with the same check.
+#[test]
+fn each_verifier_address_has_its_scheme_sizes_gas_and_precompile() {
+    let r = slh_rules_of(&claims_slh128s());
+    let slh = r.slhdsa.unwrap();
+    // Address, a valid claim of its scheme, key and signature lengths, configured gas, floor, precompile.
+    #[rustfmt::skip]
+    let want = [
+        (0x7713u16, claims(), "c16-65-valid", 1_952usize, 3_309usize, 37_800u64, 37_782u64, 0x13u8),
+        (0x7714, claims87(), "c16-87-valid", 2_592, 4_627, 57_300, 57_265, 0x14),
+        (0x7715, claims_slh128s(), "c16-128s-valid", 32, 7_856, 31_200, 31_179, 0x15),
+    ];
+    let address = |low: u16| {
+        let mut a: Address = [0; 20];
+        a[18..].copy_from_slice(&low.to_be_bytes());
+        a
+    };
+    assert_eq!(VERIFIERS.len(), want.len());
+    for (row, (low, doc, valid, key_len, sig_len, gas, floor, precompile)) in
+        VERIFIERS.into_iter().zip(&want)
+    {
+        assert_eq!(row.address, address(*low), "{low:#x}");
+        assert_eq!(
+            (row.scheme.key_len, row.scheme.sig_len),
+            (*key_len, *sig_len),
+            "{low:#x}"
+        );
+        assert_eq!(
+            protocol_verifier(&r, &row.address),
+            Some((row, *gas)),
+            "{low:#x}"
+        );
+        assert_eq!(
+            min_verifier_gas(&row, &r.mldsa, r.slhdsa.as_ref()),
+            *floor,
+            "{low:#x}"
+        );
+
+        let case = doc["claims"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == *valid)
+            .unwrap();
+        let raw = bytes(&case["tx"]);
+        let tx = decode(&raw).unwrap();
+        let sig = sig_hash(&tx, keccak).unwrap();
+        let (key, msg, proof) = resolve_claim(&tx.frames()[0], &sig);
+        let input = [key.as_slice(), msg.as_slice(), proof].concat();
+        for (other, ..) in &want {
+            assert_eq!(
+                verify_claim(&r, &address(*other), &input, *gas, keccak),
+                other == low,
+                "{valid} at {other:#x}"
+            );
+        }
+
+        // The precompile's input is the public key, the signature and the message: the proof, then the message.
+        let run_input = [proof, msg.as_slice()].concat();
+        for p in 0x12..=0x17u8 {
+            let out = if p <= 0x14 {
+                ostia_mldsa::run(p, &r.mldsa, &run_input, u64::MAX).map(|(_, out)| out[31]) == Ok(1)
+            } else {
+                ostia_slhdsa::run(p, &slh, &run_input, u64::MAX).map(|(_, out)| out[31]) == Ok(1)
+            };
+            assert_eq!(out, p == *precompile, "{valid} at precompile {p:#x}");
+        }
+    }
+}
+
 #[test]
 fn receipt_cases() {
     let doc = frames();
